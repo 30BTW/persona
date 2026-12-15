@@ -369,7 +369,7 @@ class AcceptVerificationsUiTest {
         settle()
 
         rule.onNodeWithTag("assistant-accept-all-feedback").assertIsDisplayed()
-        rule.onNodeWithText("Accept all needs a hub update. You can still accept tasks one by one.").assertIsDisplayed()
+        rule.onNodeWithText("Accept all needs a Persona server update. You can still accept tasks one by one.").assertIsDisplayed()
     }
 
     private fun saveShot(name: String) {

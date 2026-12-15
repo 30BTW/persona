@@ -10,7 +10,7 @@
     <string name="files_up">上の階層へ</string>
     <string name="files_options">ファイルのオプション</string>
     <string name="files_show_hidden">隠しファイルを表示</string>
-    <string name="files_parent_folder">上のフォルダー</string>
+    <string name="files_parent_folder">親フォルダー</string>
     <string name="files_copy_folder">フォルダーのパスをコピー</string>
     <string name="files_insert_folder">フォルダーのパスを挿入</string>
     <string name="files_path_copied">パスをコピーしました</string>
@@ -33,7 +33,7 @@
     <string name="files_move">移動…</string>
     <string name="files_move_title">「%1$s」を移動</string>
     <string name="files_move_here">ここに移動</string>
-    <string name="files_move_no_folders">フォルダがありません</string>
+    <string name="files_move_no_folders">ここにフォルダはありません</string>
     <string name="files_move_same_folder">この項目はすでにこのフォルダにあります。</string>
     <string name="files_move_inside_itself">フォルダを自分の中に移動することはできません。</string>
     <string name="files_move_conflict_message">「両方を残す」を選ぶと、移動する項目の名前に番号が付きます。「置き換える」を選ぶと、既存のファイルがコンピューターのゴミ箱に移動します。</string>
@@ -44,7 +44,7 @@
     <string name="files_trash">ゴミ箱に入れる</string>
     <string name="files_trash_title">「%1$s」をゴミ箱に入れますか？</string>
     <string name="files_trash_message">コンピューターのゴミ箱に移動します。直後なら取り消せます。あとでそのゴミ箱から戻すこともできます。</string>
-    <string name="files_trashed">「%1$s」をゴミ箱に移動しました</string>
+    <string name="files_trashed">「%1$s」をゴミ箱に入れました</string>
     <string name="files_undo">取り消す</string>
     <string name="files_restore_failed">元に戻せませんでした：%1$s</string>
     <string name="files_name_empty">名前を入力してください</string>
@@ -53,13 +53,13 @@
     <string name="files_edit_read_only">ここはスマートフォンから変更できません。変更できるのはホームフォルダー内のファイルだけです（~/.persona と ~/Library を除く）。</string>
     <string name="files_edit_exists">そこには「%1$s」がすでにあります</string>
     <string name="files_edit_gone">もう存在しません。フォルダーを更新して、今の中身を確認してください。</string>
-    <string name="files_edit_hub_too_old">hub が古いため、ファイルを変更できません。hub を更新してからもう一度お試しください。</string>
+    <string name="files_edit_hub_too_old">Persona サーバーが古いため、ファイルを変更できません。Persona サーバーを更新してからもう一度お試しください。</string>
     <string name="files_edit_unavailable">サービスがこの要求を完了できませんでした。しばらくしてから再試行してください。（HTTP %1$d）</string>
     <string name="files_edit_request">%1$s（リクエスト%2$s）</string>
     <string name="files_retry">再試行</string>
-    <string name="files_error_connection">接続を確認してから、もう一度お試しください。</string>
+    <string name="files_error_connection">接続を確認して再試行してください。</string>
     <string name="files_error_pairing">ペアリングの期限が切れました。もう一度コードをスキャンしてください。</string>
-    <string name="files_error_unreachable">ハブに接続できません。接続を確認してから、もう一度お試しください。</string>
+    <string name="files_error_unreachable">Persona サーバーに接続できません。接続を確認してから、もう一度お試しください。</string>
     <string name="files_error_rate_limited">リクエストが多すぎます。しばらくしてからもう一度お試しください。</string>
     <string name="files_share">共有</string>
     <string name="files_share_failed">このファイルは共有できません</string>
@@ -78,7 +78,7 @@
     <string name="files_open_no_app">このファイルを開けるアプリがありません</string>
     <string name="files_download_failed">「%1$s」を保存できませんでした：%2$s</string>
     <string name="files_time_just_now">たった今</string>
-    <string name="files_preview_options">プレビューのオプション</string>
+    <string name="files_preview_options">プレビュー設定</string>
     <string name="files_git_unstaged">未ステージ</string>
     <string name="files_git_staged">ステージ済み</string>
     <string name="files_git_partly_staged">一部ステージ済み</string>
@@ -111,12 +111,12 @@
     <string name="files_git_not_repo_message">このセッションのフォルダーにはGitリポジトリがありません。</string>
     <string name="files_git_refresh_failed">更新できませんでした</string>
     <string name="files_git_refresh_failed_message">前回読み込んだ状態を下に表示しています。</string>
-    <string name="files_git_detached">切り離されたHEAD</string>
-    <string name="files_git_no_upstream">上流ブランチなし</string>
+    <string name="files_git_detached">デタッチされたHEAD</string>
+    <string name="files_git_no_upstream">アップストリームブランチなし</string>
     <string name="files_git_changes">変更</string>
     <string name="files_git_clean">作業ツリーはクリーンです</string>
     <string name="files_git_clean_message">コミットされていない変更はありません。</string>
-    <string name="files_git_history">コミット履歴</string>
+    <string name="files_git_history">履歴</string>
     <string name="files_git_no_commits">まだコミットがありません</string>
     <string name="files_git_loading">読み込み中…</string>
     <string name="files_git_more_failed">読み込めませんでした。再試行</string>
@@ -358,7 +358,7 @@
     <string name="files_editor_find">検索</string>
     <string name="files_editor_replace">置換</string>
     <string name="files_editor_find_prev">前の候補</string>
-    <string name="files_editor_find_next">次の候補</string>
+    <string name="files_editor_find_next">次の一致箇所</string>
     <string name="files_editor_match_case">大/小文字</string>
     <string name="files_editor_replace_one">置換</string>
     <string name="files_editor_replace_all">すべて置換</string>
@@ -373,17 +373,17 @@
     </plurals>
     <string name="files_select">選択</string>
     <string name="files_select_all">すべて選択</string>
-    <string name="files_deselect_all">選択解除</string>
+    <string name="files_deselect_all">選択を解除</string>
     <plurals name="files_selected_count">
         <item quantity="other">%1$d 件を選択中</item>
     </plurals>
-    <string name="files_select_bar_download">保存</string>
+    <string name="files_select_bar_download">ダウンロード</string>
     <string name="files_select_bar_zip">ZIP保存</string>
     <string name="files_select_bar_copy">コピー</string>
     <string name="files_select_bar_move">移動</string>
     <string name="files_select_bar_compress">圧縮</string>
     <string name="files_select_bar_trash">ゴミ箱</string>
-    <string name="files_copy_to">コピー先を選択…</string>
+    <string name="files_copy_to">コピー先…</string>
     <string name="files_copy_title">「%1$s」をコピー</string>
     <plurals name="files_copy_many_title">
         <item quantity="other">%1$d 件をコピー</item>
@@ -448,7 +448,7 @@
     <string name="files_nav_session">セッション</string>
     <string name="files_nav_read_only">読み出しのみ</string>
     <string name="files_nav_back_to_session">セッションのフォルダに戻る</string>
-    <string name="files_show_in_files">ファイルで表示</string>
+    <string name="files_show_in_files">ファイルパネルで表示</string>
     <string name="files_open_terminal_here">ここでターミナルを開く</string>
     <string name="files_terminal_opening">ターミナルを開いています…</string>
     <string name="files_terminal_failed">ターミナルを開けませんでした：%1$s</string>
@@ -465,7 +465,7 @@
     <string name="files_link_label">リンク</string>
     <string name="files_link_broken_label">リンク切れ</string>
     <string name="files_link_to">リンク → %1$s</string>
-    <string name="files_link_broken">リンク切れ · %1$s がありません</string>
+    <string name="files_link_broken">リンク切れ・%1$s がありません</string>
     <string name="files_info">情報</string>
     <string name="files_info_title">情報 · %1$s</string>
     <string name="files_info_loading">詳細を読み込み中…</string>
@@ -527,8 +527,8 @@
     <string name="files_perm_access_2">書き込みのみ</string>
     <string name="files_perm_access_1">実行のみ</string>
     <string name="files_perm_access_0">アクセス不可</string>
-    <string name="files_perm_words_short">所有者：%1$s · その他：%2$s</string>
-    <string name="files_perm_words_long">所有者：%1$s · グループ：%2$s · その他：%3$s</string>
+    <string name="files_perm_words_short">所有者：%1$s・その他：%2$s</string>
+    <string name="files_perm_words_long">所有者：%1$s・グループ：%2$s・その他：%3$s</string>
     <string name="files_perm_change_part">%1$s：%2$s → %3$s</string>
     <string name="files_upload_files">ファイルをアップロード</string>
     <string name="files_uploading">アップロード中…</string>
@@ -601,11 +601,11 @@
     <string name="files_git_stashed">変更をスタッシュに保存しました</string>
     <string name="files_git_stash_apply">適用</string>
     <string name="files_git_stash_applied">スタッシュを適用しました</string>
-    <string name="files_git_stash_pop">ポップ</string>
+    <string name="files_git_stash_pop">取り出す</string>
     <string name="files_git_stash_popped">スタッシュをポップしました</string>
-    <string name="files_git_stash_drop">削除</string>
+    <string name="files_git_stash_drop">破棄</string>
     <string name="files_git_stash_dropped">スタッシュを削除しました</string>
-    <string name="files_git_stash_drop_title">このスタッシュを削除しますか？</string>
+    <string name="files_git_stash_drop_title">このスタッシュを破棄しますか？</string>
     <string name="files_git_stash_drop_confirm">「%1$s」は完全に削除され、元に戻せません。</string>
     <string name="files_git_stash_old_node">安全にスタッシュを操作するには、このコンピューターの Persona を更新してください。</string>
     <string name="files_git_stashes_failed">スタッシュを読み込めませんでした</string>

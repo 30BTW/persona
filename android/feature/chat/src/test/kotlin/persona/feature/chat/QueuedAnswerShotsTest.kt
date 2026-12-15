@@ -56,7 +56,7 @@ class QueuedAnswerShotsTest {
             QuestionOption("Unit tests"), QuestionOption("Full suite"),
         ))))
     private val queued = "The answer is queued. It will be delivered when the Agent is idle."
-    private val refusal = "The hub didn't take this answer. You can answer again."
+    private val refusal = "The Persona server didn't take this answer. You can answer again."
     private val unknown = "Check the request first, or look at the terminal"
 
     @Test fun theQueuedCardShowsItsReceiptAndKeepsItsControlsLockedInBothAppearances() {

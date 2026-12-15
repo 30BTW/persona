@@ -19,7 +19,7 @@
     <string name="chat_export_title_and_date">标题和日期</string>
     <string name="chat_export_page_of">第 %1$d 张，共 %2$d 张</string>
     <string name="chat_export_page_label">第 %1$d 页</string>
-    <string name="chat_export_failed">没能生成图片</string>
+    <string name="chat_export_failed">无法生成图片</string>
     <string name="chat_export_retry">再试一次</string>
     <string name="chat_export_share">分享</string>
     <string name="chat_export_share_count">分享 %1$d 张图片</string>

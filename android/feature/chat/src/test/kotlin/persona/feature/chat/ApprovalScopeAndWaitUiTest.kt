@@ -432,7 +432,7 @@ class ApprovalScopeAndWaitUiTest {
         assertTrue("ZH summary should include waiting: $summaryPaused", summaryPaused.contains("1 项等待审批"))
         assertTrue("ZH summary should include declined: $summaryPaused", summaryPaused.contains("1 项未批准"))
         assertTrue("ZH summary should include failed: $summaryPaused", summaryPaused.contains("1 项失败"))
-        rule.onNodeWithText("等待审批").assertIsDisplayed()
+        rule.onNodeWithText("等待批准").assertIsDisplayed()
         rule.onNodeWithText("未批准").assertIsDisplayed()
         saveShot("approval-steps-zh-glass-light.png")
 

@@ -64,7 +64,7 @@ class HubNoticeRowShotsTest {
         }
         for (nextStyle in AppStyle.entries) for (nextDark in listOf(false, true)) {
             rule.runOnIdle { style = nextStyle; dark = nextDark }
-            rule.onNodeWithText("hub 正在更新：正在下载").assertIsDisplayed()
+            rule.onNodeWithText("Persona 服务器正在更新：正在下载").assertIsDisplayed()
             rule.onNodeWithContentDescription("加载中").assertIsDisplayed()
             rule.onNodeWithText("关闭").assertIsDisplayed()
             rule.onNodeWithText("知道了").assertIsDisplayed()
@@ -160,7 +160,7 @@ class HubNoticeRowShotsTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithText("App 版本太旧，配不上这个 Hub：请更新 Android App").assertIsDisplayed()
+        rule.onNodeWithText("App 版本太旧，配不上这个 Persona 服务器：请更新 Android App").assertIsDisplayed()
         rule.onNode(hasText("更新 App") and hasClickAction()).assertIsDisplayed().performClick()
         assertEquals(1, updateAppClicks)
         rule.onNode(hasText("查看") and hasClickAction()).assertIsDisplayed().performClick()

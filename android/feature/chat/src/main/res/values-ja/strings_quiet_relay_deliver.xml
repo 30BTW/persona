@@ -2,7 +2,7 @@
 <resources>
     <string name="chat_queue_relayed_note_normal">この会話が空いたら届きます</string>
     <string name="chat_queue_relayed_note_deferred">次のメッセージまたは予定時刻に届きます</string>
-    <string name="chat_queue_deliver_now">今すぐ届ける</string>
+    <string name="chat_queue_deliver_now">今すぐ配信</string>
     <string name="chat_queue_deliver_now_busy">追加中…</string>
     <string name="chat_queue_deliver_now_description">他のチャットからの保留メッセージを今すぐ配信待ちに追加</string>
     <plurals name="chat_queue_deliver_queued">

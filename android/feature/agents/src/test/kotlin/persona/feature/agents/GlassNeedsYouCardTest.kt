@@ -145,7 +145,7 @@ class GlassNeedsYouCardTest {
                 )
             }
         }
-        rule.onNodeWithText("Connect to the hub to send your choice").assertIsDisplayed()
+        rule.onNodeWithText("Connect to the Persona server to send your choice").assertIsDisplayed()
         assertTrue(SemanticsProperties.Disabled in rule.onNodeWithText("Allow").fetchSemanticsNode().config)
         assertTrue(SemanticsProperties.Disabled in rule.onNodeWithText("Deny").fetchSemanticsNode().config)
     }

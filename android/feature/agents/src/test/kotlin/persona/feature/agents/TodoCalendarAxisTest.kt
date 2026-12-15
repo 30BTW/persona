@@ -241,7 +241,7 @@ class TodoCalendarAxisTest {
         assertEquals(listOf("t5" to TodoDue.At(Instant.parse("2026-11-06T02:15:00Z"))), api.sent)
         assertTrue(spoken(block("t5")).contains("10:15"))
         val (message, undo) = notes.notices.single()
-        assertEquals("已移到 11月6日周五 10:15", message)
+        assertEquals("已移动到 11月6日周五 10:15", message)
         undo!!.run()
         rule.waitForIdle()
         assertEquals("t5" to TodoDue.At(Instant.parse("2026-11-06T01:00:00Z")), api.sent.last())
@@ -254,7 +254,7 @@ class TodoCalendarAxisTest {
         open(api, CalendarLevel.Day, day = "2026-11-06")
         drag("t5", toward("t5", "todo-calendar-allday-2026-11-06"))
         assertEquals(listOf("t5" to TodoDue.Day(LocalDate.of(2026, 11, 6))), api.sent)
-        assertEquals("已移到 11月6日周五", notes.notices.single().first)
+        assertEquals("已移动到 11月6日周五", notes.notices.single().first)
         // and back onto the axis from there: an all-day one dropped at 13:00
         val row = rule.onNodeWithTag("todo-calendar-allday-2026-11-06").fetchSemanticsNode().boundsInRoot
         val from = block("t5").fetchSemanticsNode().boundsInRoot

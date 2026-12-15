@@ -55,7 +55,7 @@ class AgentsLanguageShotsTest {
     private fun out(): File = File(System.getProperty("persona.shots") ?: "build/i18n-shots").also { it.mkdirs() }
 
     @Config(sdk = [35], qualifiers = "zh-w400dp-h2400dp-xhdpi")
-    @Test fun simplifiedChinese() = shots("zh", listOf("等你定", "全部机器"), listOf("其他未完成", "正在做的 Agent", "开始对话"))
+    @Test fun simplifiedChinese() = shots("zh", listOf("等你定", "全部机器"), listOf("其余未完成", "正在做的 Agent", "开始对话"))
 
     @Config(sdk = [35], qualifiers = "en-w400dp-h2400dp-xhdpi")
     @Test fun english() = shots("en", listOf("Needs you", "All machines"), listOf("Other open", "Agents on it", "Start chat"))

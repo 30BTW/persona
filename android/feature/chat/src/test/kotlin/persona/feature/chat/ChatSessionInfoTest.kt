@@ -67,8 +67,8 @@ class ChatSessionInfoTest {
         assertEquals("6 轮", all.getValue("用量")["对话"])
         assertEquals("11月1日 10:00", all.getValue("用量")["开始"])
         assertEquals("main", all.getValue("位置")["分支"])
-        assertEquals("cd -- '/home/me/code/shop' && claude --resume 's1'", all.getValue("拷贝")["恢复命令"])
-        assertEquals("s1", all.getValue("拷贝")["session id"])
+        assertEquals("cd -- '/home/me/code/shop' && claude --resume 's1'", all.getValue("复制")["恢复命令"])
+        assertEquals("s1", all.getValue("复制")["session id"])
         // Unknown counts and fields read as nothing rather than inventing them.
         val sparse = rows(session.copy(launcher = null), SessionInfo(sessionId = "s1", compactions = 2))
         assertEquals("2 次", sparse.getValue("用量")["压缩"])
@@ -82,10 +82,10 @@ class ChatSessionInfoTest {
             capabilities = SessionCapabilities(read = true, send = true, terminal = true))
         val all = rows(codex, SessionInfo(sessionId = "c0de-opaque", version = "0.153.0"))
         assertEquals("0.153.0", all.getValue("运行")["Codex"])
-        assertEquals("cd -- '/srv/deploy' && codex resume '019a-thread'", all.getValue("拷贝")["恢复命令"])
+        assertEquals("cd -- '/srv/deploy' && codex resume '019a-thread'", all.getValue("复制")["恢复命令"])
         val runtime = Session(machineId = "m", sessionId = "session-1", agent = "dsh", agentLabelHint = "DSH", sourceKind = "runtime",
             capabilities = SessionCapabilities(read = true, send = true))
-        val copied = rows(runtime, SessionInfo(sessionId = "session-1")).getValue("拷贝")
+        val copied = rows(runtime, SessionInfo(sessionId = "session-1")).getValue("复制")
         assertFalse("恢复命令" in copied)
         assertTrue("session id" in copied)
     }

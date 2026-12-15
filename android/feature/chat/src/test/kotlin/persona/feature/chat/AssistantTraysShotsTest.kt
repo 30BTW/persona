@@ -228,7 +228,7 @@ class AssistantTraysShotsTest {
                 fixture.sessionRows.value = fixture.sessionRows.value.map { if (it.key == workers[0].key) workers[0] else it }
                 settle()
                 rule.onAllNodes(hasTestTag("assistant-work-spinner") and hasAnyAncestor(hasTestTag("assistant-progress-todo:background-0")), useUnmergedTree = true).assertCountEquals(1)
-                rule.onNodeWithText("后台任务 2 个在跑").assertIsDisplayed() // i18n-ignore: localized screenshot assertion
+                rule.onNodeWithText("有 2 个后台任务正在运行").assertIsDisplayed() // i18n-ignore: localized screenshot assertion
                 rule.onAllNodes(hasTestTag("assistant-work-spinner") and hasAnyAncestor(hasTestTag("assistant-progress-todo:background-1")), useUnmergedTree = true).assertCountEquals(1)
                 rule.onNodeWithText("Adversarial review").assertIsDisplayed()
                 rule.onNodeWithText(" · 5/6+").assertIsDisplayed()
@@ -236,7 +236,7 @@ class AssistantTraysShotsTest {
                 corners += shot("background-${s.name.lowercase()}-${if (d) "dark" else "light"}-${if (big) "large" else "default"}")
                 fixture.sessionRows.value = fixture.sessionRows.value.map { if (it.key == workers[0].key)
                     workers[0].copy(backgroundTasksCount = 0, runningSubagents = 3) else it }; settle()
-                rule.onNodeWithText("子 Agent 3 个在跑").assertIsDisplayed() // i18n-ignore: localized screenshot assertion
+                rule.onNodeWithText("有 3 个子 Agent 正在运行").assertIsDisplayed() // i18n-ignore: localized screenshot assertion
                 fixture.sessionRows.value = fixture.sessionRows.value.map { if (it.key == workers[0].key)
                     workers[0].copy(state = "idle", status = "idle", backgroundWorking = false, backgroundTasksCount = 0,
                         work = persona.core.contracts.WorkState(phase = "blocked", on = "external", wait = "Wait for deployment")) else it }; settle()
@@ -508,7 +508,7 @@ class AssistantTraysShotsTest {
     /** The same in Chinese: 已停下 on the right (#3576). */
     @Test @Config(qualifiers = "zh-w400dp-h900dp-xhdpi")
     fun aStoppedTaskSaysWhyItIsNotDoneInChinese() =
-        stoppedTaskShots("progress-stopped-zh", "停下了，还没完成 · Waiting for CI to finish", "已停下", "进行中", listOf(AppStyle.Glass))
+        stoppedTaskShots("progress-stopped-zh", "已停止，尚未完成 · Waiting for CI to finish", "已停下", "进行中", listOf(AppStyle.Glass))
 
     private fun stoppedTaskShots(name: String, line: String, stoppedLabel: String, runningLabel: String, styles: List<AppStyle>) {
         val fixture = Fixture()
@@ -859,7 +859,7 @@ class AssistantTraysShotsTest {
         assertTrue(fixture.tasks.todos.value.single().isDone)
         assertNull(fixture.tasks.todos.value.single().doneBy)
         rule.onNodeWithTag("assistant-entry-needs").performClick(); settle()
-        rule.onNodeWithText("都处理完了").assertIsDisplayed()
+        rule.onNodeWithText("已全部处理").assertIsDisplayed()
         shot("direct-finish-confirmed")
     }
 

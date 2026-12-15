@@ -39,7 +39,7 @@
     <string name="chat_agent_share_site_private_title">分享需要可从公网访问的地址</string>
     <string name="chat_agent_share_site_setup_title">设置分享地址</string>
     <string name="chat_agent_share_site_private_current">这台 Persona 服务器目前只配置了内网地址，外部的人打不开分享链接。可以直接使用你当前连接 Persona 的地址：</string>
-    <string name="chat_agent_share_site_private_body">这台 Persona 服务器目前只能在内网访问，外部的人打不开分享链接。请输入一个能从公网访问这台 Persona 服务器的地址。</string>
+    <string name="chat_agent_share_site_private_body">这台 Persona 服务器目前只能在内网访问，外部的人打不开分享链接。请输入一个能从公网访问到这台 Persona 服务器的地址。</string>
     <string name="chat_agent_share_site_use_current">使用这个地址</string>
     <string name="chat_agent_share_site_use_other">使用其他地址</string>
     <string name="chat_agent_share_site_back_current">使用当前地址</string>
@@ -169,7 +169,7 @@
     <string name="chat_agent_share_omission_delegation_brief">派生对话开头的内部派活指令</string>
     <string name="chat_agent_share_omission_incomplete_or_unclosed">被截断或未闭合的内容</string>
     <string name="chat_agent_share_omission_other">其他无法分享的内容</string>
-    <string name="chat_agent_share_work">执行过程</string>
+    <string name="chat_agent_share_work">工作过程</string>
     <string name="chat_agent_share_agent_work">子任务报告</string>
     <string name="chat_agent_share_arguments">参数</string>
     <string name="chat_agent_share_results">结果</string>

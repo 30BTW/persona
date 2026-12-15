@@ -109,7 +109,7 @@
     <string name="agents_menu_expand_all">Expand all</string>
     <string name="agents_menu_machines">Machine monitor</string>
     <string name="agents_menu_terminals">Tabs</string>
-    <string name="agents_menu_note">Pins and mutes sync to the hub; read marks only affect this device.</string>
+    <string name="agents_menu_note">Pins and mutes sync to the Persona server; read marks only affect this device.</string>
     <string name="agents_filter_all">All</string>
     <string name="agents_filter_needs_you">Needs you</string>
     <string name="agents_filter_unread">Unread</string>
@@ -122,7 +122,7 @@
     <string name="agents_close">Close</string>
     <string name="agents_approve_blocked">This session can\'t be approved from the phone. Open the session or handle it on the computer.</string>
     <string name="agents_request_fields_elsewhere">This request needs details filled in before it can be allowed: open its chat to fill them in. You can still deny it here.</string>
-    <string name="agents_connection_certificate_text">The hub\'s certificate differs from the one used at pairing, so the app won\'t reconnect on its own. If you changed it yourself, scan the code to pair again.</string>
+    <string name="agents_connection_certificate_text">The Persona server\'s certificate differs from the one used at pairing, so the app won\'t reconnect on its own. If you changed it yourself, scan the code to pair again.</string>
     <string name="agents_connection_revoked_text">This pairing is no longer valid. Scan the code to pair again.</string>
     <string name="agents_connection_local_network_text">Local network access is needed. Allow it, then connect.</string>
     <string name="agents_connection_allow">Allow access</string>
@@ -132,10 +132,10 @@
     <string name="agents_connection_updating">Updating…</string>
     <string name="agents_connection_waiting">Waiting for network</string>
     <string name="agents_connection_local_network">Local network access needed</string>
-    <string name="agents_connection_certificate">The hub\'s certificate changed</string>
+    <string name="agents_connection_certificate">The Persona server\'s certificate changed</string>
     <string name="agents_connection_revoked">Pairing no longer valid</string>
     <string name="agents_connection_app_too_old">App update required</string>
-    <string name="agents_connection_hub_too_old">Hub update required</string>
+    <string name="agents_connection_hub_too_old">Persona server update required</string>
     <string name="agents_row_view_only">View only</string>
     <string name="agents_row_todo">To-do · %1$s</string>
     <plurals name="agents_row_requests">
@@ -153,7 +153,7 @@
     <string name="agents_row_draft_attachments_text">Draft with attachments: %1$s</string>
     <string name="agents_row_pinned">Pinned</string>
     <string name="agents_row_muted">Muted</string>
-    <string name="agents_row_closeout_contradicted">The hub found its closeout claim untrue</string>
+    <string name="agents_row_closeout_contradicted">The Persona server found its closeout claim untrue</string>
     <string name="agents_row_not_finished">Not finished</string>
     <string name="agents_action_open_read_only">Open read-only</string>
     <string name="agents_action_delete_chat">Delete chat</string>
@@ -208,7 +208,7 @@
         <item quantity="other">%1$d days ago</item>
     </plurals>
     <string name="agents_machine_with_group">%1$s (%2$s)</string>
-    <string name="agents_chip_all_hubs">All hubs</string>
+    <string name="agents_chip_all_hubs">All Persona servers</string>
     <string name="agents_chip_all_machines">All machines</string>
     <string name="agents_handoff_prompt">Please take over this agent\'s task: first check the session\'s progress and open questions, then keep following up.\nMachine ID: %1$s\nSession ID: %2$s\nSession: %3$s\nDirectory: %4$s\nThe session\'s latest content, for reference only:\n%5$s</string>
     <string name="agents_request_session">Session</string>
@@ -230,7 +230,7 @@
     <string name="agents_request_handle_title">Handle request</string>
     <string name="agents_request_open_for_context">Open the session to add page context</string>
     <string name="agents_request_open_for_edit">Open the session to send page edits</string>
-    <string name="agents_request_offline">Connect to the hub to send your choice</string>
+    <string name="agents_request_offline">Connect to the Persona server to send your choice</string>
     <string name="agents_request_open_terminal">Open terminal</string>
     <string name="agents_request_sent">Your choice was sent</string>
     <string name="agents_request_retry">Not confirmed last time. Tap again</string>
@@ -242,13 +242,13 @@
     <string name="agents_notice_deleted">Chat deleted</string>
     <string name="agents_notice_attached">Joined live</string>
     <string name="agents_notice_interrupted">Interrupted</string>
-    <string name="agents_notice_stop_loop_offline">Connect to the hub to stop the loop</string>
-    <string name="agents_notice_stop_loop_sent">Stop request sent; the hub will update the loop\'s state</string>
+    <string name="agents_notice_stop_loop_offline">Connect to the Persona server to stop the loop</string>
+    <string name="agents_notice_stop_loop_sent">Stop request sent; the Persona server will update the loop\'s state</string>
     <string name="agents_notice_operations_missing">Session actions aren\'t connected yet</string>
     <string name="agents_notice_already_sent">Already sent. Check the chat first.</string>
     <string name="agents_notice_not_sent">Not sent. See the chat for why.</string>
     <string name="agents_notice_saved">Saved</string>
-    <string name="agents_notice_offline">Connect to the hub to do this</string>
+    <string name="agents_notice_offline">Connect to the Persona server to do this</string>
     <string name="agents_notice_saving">Saving, one moment</string>
     <string name="agents_notice_saved_stale">Saved, but the list couldn\'t update. Pull down to refresh and check.</string>
     <string name="agents_notice_todo_linked">Linked to the to-do</string>
@@ -256,7 +256,7 @@
     <string name="agents_notice_todo_unlinked">Unlinked</string>
     <string name="agents_notice_todo_unlink_failed">Couldn\'t unlink: %1$s</string>
     <string name="agents_notice_approve_blocked">This session can\'t be approved from the phone</string>
-    <string name="agents_notice_answer_offline">Connect to the hub to send your choice</string>
+    <string name="agents_notice_answer_offline">Connect to the Persona server to send your choice</string>
     <string name="agents_notice_rename_unconfirmed">The last rename isn\'t confirmed yet. Refresh and check.</string>
     <string name="agents_herdr_started">The agent service (herdr) is running on %1$s.</string>
     <string name="agents_herdr_unconfirmed">The agent service (herdr) didn\'t respond after starting.</string>
@@ -271,13 +271,13 @@
     <string name="agents_hub_notice_update_app">Update app</string>
     <string name="agents_hub_notice_review">Review</string>
     <string name="agents_hub_notice_dismiss">Don\'t show again</string>
-    <string name="agents_hub_notice_app_too_old">This app is too old for this hub. Update the Android app.</string>
-    <string name="agents_hub_notice_hub_too_old">The hub is out of date; some features won\'t work</string>
-    <string name="agents_hub_notice_updating">Hub updating: %1$s</string>
-    <string name="agents_hub_notice_auto_on">The hub updates itself when idle</string>
-    <string name="agents_hub_notice_auto_paused">Auto-update paused for hub %1$s: some apps need an update</string>
-    <string name="agents_hub_notice_available">Hub %1$s is available</string>
-    <string name="agents_hub_notice_new_image">New hub image %1$s</string>
+    <string name="agents_hub_notice_app_too_old">This app is too old for this Persona server. Update the Android app.</string>
+    <string name="agents_hub_notice_hub_too_old">The Persona server is out of date; some features won\'t work</string>
+    <string name="agents_hub_notice_updating">Persona server updating: %1$s</string>
+    <string name="agents_hub_notice_auto_on">The Persona server updates itself when idle</string>
+    <string name="agents_hub_notice_auto_paused">Auto-update paused for Persona server %1$s: some apps need an update</string>
+    <string name="agents_hub_notice_available">Persona server %1$s is available</string>
+    <string name="agents_hub_notice_new_image">New Persona server image %1$s</string>
     <string name="agents_dialog_delete">Delete</string>
     <string name="agents_dialog_rename_space">Rename space</string>
     <string name="agents_dialog_rename_space_text">This also renames the workspace in %1$s.</string>
@@ -301,7 +301,7 @@
     <string name="agents_space_unmute">Unmute space</string>
     <string name="agents_space_mute">Mute space</string>
     <string name="agents_connection_settings">Connection settings</string>
-    <string name="agents_new_session_offline">Connect to the hub to start a new session.</string>
+    <string name="agents_new_session_offline">Connect to the Persona server to start a new session.</string>
     <string name="agents_space">Space</string>
     <string name="agents_space_empty">No agents running in this space</string>
     <string name="agents_space_empty_hint">Go back to the list to see other sessions.</string>
@@ -326,7 +326,7 @@
     <string name="agents_new_offline">Offline</string>
     <string name="agents_new_space_offline">This machine is offline. Connect it to open a new tab.</string>
     <string name="agents_new_machine">Machine</string>
-    <string name="agents_new_no_online">No machines online. Connect one to the hub first.</string>
+    <string name="agents_new_no_online">No machines online. Connect one to the Persona server first.</string>
     <string name="agents_new_prefill_offline">“%1$s” is offline, so another one is picked; switch back once it connects</string>
     <string name="agents_new_reload">Reload options</string>
     <string name="agents_new_agent_type">Agent type</string>
@@ -356,7 +356,7 @@
     <string name="agents_new_not_configured">Not configured</string>
     <string name="agents_new_summary_separator">, </string>
     <string name="agents_new_launcher_missing">%1$s\nThis machine doesn\'t have this launcher. Pick one.</string>
-    <string name="agents_new_offline_footer">Connect to the hub to start or check</string>
+    <string name="agents_new_offline_footer">Connect to the Persona server to start or check</string>
     <string name="agents_new_use_directory">Use this directory</string>
     <string name="agents_new_retry_check">Check result again</string>
     <string name="agents_new_start">Start chat</string>

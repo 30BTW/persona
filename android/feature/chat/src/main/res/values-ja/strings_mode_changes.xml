@@ -19,6 +19,6 @@
     <string name="chat_mode_change_why_not_stopped">元のプロセスが終了しませんでした</string>
     <string name="chat_mode_change_why_start_failed">新しいプロセスが起動せず、セッションは元のモードのまま続いています</string>
     <string name="chat_mode_change_why_stopped">新しいプロセスが起動せず、セッションは停止しました</string>
-    <string name="chat_mode_change_by_hub">ハブ</string>
+    <string name="chat_mode_change_by_hub">Persona サーバー</string>
     <string name="chat_mode_change_by_unknown">デバイス</string>
 </resources>

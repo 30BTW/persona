@@ -148,7 +148,7 @@ class ChatQueueStripDeliverNowTest {
         session = waiting
         rule.waitForIdle()
         rule.onAllNodesWithTag("queue-deliver-now").assertCountEquals(1)
-        rule.onNodeWithText("立即送达").assertExists()
+        rule.onNodeWithText("立即投递").assertExists()
     }
 
     @Test fun showsDistinctNotesForQuietAndDeferredRelaysGuardsDoubleSubmitAndKeepsRowsUntilHubRefresh() {

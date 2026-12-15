@@ -54,13 +54,13 @@
     <string name="files_edit_read_only">This can’t be changed from your phone. Only files in the home folder can (except ~/.persona and ~/Library).</string>
     <string name="files_edit_exists">“%1$s” already exists there</string>
     <string name="files_edit_gone">It isn’t there anymore. Refresh the folder to see what’s there now.</string>
-    <string name="files_edit_hub_too_old">The hub is too old to change files. Update the hub and try again.</string>
+    <string name="files_edit_hub_too_old">The Persona server is too old to change files. Update the Persona server and try again.</string>
     <string name="files_edit_unavailable">The service couldn’t complete this request. Try again later. (HTTP %1$d)</string>
     <string name="files_edit_request">%1$s (request %2$s)</string>
     <string name="files_retry">Retry</string>
     <string name="files_error_connection">Check your connection and try again.</string>
     <string name="files_error_pairing">Pairing has expired. Scan the code again.</string>
-    <string name="files_error_unreachable">Can\'t reach the hub. Check your connection and try again.</string>
+    <string name="files_error_unreachable">Can\'t reach the Persona server. Check your connection and try again.</string>
     <string name="files_error_rate_limited">Too many requests. Try again in a moment.</string>
     <string name="files_share">Share</string>
     <string name="files_share_failed">This file can\'t be shared</string>
@@ -714,7 +714,7 @@
     <string name="files_git_pr_read_failed">Couldn’t check pull request status</string>
     <string name="files_git_write_read_only_title">Full device permission required</string>
     <string name="files_git_write_read_only_detail">This device does not have full access to make Git changes on the computer.</string>
-    <string name="files_git_write_hub_unsupported_title">Hub update required</string>
+    <string name="files_git_write_hub_unsupported_title">Persona server update required</string>
     <string name="files_git_write_hub_unsupported_detail">This Persona server does not support Git write operations yet.</string>
     <string name="files_git_write_node_outdated_title">Computer update required</string>
     <string name="files_git_write_node_outdated_detail">Update Persona on this computer to use Git write operations.</string>

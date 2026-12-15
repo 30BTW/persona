@@ -169,7 +169,7 @@
     <string name="chat_agent_share_omission_delegation_brief">派生会話冒頭の内部委任指示</string>
     <string name="chat_agent_share_omission_incomplete_or_unclosed">途中で切れた、または閉じていない内容</string>
     <string name="chat_agent_share_omission_other">共有できないその他の内容</string>
-    <string name="chat_agent_share_work">作業の詳細</string>
+    <string name="chat_agent_share_work">作業内容</string>
     <string name="chat_agent_share_agent_work">子タスクの報告</string>
     <string name="chat_agent_share_arguments">引数</string>
     <string name="chat_agent_share_results">結果</string>

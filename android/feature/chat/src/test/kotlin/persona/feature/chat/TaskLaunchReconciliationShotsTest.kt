@@ -76,12 +76,12 @@ class TaskLaunchReconciliationShotsTest {
                 }
             }
             rule.mainClock.advanceTimeBy(500)
-            rule.onNodeWithText("正在开 Agent", useUnmergedTree = true).assertExists()
+            rule.onNodeWithText("正在启动 Agent", useUnmergedTree = true).assertExists()
             // A late successful ACK arrives while the detail remains open.
             rule.runOnIdle { api.task = task; store.reloadTodos() }
             rule.mainClock.advanceTimeBy(500)
             rule.onNodeWithText("打开对话", useUnmergedTree = true).assertExists()
-            rule.onAllNodesWithText("正在开 Agent", useUnmergedTree = true).assertCountEquals(0)
+            rule.onAllNodesWithText("正在启动 Agent", useUnmergedTree = true).assertCountEquals(0)
             capture("bound-outside-window", style, dark)
             rule.onNodeWithText("打开对话", useUnmergedTree = true).performClick()
             rule.runOnIdle { assertEquals(key, opened); sheet.value = TaskSheet.Task("task") }

@@ -379,7 +379,7 @@ class FilePermissionsFindTerminalUiTest {
         }
         rule.onNodeWithContentDescription("预览选项").performClick()
         rule.waitForIdle()
-        rule.onAllNodes(hasText("在文件中显示") and hasClickAction()).onLast().performClick()
+        rule.onAllNodes(hasText("在文件面板中显示") and hasClickAction()).onLast().performClick()
         rule.waitUntil(5_000) {
             runCatching { rule.onNodeWithTag("files-row-highlighted-deploy.sh").fetchSemanticsNode() }.isSuccess
         }

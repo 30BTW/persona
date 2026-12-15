@@ -6,7 +6,7 @@
     <string name="agents_todo_calendar_day_level_single">单日</string>
     <string name="agents_todo_calendar_day_level_multi">多日</string>
     <string name="agents_todo_calendar_day_level_menu">日视图样式</string>
-    <string name="agents_todo_calendar_month_style_stacked">堆叠</string>
+    <string name="agents_todo_calendar_month_style_stacked">叠放</string>
     <string name="agents_todo_calendar_month_style_compact">紧凑</string>
     <string name="agents_todo_calendar_month_style_list">列表</string>
     <string name="agents_todo_calendar_month_style_menu">月视图样式</string>

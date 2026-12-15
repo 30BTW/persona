@@ -133,18 +133,18 @@ class AgentsListInfoTest {
     @Test fun anotherAgentsCardSaysWhoAsks() {
         val claude = Interaction("ix", kind = "permission", toolName = "Bash")
         assertEquals("在等你批准", claude.cardTitle(res))
-        assertEquals("Codex 在等你批准", claude.copy(agent = "codex").cardTitle(res))
+        assertEquals("Codex 等待你批准", claude.copy(agent = "codex").cardTitle(res))
         assertEquals("在等你批准", claude.copy(toolName = "mcp__persona__mail_send").cardTitle(res))
-        assertEquals("DSH 在问你", claude.copy(kind = "question", agent = "dsh", agentLabelHint = "DSH").cardTitle(res))
-        assertEquals("Persona 在问你", claude.copy(kind = "question").cardTitle(res))
+        assertEquals("DSH 向你提问", claude.copy(kind = "question", agent = "dsh", agentLabelHint = "DSH").cardTitle(res))
+        assertEquals("Persona 向你提问", claude.copy(kind = "question").cardTitle(res))
         assertEquals("Claude 在问你", claude.copy(kind = "question", agent = "claude").cardTitle(res))
     }
 
     /** #8143: a Paseo provider's card names the provider; one naming only the engine (an older node's) names no one. */
     @Test fun aPaseoCardNamesItsProviderNeverTheEngine() {
         val grok = Interaction("ix", kind = "permission", toolName = "Bash", agent = "paseo", agentLabelHint = "Grok")
-        assertEquals("Grok 在等你批准", grok.cardTitle(res))
-        assertEquals("Grok 在问你", grok.copy(kind = "question").cardTitle(res))
+        assertEquals("Grok 等待你批准", grok.cardTitle(res))
+        assertEquals("Grok 向你提问", grok.copy(kind = "question").cardTitle(res))
         val engine = grok.copy(agentLabelHint = "Paseo")
         assertEquals("在等你批准", engine.cardTitle(res))
         assertEquals("在问你", engine.copy(kind = "question").cardTitle(res))

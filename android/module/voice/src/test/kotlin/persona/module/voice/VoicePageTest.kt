@@ -76,14 +76,14 @@ class VoicePageTest {
         val page = page()
         page.begin()
         advanceUntilIdle()
-        assertEquals(VoiceSetup.Failed("hub 没有给出结果：upstream"), page.state.value.setup)
+        assertEquals(VoiceSetup.Failed("Persona 服务器没有给出结果：upstream"), page.state.value.setup)
         assertTrue(extensions.sockets.isEmpty())
 
         extensions.choiceError = null
         extensions.modelsError = HubFailure(HubError.Timeout)
         page.begin()
         advanceUntilIdle()
-        assertEquals(VoiceSetup.Failed("连不上 hub，连上后点重试。"), page.state.value.setup)
+        assertEquals(VoiceSetup.Failed("连不上 Persona 服务器，连上后点重试。"), page.state.value.setup)
 
         extensions.modelsError = null
         page.begin()
@@ -130,7 +130,7 @@ class VoicePageTest {
         val page = page()
         page.begin()
         advanceUntilIdle()
-        assertEquals("连不上 hub", page.state.value.voicesError)
+        assertEquals("连不上 Persona 服务器", page.state.value.voicesError)
         extensions.extension.onOpen()
         assertEquals("""{"type":"start","model":"deep","voice":"soft"}""", extensions.socket.texts.single())
         assertEquals("深", page.state.value.subtitle)

@@ -257,11 +257,11 @@ class ChatQueueStripTest {
         rule.onNodeWithContentDescription("第 3 条：来自「早报」：会议纪要整理好了，要不要发给参会的人？").assertExists()
         rule.onNodeWithContentDescription("第 3 条", substring = true).performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("拷贝").assertIsEnabled()
+        rule.onNodeWithText("复制").assertIsEnabled()
         rule.onNodeWithText("撤回编辑").assertDoesNotExist()
         rule.onNodeWithText("删除").assertDoesNotExist()
         rule.onNodeWithText("上移").assertDoesNotExist()
-        rule.onNodeWithText("拷贝").performClick()
+        rule.onNodeWithText("复制").performClick()
         rule.waitForIdle()
         // The user's second is the last that moves: down stops there, up re-queues only the user's own.
         rule.onNodeWithContentDescription("第 2 条：再查一下航班").performClick()
@@ -322,7 +322,7 @@ class ChatQueueStripTest {
             rule.onNodeWithContentDescription("第 3 条", substring = true).performClick()
             rule.waitForIdle()
             rule.onNodeWithText("撤回编辑").assertDoesNotExist()
-            rule.onNodeWithText("拷贝").performClick()
+            rule.onNodeWithText("复制").performClick()
             rule.waitForIdle()
             rule.onNodeWithContentDescription("第 2 条：再查一下航班").performClick()
             rule.onNodeWithText("下移").assertIsNotEnabled()
@@ -352,7 +352,7 @@ class ChatQueueStripTest {
         rule.onAllNodesWithContentDescription("还有 1 条别的对话在排队").assertCountEquals(0)
         rule.onNodeWithContentDescription("第 1 条：来自「早报」", substring = true).assertExists().performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("拷贝").assertIsEnabled()
+        rule.onNodeWithText("复制").assertIsEnabled()
         rule.onNodeWithText("撤回编辑").assertDoesNotExist()
         rule.onNodeWithText("删除").assertDoesNotExist()
     }
@@ -746,7 +746,7 @@ class ChatQueueStripTest {
         rule.onNodeWithContentDescription("第 1 条：帮我看下这个问题。上下文 · Antigravity").performClick()
         rule.waitForIdle()
         rule.onAllNodesWithText("-context", substring = true).assertCountEquals(0)
-        rule.onNodeWithText("拷贝").performClick()
+        rule.onNodeWithText("复制").performClick()
         rule.waitForIdle()
         assertEquals("帮我看下这个问题", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
 
@@ -765,7 +765,7 @@ class ChatQueueStripTest {
         rule.waitForIdle()
         rule.onNodeWithContentDescription("第 2 条：上下文 · 设计文档").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("拷贝").performClick()
+        rule.onNodeWithText("复制").performClick()
         rule.waitForIdle()
         assertEquals("Canonical quoted body", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
 
@@ -785,7 +785,7 @@ class ChatQueueStripTest {
         rule.onAllNodesWithText("-context", substring = true).assertCountEquals(0)
         rule.onNodeWithContentDescription("第 3 条：来自「早报」：会议纪要已整理").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("拷贝").performClick()
+        rule.onNodeWithText("复制").performClick()
         rule.waitForIdle()
         assertEquals("来自「早报」：会议纪要已整理", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
     }
@@ -1010,9 +1010,9 @@ class ChatQueueStripTest {
         rule.onAllNodesWithText("立即发送").assertCountEquals(0)
         rule.onNodeWithContentDescription("第 1 条：来自「早报」：备忘 1。随下一轮消息送达").assertExists().performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("拷贝").assertIsEnabled()
+        rule.onNodeWithText("复制").assertIsEnabled()
         rule.onNodeWithText("撤回编辑").assertDoesNotExist()
-        rule.onNodeWithText("拷贝").performClick()
+        rule.onNodeWithText("复制").performClick()
         rule.waitForIdle()
 
         // Once completeRow clears the queue, the strip disappears completely with no ghost rows left behind.
@@ -1059,7 +1059,7 @@ class ChatQueueStripTest {
         // Tapping a flattened relayed row opens the copy-only action sheet.
         rule.onNodeWithContentDescription("第 1 条：来自「早报 1」：汇总 1。随下一轮消息送达").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("拷贝").assertIsEnabled()
+        rule.onNodeWithText("复制").assertIsEnabled()
         rule.onNodeWithText("撤回编辑").assertDoesNotExist()
         rule.onNodeWithText("删除").assertDoesNotExist()
     }

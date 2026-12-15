@@ -18,10 +18,10 @@
     <string name="spacepro_scan_qr_button">ヘッドセットカメラでQRスキャン</string>
     <string name="spacepro_connect_link_button">ペアリングリンクで接続</string>
     <string name="spacepro_demo_badge">デモモード</string>
-    <string name="spacepro_demo_banner">デモモードで動作中です。ハブのマシンに接続するまで操作はローカルに留まります。</string>
+    <string name="spacepro_demo_banner">デモモードで動作中です。Persona サーバーのマシンに接続するまで操作はローカルに留まります。</string>
     <string name="spacepro_exit_demo">デモを終了</string>
-    <string name="spacepro_live_badge">ハブ接続中</string>
-    <string name="spacepro_offline_badge">停止中</string>
+    <string name="spacepro_live_badge">Persona サーバー接続中</string>
+    <string name="spacepro_offline_badge">オフライン</string>
     <string name="spacepro_connecting_badge">接続中</string>
     <string name="spacepro_connection_app_too_old">アプリの更新が必要</string>
     <string name="spacepro_connection_hub_too_old">サーバーの更新が必要</string>
@@ -53,7 +53,7 @@
     <string name="spacepro_open_remote_screen">リモート画面</string>
 
     <string name="spacepro_needs_you_capsule">要対応・%1$d</string>
-    <string name="spacepro_needs_you_caught_up">対応待ちなし</string>
+    <string name="spacepro_needs_you_caught_up">すべて完了</string>
     <string name="spacepro_review_next">次を確認</string>
     <string name="spacepro_approve">承認</string>
     <string name="spacepro_allow">許可</string>
@@ -68,7 +68,7 @@
     <string name="spacepro_request_kind_screen">ターミナル確認</string>
     <string name="spacepro_request_kind_other">リクエスト</string>
     <string name="spacepro_plan_mark_read">プラン全文を確認済みにする</string>
-    <string name="spacepro_plan_read_ready">プラン確認済み</string>
+    <string name="spacepro_plan_read_ready">確認済み</string>
     <string name="spacepro_quick_chip_allow_once">今回のみ許可</string>
     <string name="spacepro_quick_chip_summarize_diff">先に差分を要約</string>
     <string name="spacepro_quick_chip_run_tests">テスト後に続行</string>
@@ -81,11 +81,11 @@
     <string name="spacepro_terminal_send_hint">コマンドまたはキー入力…</string>
 
     <string name="spacepro_remote_screen_title">リモート画面・%1$s</string>
-    <string name="spacepro_remote_screen_view_only">閲覧のみ</string>
+    <string name="spacepro_remote_screen_view_only">表示のみ</string>
     <string name="spacepro_remote_screen_control">操作を有効化</string>
     <string name="spacepro_remote_screen_reconnect">再接続</string>
-    <string name="spacepro_remote_screen_demo_note">デモモードのフローティング空間ディスプレイプレビューです。ハブとペアリングすると、コンピューターの画面をライブで表示できます。</string>
-    <string name="spacepro_remote_screen_pin_failed">ペアリング済みハブのTLS証明書フィンガープリントを検証できなかったため、接続をブロックしました。</string>
+    <string name="spacepro_remote_screen_demo_note">デモモードのフローティング空間ディスプレイプレビューです。Persona サーバーとペアリングすると、コンピューターの画面をライブで表示できます。</string>
+    <string name="spacepro_remote_screen_pin_failed">ペアリング済み Persona サーバーのTLS証明書フィンガープリントを検証できなかったため、接続をブロックしました。</string>
     <string name="spacepro_held">送信待機中</string>
     <string name="spacepro_remote_screen_empty">オンラインのコンピューターを選択すると空間リモート画面が開きます。</string>
 
@@ -97,7 +97,7 @@
     <string name="spacepro_voice_prompt_summary">作業中のエージェントの進捗をまとめてください</string>
 
     <string name="spacepro_qr_scan_title">ペアリングQRコードをスキャン</string>
-    <string name="spacepro_qr_scan_hint">ハブのマシンに表示されたQRコードにヘッドセットのカメラを向けてください。マクロオートフォーカスが自動で合います。</string>
+    <string name="spacepro_qr_scan_hint">Persona サーバーのマシンに表示されたQRコードにヘッドセットのカメラを向けてください。マクロオートフォーカスが自動で合います。</string>
     <string name="spacepro_qr_enter_manually">手動でリンクを入力</string>
     <string name="spacepro_qr_camera_unavailable">このデバイスではカメラプレビューを利用できません。ローカル自動検出またはペアリングリンク入力をご利用ください。</string>
 
@@ -109,16 +109,16 @@
     <string name="spacepro_settings_pair_link_label">ペアリングリンクまたは HTTPS アドレス（ADB 接続は http://127.0.0.1 も可）</string>
     <string name="spacepro_settings_pair_link_placeholder">ペアリングリンクまたは https://hub.example.com</string>
     <string name="spacepro_settings_pair_token_label">デバイストークン（完全なリンクの場合は不要）</string>
-    <string name="spacepro_settings_pair_connect">ハブに接続</string>
-    <string name="spacepro_settings_disconnect">ハブを切断</string>
+    <string name="spacepro_settings_pair_connect">Persona サーバーに接続</string>
+    <string name="spacepro_settings_disconnect">Persona サーバーを切断</string>
     <string name="spacepro_settings_connected_to">%1$sに接続済み</string>
-    <string name="spacepro_settings_not_connected">ハブのマシンに未接続</string>
-    <string name="spacepro_settings_pair_invalid">有効なpersona://pairリンク、またはHTTPSハブURLとトークンを入力してください。</string>
-    <string name="spacepro_settings_pair_failed">ハブに接続できませんでした：%1$s</string>
-    <string name="spacepro_settings_replace_hub_title">受信したペアリングリンクで現在のハブ接続を置き換えますか？</string>
-    <string name="spacepro_settings_replace_hub_confirm">ハブを置き換える</string>
+    <string name="spacepro_settings_not_connected">Persona サーバーのマシンに未接続</string>
+    <string name="spacepro_settings_pair_invalid">有効なpersona://pairリンク、またはHTTPSの Persona サーバーURLとトークンを入力してください。</string>
+    <string name="spacepro_settings_pair_failed">Persona サーバーに接続できませんでした：%1$s</string>
+    <string name="spacepro_settings_replace_hub_title">受信したペアリングリンクで現在の Persona サーバー接続を置き換えますか？</string>
+    <string name="spacepro_settings_replace_hub_confirm">Persona サーバーを置き換える</string>
     <string name="spacepro_settings_replace_hub_cancel">現在の接続を維持</string>
-    <string name="spacepro_settings_hooks_desc">PICO OS 6 のインテント、システムQRスキャナー、空間ウィンドウから Persona の画面を開く入口です。デモを開くとハブとの接続が切れ、未送信のメッセージと写真は消去されます。後で接続し直せます。</string>
+    <string name="spacepro_settings_hooks_desc">PICO OS 6 のインテント、システムQRスキャナー、空間ウィンドウから Persona の画面を開く入口です。デモを開くと Persona サーバーとの接続が切れ、未送信のメッセージと写真は消去されます。後で接続し直せます。</string>
     <string name="spacepro_settings_hooks_launch_qr">PICOシステムQRを開く</string>
     <string name="spacepro_settings_hooks_voice_orb">空間ボイスオーブを開く</string>
     <string name="spacepro_settings_hooks_contract_title">エントリー機能（インテント操作と App Functions）</string>
@@ -136,14 +136,14 @@
     <string name="spacepro_nav_usage">トークン使用量</string>
     <string name="spacepro_nav_machines_files">マシンとファイル</string>
     <string name="spacepro_nav_extensions">拡張機能</string>
-    <string name="spacepro_nav_full_settings">ハブ詳細設定</string>
+    <string name="spacepro_nav_full_settings">Persona サーバー詳細設定</string>
 
-    <string name="spacepro_connecting_mac_hub_title">Mac ハブに接続中…</string>
+    <string name="spacepro_connecting_mac_hub_title">Mac の Persona サーバーに接続中…</string>
     <string name="spacepro_connecting_mac_hub_subtitle">安全なペアリングを完了し、アシスタントとライブエージェントを同期しています。</string>
     <string name="spacepro_local_hub_detected_title">パソコンが見つかりました</string>
-    <string name="spacepro_local_hub_detected_subtitle">ローカル接続で Mac の Persona ハブを検出しました。ワンピンチでアシスタントとリアルタイムセッションを同期します。</string>
+    <string name="spacepro_local_hub_detected_subtitle">ローカル接続で Mac の Persona サーバーを検出しました。ワンピンチでアシスタントとリアルタイムセッションを同期します。</string>
     <string name="spacepro_connect_mac_hub">接続</string>
-    <string name="spacepro_checking_local_hub">Mac ハブを検索中…</string>
+    <string name="spacepro_checking_local_hub">Mac の Persona サーバーを検索中…</string>
     <string name="spacepro_retry_discovery">再検索</string>
     <string name="spacepro_password_login_button">パスワードでサインイン</string>
     <string name="spacepro_other_connect_ways">その他の接続方法</string>
@@ -162,11 +162,11 @@
     <string name="spacepro_web_back">戻る</string>
     <string name="spacepro_web_reload">再読み込み</string>
     <string name="spacepro_web_loading">ライブ画面を読み込み中…</string>
-    <string name="spacepro_web_offline_title">Mac ハブに接続してください</string>
-    <string name="spacepro_web_offline_desc">このワークスペースはペアリング済みの Persona ハブからメインブランチと同等の機能をリアルタイム表示します。</string>
+    <string name="spacepro_web_offline_title">Mac の Persona サーバーに接続してください</string>
+    <string name="spacepro_web_offline_desc">このワークスペースはペアリング済みの Persona サーバーからメインブランチと同等の機能をリアルタイム表示します。</string>
     <string name="spacepro_web_token_today">今日</string>
     <string name="spacepro_web_token_7d">7日間</string>
-    <string name="spacepro_web_token_30d">30日間</string>
+    <string name="spacepro_web_token_30d">30日</string>
     <string name="spacepro_web_open_full_hub">フルWeb画面を開く</string>
 
     <string name="spacepro_voice_orb_listening_title">聞き取り中…</string>
@@ -182,25 +182,25 @@
     <string name="spacepro_voice_orb_aec_active">エコーキャンセル有効</string>
     <string name="spacepro_voice_orb_mic_live">マイク入力中・%1$d%%</string>
     <string name="spacepro_voice_button_desc">空間ボイスオーブを開く</string>
-    <string name="spacepro_settings_hub_full">ハブ設定</string>
+    <string name="spacepro_settings_hub_full">Persona サーバー設定</string>
     <string name="spacepro_new_agent_session">新規セッション</string>
     <string name="spacepro_quick_start_prompt">ワンピンチで Mac 上にライブエージェントを起動</string>
     <string name="spacepro_starting_agent_session">セッションを起動中…</string>
 
-    <string name="spacepro_pair_error_https_required">パスワードサインインには HTTPS のハブアドレスが必要です。</string>
-    <string name="spacepro_pair_error_invalid_endpoint">ハブから無効なアドレスが返されました。ペアリングリンクを確認してください。</string>
+    <string name="spacepro_pair_error_https_required">パスワードサインインには HTTPS の Persona サーバーアドレスが必要です。</string>
+    <string name="spacepro_pair_error_invalid_endpoint">Persona サーバーから無効なアドレスが返されました。ペアリングリンクを確認してください。</string>
     <string name="spacepro_pair_error_storage_unavailable">デバイスの安全なストレージを利用できません。ロック解除後に再試行してください。</string>
     <string name="spacepro_pair_error_password_in_progress">パスワードサインインがすでに進行中です。</string>
-    <string name="spacepro_pair_error_password_unavailable">このハブでは現在パスワードサインインを利用できません。</string>
-    <string name="spacepro_pair_error_password_disabled">このハブではパスワードサインインが無効です。QRまたはリンクを使用してください。</string>
+    <string name="spacepro_pair_error_password_unavailable">この Persona サーバーでは現在パスワードサインインを利用できません。</string>
+    <string name="spacepro_pair_error_password_disabled">この Persona サーバーではパスワードサインインが無効です。QRまたはリンクを使用してください。</string>
     <string name="spacepro_pair_error_password_invalid_code">サインイン認証に失敗しました。もう一度やり直してください。</string>
     <string name="spacepro_pair_error_password_expired">サインインの有効期限が切れました。もう一度お試しください。</string>
-    <string name="spacepro_pair_error_password_cert">サインイン中にハブのTLS証明書を検証できませんでした。</string>
-    <string name="spacepro_pair_error_password_protocol">ハブから予期しないサインイン応答を受信しました。再試行してください。</string>
+    <string name="spacepro_pair_error_password_cert">サインイン中に Persona サーバーのTLS証明書を検証できませんでした。</string>
+    <string name="spacepro_pair_error_password_protocol">Persona サーバーから予期しないサインイン応答を受信しました。再試行してください。</string>
     <string name="spacepro_pair_error_password_failed">パスワードサインインを完了できませんでした。再試行してください。</string>
-    <string name="spacepro_pair_error_unreachable">ハブに到達できませんでした。Mac ハブと接続を確認してください。</string>
-    <string name="spacepro_pair_error_timeout">ハブへの接続がタイムアウトしました。もう一度お試しください。</string>
-    <string name="spacepro_pair_error_tls">ハブとのTLSハンドシェイクに失敗しました。ペアリングリンクを確認してください。</string>
+    <string name="spacepro_pair_error_unreachable">Persona サーバーに到達できませんでした。Mac の Persona サーバーと接続を確認してください。</string>
+    <string name="spacepro_pair_error_timeout">Persona サーバーへの接続がタイムアウトしました。もう一度お試しください。</string>
+    <string name="spacepro_pair_error_tls">Persona サーバーとのTLSハンドシェイクに失敗しました。ペアリングリンクを確認してください。</string>
     <string name="spacepro_pair_error_unauthorized">ペアリングトークンが無効または期限切れです。新しいリンクを作成してください。</string>
 
     <string name="spacepro_voice_error_permission_required">ボイスオーブを使うにはマイクの許可が必要です。</string>
@@ -221,36 +221,36 @@
     <string name="spacepro_err_core_api_failed">モデルリクエストに失敗しました。</string>
     <string name="spacepro_err_core_request_expired">期限切れです。ターミナルで対応してください。</string>
 
-    <string name="spacepro_err_hub_connection_refused">Hub に接続できません。サービス起動と接続経路を確認してください。</string>
-    <string name="spacepro_err_hub_address_not_found">Hub アドレスを解決できません。ホスト名とネットワークを確認してください。</string>
-    <string name="spacepro_err_hub_unreachable">Hub へのネットワーク経路に到達できません。接続を確認してください。</string>
-    <string name="spacepro_err_hub_timeout">Hub への接続がタイムアウトしました。しばらくしてから再試行してください。</string>
-    <string name="spacepro_err_hub_certificate_mismatch">Hub の TLS 証明書が一致しません。再ペアリングしてください。</string>
+    <string name="spacepro_err_hub_connection_refused">Persona サーバーに接続できません。サービス起動と接続経路を確認してください。</string>
+    <string name="spacepro_err_hub_address_not_found">Persona サーバーアドレスを解決できません。ホスト名とネットワークを確認してください。</string>
+    <string name="spacepro_err_hub_unreachable">Persona サーバーへのネットワーク経路に到達できません。接続を確認してください。</string>
+    <string name="spacepro_err_hub_timeout">Persona サーバーへの接続がタイムアウトしました。しばらくしてから再試行してください。</string>
+    <string name="spacepro_err_hub_certificate_mismatch">Persona サーバーの TLS 証明書が一致しません。再ペアリングしてください。</string>
     <string name="spacepro_err_hub_pairing_expired">ペアリング認証の有効期限が切れました。再ペアリングしてください。</string>
-    <string name="spacepro_err_hub_hub_mismatch">接続先が別の Hub です。再ペアリングしてください。</string>
-    <string name="spacepro_err_hub_tls_required">この Hub には HTTPS 接続が必要です。</string>
-    <string name="spacepro_err_hub_incompatible">Hub とアプリのバージョンに互換性がありません。更新して再試行してください。</string>
+    <string name="spacepro_err_hub_hub_mismatch">接続先が別の Persona サーバーです。再ペアリングしてください。</string>
+    <string name="spacepro_err_hub_tls_required">この Persona サーバーには HTTPS 接続が必要です。</string>
+    <string name="spacepro_err_hub_incompatible">Persona サーバーとアプリのバージョンに互換性がありません。更新して再試行してください。</string>
     <string name="spacepro_err_hub_local_network_permission">ローカルネットワークへのアクセス権限が必要です。</string>
     <string name="spacepro_err_hub_no_network">ネットワークに接続されていません。Wi-Fi を確認してください。</string>
     <string name="spacepro_err_hub_rate_limited">リクエストが多すぎます。しばらくしてから再試行してください。</string>
-    <string name="spacepro_err_hub_access_rejected">Hub のアクセス認証に失敗しました。再認証してください。</string>
-    <string name="spacepro_err_hub_server">Hub 側でエラーが発生しました。しばらくしてから再試行してください。</string>
-    <string name="spacepro_err_hub_protocol">Hub の応答を処理できませんでした。再試行してください。</string>
+    <string name="spacepro_err_hub_access_rejected">Persona サーバーのアクセス認証に失敗しました。再認証してください。</string>
+    <string name="spacepro_err_hub_server">Persona サーバー側でエラーが発生しました。しばらくしてから再試行してください。</string>
+    <string name="spacepro_err_hub_protocol">Persona サーバーの応答を処理できませんでした。再試行してください。</string>
     <string name="spacepro_err_hub_transport">通信を完了できませんでした。ネットワークを確認して再試行してください。</string>
     <string name="spacepro_detached_window_unbound">このウィンドウはエージェントとの関連付けを失いました。エージェント一覧から開き直してください。</string>
-    <string name="spacepro_remote_screen_waiting_machine">このコンピューターがハブに接続されるのを待っています…</string>
+    <string name="spacepro_remote_screen_waiting_machine">このコンピューターが Persona サーバーに接続されるのを待っています…</string>
     <string name="spacepro_terminal_size_hint">%1$d × %2$d · 出力をタップすると外付けキーボードで入力できます</string>
     <string name="spacepro_terminal_keyboard_hint">キーボードで入力</string>
     <string name="spacepro_voice_orb_partial_hint">聞いています…お話しください</string>
     <string name="spacepro_voice_orb_unavailable">このヘッドセットでは音声認識を利用できません。クイック操作をご利用ください。</string>
     <string name="spacepro_voice_orb_permission_denied">Persona と話すにはマイクへのアクセスが必要です。</string>
     <string name="spacepro_voice_orb_error">聞き取れませんでした。もう一度お試しください。</string>
-    <string name="spacepro_voice_orb_not_connected">先にハブに接続してから、もう一度お試しください。</string>
-    <string name="spacepro_remote_screen_unknown_machine">このコンピューターはこのハブにありません。コンピューター一覧からリモート画面を開いてください。</string>
+    <string name="spacepro_voice_orb_not_connected">先に Persona サーバーに接続してから、もう一度お試しください。</string>
+    <string name="spacepro_remote_screen_unknown_machine">このコンピューターはこの Persona サーバーにありません。コンピューター一覧からリモート画面を開いてください。</string>
     <string name="spacepro_remote_screen_type">このコンピューターに入力</string>
     <string name="spacepro_remote_screen_type_hint">文字を入力して Enter</string>
     <string name="spacepro_remote_screen_send">送信</string>
-    <string name="spacepro_remote_screen_hub_too_old">ヘッドセットから入力するにはハブを更新してください</string>
+    <string name="spacepro_remote_screen_hub_too_old">ヘッドセットから入力するには Persona サーバーを更新してください</string>
     <string name="spacepro_remote_screen_type_not_ready">まだ接続中です。入力した文字は残っています。画面が表示されたらもう一度送信してください。</string>
     <string name="spacepro_remote_screen_keys_not_ready">まだ接続中です。画面が表示されたらもう一度お試しください。</string>
     <string name="spacepro_remote_screen_phase_connecting">接続中…</string>
@@ -272,11 +272,11 @@
     <string name="spacepro_photo_permission_denied">写真を撮るにはカメラへのアクセスが必要です。設定で許可するか、スマートフォンから送ってください。</string>
     <string name="spacepro_photo_capture_failed">写真を撮れませんでした。もう一度お試しください。</string>
     <string name="spacepro_photo_upload_offline">オフラインのため写真を送信できませんでした。オンラインに戻ったら「再試行」をタップしてください。</string>
-    <string name="spacepro_photo_offline">ハブに接続していません。オンラインに戻ってからもう一度お試しください。</string>
+    <string name="spacepro_photo_offline">Persona サーバーに接続していません。オンラインに戻ってからもう一度お試しください。</string>
     <string name="spacepro_photo_upload_too_large">写真が大きすぎて送信できません。</string>
-    <string name="spacepro_photo_upload_unsupported">写真を送るには、ハブまたはコンピューターのサービスを更新してください。</string>
+    <string name="spacepro_photo_upload_unsupported">写真を送るには、Persona サーバーまたはコンピューターのサービスを更新してください。</string>
     <string name="spacepro_photo_upload_failed">写真を送信できませんでした。もう一度お試しください。メッセージは保存されています。</string>
-    <string name="spacepro_photo_demo_unavailable">写真を送るにはハブへの接続が必要です。ハブのコンピューターとペアリングしてください。</string>
+    <string name="spacepro_photo_demo_unavailable">写真を送るには Persona サーバーへの接続が必要です。Persona サーバーのコンピューターとペアリングしてください。</string>
     <string name="spacepro_connect_computer">パソコンに接続</string>
     <string name="spacepro_computer_sessions">パソコンのセッション</string>
     <string name="spacepro_all_sessions">すべてのセッション</string>
@@ -306,9 +306,9 @@
     <string name="spacepro_overview_follow_none">フォローアップするものはありません</string>
     <string name="spacepro_overview_overdue">期限切れ</string>
     <string name="spacepro_overview_due_today">今日</string>
-    <string name="spacepro_overview_due_soon">%1$s 期限</string>
+    <string name="spacepro_overview_due_soon">期限 %1$s</string>
     <string name="spacepro_overview_waiting">待機中</string>
-    <string name="spacepro_overview_more_overdue">ほかに期限切れ %1$d 件</string>
+    <string name="spacepro_overview_more_overdue">期限切れがあと %1$d 件</string>
     <string name="spacepro_overview_computers">コンピューター</string>
     <string name="spacepro_overview_computers_count">%1$d/%2$d オンライン</string>
     <string name="spacepro_overview_computers_none">コンピューターはまだありません</string>
@@ -319,14 +319,14 @@
     <string name="spacepro_overview_tokens_today">今日</string>
     <string name="spacepro_overview_tokens_yesterday">昨日</string>
     <string name="spacepro_overview_needs_you">対応待ち</string>
-    <string name="spacepro_overview_needs_you_none">対応待ちはありません</string>
+    <string name="spacepro_overview_needs_you_none">対応が必要なタスクはありません</string>
     <string name="spacepro_overview_review">対応</string>
-    <string name="spacepro_overview_unpaired">ハブに接続すると概要が表示されます。</string>
+    <string name="spacepro_overview_unpaired">Persona サーバーに接続すると概要が表示されます。</string>
 
-    <string name="spacepro_voice_engine_hub">Hub音声認識</string>
+    <string name="spacepro_voice_engine_hub">Persona サーバー音声認識</string>
     <string name="spacepro_voice_engine_device">端末音声認識</string>
     <string name="spacepro_voice_engine_mic_only">収音中</string>
-    <string name="spacepro_voice_mic_only_ime_hint">文字起こしサービスが未設定です。Hub設定で音声入力を有効にするか、キーボード音声入力をご利用ください。</string>
+    <string name="spacepro_voice_mic_only_ime_hint">文字起こしサービスが未設定です。Persona サーバー設定で音声入力を有効にするか、キーボード音声入力をご利用ください。</string>
     <string name="spacepro_sidebar_show">サイドバー表示</string>
     <string name="spacepro_sidebar_hide">サイドバーを隠す</string>
     <string name="spacepro_appearance_title">外観</string>
@@ -372,7 +372,7 @@
     <string name="spacepro_todos_waiting">対応待ち</string>
     <string name="spacepro_todos_priority_high">優先度高</string>
     <string name="spacepro_todos_open_agent">エージェントを開く</string>
-    <string name="spacepro_machines_empty">このハブに接続されたコンピューターはまだありません。</string>
+    <string name="spacepro_machines_empty">この Persona サーバーに接続されたコンピューターはまだありません。</string>
     <string name="spacepro_machines_view_sessions">セッション</string>
     <string name="spacepro_machines_new_agent">新規エージェント</string>
     <string name="spacepro_machines_sessions_count">%1$d 件稼働中</string>

@@ -170,6 +170,6 @@ class TodoDecisionsShotsTest {
         assertEquals(listOf(listOf(asked.id, "现在合并发布 PR 吗？", "合并", "CI 全绿", "")), source.added)
         assertTrue("the form closed", rule.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty())
         assertTrue("listed", has("选了：合并"))
-        assertTrue("by hand", has("手动记的"))
+        assertTrue("by hand", has("手动记录"))
     }
 }

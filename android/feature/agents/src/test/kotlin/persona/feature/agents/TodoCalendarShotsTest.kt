@@ -224,7 +224,7 @@ class TodoCalendarShotsTest {
                 from.performTouchInput { up() }
                 rule.waitForIdle()
                 assertEquals(listOf("t5" to TodoDue.At(Instant.parse("2026-11-11T01:00:00Z"))), api.sent)
-                assertTrue("moved: no notice", has("已移到 11月11日周三 09:00"))
+                assertTrue("moved: no notice", has("已移动到 11月11日周三 09:00"))
                 if (scene == "moved") save("moved")
             }
         }

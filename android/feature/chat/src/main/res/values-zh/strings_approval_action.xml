@@ -39,12 +39,12 @@
     <string name="chat_approval_action_create_todo">创建待办</string>
     <string name="chat_approval_action_edit_todo">更新待办</string>
     <string name="chat_approval_action_delete_todo">删除待办</string>
-    <string name="chat_approval_action_calendar">更改日程</string>
-    <string name="chat_approval_action_calendar_delete">删除日程</string>
+    <string name="chat_approval_action_calendar">更改日历日程</string>
+    <string name="chat_approval_action_calendar_delete">删除日历日程</string>
     <string name="chat_approval_action_reminder">更改提醒</string>
-    <string name="chat_approval_action_move_mail">将邮件移至其他文件夹</string>
+    <string name="chat_approval_action_move_mail">将邮件移到另一个文件夹</string>
     <string name="chat_approval_action_transfer">在电脑之间传输文件</string>
-    <string name="chat_approval_action_unknown">执行影响待确认的操作</string>
+    <string name="chat_approval_action_unknown">执行需要核查影响的操作</string>
 
     <string name="chat_approval_impact_push">这会把代码推送到共享仓库，有访问权限的人可以看到。</string>
     <string name="chat_approval_impact_publish">这会发布更改，可能影响其他人。</string>

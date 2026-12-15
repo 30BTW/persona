@@ -12,7 +12,7 @@
     <string name="chat_accept_all_partial">已通过 %1$d 项 · 还有 %2$d 项需逐项查看</string>
     <string name="chat_accept_all_active">已通过 %1$d 项 · %2$d 项的 Agent 还在运行，需逐项通过</string>
     <string name="chat_accept_all_none">未能通过任务 · 还有 %1$d 项需逐项查看</string>
-    <string name="chat_accept_all_unsupported">“全部通过”需要升级 Hub，当前仍可逐条确认任务。</string>
+    <string name="chat_accept_all_unsupported">“全部通过”需要升级 Persona 服务器，当前仍可逐条确认任务。</string>
     <string name="chat_accept_all_failed">未能通过任务，请重试或逐条确认。</string>
     <string name="chat_accept_all_dismiss_feedback">关闭提示</string>
 </resources>

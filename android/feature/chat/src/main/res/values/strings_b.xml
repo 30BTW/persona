@@ -100,10 +100,10 @@
     <string name="chat_chrome_peers_empty_title">No other sessions</string>
     <string name="chat_chrome_peers_empty_text">This space has no other agents right now.</string>
     <string name="chat_chrome_connected">Connected</string>
-    <string name="chat_chrome_conn_cert">Check the hub\'s certificate, then scan the code to pair again.</string>
+    <string name="chat_chrome_conn_cert">Check the Persona server\'s certificate, then scan the code to pair again.</string>
     <string name="chat_chrome_conn_revoked">Scan the code to pair again.</string>
-    <string name="chat_chrome_conn_app_too_old">This app is too old for the hub. Update the Android app to reconnect.</string>
-    <string name="chat_chrome_conn_hub_too_old">The hub is too old for this app. Update the hub to reconnect.</string>
+    <string name="chat_chrome_conn_app_too_old">This app is too old for the Persona server. Update the Android app to reconnect.</string>
+    <string name="chat_chrome_conn_hub_too_old">The Persona server is too old for this app. Update the Persona server to reconnect.</string>
     <string name="chat_chrome_conn_local_network">Allow local network access in system settings.</string>
     <string name="chat_chrome_conn_other">The chat updates on its own once the connection is back. What you see may not be in sync yet.</string>
     <string name="chat_chrome_conn_details">Diagnostics</string>
@@ -387,7 +387,7 @@
     <string name="chat_modes_button">Mode</string>
     <string name="chat_modes_title">Chat mode</string>
     <string name="chat_modes_locked">This session\'s mode can\'t be changed on the phone</string>
-    <string name="chat_modes_offline">Connect to the hub to change the mode</string>
+    <string name="chat_modes_offline">Connect to the Persona server to change the mode</string>
     <string name="chat_modes_section_permissions">File permissions</string>
     <string name="chat_modes_section_effort">Thinking effort</string>
     <string name="chat_modes_section_model">Model</string>

@@ -126,7 +126,7 @@ class TodoListFilterShotsTest {
                 open(style = style, dark = dark)
                 // no summary line; the counts are the sections'
                 assertFalse("summary line", has("个未完成"))
-                assertTrue(has("等你处理") && has("工作中"))
+                assertTrue(has("等你回复") && has("进行中"))
                 rule.onNodeWithTag("todos-filter").assertExists()
                 save("after", style, dark)
             }
@@ -136,7 +136,7 @@ class TodoListFilterShotsTest {
                 rule.onNodeWithTag("todos-filter").performClick()
                 rule.waitForIdle()
                 // Show, each with how many it would show; Sort by
-                for (t in listOf("显示", "全部", "13 条", "无截止日期", "今天", "本月", "排序方式", "最近动过", "截止时间", "优先级")) assertTrue("menu: $t", has(t))
+                for (t in listOf("显示", "全部", "13 条", "无截止日期", "今天", "本月", "排序方式", "最近动过", "截止日期", "优先级")) assertTrue("menu: $t", has(t))
                 val page = rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap()
                 val menu = rule.onNode(isPopup()).captureToImage().asAndroidBitmap()
                 val p = rule.onNodeWithTag("shot").fetchSemanticsNode().positionOnScreen
@@ -156,7 +156,7 @@ class TodoListFilterShotsTest {
             }
             "due", "priority" -> {
                 open(style = style, dark = dark)
-                pick(if (scene == "due") "截止时间" else "优先级")
+                pick(if (scene == "due") "截止日期" else "优先级")
                 // Needs you, the first section: most recent first was 数据库 (12 min) then 选缓存 (30 min)
                 if (scene == "due") assertTrue("due: Needs you", top("数据库升级到 18") < top("选缓存方案"))
                 else assertTrue("priority: Needs you", top("选缓存方案") < top("数据库升级到 18"))
@@ -264,7 +264,7 @@ class TodoListFilterShotsTest {
         open(style = AppStyle.Glass, dark = false, tall = true)
         // most recent first: 修小组件 (1 min) before 收件箱 (4 min)
         assertTrue(top("修小组件横屏崩溃") < top("收件箱分拣加批量操作"))
-        pick("截止时间")
+        pick("截止日期")
         assertTrue(top("收件箱分拣加批量操作") < top("修小组件横屏崩溃"))
         assertTrue(top("数据库升级到 18") < top("选缓存方案"))
         pick("优先级")

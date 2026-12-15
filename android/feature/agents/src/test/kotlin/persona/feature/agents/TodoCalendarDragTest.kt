@@ -167,7 +167,7 @@ class TodoCalendarDragTest {
         assertTrue(spoken(day("2026-11-11")).contains("体检预约"))
         assertTrue(!spoken(day("2026-11-06")).contains("体检预约"))
         val (message, undo) = notes.notices.single()
-        assertEquals("已移到 11月11日周三 09:00", message)
+        assertEquals("已移动到 11月11日周三 09:00", message)
         assertEquals("撤销", undo!!.label)
         undo.run()
         rule.waitForIdle()
@@ -182,7 +182,7 @@ class TodoCalendarDragTest {
         open(api)
         drag("2026-11-12", "2026-11-19")
         assertEquals(listOf("t6" to TodoDue.Day(LocalDate.of(2026, 11, 19))), api.sent)
-        assertEquals("已移到 11月19日周四", notes.notices.single().first)
+        assertEquals("已移动到 11月19日周四", notes.notices.single().first)
     }
 
     @Test fun droppedWhereItWasNothingIsSent() {
@@ -236,7 +236,7 @@ class TodoCalendarDragTest {
         rule.onNodeWithTag("todo-calendar-reschedule-save").performClick()
         rule.waitForIdle()
         assertEquals(listOf("t5" to TodoDue.Day(LocalDate.of(2026, 11, 6))), api.sent)
-        assertEquals("已移到 11月6日周五", notes.notices.single().first)
+        assertEquals("已移动到 11月6日周五", notes.notices.single().first)
 
         // and from a row of the day's sheet
         day("2026-11-12").performClick()

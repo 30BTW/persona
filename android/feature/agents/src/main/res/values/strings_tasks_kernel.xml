@@ -7,7 +7,7 @@
     <string name="agents_tasks_kernel_workspace_title">Workspace</string>
 
     <string name="agents_tasks_kernel_upgrade_title">Update assistant to use Tasks</string>
-    <string name="agents_tasks_kernel_upgrade_body">This assistant or hub does not support the current Tasks contract yet. Update the hub and assistant to view and manage tasks here.</string>
+    <string name="agents_tasks_kernel_upgrade_body">This assistant or Persona server does not support the current Tasks contract yet. Update the Persona server and assistant to view and manage tasks here.</string>
     <string name="agents_tasks_kernel_checking_capabilities">Checking assistant capabilities…</string>
     <string name="agents_tasks_kernel_offline_title">Assistant is offline</string>
     <string name="agents_tasks_kernel_offline_body">Reconnect this assistant to view or update its tasks.</string>

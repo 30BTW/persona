@@ -29,7 +29,7 @@
     <plurals name="chat_auto_review_blocking">
         <item quantity="other">ブロッカーが %1$d 件残っています</item>
     </plurals>
-    <string name="chat_auto_review_blocking_generic">ブロッカーあり</string>
+    <string name="chat_auto_review_blocking_generic">ブロッキング懸念あり</string>
     <string name="chat_auto_review_rework_cap">やり直し上限に到達</string>
     <string name="chat_auto_review_timed_out">タイムアウト</string>
     <string name="chat_auto_review_budget_exceeded">予算超過</string>

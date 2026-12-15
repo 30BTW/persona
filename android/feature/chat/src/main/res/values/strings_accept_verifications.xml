@@ -14,7 +14,7 @@
     <string name="chat_accept_all_partial">Accepted %1$d · %2$d left to review one by one</string>
     <string name="chat_accept_all_active">Accepted %1$d · %2$d still have an Agent running; accept them one by one</string>
     <string name="chat_accept_all_none">No tasks were accepted · %1$d left to review one by one</string>
-    <string name="chat_accept_all_unsupported">Accept all needs a hub update. You can still accept tasks one by one.</string>
+    <string name="chat_accept_all_unsupported">Accept all needs a Persona server update. You can still accept tasks one by one.</string>
     <string name="chat_accept_all_failed">Couldn\'t accept tasks. Try again or accept them one by one.</string>
     <string name="chat_accept_all_dismiss_feedback">Dismiss feedback</string>
 </resources>

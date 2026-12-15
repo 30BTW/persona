@@ -117,9 +117,9 @@ class TodoConcernShotsTest {
 
         val tags = rule.onAllNodesWithContentDescription(label, useUnmergedTree = true).fetchSemanticsNodes()
         assertEquals("three concern rows, no label on the ordinary row", 3, tags.size)
-        assertTrue("Working", has(if (chinese) "工作中" else "Working"))
-        assertTrue("Other open", has(if (chinese) "其他未完成" else "Other open"))
-        assertTrue("Just finished", has(if (chinese) "刚做完" else "Just finished"))
+        assertTrue("Working", has(if (chinese) "进行中" else "Working"))
+        assertTrue("Other open", has(if (chinese) "其余未完成" else "Other open"))
+        assertTrue("Just finished", has(if (chinese) "刚做完待看" else "Just finished"))
         assertTrue("the working concern keeps its state tag", has(if (chinese) "进行中" else "In progress"))
         val tracking = if (chinese) "跟进中" else "Tracking"
         val notStarted = if (chinese) "未开始" else "Not started"

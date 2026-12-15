@@ -91,8 +91,8 @@
     <string name="inbox_empty_search_title">No results</string>
     <string name="inbox_empty_search_text">No messages or mail match “%1$s”.</string>
     <string name="inbox_empty_title">Your inbox is empty</string>
-    <string name="inbox_empty_text">Once the hub has Lark (a Lark gateway) set up or you add a mail account in Settings, messages and mail that need you show up here.</string>
-    <string name="inbox_empty_text_lark">Once the hub has Lark (a Lark gateway) set up, new Lark messages that need you show up here.</string>
+    <string name="inbox_empty_text">Once the Persona server has Lark (a Lark gateway) set up or you add a mail account in Settings, messages and mail that need you show up here.</string>
+    <string name="inbox_empty_text_lark">Once the Persona server has Lark (a Lark gateway) set up, new Lark messages that need you show up here.</string>
     <string name="inbox_empty_text_mail">Once you add a mail account in Settings, mail that needs you shows up here.</string>
     <string name="inbox_empty_text_generic">New items that need you will show up here.</string>
     <string name="inbox_empty_filtered_title">Nothing open matches these filters</string>
@@ -129,10 +129,10 @@
     <string name="inbox_conn_updating">Updating…</string>
     <string name="inbox_conn_waiting_network">Waiting for network</string>
     <string name="inbox_conn_local_network">Needs local network access</string>
-    <string name="inbox_conn_certificate">The hub\'s certificate changed</string>
+    <string name="inbox_conn_certificate">The Persona server\'s certificate changed</string>
     <string name="inbox_conn_revoked">Pairing is no longer valid</string>
     <string name="inbox_conn_app_too_old">App update required</string>
-    <string name="inbox_conn_hub_too_old">Hub update required</string>
+    <string name="inbox_conn_hub_too_old">Persona server update required</string>
     <string name="inbox_section_folded">Collapsed</string>
     <string name="inbox_folded_loading">Loading collapsed items</string>
     <string name="inbox_folded_failed">Couldn\'t load collapsed items.</string>
@@ -231,11 +231,11 @@
         <item quantity="other">%1$d %2$s messages waiting for triage</item>
     </plurals>
     <string name="inbox_triage_with_reason">%1$s: %2$s</string>
-    <string name="inbox_triage_unconfigured">No triage model set up yet</string>
-    <string name="inbox_triage_paused">The triage model is paused</string>
-    <string name="inbox_triage_error">The triage model hit an error</string>
-    <string name="inbox_triage_timeout">The triage model is too slow</string>
-    <string name="inbox_triage_behind">Too many new messages, queued</string>
+    <string name="inbox_triage_unconfigured">No triage model set up</string>
+    <string name="inbox_triage_paused">Triage model is paused</string>
+    <string name="inbox_triage_error">Triage model failed</string>
+    <string name="inbox_triage_timeout">Triage model is too slow</string>
+    <string name="inbox_triage_behind">Too many new messages; queued</string>
     <string name="inbox_triage_configure">Set up</string>
     <string name="inbox_read_failed">Not read this round; the list may be incomplete</string>
     <string name="inbox_translating">Translating into %1$s…</string>
@@ -264,7 +264,7 @@
     <string name="inbox_policy_chat">Rule for this conversation</string>
     <string name="inbox_policy_sender">Rule for this sender</string>
     <string name="inbox_policy_title">Rule for %1$s</string>
-    <string name="inbox_policy_intro">%1$s. The hub applies it in code to what comes in from here, after the AI sorts it; a mute still wins.</string>
+    <string name="inbox_policy_intro">%1$s. The Persona server applies it in code to what comes in from here, after the AI sorts it; a mute still wins.</string>
     <string name="inbox_policy_tier">Where it goes</string>
     <string name="inbox_policy_twin">AI twin</string>
     <string name="inbox_policy_twin_note">AI twin first hands these to the AI twin even when they are not Needs you, before the others. Never keeps them yours. The AI twin must be on.</string>

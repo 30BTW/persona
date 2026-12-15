@@ -6,12 +6,12 @@
     <string name="agents_todo_calendar_day_level_single">1日</string>
     <string name="agents_todo_calendar_day_level_multi">複数日</string>
     <string name="agents_todo_calendar_day_level_menu">日表示スタイル</string>
-    <string name="agents_todo_calendar_month_style_stacked">スタック</string>
+    <string name="agents_todo_calendar_month_style_stacked">積み重ね</string>
     <string name="agents_todo_calendar_month_style_compact">コンパクト</string>
     <string name="agents_todo_calendar_month_style_list">リスト</string>
-    <string name="agents_todo_calendar_month_style_menu">月表示スタイル</string>
+    <string name="agents_todo_calendar_month_style_menu">月の表示スタイル</string>
     <string name="agents_todo_calendar_back_to">%1$s に戻る</string>
-    <string name="agents_todo_calendar_and_more">他 %1$d 件</string>
+    <string name="agents_todo_calendar_and_more">ほか %1$d 件</string>
     <string name="agents_todo_calendar_n_more">他 %1$d 件</string>
     <string name="agents_todo_calendar_show_less">折りたたむ</string>
     <string name="agents_todo_calendar_overdue">期限切れ</string>

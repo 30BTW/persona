@@ -8,7 +8,7 @@
     <string name="chat_context_inspector_overview_label">已加载估算</string>
     <string name="chat_context_inspector_window_summary">窗口：%1$s / %2$s（%3$d%%）</string>
     <string name="chat_context_inspector_reported_only">已上报：%1$s</string>
-    <string name="chat_context_inspector_loaded_tokens">约 %1$s tokens</string>
+    <string name="chat_context_inspector_loaded_tokens">约 %1$s 个 token</string>
     <string name="chat_context_inspector_tokens_share">约 %1$s · %2$s</string>
     <string name="chat_context_inspector_not_reported">未上报</string>
     <string name="chat_context_inspector_unmeasured">未测量</string>
@@ -24,7 +24,7 @@
     <string name="chat_context_inspector_empty_bucket">此分类下没有可见的已加载条目。</string>
     <string name="chat_context_inspector_kind_runtime">运行时基线</string>
     <string name="chat_context_inspector_kind_system">系统</string>
-    <string name="chat_context_inspector_kind_tools">已观察工具</string>
+    <string name="chat_context_inspector_kind_tools">已观察到的工具</string>
     <string name="chat_context_inspector_kind_context">注入上下文</string>
     <string name="chat_context_inspector_kind_recovery">压缩恢复</string>
     <string name="chat_context_inspector_kind_user">用户</string>

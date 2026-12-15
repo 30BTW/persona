@@ -56,7 +56,7 @@
     <string name="terminal_saved_commands_label">コマンド</string>
     <string name="terminal_saved_commands_placeholder">git status</string>
     <string name="terminal_saved_commands_delete">コマンドを削除</string>
-    <string name="terminal_saved_commands_reset">初期値に戻す</string>
+    <string name="terminal_saved_commands_reset">既定に戻す</string>
     <string name="terminal_saved_commands_done">完了</string>
     <string name="terminal_saved_commands_manage">編集</string>
 </resources>

@@ -10,5 +10,5 @@
     <string name="agents_todo_calendar_event_open_failed">この端末でカレンダーアプリを開けませんでした。</string>
     <string name="agents_todo_calendar_event_permission_needed">端末の予定を表示するには、システム設定でカレンダーへのアクセスを許可してください。</string>
     <string name="agents_todo_calendar_event_open_settings">設定</string>
-    <string name="agents_todo_calendar_event_readonly_badge">予定</string>
+    <string name="agents_todo_calendar_event_readonly_badge">カレンダー</string>
 </resources>

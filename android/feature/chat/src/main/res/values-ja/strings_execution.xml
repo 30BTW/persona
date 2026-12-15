@@ -3,8 +3,8 @@
     <string name="chat_execution_channel_native">%1$s のサインイン</string>
     <string name="chat_execution_channel_shell">コンピュータのランチャー %1$s</string>
     <string name="chat_execution_model_default">既定のモデル</string>
-    <string name="chat_execution_blocked_generic">この組み合わせはここでは動かせません。</string>
-    <string name="chat_execution_alternatives">代わりに試す：</string>
+    <string name="chat_execution_blocked_generic">この組み合わせはここでは実行できません。</string>
+    <string name="chat_execution_alternatives">代わりに：</string>
     <string name="chat_execution_bridged_experimental">互換ブリッジ（実験的）</string>
     <string name="chat_execution_automatic">自動</string>
     <string name="chat_execution_runtime">エンジン</string>

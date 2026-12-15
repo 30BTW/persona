@@ -37,13 +37,13 @@
     <string name="terminal_key_right">右</string>
     <string name="terminal_key_enter">回车</string>
     <string name="terminal_key_backspace">退格</string>
-    <string name="terminal_copy_all">全部拷贝</string>
+    <string name="terminal_copy_all">全部复制</string>
     <string name="terminal_clip_label">终端</string>
-    <string name="terminal_copied">已拷贝</string>
+    <string name="terminal_copied">已复制</string>
     <string name="terminal_select_empty_title">终端里还没有文字</string>
     <string name="terminal_select_empty_body">等终端显示内容后再来选择。</string>
     <string name="terminal_screen_description">终端画面</string>
-    <string name="terminal_note_offline">连不上 hub，显示的是上次画面</string>
+    <string name="terminal_note_offline">连不上 Persona 服务器，显示的是上次画面</string>
     <string name="terminal_note_no_terminal">这个会话没有在电脑上运行。</string>
     <string name="terminal_no_terminal_title">没有终端</string>
     <string name="terminal_note_no_terminal_resume">这个会话没有在电脑上运行。恢复会话后就能打开它的终端。</string>
@@ -53,7 +53,7 @@
     <string name="terminal_note_read_failed">读取终端失败，正在重试</string>
     <string name="terminal_note_disconnected">连接已断开，刚才的输入没有发出</string>
     <string name="terminal_note_stream_stopped">终端流已停止，正在重试</string>
-    <string name="terminal_note_busy">电脑上另一个程序正在使用这个终端</string>
+    <string name="terminal_note_busy">电脑上的另一个程序正在使用此终端</string>
     <string name="terminal_note_unsupported">这台电脑只能看，不能接管</string>
     <string name="terminal_note_taken">终端已被接管，现在只能看</string>
     <string name="terminal_notice_keys_not_sent">按键没有发出去，请再试一次</string>
@@ -129,8 +129,8 @@
     <string name="terminal_find">查找</string>
     <string name="terminal_find_placeholder">在终端中查找</string>
     <string name="terminal_find_no_results">无结果</string>
-    <string name="terminal_find_previous">上一个匹配</string>
-    <string name="terminal_find_next">下一个匹配</string>
+    <string name="terminal_find_previous">上一个匹配项</string>
+    <string name="terminal_find_next">下一个匹配项</string>
     <string name="terminal_find_match_case">区分大小写</string>
     <string name="terminal_find_clear">清空搜索</string>
     <string name="terminal_find_close">关闭搜索</string>
@@ -155,7 +155,7 @@
     <string name="terminal_line_box_password_hint">输入时隐藏，发送后立即清空，绝不保存或记录日志。</string>
     <string name="terminal_line_box_readonly_hint">只读模式：接管终端后才能发送输入。</string>
     <string name="terminal_theme">终端配色</string>
-    <string name="terminal_theme_dark">暗色</string>
+    <string name="terminal_theme_dark">深色</string>
     <string name="terminal_theme_light">浅色</string>
     <string name="terminal_theme_follow_app">跟随应用</string>
     <string name="terminal_cursor_style">光标样式</string>

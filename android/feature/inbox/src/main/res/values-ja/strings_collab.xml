@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="inbox_collab_title">共同作業グループ</string>
-    <string name="inbox_collab_setting">グループでの共同作業</string>
+    <string name="inbox_collab_setting">グループ協働</string>
     <string name="inbox_collab_setting_on">複数のパソコンから既存のチャットやコーディングエージェントを選べます。この設定は同じアシスタントを使うすべての端末に適用されます。</string>
     <string name="inbox_collab_setting_off">オンにするとグループを表示し、複数のパソコンのエージェントを招待できます。</string>
     <string name="inbox_collab_read_only">この端末では閲覧のみ可能です。</string>
@@ -24,9 +24,9 @@
     <string name="inbox_collab_chair">議長</string>
     <string name="inbox_collab_member">メンバー</string>
     <string name="inbox_collab_reviewer">レビュアー</string>
-    <string name="inbox_collab_observer">オブザーバー</string>
+    <string name="inbox_collab_observer">傍聴</string>
     <string name="inbox_collab_other">その他の役割</string>
-    <string name="inbox_collab_roundtable">ラウンドテーブル</string>
+    <string name="inbox_collab_roundtable">円卓</string>
     <string name="inbox_collab_roundtable_requires">ラウンドテーブルには議長のほかに、発言できるエージェントが1人以上必要です。</string>
     <string name="inbox_collab_topic">議題</string>
     <string name="inbox_collab_topic_hint">何について話し合いますか？</string>
@@ -40,7 +40,7 @@
     <string name="inbox_collab_feedback_hint">フィードバックを送るか、議論を終了できます。</string>
     <string name="inbox_collab_queued">議論の開始待ち</string>
     <string name="inbox_collab_paused">議論を一時停止中</string>
-    <string name="inbox_collab_waiting">判断を待っています</string>
+    <string name="inbox_collab_waiting">あなたの判断待ち</string>
     <string name="inbox_collab_turn">%1$sの返信を待っています</string>
     <string name="inbox_collab_sending">送信中…</string>
     <string name="inbox_collab_stopping">議論を終了しています…</string>

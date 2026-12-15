@@ -24,7 +24,7 @@
     <string name="chat_context_inspector_empty_bucket">このカテゴリに表示できる項目はありません。</string>
     <string name="chat_context_inspector_kind_runtime">ランタイム基準値</string>
     <string name="chat_context_inspector_kind_system">システム</string>
-    <string name="chat_context_inspector_kind_tools">観測ツール</string>
+    <string name="chat_context_inspector_kind_tools">観測されたツール</string>
     <string name="chat_context_inspector_kind_context">挿入コンテキスト</string>
     <string name="chat_context_inspector_kind_recovery">復元</string>
     <string name="chat_context_inspector_kind_user">ユーザー</string>

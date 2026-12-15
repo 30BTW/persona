@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="inbox_collab_title">协作群</string>
-    <string name="inbox_collab_setting">群组协作</string>
+    <string name="inbox_collab_setting">群协作</string>
     <string name="inbox_collab_setting_on">可在不同电脑上选择已有对话和编程 Agent。此设置对使用当前助手的所有设备生效。</string>
     <string name="inbox_collab_setting_off">开启后，可查看群聊，并邀请不同电脑上的 Agent 加入新群。</string>
     <string name="inbox_collab_read_only">当前设备只能查看，无法修改。</string>
@@ -9,24 +9,24 @@
     <string name="inbox_collab_enable_effect">使用当前助手的所有设备都能访问协作群。提及 Agent 时，讨论内容会发给它。</string>
     <string name="inbox_collab_disable_question">关闭群组协作？</string>
     <string name="inbox_collab_disable_effect">使用当前助手的所有设备都会隐藏协作群。关闭功能不会停止已开始的任务，请先结束进行中的讨论。</string>
-    <string name="inbox_collab_enable">开启</string>
+    <string name="inbox_collab_enable">前往开启</string>
     <string name="inbox_collab_disable">关闭</string>
     <string name="inbox_collab_new">新建协作群</string>
     <string name="inbox_collab_empty">还没有协作群</string>
     <string name="inbox_collab_empty_hint">新建协作群，邀请不同电脑上的 Agent 一起讨论。</string>
-    <string name="inbox_collab_no_messages">还没有消息</string>
+    <string name="inbox_collab_no_messages">暂无消息</string>
     <string name="inbox_collab_more">加载更多协作群</string>
     <string name="inbox_collab_refresh">刷新</string>
     <string name="inbox_collab_retry">重试</string>
     <string name="inbox_collab_checked">我已核对群列表</string>
     <string name="inbox_collab_members">群成员</string>
     <string name="inbox_collab_owner">群主</string>
-    <string name="inbox_collab_chair">主持人</string>
+    <string name="inbox_collab_chair">主持</string>
     <string name="inbox_collab_member">成员</string>
-    <string name="inbox_collab_reviewer">评审者</string>
-    <string name="inbox_collab_observer">旁听者</string>
+    <string name="inbox_collab_reviewer">评审</string>
+    <string name="inbox_collab_observer">旁听</string>
     <string name="inbox_collab_other">其他角色</string>
-    <string name="inbox_collab_roundtable">圆桌讨论</string>
+    <string name="inbox_collab_roundtable">圆桌</string>
     <string name="inbox_collab_roundtable_requires">圆桌讨论需要一位主持人和至少一位可发言的其他 Agent。</string>
     <string name="inbox_collab_topic">讨论主题</string>
     <string name="inbox_collab_topic_hint">想让大家讨论什么？</string>
@@ -40,7 +40,7 @@
     <string name="inbox_collab_feedback_hint">可以补充反馈，或结束本轮讨论。</string>
     <string name="inbox_collab_queued">讨论已排队</string>
     <string name="inbox_collab_paused">讨论已暂停</string>
-    <string name="inbox_collab_waiting">等待你决定</string>
+    <string name="inbox_collab_waiting">等你拿主意</string>
     <string name="inbox_collab_turn">等待%1$s回复</string>
     <string name="inbox_collab_sending">正在发送…</string>
     <string name="inbox_collab_stopping">正在结束本轮讨论…</string>

@@ -142,7 +142,7 @@
     <string name="chat_tray_parked_watch_stopped">Watch stopped</string>
     <string name="chat_tray_parked_watch_command_details">Command details</string>
     <string name="chat_tray_parked_watch_hide_command">Hide command</string>
-    <string name="chat_tray_parked_watch_unsupported">This hub does not support watch controls yet. Update the hub and try again.</string>
+    <string name="chat_tray_parked_watch_unsupported">This Persona server does not support watch controls yet. Update the Persona server and try again.</string>
     <string name="chat_tray_parked_age_just_now">less than a minute</string>
     <plurals name="chat_tray_parked_age_minutes">
         <item quantity="one">%1$d min</item>
@@ -163,6 +163,6 @@
     <string name="chat_tray_hint_running_empty">Nothing in progress right now</string>
     <string name="chat_tray_hint_parked">Paused tasks waiting for a later step — tap to view</string>
     <string name="chat_tray_hint_finished">Recently completed work — tap to view</string>
-    <string name="chat_tray_hint_held">Notifications held during low-distraction mode — tap to view</string>
+    <string name="chat_tray_hint_held">P1 and P2 pushes held while push grading is on — tap to view</string>
     <string name="chat_tray_hint_to_decide">Pending questions and approvals in this chat — tap to open</string>
 </resources>
