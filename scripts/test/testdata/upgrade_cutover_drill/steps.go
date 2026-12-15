@@ -29,11 +29,17 @@ func MigrationSteps(track MigrationTrack) []ControlledMigration {
 			},
 		}
 	}
-	steps := releaseSteps(track)
-	if track == ManagerMigrationTrack() {
+	// Pin the bridge prefix. Future production steps may occupy the same generations.
+	var steps []ControlledMigration
+	switch track {
+	case HubMigrationTrack():
+		steps = append(steps, RetireWebBundleReviews())
+	case ManagerMigrationTrack():
 		steps = append(steps, step(1, "prepare-drill-entries",
 			"ALTER TABLE upgrade_drill_entries ADD CONSTRAINT nonempty CHECK (body <> '')",
 			"EXISTS (SELECT FROM pg_constraint WHERE conrelid='upgrade_drill_entries'::regclass AND conname='nonempty')"))
+	default:
+		return nil
 	}
 	return append(steps,
 		step(2, "split-drill-entries", `

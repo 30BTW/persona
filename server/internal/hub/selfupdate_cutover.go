@@ -22,17 +22,9 @@ import (
 var hubCutoverRegistry, hubCutoverPolicy = installupgrade.HubMigrationRegistry, installupgrade.PublishedHubPolicy
 var hubCutoverCompatibility = db.CurrentCompatibility
 
-var publishedManagerPredecessor = sync.OnceValue(func() int64 {
-	raw, err := installupgrade.PublishedHubPolicy()
-	if err != nil || len(raw) == 0 {
-		return 0
-	}
-	policy, err := installupgrade.ParseHubPolicy(raw)
-	if err != nil {
-		return 0
-	}
-	_, from := policy.MigrationGenerations()
-	return from
+var publishedManagerPredecessor func() int64 // optional handover fixture
+var managerPredecessor = sync.OnceValues(func() (int64, error) {
+	return installupgrade.ManagerPredecessor(installupgrade.PublishedHubPolicy())
 })
 
 // The Hub restarts its child or service-bound Manager during a controlled switch. Its authenticated

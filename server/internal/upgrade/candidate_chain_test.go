@@ -73,24 +73,28 @@ func TestHubChainNegotiation(t *testing.T) {
 func TestCandidateProvesHubChain(t *testing.T) {
 	const source = `{"format":1,"hub_from_generation":3}`
 	for _, tc := range []struct {
-		name                                                            string
-		gap, missingMilestone, wrongWindow, omitFlag, wrongTarget, pass bool
+		name                                                                    string
+		gap, unsafe, missingMilestone, wrongWindow, omitFlag, wrongTarget, pass bool
 	}{
 		{name: "one to four", pass: true},
 		{name: "gap", gap: true},
+		{name: "unexecutable step", unsafe: true},
 		{name: "missing milestone", missingMilestone: true},
 		{name: "wrong window", wrongWindow: true},
 		{name: "missing flag", omitFlag: true},
 		{name: "wrong target", wrongTarget: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := HubMigrationRegistry()
+			r := registryFromCatalog(bridgeCatalog)
 			for i := int64(2); i <= 3; i++ {
 				if i == 2 && tc.gap {
 					continue
 				}
 				u := pipelineUnit(i, fmt.Sprintf("hub-%d", i))
 				u.migration.Track = db.HubMigrationTrack()
+				if i == 2 && tc.unsafe {
+					u.needsStoppedBackup = false
+				}
 				if i == 2 && tc.missingMilestone {
 					u.migration.RequiredMigrations = []string{"0999_missing.sql"}
 				}
@@ -99,7 +103,7 @@ func TestCandidateProvesHubChain(t *testing.T) {
 				}
 			}
 			compat := func(track db.MigrationTrack) db.CompatibilityPolicy {
-				p := db.CurrentCompatibility(track)
+				p := bridgeCompatibility(track)
 				if track == db.HubMigrationTrack() && !tc.wrongWindow {
 					p.Read = db.GenerationRange{Min: 4, Max: 4}
 					p.Write = p.Read
@@ -123,13 +127,19 @@ func TestCandidateProvesHubChain(t *testing.T) {
 			if success && err != nil {
 				t.Fatal(err)
 			}
-			if err != nil && (tc.omitFlag || tc.wrongTarget) {
+			if tc.omitFlag {
+				if err == nil {
+					t.Fatal("accepted missing chain flag")
+				}
 				return
 			}
 			var response candidateResponse
 			if err != nil || decodePreflight(out.Bytes(), &response) != nil || response.CheckedChain != success ||
 				!response.CheckedDatabaseWrites || (DecideHubUpgrade(response.Checks, nil) == "") != success {
 				t.Fatalf("candidate proof %s, %v", &out, err)
+			}
+			if !success && (response.BridgeVersion != "" || len(response.Checks) != 1 || response.Checks[0].Code != proto.HubUpgradeCodeDatabaseIncompatible) {
+				t.Fatalf("lost the database failure: %s", &out)
 			}
 		})
 	}
@@ -144,12 +154,12 @@ func TestCandidateDirectStartupUsesLiveGeneration(t *testing.T) {
 	} {
 		payload := fmt.Sprintf(`{"format":1,"policy":{"format":1},"snapshot":{"build":10,"database_generations":{"hub":%d},"database_ledgers":{"hub":{"generation":%d,"latest_migration":419}}}}`, tc.target, tc.live)
 		compat := func(track db.MigrationTrack) db.CompatibilityPolicy {
-			p := db.CurrentCompatibility(track)
+			p := bridgeCompatibility(track)
 			p.Write.Min = 2
 			return p
 		}
 		var out bytes.Buffer
-		err := ServeHubPreflightWithRegistry(t.Context(), strings.NewReader(payload), &out, 10, []byte(`{"format":1}`), HubMigrationRegistry(), compat)
+		err := ServeHubPreflightWithRegistry(t.Context(), strings.NewReader(payload), &out, 10, []byte(`{"format":1}`), registryFromCatalog(bridgeCatalog), compat)
 		var resp candidateResponse
 		if err != nil || decodePreflight(out.Bytes(), &resp) != nil || !resp.CheckedDatabaseWrites ||
 			strings.Contains(out.String(), "chain") || (DecideHubUpgrade(resp.Checks, nil) == proto.HubUpgradeRiskHardBlock) != tc.block {
@@ -166,7 +176,7 @@ func TestPreflightRechecksManagerHistory(t *testing.T) {
 	}
 	defer d.Close()
 	hub, manager := db.HubMigrationTrack(), db.ManagerMigrationTrack()
-	r := HubMigrationRegistry()
+	r := registryFromCatalog(bridgeCatalog)
 	for i, id := range []string{"first", "second", "third"} {
 		if err := r.RegisterMigration(pipelineUnit(int64(i+1), id)); err != nil {
 			t.Fatal(err)
@@ -179,7 +189,7 @@ func TestPreflightRechecksManagerHistory(t *testing.T) {
 	}
 	compat := func(track db.MigrationTrack) db.CompatibilityPolicy {
 		if track == hub {
-			return db.CurrentCompatibility(track)
+			return bridgeCompatibility(track)
 		}
 		window := db.GenerationRange{Min: 4, Max: 4}
 		return db.CompatibilityPolicy{Track: track, Read: window, Write: window}
@@ -223,6 +233,41 @@ func TestPreflightRechecksManagerHistory(t *testing.T) {
 		if err != nil || decodePreflight(out.Bytes(), &response) != nil || response.CheckedChain != tc.pass ||
 			(DecideHubUpgrade(response.Checks, nil) == "") != tc.pass {
 			t.Fatalf("after %q: %s, %v", tc.change, &out, err)
+		}
+	}
+}
+
+func TestCandidateSingleHopChecksUnitMilestone(t *testing.T) {
+	const source = `{"format":1,"manager_from_generation":2}`
+	var registry Registry
+	if err := registry.RegisterMigration(pipelineUnit(2, "second", "0428_manager_moved.sql")); err != nil {
+		t.Fatal(err)
+	}
+	compat := func(track db.MigrationTrack) db.CompatibilityPolicy {
+		window := db.GenerationRange{Min: 3, Max: 3}
+		return db.CompatibilityPolicy{Track: track, Read: window, Write: window}
+	}
+	for _, present := range []bool{true, false} {
+		// A single-hop caller has no receipt array, even above the baseline.
+		facts := db.MigrationCompatibilitySnapshot{Generation: 2, LatestMigration: 500}
+		if present {
+			facts.Migrations = []string{"0428_manager_moved.sql"}
+		}
+		policy, err := ParseHubPolicy([]byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := policy.NewSnapshot(10, proto.Protocol)
+		s.RequireDatabaseStartup(db.ManagerMigrationTrack(), 3, facts)
+		raw, err := json.Marshal(candidateRequest{Format: 1, Policy: policy.rules, Snapshot: s.data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err = ServeHubPreflightWithRegistry(t.Context(), bytes.NewReader(raw), &out, 10, []byte(source), registry, compat)
+		var response candidateResponse
+		if err != nil || decodePreflight(out.Bytes(), &response) != nil || (DecideHubUpgrade(response.Checks, nil) == "") != present {
+			t.Fatalf("milestone present=%v: %s, %v", present, &out, err)
 		}
 	}
 }

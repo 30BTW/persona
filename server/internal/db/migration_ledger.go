@@ -40,15 +40,6 @@ type CompatibilityPolicy struct {
 	RequiredMigrations []string
 }
 
-// CurrentCompatibility declares the generations supported by this build, independently of its upgrade registry.
-func CurrentCompatibility(track MigrationTrack) CompatibilityPolicy {
-	baseline := GenerationRange{BaselineGeneration, BaselineGeneration}
-	if track == HubMigrationTrack() {
-		baseline.Max = 2
-	}
-	return CompatibilityPolicy{Track: track, Read: baseline, Write: baseline}
-}
-
 // SupportsWritesAt checks both generation windows. Ledger classification also checks required milestones.
 func (p CompatibilityPolicy) SupportsWritesAt(generation int64) bool {
 	return p.Read.includes(generation) && p.Write.includes(generation)
@@ -544,4 +535,50 @@ func (s MigrationCompatibilitySnapshot) classifyAt(p CompatibilityPolicy, gen in
 		result.Status = CompatibilityStatus{"compatible"}
 	}
 	return result, nil
+}
+
+// ValidateMigrationSteps checks the complete execution catalog against the
+// same ordinary migrations used to establish a fresh database.
+func ValidateMigrationSteps(track MigrationTrack, steps []ControlledMigration) error {
+	return validateMigrationSteps(track, steps)
+}
+
+// Check the catalog against the same embedded ordinary SQL files as Open.
+// Ad hoc migrations (including drill units) need no catalog cutoff.
+func validateMigrationSteps(track MigrationTrack, steps []ControlledMigration) error {
+	if track != HubMigrationTrack() && track != ManagerMigrationTrack() {
+		return fmt.Errorf("unknown migration track %q", track)
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	plan, err := planMigrations(migrations, []string{track.part})
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool)
+	var cutoff int64
+	for i, step := range steps {
+		if err := step.Validate(); err != nil {
+			return fmt.Errorf("%s step %d: %w", track, i, err)
+		}
+		if step.Track != track {
+			return fmt.Errorf("%s belongs to track %s, want %s", step.ID, step.Track, track)
+		}
+		if seen[step.ID] {
+			return fmt.Errorf("duplicate %s step %q", track, step.ID)
+		}
+		seen[step.ID] = true
+		if want := BaselineGeneration + int64(i); step.FromGeneration != want {
+			return fmt.Errorf("%s starts at generation %d, want %d", step.ID, step.FromGeneration, want)
+		}
+		if step.CutoffVersion < cutoff {
+			return fmt.Errorf("%s cutoff decreased from %d to %d", step.ID, cutoff, step.CutoffVersion)
+		}
+		cutoff = step.CutoffVersion
+		if cutoff <= 0 || !slices.ContainsFunc(plan[track.part], func(f migrationFile) bool { return f.version == cutoff }) {
+			return fmt.Errorf("%s cutoff %d is not an ordinary %s migration", step.ID, cutoff, track)
+		}
+	}
+	return nil
 }

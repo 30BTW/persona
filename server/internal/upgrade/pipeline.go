@@ -27,21 +27,99 @@ func (r Registry) ResolveMigrationRange(policy db.CompatibilityPolicy, fromGener
 	return steps, err
 }
 
-// The candidate and the stopped installer use the same planner. Both ledger
-// views classify ordinary milestones at the final generation, never at an
-// intermediate generation the candidate need not support for normal service.
+type classifyAt func(db.CompatibilityPolicy, int64) (db.Compatibility, error)
+
+func (p HubPolicy) predecessor(track db.MigrationTrack) int64 {
+	if track == db.ManagerMigrationTrack() {
+		return p.rules.ManagerFrom
+	}
+	return p.rules.HubFrom
+}
+
+func startupTarget(live, from int64) int64 {
+	return max(live, from+1)
+}
+
+// CheckStartup checks the generation selected by the Hub against the release's
+// declaration. A probe authorizes no writes.
+func (r Registry) CheckStartup(policy db.CompatibilityPolicy, release HubPolicy, target int64, ledger db.MigrationLedger) error {
+	live, from := ledger.Generation(policy.Track), release.predecessor(policy.Track)
+	if !ledger.Fresh() && target != startupTarget(live, from) {
+		return db.ErrMigrationPrerequisite
+	}
+	if target-live > 1 {
+		_, err := r.ResolveMigrationRange(policy, from, ledger)
+		return err
+	}
+	return r.checkShortStartup(policy, live, target, ledger.ClassifyAt)
+}
+
+func (r Registry) checkCandidateStartup(policy db.CompatibilityPolicy, from, target int64, ledger *candidateLedger) error {
+	live := ledger.Generation
+	if !ledger.Fresh && target != startupTarget(live, from) {
+		return db.ErrMigrationPrerequisite
+	}
+	if !ledger.needsChain(from) && len(ledger.Receipts) == 0 {
+		return r.checkShortStartup(policy, live, target, ledger.ClassifyAt)
+	}
+	if ledger.LatestMigration <= 0 {
+		return db.ErrMigrationPrerequisite
+	}
+	receipts := make([]db.MigrationReceipt, len(ledger.Receipts))
+	for i, receipt := range ledger.Receipts {
+		receipts[i] = db.MigrationReceipt{Track: policy.Track, Generation: receipt.Generation, UnitID: receipt.Unit}
+	}
+	_, err := r.resolveMigrationRange(policy, from, live, ledger.Fresh, receipts, ledger.ClassifyAt)
+	return err
+}
+
+// Legacy direct and single-hop probes carry no receipt history. The compiled
+// declaration already proves registration. Still check the selected step's
+// ordinary milestones, including on a generation above the baseline.
+func (r Registry) checkShortStartup(policy db.CompatibilityPolicy, live, target int64, classify classifyAt) error {
+	if err := checkWriteWindow(policy, target, classify); err != nil || target == live {
+		return err
+	}
+	for _, unit := range r.units {
+		if unit.migration.Track == policy.Track && unit.migration.FromGeneration == live {
+			return unit.checkMilestones(policy, target, classify)
+		}
+	}
+	return nil
+}
+
+func checkWriteWindow(policy db.CompatibilityPolicy, target int64, classify classifyAt) error {
+	result, err := classify(policy, target)
+	if err != nil {
+		return err
+	}
+	if !result.Writable {
+		return fmt.Errorf("%w: %s generation %d, missing milestones %v", db.ErrUnsupportedGeneration, policy.Track, target, result.MissingMigrations)
+	}
+	return nil
+}
+
+func (u MigrationUnit) checkMilestones(policy db.CompatibilityPolicy, target int64, classify classifyAt) error {
+	if len(u.migration.RequiredMigrations) == 0 {
+		return nil
+	}
+	policy.RequiredMigrations = u.migration.RequiredMigrations
+	if check, err := classify(policy, target); err != nil || !check.Writable {
+		return fmt.Errorf("%w: %s/%s requires %v", db.ErrMigrationPrerequisite, policy.Track, u.ID(), check.MissingMigrations)
+	}
+	return nil
+}
+
+// Both ledger views classify ordinary milestones at the final generation,
+// never at an intermediate generation the candidate need not support.
 func (r Registry) resolveMigrationRange(policy db.CompatibilityPolicy, from, live int64, fresh bool, receipts []db.MigrationReceipt,
-	classify func(db.CompatibilityPolicy, int64) (db.Compatibility, error)) ([]MigrationUnit, error) {
+	classify classifyAt) ([]MigrationUnit, error) {
 	if err := validatePredecessor(policy.Track, from); err != nil {
 		return nil, err
 	}
-	target := max(live, from+1)
-	result, err := classify(policy, target)
-	if err != nil || fresh {
+	target := startupTarget(live, from)
+	if err := checkWriteWindow(policy, target, classify); err != nil || fresh {
 		return nil, err
-	}
-	if !result.Writable {
-		return nil, fmt.Errorf("%w: %s generation %d, missing milestones %v", db.ErrUnsupportedGeneration, policy.Track, target, result.MissingMigrations)
 	}
 	steps, err := r.resolveSteps(policy.Track, receipts, target)
 	if err != nil {
@@ -51,12 +129,8 @@ func (r Registry) resolveMigrationRange(policy db.CompatibilityPolicy, from, liv
 		return nil, fmt.Errorf("%w: %s receipts disagree with generation %d", db.ErrMigrationPrerequisite, policy.Track, live)
 	}
 	for _, unit := range steps {
-		if len(unit.migration.RequiredMigrations) == 0 {
-			continue
-		}
-		policy.RequiredMigrations = unit.migration.RequiredMigrations
-		if check, err := classify(policy, target); err != nil || !check.Writable {
-			return nil, fmt.Errorf("%w: %s/%s requires %v", db.ErrMigrationPrerequisite, policy.Track, unit.ID(), check.MissingMigrations)
+		if err := unit.checkMilestones(policy, target, classify); err != nil {
+			return nil, err
 		}
 	}
 	return steps, nil
@@ -79,7 +153,11 @@ func (r Registry) resolveSteps(track db.MigrationTrack, receipts []db.MigrationR
 	}
 	// A catalog entry proves historical identity even when the installation
 	// hasn't registered that step for execution.
-	for _, m := range db.MigrationSteps(track) {
+	catalog := r.catalog
+	if catalog == nil {
+		catalog = db.MigrationSteps
+	}
+	for _, m := range catalog(track) {
 		unit, registered := byFrom[m.FromGeneration]
 		from, known := byID[m.ID]
 		if (registered && unit.ID() != m.ID) || (known && from != m.FromGeneration) {

@@ -12,8 +12,24 @@ import (
 // Registry holds the checks and controlled migrations an installation opts into. Assemble it before use.
 // The zero Registry has no preflight work and selects no migrations.
 type Registry struct {
-	checks []Check
-	units  []MigrationUnit
+	checks  []Check
+	units   []MigrationUnit
+	catalog func(db.MigrationTrack) []db.ControlledMigration
+}
+
+// A malformed compiled catalog is a build error. Never expose a partial registry.
+func registryFromCatalog(catalog func(db.MigrationTrack) []db.ControlledMigration) Registry {
+	r := Registry{catalog: catalog}
+	for _, track := range []db.MigrationTrack{db.HubMigrationTrack(), db.ManagerMigrationTrack()} {
+		steps := catalog(track)
+		if err := db.ValidateMigrationSteps(track, steps); err != nil {
+			panic(err)
+		}
+		for _, step := range steps {
+			r.units = append(r.units, NewMigrationUnit(step, true))
+		}
+	}
+	return r
 }
 
 func (r *Registry) RegisterCheck(check Check) { r.checks = append(r.checks, check) }

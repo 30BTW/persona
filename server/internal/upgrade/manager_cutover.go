@@ -1,7 +1,9 @@
 package upgrade
 
 import (
+	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,22 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/update"
 )
+
+// ManagerPredecessor accepts an absent legacy manifest entry. An unreadable
+// declaration must stop the handoff before it can select an ordinary update.
+func ManagerPredecessor(declaration json.RawMessage, err error) (int64, error) {
+	if err != nil || len(declaration) == 0 {
+		return 0, err
+	}
+	if len(bytes.TrimSpace(declaration)) == 0 {
+		return 0, fmt.Errorf("empty Manager preflight declaration")
+	}
+	policy, err := ParseHubPolicy(declaration)
+	if err != nil {
+		return 0, err
+	}
+	return policy.rules.ManagerFrom, nil
+}
 
 type managerProgram struct {
 	Path           string `json:"path"`

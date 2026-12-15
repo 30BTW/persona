@@ -31,12 +31,7 @@ var standalonePublishedPolicy = upgrade.PublishedHubPolicy
 
 // ManagerCutoverGeneration reads the Manager track from the authenticated package manifest.
 func ManagerCutoverGeneration(declaration json.RawMessage) (int64, error) {
-	if len(declaration) == 0 {
-		return 0, nil
-	}
-	policy, err := upgrade.ParseHubPolicy(declaration)
-	_, from := policy.MigrationGenerations()
-	return from, err
+	return upgrade.ManagerPredecessor(declaration, nil)
 }
 
 func managerInstallState(dir string) upgrade.InstallState {
@@ -296,11 +291,7 @@ func AdmitManagerStartup(ctx context.Context, dir string, build update.Build, ur
 }
 
 func publishedManagerGeneration() (int64, error) {
-	raw, err := standalonePublishedPolicy()
-	if err != nil {
-		return 0, err
-	}
-	return ManagerCutoverGeneration(raw)
+	return upgrade.ManagerPredecessor(standalonePublishedPolicy())
 }
 
 func checkManagerHandoff(plan upgrade.CutoverPlan) error {

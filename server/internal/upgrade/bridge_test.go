@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -73,5 +74,56 @@ func TestHubBridgeMessages(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBridgeNeverMasksDatabaseOrProtocolFailure(t *testing.T) {
+	p, err := ParseHubPolicy([]byte(`{"format":1,"hub_from_generation":3}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := appendDatabaseBlock(nil, proto.HubUpgradeAffectedManagerDatabase)[0]
+	unknown := block
+	unknown.Code = "unknown"
+	for _, tc := range []struct {
+		name                   string
+		live                   int64
+		checks                 []proto.HubUpgradeCheck
+		writeProof, chainProof bool
+		wantBlock              bool
+	}{
+		{"legacy bridge alongside database block", 1, []proto.HubUpgradeCheck{block}, true, false, true},
+		{"invalid finding after database block", 1, []proto.HubUpgradeCheck{block, unknown}, true, false, false},
+		{"missing write proof", 1, []proto.HubUpgradeCheck{block}, false, false, false},
+		{"unsolicited bridge for single hop", 3, []proto.HubUpgradeCheck{}, true, false, false},
+		{"bridge contradicts proof", 1, []proto.HubUpgradeCheck{}, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := p.NewSnapshot(10, proto.Protocol)
+			s.RequireDatabaseStartup(db.HubMigrationTrack(), 4, db.MigrationCompatibilitySnapshot{Generation: tc.live, LatestMigration: 419})
+			s.RequireDatabaseStartup(db.ManagerMigrationTrack(), 1, db.MigrationCompatibilitySnapshot{Generation: 1, LatestMigration: 419})
+			raw, err := json.Marshal(candidateResponse{Format: 1, Checks: tc.checks, CheckedDatabaseWrites: tc.writeProof, CheckedChain: tc.chainProof, BridgeVersion: "v1.2.3"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := filepath.Join(t.TempDir(), "candidate")
+			if err := os.WriteFile(bin, fmt.Appendf(nil, "#!/bin/sh\necho '%s'\n", raw), 0700); err != nil {
+				t.Fatal(err)
+			}
+			got, err := RunHubPreflight(t.Context(), bin, p, s)
+			if BridgeRecommendation(err) != nil || (err == nil) != tc.wantBlock || tc.wantBlock && !reflect.DeepEqual(got, tc.checks) {
+				t.Fatalf("checks=%+v, err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestBridgeMustAdvanceTheRunningHub(t *testing.T) {
+	for _, tc := range []struct{ version, want string }{
+		{"v1.2.4", "v1.2.4"}, {"v1.2.3", ""}, {"1.2.3", ""}, {"v1.2.2", ""},
+	} {
+		if got := BridgeRecommendation(bridgeAfter("v1.2.3", tc.version)); got == nil || *got != tc.want {
+			t.Fatalf("recommendation for %q: %v", tc.version, got)
+		}
 	}
 }

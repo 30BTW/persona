@@ -104,22 +104,18 @@ func inspectUpgradeWithContract(ctx context.Context, home string, declaration fu
 			return unknownStart, i18n.Err("upgrade-recovery.check_hub_database")
 		}
 	}
+	registry := hubCutoverRegistry()
 	for _, active := range databases.startupTracks() {
-		window := compatibility(active.track)
-		if active.generation-active.ledger.Generation(active.track) > 1 {
-			if _, err := hubCutoverRegistry().ResolveMigrationRange(window, active.generation-1, active.ledger); err != nil {
-				return incompatibleStart, i18n.Err("upgrade-recovery.check_predecessor")
-			}
-			continue
-		}
-		result, err := active.ledger.ClassifyAt(window, active.generation)
-		if err != nil {
-			return unknownStart, i18n.Err("upgrade-recovery.check_declaration")
-		}
-		if !result.Writable {
+		err := registry.CheckStartup(compatibility(active.track), policy, active.generation, active.ledger)
+		switch {
+		case errors.Is(err, db.ErrMigrationPrerequisite):
+			return incompatibleStart, i18n.Err("upgrade-recovery.check_predecessor")
+		case errors.Is(err, db.ErrUnsupportedGeneration):
 			return incompatibleStart, i18n.Err("upgrade-recovery.check_write_window", i18n.Args{
 				"track": active.track.String(), "generation": active.generation,
 			})
+		case err != nil:
+			return unknownStart, i18n.Err("upgrade-recovery.check_declaration")
 		}
 	}
 	if !databases.plan.Empty() {

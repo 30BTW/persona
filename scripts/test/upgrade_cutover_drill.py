@@ -184,47 +184,27 @@ def command(args, log, *, cwd, env, timeout=30, capture=False):
 
 
 def overlay(root, *, client=False):
-    # Go overlays only the candidate's composition points. The checkout and
-    # the running program's upgrade logic remain the real ones.
-    overrides = {}
-    replacements = {"proto/proto.go": ("MinClientProtocol = 0", "MinClientProtocol = 2")} if client else {
-        "upgrade/hub_policy.go": ("return webBundleReviewRegistry()", "return drillRegistry()"),
-        "db/migration_ledger.go": ("{BaselineGeneration, BaselineGeneration}", "{4, 4}"),
-        "db/migration_step_catalog.go": ("func MigrationSteps(", "func releaseSteps("),
-        "hub/devices_handover.go": (
-            "out.NodePackagesURL, out.NodePackagesProxy = h.nodePackages()",
-            '''out.NodePackagesURL, out.NodePackagesProxy = h.nodePackages()
-            if strings.HasPrefix(id, "m-") && strings.HasSuffix(out.NodePackagesURL, "/package-origin") {
-                out.NodePackagesURL = strings.TrimSuffix(out.NodePackagesURL, "/package-origin") + "/standalone-manager-origin"
-                h.logf("drill assigned the standalone Manager its package origin")
-            }''',
-        ),
-    }
-    for name, (before, after) in replacements.items():
-        source = ROOT / "server/internal" / name
-        raw = source.read_text()
-        require(raw.count(before) == 1, f"update the drill overlay for {name}")
-        target = root / source.name
-        if name == "db/migration_ledger.go":
-            require(raw.count("baseline.Max = 2") == 1, "update Hub drill window")
-            raw = raw.replace("baseline.Max = 2", "baseline.Max = 4")
-        target.write_text(raw.replace(before, after))
-        overrides[str(source)] = str(target)
+    # Replace complete declarations. Keep validation, planning, authorization
+    # and the historical Hub transform identical to the production build.
+    internal = ROOT / "server/internal"
     if client:
-        result = root / "client-overlay.json"
-        write_json(result, {"Replace": overrides})
-        return result
-    overrides[str(ROOT / "server/internal/upgrade/cutover_drill_fixture.go")] = str(FIXTURE / "migration.go")
-    target_sql = str(FIXTURE / "target.sql")
-    overrides[str(ROOT / "server/internal/db/cutover_drill_steps.go")] = str(FIXTURE / "steps.go")
-    for part in {"hub", "manager"}:
-        overrides[str(ROOT / f"server/internal/db/migrations/{part}/20990101000000_upgrade_drill_layout.sql")] = target_sql
-        overrides[str(ROOT / f"server/internal/db/migrations/{part}/20990101000001_drill_tail.sql")] = str(FIXTURE / "tail.sql")
-    policy = root / "hub-preflight.json"
-    write_json(policy, POLICY)
-    overrides[str(ROOT / "server/internal/upgrade/hub-preflight.json")] = str(policy)
-    result = root / "overlay.json"
-    write_json(result, {"Replace": overrides})
+        files = {"proto/features_protocol.go": FIXTURE / "protocol.go"}
+    else:
+        policy = root / "hub-preflight.json"
+        write_json(policy, POLICY)
+        files = {
+            "upgrade/hub-preflight.json": policy,
+            "upgrade/hub_registry.go": FIXTURE / "migration.go",
+            "db/migration_window.go": FIXTURE / "window.go",
+            "db/migration_step_catalog.go": FIXTURE / "steps.go",
+            "hub/cutover_drill_packages.go": FIXTURE / "packages.go",
+        }
+        for part in ("hub", "manager"):
+            base = f"db/migrations/{part}/"
+            files[base + "20990101000000_upgrade_drill_layout.sql"] = FIXTURE / "target.sql"
+            files[base + "20990101000001_drill_tail.sql"] = FIXTURE / "tail.sql"
+    result = root / ("client-overlay.json" if client else "overlay.json")
+    write_json(result, {"Replace": {str(internal / name): str(path) for name, path in files.items()}})
     return result
 
 
@@ -323,7 +303,7 @@ def prepare(root, args, scenarios):
         variants["bridge"] = build_metadata("v0.17.0", 209901010000, commit)
         variants["compat"] = build_metadata("v0.18.0", 209901010002, commit)
         client_overlay = overlay(root, client=True)
-        dev_commit = hashlib.sha1((root / "proto.go").read_bytes()).hexdigest()
+        dev_commit = hashlib.sha1((FIXTURE / "protocol.go").read_bytes()).hexdigest()
         variants["web-compat"] = build_metadata(f"web-dev-{dev_commit[:12]}-209901010001", 209901010001, dev_commit)
     if any(scenario not in ("normal", "dev-confirm-restart", "client-compat") for scenario in scenarios):
         variants["controlled"] = build_metadata("v0.0.2", 209901010000, commit)

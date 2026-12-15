@@ -9,16 +9,14 @@ func TestMigrationStepCatalog(t *testing.T) {
 	hub := HubMigrationTrack()
 	manager := ManagerMigrationTrack()
 	for _, track := range []MigrationTrack{hub, manager} {
-		if err := validateMigrationSteps(track, MigrationSteps(track)); err != nil {
+		if err := ValidateMigrationSteps(track, MigrationSteps(track)); err != nil {
 			t.Fatalf("%s: %v", track, err)
 		}
 	}
-	if steps := MigrationSteps(manager); len(steps) != 0 {
-		t.Fatalf("unexpected Manager steps: %v", steps)
-	}
+	// New steps may extend either track. The published Hub prefix is immutable.
 	steps := MigrationSteps(hub)
-	if len(steps) != 1 {
-		t.Fatalf("got %d Hub steps, want one", len(steps))
+	if len(steps) == 0 || steps[0].FromGeneration != 1 {
+		t.Fatal("missing first Hub generation")
 	}
 	steps[0].ID = "changed"
 	steps[0].Assert = nil

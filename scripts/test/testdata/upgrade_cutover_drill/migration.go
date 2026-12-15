@@ -13,20 +13,16 @@ import (
 
 // Only stopped upgrades go through the registry. Fresh databases run the
 // same SQL from the catalog without a switch journal.
-func drillRegistry() Registry {
-	var registry Registry
-	for _, track := range []db.MigrationTrack{db.HubMigrationTrack(), db.ManagerMigrationTrack()} {
-		for _, unit := range db.MigrationSteps(track) {
-			transform := unit.Transform
-			unit.Transform = func(ctx context.Context, sql db.MigrationSQL) error {
-				if err := drillFence(ctx, sql); err != nil {
-					return err
-				}
-				return transform(ctx, sql)
+func HubMigrationRegistry() Registry {
+	registry := registryFromCatalog(db.MigrationSteps)
+	for i := range registry.units {
+		unit := &registry.units[i].migration
+		transform := unit.Transform
+		unit.Transform = func(ctx context.Context, sql db.MigrationSQL) error {
+			if err := drillFence(ctx, sql); err != nil {
+				return err
 			}
-			if err := registry.RegisterMigration(NewMigrationUnit(unit, true)); err != nil {
-				panic(err)
-			}
+			return transform(ctx, sql)
 		}
 	}
 	return registry

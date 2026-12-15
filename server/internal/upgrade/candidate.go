@@ -6,14 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 type candidateRequest struct {
@@ -55,6 +59,35 @@ func validBridgeVersion(version string) bool {
 	return len(version) <= 32 && stableBridge.MatchString(version)
 }
 
+// Only the Hub executables have a version command. Read it lazily for a
+// named recommendation, without extending the legacy preflight wire format.
+func requireBridge(ctx context.Context, version string) error {
+	if !validBridgeVersion(version) {
+		return bridgeRequired{}
+	}
+	info, ok := debug.ReadBuildInfo()
+	if ok && (strings.HasSuffix(info.Path, "/cmd/personad") || strings.HasSuffix(info.Path, "/cmd/persona-hub")) {
+		self, err := os.Executable()
+		if err != nil {
+			return bridgeRequired{}
+		}
+		build, err := update.BuildOf(ctx, self)
+		current, _, _ := strings.Cut(build, "\n")
+		if err != nil {
+			return bridgeRequired{}
+		}
+		return bridgeAfter(current, version)
+	}
+	return bridgeRequired{version}
+}
+
+func bridgeAfter(current, version string) error {
+	if !update.NewerVersion(version, current) {
+		return bridgeRequired{}
+	}
+	return bridgeRequired{version}
+}
+
 // PublicBridgeVersion keeps a bridge recommendation present even when its
 // version must be omitted from the message.
 func PublicBridgeVersion(version string) *string {
@@ -80,7 +113,7 @@ func (r candidateRequest) needsChain() bool {
 }
 
 func (l *candidateLedger) needsChain(from int64) bool {
-	return l != nil && !l.Fresh && from > l.Generation
+	return l != nil && !l.Fresh && l.Generation >= db.BaselineGeneration && from > l.Generation
 }
 
 // PreflightDatabaseLedgerArg opts in to the ledger snapshot. Older candidate CLIs reject the flag with exit 2.
@@ -101,7 +134,7 @@ func RunHubPreflight(ctx context.Context, binary string, policy HubPolicy, snaps
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 2 && len(args) != 0 {
 		if request.RequireChain {
-			return nil, bridgeRequired{recommendedBridgeVersion}
+			return nil, requireBridge(ctx, recommendedBridgeVersion)
 		}
 		// The legacy command accepts only generations and rejects unknown JSON fields.
 		request.Snapshot.DatabaseLedgers = nil
@@ -117,15 +150,13 @@ func RunHubPreflight(ctx context.Context, binary string, policy HubPolicy, snaps
 	if err := decodePreflight(out, &response); err != nil || response.Format != preflightFormat || response.Checks == nil {
 		return nil, errors.New("candidate Hub preflight returned an invalid response")
 	}
-	if response.BridgeVersion != "" || request.RequireChain && !response.CheckedChain {
-		return nil, bridgeRequired{response.BridgeVersion}
-	}
 	if snapshot.data.DatabaseGenerations != nil && !response.CheckedDatabaseWrites {
 		return nil, errors.New("candidate Hub preflight did not check database writes")
 	}
 	if !request.RequireChain && response.CheckedChain {
 		return nil, errors.New("candidate Hub preflight returned an unsolicited chain response")
 	}
+	databaseBlocked := false
 	for _, check := range response.Checks {
 		if !check.Category.Valid() || !check.Severity.Valid() || !check.Code.Valid() || !check.NextStep.Valid() {
 			return nil, errors.New("candidate Hub preflight returned an unknown finding")
@@ -135,6 +166,21 @@ func RunHubPreflight(ctx context.Context, binary string, policy HubPolicy, snaps
 				return nil, errors.New("candidate Hub preflight returned an unknown affected object")
 			}
 		}
+		if check.Category == proto.HubUpgradeCategoryDb && check.Code == proto.HubUpgradeCodeDatabaseIncompatible &&
+			check.Severity == proto.HubUpgradeSeverityBlocking {
+			databaseBlocked = true
+		}
+	}
+	// A previous candidate could send a bridge hint alongside a failed
+	// chain. Preserve its verified findings, including the affected track.
+	if databaseBlocked {
+		return response.Checks, nil
+	}
+	if request.RequireChain && !response.CheckedChain {
+		return nil, requireBridge(ctx, response.BridgeVersion)
+	}
+	if response.BridgeVersion != "" {
+		return nil, errors.New("candidate Hub preflight returned an unsolicited bridge recommendation")
 	}
 	return response.Checks, nil
 }
@@ -219,11 +265,15 @@ func serveHubPreflight(in io.Reader, out io.Writer, binaryBuild int64, source []
 	checks := policy.Evaluate(HubSnapshot{request.Snapshot})
 	generations := request.Snapshot.DatabaseGenerations
 	ledgers := request.Snapshot.DatabaseLedgers
-	if request.RequireChain && (generations == nil || generations.Hub == 0 || ledgers.Manager != nil && generations.Manager == 0) {
+	if ledgers != nil && (generations == nil || (ledgers.Hub != nil || request.RequireChain) && generations.Hub == 0 ||
+		ledgers.Manager != nil && generations.Manager == 0) {
 		return errors.New("missing database generation for candidate Hub preflight")
 	}
 	writes := generations.checkWrites(func(track db.MigrationTrack, generation int64) bool {
 		p := compatibility(track)
+		if p.Track != track {
+			return false
+		}
 		if ledgers == nil {
 			// A generation-only caller cannot attest to milestones. Keep its original check.
 			return p.SupportsWritesAt(generation)
@@ -232,23 +282,7 @@ func serveHubPreflight(in io.Reader, out io.Writer, binaryBuild int64, source []
 		if ledger == nil {
 			return false
 		}
-		from := request.Policy.HubFrom
-		if track == db.ManagerMigrationTrack() {
-			from = request.Policy.ManagerFrom
-		}
-		if !ledger.Fresh && generation != max(ledger.Generation, from+1) {
-			return false
-		}
-		if ledger.needsChain(from) {
-			receipts := make([]db.MigrationReceipt, len(ledger.Receipts))
-			for i, receipt := range ledger.Receipts {
-				receipts[i] = db.MigrationReceipt{Track: track, Generation: receipt.Generation, UnitID: receipt.Unit}
-			}
-			_, err := registry.resolveMigrationRange(p, from, ledger.Generation, ledger.Fresh, receipts, ledger.ClassifyAt)
-			return err == nil && ledger.LatestMigration > 0
-		}
-		result, err := ledger.ClassifyAt(p, generation)
-		return err == nil && result.Writable
+		return registry.checkCandidateStartup(p, policy.predecessor(track), generation, ledger) == nil
 	})
 	checks = append(checks, writes...)
 	for _, spec := range []struct {
@@ -270,11 +304,6 @@ func serveHubPreflight(in io.Reader, out io.Writer, binaryBuild int64, source []
 		checks = []proto.HubUpgradeCheck{}
 	}
 	response := candidateResponse{Format: preflightFormat, Checks: checks, CheckedDatabaseWrites: generations != nil}
-	if request.RequireChain {
-		response.CheckedChain = len(writes) == 0
-		if !response.CheckedChain {
-			response.BridgeVersion = recommendedBridgeVersion
-		}
-	}
+	response.CheckedChain = request.RequireChain && len(writes) == 0
 	return json.NewEncoder(out).Encode(response)
 }

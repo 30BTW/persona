@@ -30,7 +30,7 @@ func TestPipelineSteps(t *testing.T) {
 	second := pipelineUnit(2, "second")
 	third := pipelineUnit(3, "third")
 	fourth := pipelineUnit(4, "fourth")
-	registry := HubMigrationRegistry()
+	registry := registryFromCatalog(bridgeCatalog)
 	for _, unit := range []MigrationUnit{fourth, second, first, third} {
 		if err := registry.RegisterMigration(unit); err != nil {
 			t.Fatal(err)
@@ -106,7 +106,7 @@ func TestPipelineRejectsInvalidChains(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Exercise conflicts even if the registry was assembled without RegisterMigration.
-			registry := Registry{units: tc.units}
+			registry := Registry{units: tc.units, catalog: bridgeCatalog}
 			units, err := registry.resolveSteps(db.ManagerMigrationTrack(), nil, 4)
 			if !errors.Is(err, db.ErrMigrationPrerequisite) || len(units) != 0 {
 				t.Fatalf("invalid registry returned %d steps, %v", len(units), err)
@@ -227,7 +227,8 @@ func TestResolveMigrationRange(t *testing.T) {
 			t.Fatalf("inactive %s returned %d steps, %v", track, len(units), err)
 		}
 	}
-	units, err := registry.ResolveMigrationRange(db.CurrentCompatibility(hub), 1, start)
+	registry = registryFromCatalog(bridgeCatalog)
+	units, err := registry.ResolveMigrationRange(bridgeCompatibility(hub), 1, start)
 	if err != nil || len(units) != 1 || units[0].ID() != db.MigrationSteps(hub)[0].ID {
 		t.Fatalf("Hub 1 to 2 returned %v, %v", units, err)
 	}
@@ -294,7 +295,7 @@ func TestResolveMigrationRange(t *testing.T) {
 			}
 		})
 	}
-	policy := db.CurrentCompatibility(manager)
+	policy := bridgeCompatibility(manager)
 	policy.RequiredMigrations = []string{milestone}
 	if _, err := registry.ResolveMigrationRange(policy, 0, noFirst); !errors.Is(err, db.ErrUnsupportedGeneration) || !strings.Contains(err.Error(), milestone) {
 		t.Fatalf("startup without %s: %v", milestone, err)
