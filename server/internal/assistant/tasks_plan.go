@@ -25,9 +25,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
+	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -208,7 +208,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	for i := range a.Tasks {
 		t := &a.Tasks[i]
 		t.WaitInputID = ""
-		t.BackendStartDigest = ""
+		t.BackendStartDigest, t.Origin, t.ProposalDigest = "", "", ""
 		t.WorkspaceError = nil
 		requestedPermission := strings.TrimSpace(t.Permission)
 		asked := requestedPermission // the caller's own, before read-only replaces it
@@ -619,34 +619,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	var policy TrackPolicy
 	var space string
 	if scope == nil {
-		var out strings.Builder
-		for _, t := range a.Tasks {
-			out.WriteString(t.Title + "\n")
-		}
-		for _, t := range a.Tasks {
-			out.WriteString(t.Prompt + "\n" + t.Context + "\n\n")
-		}
-		space, _ = s.selfSpace(ctx, sessionID)
-		boundary := privacy.BoundaryOutside()
-		if s.custodyBoundaryInside(ctx, machine, sessionID, "", "", true) {
-			boundary = privacy.BoundaryInside()
-		}
-		verdict, u := s.privacyDecide(ctx, out.String(), sessionID, space, boundary)
-		policy = policyOf(u)
-		policy.ConfirmOutbound = verdict.RequiresOwnerConfirmation()
-		// The categories that made the plan wait for "Start" are the sensitive memory entries its starts may carry once
-		// the owner tapped it (memory_handoff.go): the text the owner confirms is the one tagged, never another.
-		if policy.ConfirmOutbound && u.Known {
-			for i := range a.Tasks {
-				a.Tasks[i].MemoryTopic = slices.Clone(u.Categories)
-			}
-		}
-		// Keep the exact outbound wait, including an unknown track with no categories. Reads must not invoke the model
-		// again just to decide whether the card's trust offer could remove this gate.
-		confirmOutbound := policy.ConfirmOutbound
-		for i := range a.Tasks {
-			a.Tasks[i].ConfirmOutbound = &confirmOutbound
-		}
+		policy, space = s.applyPlanPrivacy(ctx, machine, sessionID, a.Tasks)
 	}
 	var round schedule.Task
 	var inRound bool
@@ -719,13 +692,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			return "", err
 		}
 	}
-	showPlan := func(ctx context.Context, plan *TaskPlan) {
-		stored := *s.planWithSpace(ctx, plan)
-		stored.Start = nil
-		if _, err := s.appendFeedAt(ctx, sessionID, feedPlan, plan.ID, map[string]any{"plan": &stored}, now); err != nil {
-			s.logf("task plan %s: feed: %v", plan.ID, err)
-		}
-	}
+	showPlan := func(ctx context.Context, plan *TaskPlan) { s.appendPlanFeed(ctx, sessionID, plan, now) }
 	if scope != nil { // no card: a leader's workers start at once, as part of the task the user let start
 		started, err := s.startPlan(ctx, p.ID, nil, false)
 		if err != nil {
@@ -896,6 +863,42 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		return receipt + quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews), nil
 	}
 	return b.String() + quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews) + links, nil
+}
+
+func (s *Service) applyPlanPrivacy(ctx context.Context, machine, sessionID string, tasks []PlanTask) (TrackPolicy, string) {
+	var out strings.Builder
+	for _, t := range tasks {
+		out.WriteString(t.Title + "\n")
+	}
+	for _, t := range tasks {
+		out.WriteString(t.Prompt + "\n" + t.Context + "\n\n")
+	}
+	space, _ := s.selfSpace(ctx, sessionID)
+	boundary := privacy.BoundaryOutside()
+	if s.custodyBoundaryInside(ctx, machine, sessionID, "", "", true) {
+		boundary = privacy.BoundaryInside()
+	}
+	verdict, u := s.privacyDecide(ctx, out.String(), sessionID, space, boundary)
+	policy := policyOf(u)
+	policy.ConfirmOutbound = verdict.RequiresOwnerConfirmation()
+	if policy.ConfirmOutbound && u.Known {
+		for i := range tasks {
+			tasks[i].MemoryTopic = slices.Clone(u.Categories)
+		}
+	}
+	confirmOutbound := policy.ConfirmOutbound
+	for i := range tasks {
+		tasks[i].ConfirmOutbound = &confirmOutbound
+	}
+	return policy, space
+}
+
+func (s *Service) appendPlanFeed(ctx context.Context, sessionID string, plan *TaskPlan, now time.Time) {
+	stored := *s.planWithSpace(ctx, plan)
+	stored.Start = nil
+	if _, err := s.appendFeedAt(ctx, sessionID, feedPlan, plan.ID, map[string]any{"plan": &stored}, now); err != nil {
+		s.logf("task plan %s: feed: %v", plan.ID, err)
+	}
 }
 
 func (s *Service) planReceiptNotes(ctx context.Context, tasks []PlanTask, startHints, conflicts string) string {
@@ -1077,76 +1080,29 @@ func applyPlanEdit(t *PlanTask, e PlanTask) {
 }
 
 func agyRestrictionLabel(origin string, guest bool) string {
-	if guest {
-		return "guest"
-	}
-	if origin == OriginInbox {
-		return "origin:inbox"
-	}
-	return "restricted"
+	return planproposal.AgyRestrictionLabel(origin, guest)
 }
 
 func (s *Service) writePlanStartErr(w http.ResponseWriter, r *http.Request, err error) {
 	var multi *planOverlapConflictsError
 	if errors.As(err, &multi) && len(multi.conflicts) > 0 {
 		first := multi.conflicts[0]
-		title := strings.TrimSpace(first.todoTitle)
-		var msg error
-		if len(multi.conflicts) > 1 {
-			msg = i18n.Err("assistant-tasks.plan_start_overlap_multi", i18n.Args{"count": len(multi.conflicts)})
-		} else if title != "" {
-			msg = i18n.Err("assistant-tasks.plan_start_overlap_suspected", i18n.Args{"title": title})
-		} else {
-			msg = i18n.Err("assistant-tasks.plan_start_overlap_suspected_untitled")
+		var conflicts any
+		if list := s.planConflictsToOverlaps(r.Context(), multi.conflicts); len(list) > 0 {
+			conflicts = list
 		}
-		body := apierr.LocalizedBody(http.StatusConflict, "plan_overlap", msg, s.requestLang(r))
-		body["retryable"] = false
-		if first.todo != "" {
-			id := string(first.todo)
-			body["todo_id"] = id
-			if first.todoURL != "" {
-				body["todo_url"] = first.todoURL
-			} else if u := todoLink(s.webBase(r.Context()), id); u != "" {
-				body["todo_url"] = u
-			} else if path := deeplink.Todo(id); path != "" {
-				body["todo_url"] = path
-			}
+		var fallback string
+		if id := string(first.todo); id != "" && first.todoURL == "" {
+			fallback = todoLink(s.webBase(r.Context()), id)
 		}
-		if title != "" {
-			body["todo_title"] = title
-		}
-		if conflicts := s.planConflictsToOverlaps(r.Context(), multi.conflicts); len(conflicts) > 0 {
-			body["conflicts"] = conflicts
-		}
-		if multi.plan != nil {
-			body["plan"] = multi.plan
-		}
-		apierr.WriteBody(w, http.StatusConflict, body)
+		apierr.WriteBody(w, http.StatusConflict, planproposal.OverlapErrorBody(
+			s.requestLang(r), len(multi.conflicts), string(first.todo), first.todoURL, first.todoTitle, fallback, conflicts, multi.plan))
 		return
 	}
 	var overlap dispatchOverlap
 	if errors.As(err, &overlap) {
-		title := strings.TrimSpace(overlap.todoTitle)
-		var msg error
-		if title != "" {
-			msg = i18n.Err("assistant-tasks.plan_start_overlap_suspected", i18n.Args{"title": title})
-		} else {
-			msg = i18n.Err("assistant-tasks.plan_start_overlap_suspected_untitled")
-		}
-		body := apierr.LocalizedBody(http.StatusConflict, "plan_overlap", msg, s.requestLang(r))
-		body["retryable"] = false
-		if overlap.todoID != "" {
-			body["todo_id"] = overlap.todoID
-			if u := todoLink(s.webBase(r.Context()), overlap.todoID); u != "" {
-				body["todo_url"] = u
-			} else if path := deeplink.Todo(overlap.todoID); path != "" {
-				body["todo_url"] = path
-			}
-		}
-		if title != "" {
-			body["todo_title"] = title
-		}
-		apierr.WriteBody(w, http.StatusConflict, body)
+		apierr.WriteBody(w, http.StatusConflict, planproposal.OverlapErrorBody(
+			s.requestLang(r), 1, overlap.todoID, "", overlap.todoTitle, todoLink(s.webBase(r.Context()), overlap.todoID), nil, nil))
 		return
 	}
 	planErr(w, err)
@@ -1169,24 +1125,7 @@ func planErr(w http.ResponseWriter, err error) {
 	}
 }
 
-// checkRole requires an explicit role for every newly planned task, before anything is planned. Any conversation may
-// hand out a leader: its own reports reach the conversation that planned it. A task leader may plan only workers.
-// Stored plans do not pass through here, so their legacy empty role still means an ordinary worker.
-func (t *PlanTask) checkRole(byLeader bool) error {
-	if t.Role == "" {
-		if byLeader {
-			return errors.New(`role is required: "worker"`)
-		}
-		return errors.New(`role is required: "worker" or "leader"`)
-	}
-	if t.Role != "worker" && t.Role != roleLeader {
-		return fmt.Errorf("role %q is not one: \"worker\" or \"leader\"", t.Role)
-	}
-	if byLeader && t.Role != "worker" {
-		return errors.New(`a task leader plans workers only: role must be "worker"`)
-	}
-	return nil
-}
+func (t *PlanTask) checkRole(byLeader bool) error { return planproposal.CheckRole(t.Role, byLeader) }
 
 // planPushOver: a plan card is decided anywhere (Start, Don't start, a withdrawal). Its push carried the plan's id as
 // its card (Notification.CardID), so the card is over everywhere at once (resolveCard).
@@ -1307,10 +1246,9 @@ func (s *Service) planFleetAutonomyAllowed(ctx context.Context, machine, session
 func quotaPreviewNotes(lang i18n.Lang, tasks []PlanTask, notes []string) string {
 	var out strings.Builder
 	for i, task := range tasks {
-		if i >= len(notes) || notes[i] == "" || task.Error != "" || task.Dispatch != nil {
-			continue
+		if i < len(notes) && notes[i] != "" && task.Error == "" && task.Dispatch == nil {
+			out.WriteString("\n" + task.Title + ": " + i18n.T(lang, "assistant-tasks.quota_preview", i18n.Args{"route": notes[i]}))
 		}
-		out.WriteString("\n" + task.Title + ": " + i18n.T(lang, "assistant-tasks.quota_preview", i18n.Args{"route": notes[i]}))
 	}
 	return out.String()
 }

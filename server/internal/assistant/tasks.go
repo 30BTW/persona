@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -97,6 +97,8 @@ type PlanTask struct {
 	// Hub-owned identity for the default branch's preview, before a todo exists.
 	ReservedTodoID     string                 `json:"reserved_todo_id,omitempty"`
 	BackendStartDigest string                 `json:"backend_start_digest,omitempty"`
+	Origin             string                 `json:"origin,omitempty"`
+	ProposalDigest     string                 `json:"proposal_digest,omitempty"`
 	WorkspaceError     *taskworkspace.Problem `json:"workspace_error,omitempty"`
 	backendRequest     *taskworkspace.Request
 	WorkspaceInferred  bool   `json:"workspace_inferred,omitempty"`
@@ -383,6 +385,7 @@ type TaskPlan struct {
 	Space        string     `json:"space,omitempty"`
 	ID           string     `json:"id"`
 	Conversation string     `json:"conversation"`
+	Origin       string     `json:"origin,omitempty"`
 	Tasks        []PlanTask `json:"tasks"`
 	State        string     `json:"state"` // planOpen, planStarted, planDismissed
 	// Resolution distinguishes why a dismissed plan closed ("" for owner dismiss/withdraw; "covered" when every task
@@ -701,6 +704,9 @@ func planFromRow(row db.TaskPlanRow) *TaskPlan {
 			p.Tasks[i].automaticStartFailed = task.AutomaticStartFailed
 			p.Tasks[i].startAttempt = task.StartAttempt
 		}
+		if len(p.Tasks) > 0 && p.Tasks[0].Origin != "" {
+			p.Origin = p.Tasks[0].Origin
+		}
 	}
 	p.Resolution = planResolution(p)
 	return p
@@ -912,21 +918,8 @@ func (s *Service) presentFeedItem(ctx context.Context, it FeedItem, current *Tas
 	return it
 }
 
-// withoutEmbeddedPlan uses the response's projected plan in place of the embedded copy.
 func withoutEmbeddedPlan(it FeedItem) FeedItem {
-	if len(it.Body) == 0 {
-		return it
-	}
-	var body map[string]json.RawMessage
-	if err := json.Unmarshal(it.Body, &body); err != nil || body["plan"] == nil {
-		return it
-	}
-	delete(body, "plan")
-	if len(body) == 0 {
-		it.Body = nil
-	} else if raw, err := json.Marshal(body); err == nil {
-		it.Body = raw
-	}
+	it.Body = planproposal.WithoutEmbeddedPlan(it.Body)
 	return it
 }
 
@@ -1064,26 +1057,12 @@ func (s *Service) planAutoStartReasons(ctx context.Context, tasks []PlanTask, gr
 	return reasons
 }
 
-// trustKey names a kind of task the user can let start without asking: a machine's repository (Repo, every worktree
-// of it) or, outside one or when the machine could not say, its exact directory; reading or editing (#8259).
 func trustKey(t PlanTask) string {
-	dir := t.Repo
-	if dir == "" {
-		dir = taskRunDir(t)
-	}
-	return t.Machine + "|" + dir + "|" + trustMode(t)
+	return planproposal.TrustKey(t.Machine, t.Repo, taskRunDir(t), t.Readonly)
 }
-
-// trustFolderKey is the kind of t's exact directory: what every key was before #8259, and what trustKey is while the
-// repository is unknown. The directory that runs, never the one a plan was made from when its workspace is another.
 func trustFolderKey(t PlanTask) string {
-	return t.Machine + "|" + taskRunDir(t) + "|" + trustMode(t)
+	return planproposal.TrustFolderKey(t.Machine, taskRunDir(t), t.Readonly)
 }
-
-// taskRunDir is the folder t runs in, as far as the hub knows yet: the workspace it resolved to on its machine (an
-// existing workspace may be in another repository than Cwd), else Cwd. A new checkout not made yet is not a folder
-// the machine can name a repository for: until admission makes it, the folder it is made from (Cwd) stands for it, and
-// admission resolves again from the checkout made (admitTaskWorkspace).
 func taskRunDir(t PlanTask) string {
 	r := t.WorkspaceResolved
 	if r == nil || r.Path == "" || r.Machine != t.Machine || !proto.NodeAbs(r.Path) {
@@ -1094,16 +1073,7 @@ func taskRunDir(t PlanTask) string {
 	}
 	return r.Path
 }
-
-func trustMode(t PlanTask) string {
-	if t.Readonly {
-		return "read"
-	}
-	return "edit"
-}
-
-// trustedTask: the user lets t's kind start without asking (covered: trustCover), by its repository or by its exact
-// directory (a key remembered before #8259, or while the repository was unknown).
+func trustMode(t PlanTask) string { return planproposal.TrustMode(t.Readonly) }
 func trustedTask(covered func(key string) bool, t PlanTask) bool {
 	return covered(trustKey(t)) || covered(trustFolderKey(t))
 }
@@ -1262,21 +1232,9 @@ func (s *Service) taskMetaNow() time.Time {
 	return time.Now()
 }
 
-func taskDirCacheKey(machine, dir string) string {
-	if dir == "" {
-		return machine + "\x00"
-	}
-	return machine + "\x00" + proto.NodeClean(dir)
-}
-
+func taskDirCacheKey(machine, dir string) string { return planproposal.TaskDirCacheKey(machine, dir) }
 func cacheableWorktreeStatus(st proto.WorktreeStatus) bool {
-	if st.Path == "" {
-		return true
-	}
-	if !proto.NodeAbs(st.Path) {
-		return false
-	}
-	return !st.Worktree || st.Root == "" || proto.NodeAbs(st.Root)
+	return planproposal.CacheableWorktreeStatus(st)
 }
 
 // taskWorktreeStatus queries structural repository identity (Path, Worktree, Root) for dir on machine with short-TTL
@@ -1354,31 +1312,11 @@ func (s *Service) resolveTaskRepo(ctx context.Context, t *PlanTask) {
 	t.Repo = repoOfStatus(*st)
 }
 
-// statusNames: a worktree.status answer asked for of (machine NUL folder) says what it says of want too: the same
-// folder, or the top level of the checkout that folder is in (one checkout, one repository).
 func statusNames(st proto.WorktreeStatus, of, want string) bool {
-	if of == want {
-		return true
-	}
-	machine, _, _ := strings.Cut(of, "\x00")
-	return st.Path != "" && proto.NodeAbs(st.Path) && machine+"\x00"+proto.NodeClean(st.Path) == want
+	return planproposal.StatusNames(st, of, want)
 }
+func repoOfStatus(st proto.WorktreeStatus) string { return planproposal.RepoOfStatus(st) }
 
-// repoOfStatus is the repository worktree.status names: the main checkout, which is Root for a linked worktree and
-// the folder's own top level otherwise. "" when it names none.
-func repoOfStatus(st proto.WorktreeStatus) string {
-	dir := st.Path
-	if st.Worktree {
-		dir = st.Root
-	}
-	if dir == "" || !proto.NodeAbs(dir) {
-		return ""
-	}
-	return proto.NodeClean(dir)
-}
-
-// trustedKinds is the kinds the user lets start without asking; none when they cannot be read, so that a plan asks.
-// What writes tasks.trust reads it with trustedKindsErr instead.
 func (s *Service) trustedKinds(ctx context.Context) map[string]bool {
 	have, err := s.trustedKindsErr(ctx)
 	if err != nil {
@@ -1388,52 +1326,16 @@ func (s *Service) trustedKinds(ctx context.Context) map[string]bool {
 	return have
 }
 
-// trustedKindsErr is trustedKinds with the read's error: a write built on a failed read would replace every kind
-// remembered before.
 func (s *Service) trustedKindsErr(ctx context.Context) (map[string]bool, error) {
-	out := map[string]bool{}
-	st := s.store()
-	if st == nil {
-		return out, nil
-	}
-	var keys []string
-	ok, err := st.Setting(ctx, trustSetting, &keys)
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		for _, k := range keys {
-			out[k] = true
-		}
-	}
-	return out, nil
+	return planproposal.TrustRead(ctx, s.store(), trustSetting)
 }
 
-// trustKinds remembers the kinds of tasks so that similar plans start without asking. When the kinds remembered
-// before cannot be read it remembers nothing: the next similar plan asks again, and no kind is lost.
 func (s *Service) trustKinds(ctx context.Context, tasks []PlanTask) {
-	st := s.store()
-	if st == nil {
-		return
+	keys := make([]string, len(tasks))
+	for i, t := range tasks {
+		keys[i] = trustKey(t)
 	}
-	s.tasks.trustMu.Lock()
-	defer s.tasks.trustMu.Unlock()
-	have, err := s.trustedKindsErr(ctx)
-	if err != nil {
-		s.logf("tasks: trust: not remembering %d tasks' kinds: read: %v", len(tasks), err)
-		return
-	}
-	for _, t := range tasks {
-		have[trustKey(t)] = true
-	}
-	keys := make([]string, 0, len(have))
-	for k := range have {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	if err := st.PutSetting(ctx, trustSetting, keys); err != nil {
-		s.logf("tasks: trust: %v", err)
-	}
+	planproposal.TrustRemember(ctx, &s.tasks.trustMu, s.store(), trustSetting, keys, s.logf)
 }
 
 // ---- HTTP ----
@@ -1486,6 +1388,7 @@ func (s *Service) taskRoutes() {
 	s.draftDecisionRoutes()
 	s.doneCheckRoute()
 	s.taskTerminalRoute()
+	planproposal.New(planProposalHost{s, s, s}).Routes()
 	s.handle("POST /api/v1/task-plans/{id}/workspace-preview", s.previewPlanWorkspaces)
 	s.handle("GET /api/v1/task-plans", s.listTaskPlans)
 	s.handle("GET /api/v1/task-plans/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -1787,46 +1690,6 @@ func (t *PlanTask) launchPick() models.StartPick {
 		Ultracode: models.CopyBool(t.Ultracode), AgyMode: models.CopyString(t.AgyMode)}
 }
 
-// storedLaunch is the launch task t keeps in its plan: the task's own launcher, model, effort, speed and tier
-// (callerPick), not what this try resolved for it from a tier, Model configuration › Agents or a start-defaults
-// policy. Those are for that one start (the Agent's session shows what it runs with, a failed start's error args its
-// launcher): kept with the task, a retry (task_retry, the card's Retry), a remedy or a queued start, which read the
-// task back from the store, would take them for the task's own choice and stay on them after the default changed
-// (#12618). The candidate a tier gave the start is recorded apart, as the hub's Dispatch: the next Agent of the task
-// keeps it while the tier still lists it (candidate_keep.go, #14701), without it ever becoming the task's own launch,
-// so a changed tier or profile still decides once the candidate is gone. What this try put in place of the resolved launch (startNamed) is kept, as the card
-// shows it, unless a policy's preset (or, for the effort, the policy's effort) decided it. The permission mode is the
-// one this try settled, except one a policy's preset brought. CallerPermission separately drives the next start.
 func (t PlanTask) storedLaunch() models.StartPick {
-	kept := t.launchPick()
-	if t.callerPick == nil {
-		return kept
-	}
-	own := *t.callerPick
-	ran := kept
-	kept.Launcher, kept.Model, kept.Effort, kept.Speed, kept.Tier = own.Launcher, own.Model, own.Effort, own.Speed, own.Tier
-	if t.startFilled.Preset {
-		kept.Permission = own.Permission
-		if t.CallerPermission != nil && *t.CallerPermission == "" {
-			kept.Permission = ran.Permission
-		}
-	}
-	if named := t.startNamed; !t.startFilled.Preset {
-		if named.Launcher {
-			kept.Launcher, kept.Tier = ran.Launcher, ""
-		}
-		if named.NoModel {
-			kept.Model = ""
-		}
-		if named.Effort && !t.startFilled.Effort {
-			kept.Effort = ran.Effort
-		}
-	}
-	if t.startFilled.Ultracode {
-		kept.Ultracode = models.CopyBool(own.Ultracode)
-	}
-	if t.startFilled.AgyMode {
-		kept.AgyMode = models.CopyString(own.AgyMode)
-	}
-	return kept
+	return planproposal.StoredLaunch(t.launchPick(), t.callerPick, t.startFilled.Preset, t.startFilled.Effort, t.startFilled.Ultracode, t.startFilled.AgyMode, t.startNamed, t.CallerPermission)
 }

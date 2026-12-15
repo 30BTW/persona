@@ -679,6 +679,7 @@ todos.read           GET /api/v1/todos/{id}/decisions
 -                    GET /api/v1/todos/{id}/images/{image}
 -                    GET /api/v1/todos/{id}/journey
 -                    GET /api/v1/todos/{id}/pipeline
+tasks.plan           GET /api/v1/todos/{id}/plans/{plan_id}
 todos.read           GET /api/v1/todos/{id}/repositories
 todos.read           GET /api/v1/todos/{id}/timeline
 -                    GET /api/v1/todos/{id}/trace
@@ -1235,6 +1236,7 @@ todos.write          POST /api/v1/todos/{id}/decisions
 -                    POST /api/v1/todos/{id}/pipeline/cancel
 -                    POST /api/v1/todos/{id}/pipeline/hot-swap
 -                    POST /api/v1/todos/{id}/pipeline/receipt
+tasks.plan           POST /api/v1/todos/{id}/plans
 -                    POST /api/v1/todos/{id}/reconcile/confirm
 -                    POST /api/v1/todos/{id}/reconcile/dismiss
 -                    POST /api/v1/todos/{id}/retry

@@ -122,6 +122,7 @@
   "scope_style_write": "Propose changes to your tone cards and where they apply (each change waits for you to allow it)",
   "scope_todos_read": "View to-dos",
   "scope_todos_write": "Create and edit to-dos and link chats to them (no deletion)",
+  "scope_tasks_plan": "Propose supervised task plans on existing to-dos for owner approval (no auto-start or hidden spaces)",
   "scope_tasks_schedule": "Schedule pending tasks onto computers (constraints and metadata only; no task prompts or hidden spaces)",
   "scope_agents_archive_idle": "Archive and close long-idle coding-agent sessions with audit logging (never working, main, direction-lead, open-todo, or waiting-card sessions)",
   "scope_decisions_raise": "Ask you for decisions and read or withdraw its own requests",

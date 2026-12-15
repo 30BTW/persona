@@ -122,6 +122,7 @@
   "scope_style_write": "提议修改你的语气卡片及其适用场合（每次修改都要你同意才生效）",
   "scope_todos_read": "看待办",
   "scope_todos_write": "新建和修改待办、把对话挂到待办上（不能删待办）",
+  "scope_tasks_plan": "为现有待办提交受监督的任务计划提案等待你确认启动（不自动启动，不含隐藏空间）",
   "scope_tasks_schedule": "为待选机任务分配目标电脑（仅限约束与元数据，不含任务提示词或隐藏空间）",
   "scope_agents_archive_idle": "按闲置时长受控归档并关闭长时闲置的编程 Agent 会话并记录审计（绝不触碰工作中、主对话、方向主管、未结待办或未结卡片会话）",
   "scope_decisions_raise": "请你作决定，并读取或撤回它自己发起的请求",
