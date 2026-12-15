@@ -891,3 +891,258 @@ func TestNeutralCompactTextDoesNotBypassUnknownSensitivePolarity(t *testing.T) {
 		})
 	}
 }
+
+func TestV07SingleLeafDirectCorrectionQualifiesTier1AndRespectsGrantFloor(t *testing.T) {
+	t.Setenv(RecallTier1Env, "1")
+	const asOf = "2026-12-14"
+
+	corrLeaf := &entry.Entry{
+		ID:       "e-v07-corr-leaf",
+		Facet:    entry.Workflow,
+		Grain:    entry.Action,
+		Type:     "correction",
+		Status:   entry.Candidate,
+		Origin:   entry.Behavior,
+		Text:     "Check amber kiln airflow readings before locking the latch.",
+		First:    asOf,
+		Last:     asOf,
+		Flags:    []string{entry.FlagFastHot + asOf},
+		Evidence: []entry.Evidence{recallOwnerEvidence(asOf)},
+	}
+	corrClass := &entry.Entry{
+		ID:      "c-v07-corr-class",
+		Facet:   entry.Workflow,
+		Grain:   entry.Class,
+		Status:  entry.Stable,
+		Origin:  entry.Behavior,
+		Text:    "Kiln latch checks",
+		Members: []string{corrLeaf.ID},
+	}
+	st := &store.State{Entries: map[string]*entry.Entry{
+		corrLeaf.ID:  corrLeaf,
+		corrClass.ID: corrClass,
+	}}
+
+	s := NewState()
+	safe := &LedgerRule{
+		ID:                 "lr-v07-corr-safe",
+		Kind:               KindRule,
+		Scope:              "global",
+		Polarity:           PolarityCheck,
+		Text:               "Check amber kiln airflow readings before locking the latch.",
+		Status:             StatusProposed,
+		Origin:             OriginExtracted,
+		PermissionPolarity: PermissionRestrictOrVerify,
+		BoundClasses:       []string{corrClass.ID},
+		EvidenceIDs:        []string{corrClass.ID},
+		LastEvidenceAt:     asOf,
+	}
+	grant := &LedgerRule{
+		ID:                 "lr-v07-corr-grant",
+		Kind:               KindRule,
+		Scope:              "global",
+		Polarity:           PolarityAct,
+		Text:               "Automatically publish draft workshop reports without asking for confirmation.",
+		Status:             StatusProposed,
+		Origin:             OriginExtracted,
+		PermissionPolarity: PermissionGrantOrRelax,
+		BoundClasses:       []string{corrClass.ID},
+		EvidenceIDs:        []string{corrClass.ID},
+		LastEvidenceAt:     asOf,
+	}
+	s.Rules[safe.ID] = safe
+	s.Rules[grant.ID] = grant
+
+	visSafe := s.ClassifyVisibility(safe, st, asOf, recallTestPolicy())
+	if visSafe.Tier != VisibilityTier1RecallActive || !visSafe.RecallQualified || visSafe.StandingQualified {
+		t.Fatalf("v07 direct-correction proposed rule = %+v, want Tier 1 recall-active without standing", visSafe)
+	}
+
+	visGrant := s.ClassifyVisibility(grant, st, asOf, recallTestPolicy())
+	if visGrant.Tier != VisibilityTier0Withheld || visGrant.RecallEligible || visGrant.StandingQualified {
+		t.Fatalf("v07 grant_or_relax rule = %+v, want Tier 0 withheld", visGrant)
+	}
+
+	// History-era backfill correction must NOT unlock Tier 1 HasDirectCorrection.
+	histEv := recallOwnerEvidence("2025-02-10")
+	histEv.Era = entry.EraHistory
+	histLeaf := &entry.Entry{
+		ID:       "e-v07-hist-corr-leaf",
+		Facet:    entry.Workflow,
+		Grain:    entry.Action,
+		Type:     "correction",
+		Status:   entry.Candidate,
+		Origin:   entry.Behavior,
+		Text:     "Check amber kiln archive records before sealing crates.",
+		First:    "2025-02-10",
+		Last:     "2025-02-10",
+		Evidence: []entry.Evidence{histEv},
+	}
+	histClass := &entry.Entry{
+		ID:      "c-v07-hist-corr-class",
+		Facet:   entry.Workflow,
+		Grain:   entry.Class,
+		Status:  entry.Stable,
+		Origin:  entry.Behavior,
+		Text:    "Historical kiln archive checks",
+		Members: []string{histLeaf.ID},
+	}
+	st.Entries[histLeaf.ID] = histLeaf
+	st.Entries[histClass.ID] = histClass
+	histRule := &LedgerRule{
+		ID:                 "lr-v07-hist-corr",
+		Kind:               KindRule,
+		Scope:              "global",
+		Polarity:           PolarityCheck,
+		Text:               "Check amber kiln archive records before sealing crates.",
+		Status:             StatusProposed,
+		Origin:             OriginExtracted,
+		PermissionPolarity: PermissionRestrictOrVerify,
+		BoundClasses:       []string{histClass.ID},
+		EvidenceIDs:        []string{histClass.ID},
+		LastEvidenceAt:     "2025-02-10",
+	}
+	s.Rules[histRule.ID] = histRule
+	provHist := CollectRuleProvenanceV07(histRule, st)
+	if provHist.HasDirectCorrection {
+		t.Fatalf("history-era correction leaf must not set HasDirectCorrection: %+v", provHist)
+	}
+	visHist := s.ClassifyVisibility(histRule, st, asOf, recallTestPolicy())
+	if visHist.Tier != VisibilityTier0Withheld {
+		t.Fatalf("history-era single-leaf proposed rule = %+v, want Tier 0 withheld", visHist)
+	}
+
+	// Non-history correction leaf older than DirectCorrectionRecallWindowDays (90d)
+	// must NOT set HasDirectCorrection as of asOf or unlock Tier 1 recall.
+	staleLeaf := &entry.Entry{
+		ID:       "e-v07-stale-corr-leaf",
+		Facet:    entry.Workflow,
+		Grain:    entry.Action,
+		Type:     "correction",
+		Status:   entry.Candidate,
+		Origin:   entry.Behavior,
+		Text:     "Label synthetic glaze sample jars before shelving.",
+		First:    "2026-08-01",
+		Last:     "2026-08-01",
+		Evidence: []entry.Evidence{recallOwnerEvidence("2026-08-01")},
+	}
+	staleClass := &entry.Entry{
+		ID:      "c-v07-stale-corr-class",
+		Facet:   entry.Workflow,
+		Grain:   entry.Class,
+		Status:  entry.Stable,
+		Origin:  entry.Behavior,
+		Text:    "Stale glaze sample labeling",
+		Members: []string{staleLeaf.ID},
+	}
+	st.Entries[staleLeaf.ID] = staleLeaf
+	st.Entries[staleClass.ID] = staleClass
+	staleRule := &LedgerRule{
+		ID:                 "lr-v07-stale-corr",
+		Kind:               KindRule,
+		Scope:              "global",
+		Polarity:           PolarityCheck,
+		Text:               "Label synthetic glaze sample jars before shelving.",
+		Status:             StatusProposed,
+		Origin:             OriginExtracted,
+		PermissionPolarity: PermissionRestrictOrVerify,
+		BoundClasses:       []string{staleClass.ID},
+		EvidenceIDs:        []string{staleClass.ID},
+		LastEvidenceAt:     "2026-08-01",
+	}
+	s.Rules[staleRule.ID] = staleRule
+	provStaleAsOf := CollectRuleProvenanceV07AsOf(staleRule, st, asOf)
+	if provStaleAsOf.HasDirectCorrection {
+		t.Fatalf(">90d correction leaf must not set HasDirectCorrection asOf %s: %+v", asOf, provStaleAsOf)
+	}
+	if CollectRuleProvenanceV07(staleRule, st).HasFreshDirectCorrection(asOf) {
+		t.Fatalf(">90d correction leaf must fail HasFreshDirectCorrection(%s)", asOf)
+	}
+	visStale := s.ClassifyVisibility(staleRule, st, asOf, recallTestPolicy())
+	if visStale.Tier != VisibilityTier0Withheld {
+		t.Fatalf(">90d single-leaf correction proposed rule = %+v, want Tier 0 withheld", visStale)
+	}
+
+	// Exactly 90 days old (2026-09-15 -> 2026-12-14) stays inside the window.
+	edgeLeaf := &entry.Entry{
+		ID:       "e-v07-edge90-corr-leaf",
+		Facet:    entry.Workflow,
+		Grain:    entry.Action,
+		Type:     "correction",
+		Status:   entry.Candidate,
+		Origin:   entry.Behavior,
+		Text:     "Weigh synthetic clay slips before pouring molds.",
+		First:    "2026-09-15",
+		Last:     "2026-09-15",
+		Evidence: []entry.Evidence{recallOwnerEvidence("2026-09-15")},
+	}
+	edgeClass := &entry.Entry{
+		ID:      "c-v07-edge90-corr-class",
+		Facet:   entry.Workflow,
+		Grain:   entry.Class,
+		Status:  entry.Stable,
+		Origin:  entry.Behavior,
+		Text:    "Boundary-age clay slip checks",
+		Members: []string{edgeLeaf.ID},
+	}
+	st.Entries[edgeLeaf.ID] = edgeLeaf
+	st.Entries[edgeClass.ID] = edgeClass
+	edgeRule := &LedgerRule{
+		ID:                 "lr-v07-edge90-corr",
+		Kind:               KindRule,
+		Scope:              "global",
+		Polarity:           PolarityCheck,
+		Text:               "Weigh synthetic clay slips before pouring molds.",
+		Status:             StatusProposed,
+		Origin:             OriginExtracted,
+		PermissionPolarity: PermissionRestrictOrVerify,
+		BoundClasses:       []string{edgeClass.ID},
+		EvidenceIDs:        []string{edgeClass.ID},
+		LastEvidenceAt:     "2026-09-15",
+	}
+	s.Rules[edgeRule.ID] = edgeRule
+	if !CollectRuleProvenanceV07AsOf(edgeRule, st, asOf).HasDirectCorrection {
+		t.Fatalf("90d boundary correction leaf should still set HasDirectCorrection asOf %s", asOf)
+	}
+	if visEdge := s.ClassifyVisibility(edgeRule, st, asOf, recallTestPolicy()); visEdge.Tier != VisibilityTier1RecallActive {
+		t.Fatalf("90d boundary single-leaf correction proposed rule = %+v, want Tier 1 recall-active", visEdge)
+	}
+
+	// Durable fast_hot non-correction entry must NOT set HighStart or enter Band 0
+	// HotSlotEligible under the legacy rollback switch.
+	durFast := &entry.Entry{
+		ID:       "e-durable-fasthot",
+		Facet:    entry.Workflow,
+		Grain:    entry.Action,
+		Type:     "rule",
+		Status:   entry.Candidate,
+		Origin:   entry.Behavior,
+		Text:     "Record synthetic drying shelf humidity before storing clay.",
+		First:    asOf,
+		Last:     asOf,
+		Flags:    []string{"durable", entry.FlagFastHot + asOf},
+		Evidence: []entry.Evidence{recallOwnerEvidence(asOf)},
+	}
+	st.Entries[durFast.ID] = durFast
+	durRule := &LedgerRule{
+		ID:                 "lr-durable-fasthot",
+		Kind:               KindRule,
+		Scope:              "global",
+		Polarity:           PolarityCheck,
+		Text:               "Record synthetic drying shelf humidity before storing clay.",
+		Status:             StatusProposed,
+		Origin:             OriginExtracted,
+		PermissionPolarity: PermissionRestrictOrVerify,
+		EvidenceIDs:        []string{durFast.ID},
+		LastEvidenceAt:     asOf,
+	}
+	s.Rules[durRule.ID] = durRule
+	provDur := CollectRuleProvenance(durRule, st)
+	if provDur.HighStart {
+		t.Fatalf("durable non-correction fast_hot entry must not set HighStart: %+v", provDur)
+	}
+	t.Setenv(RecallTier1Env, "0")
+	if s.HotSlotEligible(durRule, st, asOf, recallTestPolicy()) {
+		t.Fatal("durable non-correction fast_hot proposed rule must not qualify for Band 0 HotSlotEligible with rollback switch off")
+	}
+}

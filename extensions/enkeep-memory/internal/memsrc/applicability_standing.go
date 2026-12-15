@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/exitline"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/settle"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/store"
 )
@@ -30,7 +31,225 @@ const (
 	YieldTierPrimarilyElsewhere = "primarily_elsewhere"
 	YieldTierNoEvidenceHere     = "no_evidence_here"
 	YieldTierEvidenceHere       = "evidence_here"
+
+	// ApplicabilityGuardrailPrimaryShare / ApplicabilityBasicProfilePrimaryShare
+	// cap non-pinned guardrails and BasicIdentity profile entries during the
+	// primary allocation pass so neither lane can crowd out Band 0 hot slots,
+	// regular contracts, principles, or core profile. Unused budget after all
+	// other lanes still spills back to deferred primary items in priority order.
+	ApplicabilityGuardrailPrimaryShare    = 0.25
+	ApplicabilityGuardrailMaxBytes        = 6144
+	ApplicabilityGuardrailMaxCount16K     = 20
+	ApplicabilityGuardrailMaxCountMid     = 12
+	ApplicabilityGuardrailMaxCount4K      = 8
+	ApplicabilityBasicProfilePrimaryShare = 0.12
+	ApplicabilityBasicProfileMaxBytes     = 3600
+	ApplicabilityBasicProfileMaxCount16K  = 15
+	ApplicabilityBasicProfileMaxCountMid  = 10
+	ApplicabilityBasicProfileMaxCount4K   = 6
+
+	// Protected floors for evidence_here (tier 3) principles and basic identity
+	// core profile entries at >= 12 KB budgets so no single high-volume lane
+	// starves them out while non-basic profile and lower-tier items preserve
+	// standard importance/tier yield order.
+	ApplicabilityPrincipleFloorShare = 0.12
+	ApplicabilityPrincipleFloorMax   = 3600
+	ApplicabilityProfileFloorShare   = 0.06
+	ApplicabilityProfileFloorMax     = 1800
+
+	// hotSlotSemanticDedupThreshold requires high bigram overlap alongside
+	// identical numeric signatures and compatible rule polarity before folding
+	// a Band 0 candidate as a semantic duplicate.
+	hotSlotSemanticDedupThreshold = 0.65
 )
+
+func applicabilityGuardrailPrimaryLimits(budget int) (maxBytes, maxCount int) {
+	maxBytes = min(int(float64(budget)*ApplicabilityGuardrailPrimaryShare), ApplicabilityGuardrailMaxBytes)
+	switch {
+	case budget >= BudgetTier12K:
+		return maxBytes, ApplicabilityGuardrailMaxCount16K
+	case budget > BudgetTier4K:
+		return maxBytes, ApplicabilityGuardrailMaxCountMid
+	default:
+		return maxBytes, ApplicabilityGuardrailMaxCount4K
+	}
+}
+
+func applicabilityBasicProfilePrimaryLimits(budget int) (maxBytes, maxCount int) {
+	maxBytes = min(int(float64(budget)*ApplicabilityBasicProfilePrimaryShare), ApplicabilityBasicProfileMaxBytes)
+	switch {
+	case budget >= BudgetTier12K:
+		return maxBytes, ApplicabilityBasicProfileMaxCount16K
+	case budget > BudgetTier4K:
+		return maxBytes, ApplicabilityBasicProfileMaxCountMid
+	default:
+		return maxBytes, ApplicabilityBasicProfileMaxCount4K
+	}
+}
+
+var englishNumberWords = map[string]string{
+	"zero": "0", "one": "1", "once": "1", "two": "2", "twice": "2",
+	"three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+	"eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12",
+	"thirteen": "13", "fourteen": "14", "fifteen": "15", "sixteen": "16",
+	"seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "20",
+	"thirty": "30", "forty": "40", "fifty": "50", "sixty": "60",
+	"seventy": "70", "eighty": "80", "ninety": "90", "hundred": "100",
+	"thousand": "1000",
+}
+
+func isChineseNumeralRune(r rune) bool {
+	switch r {
+	case '零', '〇', '一', '二', '两', '三', '四', '五', '六', '七', '八', '九', '十', '百', '千', '万', '亿':
+		return true
+	}
+	return false
+}
+
+// numericSignature extracts ordered numeric tokens (ASCII digits, Chinese
+// numerals, and English number words) so Band 0 semantic deduplication never
+// merges rules that differ in explicit counts, limits, or thresholds.
+func numericSignature(s string) string {
+	var parts []string
+	var cur strings.Builder
+	flushCur := func() {
+		if cur.Len() > 0 {
+			parts = append(parts, cur.String())
+			cur.Reset()
+		}
+	}
+	var word strings.Builder
+	flushWord := func() {
+		if word.Len() > 0 {
+			if n, ok := englishNumberWords[strings.ToLower(word.String())]; ok {
+				parts = append(parts, n)
+			}
+			word.Reset()
+		}
+	}
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			flushWord()
+			cur.WriteRune(r)
+		case isChineseNumeralRune(r):
+			flushWord()
+			cur.WriteRune(r)
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+			flushCur()
+			word.WriteRune(r)
+		default:
+			flushCur()
+			flushWord()
+		}
+	}
+	flushCur()
+	flushWord()
+	return strings.Join(parts, ",")
+}
+
+var hotSlotProhibitiveTokens = map[string]bool{
+	"never": true, "forbid": true, "forbids": true, "forbidden": true,
+	"forbidding": true, "prohibit": true, "prohibits": true,
+	"prohibited": true, "prohibiting": true, "cannot": true,
+	"avoid": true, "ban": true, "banned": true, "refuse": true,
+}
+
+func hotSlotHasProhibitiveCue(text string) bool {
+	t := StripStandingTag(text)
+	if strings.ContainsAny(t, "\u2018\u2019") {
+		t = strings.ReplaceAll(t, "\u2019", "'")
+		t = strings.ReplaceAll(t, "\u2018", "'")
+	}
+	start := -1
+	for i := 0; i <= len(t); i++ {
+		var b byte
+		if i < len(t) {
+			b = t[i]
+		}
+		isWord := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '\''
+		if isWord {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			tok := strings.Trim(strings.ToLower(t[start:i]), "'")
+			if hotSlotProhibitiveTokens[tok] || (len(tok) >= 4 && strings.HasSuffix(tok, "n't")) {
+				return true
+			}
+			start = -1
+		}
+	}
+	lower := strings.ToLower(t)
+	for _, kw := range []string{"do not ", "must not ", "should not "} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	for _, kw := range []string{"禁止", "严禁", "不得", "不要", "不许", "不可", "不能", "切勿", "请勿", "勿在", "勿用", "勿将", "勿把", "别再", "千万别", "杜绝", "避免", "严防"} {
+		if strings.Contains(t, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// hotSlotPolarityCompatible reports whether two Band 0 candidates have
+// compatible rule polarity so opposite-polarity long sentences are never merged.
+func hotSlotPolarityCompatible(a, b Candidate) bool {
+	pa := strings.ToLower(strings.TrimSpace(a.Polarity))
+	pb := strings.ToLower(strings.TrimSpace(b.Polarity))
+	if pa != "" && pb != "" && pa != pb {
+		return false
+	}
+	return hotSlotHasProhibitiveCue(a.Text) == hotSlotHasProhibitiveCue(b.Text)
+}
+
+// applicabilityHotSlotDuplicate deduplicates Band 0 candidates by canonical
+// wording and direct rule identity / CoveredIDs absorption (sharesStandingIdentity),
+// without conflating distinct rules that merely cite a shared EvidenceID.
+func applicabilityHotSlotDuplicate(c Candidate, chosen []Candidate) (priorID string, duplicate bool) {
+	if len(chosen) == 0 {
+		return "", false
+	}
+	canonical := norm.Q(StripStandingTag(c.Text))
+	for _, prior := range chosen {
+		if canonical != "" && canonical == norm.Q(StripStandingTag(prior.Text)) {
+			return prior.ID, true
+		}
+		if !c.Pinned && sharesStandingIdentity(c, prior) {
+			return prior.ID, true
+		}
+	}
+	return "", false
+}
+
+// hotSlotRetentionLess orders Band 0 hot-slot candidates recency-first within
+// an importance class so a newer correction supersedes an older duplicate.
+func hotSlotRetentionLess(a, b applicabilityRanked) bool {
+	ca, cb := standingImportanceClass(a.cand), standingImportanceClass(b.cand)
+	if ca != cb {
+		return ca > cb
+	}
+	if a.cand.Last != b.cand.Last {
+		return a.cand.Last > b.cand.Last
+	}
+	if a.tier != b.tier {
+		return a.tier > b.tier
+	}
+	if a.subtier != b.subtier {
+		return a.subtier > b.subtier
+	}
+	if a.cand.Score != b.cand.Score {
+		return a.cand.Score > b.cand.Score
+	}
+	if a.cand.Days != b.cand.Days {
+		return a.cand.Days > b.cand.Days
+	}
+	return a.cand.ID < b.cand.ID
+}
 
 // StandingYieldStats counts how many eligible candidates were yielded from the
 // per-turn standing list to stay within the byte ceiling, broken down by
@@ -474,13 +693,24 @@ func applicabilityEvictionTierRaw(
 //   - Confirmed-hard ledger rules pack independently in Step 0 in sortContracts
 //     order without entering the tail-yielding loop; any unexpected absence
 //     (including total budget overflow) emits a text-free hard_absent_alert log.
-//   - Remaining candidates are ranked importance-first (standingImportanceClass
+//   - Step 1 reserves protected Band 0 hot-slot capacity (hotSlotLimits(budget),
+//     ordered recency-first and deduplicated by canonical text, direct standing
+//     identity / CoveredIDs absorption, and polarity-compatible high-overlap
+//     semantic similarity) so high-volume lanes cannot crowd out recent
+//     corrections.
+//   - Step 2 packs remaining candidates importance-first (standingImportanceClass
 //     DESC), then evidence tier DESC (3 > 2 > 1, subtier 1 > 0), then score/days/
-//     last/ID; whole lines yield from the weakest tail until wire bytes fit
-//     within the remaining budget, and yielded IDs/counts are recorded on
-//     opts.YieldStats.
+//     last/ID. Non-pinned guardrails and BasicIdentity profile entries observe
+//     primary byte/count caps during the initial pass while evidence_here
+//     principles and BasicIdentity core profile hold modest protected floors at
+//     >= 12 KB budgets. Deferred confirmed guardrails spill back before non-floor
+//     class 0-1 entries whenever spare budget remains after class >= 2 lanes, and
+//     Step 3 spills any remaining deferred primary entries into unused budget.
+//   - Whole lines yield from the weakest tail until wire bytes fit within the
+//     remaining budget, and yielded IDs/counts are recorded on opts.YieldStats.
 //   - No 15-item cap and no legacy four-band percentage slicing.
-//   - Lines are never truncated; condition clauses stay whole.
+//   - Protected lines and prohibitive scope clauses are never truncated or
+//     compacted; condition clauses stay whole.
 //   - Non-sensitive personal details remain standing while
 //     !opts.NonMainEntityRecallVerified, and move to recall_only once verified.
 func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTrace bool, opts ResidentOptions) ([]Candidate, []entry.ExitTraceItem) {
@@ -498,11 +728,13 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 	movedPersonalDetail := map[string]bool{}
 	yieldedTierByID := map[string]string{}
 	coveredByHardID := map[string]string{}
+	hotDupCoveredBy := map[string]string{}
 
 	seenID := map[string]bool{}
 	allInput := make([]Candidate, 0, len(cands))
 	var confirmedHardInputs []Candidate
 	var confirmedHardPool []Candidate
+	var hotPool []Candidate
 	var guardPool []Candidate
 	var otherPool []Candidate
 	cachedFolds := map[string]settle.WireApplicability{}
@@ -567,6 +799,8 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 
 		if c.IsConfirmedHard() {
 			confirmedHardPool = append(confirmedHardPool, c)
+		} else if c.Bucket == BucketHot && !c.Pinned {
+			hotPool = append(hotPool, c)
 		} else if c.Bucket == BucketGuardrail {
 			guardPool = append(guardPool, c)
 		} else {
@@ -581,8 +815,8 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 		guardrailSuppressedByHard = map[string]string{}
 	}
 
-	chosen := make([]Candidate, 0, len(confirmedHardPool)+len(guardPool)+len(otherPool))
-	chosenIDs := make(map[string]bool, len(confirmedHardPool)+len(guardPool)+len(otherPool))
+	chosen := make([]Candidate, 0, len(confirmedHardPool)+len(hotPool)+len(guardPool)+len(otherPool))
+	chosenIDs := make(map[string]bool, len(confirmedHardPool)+len(hotPool)+len(guardPool)+len(otherPool))
 	usedBytes := 0
 
 	// Step 0: Confirmed-hard ledger rules pack independently in sortContracts order
@@ -657,13 +891,110 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 		}
 	}
 
-	// Step 1: Rank remaining non-confirmed-hard candidates by importance class first,
+	recordYield := func(r applicabilityRanked) {
+		if opts.YieldStats != nil {
+			opts.YieldStats.record(r.tierKey, r.cand.ID, r.cand.IsConfirmedHard(), r.cand.IsAutoHard())
+		}
+		if r.cand.ID != "" {
+			yieldedTierByID[r.cand.ID] = r.tierKey
+		}
+	}
+	rankCandidate := func(c Candidate, ck candidateCoverageKey) applicabilityRanked {
+		var cf *settle.WireApplicability
+		if w, ok := cachedFolds[itemLaneKey(c.ID, c.Bucket)]; ok {
+			cf = &w
+		}
+		foldFn := func() settle.WireApplicability {
+			return memsrcFoldForWire(opts.ClaimsSource, c.ID, *c.ApplicabilityReading, c.ApplicabilityCorrections, asOfDay, false)
+		}
+		tier, subtier, tierKey := applicabilityEvictionTierWithFold(c, asOfDay, mainNames, cf, foldFn)
+		return applicabilityRanked{
+			cand:    c,
+			ck:      ck,
+			tier:    tier,
+			subtier: subtier,
+			tierKey: tierKey,
+			size:    len(c.Text) + residentOverhead,
+		}
+	}
+
+	// Step 1: Protected Band 0 Hot Slot reservation for non-pinned hot-lane
+	// entries (up to hotSlotLimits(budget): 8 seats / 1,600 B at >= 12 KB),
+	// deduplicated by canonical text, direct standing identity / CoveredIDs
+	// absorption, and polarity-compatible semantic bigram similarity so
+	// guardrails or high-volume main lanes can never crowd out recent corrections.
+	hotCapBytes, hotCapCount := hotSlotLimits(budget)
+	hotRanked := make([]applicabilityRanked, 0, len(hotPool))
+	for _, c := range hotPool {
+		ck := newCandidateCoverageKey(c)
+		if covID, ok := coveredByHardWithKey(c, &ck); ok {
+			markCovered(c, covID)
+			continue
+		}
+		hotRanked = append(hotRanked, rankCandidate(c, ck))
+	}
+	sort.SliceStable(hotRanked, func(i, j int) bool {
+		return hotSlotRetentionLess(hotRanked[i], hotRanked[j])
+	})
+	hotChosen := make([]applicabilityRanked, 0, min(len(hotRanked), hotCapCount))
+	hotChosenCands := make([]Candidate, 0, min(len(hotRanked), hotCapCount))
+	hotChosenSets := make([]norm.BigramSet, 0, min(len(hotRanked), hotCapCount))
+	hotChosenNums := make([]string, 0, min(len(hotRanked), hotCapCount))
+	hotUsedBytes := 0
+	var hotBigrams residentBigramCache
+	for i := range hotRanked {
+		r := hotRanked[i]
+		if covID, ok := coveredByHardWithKey(r.cand, &r.ck); ok {
+			markCovered(r.cand, covID)
+			continue
+		}
+		if priorID, dup := applicabilityHotSlotDuplicate(r.cand, hotChosenCands); dup {
+			if r.cand.ID != "" {
+				hotDupCoveredBy[r.cand.ID] = priorID
+			}
+			continue
+		}
+		candSet := hotBigrams.strippedSet(r.cand.Text)
+		candNums := numericSignature(r.cand.Text)
+		semDupID := ""
+		for j, priorSet := range hotChosenSets {
+			if candNums == hotChosenNums[j] &&
+				hotSlotPolarityCompatible(r.cand, hotChosenCands[j]) &&
+				norm.JaccardSetsAtLeast(candSet, priorSet, hotSlotSemanticDedupThreshold) {
+				semDupID = hotChosenCands[j].ID
+				break
+			}
+		}
+		if semDupID != "" {
+			if r.cand.ID != "" {
+				hotDupCoveredBy[r.cand.ID] = semDupID
+			}
+			continue
+		}
+		if len(hotChosen) >= hotCapCount || hotUsedBytes+r.size > hotCapBytes || usedBytes+hotUsedBytes+r.size > budget {
+			recordYield(r)
+			continue
+		}
+		hotChosen = append(hotChosen, r)
+		hotChosenCands = append(hotChosenCands, r.cand)
+		hotChosenSets = append(hotChosenSets, candSet)
+		hotChosenNums = append(hotChosenNums, candNums)
+		hotUsedBytes += r.size
+		if r.cand.IsAutoHard() {
+			hardCoverIdx.addWithKey(r.cand, &r.ck)
+			if r.cand.FromLedger {
+				ledgerHardCoverIdx.addWithKey(r.cand, &r.ck)
+			}
+		}
+	}
+
+	// Step 2: Rank remaining non-confirmed-hard candidates by importance class first,
 	// then evidence tier/subtier, then score/days/last/ID. Coverage by an already
 	// standing hard rule is folded before tier evaluation and budget accounting.
-	// Whole lines are admitted in rank order; the first uncovered candidate that no
-	// longer fits ends admission, and that candidate plus every lower-ranked uncovered
-	// candidate yields to recall. This is the same prefix boundary as reverse-evicting
-	// the weakest tail until wire bytes fit, without truncating any line.
+	// Confirmed guardrails pack up to a primary budget/count quota during this pass
+	// so principles, contracts, and core profile retain stable room; deferred
+	// confirmed guardrails flush before non-floor class 0-1 entries, and any
+	// remaining primary overflow spills back in Step 3 if unused budget remains.
 	ranked := make([]applicabilityRanked, 0, len(guardPool)+len(otherPool))
 	for _, pool := range [][]Candidate{guardPool, otherPool} {
 		for _, c := range pool {
@@ -672,22 +1003,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 				markCovered(c, covID)
 				continue
 			}
-			var cf *settle.WireApplicability
-			if w, ok := cachedFolds[itemLaneKey(c.ID, c.Bucket)]; ok {
-				cf = &w
-			}
-			foldFn := func() settle.WireApplicability {
-				return memsrcFoldForWire(opts.ClaimsSource, c.ID, *c.ApplicabilityReading, c.ApplicabilityCorrections, asOfDay, false)
-			}
-			tier, subtier, tierKey := applicabilityEvictionTierWithFold(c, asOfDay, mainNames, cf, foldFn)
-			ranked = append(ranked, applicabilityRanked{
-				cand:    c,
-				ck:      ck,
-				tier:    tier,
-				subtier: subtier,
-				tierKey: tierKey,
-				size:    len(c.Text) + residentOverhead,
-			})
+			ranked = append(ranked, rankCandidate(c, ck))
 		}
 	}
 
@@ -695,35 +1011,212 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 		return applicabilityRetentionLess(ranked[i], ranked[j])
 	})
 
-	remBudget := max(0, budget-usedBytes)
-	budgetFull := false
+	remBudget := max(0, budget-usedBytes-hotUsedBytes)
+	prinFloorIDs := map[string]bool{}
+	profFloorIDs := map[string]bool{}
+	floorReserved := 0
+	if budget >= BudgetTier12K && remBudget > 0 {
+		prinFloorCap := min(min(int(float64(budget)*ApplicabilityPrincipleFloorShare), ApplicabilityPrincipleFloorMax), remBudget/4)
+		profFloorCap := min(min(int(float64(budget)*ApplicabilityProfileFloorShare), ApplicabilityProfileFloorMax), remBudget/4)
+		prinUsed, profUsed := 0, 0
+		prinStopped, profStopped := false, false
+		for i := range ranked {
+			r := ranked[i]
+			if r.tier < 3 || r.cand.ID == "" {
+				continue
+			}
+			switch r.cand.Bucket {
+			case BucketPrinciple:
+				if prinStopped {
+					continue
+				}
+				if prinUsed+r.size > prinFloorCap {
+					prinStopped = true
+					continue
+				}
+				prinFloorIDs[r.cand.ID] = true
+				prinUsed += r.size
+			case BucketProfile:
+				if !r.cand.BasicIdentity || profStopped {
+					continue
+				}
+				if profUsed+r.size > profFloorCap {
+					profStopped = true
+					continue
+				}
+				profFloorIDs[r.cand.ID] = true
+				profUsed += r.size
+			}
+		}
+		floorReserved = prinUsed + profUsed
+	}
+
+	mainRem := remBudget - floorReserved
+	guardCapBytes, guardCapCount := applicabilityGuardrailPrimaryLimits(budget)
+	basicProfCapBytes, basicProfCapCount := applicabilityBasicProfilePrimaryLimits(budget)
+	guardUsedBytes, guardUsedCount := 0, 0
+	basicProfUsedBytes, basicProfUsedCount := 0, 0
+	mainChosen := make([]applicabilityRanked, 0, len(ranked))
+	var overflowConfirmedGuardrails []applicabilityRanked
+	var overflowPrimary []applicabilityRanked
+	mainFull := false
+	flushedConfirmedGuardrails := false
+
+	flushConfirmedGuardrails := func() {
+		if flushedConfirmedGuardrails {
+			return
+		}
+		flushedConfirmedGuardrails = true
+		if len(overflowConfirmedGuardrails) == 0 {
+			return
+		}
+		sort.SliceStable(overflowConfirmedGuardrails, func(i, j int) bool {
+			return applicabilityRetentionLess(overflowConfirmedGuardrails[i], overflowConfirmedGuardrails[j])
+		})
+		for idx := range overflowConfirmedGuardrails {
+			gr := overflowConfirmedGuardrails[idx]
+			if covID, ok := coveredByHardWithKey(gr.cand, &gr.ck); ok {
+				markCovered(gr.cand, covID)
+				continue
+			}
+			if mainFull || gr.size > mainRem {
+				mainFull = true
+				recordYield(gr)
+				continue
+			}
+			mainChosen = append(mainChosen, gr)
+			mainRem -= gr.size
+		}
+		overflowConfirmedGuardrails = nil
+	}
+
 	for i := range ranked {
-		r := &ranked[i]
+		r := ranked[i]
+		isFloor := r.cand.ID != "" && (prinFloorIDs[r.cand.ID] || profFloorIDs[r.cand.ID])
+		isBasicProf := r.cand.Bucket == BucketProfile && r.cand.BasicIdentity && !r.cand.Pinned
+		// Once all class >= 2 candidates have packed, spill deferred user-confirmed
+		// guardrails (class 5) into remaining spare budget before admitting
+		// non-floor class 0-1 entries.
+		if !isFloor && !flushedConfirmedGuardrails && standingImportanceClass(r.cand) <= 1 {
+			flushConfirmedGuardrails()
+		}
 		if covID, ok := coveredByHardWithKey(r.cand, &r.ck); ok {
 			markCovered(r.cand, covID)
-			continue
-		}
-		if budgetFull || r.size > remBudget {
-			budgetFull = true
-			if opts.YieldStats != nil {
-				opts.YieldStats.record(r.tierKey, r.cand.ID, r.cand.IsConfirmedHard(), r.cand.IsAutoHard())
-			}
-			if r.cand.ID != "" {
-				yieldedTierByID[r.cand.ID] = r.tierKey
+			if isFloor {
+				floorReserved -= r.size
+				mainRem += r.size
 			}
 			continue
 		}
-		chosen = append(chosen, r.cand)
-		usedBytes += r.size
-		remBudget -= r.size
-		if r.cand.ID != "" {
-			chosenIDs[r.cand.ID] = true
+		if isFloor {
+			floorReserved -= r.size
+			mainChosen = append(mainChosen, r)
+			if isBasicProf {
+				basicProfUsedBytes += r.size
+				basicProfUsedCount++
+			}
+			if r.cand.IsAutoHard() {
+				hardCoverIdx.addWithKey(r.cand, &r.ck)
+				if r.cand.FromLedger {
+					ledgerHardCoverIdx.addWithKey(r.cand, &r.ck)
+				}
+			}
+			continue
 		}
+		if r.cand.Bucket == BucketGuardrail && !r.cand.Pinned {
+			if mainFull {
+				recordYield(r)
+				continue
+			}
+			if guardUsedCount >= guardCapCount || guardUsedBytes+r.size > guardCapBytes {
+				if isConfirmedGuardrail(r.cand) {
+					overflowConfirmedGuardrails = append(overflowConfirmedGuardrails, r)
+				} else {
+					overflowPrimary = append(overflowPrimary, r)
+				}
+				continue
+			}
+			if r.size > mainRem {
+				mainFull = true
+				recordYield(r)
+				continue
+			}
+			mainChosen = append(mainChosen, r)
+			mainRem -= r.size
+			guardUsedBytes += r.size
+			guardUsedCount++
+			continue
+		}
+		if isBasicProf {
+			if mainFull {
+				recordYield(r)
+				continue
+			}
+			if basicProfUsedCount >= basicProfCapCount || basicProfUsedBytes+r.size > basicProfCapBytes {
+				overflowPrimary = append(overflowPrimary, r)
+				continue
+			}
+			if r.size > mainRem {
+				mainFull = true
+				recordYield(r)
+				continue
+			}
+			mainChosen = append(mainChosen, r)
+			mainRem -= r.size
+			basicProfUsedBytes += r.size
+			basicProfUsedCount++
+			continue
+		}
+		if mainFull || r.size > mainRem {
+			mainFull = true
+			recordYield(r)
+			continue
+		}
+		mainChosen = append(mainChosen, r)
+		mainRem -= r.size
 		if r.cand.IsAutoHard() {
 			hardCoverIdx.addWithKey(r.cand, &r.ck)
 			if r.cand.FromLedger {
 				ledgerHardCoverIdx.addWithKey(r.cand, &r.ck)
 			}
+		}
+	}
+
+	// Step 3: Flush any remaining deferred confirmed guardrails (when no class
+	// <= 1 entries existed), then spill remaining unused budget back to deferred
+	// basic identity and unconfirmed guardrail entries in priority order.
+	flushConfirmedGuardrails()
+	sort.SliceStable(overflowPrimary, func(i, j int) bool {
+		return applicabilityRetentionLess(overflowPrimary[i], overflowPrimary[j])
+	})
+	spillFull := mainFull
+	for i := range overflowPrimary {
+		r := overflowPrimary[i]
+		if covID, ok := coveredByHardWithKey(r.cand, &r.ck); ok {
+			markCovered(r.cand, covID)
+			continue
+		}
+		if spillFull || r.size > mainRem {
+			spillFull = true
+			recordYield(r)
+			continue
+		}
+		mainChosen = append(mainChosen, r)
+		mainRem -= r.size
+	}
+
+	nonStep0 := make([]applicabilityRanked, 0, len(mainChosen)+len(hotChosen))
+	nonStep0 = append(nonStep0, mainChosen...)
+	nonStep0 = append(nonStep0, hotChosen...)
+	sort.SliceStable(nonStep0, func(i, j int) bool {
+		return applicabilityRetentionLess(nonStep0[i], nonStep0[j])
+	})
+	for i := range nonStep0 {
+		r := nonStep0[i]
+		chosen = append(chosen, r.cand)
+		usedBytes += r.size
+		if r.cand.ID != "" {
+			chosenIDs[r.cand.ID] = true
 		}
 	}
 	if opts.YieldStats != nil {
@@ -746,6 +1239,9 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 		}
 		if hardID := guardrailSuppressedByHard[c.ID]; hardID != "" {
 			return entry.ExitDispCoveredByStanding, entry.ExitReasonSupersededByHard, hardID
+		}
+		if priorID := hotDupCoveredBy[c.ID]; priorID != "" {
+			return entry.ExitDispCoveredByStanding, "", priorID
 		}
 		if covID := coveredByHardID[c.ID]; covID != "" {
 			return entry.ExitDispCoveredByStanding, entry.ExitReasonSupersededByHard, covID
