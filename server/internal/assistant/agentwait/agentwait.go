@@ -40,7 +40,7 @@ func WaitDuration(args json.RawMessage) (time.Duration, error) {
 // PollInterval is how often a wait re-reads the agent's recent exchanges.
 const PollInterval = time.Second
 
-// FinalReadBudget bounds the one extra read taken after the wait deadline when the last
+// FinalReadBudget bounds transcript reconciliation after the wait deadline when the last
 // regular poll did not settle an outcome: a reply landing in the final window must be
 // returned, not reported as a timeout.
 const FinalReadBudget = time.Second
@@ -126,42 +126,41 @@ func (g *PollGate) Record(machine, session string, now time.Time, c proto.Sessio
 }
 
 // RunLoop polls until pollOnce settles a terminal outcome, ctx is cancelled, or wait expires.
-// When wait expires while ctx is still alive without a decision, it runs one forced final read
-// bounded by FinalReadBudget. Returns "" when pollOnce decided, otherwise "cancelled" or "timeout".
+// When wait expires while ctx is still alive without a decision, it forces a final read. Only an unsettled
+// terminal snapshot needs further reads within FinalReadBudget. Returns "" when pollOnce decided, otherwise "cancelled" or "timeout".
 func RunLoop(ctx context.Context, wait, pollInterval time.Duration, pollOnce func(pollCtx context.Context, force bool) (decided, stop bool)) string {
+	// Session status and transcript pages are published independently. Both phases
+	// use the same decision rules, with forced reads while the last page catches up.
+	poll := func(window context.Context, interval time.Duration, force bool) bool {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for window.Err() == nil {
+			if decided, stop := pollOnce(window, force); decided || stop {
+				return decided
+			}
+			select {
+			case <-window.Done():
+			case <-ticker.C:
+			}
+		}
+		return false
+	}
 	wctx, cancel := context.WithTimeout(ctx, min(wait, MaxWait))
 	defer cancel()
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-	decided := false
-	for wctx.Err() == nil {
-		d, stop := pollOnce(wctx, false)
-		if d {
-			decided = true
-		}
-		if stop {
-			break
-		}
-		select {
-		case <-wctx.Done():
-		case <-ticker.C:
-		}
-	}
-	if !decided && ctx.Err() == nil && wctx.Err() != nil {
-		finalCtx, finalCancel := context.WithTimeout(context.WithoutCancel(ctx), FinalReadBudget)
-		defer finalCancel()
-		if d, _ := pollOnce(finalCtx, true); d {
-			decided = true
-		}
-	}
-	switch {
-	case decided:
+	if poll(wctx, pollInterval, false) {
 		return ""
-	case ctx.Err() != nil:
-		return "cancelled"
-	default:
-		return "timeout"
 	}
+	if ctx.Err() == nil && wctx.Err() != nil {
+		finalCtx, finish := context.WithTimeout(ctx, FinalReadBudget)
+		defer finish()
+		if poll(finalCtx, FinalReadBudget/5, true) {
+			return ""
+		}
+	}
+	if ctx.Err() != nil {
+		return "cancelled"
+	}
+	return "timeout"
 }
 
 // MatchQuestion returns the first non-private pending question or elicitation for machine/session

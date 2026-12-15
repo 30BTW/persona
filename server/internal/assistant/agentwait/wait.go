@@ -65,7 +65,7 @@ func Wait(ctx context.Context, base platform.Base, receipt, inputID string, wait
 			return pollCtx.Err() == nil, true
 		}
 		if machine == "" || session == "" {
-			return false, false
+			return false, force
 		}
 		result.Machine, result.Session = machine, session
 		result.Link = deeplink.Web(base.WebBase(pollCtx), deeplink.Session(machine, session))
@@ -114,6 +114,10 @@ func Wait(ctx context.Context, base platform.Base, receipt, inputID string, wait
 			} else {
 				lastInputTS = time.Time{}
 			}
+		}
+		if force {
+			settling := ok && (c.Status == proto.StatusDone || c.Status == proto.StatusIdle)
+			return false, !settling
 		}
 		gate.Record(machine, session, time.Now(), c, ok)
 		return false, false

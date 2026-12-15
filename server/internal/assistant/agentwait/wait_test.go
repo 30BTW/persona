@@ -424,3 +424,40 @@ func TestWaitLogsAFailedQuestionReadOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestWaitReconcilesTerminalSnapshotWithDelayedTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, state, reply string
+	}{
+		{"matching reply", "mine", "completed", "sample checked"},
+		{"unrelated reply", "other", "timeout", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newWaitRig(t)
+				start := time.Now()
+				const wait = 500 * time.Millisecond
+				r.base.SetSessions("box", proto.Session{SessionID: "s1", Status: proto.StatusWorking, UpdatedAt: start})
+				r.cards = func() ([]proto.Interaction, error) { return nil, nil }
+				r.items = func() ([]proto.Item, error) {
+					elapsed := time.Since(start)
+					if elapsed >= wait {
+						// The deadline read sees done before the transcript publishes the reply.
+						r.base.SetSessions("box", proto.Session{SessionID: "s1", Status: proto.StatusDone, UpdatedAt: start.Add(wait)})
+					}
+					if elapsed > wait+FinalReadBudget/3 {
+						return inlineItems(tc.input, start), nil
+					}
+					return inlineItems("mine", start)[:2], nil
+				}
+				_, got := Wait(t.Context(), r.base, sentReceipt, "mine", wait, time.Second, fixedTarget("box", "s1"), noSummary(t))
+				if got == nil || got.State != tc.state || got.Reply != tc.reply || got.AgentState != proto.StatusDone {
+					t.Fatalf("unexpected observation: %+v", got)
+				}
+				if time.Since(start) > wait+FinalReadBudget {
+					t.Fatal("exceeded the final read budget")
+				}
+			})
+		})
+	}
+}

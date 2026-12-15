@@ -211,7 +211,7 @@ func TestSpaceSupervisorReadonlyReview(t *testing.T) {
 			}))
 			hub := newDispatchSpyHub()
 			for _, id := range []string{member, lead} {
-				hub.sessions = append(hub.sessions, proto.Session{MachineID: "server", SessionID: id, Space: space, Assistant: true, Status: proto.StatusIdle})
+				hub.sessions = append(hub.sessions, proto.Session{MachineID: "server", SessionID: id, Title: "Opening prompt excerpt", Space: space, Assistant: true, Status: proto.StatusIdle})
 			}
 			now := time.Now().UTC().Add(-time.Minute)
 			hub.sessions = append(hub.sessions, proto.Session{MachineID: "server", SessionID: worker, Space: space, Agent: "claude", Cwd: "/example", Status: proto.StatusDone, UpdatedAt: now})
@@ -277,6 +277,17 @@ func TestSpaceSupervisorReadonlyReview(t *testing.T) {
 			}
 			if tc.accept && row.DoneBy != db.DoneByReview {
 				t.Fatalf("expected a completed review, got %q", row.DoneBy)
+			}
+			if tc.accept {
+				select {
+				case send := <-hub.sendCh:
+					text, _ := send["text"].(string)
+					if send["session_id"] != member || !strings.Contains(text, "Example supervisor") || strings.Contains(text, "Opening prompt excerpt") {
+						t.Fatalf("unexpected acceptance notice: %+v", send)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("missing acceptance notice in the originating conversation")
+				}
 			}
 			if !tc.accept && (len(r.Content) == 0 || !strings.Contains(r.Content[0].Text, "the owner needs this task's result")) {
 				t.Fatalf("unexpected refusal: %+v", r)
