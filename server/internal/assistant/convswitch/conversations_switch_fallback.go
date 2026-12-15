@@ -81,10 +81,11 @@ type ConversationSwitchMachineFallback struct {
 	Drained       bool   `json:"drained,omitempty"`
 }
 
-// ConversationSwitchAutoFresh marks a batch opened by automatic idle fresh_segment rotation.
+// ConversationSwitchAutoFresh marks a rotation initiated by idle policy or a failed compaction.
 type ConversationSwitchAutoFresh struct {
-	Reason  string `json:"reason,omitempty"`
-	Settled bool   `json:"settled,omitempty"`
+	Reason       string     `json:"reason,omitempty"`
+	Settled      bool       `json:"settled,omitempty"`
+	CompactionAt *time.Time `json:"compaction_at,omitempty"`
 }
 
 // The forward operation activated the backup at its persisted expected epoch plus one. An explicit switch

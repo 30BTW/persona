@@ -1824,6 +1824,7 @@ func (s *Service) SessionsChanged(ctx context.Context, d DeviceSessions) {
 	s.models().FollowStarts(ctx, d)     // the app's starts, for launcher health (launcher_health_starts.go)
 	s.directionTreeSessions(d)          // an Agent of the direction tree may have moved (direction_tree.go)
 	s.agentNaming().SessionsChanged(d)
+	s.autoFresh().ObserveCompactions(d.MachineID, d.Sessions)
 }
 
 func randomHex(n int) string {

@@ -17,5 +17,5 @@ import (
 // in its cooldown or failure backoff at now, as a restarted manager reads them. It is a method so the root's test
 // reaches it through the Service's component without importing this package.
 func (*Component) PersistedCoolingDown(state convswitch.ConversationSwitchState, machine, sid string, now time.Time, policy segmentrotate.Policy) bool {
-	return autoFreshPersistedCoolingDown(state, machine, sid, now, policy)
+	return autoFreshPersistedCoolingDown(state, machine, sid, now, policy, nil)
 }

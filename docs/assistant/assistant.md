@@ -1599,6 +1599,12 @@ windows or any main-only automatic policy.
   if turn `result` arrives first without a boundary, `failed` with Claude Code's original error (e.g. "Not enough messages to compact" for short chats).
   Claude Code's stream-json can report cancellation as local command output just before an empty result, so the node uses that notice to explain the failure.
   10 minutes without result, process exit, or node restart means `failed` (`reapAssistants` checks each minute). Automatic compaction triggered within a turn doesn't change it.
+- If manual or idle compaction fails with a bare upstream `400 INVALID_ARGUMENT` or an input context or payload limit,
+  the manager can start one new segment in the same idle Assistant chat. Main, direction lead and side chats keep their
+  history, role, machine, launcher and model. This uses the existing `fresh_segment` handoff and its safety checks,
+  even when routine idle rotation is off (the default). Disabled segments, pending work or input, and cooldowns still
+  block the switch. A refused handoff leaves the failure visible and does not retry that compaction. Cancellations,
+  transient errors and other failures do not trigger recovery.
 - The manager excludes standalone compaction from work-turn tracking, including when a runtime reports Working during the operation.
   Supervised tasks retain their waits through compaction. Transcript `/compact` and boundary remain "Compact context" / "Context compacted" notices;
   clients draw one divider per compaction: "Content above compacted · Manual · Nk tokens before compaction".

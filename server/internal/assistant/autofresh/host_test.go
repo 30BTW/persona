@@ -211,16 +211,16 @@ func TestPersistedCooldownReadsSettledAutomaticBatches(t *testing.T) {
 			AutoFresh: &convswitch.ConversationSwitchAutoFresh{Settled: settled},
 		}}}
 	}
-	if !autoFreshPersistedCoolingDown(batch(true), "mac", "main", now, policy) {
+	if !autoFreshPersistedCoolingDown(batch(true), "mac", "main", now, policy, nil) {
 		t.Fatal("a rotation settled ten minutes ago must still cool down")
 	}
-	if autoFreshPersistedCoolingDown(batch(true), "mac", "main", now.Add(2*time.Hour), policy) {
+	if autoFreshPersistedCoolingDown(batch(true), "mac", "main", now.Add(2*time.Hour), policy, nil) {
 		t.Fatal("the cooldown must end after the policy's minutes")
 	}
-	if autoFreshPersistedCoolingDown(batch(true), "mac", "other", now, policy) {
+	if autoFreshPersistedCoolingDown(batch(true), "mac", "other", now, policy, nil) {
 		t.Fatal("another conversation's rotation must not hold this one")
 	}
-	if autoFreshPersistedCoolingDown(batch(false), "mac", "main", now, policy) {
+	if autoFreshPersistedCoolingDown(batch(false), "mac", "main", now, policy, nil) {
 		t.Fatal("a batch that has not settled must hold nothing")
 	}
 }

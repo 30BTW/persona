@@ -1,4 +1,5 @@
-// Package autofresh is the idle automatic fresh_segment rotation of long-lived assistant conversations
+// Package autofresh opens a fresh segment for Assistant conversations after a permanent
+// compaction refusal or under the optional idle rotation policy for long-lived conversations
 // (docs/assistant/assistant.md "Automatic idle fresh-segment rotation"): a loop that once a minute looks at the main
 // conversation and the direction leaders the policy names, finds those idle enough, probes their active segment's
 // compactions and items, and opens an automatic conversations_switch batch that moves each onto a clean empty physical

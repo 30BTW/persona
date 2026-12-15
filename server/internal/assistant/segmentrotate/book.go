@@ -116,6 +116,7 @@ type entry struct {
 	retryProbeAt        time.Time
 	cooldownUntil       time.Time
 	consecutiveFailures int
+	lastCompaction      *time.Time
 }
 
 // The checks can change which metrics are read even when the segment has not changed.
@@ -198,6 +199,19 @@ func (b *Book) entryLocked(ref Ref) *entry {
 		b.entries[ref] = e
 	}
 	return e
+}
+
+// ClaimCompaction lets just one session-list observer handle a failed attempt.
+// A cooldown expiring or a delayed older list must not rearm the same recovery.
+func (b *Book) ClaimCompaction(ref Ref, at time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e := b.entryLocked(ref)
+	if e.lastCompaction != nil && !at.After(*e.lastCompaction) {
+		return false
+	}
+	e.lastCompaction = &at
+	return true
 }
 
 // CoolingDown reports whether ref is still inside a success or failure cooldown window at now.

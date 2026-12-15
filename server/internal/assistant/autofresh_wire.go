@@ -16,13 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The idle fresh_segment rotation's side of the root package (internal/assistant/autofresh): the component on each use
-// and its Host, the policy it runs under, read from the owner's saved settings and the manager's own config
-// (auto_fresh_segment_settings.go, the ownconfig package), and the root's name for the loop service_run.go starts.
-
-// autoFresh is the idle fresh_segment rotation (internal/assistant/autofresh). It holds no state (its book is the
-// conversation switch book's Rotations), so each use makes it on the Service, a Service a test builds as a literal
-// too, and the Service gains no field.
+// Idle rotation and failed compactions share the switch book's Rotations.
+// The component can be rebuilt on each use, even on a Service created by a test.
 func (s *Service) autoFresh() *autofresh.Component { return autofresh.New(autofreshHost{s, s}) }
 
 // autoFreshSegmentLoop is the rotation's minute loop, which service_run.go starts.

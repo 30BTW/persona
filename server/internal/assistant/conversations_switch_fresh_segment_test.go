@@ -23,33 +23,13 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type freshSegmentSwitchTestItem struct {
-	ConversationID  string                          `json:"conversation_id"`
-	OperationID     string                          `json:"operation_id"`
-	Outcome         string                          `json:"outcome"`
-	Code            string                          `json:"code"`
-	Reason          string                          `json:"reason"`
-	FreshSegment    bool                            `json:"fresh_segment"`
-	Level           proto.SwitchLevel               `json:"level"`
-	SummarySource   proto.HandoffSummarySource      `json:"summary_source"`
-	SummaryFallback string                          `json:"summary_fallback"`
-	Before          conversationSwitchTestExecution `json:"before"`
-	Target          conversationSwitchTestExecution `json:"target"`
-}
-
-type freshSegmentSwitchTestReport struct {
-	BatchID   string                       `json:"batch_id"`
-	RestoreOf string                       `json:"restore_of"`
-	Items     []freshSegmentSwitchTestItem `json:"items"`
-}
-
-func freshSegmentSwitchToolCall(t *testing.T, s *Service, arguments string) freshSegmentSwitchTestReport {
+func freshSegmentSwitchToolCall(t *testing.T, s *Service, arguments string) convswitch.ConversationSwitchReport {
 	t.Helper()
 	text, err := s.runTool(ownerConfirmed(context.Background()), "server", "main-chat", "conversations_switch", json.RawMessage(arguments))
 	if err != nil {
 		t.Fatalf("conversations_switch: %v", err)
 	}
-	var report freshSegmentSwitchTestReport
+	var report convswitch.ConversationSwitchReport
 	if err := json.Unmarshal([]byte(text), &report); err != nil {
 		t.Fatalf("decode conversations_switch response %q: %v", text, err)
 	}
@@ -87,9 +67,9 @@ func TestConversationSwitchRejectsClientAutomaticSectionMarker(t *testing.T) {
 	}
 }
 
-func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
+func newFreshAgyRig(t *testing.T, summary string) *conversationSwitchTestRig {
+	t.Helper()
 	r := newConversationSwitchTestRig(t)
-	ctx := context.Background()
 	model := "test-model"
 	r.f.mu.Lock()
 	r.f.known["agy-chat"] = true
@@ -105,11 +85,16 @@ func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
 	r.f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
 		return segmentTarget{Registered: true, Engine: "agy", SupervisionPolicy: true, Prepare: true}, nil
 	})
-	const handoff = "Open to-do: todo-123; unresolved wait: the owner's decision; key file: docs/assistant/assistant.md."
 	r.f.answerNode(DeviceAssistantHandoff, func(string, json.RawMessage) (any, error) {
-		return map[string]any{"summary": handoff}, nil
+		return map[string]any{"summary": summary}, nil
 	})
+	return r
+}
 
+func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
+	const handoff = "Open to-do: todo-123; unresolved wait: the owner's decision; key file: docs/assistant/assistant.md."
+	r := newFreshAgyRig(t, handoff)
+	ctx := t.Context()
 	started := freshSegmentSwitchToolCall(t, r.s, `{"conversation_ids":["agy-chat"],"launcher":"gem-agy","model":"test-model","fresh_segment":true}`)
 	if started.BatchID == "" || !started.Items[0].FreshSegment || started.Items[0].OperationID == "" {
 		t.Fatalf("fresh same-execution switch was not durably planned: %+v", started)
@@ -124,11 +109,11 @@ func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
 		t.Fatalf("same-execution rotation did not retain two segments at epoch 2: %+v, %v", logical, err)
 	}
 	active, ok := logical.Active()
-	if !ok || active.ID == logical.Segments[0].ID || active.Launcher != "gem-agy" || active.Model != model || logical.Switch != nil {
+	if !ok || active.ID == logical.Segments[0].ID || active.Launcher != "gem-agy" || active.Model != "test-model" || logical.Switch != nil {
 		t.Fatalf("fresh target is not the active same-execution segment: %+v", logical)
 	}
 	preparations := conversationSwitchTestPreparations(r)
-	if len(preparations) != 1 || preparations[0]["launcher"] != "gem-agy" || preparations[0]["model"] != model {
+	if len(preparations) != 1 || preparations[0]["launcher"] != "gem-agy" || preparations[0]["model"] != "test-model" {
 		t.Fatalf("fresh target preparations: %+v", preparations)
 	}
 	if _, exists := preparations[0]["text"]; exists {
@@ -199,8 +184,61 @@ func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
 		t.Fatalf("same-execution restore did not create a third retained segment: %+v, %v", logical, err)
 	}
 	preparations = conversationSwitchTestPreparations(r)
-	if len(preparations) != 2 || preparations[1]["launcher"] != "gem-agy" || preparations[1]["model"] != model {
+	if len(preparations) != 2 || preparations[1]["launcher"] != "gem-agy" || preparations[1]["model"] != "test-model" {
 		t.Fatalf("restore did not prepare the exact saved execution: %+v", preparations)
+	}
+}
+
+func TestAutoFreshCompactionFailedSessionsChanged(t *testing.T) {
+	for _, sid := range []string{"main-chat", "lead-chat", "side-chat"} {
+		t.Run(sid, func(t *testing.T) {
+			r := newFreshAgyRig(t, "")
+			ctx, now := t.Context(), time.Now().UTC()
+			if r.s.autoFreshSegmentPolicy().Enabled() {
+				t.Fatal("routine rotation must default to off")
+			}
+			row := proto.Session{MachineID: "server", SessionID: sid, Assistant: true, Agent: "agy", Launcher: "gem-agy",
+				Model: "test-model", Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100, UpdatedAt: now,
+				Compaction: &proto.Compaction{StartedAt: now.Add(-time.Minute), FinishedAt: &now, State: proto.CompactionFailed,
+					Error: "INVALID_ARGUMENT (code 400): Request contains an invalid argument."}}
+			if sid == "main-chat" {
+				running := row
+				running.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: row.Compaction.StartedAt}
+				r.s.SessionsChanged(ctx, DeviceSessions{MachineID: "server", Sessions: []proto.Session{running}})
+			}
+			r.f.setSessions("server", row)
+			update := DeviceSessions{MachineID: "server", Sessions: []proto.Session{row}}
+			r.s.SessionsChanged(ctx, update)
+			r.s.SessionsChanged(ctx, update)
+			var batch convswitch.ConversationSwitchBatch
+			waitFor(t, "automatic recovery batch", func() bool {
+				state, _, err := r.s.convswitch().Load(ctx)
+				if err != nil || len(state.Batches) != 1 {
+					return false
+				}
+				batch = state.Batches[0]
+				return true
+			})
+			if batch.AutoFresh == nil || batch.AutoFresh.Reason != "compact_failed_recovery" || len(batch.Items) != 1 || !batch.Items[0].FreshSegment {
+				t.Fatalf("unexpected recovery: %+v", batch)
+			}
+			conversationSwitchTestDrive(t, r.s, batch.ID, map[string]string{sid: convswitch.Switched})
+			receipt := freshSegmentSwitchToolCall(t, r.s, `{"batch_id":"`+batch.ID+`"}`).Items[0]
+			if receipt.SummarySource != proto.HandoffSummaryNone || receipt.SummaryFallback == "" {
+				t.Fatalf("expected a completed handoff even without a summary: %+v", receipt)
+			}
+			c, err := r.d.LogicalConversation(ctx, "server", sid)
+			if err != nil || c == nil || c.Epoch != 2 || len(c.Segments) != 2 || c.SessionID != sid {
+				t.Fatalf("conversation after recovery: %+v, %v", c, err)
+			}
+			if a, ok := c.Active(); !ok || a.MachineID != "server" || a.Launcher != "gem-agy" || a.Model != "test-model" {
+				t.Fatalf("execution changed: %+v", a)
+			}
+			if sid == "lead-chat" && !r.s.supervisionRoleOf(ctx, sid).IsLeader() {
+				t.Fatal("the direction lost its lead")
+			}
+			conversationSwitchTestNoSyntheticMessage(t, r)
+		})
 	}
 }
 
@@ -262,20 +300,9 @@ func TestLogicalSummaryHasABoundedUTF8Page(t *testing.T) {
 
 func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 	t.Run("live runtime summary bypasses stale empty persisted summary", func(t *testing.T) {
-		r := newConversationSwitchTestRig(t)
-		ctx := context.Background()
-		model := "test-model"
-		r.f.mu.Lock()
-		r.f.known["agy-chat"] = true
-		r.f.sessions["server"] = append(r.f.sessions["server"], proto.Session{
-			SessionID: "agy-chat", MachineID: "server", Assistant: true, Agent: "agy", Launcher: "gem-agy",
-			Model: model, RequestedModel: &model, Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100,
-		})
-		r.f.mu.Unlock()
-		putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
-			Name: "gem-agy", Agent: "agy", BaseURL: "https://provider.example", Model: model,
-			Models: []proto.ProviderModel{{ID: model}},
-		}})
+		const checkpointSummary = "Live agy CHECKPOINT summary"
+		r := newFreshAgyRig(t, checkpointSummary)
+		ctx := t.Context()
 		// Seed Postgres conversation_histories with SummaryKnown=true and empty summary (as recorded before agy checkpoint extraction).
 		if err := r.d.PutConversationPage(ctx, db.ConversationPage{
 			MachineID: "server", SessionID: "agy-chat", History: "h1", Revision: 100,
@@ -290,14 +317,6 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 		if err := r.d.PutConversationSummary(ctx, "server", "agy-chat", "h1", 100, ""); err != nil {
 			t.Fatal(err)
 		}
-		r.f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
-			return segmentTarget{Registered: true, Engine: "agy", SupervisionPolicy: true, Prepare: true}, nil
-		})
-		const checkpointSummary = "Live agy CHECKPOINT summary"
-		r.f.answerNode(DeviceAssistantHandoff, func(string, json.RawMessage) (any, error) {
-			return map[string]any{"summary": checkpointSummary}, nil
-		})
-
 		started := freshSegmentSwitchToolCall(t, r.s, `{"conversation_ids":["agy-chat"],"launcher":"gem-agy","model":"test-model","fresh_segment":true}`)
 		conversationSwitchTestDrive(t, r.s, started.BatchID, map[string]string{"agy-chat": convswitch.Switched})
 		status := freshSegmentSwitchToolCall(t, r.s, `{"batch_id":"`+started.BatchID+`"}`)
@@ -323,28 +342,9 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 	})
 
 	t.Run("fallback degradation exposes summary_source and summary_fallback on batch receipt", func(t *testing.T) {
-		r := newConversationSwitchTestRig(t)
+		// An empty runtime summary forces synthesis, which returns no summary in this fixture.
+		r := newFreshAgyRig(t, "")
 		logicalSummaryTestTimeout(t, 50*time.Millisecond)
-		model := "test-model"
-		r.f.mu.Lock()
-		r.f.known["agy-chat"] = true
-		r.f.sessions["server"] = append(r.f.sessions["server"], proto.Session{
-			SessionID: "agy-chat", MachineID: "server", Assistant: true, Agent: "agy", Launcher: "gem-agy",
-			Model: model, RequestedModel: &model, Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100,
-		})
-		r.f.mu.Unlock()
-		putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
-			Name: "gem-agy", Agent: "agy", BaseURL: "https://provider.example", Model: model,
-			Models: []proto.ProviderModel{{ID: model}},
-		}})
-		r.f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
-			return segmentTarget{Registered: true, Engine: "agy", SupervisionPolicy: true, Prepare: true}, nil
-		})
-		// Empty runtime summary forces kb model synthesis, which returns no summary in this test fixture.
-		r.f.answerNode(DeviceAssistantHandoff, func(string, json.RawMessage) (any, error) {
-			return map[string]any{"summary": ""}, nil
-		})
-
 		started := freshSegmentSwitchToolCall(t, r.s, `{"conversation_ids":["agy-chat"],"launcher":"gem-agy","model":"test-model","fresh_segment":true}`)
 		conversationSwitchTestDrive(t, r.s, started.BatchID, map[string]string{"agy-chat": convswitch.Switched})
 		status := freshSegmentSwitchToolCall(t, r.s, `{"batch_id":"`+started.BatchID+`"}`)
