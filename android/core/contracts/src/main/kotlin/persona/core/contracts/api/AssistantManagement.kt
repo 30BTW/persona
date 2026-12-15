@@ -212,6 +212,12 @@ interface AssistantManagement {
     suspend fun endDirectionAndPin(session: SessionKey): EndAndPinReceipt =
         throw UnsupportedOperationException("Conversation pins unavailable")
     /**
+     * Files [session] under [direction] (`PUT /api/v1/assistant/sessions/{mid}/{sid}/direction`, #32533):
+     * a direction id, `""` for standalone (remove from direction), or `null` to clear its filing entry.
+     */
+    suspend fun fileSessionToDirection(session: SessionKey, direction: String?): DirectionFilingResult =
+        throw UnsupportedOperationException("Direction sessions unavailable")
+    /**
      * Puts the main conversation away for a new one (POST /api/v1/assistant/main/new, hub feature `assistant_main_new`):
      * it is renamed and archived, and the next message to the main conversation starts a new one. [carrySummary] brings
      * what the old one left; [expect] is the main conversation on screen (a hub where another device replaced it since

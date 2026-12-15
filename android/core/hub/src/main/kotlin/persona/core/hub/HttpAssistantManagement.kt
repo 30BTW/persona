@@ -644,6 +644,15 @@ class HttpAssistantManagement private constructor(
             pinRefusals { assistant("POST", "directions", session.sessionId, "end-and-pin") },
         )
     }
+    override suspend fun fileSessionToDirection(session: SessionKey, direction: String?): DirectionFilingResult {
+        require(session.machineId.isNotBlank() && session.sessionId.isNotBlank())
+        val payload = buildJsonObject {
+            put("direction", direction?.let(::JsonPrimitive) ?: JsonNull)
+        }
+        return JsonCodec.decodeFromJsonElement(
+            refusals { assistant("PUT", "sessions", session.machineId, session.sessionId, "direction", body = payload) },
+        )
+    }
     override suspend fun newMainConversation(carrySummary: Boolean, expect: String?): NewMainResult {
         val body = buildJsonObject {
             put("carry", if (carrySummary) "summary" else "none")

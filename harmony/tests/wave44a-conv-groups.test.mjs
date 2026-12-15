@@ -526,7 +526,7 @@ test('grouped headers alone own activation, menus and visibility; branch tasks a
   const header = sidebar.slice(sidebar.indexOf('  @Builder chatHeader('), sidebar.indexOf('  @Builder chat('));
   const item = sidebar.slice(sidebar.indexOf('  @Builder chat('), sidebar.indexOf('  private beginRecentDrag('));
   assert.match(header, /!pinned[\s\S]*\.bindContextMenu\(this\.recentChatMenu\(/);
-  assert.match(item, /home: prefix === 'spaces\.direction\.' \? 'pinned' : 'conversation'/);
+  assert.match(item, /home: \(prefix === 'spaces\.direction\.' \|\| this\.isDirectionRow\(binding\.value\)\) \? 'pinned' : 'conversation'/);
   assert.match(item, /content: \(\) => \{ this\.chatHeader\(/);
   assert.match(item, /onHeaderVisibility:[^\n]*!this\.drawer[^\n]*visible \? ratio : -1/);
   assert.doesNotMatch(item, /\.onClick\(|\.bindContextMenu\(|\.accessibilityGroup\(/);

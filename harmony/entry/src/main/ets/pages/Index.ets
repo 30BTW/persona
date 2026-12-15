@@ -7,6 +7,7 @@ import { PhoneChatForward } from '../models/PhoneChatForward';
 import { PhoneChatForwardPicker, PhoneForwardNewTray } from '../components/PhoneChatForward';
 import { PhoneMessageLiftHost } from '../components/PhoneMessageLift';
 import { AssistantChatStateMark, AssistantChatTitle } from '../components/AssistantChatMarks';
+import { isDirectionLeader } from '../core/ConversationPins';
 import { assistantChatSource, assistantChatState, sidebarConversationLabel, sidebarConversationTitle, SidebarTaskHistory } from '../models/AssistantRecentChats';
 import { canReorderRecentChat } from '../components/PhoneRecentChatMenu';
 import { i18n, intl } from '@kit.LocalizationKit';
@@ -4705,6 +4706,7 @@ struct Index {
   @Builder private drawerNarrowTile(binding: BoundRow<ResourceRow>, showState: boolean = true) {
     Row({space:12}) {
       AssistantChatTitle({title:sidebarConversationTitle(binding.value,tr),source:assistantChatSource(binding.value,this.sidebarTaskHistory.known(this.model.scope())),
+        isDirection:isDirectionLeader(Wire.parse(this.model.sidebarConfig), binding.value.session || binding.value.id),
         gap:12,identity:'drawer.mark.'+binding.value.id}).layoutWeight(1)
       if (showState || assistantChatState(binding.value) === 'unread' ||
         (assistantChatState(binding.value) === 'needs_you' && Wire.number(binding.value.data(), 'pending_interactions') <= 0)) {

@@ -147,8 +147,10 @@ class RealAssistantRepository(
                 mainSession?.sessionId,
                 background,
                 leaders,
+                orthogonal = data.strictBooleanOrNull("conversation_pins_orthogonal") == true,
             ),
             conversationPinsSupported = data.strictBooleanOrNull("conversation_pins_supported") == true,
+            conversationPinsOrthogonal = data.strictBooleanOrNull("conversation_pins_orthogonal") == true,
             sidebarUnarchivedChatCount = parseSidebarUnarchivedChatCount(data),
         )
     }
@@ -212,6 +214,7 @@ class RealAssistantRepository(
             manager = request.manager,
             collaborationRoles = null,
             conversationPinsSupported = false,
+            conversationPinsOrthogonal = false,
         ) ?: AssistantSnapshot(manager = request.manager, managerId = request.owner))
         currentPins.value = preferences?.preferences?.value?.pins?.sessions?.mapNotNull(::sessionPath)?.toSet().orEmpty()
         if (request.key !in cached) {
@@ -223,6 +226,7 @@ class RealAssistantRepository(
                         decode(data, request).copy(
                             collaborationRoles = null,
                             conversationPinsSupported = false,
+                            conversationPinsOrthogonal = false,
                             sidebarUnarchivedChatCount = null,
                         ),
                     )
@@ -525,6 +529,7 @@ class RealAssistantRepository(
                     main,
                     snapshot.backgroundSupervisor,
                     ids,
+                    orthogonal = snapshot.conversationPinsOrthogonal,
                 ),
             )
             cached[request.key] = next
@@ -632,6 +637,7 @@ class RealAssistantRepository(
                         snapshot.mainSession?.sessionId,
                         snapshot.backgroundSupervisor,
                         snapshot.leaders,
+                        orthogonal = snapshot.conversationPinsOrthogonal,
                     ),
                 )
                 cached[request.key] = updated
@@ -658,14 +664,16 @@ class RealAssistantRepository(
                 intelligentUiV1 = config.intelligentUiV1 ?: snapshot.intelligentUiV1,
                 collaborationRoles = config.collaborationRoles,
                 conversationPinsSupported = config.conversationPinsSupported ?: snapshot.conversationPinsSupported,
+                conversationPinsOrthogonal = config.conversationPinsOrthogonal ?: snapshot.conversationPinsOrthogonal,
                 conversationGroups = if (config.conversationGroups.supported) config.conversationGroups else snapshot.conversationGroups,
                 conversationGroupsConditional = config.conversationGroupsConditional ?: snapshot.conversationGroupsConditional,
-                conversationPins = if (config.conversationPinsSupported != null) {
+                conversationPins = if (config.conversationPinsSupported != null || config.conversationPinsOrthogonal != null) {
                     normalizeConversationPins(
                         config.conversationPins,
                         snapshot.mainSession?.sessionId,
                         snapshot.backgroundSupervisor,
                         nextLeaders,
+                        orthogonal = config.conversationPinsOrthogonal ?: snapshot.conversationPinsOrthogonal,
                     )
                 } else {
                     snapshot.conversationPins
@@ -723,6 +731,7 @@ class RealAssistantRepository(
                 nextMain?.sessionId,
                 nextBackground,
                 nextLeaders,
+                orthogonal = fresh.conversationPinsOrthogonal,
             )
             val rawUpdated = base.copy(
                 mainSession = nextMain,
@@ -736,6 +745,7 @@ class RealAssistantRepository(
                 conversationGroupsConditional = if ("conversation_groups_conditional" in data) fresh.conversationGroupsConditional else base.conversationGroupsConditional,
                 conversationPins = nextPins,
                 conversationPinsSupported = fresh.conversationPinsSupported,
+                conversationPinsOrthogonal = fresh.conversationPinsOrthogonal,
                 collaborationRoles = fresh.collaborationRoles,
                 tasksKernel = fresh.tasksKernel,
                 timelineHighlights = if ("timeline_highlights" in data) fresh.timelineHighlights else base.timelineHighlights,
@@ -931,6 +941,7 @@ class RealAssistantRepository(
                 snapshot.mainSession?.sessionId,
                 snapshot.backgroundSupervisor,
                 snapshot.leaders,
+                orthogonal = snapshot.conversationPinsOrthogonal,
             )
         } else {
             snapshot.conversationPins
@@ -994,11 +1005,13 @@ class RealAssistantRepository(
                             val effectiveMain = if (newerSettings) base.mainSession else fresh.mainSession
                             val effectiveBackground = if (newerSettings) base.backgroundSupervisor else fresh.backgroundSupervisor
                             val effectiveLeaders = if (newerSettings) base.leaders else (directionInfo.ids ?: fresh.leaders)
+                            val effectiveOrthogonal = if (newerSettings) base.conversationPinsOrthogonal else fresh.conversationPinsOrthogonal
                             val effectivePins = normalizeConversationPins(
                                 if (newerSettings) base.conversationPins else fresh.conversationPins,
                                 effectiveMain?.sessionId,
                                 effectiveBackground,
                                 effectiveLeaders,
+                                orthogonal = effectiveOrthogonal,
                             )
                             val rawSnapshot = fresh.copy(
                                 mainSession = effectiveMain,
@@ -1014,6 +1027,7 @@ class RealAssistantRepository(
                                 conversationGroupsConditional = if (newerSettings) base.conversationGroupsConditional else fresh.conversationGroupsConditional,
                                 conversationPins = effectivePins,
                                 conversationPinsSupported = if (newerSettings) base.conversationPinsSupported else fresh.conversationPinsSupported,
+                                conversationPinsOrthogonal = effectiveOrthogonal,
                                 collaborationRoles = if (newerSettings) base.collaborationRoles else fresh.collaborationRoles,
                                 tasksKernel = if (newerSettings) base.tasksKernel else fresh.tasksKernel,
                                 timelineHighlights = if (newerSettings) base.timelineHighlights else fresh.timelineHighlights,
@@ -1216,18 +1230,22 @@ internal fun conversationPinsOf(data: JsonObject): List<ConversationPin> {
     }
 }
 
-/** Enforces ordinary pin invariants (`P ∩ ({M, B} ∪ L) = ∅`, unique logical conversation ids, preserving newest-first order). */
+/**
+ * Enforces conversation pin invariants (`P ∩ {M, B} = ∅` when [orthogonal] is true; `P ∩ ({M, B} ∪ L) = ∅` on legacy
+ * hubs), unique logical conversation ids, preserving newest-first order.
+ */
 internal fun normalizeConversationPins(
     pins: List<ConversationPin>,
     mainSessionId: String?,
     backgroundSupervisor: String?,
     leaders: Collection<String>,
+    orthogonal: Boolean = false,
 ): List<ConversationPin> {
     if (pins.isEmpty()) return emptyList()
-    val excluded = HashSet<String>(leaders.size + 2)
+    val excluded = HashSet<String>((if (orthogonal) 0 else leaders.size) + 2)
     mainSessionId?.takeIf(String::isNotBlank)?.let(excluded::add)
     backgroundSupervisor?.takeIf(String::isNotBlank)?.let(excluded::add)
-    leaders.filterTo(excluded, String::isNotBlank)
+    if (!orthogonal) leaders.filterTo(excluded, String::isNotBlank)
     val seen = HashSet<String>()
     return pins.mapNotNull { pin ->
         val normalized = pin.normalized() ?: return@mapNotNull null
@@ -1267,7 +1285,7 @@ private fun withDirectionCache(
     rewriteConversations: Boolean = false,
 ): JsonObject = buildJsonObject {
     data.forEach { (key, value) ->
-        if (key == "pinned_conversations" || key == "conversation_pins_supported" || key == "sidebar") return@forEach
+        if (key == "pinned_conversations" || key == "conversation_pins_supported" || key == "conversation_pins_orthogonal" || key == "sidebar") return@forEach
         if (!rewriteConversations || key != "conversations") put(key, value)
     }
     if (rewriteConversations) {

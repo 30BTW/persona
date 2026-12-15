@@ -316,6 +316,38 @@ class ForwardTest {
         // Every session appears at most once across all sections.
         val allKeys = result.flatMap { it.sessions }.map { it.key }
         assertEquals(allKeys.size, allKeys.toSet().size)
+
+        // Orthogonal mode omits the standalone Directions section and allows direction leads in Pinned.
+        val orthogonalResult = ForwardTargets.sections(
+            agents = agents,
+            conversations = extraConversations,
+            from = here,
+            recents = listOf(SessionKey("server", "pin-1")),
+            main = main,
+            machines = machines,
+            query = "",
+            online = { id -> machines.firstOrNull { it.id == id }?.online == true },
+            title = { it.title },
+            leaders = listOf("dir-1", "bg"),
+            pinnedConversations = listOf(
+                persona.core.contracts.api.ConversationPin("dir-1", "server"),
+                persona.core.contracts.api.ConversationPin("pin-2", "server"),
+                persona.core.contracts.api.ConversationPin("main", "server"),
+                persona.core.contracts.api.ConversationPin("bg", "server"),
+            ),
+            backgroundSupervisor = "bg",
+            orthogonalPins = true,
+        )
+        assertEquals(
+            listOf(
+                ForwardTargets.Kind.Recent,
+                ForwardTargets.Kind.Pinned,
+                ForwardTargets.Kind.Machine,
+                ForwardTargets.Kind.Machine,
+            ),
+            orthogonalResult.map { it.kind },
+        )
+        assertEquals(listOf("dir-1", "pin-2"), orthogonalResult[1].sessions.map { it.sessionId })
     }
 
     @Test fun searchFindsEndedAgentsAndPersonasConversations() {

@@ -323,6 +323,7 @@ object ForwardTargets {
         leaders: List<String> = emptyList(),
         pinnedConversations: List<ConversationPin> = emptyList(),
         backgroundSupervisor: String? = null,
+        orthogonalPins: Boolean = false,
     ): List<Section> {
         val name: (String) -> String = { id -> machines.firstOrNull { it.id == id }?.displayName ?: id }
         val seen = HashSet<SessionKey>()
@@ -345,7 +346,7 @@ object ForwardTargets {
         val eligibleAssistant = all.filter {
             it.assistant && it.key != main && it.key !in shown && it.sessionId != bg && takes(it, from, ended = false, online)
         }
-        if (leaders.isNotEmpty() && eligibleAssistant.isNotEmpty()) {
+        if (!orthogonalPins && leaders.isNotEmpty() && eligibleAssistant.isNotEmpty()) {
             val byId = eligibleAssistant.associateBy { it.sessionId }
             val directionRows = leaders.asSequence()
                 .filter { it.isNotBlank() && it != bg }
@@ -355,7 +356,7 @@ object ForwardTargets {
             if (directionRows.isNotEmpty()) out += Section("directions", Kind.Directions, "", directionRows)
         }
         if (pinnedConversations.isNotEmpty() && eligibleAssistant.isNotEmpty()) {
-            val leaderSet = leaders.filterTo(HashSet()) { it.isNotBlank() && it != bg }
+            val leaderSet = if (orthogonalPins) emptySet() else leaders.filterTo(HashSet()) { it.isNotBlank() && it != bg }
             val seenPinIds = HashSet<String>()
             val pinnedRows = pinnedConversations.mapNotNull { rawPin ->
                 val pin = rawPin.normalized() ?: return@mapNotNull null

@@ -80,6 +80,7 @@ internal fun ForwardSheet(
             pinnedConversations = if (persona) assistant.conversationPins else emptyList(),
             directionNames = if (persona) assistant.directionNames else emptyMap(),
             backgroundSupervisor = if (persona) assistant.backgroundSupervisor else null,
+            orthogonalPins = persona && assistant.conversationPinsOrthogonal,
         )
     }
     val memory = remember(drafts) { forwarding.memory(from) }
@@ -100,6 +101,7 @@ internal fun ForwardSheet(
             leaders = held.leaders,
             pinnedConversations = held.pinnedConversations,
             backgroundSupervisor = held.backgroundSupervisor,
+            orthogonalPins = held.orthogonalPins,
         )
     }
     val machineName: (String) -> String = { id -> held.machines.firstOrNull { it.id == id }?.displayName ?: id }
@@ -197,6 +199,7 @@ private data class ForwardHeld(
     val pinnedConversations: List<persona.core.contracts.api.ConversationPin> = emptyList(),
     val directionNames: Map<String, String> = emptyMap(),
     val backgroundSupervisor: String? = null,
+    val orthogonalPins: Boolean = false,
 )
 
 /**

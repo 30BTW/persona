@@ -601,6 +601,8 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
         override suspend fun pinConversation(session: SessionKey) = source.pinConversation(names.raw(session))
         override suspend fun unpinConversation(session: SessionKey) = source.unpinConversation(names.raw(session))
         override suspend fun endDirectionAndPin(session: SessionKey) = source.endDirectionAndPin(names.raw(session))
+        override suspend fun fileSessionToDirection(session: SessionKey, direction: String?) =
+            source.fileSessionToDirection(names.raw(session), direction)
         override suspend fun newMainConversation(carrySummary: Boolean, expect: String?) =
             source.newMainConversation(carrySummary, expect)
         override suspend fun clearMainConversation(expect: String?) = source.clearMainConversation(expect)

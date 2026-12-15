@@ -78,6 +78,8 @@ data class AssistantSnapshot(
     val conversationPins: List<ConversationPin> = emptyList(),
     /** True only when the live hub and selected manager advertise `conversation_pins_supported: true` (#31269). */
     val conversationPinsSupported: Boolean = false,
+    /** True only when the live hub and selected manager advertise `conversation_pins_orthogonal: true` (#32533). */
+    val conversationPinsOrthogonal: Boolean = false,
     /**
      * Server-authoritative count of unarchived Persona chats for this manager (`sidebar.unarchived_chat_count` on
      * `GET /api/v1/assistant` and `assistant_settings` pushes, #26180). Explicit `0` is preserved; `null` when omitted

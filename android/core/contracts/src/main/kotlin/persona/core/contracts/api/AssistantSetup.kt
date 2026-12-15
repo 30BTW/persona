@@ -52,7 +52,10 @@ data class AssistantConfig(
     /** Whether the connected hub and selected manager support ordinary conversation pins (#31269). */
     @Serializable(with = StrictOptionalBooleanSerializer::class)
     @SerialName("conversation_pins_supported") val conversationPinsSupported: Boolean? = null,
-    /** Ordered ordinary pinned conversations (newest first, read-only projection, #31269). */
+    /** Whether conversation pins and directions are orthogonal (`P ∩ {M, B} = ∅`, #32533). */
+    @Serializable(with = StrictOptionalBooleanSerializer::class)
+    @SerialName("conversation_pins_orthogonal") val conversationPinsOrthogonal: Boolean? = null,
+    /** Ordered pinned conversations (newest first, read-only projection, #31269, #32533). */
     @SerialName("pinned_conversations") val conversationPins: List<ConversationPin> = emptyList(),
     /**
      * "Notify only in the main chat": tasks the main conversation sends out stay out of pushes and the badge (the main conversation
@@ -303,6 +306,9 @@ data class AssistantConfig(
 
     /** Whether the connected hub and selected manager advertise ordinary conversation pins (#31269). */
     val supportsConversationPins: Boolean get() = conversationPinsSupported == true
+
+    /** Whether the connected hub and selected manager advertise orthogonal conversation pins and directions (#32533). */
+    val supportsOrthogonalConversationPins: Boolean get() = conversationPinsOrthogonal == true
 
     /** Whether the connected hub and selected manager support atomic conversation group editing (#25940, #30681). */
     val supportsConversationGroupEdits: Boolean get() = conversationGroupsConditional == true

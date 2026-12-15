@@ -15,6 +15,7 @@ import {
   parseAgentsDisplaySettings
 } from '../core/BotmuxSettings';
 import {
+  conversationPinsOrthogonal,
   conversationPinsSupported,
   pinnedConversationIds,
   readConversationPins,
@@ -1231,6 +1232,7 @@ export class ClientModel {
     payload['recent_task_chats'] = Wire.bool(assistant, 'recent_task_chats');
     const pins = readConversationPins(assistant);
     payload['conversation_pins_supported'] = pins.supported;
+    payload['conversation_pins_orthogonal'] = pins.orthogonal;
     payload['pinned_conversations'] = serializeConversationPins(pins.pins);
     for (const navKey of ['pages', 'hidden', 'hidden_pages', 'start', 'overview']) {
       if (Wire.has(assistant, navKey)) payload[navKey] = assistant[navKey];
@@ -1247,12 +1249,16 @@ export class ClientModel {
       const current = Wire.parse(parent.sidebarConfig);
       current['recent_task_chats'] = Wire.bool(assistant,'recent_task_chats');
       current['conversation_pins_supported'] = pins.supported;
+      current['conversation_pins_orthogonal'] = pins.orthogonal;
       current['pinned_conversations'] = serializeConversationPins(pins.pins);
       parent.sidebarConfig = JSON.stringify(current);
     }
   }
   conversationPinsSupported(): boolean {
     return (this.demo && !!this.demoRepository) || conversationPinsSupported(Wire.parse(this.sidebarConfig));
+  }
+  conversationPinsOrthogonal(): boolean {
+    return conversationPinsOrthogonal(Wire.parse(this.sidebarConfig));
   }
   pinnedConversationIds(): string[] {
     return pinnedConversationIds(Wire.parse(this.sidebarConfig));
@@ -4666,7 +4672,8 @@ export class ClientModel {
     const resultManager = Wire.text(result, 'manager');
     if (manager && resultManager && resultManager !== manager) return {};
     if (Wire.has(result, 'main') || Wire.has(result, 'leaders') || Wire.has(result, 'pinned_conversations') ||
-      Wire.has(result, 'conversation_pins_supported') || Wire.has(result, 'background_supervisor') ||
+      Wire.has(result, 'conversation_pins_supported') || Wire.has(result, 'conversation_pins_orthogonal') ||
+      Wire.has(result, 'background_supervisor') ||
       Wire.has(result, 'recent_task_chats') || Wire.has(result, 'conversations')) {
       this.acceptSidebarConfig(result);
     }
