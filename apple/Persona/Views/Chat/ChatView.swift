@@ -7840,6 +7840,10 @@ struct Composer: View, Equatable {
     /// (the voice module's `ConversationVoice`). Why a call could not be placed shows over the app (`PersonaCalls.refusal`).
     private var voiceEntry: (() -> Void)? {
         guard model.voice?.offersCall(in: key) == true else { return nil }
+        #if os(iOS)
+        // A live call uses this same button to return to its screen.
+        guard ComposerActionPlacement.voiceCall.shows(in: composerPlacement) || PersonaCalls.shared.isOwnerCallConversation(key) else { return nil }
+        #endif
         return { startVoice() }
     }
 
@@ -8952,7 +8956,7 @@ struct Composer: View, Equatable {
                                                 scan: DocumentScanner.isAvailable ? { showScan = true } : nil,
                                                 modules: Modules.registry.composerActions, open: { moduleSheet = $0 },
                                                 placement: composerPlacement, mention: reference, context: { contextPick = $0 })
-        if let prompts = AttachMenuSection.prompts(declarations.prompts, fill: { prompt in
+        if let prompts = AttachMenuSection.prompts(declarations.prompts, placement: composerPlacement, fill: { prompt in
             text = ExtensionTextContributions.filling(prompt)
             selection = TextSelection(insertionPoint: text.endIndex)
             focused = true

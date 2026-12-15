@@ -976,6 +976,13 @@ struct AssistantModelPanelModelTests {
         let panelOn = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
         #expect(panelOn.canPin)
         #expect(await panelOn.setPinned(true) == true)
+
+        // Hiding the control while the sheet is open does not clear a pin or let a stale tap change it.
+        recorder.canPin = false
+        #expect(!panelOn.canPin)
+        #expect(await panelOn.setPinned(false) == false)
+        #expect(recorder.pinCalls == [true])
+        recorder.canPin = true
         #expect(await panelOn.setPinned(false) == true)
         #expect(recorder.pinCalls == [true, false])
         #expect(recorder.kept == nil)

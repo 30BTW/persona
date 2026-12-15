@@ -5226,14 +5226,12 @@ final class AppModel {
             _ = data
             #endif
         case .uiPlacementsChanged(let event):
-            #if os(iOS)
             // This belongs to the connection's public owner, independently of the shown assistant.
             link(group)?.uiPlacements.invalidate(event)
+            #if os(iOS)
             if isHub, event.owner.managerId.rawValue == promptPlacementManager {
                 SavedPromptStore.shared.placements.invalidate(event)
             }
-            #else
-            _ = event
             #endif
         case .healthStrength:
             if isHub { healthIntakeRevision += 1 }

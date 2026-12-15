@@ -1,3 +1,4 @@
+import PersonaModuleAPI
 import SwiftUI
 
 /// Pure decisions behind an Assistant conversation's model sheet (#6542; the hub's per-conversation pick is #5033): what the next
@@ -667,7 +668,12 @@ final class AssistantModelPanelModel {
                 executionCatalog: { try await AppModel.shared.api($0.group)?.executionCatalog(machine: $0.id, purpose: "assistant") },
                 keep: { await AppModel.shared.keepConversationModel($0, pick: $1) },
                 drop: { await AppModel.shared.dropConversationModel($0) },
-                canPin: { AppModel.shared.pinsConversationModelPick($0.group) },
+                canPin: { key in
+                    let model = AppModel.shared
+                    guard model.pinsConversationModelPick(key.group) else { return false }
+                    let placement = model.link(key.group)?.uiPlacementProjection(in: ComposerActionPlacement.region.id)
+                    return ComposerActionPlacement.pinConversationModel.shows(in: placement)
+                },
                 pin: { await AppModel.shared.keepConversationModelPin($0, pinned: $1) },
                 canSwitch: { AppModel.shared.features($0.group).contains("assistant_segments") },
                 segments: { key in
@@ -719,7 +725,8 @@ final class AssistantModelPanelModel {
     private(set) var loadError: String?
     /// The launcher a pick is in flight for, so its rows can dim; nil when idle.
     private(set) var busyLauncher: String?
-    private(set) var canPin = false
+    // The sheet and the write guard follow live layout changes without changing the saved pick.
+    var canPin: Bool { deps.canPin(key) }
     private(set) var pinBusy = false
     private(set) var canSwitch = false
     /// Preloaded from `segments` when opening the panel so ineligible connections grey out upfront.
@@ -747,7 +754,6 @@ final class AssistantModelPanelModel {
         scopeIsCurrent = isCurrent
         let resolvedDeps = deps ?? .live(for: defaultRule, isCurrent: isCurrent)
         self.deps = resolvedDeps
-        canPin = resolvedDeps.canPin(key)
         canSwitch = resolvedDeps.canSwitch(key)
     }
 
@@ -773,7 +779,6 @@ final class AssistantModelPanelModel {
         guard refresh || !loading else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
-        canPin = deps.canPin(key)
         canSwitch = deps.canSwitch(key)
         loading = true
         loadError = nil
