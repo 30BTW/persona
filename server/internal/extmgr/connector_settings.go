@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
@@ -400,8 +401,11 @@ func (h *Manager) commitConnectorPreferences(ctx context.Context, id string, pat
 	if err == nil && mutedRepos != nil {
 		muteErr = h.setGitHubMutes(ctx, mutedRepos, patch.migrateMutes)
 		if muteErr != nil && patch.migrateMutes {
-			// Keep the source for the next connection if the import failed.
-			_, restoreErr := h.patchConnectorPreferences(ctx, id, map[string]json.RawMessage{"options": before})
+			// Inbox may have used the entire migration deadline. Restore the
+			// source with a fresh deadline so the next connection can retry.
+			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			_, restoreErr := h.patchConnectorPreferences(restoreCtx, id, map[string]json.RawMessage{"options": before})
+			cancel()
 			err = errors.Join(muteErr, restoreErr)
 		}
 	}

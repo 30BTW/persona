@@ -197,6 +197,35 @@ func TestGitHubMuteMigrationKeepsSourceOnFailure(t *testing.T) {
 	}
 }
 
+func TestGitHubMuteMigrationRetriesAfterCancellationPostgres(t *testing.T) {
+	store := isolatedExtensionStore(t)
+	before := json.RawMessage(`{"options":{"github":{"muted_repos":["org/keep"]}}}`)
+	if err := store.PutSetting(t.Context(), connectorSettingsKey, before); err != nil {
+		t.Fatal(err)
+	}
+	h := settingsTestManager(t, store)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	withAssistant(h).on(assistantwire.MethodInboxRepoMutes, func(json.RawMessage) (any, error) {
+		cancel()
+		return nil, ctx.Err()
+	})
+	h.githubMutes(ctx)
+	if ctx.Err() == nil {
+		t.Fatal("migration never reached Inbox")
+	}
+
+	// A fresh manager can retry only from the persisted options.
+	restarted := settingsTestManager(t, store)
+	a := withAssistant(restarted)
+	restarted.githubMutes(t.Context())
+	var retry assistantwire.InboxRepoMutes
+	raw := lastParams(a, assistantwire.MethodInboxRepoMutes)
+	if json.Unmarshal(raw, &retry) != nil || !retry.Set || !retry.Add || !slices.Equal(retry.Repos, []string{"org/keep"}) {
+		t.Fatalf("missing additive migration after restart: %s", raw)
+	}
+}
+
 // newGitHubForTest is the GitHub connector with repositories its options still mute (as before they moved).
 func newGitHubForTest(t *testing.T, muted []string) *proc.Conn {
 	t.Helper()
