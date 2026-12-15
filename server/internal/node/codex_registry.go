@@ -843,8 +843,10 @@ type codexListPass struct {
 	// probes + resolution) even though the root set is fixed for the pass; with
 	// hundreds of rows and many ephemeral roots that is a metadata-syscall
 	// storm per rebuild (#27051).
-	claudeProjectDirsSet bool
-	claudeProjectDirs    []string
+	claudeExistingDirsSet bool
+	claudeExistingDirs    []string
+	claudeProjectDirsSet  bool
+	claudeProjectDirs     []string
 	// claudeTranscriptIndex maps a session id (<id>.jsonl base) to every main
 	// transcript path carrying that id across the projects roots, built once per
 	// rebuild from cached directory entries. Per-row literal globs otherwise

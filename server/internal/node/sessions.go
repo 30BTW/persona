@@ -151,7 +151,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			continue
 		}
 		if !onList[id] { // a pane on Claude's agents list stays idle: the transcript is its parked session's (claudebg.go)
-			a.AgentStatus = n.liveStatus(id, a, now)
+			a.AgentStatus = n.liveStatusIn(id, a, now, pass)
 		}
 		s := proto.Session{
 			SessionID: id, Cwd: cwd, Status: a.AgentStatus, PaneID: a.PaneID, TabID: a.TabID,

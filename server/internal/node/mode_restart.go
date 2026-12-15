@@ -370,13 +370,15 @@ func (n *Node) agentProcessIn(id string, pass *codexListPass) (pid int, start st
 	if r, ok := n.sessionRun(id); ok && r.PID > 0 && processAlive(r.PID, r.Start) {
 		return r.PID, r.Start
 	}
-	if a, ok := n.agent(id); ok && a.PaneID != "" {
-		n.mu.Lock()
-		cached := n.panePIDs[a.PaneID].pid
-		n.mu.Unlock()
-		if cached > 0 && n.claudePIDMatchesSession(cached, id) {
-			return cached, procStartMark(cached)
-		}
+	n.mu.Lock()
+	a, ok := n.agents[id]
+	var cached int
+	if ok && a.PaneID != "" {
+		cached = n.panePIDs[a.PaneID].pid
+	}
+	n.mu.Unlock()
+	if cached > 0 && n.claudePIDMatchesSession(cached, id) {
+		return cached, procStartMark(cached)
 	}
 	return 0, ""
 }

@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -67,9 +66,13 @@ func (n *Node) outsideEscStops(ctx context.Context, pane string, c claudeProc) b
 // liveStatus is an agent's status with its own signs of work over its host's: a Claude's as claudeStatus says, a
 // Codex's as codexStatus says, AGY's as agyStatus says; other agents use their host or send grace.
 func (n *Node) liveStatus(id string, a host.Agent, now time.Time) string {
+	return n.liveStatusIn(id, a, now, nil)
+}
+
+func (n *Node) liveStatusIn(id string, a host.Agent, now time.Time, pass *codexListPass) string {
 	switch a.Agent {
 	case "claude":
-		return n.claudeStatus(id, a, now)
+		return n.claudeStatusIn(id, a, now, pass)
 	case "codex":
 		return n.codexStatus(id, a)
 	case agyAgent:
@@ -237,20 +240,24 @@ func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string
 //
 // Hooks whose claude process is gone (or whose pid now belongs to another program) are forgotten.
 func (n *Node) claudeStatus(id string, a host.Agent, now time.Time) string {
+	return n.claudeStatusIn(id, a, now, nil)
+}
+
+func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *codexListPass) string {
 	if a.Agent != "claude" || a.AgentStatus != proto.StatusDone && a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusUnknown {
 		return a.AgentStatus
 	}
 	var m quickMeta
 	var mod time.Time
 	hasFile := false
-	if p := n.transcriptPath(id); p != "" {
-		if st, err := os.Stat(p); err == nil {
+	if p := n.transcriptPathIn(id, pass); p != "" {
+		if st, err := pass.stat(p); err == nil {
 			m, mod, hasFile = n.meta(p, st), st.ModTime(), true
 		}
 	}
 	if a.AgentStatus == proto.StatusUnknown {
 		if k := host.ParsePane(a.PaneID).Kind; k == host.Tern || k == host.Rex {
-			if s := n.ternClaudeStatus(id, a.PaneID, hasFile); s != "" {
+			if s := n.ternClaudeStatusIn(id, a.PaneID, hasFile, pass); s != "" {
 				return s
 			}
 		}
@@ -299,21 +306,27 @@ func (n *Node) claudeStatus(id string, a host.Agent, now time.Time) string {
 // Nothing to go by (no pid found for the block yet, a file that names another session after a /clear, an older Claude
 // Code that writes no status) is "".
 func (n *Node) ternClaudeStatus(id, pane string, hasFile bool) string {
+	return n.ternClaudeStatusIn(id, pane, hasFile, nil)
+}
+
+func (n *Node) ternClaudeStatusIn(id, pane string, hasFile bool, pass *codexListPass) string {
 	n.mu.Lock()
 	pid := n.panePIDs[pane].pid
 	n.mu.Unlock()
 	if pid == 0 {
 		return ""
 	}
-	b, err := os.ReadFile(n.claudeSessionFile(pid))
-	if err != nil {
-		return ""
+	var f claudeProc
+	var ok bool
+	if pass != nil && pass.liveClaudesSet {
+		if c, hit := n.liveClaudeByIDIn(id, pass); hit && c.pid == pid {
+			f, ok = c, true
+		}
 	}
-	var f struct {
-		SessionID string `json:"sessionId"`
-		Status    string `json:"status"`
+	if !ok {
+		f, ok = n.claudeSessionProc(pid)
 	}
-	if json.Unmarshal(b, &f) != nil || f.SessionID != id {
+	if !ok || f.SessionID != id {
 		return ""
 	}
 	s := claudeBgStatus[f.Status]
