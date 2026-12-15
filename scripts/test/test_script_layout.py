@@ -19,6 +19,8 @@ sys.path.insert(0, str(SCRIPTS / "mock"))
 import mock_process  # noqa: E402
 sys.path.insert(0, str(SCRIPTS))
 import host_bash  # noqa: E402
+sys.path.insert(0, str(SCRIPTS / "test"))
+import repository_symlinks  # noqa: E402
 ALIASES = {
     "sim.sh": "app/sim.sh", "android.sh": "app/android.sh", "ui-test.sh": "app/ui-test.sh",
     "deploy.sh": "deploy/deploy.sh", "publish.sh": "release/publish.sh",
@@ -35,7 +37,8 @@ class ScriptLayoutTests(unittest.TestCase):
                                  "spacepro-auto-pair.sh", *ALIASES})
         directories = {p.name for p in SCRIPTS.iterdir() if p.is_dir() and p.name != "__pycache__"}
         self.assertEqual(directories, {"app", "assets", "ci", "deploy", "diag", "gen", "hooks", "i18n", "migrate", "mock", "operations", "release", "test"})
-        self.assertEqual(os.readlink(SCRIPTS / "jarvis_config.py"), "persona_config.py")
+        # Read through git where a Windows checkout holds the symlink as a plain file (#32941).
+        self.assertEqual(repository_symlinks.readlink(SCRIPTS / "jarvis_config.py"), "persona_config.py")
 
     def test_compatibility_entries_preserve_arguments_environment_stdin_and_exit(self):
         for alias, target in ALIASES.items():
@@ -145,10 +148,13 @@ class ScriptLayoutTests(unittest.TestCase):
                     self.assertEqual(result.stdout.strip(), "1234567890")
 
     def test_runtime_cli_has_one_canonical_entry(self):
-        self.assertEqual(os.readlink(SCRIPTS / 'app' / (('jar' + 'vis') + 'ctl.py')), 'personactl.py')
+        self.assertEqual(repository_symlinks.readlink(SCRIPTS / 'app' / (('jar' + 'vis') + 'ctl.py')), 'personactl.py')
         for name in ("personactl.py", ('jar' + 'vis') + 'ctl.py'):
             with self.subTest(entry=name):
-                result = subprocess.run([sys.executable, "-I", str(SCRIPTS / "app" / name), "--help"],
+                entry = SCRIPTS / "app" / name
+                if repository_symlinks.is_stand_in(entry):  # git's plain-file stand-in runs nothing: start its target
+                    entry = entry.parent / repository_symlinks.readlink(entry)
+                result = subprocess.run([sys.executable, "-I", str(entry), "--help"],
                                         capture_output=True, text=True, timeout=15)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("usage:", result.stdout)
