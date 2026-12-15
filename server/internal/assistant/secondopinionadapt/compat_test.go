@@ -130,29 +130,35 @@ func testReviewProvider(test *testing.T, marketID string) {
 			test.Fatalf("tool list before the host was ready: listed=%t, waited=%t", listed, waited)
 		}
 		// The assistant's discovery lists again on each of the host's tool-change notices (mcpChanges); this does the same.
+		var discovery sync.WaitGroup
 		listedOnNotice = make(chan struct{})
-		go func(client *secondopinionadapt.Client, listed chan struct{}) {
+		discovery.Go(func() {
 			for {
 				select {
 				case <-run.Done():
 					return
 				case <-notice:
 					if tool, ok := client.AssistantTool(run); ok && tool.Name == secondopinionadapt.Alias {
-						close(listed)
+						close(listedOnNotice)
 						return
 					}
 				}
 			}
-		}(client, listedOnNotice)
+		})
 		// A supervised Agent may never list its tools again, so its list waits for the host and offers the review tool.
 		leaderListed = make(chan bool, 1)
-		go func(client *secondopinionadapt.Client, listed chan bool) {
+		discovery.Go(func() {
 			tool, ok := client.Tool(run)
-			listed <- ok && tool.Name == secondopinionadapt.Alias
-		}(client, leaderListed)
+			leaderListed <- ok && tool.Name == secondopinionadapt.Alias
+		})
 		done := make(chan error, 1)
 		go func() { done <- manager.Run(run) }()
-		stop = sync.OnceFunc(func() { cancel(); checkReview(test, <-done) })
+		stop = sync.OnceFunc(func() {
+			cancel()
+			// Both lookups can still read the official market until they return.
+			discovery.Wait()
+			checkReview(test, <-done)
+		})
 		test.Cleanup(stop)
 		select {
 		case <-manager.Started():
@@ -309,8 +315,12 @@ func testReviewProvider(test *testing.T, marketID string) {
 	web(`{"kind":"plan","plan_id":"plan","unknown":true}`, 400)
 	web(`{"kind":"plan","plan_id":"unknown"}`, 404)
 	web(`{"kind":"decision","todo_id":"decision","context_files":["file.txt"]}`, 400)
+	// Web's planContentHash and decisionContentHash for the reviewFixture targets.
+	const planHash = "sha256:bd423738833ec7b691873a34fd472075bce8305bb1084507425506e602170893"
+	const decisionHash = "sha256:0134873aefe7b64927899a8a0c2f946c94a798efe4b1a74e493f1405ed20307b"
 	first := web(plan, 200)
-	if first.Cached || !first.AdvisoryOnly || first.Quota.Used != 2 || first.Quota.Limit != 4 || first.Summary != "Review complete" {
+	if first.ContentHash != planHash || first.Cached || !first.AdvisoryOnly || first.Quota.Used != 2 || first.Quota.Limit != 4 ||
+		first.Provider != fake.binding.Provider || first.Model != fake.cfg.Model || first.Summary != "Review complete" {
 		test.Fatalf("legacy plan: %+v", first)
 	}
 	if cached := call(owner, "conversation", plan, true); !cached.Cached || cached.OpinionID != first.OpinionID || calls.Load() != 1 {
@@ -321,8 +331,13 @@ func testReviewProvider(test *testing.T, marketID string) {
 		test.Fatal("agent could read an owner plan")
 	}
 	const decision = `{"kind":"decision","todo_id":"decision","context_files":["file.txt"]}`
-	if report := call(agent, "agent", decision, false); len(report.ContextFiles) != 1 || report.Quota.Used != 3 {
-		test.Fatalf("agent file review: %+v", report)
+	fileReview := call(agent, "agent", decision, false)
+	if fileReview.ContentHash != decisionHash || fileReview.Quota.Used != 3 || len(fileReview.ContextFiles) != 1 ||
+		fileReview.ContextFiles[0].SHA256 != fake.trackedRes.Files[0].SHA256 {
+		test.Fatalf("agent file review: %+v", fileReview)
+	}
+	if cached := call(agent, "agent", decision, false); !cached.Cached || cached.OpinionID != fileReview.OpinionID || calls.Load() != 2 {
+		test.Fatalf("cached file review: %+v", cached)
 	}
 	switchTo := func(state assistantwire.ModuleSwitchState) {
 		test.Helper()
@@ -362,6 +377,20 @@ func testReviewProvider(test *testing.T, marketID string) {
 	if report := web(plan, 200); !report.Cached || report.Quota.Used != 4 || calls.Load() != 3 {
 		test.Fatalf("rollback reset quota or cache: %+v", report)
 	}
+	// At the limit only an exact cache hit can succeed, through either entry point.
+	web(`{"kind":"plan","plan_id":"plan","lang":"ja"}`, 429)
+	if !client.Call(owner, "local", "conversation", json.RawMessage(`{"kind":"plan","plan_id":"plan","focus":"rollback"}`), true).IsError {
+		test.Fatal("tool reused a review with a different focus")
+	}
+	var cache json.RawMessage
+	_, err = store.Setting(ctx, "second_opinion.cache.v1", &cache)
+	checkReview(test, err)
+	checkReview(test, store.PutSetting(ctx, "second_opinion.cache.v1", json.RawMessage(strings.ReplaceAll(string(cache), planHash, decisionHash))))
+	web(plan, 429)
+	if !client.Call(owner, "local", "conversation", json.RawMessage(plan), true).IsError || calls.Load() != 3 {
+		test.Fatal("accepted a mismatched receipt or dispatched over quota")
+	}
+	checkReview(test, store.PutSetting(ctx, "second_opinion.cache.v1", cache))
 	client.RecordPlanOutcome(ctx, "plan", assistantwire.SecondOpinionActionApprovedAsIs, "edited-hash")
 	outcome := fake.events[len(fake.events)-1]
 	if outcome.Kind != "second_opinion_outcome" || outcome.Detail["stale"] != true || outcome.Detail["action"] != "edited" {

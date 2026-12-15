@@ -133,33 +133,46 @@ func (client *Client) Call(ctx context.Context, machine, session string, args js
 	if result.IsError || len(result.Content) != 1 {
 		return result
 	}
-	var report assistantwire.SecondOpinionResponse
+	unavailable := proto.TextResult("review unavailable", true)
+	var record receipt
 	select {
-	case record := <-state.receipt:
-		_, live := slot.ReviewTool(ctx, Tool)
-		if live && json.Unmarshal([]byte(result.Content[0].Text), &report) == nil && record.accepts(input, report) {
-			report = client.complete(ctx, record, assistantwire.SecondOpinionCaller{MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(session)}, report)
-			raw, _ := json.Marshal(report)
-			return proto.TextResult(string(raw), false)
-		}
+	case record = <-state.receipt:
 	default:
+		return unavailable
 	}
-	return proto.TextResult("review unavailable", true)
+	var report assistantwire.SecondOpinionResponse
+	if _, live := slot.ReviewTool(ctx, Tool); !live || json.Unmarshal([]byte(result.Content[0].Text), &report) != nil {
+		return unavailable
+	}
+	caller := assistantwire.SecondOpinionCaller{MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(session)}
+	report, err := client.complete(ctx, caller, input, record, report)
+	if err != nil {
+		return unavailable
+	}
+	raw, _ := json.Marshal(report)
+	return proto.TextResult(string(raw), false)
 }
 
 func (record receipt) accepts(input assistantwire.SecondOpinionRequest, report assistantwire.SecondOpinionResponse) bool {
 	return report.AdvisoryOnly && report.Outcome.Valid() && report.Kind == input.Kind && report.PlanID == input.PlanID && report.TodoID == input.TodoID && report.ContentHash == record.hash && report.OpinionID != ""
 }
 
-func (p *Client) lookup(ctx context.Context, input assistantwire.SecondOpinionRequest, key, hash string, direction assistantwire.SecondOpinionDirectionID) (receipt, error) {
+func (p *Client) lookup(ctx context.Context, input assistantwire.SecondOpinionRequest, target reviewTarget, fingerprint string, lang i18n.Lang) (receipt, error) {
+	var files []assistantwire.SecondOpinionFileReceipt
+	for _, f := range target.snapshot.Files {
+		files = append(files, assistantwire.SecondOpinionFileReceipt{Path: f.Path, SHA256: f.Sha256, BytesRead: f.BytesRead, Truncated: f.Truncated})
+	}
+	key := computeCacheKey(assistantwire.SecondOpinionKind(target.snapshot.Kind), target.document, files, fingerprint, input.Focus, lang)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	budget, err := p.reviewBudgetLocked(ctx, direction)
+	budget, err := p.reviewBudgetLocked(ctx, target.direction)
 	var failure *rpc.Error
 	if err != nil && (!errors.As(err, &failure) || failure.Code != "review_quota_exceeded") {
 		return receipt{}, err
 	}
-	record := receipt{key: key, hash: hash, quota: assistantwire.SecondOpinionQuota{DirectionID: direction, Used: budget.quotas[budget.key], Limit: budget.policy.DailyLimit, ResetsAt: budget.reset}}
+	record := receipt{key: key, hash: target.snapshot.ContentHash, files: files, quota: assistantwire.SecondOpinionQuota{
+		DirectionID: target.direction, Used: budget.quotas[budget.key], Limit: budget.policy.DailyLimit, ResetsAt: budget.reset,
+	}}
 	if !input.ForceRefresh {
 		if cached, ok := p.lookupCacheLocked(ctx, key, p.now()); ok && record.accepts(input, cached) {
 			record.cached = &cached
@@ -169,7 +182,10 @@ func (p *Client) lookup(ctx context.Context, input assistantwire.SecondOpinionRe
 	return record, err
 }
 
-func (p *Client) complete(ctx context.Context, record receipt, caller assistantwire.SecondOpinionCaller, report assistantwire.SecondOpinionResponse) assistantwire.SecondOpinionResponse {
+func (p *Client) complete(ctx context.Context, caller assistantwire.SecondOpinionCaller, input assistantwire.SecondOpinionRequest, record receipt, report assistantwire.SecondOpinionResponse) (assistantwire.SecondOpinionResponse, error) {
+	if !record.accepts(input, report) {
+		return assistantwire.SecondOpinionResponse{}, unavailableReviewer()
+	}
 	now := p.now()
 	p.mu.Lock()
 	if record.cached != nil {
@@ -184,18 +200,21 @@ func (p *Client) complete(ctx context.Context, record receipt, caller assistantw
 	p.rememberReviewedLocked(ctx, targetReviewedKey(report.Kind, report.PlanID, report.TodoID), reviewedRecord{report.OpinionID, report.Kind, report.Quota.DirectionID, report.ContentHash, now})
 	p.mu.Unlock()
 	p.emitRequestedEvent(ctx, caller, report)
-	return report
+	return report, nil
+}
+
+func unavailableReviewer() *assistantwire.SecondOpinionError {
+	return &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrReviewerUnavailable, Message: "review unavailable", HTTPStatus: http.StatusServiceUnavailable}
 }
 
 func (client *Client) Review(ctx context.Context, caller assistantwire.SecondOpinionCaller, input assistantwire.SecondOpinionRequest) (assistantwire.SecondOpinionResponse, error) {
 	var report assistantwire.SecondOpinionResponse
-	unavailable := &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrReviewerUnavailable, Message: "review unavailable", HTTPStatus: http.StatusServiceUnavailable}
 	if !caller.FromHTTP || len(input.ContextFiles) != 0 {
 		return report, &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrWorktreeRequired, Message: "context files require a worktree session", HTTPStatus: http.StatusBadRequest}
 	}
 	slot, ok := client.installation(ctx)
 	if !ok {
-		return report, unavailable
+		return report, unavailableReviewer()
 	}
 	ctx = context.WithValue(ctx, reviewInstallation{}, slot)
 	current := func() bool {
@@ -211,47 +230,47 @@ func (client *Client) Review(ctx context.Context, caller assistantwire.SecondOpi
 		return live
 	}
 	if !current() {
-		return report, unavailable
+		return report, unavailableReviewer()
 	}
-	binding, cfg, fingerprint, err := client.host.ResolveReviewPlan(ctx)
-	if err != nil || binding.Provider == "" || cfg.RunLauncher != "" || !cfg.Configured() {
+	model, ok := client.directModel(ctx)
+	if !ok {
 		return report, &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrNotConfigured, Message: "configure a direct review.plan model first", HTTPStatus: http.StatusPreconditionFailed}
 	}
-	document, hash, direction, err := client.assembleTarget(ctx, input, nil)
+	target, err := client.assembleTarget(ctx, input, nil)
 	if err != nil {
 		return report, err
 	}
 	lang := i18n.FromAcceptLanguage(input.Lang).Or(client.language(ctx))
-	record, err := client.lookup(ctx, input, computeCacheKey(input.Kind, document, nil, fingerprint, input.Focus, lang), hash, direction)
+	record, err := client.lookup(ctx, input, target, model.fingerprint, lang)
 	if err != nil {
 		return report, cardFailure(err, record.quota)
 	}
 	if record.cached != nil {
 		if !current() {
-			return report, unavailable
+			return report, unavailableReviewer()
 		}
-		return client.complete(ctx, record, caller, *record.cached), nil
+		return client.complete(ctx, caller, input, record, *record.cached)
 	}
 	card := map[string]any{"kind": input.Kind, "plan_id": input.PlanID, "todo_id": input.TodoID, "lang": lang}
 	raw, _ := json.Marshal(card)
 	var request wire.ReviewRunParams
 	if _, err = slot.CallJSON(ctx, http.MethodPost, reviewPath, raw, "", &request); err != nil || !current() {
-		return report, unavailable
+		return report, unavailableReviewer()
 	}
-	if !validInstructions(request) || len(document)+len(request.Instructions) > reviewInputBytes {
+	if !validInstructions(request) || len(target.document)+len(request.Instructions) > reviewInputBytes {
 		return report, cardFailure(reviewTooLarge, record.quota)
 	}
-	result, err := client.runModel(ctx, &ReviewScope{current: current}, direction, binding, cfg, nil, wire.ReviewSnapshot{Kind: wire.ReviewSourceKind(input.Kind), ContentHash: hash, Files: []wire.ReviewFileReceipt{}}, document, request)
+	result, err := client.runModel(ctx, &ReviewScope{current: current}, target, model, nil, request)
 	if err != nil {
 		return report, cardFailure(err, record.quota)
 	}
 	card["result"] = result
 	raw, _ = json.Marshal(card)
-	if _, err = slot.CallJSON(ctx, http.MethodPost, reviewPath, raw, "", &report); err != nil || !current() || !record.accepts(input, report) {
-		return assistantwire.SecondOpinionResponse{}, unavailable
+	if _, err = slot.CallJSON(ctx, http.MethodPost, reviewPath, raw, "", &report); err != nil || !current() {
+		return assistantwire.SecondOpinionResponse{}, unavailableReviewer()
 	}
 	record.bind(result)
-	return client.complete(ctx, record, caller, report), nil
+	return client.complete(ctx, caller, input, record, report)
 }
 
 func cardFailure(err error, quota assistantwire.SecondOpinionQuota) error {
@@ -261,7 +280,7 @@ func cardFailure(err error, quota assistantwire.SecondOpinionQuota) error {
 		return &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrQuotaExceeded, Message: failure.Message, HTTPStatus: http.StatusTooManyRequests, Quota: &quota}
 	}
 	if err == reviewTooLarge {
-		return &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrInvalidRequest, Message: reviewTooLarge.Message, HTTPStatus: http.StatusBadRequest}
+		return invalidRequest(reviewTooLarge.Message)
 	}
 	return &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrReviewerUnavailable, Message: "review unavailable", HTTPStatus: http.StatusBadGateway}
 }

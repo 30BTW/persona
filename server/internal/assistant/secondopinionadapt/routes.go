@@ -39,14 +39,14 @@ func (client *Client) serve(out http.ResponseWriter, req *http.Request) {
 			}
 			result, err = client.Review(ctx, assistantwire.SecondOpinionCaller{FromHTTP: true}, input)
 		} else {
-			err = invalidBody(err)
+			err = invalidRequest(err.Error())
 		}
 	case req.Method == http.MethodPut:
 		var policy assistantwire.SecondOpinionPolicy
 		if err = decodeStrictJSON(out, req.Body, maxPolicyBodyBytes, &policy); err == nil {
 			result, err = client.SavePolicy(ctx, policy)
 		} else {
-			err = invalidBody(err)
+			err = invalidRequest(err.Error())
 		}
 	case req.URL.Path == assistantwire.SecondOpinionPath+"/policy":
 		result = client.loadPolicy(ctx)
@@ -60,8 +60,8 @@ func (client *Client) serve(out http.ResponseWriter, req *http.Request) {
 	apierr.WriteJSON(out, result)
 }
 
-func invalidBody(err error) error {
-	return &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrInvalidRequest, Message: err.Error(), HTTPStatus: http.StatusBadRequest}
+func invalidRequest(message string) error {
+	return &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrInvalidRequest, Message: message, HTTPStatus: http.StatusBadRequest}
 }
 
 func decodeStrictJSON(w http.ResponseWriter, body io.ReadCloser, maxBytes int64, dst any) error {
