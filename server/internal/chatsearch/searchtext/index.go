@@ -1,10 +1,10 @@
-package chatsearch
+// Package searchtext projects chat history and queries into searchable text and client highlights.
+//
+//persona:layer application
+package searchtext
 
 import (
-	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf16"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -12,7 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
-	"golang.org/x/text/unicode/norm"
 )
 
 // What the chat search index keeps of a message, and how a search matches it (#6282, the shared rule of
@@ -313,148 +312,4 @@ func searchSpace(c byte) bool { return c == ' ' || c == '\t' }
 
 func searchOperand(c byte) bool {
 	return '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
-}
-
-// Fold is what a search matches: NFKC (full and half width alike) and lower case.
-func Fold(s string) string { return strings.ToLower(norm.NFKC.String(s)) }
-
-// searchMaxRunes is the longest query read; searchMaxWords the most words of it that must all match.
-const (
-	searchMaxRunes = 200
-	searchMaxWords = 8
-)
-
-// Words is a query's words, folded, each once, in order: every one must be in a message (or the title).
-func Words(q string) []string {
-	r := []rune(strings.TrimSpace(q))
-	if len(r) > searchMaxRunes {
-		r = r[:searchMaxRunes]
-	}
-	var out []string
-	for _, w := range strings.Fields(Fold(string(r))) {
-		if len(out) == searchMaxWords {
-			break
-		}
-		if !slices.Contains(out, w) {
-			out = append(out, w)
-		}
-	}
-	return out
-}
-
-// Holds: folded holds every word.
-func Holds(folded string, words []string) bool {
-	for _, w := range words {
-		if !strings.Contains(folded, w) {
-			return false
-		}
-	}
-	return len(words) > 0
-}
-
-// How much of the text a snippet shows before and after the first match, in characters.
-const (
-	snippetBefore = 40
-	snippetAfter  = 80
-)
-
-// Snippet is the text around the first match of words in body, on one line, with "…" where it was cut, and the
-// [start, end) of every match in it as UTF-16 offsets (as the apps count them); the start of body when no word is
-// found in it rune by rune (a match only the whole text's normalization makes).
-func Snippet(body string, words []string) (string, [][2]int) {
-	runes := []rune(body)
-	folded, from := searchFoldRunes(runes)
-	start, end := 0, min(len(runes), snippetBefore+snippetAfter)
-	for _, w := range words {
-		if at := searchIndexRunes(folded, []rune(w), 0); at >= 0 {
-			first, last := from[at], from[at+len([]rune(w))-1]
-			start, end = max(0, first-snippetBefore), min(len(runes), last+1+snippetAfter)
-			break
-		}
-	}
-	var b strings.Builder
-	if start > 0 {
-		b.WriteString("…")
-	}
-	b.WriteString(searchOneLine(string(runes[start:end])))
-	if end < len(runes) {
-		b.WriteString("…")
-	}
-	snippet := b.String()
-	return snippet, searchMatchRanges(snippet, words)
-}
-
-// searchOneLine joins a text's lines with a space, as the apps' snippets do.
-func searchOneLine(s string) string {
-	lines := strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' })
-	for i := range lines {
-		lines[i] = strings.TrimFunc(lines[i], unicode.IsSpace)
-	}
-	return strings.Join(slices.DeleteFunc(lines, func(l string) bool { return l == "" }), " ")
-}
-
-// searchFoldRunes folds a text rune by rune, and for each folded rune the index of the rune it came from.
-func searchFoldRunes(runes []rune) ([]rune, []int) {
-	folded := make([]rune, 0, len(runes))
-	from := make([]int, 0, len(runes))
-	for i, r := range runes {
-		for _, f := range Fold(string(r)) {
-			folded = append(folded, f)
-			from = append(from, i)
-		}
-	}
-	return folded, from
-}
-
-func searchIndexRunes(s, sub []rune, at int) int {
-	if len(sub) == 0 {
-		return -1
-	}
-	for i := at; i+len(sub) <= len(s); i++ {
-		match := true
-		for j := range sub {
-			if s[i+j] != sub[j] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return i
-		}
-	}
-	return -1
-}
-
-// searchMatchRanges is every match of words in text as UTF-16 [start, end), in order, overlaps joined.
-func searchMatchRanges(text string, words []string) [][2]int {
-	runes := []rune(text)
-	folded, from := searchFoldRunes(runes)
-	// the UTF-16 offset each rune starts at, and the end
-	at := make([]int, len(runes)+1)
-	for i, r := range runes {
-		at[i+1] = at[i] + len(utf16.Encode([]rune{r}))
-	}
-	marked := make([]bool, len(runes))
-	for _, w := range words {
-		sub := []rune(w)
-		for i := searchIndexRunes(folded, sub, 0); i >= 0; i = searchIndexRunes(folded, sub, i+len(sub)) {
-			for j := i; j < i+len(sub); j++ {
-				marked[from[j]] = true
-			}
-		}
-	}
-	var out [][2]int
-	for i := 0; i < len(runes); {
-		if !marked[i] {
-			i++
-			continue
-		}
-		j := i
-		for j < len(runes) && marked[j] {
-			j++
-		}
-		out = append(out, [2]int{at[i], at[j]})
-		i = j
-	}
-	return out
 }

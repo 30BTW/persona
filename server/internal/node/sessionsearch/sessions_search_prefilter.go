@@ -9,19 +9,19 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/chatsearch"
+	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
 	"golang.org/x/text/unicode/norm"
 )
 
 // A sessions.search scan reads every candidate transcript's raw bytes before it ever asks transcript.File to parse
-// one (docs/plans/plan-session-search.md "The prefilter"): parsing and chatsearch.IndexText-ing every candidate
+// one (docs/plans/plan-session-search.md "The prefilter"): parsing every candidate and calling searchtext.IndexText
 // line by line, on every search, would cost far more than the budget allows. PrefilterLineHolds is the one check
 // that stands between a raw line and that full parse: it may only say a line *cannot* hold every word of the
 // query, never that it does. A line it cannot clear that way is read and matched for real; one it clears is
 // skipped without ever reaching transcript.File.
 //
-// The danger is false exclusion. chatsearch.IndexText shows a reply's Markdown the way the chat does, with its
-// markup gone (searchPlain, chatsearch/text.go): "foo**bar**" reads as "foobar", so a byte-for-byte search for
+// The danger is false exclusion. searchtext.IndexText shows a reply's Markdown the way the chat does, with its
+// markup gone (searchPlain in searchtext): "foo**bar**" reads as "foobar", so a byte-for-byte search for
 // "foobar" against the raw line would miss it. The same reduction has to apply to the raw line and to the query's
 // words alike, or the prefilter would rule out matches the real index would still find.
 
@@ -70,13 +70,13 @@ func hasMarkupStart(s string) bool {
 	return false
 }
 
-// reduceForPrefilter is the raw-line reduction: NFKC and lower case (chatsearch.Fold, the same fold a real match
+// reduceForPrefilter is the raw-line reduction: NFKC and lower case (searchtext.Fold, the same fold a real match
 // uses), kept only to letters, digits and combining marks (Unicode category L, N and M; everything else, including
 // every Markdown and JSON-structural character, is punctuation or space that a real match's own markup stripping
 // would also remove), then recomposed to NFC so a decomposed and a precomposed spelling of the same letter compare
 // equal.
 func reduceForPrefilter(s string) string {
-	folded := chatsearch.Fold(s)
+	folded := searchtext.Fold(s)
 	var b strings.Builder
 	b.Grow(len(folded))
 	for _, r := range folded {

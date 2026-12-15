@@ -8,19 +8,10 @@
 # These packages predate the rules; their counts only fall; do not copy their shapes. Copy server/internal/domainkit,
 # server/internal/agentref and its adapter, and the compliant twins in
 # server/internal/archguard/testdata/domainrules/planted (assistant/fleetcount and its adapter), or start with
-# python3 scripts/gen/new_domain_slice.py. chatsearch depends on impure packages (prompts, transcript, lazyre, compat, proto, the
-# SDK's wire and golang.org/x/text): its imports stay frozen here until it is converted.
+# python3 scripts/gen/new_domain_slice.py.
 internal/assistant/todo/timeline imports encoding/json
 internal/assistant/todo/timeline imports internal/assistantwire
 internal/assistant/todo/timeline imports internal/proto
 internal/assistant/todo/timeline imports time
-internal/chatsearch imports github.com/nwverse/persona/sdk/go/wire
-internal/chatsearch imports golang.org/x/text/unicode/norm
-internal/chatsearch imports internal/compat
-internal/chatsearch imports internal/lazyre
-internal/chatsearch imports internal/prompts
-internal/chatsearch imports internal/proto
-internal/chatsearch imports internal/transcript
-internal/chatsearch imports unicode/utf16
 internal/tokenuse imports encoding/json
 internal/tokenuse imports time

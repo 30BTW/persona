@@ -28,7 +28,7 @@ import (
 // spread of those lines for a hand check.
 //
 // What it reads: the chat search index's user lines (assistant_search_items, kept as the owner's by
-// chatsearch.IndexText when the index read them; their client message ids are not stored there, and conversation
+// searchtext.IndexText when the index read them; their client message ids are not stored there, and conversation
 // titles live on the computers, so neither is filled in) and the owner-input record (session_work_events of kind
 // owner_input, kept 30 days; only the app's sends to an Agent, never the assistant's own conversations). Lines the
 // index or the record never had (a conversation the index has not read yet, a send from before #22076) are not found.

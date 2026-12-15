@@ -185,6 +185,7 @@ go server/internal/assistant/channelimages core
 go server/internal/assistant/channelpace core
 go server/internal/assistant/channelroute core
 go server/internal/chatsearch core
+go server/internal/chatsearch/searchtext core
 go server/internal/assistant/checkup core
 go server/internal/assistant/coalesce core
 go server/internal/assistant/codereview core

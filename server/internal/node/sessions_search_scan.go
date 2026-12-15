@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/chatsearch"
+	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/node/sessionsearch"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -211,7 +211,7 @@ func searchCandidateMatchesFilters(c searchCandidate, project, harness string, s
 
 // sessionsSearchScan is sessions.search's only backend today ("scan", docs/plans/plan-session-search.md section
 // 2): ctx carries the request's budget and this node's single-flight cancellation (sessions_search.go); words are
-// the already-folded query (chatsearch.Words). It returns at most limit sessions with hits, newest hit first,
+// the already-folded query (searchtext.Words). It returns at most limit sessions with hits, newest hit first,
 // each capped to searchMaxHitsPerSession hits and the whole answer to searchResultCap bytes of snippet text.
 func (n *Node) sessionsSearchScan(ctx context.Context, words []string, p devicewire.SessionsSearchParams, limit int) devicewire.SessionsSearchReply {
 	reply := devicewire.SessionsSearchReply{Backend: "scan"}
@@ -373,7 +373,7 @@ func searchItemsForHits(f *transcript.File, items []proto.Item, words []string, 
 		if !ok {
 			continue
 		}
-		if !chatsearch.Holds(chatsearch.Fold(text), words) {
+		if !searchtext.Matches(text, words) {
 			continue
 		}
 		if it.FullSize > 0 {
@@ -382,7 +382,7 @@ func searchItemsForHits(f *transcript.File, items []proto.Item, words []string, 
 				continue // the line changed since the page copy was read: no hit, never a stale one
 			}
 			text, role, ok = sessionsearch.ItemText(full, includeTools)
-			if !ok || !chatsearch.Holds(chatsearch.Fold(text), words) {
+			if !ok || !searchtext.Matches(text, words) {
 				continue
 			}
 		}

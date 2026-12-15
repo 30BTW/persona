@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/chatsearch"
+	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,7 +26,7 @@ func TestHitForDropsHitsInsideEverySecretShape(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			words := chatsearch.Words(c.query)
+			words := searchtext.Words(c.query)
 			if len(words) == 0 {
 				t.Fatalf("query %q folds to no words", c.query)
 			}
@@ -40,10 +40,10 @@ func TestHitForDropsHitsInsideEverySecretShape(t *testing.T) {
 
 // A query word elsewhere in the same item, away from any secret, still gets a hit, and the secret itself never
 // appears in the snippet even though it is nowhere near the match: SanitizeShareText runs over the whole text
-// before chatsearch.Snippet ever cuts a window.
+// before searchtext.Snippet ever cuts a window.
 func TestHitForKeepsHitsAwayFromSecretsAndNeverShowsThem(t *testing.T) {
 	text := "the login page fix is done. Authorization: Bearer abc.def.ghi was rotated afterwards"
-	words := chatsearch.Words("login page fix")
+	words := searchtext.Words("login page fix")
 	snippet, ranges, ok := HitFor(text, words)
 	if !ok {
 		t.Fatalf("HitFor dropped a hit that never touches the secret")
@@ -57,7 +57,7 @@ func TestHitForKeepsHitsAwayFromSecretsAndNeverShowsThem(t *testing.T) {
 }
 
 // ItemText is what sessions.search indexes from one item: the chat's own words by default
-// (chatsearch.IndexText), and with includeTools the tool name plus proto.RedactArgs's redaction of tool_input, or
+// (searchtext.IndexText), and with includeTools the tool name plus proto.RedactArgs's redaction of tool_input, or
 // the tool's own output text. Without includeTools a tool item gives nothing to search at all.
 func TestItemTextToolsOnlyWithIncludeTools(t *testing.T) {
 	call := proto.Item{Kind: proto.KindToolUse, Role: "assistant", ToolName: "Bash", ToolInput: []byte(`{"command":"echo hi","api_key":"synthetic-tool-key"}`)}

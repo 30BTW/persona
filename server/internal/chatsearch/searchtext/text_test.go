@@ -1,4 +1,4 @@
-package chatsearch
+package searchtext
 
 import (
 	"encoding/json"
@@ -13,7 +13,7 @@ import (
 // The index keeps what spec/fixtures/chat-search says of each item (its "index"), the rule the web's search in chat
 // reads too (#6281, #6282).
 func TestSearchIndexTextFollowsTheSharedRule(t *testing.T) {
-	raw, err := os.ReadFile("../../../spec/fixtures/chat-search/cases.json")
+	raw, err := os.ReadFile("../../../../spec/fixtures/chat-search/cases.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,11 +113,11 @@ func TestSearchWordsFoldCaseAndWidth(t *testing.T) {
 	if got := Words("   "); got != nil {
 		t.Fatalf("blank query gave %q", got)
 	}
-	if got := Words("a b c d e f g h i j"); len(got) != searchMaxWords {
-		t.Fatalf("%d words kept, want %d", len(got), searchMaxWords)
+	if got := Words("a b c d e f g h i j"); len(got) != 8 {
+		t.Fatalf("%d words kept, want %d", len(got), 8)
 	}
-	if !Holds(Fold("周末去青石巷 BlueLane 看看"), Words("bluelane 青石")) || Holds("abc", nil) {
-		t.Fatal("Holds")
+	if !Matches("周末去青石巷 BlueLane 看看", Words("bluelane 青石")) || Matches("abc", nil) {
+		t.Fatal("Matches")
 	}
 }
 
@@ -167,7 +167,7 @@ func TestSearchPlainKeepsAReplysWordsWithoutTheMarkup(t *testing.T) {
 	// the user's words stay as typed (neither app renders them as Markdown); a reply's split words are found together
 	user, _ := IndexText(proto.Item{Role: "user", Kind: proto.KindText, Text: "**不是** Markdown"})
 	reply, _ := IndexText(proto.Item{Role: "assistant", Kind: proto.KindText, Text: "**照片**同步脚本"})
-	if user != "**不是** Markdown" || !Holds(Fold(reply), Words("照片同步")) {
+	if user != "**不是** Markdown" || !Matches(reply, Words("照片同步")) {
 		t.Fatalf("user %q reply %q", user, reply)
 	}
 	if snippet, ranges := Snippet(reply, Words("照片同步")); snippet != "照片同步脚本" || !reflect.DeepEqual(ranges, [][2]int{{0, 4}}) {

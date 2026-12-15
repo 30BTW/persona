@@ -33,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/chatsearch"
+	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1417,7 +1418,7 @@ func (m *Module) enrichFromIndex(ctx context.Context, query string, candidates [
 	if !ok || st == nil {
 		return candidates
 	}
-	words := chatsearch.Words(query)
+	words := searchtext.Words(query)
 	if len(words) == 0 {
 		return candidates
 	}
@@ -1470,7 +1471,7 @@ func (m *Module) enrichFromIndex(ctx context.Context, query string, candidates [
 		if row.Role == "user" {
 			body = transcript.WithoutInlineReferenceAnchors(body)
 		}
-		snip, _ := chatsearch.Snippet(body, words)
+		snip, _ := searchtext.Snippet(body, words)
 		if snip == "" {
 			continue
 		}
@@ -1984,7 +1985,7 @@ func SessionTitle(c proto.Session, main string) string {
 
 // TitleRank scores a conversation title against folded search words (2=prefix, 1=all words, 0=none).
 func TitleRank(c proto.Session, main, whole string, words []string) int {
-	t := chatsearch.Fold(SessionTitle(c, main))
+	t := searchtext.Fold(SessionTitle(c, main))
 	if t == "" || !chatsearch.Holds(t, words) {
 		return 0
 	}
@@ -1998,12 +1999,12 @@ func TitleRank(c proto.Session, main, whole string, words []string) int {
 func MatchHitBody(role, body string, words []string) (string, [][2]int, bool) {
 	if role == "user" {
 		cleaned := transcript.WithoutInlineReferenceAnchors(body)
-		if cleaned != body && !chatsearch.Holds(chatsearch.Fold(cleaned), words) {
+		if cleaned != body && !searchtext.Matches(cleaned, words) {
 			return "", nil, false
 		}
 		body = cleaned
 	}
-	snip, ranges := chatsearch.Snippet(body, words)
+	snip, ranges := searchtext.Snippet(body, words)
 	return snip, ranges, true
 }
 
@@ -2040,11 +2041,11 @@ func IndexRows(items []proto.Item, committed *int) (rows []db.SearchItemRow, las
 			continue
 		}
 		last = max(last, it.Seq)
-		text, ok := chatsearch.IndexText(it)
+		text, ok := searchtext.IndexText(it)
 		if !ok {
 			continue
 		}
-		rows = append(rows, db.SearchItemRow{Seq: it.Seq, ItemID: it.ID, Role: it.Role, TS: it.TS, Body: text, Folded: chatsearch.Fold(text)})
+		rows = append(rows, db.SearchItemRow{Seq: it.Seq, ItemID: it.ID, Role: it.Role, TS: it.TS, Body: text, Folded: searchtext.Fold(text)})
 	}
 	return rows, last, live
 }

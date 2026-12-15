@@ -19,8 +19,7 @@
 # These packages predate the rules; their counts only fall; do not copy their shapes. Copy server/internal/domainkit,
 # server/internal/agentref and its adapter, and the compliant twins in
 # server/internal/archguard/testdata/domainrules/planted (assistant/fleetcount and its adapter), or start with
-# python3 scripts/gen/new_domain_slice.py. chatsearch depends on impure packages (prompts, transcript, lazyre, compat, proto, the
-# SDK's wire and golang.org/x/text): its imports stay frozen here until it is converted.
+# python3 scripts/gen/new_domain_slice.py.
 cmd/persona-link app-named-primitive 1
 internal/agents app-exported-record 23
 internal/agentsend app-named-primitive 1
@@ -108,12 +107,9 @@ internal/builtinext app-exported-record 2
 internal/bus app-exported-record 3
 internal/channel app-exported-record 25
 internal/channel app-named-primitive 10
-internal/chatsearch core-collection 4
-internal/chatsearch core-constructor 5
-internal/chatsearch core-package-var 14
-internal/chatsearch core-primitive-field 1
-internal/chatsearch core-primitive-signature 11
-internal/chatsearch core-test-package 1
+internal/chatsearch core-collection 3
+internal/chatsearch core-constructor 4
+internal/chatsearch core-primitive-signature 10
 internal/claudeplugin app-exported-record 4
 internal/claudeplugin app-named-primitive 1
 internal/cliport app-exported-record 1

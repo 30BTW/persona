@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/searchindex"
 	"github.com/nwverse/persona/server/internal/chatsearch"
+	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -301,10 +302,9 @@ func TestSearchFindsChatsByWhatWasSaid(t *testing.T) {
 func TestSearchHidesInlineReferenceTrailersInOlderRows(t *testing.T) {
 	s, _, store := searchService(t)
 	body := "Use Review.\n\n<!-- persona-inline-v1 [[7,6,\"opaque-anchor\"]] -->"
-	err := store.PutSearchItems(t.Context(), "server", "trip", "", 1, []db.SearchItemRow{{
-		Seq: 1, ItemID: "inline#0", Role: "user", Body: body, Folded: chatsearch.Fold(body),
-	}}, false)
-	if err != nil {
+	if err := store.PutSearchItems(t.Context(), "server", "trip", "", 1, []db.SearchItemRow{{
+		Seq: 1, ItemID: "inline#0", Role: "user", Body: body, Folded: searchtext.Fold(body),
+	}}, false); err != nil {
 		t.Fatal(err)
 	}
 	result := searchFor(t, s, "Review")

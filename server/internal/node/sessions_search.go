@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/chatsearch"
+	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -58,7 +58,7 @@ func (n *Node) sessionsSearch(ctx context.Context, p devicewire.SessionsSearchPa
 	default:
 		return none, errors.New("sessions.search: unknown harness")
 	}
-	words := chatsearch.Words(query)
+	words := searchtext.Words(query)
 	if len(words) == 0 {
 		return none, errors.New("sessions.search: query has no searchable words")
 	}

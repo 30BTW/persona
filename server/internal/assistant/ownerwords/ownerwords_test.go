@@ -16,7 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/utterance/utteranceadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/chatsearch"
+	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -29,11 +29,11 @@ func queue(t *testing.T) (ownerwords.Words, *ownerwordstest.Store) {
 	return ownerwords.New(ownerwordstest.Host{Database: st, Log: t.Logf}), st
 }
 
-// indexRows is what the chat search index keeps of a page (aisearch.IndexRows: chatsearch.IndexText).
+// indexRows is what the chat search index keeps of a page (aisearch.IndexRows: searchtext.IndexText).
 func indexRows(items []proto.Item) []db.SearchItemRow {
 	var rows []db.SearchItemRow
 	for _, it := range items {
-		if text, ok := chatsearch.IndexText(it); ok {
+		if text, ok := searchtext.IndexText(it); ok {
 			rows = append(rows, db.SearchItemRow{Seq: it.Seq, ItemID: it.ID, Role: it.Role, TS: it.TS, Body: text})
 		}
 	}
