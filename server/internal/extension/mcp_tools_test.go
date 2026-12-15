@@ -147,7 +147,7 @@ func TestMCPToolRefusals(t *testing.T) {
 		{"no description", "example-notes", one(func(it map[string]any) { delete(it, "description") }), nil, false, false, "description"},
 		{"a 2001-character description", "example-notes", one(func(it map[string]any) { it["description"] = strings.Repeat("a", 2001) }), nil, false, false, "description"},
 		{"no access", "example-notes", one(func(it map[string]any) { delete(it, "access") }), nil, false, false, "access"},
-		{"access admin", "example-notes", one(func(it map[string]any) { it["access"] = "admin" }), nil, false, false, "access is read or write"},
+		{"access admin", "example-notes", one(func(it map[string]any) { it["access"] = "admin" }), nil, false, false, "access is read, write or mixed"},
 		{"no input_schema", "example-notes", one(func(it map[string]any) { delete(it, "input_schema") }), nil, false, false, "input_schema"},
 		{"an unknown output_schema field", "example-notes", one(func(it map[string]any) { it["output_schema"] = map[string]any{"type": "object"} }), nil, false, false, `unknown field "output_schema"`},
 		{"no tools", "example-notes", []map[string]any{}, nil, false, false, "empty"},

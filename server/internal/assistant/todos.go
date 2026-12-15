@@ -738,6 +738,7 @@ func (s *Service) removeTodoCheckedOpts(ctx context.Context, id string, check fu
 			s.recordAutopullReplenishTodoDeleted(ctx, *goneSnap, s.autopullNow())
 		}
 	}
+	s.autonomyEngine().RetireTodo(s.store(), id)
 	s.dismissAgentSendReplyWaitsForTodo("", id, time.Now())
 	s.linksChanged(ctx)
 	s.todosChangedImmediate(ctx)
@@ -2213,6 +2214,7 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 	t.Title = row.Title
 	t.Notes = row.Notes
 	becameDone := t.DoneAt == nil && row.DoneAt != nil
+	cancelled := row.DoneBy == db.DoneByCancelled && t.DoneBy != db.DoneByCancelled
 	becameTerminal := becameDone || (t.DoneAt != nil && t.StartError != "" && !t.Cancelled() && row.DoneAt != nil && (row.StartError == "" || row.DoneBy == db.DoneByCancelled))
 	if becameDone {
 		// A stopped Agent can keep the same binding when its task is closed and later reopened.
@@ -2256,12 +2258,15 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 	}
 	out := formatOwnedTodo(copyTodoLocked(t))
 	closing := larkhost.ThreadClosing(becameDone, t.StartError, t.DoneReason)
-	if !reopened && !becameDone && !becameTerminal && closing == nil {
+	if !reopened && !cancelled && !becameTerminal && closing == nil {
 		return out, doneKeys, nil, true
 	}
 	return out, doneKeys, func() {
 		if becameDone {
 			s.markAgentSendReplyTodoDone(id, time.Now())
+		}
+		if becameDone || cancelled {
+			s.autonomyEngine().RetireTodo(s.store(), id)
 		}
 		if becameTerminal {
 			s.notifyInboxTaskTerminal(todoTerminalEvent(out))

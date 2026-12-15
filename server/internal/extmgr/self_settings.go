@@ -204,6 +204,7 @@ type selfSetting struct {
 
 // selfChange is a change waiting for the phone: what the card says, what it asks for, and how it is made.
 type selfChange struct {
+	switchIdentity func() (string, string)
 	runtime        *runtimePatch
 	summary        string
 	fields         []proto.Field
@@ -602,10 +603,11 @@ func (h *Manager) personaSettings(ctx context.Context, machineID, sessionID stri
 		return "", errors.New("duplicate setting argument")
 	}
 	var a struct {
-		Action string          `json:"action"`
-		Key    string          `json:"key"`
-		Value  json.RawMessage `json:"value"`
-		ID     string          `json:"id"`
+		GrantScope bool            `json:"grant_scope"`
+		Action     string          `json:"action"`
+		Key        string          `json:"key"`
+		Value      json.RawMessage `json:"value"`
+		ID         string          `json:"id"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("invalid arguments: %w", err)
@@ -693,6 +695,16 @@ func (h *Manager) personaSettings(ctx context.Context, machineID, sessionID stri
 			if err != nil {
 				return "", err
 			}
+			if change.switchIdentity != nil {
+				if fresh == nil || fresh.switchIdentity == nil {
+					return "", approval.ErrStale
+				}
+				a, b := change.switchIdentity()
+				c, d := fresh.switchIdentity()
+				if a == "" || a != c || b != d {
+					return "", approval.ErrStale
+				}
+			}
 			if fresh == nil || fresh.apply == nil || fresh.summary != proposal ||
 				fresh.effectiveDigest(s.key, a.Action, fresh.summary) != expectedDigest {
 				return "", fmt.Errorf("%s changed since the card was shown; nothing saved: get it again (%w)", s.key, approval.ErrStale)
@@ -707,6 +719,24 @@ func (h *Manager) personaSettings(ctx context.Context, machineID, sessionID stri
 	}
 	if change.runtime != nil && a.Action == "set" && !sensitive {
 		op.ExtensionConfig = change.runtime
+	}
+	if change.switchIdentity != nil && !sensitive && len(change.fields) == 0 && a.Action == "set" && (string(a.Value) == "true" || string(a.Value) == "false") {
+		op.ScopedSwitch = func() (string, string, string, bool, bool) {
+			install, rev := change.switchIdentity()
+			id := strings.TrimSuffix(strings.TrimPrefix(s.key, extensionSettingPrefix), extensionEnabledSuffix)
+			if live := h.extensions.reg.Snapshot(id); live != nil && live.Record.InstalledAt.UTC().String()+"/"+live.Record.Version == install {
+				rev = switchRevision(live)
+			} else {
+				install, rev = "", ""
+			}
+			return s.key, install, rev, string(a.Value) == "true", a.GrantScope
+		}
+		if a.GrantScope {
+			ix.Summary = i18n.T(h.userLang(), "extmgr-assistant_tools.grant_switch", i18n.Args{"key": s.key}) + "\n" + ix.Summary
+			op.Durable = nil
+		}
+	} else if a.GrantScope {
+		return "", errors.New("grant scope requires an individual boolean extension switch")
 	}
 	outcome, err := h.waitPrepared(ctx, ix, op)
 	return outcome.Text, err

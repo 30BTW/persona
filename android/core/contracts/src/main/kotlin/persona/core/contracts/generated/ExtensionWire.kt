@@ -2181,12 +2181,14 @@ value class ExtensionMCPToolName(val raw: String) {
 }
 
 /**
- * What an assistant tool does: read only reads; write acts on the user's behalf (sends, changes, deletes).
+ * What an assistant tool does: mixed follows write consent and can attest individual read requests; read only reads;
+ * write acts on the user's behalf (sends, changes, deletes).
  */
 object ExtensionMCPToolAccess {
     const val READ = "read"
     const val WRITE = "write"
-    val ALL = listOf("read", "write")
+    const val MIXED = "mixed"
+    val ALL = listOf("read", "write", "mixed")
 }
 
 /**

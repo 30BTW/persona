@@ -679,3 +679,35 @@ func assertSocketCleanedUp(t *testing.T, sock string) {
 		t.Fatalf("socket directory %q was not removed: %v", filepath.Dir(sock), err)
 	}
 }
+
+// A generated Go extension must encode describe replies exactly as the host SDK
+// does. Run the same compatibility case in the source and the shipped module;
+// the SDK copy deliberately excludes the repository's tests.
+func TestMCPDescribeSDKCompatibility(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the extension SDK")
+	}
+	dir := t.TempDir()
+	if err := copySDK(dir, "go", nil); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join("..", "..", "..", "sdk", "go")
+	shipped := filepath.Join(dir, "sdk", "go")
+	fixture := filepath.Join("wire", "mcp_read_test.go")
+	data, err := os.ReadFile(filepath.Join(source, fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shipped, fixture), data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, module := range []string{source, shipped} {
+		cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-v", "-run", "^TestDescribeReadOnlyOptional$", "./wire")
+		cmd.Dir = module
+		out, err := cmd.CombinedOutput()
+		if err != nil || !bytes.Contains(out, []byte("--- PASS: TestDescribeReadOnlyOptional ")) {
+			t.Fatalf("describe compatibility: %v\n%s", err, out)
+		}
+		t.Log(string(out))
+	}
+}

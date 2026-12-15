@@ -9,6 +9,7 @@
 package shellread
 
 import (
+	"bytes"
 	"encoding/json"
 	"path"
 	"strings"
@@ -41,23 +42,9 @@ func Command(line string) bool {
 // (never both): a command line, an argv run without a shell, or an argv `sh|bash|zsh -c|-lc <line>`. An input that
 // replaces the environment or the shell is never proven.
 func ToolInput(raw json.RawMessage) bool {
-	var in map[string]json.RawMessage
-	if json.Unmarshal(raw, &in) != nil {
+	command, ok := InputCommand(raw, true)
+	if !ok {
 		return false
-	}
-	if _, ok := in["env"]; ok {
-		return false
-	}
-	if _, ok := in["shell"]; ok {
-		return false
-	}
-	command, hasCommand := in["command"]
-	cmd, hasCmd := in["cmd"]
-	if hasCommand == hasCmd {
-		return false
-	}
-	if hasCmd {
-		command = cmd
 	}
 	var line string
 	if json.Unmarshal(command, &line) == nil {
@@ -252,4 +239,38 @@ func digits(s string) bool {
 		}
 	}
 	return true
+}
+
+// InputCommand rejects ambiguous objects before either the card label or the
+// permission policy interprets the command. Only the label accepts cmd aliases.
+func InputCommand(raw json.RawMessage, allowCmd bool) (json.RawMessage, bool) {
+	if !json.Valid(raw) {
+		return nil, false
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return nil, false
+	}
+	var command json.RawMessage
+	for d.More() {
+		k, err := d.Token()
+		name, ok := k.(string)
+		if err != nil || !ok {
+			return nil, false
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return nil, false
+		}
+		switch strings.ToLower(name) {
+		case "env", "shell":
+			return nil, false
+		case "command", "cmd":
+			if command != nil || name != "command" && (!allowCmd || name != "cmd") {
+				return nil, false
+			}
+			command = value
+		}
+	}
+	return command, command != nil
 }

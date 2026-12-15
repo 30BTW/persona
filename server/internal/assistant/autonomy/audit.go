@@ -25,6 +25,7 @@ const (
 )
 
 type auditDocument struct {
+	Grants  []grantRecord `json:"scoped_grants,omitempty"`
 	Version int           `json:"version"`
 	Entries []auditRecord `json:"entries"`
 }
@@ -238,6 +239,9 @@ func (f ListFilter) WithReversible(v bool) ListFilter {
 
 // RollbackHooks binds target-specific dirty-write-checked rollback callbacks from the manager.
 type RollbackHooks struct {
+	restoreSwitch interface {
+		RestoreScopedSwitch(context.Context, string, string, bool) error
+	}
 	restoreExtensionConfig extensionRestorer
 	restoreSettings        func(ctx context.Context, mutate func(currentJSON []byte) ([]byte, error)) error
 	checkTrust             func(ctx context.Context, expectedAfter []string) error
@@ -353,7 +357,19 @@ func (e *Engine) Record(ctx context.Context, st SettingStore, in AuditInput) (as
 	if st == nil {
 		return assistantwire.AutonomousAuditEntry{}, ErrRollbackUnavailable
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	doc, err := loadAuditDoc(ctx, st)
+	if err != nil {
+		return assistantwire.AutonomousAuditEntry{}, err
+	}
+	return e.recordLocked(ctx, st, doc, in, "")
+}
+
+// recordLocked persists the quota change and the audit in one settings write.
+func (e *Engine) recordLocked(ctx context.Context, st SettingStore, doc auditDocument, in AuditInput, grantID string) (assistantwire.AutonomousAuditEntry, error) {
 	entry := assistantwire.AutonomousAuditEntry{
+		GrantID:         assistantwire.ScopedGrantID(grantID),
 		ID:              e.nextID(),
 		RecordedAt:      e.nowUTC(),
 		Tier:            settings.NormalizeOrchestrationPolicy(in.caller.Policy()),
@@ -373,16 +389,12 @@ func (e *Engine) Record(ctx context.Context, st SettingStore, in AuditInput) (as
 	if in.rollback != nil {
 		cp := in.rollback.payload
 		payload = &cp
-		entry.Reversible = true
-		entry.RollbackState = assistantwire.AutonomousRollbackAvailable
+		if cp.TargetKind != switchRollback || cp.AfterDigest != "" {
+			entry.Reversible = true
+			entry.RollbackState = assistantwire.AutonomousRollbackAvailable
+		}
 	}
 
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	doc, err := loadAuditDoc(ctx, st)
-	if err != nil {
-		return assistantwire.AutonomousAuditEntry{}, err
-	}
 	rec := auditRecord{Entry: entry, Rollback: payload}
 	doc.Entries = append([]auditRecord{rec}, doc.Entries...)
 	if len(doc.Entries) > MaxAuditEntries {
@@ -529,6 +541,11 @@ func (e *Engine) Rollback(ctx context.Context, st SettingStore, id assistantwire
 
 func executeRollback(ctx context.Context, p rollbackPayload, h RollbackHooks) (string, error) {
 	switch p.TargetKind {
+	case switchRollback:
+		if h.restoreSwitch == nil || p.AfterDigest == "" || p.Action != "true" && p.Action != "false" {
+			return "", ErrRollbackUnavailable
+		}
+		return "Restored extension switch", h.restoreSwitch.RestoreScopedSwitch(ctx, p.TargetID, p.AfterDigest, p.Action == "true")
 	case rollbackTargetExtensionConfig:
 		if h.restoreExtensionConfig == nil {
 			return "", ErrRollbackUnavailable
@@ -644,6 +661,9 @@ type extensionRestorer interface {
 }
 
 func (h RollbackHooks) WithExtensionConfig(provider any) RollbackHooks {
+	h.restoreSwitch, _ = provider.(interface {
+		RestoreScopedSwitch(context.Context, string, string, bool) error
+	})
 	h.restoreExtensionConfig, _ = provider.(extensionRestorer)
 	return h
 }

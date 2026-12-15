@@ -608,7 +608,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 			return proto.TextResult(err.Error(), true)
 		}
 		if autoPhoneOK {
-			s.recordAutonomousPhoneWrite(ctx, autoPhone, name, res.IsError)
+			s.autonomyEngine().RecordPhone(ctx, s.store(), autoPhone, res.IsError)
 		}
 		if name == "phone_notify" && !res.IsError {
 			if phoneNotifyDecision.ConsumeQuoteKey != "" {

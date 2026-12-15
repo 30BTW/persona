@@ -352,3 +352,11 @@ func TestCommandReadOnlyMoreFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlySharedInspections(t *testing.T) {
+	for line, want := range map[string]bool{"gh pr checks 12": true, "gh run view 23": true, "docker ps": true, "ps -ef": true, "gh pr merge 1": false, "docker ps > output": false, "gh pr checks $ID": false, "ps e": false} {
+		if Command(line) != want {
+			t.Error(line)
+		}
+	}
+}

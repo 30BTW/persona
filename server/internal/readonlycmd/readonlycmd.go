@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/shellcmd"
+	"github.com/nwverse/persona/server/internal/shellread"
 )
 
 // Safe reports whether a Bash permission request is a
@@ -25,14 +26,13 @@ func (policy scope) safe(raw json.RawMessage, cwd string) bool {
 	if len(raw) == 0 {
 		return false
 	}
-	var in struct {
-		Command string `json:"command"`
-	}
-	if json.Unmarshal(raw, &in) != nil {
+	value, ok := shellread.InputCommand(raw, false)
+	var command string
+	if !ok || json.Unmarshal(value, &command) != nil {
 		return false
 	}
-	cmd := strings.Trim(in.Command, " \t\n")
-	if cmd == "" {
+	cmd := strings.Trim(command, " \t\n")
+	if cmd == "" || !shellread.Static(cmd) {
 		return false
 	}
 	segs, ok := shellcmd.Split(cmd)
@@ -141,13 +141,32 @@ func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
 		return true
 	}
 	if words[0] == "find" {
-		return policy.local() && policy.safeFind(words[1:], cwd)
+		return policy.safeFind(words[1:], cwd)
 	}
 	switch words[0] {
+	case "ps", "docker":
+		return shellread.ProcessQuery(words)
+	case "jq":
+		if shellread.StreamFilter(words) {
+			return true
+		}
+		return len(words) >= 3 && shellread.StreamFilter(words[:len(words)-1]) && !strings.HasPrefix(words[len(words)-1], "-") && policy.readPath(words[len(words)-1], cwd, false)
+	case "which":
+		return len(words) == 2 && !strings.HasPrefix(words[1], "-") && !strings.ContainsAny(words[1], "/.")
+	case "df", "du", "readlink", "realpath":
+		for _, arg := range words[1:] {
+			if (words[0] == "du" || words[0] == "df") && (arg == "-h" || arg == "-s" || arg == "-sh") {
+				continue
+			}
+			if strings.HasPrefix(arg, "-") || !policy.readPath(arg, cwd, words[0] == "du") {
+				return false
+			}
+		}
+		return words[0] != "du" || policy.readPath(".", cwd, true)
 	case "git":
 		return policy.safeReadonlyGit(words[1:], cwd)
 	case "gh":
-		return safeReadonlyGH(words[1:])
+		return shellread.GitHubQuery(words[1:])
 	case "personad":
 		return policy.safeReadonlyPersonaTool(words[1:], cwd)
 	case "rg":
@@ -849,149 +868,6 @@ func (policy scope) safeReadonlyGitArg(arg, cwd string) bool {
 		}
 	}
 	return policy.inWorkspace(arg, cwd)
-}
-
-func ghShortValueFlags(cmd, sub string) string {
-	switch cmd + " " + sub {
-	case "pr view", "pr status", "issue view", "issue status":
-		return "Rqt"
-	case "pr diff":
-		return "Re"
-	case "pr list":
-		return "RqtAaBHlLSs"
-	case "pr checks":
-		return "Rqti"
-	case "issue list":
-		return "RqtAalLSsm"
-	case "repo view":
-		return "qtb"
-	case "repo list":
-		return "qlLt"
-	case "label list":
-		return "RqLSt"
-	case "search code", "search commits", "search issues", "search repos":
-		return "RqLt"
-	case "search prs":
-		return "RqLBHt"
-	case "run view":
-		return "Rqtaj"
-	case "run list":
-		return "RqtbceLsuw"
-	case "release list":
-		return "RqtLO"
-	case "release view":
-		return "Rqt"
-	case "workflow list":
-		return "RqtL"
-	case "workflow view":
-		return "Rr"
-	default:
-		return ""
-	}
-}
-
-func safeReadonlyGHStatus(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "-e" || a == "-o" || a == "--exclude" || a == "--org":
-			if i+1 >= len(args) {
-				return false
-			}
-			i++
-		case strings.HasPrefix(a, "--exclude=") || strings.HasPrefix(a, "--org="):
-		case (strings.HasPrefix(a, "-e") || strings.HasPrefix(a, "-o")) && len(a) > 2:
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func safeReadonlyGH(args []string) bool {
-	if len(args) == 0 {
-		return false
-	}
-	if args[0] == "status" {
-		return safeReadonlyGHStatus(args[1:])
-	}
-	if len(args) < 2 {
-		return false
-	}
-	switch args[0] {
-	case "pr":
-		switch args[1] {
-		case "view", "diff", "list", "status", "checks":
-		default:
-			return false
-		}
-	case "issue":
-		switch args[1] {
-		case "view", "list", "status":
-		default:
-			return false
-		}
-	case "repo":
-		switch args[1] {
-		case "view", "list":
-		default:
-			return false
-		}
-	case "label":
-		if args[1] != "list" {
-			return false
-		}
-	case "search":
-		switch args[1] {
-		case "code", "commits", "issues", "prs", "repos":
-		default:
-			return false
-		}
-	case "run", "release", "workflow":
-		switch args[1] {
-		case "view", "list":
-		default:
-			return false
-		}
-	default:
-		return false
-	}
-	isRunList := args[0] == "run" && args[1] == "list"
-	valFlags := ghShortValueFlags(args[0], args[1])
-	for j := 2; j < len(args); j++ {
-		a := args[j]
-		if a == "--" {
-			break
-		}
-		if strings.HasPrefix(a, "--") {
-			flag, _, _ := strings.Cut(a, "=")
-			if flag == "--web" || flag == "--output" || flag == "--watch" {
-				return false
-			}
-			continue
-		}
-		if strings.HasPrefix(a, "-") && len(a) > 1 {
-			short, _, _ := strings.Cut(a[1:], "=")
-			for k := 0; k < len(short); k++ {
-				ch := short[k]
-				if (ch == 'w' && !isRunList) || ch == 'o' {
-					return false
-				}
-				// Stop scanning only when a short flag actually takes a value for this subcommand
-				// so boolean flags (e.g. `gh run view -e`) cannot skip a following --web/-w/--watch.
-				if strings.ContainsRune(valFlags, rune(ch)) {
-					if k == len(short)-1 && !strings.ContainsRune(a, '=') {
-						if j+1 >= len(args) {
-							return false
-						}
-						j++
-					}
-					break
-				}
-			}
-		}
-	}
-	return true
 }
 
 func (policy scope) safeReadonlySearch(args []string, cwd string, isRG bool) bool {

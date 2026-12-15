@@ -78,7 +78,7 @@ func larkRead(c larkCall) bool {
 		r := larkGateRules()
 		return r != nil && r.CLIRead(c.Method, c.Risk)
 	}
-	return c.Method == "GET" || c.Method == "HEAD"
+	return c.localQuery || c.Method == "GET" || c.Method == "HEAD"
 }
 
 // Agent API's NOT_READ_ONLY_GET_ROUTES are shared with the manager's ledger
@@ -408,6 +408,9 @@ func prettyBody(body string) string {
 
 // larkBypassSafe uses the same action classification as the card. Unknown CLI risk is not an ordinary write.
 func larkBypassSafe(c larkCall) bool {
+	if c.localQuery {
+		return !c.unverified
+	}
 	if c.CLI {
 		r := larkGateRules()
 		if r == nil {

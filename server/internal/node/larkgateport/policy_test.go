@@ -100,3 +100,17 @@ func TestMixedAccess(t *testing.T) {
 		t.Fatal("only a classified safe shortcut can use the non-Assistant bypass")
 	}
 }
+
+func TestLarkGateLiteralQuery(t *testing.T) {
+	literal := func(i int) bool { return true }
+	for _, args := range [][]string{{"status"}, {"events", "list"}, {"--version"}} {
+		if !LocalQuery("ol", args, nil, literal) || LocalQuery("other", args, nil, literal) || LocalQuery("ol", args, []string{"A=B"}, literal) || LocalQuery("ol", args, nil, func(i int) bool { return i < len(args)-1 }) {
+			t.Error(args)
+		}
+	}
+	for _, args := range [][]string{nil, {"events", "delete"}, {"events", "list", "--exec"}, {"POST", "/messages"}} {
+		if LocalQuery("ol", args, nil, literal) {
+			t.Error(args)
+		}
+	}
+}

@@ -199,19 +199,14 @@ func (s *Service) todoPolicyBlocked(ctx context.Context, hintMachine string, t T
 			}
 		}
 	}
-	var ids []string
-	if t.Origin != "" {
-		if s.sessionSpacePolicyBlocked(ctx, hintMachine, t.Origin) {
-			return true
-		}
-		ids = append(ids, t.Origin)
+	ids := []string{t.Origin}
+	if t.Supervision != nil && t.Supervision.Supervisor != t.Origin {
+		ids = append(ids, t.Supervision.Supervisor)
 	}
-	if t.Supervision != nil && t.Supervision.Supervisor != "" {
-		if s.sessionSpacePolicyBlocked(ctx, hintMachine, t.Supervision.Supervisor) {
+	ids = slices.DeleteFunc(ids, func(id string) bool { return id == "" })
+	for _, id := range ids {
+		if s.sessionSpacePolicyBlocked(ctx, hintMachine, id) {
 			return true
-		}
-		if t.Supervision.Supervisor != t.Origin {
-			ids = append(ids, t.Supervision.Supervisor)
 		}
 	}
 	if len(ids) == 0 {
@@ -449,6 +444,18 @@ func (s *Service) confirmOutboundTo(ctx context.Context, machine, self, targetMa
 		return true, "", nil // fresh confirmation covers these words, never an isolated track boundary
 	}
 	boundary := privacy.BoundaryOutside()
+	// Empty targets are outside by default. Only local task storage and a verified
+	// managed workspace have an implicit destination on the same machine.
+	local := (tool == "task_create" && targetMachine == "" || (tool == "agent_start" || tool == "todo_create") && targetMachine == machine) && targetSession == "" && space == "" && known && machine != "" && s.isAssistantConversation(ctx, machine, self)
+	if tool == "a2a_send" && targetMachine != "" && targetSession != "" && !newDescendant {
+		local = s.sameOwnerInternalAgentSend(ctx, machine, self, Device{ID: targetMachine}, proto.Session{SessionID: targetSession})
+	}
+	if local && !s.sessionSpacePolicyBlocked(ctx, machine, self) && s.custodyBoundaryInside(ctx, machine, self, "", "", true) {
+		cats, _, ok := infoTagOf(s).CategoryStateIn(ctx, self, space, known)
+		if ok && len(cats) == 0 && !s.infoTagWaiting.Has(self) {
+			boundary = privacy.BoundaryInside()
+		}
+	}
 	if s.custodyBoundaryInside(ctx, machine, self, targetMachine, targetSession, newDescendant) {
 		boundary = privacy.BoundaryInside()
 	}

@@ -264,7 +264,14 @@ func (h *Manager) setExtensionEnabled(ctx context.Context, id, title string, v j
 	}
 	name := extensionDisplayName(p)
 	key := extensionSettingPrefix + id + extensionEnabledSuffix
-	return &selfChange{
+	var identity func() (string, string)
+	if !isPack && !cascade && len(deps) == 0 && !p.Record.InstalledAt.IsZero() && !p.Record.UpdatedAt.IsZero() {
+		expected.revision = switchRevision(p)
+		identity = func() (string, string) {
+			return p.Record.InstalledAt.UTC().String() + "/" + p.Record.Version, expected.revision
+		}
+	}
+	return &selfChange{switchIdentity: identity,
 		summary: strings.Join(lines, "\n"),
 		apply: func(ctx context.Context, _ map[string]string) (string, error) {
 			warnings, swErr := h.switchExtensionCore(ctx, id, enabled, cascade, actorAssistant, actorAssistant, i18n.En, l, &expected)
@@ -792,4 +799,20 @@ func (h *Manager) fieldValueText(l i18n.Lang, f extension.Field, v json.RawMessa
 		return name
 	}
 	return s
+}
+
+func switchRevision(p *extension.Extension) string {
+	return p.Record.InstalledAt.UTC().String() + "/" + p.Record.Version + "/" + p.Record.UpdatedAt.UTC().String()
+}
+
+// RestoreScopedSwitch uses the same serialized, non-cascading comparison as a live switch.
+func (h *Manager) RestoreScopedSwitch(ctx context.Context, id, rev string, enabled bool) error {
+	if rev == "" {
+		return approval.ErrStale
+	}
+	_, err := h.switchExtensionCore(ctx, id, !enabled, false, actorAssistant, actorAssistant, i18n.En, h.userLang(), &extensionSwitchExpectation{enabled: enabled, revision: rev})
+	if err != nil {
+		return err
+	}
+	return nil
 }

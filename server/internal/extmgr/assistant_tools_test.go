@@ -99,6 +99,8 @@ func serveMCPToolsExtensionForTest() {
 					}
 				case "describe":
 					switch p.Contribution {
+					case "mcptest_manage":
+						return wire.MCPToolDescribeResult{Summary: "List items", ReadOnly: true}, nil
 					case "mcptest_save":
 						return wire.MCPToolDescribeResult{Summary: `Save a note "x"`}, nil
 					case "mcptest_bad":
@@ -170,7 +172,7 @@ func installMCPToolsExtension(t *testing.T, h *Manager) string {
 }
 
 // mcpToolsTestManifest is the mcptest package declaration shared by installMCPToolsExtension and the
-// same-version reinstall regression: seven tools (five reads and two writes; mcptest_shared carries agents:true
+// same-version reinstall regression: eight tools (five reads, one mixed and two writes; mcptest_shared carries agents:true
 // and the write mcptest_save also carries agents:true to prove writes are forced out of the Agents list) plus a
 // note configuration schema used by the config-change revision test. The reinstall test installs this exact
 // manifest at the same version from a fresh directory so only the installation revision (InstalledAt/UpdatedAt)
@@ -196,6 +198,8 @@ func mcpToolsTestManifest(platform string) string {
      "input_schema": {"type": "object", "properties": {}}},
     {"id": "mcptest_slow", "description": "Answers slowly, for the timeout mapping.", "access": "read",
      "input_schema": {"type": "object", "properties": {}}},
+    {"id": "mcptest_manage", "description": "Query items or change their state.", "access": "mixed", "agents": true,
+     "input_schema": {"type":"object","properties":{"action":{"type":"string"}}}},
     {"id": "mcptest_save", "description": "Save a thing (write).", "access": "write", "agents": true,
      "input_schema": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}},
     {"id": "mcptest_bad", "description": "A write whose description fails.", "access": "write",

@@ -114,3 +114,44 @@ func TestGuidedTier1MeetingAndSecretBindingRequireApproval(t *testing.T) {
 		t.Fatalf("expected unchanged config and approval, asked=%v err=%v", called, err)
 	}
 }
+
+func TestScopedGrantExtensionSwitch(t *testing.T) {
+	h, _ := extensionEnabledTestHub(t)
+	installDeclarativeExt(t, h.extensions.reg, `{"manifest_version":1,"id":"example-switch","name":"Example","version":"1.0.0","contributes":{"providers":[{"id":"example-provider","name":"Sample","base_url":"https://example.com"}]}}`)
+	e, st := autonomy.NewEngine(), newBotStore()
+	ctx := t.Context()
+	resolve := func(context.Context) (autonomy.TrustDecision, string, bool) {
+		return autonomy.EvaluateCallerTrust(autonomy.NewCallerContext("guided", "server", "session").WithRoles(true, false, false, false)), "todo", true
+	}
+	cards := 0
+	h.opts.AskPrepared = func(ctx context.Context, ix proto.Interaction, op approval.Operation) (approval.Outcome, error) {
+		if op.ScopedSwitch == nil {
+			t.Fatal("missing switch identity")
+		}
+		if out, ok, err := e.PrepareSwitch(ctx, st, ix, &op, resolve); ok {
+			return out, err
+		}
+		cards++
+		yes := true
+		text, err := op.Apply(ctx, proto.Resolution{Allow: &yes})
+		return approval.Outcome{Text: text}, err
+	}
+	enabled := func() bool { return h.extensions.reg.Snapshot("example-switch").Record.Enabled }
+	start := enabled()
+	for i := range 2 {
+		raw, _ := json.Marshal(map[string]any{"key": "extension.example-switch.enabled", "action": "set", "value": !enabled(), "grant_scope": i == 0})
+		if _, err := h.toolPersonaSettings(ctx, "server", "session", raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cards != 1 || enabled() != start {
+		t.Fatalf("cards=%d enabled=%v", cards, enabled())
+	}
+	list, err := e.List(ctx, st, autonomy.NewListFilter(2))
+	if err != nil || len(list.Entries) != 2 {
+		t.Fatal(list, err)
+	}
+	if _, err := e.Rollback(ctx, st, list.Entries[0].ID, autonomy.RollbackHooks{}.WithExtensionConfig(h)); err != nil || enabled() == start {
+		t.Fatalf("rollback: %v", err)
+	}
+}

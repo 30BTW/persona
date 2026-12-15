@@ -108,7 +108,7 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 	if proto.InternalMaintenanceApproval(ix) {
 		return s.waitOneShotPreparedCard(ctx, ix, op)
 	}
-	if out, ok, err := s.tryAutonomousPreparedCard(ctx, &ix, op); ok {
+	if out, ok, err := s.tryAutonomousPreparedCard(ctx, &ix, &op); ok {
 		return out, err
 	}
 	live := ix.MachineID != "" && ix.SessionID != ""

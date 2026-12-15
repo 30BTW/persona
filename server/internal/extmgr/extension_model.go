@@ -131,6 +131,7 @@ func (h *Manager) writeSwitchError(w http.ResponseWriter, r *http.Request, swErr
 }
 
 type extensionSwitchExpectation struct {
+	revision    string
 	enabled     bool
 	packMembers []string
 	packOff     []string
@@ -244,7 +245,7 @@ func (h *Manager) switchExtensionCore(ctx context.Context, id string, on, cascad
 	}
 	isPack := cur.Full != nil && cur.Full.IsPack()
 	if expected != nil {
-		if cur.Record.Enabled != expected.enabled {
+		if cur.Record.Enabled != expected.enabled || expected.revision != "" && (isPack || switchRevision(cur) != expected.revision) {
 			return nil, &extensionSwitchError{status: http.StatusConflict, code: "stale", err: approval.ErrStale}
 		}
 		if !on {

@@ -1492,15 +1492,16 @@ type MCPToolName string
 // String returns the ID as it is on the wire.
 func (v MCPToolName) String() string { return string(v) }
 
-// MCPToolAccess: what an assistant tool does: read only reads; write acts on the user's behalf (sends, changes,
-// deletes).
+// MCPToolAccess: what an assistant tool does: mixed follows write consent and can attest individual read requests;
+// read only reads; write acts on the user's behalf (sends, changes, deletes).
 const (
 	MCPToolAccessRead  = "read"
 	MCPToolAccessWrite = "write"
+	MCPToolAccessMixed = "mixed"
 )
 
 // MCPToolAccesses are the values of MCPToolAccess, in order.
-var MCPToolAccesses = []string{"read", "write"}
+var MCPToolAccesses = []string{"read", "write", "mixed"}
 
 // MCPToolSensitivity: the tool's exposure class for the protocol-layer MCP folding policy (#23568). When the field is
 // omitted the class is normal (the code default). normal is an ordinary tool. outward is a tool that sends or writes
@@ -13883,6 +13884,8 @@ type MCPToolCallResult struct {
 // MCPToolDescribeResult: mcp_tools.describe: the card text the owner approves before the write. The call has no
 // network side effect; an error refuses the write before the owner is asked.
 type MCPToolDescribeResult struct {
+	// Explicit read-only attestation for this exact mixed-tool invocation. Omission requires approval.
+	ReadOnly bool `json:"read_only,omitempty"`
 	// The card's text: one or more plain sentences naming what the write will do and what it changes; non-blank, at most
 	// 2000 characters.
 	Summary string `json:"summary"`

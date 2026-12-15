@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	RouteRevokeScopedGrant = "DELETE /api/v1/assistant/autonomy/grants/{id}"
 	// RouteAutonomousAuditList returns persisted structured audit entries for autonomous cardless actions.
 	RouteAutonomousAuditList = "GET /api/v1/assistant/autonomy/audit"
 	// RouteAutonomousAuditRollback executes an exact reversible rollback for one autonomous audit entry.
@@ -14,11 +15,14 @@ const (
 )
 
 func init() {
-	Routes = append(Routes,
+	Routes = append(Routes, RouteRevokeScopedGrant,
 		RouteAutonomousAuditList,
 		RouteAutonomousAuditRollback,
 	)
 }
+
+// ScopedGrantID identifies one owner-approved scope across its audit entries.
+type ScopedGrantID string
 
 // AutonomousAuditID uniquely identifies one persisted autonomous cardless audit entry.
 type AutonomousAuditID string
@@ -118,6 +122,7 @@ const (
 
 // AutonomousAuditEntry is the public structured audit record for one autonomous cardless action.
 type AutonomousAuditEntry struct {
+	GrantID         ScopedGrantID           `json:"grant_id,omitempty"`
 	ID              AutonomousAuditID       `json:"id"`
 	RecordedAt      time.Time               `json:"recorded_at"`
 	Tier            string                  `json:"tier"`

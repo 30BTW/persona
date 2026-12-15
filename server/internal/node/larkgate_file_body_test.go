@@ -372,11 +372,8 @@ func TestReadBodyFileRejectsUnsafeFiles(t *testing.T) {
 func TestLarkFiltersRejectWritingAndExecutionFlags(t *testing.T) {
 	gates := olGate("")
 	dir := t.TempDir()
-
-	unsafeFilterCmds := []struct {
-		name string
-		cmd  string
-	}{
+	type filterCase struct{ name, cmd string }
+	unsafeFilterCmds := []filterCase{
 		{"sort -o", `sort -o /tmp/out`},
 		{"sort -o joined", `sort -o/tmp/out`},
 		{"sort -uo", `sort -uo /tmp/out`},
@@ -401,26 +398,7 @@ func TestLarkFiltersRejectWritingAndExecutionFlags(t *testing.T) {
 		{"uniq stdin to output file", `uniq - /tmp/out`},
 		{"uniq end of options two operands", `uniq -- a b`},
 	}
-
-	for _, tc := range unsafeFilterCmds {
-		t.Run("unsafe/"+tc.name, func(t *testing.T) {
-			pipeline := `ex GET /health | ` + tc.cmd
-			if v := classifyLark(pipeline, gates, dir, nil); !v.other {
-				t.Fatalf("pipeline %q classified as filter-only: %+v", pipeline, v)
-			}
-			if larkLoneGateCall(pipeline, gates) {
-				t.Fatalf("larkLoneGateCall accepted %q", pipeline)
-			}
-			if larkFilterSubstitution(tc.cmd) {
-				t.Fatalf("larkFilterSubstitution accepted %q", tc.cmd)
-			}
-		})
-	}
-
-	benignFilterCmds := []struct {
-		name string
-		cmd  string
-	}{
+	benignFilterCmds := []filterCase{
 		{"sort -u", `sort -u`},
 		{"sort -rn", `sort -rn`},
 		{"sort -k -t", `sort -k 2,2 -t ,`},
@@ -445,20 +423,25 @@ func TestLarkFiltersRejectWritingAndExecutionFlags(t *testing.T) {
 		{"uniq end of options single file", `uniq -- -in`},
 	}
 
-	for _, tc := range benignFilterCmds {
-		t.Run("benign/"+tc.name, func(t *testing.T) {
-			pipeline := `ex GET /health | ` + tc.cmd
-			if v := classifyLark(pipeline, gates, dir, nil); v.other || len(v.calls) != 1 {
-				t.Fatalf("pipeline %q rejected benign filter: %+v", pipeline, v)
-			}
-			if !larkLoneGateCall(pipeline, gates) {
-				t.Fatalf("larkLoneGateCall rejected benign filter %q", pipeline)
-			}
-			if !larkFilterSubstitution(tc.cmd) {
-				t.Fatalf("larkFilterSubstitution rejected benign filter %q", tc.cmd)
-			}
-		})
+	check := func(group string, cases []filterCase, safe bool) {
+		for _, tc := range cases {
+			t.Run(group+"/"+tc.name, func(t *testing.T) {
+				pipeline := `ex GET /health | ` + tc.cmd
+				v := classifyLark(pipeline, gates, dir, nil)
+				if v.other == safe || safe && len(v.calls) != 1 {
+					t.Fatalf("pipeline %q: %+v", pipeline, v)
+				}
+				if larkLoneGateCall(pipeline, gates) != safe {
+					t.Fatalf("larkLoneGateCall(%q) want %v", pipeline, safe)
+				}
+				if larkFilterSubstitution(tc.cmd) != safe {
+					t.Fatalf("larkFilterSubstitution(%q) want %v", tc.cmd, safe)
+				}
+			})
+		}
 	}
+	check("unsafe", unsafeFilterCmds, false)
+	check("benign", benignFilterCmds, true)
 
 	t.Run("sort --compress-program with lark-cli is opaque", func(t *testing.T) {
 		v := classifyLark(`lark-cli im +chat-messages-list --chat-id oc_a | sort --compress-program=/tmp/helper`, nil, dir, nil)

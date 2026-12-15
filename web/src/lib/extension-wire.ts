@@ -1534,10 +1534,11 @@ export function mCPToolName(raw: string): MCPToolName {
 }
 
 /**
- * What an assistant tool does: read only reads; write acts on the user's behalf (sends, changes, deletes).
+ * What an assistant tool does: mixed follows write consent and can attest individual read requests; read only reads;
+ * write acts on the user's behalf (sends, changes, deletes).
  */
-export type MCPToolAccess = "read" | "write" | (string & {});
-export const MCPTOOL_ACCESSES = ["read", "write"] as const;
+export type MCPToolAccess = "read" | "write" | "mixed" | (string & {});
+export const MCPTOOL_ACCESSES = ["read", "write", "mixed"] as const;
 
 /**
  * The tool's exposure class for the protocol-layer MCP folding policy (#23568). When the field is omitted the class

@@ -1002,3 +1002,25 @@ func TestReadonlyCmdEchoPrintfBoolChecksumsTabsDateHostnameID(t *testing.T) {
 		})
 	}
 }
+
+func TestReadOnlyInspection(t *testing.T) {
+	for want, lines := range map[bool][]string{
+		true:  {"find . -name '*.go'", "jq -r '.items[].name' data.json", "gh pr checks 42", "docker ps", "ps -ef", "df -h", "du -sh .", "which git", "readlink file", "realpath file"},
+		false: {"find . -exec echo x +", "find . -delete", "find . -ok sh x", "find ~/.ssh", "jq --rawfile a .env .", "jq . ~/.ssh/id_rsa", "docker ps > out", "docker ps &", "ps $FLAGS", "find $(pwd)", "ps `pwd`", "docker rm x", "jq env", "sed -i x f", "awk 'system(1)'"},
+	} {
+		for _, line := range lines {
+			raw, _ := json.Marshal(map[string]string{"command": line})
+			if Safe(raw, "/code/app") != want {
+				t.Errorf("%s: want %v", line, want)
+			}
+		}
+	}
+}
+
+func TestReadOnlyRejectsAmbiguousInput(t *testing.T) {
+	for _, raw := range []string{`{"command":"rm file","command":"docker ps"}`, `{"command":"ps","Command":"rm file"}`, `{"command":"ps","shell":"other"}`, `{"command":"ps","env":{}}`, `{"command":"ps","cmd":"rm file"}`} {
+		if Safe([]byte(raw), "/code/app") {
+			t.Error(raw)
+		}
+	}
+}

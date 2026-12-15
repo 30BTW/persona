@@ -19,7 +19,7 @@ import (
 
 // Assistant tools declared in the manifest's mcp_tools point (docs/extensions/extensions.md "Assistant tools
 // (`mcp_tools`, #13401)"): a package declares, in persona-extension.json, the tools its program serves to the
-// assistant — name, description, JSON Schema input, access (read or write) and whether coding Agents get them. This
+// assistant — name, description, JSON Schema input, access (read, write or mixed) and whether coding Agents get them. This
 // slice only reads and checks the declaration (strict decoding, the name prefix, the limits and the schema rules the
 // stricter model APIs need) and generates the wire types for every language. Nothing is shown at install, offered to
 // a conversation or called yet: consent comes in the following #13401 slices and serving later. It ports the
@@ -59,7 +59,7 @@ func checkMCPTool(t MCPToolItem) error {
 		return fmt.Errorf("mcp_tools %s: a description of 1 to %d characters", id, StringMost)
 	}
 	if !slices.Contains(wire.MCPToolAccesses, t.Access) {
-		return fmt.Errorf("mcp_tools %s: access is read or write", id)
+		return fmt.Errorf("mcp_tools %s: access is read, write or mixed", id)
 	}
 	// sensitivity is optional and defaults to normal; an explicit value must be one of the closed classes so a
 	// typo cannot silently weaken the sensitive-tool baseline (#23568). The hub's exact built-in table still wins for
@@ -70,7 +70,7 @@ func checkMCPTool(t MCPToolItem) error {
 	if t.Audience != "" && !slices.Contains(wire.VisibleWriteAudiences, t.Audience) {
 		return fmt.Errorf("mcp_tools %s: audience must be read_only, machine_or_admin, owner_internal or human_external", id)
 	}
-	if t.Access == wire.MCPToolAccessWrite && t.Audience == wire.VisibleWriteAudienceReadOnly {
+	if t.Access != wire.MCPToolAccessRead && t.Audience == wire.VisibleWriteAudienceReadOnly {
 		return fmt.Errorf("mcp_tools %s: write tool cannot declare audience read_only", id)
 	}
 	if len(t.VisibleTextFields) > 0 {
@@ -188,7 +188,7 @@ func newMCPTools(old, m *Manifest) []MCPToolItem {
 	var out []MCPToolItem
 	for _, t := range m.MCPTools() {
 		i := slices.IndexFunc(was, func(o MCPToolItem) bool { return o.ID == t.ID })
-		if i < 0 || t.Access == wire.MCPToolAccessWrite && was[i].Access != wire.MCPToolAccessWrite {
+		if i < 0 || t.Access != wire.MCPToolAccessRead && was[i].Access != t.Access {
 			out = append(out, t)
 		}
 	}
@@ -232,7 +232,7 @@ func mcpToolLines(l i18n.Lang, tools, agentTools []MCPToolItem, more bool) []Per
 	names := func(list []MCPToolItem, write bool) string {
 		var out []string
 		for _, t := range list {
-			if !write || t.Access == wire.MCPToolAccessWrite {
+			if !write || t.Access != wire.MCPToolAccessRead {
 				out = append(out, string(t.ID))
 			}
 		}

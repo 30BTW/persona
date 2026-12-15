@@ -71,6 +71,7 @@ func TestRuleReadsWhoseToolItIs(t *testing.T) {
 		persona bool
 		want    string
 	}{
+		{"persona_tools_search", true, "allow"}, {"persona_tools_search", false, "defer"}, {"todo_decisions", true, "allow"}, {"todo_repositories_get", true, "allow"},
 		{"report_to_supervisor", true, "allow"},
 		{"report_to_supervisor", false, "defer"},
 		{"Bash", true, "defer"},

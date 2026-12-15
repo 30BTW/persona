@@ -1,6 +1,7 @@
 package larkgateport
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -163,4 +164,54 @@ func wordHasShellExpansion(word *syntax.Word) bool {
 		return true
 	})
 	return found
+}
+
+// LocalQuery accepts only literal, environment-free status queries for the known CLI.
+func LocalQuery(command string, args, env []string, literal func(int) bool) bool {
+	if command != "ol" || len(env) != 0 || literal == nil {
+		return false
+	}
+	if len(args) == 1 {
+		return literal(0) && slices.Contains([]string{"status", "events", "help", "--help", "--version"}, args[0])
+	}
+	return slices.Equal(args, []string{"events", "list"}) && literal(0) && literal(1)
+}
+
+// SafeUniqArgs rejects uniq invocations with a second positional operand, which uniq writes to as its output file.
+func SafeUniqArgs(args []string) bool {
+	operands := 0
+	afterEnd := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !afterEnd && arg == "--" {
+			afterEnd = true
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(arg, "--") {
+			if !strings.Contains(arg, "=") {
+				switch arg {
+				case "--skip-fields", "--skip-chars", "--check-chars":
+					i++
+				}
+			}
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for j := 1; j < len(arg); j++ {
+				switch arg[j] {
+				case 'f', 's', 'w':
+					if j+1 == len(arg) {
+						i++
+					}
+					j = len(arg)
+				}
+			}
+			continue
+		}
+		operands++
+		if operands > 1 {
+			return false
+		}
+	}
+	return true
 }

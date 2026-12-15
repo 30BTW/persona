@@ -3906,11 +3906,13 @@ public nonisolated struct ExtensionMCPToolName: RawRepresentable, Codable, Hasha
     }
 }
 
-/// What an assistant tool does: read only reads; write acts on the user's behalf (sends, changes, deletes).
+/// What an assistant tool does: mixed follows write consent and can attest individual read requests; read only reads;
+/// write acts on the user's behalf (sends, changes, deletes).
 public nonisolated enum ExtensionMCPToolAccess {
     public static let read = "read"
     public static let write = "write"
-    public static let all = ["read", "write"]
+    public static let mixed = "mixed"
+    public static let all = ["read", "write", "mixed"]
 }
 
 /// The tool's exposure class for the protocol-layer MCP folding policy (#23568). When the field is omitted the class

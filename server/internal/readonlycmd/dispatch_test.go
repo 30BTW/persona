@@ -68,7 +68,7 @@ func TestDispatchReadScope(t *testing.T) {
 		check(root, cmd, true, true)
 	}
 	for _, cmd := range []string{"find . '(' -name '*.go' -o -name '*.md' ')'", "find . ! -name '*.env'", "find . 2>/dev/null"} {
-		check(root, cmd, true, false)
+		check(root, cmd, true, true)
 	}
 	for _, cmd := range []string{
 		"git status --help",

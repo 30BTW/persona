@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
+	"github.com/nwverse/persona/server/internal/shellread"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -1660,6 +1661,9 @@ func parseGateCall(g proto.CommandGate, args []string, vars map[string]string, e
 		out := expandKnownVars(s, vars)
 		return out, !strings.Contains(out, "$")
 	}
+	if larkgateport.LocalQuery(g.Command, args, env, literal) {
+		return larkCall{localQuery: true, Method: "LOCAL", Path: "/local/" + strings.Join(args, "/")}, "", true
+	}
 	// A literal method is part of the call's identity: even a previously
 	// assigned variable could change before a loop invokes it. A literal GET
 	// can keep variables in its query, but an unresolved route could hide a
@@ -1897,6 +1901,9 @@ func hasCurlDataFile(val string) bool {
 // isLarkFilter reports whether words invokes a pure output-only filter from larkFilters, rejecting
 // flags that write files, execute programs, or mutate system state (#8413).
 func isLarkFilter(words []string) bool {
+	if len(words) > 0 && slices.Contains([]string{"sed", "awk", "rg", "cat", "jq", "head", "grep"}, words[0]) {
+		return shellread.StreamFilter(words)
+	}
 	if len(words) == 0 || !larkFilters[words[0]] {
 		return false
 	}
@@ -1911,7 +1918,7 @@ func isSafeFilterInvocation(base string, args []string) bool {
 	case "date":
 		return safeDateArgs(args)
 	case "uniq":
-		return safeUniqArgs(args)
+		return larkgateport.SafeUniqArgs(args)
 	default:
 		return true
 	}
@@ -2021,45 +2028,6 @@ func safeDateArgs(args []string) bool {
 		}
 		// GNU and BSD date treat any positional operand not starting with '+' as a clock-setting timestamp.
 		if !strings.HasPrefix(arg, "+") {
-			return false
-		}
-	}
-	return true
-}
-
-// safeUniqArgs rejects uniq invocations with a second positional operand, which uniq writes to as its output file.
-func safeUniqArgs(args []string) bool {
-	operands := 0
-	afterEnd := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			if !strings.Contains(arg, "=") {
-				switch arg {
-				case "--skip-fields", "--skip-chars", "--check-chars":
-					i++
-				}
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'f', 's', 'w':
-					if j+1 == len(arg) {
-						i++
-					}
-					j = len(arg)
-				}
-			}
-			continue
-		}
-		operands++
-		if operands > 1 {
 			return false
 		}
 	}

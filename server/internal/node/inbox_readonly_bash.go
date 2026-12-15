@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/proto"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -1771,7 +1772,7 @@ func (n *Node) inboxCheckSort(args []string, baseCwd string) bool {
 }
 
 func (n *Node) inboxCheckUniq(args []string, baseCwd string) bool {
-	if !safeUniqArgs(args) {
+	if !larkgateport.SafeUniqArgs(args) {
 		return false
 	}
 	var files []string

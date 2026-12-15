@@ -67,6 +67,7 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 			return proto.TextResult(name+": the extension's program did not start: "+err.Error(), true)
 		}
 	}
+	args = append(json.RawMessage(nil), args...)
 	params := wire.MCPToolCallParams{Contribution: t.item.ID, Args: wire.MCPToolArguments(args)}
 	attachMCPToolCallContext(ctx, &params)
 
@@ -146,7 +147,7 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 	// the same original context the describe/call did.
 	callCC, callCCOK := connector.CallContextOf(ctx)
 
-	outcome, err := h.waitPrepared(ctx, ix, approval.Operation{
+	op := approval.Operation{
 		Replacement: repScope,
 		Denied:      mcpWriteDeniedText,
 		Unanswered:  unansweredText,
@@ -187,7 +188,14 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 			observeMCPToolWrite(name, t.item, true, args, h.logf)
 			return result.Text, nil
 		},
-	})
+	}
+	var outcome approval.Outcome
+	var err error
+	if mixedRead(ctx, t, args, describeRaw, describe) {
+		outcome.Text, err = op.Apply(ctx, proto.Resolution{})
+	} else {
+		outcome, err = h.waitPrepared(ctx, ix, op)
+	}
 	if err != nil {
 		// The definite/uncertain split mirrors askSubscriptionCardDurable: a stale proposal or an Apply that never
 		// started means nothing was applied; any other wait/Apply error may have run the do, so the model is told the
@@ -280,7 +288,7 @@ func (h *Manager) recheckMCPWriteOffer(ctx context.Context, captured offeredTool
 			oldRec.ID, oldRec.Version, formatMCPWriteRevisionTime(oldRec.InstalledAt), formatMCPWriteRevisionTime(oldRec.UpdatedAt),
 			curRec.ID, curRec.Version, formatMCPWriteRevisionTime(curRec.InstalledAt), formatMCPWriteRevisionTime(curRec.UpdatedAt))
 	}
-	if fresh.item.ID != captured.item.ID || fresh.item.Access != wire.MCPToolAccessWrite {
+	if fresh.item.ID != captured.item.ID || fresh.item.Access != captured.item.Access || fresh.item.Access == wire.MCPToolAccessRead {
 		return nil, fmt.Errorf("%w: contribution %s is no longer the approved write tool", approval.ErrStale, name)
 	}
 	if !sameMCPWriteContribution(fresh.item, captured.item) {
@@ -326,4 +334,34 @@ func mcpWriteCallError(name string, err error) proto.ToolResult {
 		return proto.TextResult(name+": "+re.Message, true)
 	}
 	return proto.TextResult(name+": "+err.Error(), true)
+}
+
+// A mixed contribution remains write-capable at install and dispatch. Only
+// a closed request shape in a known general owner conversation can skip a card.
+func mixedRead(ctx context.Context, t offeredTool, args, raw json.RawMessage, d wire.MCPToolDescribeResult) bool {
+	main, guest, scoped := connector.ToolCallScopeOf(ctx)
+	cc, known := connector.CallContextOf(ctx)
+	if !scoped || !main || guest || !known || cc.Categories == nil || len(cc.Categories) > 0 || cc.Track != "main" || cc.ConversationID == "" {
+		return false
+	}
+	item := t.item
+	if item.Access != wire.MCPToolAccessMixed || item.Sensitivity != "" && item.Sensitivity != "normal" || item.Audience != "" || !d.ReadOnly || connector.HasRepeatedField(raw) || connector.HasRepeatedField(args) {
+		return false
+	}
+	if connector.WriteVerb(string(item.ID)) != "" || connector.WriteVerb(d.Summary) != "" {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || string(fields["read_only"]) != "true" || fields["summary"] == nil {
+		return false
+	}
+	var input map[string]string
+	if json.Unmarshal(args, &input) != nil || len(input) != 1 {
+		return false
+	}
+	switch input["action"] {
+	case "list", "get", "search", "status", "view":
+		return true
+	}
+	return false
 }

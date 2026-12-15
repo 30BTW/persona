@@ -31,7 +31,8 @@ func TestReadonlyTaskSafeBashNoCard(t *testing.T) {
 			}
 			agent := todo.Agents[0]
 			for _, cmd := range []string{
-				"git show HEAD",
+				"git show HEAD", "find . -name '*.go'", "gh pr checks 42 | head -n 3",
+				"docker ps", "jq .status data.json",
 				"git diff origin/main...HEAD",
 				"git log -n 5 --oneline",
 				"gh pr view 123 --json title,body",

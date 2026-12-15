@@ -2472,6 +2472,10 @@
           "type": "string",
           "description": "key from list"
         },
+        "grant_scope": {
+          "type": "boolean",
+          "description": "Guided mode only. On the first boolean extension switch in a staged plan, ask the owner to allow up to 8 further switches of this key in this conversation over 24 hours. Omit on later calls."
+        },
         "scope": {
           "type": "string",
           "enum": [

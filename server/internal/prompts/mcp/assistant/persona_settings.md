@@ -13,6 +13,10 @@
       "type": "string",
       "description": "key from list"
     },
+    "grant_scope": {
+      "type": "boolean",
+      "description": "{{if eq .Lang "ja"}}ガイドモード専用。段階的な計画で初めて拡張機能をオン・オフするとき、この会話で同じ設定を 24 時間以内にさらに 8 回まで切り替える許可を求めます。以降は省略します。{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}仅限引导模式。分阶段方案首次切换扩展开关时，请求用户允许此对话在 24 小时内再切换同一开关最多 8 次。后续调用请省略。{{else}}Guided mode only. On the first boolean extension switch in a staged plan, ask the owner to allow up to 8 further switches of this key in this conversation over 24 hours. Omit on later calls.{{end}}"
+    },
     "scope": {
       "type": "string",
       "enum": ["device"],

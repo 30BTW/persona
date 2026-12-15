@@ -2472,6 +2472,10 @@
           "type": "string",
           "description": "key from list"
         },
+        "grant_scope": {
+          "type": "boolean",
+          "description": "ガイドモード専用。段階的な計画で初めて拡張機能をオン・オフするとき、この会話で同じ設定を 24 時間以内にさらに 8 回まで切り替える許可を求めます。以降は省略します。"
+        },
         "scope": {
           "type": "string",
           "enum": [

@@ -26,26 +26,20 @@ func TestInfoTagExitBudgetResolution(t *testing.T) {
 
 	f := newFakeHub()
 	s := &Service{hub: f}
-	if got := s.infoTagExitBudget(ctx); got != defaultInfoTagExitTimeout {
-		t.Fatalf("unset hello budget = %s, want default %s", got, defaultInfoTagExitTimeout)
-	}
-
-	f.setHello(func(h *Hello) { h.Assistant.InfoTagExitTimeoutSeconds = ptr(12) })
-	if got := s.infoTagExitBudget(ctx); got != 12*time.Second {
-		t.Fatalf("hello override budget = %s, want 12s", got)
-	}
-
-	for _, secs := range []int{0, -1, ownconfig.InfoTagExitTimeoutMinSeconds - 1, ownconfig.InfoTagExitTimeoutMaxSeconds + 1} {
-		f.setHello(func(h *Hello) { h.Assistant.InfoTagExitTimeoutSeconds = ptr(secs) })
-		if got := s.infoTagExitBudget(ctx); got != defaultInfoTagExitTimeout {
-			t.Fatalf("out-of-range hello value %d resolved to %s, want default %s", secs, got, defaultInfoTagExitTimeout)
+	const maxSeconds = ownconfig.InfoTagExitTimeoutMaxSeconds
+	for _, tc := range []struct {
+		seconds *int
+		want    time.Duration
+	}{
+		{nil, defaultInfoTagExitTimeout}, {ptr(12), 12 * time.Second},
+		{ptr(0), defaultInfoTagExitTimeout}, {ptr(-1), defaultInfoTagExitTimeout},
+		{ptr(ownconfig.InfoTagExitTimeoutMinSeconds - 1), defaultInfoTagExitTimeout},
+		{ptr(maxSeconds + 1), defaultInfoTagExitTimeout}, {ptr(maxSeconds), time.Duration(maxSeconds) * time.Second},
+	} {
+		f.setHello(func(h *Hello) { h.Assistant.InfoTagExitTimeoutSeconds = tc.seconds })
+		if got := s.infoTagExitBudget(ctx); got != tc.want {
+			t.Fatalf("budget = %s, want %s", got, tc.want)
 		}
-	}
-
-	// A valid boundary value is honoured.
-	f.setHello(func(h *Hello) { h.Assistant.InfoTagExitTimeoutSeconds = ptr(ownconfig.InfoTagExitTimeoutMaxSeconds) })
-	if got := s.infoTagExitBudget(ctx); got != time.Duration(ownconfig.InfoTagExitTimeoutMaxSeconds)*time.Second {
-		t.Fatalf("max boundary budget = %s", got)
 	}
 }
 
@@ -61,11 +55,6 @@ func TestDefaultInfoTagExitTimeoutStaysThreeSeconds(t *testing.T) {
 	}
 }
 
-type infoTagTimeoutProbe struct{ timedOut bool }
-
-func (p *infoTagTimeoutProbe) VisitTagged()   { p.timedOut = false }
-func (p *infoTagTimeoutProbe) VisitTimedOut() { p.timedOut = true }
-
 // A slow fake model: a compressed package budget times out, while the hello's manager.json override extends the
 // budget enough for the same call to tag successfully. This pins the config wiring end to end.
 func TestInfoTagExitBudgetConfigChangesOutcome(t *testing.T) {
@@ -73,32 +62,24 @@ func TestInfoTagExitBudgetConfigChangesOutcome(t *testing.T) {
 	t.Cleanup(func() { infoTagExitTimeout = orig })
 	infoTagExitTimeout = 80 * time.Millisecond
 
-	t.Run("compressed default times out", func(t *testing.T) {
-		s, f, _ := infoUseService(t)
-		f.mu.Lock()
-		f.infoTagModelDelay = 250 * time.Millisecond
-		f.mu.Unlock()
-		_, tag := s.exitUseTagged(context.Background(), "unique slow text alpha", "qa-plain-1", "qa-plain")
-		p := &infoTagTimeoutProbe{}
-		tag.Accept(p)
-		if !p.timedOut {
-			t.Fatal("the 80ms budget should time out against a 250ms model")
-		}
-	})
-
-	t.Run("hello override lets it complete", func(t *testing.T) {
-		s, f, _ := infoUseService(t)
-		f.mu.Lock()
-		f.infoTagModelDelay = 250 * time.Millisecond
-		f.mu.Unlock()
-		f.setHello(func(h *Hello) { h.Assistant.InfoTagExitTimeoutSeconds = ptr(1) })
-		_, tag := s.exitUseTagged(context.Background(), "unique slow text beta", "qa-plain-1", "qa-plain")
-		p := &infoTagTimeoutProbe{}
-		tag.Accept(p)
-		if p.timedOut {
-			t.Fatal("the 1s hello budget should let the 250ms model answer")
-		}
-	})
+	for _, tc := range []struct {
+		name    string
+		seconds *int
+		want    privacy.Tag
+	}{
+		{"compressed default times out", nil, privacy.TagTimedOut()},
+		{"hello override lets it complete", ptr(1), privacy.TagTagged()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, _ := infoUseService(t)
+			f.mu.Lock()
+			f.infoTagModelDelay = 250 * time.Millisecond
+			f.hello.Assistant.InfoTagExitTimeoutSeconds = tc.seconds
+			f.mu.Unlock()
+			_, tag := s.exitUseTagged(t.Context(), tc.name, "qa-plain-1", "qa-plain")
+			if tag != tc.want {
+				t.Fatalf("tag = %v, want %v", tag, tc.want)
+			}
+		})
+	}
 }
-
-var _ privacy.TagVisitor = (*infoTagTimeoutProbe)(nil)

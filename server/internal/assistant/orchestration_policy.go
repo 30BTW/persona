@@ -244,7 +244,16 @@ func (s *Service) isPrivacySpaceOutbound(ctx context.Context, ix proto.Interacti
 	return s.ixPolicy(ctx, ix).ConfirmOutbound || s.sessionSpacePolicyBlocked(ctx, ix.MachineID, ix.SessionID)
 }
 
-func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix *proto.Interaction, op approvalops.Operation) (approvalops.Outcome, bool, error) {
+func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix *proto.Interaction, operation *approvalops.Operation) (approvalops.Outcome, bool, error) {
+	if operation.ScopedSwitch != nil && !s.autonomousOrchestration(ctx) {
+		return s.autonomyEngine().PrepareSwitch(ctx, s.store(), *ix, operation, func(ctx context.Context) (autonomy.TrustDecision, string, bool) {
+			caller := s.autonomousCaller(ctx, ix.MachineID, ix.SessionID)
+			valid := !s.isPrivacySpaceOutbound(ctx, *ix) && s.ensureTodosLoaded(ctx) == nil
+			t, open := s.openTodoOfAgent(ix.MachineID, ix.SessionID)
+			return caller, t.ID, valid && (!open || !s.todoPolicyBlocked(ctx, ix.MachineID, t))
+		})
+	}
+	op := *operation
 	caller := s.autonomousCaller(ctx, ix.MachineID, ix.SessionID)
 	gate := autonomy.EvaluatePreparedCard(caller, *ix, func() bool { return s.isPrivacySpaceOutbound(ctx, *ix) }, func(cmd string) string { r, _ := classifyParkWatchCommand(cmd); return r }, op)
 	if !gate.Allowed() {
@@ -265,33 +274,13 @@ func (s *Service) tryAutonomousAgentCard(ctx context.Context, ix proto.Interacti
 	return autonomy.ExecuteAgentCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return confirmsOutbound || s.isPrivacySpaceOutbound(ctx, ix) })
 }
 
-type autonomyPlanAudit struct {
-	caller autonomy.TrustDecision
-	gate   autonomy.GateDecision
-}
-
-func (s *Service) tryAutonomousPhoneWrite(ctx context.Context, machine, session, name string, args json.RawMessage) (*autonomyPlanAudit, bool) {
+func (s *Service) tryAutonomousPhoneWrite(ctx context.Context, machine, session, name string, args json.RawMessage) (*autonomy.AuditInput, bool) {
 	if !autonomy.IsPhoneWriteTool(name) || s.isRoom(session) {
 		return nil, false
 	}
-	caller := s.autonomousCaller(ctx, machine, session)
-	if gate := autonomy.EvaluatePhoneWrite(caller, name, args, func() bool {
+	return autonomy.PhoneAudit(s.autonomousCaller(ctx, machine, session), name, args, func() bool {
 		return s.selfPolicy(ctx, session).ConfirmOutbound || s.sessionSpacePolicyBlocked(ctx, machine, session)
-	}); gate.Allowed() {
-		return &autonomyPlanAudit{caller: caller, gate: gate}, true
-	}
-	return nil, false
-}
-
-func (s *Service) recordAutonomousPhoneWrite(ctx context.Context, audit *autonomyPlanAudit, name string, isErr bool) {
-	if audit == nil || s.store() == nil {
-		return
-	}
-	sum, before, after := autonomy.RedactedAuditSummary(audit.gate.ActionKind(), name, audit.gate.Target())
-	if isErr {
-		after = "phone_error (payload redacted)"
-	}
-	_, _ = s.autonomyEngine().Record(ctx, s.store(), autonomy.NewAuditInput(audit.caller, audit.gate.ActionKind(), name, audit.gate.Target(), sum).WithBeforeAfter(before, after))
+	})
 }
 
 func (s *Service) trackAutonomyTurnSource(device string, p map[string]any, source *proto.MessageSource) {
@@ -316,16 +305,7 @@ func (s *Service) clearAutonomyExternalTurn(machine, session string) {
 }
 
 func (s *Service) tryAutonomousTaskPlan(ctx context.Context, machine, session string, outbound bool, step string, p *TaskPlan, eligible bool) bool {
-	caller := s.autonomousCaller(ctx, machine, session)
-	if !eligible && !caller.Allowed() {
-		return false
-	}
-	gate := autonomy.EvaluateTaskPlan(caller, outbound, step, slices.ContainsFunc(p.Tasks, func(t PlanTask) bool { return t.RequestGate != "" }))
-	if !gate.Allowed() {
-		return false
-	}
-	_, err := s.autonomyEngine().Record(ctx, s.store(), autonomy.NewAuditInput(caller, gate.ActionKind(), "task_plan", p.ID, fmt.Sprintf("Authorize %d tasks", len(p.Tasks))))
-	return err == nil
+	return s.autonomyEngine().RecordPlan(ctx, s.store(), s.autonomousCaller(ctx, machine, session), outbound, step, eligible, p.ID, len(p.Tasks), slices.ContainsFunc(p.Tasks, func(t PlanTask) bool { return t.RequestGate != "" }))
 }
 
 func (s *Service) tryAutonomousParkWatch(ctx context.Context, ask parkWatchAsk, w *parkWatch) bool {

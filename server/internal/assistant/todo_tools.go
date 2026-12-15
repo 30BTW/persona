@@ -557,7 +557,11 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		}
 		row.Origin = s.settings(ctx).Main
 	} else {
-		if ok, outcome, err := s.confirmOutbound(ctx, machine, self, "todo_create", "", title, args); err != nil || !ok {
+		target := ""
+		if aud == "" && plan.DirectionID == nil && (plan.ConversationID == nil || *plan.ConversationID == self) {
+			target = machine
+		}
+		if ok, outcome, err := s.confirmOutboundTo(ctx, machine, self, target, "", false, "todo_create", "", title, args); err != nil || !ok {
 			return todoNotAllowed(outcome, err)
 		}
 		leader = s.supervisionRoleOf(ctx, self).IsLeader()

@@ -22,6 +22,10 @@
         "type": "string",
         "description": "key from list"
       },
+      "grant_scope": {
+        "type": "boolean",
+        "description": "仅限引导模式。分阶段方案首次切换扩展开关时，请求用户允许此对话在 24 小时内再切换同一开关最多 8 次。后续调用请省略。"
+      },
       "scope": {
         "type": "string",
         "enum": [

@@ -55,6 +55,7 @@ type larkCall struct {
 	Risk string   // lark-cli's own risk level for a "CLI" call: read | write | high-risk-write ("" unknown, larkCLIMissing)
 	Args []string // lark-cli's arguments, for the phone card
 
+	localQuery        bool // a literal status query, never a proxy request
 	downloadLocal     bool // the message resource shortcut and its inputs describe a local file save
 	fileBody          bool // an @file body input whose content can change between check time and send time (#8413)
 	fileBodyTruncated bool // true only when readBodyFileMeta actually clipped @file past 4000 runes
@@ -180,6 +181,11 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		return larkCheckOutcome{decision: "deny", reason: i18n.T(i18n.From(ctx), "node-larkgate.refresh_unavailable")}, nil
 	}
 	g, write, knownGateWrite := gateWriteDepth(cfg.Gates, analysisCommand, 0)
+	// A local CLI query has no proxy backstop. In isolated sessions and
+	// opaque pipelines retain the original unknown-command approval path.
+	if (confirmWrites || origin == originInbox || v.other || v.unsure || v.dynamic || v.unparsed || v.unknown) && slices.ContainsFunc(v.calls, func(c larkCall) bool { return c.localQuery }) {
+		v.other, v.unknown = true, true
+	}
 	// Custom allow rules are strictly a static safe allowlist: any dynamic/unknown/unparsed/unsure command,
 	// untrusted executable-environment override (PATH/LD_*/DYLD_*), plan mode, or command touching a gated
 	// connector is ineligible (skipped so later deny/confirm rules still run).

@@ -1416,8 +1416,8 @@
     },
     "MCPToolAccess": {
       "type": "string",
-      "enum": ["read", "write"],
-      "description": "What an assistant tool does: read only reads; write acts on the user's behalf (sends, changes, deletes)."
+      "enum": ["read", "write", "mixed"],
+      "description": "What an assistant tool does: mixed follows write consent and can attest individual read requests; read only reads; write acts on the user's behalf (sends, changes, deletes)."
     },
     "MCPToolSensitivity": {
       "type": "string",
