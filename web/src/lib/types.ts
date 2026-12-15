@@ -7,7 +7,6 @@ import type { SessionClearSupport } from "./session-clear-support-wire";
 import type { UsageCard } from "./tokens";
 import type { RuleSuggestion } from "./rule-suggestion";
 import type { VoiceLintReport } from "./voice-lint-wire";
-import type { CollaborationRoleConfig } from "./role-pipeline";
 // The hub's wire types (docs/protocol/protocol.md). Only the fields the web client reads.
 
 /** Frozen Session.state and the host-state filters on older paging endpoints. */
@@ -1647,8 +1646,6 @@ export interface AssistantInfo extends TodoReadMetadata {
   timeline_highlights?: boolean;
   /** Experimental collaboration roles and compact handoffs (#26447); off by default and absent from older managers. */
   collaboration_roles?: boolean;
-  /** The owner's saved collaboration role definitions (Settings › Models); defaults fill the rest. */
-  collaboration_role_catalog?: CollaborationRoleConfig[];
   /** Atomic workspace + conversation rewind from a turn checkpoint Labs toggle; off by default and absent from older hubs. */
   workspace_checkpoint_rewind?: boolean;
   /** Covered-by task relation (#31238); off by default and absent from older hubs. */

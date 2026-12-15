@@ -94,12 +94,19 @@ export interface CollaborationRole {
   kind: RoleStageKind;
   capability: RoleStageKind;
   default_kind: RoleStageKind;
+  /** The live role's real launcher, runtime, channel, model and effort, projected from /model-roles. */
+  launcher?: string;
   runtime: string;
+  channel?: string;
   model?: string;
+  effort?: string;
   delegation_mode?: string;
   readonly: boolean;
   worktree: boolean;
   default_contract: RoleStageContract;
+  pipeline_kind?: RoleStageKind;
+  pipeline_worktree?: boolean;
+  pipeline_contract?: RoleStageContract;
   custom?: boolean;
 }
 
@@ -154,53 +161,10 @@ export async function cancelRolePipeline(todoId: string, manager?: string): Prom
   return res.pipeline;
 }
 
-export interface CollaborationRoleConfig {
-  role: string;
-  name: string;
-  purpose: string;
-  avoid?: string;
-  kind?: RoleStageKind;
-  capability?: RoleStageKind;
-  runtime?: string;
-  model?: string;
-  delegation_mode?: string;
-  readonly?: boolean;
-  worktree?: boolean;
-  default_contract?: RoleStageContract;
-}
-
+/** The pipeline's read-only role projection: the live /model-roles worker roles. */
 export async function readCollaborationRoles(manager?: string, signal?: AbortSignal): Promise<CollaborationRole[]> {
   const res = await api<{ roles: CollaborationRole[] }>("/assistant/collaboration-roles", { headers: headers(manager), signal });
   return res.roles ?? [];
-}
-
-/** Replace the owner's configured role definitions; the defaults and this catalog resolve into the stage catalog. */
-export async function writeCollaborationRoles(manager: string | undefined, roles: CollaborationRoleConfig[]): Promise<CollaborationRole[]> {
-  const res = await api<{ roles: CollaborationRole[] }>("/assistant/collaboration-roles", {
-    method: "PUT", headers: headers(manager), json: { roles },
-  });
-  return res.roles ?? [];
-}
-
-/** The default Bug Fix pipeline: read-only investigation → isolated implementation → exact-commit review. */
-export function defaultBugFixPipeline(): RolePipelineStage[] {
-  return [
-    {
-      id: "investigate", kind: "investigate", role: "@codeinsight", runtime: "claude", readonly: true,
-      prompt: "Find the failing path, the smallest safe fix and the tests that prove it. Hand on your findings as an artifact.",
-      contract: { artifact: true },
-    },
-    {
-      id: "implement", kind: "implement", role: "@dev", runtime: "claude", worktree: true,
-      prompt: "Implement the fix in this task's isolated worktree, add the regression test, and commit it. Report the full commit SHA.",
-      contract: { commit: true },
-    },
-    {
-      id: "review", kind: "review", role: "@review", runtime: "claude",
-      prompt: "Review exactly the reported commit: correctness, regressions, tests and scope. Pass it, or list every blocking problem and send it back.",
-      contract: { commit: true, verdict: true },
-    },
-  ];
 }
 
 export function shortHead(head?: string): string {

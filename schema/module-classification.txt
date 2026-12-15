@@ -401,6 +401,7 @@ go server/internal/assistant/requestrole core
 go server/internal/assistant/reviewgate core
 go server/internal/assistant/reviews core
 go server/internal/assistant/reworkescalation core
+go server/internal/assistant/rolepipeline core
 go server/internal/assistant/routinecheck core
 go server/internal/assistant/rulebooks core
 go server/internal/assistant/runtimebusy core

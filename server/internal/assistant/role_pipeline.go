@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -55,146 +58,27 @@ type rolePipelineStore interface {
 	DeleteTodoRolePipeline(ctx context.Context, todoID string) error
 }
 
-// collaborationRoles is the resolved role catalog the apps show (Settings › Models › Collaboration roles). The names
-// are generic collaboration roles; a runtime is the standard agent it starts on.
-// defaultCollaborationRoles are the generic roles a new assistant starts with. A configured catalog overrides their
-// metadata and may add any number of custom @roles.
-func defaultCollaborationRoles() []assistantwire.CollaborationRole {
-	return []assistantwire.CollaborationRole{
-		{Role: "@codeinsight", Name: "Code Insight", Purpose: "Read-only investigation that hands on an artifact.", Kind: assistantwire.RoleStageInvestigate,
-			Capability: assistantwire.RoleStageInvestigate, DefaultKind: assistantwire.RoleStageInvestigate, Runtime: "claude", ReadOnly: true,
-			DefaultContract: assistantwire.RolePipelineStageContract{Artifact: true}},
-		{Role: "@dev", Name: "Developer", Purpose: "Implements the change in an isolated worktree.", Kind: assistantwire.RoleStageImplement,
-			Capability: assistantwire.RoleStageImplement, DefaultKind: assistantwire.RoleStageImplement, Runtime: "claude", Worktree: true,
-			DefaultContract: assistantwire.RolePipelineStageContract{Commit: true}},
-		{Role: "@fast", Name: "Fast Fixer", Purpose: "Small, well-scoped changes on the faster runtime.", Kind: assistantwire.RoleStageImplement,
-			Capability: assistantwire.RoleStageImplement, DefaultKind: assistantwire.RoleStageImplement, Runtime: "codex", Worktree: true,
-			DefaultContract: assistantwire.RolePipelineStageContract{Commit: true}},
-		{Role: "@review", Name: "Reviewer", Purpose: "Checks the exact commit and passes it or sends it back.", Kind: assistantwire.RoleStageReview,
-			Capability: assistantwire.RoleStageReview, DefaultKind: assistantwire.RoleStageReview, Runtime: "claude", ReadOnly: true,
-			DefaultContract: assistantwire.RolePipelineStageContract{Commit: true, Verdict: true}},
-	}
-}
-
-func roleStageKind(kind string) bool {
-	switch kind {
-	case assistantwire.RoleStageInvestigate, assistantwire.RoleStageDesign, assistantwire.RoleStageImplement,
-		assistantwire.RoleStageVerify, assistantwire.RoleStageReview, assistantwire.RoleStageCustom:
-		return true
-	}
-	return false
-}
-
-// roleContractForKind is the contract a stage of this kind keeps unless its role or the request names another.
-func roleContractForKind(kind string) assistantwire.RolePipelineStageContract {
-	switch kind {
-	case assistantwire.RoleStageInvestigate, assistantwire.RoleStageDesign:
-		return assistantwire.RolePipelineStageContract{Artifact: true}
-	case assistantwire.RoleStageImplement:
-		return assistantwire.RolePipelineStageContract{Commit: true}
-	case assistantwire.RoleStageVerify:
-		return assistantwire.RolePipelineStageContract{Commit: true, Verdict: true}
-	case assistantwire.RoleStageReview:
-		return assistantwire.RolePipelineStageContract{Commit: true, Verdict: true}
-	default:
-		return assistantwire.RolePipelineStageContract{Summary: true}
-	}
-}
-
-func contractIsZero(c assistantwire.RolePipelineStageContract) bool {
-	return !c.Commit && !c.Artifact && !c.Verdict && !c.Summary
-}
-
-// collaborationRoles resolves the generic roles and the owner's configured catalog. A configured role with the same
-// slug overrides the generic one; another slug is appended as a custom role. A readonly role never advertises worktree
-// support.
+// collaborationRoles projects the live worker roles of /model-roles into the stage catalog the apps read
+// (Settings › Models › Collaboration roles). Those model roles are the one source: display name, the read-only
+// contract, the real launcher/runtime/channel/model/effort, the ordered candidates and the role's own pipeline
+// defaults all come from there. System roles such as @supervise are not dispatchable and are left out. A worker role
+// that states no pipeline metadata takes the defaults of its handle (rolepipeline.FromTier), so a new hub needs no
+// second catalog.
 func (s *Service) collaborationRoles(ctx context.Context) []assistantwire.CollaborationRole {
-	base := defaultCollaborationRoles()
-	var configs []assistantwire.CollaborationRoleConfig
-	if v, ok := s.settingsLastGood(ctx); ok {
-		configs = v.CollaborationRoleCatalog
+	if !s.collaborationRolesEnabled(ctx) {
+		return nil
 	}
-	if len(configs) == 0 {
-		return base
+	profile, err := s.models().RoleSnapshot(ctx)
+	if err != nil || profile == nil {
+		return nil
 	}
-	bySlug := make(map[string]int, len(base)+len(configs))
-	out := make([]assistantwire.CollaborationRole, 0, len(base)+len(configs))
-	for _, r := range base {
-		bySlug[strings.ToLower(string(r.Role))] = len(out)
-		out = append(out, r)
-	}
-	for _, cfg := range configs {
-		slug := strings.ToLower(strings.TrimSpace(string(cfg.Role)))
-		if !roleSlug.MatchString(slug) {
-			continue
-		}
-		if slug == "@codeinsight" || slug == "@dev" || slug == "@fast" || slug == "@review" {
-			cfg.Role = assistantwire.CollaborationRoleSlug(slug)
-		}
-		idx, exists := bySlug[slug]
-		var r assistantwire.CollaborationRole
-		if exists {
-			r = out[idx]
-		} else {
-			r = assistantwire.CollaborationRole{Role: assistantwire.CollaborationRoleSlug(slug), Kind: assistantwire.RoleStageCustom, Capability: assistantwire.RoleStageCustom,
-				DefaultKind: assistantwire.RoleStageCustom, Runtime: "claude", Custom: true}
-		}
-		if n := strings.TrimSpace(cfg.Name); n != "" {
-			r.Name = n
-		}
-		if p := strings.TrimSpace(cfg.Purpose); p != "" {
-			r.Purpose = p
-		}
-		if a := strings.TrimSpace(cfg.Avoid); a != "" {
-			r.Avoid = a
-		}
-		kind := strings.TrimSpace(string(cfg.Kind))
-		if kind == "" {
-			kind = strings.TrimSpace(cfg.Capability)
-		}
-		if roleStageKind(kind) {
-			r.Kind, r.Capability, r.DefaultKind = assistantwire.RolePipelineStageKind(kind), kind, assistantwire.RolePipelineStageKind(kind)
-		}
-		if rt := strings.TrimSpace(cfg.Runtime); rt != "" {
-			r.Runtime = rt
-		}
-		if m := strings.TrimSpace(cfg.Model); m != "" {
-			r.Model = m
-		}
-		if d := strings.TrimSpace(cfg.DelegationMode); d != "" {
-			r.DelegationMode = d
-		}
-		if cfg.ReadOnly != nil {
-			r.ReadOnly = bool(*cfg.ReadOnly)
-		}
-		if cfg.Worktree != nil {
-			r.Worktree = bool(*cfg.Worktree)
-		}
-		if cfg.DefaultContract != nil {
-			r.DefaultContract = *cfg.DefaultContract
-		} else if contractIsZero(r.DefaultContract) {
-			r.DefaultContract = roleContractForKind(string(r.Kind))
-		}
-		if r.ReadOnly || r.Kind == assistantwire.RoleStageReview || r.Kind == assistantwire.RoleStageVerify {
-			r.ReadOnly, r.Worktree = true, false
-		}
-		if exists {
-			out[idx] = r
-		} else {
-			bySlug[slug] = len(out)
-			out = append(out, r)
+	out := make([]assistantwire.CollaborationRole, 0, len(profile.Tiers))
+	for _, id := range rolepipeline.Order(profile.Tiers) {
+		if id != models.SuperviseRole {
+			out = append(out, rolepipeline.FromTier(id, profile.Tiers[id]))
 		}
 	}
 	return out
-}
-
-func collaborationRoleFor(roles []assistantwire.CollaborationRole, role string) (assistantwire.CollaborationRole, bool) {
-	for _, r := range roles {
-		if strings.EqualFold(string(r.Role), role) {
-			return r, true
-		}
-	}
-	return assistantwire.CollaborationRole{}, false
 }
 
 var roleSlug = lazyre.New(`^@[a-z][a-z0-9-]{0,31}$`)
@@ -205,67 +89,6 @@ func (s *Service) rolePipelineOn(ctx context.Context) bool {
 	return v.CollaborationRoles != nil && *v.CollaborationRoles
 }
 
-// defaultRoleStageTemplate is the three-stage bug-fix pipeline a plan asks for when it enables a pipeline without
-// naming its stages. The prompts are the agent-facing instructions of each stage.
-func defaultRoleStageTemplate() []assistantwire.RolePipelineStage {
-	return []assistantwire.RolePipelineStage{
-		{ID: "investigate", Kind: assistantwire.RoleStageInvestigate, Role: "@codeinsight", Runtime: "claude",
-			Prompt:   "Find the failing path, the smallest safe fix and the tests that prove it. Hand on your findings as an artifact.",
-			Contract: assistantwire.RolePipelineStageContract{Artifact: true}},
-		{ID: "implement", Kind: assistantwire.RoleStageImplement, Role: "@dev", Runtime: "claude",
-			Prompt:   "Implement the fix in this task's isolated worktree, add the regression test, and commit it. Report the full commit SHA.",
-			Contract: assistantwire.RolePipelineStageContract{Commit: true}},
-		{ID: "review", Kind: assistantwire.RoleStageReview, Role: "@review", Runtime: "claude",
-			Prompt:   "Review exactly the reported commit: correctness, regressions, tests and scope. Pass it, or list every blocking problem and send it back.",
-			Contract: assistantwire.RolePipelineStageContract{Commit: true, Verdict: true}},
-	}
-}
-
-// defaultRoleStageTemplateFor picks the default bug-fix stages from the configured roles: the generic three when
-// they exist, else the best available readonly, writing and verdict roles.
-func defaultRoleStageTemplateFor(roles []assistantwire.CollaborationRole) []assistantwire.RolePipelineStage {
-	if has := func(slug string) bool { _, ok := collaborationRoleFor(roles, slug); return ok }; has("@codeinsight") && has("@dev") && has("@review") {
-		return defaultRoleStageTemplate()
-	}
-	var read, write, check *assistantwire.CollaborationRole
-	for i := range roles {
-		r := &roles[i]
-		switch {
-		case read == nil && r.ReadOnly && r.DefaultContract.Verdict == false:
-			read = r
-		case write == nil && !r.ReadOnly:
-			write = r
-		case check == nil && r.DefaultContract.Verdict:
-			check = r
-		}
-	}
-	out := make([]assistantwire.RolePipelineStage, 0, 3)
-	add := func(r *assistantwire.CollaborationRole, kind assistantwire.RolePipelineStageKind, prompt string) {
-		if r == nil {
-			return
-		}
-		contract := r.DefaultContract
-		if contractIsZero(contract) {
-			contract = roleContractForKind(string(kind))
-		}
-		out = append(out, assistantwire.RolePipelineStage{ID: assistantwire.RolePipelineStageID(r.Role), Kind: kind, Role: r.Role, Runtime: r.Runtime, Model: r.Model,
-			ReadOnly: r.ReadOnly, Worktree: r.Worktree && !r.ReadOnly, Prompt: prompt, Contract: contract})
-	}
-	if read != nil {
-		add(read, read.Kind, "Investigate the task read-only and hand on the findings as an artifact.")
-	}
-	if write != nil && (read == nil || write.Role != read.Role) {
-		add(write, assistantwire.RoleStageImplement, "Implement the change, prove it with the tests, and commit it.")
-	}
-	if check != nil && (read == nil || check.Role != read.Role) && (write == nil || check.Role != write.Role) {
-		add(check, check.Kind, "Check the exact produced work and pass it or send it back with findings.")
-	}
-	if len(out) == 0 {
-		return defaultRoleStageTemplate()
-	}
-	return out
-}
-
 // rolePipelineStartRequest turns a planned task's spec into the pipeline creation request. False keeps the ordinary
 // single-agent start (no spec, or enabled false).
 func rolePipelineStartRequest(spec *assistantwire.RolePipelinePlanSpec, roles []assistantwire.CollaborationRole) (assistantwire.RolePipelineStartRequest, bool) {
@@ -274,7 +97,7 @@ func rolePipelineStartRequest(spec *assistantwire.RolePipelinePlanSpec, roles []
 	}
 	stages := spec.Stages
 	if len(stages) == 0 {
-		stages = defaultRoleStageTemplateFor(roles)
+		stages = rolepipeline.DefaultStages(roles)
 	}
 	return assistantwire.RolePipelineStartRequest{Stages: stages, MaxReworkRounds: spec.MaxReworkRounds}, true
 }
@@ -308,7 +131,7 @@ func normalizeRolePipeline(todoID string, title string, in assistantwire.RolePip
 		if !roleSlug.MatchString(string(st.Role)) {
 			return nil, fmt.Errorf("%w: stage %d needs a role such as @dev", errRolePipelineInvalid, pos)
 		}
-		role, known := collaborationRoleFor(roles, string(st.Role))
+		role, known := rolepipeline.Find(roles, string(st.Role))
 		if !known {
 			return nil, fmt.Errorf("%w: stage %d role %s is not in the configured collaboration roles", errRolePipelineInvalid, pos, st.Role)
 		}
@@ -322,7 +145,7 @@ func normalizeRolePipeline(todoID string, title string, in assistantwire.RolePip
 		if kind == "" {
 			kind = assistantwire.RoleStageCustom
 		}
-		if !roleStageKind(kind) {
+		if !rolepipeline.ValidKind(kind) {
 			return nil, fmt.Errorf("%w: stage %d kind must be investigate, design, implement, verify, review or custom", errRolePipelineInvalid, pos)
 		}
 		st.Kind = assistantwire.RolePipelineStageKind(kind)
@@ -350,12 +173,15 @@ func normalizeRolePipeline(todoID string, title string, in assistantwire.RolePip
 		if len([]rune(st.Prompt)) > rolePipelinePromptMost {
 			return nil, fmt.Errorf("%w: stage %d prompt is too long", errRolePipelineInvalid, pos)
 		}
-		if contractIsZero(st.Contract) {
-			if !contractIsZero(role.DefaultContract) {
+		if rolepipeline.ContractIsZero(st.Contract) {
+			if !rolepipeline.ContractIsZero(role.DefaultContract) {
 				st.Contract = role.DefaultContract
 			} else {
-				st.Contract = roleContractForKind(kind)
+				st.Contract = rolepipeline.ContractForKind(kind)
 			}
+		}
+		if st.Launcher == "" {
+			st.Launcher = role.Launcher
 		}
 		if st.Runtime == "" {
 			st.Runtime = role.Runtime
@@ -1027,7 +853,8 @@ func (s *Service) recordRoleStageProgress(ctx context.Context, t Todo, machine, 
 }
 
 // bindRoleStageSession records the Agent a stage was started on. A second bind for the same stage/session is a no-op.
-func (s *Service) bindRoleStageSession(ctx context.Context, todoID string, stageIndex int, machineID, sessionID, agent, model, cwd string, readonly, worktree bool, now time.Time) {
+func (s *Service) bindRoleStageSession(ctx context.Context, todoID string, session assistantwire.RolePipelineStageSession, now time.Time) {
+	stageIndex, sessionID := session.StageIndex, session.SessionID
 	if sessionID == "" {
 		return
 	}
@@ -1036,14 +863,12 @@ func (s *Service) bindRoleStageSession(ctx context.Context, todoID string, stage
 		return
 	}
 	for _, prev := range p.StageSessions {
-		if prev.StageIndex == stageIndex && prev.SessionID == assistantwire.RolePipelineSessionID(sessionID) && prev.MachineID == assistantwire.RolePipelineMachineID(machineID) {
+		if prev.StageIndex == stageIndex && prev.SessionID == sessionID && prev.MachineID == session.MachineID {
 			return
 		}
 	}
-	stage := p.Stages[stageIndex]
-	p.StageSessions = append(p.StageSessions, assistantwire.RolePipelineStageSession{StageIndex: stageIndex,
-		MachineID: assistantwire.RolePipelineMachineID(machineID), SessionID: assistantwire.RolePipelineSessionID(sessionID), Agent: agent, Model: cmpOr(model, stage.Model), Cwd: cwd,
-		ReadOnly: readonly, Worktree: worktree, At: now})
+	session.Model, session.At = cmpOr(session.Model, p.Stages[stageIndex].Model), now
+	p.StageSessions = append(p.StageSessions, session)
 	if _, err := s.saveRolePipeline(ctx, p, p.Revision, now); err != nil {
 		s.logf("task %s: bind stage %d session: %v", todoID, stageIndex+1, err)
 	}
@@ -1107,26 +932,58 @@ func existingPipelineWorktree(p *assistantwire.RolePipeline, stageIndex int) str
 	return ""
 }
 
-// roleStageNeedsNewAgent compares the stage's launch requirements with the session that ran the previous stage. A
-// read-only review keeps the writable worktree it must inspect; a writable stage needs an isolated worktree when the
-// previous session only read. A runtime or model change is always incompatible.
-func roleStageNeedsNewAgent(prev assistantwire.RolePipelineStageSession, stage assistantwire.RolePipelineStage) bool {
+// roleStageLaunch is the concrete launch a stage's @role resolves to: the live model role's real launcher, runtime,
+// channel, model and effort, under the stage's read-only and worktree ceilings.
+type roleStageLaunch struct {
+	Launcher, Runtime, Channel, Model, Effort, Speed string
+	Orchestrator                                     proto.OrchestratorConfig
+	ReadOnly, Worktree                               bool
+}
+
+// stageLaunch resolves a stage's role through the live /model-roles catalog on machine, the same tier and ordered
+// candidate chain a task dispatch uses. An unknown role or a resolution failure keeps the stage's own fields, so a
+// pipeline recorded before the role changed still runs something explainable.
+func (s *Service) stageLaunch(ctx context.Context, machine string, stage assistantwire.RolePipelineStage) roleStageLaunch {
+	out := roleStageLaunch{Launcher: stage.Launcher, Runtime: stage.Runtime, Model: stage.Model, ReadOnly: stage.ReadOnly, Worktree: stage.Worktree}
+	pick, err := s.models().PickTierCandidate(ctx, string(stage.Role), models.TierFacts{Machine: machine, TaskDispatch: true})
+	if err != nil {
+		s.logf("pipeline: resolve role %s on %s: %v", stage.Role, machine, err)
+	} else {
+		tier := pick.Tier
+		out.Launcher, out.Runtime = cmp.Or(tier.Launcher, out.Launcher), cmp.Or(tier.Runtime, out.Runtime)
+		out.Channel, out.Model = cmp.Or(tier.Channel, out.Channel), cmp.Or(tier.Model, out.Model)
+		out.Effort, out.Speed = cmp.Or(tier.Effort, out.Effort), tier.Speed
+		out.Orchestrator = tier.Orchestrator
+		out.ReadOnly = out.ReadOnly || tier.Readonly
+	}
+	if out.ReadOnly || stage.Kind == assistantwire.RoleStageReview || stage.Kind == assistantwire.RoleStageVerify {
+		out.Worktree = false
+	}
+	return out
+}
+
+// roleStageNeedsNewAgent compares the resolved launch with the session that ran the previous stage. A read-only
+// review keeps the writable worktree it must inspect; a writable stage needs an isolated worktree when the previous
+// session only read. Another launcher, runtime, model, effort or channel is always incompatible.
+func roleStageNeedsNewAgent(prev assistantwire.RolePipelineStageSession, launch roleStageLaunch) bool {
 	if prev.SessionID == "" {
 		return false
 	}
-	if stage.Runtime != "" && prev.Agent != "" && !strings.EqualFold(stage.Runtime, prev.Agent) {
+	if launch.Runtime != "" && prev.Agent != "" && !strings.EqualFold(launch.Runtime, prev.Agent) {
 		return true
 	}
-	if stage.Model != "" && prev.Model != "" && stage.Model != prev.Model {
+	if launch.Launcher != "" && prev.Launcher != "" && launch.Launcher != prev.Launcher {
 		return true
 	}
-	if stage.ReadOnly != prev.ReadOnly {
+	for _, pair := range [][2]string{{launch.Model, prev.Model}, {launch.Effort, prev.Effort}, {launch.Channel, prev.Channel}} {
+		if pair[0] != "" && pair[1] != "" && pair[0] != pair[1] {
+			return true
+		}
+	}
+	if launch.ReadOnly != prev.ReadOnly {
 		return true
 	}
-	if stage.Worktree && !prev.Worktree {
-		return true
-	}
-	return false
+	return launch.Worktree && !prev.Worktree
 }
 
 // releaseRoleStageAgent unlinks the agent a finished stage ran on, leaving its terminal and worktree intact.
@@ -1171,7 +1028,8 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 	}
 	prev := liveRoleStageSession(p, agent)
 	stage := p.Stages[stageIndex]
-	if !roleStageNeedsNewAgent(prev, stage) {
+	launch := s.stageLaunch(ctx, string(prev.MachineID), stage)
+	if !roleStageNeedsNewAgent(prev, launch) {
 		s.sendRoleStageMessage(ctx, t, p, stageIndex)
 		return
 	}
@@ -1179,7 +1037,7 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 	if cwd == "" {
 		cwd = agent.Cwd
 	}
-	if stage.Worktree {
+	if launch.Worktree {
 		switch {
 		case prev.Worktree && prev.Cwd != "":
 			cwd = prev.Cwd
@@ -1196,13 +1054,22 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		}
 	}
 	permission := "bypassPermissions"
-	if stage.ReadOnly {
+	if launch.ReadOnly {
 		permission = "plan"
 	}
 	params := map[string]any{"cwd": cwd, "prompt": s.roleStageMessage(ctx, t, p, stageIndex), "tab_name": localTabName(t.Title),
-		"launcher": stage.Runtime, "runtime": stage.Runtime, "model": stage.Model, "permission_mode": permission}
-	if stage.ReadOnly {
+		"launcher": launch.Launcher, "runtime": launch.Runtime, "channel": launch.Channel, "model": launch.Model,
+		"effort": launch.Effort, "permission_mode": permission}
+	if launch.ReadOnly {
 		params["readonly"] = true
+	}
+	if launch.Orchestrator != (proto.OrchestratorConfig{}) {
+		params["orchestrator"] = launch.Orchestrator
+	}
+	// The node takes service_tier only from Codex; another runtime refuses the start. A fast-speed non-Codex role
+	// keeps its own native speed, as a task dispatch does (models.ApplyResolvedToParams).
+	if proto.FasterSpeed(launch.Speed) && s.models().LauncherAgent(ctx, string(prev.MachineID), launch.Launcher) == "codex" {
+		params["service_tier"] = proto.CodexServiceTier(launch.Speed)
 	}
 	var res struct {
 		Session proto.Session `json:"session"`
@@ -1214,8 +1081,10 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		s.sendRoleStageMessage(ctx, t, p, stageIndex)
 		return
 	}
-	sid, runtime := res.Session.SessionID, cmpOr(res.Session.Agent, stage.Runtime)
-	s.bindRoleStageSession(ctx, t.ID, stageIndex, string(prev.MachineID), sid, runtime, stage.Model, cwd, stage.ReadOnly, stage.Worktree, time.Now())
+	sid, runtime := res.Session.SessionID, cmpOr(res.Session.Agent, launch.Runtime)
+	s.bindRoleStageSession(ctx, t.ID, assistantwire.RolePipelineStageSession{StageIndex: stageIndex, MachineID: prev.MachineID, SessionID: assistantwire.RolePipelineSessionID(sid),
+		Agent: runtime, Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort, Channel: launch.Channel,
+		Cwd: cwd, ReadOnly: launch.ReadOnly, Worktree: launch.Worktree}, time.Now())
 	if err := s.linkTodoAgentMembership(ctx, t.ID, string(prev.MachineID), sid, t.Title, cwd, runtime, "", "role-stage", "", todoAgentLinkMode{}); err != nil {
 		s.logf("task %s: stage %d handoff link: %v", t.ID, stageIndex+1, err)
 		return
@@ -1267,7 +1136,8 @@ func (s *Service) dispatchRoleStage(ctx context.Context, t Todo, p *assistantwir
 	if stageBoundToAgent(p, agent) {
 		return
 	}
-	if live := liveRoleStageSession(p, agent); roleStageNeedsNewAgent(live, p.Stages[p.Current]) {
+	live := liveRoleStageSession(p, agent)
+	if roleStageNeedsNewAgent(live, s.stageLaunch(ctx, string(live.MachineID), p.Stages[p.Current])) {
 		go s.handoffRoleStage(context.WithoutCancel(ctx), t, p, p.Current)
 		return
 	}
@@ -1483,6 +1353,9 @@ func (s *Service) rolePipelineRoutes() {
 		ctx := r.Context()
 		apierr.WriteJSON(w, assistantwire.CollaborationRolesResponse{Roles: s.collaborationRoles(ctx)})
 	})
+	// The catalog moved to /model-roles (Settings › Models edits the live roles). This route stays for N-1 clients
+	// that still write the parallel catalog: it accepts their body (so an older card gets its usual answer) and
+	// answers the projection instead of storing a second source. Their edits are visible through the same roles.
 	s.handle(assistantwire.RouteTodoRolePipelineRoleConfig, func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change the role catalog"))
@@ -1493,51 +1366,7 @@ func (s *Service) rolePipelineRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		if len(in.Roles) > 32 {
-			apierr.Write(w, http.StatusBadRequest, errors.New("at most 32 collaboration roles"))
-			return
-		}
-		seen := make(map[string]bool, len(in.Roles))
-		for i := range in.Roles {
-			cfg := &in.Roles[i]
-			cfg.Role = assistantwire.CollaborationRoleSlug(strings.ToLower(strings.TrimSpace(string(cfg.Role))))
-			if !roleSlug.MatchString(string(cfg.Role)) {
-				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %d needs a slug such as @architect", i+1))
-				return
-			}
-			if seen[string(cfg.Role)] {
-				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %s appears twice", cfg.Role))
-				return
-			}
-			seen[string(cfg.Role)] = true
-			cfg.Name = strings.TrimSpace(cfg.Name)
-			if cfg.Name == "" {
-				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %s needs a name", cfg.Role))
-				return
-			}
-			capability := strings.TrimSpace(cfg.Capability)
-			if capability == "" {
-				capability = strings.TrimSpace(string(cfg.Kind))
-			}
-			if capability != "" && !roleStageKind(capability) {
-				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %s capability must be investigate, design, implement, verify, review or custom", cfg.Role))
-				return
-			}
-			readonly := cfg.ReadOnly != nil && bool(*cfg.ReadOnly)
-			if readonly && ((cfg.Worktree != nil && bool(*cfg.Worktree)) || capability == assistantwire.RoleStageImplement) {
-				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %s is read-only and cannot write in a worktree", cfg.Role))
-				return
-			}
-		}
-		ctx := r.Context()
-		if _, err := s.updateSettings(ctx, func(v *Settings) error {
-			v.CollaborationRoleCatalog = append([]assistantwire.CollaborationRoleConfig(nil), in.Roles...)
-			return nil
-		}); err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, err)
-			return
-		}
-		apierr.WriteJSON(w, assistantwire.CollaborationRolesResponse{Roles: s.collaborationRoles(ctx)})
+		apierr.WriteJSON(w, assistantwire.CollaborationRolesResponse{Roles: s.collaborationRoles(r.Context())})
 	})
 }
 
@@ -1567,7 +1396,7 @@ func (s *Service) hotSwapRole(ctx context.Context, todoID string, in assistantwi
 	}
 	stage := &p.Stages[idx]
 	from := stage.Role
-	role, known := collaborationRoleFor(s.collaborationRoles(ctx), string(in.Role))
+	role, known := rolepipeline.Find(s.collaborationRoles(ctx), string(in.Role))
 	if !known {
 		return nil, fmt.Errorf("%w: role %s is not in the configured collaboration roles", errRolePipelineInvalid, in.Role)
 	}
@@ -1584,22 +1413,23 @@ func (s *Service) hotSwapRole(ctx context.Context, todoID string, in assistantwi
 	if role.ReadOnly {
 		stage.ReadOnly, stage.Worktree = true, false
 	}
-	runtimeChanged := false
+	machine := ""
+	if t, ok := s.todoNow(todoID); ok {
+		if agent, working := rolePipelineAgent(t); working {
+			machine = agent.MachineID
+		}
+	}
+	launch := s.stageLaunch(ctx, machine, *stage)
+	if in.Launcher != "" {
+		launch.Launcher = in.Launcher
+	}
 	if in.Runtime != "" {
-		runtimeChanged = in.Runtime != stage.Runtime
-		stage.Runtime = in.Runtime
-	} else {
-		runtimeChanged = role.Runtime != stage.Runtime
-		stage.Runtime = role.Runtime
+		launch.Runtime = in.Runtime
 	}
 	if in.Model != "" {
-		stage.Model = in.Model
-	} else if runtimeChanged || stage.Model == "" {
-		stage.Model = role.Model
+		launch.Model = in.Model
 	}
-	if in.Launcher != "" {
-		stage.Launcher = in.Launcher
-	}
+	stage.Launcher, stage.Runtime, stage.Model = launch.Launcher, launch.Runtime, launch.Model
 	swap := assistantwire.RolePipelineHotSwap{
 		StageIndex: idx, FromRole: from, ToRole: in.Role, Runtime: stage.Runtime, Model: stage.Model,
 		Launcher: stage.Launcher, Reason: clip(strings.TrimSpace(in.Reason), 300), At: now,
@@ -1608,7 +1438,7 @@ func (s *Service) hotSwapRole(ctx context.Context, todoID string, in assistantwi
 	if t, ok := s.todoNow(todoID); ok {
 		if agent, working := rolePipelineAgent(t); working {
 			live := liveRoleStageSession(p, agent)
-			swapNeedsNew := roleStageNeedsNewAgent(live, *stage)
+			swapNeedsNew := roleStageNeedsNewAgent(live, launch)
 			if swapNeedsNew {
 				// The new role runs on another runtime, model, permission ceiling or worktree: start a fresh Agent
 				// instead of pretending the old one can take the role; the handoff loads this saved stage.

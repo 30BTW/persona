@@ -87,7 +87,8 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 			core/tasks.subtask=hidden core/tasks.trace=hidden core/tasks.add-gate=hidden
 			core/tasks.add-decision=hidden core/tasks.external-run=hidden
 			core/tasks.done-check=more core/tasks.quiet=more core/tasks.refresh=more core/tasks.delete=more
-			core/tasks.open-deliverables=pinned core/tasks.handoff=pinned core/tasks.watch-info=pinned`, ""},
+			core/tasks.open-deliverables=pinned core/tasks.handoff=pinned core/tasks.watch-info=pinned
+			core/tasks.role-pipeline=hidden`, ""},
 		{"core/schedules.automation-toolbar", `
 			core/schedules.new-routine=pinned core/schedules.run-routine=more core/schedules.skip-next=more
 			core/schedules.edit-routine=more core/schedules.delete-routine=more core/schedules.remove-watch=pinned

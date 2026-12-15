@@ -107,6 +107,12 @@ type ModelTier struct {
 	// Channel: see Runtime.
 	Channel      string                   `json:"channel,omitempty"`
 	Orchestrator proto.OrchestratorConfig `json:"orchestrator,omitzero"`
+	// PipelineKind, PipelineWorktree and PipelineContract are the stage defaults a collaboration pipeline reads
+	// from this role (docs/assistant/collaboration-roles.md). They are optional and pure additions: omitted keeps
+	// the value, and a role with none takes the defaults of its handle and its read-only constraint.
+	PipelineKind     RolePipelineStageKind      `json:"pipeline_kind,omitempty"`
+	PipelineWorktree *OptionalBool              `json:"pipeline_worktree,omitempty"`
+	PipelineContract *RolePipelineStageContract `json:"pipeline_contract,omitempty"`
 }
 
 // TierCandidate is one launcher a tier may run on, with its model, effort, start speed and permission mode.
@@ -142,7 +148,8 @@ func (t ModelTier) List() []TierCandidate {
 func (t ModelTier) On(c TierCandidate) ModelTier {
 	return ModelTier{Launcher: c.Launcher, Model: c.Model, Effort: c.Effort, Speed: c.Speed, PermissionMode: c.PermissionMode, Host: t.Host, Description: t.Description,
 		DisplayName: t.DisplayName, Prompt: t.Prompt, Readonly: t.Readonly, DelegationMode: t.DelegationMode,
-		Runtime: c.Runtime, Channel: c.Channel, Orchestrator: c.Orchestrator}
+		Runtime: c.Runtime, Channel: c.Channel, Orchestrator: c.Orchestrator,
+		PipelineKind: t.PipelineKind, PipelineWorktree: t.PipelineWorktree, PipelineContract: t.PipelineContract}
 }
 
 // SetFirst replaces candidate 0 with c and keeps the others.
@@ -164,6 +171,14 @@ func (t *ModelTier) Normalize() {
 	}
 	if mode, ok := CanonicalDelegationMode(t.DelegationMode); ok {
 		t.DelegationMode = mode
+	}
+	t.PipelineKind = RolePipelineStageKind(strings.TrimSpace(string(t.PipelineKind)))
+	if t.PipelineWorktree != nil && bool(*t.PipelineWorktree) &&
+		(t.Readonly || t.PipelineKind == RolePipelineStageKindReview || t.PipelineKind == RolePipelineStageKindVerify) {
+		t.PipelineWorktree = OptionalBoolPtr(false)
+	}
+	if t.PipelineContract != nil && *t.PipelineContract == (RolePipelineStageContract{}) {
+		t.PipelineContract = nil
 	}
 	if t.Host != nil {
 		if host := strings.TrimSpace(*t.Host); host != "" {
@@ -200,7 +215,22 @@ func (t *ModelTier) Normalize() {
 func (t ModelTier) Equal(o ModelTier) bool {
 	return t.First() == o.First() && t.StartHost() == o.StartHost() && t.Description == o.Description && slices.Equal(t.Candidates, o.Candidates) &&
 		slices.Equal(t.Aliases, o.Aliases) && t.CandidatePolicy == o.CandidatePolicy && t.Balanced == o.Balanced && t.DisplayName == o.DisplayName && t.Prompt == o.Prompt &&
-		t.DelegationMode == o.DelegationMode && t.Readonly == o.Readonly
+		t.DelegationMode == o.DelegationMode && t.Readonly == o.Readonly && t.PipelineKind == o.PipelineKind &&
+		equalOptionalBool(t.PipelineWorktree, o.PipelineWorktree) && equalPipelineContract(t.PipelineContract, o.PipelineContract)
+}
+
+func equalOptionalBool(a, b *OptionalBool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalPipelineContract(a, b *RolePipelineStageContract) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // CanonicalCandidatePolicy is the stored spelling: "pace" and "" are the default and stored as "". Ordered is the

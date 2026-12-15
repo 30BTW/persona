@@ -15,7 +15,7 @@ import { closePanel, getPanel, openPanel, popPanel, type Panel } from "../../lib
 import { href } from "../../lib/router";
 import { navigateClearedSession } from "../../lib/session-clear";
 import { handoffFrom } from "../../lib/handoff";
-import { applyCompleteSessions, getState, refreshTodos, reset } from "../../lib/store";
+import { applyCompleteSessions, getState, patchAssistant, refreshTodos, reset } from "../../lib/store";
 import { TODO_STATUS_INFO, isOverdue, todoDueText, type Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { loadFeed, type TaskPlan } from "../../lib/feed";
@@ -659,5 +659,38 @@ describe("under the right-hand workspace's tabs (#30419)", () => {
       localStorage.removeItem("persona.labs.side_workspace");
       history.replaceState({}, "", before);
     }
+  });
+});
+
+describe("collaboration-role pipeline upgrade (Labs)", () => {
+  it("leaves an ordinary single-Agent task free of any pipeline banner", async () => {
+    Object.assign(getState(), { assistant: { manager: "assistant", collaboration_roles: true, conversations: [] } });
+    await act(async () => { patchAssistant({ collaboration_roles: true }); });
+    await open({ kind: "task", todo: "example-task" }, task(), [first]);
+    expect(host.querySelector("[data-role-pipeline]")).toBeNull();
+    expect(host.textContent).not.toContain(t("role-pipeline.start_title"));
+  });
+
+  it("offers the upgrade in ⋯ and opens the composer in a dialog", async () => {
+    Object.assign(getState(), { assistant: { manager: "assistant", collaboration_roles: true, conversations: [] } });
+    await act(async () => { patchAssistant({ collaboration_roles: true }); });
+    await open({ kind: "task", todo: "example-task" }, task([]), []);
+    await clickMore();
+    await clickMenu(t("assistant-taskpanel.start_role_pipeline"));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await vi.waitFor(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(dialog?.textContent).toContain(t("role-pipeline.start_title"));
+      expect(dialog?.textContent).toContain(t("role-pipeline.start_hint"));
+    }, { timeout: 15000, interval: 20 });
+  }, 20000);
+
+  it("shows no upgrade item while the Labs switch is off", async () => {
+    Object.assign(getState(), { assistant: { manager: "assistant", collaboration_roles: false, conversations: [] } });
+    await act(async () => { patchAssistant({ collaboration_roles: false }); });
+    await open({ kind: "task", todo: "example-task" }, task(), [first]);
+    await clickMore();
+    const labels = [...document.querySelectorAll('[role="menuitem"]')].map((row) => row.querySelector("span")?.textContent);
+    expect(labels).not.toContain(t("assistant-taskpanel.start_role_pipeline"));
   });
 });

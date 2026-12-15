@@ -313,8 +313,9 @@ type Settings struct {
 	// WorkspaceCheckpointRewind enables the Labs trial of atomic workspace and conversation rewind from a turn's
 	// hidden-Git-ref checkpoint (default off).
 	WorkspaceCheckpointRewind *bool `json:"workspace_checkpoint_rewind,omitempty"`
-	// CollaborationRoleCatalog holds the owner's configured collaboration roles (Settings › Models). Empty: the
-	// generic @codeinsight / @dev / @fast / @review defaults.
+	// CollaborationRoleCatalog is the retired parallel role catalog (#32131). The live roles of /model-roles are
+	// the one source now (docs/assistant/collaboration-roles.md); this field stays only so an N-1 settings
+	// document decodes and is written back without error or data loss. Nothing reads it as a role source.
 	CollaborationRoleCatalog []assistantwire.CollaborationRoleConfig `json:"collaboration_role_catalog,omitempty"`
 	VisualAnswersDensity     string                                  `json:"visual_answers_density,omitempty"`
 	IntelligentUIV1          *bool                                   `json:"intelligent_ui_v1,omitempty"`
@@ -1397,38 +1398,37 @@ type assistantView struct {
 	FoldRoutineRelayReplies bool `json:"fold_routine_relay_replies"`
 	MainBackgroundHoldsTurn bool `json:"main_background_holds_turn"`
 	// RecentTaskChats is in effect, like DoneNeedsDelivery.
-	RecentTaskChats               bool                                    `json:"recent_task_chats"`
-	WorkGuide                     bool                                    `json:"work_guide"`
-	PromptRuntimeSlim             bool                                    `json:"prompt_runtime_slim"`
-	AgentNotesDispatch            bool                                    `json:"agent_notes_dispatch"`
-	AgentNotesDispatchBytes       int                                     `json:"agent_notes_dispatch_bytes"`
-	AgentBackgroundSearch         bool                                    `json:"agent_background_search"`
-	ConversationTopicsContext     bool                                    `json:"conversation_topics_context"`
-	ConversationTopicsAuto        bool                                    `json:"conversation_topics_auto"`
-	TasksKernel                   bool                                    `json:"tasks_kernel"` // Deprecated: Keep for clients that still check assistant.tasks-kernel.
-	SettingsV2                    bool                                    `json:"settings_v2"`  // Deprecated: Old profile flag only (assistant.settings-v2-boolean).
-	TodosV2                       bool                                    `json:"todos_v2"`     // Deprecated: Old profile flag only (assistant.todos-v2-boolean).
-	TodosV2AutoSeen               string                                  `json:"todos_v2_auto_seen"`
-	TodosV2PendingReviewSLAHours  int                                     `json:"todos_v2_pending_review_sla_hours"`
-	TodosV2CanWaitSLAHours        int                                     `json:"todos_v2_can_wait_sla_hours"`
-	TodosV2FoldChildren           bool                                    `json:"todos_v2_fold_children"`
-	TodosV2QuietHours             string                                  `json:"todos_v2_quiet_hours"`
-	TodosV2DigestWindowMinutes    int                                     `json:"todos_v2_digest_window_minutes"`
-	IntegrationsV2                bool                                    `json:"integrations_v2"` // Deprecated: Old profile flag only (assistant.integrations-v2-boolean).
-	AgentsHighlights              bool                                    `json:"agents_highlights"`
-	TimelineHighlights            bool                                    `json:"timeline_highlights"`
-	ReadableWorkRows              bool                                    `json:"readable_work_rows"`
-	CollaborationRoles            bool                                    `json:"collaboration_roles"`
-	WorkspaceCheckpointRewind     bool                                    `json:"workspace_checkpoint_rewind"`
-	CollaborationRoleCatalog      []assistantwire.CollaborationRoleConfig `json:"collaboration_role_catalog,omitempty"`
-	VisualAnswersDensity          string                                  `json:"visual_answers_density"`
-	IntelligentUIV1               bool                                    `json:"intelligent_ui_v1"`
-	VisualAnswersLane2B           bool                                    `json:"visual_answers_lane2b"`
-	WorktreeBuildCache            bool                                    `json:"worktree_build_cache"`
-	HealthStrengthAtlas           *bool                                   `json:"health_strength_atlas,omitempty"`
-	SidebarDerivedNav             bool                                    `json:"sidebar_derived_nav"`
-	LabsSeen                      []string                                `json:"labs_seen"`
-	AutoApproveReversibleSettings bool                                    `json:"auto_approve_reversible_settings"`
+	RecentTaskChats               bool     `json:"recent_task_chats"`
+	WorkGuide                     bool     `json:"work_guide"`
+	PromptRuntimeSlim             bool     `json:"prompt_runtime_slim"`
+	AgentNotesDispatch            bool     `json:"agent_notes_dispatch"`
+	AgentNotesDispatchBytes       int      `json:"agent_notes_dispatch_bytes"`
+	AgentBackgroundSearch         bool     `json:"agent_background_search"`
+	ConversationTopicsContext     bool     `json:"conversation_topics_context"`
+	ConversationTopicsAuto        bool     `json:"conversation_topics_auto"`
+	TasksKernel                   bool     `json:"tasks_kernel"` // Deprecated: Keep for clients that still check assistant.tasks-kernel.
+	SettingsV2                    bool     `json:"settings_v2"`  // Deprecated: Old profile flag only (assistant.settings-v2-boolean).
+	TodosV2                       bool     `json:"todos_v2"`     // Deprecated: Old profile flag only (assistant.todos-v2-boolean).
+	TodosV2AutoSeen               string   `json:"todos_v2_auto_seen"`
+	TodosV2PendingReviewSLAHours  int      `json:"todos_v2_pending_review_sla_hours"`
+	TodosV2CanWaitSLAHours        int      `json:"todos_v2_can_wait_sla_hours"`
+	TodosV2FoldChildren           bool     `json:"todos_v2_fold_children"`
+	TodosV2QuietHours             string   `json:"todos_v2_quiet_hours"`
+	TodosV2DigestWindowMinutes    int      `json:"todos_v2_digest_window_minutes"`
+	IntegrationsV2                bool     `json:"integrations_v2"` // Deprecated: Old profile flag only (assistant.integrations-v2-boolean).
+	AgentsHighlights              bool     `json:"agents_highlights"`
+	TimelineHighlights            bool     `json:"timeline_highlights"`
+	ReadableWorkRows              bool     `json:"readable_work_rows"`
+	CollaborationRoles            bool     `json:"collaboration_roles"`
+	WorkspaceCheckpointRewind     bool     `json:"workspace_checkpoint_rewind"`
+	VisualAnswersDensity          string   `json:"visual_answers_density"`
+	IntelligentUIV1               bool     `json:"intelligent_ui_v1"`
+	VisualAnswersLane2B           bool     `json:"visual_answers_lane2b"`
+	WorktreeBuildCache            bool     `json:"worktree_build_cache"`
+	HealthStrengthAtlas           *bool    `json:"health_strength_atlas,omitempty"`
+	SidebarDerivedNav             bool     `json:"sidebar_derived_nav"`
+	LabsSeen                      []string `json:"labs_seen"`
+	AutoApproveReversibleSettings bool     `json:"auto_approve_reversible_settings"`
 	// MemoryExtensionStandingBytes is in effect: 4096, 8192, 16384 or 32768.
 	MemoryExtensionStandingBytes int `json:"memory_extension_standing_bytes"`
 	// MemoryEntityNonMain is in effect (the saved switch; default false): entity-mentioned memory also reaches the
@@ -1631,7 +1631,6 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ReadableWorkRows:                settings.BoolOn(v.ReadableWorkRows),
 		CollaborationRoles:              v.collaborationRolesOn(),
 		WorkspaceCheckpointRewind:       v.workspaceCheckpointRewindOn(),
-		CollaborationRoleCatalog:        append([]assistantwire.CollaborationRoleConfig{}, v.CollaborationRoleCatalog...),
 		VisualAnswersDensity:            settings.VisualAnswersDensityMode(v.VisualAnswersDensity),
 		IntelligentUIV1:                 settings.BoolOn(v.IntelligentUIV1),
 		VisualAnswersLane2B:             settings.BoolOn(v.VisualAnswersLane2B),

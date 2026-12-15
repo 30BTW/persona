@@ -509,11 +509,15 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			if t.ReuseTodo == "" && saved != nil && len(saved.Stages) > 0 {
 				stage := saved.Stages[0]
 				t.rolePrompt, t.roleInitial = stage.Prompt, true
-				if stage.Runtime != "" {
-					t.Runtime, t.Launcher = stage.Runtime, ""
-				}
-				if stage.Model != "" {
-					t.Model = stage.Model
+				// The stage's @role goes through the live /model-roles candidate chain, like every task dispatch:
+				// its real launcher, runtime, channel, model, effort and ordered candidates reach the first start.
+				t.Tier = ""
+				if pick, perr := s.models().PickTierCandidate(ctx, string(stage.Role), models.TierFacts{Machine: t.Machine}); perr == nil {
+					t.Launcher, t.Runtime, t.Model = pick.Tier.Launcher, pick.Tier.Runtime, pick.Tier.Model
+					t.Effort, t.Channel, t.Speed = pick.Tier.Effort, pick.Tier.Channel, pick.Tier.Speed
+				} else {
+					t.Launcher, t.Runtime, t.Model = stage.Launcher, stage.Runtime, stage.Model
+					t.Effort, t.Channel, t.Speed = "", "", ""
 				}
 				if stage.ReadOnly {
 					t.Readonly, t.Permission = true, "plan"
@@ -1803,7 +1807,14 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		if t.roleInitial {
 			if p, perr := s.loadRolePipeline(linkCtx, t.TodoID); perr == nil && p != nil && len(p.Stages) > 0 {
 				stage := p.Stages[0]
-				s.bindRoleStageSession(linkCtx, t.TodoID, 0, mid, sid, t.startedAgent, stage.Model, t.Cwd, stage.ReadOnly, t.Workspace != nil && t.Workspace.Mode == workspaceNew, time.Now())
+				launcher, model, effort := "", stage.Model, ""
+				if t.Dispatch != nil {
+					launcher, model, effort = t.Dispatch.Launcher, cmp.Or(t.Dispatch.Model, model), t.Dispatch.Effort
+				}
+				s.bindRoleStageSession(linkCtx, t.TodoID, assistantwire.RolePipelineStageSession{StageIndex: 0,
+					MachineID: assistantwire.RolePipelineMachineID(mid), SessionID: assistantwire.RolePipelineSessionID(sid), Agent: t.startedAgent,
+					Launcher: launcher, Model: model, Effort: effort, Cwd: t.Cwd, ReadOnly: stage.ReadOnly,
+					Worktree: t.Workspace != nil && t.Workspace.Mode == workspaceNew}, time.Now())
 			}
 		}
 		if t.TerminalTarget.Machine != "" {

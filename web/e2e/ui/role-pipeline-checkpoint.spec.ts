@@ -28,6 +28,15 @@ function pipeline(state: RolePipeline["state"], current: number, extra: Partial<
   };
 }
 
+/** The task list's compact pipeline projection, as the hub sends it beside each to-do. */
+function pipelineSummary(p: RolePipeline) {
+  return {
+    state: p.state, current: p.current, total: p.stages.length, rework_rounds: p.rework_rounds,
+    max_rework_rounds: p.max_rework_rounds, updated_at: p.updated_at,
+    stages: p.stages.map((s, i) => ({ id: s.id, kind: s.kind, role: s.role, runtime: s.runtime, current: i === p.current })),
+  };
+}
+
 const stagesDone = {
   0: { stage_index: 0, role: "@codeinsight", kind: "done", round: 1, artifact_ref: "artifacts/retry-findings.md", accepted: true, at: AT },
   1: { stage_index: 1, role: "@dev", kind: "done", round: 1, head: HEAD, accepted: true, at: AT },
@@ -117,8 +126,8 @@ function apiFor(state: DemoState) {
     if (path === "/model-config") {
       return { body: { purposes: [{ id: "supervise", name: "Background supervisor", group: "persona", kind: "api", override: {}, effective: {}, revision: 1 }], providers: [] } };
     }
-    if (path === "/todos") return { body: { todos: [todo] } };
-    if (path === `/todos/${TASK_ID}`) return { body: { todo: { ...todo, ...(state.pipeline ? { phase: state.pipeline.state === "pending_review" ? "reviewing" : "working" } : {}) } } };
+    if (path === "/todos") return { body: { todos: [state.pipeline ? { ...todo, role_pipeline: pipelineSummary(state.pipeline) } : todo] } };
+    if (path === `/todos/${TASK_ID}`) return { body: { todo: { ...todo, ...(state.pipeline ? { role_pipeline: pipelineSummary(state.pipeline), phase: state.pipeline.state === "pending_review" ? "reviewing" : "working" } : {}) } } };
     if (path === "/sessions") return { body: { sessions: [MAIN_SESSION, agentSession] } };
     if (path === `/sessions/${MACHINE.id}/${AGENT_ID}`) return { body: { session: agentSession } };
     if (path === `/sessions/${MACHINE.id}/${AGENT_ID}/items`) return { body: agentItems };

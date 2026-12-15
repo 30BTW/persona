@@ -1,7 +1,7 @@
 // A task's collaboration-role stage pipeline (Labs: collaboration_roles): one calm stepper line in the chat header,
 // with progressive disclosure for the contracts, receipts, rework and hot-swap history. Loaded only when the Labs
 // switch is on; off, this component renders nothing and makes no request.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { announceRolePipelineChange, ROLE_PIPELINE_CHANGED_EVENT } from "../../lib/role-pipeline";
@@ -13,8 +13,6 @@ import {
 import { Button, Loading, Menu, useMenu, toast } from "../../ui/atoms";
 import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
-
-const RolePipelineStageComposer = lazy(() => import("./RolePipelineStageComposer"));
 
 
 function contractLabels(stage: RolePipelineStage): string[] {
@@ -54,11 +52,16 @@ function stateHead(p: RolePipeline): string {
 export default function RolePipelineRail({ todoId, manager, title, mid, sid }: { todoId?: string; manager?: string; title?: string; mid?: string; sid?: string }) {
   const on = useStore((s) => s.assistant?.collaboration_roles === true);
   // On a standalone Agent page the caller names the session, not a to-do: the rail resolves the open task it belongs to.
-  const sessionTodo = useStore((s) => !todoId && mid && sid
-    ? s.todos.find((todo) => !todo.done_at && todo.agents?.some((agent) => agent.machine_id === mid && agent.session_id === sid && !agent.released_at && !agent.dismissed_at))
-    : undefined);
-  const taskId = todoId ?? sessionTodo?.id ?? "";
-  const taskManager = manager ?? sessionTodo?.manager;
+  // The store's task also tells us it has no pipeline before the read returns, so an ordinary single-Agent task never
+  // flashes a loading strip (or anything else) at the top of its chat.
+  const storeTodo = useStore((s) => todoId
+    ? s.todos.find((todo) => todo.id === todoId)
+    : mid && sid
+      ? s.todos.find((todo) => !todo.done_at && todo.agents?.some((agent) => agent.machine_id === mid && agent.session_id === sid && !agent.released_at && !agent.dismissed_at))
+      : undefined);
+  const taskId = todoId ?? storeTodo?.id ?? "";
+  const taskManager = manager ?? storeTodo?.manager;
+  const knownNoPipeline = storeTodo !== undefined && !storeTodo.role_pipeline;
   const [pipeline, setPipeline] = useState<RolePipeline | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -83,10 +86,12 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
   useEffect(() => {
     alive.current = true;
     if (!on || !taskId) { setPipeline(null); setLoaded(false); return () => { alive.current = false; }; }
+    // The store's task says there is no pipeline: paint nothing and ask nothing until one appears.
+    if (knownNoPipeline) { setPipeline(null); setLoaded(true); return () => { alive.current = false; }; }
     setLoaded(false);
     void refresh();
     return () => { alive.current = false; };
-  }, [on, refresh]);
+  }, [on, refresh, knownNoPipeline]);
 
   // A running pipeline changes on each stage receipt; the task panel polls while it is open (the switch is off for
   // everyone else, so this costs nothing there).
@@ -107,26 +112,13 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
     return () => window.removeEventListener(ROLE_PIPELINE_CHANGED_EVENT, sync);
   }, [on, taskId, refresh]);
 
+  // The hot-swap menu is the only reader of the role catalog, and it exists only while a pipeline runs.
   useEffect(() => {
-    if (!on) return;
+    if (!on || !pipeline || (pipeline.state !== "running" && pipeline.state !== "rework" && pipeline.state !== "ready")) return;
     let cancelled = false;
     void readCollaborationRoles(taskManager).then((list) => { if (!cancelled) setRoles(list); }).catch(() => {});
     return () => { cancelled = true; };
-  }, [on, taskManager]);
-
-  const start = useCallback(async (stages: RolePipelineStage[]) => {
-    setBusy(true);
-    try {
-      const p = await (await import("../../lib/role-pipeline")).startRolePipeline(taskId, taskManager, stages, 2);
-      setPipeline(p);
-      announceRolePipelineChange(taskId);
-      toast(t("role-pipeline.started"), "ok");
-    } catch (e) {
-      toast(errorText(e), "error");
-    } finally {
-      setBusy(false);
-    }
-  }, [taskId, taskManager]);
+  }, [on, pipeline, taskManager]);
 
   const swapTo = useCallback(async (role: string) => {
     swap.close();
@@ -157,28 +149,13 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
   const attempts = useMemo(() => pipeline?.attempts ?? [], [pipeline]);
   const lastRework = pipeline?.reworks?.at(-1);
   if (!on || !taskId) return null;
+  // Nothing applicable: no pipeline, and the store already says so. Return null before any loading state paints.
+  if (knownNoPipeline && !pipeline) { return null; }
   if (!loaded && !error) return <div className="shrink-0 border-b border-line px-4 py-2"><Loading /></div>;
   if (error) {
     return <div role="alert" className="shrink-0 border-b border-line px-4 py-2 text-meta text-ink-2">{t("role-pipeline.load_failed")} {error}</div>;
   }
-  if (!pipeline) {
-    return (
-      <section data-role-pipeline="none" aria-label={t("role-pipeline.title")} className="shrink-0 border-b border-line bg-surface px-4 py-3">
-        <div className="flex items-start gap-2.5">
-          <Icon name="workflow" size={15} className="mt-0.5 shrink-0 text-ink-3" />
-          <div className="min-w-0 flex-1">
-            <div className="text-meta font-medium text-ink">{t("role-pipeline.start_title")}</div>
-            <div className="mt-0.5 text-submeta leading-snug text-ink-3">{t("role-pipeline.start_hint")}</div>
-          </div>
-        </div>
-        <div className="mt-2">
-          <Suspense fallback={<Loading />}>
-            <RolePipelineStageComposer manager={taskManager} onStart={(stages) => void start(stages)} busy={busy} />
-          </Suspense>
-        </div>
-      </section>
-    );
-  }
+  if (!pipeline) { return null; }
 
   const active = pipeline.state === "running" || pipeline.state === "rework" || pipeline.state === "ready";
   const rework = pipeline.state === "rework" || pipeline.state === "needs_user";

@@ -205,12 +205,17 @@ type RolePipelineStageSession struct {
 	StageIndex int                   `json:"stage_index"`
 	MachineID  RolePipelineMachineID `json:"machine_id"`
 	SessionID  RolePipelineSessionID `json:"session_id"`
-	Agent      string                `json:"agent,omitempty"`
-	Model      string                `json:"model,omitempty"`
-	Cwd        string                `json:"cwd,omitempty"`
-	ReadOnly   bool                  `json:"readonly,omitempty"`
-	Worktree   bool                  `json:"worktree,omitempty"`
-	At         time.Time             `json:"at"`
+	// Agent is the runtime that answered; Launcher is the configured launcher it was started on, which can be an
+	// alias that runs the same agent.
+	Agent    string    `json:"agent,omitempty"`
+	Launcher string    `json:"launcher,omitempty"`
+	Model    string    `json:"model,omitempty"`
+	Effort   string    `json:"effort,omitempty"`
+	Channel  string    `json:"channel,omitempty"`
+	Cwd      string    `json:"cwd,omitempty"`
+	ReadOnly bool      `json:"readonly,omitempty"`
+	Worktree bool      `json:"worktree,omitempty"`
+	At       time.Time `json:"at"`
 }
 
 // RolePipelinePlanSpec is a planned task's request for a pipeline, from task_plan or the plan card's edit. Stages
@@ -264,22 +269,29 @@ type RolePipelineResponse struct {
 }
 
 // CollaborationRole is one resolved role of the catalog (Settings › Models › Collaboration roles): the display name
-// and the runtime/model a stage using it starts on by default.
+// and the real launcher/runtime/channel/model/effort a stage using it starts on, projected from the live worker
+// roles of /model-roles. PipelineKind, PipelineWorktree and PipelineContract are that role's stage defaults.
 type CollaborationRole struct {
-	Role            CollaborationRoleSlug     `json:"role"`
-	Name            string                    `json:"name"`
-	Purpose         string                    `json:"purpose"`
-	Avoid           string                    `json:"avoid,omitempty"`
-	Kind            RolePipelineStageKind     `json:"kind"`
-	Capability      string                    `json:"capability"`
-	DefaultKind     RolePipelineStageKind     `json:"default_kind"`
-	Runtime         string                    `json:"runtime"`
-	Model           string                    `json:"model,omitempty"`
-	DelegationMode  string                    `json:"delegation_mode,omitempty"`
-	ReadOnly        bool                      `json:"readonly"`
-	Worktree        bool                      `json:"worktree"`
-	DefaultContract RolePipelineStageContract `json:"default_contract"`
-	Custom          bool                      `json:"custom,omitempty"`
+	Role             CollaborationRoleSlug     `json:"role"`
+	Name             string                    `json:"name"`
+	Purpose          string                    `json:"purpose"`
+	Avoid            string                    `json:"avoid,omitempty"`
+	Kind             RolePipelineStageKind     `json:"kind"`
+	Capability       string                    `json:"capability"`
+	DefaultKind      RolePipelineStageKind     `json:"default_kind"`
+	Launcher         string                    `json:"launcher,omitempty"`
+	Runtime          string                    `json:"runtime"`
+	Channel          string                    `json:"channel,omitempty"`
+	Model            string                    `json:"model,omitempty"`
+	Effort           string                    `json:"effort,omitempty"`
+	DelegationMode   string                    `json:"delegation_mode,omitempty"`
+	ReadOnly         bool                      `json:"readonly"`
+	Worktree         bool                      `json:"worktree"`
+	DefaultContract  RolePipelineStageContract `json:"default_contract"`
+	PipelineKind     RolePipelineStageKind     `json:"pipeline_kind"`
+	PipelineWorktree bool                      `json:"pipeline_worktree"`
+	PipelineContract RolePipelineStageContract `json:"pipeline_contract"`
+	Custom           bool                      `json:"custom,omitempty"`
 }
 
 // CollaborationRoleConfig is the owner's saved definition of one collaboration role. Nil capability fields are the

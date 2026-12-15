@@ -12,7 +12,6 @@ import { useExecutionCatalog } from "../execution/hooks";
 import { DiscoveredToolsCard } from "./DiscoveredToolsCard";
 import { ExecutionChannelsCard } from "./ExecutionChannelsCard";
 import { ModelConfiguration } from "./ModelConfiguration";
-import { CollaborationRolesCard } from "./CollaborationRolesCard";
 import { ModelGroups } from "./ModelGroups";
 import { availableModelsPages, shownModelsPage, type ModelsPage } from "./models-pages";
 import { RuntimesCard } from "./RuntimesCard";
@@ -101,8 +100,8 @@ export function ModelsSettings({ requested, onPage, manager, providers, purpose,
               {/* no section: the row is on the page in view, which stays where it is (#4282) */}
               <ModelConfiguration open={purpose} onOpen={onPurpose} onProviders={onProviders} onJump={onJump} />
             </section>
-            {/* Labs: collaboration_roles only; hidden and silent while that switch is off. */}
-            <CollaborationRolesCard manager={manager} />
+            {/* The collaboration roles card is the one ModelConfiguration draws (Settings › Models › By purpose),
+                only while Labs collaboration_roles is on. There is no second catalog here. */}
           </>
         );
       default:

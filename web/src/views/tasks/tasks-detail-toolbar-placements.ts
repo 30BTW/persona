@@ -14,6 +14,7 @@ export const TASKS_DELETE = "core/tasks.delete" satisfies WebUIPlacementEntryID;
 export const TASKS_OPEN_DELIVERABLES = "core/tasks.open-deliverables" satisfies WebUIPlacementEntryID;
 export const TASKS_HANDOFF = "core/tasks.handoff" satisfies WebUIPlacementEntryID;
 export const TASKS_WATCH_INFO = "core/tasks.watch-info" satisfies WebUIPlacementEntryID;
+export const TASKS_ROLE_PIPELINE = "core/tasks.role-pipeline" satisfies WebUIPlacementEntryID;
 
 export const RELEASED_TASK_DETAIL_TOOL_IDS = [
   "core/tasks.split", "core/tasks.merge", "core/tasks.parent", "core/tasks.subtask", "core/tasks.trace",
@@ -41,6 +42,7 @@ export const tasksDetailToolbarPlacementBinding = {
     [TASKS_OPEN_DELIVERABLES]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [TASKS_HANDOFF]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [TASKS_WATCH_INFO]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [TASKS_ROLE_PIPELINE]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 

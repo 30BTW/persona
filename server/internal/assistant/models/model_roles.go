@@ -549,6 +549,15 @@ func (c *Component) editRole(ctx context.Context, catalog *liveRoleCatalog, id s
 		if !input.readonlySent {
 			tier.Readonly = previous.Readonly
 		}
+		if !input.pipelineKindSent {
+			tier.PipelineKind = previous.PipelineKind
+		}
+		if !input.pipelineWorktreeSent {
+			tier.PipelineWorktree = previous.PipelineWorktree
+		}
+		if !input.pipelineContractSent {
+			tier.PipelineContract = previous.PipelineContract
+		}
 		tier.Balanced = tier.Balanced || keepBalanced(tier, *previous) // the role editor does not show balanced pools
 
 	}

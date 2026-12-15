@@ -65,6 +65,7 @@ func globalSecondaryPageBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement("core/tasks.open-deliverables", pinned, "web", "harmony"),
 				hostedPlacement("core/tasks.handoff", pinned, "web", "harmony", "ios"),
 				web("core/tasks.watch-info", pinned),
+				web("core/tasks.role-pipeline", hidden),
 			},
 		},
 		{

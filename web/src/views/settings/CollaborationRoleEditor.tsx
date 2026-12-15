@@ -14,6 +14,7 @@ import {
   MAX_ROLE_DISPLAY_NAME, MAX_ROLE_PROMPT, MAX_TIER_CANDIDATES, MAX_TIER_DESCRIPTION, TIER_NAME_RE, TIER_SPEEDS, modelRoleKind,
   type ModelProfileTierCandidate, type ModelRole, type ModelRoleSaveInput,
 } from "../../lib/model-profiles";
+import type { RoleStageContract, RoleStageKind } from "../../lib/role-pipeline";
 import { Button, Dialog, Switch } from "../../ui/atoms";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { LauncherModelSelect, pickerInputClass, ProfileEffortSelect, useLauncherModels } from "./ModelBindingPickers";
@@ -38,6 +39,9 @@ const fieldTitle = "mb-1 block text-label font-medium text-ink-2";
 const groupTitle = "mb-1 block text-label font-semibold text-ink";
 const proseClass = "block w-full resize-y rounded-control bg-field px-3 py-2 text-meta text-ink shadow-inset-field outline-none focus-visible:outline-accent";
 const runeLength = (value: string) => Array.from(value).length;
+const PIPELINE_KINDS: RoleStageKind[] = ["investigate", "design", "implement", "verify", "review", "custom"];
+const PIPELINE_CONTRACTS: (keyof RoleStageContract)[] = ["artifact", "commit", "verdict", "summary"];
+type PipelineTouched = Partial<Record<"kind" | "worktree" | "contract", boolean>>;
 
 function primaryFields(role?: ModelRole): ModelProfileTierCandidate {
   return {
@@ -62,6 +66,13 @@ export function CollaborationRoleEditor({ manager, id, role, configuredDefault, 
   const [candidatePolicy, setCandidatePolicy] = useState<"pace" | "ordered">(roleFallbackPolicy(role));
   const [delegationMode, setDelegationMode] = useState<"prefer" | "always">(roleDelegationMode(role));
   const [readonly, setReadonly] = useState(Boolean(role?.readonly));
+  const labsOn = useStore((state) => state.assistant?.collaboration_roles === true);
+  const [pipelineKind, setPipelineKind] = useState<RoleStageKind | "" | undefined>(role?.pipeline_kind);
+  const [pipelineWorktree, setPipelineWorktree] = useState<boolean | undefined>(role?.pipeline_worktree);
+  const [pipelineContract, setPipelineContract] = useState<RoleStageContract | undefined>(role?.pipeline_contract);
+  const [pipelineTouched, setPipelineTouched] = useState<PipelineTouched>({});
+  const [pipelineOpen, setPipelineOpen] = useState(false);
+  const pipelineId = useId();
   const [bindings, setBindings] = useState<Binding[]>(() =>
     (role?.candidates?.length ? role.candidates : [primaryFields(role)]).map((fields, key) => ({ fields, key })));
   const nextKey = useRef(bindings.length);
@@ -146,7 +157,22 @@ export function CollaborationRoleEditor({ manager, id, role, configuredDefault, 
         readonly,
         ...(candidates.length > 1 ? { candidate_policy: candidatePolicy } : {}),
       } : {}),
+      // Only a field the owner actually changed is sent, so opening an older role and saving it keeps the
+      // server's inferred stage defaults instead of freezing them.
+      ...(labsOn && !system ? {
+        ...(pipelineTouched.kind ? { pipeline_kind: pipelineKind ?? "" } : {}),
+        ...(pipelineTouched.worktree ? { pipeline_worktree: pipelineWorktree === true } : {}),
+        ...(pipelineTouched.contract ? { pipeline_contract: pipelineContract ?? {} } : {}),
+      } : {}),
     });
+  };
+
+  const pipelineContractNow = pipelineContract ?? {};
+  const commitBlocked = readonly && !["review", "verify"].includes(pipelineKind ?? "");
+  const togglePipelineContract = (key: keyof RoleStageContract) => {
+    if (key === "commit" && commitBlocked) return;
+    setPipelineTouched((current) => ({ ...current, contract: true }));
+    setPipelineContract({ ...pipelineContractNow, [key]: !pipelineContractNow[key] });
   };
 
   return (
@@ -289,6 +315,56 @@ export function CollaborationRoleEditor({ manager, id, role, configuredDefault, 
                 )}
               </div>
             </fieldset>
+          )}
+          {labsOn && !system && (
+            <div className="rounded-control bg-inset px-3 pt-2 pb-2.5">
+              <DisclosureHeader open={pipelineOpen} onToggle={() => setPipelineOpen(!pipelineOpen)} controls={pipelineId}
+                className="flex w-full items-center gap-2 text-label font-semibold text-ink pointer-coarse:min-h-11">
+                {t("settings-collaborationroles.pipeline_defaults")}
+              </DisclosureHeader>
+              <DisclosureBody id={pipelineId} open={pipelineOpen} lazy>
+                <p className="mt-1 text-submeta leading-snug text-ink-2">{t("settings-collaborationroles.pipeline_defaults_hint")}</p>
+                <label className="mt-2 block min-w-0">
+                  <span className={fieldTitle}>{t("settings-collaborationroles.pipeline_kind")}</span>
+                  <select className={`${pickerInputClass} pointer-coarse:min-h-11`} value={pipelineKind ?? ""} disabled={busy}
+                    onChange={(event) => {
+                      setPipelineTouched((current) => ({ ...current, kind: true }));
+                      setPipelineKind(event.target.value as RoleStageKind | "");
+                    }}>
+                    <option value="">{t("settings-collaborationroles.pipeline_kind_default")}</option>
+                    {PIPELINE_KINDS.map((kind) => <option key={kind} value={kind}>{t(`role-pipeline.kind_${kind}`)}</option>)}
+                  </select>
+                </label>
+                <div className="mt-2 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <span className="block text-label text-ink">{t("settings-collaborationroles.pipeline_worktree")}</span>
+                    <span className="block text-submeta text-ink-2">{t("settings-collaborationroles.pipeline_worktree_hint")}</span>
+                  </div>
+                  <Switch label={t("settings-collaborationroles.pipeline_worktree")} on={pipelineWorktree === true}
+                    onChange={(on) => {
+                      setPipelineTouched((current) => ({ ...current, worktree: true }));
+                      setPipelineWorktree(on);
+                    }} disabled={busy || readonly || pipelineKind === "review" || pipelineKind === "verify"} />
+                </div>
+                <div className="mt-2">
+                  <span className={fieldTitle}>{t("settings-collaborationroles.pipeline_contract")}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PIPELINE_CONTRACTS.map((key) => {
+                      const blocked = key === "commit" && commitBlocked;
+                      return (
+                        <button key={key} type="button" aria-pressed={Boolean(pipelineContractNow[key])} disabled={busy || blocked}
+                          onClick={() => togglePipelineContract(key)}
+                          className={`rounded-full border px-2 py-0.5 text-xs transition-colors disabled:opacity-40 ${
+                            pipelineContractNow[key] ? "border-accent/40 bg-accent-tint/50 text-ink" : "border-line bg-field text-ink-3"}`}>
+                          {t(`role-pipeline.contract_${key}`)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="mt-1 block text-submeta text-ink-2">{t("settings-collaborationroles.pipeline_contract_hint")}</span>
+                </div>
+              </DisclosureBody>
+            </div>
           )}
           <label>
             <span className={groupTitle}>{t("settings-collaborationroles.prompt")}</span>

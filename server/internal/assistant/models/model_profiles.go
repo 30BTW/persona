@@ -179,6 +179,13 @@ func CloneModelProfile(p ModelProfile) ModelProfile {
 			if tier.Host != nil {
 				tier.Host = new(*tier.Host)
 			}
+			if tier.PipelineWorktree != nil {
+				tier.PipelineWorktree = new(*tier.PipelineWorktree)
+			}
+			if tier.PipelineContract != nil {
+				contract := *tier.PipelineContract
+				tier.PipelineContract = &contract
+			}
 			tier.Candidates = slices.Clone(tier.Candidates)
 			tier.Aliases = slices.Clone(tier.Aliases)
 			tiers[name] = tier
