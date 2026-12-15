@@ -21,6 +21,8 @@ okhttp = "4.12.0"
 jsoup = "1.18.3"
 zxing = "4.3.0"
 junit = "4.13.2"
+# The shared shadows compile against it (build-logic RobolectricShadows.kt); the modules' tests name it on their own.
+robolectric = "4.17"
 androidx-test = "1.7.0"
 androidx-test-ext = "1.3.0"
 

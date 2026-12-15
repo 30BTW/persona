@@ -1088,6 +1088,13 @@ subst R: /D                                 # when done
 the Ghostty patches stay LF in a Windows checkout (`.gitattributes`), whatever `core.autocrlf` says; the repository's
 other files still need the LF checkout described in [the Windows lessons](../lessons/windows.md) ("Development environment").
 
+Every Android module's JVM tests also compile and register the shared Robolectric shadows in
+`android/build-logic/robolectric-shadows` (the library and application conventions add them). They make framework code
+that the tests run on the host's file system behave as on a device where Windows differs: the framework's `AtomicFile`,
+for one, cannot replace its file through `File.renameTo` on Windows (#32501). On Linux and macOS they call the
+framework's own code. The other Windows test pitfalls are in [the Android lessons](../lessons/android.md) ("Robolectric
+tests on a Windows host").
+
 ## Build commit
 
 Settings › About shows the commit an APK was built from, below the version name and version code. The value is explicit build
