@@ -128,7 +128,8 @@
 
         <!-- Verification codes for remote screen control: bound once the person grants notification access, and
              records nothing unless Remote screen control and Verification codes from notifications are both on. Exported
-             for the system to bind; only holders of BIND_NOTIFICATION_LISTENER_SERVICE can. -->
+             for the system to bind; only holders of BIND_NOTIFICATION_LISTENER_SERVICE can. The same grant lets the
+             Music tools (phone_media_play, phone_media_control) see other apps' media sessions (MediaTool.kt). -->
         <service
             android:name=".control.PhoneControlNotificationListener"
             android:exported="true"

@@ -9,10 +9,11 @@ PhoneToolCatalogTest compares against.
     python3 scripts/assets/export_ios_phone_tools.py           # rewrite the fixture
     python3 scripts/assets/export_ios_phone_tools.py --check   # exit 1 if the fixture is out of date
 
-Tools of iOS-only sources (reminders and the iPhone system integrations: shortcuts, media, home),
+Tools of iOS-only sources (reminders and the iPhone system integrations: shortcuts, home),
 write-only health tools (phone_health_write_sample), the locked-iPhone health snapshot (phone_health_watch), the
-iPhone-only route tool (phone_maps_route) and the alarm tools that read alarms back (phone_alarms_list,
-phone_alarm_pause, phone_alarm_resume) are left out. Descriptions are exported verbatim: any sentence an iPhone declares
+iPhone-only route tool (phone_maps_route), the alarm tools that read alarms back (phone_alarms_list,
+phone_alarm_pause, phone_alarm_resume) and the Apple Music library tools (phone_music_create_playlist,
+phone_music_snapshot) are left out. Descriptions are exported verbatim: any sentence an iPhone declares
 that Android does not yet is listed by name in PhoneToolCatalogTest, never trimmed here.
 """
 import argparse
@@ -25,7 +26,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SOURCES = os.path.join(ROOT, "apple", "Persona", "PhoneTools")
 FIXTURE = os.path.join(ROOT, "android", "platform", "phonetools", "src", "test", "resources", "ios-phone-tools.json")
-IOS_ONLY = {"reminders", "shortcuts", "media", "home"}
+IOS_ONLY = {"reminders", "shortcuts", "home"}
 IOS_ONLY_TOOLS = {
     "phone_health_write_sample",
     # The on-device snapshot of watched types (#13740): the hub never wakes an Android phone, so it has nothing to keep.
@@ -38,6 +39,10 @@ IOS_ONLY_TOOLS = {
     "phone_alarms_list",
     "phone_alarm_pause",
     "phone_alarm_resume",
+    # Android plays and controls music through the app with the active media session (#4050); it has no shared API to
+    # create a playlist in a music app's library or read its recently played songs and playlists.
+    "phone_music_create_playlist",
+    "phone_music_snapshot",
 }
 
 
