@@ -52,8 +52,6 @@ export interface WorkProps {
   workflowCalls?: WorkflowCalls;
   /** An action group inside the manually opened summary; it shares the outer rail and indentation. */
   nested?: boolean;
-  /** Inline edits belong only to the current action run inside the manually opened trace. */
-  currentRun?: boolean;
   /** Inside an open group: whether its outermost group is live. A call without its result spins while it is, in every
    *  inner group, a finished one too (the run was over, the call may not be); nested groups keep their outer's. */
   rowsLive?: boolean;
@@ -203,7 +201,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, limit, liveAnswerTarget
   const open = workLineOpen({ style, turnLive, remembered, liveOverride }) && opens;
   const rowsLive = p.nested ? Boolean(p.rowsLive) : g.live;
   const foldFailed = p.nested ? Boolean(p.foldFailed) : failed && !loading;
-  const inside = useMemo(() => ({ ...p, nested: true, rowsLive, currentRun: g.live, foldFailed }), [p, rowsLive, g.live, foldFailed]);
+  const inside = useMemo(() => ({ ...p, nested: true, rowsLive, foldFailed }), [p, rowsLive, foldFailed]);
   const toggle = () => {
     const next = !open;
     setOpen(next);
@@ -448,7 +446,7 @@ export function WorkNodes({ nodes, p, live, fade, limit, liveAnswerTarget }: { n
         Array.isArray(run) ? (
           <div key={run[0].id} className="flex min-w-0 flex-col">
             {run.map((s) => (
-              <ActionRow key={s.id} step={s} running={live && !s.result} mid={p.mid} sid={p.sid} trace={p.trace} inlineDiff={Boolean(p.nested && p.currentRun && p.rowsLive)} awaitingApproval={awaitingKeys.has(s.id)} />
+              <ActionRow key={s.id} step={s} running={live && !s.result} mid={p.mid} sid={p.sid} trace={p.trace} awaitingApproval={awaitingKeys.has(s.id)} />
             ))}
           </div>
         ) : run.kind === "tasks" ? (
