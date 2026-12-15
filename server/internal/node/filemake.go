@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -141,7 +142,7 @@ func (n *Node) writeText(p fileMakeParams) (*fileWritten, error) {
 		return nil, &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("too large to save from here (over %d MB)", maxWriteBytes>>20)}
 	}
 	if p.Create {
-		dir, name := filepath.Split(strings.TrimRight(strings.TrimSpace(p.Path), "/"))
+		dir, name := nodekit.SplitExactPath(p.Path)
 		if err := checkName(name); err != nil {
 			return nil, err
 		}
@@ -169,7 +170,7 @@ func (n *Node) writeText(p fileMakeParams) (*fileWritten, error) {
 		}
 		return written(inFolder(shown, name), path)
 	}
-	shown := strings.TrimSpace(p.Path)
+	shown := p.Path
 	asked := n.resolvePath(shown, p.Cwd)
 	if asked == "" {
 		return nil, errors.New("empty path")
@@ -353,7 +354,7 @@ func (n *Node) zipPaths(ctx context.Context, paths []string, cwd, dir, name stri
 
 	var outDir, shown string
 	tempOutDir := false
-	if strings.TrimSpace(dir) == "" {
+	if dir == "" {
 		base := filepath.Join(os.TempDir(), "persona-zips")
 		cleanOldZips(base)
 		var err error
@@ -608,7 +609,10 @@ func (n *Node) zipPaths(ctx context.Context, paths []string, cwd, dir, name stri
 // readEntry is a path to read as itself: its folder's links followed through the read guard, its own name not (a
 // link is zipped as a link).
 func (n *Node) readEntry(path, cwd string) (string, error) {
-	shown := strings.TrimRight(strings.TrimSpace(path), "/")
+	shown, ok := nodekit.ExactPathTrimSlash(path)
+	if !ok {
+		return "", errors.New("empty path")
+	}
 	abs := n.expandPath(shown, cwd)
 	if abs == "" {
 		return "", errors.New("empty path")
@@ -656,7 +660,7 @@ func (n *Node) changeMode(path, cwd string, mode *int) (map[string]any, error) {
 	if mode == nil || *mode < 0 || *mode > 0o777 {
 		return nil, errors.New("mode must be from 0 to 0777")
 	}
-	shown := strings.TrimSpace(path)
+	shown := path
 	asked := n.resolvePath(shown, cwd)
 	if asked == "" {
 		return nil, errors.New("empty path")
