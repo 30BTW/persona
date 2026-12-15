@@ -5,6 +5,7 @@ import type { UIPush, UISection, UIView } from "../../lib/extension-ui";
 import { HEALTH_INTAKE_PAGE, HEALTH_INTAKE_UI } from "../../lib/health-intake-ui";
 import { navigate } from "../../lib/router";
 import { Button } from "../../ui/atoms";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { ExtensionUI, pageHref, type ExtensionSectionsProps } from "../../views/settings/ExtensionView";
 import { ViewSections } from "../../views/extensions/ViewBody";
 
@@ -100,10 +101,9 @@ function StrengthSections(props: ExtensionSectionsProps) {
       <div className="health-strength-recent" data-strength-section={recent.key}>
         {render(recentStats, ...(muscles ? [muscles] : []), trend)}
         {(recentRows.length > 0 || records) && (
-          <details className="health-strength-more">
-            <summary>{t("health.dashboard_session_details")}</summary>
+          <DisclosureSection header={t("health.dashboard_session_details")} headerClassName="health-strength-more">
             {render(...(recentRows.length ? [{ ...recent, title: undefined, items: recentRows }] : []), ...(records ? [records] : []))}
-          </details>
+          </DisclosureSection>
         )}
       </div>
       <div className="health-strength-shortcuts">
@@ -128,10 +128,9 @@ function PlanSection({ section, render }: { section: UISection; render: (...sect
   return (
     <>
       {render({ ...section, footer: undefined, items: exercises.slice(0, 2) })}
-      <details className="health-strength-more">
-        <summary>{t("health.dashboard_plan_exercises")}</summary>
+      <DisclosureSection header={t("health.dashboard_plan_exercises")} headerClassName="health-strength-more">
         {render({ ...section, title: undefined, footer: undefined, items: exercises.slice(2) })}
-      </details>
+      </DisclosureSection>
       {render({ ...section, title: undefined, items: section.items.filter((item) => item.type !== "row") })}
     </>
   );

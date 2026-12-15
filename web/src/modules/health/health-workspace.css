@@ -301,12 +301,13 @@
   white-space: normal;
 }
 
-.health-strength-more summary {
-  display: list-item;
-  align-content: center;
+.health-strength-more {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing);
+  width: 100%;
   min-height: 2.75rem;
   padding-inline: calc(var(--spacing) * 4);
-  cursor: pointer;
   font-size: var(--text-meta);
   color: var(--ink-2);
 }
@@ -350,7 +351,7 @@
 
 .health-overview-link:hover,
 .health-intake-link:hover,
-.health-strength-more summary:hover {
+.health-strength-more:hover {
   background: var(--hover);
 }
 
