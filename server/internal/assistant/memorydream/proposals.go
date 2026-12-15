@@ -216,6 +216,9 @@ func (s ProposalStore) ClaimApplying(
 			if book.Proposals[i].ApplyingRunID != "" {
 				return false, otherSetting{}, ErrProposalConflict
 			}
+			if err := regressionApprovalAllowed(ctx, s.store, book.Proposals[i]); err != nil {
+				return false, otherSetting{}, err
+			}
 			book.Proposals[i].ApplyingRunID = runID
 			claimed = cloneProposalRecord(book.Proposals[i])
 			return true, otherSetting{}, nil
