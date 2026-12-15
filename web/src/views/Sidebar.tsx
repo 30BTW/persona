@@ -151,6 +151,7 @@ import {
   NAV_OPEN_SPLIT,
   NAV_SEARCH_CHATS,
   NAV_SIDEBAR_AGENTS_ADD,
+  NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN,
   NAV_SIDEBAR_AGENTS_COUNTS,
   NAV_SIDEBAR_AGENTS_DISPLAY,
   NAV_SIDEBAR_AGENTS_PINNED_CHIP,
@@ -1046,6 +1047,7 @@ function AgentsListDefault({ route, onNewAgent, workspaceActions }: AgentsListPr
   const activeKey = useActiveKey(route);
   const { nav, reg, hover, hoverOver, highlight } = useSidebarGlide(activeKey);
   const go = useGo();
+  const agentsPlacement = projectSidebarAgents(usePublicUIPlacements(), useMedia(NARROW) ? "compact" : "regular");
   // no computer and nothing to list (docs/assistant/onboarding.md 4.5): the machines page's empty state, not a bare title
   const bare = useStore((s) => s.loaded && s.machines.length === 0 && Object.keys(s.launches).length === 0);
   const none = useAgentSessions().length === 0 && bare;
@@ -1058,7 +1060,7 @@ function AgentsListDefault({ route, onNewAgent, workspaceActions }: AgentsListPr
       <div ref={scroller} data-row-scroller className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div ref={nav} onMouseOver={hoverOver} onMouseLeave={() => hover(null)} className="relative mx-auto max-w-[640px] px-2.5 pb-6">
           {highlight}
-          {none ? <NoComputers body={t("agentspage.no_computers_body")} onAdd={adding.open} /> : <AgentsBlock reg={reg} hover={hover} activeKey={activeKey} go={go} onNewAgent={onNewAgent} workspaceActions={workspaceActions} add={false} />}
+          {none ? <NoComputers body={t("agentspage.no_computers_body")} onAdd={adding.open} /> : <AgentsBlock agentsPlacement={agentsPlacement} reg={reg} hover={hover} activeKey={activeKey} go={go} onNewAgent={onNewAgent} workspaceActions={workspaceActions} add={false} />}
           <NavRow k="terminal" reg={reg} hover={hover} active={activeKey === "terminal"} to={{ name: "terminal" }} go={go} label={t("work-entry.title")} icon={HISTORY_ICON} />
         </div>
         {adding.dialog}
@@ -1338,7 +1340,7 @@ function HighlightsAgentsBlock({
   const groupings = availableGroupings ?? ordinaryGroupings;
   const groupsRef = useRef<HTMLDivElement>(null);
   const listMenu = useMenu();
-  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
+  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE)) && agentsPlacement.showArchives;
   const sort = useAgentSort();
   const rowStyle = useAgentRowStyle();
   const foldItem = useGroupFoldItem({ groups: groupsRef, onAction: () => hover(null), block: foldable ? { folded, toggle: toggleBlock } : undefined });
@@ -1519,7 +1521,7 @@ function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces,
   // the order (#18750): on the hub where it keeps one, so every device follows; this browser's own on an older hub
   const sortable = true;
   const hasDisplay = sortable || Boolean(emptyWorkspaces);
-  return [
+  const items: MenuItem[] = [
     // the grouping, first among the ways the list is laid out (the owner, 2026-12-04: off the title row, into the ⋯)
     ...(grouping && grouping.groupings.length > 1 ? [
       // ui-placement-ok: heading for the Agents grouping choices
@@ -1537,10 +1539,20 @@ function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces,
       { key: "show-empty-workspaces", label: t("sidebar.show_empty_workspaces"), icon: "folder" as const, checked: emptyWorkspaces.show, keepOpen: true, divider: true, onSelect: () => { emptyWorkspaces.onToggle(); hover(null); } },
     ] : []),
     ...(archives ? [
-      // ui-placement-ok: archive entry for the separate Agents list
       { key: "archived", label: t("agentmenus.archived_agents"), icon: "archive" as const, divider: hasDisplay, onSelect: () => { navigate({ name: "agent-archives" }); onNavigate?.(); hover(null); } },
     ] : []),
   ];
+  return items;
+}
+
+function MarkAllSeenButton({ count, onClick }: { count: number; onClick: () => void }) {
+  return (
+    <button type="button" data-ui-placement={NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN} onClick={onClick} className="relative z-10 mt-1 flex w-full items-center gap-2 rounded-row px-2 sidebar-row text-left transition-[background-color,transform] duration-100 hover:bg-hover active:scale-[0.98] [@media(pointer:coarse)]:min-h-11">
+      <span className="flex size-3.5 shrink-0 items-center justify-center text-green"><Icon name="check" size={13} stroke={2.4} /></span>
+      <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{markAllSeenLabel()}</span>
+      <span className="shrink-0 text-[11px] whitespace-nowrap text-ink-3 tabular-nums">{stateCount("unread", count)}</span>
+    </button>
+  );
 }
 
 /** The ⋯'s grouping choices: what this hub offers, the one shown, and the choice. */
@@ -1662,7 +1674,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   const justFinished = useStore((s) => s.features.includes(SESSIONS_JUST_FINISHED_FEATURE));
   // a hub that folds side sessions (#7944) leaves them out of the list: nothing to nest under a parent
   const sideFold = useStore((s) => s.features.includes(SESSIONS_SIDE_FOLD_FEATURE));
-  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
+  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE)) && agentsPlacement.showArchives;
   const [rowMenu, setRowMenu] = useState<{ s: Session; anchor: HTMLElement; at?: MenuAt; readSource?: () => Session | undefined } | null>(null);
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
@@ -2360,7 +2372,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [renamingSpace, setRenamingSpace] = useState<Session | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
-  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
+  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE)) && agentsPlacement.showArchives;
   const [confirmSeen, setConfirmSeen] = useState<{ list: Session[]; release?: Session[] } | null>(null);
   // stable, like `go`: every row gets it, and a new one each render would re-render them all (SessionRow's memo)
   const onRowMenu = useCallback<RowMenuFn>((s, anchor, at, readSource) => setRowMenu((m) => (!at && m?.anchor === anchor ? null : { s, anchor, at, readSource })), []);
@@ -2516,13 +2528,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       {/* a GitHub star, once this browser started enough Agents and nothing waits (#5761) */}
       {!folded && <HerdrNotices />}
 
-      {unreadShown.length > 0 && !snapshot && (
-        // ui-placement-ok: opens the confirmation for the current unread Agents
-        <button type="button" onClick={() => setConfirmSeen({ list: unreadShown, release: shown })} className="relative z-10 mt-1 flex w-full items-center gap-2 rounded-row px-2 sidebar-row text-left transition-[background-color,transform] duration-100 hover:bg-hover active:scale-[0.98] [@media(pointer:coarse)]:min-h-11">
-          <span className="flex size-3.5 shrink-0 items-center justify-center text-green"><Icon name="check" size={13} stroke={2.4} /></span>
-          <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{markAllSeenLabel()}</span>
-          <span className="shrink-0 text-[11px] whitespace-nowrap text-ink-3 tabular-nums">{stateCount("unread", unreadShown.length)}</span>
-        </button>
+      {agentsPlacement.showMarkAllSeen && unreadShown.length > 0 && !snapshot && (
+        <MarkAllSeenButton count={unreadShown.length} onClick={() => setConfirmSeen({ list: unreadShown, release: shown })} />
       )}
 
       {todosFailed && <TodosUnread />}

@@ -24,7 +24,6 @@ import type { TodoBoardProjection } from "../../lib/todo-board-wire";
 import { safeWebURL } from "../../lib/format";
 import { sameManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
-import type { MenuItem } from "../../ui/menu-model";
 import { cx, Dialog, IconButton, Spinner, toast } from "../../ui/atoms";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
@@ -32,6 +31,7 @@ import { When } from "../../ui/When";
 import {
   useTaskDetailHeaderBridge,
   type TaskDetailBreadcrumbData,
+  type TaskDetailTool,
 } from "../../views/tasks/TaskDetailHeaderContext";
 import {
   fetchWorkspaceBoard,
@@ -445,16 +445,16 @@ export function TaskWorkspaceDetailContext({
   };
   useEffect(() => {
     if (!setTools || !available) return;
-    const items: MenuItem[] = [];
+    const items: TaskDetailTool[] = [];
     if (canWrite) {
       items.push(
-        { key: "split", label: labels.split, icon: "branch", onSelect: () => setTool("split") },
-        { key: "merge", label: labels.merge, icon: "merge", onSelect: () => setTool("merge") },
-        { key: "parent", label: labels.hierarchy, icon: "layers", onSelect: () => setTool("hierarchy") },
+        { placementId: "core/tasks.split", label: labels.split, icon: "branch", onSelect: () => setTool("split") },
+        { placementId: "core/tasks.merge", label: labels.merge, icon: "merge", onSelect: () => setTool("merge") },
+        { placementId: "core/tasks.parent", label: labels.hierarchy, icon: "layers", onSelect: () => setTool("hierarchy") },
       );
-      if (!totalChildren) items.push({ key: "subtask", label: t("task-workspace.subtask_quick_add"), icon: "plus", onSelect: openQuickAddSubtask });
+      if (!totalChildren) items.push({ placementId: "core/tasks.subtask", label: t("task-workspace.subtask_quick_add"), icon: "plus", onSelect: openQuickAddSubtask });
     }
-    items.push({ key: "trace", label: labels.trace, icon: "git", onSelect: () => setTool("trace") });
+    items.push({ placementId: "core/tasks.trace", label: labels.trace, icon: "git", onSelect: () => setTool("trace") });
     setTools(items);
     return () => setTools([]);
   }, [setTools, available, canWrite, totalChildren, taskId, manager]);

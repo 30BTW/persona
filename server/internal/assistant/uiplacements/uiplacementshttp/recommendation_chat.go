@@ -114,6 +114,16 @@ func globalChatBuckets() []assistantwire.UIPlacementBucket {
 			},
 		},
 		{
+			Scope: "global", RegionID: "core/message.more",
+			Entries: []assistantwire.UIPlacementEntry{
+				web("core/message.read-side-threads", hidden),
+				web("core/message.send-to-parent", hidden),
+				web("core/message.promote-side-question", hidden),
+				web("core/message.publish-review", hidden),
+				web("core/message.pick-for-forward", hidden),
+			},
+		},
+		{
 			Scope: "global", RegionID: "core/message.process-blocks",
 			Entries: []assistantwire.UIPlacementEntry{
 				hostedPlacement("core/message.thinking-block", pinned, "web", "ios"),

@@ -77,6 +77,7 @@ vi.mock("../lib/store", async (original) => {
 });
 
 import { initI18n, t } from "../i18n";
+import { AGENT_ARCHIVES_FEATURE } from "../lib/agent-archives";
 import { clearGroupPreview, groupPreview, previewGroupWrite } from "../lib/conversation-groups";
 import { applyLeadersEvent, resetDirectionNames } from "../lib/direction-names";
 import type { AssistantInfo } from "../lib/types";
@@ -117,6 +118,8 @@ import {
   NAV_OPEN_SPLIT,
   NAV_SEARCH_CHATS,
   NAV_SIDEBAR_AGENTS_ADD,
+  NAV_SIDEBAR_AGENTS_ARCHIVES,
+  NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN,
   NAV_SIDEBAR_AGENTS_COUNTS,
   NAV_SIDEBAR_AGENTS_DISPLAY,
   NAV_SIDEBAR_AGENTS_PINNED_CHIP,
@@ -321,6 +324,24 @@ describe("sidebar placement pure projections", () => {
     expect(projectSidebarConversations(unlimited, "regular", 5).recentLimit).toBe(Number.MAX_SAFE_INTEGER);
   });
 
+  it("keeps shipped Agents actions until adopted, with isolated choices at each width", () => {
+    const legacy = makeSnapshot([], { includePhase7: true });
+    const choices = {
+      ...legacy,
+      effective: [{
+        scope: uIPlacementScope("web:compact"),
+        region_id: uIPlacementRegionID(SIDEBAR_AGENTS_REGION),
+        entries: [webEntry(NAV_SIDEBAR_AGENTS_ARCHIVES, "hidden"), webEntry(NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN, "hidden")],
+      }],
+    };
+    for (const snapshot of [undefined, legacy, choices]) {
+      expect(projectSidebarAgents(snapshot, "regular")).toMatchObject({ showArchives: true, showMarkAllSeen: true });
+      expect(projectSidebarAgents(snapshot, "compact")).toMatchObject({
+        showArchives: snapshot !== choices, showMarkAllSeen: snapshot !== choices, showDisplay: true,
+      });
+    }
+  });
+
   it("falls back to pinned for unadopted Phase 7-0 entries and honors per-scope hidden overrides across all 12 controls", () => {
     // Unadopted pre-Phase-7 baseline (sidebar-conversations lacks the 3 new entries; sidebar-agents and sidebar-footer buckets absent).
     const prePhase7 = makeSnapshot();
@@ -334,6 +355,8 @@ describe("sidebar placement pure projections", () => {
       showPinnedChip: true,
       showDisplay: true,
       showAdd: true,
+      showArchives: true,
+      showMarkAllSeen: true,
       showHistory: true,
       showTerminal: true,
     });
@@ -391,6 +414,8 @@ describe("sidebar placement pure projections", () => {
       showPinnedChip: false,
       showDisplay: false,
       showAdd: false,
+      showArchives: true,
+      showMarkAllSeen: true,
       showHistory: false,
       showTerminal: false,
     });
@@ -820,6 +845,39 @@ describe("Sidebar and AssistantSwitcherMenu runtime placement wiring", () => {
     expect(host.querySelector(`a[aria-label="${t("sidebar.new_chat")}"]`)).toBeNull();
     // Main chat stays host-protected.
     expect(host.querySelector(`a[aria-label="${t("sidebar.main_chat")}"]`)).not.toBeNull();
+  });
+
+  it("updates the archive menu and mark-all-seen row without hiding the Agents menu", async () => {
+    placementsState.features = [AGENT_ARCHIVES_FEATURE];
+    placementsState.sessions = {
+      m1: [{ machine_id: "m1", session_id: "agent-1", kind: "agent", title: "Worker", cwd: "/work", state: "unread", status: "idle" }],
+    };
+    const render = async () => {
+      await act(async () => root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />));
+      await act(async () => { await vi.dynamicImportSettled(); });
+    };
+    localStorage.setItem("persona.agentFilter", "unread");
+    try {
+      await render();
+    } finally {
+      localStorage.removeItem("persona.agentFilter");
+    }
+    const markSeen = () => host.querySelector(`[data-ui-placement="${NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN}"]`);
+    expect(markSeen()).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="agents-list-menu"]')!.click());
+    const menu = () => document.querySelector('[role="menu"]')?.textContent;
+    expect(menu()).toContain(t("agentmenus.archived_agents"));
+
+    placementsState.value = makeSnapshot();
+    placementsState.value.effective = [{
+      scope: uIPlacementScope("web:regular"),
+      region_id: uIPlacementRegionID(SIDEBAR_AGENTS_REGION),
+      entries: [webEntry(NAV_SIDEBAR_AGENTS_ARCHIVES, "hidden"), webEntry(NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN, "hidden")],
+    }];
+    await render();
+    expect(markSeen()).toBeNull();
+    expect(menu()).toContain(t("sidebar.sort_title"));
+    expect(menu()).not.toContain(t("agentmenus.archived_agents"));
   });
 
   it("wires Phase 7-0 conversation-status-counts, conversation-view-all, conversation-hover-card, sidebar-agents, history, terminal, spaces, and usage runtime controls", async () => {

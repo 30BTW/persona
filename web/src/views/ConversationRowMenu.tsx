@@ -723,9 +723,7 @@ function ConversationRowMenuBody({
     }),
     [priorMainSessions, s.manager],
   );
-  const projectedItems = hasCustomItems
-    ? baseItems
-    : applySidebarConversationMenuPlacements(baseItems, menuPlacements);
+  const projectedItems = applySidebarConversationMenuPlacements(baseItems, menuPlacements);
   const groupedItems = mainContextMenuOn
     ? groupMainSidebarMenu(
         projectedItems,

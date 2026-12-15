@@ -260,11 +260,13 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       "core/message.turn-sources",
       "core/message.turn-changes",
     ),
-    items("core/message.more",
-      "core/message.send-to-parent", "core/message.promote-side-question", "core/message.read-side-threads",
-      "core/message.publish-review",
-      "core/message.pick-for-forward",
-      "core/message.edit-comment", "core/message.remove-comment", "core/message.jump-to-comment"),
+    {
+      ...items("core/message.more",
+        "core/message.read-side-threads", "core/message.send-to-parent", "core/message.promote-side-question",
+        "core/message.publish-review", "core/message.pick-for-forward"),
+      migratedHosts: ["web/src/views/chat/MessageActions.tsx"],
+      pendingEntries: ["core/message.edit-comment", "core/message.remove-comment", "core/message.jump-to-comment"],
+    },
   ],
   "conversation.message-selection": [
     {
@@ -490,6 +492,8 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       "core/navigation.sidebar-agents-add",
       "core/navigation.sidebar-history",
       "core/navigation.sidebar-terminal",
+      "core/navigation.sidebar-agents-archives",
+      "core/navigation.sidebar-agents-mark-all-seen",
     ),
     items(
       "core/navigation.sidebar-footer",
@@ -653,7 +657,10 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   ],
   "tasks.detail-toolbar-and-handoff": [
     {
-      ...items("core/tasks.detail-toolbar", "core/tasks.done-check", "core/tasks.quiet", "core/tasks.refresh",
+      ...items("core/tasks.detail-toolbar",
+        "core/tasks.split", "core/tasks.merge", "core/tasks.parent", "core/tasks.subtask", "core/tasks.trace",
+        "core/tasks.add-gate", "core/tasks.add-decision", "core/tasks.external-run",
+        "core/tasks.done-check", "core/tasks.quiet", "core/tasks.refresh",
         "core/tasks.delete", "core/tasks.open-deliverables", "core/tasks.handoff", "core/tasks.watch-info"),
       migratedHosts: [
         "web/src/views/tasks/TaskDetailView.tsx",

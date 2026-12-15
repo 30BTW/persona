@@ -5,7 +5,8 @@
 import { DEFAULT_ROW_DISPLAY, type SidebarRowDisplayPrefs } from "../lib/sidebar-display";
 import { RECENT_DEFAULT } from "../lib/sidebar-recent";
 import type { PublicPlacements } from "../lib/ui-placements-client";
-import { effectiveUIPlacements } from "../lib/ui-placements-effective";
+export { orderPlacementGroup } from "../lib/ui-placements-effective";
+import { effectiveUIPlacements, orderPlacementGroup } from "../lib/ui-placements-effective";
 import { webUIPlacementScope, type UIPlacementFormFactor } from "../lib/ui-placements-projection";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../lib/ui-placements-registry";
 import type {
@@ -64,6 +65,8 @@ export const NAV_SIDEBAR_AGENTS_COUNTS = "core/navigation.sidebar-agents-counts"
 export const NAV_SIDEBAR_AGENTS_PINNED_CHIP = "core/navigation.sidebar-agents-pinned-chip" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_AGENTS_DISPLAY = "core/navigation.sidebar-agents-display" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_AGENTS_ADD = "core/navigation.sidebar-agents-add" satisfies WebUIPlacementEntryID;
+export const NAV_SIDEBAR_AGENTS_ARCHIVES = "core/navigation.sidebar-agents-archives" satisfies WebUIPlacementEntryID;
+export const NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN = "core/navigation.sidebar-agents-mark-all-seen" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_HISTORY = "core/navigation.sidebar-history" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_TERMINAL = "core/navigation.sidebar-terminal" satisfies WebUIPlacementEntryID;
 
@@ -112,6 +115,8 @@ export const sidebarAgentsPlacementBinding = {
     [NAV_SIDEBAR_AGENTS_ADD]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [NAV_SIDEBAR_HISTORY]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [NAV_SIDEBAR_TERMINAL]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN]: { defaultVisibility: "hidden" as UIPlacementVisibility },
+    [NAV_SIDEBAR_AGENTS_ARCHIVES]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
@@ -144,15 +149,6 @@ export const CONVERSATION_SECTION_IDS: readonly SidebarConversationSectionEntryI
   NAV_CONVERSATION_WAITING_SECTION,
   NAV_CONVERSATION_RECENT_SECTION,
 ];
-
-export function orderPlacementGroup<EntryID extends string>(
-  catalog: readonly EntryID[], liveById: ReadonlyMap<string, unknown>,
-): EntryID[] {
-  const members = new Set<string>(catalog);
-  const projected = [...liveById.keys()].filter((id): id is EntryID => members.has(id));
-  let next = 0;
-  return catalog.map((id) => liveById.has(id) ? projected[next++]! : id);
-}
 
 const DEFAULT_HEADER_VARIANTS: Readonly<Record<SidebarHeaderEntryID, SidebarHeaderVariant>> = {
   [NAV_SEARCH_CHATS]: "icon",
@@ -395,6 +391,8 @@ export interface ProjectedSidebarAgents {
   showPinnedChip: boolean;
   showDisplay: boolean;
   showAdd: boolean;
+  showArchives: boolean;
+  showMarkAllSeen: boolean;
   showHistory: boolean;
   showTerminal: boolean;
 }
@@ -405,6 +403,8 @@ export const DEFAULT_SIDEBAR_AGENTS: ProjectedSidebarAgents = {
   showPinnedChip: true,
   showDisplay: true,
   showAdd: true,
+  showArchives: true,
+  showMarkAllSeen: true,
   showHistory: true,
   showTerminal: true,
 };
@@ -422,6 +422,8 @@ export function projectSidebarAgents(
     showPinnedChip: on(NAV_SIDEBAR_AGENTS_PINNED_CHIP),
     showDisplay: on(NAV_SIDEBAR_AGENTS_DISPLAY),
     showAdd: on(NAV_SIDEBAR_AGENTS_ADD),
+    showArchives: on(NAV_SIDEBAR_AGENTS_ARCHIVES),
+    showMarkAllSeen: on(NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN),
     showHistory: on(NAV_SIDEBAR_HISTORY),
     showTerminal: on(NAV_SIDEBAR_TERMINAL),
   };

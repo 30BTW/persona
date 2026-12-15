@@ -81,6 +81,7 @@ import { projectAgentsDirectory } from "./agents-directory-placements";
 import {
   DEFAULT_SIDEBAR_AGENTS,
   NAV_SIDEBAR_AGENTS_ADD,
+  NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN,
   NAV_SIDEBAR_AGENTS_COUNTS,
   NAV_SIDEBAR_AGENTS_DISPLAY,
   NAV_SIDEBAR_AGENTS_PINNED_CHIP,
@@ -237,7 +238,7 @@ function agentListItems({
   showStyle?: boolean;
 }): MenuItem[] {
   const hasDisplay = showSort || showStyle || Boolean(grouping && grouping.groupings.length > 1) || Boolean(includeDispatched) || Boolean(emptyWorkspaces);
-  return [
+  const items: MenuItem[] = [
     ...(grouping && grouping.groupings.length > 1 ? [
       // ui-placement-ok: projected core/agents.directory-grouping heading in overflow menu
       { key: "grouping-heading", label: t("sidebar.grouping_header"), heading: true, divider: true, onSelect: () => {} },
@@ -262,10 +263,10 @@ function agentListItems({
       { key: "show-empty-workspaces", label: t("sidebar.show_empty_workspaces"), icon: "folder" as const, checked: emptyWorkspaces.show, keepOpen: true, divider: !includeDispatched, onSelect: () => { emptyWorkspaces.onToggle(); hover(null); } },
     ] : []),
     ...(archives ? [
-      // ui-placement-ok: host-owned link to archived agents view
       { key: "archived", label: t("agentmenus.archived_agents"), icon: "archive" as const, divider: hasDisplay, onSelect: () => { navigate({ name: "agent-archives" }); onNavigate?.(); hover(null); } },
     ] : []),
   ];
+  return items;
 }
 
 function useGroupings() {
@@ -403,7 +404,7 @@ function HighlightsAgentsBlock({
   const groupings = useGroupings();
   const groupsRef = useRef<HTMLDivElement>(null);
   const listMenu = useMenu();
-  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
+  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE)) && agentsPlacement.showArchives;
   const sort = useAgentSort();
   const rowStyle = useAgentRowStyle();
   const publicPlacements = usePublicUIPlacements();
@@ -507,7 +508,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   const catalog = useStore((s) => s.features.includes(SESSIONS_CATALOG_FEATURE));
   const justFinished = useStore((s) => s.features.includes(SESSIONS_JUST_FINISHED_FEATURE));
   const sideFold = useStore((s) => s.features.includes(SESSIONS_SIDE_FOLD_FEATURE));
-  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
+  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE)) && agentsPlacement.showArchives;
   const [rowMenu, setRowMenu] = useState<{ s: Session; anchor: HTMLElement; at?: MenuAt; readSource?: () => Session | undefined } | null>(null);
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
@@ -737,7 +738,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
         <div className="flex shrink-0 items-center gap-0">
           {folded && agentsPlacement.showCounts && <span data-ui-placement={NAV_SIDEBAR_AGENTS_COUNTS}><StateTally counts={tallyCounts} /></span>}
           {!folded && dirPlacements.groupingVisibility === "pinned" && <GroupingBar groupings={groupings} selection={grouping} onChoose={chooseGrouping} />}
-          {!folded && quickFilters && unreadRows.length > 0 && (
+          {agentsPlacement.showMarkAllSeen && !folded && quickFilters && unreadRows.length > 0 && (
             <MarkSeenButton unreadCount={quickCounts.unread || unreadRows.length} onMarkAllSeen={() => setConfirmSeen({ list: unreadRows })} />
           )}
           {!folded && dirPlacements.sortVisibility === "pinned" && <QuickSortButton sort={sort} hover={hover} />}
@@ -1077,7 +1078,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const [renaming, setRenaming] = useState<Session | null>(null);
   const [renamingSpace, setRenamingSpace] = useState<Session | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
-  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
+  const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE)) && agentsPlacement.showArchives;
   const [confirmSeen, setConfirmSeen] = useState<{ list: Session[]; release?: Session[] } | null>(null);
   const onRowMenu = useCallback<RowMenuFn>((s, anchor, at, readSource) => setRowMenu((m) => (!at && m?.anchor === anchor ? null : { s, anchor, at, readSource })), []);
   const spaceClose = useStore((s) => s.features.includes(SPACE_CLOSE_FEATURE));
@@ -1186,7 +1187,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
             </div>
             <div className="flex shrink-0 items-center gap-0">
               {dirPlacements.groupingVisibility === "pinned" && <GroupingBar groupings={availableGroupings} selection={shownGrouping} onChoose={chooseGroupingOutOfChatList} />}
-              {!snapshot && (filter === "unread" ? unreadShown.length : unreadLive.length) > 0 && (
+              {agentsPlacement.showMarkAllSeen && !snapshot && (filter === "unread" ? unreadShown.length : unreadLive.length) > 0 && (
                 <MarkSeenButton
                   unreadCount={filterTotals.unread}
                   onMarkAllSeen={() => setConfirmSeen({ list: filter === "unread" ? unreadShown : unreadLive, release: shown })}
@@ -1450,10 +1451,10 @@ const InlineStatusTabs = memo(function InlineStatusTabs({
 const MarkSeenButton = memo(function MarkSeenButton({ unreadCount, onMarkAllSeen }: { unreadCount: number; onMarkAllSeen: () => void }) {
   if (unreadCount <= 0) return null;
   return (
-    /* ui-placement-ok: host-owned inline mark-all-seen button */
     <button
       type="button"
       data-mark-all-seen-inline
+      data-ui-placement={NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN}
       onClick={onMarkAllSeen}
       title={markAllSeenLabel(unreadCount)}
       aria-label={markAllSeenLabel(unreadCount)}

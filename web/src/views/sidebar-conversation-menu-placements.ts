@@ -3,7 +3,8 @@
 // Preserves 100% identical menu items, order, and dividers on legacy Hubs, unadopted baselines,
 // and default recommendations while supporting show (pinned), tuck (more), hide, and reorder.
 import type { PublicPlacements } from "../lib/ui-placements-client";
-import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../lib/ui-placements-projection";
+import { effectiveUIPlacements, orderPlacementGroup } from "../lib/ui-placements-effective";
+import { webUIPlacementScope, type UIPlacementFormFactor } from "../lib/ui-placements-projection";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../lib/ui-placements-registry";
 import { uIPlacementRegionID, type UIPlacementVisibility } from "../lib/ui-placements-wire";
 import type { MenuItem } from "../ui/atoms";
@@ -73,49 +74,22 @@ export function resolveSidebarConversationMenuPlacements(
   formFactor: UIPlacementFormFactor,
 ): ResolvedSidebarConversationMenuPlacements {
   if (!placements) return BUNDLED_FALLBACK;
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
+  const bucket = effectiveUIPlacements(
+    placements,
     webUIPlacementScope(formFactor),
   ).find((item) => item.region_id === SIDEBAR_CONVERSATION_MENU_REGION);
   if (!bucket?.entries?.length) return BUNDLED_FALLBACK;
 
   const liveById = new Map<SidebarConversationMenuEntryID, UIPlacementVisibility>();
-  const liveOrder: SidebarConversationMenuEntryID[] = [];
   for (const entry of bucket.entries) {
     if (!entry.binding?.hosts.includes("web") || !entry.visibility) continue;
     if (!KNOWN_IDS.has(entry.id)) continue;
     const id = entry.id as SidebarConversationMenuEntryID;
-    if (!liveById.has(id)) liveOrder.push(id);
     liveById.set(id, entry.visibility);
   }
-  if (!liveOrder.length) return BUNDLED_FALLBACK;
+  if (!liveById.size) return BUNDLED_FALLBACK;
 
-  // Preserve projected order for adopted entries while keeping any unadopted entry in its canonical slot.
-  const order: SidebarConversationMenuEntryID[] = [];
-  const emitted = new Set<SidebarConversationMenuEntryID>();
-  let cursor = 0;
-  for (const id of SIDEBAR_CONVERSATION_MENU_ENTRY_IDS) {
-    if (liveById.has(id)) {
-      while (cursor < liveOrder.length) {
-        const nextId = liveOrder[cursor++]!;
-        if (emitted.has(nextId)) continue;
-        order.push(nextId);
-        emitted.add(nextId);
-        break;
-      }
-    } else if (!emitted.has(id)) {
-      order.push(id);
-      emitted.add(id);
-    }
-  }
-  for (const id of SIDEBAR_CONVERSATION_MENU_ENTRY_IDS) {
-    if (!emitted.has(id)) {
-      order.push(id);
-      emitted.add(id);
-    }
-  }
-
+  const order = orderPlacementGroup(SIDEBAR_CONVERSATION_MENU_ENTRY_IDS, liveById);
   const visibility = { ...SIDEBAR_CONVERSATION_MENU_DEFAULTS };
   for (const [id, vis] of liveById) visibility[id] = vis;
 
@@ -184,6 +158,12 @@ export function placementIDForConversationMenuKey(key: string): SidebarConversat
   }
 }
 
+// Only these shipped host controls keep their fixed positions. New rows need a placement.
+const HOST_KEYS = new Set([
+  "open-tab", "direction-detail", "pin", "convert-to-pin", "leader", "end",
+  "move-up", "move-down", "order-reset", "leader-move-up", "leader-move-down",
+]);
+
 type MenuUnit =
   | { kind: "managed"; id: SidebarConversationMenuEntryID; items: MenuItem[] }
   | { kind: "host"; items: MenuItem[] };
@@ -211,13 +191,15 @@ export function applySidebarConversationMenuPlacements(
   items: readonly MenuItem[],
   resolved: ResolvedSidebarConversationMenuPlacements,
 ): MenuItem[] {
-  if (!resolved.live || resolved.isDefault) return [...items];
+  if (resolved.isDefault) {
+    return items.filter(({ key }) => HOST_KEYS.has(key) || placementIDForConversationMenuKey(key));
+  }
 
   const units: MenuUnit[] = [];
   for (const item of items) {
     const id = placementIDForConversationMenuKey(item.key);
     if (!id) {
-      units.push({ kind: "host", items: [item] });
+      if (HOST_KEYS.has(item.key)) units.push({ kind: "host", items: [item] });
       continue;
     }
     const last = units[units.length - 1];

@@ -59,6 +59,9 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 			core/message.pin=more core/message.forward=more core/message.share-image=more core/message.star=more core/message.save-as-prompt=more
 			core/message.edit=pinned core/message.select-text=more core/message.scroll-to-top=pinned core/message.use-as-context=more
 			core/message.rewind-conversation=more core/message.rewind-code=more core/message.delete=more`},
+		{"core/message.more", `
+			core/message.read-side-threads=hidden core/message.send-to-parent=hidden core/message.promote-side-question=hidden
+			core/message.publish-review=hidden core/message.pick-for-forward=hidden`},
 		{"core/message.process-blocks", `
 			core/message.thinking-block=pinned core/message.work-steps=pinned core/message.answer-body=pinned
 			core/message.turn-sources=pinned core/message.turn-changes=pinned`},
@@ -90,7 +93,8 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 		{"core/navigation.sidebar-agents", `
 			core/navigation.sidebar-agents-section=pinned core/navigation.sidebar-agents-counts=pinned
 			core/navigation.sidebar-agents-pinned-chip=pinned core/navigation.sidebar-agents-display=pinned
-			core/navigation.sidebar-agents-add=pinned core/navigation.sidebar-history=pinned core/navigation.sidebar-terminal=pinned`},
+			core/navigation.sidebar-agents-add=pinned core/navigation.sidebar-history=pinned core/navigation.sidebar-terminal=pinned
+			core/navigation.sidebar-agents-archives=hidden core/navigation.sidebar-agents-mark-all-seen=hidden`},
 		{"core/navigation.sidebar-footer", "core/navigation.sidebar-spaces=pinned core/navigation.sidebar-usage=pinned"},
 		{"core/navigation.sidebar-conversation-menu", `
 			core/navigation.conversation-group=more core/navigation.conversation-mark-read=more core/navigation.conversation-compact=more
@@ -126,7 +130,7 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 
 	webRegions := []assistantwire.UIPlacementRegionID{
 		"core/navigation.sidebar-conversations", "core/navigation.sidebar-hover-card",
-		"core/navigation.sidebar-agents", "core/navigation.sidebar-footer",
+		"core/navigation.sidebar-agents", "core/navigation.sidebar-footer", "core/message.more",
 		"core/composer.status-bar", "core/conversation.chrome", "core/conversation.task-tray", "core/usage.popover",
 	}
 	webItems := []assistantwire.UIPlacementID{

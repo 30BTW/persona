@@ -15,6 +15,11 @@
       "offers": "offeredHeaderActions",
       "menu": ["own", "overflow", "overflowMenuItems"],
       "arrays": {
+        "web/src/views/ConversationMenuItems.tsx": { "conversationMenuItems": "own" },
+        "web/src/views/ConversationRowMenu.tsx": { "ConversationRowMenuBody": "baseItems" },
+        "web/src/views/Sidebar.tsx": { "agentListItems": "items" },
+        "web/src/views/agents/LocalAgentsTab.tsx": { "agentListItems": "items" },
+        "web/src/views/tasks/TaskDetailView.tsx": { "TaskDetailView": "headerActions" },
         "web/src/views/chat/MessageActions.tsx": {
           "messageActions": "out",
           "messageContextActions": "out"
@@ -57,6 +62,9 @@
         "web/src/views/tasks/TasksRailToggle.tsx"
       ],
       "renderers": {
+        "web/src/views/ConversationRowMenu.tsx": ["ConversationRowMenuView"],
+        "web/src/views/Sidebar.tsx": ["MarkAllSeenButton"],
+        "web/src/views/agents/LocalAgentsTab.tsx": ["MarkSeenButton"],
         "web/src/views/ShellSwitch.tsx": ["ShellHeaderSlots", "ShellHeaderSlotsView", "ShellSwitchView"],
         "web/src/views/chat/ChatHeaderActions.tsx": ["ChatHeaderActions", "ChatHeaderActionItem"],
         "web/src/views/chat/ComposerPinnedTool.tsx": ["ComposerPinnedTool"],

@@ -49,6 +49,14 @@ func globalSecondaryPageBuckets() []assistantwire.UIPlacementBucket {
 		{
 			Scope: "global", RegionID: "core/tasks.detail-toolbar",
 			Entries: []assistantwire.UIPlacementEntry{
+				web("core/tasks.split", hidden),
+				web("core/tasks.merge", hidden),
+				web("core/tasks.parent", hidden),
+				web("core/tasks.subtask", hidden),
+				web("core/tasks.trace", hidden),
+				web("core/tasks.add-gate", hidden),
+				web("core/tasks.add-decision", hidden),
+				web("core/tasks.external-run", hidden),
 				hostedPlacement("core/tasks.done-check", more, "web", "android", "harmony"),
 				hostedPlacement("core/tasks.quiet", more, "web", "android", "harmony", "ios"),
 				web("core/tasks.refresh", more),

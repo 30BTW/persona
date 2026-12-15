@@ -83,6 +83,9 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 		{"core/overview.header", "core/overview.follow-all=pinned", ""},
 		{"core/tasks.board-toolbar", "core/tasks.board-find=pinned core/tasks.open-detail=pinned", ""},
 		{"core/tasks.detail-toolbar", `
+			core/tasks.split=hidden core/tasks.merge=hidden core/tasks.parent=hidden
+			core/tasks.subtask=hidden core/tasks.trace=hidden core/tasks.add-gate=hidden
+			core/tasks.add-decision=hidden core/tasks.external-run=hidden
 			core/tasks.done-check=more core/tasks.quiet=more core/tasks.refresh=more core/tasks.delete=more
 			core/tasks.open-deliverables=pinned core/tasks.handoff=pinned core/tasks.watch-info=pinned`, ""},
 		{"core/schedules.automation-toolbar", `

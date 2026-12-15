@@ -91,6 +91,8 @@ func globalNavigationBuckets() []assistantwire.UIPlacementBucket {
 				web("core/navigation.sidebar-agents-add", pinned),
 				web("core/navigation.sidebar-history", pinned),
 				web("core/navigation.sidebar-terminal", pinned),
+				web("core/navigation.sidebar-agents-archives", hidden),
+				web("core/navigation.sidebar-agents-mark-all-seen", hidden),
 			},
 		},
 		{

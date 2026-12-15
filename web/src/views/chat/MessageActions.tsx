@@ -30,7 +30,7 @@ import { Icon, type IconName } from "../../ui/icons";
 import { NO_HOVER, useMedia } from "../../ui/media-query";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { useChatActions, type ChatActions } from "./chat-actions";
-import { resolveMessageFooterPlacements, type MessageFooterEntryID } from "./message-footer-placements";
+import { messageMoreVisibility, resolveMessageFooterPlacements, type MessageFooterEntryID } from "./message-footer-placements";
 import { pickParts } from "./picking-parts";
 import { LatestReplyId, useIsLatestMessage } from "./latest-message-time";
 import { offersTranslation, useReplyTranslation, type ReplyTranslationSource } from "../../lib/reply-translation";
@@ -347,7 +347,9 @@ export function MessageActions({
     : actions
         .filter((a) => !(side && (a.key === "forward" || a.key === "context")))
         .map((action) => ({ kind: "action", action }));
-  const hasMore = footerPlacements.live
+  const canPickInMore = Boolean(pick && chat?.forward && !chat.pick
+    && messageMoreVisibility(footerPlacements, "core/message.pick-for-forward", "side") !== "hidden");
+  const hasMore = canPickInMore || (footerPlacements.live
     ? Boolean(
         (footerPlacements.visibility["core/message.copy"] === "more" && actions.some((a) => a.key === "copy"))
         || (footerPlacements.visibility["core/message.quote"] === "more" && actions.some((a) => a.key === "quote"))
@@ -367,10 +369,10 @@ export function MessageActions({
           footerPlacements.visibility["core/message.rewind-conversation"] === "more"
           || (canRewindCode && footerPlacements.visibility["core/message.rewind-code"] === "more")
         ))
-        || (pinSource && !imageOnly && text.trim()),
+        || (pinSource && !imageOnly && text.trim() && messageMoreVisibility(footerPlacements, "core/message.read-side-threads", "side") !== "hidden"),
       )
     : Boolean((starAvailable === "write" && starSource) || (pinSource && !imageOnly && text.trim()) || canFork || onDelete || ((side || isUser) && !imageOnly && chat?.canCompose) ||
-        (side && !imageOnly && (chat?.forward || chat?.shareImage) && pick) || canRewindHere);
+        (side && !imageOnly && (chat?.forward || chat?.shareImage) && pick) || canRewindHere));
   // Your bubble's hover bar sits to its left; in a narrow window a wide bubble leaves no room there and the bar fell
   // off the screen, its buttons still reached by Tab (audit item 73). Measured when the pointer comes or focus moves in
   // (not for every bubble as the chat opens): with no room, the same buttons sit under the bubble instead, so the one

@@ -190,3 +190,46 @@ func TestLegacyPublicProjectionKeepsOrderAndScopedOverrides(t *testing.T) {
 		}
 	}
 }
+
+func TestWebActionAdoptionKeepsExistingSlotsAndOtherWidths(t *testing.T) {
+	const (
+		agents = "core/navigation.sidebar-agents"
+		tasks  = "core/tasks.detail-toolbar"
+		menu   = "core/message.more"
+	)
+	client := composerFixture(t,
+		assistantwire.UIPlacementBucket{Scope: "global", RegionID: agents, Entries: []assistantwire.UIPlacementEntry{web("core/navigation.sidebar-agents-display", pinned)}},
+		assistantwire.UIPlacementBucket{Scope: "global", RegionID: tasks, Entries: []assistantwire.UIPlacementEntry{web("core/tasks.refresh", more)}},
+	)
+	before := client.get(t, presentationPath)
+	targets := []assistantwire.UIPlacementTarget{
+		{Scope: "web:compact", RegionID: menu, ID: "core/message.send-to-parent"},
+		{Scope: "web:compact", RegionID: agents, ID: "core/navigation.sidebar-agents-archives"},
+		{Scope: "web:compact", RegionID: tasks, ID: "core/tasks.add-gate"},
+		{Scope: "web:compact", RegionID: tasks, ID: "core/tasks.split"},
+	}
+	adopt := assistantwire.UIPlacementOp{Op: "adopt_recommendation", Revision: before.Layout.Revision, RecommendationDigest: before.Recommendation.Digest}
+	var edits []assistantwire.UIPlacementOp
+	for _, target := range targets {
+		adopt.Confirmed = append(adopt.Confirmed, assistantwire.UIPlacementConfirmation{Target: target, Leaf: "binding"})
+		edits = append(edits, assistantwire.UIPlacementOp{Op: "set_visibility", Target: &target, Visibility: more})
+	}
+	client.patch(t, presentationPath, before.Layout.Revision, http.StatusOK, append([]assistantwire.UIPlacementOp{adopt}, edits...)...)
+	for _, path := range []string{presentationPath, legacyPath} {
+		after := client.get(t, path)
+		for _, scope := range []assistantwire.UIPlacementScope{"web:compact", "web:regular"} {
+			for _, target := range targets {
+				if got := composerEntry(composerBucket(before.Effective, scope, target.RegionID), target.ID); got.ID != "" {
+					t.Fatalf("recommendation changed the accepted %s layout: %+v", scope, got)
+				}
+				var want assistantwire.UIPlacementEntry
+				if scope == target.Scope {
+					want = web(target.ID, more)
+				}
+				if got := composerEntry(composerBucket(after.Effective, scope, target.RegionID), target.ID); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s %s: got %+v, want %+v", path, scope, got, want)
+				}
+			}
+		}
+	}
+}
