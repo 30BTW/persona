@@ -828,7 +828,8 @@ private struct LiftedMessage: View {
             for: lift.bar, in: lift.environment,
             includesFooter: placement?.deviceVisibility(of: MessageFooterPlacement.translate.id) == .more)
         let actions = MessageActionBar.actions(for: lift.bar, menu: menu, placement: placement,
-                                               translate: translate, usage: lift.environment?.replyUsage[lift.bar.id])
+                                               memoScope: lift.environment?.rowMemoScope ?? "", translate: translate,
+                                               usage: lift.environment?.replyUsage[lift.bar.id])
         let selects = MessageActionBar.selects(id: lift.bar.id, menu: menu, pending: lift.bar.pending)
         let shownStar = placement?.deviceVisibility(of: MessageFooterPlacement.star.id) ?? .more
         let menuStar = shownStar == .more ? star : nil

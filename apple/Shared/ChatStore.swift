@@ -636,7 +636,20 @@ final class ChatStore {
     /// off the screen for a pass, the first one of a new conversation with it (#1911).
     private(set) var arriving: [PendingMessage] = []
 
-    @ObservationIgnored private var ids = Set<String>()
+    /// Membership and the rebuild that first sees each new or replaced item. A warm pass can
+    /// skip unchanged rows using just their IDs, without reading or hashing message bodies.
+    @ObservationIgnored private var itemRevisions: [String: Int] = [:]
+
+    private func reindexItems() {
+        var next: [String: Int] = [:]
+        for item in items { next[item.id] = itemRevisions[item.id] ?? rebuildRevision }
+        itemRevisions = next
+    }
+
+    func itemsToPrewarm(after revision: Int) -> [Item] {
+        items.filter { !$0.isWithdrawn && itemRevisions[$0.id, default: 0] > revision }
+    }
+
     /// The version of the transcript the items come from (`ItemSpan.history`). Another one means the file was replaced
     /// and its seqs started over: everything here is stale.
     @ObservationIgnored private(set) var history: String?
@@ -722,7 +735,7 @@ final class ChatStore {
             // Refs again: a cache written before they named a chat's group of hubs (#1555) sent its pictures to the
             // current group's hub.
             items = Self.withImageRefs(cached.items, key)
-            ids = Set(items.map(\.id))
+            reindexItems()
             for it in items {
                 if let bg = it.branchGroup { branchGroupsByItemID[it.id] = bg }
             }
@@ -838,7 +851,6 @@ final class ChatStore {
         blocksWindow = BlocksWindowSnapshot()
         images = []
         tasks = TaskIndex()
-        settled = nil
         dropLive()
         sendFeedback = nil
         cacheSaver.cancel()
@@ -869,10 +881,12 @@ final class ChatStore {
         earlierBefore = nil
         let removed = Set(items.lazy.filter { $0.seq <= floor }.map(\.id))
         items.removeAll { $0.seq <= floor }
-        ids.subtract(removed)
+        for id in removed {
+            itemRevisions[id] = nil
+            branchGroupsByItemID[id] = nil
+        }
         opened = opened.filter { $0.value.seq > floor }
-        for id in removed { branchGroupsByItemID[id] = nil }
-        settled = nil
+        invalidateSettled()
         syncPromptMarkers()
         scheduleRebuild()
     }
@@ -1030,8 +1044,9 @@ final class ChatStore {
         clearPendingReload()
         prefixReplay = nil
         resets += 1
+        invalidateSettled()
         items = []
-        ids = []
+        itemRevisions = [:]
         opened = [:]
         branchGroupsByItemID = [:]
         tailBranches = []
@@ -1077,13 +1092,13 @@ final class ChatStore {
             historyNotFound = false
         }
         // A replayed disk cache can hold an id twice. Keep the newest copy before indexing, but only after collecting
-        // promotion evidence; ids is already a Set, so a count mismatch finds this without scanning every ordinary merge.
+        // promotion evidence; the index has unique keys, so a count mismatch finds this without scanning every ordinary merge.
         func newestCopies(_ list: [Item]) -> [Item] {
             guard list.count > 1 else { return list }
             var seen = Set<String>()
             return Array(list.reversed().filter { seen.insert($0.id).inserted }.reversed())
         }
-        let deduplicated = items.count != ids.count
+        let deduplicated = items.count != itemRevisions.count
         // Promotion is monotone, including when deduplication or overlapping real work takes a promoted fold's place.
         // Retain it on the replacement items before either kind of overlap removes evidence. Opened folds count too: a repeated
         // folded page can bring authoritative promotion while the UI keeps that work expanded.
@@ -1105,11 +1120,11 @@ final class ChatStore {
         }
         if deduplicated {
             items = newestCopies(items)
-            ids = Set(items.map(\.id))
+            reindexItems()
         }
         let retained = retainingPromotion(items)
         var changed = deduplicated || retained != items
-        if changed { items = retained; settled = nil }
+        if changed { items = retained; invalidateSettled() }
         var promoted = newestCopies(retainingPromotion(new))
         let incomingFolds = promoted.filter { $0.fold != nil }
         if !incomingFolds.isEmpty {
@@ -1134,8 +1149,8 @@ final class ChatStore {
                 let existing = items.compactMap(merged)
                 if existing != items {
                     items = existing
-                    ids = Set(items.map(\.id))
-                    settled = nil
+                    reindexItems()
+                    invalidateSettled()
                     changed = true
                 }
                 promoted = promoted.compactMap(merged)
@@ -1156,7 +1171,7 @@ final class ChatStore {
         if dropOverlappingFolds(by: fresh) { changed = true }
         // Pages can repeat an id with new metadata or a completed receipt. The new copy wins, but never erases the
         // evidence above. Append-only pushes keep the fast path without building an index.
-        let indices = fresh.contains { ids.contains($0.id) } ? Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id, $0.offset) }) : [:]
+        let indices = fresh.contains { itemRevisions[$0.id] != nil } ? Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id, $0.offset) }) : [:]
         var inOrder = !deduplicated // Keeping the last cached copies can move an older line behind a newer one.
         var added: [Item] = []
         var withdrawn: [String] = [] // client ids of messages withdrawn in this batch (#24231)
@@ -1170,14 +1185,15 @@ final class ChatStore {
                     if (items[i].seq, items[i].part) != (it.seq, it.part) { inOrder = false }
                     if it.isWithdrawn, !items[i].isWithdrawn, let id = it.clientMsgID { withdrawn.append(id) }
                     items[i] = it
-                    settled = nil
+                    itemRevisions[it.id] = rebuildRevision + 1
+                    invalidateSettled()
                     changed = true
                 }
                 continue
             }
-            guard !ids.contains(it.id) else { continue }
+            guard itemRevisions[it.id] == nil else { continue }
             if let last = items.last, (it.seq, it.part) < (last.seq, last.part) { inOrder = false }
-            ids.insert(it.id)
+            itemRevisions[it.id] = rebuildRevision + 1
             items.append(it)
             added.append(it)
             if it.isWithdrawn, let id = it.clientMsgID { withdrawn.append(id) }
@@ -1257,7 +1273,7 @@ final class ChatStore {
         }
         if !withdrawn.isEmpty { onWithdrawn?(withdrawn) }
         // Streamed items arrive in order: only older pages / reconnect backlogs need the sort.
-        if !inOrder { items = Self.ordered(items) }
+        if !inOrder { items = Self.ordered(items); invalidateSettled() }
         syncPromptMarkers()
         scheduleRebuild()
         if !fallback { scheduleSave() }
@@ -1294,8 +1310,8 @@ final class ChatStore {
         let before = items.count
         items.removeAll { it in it.isWork && folds.contains { $0.folds(it) } }
         guard items.count != before else { return false }
-        ids = Set(items.map(\.id))
-        settled = nil
+        reindexItems()
+        invalidateSettled()
         return true
     }
 
@@ -1307,8 +1323,8 @@ final class ChatStore {
         let before = items.count
         items.removeAll { it in it.kind == .fold && work.contains { it.folds($0) } }
         guard items.count != before else { return false }
-        ids = Set(items.map(\.id))
-        settled = nil
+        reindexItems()
+        invalidateSettled()
         return true
     }
 
@@ -1331,9 +1347,9 @@ final class ChatStore {
             return // The work row now requests the longer fold.
         }
         let retained = items.remove(at: i)
-        ids.remove(fold.id)
+        itemRevisions[fold.id] = nil
         opened[fold.id] = retained // the caller may hold an older copy without the latest promotion
-        settled = nil
+        invalidateSettled()
         mergeNative(work.filter { $0.kind != .fold })
         scheduleRebuild()
     }
@@ -1341,7 +1357,15 @@ final class ChatStore {
     @ObservationIgnored private var rebuildScheduled = false
     /// A rebuild is on its way: `blocks` do not hold every item yet (not observed: asked, not watched).
     var isRebuilding: Bool { rebuildScheduled }
-    @ObservationIgnored private var rebuildRevision = 0
+    @ObservationIgnored private(set) var rebuildRevision = 0
+    /// Appending after a frozen cut leaves its projection reusable. Editing the prefix does not.
+    @ObservationIgnored private(set) var prefixRevision = 0
+
+    private func invalidateSettled() {
+        settled = nil
+        prefixRevision = rebuildRevision + 1
+    }
+
     @ObservationIgnored private var settled: SettledRows?
 
     /// The rows and blocks of everything before the last exchange, reused while items only grow at the end (a live
@@ -1423,7 +1447,7 @@ final class ChatStore {
     /// live copy goes once its row comes (`endLive`). True when it did: what was kept back is stale now.
     func landed(_ new: [Item], pending: String?) -> Bool {
         let live = pending ?? liveText
-        guard let candidate = new.last(where: { ids.contains($0.id) && Self.isLiveCopy($0, of: live, after: liveSince) }),
+        guard let candidate = new.last(where: { itemRevisions[$0.id] != nil && Self.isLiveCopy($0, of: live, after: liveSince) }),
               let accepted = items.last(where: { $0.id == candidate.id }),
               Self.isLiveCopy(accepted, of: live, after: liveSince) else { return false }
         endLive(accepted)
@@ -1694,8 +1718,9 @@ final class ChatStore {
             return through > (span.to ?? .max) || (showingEarlierHistory && $0.seq <= (clearFloorSeq ?? 0))
         } : []
         resets += 1
+        invalidateSettled()
         items = []
-        ids = []
+        itemRevisions = [:]
         opened = [:]
         branchGroupsByItemID = [:]
         newestFrom = latest.first.map { ($0.seq, $0.part) }

@@ -2,6 +2,9 @@ import Foundation
 
 /// The order belongs to one published transcript. Scrolling consults only the visible IDs.
 struct ChatReadingCheckpoint {
+    /// SessionKey.path keeps the original machine/session spelling only for the default group.
+    static func storageKey(_ session: SessionKey) -> String { "chat.read." + session.path }
+
     struct Scope: Equatable {
         let session: SessionKey
         let history: String?

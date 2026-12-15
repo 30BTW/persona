@@ -64,6 +64,25 @@ import Testing
         #expect(ChatReadingCheckpoint.Scope.current(in: store) == scope)
     }
 
+    @Test func legacyPositionsBelongOnlyToTheDefaultGroup() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacy = "chat.read.example/test"
+        let other = SessionKey(group: "other", machineID: session.machineID, sessionID: session.sessionID)
+        let scoped = ChatReadingCheckpoint.storageKey(other)
+        #expect(ChatReadingCheckpoint.storageKey(session) == legacy)
+        defaults.set(first.id, forKey: legacy)
+        #expect(defaults.string(forKey: scoped) == nil)
+        ChatReadingCheckpoint.Position.line(second.id, history: "current").save(to: defaults, key: scoped)
+        #expect(defaults.string(forKey: legacy) == first.id)
+        #expect(defaults.dictionary(forKey: scoped)?["line"] as? String == second.id)
+        ChatReadingCheckpoint.Position.newest.save(to: defaults, key: scoped)
+        #expect(defaults.string(forKey: legacy) == first.id)
+        defaults.set(["history": "current", "line": first.id], forKey: legacy)
+        #expect(defaults.dictionary(forKey: scoped) == nil)
+    }
+
     @Test func newestRemovesTheSavedLineAndColdReadersKeepBothFormats() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

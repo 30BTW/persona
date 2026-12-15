@@ -12,7 +12,9 @@ struct SourceMessage: View, Equatable {
     /// A visible background source on the main timeline starts as its heading, with its contents on demand.
     var compactLabel: String? = nil
     @State private var open = false
-    @State private var fullText: String?
+    @State private var loadedText: (key: String, text: String)?
+    private var renderKey: String { RowMemo.renderKey(memoScope, item) }
+    private var fullText: String? { loadedText?.key == renderKey ? loadedText?.text : nil }
     @State private var loadError: String?
     @Environment(\.loadFullText) private var loadFullText
     @Environment(\.rowMemoScope) private var memoScope
@@ -48,12 +50,12 @@ struct SourceMessage: View, Equatable {
             .messageActionBar(id: item.id, text: text, isUser: false, date: item.ts, from: source.displayLabel, starItem: item)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("message-source-" + item.id)
-            .task(id: open) {
+            .task(id: open ? renderKey : nil) {
                 guard open, item.fullSize != nil, fullText == nil, let loadFullText else { return }
                 do {
                     let loaded = try await loadFullText(item.id)
                     guard !Task.isCancelled, open else { return }
-                    toggleInPlace(pin, pinKey, animation: Theme.Motion.state) { fullText = loaded; loadError = nil }
+                    toggleInPlace(pin, pinKey, animation: Theme.Motion.state) { loadedText = (renderKey, loaded); loadError = nil }
                 } catch {
                     guard !Task.isCancelled, open else { return }
                     loadError = error.shown
@@ -118,7 +120,9 @@ struct SourceMessage: View, Equatable {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("message-source-preview")
         } else if !omitsPrompt || !text.isEmpty {
-            let d = RowMemo.assistant(RowMemo.key(memoScope, pinKey + (omitsPrompt ? "-line" : "") + (fullText == nil ? "" : "-full"))) { _ in AssistantRowText(text) }
+            let words = text
+            let key = RowMemo.key(memoScope, pinKey) + "\u{2}" + String(words.hashValue)
+            let d = RowMemo.assistant(key) { _ in AssistantRowText(words) }
             Markdown(d.markdown)
                 .markdownSoftBreakMode(.lineBreak)
                 .markdownTheme(.persona)

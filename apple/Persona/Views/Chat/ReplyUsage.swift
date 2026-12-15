@@ -48,7 +48,7 @@ struct ReplyUsageFooter: View {
         #endif
         let view = usage[item.id]
         if let group, answers.contains(item.id), let text = item.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           case let row = ReplyTranslations.shared.row(RowMemo.key(memoScope, item.id)),
+           case let row = ReplyTranslations.shared.row(RowMemo.renderKey(memoScope, item)),
            (showsTranslate && ReplyLanguage.offersTranslation(item.textLang, target: ReplyTranslations.target)) || row.translating(text) {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 ReplyTranslationStatus(row: row, text: text)
@@ -131,7 +131,7 @@ extension ReplyTranslations {
                     includesFooter: Bool) -> (() -> Void)? {
         guard !bar.isUser, !bar.pending, let item = bar.starItem, let group, finished,
               let text = item.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let key = RowMemo.key(memoScope, item.id)
+        let key = RowMemo.renderKey(memoScope, item)
         if !includesFooter {
             guard !ReplyLanguage.offersTranslation(item.textLang, target: Self.target), !row(key).translating(text) else { return nil }
         }

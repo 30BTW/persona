@@ -703,7 +703,7 @@ struct MessageActionBar: View {
     }
 
     static func actions(for bar: MessageBarInfo, menu: MessageMenu, placement: UIPlacementProjection?,
-                        pinned: Bool = false, translate: (() -> Void)? = nil,
+                        memoScope: String = "", pinned: Bool = false, translate: (() -> Void)? = nil,
                         usage: ReplyUsageView? = nil, star: StarredMenuAction? = nil) -> [Action] {
         func choice(_ action: MessageFooterPlacement) -> UIPlacementVisibility? { placement?.deviceVisibility(of: action.id) }
         func shows(_ action: MessageFooterPlacement) -> Bool { (choice(action) ?? .more) == (pinned ? .pinned : .more) }
@@ -714,7 +714,9 @@ struct MessageActionBar: View {
         var all: [Action] = []
         if shows(.copy) {
             all.append(Action(placement: .copy, title: String(localized: "Copy [Message Menu 63d90d]"), symbol: Theme.Icon.copy) {
-                menu.copy(isUser ? text : ReplyTranslations.shared.copied(text: text), asMarkdown: !isUser)
+                let reply = isUser ? nil : bar.starItem
+                let copied = reply.map { ReplyTranslations.shared.copied(row: RowMemo.renderKey(memoScope, $0), text: text) }
+                menu.copy(copied ?? text, asMarkdown: !isUser)
             })
         }
         if shows(.selectText) {
@@ -915,7 +917,7 @@ private struct MessagePinnedActions: View {
         let translate = pins(.translate) ? ReplyTranslations.shared.menuAction(
             for: bar, group: translationGroup, memoScope: rowScope, finished: answers.contains(bar.id), includesFooter: true
         ) : nil
-        let actions = MessageActionBar.actions(for: bar, menu: menu, placement: placement, pinned: true,
+        let actions = MessageActionBar.actions(for: bar, menu: menu, placement: placement, memoScope: rowScope, pinned: true,
                                                translate: translate, usage: pins(.turnUsage) ? usage[bar.id] : nil,
                                                star: pins(.star) ? starred?.action(for: bar) : nil)
         if !actions.isEmpty {

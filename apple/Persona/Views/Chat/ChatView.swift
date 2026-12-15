@@ -195,7 +195,7 @@ struct ChatView: View {
     /// The line being landed on, measured while landing (only that one row watches its frame).
     @State private var landing: String?
 
-    private var readKey: String { "chat.read.\(shownKey.machineID)/\(shownKey.sessionID)" }
+    private var readKey: String { ChatReadingCheckpoint.storageKey(shownKey) }
     @State private var renaming: Session?
     @State private var closing: Session?
     @State private var deleting: Session?
@@ -1117,7 +1117,7 @@ struct ChatView: View {
             activeItems: activeItems,
             activeFeed: activeFeed,
             tailBranches: store.tailBranches,
-            conversationID: shownKey.sessionID
+            key: shownKey
         )
     }
 
@@ -1172,7 +1172,7 @@ struct ChatView: View {
         scratch.childRows = kids
         let modes = branchView?.viewingHistory == true ? [] : shownModes(until: frozen == nil ? nil : items[..<cut].last(where: { $0.ts != nil })?.ts ?? .distantPast)
         let childStamp = kids.map { "\($0.key.path):\($0.rev ?? 0):\($0.state.rawValue):\($0.updatedAt?.timeIntervalSince1970 ?? 0)" }.joined(separator: "|")
-        let branchStamp = "\(editBranches.selectedBranch?.branchID ?? "")|\(editBranches.activeEdit?.optimisticCutItemID ?? "")|\(branchView?.visibleItems.count ?? -1)|\(branchView?.visibleItems.last?.id ?? "")|\(store.branchOverlayVersion)"
+        let branchStamp = "\(editBranches.selectedBranch?.branchID ?? "")|\(editBranches.activeEdit?.optimisticCutItemID ?? "")|\(editBranches.payloadRevision)|\(store.branchOverlayVersion)"
         #if canImport(PersonaAgentSwitch)
         let engineHistoryKey = (style == .dev && viewing == nil && !backgroundActivity && branchView == nil)
             ? EngineHistoryController.historySignature(session?.engineHistory) : ""
@@ -1185,7 +1185,8 @@ struct ChatView: View {
         let askedModel = liveModelState ? ModelNames.effectiveRequestedModel(session: session) : nil
         let replyModelAgent = liveModelState ? session?.agent : nil
         let activeModelFallback = liveModelState ? session?.modelFallback : nil
-        let key = ChatScratch.LinesKey(store: "\(shownKey.machineID)/\(shownKey.sessionID)", version: frozen == nil ? store.version : cut,
+        let transcript = ChatScratch.Transcript(store, frozenCut: frozen != nil && branchView == nil ? cut : nil)
+        let key = ChatScratch.LinesKey(transcript: transcript,
                                        first: items.first?.id, live: branchView?.viewingHistory == true ? nil : (frozen == nil ? liveTurnID : frozen?.live), open: openWork,
                                        runs: openRuns, frozen: branchView != nil ? nil : frozen, feed: ChatLines.feedKey(allFeed), feedEarliest: feedEarliest,
                                        holdUnanchoredFeed: feedWindow.holdUnanchored,
@@ -1210,9 +1211,7 @@ struct ChatView: View {
         if branchView != nil {
             blocks = ChatStore.rebuild(items, settled: nil).blocks
         } else if frozen != nil, cut < items.count || store.isRebuilding {
-            let built = ChatStore.rebuild(Array(items[..<cut]), settled: scratch.frozenSettled)
-            scratch.frozenSettled = built.settled
-            blocks = built.blocks
+            blocks = scratch.frozenBlocks(in: store, cut: cut)
         }
         var builder = lineBuilder
         builder.processLayout = key.processLayout
@@ -1296,7 +1295,7 @@ struct ChatView: View {
         // The card in the header says the closeout (#3612): the reply that carried the raw block shows without it.
         if key.closeout { lines = ChatLines.hidingCloseout(lines) }
         if key.minimalReplies, frozen == nil, !historyActive, !scratch.lines.isEmpty,
-           scratch.linesKey?.store == key.store, scratch.linesKey?.minimalReplies == true,
+           scratch.linesKey?.transcript.session == key.transcript.session, scratch.linesKey?.minimalReplies == true,
            let answer = lines.last(where: { if case .row(.assistant) = $0.content { true } else { false } }),
            !scratch.lines.reversed().contains(where: { $0.id == answer.id }) {
             scratch.revealingReply = (answer.id, .now.addingTimeInterval(Theme.Motion.revealTime))
@@ -4993,25 +4992,21 @@ struct ChatView: View {
     #endif
 
     // Out of the modifier chain: inline, Swift 6.3 timed out type-checking the Release build.
-    private var prewarmSource: String { "\(shownKey.machineID)/\(shownKey.sessionID)|\(store.resets)" }
-    private var prewarmKey: String { "\(prewarmSource)|\(store.version)" }
+    private var prewarmKey: ChatScratch.WarmKey { .init(store) }
 
     private func prewarmRows() async {
-        let source = prewarmSource
-        if scratch.prewarmSource != source {
-            scratch.prewarmSource = source
-            scratch.prewarmedIDs = []
-        }
-        let items = store.items.filter { !scratch.prewarmedIDs.contains($0.id) }
+        let chat = store
+        let pass = ChatScratch.WarmKey(chat)
+        let items = scratch.itemsToPrewarm(in: chat)
         guard !items.isEmpty else { return }
-        let scope = RowMemo.scope(shownKey)
+        let scope = RowMemo.scope(pass.session)
         let warm = Task.detached(priority: .utility) { RowMemo.prewarm(items, scope: scope) }
         await withTaskCancellationHandler {
             await warm.value
         } onCancel: {
             warm.cancel()
         }
-        if !Task.isCancelled { scratch.prewarmedIDs.formUnion(items.map(\.id)) }
+        if !Task.isCancelled { scratch.finishPrewarm(pass, in: chat) }
     }
 
     /// The flipped list's offset grows toward older messages. Like Safari's toolbar, the chrome follows the finger:
@@ -10862,13 +10857,47 @@ private struct GoneWhen: ViewModifier {
 /// Per-chat bookkeeping that must not redraw the page when it changes. A plain class held in @State: SwiftUI keeps
 /// the same instance across renders but does not observe it.
 final class ChatScratch {
-    var prewarmSource = ""
-    var prewarmedIDs = Set<String>()
+    nonisolated struct WarmKey: Hashable, Sendable {
+        let session: SessionKey
+        let resets: Int
+        let revision: Int
+
+        @MainActor init(_ store: ChatStore) {
+            session = store.key
+            resets = store.resets
+            revision = store.rebuildRevision
+        }
+    }
+
+    private var warmed: WarmKey?
+
+    func itemsToPrewarm(in store: ChatStore) -> [Item] {
+        guard let warmed, warmed.session == store.key, warmed.resets == store.resets else {
+            return store.itemsToPrewarm(after: -1)
+        }
+        return store.itemsToPrewarm(after: warmed.revision)
+    }
+
+    func finishPrewarm(_ pass: WarmKey, in store: ChatStore) {
+        if pass == WarmKey(store) { warmed = pass }
+    }
+
+    struct Transcript: Equatable {
+        let session: SessionKey
+        let revision: Int
+        let frozenCut: Int?
+
+        init(_ store: ChatStore, frozenCut: Int?) {
+            session = store.key
+            revision = frozenCut == nil ? store.version : store.prefixRevision
+            self.frozenCut = frozenCut
+        }
+    }
+
     var revealingReply: (id: String, until: Date)?
     var liveReplyBefore: String?
     struct LinesKey: Equatable {
-        var store: String
-        var version: Int
+        var transcript: Transcript
         var first: String?
         var live: String?
         var open: Set<String>
@@ -10928,7 +10957,15 @@ final class ChatScratch {
     var sentAt = Date.distantPast
     var lastUserScroll = Date.distantPast
     /// The frozen chat's rows up to its last exchange (`ChatStore.rebuild`).
-    var frozenSettled: ChatStore.SettledRows?
+    private var frozenSettled: (session: SessionKey, revision: Int, rows: ChatStore.SettledRows?)?
+
+    func frozenBlocks(in store: ChatStore, cut: Int) -> [ChatBlock] {
+        let reusable = frozenSettled?.session == store.key && frozenSettled?.revision == store.prefixRevision
+        let built = ChatStore.rebuild(Array(store.items.prefix(cut)), settled: reusable ? frozenSettled?.rows : nil)
+        frozenSettled = (store.key, store.prefixRevision, built.settled)
+        return built.blocks
+    }
+
     /// The chat's latest transcript plan or the older node's checklist marker, by store version.
     var planSource: (key: SessionKey, version: Int, source: ChatPlan.Latest)?
     var sessionPlan: (checklist: SessionChecklist?, plan: ChatPlan?)?
