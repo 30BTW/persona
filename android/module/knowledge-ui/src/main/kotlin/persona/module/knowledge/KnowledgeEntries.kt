@@ -105,12 +105,11 @@ private fun KnowledgeListHost(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val features = LocalHubFeatures.current
     val recordingOn = remember(features) { ModuleRegistry.isActive(HubModule.Recording, features) }
+    val owner = persona.core.designsystem.currentAssistant().id
     val controller = remember(context) { MeetingRecorderRuntime.controller(context) }
 
-    LaunchedEffect(context, connection, audioFocus) {
-        if (audioFocus != null) {
-            MeetingRecorderRuntime.bind(context, connection, audioFocus)
-        }
+    LaunchedEffect(context, connection, audioFocus, owner) {
+        MeetingRecorderRuntime.bind(context, connection, audioFocus, owner)
     }
 
     LaunchedEffect(context, recordingOn) {
@@ -162,7 +161,6 @@ private fun KnowledgeListHost(
     }
 
     val recordingState by controller.state.collectAsStateWithLifecycle()
-    val owner = persona.core.designsystem.currentAssistant().id
     val callbacks = remember(controller, navigator, owner, context, recordingOn) {
         MeetingRecordingCallbacks(
             onStart = { currentRequestStart() },

@@ -17,7 +17,7 @@
     <string name="knowledge_ui_record_delete_local">删除</string>
     <string name="knowledge_ui_record_default_title">会议 · %1$s</string>
     <string name="knowledge_ui_record_privacy_hub">音频将发送至 Persona 服务器配置的语音服务进行转写；生成纪要后服务器会删除音频，本机音频将保留至自动清理或手动删除。</string>
-    <string name="knowledge_ui_record_sync_uploading">正在上传音频（第 %1$d/%2$d 段）</string>
+    <string name="knowledge_ui_record_sync_uploading">正在同步音频（%1$d/%2$d 段）</string>
     <string name="knowledge_ui_record_sync_uploaded">已同步 %1$d 段至知识库</string>
     <string name="knowledge_ui_record_sync_waiting">等待同步（本机已保存 %1$d 段）</string>
     <string name="knowledge_ui_record_sync_starting">正在连接 Persona 服务器…</string>

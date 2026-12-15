@@ -14,6 +14,9 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.sqrt
@@ -36,17 +39,50 @@ internal interface AudioCaptureEngine {
 }
 
 /**
+ * Bounded deadline & stall guard for [MediaCodec] output draining so a buggy codec that never emits
+ * `BUFFER_FLAG_END_OF_STREAM` aborts cleanly instead of hanging indefinitely.
+ */
+internal class CodecDrainGuard(
+    private val maxDurationNanos: Long = MAX_ENCODE_DURATION_NS,
+    private val maxStallPolls: Int = MAX_STALL_POLLS,
+    private val nanoTime: () -> Long = System::nanoTime,
+) {
+    private val startNs = nanoTime()
+    private var consecutiveStalls = 0
+
+    fun noteProgress() {
+        consecutiveStalls = 0
+    }
+
+    fun noteNoProgress(): Boolean {
+        consecutiveStalls += 1
+        return !isExpired()
+    }
+
+    fun isExpired(): Boolean =
+        consecutiveStalls >= maxStallPolls || (nanoTime() - startNs) >= maxDurationNanos
+
+    companion object {
+        const val MAX_ENCODE_DURATION_NS = 15_000_000_000L // 15 s upper bound per segment encode
+        const val MAX_STALL_POLLS = 500
+    }
+}
+
+/**
  * Android 16 kHz mono segmented recorder (`docs/apple/recording.md`):
  * - Captures 16 kHz mono PCM16 via [AudioRecord] so the microphone survives screen lock inside
  *   [MeetingRecordingService] (`FOREGROUND_SERVICE_MICROPHONE`).
- * - Writes each finalized segment atomically as 16 kHz mono 32 kbps AAC (`.m4a` via [MediaCodec] + [MediaMuxer],
- *   falling back cleanly if the device codec is unavailable) alongside a `.pcm` chunk used by
- *   [RecordingSyncEngine] for `PUT /api/v1/recordings/{id}/audio?at=`.
- * - Rotates segments every 30 s in the foreground and 60 s in the background.
+ * - Rotates raw `.pcm` segments immediately inside the capture loop (<1 ms) and offloads 32 kbps AAC
+ *   (`.m4a`) encoding onto a dedicated single-thread background executor so [AudioRecord] never drops
+ *   frames waiting for [MediaCodec] / [MediaMuxer].
+ * - Guards [MediaCodec] draining with [CodecDrainGuard] to prevent infinite loops on stalled codecs.
  */
-internal class AndroidSegmentedAudioRecorder : AudioCaptureEngine {
+internal class AndroidSegmentedAudioRecorder(
+    private val aacEncoder: (pcmFile: File, targetM4a: File) -> Boolean = ::encodePcmToAacM4a,
+) : AudioCaptureEngine {
     private val running = AtomicBoolean(false)
     private val captureThread = AtomicReference<Thread?>(null)
+    private val encoderExecutor = AtomicReference<ExecutorService?>(null)
     private val lastFinalized = AtomicReference<LocalRecordingSegment?>(null)
 
     @SuppressLint("MissingPermission")
@@ -90,8 +126,13 @@ internal class AndroidSegmentedAudioRecorder : AudioCaptureEngine {
             return false
         }
 
+        val executor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "persona-aac-encoder-$recordingId").apply { isDaemon = true }
+        }
+        encoderExecutor.set(executor)
+
         val thread = Thread({
-            captureLoop(recorder, outputDir, segmentDurationSeconds, onLevel, onSegmentFinalized, onError)
+            captureLoop(recorder, outputDir, executor, segmentDurationSeconds, onLevel, onSegmentFinalized, onError)
         }, "persona-meeting-recorder-$recordingId")
         captureThread.set(thread)
         thread.start()
@@ -104,12 +145,25 @@ internal class AndroidSegmentedAudioRecorder : AudioCaptureEngine {
         if (thread != null && thread !== Thread.currentThread()) {
             try { thread.join(STOP_JOIN_TIMEOUT_MS) } catch (_: Throwable) {}
         }
+        val executor = encoderExecutor.getAndSet(null)
+        if (executor != null) {
+            executor.shutdown()
+            try {
+                if (!executor.awaitTermination(ENCODER_DRAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                    executor.shutdownNow()
+                }
+            } catch (_: InterruptedException) {
+                executor.shutdownNow()
+                Thread.currentThread().interrupt()
+            }
+        }
         return lastFinalized.get()
     }
 
     private fun captureLoop(
         recorder: AudioRecord,
         outputDir: File,
+        executor: ExecutorService,
         segmentDurationSeconds: () -> Int,
         onLevel: (Float) -> Unit,
         onSegmentFinalized: (LocalRecordingSegment) -> Unit,
@@ -118,8 +172,22 @@ internal class AndroidSegmentedAudioRecorder : AudioCaptureEngine {
         val readBuf = ByteArray(READ_CHUNK_BYTES)
         var segmentIndex = 0
         var totalSamples = 0L
-        var writer: ActiveSegmentWriter? = null
+        var writer: ActivePcmSegmentWriter? = null
         var smoothedLevel = 0f
+
+        fun submitAsyncFinalize(raw: RawPcmSegment) {
+            try {
+                executor.execute {
+                    val segment = finalizeSegmentOffCaptureThread(raw, aacEncoder)
+                    lastFinalized.set(segment)
+                    onSegmentFinalized(segment)
+                }
+            } catch (_: Throwable) {
+                val fallback = raw.toPcmOnlySegment()
+                lastFinalized.set(fallback)
+                onSegmentFinalized(fallback)
+            }
+        }
 
         try {
             recorder.startRecording()
@@ -134,7 +202,7 @@ internal class AndroidSegmentedAudioRecorder : AudioCaptureEngine {
 
                 if (writer == null) {
                     val startSec = totalSamples.toDouble() / SAMPLE_RATE_HZ.toDouble()
-                    writer = ActiveSegmentWriter(outputDir, segmentIndex, startSec)
+                    writer = ActivePcmSegmentWriter(outputDir, segmentIndex, startSec)
                 }
                 writer.writePcm(readBuf, evenBytes)
                 totalSamples += (evenBytes / 2).toLong()
@@ -145,12 +213,11 @@ internal class AndroidSegmentedAudioRecorder : AudioCaptureEngine {
 
                 val limitSamples = segmentDurationSeconds().coerceIn(MIN_SEGMENT_SECONDS, MAX_SEGMENT_SECONDS).toLong() * SAMPLE_RATE_HZ
                 if (writer.samplesWritten >= limitSamples) {
-                    val finalized = writer.finish()
+                    val closed = writer.closePcm()
                     writer = null
                     segmentIndex += 1
-                    if (finalized != null) {
-                        lastFinalized.set(finalized)
-                        onSegmentFinalized(finalized)
+                    if (closed != null) {
+                        submitAsyncFinalize(closed)
                     }
                 }
             }
@@ -159,10 +226,9 @@ internal class AndroidSegmentedAudioRecorder : AudioCaptureEngine {
         } finally {
             try { recorder.stop() } catch (_: Throwable) {}
             try { recorder.release() } catch (_: Throwable) {}
-            val tail = writer?.finish()
+            val tail = writer?.closePcm()
             if (tail != null) {
-                lastFinalized.set(tail)
-                onSegmentFinalized(tail)
+                submitAsyncFinalize(tail)
             }
             onLevel(0f)
             running.set(false)
@@ -177,7 +243,9 @@ internal class AndroidSegmentedAudioRecorder : AudioCaptureEngine {
         private const val MIN_SEGMENT_SECONDS = 5
         private const val MAX_SEGMENT_SECONDS = 120
         private const val READ_CHUNK_BYTES = 3_200 // 100 ms of 16 kHz mono PCM16
-        private const val STOP_JOIN_TIMEOUT_MS = 4_000L
+        private const val STOP_JOIN_TIMEOUT_MS = 3_000L
+        private const val ENCODER_DRAIN_TIMEOUT_MS = 6_000L
+        private const val CODEC_TIMEOUT_US = 10_000L
 
         internal fun computeRmsLevel(pcmBytes: ByteArray, length: Int): Float {
             val samples = length / 2
@@ -189,17 +257,155 @@ internal class AndroidSegmentedAudioRecorder : AudioCaptureEngine {
                 sumSq += s * s
             }
             val rms = sqrt(sumSq / samples.toDouble())
-            // Map typical speech RMS (0.01..0.35) cleanly into 0..1 visual meter range.
             return (rms * 3.2).toFloat().coerceIn(0f, 1f)
         }
+
+        internal fun finalizeSegmentOffCaptureThread(
+            raw: RawPcmSegment,
+            encoder: (File, File) -> Boolean,
+        ): LocalRecordingSegment {
+            val aacTmp = File(raw.outputDir, "${raw.baseName}.m4a.tmp")
+            val aacFinal = File(raw.outputDir, "${raw.baseName}.m4a")
+            val encoded = try {
+                encoder(raw.pcmFile, aacTmp)
+            } catch (_: Throwable) {
+                false
+            }
+            if (encoded && aacTmp.exists() && aacTmp.length() > 0L) {
+                if (!aacTmp.renameTo(aacFinal)) {
+                    aacTmp.copyTo(aacFinal, overwrite = true)
+                    aacTmp.delete()
+                }
+            } else {
+                aacTmp.delete()
+            }
+            val durationSeconds = raw.samplesWritten.toDouble() / SAMPLE_RATE_HZ.toDouble()
+            val hasAac = aacFinal.exists() && aacFinal.length() > 0L
+            return LocalRecordingSegment(
+                index = raw.index,
+                startSeconds = raw.startSeconds,
+                durationSeconds = durationSeconds,
+                aacFileName = if (hasAac) aacFinal.name else raw.pcmFile.name,
+                pcmFileName = raw.pcmFile.name,
+                finalized = true,
+                audioUploaded = false,
+                sizeBytes = if (hasAac) aacFinal.length() else raw.pcmFile.length(),
+            )
+        }
+
+        internal fun encodePcmToAacM4a(pcmFile: File, targetM4a: File): Boolean {
+            var codec: MediaCodec? = null
+            var muxer: MediaMuxer? = null
+            var muxerStarted = false
+            val guard = CodecDrainGuard()
+            return try {
+                val format = MediaFormat.createAudioFormat(
+                    MediaFormat.MIMETYPE_AUDIO_AAC,
+                    SAMPLE_RATE_HZ,
+                    1,
+                ).apply {
+                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                    setInteger(MediaFormat.KEY_BIT_RATE, AAC_BIT_RATE)
+                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
+                }
+                codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.start()
+
+                muxer = MediaMuxer(targetM4a.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                var trackIndex = -1
+                val bufferInfo = MediaCodec.BufferInfo()
+                var inputDone = false
+                var outputDone = false
+                var ptsSamples = 0L
+                val chunk = ByteArray(4_096)
+
+                pcmFile.inputStream().use { input ->
+                    while (!outputDone && !guard.isExpired()) {
+                        var madeProgress = false
+                        if (!inputDone) {
+                            val inIdx = codec.dequeueInputBuffer(CODEC_TIMEOUT_US)
+                            if (inIdx >= 0) {
+                                madeProgress = true
+                                val inBuf = codec.getInputBuffer(inIdx)!!
+                                inBuf.clear()
+                                val read = input.read(chunk, 0, minOf(chunk.size, inBuf.capacity()))
+                                if (read <= 0) {
+                                    codec.queueInputBuffer(inIdx, 0, 0, ptsUs(ptsSamples), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    inBuf.put(chunk, 0, read)
+                                    codec.queueInputBuffer(inIdx, 0, read, ptsUs(ptsSamples), 0)
+                                    ptsSamples += (read / 2).toLong()
+                                }
+                            }
+                        }
+                        val outIdx = codec.dequeueOutputBuffer(bufferInfo, CODEC_TIMEOUT_US)
+                        when {
+                            outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                madeProgress = true
+                                trackIndex = muxer.addTrack(codec.outputFormat)
+                                muxer.start()
+                                muxerStarted = true
+                            }
+                            outIdx >= 0 -> {
+                                madeProgress = true
+                                val outBuf = codec.getOutputBuffer(outIdx)
+                                val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                                if (!isConfig && bufferInfo.size > 0 && muxerStarted && outBuf != null) {
+                                    outBuf.position(bufferInfo.offset)
+                                    outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                    muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
+                                }
+                                codec.releaseOutputBuffer(outIdx, false)
+                                if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                    outputDone = true
+                                }
+                            }
+                        }
+                        if (madeProgress) guard.noteProgress() else guard.noteNoProgress()
+                    }
+                }
+                muxerStarted && outputDone
+            } catch (_: Throwable) {
+                false
+            } finally {
+                try { codec?.stop() } catch (_: Throwable) {}
+                try { codec?.release() } catch (_: Throwable) {}
+                if (muxerStarted) try { muxer?.stop() } catch (_: Throwable) {}
+                try { muxer?.release() } catch (_: Throwable) {}
+            }
+        }
+
+        private fun ptsUs(samples: Long): Long = (samples * 1_000_000L) / SAMPLE_RATE_HZ.toLong()
     }
 }
 
+internal data class RawPcmSegment(
+    val outputDir: File,
+    val index: Int,
+    val baseName: String,
+    val startSeconds: Double,
+    val samplesWritten: Long,
+    val pcmFile: File,
+) {
+    fun toPcmOnlySegment(): LocalRecordingSegment = LocalRecordingSegment(
+        index = index,
+        startSeconds = startSeconds,
+        durationSeconds = samplesWritten.toDouble() / AndroidSegmentedAudioRecorder.SAMPLE_RATE_HZ.toDouble(),
+        aacFileName = pcmFile.name,
+        pcmFileName = pcmFile.name,
+        finalized = true,
+        audioUploaded = false,
+        sizeBytes = pcmFile.length(),
+    )
+}
+
 /**
- * Writes one segment to `.pcm.tmp` (for hub upload) and encodes 16 kHz mono 32 kbps AAC to `.m4a.tmp`
- * on finalization before atomically renaming both files.
+ * Lightweight PCM-only segment writer invoked on the [AudioRecord] capture thread.
+ * Closing only flushes and atomically renames `.pcm.tmp` -> `.pcm` without blocking on [MediaCodec].
  */
-private class ActiveSegmentWriter(
+private class ActivePcmSegmentWriter(
     private val outputDir: File,
     private val index: Int,
     private val startSeconds: Double,
@@ -207,8 +413,6 @@ private class ActiveSegmentWriter(
     private val baseName = String.format(Locale.US, "seg-%04d", index)
     private val pcmTmp = File(outputDir, "$baseName.pcm.tmp")
     private val pcmFinal = File(outputDir, "$baseName.pcm")
-    private val aacTmp = File(outputDir, "$baseName.m4a.tmp")
-    private val aacFinal = File(outputDir, "$baseName.m4a")
     private val pcmOut = BufferedOutputStream(FileOutputStream(pcmTmp))
     var samplesWritten: Long = 0L
         private set
@@ -218,126 +422,24 @@ private class ActiveSegmentWriter(
         samplesWritten += (length / 2).toLong()
     }
 
-    fun finish(): LocalRecordingSegment? {
+    fun closePcm(): RawPcmSegment? {
         try { pcmOut.flush() } catch (_: Throwable) {}
         try { pcmOut.close() } catch (_: Throwable) {}
         if (samplesWritten <= 0L) {
             pcmTmp.delete()
-            aacTmp.delete()
             return null
         }
-
         if (!pcmTmp.renameTo(pcmFinal)) {
             pcmTmp.copyTo(pcmFinal, overwrite = true)
             pcmTmp.delete()
         }
-
-        val encodedAac = encodePcmToAacM4a(pcmFinal, aacTmp)
-        if (encodedAac && aacTmp.exists() && aacTmp.length() > 0L) {
-            if (!aacTmp.renameTo(aacFinal)) {
-                aacTmp.copyTo(aacFinal, overwrite = true)
-                aacTmp.delete()
-            }
-        } else {
-            aacTmp.delete()
-        }
-
-        val durationSeconds = samplesWritten.toDouble() / AndroidSegmentedAudioRecorder.SAMPLE_RATE_HZ.toDouble()
-        val aacName = if (aacFinal.exists() && aacFinal.length() > 0L) aacFinal.name else pcmFinal.name
-        val sizeBytes = if (aacFinal.exists() && aacFinal.length() > 0L) aacFinal.length() else pcmFinal.length()
-        return LocalRecordingSegment(
+        return RawPcmSegment(
+            outputDir = outputDir,
             index = index,
+            baseName = baseName,
             startSeconds = startSeconds,
-            durationSeconds = durationSeconds,
-            aacFileName = aacName,
-            pcmFileName = pcmFinal.name,
-            finalized = true,
-            audioUploaded = false,
-            sizeBytes = sizeBytes,
+            samplesWritten = samplesWritten,
+            pcmFile = pcmFinal,
         )
-    }
-
-    private fun encodePcmToAacM4a(pcmFile: File, targetM4a: File): Boolean {
-        var codec: MediaCodec? = null
-        var muxer: MediaMuxer? = null
-        var muxerStarted = false
-        return try {
-            val format = MediaFormat.createAudioFormat(
-                MediaFormat.MIMETYPE_AUDIO_AAC,
-                AndroidSegmentedAudioRecorder.SAMPLE_RATE_HZ,
-                1,
-            ).apply {
-                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                setInteger(MediaFormat.KEY_BIT_RATE, AndroidSegmentedAudioRecorder.AAC_BIT_RATE)
-                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
-            }
-            codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            codec.start()
-
-            muxer = MediaMuxer(targetM4a.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            var trackIndex = -1
-            val bufferInfo = MediaCodec.BufferInfo()
-            var inputDone = false
-            var outputDone = false
-            var ptsSamples = 0L
-            val chunk = ByteArray(4_096)
-
-            pcmFile.inputStream().use { input ->
-                while (!outputDone) {
-                    if (!inputDone) {
-                        val inIdx = codec.dequeueInputBuffer(CODEC_TIMEOUT_US)
-                        if (inIdx >= 0) {
-                            val inBuf = codec.getInputBuffer(inIdx)!!
-                            inBuf.clear()
-                            val read = input.read(chunk, 0, minOf(chunk.size, inBuf.capacity()))
-                            if (read <= 0) {
-                                codec.queueInputBuffer(inIdx, 0, 0, ptsUs(ptsSamples), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                inputDone = true
-                            } else {
-                                inBuf.put(chunk, 0, read)
-                                codec.queueInputBuffer(inIdx, 0, read, ptsUs(ptsSamples), 0)
-                                ptsSamples += (read / 2).toLong()
-                            }
-                        }
-                    }
-                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, CODEC_TIMEOUT_US)
-                    when {
-                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            trackIndex = muxer.addTrack(codec.outputFormat)
-                            muxer.start()
-                            muxerStarted = true
-                        }
-                        outIdx >= 0 -> {
-                            val outBuf = codec.getOutputBuffer(outIdx)
-                            val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                            if (!isConfig && bufferInfo.size > 0 && muxerStarted && outBuf != null) {
-                                outBuf.position(bufferInfo.offset)
-                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                                muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
-                            }
-                            codec.releaseOutputBuffer(outIdx, false)
-                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                                outputDone = true
-                            }
-                        }
-                    }
-                }
-            }
-            muxerStarted
-        } catch (_: Throwable) {
-            false
-        } finally {
-            try { codec?.stop() } catch (_: Throwable) {}
-            try { codec?.release() } catch (_: Throwable) {}
-            if (muxerStarted) try { muxer?.stop() } catch (_: Throwable) {}
-            try { muxer?.release() } catch (_: Throwable) {}
-        }
-    }
-
-    private fun ptsUs(samples: Long): Long = (samples * 1_000_000L) / AndroidSegmentedAudioRecorder.SAMPLE_RATE_HZ.toLong()
-
-    companion object {
-        private const val CODEC_TIMEOUT_US = 10_000L
     }
 }

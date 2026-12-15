@@ -1,5 +1,6 @@
 package persona.module.knowledge.recording
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
@@ -14,14 +16,17 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import persona.module.knowledge.R
 
 /**
  * Foreground microphone service (`FOREGROUND_SERVICE_MICROPHONE`) keeping phone meeting recording alive
  * across screen lock and app backgrounding (#4051).
  *
- * Displays an ongoing notification with live elapsed duration, sync progress, a tap action opening
- * `persona://kb/recordings`, and a one-tap Stop action that cleanly stops capture and finishes upload.
+ * - Guards Android 14+ `startForeground(..., FOREGROUND_SERVICE_TYPE_MICROPHONE)` against missing `RECORD_AUDIO`
+ *   permission, [SecurityException], and [IllegalStateException] (`ForegroundServiceStartNotAllowedException`).
+ * - Displays an ongoing notification with live elapsed duration, sync progress, a tap action opening
+ *   `persona://kb/recordings`, and a one-tap Stop action that cleanly stops capture and finishes upload.
  */
 class MeetingRecordingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -38,6 +43,11 @@ class MeetingRecordingService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
+                if (!hasRecordAudioPermission(this)) {
+                    MeetingRecorderRuntime.controller(this).reportPermissionDenied()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 ensureChannel(this)
                 val state = MeetingRecorderRuntime.controller(this).state.value
                 val notification = buildNotification(this, state)
@@ -46,22 +56,39 @@ class MeetingRecordingService : Service() {
                 } else {
                     0
                 }
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+                val promoted = startForegroundSafely(
+                    startBlock = { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type) },
+                    onRejected = {
+                        val controller = MeetingRecorderRuntime.controller(this)
+                        if (controller.state.value.phase == MeetingRecordingPhase.Recording) {
+                            controller.stopRecording(alertAfterStop = MeetingRecordingAlert.CaptureFailed)
+                        } else {
+                            controller.reportCaptureFailed()
+                        }
+                        stopSelf()
+                    },
+                )
+                if (!promoted) return START_NOT_STICKY
                 return START_NOT_STICKY
             }
         }
     }
 
     override fun onDestroy() {
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {}
         val state = MeetingRecorderRuntime.currentStateOrIdle()
-        if (state.isRecording) {
+        if (state.phase == MeetingRecordingPhase.Recording) {
             MeetingRecorderRuntime.controller(this).stopRecording()
         }
         super.onDestroy()
     }
 
     private fun stopForegroundAndSelf() {
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {}
         stopSelf()
     }
 
@@ -72,6 +99,27 @@ class MeetingRecordingService : Service() {
         const val ACTION_STOP = "persona.module.knowledge.recording.ACTION_STOP"
         const val ACTION_STOP_SERVICE = "persona.module.knowledge.recording.ACTION_STOP_SERVICE"
         const val RECORDINGS_DEEP_LINK = "persona://kb/recordings"
+
+        internal fun hasRecordAudioPermission(context: Context): Boolean =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+        /**
+         * Safely invokes `ServiceCompat.startForeground`, catching Android 14+ [SecurityException]
+         * and [IllegalStateException] (`ForegroundServiceStartNotAllowedException`) without crashing the process.
+         */
+        internal fun startForegroundSafely(
+            startBlock: () -> Unit,
+            onRejected: (Throwable) -> Unit,
+        ): Boolean = try {
+            startBlock()
+            true
+        } catch (error: SecurityException) {
+            onRejected(error)
+            false
+        } catch (error: IllegalStateException) {
+            onRejected(error)
+            false
+        }
 
         internal fun ensureChannel(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return

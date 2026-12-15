@@ -12,15 +12,28 @@ import persona.module.knowledge.R
 /**
  * Lightweight launcher trampoline for the dynamic "Record" home-screen shortcut (#4051).
  * Lives inside `:module:knowledge-ui` so `:app` never references module classes and core-only builds stay unaffected.
+ * Strictly validates [MeetingRecordShortcuts.ACTION_RECORD_MEETING] so external apps cannot trigger recording with
+ * arbitrary or malformed intents.
  */
 class MeetingRecordLaunchActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!isAuthorizedLaunchIntent(intent)) {
+            finish()
+            return
+        }
         if (!MeetingRecorderRuntime.currentStateOrIdle().isRecording) {
             MeetingRecordIntentBus.requestStart()
         }
-        startActivity(MeetingRecordingService.openRecordingsIntent(this))
+        try {
+            startActivity(MeetingRecordingService.openRecordingsIntent(this))
+        } catch (_: Throwable) {}
         finish()
+    }
+
+    companion object {
+        internal fun isAuthorizedLaunchIntent(intent: Intent?): Boolean =
+            intent?.action == MeetingRecordShortcuts.ACTION_RECORD_MEETING
     }
 }
 

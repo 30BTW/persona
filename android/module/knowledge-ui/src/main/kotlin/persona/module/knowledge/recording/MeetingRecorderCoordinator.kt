@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.service.quicksettings.TileService
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,6 +19,8 @@ import kotlinx.coroutines.launch
 import persona.core.contracts.api.KnowledgeConnection
 import persona.core.contracts.api.KnowledgeRepository
 import persona.core.contracts.api.RecordingBookmarkWire
+import persona.core.contracts.api.RecordingKind
+import persona.core.contracts.api.RecordingTranscriptionMode
 import persona.core.moduleapi.AudioFocus
 import persona.core.moduleapi.AudioGrant
 import persona.core.moduleapi.AudioUse
@@ -52,11 +55,11 @@ internal object MeetingRecordIntentBus {
 
 /**
  * Pure, testable controller for phone meeting recording lifecycle:
+ * - Binds every recording to its owning `(hubId, assistantId)` [RecordingScope] so switching hubs/assistants never leaks data.
  * - Acquires [AudioUse.Recording] through the core [AudioFocus] broker (cooperating with voice chat & calls).
  * - Persists segments in [RecordingStorage] (`filesDir/recordings/`, never cache).
  * - Recovers finalized segments after abnormal exit without auto-restarting the microphone.
- * - Drives [RecordingSyncEngine] for `PUT /api/v1/recordings/{id}`, sequential `PUT /api/v1/recordings/{id}/audio?at=`,
- *   final `complete = true` submission, reconciliation, and retries.
+ * - Executes [AudioCaptureEngine.stop] off the main thread on [ioDispatcher] with re-entry protection.
  */
 internal class MeetingRecorderController(
     private val storage: RecordingStorage,
@@ -64,6 +67,8 @@ internal class MeetingRecorderController(
     private val scope: CoroutineScope,
     private val repositoryProvider: () -> KnowledgeRepository?,
     private val audioFocusProvider: () -> AudioFocus?,
+    private val assistantIdProvider: () -> String = { "" },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val uuidProvider: () -> String = { UUID.randomUUID().toString().lowercase(Locale.US) },
     private val onStateChanged: (MeetingRecordingUiState) -> Unit = {},
@@ -78,8 +83,9 @@ internal class MeetingRecorderController(
         storage = storage,
         scope = scope,
         repositoryProvider = repositoryProvider,
+        assistantIdProvider = assistantIdProvider,
         onHubRequestedStop = { id ->
-            if (_state.value.activeRecordingId == id && _state.value.isRecording) {
+            if (_state.value.activeRecordingId == id && _state.value.phase == MeetingRecordingPhase.Recording) {
                 stopRecording()
             }
         },
@@ -87,11 +93,13 @@ internal class MeetingRecorderController(
         nowMillis = nowMillis,
     )
 
+    private val lifecycleLock = Any()
     private val recoveredOnce = AtomicBoolean(false)
     private val inForeground = AtomicBoolean(true)
     private var audioGrant: AudioGrant? = null
     private var activeStartedAtMs: Long = 0L
     private var timerJob: Job? = null
+    @Volatile private var lastKnownHubId: String = ""
 
     init {
         scope.launch {
@@ -114,12 +122,31 @@ internal class MeetingRecorderController(
         if (recoveredOnce.compareAndSet(false, true)) {
             val recovered = storage.recoverInterrupted()
             refreshFromStorage()
-            if (recovered.isNotEmpty()) {
+            if (recovered.isNotEmpty() && activeScope() != null) {
                 syncEngine.scheduleSync(manual = false)
             }
         } else {
             refreshFromStorage()
         }
+    }
+
+    /** Notifies controller & sync engine that paired hub or selected assistant changed. */
+    fun onScopeChanged(newScope: RecordingScope?) {
+        if (newScope != null && newScope.hubId.isNotBlank()) {
+            lastKnownHubId = newScope.hubId
+        }
+        syncEngine.onScopeChanged(newScope)
+        // Clear completed banner if it belonged to another hub/assistant scope.
+        _state.update { current ->
+            val completedRec = current.completedRecordingId?.let { storage.read(it) }
+            val keepCompleted = completedRec != null && newScope != null && completedRec.belongsTo(newScope)
+            current.copy(
+                phase = if (current.phase == MeetingRecordingPhase.Completed && !keepCompleted) MeetingRecordingPhase.Idle else current.phase,
+                completedRecordingId = if (keepCompleted) current.completedRecordingId else null,
+                localPending = pendingLocalRecords(newScope),
+            )
+        }
+        notifyState()
     }
 
     fun setAppForeground(foreground: Boolean) {
@@ -136,6 +163,11 @@ internal class MeetingRecorderController(
 
     fun reportModuleOff() {
         _state.update { it.copy(alert = MeetingRecordingAlert.ModuleOff) }
+        notifyState()
+    }
+
+    fun reportCaptureFailed() {
+        _state.update { it.copy(alert = MeetingRecordingAlert.CaptureFailed) }
         notifyState()
     }
 
@@ -156,114 +188,119 @@ internal class MeetingRecorderController(
     }
 
     /**
-     * Starts a new phone meeting recording (`kind = "meeting"`, hub transcription baseline).
-     * Shows immediate local feedback (Super Rule 5) before network registration finishes.
+     * Starts a new phone meeting recording (`kind = "meeting"`, hub transcription baseline) pinned to the current
+     * `(hubId, assistantId)` scope. Shows immediate local feedback (Super Rule 5) before network registration finishes.
      */
     fun startRecording(
         languageTag: String = Locale.getDefault().toLanguageTag().ifBlank { "en-US" },
         defaultTitleFormat: (String) -> String = { "Meeting · $it" },
         recordingModuleEnabled: Boolean = true,
     ): Boolean {
-        if (_state.value.isRecording) return true
-        if (!recordingModuleEnabled) {
-            reportModuleOff()
-            return false
-        }
+        synchronized(lifecycleLock) {
+            if (_state.value.isRecording) return true
+            if (!recordingModuleEnabled) {
+                reportModuleOff()
+                return false
+            }
 
-        val grant = audioFocusProvider()?.request(
-            owner = "knowledge-ui",
-            use = AudioUse.Recording,
-            onLost = {
-                // Higher-priority call or voice conversation claimed audio focus: cleanly finalize and keep recorded segments.
-                if (_state.value.isRecording) {
-                    stopRecording(alertAfterStop = MeetingRecordingAlert.AudioFocusLost)
-                }
-            },
-        )
-        if (audioFocusProvider() != null && grant == null) {
-            _state.update { it.copy(alert = MeetingRecordingAlert.AudioFocusBusy) }
-            notifyState()
-            return false
-        }
-
-        val id = uuidProvider()
-        val nowMs = nowMillis()
-        val startedInstant = Instant.ofEpochMilli(nowMs)
-        val startedAtIso = OffsetDateTime.ofInstant(startedInstant, ZoneId.systemDefault()).toString()
-        val shortTime = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
-            .format(startedInstant.atZone(ZoneId.systemDefault()))
-        val title = defaultTitleFormat(shortTime)
-        val record = LocalRecordingRecord(
-            id = id,
-            title = title,
-            kind = "meeting",
-            language = languageTag,
-            startedAtIso = startedAtIso,
-            durationSeconds = 0.0,
-            revision = nowMs,
-            transcriptionMode = "hub",
-            active = true,
-            complete = false,
-        )
-        storage.save(record)
-        val outputDir = storage.recordingDir(id)
-
-        val started = captureEngine.start(
-            recordingId = id,
-            outputDir = outputDir,
-            segmentDurationSeconds = {
-                if (inForeground.get()) AndroidSegmentedAudioRecorder.FOREGROUND_SEGMENT_SECONDS
-                else AndroidSegmentedAudioRecorder.BACKGROUND_SEGMENT_SECONDS
-            },
-            onLevel = { level ->
-                _state.update { current ->
-                    if (current.activeRecordingId == id && current.phase == MeetingRecordingPhase.Recording) {
-                        current.copy(inputLevel = level)
-                    } else current
-                }
-            },
-            onSegmentFinalized = { segment ->
-                onSegmentFinalized(id, segment)
-            },
-            onError = {
-                if (_state.value.activeRecordingId == id && _state.value.isRecording) {
-                    stopRecording(alertAfterStop = MeetingRecordingAlert.CaptureFailed)
-                }
-            },
-        )
-
-        if (!started) {
-            grant?.release()
-            storage.deleteRecording(id)
-            _state.update { it.copy(alert = MeetingRecordingAlert.CaptureFailed) }
-            notifyState()
-            return false
-        }
-
-        audioGrant = grant
-        activeStartedAtMs = nowMs
-        _state.update { current ->
-            current.copy(
-                phase = MeetingRecordingPhase.Recording,
-                activeRecordingId = id,
-                title = title,
-                startedAtIso = startedAtIso,
-                elapsedSeconds = 0L,
-                inputLevel = 0f,
-                bookmarkCount = 0,
-                finalizedSegmentCount = 0,
-                uploadedSegmentCount = 0,
-                syncStatus = RecordingSyncStatus.Starting,
-                pauseReason = null,
-                completedRecordingId = null,
-                alert = null,
+            val focusBroker = audioFocusProvider()
+            val grant = focusBroker?.request(
+                owner = "knowledge-ui",
+                use = AudioUse.Recording,
+                onLost = {
+                    if (_state.value.phase == MeetingRecordingPhase.Recording) {
+                        stopRecording(alertAfterStop = MeetingRecordingAlert.AudioFocusLost)
+                    }
+                },
             )
+            if (focusBroker != null && grant == null) {
+                _state.update { it.copy(alert = MeetingRecordingAlert.AudioFocusBusy) }
+                notifyState()
+                return false
+            }
+
+            val ownerScope = activeScope() ?: RecordingScope(hubId = lastKnownHubId, assistantId = assistantIdProvider())
+            val id = uuidProvider()
+            val nowMs = nowMillis()
+            val startedInstant = Instant.ofEpochMilli(nowMs)
+            val startedAtIso = OffsetDateTime.ofInstant(startedInstant, ZoneId.systemDefault()).toString()
+            val shortTime = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+                .format(startedInstant.atZone(ZoneId.systemDefault()))
+            val title = defaultTitleFormat(shortTime)
+            val record = LocalRecordingRecord(
+                id = id,
+                hubId = ownerScope.hubId,
+                assistantId = ownerScope.assistantId,
+                title = title,
+                kind = RecordingKind.Meeting,
+                language = languageTag,
+                startedAtIso = startedAtIso,
+                durationSeconds = 0.0,
+                revision = nowMs,
+                transcriptionMode = RecordingTranscriptionMode.Hub,
+                active = true,
+                complete = false,
+            )
+            storage.save(record)
+            val outputDir = storage.recordingDir(id)
+
+            val started = captureEngine.start(
+                recordingId = id,
+                outputDir = outputDir,
+                segmentDurationSeconds = {
+                    if (inForeground.get()) AndroidSegmentedAudioRecorder.FOREGROUND_SEGMENT_SECONDS
+                    else AndroidSegmentedAudioRecorder.BACKGROUND_SEGMENT_SECONDS
+                },
+                onLevel = { level ->
+                    _state.update { current ->
+                        if (current.activeRecordingId == id && current.phase == MeetingRecordingPhase.Recording) {
+                            current.copy(inputLevel = level)
+                        } else current
+                    }
+                },
+                onSegmentFinalized = { segment ->
+                    onSegmentFinalized(id, segment)
+                },
+                onError = {
+                    if (_state.value.activeRecordingId == id && _state.value.phase == MeetingRecordingPhase.Recording) {
+                        stopRecording(alertAfterStop = MeetingRecordingAlert.CaptureFailed)
+                    }
+                },
+            )
+
+            if (!started) {
+                grant?.release()
+                storage.deleteRecording(id)
+                _state.update { it.copy(alert = MeetingRecordingAlert.CaptureFailed) }
+                notifyState()
+                return false
+            }
+
+            audioGrant = grant
+            activeStartedAtMs = nowMs
+            _state.update { current ->
+                current.copy(
+                    phase = MeetingRecordingPhase.Recording,
+                    activeRecordingId = id,
+                    title = title,
+                    startedAtIso = startedAtIso,
+                    elapsedSeconds = 0L,
+                    inputLevel = 0f,
+                    bookmarkCount = 0,
+                    finalizedSegmentCount = 0,
+                    uploadedSegmentCount = 0,
+                    syncStatus = RecordingSyncStatus.Starting,
+                    pauseReason = null,
+                    completedRecordingId = null,
+                    alert = null,
+                )
+            }
+            notifyState()
+            startServiceCallback()
+            startTimer(id)
+            syncEngine.scheduleSync(manual = true)
+            return true
         }
-        notifyState()
-        startServiceCallback()
-        startTimer(id)
-        syncEngine.scheduleSync(manual = true)
-        return true
     }
 
     /** Records a timestamp bookmark at the current recording offset. */
@@ -284,63 +321,85 @@ internal class MeetingRecorderController(
     }
 
     /**
-     * Stops the active recording, finalizes the open audio segment, marks `complete = true`,
-     * releases [AudioFocus], stops the foreground service, and schedules final hub upload.
+     * Stops the active recording safely without blocking the caller (UI/Main) thread:
+     * - Atomically transitions `Recording -> Finalizing` inside [lifecycleLock] so concurrent Stop taps,
+     *   notification Stop, or AudioFocus loss cannot re-enter or double-stop.
+     * - Drains [AudioCaptureEngine.stop] on [ioDispatcher], finalizes storage, releases [AudioFocus],
+     *   stops the foreground service, and schedules final hub upload.
      */
     fun stopRecording(alertAfterStop: MeetingRecordingAlert? = null) {
-        val current = _state.value
-        val id = current.activeRecordingId ?: return
-        if (!current.isRecording) return
-
-        timerJob?.cancel()
-        timerJob = null
-        _state.update { it.copy(phase = MeetingRecordingPhase.Finalizing, inputLevel = 0f) }
+        val stoppingId: String
+        val fallbackTitle: String
+        val fallbackElapsed: Long
+        val startedMs: Long
+        synchronized(lifecycleLock) {
+            val current = _state.value
+            val id = current.activeRecordingId ?: return
+            if (current.phase != MeetingRecordingPhase.Recording) return
+            stoppingId = id
+            fallbackTitle = current.title
+            fallbackElapsed = current.elapsedSeconds
+            startedMs = activeStartedAtMs
+            timerJob?.cancel()
+            timerJob = null
+            _state.update { it.copy(phase = MeetingRecordingPhase.Finalizing, inputLevel = 0f) }
+        }
         notifyState()
 
-        val tailSegment = captureEngine.stop()
-        audioGrant?.release()
-        audioGrant = null
-        stopServiceCallback()
-
-        val nowMs = nowMillis()
-        val elapsedSec = ((nowMs - activeStartedAtMs).coerceAtLeast(0L)) / 1000.0
-        val finalized = storage.update(id) { rec ->
-            val segments = if (tailSegment != null && rec.segments.none { it.index == tailSegment.index }) {
-                rec.segments + tailSegment
-            } else {
-                rec.segments
+        scope.launch(ioDispatcher) {
+            val tailSegment = try {
+                captureEngine.stop()
+            } catch (_: Throwable) {
+                null
             }
-            val segmentsDuration = segments.filter { it.finalized }.sumOf { it.durationSeconds }
-            val duration = maxOf(segmentsDuration, elapsedSec)
-            rec.copy(
-                active = false,
-                complete = true,
-                durationSeconds = duration,
-                endedAtIso = RecordingStorage.computeEndedAtIso(rec.startedAtIso, duration, nowMs),
-                revision = maxOf(rec.revision + 1L, nowMs),
-                segments = segments,
-            )
-        }
+            val grantToRelease = synchronized(lifecycleLock) {
+                val g = audioGrant
+                audioGrant = null
+                g
+            }
+            grantToRelease?.release()
+            stopServiceCallback()
 
-        val finalDurationSec = (finalized?.durationSeconds?.toLong() ?: current.elapsedSeconds).coerceAtLeast(1L)
-        val displayTitle = finalized?.hubName?.takeIf { it.isNotBlank() } ?: finalized?.title ?: current.title
-        _state.update { stateNow ->
-            stateNow.copy(
-                phase = MeetingRecordingPhase.Completed,
-                activeRecordingId = null,
-                inputLevel = 0f,
-                finalizedSegmentCount = finalized?.finalizedSegments?.size ?: stateNow.finalizedSegmentCount,
-                uploadedSegmentCount = finalized?.uploadedSegmentCount ?: stateNow.uploadedSegmentCount,
-                completedRecordingId = id,
-                completedTitle = displayTitle,
-                completedDurationSeconds = finalDurationSec,
-                completedSynced = isFullySynced(id),
-                alert = alertAfterStop,
-                localPending = pendingLocalRecords(),
-            )
+            val nowMs = nowMillis()
+            val elapsedSec = ((nowMs - startedMs).coerceAtLeast(0L)) / 1000.0
+            val finalized = storage.update(stoppingId) { rec ->
+                val segments = if (tailSegment != null && rec.segments.none { it.index == tailSegment.index }) {
+                    rec.segments + tailSegment
+                } else {
+                    rec.segments
+                }
+                val segmentsDuration = segments.filter { it.finalized }.sumOf { it.durationSeconds }
+                val duration = maxOf(segmentsDuration, elapsedSec)
+                rec.copy(
+                    active = false,
+                    complete = true,
+                    durationSeconds = duration,
+                    endedAtIso = RecordingStorage.computeEndedAtIso(rec.startedAtIso, duration, nowMs),
+                    revision = maxOf(rec.revision + 1L, nowMs),
+                    segments = segments,
+                )
+            }
+
+            val finalDurationSec = (finalized?.durationSeconds?.toLong() ?: fallbackElapsed).coerceAtLeast(1L)
+            val displayTitle = finalized?.hubName?.takeIf { it.isNotBlank() } ?: finalized?.title ?: fallbackTitle
+            _state.update { stateNow ->
+                stateNow.copy(
+                    phase = MeetingRecordingPhase.Completed,
+                    activeRecordingId = null,
+                    inputLevel = 0f,
+                    finalizedSegmentCount = finalized?.finalizedSegments?.size ?: stateNow.finalizedSegmentCount,
+                    uploadedSegmentCount = finalized?.uploadedSegmentCount ?: stateNow.uploadedSegmentCount,
+                    completedRecordingId = stoppingId,
+                    completedTitle = displayTitle,
+                    completedDurationSeconds = finalDurationSec,
+                    completedSynced = isFullySynced(stoppingId),
+                    alert = alertAfterStop,
+                    localPending = pendingLocalRecords(activeScope()),
+                )
+            }
+            notifyState()
+            syncEngine.scheduleSync(manual = true)
         }
-        notifyState()
-        syncEngine.scheduleSync(manual = true)
     }
 
     fun retrySync() {
@@ -354,6 +413,12 @@ internal class MeetingRecorderController(
             dismissCompleted()
         } else {
             refreshFromStorage()
+        }
+    }
+
+    private fun activeScope(): RecordingScope? = syncEngine.currentScope()?.also { scope ->
+        if (scope.hubId.isNotBlank()) {
+            lastKnownHubId = scope.hubId
         }
     }
 
@@ -411,7 +476,7 @@ internal class MeetingRecorderController(
                 uploadedSegmentCount = activeRec?.uploadedSegmentCount ?: stateNow.uploadedSegmentCount,
                 completedTitle = completedRec?.hubName?.takeIf { it.isNotBlank() } ?: completedRec?.title ?: stateNow.completedTitle,
                 completedSynced = nowCompletedSynced,
-                localPending = pendingLocalRecords(),
+                localPending = pendingLocalRecords(activeScope()),
             )
         }
         notifyState()
@@ -422,18 +487,38 @@ internal class MeetingRecorderController(
 
     private fun isFullySynced(id: String): Boolean {
         val rec = storage.read(id) ?: return false
-        val store = storage.readSyncState()
-        val revSynced = (store.syncedRevisions[id] ?: -1L) >= rec.revision
-        val audioDone = rec.transcriptionMode != "hub" || rec.pendingAudioSegments.isEmpty()
+        val store = storage.readSyncState(rec.scope)
+        if (id in store.expiredIds) return true
+        val revSynced = (store.syncedRevisions[id] ?: -1L) >= rec.revision && id in store.syncedCompleteIds
+        val audioDone = when (rec.transcriptionMode) {
+            RecordingTranscriptionMode.Hub -> rec.pendingAudioSegments.isEmpty()
+            RecordingTranscriptionMode.Device, RecordingTranscriptionMode.UNKNOWN -> true
+        }
         return rec.complete && revSynced && audioDone
     }
 
-    private fun pendingLocalRecords(): List<LocalRecordingRecord> {
-        val store = storage.readSyncState()
-        return storage.listRecordings().filter { rec ->
-            !rec.active && ((store.syncedRevisions[rec.id] ?: -1L) < rec.revision ||
-                (rec.transcriptionMode == "hub" && rec.pendingAudioSegments.isNotEmpty()) ||
-                rec.recovered)
+    private fun pendingLocalRecords(scope: RecordingScope?): List<LocalRecordingRecord> {
+        val target = scope ?: RecordingScope(hubId = lastKnownHubId, assistantId = assistantIdProvider())
+        val store = storage.readSyncState(target)
+        val candidates = if (scope != null) {
+            storage.listRecordings(target)
+        } else {
+            val assistant = assistantIdProvider()
+            storage.listRecordings(scope = null).filter { rec ->
+                rec.belongsTo(target) || (rec.hubId.isBlank() && (rec.assistantId.isBlank() || rec.assistantId == assistant))
+            }
+        }
+        return candidates.filter { rec ->
+            val audioPending = when (rec.transcriptionMode) {
+                RecordingTranscriptionMode.Hub -> rec.pendingAudioSegments.isNotEmpty()
+                RecordingTranscriptionMode.Device, RecordingTranscriptionMode.UNKNOWN -> false
+            }
+            !rec.active && rec.id !in store.expiredIds && (
+                (store.syncedRevisions[rec.id] ?: -1L) < rec.revision ||
+                    (rec.complete && rec.id !in store.syncedCompleteIds) ||
+                    audioPending ||
+                    rec.recovered
+                )
         }
     }
 
@@ -453,6 +538,7 @@ internal object MeetingRecorderRuntime {
     @Volatile private var appContext: Context? = null
     @Volatile private var knowledgeConnection: KnowledgeConnection? = null
     @Volatile private var moduleAudioFocus: AudioFocus? = null
+    @Volatile private var currentAssistantId: String = ""
     @Volatile private var controllerInstance: MeetingRecorderController? = null
     @Volatile private var connectionObserverJob: Job? = null
 
@@ -465,6 +551,7 @@ internal object MeetingRecorderRuntime {
             scope = scope,
             repositoryProvider = { knowledgeConnection?.current?.value },
             audioFocusProvider = { moduleAudioFocus },
+            assistantIdProvider = { currentAssistantId },
             onStateChanged = { state ->
                 updateQuickSettingsTile(app)
                 if (state.isRecording) {
@@ -481,10 +568,8 @@ internal object MeetingRecorderRuntime {
                 try { ContextCompat.startForegroundService(app, intent) } catch (_: Throwable) {}
             },
             stopServiceCallback = {
-                val intent = Intent(app, MeetingRecordingService::class.java).apply {
-                    action = MeetingRecordingService.ACTION_STOP_SERVICE
-                }
-                try { app.startService(intent) } catch (_: Throwable) {}
+                // Always use stopService() rather than startService() so stopping from background on Android 8+ never throws.
+                try { app.stopService(Intent(app, MeetingRecordingService::class.java)) } catch (_: Throwable) {}
             },
         ).also { created ->
             controllerInstance = created
@@ -494,22 +579,54 @@ internal object MeetingRecorderRuntime {
 
     fun currentStateOrIdle(): MeetingRecordingUiState = controllerInstance?.state?.value ?: MeetingRecordingUiState()
 
-    fun bind(context: Context, connection: KnowledgeConnection, audioFocus: AudioFocus) {
+    /**
+     * Always binds [connection], [assistantId], and nullable [audioFocus] regardless of whether [audioFocus] is present.
+     */
+    fun bind(
+        context: Context,
+        connection: KnowledgeConnection,
+        audioFocus: AudioFocus?,
+        assistantId: String = "",
+    ) {
         val ctrl = controller(context)
-        val connectionChanged = synchronized(lock) {
-            moduleAudioFocus = audioFocus
-            val changed = knowledgeConnection !== connection
+        val connectionChanged: Boolean
+        val assistantChanged: Boolean
+        synchronized(lock) {
+            if (audioFocus != null) {
+                moduleAudioFocus = audioFocus
+            }
+            assistantChanged = currentAssistantId != assistantId
+            currentAssistantId = assistantId
+            connectionChanged = knowledgeConnection !== connection
             knowledgeConnection = connection
-            changed
+        }
+        if (assistantChanged && !connectionChanged) {
+            ctrl.onScopeChanged(ctrl.syncEngine.currentScope())
         }
         if (connectionChanged) {
             connectionObserverJob?.cancel()
             connectionObserverJob = scope.launch {
                 connection.current.collect { repo ->
-                    if (repo != null) ctrl.syncEngine.scheduleSync(manual = false)
+                    val nextScope = repo?.let { RecordingScope(it.scope.hubId, currentAssistantId) }
+                    ctrl.onScopeChanged(nextScope)
                 }
             }
         }
+    }
+
+    internal fun resetForTest() {
+        val ctrl: MeetingRecorderController?
+        synchronized(lock) {
+            connectionObserverJob?.cancel()
+            connectionObserverJob = null
+            ctrl = controllerInstance
+            controllerInstance = null
+            knowledgeConnection = null
+            moduleAudioFocus = null
+            currentAssistantId = ""
+            appContext = null
+        }
+        ctrl?.onScopeChanged(null)
     }
 
     fun updateQuickSettingsTile(context: Context) {

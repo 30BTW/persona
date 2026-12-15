@@ -2,6 +2,7 @@ package persona.module.knowledge.recording
 
 import android.app.Notification
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.service.quicksettings.Tile
 import androidx.activity.ComponentActivity
@@ -198,6 +199,48 @@ class MeetingRecordingUiAndShotsTest {
         MeetingRecordIntentBus.requestStart()
         assertTrue(MeetingRecordIntentBus.consumeStart())
         assertFalse(MeetingRecordIntentBus.consumeStart())
+
+        // Android 14+ foreground service safety: catches SecurityException & IllegalStateException without crashing
+        var rejectedCount = 0
+        assertFalse(
+            MeetingRecordingService.startForegroundSafely(
+                startBlock = { throw SecurityException("Missing RECORD_AUDIO for microphone FGS") },
+                onRejected = { rejectedCount += 1 },
+            ),
+        )
+        assertFalse(
+            MeetingRecordingService.startForegroundSafely(
+                startBlock = { throw IllegalStateException("ForegroundServiceStartNotAllowedException") },
+                onRejected = { rejectedCount += 1 },
+            ),
+        )
+        assertEquals(2, rejectedCount)
+
+        // MeetingRecordLaunchActivity strictly rejects foreign or missing actions
+        assertFalse(MeetingRecordLaunchActivity.isAuthorizedLaunchIntent(null))
+        assertFalse(MeetingRecordLaunchActivity.isAuthorizedLaunchIntent(Intent(Intent.ACTION_VIEW)))
+        assertTrue(MeetingRecordLaunchActivity.isAuthorizedLaunchIntent(Intent(MeetingRecordShortcuts.ACTION_RECORD_MEETING)))
+
+        val foreignController = Robolectric.buildActivity(
+            MeetingRecordLaunchActivity::class.java,
+            Intent("com.evil.EXTERNAL_ACTION"),
+        ).create()
+        assertTrue(foreignController.get().isFinishing)
+        assertFalse(MeetingRecordIntentBus.consumeStart())
+
+        // Runtime.bind succeeds even when audioFocus is null
+        val connection = object : KnowledgeConnection {
+            override val current = MutableStateFlow<KnowledgeRepository?>(SampleMeetingsRepository)
+        }
+        try {
+            MeetingRecorderRuntime.bind(context, connection, audioFocus = null, assistantId = "assistant-test")
+            assertEquals(
+                RecordingScope("sample", "assistant-test"),
+                MeetingRecorderRuntime.controller(context).syncEngine.currentScope(),
+            )
+        } finally {
+            MeetingRecorderRuntime.resetForTest()
+        }
     }
 
     @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")

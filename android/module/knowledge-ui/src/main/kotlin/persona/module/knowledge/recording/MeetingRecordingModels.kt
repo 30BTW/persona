@@ -2,6 +2,27 @@ package persona.module.knowledge.recording
 
 import kotlinx.serialization.Serializable
 import persona.core.contracts.api.RecordingBookmarkWire
+import persona.core.contracts.api.RecordingKind
+import persona.core.contracts.api.RecordingTranscriptionMode
+import java.security.MessageDigest
+
+/**
+ * Ownership scope for local recordings and sync metadata so recordings from one paired hub or assistant
+ * can never be uploaded to, pruned by, or deleted from another hub or assistant.
+ */
+@Serializable
+internal data class RecordingScope(
+    val hubId: String,
+    val assistantId: String = "",
+) {
+    /** Deterministic filesystem-safe key unique to `(hubId, assistantId)`. */
+    val storageKey: String
+        get() {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("$hubId\u0000$assistantId".toByteArray(Charsets.UTF_8))
+            return digest.take(16).joinToString("") { "%02x".format(it) }
+        }
+}
 
 /**
  * Local durable state and UI presentation models for Android phone meeting recording (#4051).
@@ -22,15 +43,17 @@ internal data class LocalRecordingSegment(
 @Serializable
 internal data class LocalRecordingRecord(
     val id: String,
+    val hubId: String = "",
+    val assistantId: String = "",
     val title: String = "",
-    val kind: String = "meeting",
+    val kind: RecordingKind = RecordingKind.Meeting,
     val language: String = "zh-CN",
     val startedAtIso: String,
     val endedAtIso: String? = null,
     val durationSeconds: Double = 0.0,
     val revision: Long = 1L,
-    /** `"hub"` requested at start; may settle to `"device"` if the hub refuses hub transcription. */
-    val transcriptionMode: String = "hub",
+    /** [RecordingTranscriptionMode.Hub] requested at start; may settle to [RecordingTranscriptionMode.Device] if refused. */
+    val transcriptionMode: RecordingTranscriptionMode = RecordingTranscriptionMode.Hub,
     val active: Boolean = true,
     val complete: Boolean = false,
     val recovered: Boolean = false,
@@ -38,15 +61,25 @@ internal data class LocalRecordingRecord(
     val bookmarks: List<RecordingBookmarkWire> = emptyList(),
     val segments: List<LocalRecordingSegment> = emptyList(),
 ) {
+    val scope: RecordingScope get() = RecordingScope(hubId = hubId, assistantId = assistantId)
     val finalizedSegments: List<LocalRecordingSegment> get() = segments.filter { it.finalized }
     val uploadedSegmentCount: Int get() = segments.count { it.finalized && it.audioUploaded }
     val pendingAudioSegments: List<LocalRecordingSegment>
         get() = segments.filter { it.finalized && !it.audioUploaded && !it.pcmFileName.isNullOrBlank() }
+
+    fun belongsTo(target: RecordingScope): Boolean = hubId == target.hubId && assistantId == target.assistantId
+
+    fun canBeClaimedBy(target: RecordingScope): Boolean =
+        hubId.isBlank() && target.hubId.isNotBlank() && (assistantId.isBlank() || assistantId == target.assistantId)
 }
 
 @Serializable
 internal data class RecordingSyncStoreState(
     val syncedRevisions: Map<String, Long> = emptyMap(),
+    /** Recordings confirmed `complete = true` on the hub at their current revision. */
+    val syncedCompleteIds: Set<String> = emptySet(),
+    /** Recordings for which the hub returned `status = "expired"` or `trimmed_at`: terminal, never retried. */
+    val expiredIds: Set<String> = emptySet(),
     val rejectedRevisions: Map<String, Long> = emptyMap(),
     val pendingDeletes: Set<String> = emptySet(),
     val days: Int = 14,

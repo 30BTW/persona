@@ -1,16 +1,23 @@
 package persona.module.knowledge.recording
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.KnowledgeRepository
+import persona.core.contracts.api.RecordingDevice
+import persona.core.contracts.api.RecordingPutStatus
+import persona.core.contracts.api.RecordingTranscriptionMode
+import persona.core.contracts.api.RecordingTranscriptionProblem
 import persona.core.contracts.api.RecordingUploadRequest
 import java.io.IOException
 import java.time.Instant
@@ -25,22 +32,23 @@ internal data class RecordingSyncSnapshot(
 )
 
 /**
- * Durable synchronization and sequential audio segment upload queue for phone meeting recordings
+ * Durable, scope-isolated synchronization and sequential audio segment upload queue for phone meeting recordings
  * (`docs/apple/recording.md` "Synchronization", `docs/assistant/meeting-minutes.md` "Phase 5: hub transcription").
  *
+ * - Strictly isolates uploads, reconciliation, pending deletes, and retention pruning by [RecordingScope] (`hubId`, `assistantId`).
  * - Uploads recording metadata via `PUT /api/v1/recordings/{id}` (`kind = "meeting"`, `transcription = "hub"`).
  * - Uploads each finalized audio segment sequentially via `PUT /api/v1/recordings/{id}/audio?at=<seconds>`.
- * - Re-uploads final `PUT /api/v1/recordings/{id}` with `complete = true` once recording ends.
- * - Handles `410 recording_deleted` tombstones by discarding the pending upload and removing the local copy.
- * - Pauses automatic retries (without dropping local files) on `kb_disabled`, `kb_read_only`, auth errors (401/403),
- *   or unsupported route (404 / UnsupportedOperationException); resumes on foreground return or manual retry.
- * - Transient errors (`503 assistant_offline` / `kb_unavailable`, 5xx, 429, IOException) retry with exponential
- *   backoff starting at 5 s up to 10 min.
+ * - Tracks `syncedCompleteIds` separately from partial revisions so an intervening `reconcile()` returning `complete = false`
+ *   never blocks the final `PUT complete = true` submission.
+ * - Treats `PUT` `status == "expired"` and `410 recording_deleted` as terminal.
+ * - Guards all mutable worker/backoff state under [stateLock] and serializes passes under [syncMutex]; manual retries,
+ *   foreground returns, scope switches, and new segments immediately interrupt any in-flight exponential backoff sleep.
  */
 internal class RecordingSyncEngine(
     private val storage: RecordingStorage,
     private val scope: CoroutineScope,
     private val repositoryProvider: () -> KnowledgeRepository?,
+    private val assistantIdProvider: () -> String = { "" },
     private val onHubRequestedStop: (String) -> Unit = {},
     private val onRecordsChanged: () -> Unit = {},
     private val nowMillis: () -> Long = System::currentTimeMillis,
@@ -48,117 +56,226 @@ internal class RecordingSyncEngine(
     private val maxBackoffMillis: Long = 600_000L,
     private val reconcileIntervalMillis: Long = 600_000L,
 ) {
-    private val _snapshot = MutableStateFlow(initialSnapshot())
+    private val _snapshot = MutableStateFlow(RecordingSyncSnapshot())
     val snapshot: StateFlow<RecordingSyncSnapshot> = _snapshot.asStateFlow()
 
+    private val stateLock = Any()
+    private val syncMutex = Mutex()
     private var worker: Job? = null
+    private var backoffWake: CompletableDeferred<Unit>? = null
     private var rerunRequested = false
+    private var forceReconcileNext = false
     private var failures = 0
     private var lastReconcileAtMs: Long? = null
     private var automaticRetryPaused = false
+    private var activeScope: RecordingScope? = null
 
-    private fun initialSnapshot(): RecordingSyncSnapshot {
-        val state = storage.readSyncState()
-        return RecordingSyncSnapshot(
-            audioRetentionDays = state.effectiveAudioDays,
-            textRetentionDays = state.effectiveTextDays,
-            pendingDeleteCount = state.pendingDeletes.size,
-        )
+    fun currentScope(): RecordingScope? {
+        val repo = repositoryProvider() ?: return null
+        return RecordingScope(hubId = repo.scope.hubId, assistantId = assistantIdProvider())
     }
 
-    /** Schedules a sync pass (coalesced). Clears backoff if a new segment or stop arrived. */
-    fun scheduleSync(manual: Boolean = false) {
-        if (manual) {
+    /** Called whenever paired hub or selected assistant changes: resets per-scope transient state and cancels old-scope work. */
+    fun onScopeChanged(newScope: RecordingScope?) {
+        val oldWorker: Job?
+        val wake: CompletableDeferred<Unit>?
+        synchronized(stateLock) {
+            if (activeScope == newScope) return
+            activeScope = newScope
+            lastReconcileAtMs = null
             automaticRetryPaused = false
             failures = 0
-            _snapshot.update { it.copy(pauseReason = null) }
+            rerunRequested = false
+            forceReconcileNext = false
+            wake = backoffWake
+            backoffWake = null
+            oldWorker = worker
+            worker = null
         }
-        if (automaticRetryPaused && !manual) return
-        if (worker?.isActive == true) {
-            rerunRequested = true
-            return
+        wake?.complete(Unit)
+        oldWorker?.cancel()
+        if (newScope != null && newScope.hubId.isNotBlank()) {
+            storage.claimUnscopedRecordings(newScope)
         }
-        worker = scope.launch {
-            runLoop(forceReconcile = manual)
+        val store = newScope?.let { storage.readSyncState(it) } ?: RecordingSyncStoreState()
+        _snapshot.value = RecordingSyncSnapshot(
+            status = RecordingSyncStatus.Idle,
+            pauseReason = null,
+            uploadingId = null,
+            audioRetentionDays = store.effectiveAudioDays,
+            textRetentionDays = store.effectiveTextDays,
+            pendingDeleteCount = store.pendingDeletes.size,
+        )
+        if (newScope != null) {
+            scheduleSync(manual = false)
         }
     }
 
-    /** Called when app returns to foreground: clears pause/backoff and reconciles if interval elapsed. */
+    /** Schedules a sync pass (coalesced). Immediately wakes any active backoff sleep. */
+    fun scheduleSync(manual: Boolean = false) {
+        val wakeToComplete: CompletableDeferred<Unit>?
+        val shouldLaunch: Boolean
+        synchronized(stateLock) {
+            if (manual) {
+                automaticRetryPaused = false
+                failures = 0
+                forceReconcileNext = true
+                _snapshot.update { it.copy(pauseReason = null) }
+            }
+            if (automaticRetryPaused && !manual) return
+            wakeToComplete = backoffWake
+            if (worker?.isActive == true) {
+                rerunRequested = true
+                shouldLaunch = false
+            } else {
+                shouldLaunch = true
+            }
+        }
+        wakeToComplete?.complete(Unit)
+        if (shouldLaunch) {
+            val job = scope.launch { runLoop() }
+            synchronized(stateLock) {
+                if (worker?.isActive != true) {
+                    worker = job
+                } else {
+                    job.cancel()
+                }
+            }
+        }
+    }
+
+    /** Called when app returns to foreground: clears pause/backoff, wakes backoff immediately, and reconciles if interval elapsed. */
     fun onForeground() {
-        automaticRetryPaused = false
-        failures = 0
-        val elapsed = lastReconcileAtMs?.let { nowMillis() - it } ?: Long.MAX_VALUE
-        val shouldReconcile = elapsed >= reconcileIntervalMillis
-        if (worker?.isActive == true) {
-            rerunRequested = true
-            return
+        val wakeToComplete: CompletableDeferred<Unit>?
+        val shouldLaunch: Boolean
+        synchronized(stateLock) {
+            automaticRetryPaused = false
+            failures = 0
+            val elapsed = lastReconcileAtMs?.let { nowMillis() - it } ?: Long.MAX_VALUE
+            if (elapsed >= reconcileIntervalMillis) {
+                forceReconcileNext = true
+            }
+            wakeToComplete = backoffWake
+            if (worker?.isActive == true) {
+                rerunRequested = true
+                shouldLaunch = false
+            } else {
+                shouldLaunch = true
+            }
         }
-        worker = scope.launch {
-            runLoop(forceReconcile = shouldReconcile)
+        _snapshot.update { it.copy(pauseReason = null) }
+        wakeToComplete?.complete(Unit)
+        if (shouldLaunch) {
+            val job = scope.launch { runLoop() }
+            synchronized(stateLock) {
+                if (worker?.isActive != true) {
+                    worker = job
+                } else {
+                    job.cancel()
+                }
+            }
         }
     }
 
-    /** Deletes a local recording and queues `DELETE /api/v1/recordings/{id}` if it was ever synced. */
+    /**
+     * Deletes a local recording and queues `DELETE /api/v1/recordings/{id}` strictly in the recording's own
+     * [RecordingScope] if it was ever synced to that scope.
+     */
     fun deleteLocalAndRemote(id: String) {
-        val store = storage.readSyncState()
+        val existing = storage.read(id)
+        val ownerScope = existing?.scope?.takeIf { it.hubId.isNotBlank() } ?: currentScope() ?: run {
+            storage.deleteRecording(id)
+            onRecordsChanged()
+            return
+        }
+        val store = storage.readSyncState(ownerScope)
         val wasSynced = id in store.syncedRevisions
         storage.deleteRecording(id)
         val next = store.copy(
             syncedRevisions = store.syncedRevisions - id,
+            syncedCompleteIds = store.syncedCompleteIds - id,
+            expiredIds = store.expiredIds - id,
             rejectedRevisions = store.rejectedRevisions - id,
             pendingDeletes = if (wasSynced) store.pendingDeletes + id else store.pendingDeletes,
         )
-        storage.saveSyncState(next)
-        _snapshot.update { it.copy(pendingDeleteCount = next.pendingDeletes.size) }
+        storage.saveSyncState(ownerScope, next)
+        if (currentScope() == ownerScope) {
+            _snapshot.update { it.copy(pendingDeleteCount = next.pendingDeletes.size) }
+        }
         onRecordsChanged()
-        if (wasSynced) scheduleSync(manual = true)
+        if (wasSynced && currentScope() == ownerScope) {
+            scheduleSync(manual = true)
+        }
     }
 
-    /** Executes one immediate synchronization pass synchronously (useful for unit tests and finalization). */
-    suspend fun syncOnce(forceReconcile: Boolean = false): Boolean {
-        val repository = repositoryProvider() ?: run {
+    /** Executes one immediate synchronization pass synchronously under [syncMutex]. */
+    suspend fun syncOnce(forceReconcile: Boolean = false): Boolean = syncMutex.withLock {
+        val repository = repositoryProvider()
+        val targetScope = repository?.let { RecordingScope(it.scope.hubId, assistantIdProvider()) }
+        if (repository == null || targetScope == null) {
             _snapshot.update { it.copy(status = RecordingSyncStatus.WaitingRetry, uploadingId = null) }
-            return false
+            return@withLock false
         }
 
-        // 1. Flush pending deletes first (per docs/apple/recording.md: 404 keeps pending).
-        if (!flushPendingDeletes(repository)) return false
+        val scopeChanged = synchronized(stateLock) {
+            if (activeScope != targetScope) {
+                activeScope = targetScope
+                lastReconcileAtMs = null
+                automaticRetryPaused = false
+                failures = 0
+                true
+            } else false
+        }
 
-        // 2. Reconcile if due or requested.
+        if (!isSameContext(repository, targetScope)) return@withLock false
+        if (targetScope.hubId.isNotBlank()) {
+            storage.claimUnscopedRecordings(targetScope)
+        }
+
+        // 1. Flush pending deletes for targetScope only (per docs/apple/recording.md: 404 keeps pending).
+        if (!flushPendingDeletes(repository, targetScope)) return@withLock false
+        if (!isSameContext(repository, targetScope)) return@withLock false
+
+        // 2. Reconcile if due, forced, or just switched scope.
         val now = nowMillis()
-        val needsReconcile = forceReconcile || lastReconcileAtMs == null || (now - (lastReconcileAtMs ?: 0L) >= reconcileIntervalMillis)
+        val lastRec = synchronized(stateLock) { lastReconcileAtMs }
+        val needsReconcile = forceReconcile || scopeChanged || lastRec == null || (now - lastRec >= reconcileIntervalMillis)
         if (needsReconcile) {
-            if (!reconcile(repository)) return false
-            lastReconcileAtMs = nowMillis()
+            if (!reconcile(repository, targetScope)) return@withLock false
+            synchronized(stateLock) { lastReconcileAtMs = nowMillis() }
         }
+        if (!isSameContext(repository, targetScope)) return@withLock false
 
-        // 3. Upload active and completed unsynced recordings & finalized audio segments.
-        val records = storage.listRecordings()
+        // 3. Upload active and completed unsynced recordings & finalized audio segments belonging strictly to targetScope.
+        val records = storage.listRecordings(targetScope)
         var hadTransientFailure = false
         var sawHubUnavailable = false
 
         for (record in records) {
-            val outcome = syncRecord(repository, record)
-            when (outcome) {
+            if (!isSameContext(repository, targetScope)) return@withLock false
+            when (syncRecord(repository, targetScope, record)) {
                 SyncRecordResult.Done -> Unit
                 SyncRecordResult.HubUnavailable -> sawHubUnavailable = true
                 SyncRecordResult.TransientFailure -> {
                     hadTransientFailure = true
                     break
                 }
-                SyncRecordResult.Paused -> return false
+                SyncRecordResult.Paused -> return@withLock false
             }
         }
 
-        val currentStore = storage.readSyncState()
+        if (!isSameContext(repository, targetScope)) return@withLock false
+
+        val currentStore = storage.readSyncState(targetScope)
         if (currentStore.daysKnown) {
-            val pruned = storage.pruneExpired(currentStore.effectiveAudioDays, Instant.ofEpochMilli(nowMillis()))
+            val pruned = storage.pruneExpired(targetScope, currentStore.effectiveAudioDays, Instant.ofEpochMilli(nowMillis()))
             if (pruned.isNotEmpty()) onRecordsChanged()
         }
 
-        val remainingPending = storage.listRecordings().any { needsUpload(it, storage.readSyncState()) }
+        val paused = synchronized(stateLock) { automaticRetryPaused }
+        val remainingPending = storage.listRecordings(targetScope).any { needsUpload(it, storage.readSyncState(targetScope)) }
         val finalStatus = when {
-            automaticRetryPaused -> RecordingSyncStatus.Paused
+            paused -> RecordingSyncStatus.Paused
             hadTransientFailure -> RecordingSyncStatus.WaitingRetry
             sawHubUnavailable -> RecordingSyncStatus.HubTranscriptionUnavailable
             remainingPending -> RecordingSyncStatus.WaitingRetry
@@ -174,26 +291,56 @@ internal class RecordingSyncEngine(
             )
         }
         onRecordsChanged()
-        return !hadTransientFailure && !automaticRetryPaused
+        !hadTransientFailure && !paused
     }
 
-    private suspend fun runLoop(forceReconcile: Boolean) {
-        var reconcileNext = forceReconcile
-        while (true) {
-            rerunRequested = false
-            val ok = syncOnce(forceReconcile = reconcileNext)
-            reconcileNext = false
-            if (ok) {
-                failures = 0
-                if (!rerunRequested) break
-                continue
+    private fun isSameContext(repository: KnowledgeRepository, targetScope: RecordingScope): Boolean {
+        val currentRepo = repositoryProvider() ?: return false
+        if (currentRepo !== repository) return false
+        return RecordingScope(currentRepo.scope.hubId, assistantIdProvider()) == targetScope
+    }
+
+    private suspend fun runLoop() {
+        try {
+            while (true) {
+                val forceRec = synchronized(stateLock) {
+                    rerunRequested = false
+                    val f = forceReconcileNext
+                    forceReconcileNext = false
+                    f
+                }
+                val ok = syncOnce(forceReconcile = forceRec)
+                if (ok) {
+                    val runAgain = synchronized(stateLock) {
+                        failures = 0
+                        rerunRequested
+                    }
+                    if (!runAgain) break
+                    continue
+                }
+                val shouldBreak = synchronized(stateLock) {
+                    automaticRetryPaused || repositoryProvider() == null
+                }
+                if (shouldBreak) break
+
+                val (backoff, wake) = synchronized(stateLock) {
+                    failures += 1
+                    val ms = computeBackoffMillis(failures)
+                    val deferred = CompletableDeferred<Unit>()
+                    backoffWake = deferred
+                    ms to deferred
+                }
+                _snapshot.update { it.copy(status = RecordingSyncStatus.WaitingRetry, uploadingId = null) }
+                // Wakes immediately if scheduleSync() / onForeground() / onScopeChanged() completes `wake`.
+                withTimeoutOrNull(backoff) { wake.await() }
+                synchronized(stateLock) {
+                    if (backoffWake === wake) backoffWake = null
+                }
             }
-            if (automaticRetryPaused || repositoryProvider() == null) break
-            failures += 1
-            val backoff = computeBackoffMillis(failures)
-            _snapshot.update { it.copy(status = RecordingSyncStatus.WaitingRetry, uploadingId = null) }
-            delay(backoff)
-            // After backoff wait, loop runs again unless paused or cancelled.
+        } finally {
+            synchronized(stateLock) {
+                backoffWake = null
+            }
         }
     }
 
@@ -202,15 +349,16 @@ internal class RecordingSyncEngine(
         return (baseBackoffMillis shl shift).coerceAtMost(maxBackoffMillis)
     }
 
-    private suspend fun flushPendingDeletes(repository: KnowledgeRepository): Boolean {
-        val store = storage.readSyncState()
+    private suspend fun flushPendingDeletes(repository: KnowledgeRepository, targetScope: RecordingScope): Boolean {
+        val store = storage.readSyncState(targetScope)
         if (store.pendingDeletes.isEmpty()) return true
         var updated = store
         for (id in store.pendingDeletes.toList()) {
+            if (!isSameContext(repository, targetScope)) return false
             try {
                 repository.deleteRecording(id)
                 updated = updated.copy(pendingDeletes = updated.pendingDeletes - id)
-                storage.saveSyncState(updated)
+                storage.saveSyncState(targetScope, updated)
                 _snapshot.update { it.copy(pendingDeleteCount = updated.pendingDeletes.size) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -231,7 +379,7 @@ internal class RecordingSyncEngine(
         return true
     }
 
-    private suspend fun reconcile(repository: KnowledgeRepository): Boolean {
+    private suspend fun reconcile(repository: KnowledgeRepository, targetScope: RecordingScope): Boolean {
         val remote = try {
             repository.recordingStates()
         } catch (cancelled: CancellationException) {
@@ -244,28 +392,48 @@ internal class RecordingSyncEngine(
             return false
         }
 
-        val currentStore = storage.readSyncState()
-        val deletedSet = remote.deleted.map { it.lowercase() }.toSet()
-        var synced = currentStore.syncedRevisions.toMutableMap()
-        var rejected = currentStore.rejectedRevisions.toMutableMap()
+        if (!isSameContext(repository, targetScope)) return false
 
-        // Remove any recording tombstoned on the hub (deleted elsewhere).
-        for (local in storage.listRecordings()) {
+        val currentStore = storage.readSyncState(targetScope)
+        val deletedSet = remote.deleted.map { it.lowercase() }.toSet()
+        val synced = currentStore.syncedRevisions.toMutableMap()
+        val syncedComplete = currentStore.syncedCompleteIds.toMutableSet()
+        val expired = currentStore.expiredIds.toMutableSet()
+        val rejected = currentStore.rejectedRevisions.toMutableMap()
+
+        // Remove any recording tombstoned on the hub (strictly within targetScope).
+        for (local in storage.listRecordings(targetScope)) {
             if (local.id.lowercase() in deletedSet) {
                 storage.deleteRecording(local.id)
                 synced.remove(local.id)
+                syncedComplete.remove(local.id)
+                expired.remove(local.id)
                 rejected.remove(local.id)
             }
         }
 
-        // Apply remote hubName without bumping revision; note remote synced revisions.
+        // Apply remote hubName without bumping revision; preserve pending complete=true uploads!
         for (entry in remote.recordings) {
             val id = entry.id
+            val local = storage.read(id)?.takeIf { it.belongsTo(targetScope) }
             val existingSynced = synced[id] ?: 0L
-            if (entry.revision > existingSynced) {
-                synced[id] = entry.revision
+            if (entry.trimmedAt != null) {
+                expired += id
+                synced[id] = maxOf(existingSynced, entry.revision)
+                syncedComplete += id
+            } else if (entry.complete) {
+                synced[id] = maxOf(existingSynced, entry.revision)
+                syncedComplete += id
+            } else {
+                // Critical: if local is already complete=true while hub only holds complete=false,
+                // never mark synced[id] >= local.revision or syncedComplete, so final complete=true PUT still goes!
+                if (local == null || !local.complete) {
+                    synced[id] = maxOf(existingSynced, entry.revision)
+                } else {
+                    synced[id] = maxOf(existingSynced, minOf(entry.revision, local.revision - 1L).coerceAtLeast(0L))
+                }
+                syncedComplete.remove(id)
             }
-            val local = storage.read(id)
             if (local != null && !entry.name.isNullOrBlank() && entry.name != local.hubName) {
                 storage.save(local.copy(hubName = entry.name))
             }
@@ -273,13 +441,15 @@ internal class RecordingSyncEngine(
 
         val nextStore = currentStore.copy(
             syncedRevisions = synced,
+            syncedCompleteIds = syncedComplete,
+            expiredIds = expired,
             rejectedRevisions = rejected,
             days = remote.days,
             audioDays = remote.audioDays,
             textDays = remote.textDays,
             daysKnown = true,
         )
-        storage.saveSyncState(nextStore)
+        storage.saveSyncState(targetScope, nextStore)
         _snapshot.update {
             it.copy(
                 audioRetentionDays = nextStore.effectiveAudioDays,
@@ -296,20 +466,23 @@ internal class RecordingSyncEngine(
         Paused,
     }
 
-    private suspend fun syncRecord(repository: KnowledgeRepository, initialRecord: LocalRecordingRecord): SyncRecordResult {
+    private suspend fun syncRecord(
+        repository: KnowledgeRepository,
+        targetScope: RecordingScope,
+        initialRecord: LocalRecordingRecord,
+    ): SyncRecordResult {
         var record = initialRecord
-        val store = storage.readSyncState()
+        if (!record.belongsTo(targetScope)) return SyncRecordResult.Done
+        val store = storage.readSyncState(targetScope)
         if (!needsUpload(record, store)) return SyncRecordResult.Done
 
         _snapshot.update { it.copy(status = RecordingSyncStatus.Uploading, uploadingId = record.id) }
 
-        val needsInitialPut = (store.syncedRevisions[record.id] ?: 0L) < record.revision &&
-            (!record.complete || record.pendingAudioSegments.isEmpty())
-
-        // Always register the recording on the hub first before uploading audio segments.
         val neverRegistered = record.id !in store.syncedRevisions
-        if (neverRegistered || needsInitialPut) {
-            val putOutcome = uploadMetadata(repository, record, completeOverride = if (record.pendingAudioSegments.isNotEmpty()) false else record.complete)
+        val needsPartialPut = !record.complete && (store.syncedRevisions[record.id] ?: -1L) < record.revision
+        if (neverRegistered || needsPartialPut) {
+            val completeFlag = record.complete && record.pendingAudioSegments.isEmpty()
+            val putOutcome = uploadMetadata(repository, targetScope, record, completeOverride = completeFlag)
             when (putOutcome) {
                 is PutOutcome.Updated -> {
                     record = putOutcome.record
@@ -320,86 +493,101 @@ internal class RecordingSyncEngine(
                         return SyncRecordResult.HubUnavailable
                     }
                 }
-                PutOutcome.Tombstoned -> return SyncRecordResult.Done
-                PutOutcome.Rejected -> return SyncRecordResult.Done
+                PutOutcome.Tombstoned, PutOutcome.Expired, PutOutcome.Rejected -> return SyncRecordResult.Done
                 PutOutcome.Paused -> return SyncRecordResult.Paused
                 PutOutcome.Transient -> return SyncRecordResult.TransientFailure
             }
         }
 
         // Sequentially upload finalized audio segments when hub transcription is active.
-        if (record.transcriptionMode == "hub") {
-            val pendingSegments = record.pendingAudioSegments.sortedBy { it.index }
-            for (seg in pendingSegments) {
-                val pcmName = seg.pcmFileName ?: continue
-                val pcmFile = storage.segmentFile(record.id, pcmName)
-                if (!pcmFile.exists() || pcmFile.length() == 0L) {
-                    record = markSegmentUploaded(record.id, seg.index) ?: record
-                    continue
-                }
-                val bytes = try {
-                    pcmFile.readBytes()
-                } catch (_: IOException) {
-                    return SyncRecordResult.TransientFailure
-                }
-                if (bytes.isEmpty() || bytes.size % 2 != 0) {
-                    record = markSegmentUploaded(record.id, seg.index) ?: record
-                    continue
-                }
-                try {
-                    repository.putRecordingAudio(record.id, seg.startSeconds, bytes)
-                    storage.deletePcmAfterUpload(record.id, pcmName)
-                    record = markSegmentUploaded(record.id, seg.index) ?: record
-                    onRecordsChanged()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    val failure = error as? HubCodedFailure
-                    when {
-                        failure?.status == 410 || failure?.code == "recording_deleted" -> {
-                            handleTombstone(record.id)
-                            return SyncRecordResult.Done
-                        }
-                        failure?.status == 409 && failure.code in setOf("not_hub", "transcription_final", "transcript_expired", "recording_stopped") -> {
-                            // Hub is not accepting further audio chunks for this recording; stop retrying audio upload.
-                            record = storage.update(record.id) { current ->
-                                current.copy(
-                                    transcriptionMode = if (failure.code == "not_hub") "device" else current.transcriptionMode,
-                                    segments = current.segments.map { it.copy(audioUploaded = true) },
-                                )
-                            } ?: record
-                            storage.deletePcmAfterUpload(record.id, pcmName)
-                            if (failure.code == "recording_stopped" && record.active) {
-                                onHubRequestedStop(record.id)
+        when (record.transcriptionMode) {
+            RecordingTranscriptionMode.Hub -> {
+                val pendingSegments = record.pendingAudioSegments.sortedBy { it.index }
+                for (seg in pendingSegments) {
+                    if (!isSameContext(repository, targetScope)) return SyncRecordResult.TransientFailure
+                    val pcmName = seg.pcmFileName ?: continue
+                    val pcmFile = storage.segmentFile(record.id, pcmName)
+                    if (!pcmFile.exists() || pcmFile.length() == 0L) {
+                        record = markSegmentUploaded(record.id, seg.index) ?: record
+                        continue
+                    }
+                    val bytes = try {
+                        pcmFile.readBytes()
+                    } catch (_: IOException) {
+                        return SyncRecordResult.TransientFailure
+                    }
+                    if (bytes.isEmpty() || bytes.size % 2 != 0) {
+                        record = markSegmentUploaded(record.id, seg.index) ?: record
+                        continue
+                    }
+                    try {
+                        repository.putRecordingAudio(record.id, seg.startSeconds, bytes)
+                        storage.deletePcmAfterUpload(record.id, pcmName)
+                        record = markSegmentUploaded(record.id, seg.index) ?: record
+                        onRecordsChanged()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        val failure = error as? HubCodedFailure
+                        when {
+                            failure?.status == 410 || failure?.code == "recording_deleted" -> {
+                                handleTombstone(targetScope, record.id)
+                                return SyncRecordResult.Done
                             }
-                            break
-                        }
-                        else -> {
-                            val pause = classifyPause(error)
-                            if (pause != null) {
-                                enterPause(pause)
-                                return SyncRecordResult.Paused
+                            failure?.status == 409 && failure.code in setOf("not_hub", "transcription_final", "transcript_expired", "recording_stopped") -> {
+                                record = storage.update(record.id) { current ->
+                                    current.copy(
+                                        transcriptionMode = if (failure.code == "not_hub") RecordingTranscriptionMode.Device else current.transcriptionMode,
+                                        segments = current.segments.map { it.copy(audioUploaded = true) },
+                                    )
+                                } ?: record
+                                storage.deletePcmAfterUpload(record.id, pcmName)
+                                if (failure.code == "transcript_expired") {
+                                    markExpired(targetScope, record.id)
+                                    return SyncRecordResult.Done
+                                }
+                                if (failure.code == "recording_stopped" && record.active) {
+                                    onHubRequestedStop(record.id)
+                                }
+                                break
                             }
-                            return SyncRecordResult.TransientFailure
+                            else -> {
+                                val pause = classifyPause(error)
+                                if (pause != null) {
+                                    enterPause(pause)
+                                    return SyncRecordResult.Paused
+                                }
+                                return SyncRecordResult.TransientFailure
+                            }
                         }
                     }
                 }
             }
+            RecordingTranscriptionMode.Device, RecordingTranscriptionMode.UNKNOWN -> Unit
         }
 
         // Once all pending audio segments have been uploaded and recording is complete, send final complete=true PUT.
-        val refreshed = storage.read(record.id) ?: return SyncRecordResult.Done
-        val currentStore = storage.readSyncState()
+        var refreshed = storage.read(record.id) ?: return SyncRecordResult.Done
+        val currentStore = storage.readSyncState(targetScope)
+        if (refreshed.id in currentStore.expiredIds) return SyncRecordResult.Done
+        val syncedRev = currentStore.syncedRevisions[refreshed.id] ?: -1L
         val needsFinalCompletePut = refreshed.complete &&
             refreshed.pendingAudioSegments.isEmpty() &&
-            (currentStore.syncedRevisions[refreshed.id] ?: 0L) < refreshed.revision
+            (syncedRev < refreshed.revision || refreshed.id !in currentStore.syncedCompleteIds)
+
         if (needsFinalCompletePut) {
-            return when (val putOutcome = uploadMetadata(repository, refreshed, completeOverride = true)) {
+            // Ensure final complete=true PUT carries a revision strictly higher than any partial revision stored on the hub.
+            if (refreshed.revision <= syncedRev) {
+                refreshed = storage.update(refreshed.id) { current ->
+                    current.copy(revision = maxOf(current.revision + 1L, syncedRev + 1L, nowMillis()))
+                } ?: refreshed
+            }
+            return when (val putOutcome = uploadMetadata(repository, targetScope, refreshed, completeOverride = true)) {
                 is PutOutcome.Updated -> {
                     if (putOutcome.hubStopped && refreshed.active) onHubRequestedStop(refreshed.id)
                     if (putOutcome.hubTranscriptionUnavailable) SyncRecordResult.HubUnavailable else SyncRecordResult.Done
                 }
-                PutOutcome.Tombstoned, PutOutcome.Rejected -> SyncRecordResult.Done
+                PutOutcome.Tombstoned, PutOutcome.Expired, PutOutcome.Rejected -> SyncRecordResult.Done
                 PutOutcome.Paused -> SyncRecordResult.Paused
                 PutOutcome.Transient -> SyncRecordResult.TransientFailure
             }
@@ -415,6 +603,7 @@ internal class RecordingSyncEngine(
             val hubTranscriptionUnavailable: Boolean,
         ) : PutOutcome
         data object Tombstoned : PutOutcome
+        data object Expired : PutOutcome
         data object Rejected : PutOutcome
         data object Paused : PutOutcome
         data object Transient : PutOutcome
@@ -422,16 +611,25 @@ internal class RecordingSyncEngine(
 
     private suspend fun uploadMetadata(
         repository: KnowledgeRepository,
+        targetScope: RecordingScope,
         record: LocalRecordingRecord,
         completeOverride: Boolean,
     ): PutOutcome {
+        if (!isSameContext(repository, targetScope)) return PutOutcome.Transient
+        // When registering a locally-complete recording before its PCM segments finish uploading,
+        // send revision - 1 (at least 1) so the final complete=true PUT at `record.revision` is strictly newer.
+        val wireRevision = if (!completeOverride && record.complete && record.revision > 1L) {
+            record.revision - 1L
+        } else {
+            record.revision
+        }
         val request = RecordingUploadRequest(
-            revision = record.revision,
+            revision = wireRevision,
             startedAt = record.startedAtIso,
             endedAt = if (completeOverride) record.endedAtIso else null,
             duration = record.durationSeconds,
             language = record.language,
-            device = "phone",
+            device = RecordingDevice.Phone,
             title = record.title,
             kind = record.kind,
             bookmarks = record.bookmarks,
@@ -441,7 +639,20 @@ internal class RecordingSyncEngine(
         )
         return try {
             val response = repository.putRecording(record.id, request)
-            val settledMode = response.transcription?.takeIf { it.isNotBlank() } ?: "device"
+            when (response.status) {
+                RecordingPutStatus.Expired -> {
+                    markExpired(targetScope, record.id)
+                    return PutOutcome.Expired
+                }
+                RecordingPutStatus.UNKNOWN -> return PutOutcome.Transient
+                RecordingPutStatus.Stored, RecordingPutStatus.Stale -> Unit
+            }
+            val settledMode = when (val mode = response.transcription) {
+                RecordingTranscriptionMode.Hub -> RecordingTranscriptionMode.Hub
+                RecordingTranscriptionMode.Device -> RecordingTranscriptionMode.Device
+                RecordingTranscriptionMode.UNKNOWN -> RecordingTranscriptionMode.UNKNOWN
+                null -> RecordingTranscriptionMode.Device
+            }
             val updated = storage.update(record.id) { current ->
                 current.copy(
                     transcriptionMode = settledMode,
@@ -449,26 +660,38 @@ internal class RecordingSyncEngine(
                 )
             } ?: record.copy(transcriptionMode = settledMode)
 
-            val currentStore = storage.readSyncState()
-            if (completeOverride == record.complete || !record.complete) {
+            val currentStore = storage.readSyncState(targetScope)
+            if (completeOverride) {
                 storage.saveSyncState(
+                    targetScope,
                     currentStore.copy(
-                        syncedRevisions = currentStore.syncedRevisions + (record.id to maxOf(record.revision, response.revision)),
+                        syncedRevisions = currentStore.syncedRevisions + (record.id to maxOf(wireRevision, response.revision)),
+                        syncedCompleteIds = currentStore.syncedCompleteIds + record.id,
                         rejectedRevisions = currentStore.rejectedRevisions - record.id,
                     ),
                 )
             } else {
-                // Initial registration before complete audio chunks finish; keep revision unsynced so final complete=true PUT runs.
+                // Partial registration: track revision stored on hub, never mark syncedCompleteIds.
                 storage.saveSyncState(
+                    targetScope,
                     currentStore.copy(
-                        syncedRevisions = currentStore.syncedRevisions + (record.id to 0L),
+                        syncedRevisions = currentStore.syncedRevisions + (record.id to maxOf(0L, wireRevision)),
+                        syncedCompleteIds = currentStore.syncedCompleteIds - record.id,
+                        rejectedRevisions = currentStore.rejectedRevisions - record.id,
                     ),
                 )
+            }
+            val hubUnavailable = when (response.transcriptionProblem) {
+                RecordingTranscriptionProblem.Unavailable -> true
+                RecordingTranscriptionProblem.NotMeeting,
+                RecordingTranscriptionProblem.UNKNOWN,
+                null,
+                -> record.transcriptionMode == RecordingTranscriptionMode.Hub && settledMode != RecordingTranscriptionMode.Hub
             }
             PutOutcome.Updated(
                 record = updated,
                 hubStopped = response.stop,
-                hubTranscriptionUnavailable = response.transcriptionProblem == "unavailable" || (record.transcriptionMode == "hub" && settledMode != "hub"),
+                hubTranscriptionUnavailable = hubUnavailable,
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -476,12 +699,13 @@ internal class RecordingSyncEngine(
             val failure = error as? HubCodedFailure
             when {
                 failure?.status == 410 || failure?.code == "recording_deleted" -> {
-                    handleTombstone(record.id)
+                    handleTombstone(targetScope, record.id)
                     PutOutcome.Tombstoned
                 }
                 failure?.status == 400 -> {
-                    val currentStore = storage.readSyncState()
+                    val currentStore = storage.readSyncState(targetScope)
                     storage.saveSyncState(
+                        targetScope,
                         currentStore.copy(rejectedRevisions = currentStore.rejectedRevisions + (record.id to record.revision)),
                     )
                     PutOutcome.Rejected
@@ -508,12 +732,32 @@ internal class RecordingSyncEngine(
             )
         }
 
-    private fun handleTombstone(recordingId: String) {
-        storage.deleteRecording(recordingId)
-        val currentStore = storage.readSyncState()
+    private fun markExpired(targetScope: RecordingScope, recordingId: String) {
+        storage.read(recordingId)?.let { rec ->
+            rec.segments.forEach { seg -> storage.deletePcmAfterUpload(recordingId, seg.pcmFileName) }
+            storage.save(rec.copy(segments = rec.segments.map { it.copy(audioUploaded = true, pcmFileName = null) }))
+        }
+        val currentStore = storage.readSyncState(targetScope)
         storage.saveSyncState(
+            targetScope,
+            currentStore.copy(
+                expiredIds = currentStore.expiredIds + recordingId,
+                syncedCompleteIds = currentStore.syncedCompleteIds + recordingId,
+                rejectedRevisions = currentStore.rejectedRevisions - recordingId,
+            ),
+        )
+        onRecordsChanged()
+    }
+
+    private fun handleTombstone(targetScope: RecordingScope, recordingId: String) {
+        storage.deleteRecording(recordingId)
+        val currentStore = storage.readSyncState(targetScope)
+        storage.saveSyncState(
+            targetScope,
             currentStore.copy(
                 syncedRevisions = currentStore.syncedRevisions - recordingId,
+                syncedCompleteIds = currentStore.syncedCompleteIds - recordingId,
+                expiredIds = currentStore.expiredIds - recordingId,
                 rejectedRevisions = currentStore.rejectedRevisions - recordingId,
                 pendingDeletes = currentStore.pendingDeletes - recordingId,
             ),
@@ -522,10 +766,15 @@ internal class RecordingSyncEngine(
     }
 
     private fun needsUpload(record: LocalRecordingRecord, store: RecordingSyncStoreState): Boolean {
+        if (record.id in store.expiredIds) return false
         if (store.rejectedRevisions[record.id] == record.revision) return false
         val syncedRev = store.syncedRevisions[record.id] ?: -1L
-        val hasPendingAudio = record.transcriptionMode == "hub" && record.pendingAudioSegments.isNotEmpty()
-        return syncedRev < record.revision || hasPendingAudio
+        val hasPendingAudio = when (record.transcriptionMode) {
+            RecordingTranscriptionMode.Hub -> record.pendingAudioSegments.isNotEmpty()
+            RecordingTranscriptionMode.Device, RecordingTranscriptionMode.UNKNOWN -> false
+        }
+        val needsComplete = record.complete && record.id !in store.syncedCompleteIds
+        return syncedRev < record.revision || hasPendingAudio || needsComplete
     }
 
     private fun classifyPause(error: Exception): RecordingSyncPauseReason? {
@@ -541,7 +790,9 @@ internal class RecordingSyncEngine(
     }
 
     private fun enterPause(reason: RecordingSyncPauseReason) {
-        automaticRetryPaused = true
+        synchronized(stateLock) {
+            automaticRetryPaused = true
+        }
         _snapshot.update { it.copy(status = RecordingSyncStatus.Paused, pauseReason = reason, uploadingId = null) }
     }
 }

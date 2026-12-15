@@ -21,7 +21,7 @@
     <string name="knowledge_ui_record_sync_uploaded">Synced %1$d segments to Knowledge</string>
     <string name="knowledge_ui_record_sync_waiting">Waiting to sync (%1$d segments saved on phone)</string>
     <string name="knowledge_ui_record_sync_starting">Starting on the Persona server…</string>
-    <string name="knowledge_ui_record_sync_hub_unavailable">Hub speech transcription isn’t ready. Audio is safely saved on this phone.</string>
+    <string name="knowledge_ui_record_sync_hub_unavailable">Speech transcription isn’t ready on the Persona server. Audio is safely saved on this phone.</string>
     <string name="knowledge_ui_record_sync_paused_tag">Sync paused</string>
     <string name="knowledge_ui_record_sync_paused_disabled">Knowledge is off on the Persona server. Sync is paused; your recording stays on this phone.</string>
     <string name="knowledge_ui_record_sync_paused_readonly">Knowledge is read-only on the Persona server. Sync is paused; your recording stays on this phone.</string>

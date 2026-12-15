@@ -14,10 +14,18 @@ import org.junit.Test
 import persona.core.contracts.HubScope
 import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.ManagerPins
+import persona.core.contracts.api.RecordingAttendance
 import persona.core.contracts.api.RecordingBookmarkWire
 import persona.core.contracts.api.RecordingCalendarHintWire
+import persona.core.contracts.api.RecordingDevice
+import persona.core.contracts.api.RecordingKind
+import persona.core.contracts.api.RecordingMinutesState
+import persona.core.contracts.api.RecordingNameSource
+import persona.core.contracts.api.RecordingPutStatus
 import persona.core.contracts.api.RecordingSegmentWire
 import persona.core.contracts.api.RecordingSegmentsAppendRequest
+import persona.core.contracts.api.RecordingStopState
+import persona.core.contracts.api.RecordingTranscriptionMode
 import persona.core.contracts.api.RecordingUploadRequest
 import persona.core.hub.ProtocolCompatibilityMockServer as MockWebServer
 
@@ -45,20 +53,21 @@ class RecordingSyncHttpTest {
                     startedAt = "2026-12-15T09:00:00Z",
                     duration = 32.5,
                     language = "en-US",
-                    device = "phone",
+                    device = RecordingDevice.Phone,
                     title = "Weekly Sync",
-                    kind = "meeting",
+                    kind = RecordingKind.Meeting,
                     bookmarks = listOf(RecordingBookmarkWire(at = 12.0, label = "Decision")),
                     segments = listOf(RecordingSegmentWire(start = 0.0, end = 4.5, text = "Hello team")),
                     complete = false,
                     calendar = RecordingCalendarHintWire(title = "Weekly Sync", attendees = listOf("Ada"), location = "Room A"),
-                    transcription = "hub",
+                    transcription = RecordingTranscriptionMode.Hub,
                 )
                 val answer = withContext(pins) { repository.putRecording("rec/1#id", upload) }
-                assertEquals("stored", answer.status)
-                assertEquals("hub", answer.transcription)
+                assertEquals(RecordingPutStatus.Stored, answer.status)
+                assertEquals(RecordingAttendance.Off, answer.attendance)
+                assertEquals(RecordingTranscriptionMode.Hub, answer.transcription)
                 assertEquals("Weekly Sync", answer.name)
-                assertEquals("calendar", answer.nameSource)
+                assertEquals(RecordingNameSource.Calendar, answer.nameSource)
                 assertFalse(answer.stop)
 
                 val request = server.takeRequest()
@@ -159,7 +168,7 @@ class RecordingSyncHttpTest {
                 ),
             )
             assertEquals(2, appended.next)
-            assertEquals("stored", appended.status)
+            assertEquals(RecordingPutStatus.Stored, appended.status)
             val appendReq = server.takeRequest()
             assertEquals("POST", appendReq.method)
             assertEquals("/api/v1/recordings/rec-day/segments", appendReq.path)
@@ -186,7 +195,8 @@ class RecordingSyncHttpTest {
             assertEquals(14, syncState.effectiveAudioDays)
             assertEquals(0, syncState.effectiveTextDays)
             assertEquals(1, syncState.recordings.size)
-            assertEquals("ready", syncState.recordings.single().minutesState)
+            assertEquals(RecordingMinutesState.Ready, syncState.recordings.single().minutesState)
+            assertEquals(RecordingNameSource.Model, syncState.recordings.single().nameSource)
             assertEquals(listOf("rec-old"), syncState.deleted)
             assertEquals("/api/v1/recordings", server.takeRequest().path)
 
@@ -199,7 +209,7 @@ class RecordingSyncHttpTest {
 
             // POST /api/v1/recordings/{id}/stop
             server.enqueue(MockResponse().setBody("""{"state":"ended"}"""))
-            assertEquals("ended", repository.stopRecording("rec-1").state)
+            assertEquals(RecordingStopState.Ended, repository.stopRecording("rec-1").state)
             val stopReq = server.takeRequest()
             assertEquals("POST", stopReq.method)
             assertEquals("/api/v1/recordings/rec-1/stop", stopReq.path)
@@ -218,6 +228,34 @@ class RecordingSyncHttpTest {
                 fail("Expected retired pairing to throw CancellationException")
             } catch (_: CancellationException) {
             }
+        }
+    }
+
+    @Test fun unknownFutureWireEnumValuesDecodeCleanlyThroughHttpClient() = runBlocking {
+        MockWebServer().use { server ->
+            val repository = HttpKnowledgeRepository(
+                HubScope("demo", "generation"),
+                server.url("/").toString(),
+                "fixture-token",
+                OkHttpClient(),
+                { true },
+            )
+            server.enqueue(
+                MockResponse().setBody(
+                    """{"id":"rec-x","revision":7,"status":"future_status","attendance":"moderator","transcription":"neural_v3","name_source":"smart_rule"}""",
+                ),
+            )
+            val put = repository.putRecording(
+                "rec-x",
+                RecordingUploadRequest(revision = 7L, startedAt = "2026-12-15T09:00:00Z", duration = 12.0, language = "en-US"),
+            )
+            assertEquals(RecordingPutStatus.UNKNOWN, put.status)
+            assertEquals(RecordingAttendance.UNKNOWN, put.attendance)
+            assertEquals(RecordingTranscriptionMode.UNKNOWN, put.transcription)
+            assertEquals(RecordingNameSource.UNKNOWN, put.nameSource)
+
+            server.enqueue(MockResponse().setBody("""{"state":"pausing_v2"}"""))
+            assertEquals(RecordingStopState.UNKNOWN, repository.stopRecording("rec-x").state)
         }
     }
 
