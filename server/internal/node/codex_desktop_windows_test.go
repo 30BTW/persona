@@ -185,6 +185,11 @@ func TestCodexHolderHelper(t *testing.T) {
 	time.Sleep(time.Minute)
 }
 
+// holdOpenPID's holder on Windows, where a child gets no extra files.
+func init() {
+	windowsHoldOpen = func(t *testing.T, path string) int { return holdOpen(t, path).Process.Pid }
+}
+
 // holdOpen starts a child that holds path open and waits until it does.
 func holdOpen(t *testing.T, path string) *exec.Cmd {
 	t.Helper()

@@ -74,6 +74,20 @@ func withHub(t *testing.T, n *Node) *hubEnd {
 	return end
 }
 
+// skipPOSIXOnWindows skips, on Windows, a test of what a macOS or Linux node does with a POSIX shell: bash or zsh as
+// the login shell, launchers that are scripts on PATH found by their #! line and executable bit. A Windows node runs
+// launchers, model lists and probes in PowerShell 7 and finds programs by PATHEXT, so the test has nothing to check
+// there, and its fixtures are POSIX scripts that PowerShell would hand to Windows' "Choose an app" dialog (#32726). A
+// bare bash found on PATH may be WSL's System32\bash.exe there, which runs in a Linux distro, and Git Bash splits a
+// script on its command line by its own rules. A test of a fake CLI the node merely runs writes the fake with fakeexe
+// instead, and runs on Windows too.
+func skipPOSIXOnWindows(t testing.TB, what string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skipf("%s: macOS and Linux only, a Windows node runs PowerShell (#32726)", what)
+	}
+}
+
 // shortTempDir is a temporary directory under /tmp, short enough for the Unix sockets a runner binds under it
 // (<home>/.persona/run/runners/<conversation id>.sock.boot, and the mirror under <HOME>/.cache when that is too long).
 // sun_path holds 108 bytes on Linux and Windows and 104 on macOS; t.TempDir() carries the test's name and sits under
