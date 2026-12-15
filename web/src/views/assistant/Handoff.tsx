@@ -75,8 +75,11 @@ export interface Handoff {
   waitingPrerequisiteTitles?: string;
   /** Launch claimed or prerequisites just cleared; show starting even while the to-do view still reads "queued". */
   startingFromQueue?: boolean;
-  /** The task has no Agent and never will: closed before one started, or removed since (no `todo`). */
+  /** The task has no Agent and never will: closed before one started, or deleted since (no `todo`; only once its own
+   *  read answered 404, lib/todo-lookup.ts). */
   ended?: boolean;
+  /** The caught-up list has no row for the task and its own read has not settled it yet: neither starting nor gone. */
+  checking?: boolean;
   /** A plan/feed named this missing to-do; the card asks for an immediate list read while it is absent. */
   missingTodoId?: string;
   todoWriteSeq?: number;
@@ -163,9 +166,10 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const binding = carriedOver || covered ? "" : [rolesEnabled && role.name && roleMention(role.name), executionAgent].filter(Boolean).join(" · ");
   const interactive = Boolean(agent || (covered ? (coveredTargetId || todo) : todo));
   // the chip says only where the Agent came from (P6 N2, the owner 2026-12-06): it was running already, or it carries
-  // on a task. New, Started and Resumed said what the state column says, so they are gone.
-  const fromBefore = wake === "active" || wake === "continuation";
-  const badge = !carriedOver && !covered && fromBefore ? t(`assistant-tasks.handoff_wake_${wake}`) : undefined;
+  // on a task. New, Started and Resumed said what the state column says, so they are gone. Only while the task is open,
+  // and "running already" only beside its Agent: on a closed or deleted task it read as the task's state.
+  const fromBefore = (wake === "active" && agent) || wake === "continuation";
+  const badge = !carriedOver && !covered && !closed && !handoff.ended && fromBefore ? t(`assistant-tasks.handoff_wake_${wake}`) : undefined;
   const open = () => {
     if (agent) openAgent(agent.mid, agent.sid);
     else if (covered && coveredTargetId) openTask(coveredTargetId);
@@ -175,7 +179,6 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const reason = todoItem?.view?.reason;
   const queued = reason === "queued";
   const placement = handoff.placementWait;
-  const closedFallback = !session && closed;
   // a turn the model service cut off, while the task is open: the card says so with why (the row in Needs you continues it)
   const cut = !closed ? interruption(session) : undefined;
   const phone = useMedia(PHONE);
@@ -205,17 +208,18 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
       word = TODO_STATUS_INFO.interrupted.label;
       wordTone = "font-medium text-red";
       sub = <span data-handoff-interrupted className="min-w-0 truncate text-red">{cut.reason}</span>;
+    } else if (closed && todoItem) {
+      // a closed task says how it closed (Accepted, Cancelled…), as its row in the task list does, whatever its Agent does now
+      mark = doneMark;
+      word = todoStatusLabel(todoItem, "done");
+      wordState = "done";
+      finished = true;
+      sub = <span className="min-w-0 truncate">{time}</span>;
     } else if (state) {
       mark = <StatusMark state={state} size="sm" label={false} />;
       word = stateName(state);
       wordState = state;
       if (state === "needs_you") wordTone = "font-medium text-status-needs-ink";
-      sub = <span className="min-w-0 truncate">{time}</span>;
-    } else if (closedFallback) {
-      mark = doneMark;
-      word = TODO_STATUS_INFO.done.label;
-      wordState = "done";
-      finished = true;
       sub = <span className="min-w-0 truncate">{time}</span>;
     } else {
       // linked, its session not in yet: the state column says what the "Started" chip used to (D1, "Starting")
@@ -241,6 +245,8 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
     sub = <span data-handoff-failure className="min-w-0 break-words text-red">{startFailureCardLine(failure, interactive)}</span>;
   } else if (handoff.ended) {
     sub = <span className="min-w-0 truncate text-ink-3">{todo ? t("assistant-tasks.handoff_closed") : t("assistant-tasks.handoff_gone")}</span>;
+  } else if (handoff.checking) {
+    // its own read is on the way: no claim yet
   } else if (handoff.waitingPrerequisites) {
     word = waitName("prerequisite");
     wordState = "waiting_prerequisites";

@@ -67,6 +67,8 @@ type HandoffPlan = Pick<Handoff, "key" | "title" | "preset" | "presetDisplayName
   /** Legacy-hub confirmation: an explicit refetch finished, and when this id was first seen. */
   legacyRefetchDone?: boolean;
   firstSeenAt?: number;
+  /** The to-do's own read answered 404 (State.todoGone). */
+  deleted?: boolean;
   superseded?: boolean;
   coveredBy?: { id?: string; title?: string };
 };
@@ -113,8 +115,11 @@ export function taskHandoffs(todo: Todo | undefined, planned: HandoffPlan | unde
       legacyElapsedMs: legacyElapsed,
     },
   }) : undefined;
-  const gone = missing === "gone";
-  const ended = !failure && (todo ? Boolean(todo.done_at) : gone);
+  // a caught-up list without the row does not prove it gone: the list keeps only the newest closed to-dos. The row's
+  // own read does (lib/todo-lookup.ts): it brings a closed row in, or answers 404 for a deleted one.
+  const deleted = !todo && Boolean(planned?.deleted);
+  const checking = !todo && !deleted && !failure && missing === "gone";
+  const ended = !failure && (todo ? Boolean(todo.done_at) : deleted);
   const waitingPrerequisites = !ended && !failure && Boolean(planned?.waitingPrerequisites);
   return [{
     key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"),
@@ -124,6 +129,7 @@ export function taskHandoffs(todo: Todo | undefined, planned: HandoffPlan | unde
     preset, presetDisplayName, manager, agentKind, launcher,
     failure: failure || undefined,
     ended: ended || undefined,
+    checking: checking || undefined,
     missingTodoId: !todo ? planned?.todoId : undefined,
     todoWriteSeq: planned?.todoWriteSeq,
     placementWait: !ended && !failure ? planned?.placementWait : undefined,
@@ -151,6 +157,7 @@ function legacyRefetch(state: State, id: string | undefined) {
   return {
     legacyRefetchDone: Boolean(id && state.todoRefetchDone[id]),
     firstSeenAt,
+    deleted: Boolean(id && state.todoGone[id]),
   };
 }
 
@@ -333,7 +340,8 @@ export function handoffLiveBucket(h: Handoff, s: State, superseded?: ReadonlySet
     if (h.todo && (superseded ?? supersededFailedStarts(s.todos, Date.now())).has(h.todo)) return "covered";
     return "failed";
   }
-  if (h.ended) return "done";
+  // a caught-up list holds every open to-do: one it lacks is closed or deleted, either way not running
+  if (h.ended || h.checking) return "done";
   if (todoItem?.done_at) return "done";
   if (h.waitingPrerequisites || (todoItem && resolveHandoffPrerequisites(todoItem, undefined, undefined, s.todos).waiting)) {
     return "waiting_prerequisites";
@@ -595,7 +603,7 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
         seen.add(id);
         const todo = s.todos.find((x) => x.id === id);
         const legacy = legacyRefetch(s, id);
-        const gone = !todo && missingTodoState({
+        const checking = !todo && !legacy.deleted && missingTodoState({
           todoId: id,
           entryWriteSeq: item.todo_write_seq,
           sync: {
@@ -606,7 +614,7 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
         }) === "gone";
         out.push({
           key: id, todo: todo?.id, title: todo?.title ?? "", wake: "active",
-          taskStatus: todo && todoStatus(todo, lookup), ended: gone,
+          taskStatus: todo && todoStatus(todo, lookup), ended: !todo && legacy.deleted, checking: checking || undefined,
           missingTodoId: todo ? undefined : id, todoWriteSeq: item.todo_write_seq,
         });
         continue;

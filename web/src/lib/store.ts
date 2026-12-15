@@ -158,6 +158,8 @@ export interface State {
   todoFirstSeen: Record<string, number>;
   /** When the explicit refetch for an unknown todo id last completed successfully. */
   todoRefetchDone: Record<string, number>;
+  /** Ids the list left out that GET /todos/{id} answered 404 for: deleted on the hub, the only proof a card may say so. */
+  todoGone: Record<string, true>;
   todosError: string | null;
   spacesSupported: boolean;
 }
@@ -195,6 +197,7 @@ function emptyTodoRead(supported = true, loaded = false) {
     todoRefreshing: false,
     todoFirstSeen: {},
     todoRefetchDone: {},
+    todoGone: {},
     todosError: null,
     spacesSupported: supported,
   };
@@ -2599,6 +2602,7 @@ export function ensureTodo(id: string, writeSeq?: number): Promise<void> {
         for (const [missing, seq] of ids) {
           if (!read || state.todos.some((todo) => todo.id === missing)) continue;
           set({ todoRefetchDone: { ...state.todoRefetchDone, [missing]: Date.now() } });
+          void import("./todo-lookup").then((m) => m.lookUpTodo(missing), () => {});
           if ((!seq || state.todoWriteSeq === 0) && !todoEnsureTimers.has(missing) && !legacySecondRead.has(missing)) {
             legacySecondRead.add(missing);
             scheduleLegacyEnsure(missing, seq);

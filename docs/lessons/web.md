@@ -303,6 +303,15 @@ The canonical board keeps delivered work in Needs you until it is seen (#20161).
 the cue and spoken status. A missing view can use the board's generic owner cue, while a known `finished_unseen`
 view gives the row a quiet completion cue.
 
+## A bounded to-do list's silence is not a deletion (#32769)
+
+The Web's list keeps every open to-do but only the first 20 closed ones by `created_at`. A task made weeks ago and
+closed a minute ago is not in it. A hand-off card took a caught-up list without its row for proof of deletion and said
+"This task no longer exists" for a closed task. Ask the row itself (`GET /api/v1/todos/{id}`, `lookUpTodo` in
+`lib/todo-lookup.ts`): a closed row joins the older closed rows, and only a 404 makes it gone. A failed read decides nothing.
+Keep the card's `ensureTodo` trigger off anything that flips with a list read in flight: when its gone state came and went
+with `todoRefreshing`, each read re-armed the next one and the page read the full list dozens of times a second.
+
 ## Keep to-do projections from one list response (#18344)
 
 Read the selected assistant's board from `boards_by_manager` in the same response as its rows. A legacy scoped read
