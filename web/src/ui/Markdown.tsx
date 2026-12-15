@@ -696,13 +696,13 @@ export function MermaidPre({ children }: { children?: React.ReactNode }) {
 // rehype-katex turns those into formulas before they get here.
 const hasClass = (cls: string | undefined, name: string) => (cls ?? "").split(/\s+/).includes(name);
 
-function renderPre(children: React.ReactNode) {
+function renderPre(children: React.ReactNode, pending = false) {
   const code = () => textOf(children).replace(/\n$/, "");
   if (hasClass(codeClass(children), "math-display")) return <div className="whitespace-pre-wrap" data-math-pending="display">{`$$\n${code()}\n$$`}</div>;
   const lang = codeLanguage(children);
   if (lang === "mermaid" && canHighlightCode(textOf(children))) return <MermaidPre>{children}</MermaidPre>;
   // the assistant's cards (#1850): drawn with the extensions' components; a block that does not read stays code
-  if (CARD_LANGUAGES.includes(lang)) return <AssistantCard lang={lang} code={textOf(children)} fallback={<CodeBlock lang={lang}>{children}</CodeBlock>} />;
+  if (CARD_LANGUAGES.includes(lang)) return <AssistantCard lang={lang} code={textOf(children)} fallback={<CodeBlock lang={lang}>{children}</CodeBlock>} pending={pending} />;
   return <CodeBlock lang={lang}>{children}</CodeBlock>;
 }
 
@@ -710,7 +710,7 @@ export const markdownComponents: Components = {
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
   // third-party images stay unloaded until tapped (#8162); the hub's own images render inline
   img: (props) => <ExternalImage {...props} />,
-  pre: ({ children }) => renderPre(children),
+  pre: ({ children, ...props }) => renderPre(children, "data-assistant-card-pending" in props),
   code: ({ className, children, node: _node, "data-linked": linked, ...rest }: React.ComponentProps<"code"> & { node?: unknown; "data-linked"?: unknown }) =>
     hasClass(className, "math-inline") ? (
       <span data-math-pending="inline">${children}$</span>
@@ -1160,7 +1160,8 @@ function componentsFor(mid: string, cwd: string | undefined, readOnly = false): 
 // `streaming`: the text is still being written (the assistant's delta): rendered at most every 100 ms or so, in chunks
 // (only the last is parsed again), what the growing end leaves open closed for the moment, its words fading in.
 // `fade`: a block that just arrived whole: its words fade in once, then it is rendered plain. Neither fades with
-// "Reply animation" off or reduced motion; once streaming ends it is plain Markdown again, without the fade's spans.
+// "Reply animation" off or reduced motion; at settlement the growing tail is plain, while sealed chunks keep their
+// existing fade DOM instead of parsing again.
 // `lineBreaks`: a reply, read line by line as it was written (#2088, `reply-breaks.ts`): a single line break is one,
 // and steps numbered on from 5 right under a line of text are a list.
 // `outward`: words a card will send for others to read once allowed (a GitHub comment, #24195): drawn so that nothing
@@ -1301,6 +1302,11 @@ function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, skipFad
     const lines = lineBreaks ? replyBreaks(text) : text;
     return linkify(normalizeMath(streaming ? repairStreamingMarkdown(lines) : lines), { math: true });
   }, [text, streaming, lineBreaks, sharePreview]);
+  const pendingCard = useMemo(() => {
+    if (!streaming || sharePreview || !/persona-(?:view|card)/i.test(text)) return undefined;
+    const last = assistantBlocks(text).at(-1);
+    return last && !last.complete ? last.language : undefined;
+  }, [text, streaming, sharePreview]);
   const remarkPlugins = sharePreview ? REMARK_SHARE_PREVIEW : lineBreaks ? REMARK_LINES : REMARK;
   const wantsMath = useMemo(() => !sharePreview && hasMath(md), [md, sharePreview]);
   const katex = useMath(wantsMath);
@@ -1357,8 +1363,8 @@ function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, skipFad
         }}
       >
         {chunks ? (
-          chunks.map((c) => (
-            <StreamChunk key={c.start} start={c.start} content={c.content} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={urlTransform} fade={wordFade} plain={Boolean(wordFade && !streaming)} wholeDocument={chunks.length === 1} />
+          chunks.map((c, index) => (
+            <StreamChunk key={c.start} start={c.start} content={c.content} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={urlTransform} fade={wordFade} plain={Boolean(wordFade && !streaming)} wholeDocument={chunks.length === 1} streaming={Boolean(streaming)} sealed={index < chunks.length - 1} pendingCard={index === chunks.length - 1 ? pendingCard : undefined} />
           ))
         ) : tree ? (
           tree

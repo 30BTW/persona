@@ -63,13 +63,13 @@ function isUnifiedV14Card(raw: Record<string, unknown>): boolean {
   );
 }
 
-export function AssistantCardBody({ lang, code, fallback, block: knownBlock }: AssistantCardProps) {
+export function AssistantCardBody({ lang, code, fallback, block: knownBlock, pending }: AssistantCardProps) {
   const conversation = useContext(CardConversation);
   const item = useContext(CardItem);
   const tooLarge = cardTooLarge(code);
   const block = knownBlock ?? (lang === "persona-view" && item && !tooLarge ? blockOf(item.text, code) : undefined);
   const htmlRuns = useHtmlRuns(!!conversation && !!block && !!item);
-  if (tooLarge || block?.complete === false) {
+  if (tooLarge || pending || block?.complete === false) {
     return <FallbackCard text={assistantCardSummary(lang, code) || t("ui-assistantcard.unavailable")} />;
   }
   if (lang === "persona-card") return <LegacyCard lang={lang} code={code} fallback={fallback} />;

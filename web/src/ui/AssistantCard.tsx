@@ -46,6 +46,8 @@ export type AssistantCardProps = {
   fallback: React.ReactNode;
   block?: AssistantBlock;
   preview?: boolean;
+  /** A streaming repair closed this fence temporarily; its source is still unfinished. */
+  pending?: boolean;
 };
 
 export function AssistantCard(props: AssistantCardProps) {
