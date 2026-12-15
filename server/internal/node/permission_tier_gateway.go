@@ -274,6 +274,7 @@ type gatewayRequest struct {
 	cwd               string
 	config            proto.AssistantLark
 	risk              larkRisk
+	readonlyRisk      larkRisk
 	enforceOpGate     bool
 	hasManagedWrapper func(gate proto.CommandGate) bool
 }

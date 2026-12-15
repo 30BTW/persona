@@ -115,22 +115,7 @@ func TestLarkCLIGate(t *testing.T) {
 		{`lark-cli`, "other"},
 	} {
 		v := classifyLark(tc.cmd, nil, "", fakeRisk)
-		got := "allow"
-		switch {
-		case v.deny != "":
-			got = "deny"
-		case v.other:
-			got = "other"
-		default:
-			for _, c := range v.calls {
-				if larkDecision(proto.AssistantLark{}, c) == "confirm" {
-					got = "confirm"
-				}
-			}
-			if got == "allow" && v.unsure {
-				got = "other"
-			}
-		}
+		got := cliGateTestAction(v)
 		if got != tc.want {
 			t.Errorf("%s\n  got %s, want %s (%+v)", tc.cmd, got, tc.want, v)
 		}
@@ -337,26 +322,27 @@ func TestParseLoginPATH(t *testing.T) {
 	}
 }
 
+func cliGateTestAction(v larkVerdict) string {
+	switch {
+	case v.deny != "":
+		return "deny"
+	case v.other:
+		return "other"
+	}
+	got := "allow"
+	for _, c := range v.calls {
+		if larkDecision(proto.AssistantLark{}, c) == "confirm" {
+			got = "confirm"
+		}
+	}
+	if got == "allow" && v.unsure {
+		return "other"
+	}
+	return got
+}
+
 func TestLarkCLIUnambiguousBoolFlags(t *testing.T) {
 	needsLarkGate(t)
-	action := func(v larkVerdict) string {
-		switch {
-		case v.deny != "":
-			return "deny"
-		case v.other:
-			return "other"
-		}
-		got := "allow"
-		for _, c := range v.calls {
-			if larkDecision(proto.AssistantLark{}, c) == "confirm" {
-				got = "confirm"
-			}
-		}
-		if got == "allow" && v.unsure {
-			return "other"
-		}
-		return got
-	}
 	// 1. flagOn recognizes unambiguous boolean flags before --dry-run / --help, while unknown/ambiguous flags stay fail-closed.
 	for _, tc := range []struct{ cmd, want string }{
 		{`lark-cli im +messages-send --chat-id oc_x --text hi --quiet --dry-run`, "allow"},
@@ -367,7 +353,7 @@ func TestLarkCLIUnambiguousBoolFlags(t *testing.T) {
 		{`lark-cli im +messages-send --chat-id oc_x --text --dry-run`, "confirm"},
 	} {
 		v := classifyLark(tc.cmd, nil, "", fakeRisk)
-		if got := action(v); got != tc.want {
+		if got := cliGateTestAction(v); got != tc.want {
 			t.Errorf("%s: got %q, want %q (verdict=%+v)", tc.cmd, got, tc.want, v)
 		}
 	}
@@ -416,24 +402,6 @@ func TestLarkCLIUnambiguousBoolFlags(t *testing.T) {
 
 func TestLarkCLIUnambiguousValueFlagsDashValues(t *testing.T) {
 	needsLarkGate(t)
-	action := func(v larkVerdict) string {
-		switch {
-		case v.deny != "":
-			return "deny"
-		case v.other:
-			return "other"
-		}
-		got := "allow"
-		for _, c := range v.calls {
-			if larkDecision(proto.AssistantLark{}, c) == "confirm" {
-				got = "confirm"
-			}
-		}
-		if got == "allow" && v.unsure {
-			return "other"
-		}
-		return got
-	}
 
 	// 1. flagOn consumes dash-prefixed values of unambiguous value flags without losing --dry-run / --help.
 	for _, tc := range []struct{ cmd, want string }{
@@ -446,7 +414,7 @@ func TestLarkCLIUnambiguousValueFlagsDashValues(t *testing.T) {
 		{`lark-cli im +messages-send --chat-id oc_x --text hi --json --dry-run`, "confirm"},
 	} {
 		v := classifyLark(tc.cmd, nil, "", fakeRisk)
-		if got := action(v); got != tc.want {
+		if got := cliGateTestAction(v); got != tc.want {
 			t.Errorf("%s: got %q, want %q (verdict=%+v)", tc.cmd, got, tc.want, v)
 		}
 	}
@@ -478,7 +446,7 @@ func TestLarkCLIUnambiguousValueFlagsDashValues(t *testing.T) {
 		{`lark-cli im +chat-list --future-flag -- --profile other`, "deny"},
 	} {
 		v := classifyLark(tc.cmd, nil, "", fakeRisk)
-		if got := action(v); got != tc.want {
+		if got := cliGateTestAction(v); got != tc.want {
 			t.Errorf("%s: got %q, want %q (verdict=%+v)", tc.cmd, got, tc.want, v)
 		}
 	}

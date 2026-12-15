@@ -246,7 +246,8 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			origin:         origin,
 			cwd:            cwd,
 			config:         cfg,
-			risk:           n.larkCLIRisk(cfg),
+			risk:           n.larkCLIRiskIn(ctx, cfg, false),
+			readonlyRisk:   n.larkCLIRiskIn(ctx, cfg, true),
 			enforceOpGate:  opGateApplies(),
 			hasManagedWrapper: func(g proto.CommandGate) bool {
 				return n.hasGateUsageWrapper(gwLaunchCwd, g)

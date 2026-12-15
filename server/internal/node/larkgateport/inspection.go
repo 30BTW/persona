@@ -215,3 +215,70 @@ func SafeUniqArgs(args []string) bool {
 	}
 	return true
 }
+
+// SplitCLIArgs separates lark-cli argv into positional command words and the flag tokens with their values. It
+// follows Cobra/pflag's interspersed parsing (mirroring cobra's stripFlags): flags may occur between command words,
+// a bare flag without "=" consumes the next token unless it is a known boolean flag, and an unknown bare flag is
+// assumed to take a value exactly as Cobra does (Lookup fails -> NoOptDefVal empty). "--" ends flag parsing; the rest
+// are positionals Cobra hands to the resolved command, so command-word recovery stops there. leadingUnknown reports an
+// unrecognized flag encountered before the first command word, where the command identity itself cannot be trusted;
+// callers fail closed instead of classifying a possibly wrong route.
+func SplitCLIArgs(args []string, boolFlags, valueFlags map[string]bool) (words, flags []string, leadingUnknown bool) {
+	seenWord := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			// Everything after "--" is a positional argument to the resolved command, not a command word; keep it in
+			// flags so the dynamic-expansion scan still sees a "$" there.
+			flags = append(flags, args[i:]...)
+			return words, flags, leadingUnknown
+		case a == "-" || !strings.HasPrefix(a, "-"):
+			words = append(words, a)
+			seenWord = true
+		case strings.HasPrefix(a, "--"):
+			flags = append(flags, a)
+			key, _, inline := strings.Cut(a, "=")
+			if !seenWord && !boolFlags[key] && !valueFlags[key] {
+				leadingUnknown = true
+			}
+			if inline || cliSwitch(words, key, boolFlags) {
+				continue
+			}
+			if i+1 < len(args) { // a value flag consumes the next token even when it starts with "-"
+				i++
+				flags = append(flags, args[i])
+			}
+		default: // short flag(s)
+			flags = append(flags, a)
+			if !seenWord {
+				for _, ch := range a[1:] {
+					key := "-" + string(ch)
+					if ch == '=' || valueFlags[key] && !boolFlags[key] {
+						break
+					}
+					if !boolFlags[key] {
+						leadingUnknown = true
+						break
+					}
+				}
+			}
+			if strings.Contains(a, "=") || len(a) > 2 || boolFlags[a] {
+				continue // attached value (-ofile), a boolean cluster (-vh), or a known boolean short flag
+			}
+			// A bare two-character short flag (-o, -q, or an unknown -x) consumes the next word: Cobra does the
+			// same when the flag has no NoOptDefVal, and an unknown short flag cannot be proven boolean here.
+			if i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+		}
+	}
+	return words, flags, leadingUnknown
+}
+
+// The generated inventory spans multiple commands. Fetch takes a keyword value
+// even though other commands also register a boolean with that spelling.
+func cliSwitch(words []string, key string, switches map[string]bool) bool {
+	return switches[key] && !(key == "--keyword" && len(words) == 2 && words[0] == "docs" && words[1] == "+fetch")
+}

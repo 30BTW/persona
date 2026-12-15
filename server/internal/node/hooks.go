@@ -178,6 +178,12 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		} else {
 			resp = map[string]any{}
 		}
+	case nodeclient.LarkCLIReadonlyKind:
+		if terminalOutputSocketPrivate(c, binding) {
+			resp = n.handleLarkCLIReadonlyCheck(ctx, c, req)
+		} else {
+			resp = nodeproto.CLIApproval{Reason: i18n.T(i18n.Resolve(req.Locale).Or(i18n.Default), "node-larkgate.runtime_denied")}
+		}
 	case "ask": // personad ask (scriptcli.go)
 		if err := n.awaitStateLoaded(ctx); err != nil || n.guestCaller(c) || n.closedRuntimeWorkerCaller(c) { // a guest or closed worker asks nobody (assistant_aside.go, assistant_guest.go)
 			resp = nodeclient.AskReply{Status: nodeclient.AskUnavailable, Error: asideScriptRefusal}
@@ -1210,8 +1216,8 @@ func (n *Node) dispatchReadonlyDecision(ctx context.Context, in hookInput) (any,
 			return true, false
 		}
 		req.remote = n.isRemoteRuntimeSession(in.SessionID)
-		req.risk = n.larkCLIRisk(req.config)
-		return true, proveLarkCLIReadOnlyArgs(args, req)
+		req.risk = n.larkCLIRiskIn(ctx, req.config, true)
+		return true, proveLarkCLIReadOnlyArgs(args, req, false) == ""
 	}
 	v := readonlyguard.Evaluate(in.ToolName, in.ToolInput, cmp.Or(in.Cwd, st.Cwd), classify, n.dir, identity.DataDir(n.home))
 	if v.Allowed {

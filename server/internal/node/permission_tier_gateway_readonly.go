@@ -107,7 +107,7 @@ func (g *permissionTierGateway) proveReadOnlySegment(call *syntax.CallExpr, isPi
 
 	// 2. lark-cli read-only commands.
 	if cmd == "lark-cli" {
-		if proveLarkCLIReadOnlyArgs(args, req) {
+		if proveLarkCLIReadOnlyArgs(args, req, false) == "" {
 			return nil
 		}
 		return &gatewayFinding{
@@ -260,21 +260,24 @@ func staticGateRequest(args []string) bool {
 	return true
 }
 
-func proveLarkCLIReadOnlyArgs(args []string, req gatewayRequest) bool {
-	if len(args) == 0 {
-		return false
+func proveLarkCLIReadOnlyArgs(args []string, req gatewayRequest, actual bool) string {
+	if !larkgateport.ReadonlyArgs(args, larkCLIKnownBoolFlags, larkCLIKnownValueFlags, larkCLIRead) {
+		return "node-larkgate.readonly_required"
 	}
-	for _, a := range args {
-		key, _, _ := strings.Cut(a, "=")
-		if key == "-o" || key == "--output" || strings.HasPrefix(a, "-o") || key == "--profile" {
-			return false
-		}
+	risk := req.readonlyRisk
+	if risk == nil {
+		risk = req.risk
 	}
-	c, deny, ok := parseLarkCLIWithOpts(args, req.risk, larkDownloadOpts{remote: req.remote})
-	if !ok || deny != "" || !c.cliRead() || !larkCallRead(req.config.Gates, c) || c.isCLIResourceDownload() {
-		return false
+	c, deny, ok := parseLarkCLIArgs(args, risk, req.remote, actual)
+	if !ok || deny != "" || c.Risk == larkCLIMissing || larkInvalidClientIDReason(c) != "" ||
+		!c.cliRead() || !larkCallRead(req.config.Gates, c) || c.isCLIResourceDownload() || larkDeletionCall(c) ||
+		c.Method == "CLI" && larkCLIKnownWrites[strings.Trim(c.Path, "/")] {
+		return "node-larkgate.readonly_required"
 	}
-	return larkDecision(req.config, c) == "allow"
+	if larkDecision(req.config, c) != "allow" {
+		return "node-larkgate.runtime_denied"
+	}
+	return ""
 }
 
 func proveWhichArgs(a []string) bool { return shellread.CommandLookup(append([]string{"which"}, a...)) }
