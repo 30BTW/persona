@@ -6,55 +6,8 @@ import android.icu.util.DateInterval
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collectLatest
-import persona.core.designsystem.JTextField
-import persona.core.domain.tasks.CalendarMorning
-import kotlinx.coroutines.flow.drop
-import persona.core.contracts.TodoDue
-import persona.core.designsystem.Haptic
-import persona.core.designsystem.JButton
-import persona.core.designsystem.JButtonKind
-import persona.core.designsystem.JDatePickerDialog
-import persona.core.designsystem.JRow
-import persona.core.designsystem.JSwitchRow
-import persona.core.designsystem.rowPadding
-import persona.core.designsystem.JTimePickerDialog
-import persona.core.designsystem.rememberHaptics
-import persona.core.domain.tasks.DefaultDueTime
-import persona.core.domain.tasks.dropOnDay
-import persona.core.domain.tasks.edgeScroll
-import persona.core.domain.tasks.monthDropIndex
-import java.time.LocalTime
-import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -69,94 +22,125 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
+import persona.core.contracts.TodoDue
 import persona.core.contracts.TodoState
 import persona.core.designsystem.CalendarTokens
 import persona.core.designsystem.JAction
+import persona.core.designsystem.JButton
+import persona.core.designsystem.JButtonKind
+import persona.core.designsystem.JDatePickerDialog
 import persona.core.designsystem.JIcon
 import persona.core.designsystem.JIconButton
 import persona.core.designsystem.JMenu
+import persona.core.designsystem.JRow
 import persona.core.designsystem.JSegment
 import persona.core.designsystem.JSegmented
 import persona.core.designsystem.JSheet
-import persona.core.designsystem.JTag
+import persona.core.designsystem.JSwitchRow
 import persona.core.designsystem.JTextButton
+import persona.core.designsystem.JTextField
+import persona.core.designsystem.JTimePickerDialog
 import persona.core.designsystem.PersonaPalette
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Status
 import persona.core.designsystem.StatusColors
 import persona.core.designsystem.Tokens
-import persona.core.designsystem.icons.PhIcons
+import persona.core.designsystem.icons.PersonaIcons
+import persona.core.designsystem.rowPadding
+import persona.core.designsystem.stableAlpha
+import persona.core.domain.tasks.CalendarDefaultHourHeightDp
 import persona.core.domain.tasks.CalendarDaySheetOrder
 import persona.core.domain.tasks.CalendarEntry
+import persona.core.domain.tasks.CalendarLevel
 import persona.core.domain.tasks.CalendarMode
-import persona.core.domain.tasks.calendarDays
-import persona.core.domain.tasks.stepAnchor
-import persona.core.domain.tasks.weekOf
+import persona.core.domain.tasks.CalendarMonthStyle
+import persona.core.domain.tasks.CalendarMorning
+import persona.core.domain.tasks.DefaultDueTime
 import persona.core.domain.tasks.calendarEntries
-import persona.core.domain.tasks.fitDay
+import persona.core.domain.tasks.calendarLevelDays
+import persona.core.domain.tasks.clampBaseHourHeightDp
+import persona.core.domain.tasks.stepLevelAnchor
 import persona.core.domain.tasks.undatedCount
 import persona.core.domain.tasks.weekStart
-import java.time.Instant
 import java.text.FieldPosition
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
 import java.util.Locale
-import kotlin.math.abs
+import kotlin.math.roundToInt
 
-// The to-dos as a calendar (#2046, #4200, docs/assistant/todos.md "Calendar"): a day, a week or a month of the to-dos
-// with a due date, drawn as the list draws them (state, overdue, done, priority, reminder). The day and the week put them
-// on a time axis (TodoCalendarTimeline.kt); tapping a day of the month lists its to-dos; those without a due date are
-// counted under the calendar, a tap from the list. A to-do is moved to another day or moment by dragging it, or by
-// TalkBack's "Change Due Date…" (#2045). iOS TodoCalendarView / TodoCalendarGrids (no drag yet), web TodoCalendar.
+// The to-dos calendar (#2046, #4200, #19237, docs/assistant/todos.md "Calendar"):
+// Year / vertically scrolling Month (Stacked, Compact, List) / Single Day / Multi-Day (Week on tablet),
+// Simplified Chinese lunar dates, finger-following paging with system edge-back gesture safety,
+// half-hour single-line timeline with overlap folding, hold-to-add, pinch-to-zoom, and full 24:00 bottom room.
 
 /** The to-dos page's three views: list, calendar, or board. */
 internal enum class TodosView { List, Calendar, Board }
 
-/** The view, the calendar's span and "Show done" this device keeps for the to-dos page (iOS `todos.calendar.*`). */
+/**
+ * Per-device calendar preferences kept for the to-dos page (#19237, iOS `todos.calendar.*`):
+ * view, hierarchy level, phone day-level preference, month style, pinched hour height, and Show Done.
+ */
 internal class TodoCalendarPrefs(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("todos_calendar", Context.MODE_PRIVATE)
 
@@ -175,20 +159,148 @@ internal class TodoCalendarPrefs(context: Context) {
             },
         ).apply()
 
-    /** Day, Week or Month (#4200); the month, as the calendar first was, until another is picked. */
-    var mode: CalendarMode
-        get() = CalendarMode.entries.firstOrNull { it.name.lowercase(Locale.ROOT) == prefs.getString("mode", null) } ?: CalendarMode.Month
+    /** Active hierarchy level (Day, Week/Multi-Day, Month, Year), persisted in `"mode"`. */
+    var level: CalendarLevel
+        get() = CalendarLevel.parse(prefs.getString("mode", null))
         set(value) = prefs.edit().putString("mode", value.name.lowercase(Locale.ROOT)).apply()
+
+    /** Backward-compatible accessor for the three legacy spans. */
+    var mode: CalendarMode
+        get() = level.toLegacyMode() ?: CalendarMode.Month
+        set(value) {
+            level = CalendarLevel.fromLegacyMode(value)
+        }
+
+    /** Last used day level on phone (Single Day vs Multi-Day), opened when diving into a day from Month. */
+    var dayLevel: CalendarLevel
+        get() = when (CalendarLevel.parse(prefs.getString("day_level", null))) {
+            CalendarLevel.Week -> CalendarLevel.Week
+            else -> CalendarLevel.Day
+        }
+        set(value) {
+            if (value == CalendarLevel.Day || value == CalendarLevel.Week) {
+                prefs.edit().putString("day_level", value.name.lowercase(Locale.ROOT)).apply()
+            }
+        }
+
+    /** Month display style (Stacked, Compact, List), persisted per device. */
+    var monthStyle: CalendarMonthStyle
+        get() = CalendarMonthStyle.parse(prefs.getString("month_style", null))
+        set(value) = prefs.edit().putString("month_style", value.name.lowercase(Locale.ROOT)).apply()
+
+    /** Base hour height in dp (40–150 dp/h at fontScale 1.0), persisted per device. */
+    var hourHeightDp: Float
+        get() = clampBaseHourHeightDp(prefs.getFloat("hour_height_dp", CalendarDefaultHourHeightDp))
+        set(value) = prefs.edit().putFloat("hour_height_dp", clampBaseHourHeightDp(value)).apply()
 
     var showDone: Boolean
         get() = prefs.getBoolean("show_done", true)
         set(value) = prefs.edit().putBoolean("show_done", value).apply()
 }
 
+/** Reactive holder over [TodoCalendarPrefs] so callers keep one remember slot for all calendar preferences. */
+@Stable
+internal class TodoCalendarState(private val prefs: TodoCalendarPrefs) {
+    var view by mutableStateOf(prefs.view)
+        private set
+    var showDone by mutableStateOf(prefs.showDone)
+        private set
+    var level by mutableStateOf(prefs.level)
+        private set
+    var dayLevel by mutableStateOf(prefs.dayLevel)
+        private set
+    var monthStyle by mutableStateOf(prefs.monthStyle)
+        private set
+    var hourHeightDp by mutableStateOf(prefs.hourHeightDp)
+        private set
+
+    fun selectView(next: TodosView) {
+        view = next
+        prefs.view = next
+    }
+
+    fun selectShowDone(next: Boolean) {
+        showDone = next
+        prefs.showDone = next
+    }
+
+    fun selectLevel(next: CalendarLevel) {
+        level = next
+        prefs.level = next
+        if (next == CalendarLevel.Day || next == CalendarLevel.Week) {
+            dayLevel = next
+            prefs.dayLevel = next
+        }
+    }
+
+    fun selectMonthStyle(next: CalendarMonthStyle) {
+        monthStyle = next
+        prefs.monthStyle = next
+    }
+
+    fun selectHourHeightDp(next: Float) {
+        val clamped = clampBaseHourHeightDp(next)
+        hourHeightDp = clamped
+        prefs.hourHeightDp = clamped
+    }
+}
+
+@Composable
+internal fun rememberTodoCalendarState(context: Context): TodoCalendarState =
+    remember(context) { TodoCalendarState(TodoCalendarPrefs(context)) }
+
+/** Calendar tab content hosted inside [TodosScreen] so the screen composable stays within the Compose budget. */
+@Composable
+internal fun TodosCalendarPane(
+    calendarState: TodoCalendarState,
+    anchor: LocalDate,
+    onAnchor: (LocalDate) -> Unit,
+    todos: List<Todo>,
+    sessionLookup: (SessionKey) -> Session?,
+    now: Instant,
+    padding: androidx.compose.foundation.layout.PaddingValues,
+    viewBar: @Composable (Modifier) -> Unit,
+    history: TodoHistoryControls?,
+    onOpenTodo: (String) -> Unit,
+    onToggleDone: ((Todo, Boolean) -> Unit)?,
+    onMove: ((String, TodoDue) -> Unit)?,
+    onAdd: ((CalendarSlot) -> Unit)?,
+) {
+    Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding() + Tokens.Space.s)) {
+        viewBar(Modifier.padding(horizontal = Tokens.Space.l))
+        if (calendarState.showDone && history != null) {
+            TodoHistoryAction(history, Modifier.padding(horizontal = Tokens.Space.l).testTag("todo-history-calendar"))
+        }
+        TodoCalendar(
+            level = calendarState.level,
+            onLevel = calendarState::selectLevel,
+            dayLevel = calendarState.dayLevel,
+            monthStyle = calendarState.monthStyle,
+            hourHeightDp = calendarState.hourHeightDp,
+            onHourHeightChange = calendarState::selectHourHeightDp,
+            anchor = anchor,
+            onAnchor = onAnchor,
+            todos = todos,
+            sessionLookup = sessionLookup,
+            showDone = calendarState.showDone,
+            now = now,
+            onOpenTodo = onOpenTodo,
+            bottomPadding = padding.calculateBottomPadding(),
+            modifier = Modifier.weight(1f),
+            onToggleDone = onToggleDone?.let { toggle -> { id, done -> todos.firstOrNull { it.id == id }?.let { toggle(it, done) } } },
+            onMove = onMove,
+            onAdd = onAdd,
+        )
+    }
+}
+
 /**
- * The top of the to-dos page: List | Calendar, then the list's [listControls] (#3740), or in the calendar Day | Week |
- * Month (#4200) and its options ("Show done"). A phone too narrow for both choices in a row puts Day | Week | Month on
- * the next line.
+ * Top bar of the to-dos page:
+ * - List / Board: List | Calendar | Board + list controls.
+ * - Calendar on phone (<600dp): List | Calendar | Board + contextual level menu (Single Day / Multi-Day on Day level,
+ *   Stacked / Compact / List on Month level) + Calendar options menu ("Show done").
+ * - Calendar on tablet (>=600dp): List | Calendar | Board + Month style menu (when on Month) + Day · Week · Month · Year
+ *   segmented control + Calendar options menu.
  */
 @Composable
 internal fun TodosViewBar(
@@ -197,8 +309,10 @@ internal fun TodosViewBar(
     showDone: Boolean,
     onShowDone: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    mode: CalendarMode = CalendarMode.Month,
-    onMode: (CalendarMode) -> Unit = {},
+    level: CalendarLevel = CalendarLevel.Month,
+    onLevel: (CalendarLevel) -> Unit = {},
+    monthStyle: CalendarMonthStyle = CalendarMonthStyle.Stacked,
+    onMonthStyle: (CalendarMonthStyle) -> Unit = {},
     listControls: (@Composable () -> Unit)? = null,
 ) {
     val views = @Composable {
@@ -227,59 +341,178 @@ internal fun TodosViewBar(
         }
         return
     }
-    val gap = Tokens.Space.m
-    val lineGap = Tokens.Space.s
-    Layout(
-        content = {
-            views()
-            JSegmented(
-                listOf(
-                    JSegment(stringResource(R.string.agents_todo_calendar_mode_day)),
-                    JSegment(stringResource(R.string.agents_todo_calendar_mode_week)),
-                    JSegment(stringResource(R.string.agents_todo_calendar_mode_month)),
-                ),
-                selected = mode.ordinal,
-                onSelect = { onMode(CalendarMode.entries[it]) },
-                modifier = Modifier.testTag("todo-calendar-mode"),
-            )
-            var open by remember { mutableStateOf(false) }
-            Box {
-                JIconButton(PhIcons.DotsThree, stringResource(R.string.agents_todo_calendar_options), { open = true },
-                    modifier = Modifier.testTag("todo-calendar-options"))
-                JMenu(open, { open = false }, listOf(
-                    JAction(stringResource(R.string.agents_todo_calendar_show_done), checked = showDone) {
-                        open = false
-                        onShowDone(!showDone)
-                    },
-                ))
-            }
-        },
-        modifier = modifier.fillMaxWidth(),
-    ) { measurables, constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val (a, b, o) = measurables.map { it.measure(loose) }
-        val width = constraints.maxWidth
-        val space = gap.roundToPx()
-        if (a.width + b.width + o.width + 2 * space <= width) {
-            val height = maxOf(a.height, b.height, o.height)
-            layout(width, height) {
-                a.placeRelative(0, (height - a.height) / 2)
-                b.placeRelative(width - o.width - space - b.width, (height - b.height) / 2)
-                o.placeRelative(width - o.width, (height - o.height) / 2)
-            }
-        } else {
-            val top = maxOf(a.height, o.height)
-            val below = top + lineGap.roundToPx()
-            layout(width, below + b.height) {
-                a.placeRelative(0, (top - a.height) / 2)
-                o.placeRelative(width - o.width, (top - o.height) / 2)
-                b.placeRelative(0, below)
+
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val wide = maxWidth >= CalendarTokens.wide
+        val gap = Tokens.Space.s
+        val lineGap = Tokens.Space.s
+        Layout(
+            content = {
+                views()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                ) {
+                    if (level == CalendarLevel.Month) {
+                        MonthStyleMenuButton(style = monthStyle, onSelect = onMonthStyle)
+                    }
+                    if (!wide) {
+                        if (level == CalendarLevel.Day || level == CalendarLevel.Week) {
+                            DayLevelMenuButton(level = level, onSelect = onLevel)
+                        }
+                    } else {
+                        JSegmented(
+                            listOf(
+                                JSegment(stringResource(R.string.agents_todo_calendar_mode_day)),
+                                JSegment(stringResource(R.string.agents_todo_calendar_mode_week)),
+                                JSegment(stringResource(R.string.agents_todo_calendar_mode_month)),
+                                JSegment(stringResource(R.string.agents_todo_calendar_mode_year)),
+                            ),
+                            selected = level.ordinal,
+                            onSelect = { onLevel(CalendarLevel.entries[it]) },
+                            modifier = Modifier.testTag("todo-calendar-mode"),
+                        )
+                    }
+                }
+                CalendarOptionsButton(showDone = showDone, onShowDone = onShowDone)
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { measurables, constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val (a, b, o) = measurables.map { it.measure(loose) }
+            val width = constraints.maxWidth
+            val space = gap.roundToPx()
+            val middleGap = if (b.width > 0) space else 0
+            if (a.width + b.width + o.width + space + middleGap <= width) {
+                val height = maxOf(a.height, b.height, o.height)
+                layout(width, height) {
+                    a.placeRelative(0, (height - a.height) / 2)
+                    if (b.width > 0) {
+                        b.placeRelative(width - o.width - middleGap - b.width, (height - b.height) / 2)
+                    }
+                    o.placeRelative(width - o.width, (height - o.height) / 2)
+                }
+            } else {
+                val top = maxOf(a.height, o.height)
+                val below = top + lineGap.roundToPx()
+                layout(width, if (b.height > 0) below + b.height else top) {
+                    a.placeRelative(0, (top - a.height) / 2)
+                    o.placeRelative(width - o.width, (top - o.height) / 2)
+                    if (b.height > 0) b.placeRelative(0, below)
+                }
             }
         }
     }
 }
 
-/** Where a new to-do made on the calendar is due (#4200): at [time] on [day], or all day there when it is null (iOS `TodoCalendarSlot`). */
+@Composable
+private fun DayLevelMenuButton(level: CalendarLevel, onSelect: (CalendarLevel) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val label = stringResource(
+        if (level == CalendarLevel.Week) R.string.agents_todo_calendar_day_level_multi
+        else R.string.agents_todo_calendar_day_level_single,
+    )
+    Box {
+        JTextButton(
+            text = label,
+            onClick = { open = true },
+            icon = PersonaIcons.expand,
+            modifier = Modifier.testTag("todo-calendar-day-level"),
+        )
+        JMenu(
+            expanded = open,
+            onDismiss = { open = false },
+            actions = listOf(
+                JAction(
+                    label = stringResource(R.string.agents_todo_calendar_day_level_single),
+                    checked = level == CalendarLevel.Day,
+                ) {
+                    open = false
+                    onSelect(CalendarLevel.Day)
+                },
+                JAction(
+                    label = stringResource(R.string.agents_todo_calendar_day_level_multi),
+                    checked = level == CalendarLevel.Week,
+                ) {
+                    open = false
+                    onSelect(CalendarLevel.Week)
+                },
+            ),
+        )
+    }
+}
+
+@Composable
+private fun MonthStyleMenuButton(style: CalendarMonthStyle, onSelect: (CalendarMonthStyle) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val label = stringResource(
+        when (style) {
+            CalendarMonthStyle.Stacked -> R.string.agents_todo_calendar_month_style_stacked
+            CalendarMonthStyle.Compact -> R.string.agents_todo_calendar_month_style_compact
+            CalendarMonthStyle.List -> R.string.agents_todo_calendar_month_style_list
+        },
+    )
+    Box {
+        JTextButton(
+            text = label,
+            onClick = { open = true },
+            icon = PersonaIcons.expand,
+            modifier = Modifier.testTag("todo-calendar-month-style"),
+        )
+        JMenu(
+            expanded = open,
+            onDismiss = { open = false },
+            actions = listOf(
+                JAction(
+                    label = stringResource(R.string.agents_todo_calendar_month_style_stacked),
+                    checked = style == CalendarMonthStyle.Stacked,
+                ) {
+                    open = false
+                    onSelect(CalendarMonthStyle.Stacked)
+                },
+                JAction(
+                    label = stringResource(R.string.agents_todo_calendar_month_style_compact),
+                    checked = style == CalendarMonthStyle.Compact,
+                ) {
+                    open = false
+                    onSelect(CalendarMonthStyle.Compact)
+                },
+                JAction(
+                    label = stringResource(R.string.agents_todo_calendar_month_style_list),
+                    checked = style == CalendarMonthStyle.List,
+                ) {
+                    open = false
+                    onSelect(CalendarMonthStyle.List)
+                },
+            ),
+        )
+    }
+}
+
+@Composable
+private fun CalendarOptionsButton(showDone: Boolean, onShowDone: (Boolean) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        JIconButton(
+            icon = PersonaIcons.more,
+            contentDescription = stringResource(R.string.agents_todo_calendar_options),
+            onClick = { open = true },
+            modifier = Modifier.testTag("todo-calendar-options"),
+        )
+        JMenu(
+            expanded = open,
+            onDismiss = { open = false },
+            actions = listOf(
+                JAction(stringResource(R.string.agents_todo_calendar_show_done), checked = showDone) {
+                    open = false
+                    onShowDone(!showDone)
+                },
+            ),
+        )
+    }
+}
+
+/** Where a new to-do made on the calendar is due (#4200): at [time] on [day], or all day there when it is null. */
 internal data class CalendarSlot(val day: LocalDate, val time: LocalTime?) {
     /** Kept across a configuration change: "2026-11-12", or "2026-11-12T14:30". */
     fun saved(): String = time?.let { day.atTime(it).toString() } ?: day.toString()
@@ -292,20 +525,20 @@ internal data class CalendarSlot(val day: LocalDate, val time: LocalTime?) {
 }
 
 /**
- * The calendar (#4200): the span's title with Today, previous and next (a sideways swipe turns it too), then [mode]'s
- * page around [anchor]: the day (its week's strip over its time axis), the week (seven columns on one axis), or the
- * month. "N without a due date" is the page's bottom bar ([TodoCalendarUndatedBar]), so the glass page's soft bottom
- * edge never covers it.
- *
- * With [onMove], a to-do is picked up by a long press (the system's long-press time) and dropped on another day or
- * moment (#2045): it fades where it was, follows the finger with where it would land, the place under it is outlined,
- * and near the edges of a page taller than its space the page scrolls. TalkBack and Switch Access move one through
- * "Change Due Date…" instead. With [onAdd], a tap on the empty axis of the day or the week offers a new to-do due there.
+ * The reworked to-dos calendar (#19237, iOS #18857):
+ * - Hierarchy navigation (Year -> Month -> Day / Multi-Day) with phone Back header and tablet segmented bar.
+ * - Vertically scrolling Year (3x4 months) and Month (Stacked, Compact, List) with Simplified Chinese lunar dates.
+ * - Finger-following horizontal pager for Day, Multi-Day / Week, and Week Strip with 32dp left/right edge-back safety.
+ * - Half-hour timeline with overlap folding, 2-column All Day row, hold-to-add, pinch zoom, tick + Undo, and 24:00 room.
  */
 @Composable
 internal fun TodoCalendar(
-    mode: CalendarMode,
-    onMode: (CalendarMode) -> Unit,
+    level: CalendarLevel,
+    onLevel: (CalendarLevel) -> Unit,
+    dayLevel: CalendarLevel,
+    monthStyle: CalendarMonthStyle,
+    hourHeightDp: Float,
+    onHourHeightChange: (Float) -> Unit,
     anchor: LocalDate,
     onAnchor: (LocalDate) -> Unit,
     todos: List<Todo>,
@@ -313,240 +546,393 @@ internal fun TodoCalendar(
     showDone: Boolean,
     now: Instant,
     onOpenTodo: (String) -> Unit,
-    /** The page's own bottom inset (its bottom bar: "N without a due date"), under the calendar's last line. */
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
-    /** A to-do dropped on another day or moment, or given a due date through "Change Due Date…" (#2045); null: none moves. */
+    onToggleDone: ((String, Boolean) -> Unit)? = null,
     onMove: ((String, TodoDue) -> Unit)? = null,
-    /** A tap on the empty axis: a new to-do due there (#4200); null: none is made here. */
     onAdd: ((CalendarSlot) -> Unit)? = null,
 ) {
     val zone = ZoneId.systemDefault()
     val locale = LocalConfiguration.current.locales[0]
     val first = remember(locale) { weekStart(locale) }
     val today = now.atZone(zone).toLocalDate()
-    val days = remember(mode, anchor, first) { calendarDays(mode, anchor, first) }
-    // the day view's strip shows the whole week's dots
-    val span = remember(mode, days, anchor, first) { if (mode == CalendarMode.Day) weekOf(anchor, first) else days }
-    val entries = remember(todos, sessionLookup, showDone, span, now) {
-        calendarEntries(todos, sessionLookup, showDone, span.first(), span.last().plusDays(1), now, zone)
-    }
-    val step = rememberUpdatedState { n: Int -> onAnchor(stepAnchor(anchor, mode, n)) }
+    val zoom = rememberCalendarZoomState()
+
+    var monthInSight by remember(anchor) { mutableStateOf(YearMonth.from(anchor)) }
+    var refocus by remember { mutableIntStateOf(0) }
+    var pageHeld by remember { mutableStateOf(false) }
+    var sharedScrollMinutes by remember { mutableStateOf<Float?>(null) }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     var rescheduling by rememberSaveable { mutableStateOf<String?>(null) }
     val reschedule: ((String) -> Unit)? = if (onMove != null) { id -> rescheduling = id } else null
 
-    Column(modifier) {
-        CalendarHeader(mode, days, locale, onToday = { onAnchor(today) }, onStep = { step.value(it) })
-        val swipe = CalendarTokens.pageSwipe
-        Box(
-            Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
-                var dx = 0f
-                detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
-                    if (abs(dx) > swipe.toPx()) step.value(if (dx < 0) 1 else -1)
-                }) { _, delta -> dx += delta }
-            },
-        ) {
-            when (mode) {
-                CalendarMode.Month -> TodoCalendarMonth(
-                    month = YearMonth.from(anchor),
-                    days = days,
-                    entries = entries,
-                    today = today,
-                    now = now,
-                    onPick = { picked = it.toString() },
-                    onMove = onMove,
-                    onReschedule = reschedule,
-                )
-                CalendarMode.Day -> Column(Modifier.fillMaxSize()) {
-                    TodoCalendarWeekStrip(span, anchor, today, entries, onPick = onAnchor)
-                    // a page of its own for each day, so a new day starts at its own first hour
-                    key(anchor) {
-                        TodoCalendarTimeline(days, entries, narrow = false, showsDayHeader = false, today = today, now = now,
-                            onOpen = onOpenTodo, onPickDay = onAnchor, modifier = Modifier.weight(1f), onAdd = onAdd,
-                            onMove = onMove, onReschedule = reschedule)
-                    }
-                }
-                CalendarMode.Week -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                    key(days.first()) {
-                        TodoCalendarTimeline(days, entries, narrow = maxWidth < CalendarTokens.wide, showsDayHeader = true,
-                            today = today, now = now, onOpen = onOpenTodo,
-                            onPickDay = { day -> onAnchor(day); onMode(CalendarMode.Day) },
-                            onAdd = onAdd, onMove = onMove, onReschedule = reschedule)
+    val rangeStart: LocalDate
+    val rangeUntil: LocalDate
+    when (level) {
+        CalendarLevel.Year -> {
+            rangeStart = LocalDate.of(anchor.year - 2, 1, 1)
+            rangeUntil = LocalDate.of(anchor.year + 3, 1, 1)
+        }
+        CalendarLevel.Month -> {
+            val base = YearMonth.from(anchor)
+            rangeStart = base.minusMonths(13).atDay(1)
+            rangeUntil = base.plusMonths(14).atDay(1)
+        }
+        CalendarLevel.Day, CalendarLevel.Week -> {
+            rangeStart = anchor.minusDays(14)
+            rangeUntil = anchor.plusDays(21)
+        }
+    }
+    val entries = remember(todos, sessionLookup, showDone, rangeStart, rangeUntil, now) {
+        calendarEntries(todos, sessionLookup, showDone, rangeStart, rangeUntil, now, zone)
+    }
+
+    LaunchedEffect(level) {
+        if (level != CalendarLevel.Month) picked = null
+        pageHeld = false
+    }
+
+    fun goUp() {
+        val up = level.up ?: return
+        zoom.zoomUp()
+        if (level == CalendarLevel.Month) {
+            onAnchor(monthInSight.atDay(anchor.dayOfMonth.coerceAtMost(monthInSight.lengthOfMonth())))
+        }
+        onLevel(up)
+    }
+
+    fun zoomDown(targetLevel: CalendarLevel, targetDay: LocalDate, pivot: TransformOrigin) {
+        zoom.zoomDown(pivot)
+        onAnchor(targetDay)
+        onLevel(targetLevel)
+    }
+
+    BoxWithConstraints(modifier) {
+        val wide = maxWidth >= CalendarTokens.wide
+        val compact = !wide
+        Column(Modifier.fillMaxSize()) {
+            CalendarHeader(
+                level = level,
+                anchor = anchor,
+                monthInSight = monthInSight,
+                firstDay = first,
+                wide = wide,
+                locale = locale,
+                onUp = ::goUp,
+                onToday = {
+                    sharedScrollMinutes = null
+                    onAnchor(today)
+                    monthInSight = YearMonth.from(today)
+                    refocus++
+                },
+                onStep = { delta ->
+                    zoom.fade()
+                    onAnchor(stepLevelAnchor(anchor, level, delta, compact = compact))
+                },
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                TodoCalendarZoomContainer(level = level, zoom = zoom, modifier = Modifier.fillMaxSize()) { shownLevel ->
+                    when (shownLevel) {
+                        CalendarLevel.Year -> TodoCalendarYear(
+                            anchor = anchor,
+                            today = today,
+                            firstDay = first,
+                            entriesByDay = entries,
+                            refocus = refocus,
+                            onPickMonth = { ym, pivot ->
+                                val day = if (ym == YearMonth.from(today)) today else ym.atDay(1)
+                                monthInSight = ym
+                                zoomDown(CalendarLevel.Month, day, pivot)
+                            },
+                        )
+
+                        CalendarLevel.Month -> TodoCalendarMonth(
+                            anchor = anchor,
+                            today = today,
+                            now = now,
+                            firstDay = first,
+                            style = monthStyle,
+                            wide = wide,
+                            refocus = refocus,
+                            entriesByDay = entries,
+                            onMonthInSight = { monthInSight = it },
+                            onPickDay = { day, pivot ->
+                                if (wide) {
+                                    zoomDown(dayLevel, day, pivot)
+                                } else {
+                                    picked = day.toString()
+                                }
+                            },
+                            onSelectListDay = { day ->
+                                onAnchor(day)
+                                monthInSight = YearMonth.from(day)
+                            },
+                            onOpenTodo = onOpenTodo,
+                            onToggleDone = onToggleDone,
+                            onShowDay = { day ->
+                                zoomDown(dayLevel, day, TransformOrigin.Center)
+                            },
+                            onMove = onMove,
+                            onReschedule = reschedule,
+                        )
+
+                        CalendarLevel.Day -> Column(Modifier.fillMaxSize()) {
+                            TodoCalendarWeekStrip(
+                                anchor = anchor,
+                                firstDay = first,
+                                shownDays = listOf(anchor),
+                                today = today,
+                                entries = entries,
+                                onPick = onAnchor,
+                                onTurnWeek = { delta -> onAnchor(anchor.plusWeeks(delta.toLong())) },
+                            )
+                            CalendarDateLine(
+                                day = anchor,
+                                locale = locale,
+                                zone = zone,
+                                modifier = Modifier.fillMaxWidth(),
+                                tag = if (wide) "todo-calendar-date-line" else "todo-calendar-title",
+                            )
+                            TodoCalendarPager(
+                                enabled = !pageHeld,
+                                onTurn = { delta -> onAnchor(stepLevelAnchor(anchor, CalendarLevel.Day, delta)) },
+                                pageKey = anchor,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            ) { offset ->
+                                val pageDay = anchor.plusDays(offset.toLong())
+                                key(pageDay) {
+                                    TodoCalendarTimeline(
+                                        days = listOf(pageDay),
+                                        entries = entries,
+                                        narrow = false,
+                                        showsDayHeader = false,
+                                        today = today,
+                                        now = now,
+                                        baseHourHeightDp = hourHeightDp,
+                                        onBaseHourHeightChange = onHourHeightChange,
+                                        onOpen = onOpenTodo,
+                                        onPickDay = onAnchor,
+                                        onToggleDone = onToggleDone,
+                                        onAdd = onAdd,
+                                        onMove = onMove,
+                                        onReschedule = reschedule,
+                                        onHoldPage = { pageHeld = it },
+                                        refocus = if (offset == 0) refocus else 0,
+                                        sharedScrollMinutes = sharedScrollMinutes,
+                                        isCurrentPage = offset == 0,
+                                        onScrollMinutesChange = { sharedScrollMinutes = it },
+                                    )
+                                }
+                            }
+                        }
+
+                        CalendarLevel.Week -> Column(Modifier.fillMaxSize()) {
+                            if (compact) {
+                                TodoCalendarWeekStrip(
+                                    anchor = anchor,
+                                    firstDay = first,
+                                    shownDays = calendarLevelDays(CalendarLevel.Week, anchor, first, compact = true),
+                                    today = today,
+                                    entries = entries,
+                                    onPick = onAnchor,
+                                    onTurnWeek = { delta -> onAnchor(anchor.plusWeeks(delta.toLong())) },
+                                )
+                            }
+                            TodoCalendarPager(
+                                enabled = !pageHeld,
+                                onTurn = { delta -> onAnchor(stepLevelAnchor(anchor, CalendarLevel.Week, delta, compact = compact)) },
+                                pageKey = if (compact) anchor else calendarLevelDays(CalendarLevel.Week, anchor, first, compact = false).first(),
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            ) { offset ->
+                                val pageAnchor = stepLevelAnchor(anchor, CalendarLevel.Week, offset, compact = compact)
+                                val pageDays = calendarLevelDays(CalendarLevel.Week, pageAnchor, first, compact = compact)
+                                key(pageDays.first()) {
+                                    TodoCalendarTimeline(
+                                        days = pageDays,
+                                        entries = entries,
+                                        narrow = false,
+                                        showsDayHeader = true,
+                                        today = today,
+                                        now = now,
+                                        baseHourHeightDp = hourHeightDp,
+                                        onBaseHourHeightChange = onHourHeightChange,
+                                        onOpen = onOpenTodo,
+                                        onPickDay = { day ->
+                                            zoom.fade()
+                                            onAnchor(day)
+                                            onLevel(CalendarLevel.Day)
+                                        },
+                                        onToggleDone = onToggleDone,
+                                        onAdd = onAdd,
+                                        onMove = onMove,
+                                        onReschedule = reschedule,
+                                        onHoldPage = { pageHeld = it },
+                                        refocus = if (offset == 0) refocus else 0,
+                                        sharedScrollMinutes = sharedScrollMinutes,
+                                        isCurrentPage = offset == 0,
+                                        onScrollMinutesChange = { sharedScrollMinutes = it },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(bottomPadding))
         }
-        Spacer(Modifier.height(bottomPadding))
     }
 
     picked?.let { LocalDate.parse(it) }?.let { day ->
-        TodoCalendarDaySheet(day, entries[day].orEmpty(), locale, onDismiss = { picked = null }, onOpen = { id ->
-            picked = null
-            onOpenTodo(id)
-        }, onReschedule = if (onMove != null) { id -> picked = null; rescheduling = id } else null, onShowDay = {
-            picked = null
-            onAnchor(day)
-            onMode(CalendarMode.Day)
-        })
+        TodoCalendarDaySheet(
+            day = day,
+            entries = entries[day].orEmpty(),
+            locale = locale,
+            onDismiss = { picked = null },
+            onOpen = { id ->
+                picked = null
+                onOpenTodo(id)
+            },
+            onToggleDone = onToggleDone,
+            onReschedule = if (onMove != null) { id -> picked = null; rescheduling = id } else null,
+            onShowDay = {
+                picked = null
+                zoomDown(dayLevel, day, TransformOrigin.Center)
+            },
+        )
     }
     rescheduling?.let { id -> todos.firstOrNull { it.id == id } }?.let { todo ->
-        TodoRescheduleSheet(todo, zone, locale, onDismiss = { rescheduling = null }, onSave = { due ->
-            rescheduling = null
-            onMove?.invoke(todo.id, due)
-        })
+        TodoRescheduleSheet(
+            todo = todo,
+            zone = zone,
+            locale = locale,
+            onDismiss = { rescheduling = null },
+            onSave = { due ->
+                rescheduling = null
+                onMove?.invoke(todo.id, due)
+            },
+        )
     }
 }
 
-/** The span's title ("Thu, Nov 12", "Nov 9 – 15", "November 2026"), Today, previous and next, as iOS `TodoCalendarView.header`. */
+/**
+ * Period header row (#19237):
+ * - Phone (<600dp): Back button to parent level ("‹ November" on Day/Multi-Day, "‹ 2026" on Month; none on Year) + Today.
+ * - Tablet (>=600dp): Tappable period title (goes up a level) + Today + Previous / Next buttons.
+ */
 @Composable
-private fun CalendarHeader(mode: CalendarMode, days: List<LocalDate>, locale: Locale, onToday: () -> Unit, onStep: (Int) -> Unit) {
-    val title = remember(mode, days, locale) { calendarTitle(mode, days, locale) }
-    val (previous, next) = when (mode) {
-        CalendarMode.Day -> R.string.agents_todo_calendar_previous_day to R.string.agents_todo_calendar_next_day
-        CalendarMode.Week -> R.string.agents_todo_calendar_previous_week to R.string.agents_todo_calendar_next_week
-        CalendarMode.Month -> R.string.agents_todo_calendar_previous to R.string.agents_todo_calendar_next
+private fun CalendarHeader(
+    level: CalendarLevel,
+    anchor: LocalDate,
+    monthInSight: YearMonth,
+    firstDay: java.time.DayOfWeek,
+    wide: Boolean,
+    locale: Locale,
+    onUp: () -> Unit,
+    onToday: () -> Unit,
+    onStep: (Int) -> Unit,
+) {
+    val palette = PersonaTheme.palette
+    val upLabel = remember(level, anchor, monthInSight, locale) {
+        when (level.up) {
+            CalendarLevel.Month -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMM"), locale).format(anchor)
+            CalendarLevel.Year -> monthInSight.year.toString()
+            else -> null
+        }
     }
     Row(
-        Modifier.fillMaxWidth().padding(start = Tokens.Space.l, end = Tokens.Space.s, top = Tokens.Space.s, bottom = Tokens.Space.xs),
+        Modifier
+            .fillMaxWidth()
+            .padding(start = Tokens.Space.l, end = Tokens.Space.s, top = Tokens.Space.xs, bottom = Tokens.Space.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
     ) {
-        Text(title, style = PersonaTheme.type.title, color = PersonaTheme.palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).semantics { heading() }.testTag("todo-calendar-title"))
-        JTextButton(stringResource(R.string.agents_todo_calendar_today), onToday)
-        JIconButton(PhIcons.CaretLeft, stringResource(previous), { onStep(-1) })
-        JIconButton(PhIcons.CaretRight, stringResource(next), { onStep(1) })
+        if (!wide) {
+            if (upLabel != null) {
+                val backSpoken = stringResource(R.string.agents_todo_calendar_back_to, upLabel)
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(Tokens.Radius.control))
+                        .clickable(onClick = onUp)
+                        .clearAndSetSemantics {
+                            contentDescription = backSpoken
+                            role = Role.Button
+                            testTag = "todo-calendar-up"
+                            onClick { onUp(); true }
+                        }
+                        .padding(vertical = Tokens.Space.xs, horizontal = Tokens.Space.xxs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+                ) {
+                    JIcon(PersonaIcons.back, null, size = Tokens.Size.markS, tint = palette.accent)
+                    Text(
+                        text = upLabel,
+                        style = PersonaTheme.type.headline,
+                        color = palette.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            JTextButton(
+                text = stringResource(R.string.agents_todo_calendar_today),
+                onClick = onToday,
+                modifier = Modifier.testTag("todo-calendar-today"),
+            )
+        } else {
+            val days = remember(level, anchor, firstDay) { calendarLevelDays(level, anchor, firstDay, compact = false) }
+            val title = remember(level, days, anchor, locale) { calendarLevelTitle(level, days, anchor, locale) }
+            val (previous, next) = when (level) {
+                CalendarLevel.Day -> R.string.agents_todo_calendar_previous_day to R.string.agents_todo_calendar_next_day
+                CalendarLevel.Week -> R.string.agents_todo_calendar_previous_week to R.string.agents_todo_calendar_next_week
+                CalendarLevel.Month -> R.string.agents_todo_calendar_previous to R.string.agents_todo_calendar_next
+                CalendarLevel.Year -> R.string.agents_todo_calendar_previous_year to R.string.agents_todo_calendar_next_year
+            }
+            if (level != CalendarLevel.Year) {
+                Text(
+                    text = title,
+                    style = PersonaTheme.type.title,
+                    color = palette.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(Tokens.Radius.control))
+                        .clickable(onClick = onUp)
+                        .semantics { heading() }
+                        .testTag("todo-calendar-title"),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            JTextButton(
+                text = stringResource(R.string.agents_todo_calendar_today),
+                onClick = onToday,
+                modifier = Modifier.testTag("todo-calendar-today"),
+            )
+            JIconButton(PersonaIcons.back, stringResource(previous), { onStep(-1) })
+            JIconButton(PersonaIcons.forward, stringResource(next), { onStep(1) })
+        }
     }
 }
 
-/** The title of [days] shown in [mode]: the day ("Thu, Nov 12"), the week's first and last ("Nov 9 – 15"), or the month ("November 2026"). */
-private fun calendarTitle(mode: CalendarMode, days: List<LocalDate>, locale: Locale): String = when (mode) {
-    CalendarMode.Day -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMdEEE"), locale).format(days.first())
-    CalendarMode.Week -> {
+private fun calendarLevelTitle(level: CalendarLevel, days: List<LocalDate>, anchor: LocalDate, locale: Locale): String = when (level) {
+    CalendarLevel.Day -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMdEEE"), locale).format(anchor)
+    CalendarLevel.Week -> {
         val zone = ZoneId.systemDefault()
         val millis = { day: LocalDate -> day.atTime(LocalTime.NOON).atZone(zone).toInstant().toEpochMilli() }
         DateIntervalFormat.getInstance("MMMd", locale)
             .format(DateInterval(millis(days.first()), millis(days.last())), StringBuffer(), FieldPosition(0)).toString()
     }
-    CalendarMode.Month -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale)
-        .format(YearMonth.from(days[days.size / 2]))
-}
-
-/**
- * The month: the weekdays from the one weeks start on, and a day's to-dos in up to [CalendarTokens.monthLines] lines;
- * a tap on a day lists them ([onPick]). With [onMove] its to-dos are dragged to another day, at the same time there.
- */
-@Composable
-private fun TodoCalendarMonth(
-    month: YearMonth,
-    days: List<LocalDate>,
-    entries: Map<LocalDate, List<CalendarEntry>>,
-    today: LocalDate,
-    now: Instant,
-    onPick: (LocalDate) -> Unit,
-    onMove: ((String, TodoDue) -> Unit)?,
-    onReschedule: ((String) -> Unit)?,
-) {
-    val zone = ZoneId.systemDefault()
-    val locale = LocalConfiguration.current.locales[0]
-    var drag by remember { mutableStateOf<CalendarDrag?>(null) }
-    val viewport = remember { Placed() }
-    val haptics = rememberHaptics()
-
-    Column(Modifier.fillMaxSize()) {
-        val names = remember(days, locale) { days.take(7).map { it.dayOfWeek.getDisplayName(TextStyle.NARROW, locale) } }
-        Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xs)) {
-            for (name in names) {
-                Text(name, style = PersonaTheme.type.micro, color = PersonaTheme.palette.ink3, maxLines = 1, textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f))
-            }
-        }
-        val line = PersonaTheme.palette.line
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { viewport.coordinates = it }) {
-            val rows = (days.size / 7).coerceAtLeast(1)
-            val cell = maxOf(CalendarTokens.monthCell, maxHeight / rows)
-            val scrolls = cell * rows > maxHeight
-            val scroll = rememberScrollState()
-            val density = LocalDensity.current
-            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-            val width = constraints.maxWidth.toFloat()
-            val height = constraints.maxHeight.toFloat()
-            val cellPx = with(density) { cell.toPx() }
-            // The day under the finger, the month scrolled or not.
-            val dayUnder = { d: CalendarDrag -> monthDropIndex(d.finger.x, d.finger.y + scroll.value, width, cellPx, rows, rtl)?.let(days::getOrNull) }
-            val target by remember(drag, days, width, cellPx, rows, rtl) { derivedStateOf { drag?.let(dayUnder) } }
-            LaunchedEffect(drag) {
-                if (drag == null) return@LaunchedEffect
-                // A tick at each new day, as iOS (Haptics.selection)
-                snapshotFlow { target }.drop(1).collect { if (it != null) haptics(Haptic.Selection) }
-            }
-            if (scrolls) LaunchedEffect(drag) {
-                val d = drag ?: return@LaunchedEffect
-                val edge = with(density) { CalendarTokens.dragEdge.toPx() }
-                val by = with(density) { CalendarTokens.dragScroll.toPx() }
-                snapshotFlow { edgeScroll(d.finger.y, height, edge) }.collectLatest { way ->
-                    while (way != 0) {
-                        withFrameNanos { }
-                        if (scroll.scrollBy(way * by) == 0f) break
-                    }
-                }
-            }
-            val moves = onMove?.let { move ->
-                EntryMoves(
-                    lift = { entry, chip, at ->
-                        viewport.coordinates?.takeIf { it.isAttached && chip.isAttached }?.let { grid ->
-                            drag = CalendarDrag(entry, at, chip.size, grid.localPositionOf(chip, at))
-                            haptics(Haptic.Tap)
-                        }
-                    },
-                    carry = { chip, at ->
-                        val d = drag
-                        val grid = viewport.coordinates
-                        if (d != null && grid != null && grid.isAttached && chip.isAttached) d.finger = grid.localPositionOf(chip, at)
-                    },
-                    drop = {
-                        val d = drag
-                        drag = null
-                        val day = d?.let(dayUnder)
-                        if (d != null && day != null) move(d.entry.todoId, d.entry.dropOnDay(day, zone))
-                    },
-                    cancel = { drag = null },
-                )
-            }
-            Column(Modifier.fillMaxWidth().then(if (scrolls) Modifier.verticalScroll(scroll) else Modifier)) {
-                for (r in 0 until rows) {
-                    Row(Modifier.fillMaxWidth().height(cell).drawBehind { drawLine(line, Offset.Zero, Offset(size.width, 0f), Stroke.HairlineWidth) }) {
-                        for (c in 0 until 7) {
-                            val day = days[r * 7 + c]
-                            MonthDay(
-                                day = day,
-                                inMonth = YearMonth.from(day) == month,
-                                today = day == today,
-                                entries = entries[day].orEmpty(),
-                                locale = locale,
-                                onPick = { onPick(day) },
-                                modifier = Modifier.weight(1f).fillMaxHeight().drawBehind {
-                                    if (c > 0) drawLine(line, Offset.Zero, Offset(0f, size.height), Stroke.HairlineWidth)
-                                },
-                                lifted = drag?.entry?.todoId,
-                                dropTarget = drag != null && target == day,
-                                moves = moves,
-                                onReschedule = onReschedule,
-                            )
-                        }
-                    }
-                }
-            }
-            drag?.let { d -> CalendarDragGhost(d, target?.let { dueWords(d.entry.dropOnDay(it, zone), locale, zone, now) }) }
-        }
-    }
+    CalendarLevel.Month -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale)
+        .format(YearMonth.from(anchor))
+    CalendarLevel.Year -> anchor.year.toString()
 }
 
 /** Where a laid-out part is, for gestures to read (never drawn, so not state). */
 internal class Placed { var coordinates: LayoutCoordinates? = null }
 
-/** A to-do being carried (#2045): which, where in its chip it was picked up, the chip's size, and the finger in the page's part in sight. */
+/** A to-do being carried (#2045): which, where in its chip it was picked up, the chip's size, and the finger in viewport coordinates. */
 @Stable
 internal class CalendarDrag(val entry: CalendarEntry, val grab: Offset, val size: IntSize, finger: Offset) {
     var finger by mutableStateOf(finger)
@@ -560,7 +946,7 @@ internal class EntryMoves(
     val cancel: () -> Unit,
 )
 
-/** The carried to-do under the finger, its chip or block lifted off the page, and above it where it would land ("Thu, Nov 19, 18:00"). */
+/** The carried to-do under the finger, its chip or block lifted off the page, and above it where it would land. */
 @Composable
 internal fun CalendarDragGhost(drag: CalendarDrag, landingWords: String?) {
     val palette = PersonaTheme.palette
@@ -571,8 +957,11 @@ internal fun CalendarDragGhost(drag: CalendarDrag, landingWords: String?) {
     Layout(
         content = {
             Row(
-                Modifier.size(with(density) { drag.size.width.toDp() }, with(density) { drag.size.height.toDp() })
-                    .clip(chip).background(palette.surfaceOpaque).border(CalendarTokens.liftLine, palette.accent, chip)
+                Modifier
+                    .size(with(density) { drag.size.width.toDp() }, with(density) { drag.size.height.toDp() })
+                    .clip(chip)
+                    .background(palette.surfaceOpaque)
+                    .border(CalendarTokens.liftLine, palette.accent, chip)
                     .testTag("todo-calendar-dragging"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -592,8 +981,12 @@ internal fun CalendarDragGhost(drag: CalendarDrag, landingWords: String?) {
                     style = PersonaTheme.type.caption,
                     color = palette.ink,
                     maxLines = 1,
-                    modifier = Modifier.clip(label).background(palette.surfaceOpaque).border(CalendarTokens.liftLine, palette.line, label)
-                        .padding(horizontal = Tokens.Space.s, vertical = Tokens.Space.xxs).testTag("todo-calendar-landing"),
+                    modifier = Modifier
+                        .clip(label)
+                        .background(palette.surfaceOpaque)
+                        .border(CalendarTokens.liftLine, palette.line, label)
+                        .padding(horizontal = Tokens.Space.s, vertical = Tokens.Space.xxs)
+                        .testTag("todo-calendar-landing"),
                 )
             }
         },
@@ -603,7 +996,6 @@ internal fun CalendarDragGhost(drag: CalendarDrag, landingWords: String?) {
         val carried = measurables[0].measure(loose)
         val landing = measurables.getOrNull(1)?.measure(loose)
         layout(constraints.maxWidth, constraints.maxHeight) {
-            // read here, so a move only places them again
             val x = (drag.finger.x - drag.grab.x).roundToInt()
             val y = (drag.finger.y - drag.grab.y).roundToInt()
             carried.place(x, y)
@@ -615,77 +1007,7 @@ internal fun CalendarDragGhost(drag: CalendarDrag, landingWords: String?) {
     }
 }
 
-/**
- * A day of the month: its date (today in a circle), its to-dos, "+N" for those that do not fit; a tap lists them all.
- * For TalkBack it is one element, with "Change Due Date: <title>…" for each of its to-dos when they can move ([onReschedule]).
- */
-@Composable
-private fun MonthDay(
-    day: LocalDate,
-    inMonth: Boolean,
-    today: Boolean,
-    entries: List<CalendarEntry>,
-    locale: Locale,
-    onPick: () -> Unit,
-    modifier: Modifier = Modifier,
-    /** The to-do being carried, faded here while it is. */
-    lifted: String? = null,
-    /** It would land here: outlined in the accent. */
-    dropTarget: Boolean = false,
-    moves: EntryMoves? = null,
-    onReschedule: ((String) -> Unit)? = null,
-) {
-    val palette = PersonaTheme.palette
-    val res = agentResources()
-    val fit = fitDay(entries, CalendarTokens.monthLines)
-    val spoken = remember(day, entries, locale) {
-        (listOf(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "yMMMMdEEEE"), locale).format(day)) +
-            entries.map { it.title }).joinToString(", ")
-    }
-    val actions = if (onReschedule == null) emptyList() else entries.map { e ->
-        CustomAccessibilityAction(res.getString(R.string.agents_todo_calendar_change_due_of, e.title)) { onReschedule(e.todoId); true }
-    }
-    val ring = RoundedCornerShape(CalendarTokens.chipRadius)
-    Column(
-        modifier.clickable(onClick = onPick)
-            .clearAndSetSemantics {
-                contentDescription = spoken
-                role = Role.Button
-                testTag = "todo-calendar-day-$day"
-                onClick { onPick(); true }
-                if (actions.isNotEmpty()) customActions = actions
-            }
-            .then(if (dropTarget) Modifier.background(palette.accentSoft, ring).border(CalendarTokens.dropRing, palette.accent, ring) else Modifier)
-            .alpha(if (inMonth) 1f else CalendarTokens.outsideFade)
-            .padding(horizontal = Tokens.Space.xxs, vertical = Tokens.Space.xs),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
-    ) {
-        Box(
-            Modifier.align(Alignment.CenterHorizontally).size(CalendarTokens.dayMark).clip(CircleShape)
-                .then(if (today) Modifier.background(palette.accent) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                day.dayOfMonth.toString(),
-                style = if (today) PersonaTheme.type.micro.copy(fontWeight = FontWeight.Bold) else PersonaTheme.type.micro,
-                color = if (today) palette.onAccent else palette.ink,
-                maxLines = 1,
-            )
-        }
-        for (e in fit.shown) EntryChip(e, lifted = e.todoId == lifted, moves = moves)
-        if (fit.more > 0) {
-            Text(stringResource(R.string.agents_todo_calendar_more, fit.more), style = PersonaTheme.type.micro, color = palette.ink3,
-                maxLines = 1, modifier = Modifier.padding(start = Tokens.Space.xs))
-        }
-    }
-}
-
-/**
- * A to-do in a row of its own (a day of the month, a day's All Day row): its title on a thin edge in its state's color,
- * red once overdue, faded and struck through when done. With [moves], a long press picks it up and the finger carries it
- * (#2045); moving first is the page's (a swipe turns it, a drag scrolls it). In the month a tap is the day's; with
- * [onOpen] (the All Day row) a tap opens it, and it is a button of its own for TalkBack, with "Change Due Date…".
- */
+/** A to-do chip (used in multi-day All Day columns): state edge, title, long-press drag, and TalkBack actions. */
 @Composable
 internal fun EntryChip(
     entry: CalendarEntry,
@@ -702,31 +1024,42 @@ internal fun EntryChip(
     val spoken = entrySpoken(entry)
     val changeDue = stringResource(R.string.agents_todo_calendar_change_due_action)
     Row(
-        modifier.fillMaxWidth().height(IntrinsicSize.Min)
-            .then(if (onOpen == null) Modifier else Modifier.clickable(onClick = onOpen).clearAndSetSemantics {
-                contentDescription = spoken
-                role = Role.Button
-                testTag = "todo-calendar-entry-${entry.todoId}"
-                onClick { onOpen(); true }
-                if (onReschedule != null) customActions = listOf(CustomAccessibilityAction(changeDue) { onReschedule(); true })
-            })
-            .then(if (moves == null) Modifier else Modifier.onGloballyPositioned { placed.coordinates = it }.pointerInput(entry.todoId) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
-                    },
-                    onDragEnd = { handler?.drop?.invoke() },
-                    onDragCancel = { handler?.cancel?.invoke() },
-                )
-            })
-            .clip(RoundedCornerShape(CalendarTokens.chipRadius)).background(palette.sunken)
-            .alpha(when {
-                lifted -> CalendarTokens.liftedFade
-                entry.done -> CalendarTokens.doneFade
-                else -> 1f
-            }),
+        modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .then(
+                if (onOpen == null) Modifier
+                else Modifier.clickable(onClick = onOpen).clearAndSetSemantics {
+                    contentDescription = spoken
+                    role = Role.Button
+                    testTag = "todo-calendar-entry-${entry.todoId}"
+                    onClick { onOpen(); true }
+                    if (onReschedule != null) customActions = listOf(CustomAccessibilityAction(changeDue) { onReschedule(); true })
+                },
+            )
+            .then(
+                if (moves == null) Modifier
+                else Modifier.onGloballyPositioned { placed.coordinates = it }.pointerInput(entry.todoId) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
+                        },
+                        onDragEnd = { handler?.drop?.invoke() },
+                        onDragCancel = { handler?.cancel?.invoke() },
+                    )
+                },
+            )
+            .clip(RoundedCornerShape(CalendarTokens.chipRadius))
+            .background(palette.sunken)
+            .stableAlpha(
+                when {
+                    lifted -> CalendarTokens.liftedFade
+                    entry.done -> CalendarTokens.doneFade
+                    else -> 1f
+                },
+            ),
     ) {
         Box(Modifier.width(CalendarTokens.edge).fillMaxHeight().background(palette.entryColors(entry).dot))
         Text(
@@ -740,12 +1073,12 @@ internal fun EntryChip(
     }
 }
 
-/** What TalkBack reads for a to-do on the calendar: its title, its state and when ("All day", "18:00", "Was due 11:30"), as iOS `CalendarEntryLook.spoken`. */
+/** What TalkBack reads for a to-do on the calendar: its title, its state and when. */
 @Composable
 internal fun entrySpoken(entry: CalendarEntry): String =
     listOf(entry.title, entry.restStatus?.label ?: entry.state.label, entryWhen(entry, LocalConfiguration.current.locales[0])).joinToString(", ")
 
-/** When a to-do on the calendar is due, as its day's list says: "All day", "18:00", or "Was due 11:30" once past. */
+/** When a to-do on the calendar is due: "All day", "18:00", or "Was due 11:30" once past. */
 @Composable
 internal fun entryWhen(entry: CalendarEntry, locale: Locale): String {
     val time = entry.time?.let { DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "HHmm"), locale).format(it) }
@@ -756,7 +1089,7 @@ internal fun entryWhen(entry: CalendarEntry, locale: Locale): String {
     }
 }
 
-/** "N without a due date · See list": back to the list, where they are; nothing when every open to-do has a due date. */
+/** "N without a due date · See list": back to the list; hidden when every open to-do has a due date. */
 @Composable
 internal fun TodoCalendarUndatedBar(todos: List<Todo>, onShowList: () -> Unit, modifier: Modifier = Modifier) {
     val count = remember(todos) { undatedCount(todos) }
@@ -764,7 +1097,8 @@ internal fun TodoCalendarUndatedBar(todos: List<Todo>, onShowList: () -> Unit, m
     val palette = PersonaTheme.palette
     val line = palette.line
     Row(
-        modifier.fillMaxWidth()
+        modifier
+            .fillMaxWidth()
             .drawBehind { drawLine(line, Offset.Zero, Offset(size.width, 0f), Stroke.HairlineWidth) }
             .clickable(onClick = onShowList)
             .padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.m)
@@ -772,18 +1106,23 @@ internal fun TodoCalendarUndatedBar(todos: List<Todo>, onShowList: () -> Unit, m
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.CenterHorizontally),
     ) {
-        JIcon(PhIcons.ListChecks, null, size = Tokens.Space.l, tint = palette.ink3)
-        Text(pluralStringResource(R.plurals.agents_todo_calendar_undated, count, count), style = PersonaTheme.type.caption,
-            color = palette.ink2, maxLines = 1)
-        Text(stringResource(R.string.agents_todo_calendar_see_list), style = PersonaTheme.type.caption.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.accent, maxLines = 1)
+        JIcon(PersonaIcons.todo, null, size = Tokens.Space.l, tint = palette.ink3)
+        Text(
+            pluralStringResource(R.plurals.agents_todo_calendar_undated, count, count),
+            style = PersonaTheme.type.caption,
+            color = palette.ink2,
+            maxLines = 1,
+        )
+        Text(
+            stringResource(R.string.agents_todo_calendar_see_list),
+            style = PersonaTheme.type.caption.copy(fontWeight = FontWeight.SemiBold),
+            color = palette.accent,
+            maxLines = 1,
+        )
     }
 }
 
-/**
- * A day's to-dos, with unfinished work first: state, title, when, high priority and reminder; a tap opens one,
- * and TalkBack's "Change Due Date…" moves one ([onReschedule], #2045).
- */
+/** A day's to-dos sheet on phone Month (Stacked / Compact): unfinished first, tick + Undo, Show Day, Change Due Date. */
 @Composable
 private fun TodoCalendarDaySheet(
     day: LocalDate,
@@ -791,71 +1130,61 @@ private fun TodoCalendarDaySheet(
     locale: Locale,
     onDismiss: () -> Unit,
     onOpen: (String) -> Unit,
+    onToggleDone: ((String, Boolean) -> Unit)? = null,
     onReschedule: ((String) -> Unit)? = null,
-    /** The day on its own time axis (#4200), as a tap on a day of iOS's month shows it. */
     onShowDay: (() -> Unit)? = null,
 ) {
-    val title = remember(day, locale) { DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMMdEEEE"), locale).format(day) }
+    val title = remember(day, locale) {
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMMdEEEE"), locale).format(day)
+    }
     JSheet(onDismiss = onDismiss, title = title, scrollable = true) {
         Column(Modifier.fillMaxWidth().padding(bottom = Tokens.Space.l).testTag("todo-calendar-day-sheet")) {
             if (onShowDay != null) {
-                JTextButton(stringResource(R.string.agents_todo_calendar_show_day), onShowDay,
-                    Modifier.align(Alignment.End).testTag("todo-calendar-show-day"))
+                JTextButton(
+                    stringResource(R.string.agents_todo_calendar_show_day),
+                    onShowDay,
+                    Modifier.align(Alignment.End).testTag("todo-calendar-show-day"),
+                )
             }
             if (entries.isEmpty()) {
-                Text(stringResource(R.string.agents_todo_calendar_nothing_due), style = PersonaTheme.type.body, color = PersonaTheme.palette.ink3,
-                    modifier = Modifier.padding(vertical = Tokens.Space.m))
+                Text(
+                    stringResource(R.string.agents_todo_calendar_nothing_due),
+                    style = PersonaTheme.type.body,
+                    color = PersonaTheme.palette.ink3,
+                    modifier = Modifier.padding(vertical = Tokens.Space.m),
+                )
             }
             val ordered = remember(entries) { entries.sortedWith(CalendarDaySheetOrder) }
-            for (e in ordered) DayEntryRow(e, locale, onReschedule?.let { { it(e.todoId) } }) { onOpen(e.todoId) }
+            for (e in ordered) {
+                CalendarDayListRow(
+                    entry = e,
+                    locale = locale,
+                    onToggleDone = onToggleDone?.let { toggle -> { toggle(e.todoId, !e.done) } },
+                    onReschedule = onReschedule?.let { { it(e.todoId) } },
+                    onOpen = { onOpen(e.todoId) },
+                )
+            }
         }
     }
 }
 
-@Composable
-private fun DayEntryRow(entry: CalendarEntry, locale: Locale, onReschedule: (() -> Unit)?, onOpen: () -> Unit) {
-    val palette = PersonaTheme.palette
-    val changeDue = stringResource(R.string.agents_todo_calendar_change_due_action)
-    val whenText = entryWhen(entry, locale)
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onOpen)
-            .then(if (onReschedule == null) Modifier else Modifier.semantics {
-                customActions = listOf(CustomAccessibilityAction(changeDue) { onReschedule(); true })
-            })
-            .alpha(if (entry.done) CalendarTokens.doneFade else 1f)
-            .padding(vertical = Tokens.Space.m),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
-    ) {
-        Box(Modifier.size(CalendarTokens.dot).clip(CircleShape).background(palette.entryColors(entry).dot))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-            Text(entry.title, style = PersonaTheme.type.body.copy(textDecoration = if (entry.done) TextDecoration.LineThrough else null),
-                color = palette.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(whenText, style = PersonaTheme.type.caption, color = if (entry.overdue) palette.danger.text else palette.ink3, maxLines = 1)
-        }
-        if (entry.high) JIcon(PhIcons.Flag, stringResource(R.string.agents_todo_priority_high), size = Tokens.Space.l, tint = palette.cautionText)
-        if (entry.reminding) JIcon(PhIcons.BellSimple, stringResource(R.string.agents_todo_calendar_reminder), size = Tokens.Space.l, tint = palette.ink3)
-        entry.restStatus?.let { TodoRestStatusTag(it) } ?: JTag(entry.state.label)
-    }
-}
-
-/**
- * A to-do's due date set without dragging it (#2045): TalkBack's and Switch Access's "Change Due Date…", as iOS
- * `TodoRescheduleSheet`. A day, All day, and the time when it is not (18:00 for an all-day one given a time); saved as a
- * drop is, with Undo.
- */
+/** TalkBack and Switch Access "Change Due Date…" sheet (#2045). */
 @Composable
 private fun TodoRescheduleSheet(todo: Todo, zone: ZoneId, locale: Locale, onSave: (TodoDue) -> Unit, onDismiss: () -> Unit) {
     val start = todo.due
     var allDay by rememberSaveable(todo.id) { mutableStateOf(start is TodoDue.Day) }
     var day by rememberSaveable(todo.id) {
-        mutableStateOf(when (start) {
-            is TodoDue.At -> start.at.atZone(zone).toLocalDate()
-            is TodoDue.Day -> start.day
-            null -> LocalDate.now(zone)
-        }.toString())
+        mutableStateOf(
+            when (start) {
+                is TodoDue.At -> start.at.atZone(zone).toLocalDate()
+                is TodoDue.Day -> start.day
+                null -> LocalDate.now(zone)
+            }.toString(),
+        )
     }
-    var time by rememberSaveable(todo.id) { mutableStateOf(((start as? TodoDue.At)?.at?.atZone(zone)?.toLocalTime() ?: DefaultDueTime).toString()) }
+    var time by rememberSaveable(todo.id) {
+        mutableStateOf(((start as? TodoDue.At)?.at?.atZone(zone)?.toLocalTime() ?: DefaultDueTime).toString())
+    }
     var pickingDay by remember { mutableStateOf(false) }
     var pickingTime by remember { mutableStateOf(false) }
     val date = LocalDate.parse(day)
@@ -865,16 +1194,24 @@ private fun TodoRescheduleSheet(todo: Todo, zone: ZoneId, locale: Locale, onSave
     val timeLabel = stringResource(R.string.agents_todo_calendar_time)
     JSheet(onDismiss = onDismiss, title = stringResource(R.string.agents_todo_calendar_change_due)) {
         Column(Modifier.fillMaxWidth().padding(bottom = Tokens.Space.l).testTag("todo-calendar-reschedule")) {
-            Text(todo.title, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = rowPadding, end = rowPadding, bottom = Tokens.Space.xs))
+            Text(
+                todo.title,
+                style = PersonaTheme.type.caption,
+                color = PersonaTheme.palette.ink3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = rowPadding, end = rowPadding, bottom = Tokens.Space.xs),
+            )
             JRow(stringResource(R.string.agents_todo_calendar_date), value = dayText, onClick = { pickingDay = true })
             JSwitchRow(stringResource(R.string.agents_todo_calendar_all_day), allDay, { allDay = it })
             if (!allDay) JRow(timeLabel, value = timeText, onClick = { pickingTime = true })
             Row(Modifier.fillMaxWidth().padding(top = Tokens.Space.m), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 JButton(stringResource(R.string.agents_todo_cancel), onDismiss, Modifier.weight(1f), kind = JButtonKind.Secondary)
-                JButton(stringResource(R.string.agents_todo_save), {
-                    onSave(if (allDay) TodoDue.Day(date) else TodoDue.At(date.atTime(at).atZone(zone).toInstant()))
-                }, Modifier.weight(1f).testTag("todo-calendar-reschedule-save"))
+                JButton(
+                    stringResource(R.string.agents_todo_save),
+                    { onSave(if (allDay) TodoDue.Day(date) else TodoDue.At(date.atTime(at).atZone(zone).toInstant())) },
+                    Modifier.weight(1f).testTag("todo-calendar-reschedule-save"),
+                )
             }
         }
     }
@@ -882,11 +1219,7 @@ private fun TodoRescheduleSheet(todo: Todo, zone: ZoneId, locale: Locale, onSave
     if (pickingTime) JTimePickerDialog(at, { time = it.toString(); pickingTime = false }, { pickingTime = false }, title = timeLabel)
 }
 
-/**
- * A new to-do due where the calendar was tapped (#4200), as iOS `TodoQuickAddSheet`: its title to type, the day and the
- * time already set from [slot] (all day on the All Day row), changeable here; the rest is set on the to-do's page. While
- * it saves the sheet stays; a failed save keeps what was typed and says why ([onFailed]).
- */
+/** Quick Add sheet opened when releasing a hold-to-add on the axis or tapping "+". */
 @Composable
 internal fun TodoQuickAddSheet(
     slot: CalendarSlot,
@@ -899,7 +1232,6 @@ internal fun TodoQuickAddSheet(
     var title by rememberSaveable(slot) { mutableStateOf("") }
     var allDay by rememberSaveable(slot) { mutableStateOf(slot.time == null) }
     var day by rememberSaveable(slot) { mutableStateOf(slot.day.toString()) }
-    // an all-day slot given a time starts the hour after the morning's
     var time by rememberSaveable(slot) { mutableStateOf((slot.time ?: LocalTime.of(CalendarMorning + 1, 0)).toString()) }
     var saving by remember { mutableStateOf(false) }
     var pickingDay by remember { mutableStateOf(false) }
@@ -947,12 +1279,21 @@ internal fun TodoQuickAddSheet(
             JRow(stringResource(R.string.agents_todo_calendar_due), value = dayText, onClick = { pickingDay = true })
             JSwitchRow(stringResource(R.string.agents_todo_calendar_all_day), allDay, { allDay = it })
             if (!allDay) JRow(timeLabel, value = timeText, onClick = { pickingTime = true })
-            Text(stringResource(R.string.agents_todo_calendar_add_hint), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3,
-                modifier = Modifier.padding(start = rowPadding, end = rowPadding, top = Tokens.Space.xs))
+            Text(
+                stringResource(R.string.agents_todo_calendar_add_hint),
+                style = PersonaTheme.type.caption,
+                color = PersonaTheme.palette.ink3,
+                modifier = Modifier.padding(start = rowPadding, end = rowPadding, top = Tokens.Space.xs),
+            )
             Row(Modifier.fillMaxWidth().padding(top = Tokens.Space.m), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                 JButton(stringResource(R.string.agents_todo_cancel), onDismiss, Modifier.weight(1f), kind = JButtonKind.Secondary, enabled = !saving)
-                JButton(stringResource(R.string.agents_todo_calendar_add), { add() }, Modifier.weight(1f).testTag("todo-calendar-new-add"),
-                    enabled = canAdd, loading = saving)
+                JButton(
+                    stringResource(R.string.agents_todo_calendar_add),
+                    { add() },
+                    Modifier.weight(1f).testTag("todo-calendar-new-add"),
+                    enabled = canAdd,
+                    loading = saving,
+                )
             }
         }
     }
@@ -960,7 +1301,7 @@ internal fun TodoQuickAddSheet(
     if (pickingTime) JTimePickerDialog(at, { time = it.toString(); pickingTime = false }, { pickingTime = false }, title = timeLabel)
 }
 
-/** An entry's colors, as the list draws its to-do: its state's, red once overdue (what is late is what to see first). */
+/** An entry's colors, as the list draws its to-do: its state's, red once overdue. */
 internal fun PersonaPalette.entryColors(entry: CalendarEntry): StatusColors = when {
     entry.overdue -> danger
     entry.state == TodoState.NeedsYou -> status(Status.NeedsYou)

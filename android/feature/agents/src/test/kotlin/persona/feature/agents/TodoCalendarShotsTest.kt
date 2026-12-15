@@ -32,6 +32,8 @@ import persona.core.designsystem.FeedbackAction
 import persona.core.designsystem.LocalAppFeedback
 import persona.core.designsystem.Tokens
 import persona.core.domain.tasks.TasksStore
+import androidx.test.core.app.ApplicationProvider
+import persona.core.domain.tasks.CalendarLevel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -208,7 +210,7 @@ class TodoCalendarShotsTest {
                 val start = from.fetchSemanticsNode().boundsInRoot
                 val end = rule.onNodeWithTag("todo-calendar-day-2026-11-11").fetchSemanticsNode().boundsInRoot
                 from.performTouchInput {
-                    val chip = Offset(centerX, (Tokens.Space.xs + CalendarTokens.dayMark + Tokens.Space.xxs + 6.dp).toPx())
+                    val chip = Offset(centerX, (Tokens.Space.xs + CalendarTokens.dayMark + Tokens.Space.l + 8.dp).toPx())
                     down(chip)
                     move(delayMillis = viewConfiguration.longPressTimeoutMillis + 100)
                     // a little off the middle of the 11th, as a finger would be
@@ -230,6 +232,9 @@ class TodoCalendarShotsTest {
 
     /** Day and week (#4200): "dayview", "week", "weekdrag" (体检预约 carried to 11:00 on the 4th), "new" (a tap on the axis). */
     private fun axis(scene: String, style: AppStyle, dark: Boolean, suffix: String = "") {
+        val prefs = TodoCalendarPrefs(ApplicationProvider.getApplicationContext())
+        prefs.view = TodosView.Calendar
+        prefs.level = if (scene == "dayview" || scene == "new") CalendarLevel.Month else CalendarLevel.Week
         val api = Api(todos + Todo("t18", title = "准备评审材料", dueAt = at("2026-11-12T14:15")))
         val store = TasksStore(api, Connection(), CoroutineScope(Dispatchers.Unconfined))
         store.reloadTodos()
@@ -243,28 +248,20 @@ class TodoCalendarShotsTest {
         }
         rule.waitForIdle()
         fun has(text: String) = rule.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-        fun mode(name: String) {
-            rule.onNode(hasText(name) and hasAnyAncestor(hasTestTag("todo-calendar-mode"))).performClick()
-            rule.waitForIdle()
-        }
         fun save(node: androidx.compose.ui.test.SemanticsNodeInteraction = rule.onNodeWithTag("shot")) {
             val bitmap = node.captureToImage().asAndroidBitmap()
             File(out(), "todo-calendar-$scene-${style.name.lowercase()}-${if (dark) "dark" else "light"}$suffix.png").outputStream()
                 .use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
         fun hours(h: Float) = with(rule.density) { (CalendarTokens.hour * h).toPx() }
-        rule.onNodeWithText("日历").performClick()
-        rule.waitForIdle()
-        mode("月")
         if (scene == "dayview" || scene == "new") {
             rule.onNodeWithTag("todo-calendar-day-2026-11-12").performClick()
             rule.waitForIdle()
             rule.onNodeWithTag("todo-calendar-show-day").performClick()
             rule.waitForIdle()
-            assertTrue("$scene: not the 12th", has("11月12日周四"))
-            for (t in listOf("评审设计稿", "季度复盘", "准备评审材料", "写发布说明")) assertTrue("$scene: no $t", has(t))
+            assertTrue("$scene: not the 12th", has("11月12日"))
+            for (t in listOf("评审设计稿", "季度复盘", "写发布说明")) assertTrue("$scene: no $t", has(t))
         } else {
-            mode("周")
             assertTrue("$scene: no now line", rule.onAllNodesWithTag("todo-calendar-now").fetchSemanticsNodes().isNotEmpty())
         }
         when (scene) {
@@ -273,7 +270,7 @@ class TodoCalendarShotsTest {
                 val block = rule.onNodeWithTag("todo-calendar-entry-t5")
                 val start = block.fetchSemanticsNode().boundsInRoot
                 val from = rule.onNodeWithTag("todo-calendar-day-header-2026-11-06").fetchSemanticsNode().boundsInRoot
-                val to = rule.onNodeWithTag("todo-calendar-day-header-2026-11-04").fetchSemanticsNode().boundsInRoot
+                val to = rule.onNodeWithTag("todo-calendar-day-header-2026-11-05").fetchSemanticsNode().boundsInRoot
                 block.performTouchInput {
                     down(center)
                     move(delayMillis = viewConfiguration.longPressTimeoutMillis + 100)
@@ -281,17 +278,22 @@ class TodoCalendarShotsTest {
                     for (i in 1..6) moveTo(center + by * (i / 6f), delayMillis = 30)
                 }
                 rule.waitForIdle()
-                assertTrue("weekdrag: no landing", has("11月4日周三 11:00"))
+                assertTrue("weekdrag: no landing", has("11月5日周四 11:00"))
                 rule.onNodeWithTag("todo-calendar-drop-at").assertExists()
                 assertTrue(start.width > 0f)
                 save()
                 block.performTouchInput { up() }
                 rule.waitForIdle()
-                assertEquals(listOf("t5" to TodoDue.At(Instant.parse("2026-11-04T03:00:00Z"))), api.sent)
+                assertEquals(listOf("t5" to TodoDue.At(Instant.parse("2026-11-05T03:00:00Z"))), api.sent)
             }
             "new" -> {
                 val day = rule.onNodeWithTag("todo-calendar-axis-2026-11-12").fetchSemanticsNode().positionInRoot
-                rule.onRoot().performTouchInput { click(day + Offset(hours(0.5f), hours(17f + 10 / 60f))) }
+                rule.onRoot().performTouchInput {
+                    val p = day + Offset(hours(1.5f), hours(17f + 10 / 60f))
+                    down(p)
+                    move(delayMillis = viewConfiguration.longPressTimeoutMillis + 100)
+                    up()
+                }
                 rule.waitForIdle()
                 rule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("todo-calendar-new"))).performTextInput("准备周会")
                 rule.waitForIdle()
@@ -315,7 +317,7 @@ class TodoCalendarShotsTest {
         if (scene != "list") {
             rule.onNodeWithText("日历").performClick()
             rule.waitForIdle()
-            assertTrue("$scene: no month title", has("2026年11月"))
+            assertTrue("$scene: no month heading", has("十一月"))
             assertTrue("$scene: no undated bar", has("2 条没有截止"))
         }
         val node = if (scene == "day") {

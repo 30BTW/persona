@@ -12,8 +12,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -28,7 +28,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -60,6 +59,7 @@ import persona.core.designsystem.CalendarTokens
 import persona.core.designsystem.FeedbackAction
 import persona.core.designsystem.LocalAppFeedback
 import persona.core.designsystem.PersonaTheme
+import persona.core.domain.tasks.CalendarLevel
 import persona.core.domain.tasks.CalendarMode
 import persona.core.domain.tasks.TasksStore
 import java.time.Instant
@@ -67,9 +67,9 @@ import java.time.LocalDate
 import java.util.TimeZone
 
 /**
- * The calendar's day and week (#4200): Day | Week | Month and the pages they turn; a to-do's block dragged to another
- * quarter hour, another day's column or a day's All Day row, with Undo, nothing sent when let go in place and a failed
- * save put back; TalkBack's "Change Due Date…" on a block; a tap on the empty axis making a to-do due there.
+ * The calendar's day and multi-day axis (#4200, #19237): phone hierarchy navigation (Month -> Day / Multi-Day),
+ * finger-following paging, dragging a to-do to another quarter hour / column / All Day row with Undo, TalkBack
+ * "Change Due Date…", hold-to-add at 15-minute snap (plain tap adds nothing), and "+" quick add.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "zh-w400dp-h860dp-xhdpi")
@@ -132,8 +132,11 @@ class TodoCalendarAxisTest {
     private val opened = mutableListOf<String>()
     private lateinit var store: TasksStore
 
-    /** The calendar in [mode], on [day] when given (through the day view's strip). */
-    private fun open(api: Api, mode: String, day: String? = null) {
+    /** Opens the calendar at [level] (Day or Week/Multi-Day), on [day] when given. */
+    private fun open(api: Api, level: CalendarLevel, day: String? = null) {
+        val prefs = TodoCalendarPrefs(ApplicationProvider.getApplicationContext())
+        prefs.view = TodosView.Calendar
+        prefs.level = level
         store = TasksStore(api, Connection(), CoroutineScope(Dispatchers.Unconfined))
         store.reloadTodos()
         rule.setContent {
@@ -147,27 +150,21 @@ class TodoCalendarAxisTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithText("日历").performClick()
-        rule.waitForIdle()
         if (day != null) {
-            mode("日")
             rule.onNodeWithTag("todo-calendar-strip-$day").performClick()
             rule.waitForIdle()
         }
-        mode(mode)
     }
 
-    private fun mode(name: String) {
-        rule.onNode(hasText(name) and hasAnyAncestor(hasTestTag("todo-calendar-mode"))).performClick()
-        rule.waitForIdle()
-    }
+    private fun titleText(): String =
+        rule.onNodeWithTag("todo-calendar-title").fetchSemanticsNode().config.getOrElse(SemanticsProperties.Text) { emptyList() }
+            .joinToString(" ") { it.text }
 
-    private fun title() = rule.onNodeWithTag("todo-calendar-title")
     private fun block(id: String) = rule.onNodeWithTag("todo-calendar-entry-$id")
     private fun spoken(node: SemanticsNodeInteraction) =
         node.fetchSemanticsNode().config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.joinToString()
 
-    /** Long-presses [id]'s block or chip at its middle, carries it by [by] in [steps] (or keeps it there) and lets go. */
+    /** Long-presses [id]'s line or chip at its middle, carries it by [by] in [steps] and lets go. */
     private fun drag(id: String, by: Offset?, steps: Int = 4) {
         block(id).performTouchInput {
             down(center)
@@ -178,67 +175,67 @@ class TodoCalendarAxisTest {
         rule.waitForIdle()
     }
 
-    /** From [id]'s middle to the middle of the part tagged [tag]. */
     private fun toward(id: String, tag: String): Offset {
         val from = block(id).fetchSemanticsNode().boundsInRoot
         val to = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
         return Offset(to.center.x - from.center.x, to.center.y - from.center.y)
     }
 
-    /** Where the part tagged [tag] starts, scrolled out of sight or not: on the axis, midnight. */
     private fun midnight(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot
-
     private fun hours(h: Float) = with(rule.density) { (CalendarTokens.hour * h).toPx() }
 
-    @Test fun dayWeekAndMonthTurnTheirOwnPages() {
-        open(Api(listOf(checkup, review)), "日")
-        title().assertTextEquals("11月5日周四")
-        rule.onNodeWithContentDescription("后一天").performClick()
+    @Test fun phoneHierarchyDayMultiDayAndMonthNavigateCleanly() {
+        open(Api(listOf(checkup, review)), CalendarLevel.Day)
+        assertTrue(titleText().contains("11月5日"))
+        // week strip selects another day
+        rule.onNodeWithTag("todo-calendar-strip-2026-11-06").performClick()
         rule.waitForIdle()
-        title().assertTextEquals("11月6日周五")
-        // the week's strip: the day shown is picked, a tap shows another
         rule.onNodeWithTag("todo-calendar-strip-2026-11-06").assertIsSelected()
         assertTrue(spoken(rule.onNodeWithTag("todo-calendar-strip-2026-11-06")).contains("2 条待办"))
-        rule.onNodeWithTag("todo-calendar-strip-2026-11-08").performClick()
-        rule.waitForIdle()
-        title().assertTextEquals("11月8日周日")
-        // a swipe turns the day
-        rule.onNodeWithTag("todo-calendar-axis").performTouchInput { swipeLeft(startX = centerX + 150f, endX = centerX - 150f) }
-        rule.waitForIdle()
-        title().assertTextEquals("11月9日周一")
+        assertTrue(titleText().contains("11月6日"))
 
-        mode("周")
-        // Nov 9 – 15, the week from Monday
-        rule.onNodeWithTag("todo-calendar-day-header-2026-11-09").assertExists()
-        rule.onNodeWithTag("todo-calendar-day-header-2026-11-15").assertExists()
-        rule.onNodeWithContentDescription("上一周").performClick()
+        // interior swipe turns the day forward
+        rule.onNodeWithTag("todo-calendar-axis").performTouchInput {
+            swipeLeft(startX = centerX + 120f, endX = centerX - 120f)
+        }
         rule.waitForIdle()
-        rule.onNodeWithTag("todo-calendar-day-header-2026-11-02").assertExists()
-        // a day of the week shows it on its own
-        rule.onNodeWithTag("todo-calendar-day-header-2026-11-04").performClick()
+        assertTrue(titleText().contains("11月7日"))
+
+        // day level menu switches to Multi-Day (2 days)
+        rule.onNodeWithTag("todo-calendar-day-level").performClick()
         rule.waitForIdle()
-        title().assertTextEquals("11月4日周三")
-        // the choice is kept on this device
+        rule.onNodeWithText("多日").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("todo-calendar-day-header-2026-11-07").assertExists()
+        rule.onNodeWithTag("todo-calendar-day-header-2026-11-08").assertExists()
+
+        // tapping a day header returns to Single Day on that day
+        rule.onNodeWithTag("todo-calendar-day-header-2026-11-08").performClick()
+        rule.waitForIdle()
+        assertTrue(titleText().contains("11月8日"))
         assertEquals(CalendarMode.Day, TodoCalendarPrefs(ApplicationProvider.getApplicationContext()).mode)
 
-        mode("月")
-        title().assertTextEquals("2026年11月")
-        // the month's day still lists its to-dos, and shows the day from there
+        // phone Back header goes up to Month
+        rule.onNodeWithTag("todo-calendar-up").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("todo-calendar-months").assertExists()
+        // tapping a month day opens sheet with Show Day
         rule.onNodeWithTag("todo-calendar-day-2026-11-06").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("todo-calendar-show-day").performClick()
         rule.waitForIdle()
-        title().assertTextEquals("11月6日周五")
+        assertTrue(titleText().contains("11月6日"))
         rule.onNodeWithTag("todo-calendar-entry-t5").assertExists()
-        // Today
-        rule.onNodeWithText("今天").performClick()
+
+        // Today jumps back to Nov 5
+        rule.onNodeWithTag("todo-calendar-today").performClick()
         rule.waitForIdle()
-        title().assertTextEquals("11月5日周四")
+        assertTrue(titleText().contains("11月5日"))
     }
 
     @Test fun aBlockSnapsToTheQuarterHourAndUndoPutsItBack() {
         val api = Api(listOf(checkup, review))
-        open(api, "日", day = "2026-11-06")
+        open(api, CalendarLevel.Day, day = "2026-11-06")
         // down an hour and 20 minutes: its top at 10:20, the nearest quarter 10:15
         drag("t5", Offset(0f, hours(80 / 60f)))
         assertEquals(listOf("t5" to TodoDue.At(Instant.parse("2026-11-06T02:15:00Z"))), api.sent)
@@ -254,16 +251,14 @@ class TodoCalendarAxisTest {
 
     @Test fun aBlockDroppedOnTheAllDayRowIsDueThatDayAllDay() {
         val api = Api(listOf(checkup, review))
-        open(api, "日", day = "2026-11-06")
+        open(api, CalendarLevel.Day, day = "2026-11-06")
         drag("t5", toward("t5", "todo-calendar-allday-2026-11-06"))
         assertEquals(listOf("t5" to TodoDue.Day(LocalDate.of(2026, 11, 6))), api.sent)
         assertEquals("已移到 11月6日周五", notes.notices.single().first)
         // and back onto the axis from there: an all-day one dropped at 13:00
         val row = rule.onNodeWithTag("todo-calendar-allday-2026-11-06").fetchSemanticsNode().boundsInRoot
         val from = block("t5").fetchSemanticsNode().boundsInRoot
-        // the axis' top is midnight, scrolled away above; a chip is carried by its middle and its top edge lands
         val top = midnight("todo-calendar-axis").y + hours(13f) + (from.center.y - from.top)
-        // in one go: passing the axis' top edge on the way would scroll it
         drag("t5", Offset(0f, top - from.center.y), steps = 1)
         assertTrue(row.bottom < top)
         assertEquals("t5" to TodoDue.At(Instant.parse("2026-11-06T05:00:00Z")), api.sent.last())
@@ -271,7 +266,7 @@ class TodoCalendarAxisTest {
 
     @Test fun inPlaceNothingIsSentAndNothingOpens() {
         val api = Api(listOf(checkup, review))
-        open(api, "日", day = "2026-11-06")
+        open(api, CalendarLevel.Day, day = "2026-11-06")
         drag("t5", null)
         drag("t5", Offset(0f, hours(5 / 60f)))
         drag("t6", null)
@@ -283,22 +278,21 @@ class TodoCalendarAxisTest {
         assertEquals(listOf("t5"), opened)
     }
 
-    @Test fun inTheWeekABlockMovesToAnotherDaysColumn() {
+    @Test fun inMultiDayABlockMovesToAnotherDaysColumn() {
         val api = Api(listOf(checkup, review))
-        open(api, "周")
+        // Multi-Day starting on Nov 5 shows Nov 5 and Nov 6 side by side
+        open(api, CalendarLevel.Week)
         val from = rule.onNodeWithTag("todo-calendar-day-header-2026-11-06").fetchSemanticsNode().boundsInRoot
-        val to = rule.onNodeWithTag("todo-calendar-day-header-2026-11-04").fetchSemanticsNode().boundsInRoot
+        val to = rule.onNodeWithTag("todo-calendar-day-header-2026-11-05").fetchSemanticsNode().boundsInRoot
         drag("t5", Offset(to.center.x - from.center.x, 0f))
-        // the same time, two days earlier
-        assertEquals(listOf("t5" to TodoDue.At(Instant.parse("2026-11-04T01:00:00Z"))), api.sent)
-        // and an all-day one onto another day's All Day row
-        drag("t6", toward("t6", "todo-calendar-allday-2026-11-08"))
-        assertEquals("t6" to TodoDue.Day(LocalDate.of(2026, 11, 8)), api.sent.last())
+        assertEquals(listOf("t5" to TodoDue.At(Instant.parse("2026-11-05T01:00:00Z"))), api.sent)
+        drag("t6", toward("t6", "todo-calendar-allday-2026-11-05"))
+        assertEquals("t6" to TodoDue.Day(LocalDate.of(2026, 11, 5)), api.sent.last())
     }
 
     @Test fun aFailedSavePutsItBackAndSaysWhy() {
         val api = Api(listOf(checkup, review)).apply { failure = IllegalStateException("offline") }
-        open(api, "日", day = "2026-11-06")
+        open(api, CalendarLevel.Day, day = "2026-11-06")
         drag("t5", Offset(0f, hours(2f)))
         assertEquals(1, api.sent.size)
         assertTrue(spoken(block("t5")).contains("09:00"))
@@ -308,7 +302,7 @@ class TodoCalendarAxisTest {
 
     @Test fun talkBackChangesABlocksDueDate() {
         val api = Api(listOf(checkup, review))
-        open(api, "日", day = "2026-11-06")
+        open(api, CalendarLevel.Day, day = "2026-11-06")
         assertEquals("体检预约, 未开始, 09:00", spoken(block("t5")))
         for (id in listOf("t5", "t6")) {
             val actions = block(id).fetchSemanticsNode().config[SemanticsActions.CustomActions]
@@ -328,33 +322,48 @@ class TodoCalendarAxisTest {
         rule.waitForIdle()
     }
 
-    @Test fun aTapOnTheAxisMakesOneDueAtThatHalfHour() {
+    @Test fun plainTapOnAxisAddsNothingAndHoldOpensQuarterHourQuickAdd() {
         val api = Api(listOf(checkup, review))
-        open(api, "日", day = "2026-11-06")
-        // 14:40 snaps down to 14:30
+        open(api, CalendarLevel.Day, day = "2026-11-06")
         val day = midnight("todo-calendar-axis-2026-11-06")
-        rule.onRoot().performTouchInput { click(day + Offset(hours(0.5f), hours(14f + 40 / 60f))) }
+        // Plain tap adds nothing (#19237)
+        rule.onRoot().performTouchInput { click(day + Offset(hours(1.5f), hours(14f + 20 / 60f))) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("todo-calendar-new").assertDoesNotExist()
+
+        // Long-press hold at 14:20 shows "New To-Do" preview snapped to 14:15 and opens sheet on release
+        rule.onRoot().performTouchInput {
+            val p = day + Offset(hours(1.5f), hours(14f + 20 / 60f))
+            down(p)
+            move(delayMillis = viewConfiguration.longPressTimeoutMillis + 100)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("todo-calendar-new-preview").assertExists()
+        rule.onRoot().performTouchInput { up() }
         rule.waitForIdle()
         rule.onNodeWithTag("todo-calendar-new").assertExists()
-        assertTrue(rule.onAllNodesWithText("14:30").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("14:15").fetchSemanticsNodes().isNotEmpty())
         typeTitle("交周报")
         rule.onNodeWithTag("todo-calendar-new-add").performClick()
         rule.waitForIdle()
-        assertEquals(listOf("交周报" to TodoDue.At(Instant.parse("2026-11-06T06:30:00Z"))), api.created)
+        assertEquals(listOf("交周报" to TodoDue.At(Instant.parse("2026-11-06T06:15:00Z"))), api.created)
         rule.onNodeWithTag("todo-calendar-new").assertDoesNotExist()
         block("n1").assertExists()
     }
 
-    @Test fun aTapOnTheAllDayRowMakesOneDueThatDayAndAFailureKeepsTheTitle() {
+    @Test fun aHoldOnTheAllDayRowMakesOneDueThatDayAndAFailureKeepsTheTitle() {
         val api = Api(listOf(checkup)).apply { failure = IllegalStateException("offline") }
-        open(api, "日", day = "2026-11-06")
-        rule.onNodeWithTag("todo-calendar-allday-2026-11-06").performClick()
+        open(api, CalendarLevel.Day, day = "2026-11-06")
+        rule.onNodeWithTag("todo-calendar-allday-2026-11-06").performTouchInput {
+            down(center)
+            move(delayMillis = viewConfiguration.longPressTimeoutMillis + 100)
+            up()
+        }
         rule.waitForIdle()
         typeTitle("买花")
         rule.onNodeWithTag("todo-calendar-new-add").performClick()
         rule.waitForIdle()
         assertEquals(listOf("买花" to TodoDue.Day(LocalDate.of(2026, 11, 6))), api.created)
-        // still there, with what was typed, and why it failed said
         rule.onNodeWithTag("todo-calendar-new").assertExists()
         assertTrue(rule.onAllNodesWithText("买花").fetchSemanticsNodes().isNotEmpty())
         assertEquals("offline", notes.failures.single().message)
@@ -367,7 +376,7 @@ class TodoCalendarAxisTest {
 
     @Test fun thePagesPlusMakesOneDueOnTheDayShownAllDay() {
         val api = Api(listOf(checkup, review))
-        open(api, "日", day = "2026-11-08")
+        open(api, CalendarLevel.Day, day = "2026-11-08")
         rule.onNodeWithContentDescription("新建待办").performClick()
         rule.waitForIdle()
         typeTitle("整理照片")

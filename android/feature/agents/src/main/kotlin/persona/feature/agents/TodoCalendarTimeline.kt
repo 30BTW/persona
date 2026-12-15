@@ -4,8 +4,11 @@ import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,15 +36,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -53,7 +57,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -64,37 +67,45 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.testTag
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import persona.core.contracts.TodoDue
+import persona.core.contracts.TodoState
 import persona.core.designsystem.CalendarTokens
 import persona.core.designsystem.Haptic
 import persona.core.designsystem.JIcon
+import persona.core.designsystem.JSheet
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Tokens
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.rememberHaptics
+import persona.core.designsystem.stableAlpha
+import persona.core.domain.tasks.AxisFoldedGroup
 import persona.core.domain.tasks.AxisTarget
+import persona.core.domain.tasks.CalendarDaySheetOrder
 import persona.core.domain.tasks.CalendarEntry
-import persona.core.domain.tasks.DayFit
 import persona.core.domain.tasks.NowLabelRoom
+import persona.core.domain.tasks.allDayFit
+import persona.core.domain.tasks.axisColumn
 import persona.core.domain.tasks.axisDropTarget
-import persona.core.domain.tasks.calendarLanes
+import persona.core.domain.tasks.axisTotalHeightDp
+import persona.core.domain.tasks.clampBaseHourHeightDp
 import persona.core.domain.tasks.dropOn
 import persona.core.domain.tasks.edgeScroll
 import persona.core.domain.tasks.firstHour
-import persona.core.domain.tasks.fitDay
+import persona.core.domain.tasks.foldOverlappingTimedEntries
+import persona.core.domain.tasks.holdAddSlotTime
 import persona.core.domain.tasks.minutes
-import persona.core.domain.tasks.slotTime
+import persona.core.domain.tasks.scaledHourHeightDp
+import persona.core.domain.tasks.weekOf
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -105,43 +116,90 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// The day's and the week's time axis (#4200, docs/assistant/todos.md "Calendar"): an All Day row, then the day's hours
-// with each timed to-do a block at its moment, those that overlap side by side; the day view has its week's strip above
-// it. A block is dragged to another moment or day (its top edge snaps to the quarter hour) or onto a day's All Day row;
-// a tap on the empty axis offers a new to-do due there. iOS TodoCalendarGrids (TodoCalendarTimeline /
-// TodoCalendarWeekStrip) and TodoCalendarView (TodoQuickAddSheet); iOS doesn't drag yet, so dragging follows the
-// web, web/src/lib/todo-calendar.ts (dropOnAxis / dropOnDay).
+private const val SingleDayAllDayCap = 4
+private const val MultiDayAllDayCap = 2
+private const val FaintNowAlpha = 0.35f
 
 /**
- * The day view's week (#4200): each day's narrow name, its date (the day shown in the accent, today in the accent's
- * color) and a dot for each of its open to-dos, up to [CalendarTokens.stripDots]; a tap shows that day.
+ * The day / multi-day view's week strip (#19237): finger-following horizontal pager with system edge-back safety,
+ * today in a red disc (or red text when another day is picked), weekend figures quieter, Simplified Chinese lunar
+ * labels underneath each date, and colored open-todo dots.
  */
 @Composable
 internal fun TodoCalendarWeekStrip(
-    days: List<LocalDate>,
     anchor: LocalDate,
+    firstDay: DayOfWeek,
+    shownDays: List<LocalDate>,
     today: LocalDate,
     entries: Map<LocalDate, List<CalendarEntry>>,
     onPick: (LocalDate) -> Unit,
+    onTurnWeek: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = PersonaTheme.palette
     val locale = LocalConfiguration.current.locales[0]
+    val zone = ZoneId.systemDefault()
+    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, CalendarTokens.textScaleMaximum)
+    val hasLunar = remember(locale) { TodoCalendarLunar.dayLabel(anchor, locale, zone) != null }
+    val stripHeight = (CalendarTokens.stripMark * 1.9f + if (hasLunar) Tokens.Space.l else Tokens.Space.s) * fontScale
+
+    TodoCalendarPager(
+        enabled = true,
+        onTurn = onTurnWeek,
+        pageKey = weekOf(anchor, firstDay).first(),
+        modifier = modifier.fillMaxWidth().height(stripHeight).testTag("todo-calendar-strip"),
+    ) { weekOffset ->
+        val weekDays = remember(anchor, firstDay, weekOffset) {
+            weekOf(anchor.plusWeeks(weekOffset.toLong()), firstDay)
+        }
+        WeekStripPage(
+            days = weekDays,
+            shownDays = shownDays,
+            today = today,
+            entries = entries,
+            locale = locale,
+            zone = zone,
+            onPick = onPick,
+        )
+    }
+}
+
+@Composable
+private fun WeekStripPage(
+    days: List<LocalDate>,
+    shownDays: List<LocalDate>,
+    today: LocalDate,
+    entries: Map<LocalDate, List<CalendarEntry>>,
+    locale: Locale,
+    zone: ZoneId,
+    onPick: (LocalDate) -> Unit,
+) {
+    val palette = PersonaTheme.palette
     val res = agentResources()
-    val mark = CalendarTokens.stripMark * textScale()
-    Row(modifier.fillMaxWidth().padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs).testTag("todo-calendar-strip")) {
+    val isMulti = shownDays.size > 1
+    Row(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         for (day in days) {
-            val picked = day == anchor
+            val inShown = day in shownDays
             val open = entries[day].orEmpty().filter { !it.done }
-            val spoken = remember(day, open.size, locale) {
-                DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMMdEEEE"), locale).format(day) + ", " +
-                    res.getQuantityString(R.plurals.agents_todo_calendar_open, open.size, open.size)
+            val lunar = remember(day, locale, zone) { TodoCalendarLunar.dayLabel(day, locale, zone) }
+            val spoken = remember(day, open.size, locale, lunar) {
+                val datePart = DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMMdEEEE"), locale).format(day)
+                val openPart = res.getQuantityString(R.plurals.agents_todo_calendar_open, open.size, open.size)
+                listOfNotNull(datePart, lunar, openPart).joinToString(", ")
             }
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(Tokens.Radius.control)).clickable { onPick(day) }
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(Tokens.Radius.control))
+                    .then(if (isMulti && inShown) Modifier.background(palette.sunken) else Modifier)
+                    .clickable { onPick(day) }
                     .clearAndSetSemantics {
                         contentDescription = spoken
-                        selected = picked
+                        selected = inShown
                         role = Role.Tab
                         testTag = "todo-calendar-strip-$day"
                         onClick { onPick(day); true }
@@ -150,43 +208,33 @@ internal fun TodoCalendarWeekStrip(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
             ) {
-                Text(day.dayOfWeek.getDisplayName(TextStyle.NARROW, locale), style = PersonaTheme.type.micro, color = palette.ink3, maxLines = 1)
-                Box(
-                    Modifier.size(mark).clip(CircleShape).then(if (picked) Modifier.background(palette.accent) else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        day.dayOfMonth.toString(),
-                        style = if (picked || day == today) PersonaTheme.type.bodyStrong else PersonaTheme.type.body,
-                        color = when {
-                            picked -> palette.onAccent
-                            day == today -> palette.accent
-                            else -> palette.ink
-                        },
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                Row(Modifier.height(CalendarTokens.stripDot), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                    for (e in open.take(CalendarTokens.stripDots)) {
-                        Box(Modifier.size(CalendarTokens.stripDot).clip(CircleShape).background(palette.entryColors(e).dot))
-                    }
-                }
+                Text(
+                    text = day.dayOfWeek.getDisplayName(TextStyle.NARROW, locale),
+                    style = PersonaTheme.type.micro,
+                    color = palette.ink3,
+                    maxLines = 1,
+                )
+                CalendarDayFigure(
+                    day = day,
+                    today = day == today,
+                    picked = inShown && !isMulti,
+                    lunar = lunar,
+                )
+                CalendarEntryDots(entries = open)
             }
         }
     }
 }
 
 /**
- * [days] on one time axis: the day view's one column, or the week's seven. A row of the days on top when
- * [showsDayHeader] (a tap shows that day, [onPickDay]), then the All Day row, then the 24 hours, scrolled first to the
- * morning's to-dos and now ([firstHour]). [narrow] (a phone's week) draws the blocks as their titles alone, the hours
- * without minutes, and a day's All Day row in [CalendarTokens.allDayLines] lines.
- *
- * With [onMove], a long press picks a to-do up: carried over the axis its block's top edge snaps to the quarter hour of
- * the day under the finger, over the All Day row it would be due that day, all day; near the axis' top or bottom edge
- * it scrolls. With [onAdd], a tap on the empty axis offers a new to-do due at the half hour there, on the All Day row
- * due that day.
+ * Time axis for Single Day, phone Multi-Day (2 days), or tablet Week (7 days) (#19237):
+ * - Half-hour height single-line timed to-dos (tick circle, title, trailing overdue or actionable state),
+ *   overlapping items automatically folded into "and N more" with a sheet to expand/tick/open.
+ * - All Day row with two-column layout on Single Day, folding overflow into "N more" / "Show less".
+ * - Hold on an empty slot (tap adds nothing!) shows a finger-following 15-minute snapped "New To-Do" preview line
+ *   and opens Quick Add on release; long-press drag on an existing to-do reschedules it with Undo.
+ * - Two-finger pinch zooms hour height (40–150 dp/h, persisted per device) while scaling smoothly with fontScale.
+ * - Full bottom room below 24:00 so a 23:59 entry scrolls completely into view and stays clickable without overscroll.
  */
 @Composable
 internal fun TodoCalendarTimeline(
@@ -196,12 +244,20 @@ internal fun TodoCalendarTimeline(
     showsDayHeader: Boolean,
     today: LocalDate,
     now: Instant,
+    baseHourHeightDp: Float,
+    onBaseHourHeightChange: (Float) -> Unit,
     onOpen: (String) -> Unit,
     onPickDay: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
+    onToggleDone: ((String, Boolean) -> Unit)? = null,
     onAdd: ((CalendarSlot) -> Unit)? = null,
     onMove: ((String, TodoDue) -> Unit)? = null,
     onReschedule: ((String) -> Unit)? = null,
+    onHoldPage: ((Boolean) -> Unit)? = null,
+    refocus: Int = 0,
+    sharedScrollMinutes: Float? = null,
+    isCurrentPage: Boolean = true,
+    onScrollMinutesChange: ((Float) -> Unit)? = null,
 ) {
     val zone = ZoneId.systemDefault()
     val locale = LocalConfiguration.current.locales[0]
@@ -209,33 +265,74 @@ internal fun TodoCalendarTimeline(
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val haptics = rememberHaptics()
-    val gutter = (if (narrow) CalendarTokens.gutterNarrow else CalendarTokens.gutter) * textScale()
-    val hourPx = with(density) { CalendarTokens.hour.toPx() }
-    // a block is as long as its height on the axis
-    val blockMinutes = CalendarTokens.block / CalendarTokens.hour * 60f
+    val scope = rememberCoroutineScope()
+    val fontScale = density.fontScale.coerceIn(1f, CalendarTokens.textScaleMaximum)
+
+    var liveBaseHourDp by remember(baseHourHeightDp) { mutableFloatStateOf(clampBaseHourHeightDp(baseHourHeightDp)) }
+    var pinching by remember { mutableStateOf(false) }
+    val hourHeightDp = scaledHourHeightDp(liveBaseHourDp, fontScale)
+    val hourDp = Tokens.Size.line * hourHeightDp
+    val minLineDp = Tokens.Size.wellXS * fontScale
+    val lineHeightDp = maxOf(hourHeightDp * 0.5f, minLineDp.value)
+    val lineDp = Tokens.Size.line * lineHeightDp
+    val totalHeightDp = axisTotalHeightDp(hourHeightDp, lineHeightDp)
+    val totalAxisDp = Tokens.Size.line * totalHeightDp
+    val hourPx = with(density) { hourDp.toPx() }
+    val gutter = (if (narrow) CalendarTokens.gutterNarrow else CalendarTokens.gutter) * fontScale
+
     val allDay = remember(days, entries) { days.associateWith { d -> entries[d].orEmpty().filter { it.allDay } } }
     val timed = remember(days, entries) { days.associateWith { d -> entries[d].orEmpty().filter { !it.allDay } } }
-    val lanes = remember(timed, blockMinutes) { timed.mapValues { (_, day) -> calendarLanes(day, blockMinutes) } }
+    val overlapMinutes = (lineHeightDp / hourHeightDp) * 60f
+    val folded = remember(timed, overlapMinutes) {
+        timed.mapValues { (_, dayEntries) -> foldOverlappingTimedEntries(dayEntries, overlapMinutes) }
+    }
     val nowHere = now.atZone(zone)
-    val nowMinutes = if (nowHere.toLocalDate() == today && today in days) nowHere.toLocalTime().toSecondOfDay() / 60f else null
+    val nowMinutes = if (nowHere.toLocalDate() == today && today in days) {
+        nowHere.toLocalTime().toSecondOfDay() / 60f
+    } else null
 
     val scroll = rememberScrollState()
-    // First to the morning's to-dos and now; once more when the first timed to-dos arrive (the list loads after the page).
+    var allDayExpanded by remember(days.firstOrNull()) { mutableStateOf(false) }
+    var overlapSheet by remember { mutableStateOf<Pair<LocalDate, List<CalendarEntry>>?>(null) }
+
     val anyTimed = timed.values.any { it.isNotEmpty() }
     var aimedAtTodos by remember { mutableStateOf(false) }
     LaunchedEffect(anyTimed) {
         if (aimedAtTodos) return@LaunchedEffect
         aimedAtTodos = anyTimed
-        // a quarter of an hour above it, so the hour's label is whole under the All Day row
-        scroll.scrollTo(((firstHour(days, timed.values.flatten(), now, zone) - 0.25f) * hourPx).roundToInt().coerceAtLeast(0))
+        val targetY = if (sharedScrollMinutes != null) {
+            (sharedScrollMinutes / 60f * hourPx).roundToInt().coerceAtLeast(0)
+        } else {
+            ((firstHour(days, timed.values.flatten(), now, zone) - 0.25f) * hourPx).roundToInt().coerceAtLeast(0)
+        }
+        scroll.scrollTo(targetY)
+    }
+    LaunchedEffect(sharedScrollMinutes, isCurrentPage) {
+        if (!isCurrentPage && sharedScrollMinutes != null) {
+            val targetY = (sharedScrollMinutes / 60f * hourPx).roundToInt().coerceAtLeast(0)
+            if (abs(scroll.value - targetY) > 2) scroll.scrollTo(targetY)
+        }
+    }
+    LaunchedEffect(refocus) {
+        if (refocus > 0 && isCurrentPage) {
+            val targetY = ((firstHour(days, timed.values.flatten(), now, zone) - 0.25f) * hourPx).roundToInt().coerceAtLeast(0)
+            scroll.animateScrollTo(targetY)
+        }
+    }
+    val currentOnScrollMinutes by rememberUpdatedState(onScrollMinutesChange)
+    LaunchedEffect(scroll, hourPx, isCurrentPage) {
+        if (!isCurrentPage || hourPx <= 0f) return@LaunchedEffect
+        snapshotFlow { scroll.value to scroll.isScrollInProgress }.collect { (y, draggingScroll) ->
+            if (draggingScroll) currentOnScrollMinutes?.invoke(y / hourPx * 60f)
+        }
     }
 
     var drag by remember { mutableStateOf<CalendarDrag?>(null) }
+    var makingFinger by remember { mutableStateOf<Offset?>(null) }
     val viewport = remember { Placed() }
     val axisArea = remember { Placed() }
     val scrollBox = remember { Placed() }
-    // Where the carried to-do would land: the day under the finger, on its All Day row above the axis, else where its
-    // block's top edge is on the axis (the scrolled-away part counted).
+
     val targetOf = { d: CalendarDrag ->
         val page = viewport.coordinates
         val axis = axisArea.coordinates
@@ -244,27 +341,59 @@ internal fun TodoCalendarTimeline(
         else {
             val boxTop = page.localPositionOf(box, Offset.Zero).y
             val left = page.localPositionOf(axis, Offset.Zero).x
-            axisDropTarget(d.finger.x - left, axis.size.width.toFloat(), days, rtl, onAllDay = d.finger.y < boxTop,
-                blockTop = d.finger.y - boxTop + scroll.value - d.grab.y, hourHeight = hourPx)
+            axisDropTarget(
+                x = d.finger.x - left,
+                width = axis.size.width.toFloat(),
+                days = days,
+                rtl = rtl,
+                onAllDay = d.finger.y < boxTop,
+                blockTop = d.finger.y - boxTop + scroll.value - d.grab.y,
+                hourHeight = hourPx,
+            )
         }
     }
+    val makingSlotOf = { finger: Offset ->
+        val page = viewport.coordinates
+        val axis = axisArea.coordinates
+        val box = scrollBox.coordinates
+        if (page == null || axis == null || box == null || !page.isAttached || !axis.isAttached || !box.isAttached || finger.y < 0f) null
+        else {
+            val boxTop = page.localPositionOf(box, Offset.Zero).y
+            val left = page.localPositionOf(axis, Offset.Zero).x
+            val colIdx = axisColumn(finger.x - left, axis.size.width.toFloat(), days.size, rtl)
+            val day = colIdx?.let(days::getOrNull)
+            if (day == null) null
+            else if (finger.y < boxTop) CalendarSlot(day, null)
+            else {
+                val mins = (finger.y - boxTop + scroll.value) / hourPx * 60f
+                CalendarSlot(day, holdAddSlotTime(mins))
+            }
+        }
+    }
+
     val target by remember(drag, days, rtl, hourPx) { derivedStateOf { drag?.let(targetOf) } }
+    val makingSlot by remember(makingFinger, days, rtl, hourPx) { derivedStateOf { makingFinger?.let(makingSlotOf) } }
+
     LaunchedEffect(drag) {
         if (drag == null) return@LaunchedEffect
-        // a tick at each new place, as the month's at each new day
         snapshotFlow { target }.drop(1).collect { if (it != null) haptics(Haptic.Selection) }
     }
-    LaunchedEffect(drag) {
-        val d = drag ?: return@LaunchedEffect
+    LaunchedEffect(makingFinger != null) {
+        if (makingFinger == null) return@LaunchedEffect
+        snapshotFlow { makingSlot }.drop(1).collect { if (it != null) haptics(Haptic.Selection) }
+    }
+    val activeEdgeFinger = drag?.finger ?: makingFinger
+    LaunchedEffect(drag != null || makingFinger != null) {
+        if (drag == null && makingFinger == null) return@LaunchedEffect
         val edge = with(density) { CalendarTokens.dragEdge.toPx() }
         val by = with(density) { CalendarTokens.dragScroll.toPx() }
         snapshotFlow {
+            val finger = drag?.finger ?: makingFinger
             val page = viewport.coordinates
             val box = scrollBox.coordinates
-            if (page == null || box == null || !page.isAttached || !box.isAttached) 0
+            if (finger == null || page == null || box == null || !page.isAttached || !box.isAttached) 0
             else {
-                // over the axis only: above it is the All Day row, a place to drop on
-                val y = d.finger.y - page.localPositionOf(box, Offset.Zero).y
+                val y = finger.y - page.localPositionOf(box, Offset.Zero).y
                 if (y < 0f) 0 else edgeScroll(y, box.size.height.toFloat(), edge)
             }
         }.collectLatest { way ->
@@ -274,189 +403,463 @@ internal fun TodoCalendarTimeline(
             }
         }
     }
+
     val moves = onMove?.let { move ->
         EntryMoves(
             lift = { entry, chip, at ->
                 viewport.coordinates?.takeIf { it.isAttached && chip.isAttached }?.let { page ->
+                    makingFinger = null
                     drag = CalendarDrag(entry, at, chip.size, page.localPositionOf(chip, at))
+                    onHoldPage?.invoke(true)
                     haptics(Haptic.Tap)
                 }
             },
             carry = { chip, at ->
                 val d = drag
                 val page = viewport.coordinates
-                if (d != null && page != null && page.isAttached && chip.isAttached) d.finger = page.localPositionOf(chip, at)
+                if (d != null && page != null && page.isAttached && chip.isAttached) {
+                    d.finger = page.localPositionOf(chip, at)
+                }
             },
             drop = {
                 val d = drag
                 drag = null
+                onHoldPage?.invoke(false)
                 val landing = d?.let(targetOf)
                 if (d != null && landing != null) move(d.entry.todoId, d.entry.dropOn(landing, zone))
             },
-            cancel = { drag = null },
+            cancel = {
+                drag = null
+                onHoldPage?.invoke(false)
+            },
         )
     }
     val lifted = drag?.entry?.todoId
+    val gutterAccentTime = (target as? AxisTarget.At)?.time ?: makingSlot?.time
+    val currentOnBaseHourChange by rememberUpdatedState(onBaseHourHeightChange)
+    val currentOnHoldPage by rememberUpdatedState(onHoldPage)
+    val currentOnAdd by rememberUpdatedState(onAdd)
 
     Box(modifier.fillMaxSize().onGloballyPositioned { viewport.coordinates = it }) {
         Column(Modifier.fillMaxSize()) {
-            if (showsDayHeader) DayHeader(days, today, narrow, gutter, locale, onPickDay)
+            if (showsDayHeader) DayHeader(days, today, narrow, gutter, locale, zone, onPickDay)
             AllDayRow(
                 days = days,
                 allDay = allDay,
                 narrow = narrow,
                 gutter = gutter,
+                expanded = allDayExpanded,
+                onToggleExpanded = { allDayExpanded = !allDayExpanded },
                 target = target as? AxisTarget.AllDay,
+                makingDay = makingSlot?.takeIf { it.time == null }?.day,
                 lifted = lifted,
                 moves = moves,
                 onOpen = onOpen,
+                onToggleDone = onToggleDone,
                 onReschedule = onReschedule,
-                onPickDay = onPickDay,
-                onAdd = onAdd,
-            )
-            Box(Modifier.fillMaxWidth().height(Tokens.Size.line).background(palette.line))
-            Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { scrollBox.coordinates = it }.verticalScroll(scroll)) {
-                Column(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().height(CalendarTokens.hour * 24)) {
-                        HourGutter(gutter, narrow, locale, nowMinutes)
-                        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { axisArea.coordinates = it }.testTag("todo-calendar-axis")) {
-                            val line = palette.line
-                            val columns = days.size
-                            Box(Modifier.fillMaxSize().drawBehind {
-                                for (h in 1 until 24) drawLine(line, Offset(0f, h * hourPx), Offset(size.width, h * hourPx), Stroke.HairlineWidth)
-                                for (i in 1 until columns) {
-                                    val x = i * size.width / columns
-                                    drawLine(line, Offset(x, 0f), Offset(x, size.height), Stroke.HairlineWidth)
-                                }
-                            })
-                            val column = maxWidth / columns
-                            val inset = Tokens.Space.xxs
-                            if (onAdd != null) {
-                                for ((i, day) in days.withIndex()) {
-                                    Box(
-                                        Modifier.offset(x = column * i).width(column).fillMaxHeight()
-                                            .pointerInput(day) { detectTapGestures { at -> onAdd(CalendarSlot(day, slotTime(at.y / hourPx * 60))) } }
-                                            .testTag("todo-calendar-axis-$day"),
-                                    )
-                                }
-                            }
-                            (target as? AxisTarget.At)?.let { t ->
-                                val i = days.indexOf(t.day)
-                                if (i >= 0) {
-                                    val ring = RoundedCornerShape(Tokens.Radius.badge)
-                                    Box(
-                                        Modifier.offset(x = column * i + inset, y = CalendarTokens.hour * (t.time.toSecondOfDay() / 3600f))
-                                            .size(column - inset * 2, CalendarTokens.block - inset)
-                                            .background(palette.accentSoft, ring).border(CalendarTokens.dropRing, palette.accent, ring)
-                                            .testTag("todo-calendar-drop-at"),
-                                    )
-                                }
-                            }
-                            for ((i, day) in days.withIndex()) {
-                                for (p in lanes[day].orEmpty()) key(p.entry.todoId) {
-                                    val lane = (column - inset) / p.lanes
-                                    val id = p.entry.todoId
-                                    AxisBlock(
-                                        entry = p.entry,
-                                        narrow = narrow,
-                                        lifted = id == lifted,
-                                        moves = moves,
-                                        onOpen = { onOpen(id) },
-                                        onReschedule = onReschedule?.let { { it(id) } },
-                                        modifier = Modifier
-                                            .offset(x = column * i + inset + lane * p.lane, y = CalendarTokens.hour * (p.entry.minutes / 60f))
-                                            .size(lane - inset, CalendarTokens.block - inset),
-                                    )
-                                }
-                            }
-                            if (nowMinutes != null) {
-                                val i = days.indexOf(today)
-                                val y = CalendarTokens.hour * (nowMinutes / 60f)
-                                Box(
-                                    Modifier.offset(x = column * i, y = y - Tokens.Size.lineMedium / 2).width(column).height(Tokens.Size.lineMedium)
-                                        .background(palette.danger.dot).testTag("todo-calendar-now"),
-                                )
-                                Box(
-                                    Modifier.offset(x = column * i - CalendarTokens.nowDot / 2, y = y - CalendarTokens.nowDot / 2)
-                                        .size(CalendarTokens.nowDot).clip(CircleShape).background(palette.danger.dot),
-                                )
+                onHoldStart = onAdd?.let {
+                    { coords, at ->
+                        if (drag == null) {
+                            viewport.coordinates?.takeIf { it.isAttached && coords.isAttached }?.let { page ->
+                                makingFinger = page.localPositionOf(coords, at)
+                                onHoldPage?.invoke(true)
+                                haptics(Haptic.Tap)
                             }
                         }
                     }
-                    // room under midnight for a block due at 23:45
-                    Spacer(Modifier.height(CalendarTokens.block - CalendarTokens.hour / 4))
-                }
+                },
+                onHoldMove = { coords, at ->
+                    val page = viewport.coordinates
+                    if (makingFinger != null && page != null && page.isAttached && coords.isAttached) {
+                        makingFinger = page.localPositionOf(coords, at)
+                    }
+                },
+                onHoldEnd = {
+                    val slot = makingFinger?.let(makingSlotOf)
+                    makingFinger = null
+                    onHoldPage?.invoke(false)
+                    if (slot != null) currentOnAdd?.invoke(slot)
+                },
+                onHoldCancel = {
+                    makingFinger = null
+                    onHoldPage?.invoke(false)
+                },
+            )
+            Box(Modifier.fillMaxWidth().height(Tokens.Size.line).background(palette.line))
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { scrollBox.coordinates = it }
+                    .pointerInput(fontScale) {
+                        // Two-finger pinch-to-zoom on hour height (40–150 dp/h), keeping centroid time anchored.
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var pinchActive = false
+                            var anchorMinutes = 0f
+                            var anchorY = 0f
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.count { it.pressed }
+                                if (pressed == 0) break
+                                if (pressed >= 2) {
+                                    val zoom = event.calculateZoom()
+                                    val centroid = event.calculateCentroid(useCurrent = true)
+                                    if (!pinchActive) {
+                                        pinchActive = true
+                                        pinching = true
+                                        currentOnHoldPage?.invoke(true)
+                                        val curHourPx = with(density) { (Tokens.Size.line * scaledHourHeightDp(liveBaseHourDp, fontScale)).toPx() }
+                                        anchorY = centroid.y
+                                        anchorMinutes = ((scroll.value + anchorY) / curHourPx * 60f).coerceIn(0f, 24f * 60f)
+                                    }
+                                    if (zoom.isFinite() && zoom > 0f && abs(zoom - 1f) > 0.002f) {
+                                        liveBaseHourDp = clampBaseHourHeightDp(liveBaseHourDp * zoom)
+                                        val nextHourPx = with(density) { (Tokens.Size.line * scaledHourHeightDp(liveBaseHourDp, fontScale)).toPx() }
+                                        val nextScroll = (anchorMinutes / 60f * nextHourPx - anchorY).roundToInt().coerceAtLeast(0)
+                                        scope.launch { scroll.scrollTo(nextScroll) }
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (pinchActive) {
+                                    break
+                                }
+                            }
+                            if (pinchActive) {
+                                pinching = false
+                                currentOnHoldPage?.invoke(false)
+                                currentOnBaseHourChange(liveBaseHourDp)
+                            }
+                        }
+                    }
+                    .verticalScroll(scroll, enabled = !pinching),
+            ) {
+                TimelineAxisGrid(
+                    days = days,
+                    today = today,
+                    locale = locale,
+                    narrow = narrow,
+                    gutter = gutter,
+                    hourDp = hourDp,
+                    hourPx = hourPx,
+                    lineDp = lineDp,
+                    totalAxisDp = totalAxisDp,
+                    nowMinutes = nowMinutes,
+                    gutterAccentTime = gutterAccentTime,
+                    folded = folded,
+                    targetAt = target as? AxisTarget.At,
+                    makingSlot = makingSlot,
+                    lifted = lifted,
+                    moves = moves,
+                    viewport = viewport,
+                    axisArea = axisArea,
+                    canAdd = onAdd != null,
+                    onMakingStart = { finger ->
+                        makingFinger = finger
+                        currentOnHoldPage?.invoke(true)
+                        haptics(Haptic.Tap)
+                    },
+                    onMakingMove = { finger -> makingFinger = finger },
+                    onMakingEnd = {
+                        val slot = makingFinger?.let(makingSlotOf)
+                        makingFinger = null
+                        currentOnHoldPage?.invoke(false)
+                        if (slot != null) currentOnAdd?.invoke(slot)
+                    },
+                    onMakingCancel = {
+                        makingFinger = null
+                        currentOnHoldPage?.invoke(false)
+                    },
+                    onQuickAddAction = { slot -> currentOnAdd?.invoke(slot) },
+                    onToggleDone = onToggleDone,
+                    onOpen = onOpen,
+                    onExpandOverlap = { day, groupEntries -> overlapSheet = day to groupEntries },
+                    onReschedule = onReschedule,
+                )
             }
         }
         drag?.let { d -> CalendarDragGhost(d, target?.let { dueWords(d.entry.dropOn(it, zone), locale, zone, now) }) }
     }
+
+    overlapSheet?.let { (day, entriesInGroup) ->
+        TodoCalendarOverlapSheet(
+            day = day,
+            entries = entriesInGroup,
+            locale = locale,
+            onDismiss = { overlapSheet = null },
+            onOpen = { id ->
+                overlapSheet = null
+                onOpen(id)
+            },
+            onToggleDone = onToggleDone,
+            onReschedule = onReschedule?.let { r -> { id -> overlapSheet = null; r(id) } },
+        )
+    }
 }
 
-/** How much the hours' column and the dates' circles grow with the text: as it does, up to [CalendarTokens.textScaleMaximum]. */
 @Composable
-private fun textScale(): Float = LocalDensity.current.fontScale.coerceIn(1f, CalendarTokens.textScaleMaximum)
-
-/** The week's days over their columns: the name and the date, today's in the accent; a tap shows that day. */
-@Composable
-private fun DayHeader(days: List<LocalDate>, today: LocalDate, narrow: Boolean, gutter: Dp, locale: Locale, onPick: (LocalDate) -> Unit) {
+private fun TimelineAxisGrid(
+    days: List<LocalDate>,
+    today: LocalDate,
+    locale: Locale,
+    narrow: Boolean,
+    gutter: Dp,
+    hourDp: Dp,
+    hourPx: Float,
+    lineDp: Dp,
+    totalAxisDp: Dp,
+    nowMinutes: Float?,
+    gutterAccentTime: LocalTime?,
+    folded: Map<LocalDate, List<AxisFoldedGroup>>,
+    targetAt: AxisTarget.At?,
+    makingSlot: CalendarSlot?,
+    lifted: String?,
+    moves: EntryMoves?,
+    viewport: Placed,
+    axisArea: Placed,
+    canAdd: Boolean,
+    onMakingStart: (Offset) -> Unit,
+    onMakingMove: (Offset) -> Unit,
+    onMakingEnd: () -> Unit,
+    onMakingCancel: () -> Unit,
+    onQuickAddAction: (CalendarSlot) -> Unit,
+    onToggleDone: ((String, Boolean) -> Unit)?,
+    onOpen: (String) -> Unit,
+    onExpandOverlap: (LocalDate, List<CalendarEntry>) -> Unit,
+    onReschedule: ((String) -> Unit)?,
+) {
     val palette = PersonaTheme.palette
-    val mark = Tokens.Size.wellXS * textScale()
-    Row(Modifier.fillMaxWidth().padding(vertical = Tokens.Space.xxs), verticalAlignment = Alignment.CenterVertically) {
+    val currentMakingStart by rememberUpdatedState(onMakingStart)
+    val currentMakingMove by rememberUpdatedState(onMakingMove)
+    val currentMakingEnd by rememberUpdatedState(onMakingEnd)
+    val currentMakingCancel by rememberUpdatedState(onMakingCancel)
+    val currentQuickAdd by rememberUpdatedState(onQuickAddAction)
+
+    Row(Modifier.fillMaxWidth().height(totalAxisDp)) {
+        HourGutter(
+            width = gutter,
+            hourDp = hourDp,
+            narrow = narrow,
+            locale = locale,
+            nowMinutes = nowMinutes,
+            accentTime = gutterAccentTime,
+        )
+        BoxWithConstraints(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .onGloballyPositioned { axisArea.coordinates = it }
+                .testTag("todo-calendar-axis"),
+        ) {
+            val line = palette.line
+            val columns = days.size
+            Box(
+                Modifier.fillMaxSize().drawBehind {
+                    for (h in 1..24) {
+                        drawLine(line, Offset(0f, h * hourPx), Offset(size.width, h * hourPx), Stroke.HairlineWidth)
+                    }
+                    for (i in 1 until columns) {
+                        val x = i * size.width / columns
+                        drawLine(line, Offset(x, 0f), Offset(x, size.height), Stroke.HairlineWidth)
+                    }
+                },
+            )
+            val column = maxWidth / columns
+            val inset = Tokens.Space.xxs
+            if (canAdd) {
+                val res = agentResources()
+                for ((i, day) in days.withIndex()) {
+                    val colPlaced = remember(day) { Placed() }
+                    val morningLabel = remember(locale) {
+                        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "HHmm"), locale)
+                            .format(LocalTime.of(9, 0))
+                    }
+                    val addActionLabel = res.getString(R.string.agents_todo_calendar_add_at_hour, morningLabel)
+                    Box(
+                        Modifier
+                            .offset(x = column * i)
+                            .width(column)
+                            .fillMaxHeight()
+                            .onGloballyPositioned { colPlaced.coordinates = it }
+                            .pointerInput(day) {
+                                // Hold empty time slot to create; a plain tap adds nothing (#19237).
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { at ->
+                                        val page = viewport.coordinates
+                                        val col = colPlaced.coordinates
+                                        if (page != null && col != null && page.isAttached && col.isAttached) {
+                                            currentMakingStart(page.localPositionOf(col, at))
+                                        }
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        val page = viewport.coordinates
+                                        val col = colPlaced.coordinates
+                                        if (page != null && col != null && page.isAttached && col.isAttached) {
+                                            currentMakingMove(page.localPositionOf(col, change.position))
+                                        }
+                                    },
+                                    onDragEnd = { currentMakingEnd() },
+                                    onDragCancel = { currentMakingCancel() },
+                                )
+                            }
+                            .clearAndSetSemantics {
+                                testTag = "todo-calendar-axis-$day"
+                                customActions = listOf(
+                                    CustomAccessibilityAction(addActionLabel) {
+                                        currentQuickAdd(CalendarSlot(day, LocalTime.of(9, 0)))
+                                        true
+                                    },
+                                )
+                            },
+                    )
+                }
+            }
+            targetAt?.let { t ->
+                val i = days.indexOf(t.day)
+                if (i >= 0) {
+                    val ring = RoundedCornerShape(Tokens.Radius.badge)
+                    Box(
+                        Modifier
+                            .offset(x = column * i + inset, y = hourDp * (t.time.toSecondOfDay() / 3600f))
+                            .size(column - inset * 2, lineDp)
+                            .background(palette.accentSoft, ring)
+                            .border(CalendarTokens.dropRing, palette.accent, ring)
+                            .testTag("todo-calendar-drop-at"),
+                    )
+                }
+            }
+            makingSlot?.takeIf { it.time != null }?.let { slot ->
+                val i = days.indexOf(slot.day)
+                if (i >= 0) {
+                    NewTodoPreviewLine(
+                        narrow = narrow,
+                        modifier = Modifier
+                            .offset(x = column * i + inset, y = hourDp * (slot.time!!.toSecondOfDay() / 3600f))
+                            .size(column - inset * 2, lineDp),
+                    )
+                }
+            }
+            for ((i, day) in days.withIndex()) {
+                for (group in folded[day].orEmpty()) {
+                    key(group.primary.todoId) {
+                        val id = group.primary.todoId
+                        AxisTimedLine(
+                            group = group,
+                            narrow = narrow,
+                            lifted = id == lifted,
+                            moves = moves,
+                            onToggleDone = onToggleDone?.let { toggle -> { toggle(id, !group.primary.done) } },
+                            onOpen = { onOpen(id) },
+                            onExpandOverlap = { onExpandOverlap(day, group.entries) },
+                            onReschedule = onReschedule?.let { { it(id) } },
+                            modifier = Modifier
+                                .offset(x = column * i + inset, y = hourDp * (group.primary.minutes / 60f))
+                                .size(column - inset * 2, lineDp),
+                        )
+                    }
+                }
+            }
+            if (nowMinutes != null) {
+                val y = hourDp * (nowMinutes / 60f)
+                if (days.size > 1) {
+                    Box(
+                        Modifier
+                            .offset(y = y - Tokens.Size.lineMedium / 2)
+                            .fillMaxWidth()
+                            .height(Tokens.Size.lineMedium)
+                            .stableAlpha(FaintNowAlpha)
+                            .background(palette.danger.dot),
+                    )
+                }
+                val i = days.indexOf(today)
+                if (i >= 0) {
+                    Box(
+                        Modifier
+                            .offset(x = column * i, y = y - Tokens.Size.lineMedium / 2)
+                            .width(column)
+                            .height(Tokens.Size.lineMedium)
+                            .background(palette.danger.dot)
+                            .testTag("todo-calendar-now"),
+                    )
+                    Box(
+                        Modifier
+                            .offset(x = column * i - CalendarTokens.nowDot / 2, y = y - CalendarTokens.nowDot / 2)
+                            .size(CalendarTokens.nowDot)
+                            .clip(CircleShape)
+                            .background(palette.danger.dot),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayHeader(
+    days: List<LocalDate>,
+    today: LocalDate,
+    narrow: Boolean,
+    gutter: Dp,
+    locale: Locale,
+    zone: ZoneId,
+    onPick: (LocalDate) -> Unit,
+) {
+    val palette = PersonaTheme.palette
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = Tokens.Space.xxs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Spacer(Modifier.width(gutter))
         for (day in days) {
             val isToday = day == today
-            val spoken = remember(day, locale) { DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMMdEEEE"), locale).format(day) }
-            val name = day.dayOfWeek.getDisplayName(if (narrow) TextStyle.NARROW else TextStyle.SHORT, locale)
-            val date = @Composable {
-                Box(
-                    Modifier.size(mark).clip(CircleShape).then(if (isToday) Modifier.background(palette.accent) else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(day.dayOfMonth.toString(), style = PersonaTheme.type.labelSmall, color = if (isToday) palette.onAccent else palette.ink, maxLines = 1, softWrap = false)
-                }
+            val lunar = remember(day, locale, zone) { TodoCalendarLunar.dayLabel(day, locale, zone) }
+            val spoken = remember(day, locale, lunar) {
+                val datePart = DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMMdEEEE"), locale).format(day)
+                listOfNotNull(datePart, lunar).joinToString(", ")
             }
-            val cell = Modifier.weight(1f).clip(RoundedCornerShape(Tokens.Radius.control)).clickable { onPick(day) }
+            val name = day.dayOfWeek.getDisplayName(if (narrow) TextStyle.NARROW else TextStyle.SHORT, locale)
+            val cell = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(Tokens.Radius.control))
+                .clickable { onPick(day) }
                 .clearAndSetSemantics {
                     contentDescription = spoken
                     role = Role.Button
                     testTag = "todo-calendar-day-header-$day"
                     onClick { onPick(day); true }
                 }
-            if (narrow) {
-                Column(cell, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(name, style = PersonaTheme.type.micro, color = palette.ink3, maxLines = 1)
-                    date()
-                }
-            } else {
-                Row(cell, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs, Alignment.CenterHorizontally)) {
-                    Text(name, style = PersonaTheme.type.caption, color = palette.ink2, maxLines = 1)
-                    date()
-                }
+                .padding(vertical = Tokens.Space.xxs)
+            Column(cell, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+                Text(name, style = PersonaTheme.type.micro, color = palette.ink3, maxLines = 1)
+                CalendarDayFigure(day = day, today = isToday, picked = isToday, lunar = lunar)
             }
         }
     }
 }
 
-/**
- * The days' all-day to-dos over their columns, "All day" in the hours' column: each a chip that opens it (a button
- * of its own for TalkBack, with "Change Due Date…"); a tap on a day's empty part offers a new to-do due that day.
- */
 @Composable
 private fun AllDayRow(
     days: List<LocalDate>,
     allDay: Map<LocalDate, List<CalendarEntry>>,
     narrow: Boolean,
     gutter: Dp,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     target: AxisTarget.AllDay?,
+    makingDay: LocalDate?,
     lifted: String?,
     moves: EntryMoves?,
     onOpen: (String) -> Unit,
+    onToggleDone: ((String, Boolean) -> Unit)?,
     onReschedule: ((String) -> Unit)?,
-    onPickDay: (LocalDate) -> Unit,
-    onAdd: ((CalendarSlot) -> Unit)?,
+    onHoldStart: ((androidx.compose.ui.layout.LayoutCoordinates, Offset) -> Unit)?,
+    onHoldMove: (androidx.compose.ui.layout.LayoutCoordinates, Offset) -> Unit,
+    onHoldEnd: () -> Unit,
+    onHoldCancel: () -> Unit,
 ) {
     val palette = PersonaTheme.palette
     val line = palette.line
+    val isSingleDay = days.size == 1
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Text(
             stringResource(R.string.agents_todo_calendar_all_day),
@@ -469,56 +872,259 @@ private fun AllDayRow(
         for (day in days) {
             val ring = RoundedCornerShape(CalendarTokens.chipRadius)
             val all = allDay[day].orEmpty()
-            val fit = if (narrow) fitDay(all, CalendarTokens.allDayLines) else DayFit(all, 0)
+            val cap = if (isSingleDay) SingleDayAllDayCap else MultiDayAllDayCap
+            val fit = allDayFit(all, maxVisible = cap, expanded = expanded)
+            val cellPlaced = remember(day) { Placed() }
+            val currentHoldStart by rememberUpdatedState(onHoldStart)
+            val currentHoldMove by rememberUpdatedState(onHoldMove)
+            val currentHoldEnd by rememberUpdatedState(onHoldEnd)
+            val currentHoldCancel by rememberUpdatedState(onHoldCancel)
+            val highlighted = target?.day == day || makingDay == day
+
             Column(
-                Modifier.weight(1f).fillMaxHeight().heightIn(min = CalendarTokens.allDayRow)
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .heightIn(min = CalendarTokens.allDayRow)
+                    .onGloballyPositioned { cellPlaced.coordinates = it }
                     .drawBehind {
                         val x = if (layoutDirection == LayoutDirection.Rtl) size.width else 0f
                         drawLine(line, Offset(x, 0f), Offset(x, size.height), Stroke.HairlineWidth)
                     }
-                    .then(if (target?.day == day) Modifier.background(palette.accentSoft, ring).border(CalendarTokens.dropRing, palette.accent, ring) else Modifier)
-                    .then(if (onAdd == null) Modifier else Modifier.pointerInput(day) { detectTapGestures { onAdd(CalendarSlot(day, null)) } })
+                    .then(
+                        if (highlighted) Modifier.background(palette.accentSoft, ring).border(CalendarTokens.dropRing, palette.accent, ring)
+                        else Modifier,
+                    )
+                    .then(
+                        if (onHoldStart == null) Modifier
+                        else Modifier.pointerInput(day) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { at -> cellPlaced.coordinates?.let { currentHoldStart?.invoke(it, at) } },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    cellPlaced.coordinates?.let { currentHoldMove(it, change.position) }
+                                },
+                                onDragEnd = { currentHoldEnd() },
+                                onDragCancel = { currentHoldCancel() },
+                            )
+                        },
+                    )
                     .testTag("todo-calendar-allday-$day")
                     .padding(Tokens.Space.xxs),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
             ) {
-                for (e in fit.shown) key(e.todoId) {
-                    EntryChip(e, lifted = e.todoId == lifted, moves = moves, onOpen = { onOpen(e.todoId) },
-                        onReschedule = onReschedule?.let { { it(e.todoId) } })
+                if (makingDay == day) {
+                    NewTodoPreviewLine(narrow = narrow, modifier = Modifier.fillMaxWidth().height(Tokens.Size.iconS))
+                }
+                if (isSingleDay && fit.shown.size >= 2) {
+                    // Two-column All Day grid on Single Day (#19237).
+                    val rows = fit.shown.chunked(2)
+                    for (pair in rows) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+                            for (e in pair) {
+                                key(e.todoId) {
+                                    AllDayEntryItem(
+                                        entry = e,
+                                        lifted = e.todoId == lifted,
+                                        moves = moves,
+                                        onToggleDone = onToggleDone?.let { t -> { t(e.todoId, !e.done) } },
+                                        onOpen = { onOpen(e.todoId) },
+                                        onReschedule = onReschedule?.let { { it(e.todoId) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    for (e in fit.shown) {
+                        key(e.todoId) {
+                            AllDayEntryItem(
+                                entry = e,
+                                lifted = e.todoId == lifted,
+                                moves = moves,
+                                onToggleDone = if (isSingleDay) onToggleDone?.let { t -> { t(e.todoId, !e.done) } } else null,
+                                onOpen = { onOpen(e.todoId) },
+                                onReschedule = onReschedule?.let { { it(e.todoId) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
                 if (fit.more > 0) {
-                    Text(stringResource(R.string.agents_todo_calendar_more, fit.more), style = PersonaTheme.type.micro, color = palette.ink3,
-                        maxLines = 1, modifier = Modifier.clickable { onPickDay(day) }.padding(start = Tokens.Space.xxs))
+                    val overdueHidden = all.drop(fit.shown.size).any { it.overdue && !it.done }
+                    Text(
+                        text = stringResource(R.string.agents_todo_calendar_n_more, fit.more),
+                        style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.Medium),
+                        color = if (overdueHidden) palette.danger.text else palette.accent,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (overdueHidden) palette.danger.tint else palette.accentSoft)
+                            .clickable(onClick = onToggleExpanded)
+                            .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs)
+                            .testTag("todo-calendar-allday-more-$day"),
+                    )
+                } else if (expanded && all.size > cap) {
+                    Text(
+                        text = stringResource(R.string.agents_todo_calendar_show_less),
+                        style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.Medium),
+                        color = palette.accent,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clickable(onClick = onToggleExpanded)
+                            .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs)
+                            .testTag("todo-calendar-allday-less-$day"),
+                    )
                 }
             }
         }
     }
 }
 
-/**
- * The hours down the axis' side, each centered on its line; while today is shown, the moment in red on the now line,
- * the hours within [NowLabelRoom] minutes of it giving way.
- */
 @Composable
-private fun HourGutter(width: Dp, narrow: Boolean, locale: Locale, nowMinutes: Float?) {
+private fun AllDayEntryItem(
+    entry: CalendarEntry,
+    lifted: Boolean,
+    moves: EntryMoves?,
+    onToggleDone: (() -> Unit)?,
+    onOpen: () -> Unit,
+    onReschedule: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    if (onToggleDone == null) {
+        EntryChip(
+            entry = entry,
+            modifier = modifier,
+            lifted = lifted,
+            moves = moves,
+            onOpen = onOpen,
+            onReschedule = onReschedule,
+        )
+        return
+    }
     val palette = PersonaTheme.palette
-    val hourFormat = remember(locale, narrow) { DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (narrow) "H" else "HHmm"), locale) }
-    val nowFormat = remember(locale) { DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "HHmm"), locale) }
-    val hours = (1 until 24).filter { h -> nowMinutes == null || abs(h * 60 - nowMinutes) >= NowLabelRoom }
+    val placed = remember { Placed() }
+    val current by rememberUpdatedState(entry)
+    val handler by rememberUpdatedState(moves)
+    val spoken = entrySpoken(entry)
+    val changeDue = stringResource(R.string.agents_todo_calendar_change_due_action)
+    val strike = if (entry.done) TextDecoration.LineThrough else null
+
+    Row(
+        modifier
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(CalendarTokens.chipRadius))
+            .background(palette.sunken)
+            .stableAlpha(
+                when {
+                    lifted -> CalendarTokens.liftedFade
+                    entry.done -> CalendarTokens.doneFade
+                    else -> 1f
+                },
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(CalendarTokens.edge).fillMaxHeight().background(palette.entryColors(entry).dot))
+        CalendarTickButton(entry = entry, onToggle = onToggleDone, compact = true, modifier = Modifier.padding(start = Tokens.Space.xxs))
+        Row(
+            Modifier
+                .weight(1f)
+                .clickable(onClick = onOpen)
+                .clearAndSetSemantics {
+                    contentDescription = spoken
+                    role = Role.Button
+                    testTag = "todo-calendar-entry-${entry.todoId}"
+                    onClick { onOpen(); true }
+                    if (onReschedule != null) customActions = listOf(CustomAccessibilityAction(changeDue) { onReschedule(); true })
+                }
+                .then(
+                    if (moves == null) Modifier
+                    else Modifier
+                        .onGloballyPositioned { placed.coordinates = it }
+                        .pointerInput(entry.todoId) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
+                                },
+                                onDragEnd = { handler?.drop?.invoke() },
+                                onDragCancel = { handler?.cancel?.invoke() },
+                            )
+                        },
+                )
+                .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = entry.title,
+                style = PersonaTheme.type.micro.copy(textDecoration = strike),
+                color = if (entry.done) palette.ink3 else if (entry.overdue) palette.danger.text else palette.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HourGutter(
+    width: Dp,
+    hourDp: Dp,
+    narrow: Boolean,
+    locale: Locale,
+    nowMinutes: Float?,
+    accentTime: LocalTime?,
+) {
+    val palette = PersonaTheme.palette
+    val hourFormat = remember(locale, narrow) {
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (narrow) "H" else "HHmm"), locale)
+    }
+    val clockFormat = remember(locale) {
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "HHmm"), locale)
+    }
+    val accentMinutes = accentTime?.let { it.toSecondOfDay() / 60f }
+    val hours = (1..24).filter { h ->
+        val m = h * 60f
+        (nowMinutes == null || abs(m - nowMinutes) >= NowLabelRoom) &&
+            (accentMinutes == null || abs(m - accentMinutes) >= NowLabelRoom)
+    }
     val end = Tokens.Space.sm
+    val nowPillMinutes = nowMinutes?.takeIf { accentMinutes == null || abs(it - accentMinutes) >= NowLabelRoom }
+
     Layout(
         content = {
             for (h in hours) {
-                Text(hourFormat.format(LocalTime.of(h, 0)), style = PersonaTheme.type.micro, color = palette.ink3, maxLines = 1, softWrap = false)
+                val label = if (h == 24) "24:00" else hourFormat.format(LocalTime.of(h, 0)) // i18n-ignore: 24-hour clock marker
+                Text(label, style = PersonaTheme.type.micro, color = palette.ink3, maxLines = 1, softWrap = false)
             }
-            if (nowMinutes != null) {
+            if (nowPillMinutes != null) {
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(palette.danger.dot)
+                        .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs)
+                        .testTag("todo-calendar-now-label"),
+                ) {
+                    Text(
+                        clockFormat.format(LocalTime.MIN.plusMinutes(nowPillMinutes.toLong())),
+                        style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.Bold),
+                        color = Tokens.Common.Light.onCountBadge,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            if (accentTime != null) {
                 Text(
-                    nowFormat.format(LocalTime.MIN.plusMinutes(nowMinutes.toLong())),
+                    clockFormat.format(accentTime),
                     style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.Bold),
-                    color = palette.danger.text,
+                    color = palette.accent,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.testTag("todo-calendar-now-label"),
+                    modifier = Modifier.testTag("todo-calendar-gutter-accent-time"),
                 )
             }
         },
@@ -527,94 +1133,212 @@ private fun HourGutter(width: Dp, narrow: Boolean, locale: Locale, nowMinutes: F
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val labels = measurables.map { it.measure(loose) }
         val w = constraints.maxWidth
-        val hourPx = CalendarTokens.hour.toPx()
+        val hourPx = hourDp.toPx()
         layout(w, constraints.maxHeight) {
-            labels.forEachIndexed { i, label ->
-                val y = if (i < hours.size) hours[i] * hourPx else nowMinutes!! / 60f * hourPx
+            var idx = 0
+            for (h in hours) {
+                val label = labels[idx++]
+                val y = h * hourPx
                 label.placeRelative((w - end.roundToPx() - label.width).coerceAtLeast(0), (y - label.height / 2f).roundToInt().coerceAtLeast(0))
+            }
+            if (nowPillMinutes != null) {
+                val pill = labels[idx++]
+                val y = nowPillMinutes / 60f * hourPx
+                pill.placeRelative((w - Tokens.Space.xs.roundToPx() - pill.width).coerceAtLeast(0), (y - pill.height / 2f).roundToInt().coerceAtLeast(0))
+            }
+            if (accentMinutes != null) {
+                val acc = labels[idx]
+                val y = accentMinutes / 60f * hourPx
+                acc.placeRelative((w - end.roundToPx() - acc.width).coerceAtLeast(0), (y - acc.height / 2f).roundToInt().coerceAtLeast(0))
             }
         }
     }
 }
 
+/** Finger-following "New To-Do" preview row shown during long-press hold on an empty slot (#19237). */
+@Composable
+private fun NewTodoPreviewLine(narrow: Boolean, modifier: Modifier = Modifier) {
+    val palette = PersonaTheme.palette
+    val shape = RoundedCornerShape(Tokens.Radius.badge)
+    Row(
+        modifier
+            .clip(shape)
+            .background(palette.accentSoft)
+            .border(CalendarTokens.dropRing, palette.accent, shape)
+            .padding(horizontal = Tokens.Space.xs)
+            .testTag("todo-calendar-new-preview"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+    ) {
+        if (!narrow) {
+            Box(Modifier.size(Tokens.Size.markS).border(Tokens.Size.lineMedium, palette.accent, CircleShape))
+        }
+        Text(
+            text = stringResource(R.string.agents_todo_calendar_new_todo_preview),
+            style = PersonaTheme.type.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = palette.accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 /**
- * A timed to-do on the axis: its title on its state's edge, red once overdue, faded and struck through when done; wide,
- * its priority flag, reminder bell, and state · when. A tap opens it; for TalkBack it is a button with "Change Due
- * Date…"; with [moves] a long press picks it up.
+ * Half-hour single-line timed to-do row on the axis (#19237):
+ * tick circle (marks done/open with Undo), title, priority/reminder marks, trailing overdue or actionable state word,
+ * and an interactive "and N more" pill whenever overlapping entries are folded into [group].
  */
 @Composable
-private fun AxisBlock(
-    entry: CalendarEntry,
+private fun AxisTimedLine(
+    group: AxisFoldedGroup,
     narrow: Boolean,
     lifted: Boolean,
     moves: EntryMoves?,
+    onToggleDone: (() -> Unit)?,
     onOpen: () -> Unit,
+    onExpandOverlap: () -> Unit,
     onReschedule: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val entry = group.primary
     val palette = PersonaTheme.palette
-    val locale = LocalConfiguration.current.locales[0]
     val placed = remember { Placed() }
     val current by rememberUpdatedState(entry)
     val handler by rememberUpdatedState(moves)
     val spoken = entrySpoken(entry)
-    val whenText = entryWhen(entry, locale)
     val changeDue = stringResource(R.string.agents_todo_calendar_change_due_action)
     val colors = palette.entryColors(entry)
-    val stateText = entry.restStatus?.label ?: entry.state.label
     val strike = if (entry.done) TextDecoration.LineThrough else null
+    val trailingWord: Pair<String, androidx.compose.ui.graphics.Color>? = when {
+        entry.done -> null
+        entry.overdue -> stringResource(R.string.agents_todo_calendar_overdue) to palette.danger.text
+        entry.state == TodoState.NeedsYou || entry.state == TodoState.Working || entry.state == TodoState.Unread ->
+            (entry.restStatus?.label ?: entry.state.label) to colors.text
+        else -> null
+    }
+
     Row(
-        modifier.clip(RoundedCornerShape(Tokens.Radius.badge))
-            .clickable(onClick = onOpen)
-            .clearAndSetSemantics {
-                contentDescription = spoken
-                role = Role.Button
-                testTag = "todo-calendar-entry-${entry.todoId}"
-                onClick { onOpen(); true }
-                if (onReschedule != null) customActions = listOf(CustomAccessibilityAction(changeDue) { onReschedule(); true })
-            }
-            // after the click, so a long press let go without moving is the drag's, never a tap
-            .then(if (moves == null) Modifier else Modifier.onGloballyPositioned { placed.coordinates = it }.pointerInput(entry.todoId) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
-                    },
-                    onDragEnd = { handler?.drop?.invoke() },
-                    onDragCancel = { handler?.cancel?.invoke() },
-                )
-            })
+        modifier
+            .clip(RoundedCornerShape(Tokens.Radius.badge))
             .background(palette.sunken)
-            .alpha(when {
-                lifted -> CalendarTokens.liftedFade
-                entry.done -> CalendarTokens.doneFade
-                else -> 1f
-            }),
+            .stableAlpha(
+                when {
+                    lifted -> CalendarTokens.liftedFade
+                    entry.done -> CalendarTokens.doneFade
+                    else -> 1f
+                },
+            ),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(Tokens.Size.bar).fillMaxHeight().background(colors.dot))
-        Column(Modifier.weight(1f).padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs)) {
-            val titleColor = if (entry.overdue) palette.danger.text else palette.ink
-            if (narrow) {
-                Text(entry.title, style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.SemiBold, textDecoration = strike), color = titleColor,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                    Text(entry.title, style = PersonaTheme.type.labelSmall.copy(textDecoration = strike), color = titleColor,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (entry.high) JIcon(PersonaIcons.highPriority, null, size = Tokens.Size.markS, tint = palette.cautionText)
-                    if (entry.reminding) JIcon(PersonaIcons.reminder, null, size = Tokens.Size.markS, tint = palette.ink3)
+        if (onToggleDone != null && !narrow) {
+            CalendarTickButton(
+                entry = entry,
+                onToggle = onToggleDone,
+                compact = true,
+                modifier = Modifier.padding(start = Tokens.Space.xxs),
+            )
+        }
+        Row(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clickable(onClick = onOpen)
+                .clearAndSetSemantics {
+                    contentDescription = spoken
+                    role = Role.Button
+                    testTag = "todo-calendar-entry-${entry.todoId}"
+                    onClick { onOpen(); true }
+                    if (onReschedule != null) customActions = listOf(CustomAccessibilityAction(changeDue) { onReschedule(); true })
                 }
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = colors.text)) { append(stateText) }
-                        append(" · ")
-                        withStyle(SpanStyle(color = if (entry.overdue) palette.danger.text else palette.ink3)) { append(whenText) }
-                    },
-                    style = PersonaTheme.type.micro,
-                    color = palette.ink3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                .then(
+                    if (moves == null) Modifier
+                    else Modifier
+                        .onGloballyPositioned { placed.coordinates = it }
+                        .pointerInput(entry.todoId) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
+                                },
+                                onDragEnd = { handler?.drop?.invoke() },
+                                onDragCancel = { handler?.cancel?.invoke() },
+                            )
+                        },
+                )
+                .padding(horizontal = Tokens.Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+        ) {
+            Text(
+                text = entry.title,
+                style = (if (narrow) PersonaTheme.type.micro else PersonaTheme.type.labelSmall).copy(textDecoration = strike),
+                color = if (entry.done) palette.ink3 else palette.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (!narrow) {
+                if (entry.high) JIcon(PersonaIcons.highPriority, null, size = Tokens.Size.markXS, tint = palette.cautionText)
+                if (entry.reminding) JIcon(PersonaIcons.reminder, null, size = Tokens.Size.markXS, tint = palette.ink3)
+                if (group.moreCount == 0 && trailingWord != null) {
+                    Text(
+                        text = trailingWord.first,
+                        style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.Medium),
+                        color = trailingWord.second,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        if (group.moreCount > 0) {
+            Text(
+                text = stringResource(R.string.agents_todo_calendar_and_more, group.moreCount),
+                style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.SemiBold),
+                color = if (group.hasOverdueHidden) palette.danger.text else palette.accent,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .padding(end = Tokens.Space.xs)
+                    .clip(CircleShape)
+                    .background(if (group.hasOverdueHidden) palette.danger.tint else palette.accentSoft)
+                    .clickable(onClick = onExpandOverlap)
+                    .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs)
+                    .testTag("todo-calendar-overlap-more-${entry.todoId}"),
+            )
+        }
+    }
+}
+
+/** Sheet listing overlapping timed to-dos expanded from an "and N more" pill (#19237). */
+@Composable
+private fun TodoCalendarOverlapSheet(
+    day: LocalDate,
+    entries: List<CalendarEntry>,
+    locale: Locale,
+    onDismiss: () -> Unit,
+    onOpen: (String) -> Unit,
+    onToggleDone: ((String, Boolean) -> Unit)?,
+    onReschedule: ((String) -> Unit)?,
+) {
+    val ordered = remember(entries) { entries.sortedWith(CalendarDaySheetOrder) }
+    val title = stringResource(R.string.agents_todo_calendar_overlap_title)
+    JSheet(onDismiss = onDismiss, title = title, scrollable = true) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = Tokens.Space.l)
+                .testTag("todo-calendar-overlap-sheet"),
+        ) {
+            for (e in ordered) {
+                CalendarDayListRow(
+                    entry = e,
+                    locale = locale,
+                    onToggleDone = onToggleDone?.let { toggle -> { toggle(e.todoId, !e.done) } },
+                    onReschedule = onReschedule?.let { r -> { r(e.todoId) } },
+                    onOpen = { onOpen(e.todoId) },
                 )
             }
         }

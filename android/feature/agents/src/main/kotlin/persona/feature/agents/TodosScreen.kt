@@ -77,7 +77,6 @@ import persona.core.domain.tasks.listed
 import persona.core.domain.tasks.matches
 import persona.core.domain.tasks.sortedRows
 import persona.core.domain.tasks.weekStart
-import persona.core.domain.tasks.CalendarMode
 import persona.core.contracts.*
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
@@ -189,13 +188,10 @@ fun TodosScreen(
     val scope = rememberCoroutineScope()
     val res = agentResources()
     val context = LocalContext.current
-    // List | Calendar and the calendar's "Show done" (#2046), kept on this device.
-    val calendarPrefs = remember(context) { TodoCalendarPrefs(context) }
-    var view by remember(calendarPrefs) { mutableStateOf(calendarPrefs.view) }
-    var showDone by remember(calendarPrefs) { mutableStateOf(calendarPrefs.showDone) }
-    // Day | Week | Month (#4200), kept on this device; the day the calendar shows, today when the page opens.
-    var calendarMode by remember(calendarPrefs) { mutableStateOf(calendarPrefs.mode) }
-    val setCalendarMode = { m: CalendarMode -> calendarMode = m; calendarPrefs.mode = m }
+    // Calendar preferences (view, level, day layout, month style, hour zoom, show done) kept per device (#19237).
+    val calendarState = rememberTodoCalendarState(context)
+    val view = calendarState.view
+    val showDone = calendarState.showDone
     var calendarAnchor by rememberSaveable { mutableStateOf(now.atZone(ZoneId.systemDefault()).toLocalDate().toString()) }
     // A new to-do being made on the calendar, due where it was tapped (CalendarSlot.saved).
     var adding by rememberSaveable { mutableStateOf<String?>(null) }
@@ -259,12 +255,14 @@ fun TodosScreen(
     val viewBar: @Composable (Modifier) -> Unit = { modifier ->
         TodosViewBar(
             view = view,
-            onView = { view = it; calendarPrefs.view = it },
+            onView = calendarState::selectView,
             showDone = showDone,
-            onShowDone = { showDone = it; calendarPrefs.showDone = it },
+            onShowDone = calendarState::selectShowDone,
             modifier = modifier,
-            mode = calendarMode,
-            onMode = setCalendarMode,
+            level = calendarState.level,
+            onLevel = calendarState::selectLevel,
+            monthStyle = calendarState.monthStyle,
+            onMonthStyle = calendarState::selectMonthStyle,
             listControls = {
                 TodoListControls(
                     filter = listFilter,
@@ -439,7 +437,7 @@ fun TodosScreen(
         },
         bottomBar = when {
             view == TodosView.Calendar -> ({
-                TodoCalendarUndatedBar(todos, onShowList = { view = TodosView.List; calendarPrefs.view = TodosView.List })
+                TodoCalendarUndatedBar(todos, onShowList = { calendarState.selectView(TodosView.List) })
             })
             b1.bulk.selecting -> ({
                 TodoBulkBar(
@@ -457,27 +455,21 @@ fun TodosScreen(
         },
     ) { padding ->
         if (view == TodosView.Calendar) {
-            Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding() + Tokens.Space.s)) {
-                viewBar(Modifier.padding(horizontal = Tokens.Space.l))
-                if (showDone && history != null) {
-                    TodoHistoryAction(history, Modifier.padding(horizontal = Tokens.Space.l).testTag("todo-history-calendar"))
-                }
-                TodoCalendar(
-                    mode = calendarMode,
-                    onMode = setCalendarMode,
-                    anchor = LocalDate.parse(calendarAnchor),
-                    onAnchor = { calendarAnchor = it.toString() },
-                    todos = todos,
-                    sessionLookup = sessionLookup,
-                    showDone = showDone,
-                    now = now,
-                    onOpenTodo = onOpenTodo,
-                    bottomPadding = padding.calculateBottomPadding(),
-                    modifier = Modifier.weight(1f),
-                    onMove = if (tasks != null) moveTodo else null,
-                    onAdd = if (tasks != null) { slot -> adding = slot.saved() } else null,
-                )
-            }
+            TodosCalendarPane(
+                calendarState = calendarState,
+                anchor = LocalDate.parse(calendarAnchor),
+                onAnchor = { calendarAnchor = it.toString() },
+                todos = todos,
+                sessionLookup = sessionLookup,
+                now = now,
+                padding = padding,
+                viewBar = viewBar,
+                history = history,
+                onOpenTodo = onOpenTodo,
+                onToggleDone = if (tasks != null) swipeDone else null,
+                onMove = if (tasks != null) moveTodo else null,
+                onAdd = if (tasks != null) { slot -> adding = slot.saved() } else null,
+            )
             return@JPage
         }
         if (view == TodosView.Board) {
