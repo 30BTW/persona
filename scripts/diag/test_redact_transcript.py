@@ -9,6 +9,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+import file_modes  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("redact_transcript", Path(__file__).with_name("redact_transcript.py"))
 redact = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(redact)
@@ -232,7 +235,7 @@ class OutputTests(unittest.TestCase):
                                  capture_output=True, text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue(link.is_symlink())
-            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            file_modes.assert_mode(self, target, 0o600)
             self.assertEqual(json.loads(target.read_text()), {"line": 1})
 
     def test_skips_non_record_lines_and_keeps_later_valid_entries(self):

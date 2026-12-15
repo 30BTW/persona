@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+import file_modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = Path(__file__).with_name("hub_action.py")
@@ -254,8 +256,9 @@ class ServingReceiptTests(unittest.TestCase):
                             patch.object(action.os, "fsync", side_effect=spy_fsync):
                         rc = action.main()
                     self.assertEqual(rc, 0)
-                    self.assertEqual(fsync_modes, [0o600], f"{label} must fsync a 0600 temp file before replacing")
-                    self.assertEqual(stat.S_IMODE(evidence.stat().st_mode), 0o600)
+                    self.assertEqual(fsync_modes, [file_modes.reported(0o600)],
+                                     f"{label} must fsync a 0600 temp file before replacing")
+                    file_modes.assert_mode(self, evidence, 0o600)
                     self.assertEqual([p.name for p in evidence_dir.iterdir()], ["evidence.json"])
 
     @staticmethod

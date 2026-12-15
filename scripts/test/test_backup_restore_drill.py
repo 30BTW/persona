@@ -26,6 +26,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import backup_restore_drill as drill  # noqa: E402
+import file_modes  # noqa: E402
 
 DRILL = HERE / "backup_restore_drill.py"
 
@@ -248,7 +249,7 @@ class ReportPublicationTest(Fixture):
         code, output = self.run_with_report(target)
         self.assertEqual(code, 0, output)
         self.assertEqual(json.loads(target.read_text()), {"run": "fixture", "verdict": "PASS"})
-        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        file_modes.assert_mode(self, target, 0o600)
         self.assertEqual(set(self.tmp.iterdir()), initial_paths | {target})
 
     def test_a_report_published_during_the_write_is_kept(self):

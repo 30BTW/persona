@@ -15,6 +15,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import file_modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("server_test_env", ROOT / "scripts/test/server_test_env.py")
@@ -204,10 +206,11 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                 after = os.umask(0o002)
             finally:
                 os.umask(previous)
-            self.assertEqual(seen["umask"], 0o022)
+            self.assertEqual(seen["umask"], file_modes.umask(0o022))
             for key in ("HOME", "TMPDIR", "GOTMPDIR"):
-                self.assertEqual(seen[key] & 0o022, 0, f"{key} is {seen[key]:o}")
-            self.assertEqual(after, 0o002, "the runner's own umask is restored")
+                if file_modes.POSIX_FILE_MODE:  # Windows folders have no group or other bits to clear
+                    self.assertEqual(seen[key] & 0o022, 0, f"{key} is {seen[key]:o}")
+            self.assertEqual(after, file_modes.umask(0o002), "the runner's own umask is restored")
 
     def test_go_flags_keep_the_effective_value_and_add_trimpath(self):
         # The temporary HOME hides a `go env -w GOFLAGS`: the launcher resolves it first and passes it on with
