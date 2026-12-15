@@ -26,8 +26,9 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | --- | --- | --- | --- |
 | A-L02 | Command classification | larkgate/gate.go | Adapt the classifier to the node port. Keep shortcut policy and access decisions on the host. |
 | A-L02 | Command classification | extensions/lark/larkgate/gate.go, extensions/lark/larkgate/family.go, extensions/lark/larkgate/rules.go, extensions/lark/larkgate/outbound.go | Classify routes, risk, actor hints, families and outbound actions. Render confirmation cards. |
-| A-L03 | CLI execution | larkcli/runner.go, larkcli/proc_unix.go, larkcli/proc_windows.go, larkcli/cliwire.go, larkcli/status_cache.go | Bound each subprocess invocation. Preserve cancellation, process cleanup, output decoding and profile-scoped cache invalidation. |
-| A-L03 | CLI execution | larkcli/image.go | Download a validated resource into private temporary storage and clean up on every outcome. |
+| A-L03 | CLI execution | larkcli/runner.go, larkcli/cliwire.go, larkcli/status_cache.go, larkcli/image.go | Bind the executable, arguments and resolved profile on the host. Adapt the result to the host contract. |
+| A-L03 | CLI execution | extensions/lark/larkcli/runner.go, extensions/lark/larkcli/proc_unix.go, extensions/lark/larkcli/proc_windows.go | Bound each host-selected invocation and clean up its process group on timeout or cancellation. |
+| A-L03 | CLI execution | extensions/lark/larkcli/cliwire.go, extensions/lark/larkcli/status_cache.go, extensions/lark/larkcli/image.go | Decode output, isolate cached reads by profile and remove private downloads on every outcome. |
 | A-L04 | Identity and login | larkauth/larkauth.go, larkauth/configure.go, larkauth/device.go, larkauth/token.go, larkcli/auth.go | OAuth redirect, challenge, device flow, identity, exchange, refresh and CLI expiry decoding. Keep the existing holder of each grant. |
 | A-L04 | Identity and login | extmgr/larkcli_profile.go | Profile choice, recovery and connector replacement. Extract identity logic only. The manager cancels pending login and preserves enabled and feed settings. |
 | A-L05 | Connector formats | connector/larkcli/applink.go, connector/larkcli/clizone.go, connector/larkcli/threads.go, connector/larkcli/options.go | Preserve links, wall times, chat and thread IDs and option formats. Reads, visibility and option writes stay with the active connector. |
@@ -146,7 +147,10 @@ the node's confirmation path for suspected outbound writes.
 | B-L01 | larkcli/runner.go | Runner.Search, Runner.SearchLimit | Bound the search to the current profile. |
 | B-L02 | larkcli/runner.go | Runner.SendText, Runner.SendTextAs, Runner.ReplyText, Runner.ReplyTextAs, ValidChatID, ValidMessageID, SentMessageID | Bind the outgoing payload to a chat or parent and return the sent ID. |
 | B-L01 | larkcli/runner.go | Runner.DeleteMessageAs | Use the authorized sender for recall. |
-| A-L03 | larkcli/runner.go | loginLineWriter.Write, loginLineWriter.Flush, cappedBuffer.Write | Bound login and command output. |
+| A-L03 | extensions/lark/larkcli/runner.go | Bind, Captured, Result.Started, Result.Truncated, Result.Stdout, Result.Stderr, Command.Run, Command.Lookup, Command.StartLogin, loginLineWriter.Write, loginLineWriter.Flush, cappedBuffer.Write | Bound login, lookup and command output. |
+| A-L03 | extensions/lark/larkcli/cliwire.go | CompareVersion, DecodeData, UnwrapData, FailureKind.Valid, FailureKind.String, sourceType.UnmarshalText, sourceType.Valid, sourceSubtype.UnmarshalText, sourceSubtype.Valid, ClassifyFailure, ScopesFromMessage, ErrorCode, HasJSONError, ContainsAny | Decode versions and envelopes and classify failures without returning raw diagnostics. |
+| A-L03 | extensions/lark/larkcli/status_cache.go | NewStatusCache, NewChatKey, ReadVersion, ReadAuth, ReadChat, ReadMembers, Invalidate | Share bounded probes and discard stale writes across account changes. |
+| A-L03 | extensions/lark/larkcli/image.go | DownloadImage | Validate the resource, bound the read and remove the private directory. |
 | A-L03 | larkcli/image.go | Runner.DownloadImage | Fetch only the authorized message and image key. |
 | A-L03 | larkcli/status_cache.go | Runner.Version, Runner.AuthStatus, Runner.FreshAuthStatus | Share probes and invalidate on login, logout or profile change. |
 | A-L04 | larkauth/larkauth.go | NewUserAuth, UserAuth.AuthorizeURL, Challenge | Build an authorization request with a proof challenge. |

@@ -1,7 +1,6 @@
 package larkcli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,10 +10,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -206,7 +205,7 @@ func TestBotNotInChatIsSafeAndExplicit(t *testing.T) {
 		`{"error":{"type":"api","code":"230002","message":"private details"}}`,
 		`{"error":{"type":"api","subtype":"bot_not_in_chat","message":"private details"}}`,
 	} {
-		err := classifyFailure(commandResult{stderr: []byte(raw)})
+		err := classifyFailure(cli.Captured(nil, []byte(raw)))
 		if err == nil || err.Kind != KindBotNotInChat || !strings.Contains(err.Error(), "bot is not in this chat") ||
 			strings.Contains(err.Error(), "private details") {
 			t.Fatalf("unsafe or opaque membership failure: %+v", err)
@@ -234,7 +233,7 @@ func TestClassifyFailurePageTokenAndLoginExpiry(t *testing.T) {
 		{"recall window expired", "recall time expired", KindOther},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := classifyFailure(commandResult{stderr: []byte(tc.raw)})
+			err := classifyFailure(cli.Captured(nil, []byte(tc.raw)))
 			if got := KindOf(err); got != tc.want {
 				t.Fatalf("classifyFailure() kind = %q, want %q", got, tc.want)
 			}
@@ -476,7 +475,7 @@ func TestRecordedFixtures(t *testing.T) {
 		}
 		if name == "chats.json" {
 			var v ChatList
-			if err := decodeData(raw, &v); err != nil || len(v.Chats) == 0 {
+			if err := cli.DecodeData(raw, &v); err != nil || len(v.Chats) == 0 {
 				t.Errorf("%s: %v", name, err)
 			}
 			continue
@@ -486,13 +485,13 @@ func TestRecordedFixtures(t *testing.T) {
 			if name == "error_rate_limited.json" {
 				want = KindRateLimited
 			}
-			if got := classifyFailure(commandResult{stdout: raw}); got == nil || got.Kind != want {
+			if got := classifyFailure(cli.Captured(raw, nil)); got == nil || got.Kind != want {
 				t.Errorf("%s: got %#v", name, got)
 			}
 			continue
 		}
 		var v MessagePage
-		if err := decodeData(raw, &v); err != nil || len(v.Messages) == 0 {
+		if err := cli.DecodeData(raw, &v); err != nil || len(v.Messages) == 0 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -587,12 +586,8 @@ func TestExecuteCapsStdoutMemoryAndFailsClosed(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script test")
 	}
-	oldStdout, oldStderr := maxCommandStdout, maxCommandStderr
-	maxCommandStdout, maxCommandStderr = 1024, 512
-	defer func() { maxCommandStdout, maxCommandStderr = oldStdout, oldStderr }()
-
 	bin := writeHardeningScript(t, `
-dd if=/dev/zero bs=4096 count=8 2>/dev/null | tr '\0' 'a'
+dd if=/dev/zero bs=1048576 count=17 2>/dev/null
 dd if=/dev/zero bs=2048 count=2 2>/dev/null | tr '\0' 'e' >&2
 `)
 	r := New(Config{Bin: bin, Timeout: 5 * time.Second})
@@ -603,130 +598,6 @@ dd if=/dev/zero bs=2048 count=2 2>/dev/null | tr '\0' 'e' >&2
 	if KindOf(err) != KindOther {
 		t.Fatalf("kind = %q, want %q (err=%v)", KindOf(err), KindOther, err)
 	}
-}
-
-func TestCappedBufferBoundariesAndConcurrency(t *testing.T) {
-	b := &cappedBuffer{limit: 4}
-	if n, err := b.Write([]byte("abcd")); err != nil || n != 4 {
-		t.Fatalf("Write exact limit = (%d, %v)", n, err)
-	}
-	if got, trunc := b.bytes(); string(got) != "abcd" || trunc {
-		t.Fatalf("exact limit = (%q, %v), want (\"abcd\", false)", got, trunc)
-	}
-	// A zero-byte write when full must not mark truncated.
-	if n, err := b.Write(nil); err != nil || n != 0 {
-		t.Fatalf("Write(nil) = (%d, %v)", n, err)
-	}
-	if _, trunc := b.bytes(); trunc {
-		t.Fatal("zero-byte write at full capacity marked truncated")
-	}
-	// Writing one byte past limit marks truncated while preserving first limit bytes.
-	if n, err := b.Write([]byte("e")); err != nil || n != 1 {
-		t.Fatalf("Write(+1) = (%d, %v)", n, err)
-	}
-	if got, trunc := b.bytes(); string(got) != "abcd" || !trunc {
-		t.Fatalf("limit+1 = (%q, %v), want (\"abcd\", true)", got, trunc)
-	}
-
-	// Zero limit ignores empty writes and truncates non-empty writes.
-	z := &cappedBuffer{limit: 0}
-	_, _ = z.Write(nil)
-	if _, trunc := z.bytes(); trunc {
-		t.Fatal("zero-limit buffer marked truncated on empty write")
-	}
-	_, _ = z.Write([]byte("x"))
-	if got, trunc := z.bytes(); len(got) != 0 || !trunc {
-		t.Fatalf("zero-limit non-empty = (%q, %v), want (\"\", true)", got, trunc)
-	}
-
-	// Concurrent writers and readers must stay race-free and bounded.
-	cb := &cappedBuffer{limit: 64}
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range 20 {
-				_, _ = cb.Write([]byte("0123456789"))
-				_, _ = cb.bytes()
-			}
-		}()
-	}
-	wg.Wait()
-	if got, trunc := cb.bytes(); len(got) != 64 || !trunc {
-		t.Fatalf("concurrent cappedBuffer = (len=%d, trunc=%v), want (64, true)", len(got), trunc)
-	}
-}
-
-func TestLoginLineWriterEdgeCases(t *testing.T) {
-	newProc := func() (*LoginProcess, *loginLineWriter) {
-		p := &LoginProcess{ready: make(chan struct{}), done: make(chan struct{})}
-		return p, &loginLineWriter{p: p}
-	}
-
-	t.Run("split URL and split CRLF across writes", func(t *testing.T) {
-		p, w := newProc()
-		_, _ = w.Write([]byte("Open https://accounts.feishu.cn/device?user_"))
-		_, _ = w.Write([]byte("code=SPLIT-1\r"))
-		_, _ = w.Write([]byte("\n"))
-		if got := p.Info(); got.UserCode != "SPLIT-1" {
-			t.Fatalf("info = %+v, want SPLIT-1", got)
-		}
-	})
-
-	t.Run("exact 64KiB line accepted", func(t *testing.T) {
-		p, w := newProc()
-		suffix := " https://accounts.feishu.cn/device?user_code=EXACT-64K"
-		line := strings.Repeat("a", loginLineLimit-len(suffix)) + suffix
-		_, _ = w.Write([]byte(line + "\n"))
-		if got := p.Info(); got.UserCode != "EXACT-64K" {
-			t.Fatalf("info = %+v, want EXACT-64K", got)
-		}
-	})
-
-	t.Run("64KiB+1 line skipped without merging next line", func(t *testing.T) {
-		p, w := newProc()
-		_, _ = w.Write(bytes.Repeat([]byte("a"), loginLineLimit+1))
-		_, _ = w.Write([]byte("\nhttps://accounts.feishu.cn/device?user_code=AFTER-BIG\n"))
-		if got := p.Info(); got.UserCode != "AFTER-BIG" {
-			t.Fatalf("info = %+v, want AFTER-BIG", got)
-		}
-	})
-
-	t.Run("mid-line truncation at 1MiB scan cap discards partial URL and frees buffer", func(t *testing.T) {
-		p, w := newProc()
-		// Fill just shy of loginScanLimit so the URL is cut in half across the cap.
-		prefixURL := "https://accounts.feishu.cn/device?user_code=HALF-CUT"
-		cutAt := len(prefixURL) - 4 // leaves "HALF" before cap, "-CUT" after cap
-		padLen := loginScanLimit - cutAt
-		for padLen > 0 {
-			chunk := min(padLen, 4096)
-			buf := bytes.Repeat([]byte("z"), chunk)
-			buf[len(buf)-1] = '\n'
-			_, _ = w.Write(buf)
-			padLen -= chunk
-		}
-		_, _ = w.Write([]byte(prefixURL + "\n"))
-		w.Flush()
-		if got := p.Info(); got.URL != "" || got.UserCode != "" {
-			t.Fatalf("partial URL across 1MiB cap was parsed: %+v", got)
-		}
-		if w.buf != nil {
-			t.Fatal("loginLineWriter retained line buffer after reaching scan limit")
-		}
-	})
-
-	t.Run("unterminated final line parsed on Flush", func(t *testing.T) {
-		p, w := newProc()
-		_, _ = w.Write([]byte("https://accounts.feishu.cn/device?user_code=NO-NEWLINE"))
-		if got := p.Info(); got.UserCode != "" {
-			t.Fatalf("parsed before newline or Flush: %+v", got)
-		}
-		w.Flush()
-		if got := p.Info(); got.UserCode != "NO-NEWLINE" {
-			t.Fatalf("Flush did not parse unterminated line: %+v", got)
-		}
-	})
 }
 
 // StartLogin must honor caller context cancellation promptly and terminate the spawned login process.
