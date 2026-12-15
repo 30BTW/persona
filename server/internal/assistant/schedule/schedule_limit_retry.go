@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -146,7 +147,7 @@ func (s *Component) scheduledLimitRetryDue(ctx context.Context, w DelayedWait) (
 	// comes from a queued message hitting the same exhausted limit while the retry waited, and cancelling here would
 	// leave both the failed run and its conversation stopped after the reset.
 	if res.OK {
-		s.host.DecorateLimit(&res.Session)
+		limitwait.DecorateLimit(&res.Session)
 		movedOn := res.Session.Status == proto.StatusWorking ||
 			(!s.host.SameTurn(res.Session, retry.LimitTurn) && !usagelimit.RefusedWithoutWork(res.Session))
 		if movedOn {

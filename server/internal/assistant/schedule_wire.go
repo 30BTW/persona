@@ -360,30 +360,18 @@ func (h scheduleHost) WorkoutPromptNow(ctx context.Context, t schedule.Task) (sc
 func (scheduleHost) AgentState(sess proto.Session, seenAt time.Time) string {
 	return agentState(sess, seenAt)
 }
-func (scheduleHost) DecorateLimit(sess *proto.Session) { decorateLimit(sess) }
-func (scheduleHost) LimitContinueAt(reset, now time.Time) time.Time {
-	return limitContinueAt(reset, now)
-}
 func (scheduleHost) ListScopeIncludes(scope spaceprofile.ListScope, raw string) bool {
 	return listScopeIncludes(scope, raw)
 }
-func (scheduleHost) LogicalDeliveryState(row proto.Session) string { return logicalDeliveryState(row) }
-func (scheduleHost) NewGuestSessionID() string                     { return newGuestSessionID() }
+func (scheduleHost) NewGuestSessionID() string { return newGuestSessionID() }
 func (scheduleHost) NextFanoutSlot(actual map[string]time.Time, waits []schedule.DelayedWait, sender, excludeID string, beforeAt, now time.Time) time.Time {
 	return nextFanoutSlot(actual, waits, sender, excludeID, beforeAt, now)
 }
-func (scheduleHost) ProviderRecoveryAt(raw, decorated proto.Session, text string, anchor, now time.Time) (time.Time, bool) {
-	return providerRecoveryAt(raw, decorated, text, anchor, now)
-}
 func (scheduleHost) SameTurn(c proto.Session, turnAt time.Time) bool { return sameTurn(c, turnAt) }
 func (scheduleHost) SendUnknown(err error) bool                      { return sendUnknown(err) }
-func (scheduleHost) SessionTurnErrorCode(c proto.Session) string     { return sessionTurnErrorCode(c) }
-func (scheduleHost) SignedOut(c proto.Session) bool                  { return signedOut(c) }
 func (scheduleHost) StateWithBackground(host string, sess proto.Session) (string, bool) {
 	return stateWithBackground(host, sess)
 }
-func (scheduleHost) TurnErrorCode(text string) string        { return turnErrorCode(text) }
-func (scheduleHost) TurnErrorTransient(c proto.Session) bool { return turnErrorTransient(c) }
 func (scheduleHost) WithTaskViewMemo(ctx context.Context) context.Context {
 	return withTaskViewMemo(ctx)
 }

@@ -191,34 +191,18 @@ type Host interface {
 	// The root's rules and shared constants the schedule asks for (schedule.map's c.host ident lines).
 	// AgentState is the state a session row shows (fleet.go).
 	AgentState(sess proto.Session, seenAt time.Time) string
-	// DecorateLimit: fills in a usage limit the session's turn error names (limitwait).
-	DecorateLimit(sess *proto.Session)
-	// LimitContinueAt is when work stopped by a usage limit that resets at reset goes on (limitwait).
-	LimitContinueAt(reset, now time.Time) time.Time
 	// ListScopeIncludes: scope lists raw (conversations.go).
 	ListScopeIncludes(scope spaceprofile.ListScope, raw string) bool
-	// LogicalDeliveryState is a logical conversation's delivery state (logical_undelivered.go).
-	LogicalDeliveryState(row proto.Session) string
 	// NewGuestSessionID is a new conversation id the assistant picks itself (guest.go).
 	NewGuestSessionID() string
 	// NextFanoutSlot is the next time sender may wake a conversation (conversation_fanout.go).
 	NextFanoutSlot(actual map[string]time.Time, waits []DelayedWait, sender, excludeID string, beforeAt, now time.Time) time.Time
-	// ProviderRecoveryAt is when a provider's outage named in a turn error is over (limitwait).
-	ProviderRecoveryAt(raw, decorated proto.Session, text string, anchor, now time.Time) (time.Time, bool)
 	// SameTurn: c is still at the turn that began at turnAt (agents_work.go).
 	SameTurn(c proto.Session, turnAt time.Time) bool
 	// SendUnknown: err leaves unknown whether a send went out (tools.go).
 	SendUnknown(err error) bool
-	// SessionTurnErrorCode is the code of c's turn error (fleet.go).
-	SessionTurnErrorCode(c proto.Session) string
-	// SignedOut: c's runtime is signed out (fleet.go).
-	SignedOut(c proto.Session) bool
 	// StateWithBackground: sess's state with its background work (fleet.go).
 	StateWithBackground(host string, sess proto.Session) (string, bool)
-	// TurnErrorCode is the code of a turn error text (fleet.go).
-	TurnErrorCode(text string) string
-	// TurnErrorTransient: c's turn error is a transient one (agents_work_turns.go).
-	TurnErrorTransient(c proto.Session) bool
 	// WithTaskViewMemo is ctx with a memo of the task views (devices_list_cache.go).
 	WithTaskViewMemo(ctx context.Context) context.Context
 	// SettingCardWait is how long a settings card waits for the owner (settings_tool.go).

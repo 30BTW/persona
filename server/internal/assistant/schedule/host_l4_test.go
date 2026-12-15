@@ -315,15 +315,6 @@ func (h *hostL4) TransientTriageOn(context.Context) bool { return true }
 // WorkEntry is the root's workEntry (the Service's session work); none is recorded.
 func (h *hostL4) WorkEntry([2]string) (db.SessionWork, bool) { return db.SessionWork{}, false }
 
-// TurnErrorTransient is the root's turnErrorTransient, which answers false for a session with no turn error. It reads
-// only the session, so a session with a turn error panics here instead of getting an answer the root might not give.
-func (h *hostL4) TurnErrorTransient(c proto.Session) bool {
-	if c.TurnError != "" || c.TurnErrorKind != "" || c.TurnErrorCode != "" {
-		panic(fmt.Sprintf("hostL4: no answer for the turn error of %s (the root's turnErrorTransient)", c.SessionID))
-	}
-	return false
-}
-
 // IsStopping is the root's isStopping; no Service here is stopped.
 func (h *hostL4) IsStopping() bool { return false }
 

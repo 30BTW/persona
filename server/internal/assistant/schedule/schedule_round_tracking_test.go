@@ -60,7 +60,6 @@ func (h *roundTrackingTestHost) LastTurnItems(ctx context.Context, machine, sid 
 func (h *roundTrackingTestHost) WorkEntry([2]string) (db.SessionWork, bool) {
 	return db.SessionWork{}, false
 }
-func (h *roundTrackingTestHost) TurnErrorTransient(proto.Session) bool  { return false }
 func (h *roundTrackingTestHost) TransientTriageOn(context.Context) bool { return false }
 func (h *roundTrackingTestHost) Broadcast(string, any)                  {}
 func (h *roundTrackingTestHost) Event(context.Context, map[string]any)  {}

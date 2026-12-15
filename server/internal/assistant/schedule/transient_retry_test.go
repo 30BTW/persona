@@ -171,8 +171,6 @@ type transientTestHost struct {
 	onSend      func(attempt int, params map[string]any) error
 	items       []proto.Item
 	pushes      []assistantwire.Notification
-	authCodeFn  func(proto.Session) string
-	textCodeFn  func(string) string
 	sendUnknown func(error) bool
 }
 
@@ -270,7 +268,6 @@ func (h *transientTestHost) SettingsMachineID(context.Context) string           
 func (h *transientTestHost) WorkEntry([2]string) (db.SessionWork, bool) {
 	return db.SessionWork{}, false
 }
-func (h *transientTestHost) TurnErrorTransient(proto.Session) bool  { return false }
 func (h *transientTestHost) TransientTriageOn(context.Context) bool { return false }
 func (h *transientTestHost) QuietRow(proto.Session) func(proto.Session) bool {
 	return func(proto.Session) bool { return false }
@@ -279,38 +276,11 @@ func (h *transientTestHost) QuietRowAt(int64, time.Time) func(proto.Session) boo
 	return func(proto.Session) bool { return false }
 }
 func (h *transientTestHost) SameTurn(proto.Session, time.Time) bool { return false }
-func (h *transientTestHost) DecorateLimit(*proto.Session)           {}
-func (h *transientTestHost) ProviderRecoveryAt(proto.Session, proto.Session, string, time.Time, time.Time) (time.Time, bool) {
-	return time.Time{}, false
-}
 func (h *transientTestHost) StateWithBackground(_ string, c proto.Session) (string, bool) {
 	return c.State, true
 }
-func (h *transientTestHost) SignedOut(proto.Session) bool                   { return false }
 func (h *transientTestHost) AgentState(c proto.Session, _ time.Time) string { return c.State }
-func (h *transientTestHost) LogicalDeliveryState(c proto.Session) string    { return c.State }
 func (h *transientTestHost) ManagerCardsOf(string, string) (int, bool)      { return 0, false }
-func (h *transientTestHost) SessionTurnErrorCode(c proto.Session) string {
-	if h.authCodeFn != nil {
-		return h.authCodeFn(c)
-	}
-	return c.TurnErrorCode
-}
-func (h *transientTestHost) TurnErrorCode(text string) string {
-	if h.textCodeFn != nil {
-		return h.textCodeFn(text)
-	}
-	if ClassifyTransientErrorText(text) == "401" || containsAnyFold(text, []string{"invalid api key"}) {
-		return proto.TurnErrorAuthFailed
-	}
-	if containsAnyFold(text, []string{"not logged in"}) {
-		return proto.TurnErrorNotLoggedIn
-	}
-	if containsAnyFold(text, []string{"model_not_found"}) {
-		return proto.TurnErrorModelRoute
-	}
-	return ""
-}
 func (h *transientTestHost) SendUnknown(err error) bool {
 	if h.sendUnknown != nil {
 		return h.sendUnknown(err)

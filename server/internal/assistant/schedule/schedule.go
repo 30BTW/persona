@@ -22,6 +22,9 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
@@ -2917,7 +2920,7 @@ func (s *Component) ResumeOwn(ctx context.Context, machine, sid string, params m
 }
 
 func (s *Component) resumeOwn(ctx context.Context, machine, sid string, params map[string]any, promptSelections bool, dispatch *scheduledDispatchTracker) error {
-	if c, ok := s.host.Session(ctx, machine, sid); ok && s.host.SignedOut(c) && (c.Agent == "" || c.Agent == "claude") {
+	if c, ok := s.host.Session(ctx, machine, sid); ok && models.SignedOut(c) && (c.Agent == "" || c.Agent == "claude") {
 		params["config_dir"] = meetingProfile
 	}
 	if err := s.host.ValidateTaskSelections(ctx, machine, sid, params, promptSelections); err != nil {
@@ -3083,8 +3086,8 @@ func (s *Component) ownSession(ctx context.Context, machine, id string) (proto.S
 // stateWithoutManagerCards is the state the session's row would read without the questions the manager opened about
 // it. only is false unless every card counted on its row is a managerOwnedQuestion and no card of the conversation's
 // own is on its way to the fleet; a count that does not match (the main conversation's cards the row leaves out) is
-// false too. The state is derived again (agentState, stateWithBackground, logicalDeliveryState), so a terminal dialog,
-// background work and the owner's input that has not gone in still read needs_you or working.
+// false too. Recompute the agent, background and delivery states so a terminal dialog, background work and the
+// owner's input that has not gone in still read needs_you or working.
 func (c *Component) stateWithoutManagerCards(machine, id string) (state string, only bool) {
 	d, ok := c.host.DecoratedSession(machine, id)
 	if !ok || d.PendingInteractions <= 0 || c.host.OwnQuestionOut(machine, id) {
@@ -3095,7 +3098,7 @@ func (c *Component) stateWithoutManagerCards(machine, id string) (state string, 
 	}
 	d.PendingInteractions = 0
 	d.State, _ = c.host.StateWithBackground(c.host.AgentState(d, d.SeenAt), d)
-	return c.host.LogicalDeliveryState(d), true
+	return logicalrow.DeliveryState(&d), true
 }
 
 // TellWaitingSkip pushes that t's run was skipped because its last run waits on the user (an approval, a question):
@@ -3414,8 +3417,8 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	if hasSession && failedSession.TurnError == "" {
 		failedSession.TurnError = full
 	}
-	sessionCode := c.host.SessionTurnErrorCode(failedSession)
-	textCode := c.host.TurnErrorCode(full)
+	sessionCode := models.SessionTurnErrorCode(failedSession)
+	textCode := models.TurnErrorCode(full)
 	backoffCode := schedulebackoff.Code(sessionCode, textCode)
 	briefing := t.PreparedBriefing
 	now := time.Now()
@@ -3593,8 +3596,8 @@ type scheduledRecovery struct {
 
 // runRecovery resolves whether the failed scheduled turn carries either a subscription/gateway usage-limit reset or a
 // trustworthy future recovery time from a terminal provider failure. It preserves the raw node session's recovery
-// timestamps before decorateLimit strips non-usage-limit metadata, and returns the failed turn's UpdatedAt so a later
-// turn during the wait cancels the retry.
+// timestamps before limitwait.DecorateLimit strips non-usage-limit metadata. It returns the failed turn's UpdatedAt
+// so a later turn during the wait cancels the retry.
 func (s *Component) runRecovery(ctx context.Context, machine, sid string, raw proto.Session, hasRaw bool, text string, now time.Time) scheduledRecovery {
 	if !hasRaw || (raw.TurnErrorResetsAt == nil && raw.ModelFallback == nil) {
 		if ns, ok := s.host.NodeSession(machine, sid); ok {
@@ -3633,7 +3636,7 @@ func (s *Component) runRecovery(ctx context.Context, machine, sid string, raw pr
 	if decorated.UpdatedAt.IsZero() {
 		decorated.UpdatedAt = anchor
 	}
-	s.host.DecorateLimit(&decorated)
+	limitwait.DecorateLimit(&decorated)
 	if reset, ok := usagelimit.Reset(decorated); ok {
 		return scheduledRecovery{at: reset, turn: turn, resumes: decorated.TurnErrorResumes, usageLimit: true, ok: true}
 	}
@@ -3641,7 +3644,7 @@ func (s *Component) runRecovery(ctx context.Context, machine, sid string, raw pr
 	if errText == "" {
 		errText = strings.TrimSpace(c.TurnError)
 	}
-	if at, ok := s.host.ProviderRecoveryAt(raw, decorated, errText, anchor, now); ok {
+	if at, ok := limitwait.ProviderRecoveryAt(raw, decorated, errText, anchor, now); ok {
 		return scheduledRecovery{at: at, turn: turn, ok: true}
 	}
 	return scheduledRecovery{}
@@ -3657,12 +3660,12 @@ func (c *Component) hasPendingTransientWake(machine, sid string) bool {
 }
 
 // LimitRetryWait is how long the retry of a run a usage limit stopped waits: until a minute or so after the reset
-// (limitContinueAt), as the agents' continues do; schedule.limitWait in tests.
+// (limitwait.LimitContinueAt), as the agents' continues do; schedule.limitWait in tests.
 func (c *Component) LimitRetryWait(reset, now time.Time) time.Duration {
 	if f := c.sched.LimitWait; f != nil {
 		return f(reset, now)
 	}
-	return c.host.LimitContinueAt(reset, now).Sub(now)
+	return limitwait.LimitContinueAt(reset, now).Sub(now)
 }
 
 // silentRun: the run's turn is known to have ended with no output, so failing it (and running the task again) is
@@ -3736,7 +3739,7 @@ func (h scheduledRunTurnHost) MidTurnTail(ctx context.Context, machine, sid stri
 func (h scheduledRunTurnHost) TransientRetryPending(ctx context.Context, machine, sid string, c proto.Session) bool {
 	e, exists := h.s.host.WorkEntry([2]string{machine, sid})
 	wake := scheduledrun.NewTransientWake(e.WakeAt, string(e.Work.On), e.Work.RetiredAt)
-	return scheduledrun.TransientRetryPending(c, h.s.host.TurnErrorTransient(c) && !modelretry.LocalNetworkFailure(c.TurnError), h.s.host.TransientTriageOn(ctx), exists, wake)
+	return scheduledrun.TransientRetryPending(c, models.TurnErrorTransient(c) && !modelretry.LocalNetworkFailure(c.TurnError), h.s.host.TransientTriageOn(ctx), exists, wake)
 }
 
 func (c *Component) WaitTurnEndTracked(ctx context.Context, machine, sid string, onReady func(), rebuilt bool, baselines ...scheduledrun.Baseline) (ended, ran bool) {
