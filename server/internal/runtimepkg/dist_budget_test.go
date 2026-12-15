@@ -571,7 +571,10 @@ func TestDistBudget(t *testing.T) {
 	// (c5fb8c92) measures 478,966 B, i.e. +247 B over the 478,719 ceiling once gzip-window reuse and archive ordering
 	// are shared; go1.27.1 (the pinned toolchain), go1.27.3 and go1.27.4 all report 478,966 B. Issue #32349 carries
 	// the accounting; this is the exact measured size, not a headroom raise.
-	const budget = 478_966
+	// Awaiting an in-flight update and waking the idle-wait timer in `createLoader().stop()`
+	// (`integrations/runtime-sdk/lib/loader.js`, #32543) adds 86 B packed (478,966 B on main 70ef752de1 to
+	// 479,052 B, measured with Go 1.27.1).
+	const budget = 479_052
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
