@@ -1,6 +1,7 @@
 package memoryapp
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -31,6 +32,12 @@ func NormalizeSubjects(subjects []string) []string {
 		}
 	}
 	return tags
+}
+
+// memoryLabOn is the shared outer gate for memory experiments. Each experiment
+// checks its own independent switch too, so this gate alone changes no behavior.
+func memoryLabOn() bool {
+	return os.Getenv("PERSONA_MEMORYLAB") == "1"
 }
 
 // StandingBudget applies the extension's stated standing bytes (#15312): an

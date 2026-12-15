@@ -32,9 +32,19 @@ func EntryRelevant(e proto.AssistantEntry, query string) bool {
 	return false
 }
 
-// MostImportantWithin returns the last entries (the assembler's order puts the
-// most important last) whose texts fit in most bytes together, in their order.
+// MostImportantWithin keeps the legacy contiguous suffix by default. With both
+// memory budget v2 switches on, it instead measures the exact rendered bytes and
+// skips oversized entries without starving older, smaller ones.
 func MostImportantWithin(entries []proto.AssistantEntry, most int) []proto.AssistantEntry {
+	if memoryBudgetV2On() {
+		return mostImportantWithinV2(entries, most)
+	}
+	return mostImportantWithinContiguous(entries, most)
+}
+
+// mostImportantWithinContiguous returns the last entries (the assembler's order
+// puts the most important last) whose texts fit in most bytes together.
+func mostImportantWithinContiguous(entries []proto.AssistantEntry, most int) []proto.AssistantEntry {
 	start := len(entries)
 	for i := len(entries) - 1; i >= 0; i-- {
 		if most -= len(entries[i].Text); most < 0 {
