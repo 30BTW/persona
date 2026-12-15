@@ -48,14 +48,21 @@ function protectActiveTranscript(brainDir) {
       return;
     }
     activeTranscriptBrains.delete(brainDir);
-    rebudgetTranscriptBrain(brainDir);
+    rebudgetTranscriptBrain(brainDir, true);
   };
 }
 
-function rebudgetTranscriptBrain(brainDir) {
+function rebudgetTranscriptBrain(brainDir, turnEnded = false) {
   if (activeTranscriptBrains.has(brainDir) || isProtectedBrain(brainDir) || hasPagingLease(brainDir)) return;
   for (const [target, entry] of [...transcriptCache]) {
-    if (entry.brainDir === brainDir && transcriptCache.get(target) === entry) storeTranscriptCache(target, entry);
+    if (entry.brainDir !== brainDir || transcriptCache.get(target) !== entry) continue;
+    // The final list refresh and the next prompt often follow immediately.
+    // Bridge that gap with the existing bounded lease, still charged to global weight.
+    if (turnEnded && exceedsOrdinaryBudget(entry)) {
+      pinPagingBrain(brainDir);
+      return;
+    }
+    storeTranscriptCache(target, entry);
   }
 }
 
@@ -75,12 +82,15 @@ function releaseColdTranscriptCaches(brainDir, minBytes = 0) {
   }
 }
 
+function exceedsOrdinaryBudget(entry) {
+  return entry.byteLength > MAX_TRANSCRIPT_CACHE_BYTES || entry.weight > MAX_ORDINARY_TRANSCRIPT_CACHE_WEIGHT;
+}
+
 function storeTranscriptCache(target, entry) {
   deleteTranscriptCache(target);
   const tier = transcriptCacheTier(entry);
   const ordinary = tier < 2;
-  const weightCap = ordinary ? MAX_ORDINARY_TRANSCRIPT_CACHE_WEIGHT : MAX_TRANSCRIPT_CACHE_WEIGHT;
-  if ((ordinary && entry.byteLength > MAX_TRANSCRIPT_CACHE_BYTES) || entry.weight > weightCap) return;
+  if (entry.weight > MAX_TRANSCRIPT_CACHE_WEIGHT || (ordinary && exceedsOrdinaryBudget(entry))) return;
 
   // Parsed history stays under one weight limit. Active and watched exports do not compete with ordinary list reads for raw bytes.
   let ordinaryBytes = 0, ordinaryWeight = 0, smallBytes = 0, smallWeight = 0;
@@ -1406,7 +1416,9 @@ async function readTranscriptAsync(brainDir, full = false, opts = {}) {
         };
         const isHuge = willBeHugeRead(info, fileStatKey(info), transcriptCache.get(target), minBytes);
         entry.promise = withTranscriptReadSlot(ctrl, async waited => {
-          if (waited) {
+          // A synchronous turn poll can advance the cache while a list read
+          // awaits stat. Confirm an apparent truncation before dropping the prefix.
+          if (waited || transcriptCache.get(target)?.byteLength > info.size) {
             info = await stat(target);
             receiptInfo = await transcriptReceiptInfo(receiptFile);
           }

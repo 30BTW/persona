@@ -746,7 +746,22 @@ function tailKey(transcript,native){const last=transcript.steps.at(-1);return[tr
       return queuedInputs.clientMsgId(rawId, index, text, ordinal, createdAt, liveId);
     };
   }
-function markDirtySeq(pid,seq){let set=dirtyLiveSeqs.get(pid);set||dirtyLiveSeqs.set(pid,set=new Set),set.add(seq)}function transcriptOf(rawId,native,transcript,rawTranscript){const pid=toPersonaId(rawId),turn=liveTurnOf(pid);if(turn?.liveSteps.length&&!turn.yielded){const projected=[...turn.priorPending,...turn.liveSteps];return{steps:[...turn.base.steps,...projected],history:projectedHistory(rawId,turn.base.history,projected,!0,[...turn.base.steps,...projected],turn.base.steps.length),synthetic:!0,active:!0,immutablePrefix:turn.base.steps.length,baseSteps:turn.base.steps}}rawTranscript??=transcript?void 0:readTranscript(brainDirOf(rawId),!0),transcript??=exportedTranscriptOf(rawId,rawTranscript);const curMax=maxStepIndex(transcript.steps),pending=unexportedTurns.get(rawId);if(pending)if(pendingReplaced(pending,transcript.steps,curMax))unexportedTurns.delete(rawId);else return{...transcript,steps:[...pending.base.steps,...pending.steps],history:projectedHistory(rawId,pending.base.history,pending.steps,!0,[...pending.base.steps,...pending.steps],pending.base.steps.length),synthetic:!0,active:!0,immutablePrefix:pending.base.steps.length,baseSteps:pending.base.steps};const history=projectedHistory(rawId,transcript.history,transcript.steps,!1),effNative=withoutStaleWorking(rawId,native===void 0?readConversationStates().get(rawId):native),running=hasLiveWork(pid)||nativeWorking(effNative),tail=nativeTails.get(rawId);if(tail?.history===transcript.history){const exported=new Set(transcript.steps.map((step,index)=>step.step_index??index)),count=effNative?.step_count,failed=tail.key===tailKey(transcript,effNative)&&tail.failed,extra=[...tail.found.values(),failed].filter(step=>step&&!exported.has(step.step_index)&&!(step.step_index>=count)).sort((a,b)=>a.step_index-b.step_index);if(extra.length){const steps=[...transcript.steps];for(const step of extra){const at=steps.findIndex(other=>other.step_index>step.step_index);steps.splice(at<0?steps.length:at,0,step)}const gaps=extra.filter(step=>step.step_index<curMax).map(step=>step.step_index),turnEnded2=sessionTurnState(rawId,effNative,transcript,{steps},running,summaryReadFailure.count>0,rawTranscript).status==="done";return{...transcript,history:history+(gaps.length?`:native-errors:${gaps}`:"")+(extra.includes(failed)?":native-read-failed":""),steps,immutablePrefix:steps.length,turnEnded:turnEnded2,active:running}}}const turnEnded=sessionTurnState(rawId,effNative,transcript,transcript,running,summaryReadFailure.count>0,rawTranscript).status==="done";return{...transcript,history,immutablePrefix:transcript.steps.length,turnEnded,active:running}}function withModeNotice(rawId,transcript){const notice=modeNotices.get(rawId);if(!notice)return transcript;const cached=modeNoticeCache.get(transcript.steps);if(cached&&cached.notice===notice)return{...transcript,steps:cached.steps,history:`${transcript.history}:auto-refusal:${notice.at}`,immutablePrefix:cached.immutablePrefix,baseSteps:void 0};const steps=[];let inserted=!1,insertedAt=-1;for(let i=0;i<transcript.steps.length;i++){const step=transcript.steps[i],index=typeof step?.step_index=="number"?step.step_index:i;!inserted&&index>=notice.at&&(steps.push({step_index:notice.at,type:MODE_NOTICE_STEP,status:"DONE",created_at:notice.created_at,content:AUTO_REFUSAL_NOTICE}),inserted=!0,insertedAt=i),steps.push(index>=notice.at?{...step,step_index:index+1,native_step_index:step.native_step_index??index}:step)}inserted||(insertedAt=transcript.steps.length,steps.push({step_index:notice.at,type:MODE_NOTICE_STEP,status:"DONE",created_at:notice.created_at,content:AUTO_REFUSAL_NOTICE}));const basePrefix=Number.isInteger(transcript.immutablePrefix)?transcript.immutablePrefix:transcript.steps.length,immutablePrefix=insertedAt<=basePrefix?basePrefix+1:basePrefix;return modeNoticeCache.set(transcript.steps,{notice,steps,immutablePrefix}),{...transcript,steps,history:`${transcript.history}:auto-refusal:${notice.at}`,immutablePrefix,baseSteps:void 0}}function rememberAutoRefusalNotice(rawId){modeNotices.has(rawId)||(modeNotices.set(rawId,{at:maxStepIndex(transcriptOf(rawId).steps)+1,created_at:new Date().toISOString()}),clearSessionReadFlights(rawId),syncTranscriptAppend(rawId))}function markStaleWorking(rawId, count = nativeStateOf(rawId)?.step_count) {
+function markDirtySeq(pid,seq){let set=dirtyLiveSeqs.get(pid);set||dirtyLiveSeqs.set(pid,set=new Set),set.add(seq)}
+
+function liveOverlay(pid) {
+  const turn = liveTurnOf(pid);
+  return turn?.liveSteps.length && !turn.yielded ? turn : null;
+}
+
+function transcriptOf(rawId, native, transcript, rawTranscript) {
+  const pid = toPersonaId(rawId), turn = liveOverlay(pid);
+  if (turn) {
+    const projected = [...turn.priorPending, ...turn.liveSteps];
+    const steps = [...turn.base.steps, ...projected];
+    const history = projectedHistory(rawId, turn.base.history, projected, true, steps, turn.base.steps.length);
+    return { steps, history, synthetic: true, active: true, live: turn, immutablePrefix: turn.base.steps.length, baseSteps: turn.base.steps };
+  }
+  rawTranscript??=transcript?void 0:readTranscript(brainDirOf(rawId),!0),transcript??=exportedTranscriptOf(rawId,rawTranscript);const curMax=maxStepIndex(transcript.steps),pending=unexportedTurns.get(rawId);if(pending)if(pendingReplaced(pending,transcript.steps,curMax))unexportedTurns.delete(rawId);else return{...transcript,steps:[...pending.base.steps,...pending.steps],history:projectedHistory(rawId,pending.base.history,pending.steps,!0,[...pending.base.steps,...pending.steps],pending.base.steps.length),synthetic:!0,active:!0,immutablePrefix:pending.base.steps.length,baseSteps:pending.base.steps};const history=projectedHistory(rawId,transcript.history,transcript.steps,!1),effNative=withoutStaleWorking(rawId,native===void 0?readConversationStates().get(rawId):native),running=hasLiveWork(pid)||nativeWorking(effNative),tail=nativeTails.get(rawId);if(tail?.history===transcript.history){const exported=new Set(transcript.steps.map((step,index)=>step.step_index??index)),count=effNative?.step_count,failed=tail.key===tailKey(transcript,effNative)&&tail.failed,extra=[...tail.found.values(),failed].filter(step=>step&&!exported.has(step.step_index)&&!(step.step_index>=count)).sort((a,b)=>a.step_index-b.step_index);if(extra.length){const steps=[...transcript.steps];for(const step of extra){const at=steps.findIndex(other=>other.step_index>step.step_index);steps.splice(at<0?steps.length:at,0,step)}const gaps=extra.filter(step=>step.step_index<curMax).map(step=>step.step_index),turnEnded2=sessionTurnState(rawId,effNative,transcript,{steps},running,summaryReadFailure.count>0,rawTranscript).status==="done";return{...transcript,history:history+(gaps.length?`:native-errors:${gaps}`:"")+(extra.includes(failed)?":native-read-failed":""),steps,immutablePrefix:steps.length,turnEnded:turnEnded2,active:running}}}const turnEnded=sessionTurnState(rawId,effNative,transcript,transcript,running,summaryReadFailure.count>0,rawTranscript).status==="done";return{...transcript,history,immutablePrefix:transcript.steps.length,turnEnded,active:running}}function withModeNotice(rawId,transcript){const notice=modeNotices.get(rawId);if(!notice)return transcript;const cached=modeNoticeCache.get(transcript.steps);if(cached&&cached.notice===notice)return{...transcript,steps:cached.steps,history:`${transcript.history}:auto-refusal:${notice.at}`,immutablePrefix:cached.immutablePrefix,baseSteps:void 0};const steps=[];let inserted=!1,insertedAt=-1;for(let i=0;i<transcript.steps.length;i++){const step=transcript.steps[i],index=typeof step?.step_index=="number"?step.step_index:i;!inserted&&index>=notice.at&&(steps.push({step_index:notice.at,type:MODE_NOTICE_STEP,status:"DONE",created_at:notice.created_at,content:AUTO_REFUSAL_NOTICE}),inserted=!0,insertedAt=i),steps.push(index>=notice.at?{...step,step_index:index+1,native_step_index:step.native_step_index??index}:step)}inserted||(insertedAt=transcript.steps.length,steps.push({step_index:notice.at,type:MODE_NOTICE_STEP,status:"DONE",created_at:notice.created_at,content:AUTO_REFUSAL_NOTICE}));const basePrefix=Number.isInteger(transcript.immutablePrefix)?transcript.immutablePrefix:transcript.steps.length,immutablePrefix=insertedAt<=basePrefix?basePrefix+1:basePrefix;return modeNoticeCache.set(transcript.steps,{notice,steps,immutablePrefix}),{...transcript,steps,history:`${transcript.history}:auto-refusal:${notice.at}`,immutablePrefix,baseSteps:void 0}}function rememberAutoRefusalNotice(rawId){modeNotices.has(rawId)||(modeNotices.set(rawId,{at:maxStepIndex(transcriptOf(rawId).steps)+1,created_at:new Date().toISOString()}),clearSessionReadFlights(rawId),syncTranscriptAppend(rawId))}function markStaleWorking(rawId, count = nativeStateOf(rawId)?.step_count) {
   staleWorkingAt.set(rawId, Number.isInteger(count) ? count : -1);
 }
 function withoutStaleWorking(rawId,native){const mark=staleWorkingAt.get(rawId);return mark===void 0||!native?native:Number.isInteger(native.step_count)&&native.step_count>mark?(staleWorkingAt.delete(rawId),native):nativeWorking(native)?{...native,status:"CASCADE_RUN_STATUS_IDLE",not_fully_idle:!1}:native}function nativeStateOf(rawId){let native;try{native=summaryDb(rawId).get(rawId),noteSummaryReadFor(rawId)}catch(error){noteSummaryReadFor(rawId,error)}return withoutStaleWorking(rawId,native)}function nativeHistoryWorker(rawId) {
@@ -960,7 +975,53 @@ function readConversationStates(checked = false) {
 function readConversationStatesChecked() {
   return readConversationStates(true);
 }
-function mapTranscriptItemsOpts(rawId,transcript,{full=!1,includeMedia=!0,captureStateAt,captureEndState,checkpointSteps,checkpointEndByteOffset}={}){const bDir=brainDirOf(rawId),cacheSlot=`${bDir}|${full?1:0}|${includeMedia?1:0}`,cacheKey=`${cacheSlot}|${transcript.history}|m${sentMsgVersionOf(rawId)}`;const isSteeredInput=steeredInputFor(rawId);return{brainDir:bDir,full,includeMedia,deferExternalSize:!full,clientMsgIdFor:clientMsgIdFor(rawId),...isSteeredInput?{isSteeredInput}:{},cacheSlot,cacheKey,immutablePrefix:transcript.immutablePrefix,turnEnded:!!transcript.turnEnded,...Number.isInteger(captureStateAt)?{captureStateAt}:{},...captureEndState?{captureEndState:!0}:{},...Array.isArray(checkpointSteps)?{checkpointSteps,checkpointEndByteOffset}:{}}}function mapTranscriptItems(rawId,transcript,o){return stepsToItems(transcript.steps,mapTranscriptItemsOpts(rawId,transcript,o))}function mapTranscriptItemsAsync(rawId,transcript,o){return stepsToItemsAsync(transcript.steps,{...mapTranscriptItemsOpts(rawId,transcript,o),...o?.signal?{signal:o.signal}:{},...o?.priority?{priority:o.priority}:{},...o?._ctrl?{_ctrl:o._ctrl}:{}})}function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.get(steps);return(!tasks||Number.isFinite(tasks.nextExpiry)&&now>=tasks.nextExpiry)&&(tasks=extractBackground(steps,rawId,now),backgroundCache.set(steps,tasks)),noteKnownSubagents(rawId,tasks),tasks}let bgExpiryTimer,bgExpiryAt=0;function scheduleBackgroundExpiry(at){!Number.isFinite(at)||stopped||bgExpiryTimer&&bgExpiryAt<=at||(clearTimeout(bgExpiryTimer),bgExpiryAt=at,bgExpiryTimer=setTimeout(()=>{bgExpiryTimer=void 0,bgExpiryAt=0,stopped||rt.sessionsChanged()},Math.max(0,Math.min(at-Date.now()+25,2147483647))),bgExpiryTimer.unref?.())}
+function mapTranscriptItemsOpts(rawId, transcript, { full = false, includeMedia = true,
+  captureStateAt, captureEndState, checkpointSteps, checkpointEndByteOffset } = {}) {
+  const brainDir = brainDirOf(rawId);
+  const cacheSlot = `${brainDir}|${full ? 1 : 0}|${includeMedia ? 1 : 0}`;
+  const sentMsgVersion = sentMsgVersionOf(rawId);
+  const cacheKey = `${cacheSlot}|${transcript.history}|m${sentMsgVersion}`;
+  const isSteeredInput = steeredInputFor(rawId);
+  if (transcript.live && !full && includeMedia && rollingTails.get(rawId)?.live?.deref() !== transcript.live) {
+    captureStateAt = transcript.immutablePrefix;
+  }
+  return {
+    brainDir, full, includeMedia, deferExternalSize: !full, clientMsgIdFor: clientMsgIdFor(rawId),
+    isSteeredInput, cacheSlot, cacheKey, sentMsgVersion,
+    immutablePrefix: transcript.immutablePrefix, turnEnded: !!transcript.turnEnded,
+    captureStateAt, captureEndState, checkpointSteps, checkpointEndByteOffset,
+  };
+}
+
+// Reuse the mapping already done for the send's push. The immutable base of
+// the live projection shares the size and eviction limits of disk tails.
+function rememberLiveBase(rawId, transcript, opts, mapped) {
+  const turn = transcript.live;
+  if (turn && mapped.capturedState && turn === liveOverlay(toPersonaId(rawId)) &&
+      opts.sentMsgVersion === sentMsgVersionOf(rawId)) {
+    const base = trimTailItems(mapped.capturedItems, MAX_ROLLING_TAIL_ENTRY_BYTES - 4096);
+    saveRollingTail(rawId, {
+      ...base, bytes: base.bytes + 4096, live: new WeakRef(turn), sentMsgVersion: opts.sentMsgVersion,
+      history: transcript.history, offset: transcript.immutablePrefix, windowBaseState: mapped.capturedState,
+    });
+  }
+  return mapped;
+}
+
+function mapTranscriptItems(rawId, transcript, options) {
+  const opts = mapTranscriptItemsOpts(rawId, transcript, options);
+  return rememberLiveBase(rawId, transcript, opts, stepsToItems(transcript.steps, opts));
+}
+
+async function mapTranscriptItemsAsync(rawId, transcript, options) {
+  const opts = mapTranscriptItemsOpts(rawId, transcript, options);
+  const mapped = await stepsToItemsAsync(transcript.steps, {
+    ...opts, signal: options?.signal, priority: options?.priority, _ctrl: options?._ctrl,
+  });
+  return rememberLiveBase(rawId, transcript, opts, mapped);
+}
+
+function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.get(steps);return(!tasks||Number.isFinite(tasks.nextExpiry)&&now>=tasks.nextExpiry)&&(tasks=extractBackground(steps,rawId,now),backgroundCache.set(steps,tasks)),noteKnownSubagents(rawId,tasks),tasks}let bgExpiryTimer,bgExpiryAt=0;function scheduleBackgroundExpiry(at){!Number.isFinite(at)||stopped||bgExpiryTimer&&bgExpiryAt<=at||(clearTimeout(bgExpiryTimer),bgExpiryAt=at,bgExpiryTimer=setTimeout(()=>{bgExpiryTimer=void 0,bgExpiryAt=0,stopped||rt.sessionsChanged()},Math.max(0,Math.min(at-Date.now()+25,2147483647))),bgExpiryTimer.unref?.())}
   function workerSessionBusy(acp, id, states, finite) {
     if (!acp.isSessionLoaded(id)) return false;
     if (!finite && nativeWorking(withoutStaleWorking(id, states.get(id)))) return true;
@@ -1302,40 +1363,7 @@ function deleteRollingTail(rawId) {
 function saveRollingTail(rawId, entry) {
   deleteRollingTail(rawId);
   if (stopped || archived.has(rawId) || !entry) return;
-  // Refuse active entries only if their minimal cursor exceeds the cap.
-  if (entry.bytes > MAX_ROLLING_TAIL_ENTRY_BYTES) {
-    const winBytes = stepsWeightRange(entry.cursor?.windowSteps || []) + stepsWeightRange(entry.cursor?.trailingSteps || []);
-    const fitted = fitRollingTailEntry(entry.windowBaseItems || [], entry.items || [], winBytes, {
-      prefixMaxSeq: entry.windowBasePrefixMaxSeq || 0,
-      minSeq: entry.windowBaseMinSeq ?? Infinity,
-      complete: !!entry.windowBaseComplete,
-      prefixPagePrompts: entry.windowBasePrefixPagePrompts || 0,
-      prefixPromptDistance: entry.windowBasePrefixPromptDistance || 0,
-    }, {
-      prefixMaxSeq: entry.prefixMaxSeq || 0,
-      minSeq: entry.minSeq ?? Infinity,
-      complete: !!entry.complete,
-      prefixPagePrompts: entry.prefixPagePrompts || 0,
-      prefixPromptDistance: entry.prefixPromptDistance || 0,
-    });
-    if (!fitted || fitted.bytes > MAX_ROLLING_TAIL_ENTRY_BYTES) return;
-    entry = {
-      ...entry,
-      windowBaseItems: fitted.base.items,
-      windowBasePrefixMaxSeq: fitted.base.prefixMaxSeq,
-      windowBaseMinSeq: fitted.base.minSeq,
-      windowBaseComplete: fitted.base.complete,
-      windowBasePrefixPagePrompts: fitted.base.prefixPagePrompts,
-      windowBasePrefixPromptDistance: fitted.base.prefixPromptDistance,
-      items: fitted.full.items,
-      prefixMaxSeq: fitted.full.prefixMaxSeq,
-      minSeq: fitted.full.minSeq,
-      complete: fitted.full.complete,
-      prefixPagePrompts: fitted.full.prefixPagePrompts,
-      prefixPromptDistance: fitted.full.prefixPromptDistance,
-      bytes: fitted.bytes,
-    };
-  }
+  if (entry.bytes > MAX_ROLLING_TAIL_ENTRY_BYTES) return;
   const tier = incTierOf(rawId);
   for (let pass = 0; pass <= tier && (rollingTails.size >= MAX_ROLLING_TAILS || rollingTailBytes + entry.bytes > MAX_ROLLING_TAIL_TOTAL_BYTES); pass++) {
     for (const [k] of rollingTails) {
@@ -1556,32 +1584,23 @@ function isTailUserBoundary(items, i) {
   return !(prev?.role === "user" && (prev?.kind === "text" || prev?.kind === "image") && prev?.seq === it.seq);
 }
 
-function trimTailItems(
-  items,
-  maxItems,
-  maxBytes,
-  prevPrefixMaxSeq = 0,
-  prevMinSeq = Infinity,
-  prevComplete = true,
-  prevPrefixPagePrompts = 0,
-  prevPrefixPromptDistance = 0,
-  softBytes = maxBytes,
-) {
+function trimTailItems(items, maxBytes, prev = {}, { softBytes = maxBytes, shared } = {}) {
   let first = items.length;
   let count = 0;
   let totalBytes = 0;
   let tailPrompts = 0;
-  while (first > 0 && count < maxItems) {
+  while (first > 0 && count < MAX_ROLLING_TAIL_ITEMS) {
     const seq = items[first - 1]?.seq;
     let start = first;
     let groupBytes = 0;
     while (start > 0 && items[start - 1]?.seq === seq) {
       start--;
-      groupBytes += itemWeight(items[start]);
+      // The prefix and the latest page share item objects. A second array
+      // still owns one pointer per item, plus the weight of unshared items.
+      groupBytes += (shared ? 8 : 0) + (shared?.has(items[start]) ? 0 : itemWeight(items[start]));
     }
     const groupLen = first - start;
-    if (count > 0 && (count + groupLen > maxItems || totalBytes + groupBytes > maxBytes)) break;
-    if (count === 0 && totalBytes + groupBytes > maxBytes) break;
+    if (totalBytes + groupBytes > maxBytes || (count && count + groupLen > MAX_ROLLING_TAIL_ITEMS)) break;
     if (count > 0 && totalBytes + groupBytes > softBytes &&
         (tailPrompts >= ROLLING_TAIL_TARGET_TURNS || count >= ROLLING_TAIL_TARGET_TURN_ITEMS)) {
       break;
@@ -1594,10 +1613,8 @@ function trimTailItems(
     totalBytes += groupBytes;
   }
   const tail = first === 0 ? items : items.slice(first);
-  const complete = prevComplete && first === 0;
-  let prefixMaxSeq = prevPrefixMaxSeq;
-  let minSeq = prevMinSeq;
-  let prefixPagePrompts = prevPrefixPagePrompts;
+  const complete = (prev.complete ?? true) && first === 0;
+  let { prefixMaxSeq = 0, minSeq = Infinity, prefixPagePrompts = 0 } = prev;
   let lastDroppedPrompt = -1;
   for (let i = 0; i < first; i++) {
     const it = items[i];
@@ -1613,26 +1630,12 @@ function trimTailItems(
   }
   const prefixPromptDistance = lastDroppedPrompt >= 0
     ? first - lastDroppedPrompt
-    : (prevPrefixPromptDistance > 0 ? prevPrefixPromptDistance + first : 0);
+    : (prev.prefixPromptDistance > 0 ? prev.prefixPromptDistance + first : 0);
   for (let i = 0; i < tail.length; i++) {
     const s = tail[i]?.seq;
     if (typeof s === "number" && s < minSeq) minSeq = s;
   }
   return { items: tail, complete, prefixMaxSeq, minSeq, prefixPagePrompts, prefixPromptDistance, bytes: totalBytes };
-}
-
-function extraBaseItemBytes(baseItems, fullItems) {
-  if (!Array.isArray(baseItems) || !baseItems.length || baseItems === fullItems) return 0;
-  let extra = baseItems.length * 8;
-  if (!Array.isArray(fullItems) || !fullItems.length) {
-    for (let i = 0; i < baseItems.length; i++) extra += itemWeight(baseItems[i]);
-    return extra;
-  }
-  const shared = new Set(fullItems);
-  for (let i = 0; i < baseItems.length; i++) {
-    if (!shared.has(baseItems[i])) extra += itemWeight(baseItems[i]);
-  }
-  return extra;
 }
 
 function collectTailExtFiles(allItems, tailItems) {
@@ -1659,98 +1662,19 @@ function collectTailExtFiles(allItems, tailItems) {
   return map;
 }
 
-function trimUnsharedBasePrefix(baseItems, fullItems, maxExtraBytes, prev) {
-  const shared = new Set(fullItems);
-  let extra = baseItems === fullItems || !baseItems.length ? 0 : baseItems.length * 8;
-  const unsharedMask = new Uint8Array(baseItems.length);
-  if (extra > 0) {
-    for (let i = 0; i < baseItems.length; i++) {
-      if (!shared.has(baseItems[i])) {
-        unsharedMask[i] = 1;
-        extra += itemWeight(baseItems[i]);
-      }
-    }
-  }
-  if (extra <= maxExtraBytes) {
-    return {
-      items: baseItems,
-      complete: prev.complete,
-      prefixMaxSeq: prev.prefixMaxSeq,
-      minSeq: prev.minSeq,
-      prefixPagePrompts: prev.prefixPagePrompts,
-      prefixPromptDistance: prev.prefixPromptDistance,
-      extraBytes: extra,
-    };
-  }
-  let drop = 0;
-  while (drop < baseItems.length && extra > maxExtraBytes) {
-    const seq = baseItems[drop]?.seq;
-    while (drop < baseItems.length && baseItems[drop]?.seq === seq) {
-      extra -= 8;
-      if (unsharedMask[drop]) extra -= itemWeight(baseItems[drop]);
-      drop++;
-    }
-  }
-  let prefixMaxSeq = prev.prefixMaxSeq;
-  let minSeq = prev.minSeq;
-  let prefixPagePrompts = prev.prefixPagePrompts;
-  let lastDroppedPrompt = -1;
-  for (let i = 0; i < drop; i++) {
-    const it = baseItems[i];
-    const s = it?.seq;
-    if (typeof s === "number") {
-      if (s > prefixMaxSeq) prefixMaxSeq = s;
-      if (s < minSeq) minSeq = s;
-    }
-    if (isTailUserBoundary(baseItems, i) && isPagePrompt(it)) {
-      prefixPagePrompts++;
-      lastDroppedPrompt = i;
-    }
-  }
-  const prefixPromptDistance = lastDroppedPrompt >= 0
-    ? drop - lastDroppedPrompt
-    : (prev.prefixPromptDistance > 0 ? prev.prefixPromptDistance + drop : 0);
-  const kept = drop === 0 ? baseItems : baseItems.slice(drop);
-  for (let i = 0; i < kept.length; i++) {
-    const s = kept[i]?.seq;
-    if (typeof s === "number" && s < minSeq) minSeq = s;
-  }
-  return {
-    items: kept,
-    complete: prev.complete && drop === 0,
-    prefixMaxSeq,
-    minSeq,
-    prefixPagePrompts,
-    prefixPromptDistance,
-    extraBytes: extraBaseItemBytes(kept, fullItems),
-  };
-}
-
-function fitRollingTailEntry(slidRawItems, mappedRawItems, winBytes, basePrev, fullPrev = basePrev) {
-  const avail = MAX_ROLLING_TAIL_ENTRY_BYTES - 4096 - winBytes;
+function fitRollingTailEntry(baseItems, items, cursor, prev) {
+  const overhead = 4096 + stepsWeightRange(cursor.windowSteps) + stepsWeightRange(cursor.trailingSteps);
+  const avail = MAX_ROLLING_TAIL_ENTRY_BYTES - overhead;
   if (avail < 0) return null;
-  const softAvail = Math.max(0, Math.min(avail, SOFT_ROLLING_TAIL_ENTRY_BYTES - 4096 - winBytes));
-  const ptrReserve = slidRawItems === mappedRawItems && basePrev === fullPrev
-    ? 0 : Math.min(Math.floor(avail / 16), Math.min(MAX_ROLLING_TAIL_ITEMS, slidRawItems.length) * 8);
-  let full = trimTailItems(mappedRawItems, MAX_ROLLING_TAIL_ITEMS, Math.max(0, avail - ptrReserve),
-    fullPrev.prefixMaxSeq, fullPrev.minSeq, fullPrev.complete,
-    fullPrev.prefixPagePrompts, fullPrev.prefixPromptDistance, Math.max(0, softAvail - ptrReserve));
-  if (slidRawItems === mappedRawItems && basePrev === fullPrev) {
-    return { base: full, full, baseExtra: 0, bytes: 4096 + full.bytes + winBytes };
-  }
-  const baseTrim = trimTailItems(slidRawItems, MAX_ROLLING_TAIL_ITEMS, avail,
-    basePrev.prefixMaxSeq, basePrev.minSeq, basePrev.complete,
-    basePrev.prefixPagePrompts, basePrev.prefixPromptDistance, softAvail);
-  let base = trimUnsharedBasePrefix(baseTrim.items, full.items, Math.max(0, avail - full.bytes), baseTrim);
-  let baseExtra = base.extraBytes;
-  if (full.bytes + baseExtra > avail) {
-    full = trimTailItems(mappedRawItems, MAX_ROLLING_TAIL_ITEMS, Math.max(0, avail - base.items.length * 8),
-      fullPrev.prefixMaxSeq, fullPrev.minSeq, fullPrev.complete,
-      fullPrev.prefixPagePrompts, fullPrev.prefixPromptDistance, Math.max(0, softAvail - base.items.length * 8));
-    base = trimUnsharedBasePrefix(baseTrim.items, full.items, Math.max(0, avail - full.bytes), baseTrim);
-    baseExtra = base.extraBytes;
-  }
-  return { base, full, baseExtra, bytes: 4096 + full.bytes + baseExtra + winBytes };
+  const soft = Math.max(0, SOFT_ROLLING_TAIL_ENTRY_BYTES - overhead);
+  const reserve = baseItems === items ? 0 :
+    Math.min(Math.floor(avail / 16), Math.min(MAX_ROLLING_TAIL_ITEMS, baseItems.length) * 8);
+  const full = trimTailItems(items, avail - reserve, prev, { softBytes: Math.max(0, soft - reserve) });
+  if (baseItems === items) return { ...full, windowBase: full, bytes: overhead + full.bytes };
+
+  const prefix = trimTailItems(baseItems, avail, prev, { softBytes: soft });
+  const windowBase = trimTailItems(prefix.items, avail - full.bytes, prefix, { shared: new Set(full.items) });
+  return { ...full, windowBase, bytes: overhead + full.bytes + windowBase.bytes };
 }
 
 function tailWindowSlideOffset(committed, maxSteps = 32, maxBytes = 256 * 1024) {
@@ -1797,9 +1721,11 @@ function incTailKey(entry, native) {
   return [entry.exportedHistory, last?.step_index, last?.created_at, native?.step_count, native?.last_modified_time].join("|");
 }
 
+// A raw cursor can follow a running export, but cannot replay inserted,
+// hidden or renumbered steps. Live turns use their projected prefix below.
 function rollingEligible(rawId, pid = toPersonaId(rawId)) {
   if (stopped || awaitingEcho(pid) || archived.has(rawId) || rewinding.has(pid) || forking.has(pid) ||
-      hasLiveWork(pid) || forkSeeds.has(rawId) || unexportedTurns.has(rawId) ||
+      liveOverlay(pid) || forkSeeds.has(rawId) || unexportedTurns.has(rawId) ||
       cutChecks.has(rawId) || projections.get(rawId)?.synthetic || !listedNativeTailStatic(rawId)) return false;
   return !nativeCuts.has(rawId) && !promptRetries.has(rawId) && !promptNotices.has(rawId) && !modeNotices.has(rawId);
 }
@@ -1849,14 +1775,7 @@ function seedRollingTail(rawId, raw, fullCursor, mapped, exported, revisionRecor
   } else {
     return;
   }
-  const winBytes = stepsWeightRange(cursor.windowSteps) + stepsWeightRange(cursor.trailingSteps);
-  const fitted = fitRollingTailEntry(windowBaseRawItems, mapped.rawItems, winBytes, {
-    prefixMaxSeq: 0,
-    minSeq: Infinity,
-    complete: true,
-    prefixPagePrompts: 0,
-    prefixPromptDistance: 0,
-  });
+  const fitted = fitRollingTailEntry(windowBaseRawItems, mapped.rawItems, cursor);
   if (!fitted) return;
   const windowBaseMeta = computeStepMeta(null, raw.steps, 0, cursor.windowStartIndex, 0);
   const meta = cursor.windowStartIndex < raw.steps.length
@@ -1867,21 +1786,10 @@ function seedRollingTail(rawId, raw, fullCursor, mapped, exported, revisionRecor
     revisionRecord: revisionRecord || touchTranscriptRevision(cursor.target),
     sentMsgVersion: sentMsgVersionOf(rawId),
     windowBaseState,
-    windowBaseItems: fitted.base.items,
-    windowBasePrefixMaxSeq: fitted.base.prefixMaxSeq,
-    windowBaseMinSeq: fitted.base.minSeq,
-    windowBaseComplete: fitted.base.complete,
-    windowBasePrefixPagePrompts: fitted.base.prefixPagePrompts,
-    windowBasePrefixPromptDistance: fitted.base.prefixPromptDistance,
+    ...fitted,
     windowBaseMeta,
-    items: fitted.full.items,
     pendingReply: mapped.pendingReply ?? null,
     toSeq: mapped.toSeq,
-    prefixMaxSeq: fitted.full.prefixMaxSeq,
-    minSeq: fitted.full.minSeq,
-    complete: fitted.full.complete,
-    prefixPagePrompts: fitted.full.prefixPagePrompts,
-    prefixPromptDistance: fitted.full.prefixPromptDistance,
     meta,
     branch: raw.branch || "",
     revision: raw.revision || "",
@@ -1889,16 +1797,15 @@ function seedRollingTail(rawId, raw, fullCursor, mapped, exported, revisionRecor
     exportedHistory: exported.history,
     updates: raw.updates || {},
     sourceRevision: raw.updateVersion || 0,
-    bytes: fitted.bytes,
   });
 }
 
 async function advanceRollingTailAsync(rawId, opts = {}) {
   const initial = rollingTails.get(rawId);
-  if (stopped || archived.has(rawId) || !initial || initial.sentMsgVersion !== sentMsgVersionOf(rawId) || !rollingEligible(rawId)) return null;
+  if (stopped || archived.has(rawId) || !initial?.cursor || initial.sentMsgVersion !== sentMsgVersionOf(rawId) || !rollingEligible(rawId)) return null;
   return joinCoalescedFlight(rollingAdvanceFlights, rawId, opts.priority || "normal", opts.signal, async (ctrl) => {
     const entry = rollingTails.get(rawId);
-    if (stopped || archived.has(rawId) || !entry || entry.sentMsgVersion !== sentMsgVersionOf(rawId) || !rollingEligible(rawId)) return null;
+    if (stopped || archived.has(rawId) || !entry?.cursor || entry.sentMsgVersion !== sentMsgVersionOf(rawId) || !rollingEligible(rawId)) return null;
     const stillValid = () => !stopped && !archived.has(rawId) &&
       rollingTails.get(rawId) === entry && entry.sentMsgVersion === sentMsgVersionOf(rawId) && rollingEligible(rawId);
     if (entry.revisionRecord) touchTranscriptRevision(entry.cursor.target, entry.revisionRecord);
@@ -1933,7 +1840,7 @@ async function advanceRollingTailAsync(rawId, opts = {}) {
       ...(isSteeredInput ? { isSteeredInput } : {}),
       stepOffset: entry.cursor.windowStartIndex,
       resumeState: entry.windowBaseState,
-      resumeItems: entry.windowBaseItems,
+      resumeItems: entry.windowBase.items,
       turnEnded: false,
       ...(slideBy > 0 ? { captureStateAt: slideBy } : {}),
       captureEndState: true,
@@ -1945,7 +1852,7 @@ async function advanceRollingTailAsync(rawId, opts = {}) {
     const meta = computeStepMeta(entry.windowBaseMeta, res.allWindowSteps, 0, res.allWindowSteps.length, entry.cursor.windowStartIndex);
     let nextCursor = res.cursor;
     let nextBaseState = entry.windowBaseState;
-    let slidRawItems = entry.windowBaseItems;
+    let slidRawItems = entry.windowBase.items;
     let nextBaseMeta = entry.windowBaseMeta;
     if (slideBy > 0 && mapped.capturedState) {
       const evicted = nextCursor.windowSteps.slice(0, slideBy);
@@ -1959,15 +1866,7 @@ async function advanceRollingTailAsync(rawId, opts = {}) {
         windowSteps: nextCursor.windowSteps.slice(slideBy),
       };
     }
-    const winBytes = stepsWeightRange(nextCursor.windowSteps) + stepsWeightRange(nextCursor.trailingSteps);
-    const prevBasePrefix = {
-      prefixMaxSeq: entry.windowBasePrefixMaxSeq,
-      minSeq: entry.windowBaseMinSeq,
-      complete: entry.windowBaseComplete,
-      prefixPagePrompts: entry.windowBasePrefixPagePrompts || 0,
-      prefixPromptDistance: entry.windowBasePrefixPromptDistance || 0,
-    };
-    const fitted = fitRollingTailEntry(slidRawItems, mapped.rawItems, winBytes, prevBasePrefix, prevBasePrefix);
+    const fitted = fitRollingTailEntry(slidRawItems, mapped.rawItems, nextCursor, entry.windowBase);
     if (!fitted) {
       if (rollingTails.get(rawId) === entry) deleteRollingTail(rawId);
       return null;
@@ -1978,21 +1877,10 @@ async function advanceRollingTailAsync(rawId, opts = {}) {
       revisionRecord: touchTranscriptRevision(nextCursor.target) || entry.revisionRecord,
       sentMsgVersion: entry.sentMsgVersion,
       windowBaseState: nextBaseState,
-      windowBaseItems: fitted.base.items,
-      windowBasePrefixMaxSeq: fitted.base.prefixMaxSeq,
-      windowBaseMinSeq: fitted.base.minSeq,
-      windowBaseComplete: fitted.base.complete,
-      windowBasePrefixPagePrompts: fitted.base.prefixPagePrompts,
-      windowBasePrefixPromptDistance: fitted.base.prefixPromptDistance,
+      ...fitted,
       windowBaseMeta: nextBaseMeta,
-      items: fitted.full.items,
       pendingReply: mapped.pendingReply ?? null,
       toSeq: mapped.toSeq,
-      prefixMaxSeq: fitted.full.prefixMaxSeq,
-      minSeq: fitted.full.minSeq,
-      complete: fitted.full.complete,
-      prefixPagePrompts: fitted.full.prefixPagePrompts,
-      prefixPromptDistance: fitted.full.prefixPromptDistance,
       meta,
       branch: res.branch || "",
       revision: res.revision || "",
@@ -2000,7 +1888,6 @@ async function advanceRollingTailAsync(rawId, opts = {}) {
       exportedHistory: incExportedHistory(rawId, res.compact, res.branch, res.generation),
       updates: res.updates || {},
       sourceRevision: res.updateVersion || 0,
-      bytes: fitted.bytes,
     };
     saveRollingTail(rawId, updated);
     return updated;
@@ -2151,6 +2038,22 @@ async function advanceListedIncAsync(rawId, priority) {
   });
 }
 
+// An evicted live export still has its turn-start steps and the poller's
+// cursor. The list needs the native suffix for background tasks, even while
+// transcriptOf() is showing ACP steps. Leave cursor ownership with the poller.
+async function listedTurnExport(rawId, turn) {
+  const cursor = turn?.exportCursor;
+  if (!cursor || turn.priorPending.length || cursor.windowStartIndex !== turn.base.steps.length) return null;
+  const delta = await readTranscriptDeltaAsync(brainDirOf(rawId), true, cursor);
+  if (delta.kind === "fallback") return null;
+  const next = delta.cursor;
+  return {
+    steps: [...turn.base.steps, ...next.windowSteps, ...next.trailingSteps],
+    compact: next.compact, branch: next.branch, revision: next.baseRevision,
+    updates: next.baseUpdates, generation: next.baseGeneration, updateVersion: next.baseUpdateVersion,
+  };
+}
+
 async function readListedTranscript(rawId, pid, native, running, cacheLimit, statesFailed) {
   const bDir = brainDirOf(rawId);
   const version = transcriptVersion(bDir, true);
@@ -2262,7 +2165,12 @@ async function readListedTranscript(rawId, pid, native, running, cacheLimit, sta
   }
   const previousCut = version?.settled && cutNeedsCheck(projection?.cut, native) && cached?.version === version.key
     ? cached.raw?.deref() : undefined;
-  const raw = previousCut || await readTranscriptAsync(bDir, true, { cold: coldRead, priority: readPriority });
+  // A recently written, unprotected export may not yet have a reusable list
+  // projection (for example, after a retry). Retain it only for the paging lease.
+  if (version && !hasLiveWork(pid) && (running || !version.settled)) maybePinPaging(rawId, null, version);
+  const live = liveOverlay(pid);
+  const turnExport = live && !hasCachedTranscript(version?.target) && await listedTurnExport(rawId, live);
+  const raw = previousCut || turnExport || await readTranscriptAsync(bDir, true, { cold: coldRead, priority: readPriority });
   const observedRevision = touchTranscriptRevision(version?.target);
   // Detect rewrites while full prefix verification is pending.
   if (observedRevision && !stopped && !archived.has(rawId)) {
@@ -3284,6 +3192,8 @@ function coldHistoryEvidence(rawId, initial, transcript) {
 function prepareTranscript(rawId, { checkError = true, signal, priority = "normal", _parentCtrl } = {}) {
   const key = rawId + ":" + Number(checkError);
   return joinCoalescedFlight(prepareFlights, key, priority, signal, async (ctrl) => {
+    const pid = toPersonaId(rawId);
+    if (liveOverlay(pid) && !awaitingEcho(pid)) return withModeNotice(rawId, transcriptOf(rawId));
     const bDir = brainDirOf(rawId);
     let native = nativeStateOf(rawId);
     const savedRevision = coldHistory.get(rawId)?.revision ?? coldHistory.tip(rawId)?.revision ??
@@ -3342,7 +3252,7 @@ function resolveValidCheckpointContext(rawId, tailEntry) {
     if (!cpIndex.metaStable && !ver.settled) return null;
     tailComplete = true;
     history = projectedHistory(rawId, cpIndex.exportedHistory, [], false);
-  } else if (ver.size > cpIndex.byteLength && tailEntry &&
+  } else if (ver.size > cpIndex.byteLength && tailEntry?.cursor &&
       tailEntry.cursor.target === ver.target &&
       tailEntry.cursor.dev === cpIndex.dev &&
       tailEntry.cursor.ino === cpIndex.ino &&
@@ -3402,24 +3312,27 @@ function findLastBlockAtOrBeforeSeq(blocks, seq) {
 }
 
 async function mapCheckpointRangeAsync(rawId, ctx, bStart, bEnd, opts) {
-  const { bDir, ver, cpIndex, tailComplete, rtState } = ctx;
+  const { bDir, ver, cpIndex, rtState } = ctx;
   const blocks = cpIndex.blocks;
   const firstBlk = blocks[bStart];
   const lastBlk = blocks[bEnd];
-  const expectedCount = lastBlk.nextStepIndex - firstBlk.stepIndex;
-  let sliceSteps = null;
-  const cachedSteps = getCachedTranscriptSteps(ver.target, cpIndex);
-  if (cachedSteps && cachedSteps.length >= lastBlk.nextStepIndex) {
-    sliceSteps = cachedSteps.slice(firstBlk.stepIndex, lastBlk.nextStepIndex);
-  } else {
-    sliceSteps = await readCheckpointSliceAsync(ver.target, firstBlk.byteOffset, lastBlk.nextByteOffset, expectedCount, {
-      signal: opts.signal,
-      priority: opts.priority,
-    });
-    if (!sliceSteps) {
+  // Only a newest page can extend the final block through a validated append.
+  const atTip = bEnd === blocks.length - 1;
+  const stepEnd = atTip ? ctx.metaSource.meta.count : lastBlk.nextStepIndex;
+  const byteEnd = atTip ? ver.size : lastBlk.nextByteOffset;
+  const cached = getCachedTranscriptSteps(ver.target, cpIndex);
+  // A rolling cursor may be ahead of the parsed snapshot. Its append starts
+  // at the index's byte boundary, so keep the cached blocks and read just that suffix.
+  const cachedEnd = !cached ? firstBlk.stepIndex : cached.length >= stepEnd ? stepEnd : cpIndex.stepCount;
+  let sliceSteps = cached?.slice(firstBlk.stepIndex, cachedEnd);
+  if (cachedEnd < stepEnd) {
+    const byteStart = cached ? cpIndex.byteLength : firstBlk.byteOffset;
+    const suffix = await readCheckpointSliceAsync(ver.target, byteStart, byteEnd, stepEnd - cachedEnd, opts);
+    if (!suffix) {
       clearCheckpointIndexes(ver.target);
       return null;
     }
+    sliceSteps = sliceSteps ? sliceSteps.concat(suffix) : suffix;
   }
   const isSteeredInput = steeredInputFor(rawId);
   const mapped = await stepsToItemsAsync(sliceSteps, {
@@ -3434,7 +3347,7 @@ async function mapCheckpointRangeAsync(rawId, ctx, bStart, bEnd, opts) {
     resumeState: firstBlk.mapState,
     resumeItems: [],
     skipCache: true,
-    turnEnded: bEnd === blocks.length - 1 && tailComplete ? rtState.turnEnded : false,
+    turnEnded: atTip && rtState.turnEnded,
     signal: opts.signal,
     priority: opts.priority,
   });
@@ -3442,7 +3355,7 @@ async function mapCheckpointRangeAsync(rawId, ctx, bStart, bEnd, opts) {
     const items = bStart > 0
       ? mapped.items.filter((it) => !(it.kind === "turn_duration" && it.seq < firstBlk.minStepSeq))
       : mapped.items.slice();
-    if (lastBlk.closedPendingReply && !(bEnd === blocks.length - 1 && tailComplete) &&
+    if (lastBlk.closedPendingReply && !atTip &&
         (bStart === 0 || lastBlk.closedPendingReply.seq >= firstBlk.minStepSeq)) {
       const id = `${lastBlk.closedPendingReply.line}#turn_duration`;
       if (!items.some((it) => it.id === id)) insertTurnDuration(items, lastBlk.closedPendingReply);
@@ -3462,12 +3375,13 @@ async function tryCheckpointItemsAsync(rawId, params, priority, signal, tailEntr
   const hasBefore = typeof params.before_seq === "number" && params.before_seq > 0;
   const hasThrough = typeof params.through_seq === "number" && params.through_seq > 0;
   const hasAfter = params.after_seq != null;
-  if (!hasBefore && !hasThrough && !hasAfter) return null;
+  const newest = !hasBefore && !hasThrough && !hasAfter;
+  if (newest && !(params.turns > 0 || params.limit > 0)) return null;
   const ctx = resolveValidCheckpointContext(rawId, tailEntry);
   if (!ctx) return null;
   const { bDir, ver, cpIndex, tailComplete, history, toSeq } = ctx;
   const fullCacheKey = `${bDir}|0|1|${history}|m${sentMsgVersionOf(rawId)}`;
-  if (hasCachedTranscript(ver.target) && hasCachedItems(fullCacheKey)) return null;
+  if (!newest && hasCachedTranscript(ver.target) && hasCachedItems(fullCacheKey)) return null;
   const blocks = cpIndex.blocks;
 
   if (hasThrough) {
@@ -3512,61 +3426,32 @@ async function tryCheckpointItemsAsync(rawId, params, priority, signal, tailEntr
   }
 
   const beforeSeq = params.before_seq;
-  if (!tailComplete && beforeSeq > cpIndex.maxSeq) return null;
-  const bEnd = findLastBlockBeforeSeq(blocks, beforeSeq);
+  if (hasBefore && !tailComplete && beforeSeq > cpIndex.maxSeq) return null;
+  const bEnd = newest ? blocks.length - 1 : findLastBlockBeforeSeq(blocks, beforeSeq);
   if (bEnd < 0) {
     if (cpIndex.minSeq > 0 && beforeSeq <= cpIndex.minSeq) return { items: [], has_more: false, history, to_seq: 0 };
     return null;
   }
-  if (!tailComplete && (bEnd === blocks.length - 1 || blocks[bEnd].hasUnclosedTailReply)) return null;
-  const hasTurns = typeof params.turns === "number" && params.turns > 0;
+  if (hasBefore && !tailComplete && (bEnd === blocks.length - 1 || blocks[bEnd].hasUnclosedTailReply)) return null;
+
+  // The tip contributes a whole block. A before cursor may cut anywhere in
+  // its block, so only count complete blocks strictly before it.
+  const turns = params.turns > 0;
+  const want = turns ? Math.min(Math.max(1, Math.floor(params.turns)), 10) : Infinity;
+  const maxItems = turns
+    ? (params.limit > 0 ? Math.min(Math.max(1, Math.floor(params.limit)), 2000) : 2000)
+    : (params.limit > 0 ? Math.min(params.limit, 500) : 80);
   let bStart = bEnd;
-  if (!hasTurns) {
-    const limit = typeof params.limit === "number" && params.limit > 0 ? Math.min(params.limit, 500) : 80;
-    let strictBefore = 0;
-    while (bStart > 0 && strictBefore < limit + 1) {
-      bStart--;
-      strictBefore += blocks[bStart].itemCount;
-    }
-    const sliceItems = await mapCheckpointRangeAsync(rawId, ctx, bStart, bEnd, { full: false, signal, priority });
-    if (!sliceItems) return null;
-    const out = page(sliceItems, params, { history, toSeq });
-    let hasEarlier = false;
-    for (let i = 0; i < bStart; i++) if (blocks[i].itemCount > 0) { hasEarlier = true; break; }
-    if (hasEarlier) out.has_more = true;
-    if (out.items.length) out.items = await hydrateExternalSizesAsync(out.items);
-    return out;
-  }
-  const want = Math.min(Math.max(1, Math.floor(params.turns)), 10);
-  const maxItems = typeof params.limit === "number" && params.limit > 0 ? Math.min(Math.max(1, Math.floor(params.limit)), 2000) : 2000;
-  let strictBeforeItems = 0;
-  let strictBeforePrompts = 0;
-  while (bStart > 0 && strictBeforeItems < maxItems && strictBeforePrompts < want) {
-    bStart--;
-    strictBeforeItems += blocks[bStart].itemCount;
-    strictBeforePrompts += blocks[bStart].pagePromptCount;
+  let itemCount = newest ? blocks[bEnd].itemCount : 0;
+  let prompts = newest ? blocks[bEnd].pagePromptCount : 0;
+  while (bStart > 0 && itemCount < maxItems && prompts < want) {
+    const block = blocks[--bStart];
+    itemCount += block.itemCount;
+    prompts += block.pagePromptCount;
   }
   const sliceItems = await mapCheckpointRangeAsync(rawId, ctx, bStart, bEnd, { full: false, signal, priority });
   if (!sliceItems) return null;
-  const sliceBefore = sliceItems.filter((it) => it.seq < beforeSeq);
-  let slicePrompts = 0;
-  let hasUser = false;
-  for (let i = 0; i < sliceBefore.length; i++) {
-    const it = sliceBefore[i];
-    if (it.role === "user" && (it.kind === "text" || it.kind === "image")) {
-      hasUser = true;
-      if (isTailUserBoundary(sliceBefore, i) && isPagePrompt(it)) slicePrompts++;
-    }
-  }
-  let earlierPrompts = 0;
-  let hasEarlier = false;
-  for (let i = 0; i < bStart; i++) {
-    if (blocks[i].itemCount > 0) hasEarlier = true;
-    earlierPrompts += blocks[i].pagePromptCount;
-  }
-  if (bStart > 0 && slicePrompts < want && sliceBefore.length < maxItems && !(earlierPrompts === 0 && slicePrompts === 0 && hasUser)) {
-    return null;
-  }
+  const hasEarlier = cpIndex.minSeq > 0 && cpIndex.minSeq < blocks[bStart].minStepSeq;
   const out = page(sliceItems, params, { history, toSeq });
   if (bStart > 0 && hasEarlier) out.has_more = true;
   if (out.items.length) out.items = await hydrateExternalSizesAsync(out.items);
@@ -3602,6 +3487,32 @@ async function tryCheckpointItemAsync(rawId, itemId, priority, signal) {
     signal,
     priority,
   });
+}
+
+// A live turn owns an immutable, already projected base. Only the ACP
+// steps following it can change before control returns to the export.
+async function liveTailPage(rawId, params, signal, priority) {
+  if (params.user_inputs || params.strict_read || params.before_seq > 0 || params.through_seq > 0 || params.after_seq != null) return null;
+  const pid = toPersonaId(rawId);
+  const live = liveOverlay(pid);
+  const entry = rollingTails.get(rawId);
+  if (!live || awaitingEcho(pid) || entry.live.deref() !== live || entry.sentMsgVersion !== sentMsgVersionOf(rawId)) return null;
+  const transcript = withModeNotice(rawId, transcriptOf(rawId));
+  const offset = transcript.immutablePrefix;
+  if (entry.history !== transcript.history || entry.offset !== offset) return null;
+  const mapped = await stepsToItemsAsync(transcript.steps.slice(offset), {
+    ...mapTranscriptItemsOpts(rawId, transcript),
+    stepOffset: offset,
+    immutablePrefix: 0,
+    resumeState: entry.windowBaseState,
+    resumeItems: entry.items,
+    signal, priority,
+  });
+  const out = coldTailPage({ ...entry, tail: mapped.items, toSeq: mapped.toSeq }, params);
+  if (!out) return null;
+  if (out.items.length) out.items = await hydrateExternalSizesAsync(out.items);
+  if (entry.windowBaseState.maxSeq < mapped.toSeq) out.committed_to_seq = entry.windowBaseState.maxSeq;
+  return out;
 }
 
 function loadItemsSnapshot(rawId, { full = false, includeMedia = true, cold, signal, priority = "normal" } = {}) {
@@ -3673,7 +3584,7 @@ function loadItemsSnapshot(rawId, { full = false, includeMedia = true, cold, sig
         }
       }
     }
-    if (!watchedRawIds.has(rawId) && (rollingTails.has(rawId) || evidence)) {
+    if (!watchedRawIds.has(rawId) && (rollingTails.get(rawId)?.cursor || evidence)) {
       releaseColdTranscriptCaches(brainDirOf(rawId), HUGE_TRANSCRIPT_READ_BYTES);
     }
     return result;
@@ -3823,6 +3734,10 @@ let unknownReport="",unknownOtherKey="",unknownBehindCount=0,unknownBehindAt=0;c
       priority,
     });
     return projectCompactNavItems(allItems, params, history, toSeq, closed || archived.has(rawId));
+  }
+  if (rollingTails.get(rawId)?.live) {
+    const out = await liveTailPage(rawId, params, ctx?.signal, priority);
+    if (out) return closed || archived.has(rawId) ? { ...out, closed: true } : out;
   }
   // Past-end reads reuse the tip of an unchanged transcript, even without a cached tail.
   const isWatched = watchedRawIds.has(rawId);

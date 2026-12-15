@@ -488,6 +488,11 @@ test('active ticks reuse the same export after a prior turn recorded a cancellat
   await until('next prompt held', () => calls().filter(call => call.method === 'session/prompt').length === 2)
   const tick = ticks.at(-1)
   tick()
+  const query = { session_id: SESSION, turns: 2, lazy_images: true }
+  const live = await node.peer.call('session.items', query)
+  assert.equal(live.items.at(-1).text, 'Next request.')
+  assert.equal(live.items.filter(item => item.kind === 'notice').length, 1)
+  assert.deepEqual(live, await node.peer.call('session.items', { ...query, strict_read: true }))
 
   // Count projection passes over the real exported steps. Other item and ACP arrays are outside this meter.
   let projections = 0

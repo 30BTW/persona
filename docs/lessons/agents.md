@@ -1968,6 +1968,14 @@ hashing. Share one export snapshot within a poll, and reuse wake detection while
 exports priority within the parsed-history weight limit so the session inventory cannot evict them on each refresh.
 Keep the periodic prefix verification and recheck the export when the watchdog expires.
 
+## A list refresh can mistake an append for truncation (#32661)
+
+A list read can take the file size just before a synchronous turn poll appends to the cached snapshot. Confirm a
+smaller size before discarding that snapshot. For a large active conversation, measure bytes across both the list
+and the newest page after evicting the parsed export. The list needs native background results, while the page
+must show the live prompt and tools even before they appear in the export. A raw checkpoint cannot reconstruct
+hidden retries or renumbered steps. Resume the live projection from its immutable prefix.
+
 ## An Antigravity list without transcript rereads still reread its small files
 
 With transcripts reused, every session list still read agy's `settings.json` once per session, its
