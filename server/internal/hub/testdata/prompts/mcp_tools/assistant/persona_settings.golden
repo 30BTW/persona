@@ -24,25 +24,26 @@
       },
       "grant_scope": {
         "type": "boolean",
-        "description": "Guided staged plans only. On the first extension toggle, request up to 8 more switches of this key in this chat within 24h. Omit later."
+        "description": "仅引导模式：分阶段首次切扩展开关时，请允此对话 24h 内再切同键 ≤8 次；后续省略"
       },
       "scope": {
         "type": "string",
         "enum": [
           "device"
         ],
-        "description": "Browser or desktop app"
+        "description": "浏览器/桌面本地设置"
       },
       "target": {
-        "type": "string"
+        "type": "string",
+        "description": "设备列表目标 ID"
       },
       "category": {
         "type": "string",
-        "description": "list only. Default all."
+        "description": "list 分类名，省略查全类"
       },
       "query": {
         "type": "string",
-        "description": "list only. Narrow by key, name or description."
+        "description": "list 按键/名/说明搜索"
       },
       "value": {
         "type": [
@@ -54,7 +55,7 @@
           "array",
           "null"
         ],
-        "description": "new value, provider ID, or item"
+        "description": "value, provider ID, or item"
       },
       "id": {
         "type": "string",
@@ -98,7 +99,7 @@
           },
           "additionalProperties": false
         },
-        "description": "atomic batch changes in one card"
+        "description": "atomic batch (one card)"
       },
       "reason": {
         "type": "string"

@@ -15,27 +15,28 @@
     },
     "grant_scope": {
       "type": "boolean",
-      "description": "Guided staged plans only. On the first extension toggle, request up to 8 more switches of this key in this chat within 24h. Omit later."
+      "description": "{{if eq .Lang "ja"}}ガイド専用。段階計画の初回拡張切替で、この会話の同設定を24時間内に最大8回再切替する許可を申請。以降は省略。{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}仅引导模式：分阶段首次切扩展开关时，请允此对话 24h 内再切同键 ≤8 次；后续省略{{else}}Guided mode only. On first boolean extension switch in a staged plan, request up to 8 more switches of this key here within 24h. Omit later.{{end}}"
     },
     "scope": {
       "type": "string",
       "enum": ["device"],
-      "description": "Browser or desktop app"
+      "description": "{{if eq .Lang "ja"}}ブラウザー/デスクトップの端末設定{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}浏览器/桌面本地设置{{else}}Browser/desktop local preferences{{end}}"
     },
     "target": {
-      "type": "string"
+      "type": "string",
+      "description": "{{if eq .Lang "ja"}}端末一覧の対象 ID{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}设备列表目标 ID{{else}}Target ID from device list{{end}}"
     },
     "category": {
       "type": "string",
-      "description": "list only. Default all."
+      "description": "{{if eq .Lang "ja"}}list 用カテゴリ名（省略で全検索）{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}list 分类名，省略查全类{{else}}list only: category name (omit for all){{end}}"
     },
     "query": {
       "type": "string",
-      "description": "list only. Narrow by key, name or description."
+      "description": "{{if eq .Lang "ja"}}list 用検索語（キー/名前/説明）{{else if or (eq .Lang "") (eq .Lang "zh-Hans")}}list 按键/名/说明搜索{{else}}list only: search key, title, or description{{end}}"
     },
     "value": {
       "type": ["string", "number", "integer", "boolean", "object", "array", "null"],
-      "description": "new value, provider ID, or item"
+      "description": "value, provider ID, or item"
     },
     "id": {
       "type": "string",
@@ -55,7 +56,7 @@
         },
         "additionalProperties": false
       },
-      "description": "atomic batch changes in one card"
+      "description": "atomic batch (one card)"
     },
     "reason": {
       "type": "string"

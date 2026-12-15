@@ -64,11 +64,11 @@ Schedule one wake without a task; matching replies wake early. On tasks prefer m
   "additionalProperties": false
 }
 [schedule_routine/en]
-Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).
+Create/edit routine (`id`: list_followups). `time`+`weekdays` or 5-field `cron` in the user's zone (>=5m; aliases; 0/7=Sun; Vixie OR; no seconds/@every/TZ=; check next runs).
 
-Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select the follow-up path, which requires a prompt and a time, interval or cron rule. Edit a saved routine by `id` or schedule it for a clock time with `time` and optional `weekdays`.
+Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select that path, which needs a prompt and time, interval or cron rule. Edit by `id` or set a clock time with `time` and optional `weekdays`.
 
-Inherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (""=clear; progress from run 2, asks on stalls). `page_id`: dashboard (1/page, immutable, >=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit: phone card (75s, pending), unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.
+Inherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (""=clear; tracks progress/stalls). `page_id`: immutable dashboard; options enforced. Recurring writes need a card unless `user_requested` (verified) or `autonomous`; pause/delete need none.
 
 Write newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.
 {
@@ -274,6 +274,12 @@ Write newly generated user-facing arguments, such as titles, reasons, criteria a
       ],
       "description": "RFC3339 or 30m/2h/1d; null clears"
     },
+    "catch_up_window_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "daily/cron: max late minutes (0=30m; 30-1440); one latest run only; omit=keep"
+    },
     "launcher": {
       "type": "string",
       "description": "own launcher; empty=Main"
@@ -366,11 +372,11 @@ Schedule one wake without a task; matching replies wake early. On tasks prefer m
   "additionalProperties": false
 }
 [schedule_routine/zh-Hans]
-Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).
+Create/edit routine (`id`: list_followups). `time`+`weekdays` or 5-field `cron` in the user's zone (>=5m; aliases; 0/7=Sun; Vixie OR; no seconds/@every/TZ=; check next runs).
 
-Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select the follow-up path, which requires a prompt and a time, interval or cron rule. Edit a saved routine by `id` or schedule it for a clock time with `time` and optional `weekdays`.
+Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select that path, which needs a prompt and time, interval or cron rule. Edit by `id` or set a clock time with `time` and optional `weekdays`.
 
-Inherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (""=clear; progress from run 2, asks on stalls). `page_id`: dashboard (1/page, immutable, >=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit: phone card (75s, pending), unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.
+Inherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (""=clear; tracks progress/stalls). `page_id`: immutable dashboard; options enforced. Recurring writes need a card unless `user_requested` (verified) or `autonomous`; pause/delete need none.
 {
   "type": "object",
   "properties": {
@@ -574,6 +580,12 @@ Inherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fre
       ],
       "description": "RFC3339 or 30m/2h/1d; null clears"
     },
+    "catch_up_window_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "daily/cron: max late minutes (0=30m; 30-1440); one latest run only; omit=keep"
+    },
     "launcher": {
       "type": "string",
       "description": "own launcher; empty=Main"
@@ -666,11 +678,11 @@ Schedule one wake without a task; matching replies wake early. On tasks prefer m
   "additionalProperties": false
 }
 [schedule_routine/ja]
-Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).
+Create/edit routine (`id`: list_followups). `time`+`weekdays` or 5-field `cron` in the user's zone (>=5m; aliases; 0/7=Sun; Vixie OR; no seconds/@every/TZ=; check next runs).
 
-Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select the follow-up path, which requires a prompt and a time, interval or cron rule. Edit a saved routine by `id` or schedule it for a clock time with `time` and optional `weekdays`.
+Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select that path, which needs a prompt and time, interval or cron rule. Edit by `id` or set a clock time with `time` and optional `weekdays`.
 
-Inherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (""=clear; progress from run 2, asks on stalls). `page_id`: dashboard (1/page, immutable, >=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit: phone card (75s, pending), unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.
+Inherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (""=clear; tracks progress/stalls). `page_id`: immutable dashboard; options enforced. Recurring writes need a card unless `user_requested` (verified) or `autonomous`; pause/delete need none.
 
 タイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。
 {
@@ -875,6 +887,12 @@ Inherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fre
         "null"
       ],
       "description": "RFC3339 or 30m/2h/1d; null clears"
+    },
+    "catch_up_window_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "daily/cron: max late minutes (0=30m; 30-1440); one latest run only; omit=keep"
     },
     "launcher": {
       "type": "string",

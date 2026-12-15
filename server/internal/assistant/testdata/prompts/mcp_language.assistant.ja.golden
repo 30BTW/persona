@@ -15,7 +15,7 @@
   },
   {
     "name": "ask_user",
-    "description": "Multiple choice. The supervisor decides internal execution. Silence grants nothing. Owner decisions need why_owner or owner_action; personal_unlock is an in-app action. Never ask for credentials. Non-action owner decisions need prior_decision, new_context and recommend per question. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; output-inspection asks are refused.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Multiple-choice questions. internal=supervisor execution choices; unanswered grants no authority. Owner needs why_owner/owner_action (personal_unlock is in-app); non-action decisions also need prior_decision, new_context, recommend. No credentials. wait=true (default) holds (new input withdraws; queued input may release after 2m); wait=false returns now. Never default outward/spending/personal/irreversible actions. Task acceptance/visual checks: task_review(needs_user)+visual_evidence (output checks refused).\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -40,7 +40,8 @@
             "only_owner_knows",
             "visible_to_others",
             "irreversible"
-          ]
+          ],
+          "description": "Owner reason"
         },
         "owner_action": {
           "type": "string",
@@ -50,30 +51,32 @@
             "second_factor",
             "experience_check",
             "spending"
-          ]
+          ],
+          "description": "Owner action; no credentials"
         },
         "prior_decision": {
           "type": "string",
-          "description": "owner decision and date or \"none\""
+          "description": "Prior stance/date or none"
         },
         "new_context": {
           "type": "string",
-          "description": "what changed or was not covered"
+          "description": "Change or gap since prior decision"
         },
         "wait": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "false: return now"
         },
         "deadline": {
           "type": "string",
-          "description": "Duration or RFC3339, 1m–30d; needs reversible and recommend."
+          "description": "1m–30d duration/RFC3339; needs reversible+recommend"
         },
         "reversible": {
           "type": "boolean",
-          "description": "True permits the default; false for deletion, external sends, spending or production changes."
+          "description": "true allows default; false for delete/external/spend/prod"
         },
         "context_view": {
           "type": "object",
-          "description": "Read-only view (≤32 KiB) with plain-text fallback; no HTML or inputs.",
+          "description": "Read-only view ≤32 KiB + text fallback; no HTML/inputs",
           "required": [
             "fallback"
           ],
@@ -98,16 +101,16 @@
             "properties": {
               "question": {
                 "type": "string",
-                "description": "1〜2文の見出し。回答のキー。"
+                "description": "1〜2文の見出し（回答キー）"
               },
               "body": {
                 "type": "string",
                 "maxLength": 16384,
-                "description": "複数行の下書きや理由。UTF-8で最大16 KiB、NUL不可。"
+                "description": "複数行の下書き・理由（UTF-8≤16KiB、NUL不可）"
               },
               "body_format": {
                 "type": "string",
-                "description": "markdown で装飾。その他はプレーンテキスト。"
+                "description": "markdown 装飾、他は純テキスト"
               },
               "header": {
                 "type": "string",
@@ -118,7 +121,7 @@
               },
               "recommend": {
                 "type": "string",
-                "description": "Option label."
+                "description": "Option label"
               },
               "options": {
                 "type": "array",
@@ -138,7 +141,7 @@
                     },
                     "grants_execute": {
                       "type": "boolean",
-                      "description": "Only for explicit owner consent to continue a read-only task with writes. Spending, personal unlocks, outward writes and irreversible actions still need separate approval."
+                      "description": "true only on explicit owner choice for read-only task writable continuation (records strict continuation-gate execute grant; spending/personal unlock/outward/irreversible still need Start/approval)"
                     }
                   }
                 }
@@ -2482,25 +2485,26 @@
         },
         "grant_scope": {
           "type": "boolean",
-          "description": "Guided staged plans only. On the first extension toggle, request up to 8 more switches of this key in this chat within 24h. Omit later."
+          "description": "ガイド専用。段階計画の初回拡張切替で、この会話の同設定を24時間内に最大8回再切替する許可を申請。以降は省略。"
         },
         "scope": {
           "type": "string",
           "enum": [
             "device"
           ],
-          "description": "Browser or desktop app"
+          "description": "ブラウザー/デスクトップの端末設定"
         },
         "target": {
-          "type": "string"
+          "type": "string",
+          "description": "端末一覧の対象 ID"
         },
         "category": {
           "type": "string",
-          "description": "list only. Default all."
+          "description": "list 用カテゴリ名（省略で全検索）"
         },
         "query": {
           "type": "string",
-          "description": "list only. Narrow by key, name or description."
+          "description": "list 用検索語（キー/名前/説明）"
         },
         "value": {
           "type": [
@@ -2512,7 +2516,7 @@
             "array",
             "null"
           ],
-          "description": "new value, provider ID, or item"
+          "description": "value, provider ID, or item"
         },
         "id": {
           "type": "string",
@@ -2556,7 +2560,7 @@
             },
             "additionalProperties": false
           },
-          "description": "atomic batch changes in one card"
+          "description": "atomic batch (one card)"
         },
         "reason": {
           "type": "string"

@@ -1,6 +1,7 @@
 package extmgr
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 )
@@ -84,6 +86,37 @@ func TestGoldenConnectorTools(t *testing.T) {
 	}
 	golden(t, "connector_tools.assistant_with_imessage", show(true))
 	golden(t, "connector_tools.agent", show(false))
+}
+
+// TestMailSendLocalizesAcrossLanguages pins byte-for-byte parity between the bundled Mail extension's
+// mail_send catalog entry (compacted as on the JSON-RPC wire) and the host prompt template so
+// prompts.LocalizeTool recognizes and localizes mail_send for every language.
+func TestMailSendLocalizesAcrossLanguages(t *testing.T) {
+	var mailSend *prompts.MCPTool
+	for _, tl := range testMail(t).Tools() {
+		if tl.Name == "mail_send" {
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, tl.InputSchema); err != nil {
+				t.Fatalf("compact mail_send schema: %v", err)
+			}
+			mailSend = &prompts.MCPTool{
+				Name:        tl.Name,
+				Description: tl.Description,
+				InputSchema: compact.Bytes(),
+			}
+			break
+		}
+	}
+	if mailSend == nil {
+		t.Fatal("mail_send missing from bundled Mail extension tools")
+	}
+	for _, lang := range []string{"en", "ja"} {
+		want := prompts.Tool("mail_send", lang)
+		got := prompts.LocalizeTool(*mailSend, lang)
+		if got.Description != want.Description || string(got.InputSchema) != string(want.InputSchema) {
+			t.Fatalf("mail_send did not localize for %s: host template and Mail tools.json drifted", lang)
+		}
+	}
 }
 
 func assertNoEmptyToolEnums(t *testing.T, tools []proto.Tool) {

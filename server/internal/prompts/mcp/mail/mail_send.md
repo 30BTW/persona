@@ -1,12 +1,10 @@
-Send with phone approval, a clear subject and plain text. Replies set in_reply_to to the original Message-ID and append it to space-separated references. Attach only same-account mail_read files. Confirm files and all recipients separately. Never retry uncertain sends. Use verified names/links, no repeated IDs. If unnamed, give role + ID once. Explain jargon. Keep exact IDs for logs, search or on request.{{template "shared/mcp_language" .}}
+Send after phone approval (clear subject, text, optional html). Replies: in_reply_to=Message-ID, append to space-separated references. attachments: same-account mail_read parts; confirm files and all recipients separately; never retry uncertain sends. Use verified names/links and plain words over raw IDs/enums (unnamed: role+ID once; never invent names). Keep exact IDs for logs, search or on request.{{template "shared/mcp_language" .}}
 
 ```json
 {
   "type": "object",
   "properties": {
-    "account_id": {
-      "type": "string"
-    },
+    "account_id": {"type": "string"},
     "to": {"$ref": "#/$defs/list"},
     "cc": {"$ref": "#/$defs/list"},
     "bcc": {"$ref": "#/$defs/list"},
