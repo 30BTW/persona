@@ -356,6 +356,67 @@ class AppStyleStore(context: Context) {
         currentColor.value = choice
     }
 
+    /**
+     * Settings › Appearance › Tone (#32656): light's and dark's, each kept apart on this phone. Default stores no key, so
+     * a phone that never chose one reads exactly as before; an unknown or mistyped value reads as Default.
+     */
+    private val currentTones = MutableStateFlow(ToneChoice(SurfaceTone.fromKey(readString(KEY_TONE_LIGHT)), SurfaceTone.fromKey(readString(KEY_TONE_DARK))))
+    val tones: StateFlow<ToneChoice> = currentTones.asStateFlow()
+
+    fun setTone(dark: Boolean, tone: SurfaceTone) {
+        saveChoice(if (dark) KEY_TONE_DARK else KEY_TONE_LIGHT, tone.key.takeUnless { tone == SurfaceTone.Default })
+        val next = if (dark) currentTones.value.copy(dark = tone) else currentTones.value.copy(light = tone)
+        currentTones.value = next
+        AppAppearance.tones = next
+    }
+
+    /** Settings › Appearance › Text size (#32656): Standard (no key) or a step smaller or larger than the system's. */
+    private val currentTextSize = MutableStateFlow(TextSize.fromKey(readString(KEY_TEXT_SIZE)))
+    val textSize: StateFlow<TextSize> = currentTextSize.asStateFlow()
+
+    fun setTextSize(size: TextSize) {
+        saveChoice(KEY_TEXT_SIZE, size.key.takeUnless { size == TextSize.Default })
+        currentTextSize.value = size
+        AppAppearance.textSize = size
+    }
+
+    /** Settings › Appearance › Processing & working status (#32656): Auto and no capsule store no keys. */
+    private val currentTurnLoading = MutableStateFlow(TurnLoadingStyle(
+        TurnLoadingIcon.fromKey(readString(KEY_TURN_LOADING_ICON)), TurnLoadingSurface.fromKey(readString(KEY_TURN_LOADING_SURFACE))))
+    val turnLoading: StateFlow<TurnLoadingStyle> = currentTurnLoading.asStateFlow()
+
+    fun setTurnLoadingIcon(icon: TurnLoadingIcon) {
+        saveChoice(KEY_TURN_LOADING_ICON, icon.key.takeUnless { icon == TurnLoadingIcon.Default })
+        updateTurnLoading(currentTurnLoading.value.copy(icon = icon))
+    }
+
+    fun setTurnLoadingSurface(surface: TurnLoadingSurface) {
+        saveChoice(KEY_TURN_LOADING_SURFACE, surface.key.takeUnless { surface == TurnLoadingSurface.Default })
+        updateTurnLoading(currentTurnLoading.value.copy(surface = surface))
+    }
+
+    private fun updateTurnLoading(next: TurnLoadingStyle) {
+        currentTurnLoading.value = next
+        AppAppearance.turnLoading = next
+    }
+
+    init {
+        AppAppearance.tones = currentTones.value
+        AppAppearance.textSize = currentTextSize.value
+        AppAppearance.turnLoading = currentTurnLoading.value
+    }
+
+    private fun readString(key: String): String? = try {
+        preferences.getString(key, null)
+    } catch (_: ClassCastException) {
+        null
+    }
+
+    /** Writes [value], or removes the key for a default (null), so defaults leave nothing behind. */
+    private fun saveChoice(key: String, value: String?) {
+        preferences.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
+    }
+
     fun setStyle(style: AppStyle) {
         preferences.edit().putString(KEY_STYLE, style.key).apply()
         currentStyle.value = style
@@ -436,6 +497,11 @@ class AppStyleStore(context: Context) {
         const val KEY_ASSISTANT_TOKEN_SPEED = "assistant_token_speed"
         const val KEY_SCREENSHOT_BANNER = "screenshot_banner"
         const val KEY_PUT_IN_TERMINAL = "chat_put_in_terminal"
+        const val KEY_TONE_LIGHT = "tone-light"
+        const val KEY_TONE_DARK = "tone-dark"
+        const val KEY_TEXT_SIZE = "text-size"
+        const val KEY_TURN_LOADING_ICON = "turn-loading-icon"
+        const val KEY_TURN_LOADING_SURFACE = "turn-loading-surface"
     }
 }
 
