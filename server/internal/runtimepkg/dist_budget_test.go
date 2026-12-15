@@ -581,7 +581,9 @@ func TestDistBudget(t *testing.T) {
 	// and #32543 only the runtime-sdk directory part, and `byDirectory`/`pack` writes each directory as its own
 	// gzip stream, so the two measured deltas add exactly (478,966 + 137 + 86 = 479,189 B); the fixed-length
 	// 16-char part hashes leave index.json the same size. This is the exact combined ceiling, not a headroom raise.
-	const budget = 479_189
+	// Antigravity ACP failure diagnostics and bounded session recovery add 1,863 B on top of 479,189 B.
+	// The generated archives measure 481,052 B with the pinned toolchain.
+	const budget = 481_052
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -81,6 +81,49 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function acpResourceError(error: { code?: unknown; message?: unknown; data?: unknown }) {
+  const data = isObjectRecord(error.data) ? error.data : undefined;
+  const nested = isObjectRecord(data?.error) ? data.error : undefined;
+  const tokens = [error.code, data?.code, data?.reason, data?.status, nested?.code, nested?.reason, nested?.status]
+    .map(value => typeof value === "string" ? value.toLowerCase() : value);
+  const message = typeof error.message === "string" ? error.message.trim() : "";
+  // These are agy's own handle lookup failures, returned before it accepts a prompt.
+  // A mention in arbitrary provider text or nested request data does not have that meaning.
+  const missing = /^session[ _-]not[ _-]found(?:\. load it with session\/load)?\.?$/i.test(message);
+  const invalid = /^invalid[ _-]session\.?$/i.test(message);
+  const unreadable = /^failed to read session ([\da-f-]{36}); retry, or load it with session\/load\.?$/i.exec(message);
+  const sessionId = unreadable?.[1];
+  const lookupRefusal = missing || invalid || !!unreadable;
+  const resourceError = tokens.includes("model_not_found") || /\bmodel[ _-]not[ _-]found\b/i.test(message) ? "model_not_found"
+    : tokens.includes("session_not_found") || missing || unreadable ? "session_not_found"
+    : tokens.includes("invalid_session") || invalid ? "invalid_session"
+    : tokens.includes("not_found") || tokens.includes(404) || /\b404\b/.test(message) ? "not_found"
+    : "unknown";
+  // Any conflicting delivery evidence takes precedence over the legacy lookup messages.
+  const delivery = [data?.delivered, nested?.delivered].filter(value => value !== undefined);
+  const rejectedBeforeDispatch = delivery.length ? delivery.every(value => value === "none") : lookupRefusal;
+  return { resourceError, rejectedBeforeDispatch, sessionId };
+}
+
+function acpModelId(result: { models?: { currentModelId?: string }; configOptions?: unknown }) {
+  const model = Array.isArray(result.configOptions)
+    ? result.configOptions.find(option => option?.category === "model" || option?.id === "model")?.currentValue
+    : undefined;
+  return typeof model === "string" ? model : result.models?.currentModelId;
+}
+
+function acpErrorLog(stage: string, error: { code?: unknown; message?: unknown; data?: unknown }, model: unknown, notExecuted: boolean) {
+  return JSON.stringify({
+    event: "agy_acp_error",
+    stage,
+    // Model IDs and catalog names only. Never serialize upstream error text, data or request parameters.
+    model: typeof model === "string" && /^[a-z0-9][a-z0-9 ._()+/-]{0,95}$/i.test(model) ? model : null,
+    resource_error: acpResourceError(error).resourceError,
+    rpc_code: Number.isSafeInteger(error.code) ? error.code : null,
+    not_executed: notExecuted,
+  });
+}
+
 function isInterruptedErrorText(text: unknown): boolean {
   return typeof text === "string" && INTERRUPTED_ERROR_RE.test(text.trim());
 }
@@ -260,6 +303,9 @@ function nativeAuthError(reason: AuthRecoveryReason): NativeAuthError {
 
 export {
   STEP_DESYNC_RE as STEP_DESYNC,
+  acpErrorLog,
+  acpModelId,
+  acpResourceError,
   isAuthenticationRequired,
   isInterruptedErrorStep,
   isInterruptedErrorText,

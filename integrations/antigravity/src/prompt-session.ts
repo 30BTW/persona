@@ -9,6 +9,7 @@ interface PromptOptions {
   onSent?: () => void;
   prepareParams?: (params: object) => object;
   detached?: () => boolean;
+  confirmNoActivity?: () => boolean;
 }
 
 interface PromptTransport {
@@ -69,6 +70,7 @@ export class PromptSession {
     continuing: boolean;
     beforeSend?: () => void;
     onSent?: () => void;
+    confirmNoActivity?: () => boolean;
     startSteering?: (send: (blocks: readonly unknown[], options: SteerOptions) => void) => void;
     stopSteering: () => void;
     drain: (pending: Promise<unknown>, failure: unknown) => Promise<boolean>;
@@ -102,6 +104,7 @@ export class PromptSession {
         cancelled: () => request.detached || options.cancelled() || !!steer?.cancelled?.(),
         expectedProc, signal: controller.signal,
         detached: () => request.detached,
+        confirmNoActivity: options.confirmNoActivity,
         prepareParams: steer?.beforeSend && (params => {
           steer.beforeSend?.();
           return params;

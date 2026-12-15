@@ -1465,12 +1465,21 @@ test('plan-mode starts advertise readonly support', async (t) => {
 
 for (const text of ['invalid-once', 'invalid-always']) {
   test(`stale sessions get one clean resume retry: ${text}`, async (t) => {
-    const { node, calls, update, chunk, promptCount } = await fixture(t)
+    const logs = []
+    const { node, calls, update, chunk, promptCount } = await fixture(t, { log: line => logs.push(line) })
     const before = calls().length
-    await node.peer.call('session.send', { session_id: SESSION, text })
+    await node.peer.call('session.send', {
+      session_id: SESSION, text, client_msg_id: 'retry-input', model: 'test-model', mode: 'plan',
+    })
     await promptCount(2)
     const recovery = calls().slice(before).filter((call) => ['session/prompt', 'session/resume'].includes(call.method))
     assert.deepEqual(recovery.map((call) => call.method), ['session/prompt', 'session/resume', 'session/prompt'])
+    assert.deepEqual(recovery.map(call => call.params.sessionId), [RAW, RAW, RAW])
+    assert.deepEqual(recovery[0].params, recovery[2].params)
+    const retrySetup = calls().filter(call => call.id > recovery[1].id && call.id < recovery[2].id)
+    assert.equal(retrySetup.find(call => call.method === 'session/set_model')?.params.modelId, 'test-model')
+    assert.equal(retrySetup.find(call => call.method === 'session/set_mode')?.params.modeId, 'plan')
+    assert.ok(logs.some(line => line.includes('"stage":"session/prompt","model":"test-model","resource_error":"invalid_session","rpc_code":-32000,"not_executed":true')))
     if (text === 'invalid-always') {
       await until('retry failure published', () => node.last('runtime.sessions')?.sessions.find((s) => s.session_id === SESSION)?.turn_error === 'Invalid session')
       assert.equal(calls().filter((call) => call.method === 'session/prompt').length, 2)
@@ -1478,9 +1487,64 @@ for (const text of ['invalid-once', 'invalid-always']) {
       await chunk('The session resumed.')
       update({ end: true })
       await until('retried turn ends', () => node.last('runtime.sessions')?.sessions.find((s) => s.session_id === SESSION)?.status !== 'working')
+      const page = await node.peer.call('session.items', { session_id: SESSION })
+      assert.equal(page.items.filter(item => item.role === 'user' && item.client_msg_id === 'retry-input').length, 1)
     }
   })
 }
+
+const invalidSessionReply = { code: -32000, message: 'Invalid session' }
+for (const { name, error, resource, activity } of [
+  { name: 'bare 404', error: { code: -32000, message: 'NOT_FOUND (code 404): Requested entity was not found.' }, resource: 'not_found' },
+  { name: 'model missing', error: { ...invalidSessionReply, data: { reason: 'MODEL_NOT_FOUND', delivered: 'none' } }, resource: 'model_not_found' },
+  { name: 'unknown delivery', error: { ...invalidSessionReply, data: { delivered: 'unknown' } }, resource: 'invalid_session' },
+  { name: 'structured refusal without execution evidence', error: { code: -32000, message: 'Request failed', data: { reason: 'INVALID_SESSION' } }, resource: 'invalid_session' },
+  { name: 'session words in arbitrary data', error: { code: -32000, message: 'Provider error', data: { detail: 'Invalid session' } }, resource: 'unknown' },
+  { name: 'activity', error: invalidSessionReply, resource: 'invalid_session', activity: 'tool' },
+  { name: 'background activity', error: invalidSessionReply, resource: 'invalid_session', activity: 'background' },
+]) {
+  test(`a prompt is never replayed after ${name}`, async (t) => {
+    const logs = []
+    const { node, directory, calls, update, promptCount, runtime } = await fixture(t, { log: line => logs.push(line) })
+    await node.peer.call('session.send', { session_id: SESSION, text: 'Private input', model: 'test-model' })
+    await promptCount(1)
+    const before = calls().length
+    if (activity === 'tool') {
+      update({ sessionUpdate: 'tool_call', toolCallId: 'read', name: 'read_file' })
+      await until('tool call published', () => node.last('session.items')?.items.some(item => item.kind === 'tool_use'))
+    } else if (activity === 'background') {
+      const running = {
+        step_index: 1, type: 'GENERIC', status: 'RUNNING', created_at: new Date().toISOString(),
+        content: `Tool is running as a background task with task id: ${RAW}/task-1`,
+      }
+      const steps = [userStep(0, 'Private input'), running]
+      transcripts(directory, steps, steps)
+    }
+    update({ error: { ...error, data: { ...error.data, input: 'Private input', credential: 'Private credential' } } })
+    await until('rejection published', () => runtime.idle() && logs.some(line => line.includes('"event":"agy_acp_error"')))
+    assert.equal(calls().slice(before).some(call => ['session/resume', 'session/prompt', 'session/set_model'].includes(call.method)), false)
+    assert.deepEqual(logs.filter(line => line.includes('"event":"agy_acp_error"')).map(JSON.parse), [{
+      event: 'agy_acp_error', stage: 'session/prompt', model: 'test-model', resource_error: resource,
+      rpc_code: error.code, not_executed: false,
+    }])
+    if (!activity && resource !== 'unknown') {
+      await until('permanent refusal published', () => node.last('runtime.sessions')?.sessions.some(
+        row => row.session_id === SESSION && row.turn_error_kind === 'user'))
+    }
+    assert.doesNotMatch(logs.join('\n'), /Private input|Private credential/)
+  })
+}
+
+test('a later queued input prevents replay of a rejected prompt', async (t) => {
+  const { node, calls, update, promptCount } = await fixture(t)
+  await node.peer.call('session.send', { session_id: SESSION, text: 'First.', model: 'test-model' })
+  await promptCount(1)
+  assert.equal((await node.peer.call('session.send', { session_id: SESSION, text: 'Second.', model: 'test-model' })).queued, true)
+  update({ error: invalidSessionReply })
+  await promptCount(2)
+  assert.deepEqual(calls().filter(call => call.method === 'session/prompt').map(call => call.params.prompt[0].text), ['First.', 'Second.'])
+  update({ end: true })
+})
 
 for (const secondReply of ['Second answer.', 'First answer.']) {
   test(`a previous turn exported during its successor cannot replace ${secondReply}`, async (t) => {
