@@ -101,6 +101,7 @@ function HubUpdates() {
   const activeSource = useRef<string>("release");
   const revision = useRef(0);
   const checkSeq = useRef(0);
+  const checkRequest = useRef<AbortController | undefined>(undefined);
   const opened = useRef(false);
 
   const apply = useCallback((s: HubUpdateStatus, redacted = false) => {
@@ -181,6 +182,7 @@ function HubUpdates() {
     const offHello = onHubEvent("hello", (m) => !isResumed(m) && void load());
     return () => {
       checkSeq.current++;
+      checkRequest.current?.abort();
       refresh?.abort();
       off();
       offHello();
@@ -189,19 +191,26 @@ function HubUpdates() {
 
   const runCheck = useCallback(async (preview: boolean, expectedSource?: string) => {
     const seq = ++checkSeq.current;
+    checkRequest.current?.abort();
+    const request = new AbortController();
+    checkRequest.current = request;
+    const source = expectedSource ?? activeSource.current;
     setChecking(true);
     try {
-      const next = await checkHubUpdate(preview);
+      const next = await checkHubUpdate(preview, request.signal);
       if (checkSeq.current !== seq) return;
-      if (expectedSource && (activeSource.current !== expectedSource || (next.source ?? "release") !== expectedSource)) return;
+      if (activeSource.current !== source || (next.source ?? "release") !== source) return;
       if (last.current && updateWorking({ state: last.current }) && !updateWorking(next)) return;
       apply(next);
     } catch (e) {
-      if (checkSeq.current === seq && (!expectedSource || activeSource.current === expectedSource)) {
+      if (!request.signal.aborted && checkSeq.current === seq && activeSource.current === source) {
         toast(t("settings-hubsettings.check_failed", { error: errorText(e) }), "error");
       }
     } finally {
-      if (checkSeq.current === seq) setChecking(false);
+      if (checkSeq.current === seq) {
+        checkRequest.current = undefined;
+        setChecking(false);
+      }
     }
   }, [apply]);
 
@@ -273,6 +282,7 @@ function HubUpdates() {
       return;
     }
     checkSeq.current++;
+    checkRequest.current?.abort();
     setChecking(false);
     setStarting(true);
     try {
@@ -328,6 +338,7 @@ function HubUpdates() {
   const restore = async () => {
     if (hubUpgradeGateReason(status?.upgrade, { backupRestore: true })) return;
     checkSeq.current++;
+    checkRequest.current?.abort();
     setChecking(false);
     setStarting(true);
     try {
@@ -368,6 +379,7 @@ function HubUpdates() {
   };
   const setSource = async (nextSource: "release" | "beta" | "web-dev") => {
     const seq = ++checkSeq.current;
+    checkRequest.current?.abort();
     setChecking(false);
     setSavingSource(true);
     let updated: HubUpdateStatus | undefined;

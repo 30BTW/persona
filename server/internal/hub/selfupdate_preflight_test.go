@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/hub/upgradetest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -299,7 +300,7 @@ func releaseAdmissionDatabases(t *testing.T, h *Hub, advanced db.MigrationTrack)
 	if base == "" {
 		t.Skip(dbtest.Env + " is required to verify live generation admission")
 	}
-	hubURL, _ := drillDatabase(t, base, db.HubSet)
+	hubURL, _ := upgradetest.Database(t, base, db.HubSet)
 	h.cfg.DatabaseURL = hubURL
 	hub, err := db.Attach(t.Context(), hubURL, db.HubSet)
 	if err != nil {
@@ -312,7 +313,7 @@ func releaseAdmissionDatabases(t *testing.T, h *Hub, advanced db.MigrationTrack)
 	}
 	active := hub
 	if advanced == db.ManagerMigrationTrack() {
-		managerURL, _ := drillDatabase(t, base, db.ManagerSet)
+		managerURL, _ := upgradetest.Database(t, base, db.ManagerSet)
 		own := managerconf.OwnDatabase{URL: managerURL, Container: "fixture", Moved: time.Now()}
 		if err := managerconf.WriteOwnDatabase(h.cfg.dir, own); err != nil {
 			t.Fatal(err)

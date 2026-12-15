@@ -612,9 +612,29 @@ extension APIClient {
 
     func hubUpdate() async throws -> HubUpdateStatus { try await get("/api/v1/hub/update") }
 
+    private nonisolated struct PendingHubCheck: Decodable {
+        var checkId: String?
+        enum CodingKeys: String, CodingKey { case checkId = "check_id" }
+    }
+
     func checkHubUpdate(preview: Bool = false) async throws -> HubUpdateStatus {
-        let data = try await request("POST", "/api/v1/hub/update/check", body: preview ? ["preview": true] : nil)
-        return try JSON.decoder.decode(HubUpdateStatus.self, from: data)
+        let path = "/api/v1/hub/update/check"
+        var data = try await request("POST", path, query: ["async": "1"], body: preview ? ["preview": true] : nil)
+        // Older hubs ignore the opt-in and reply with the final status.
+        guard let id = try JSON.decoder.decode(PendingHubCheck.self, from: data).checkId else {
+            return try JSON.decoder.decode(HubUpdateStatus.self, from: data)
+        }
+        guard id.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else { throw URLError(.cannotParseResponse) }
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(13 * 60)
+        while clock.now < deadline {
+            try await Task.sleep(for: .seconds(2))
+            data = try await request("GET", "\(path)/\(id)")
+            let pending = try JSON.decoder.decode(PendingHubCheck.self, from: data).checkId
+            if pending == nil { return try JSON.decoder.decode(HubUpdateStatus.self, from: data) }
+            guard pending == id else { throw URLError(.cannotParseResponse) }
+        }
+        throw URLError(.timedOut)
     }
 
     /// Starts the update; `now` skips waiting for idle (the second confirmation's Update Now),

@@ -1,4 +1,7 @@
-package hub
+// Package updateprogram prepares and verifies the programs used by a Hub update.
+//
+//persona:layer application
+package updateprogram
 
 import (
 	"context"
@@ -53,13 +56,6 @@ var (
 type installedCodeSignature struct {
 	identifier  string
 	requirement string
-}
-
-func (u *updater) nodeSigningConfigPath() string {
-	if u != nil && u.h != nil && u.h.cfg != nil && u.h.cfg.dir != "" {
-		return filepath.Join(u.h.cfg.dir, update.MacSignFile)
-	}
-	return update.MacSignPath()
 }
 
 func inspectInstalledSignature(ctx context.Context, path string) (installedCodeSignature, error) {
@@ -120,16 +116,16 @@ func parseDarwinPackageName(name string) (program, arch string, ok bool) {
 	return "", "", false
 }
 
-// signReleaseDarwin keeps macOS TCC grants intact across release-channel Hub
+// SignReleaseDarwin keeps macOS TCC grants intact across release-channel Hub
 // self-updates when an official release ships ad-hoc Darwin binaries. Already
 // verified certificate-backed release signatures are left untouched. When a
 // certificate-signed installation receives an ad-hoc release with no local
 // node-signing.json configured, the update stops before swapping live files.
-func (u *updater) signReleaseDarwin(ctx context.Context, target, bin string, programs map[string]string, nodes string, m *update.Manifest) error {
+func SignReleaseDarwin(ctx context.Context, configPath, target, bin string, programs map[string]string, nodes string, m *update.Manifest) error {
 	if !macReleaseSignHost() {
 		return nil
 	}
-	cfg, err := update.LoadMacSign(u.nodeSigningConfigPath())
+	cfg, err := update.LoadMacSign(configPath)
 	if err != nil {
 		return err
 	}

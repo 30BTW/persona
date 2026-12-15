@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/hub/upgradetest"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -28,8 +29,8 @@ func TestUpgradeCheckUsesExpectedStartupGenerations(t *testing.T) {
 		t.Skip("requires disposable PostgreSQL")
 	}
 	t.Setenv("PERSONA_DATABASE_URL", "")
-	hubURL, _ := drillDatabase(t, base, db.HubSet)
-	managerURL, _ := drillDatabase(t, base, db.ManagerSet)
+	hubURL, _ := upgradetest.Database(t, base, db.HubSet)
+	managerURL, _ := upgradetest.Database(t, base, db.ManagerSet)
 	home := t.TempDir()
 	if err := managerconf.WriteOwnDatabase(home, managerconf.OwnDatabase{Name: db.DatabaseName(managerURL), Moved: time.Now()}); err != nil {
 		t.Fatal(err)

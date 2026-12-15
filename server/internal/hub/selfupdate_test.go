@@ -47,7 +47,13 @@ func testFeedPath() string {
 // newPublisherWith is newPublisher with the manifest changed first (its commit and ancestors).
 func newPublisherWith(t *testing.T, version string, build int64, edit func(*update.Manifest)) *fakePublisher {
 	t.Helper()
-	p := &fakePublisher{script: []byte(fmt.Sprintf("#!/bin/sh\necho %s\necho 'channel release, build %d'\n", version, build))}
+	program := fmt.Sprintf("#!/bin/sh\necho %s\necho 'channel release, build %d'\n", version, build)
+	return newPublisherWithProgram(t, version, build, program, edit)
+}
+
+func newPublisherWithProgram(t *testing.T, version string, build int64, program string, edit func(*update.Manifest)) *fakePublisher {
+	t.Helper()
+	p := &fakePublisher{script: []byte(program)}
 	gz := gz(p.script)
 	outer, inner := sha256.Sum256(gz), sha256.Sum256(p.script)
 	name := "personad-" + runtime.GOOS + "-" + runtime.GOARCH + ".gz"

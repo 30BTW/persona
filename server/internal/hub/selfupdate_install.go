@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -430,7 +431,7 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 			return
 		}
 		if r.Development == nil && !signed {
-			if err := u.signReleaseDarwin(ctx, target, bin, programs, nodes, m); err != nil {
+			if err := updateprogram.SignReleaseDarwin(ctx, u.nodeSigningConfigPath(), target, bin, programs, nodes, m); err != nil {
 				fail(err)
 				return
 			}
@@ -805,4 +806,11 @@ func agentTitle(s proto.Session) string {
 		t = path.Base(s.Cwd)
 	}
 	return clip(oneLine(t), 24)
+}
+
+func (u *updater) nodeSigningConfigPath() string {
+	if u != nil && u.h != nil && u.h.cfg != nil && u.h.cfg.dir != "" {
+		return filepath.Join(u.h.cfg.dir, update.MacSignFile)
+	}
+	return update.MacSignPath()
 }

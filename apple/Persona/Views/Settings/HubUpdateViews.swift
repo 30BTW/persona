@@ -58,6 +58,7 @@ struct HubUpdateDeps {
     private var cancelInFlight = false
     @ObservationIgnored private let deps: HubUpdateDeps
     @ObservationIgnored private var checkSeq = 0
+    @ObservationIgnored private var checkTask: Task<HubUpdateStatus, Error>?
     /// A status applied while a request is in flight takes precedence over its reply.
     @ObservationIgnored private var statusRevision = 0
     /// Monotonic tag for history writes: a slower, earlier GET must not overwrite a newer reload's snapshot.
@@ -130,23 +131,35 @@ struct HubUpdateDeps {
     func check(preview: Bool = false, expectedSource: String? = nil) async {
         guard !savingSource, let api = deps.api() else { return }
         let expectedSource = expectedSource ?? status.map { $0.source ?? "release" }
-        checkSeq += 1
+        supersedeCheck()
         let seq = checkSeq
         checking = true
-        defer { if checkSeq == seq { checking = false } }
+        let task = Task { try await api.checkHubUpdate(preview: preview) }
+        checkTask = task
+        defer {
+            if checkSeq == seq {
+                checkTask = nil
+                checking = false
+            }
+        }
         do {
-            let next = try await api.checkHubUpdate(preview: preview)
+            let next = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            try Task.checkCancellation()
             guard checkSeq == seq else { return }
             if let expectedSource, (status?.source ?? "release") != expectedSource || (next.source ?? "release") != expectedSource { return }
             if status?.working == true && !next.working { return }
             apply(next)
         } catch {
-            if checkSeq == seq && (expectedSource == nil || expectedSource == (status?.source ?? "release")) { deps.report(error) }
+            if !error.isCancellation && checkSeq == seq && (expectedSource == nil || expectedSource == (status?.source ?? "release")) {
+                deps.report(error)
+            }
         }
     }
 
-    private func supersedeCheck() {
+    fileprivate func supersedeCheck() {
         checkSeq += 1
+        checkTask?.cancel()
+        checkTask = nil
         checking = false
     }
 
@@ -241,11 +254,13 @@ struct HubUpdateDeps {
     func setSource(_ next: HubUpdateSource) async {
         guard !savingSource, let api = deps.api() else { return }
         supersedeCheck()
+        let seq = checkSeq
         savingSource = true
         let updated: HubUpdateStatus
         do {
             defer { savingSource = false }
             updated = try await api.setHubUpdate(source: next)
+            guard seq == checkSeq else { return }
             apply(updated)
         } catch {
             deps.report(error)
@@ -769,6 +784,7 @@ struct HubSettingsPage: View {
         }
         // Before the version was read, pulling down reads it again (a check needs a hub that answered).
         .refreshable { if model.status == nil { await model.load() } else { await model.check() } }
+        .onDisappear { model.supersedeCheck() }
         .onChange(of: app.hubUpdate) { _, s in
             if let s, s != model.status { model.apply(s, fromEvent: true) }
         }

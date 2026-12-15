@@ -42,6 +42,44 @@ struct HubUpdateTests {
         func release() { response.continuation.finish() }
     }
 
+    @Test func readsBackgroundCheckAndKeepsTheCandidateBlock() async throws {
+        let hub = FakeHub()
+        let id = String(repeating: "a", count: 32)
+        let pending = #"{"check_id":"\#(id)","check_stage":"downloading","candidate_version":"v2"}"#
+        let block = #"{"state":"available","can_update":false,"why_not":"Update requires attention","error":"Update requires attention","upgrade":{"epoch":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","revision":3,"risk":"hard_block"}}"#
+        let path = "/api/v1/hub/update/check"
+        hub.on("POST", path, json: pending)
+        hub.on("GET", "\(path)/\(id)", json: block)
+        let m = model(hub)
+        await m.check()
+        #expect(!m.checking && m.status?.isHardBlocked == true)
+        #expect(m.status?.error == "Update requires attention")
+        #expect(hub.sent("POST", path).map(\.query) == [["async": "1"]])
+        #expect(hub.sent("GET", "\(path)/\(id)").count == 1)
+    }
+
+    @Test func cancellingACheckStopsThePollWithoutReportingAnError() async {
+        let hub = FakeHub()
+        let id = String(repeating: "a", count: 32)
+        let path = "/api/v1/hub/update/check"
+        let firstPoll = HeldReply()
+        defer { firstPoll.release() }
+        hub.on("POST", path, json: #"{"check_id":"\#(id)","check_stage":"downloading"}"#)
+        hub.onAsync("GET", "\(path)/\(id)") { _ in
+            await firstPoll.hold()
+            return Data(Self.available.utf8)
+        }
+        let m = model(hub, report: { Issue.record("Unexpected error: \($0)") })
+        let check = Task { await m.check() }
+        await firstPoll.waitForRequest()
+        #expect(m.checking)
+        check.cancel()
+        firstPoll.release()
+        await check.value
+        #expect(!m.checking && m.status == nil)
+        #expect(hub.sent("GET", "\(path)/\(id)").count == 1)
+    }
+
     @Test func decodesTheStatus() throws {
         let s = try JSON.decoder.decode(HubUpdateStatus.self, from: Data(Self.available.utf8))
         #expect(s.installable && s.latest?.version == "v2-202611021700" && s.lastCheck != nil && s.channelTitle == "发布版")

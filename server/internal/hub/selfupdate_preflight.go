@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/operations/backup"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -139,10 +138,21 @@ func (u *updater) carryPreflightLocked(r *update.Published) {
 
 // candidatePreflight checks the active database generations independently of the install journal. A release check
 // can temporarily stage the verified Hub program. Development preview has no pinned program to test yet.
-func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, bin string) preflightResult {
-	var result preflightResult
+func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, bin string) (result preflightResult) {
+	m := r.Manifest
+	started := time.Now()
+	var failed error
+	defer func() {
+		blocked := installupgrade.DecideHubUpgrade(result.checks, nil) == proto.HubUpgradeRiskHardBlock
+		if !started.IsZero() && (failed != nil || result.problem != "" || result.bridge != nil || blocked) {
+			updateprogram.LogStage(u.h.logf, m.Version, updateprogram.Preflight(), started, failed)
+		}
+	}()
 	unavailable := func(err error) preflightResult {
-		u.h.logf("update: candidate preflight did not complete: %v", err)
+		failed = err
+		if !started.IsZero() {
+			u.h.logf("update: candidate %q preflight input or command failed: %v", m.Version, err)
+		}
 		return preflightResult{problem: "upgrade_check_unavailable", clients: result.clients, checks: []proto.HubUpgradeCheck{{
 			Category: proto.HubUpgradeCategoryConfig, Severity: proto.HubUpgradeSeverityBlocking,
 			Code: proto.HubUpgradeCodeCheckRequired, NextStep: proto.HubUpgradeNextStepReviewUpdate,
@@ -151,7 +161,6 @@ func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, b
 	topology := func(reason string) preflightResult {
 		return preflightResult{checks: []proto.HubUpgradeCheck{topologyFinding(reason)}, problem: reason, plan: result.plan}
 	}
-	m := r.Manifest
 	var activeHub *db.DB
 	if u.h != nil {
 		// A running Hub already has its active pool. Use its actual database for the generation check.
@@ -172,15 +181,23 @@ func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, b
 			return unavailable(err)
 		}
 		defer os.RemoveAll(dir)
+		started = time.Time{}
 		bin, err = u.stageHubPreflight(ctx, r, dir)
 		if err != nil {
-			return unavailable(fmt.Errorf("stage candidate Hub program: %w", err))
+			return unavailable(err)
 		}
 	}
+	u.setCheckStage(ctx, updateprogram.Preflight(), m.Version)
+	started = time.Now()
 	// Read the live state after staging so a slow download neither consumes
 	// the preflight deadline nor ages the compatibility snapshot.
 	ctx, cancel := context.WithTimeout(ctx, updatePreflightLimit)
-	defer cancel()
+	defer func() {
+		if err := ctx.Err(); err != nil {
+			failed = err
+		}
+		cancel()
+	}()
 	snapshot := policy.NewSnapshot(m.Build, m.Protocol)
 	hubFrom, managerFrom := policy.MigrationGenerations()
 	if activeHub == nil && (hubFrom != 0 || managerFrom != 0) {
@@ -262,34 +279,10 @@ func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, b
 }
 
 func (u *updater) stageHubPreflight(ctx context.Context, r *update.Published, dir string) (string, error) {
-	platform := runtime.GOOS + "-" + runtime.GOARCH
-	file := r.Manifest.Files[platform]
-	if self, err := u.self(); err == nil && isProgram(self, "persona-hub") {
-		file = r.Manifest.Programs["persona-hub"][platform]
-	}
-	if file.Name == "" {
-		return "", errors.New("release has no candidate Hub program for this installation")
-	}
-	var bin string
-	var err error
-	downloadCtx, cancel := context.WithTimeout(ctx, updateDownloadLimit)
-	defer cancel()
-	if r.Source != "" {
-		bin, err = update.Download(downloadCtx, u.client, r.Source, file, dir)
-	} else {
-		var source updateSource
-		source, err = u.installSource(r.Manifest)
-		if err == nil {
-			bin, err = update.DownloadRelease(downloadCtx, u.client, source.url, r.Manifest, file, dir)
-		}
-	}
-	if err != nil {
-		return "", err
-	}
-	if err := downloadCtx.Err(); err != nil {
-		return "", err
-	}
-	return bin, update.CheckBinary(ctx, bin, r.Manifest)
+	self, err := u.self()
+	return updateprogram.StageCandidate(ctx, u.client, r, err == nil && isProgram(self, "persona-hub"), dir, updateDownloadLimit,
+		func() (string, error) { source, err := u.installSource(r.Manifest); return source.url, err },
+		func(stage updateprogram.Stage) { u.setCheckStage(ctx, stage, r.Manifest.Version) }, u.h.logf)
 }
 
 func (u *updater) collectUpgradeExtensions(ctx context.Context, policy installupgrade.HubPolicy, snapshot *installupgrade.HubSnapshot) error {
@@ -402,7 +395,10 @@ func (u *updater) collectUpgradeClients(ctx context.Context, snapshot *installup
 func (u *updater) visitUpgradeClients(ctx context.Context, apps map[string]assistantwire.ClientApp, add func(string, assistantwire.ClientApp, bool, bool)) {
 	requests := []upgradeRequester{upgradeRequestedBy(ctx)}
 	u.mu.Lock()
-	if u.nowBy != (upgradeRequester{}) && u.nowBy != requests[0] {
+	if job, _ := ctx.Value(updateCheckKey{}).(*updateCheckRun); job != nil {
+		requests = slices.Clone(job.requesters)
+	}
+	if u.nowBy != (upgradeRequester{}) && !slices.Contains(requests, u.nowBy) {
 		requests = append(requests, u.nowBy)
 	}
 	u.mu.Unlock()

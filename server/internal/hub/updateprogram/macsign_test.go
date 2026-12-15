@@ -1,4 +1,4 @@
-package hub
+package updateprogram
 
 import (
 	"context"
@@ -101,8 +101,7 @@ func TestSignReleaseDarwinSignsAdHocProgramsAndMirrorsNodes(t *testing.T) {
 		return nil
 	}
 
-	u := &updater{h: &Hub{cfg: &Config{dir: runtimeDir}}}
-	err := u.signReleaseDarwin(t.Context(), target, bin, map[string]string{
+	err := SignReleaseDarwin(t.Context(), filepath.Join(runtimeDir, update.MacSignFile), target, bin, map[string]string{
 		"persona-hub":     hubProg,
 		"persona-manager": mgrProg,
 	}, nodesDir, &update.Manifest{Version: "0.13.0", Build: 202612090001})
@@ -178,8 +177,7 @@ func TestSignReleaseDarwinPreservesOfficialSignature(t *testing.T) {
 			return nil
 		}}
 	}
-	u := &updater{h: &Hub{cfg: &Config{dir: runtimeDir}}}
-	if err := u.signReleaseDarwin(t.Context(), target, bin, nil, "", &update.Manifest{}); err != nil {
+	if err := SignReleaseDarwin(t.Context(), filepath.Join(runtimeDir, update.MacSignFile), target, bin, nil, "", &update.Manifest{}); err != nil {
 		t.Fatalf("signReleaseDarwin() = %v", err)
 	}
 	if called {
@@ -201,8 +199,7 @@ func TestSignReleaseDarwinRefusesSilentDowngradeToAdHoc(t *testing.T) {
 	releaseCodesignRun = func(context.Context, ...string) ([]byte, error) {
 		return []byte("Identifier=com.nwverse.personad\ndesignated => identifier \"com.nwverse.personad\" and certificate leaf = H\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"), nil
 	}
-	u := &updater{h: &Hub{cfg: &Config{dir: runtimeDir}}}
-	err := u.signReleaseDarwin(t.Context(), target, bin, nil, "", &update.Manifest{})
+	err := SignReleaseDarwin(t.Context(), filepath.Join(runtimeDir, update.MacSignFile), target, bin, nil, "", &update.Manifest{})
 	if err == nil || !strings.Contains(err.Error(), "ad-hoc signed") {
 		t.Fatalf("err = %v, want ad-hoc downgrade refusal", err)
 	}
@@ -231,8 +228,7 @@ func TestSignReleaseDarwinRejectsMismatchedInstalledRequirement(t *testing.T) {
 		}
 		return []byte("test-requirement: code failed to satisfy specified code requirement(s)"), errors.New("exit 3")
 	}
-	u := &updater{h: &Hub{cfg: &Config{dir: runtimeDir}}}
-	err := u.signReleaseDarwin(t.Context(), target, bin, nil, "", &update.Manifest{})
+	err := SignReleaseDarwin(t.Context(), filepath.Join(runtimeDir, update.MacSignFile), target, bin, nil, "", &update.Manifest{})
 	if err == nil || !strings.Contains(err.Error(), "does not satisfy installed requirement") {
 		t.Fatalf("err = %v, want requirement mismatch error", err)
 	}
@@ -247,8 +243,7 @@ func TestSignReleaseDarwinRejectsInvalidConfig(t *testing.T) {
 	runtimeDir := filepath.Join(tmp, "runtime")
 	_ = os.MkdirAll(runtimeDir, 0o755)
 	_ = os.WriteFile(filepath.Join(runtimeDir, update.MacSignFile), []byte(`{"identity":"-"}`), 0o600)
-	u := &updater{h: &Hub{cfg: &Config{dir: runtimeDir}}}
-	if err := u.signReleaseDarwin(t.Context(), filepath.Join(tmp, "p"), filepath.Join(tmp, "n"), nil, "", &update.Manifest{}); err == nil {
+	if err := SignReleaseDarwin(t.Context(), filepath.Join(runtimeDir, update.MacSignFile), filepath.Join(tmp, "p"), filepath.Join(tmp, "n"), nil, "", &update.Manifest{}); err == nil {
 		t.Fatal("expected error for invalid node-signing.json")
 	}
 }

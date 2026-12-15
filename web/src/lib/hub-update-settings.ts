@@ -1,9 +1,47 @@
 // Hub settings loads its reads and presentation on demand. The first screen needs only the Hub notice.
 import { t } from "../i18n";
-import { api } from "./api";
+import { api, ApiError, HubTimeoutError } from "./api";
 import { isHardBlockedUpgrade, workingUpdateTitle, type HubBackupEntriesResponse, type HubBackupScopeResponse, type HubUpdateBackup, type HubUpdateRecord, type HubUpdateStatus } from "./hub-update";
 
-export const checkHubUpdate = (preview = false) => api<HubUpdateStatus>("/hub/update/check", { method: "POST", json: preview ? { preview: true } : undefined });
+type HubCheckReply = HubUpdateStatus | { check_id: string };
+
+export async function checkHubUpdate(preview: boolean, signal: AbortSignal): Promise<HubUpdateStatus> {
+  const path = "/hub/update/check";
+  let reply = await api<HubCheckReply>(path, { method: "POST", json: preview ? { preview: true } : undefined, query: { async: "1" }, signal });
+  // Older hubs ignore the opt-in and return the final status in the POST.
+  if (!("check_id" in reply)) return reply;
+  const id = reply.check_id;
+  if (!/^[0-9a-f]{32}$/.test(id)) throw new ApiError(502, "", {});
+  const deadline = AbortSignal.timeout(13 * 60_000);
+  const polling = AbortSignal.any([signal, deadline]);
+  try {
+    while ("check_id" in reply && reply.check_id === id) {
+      await waitForHubCheck(polling);
+      reply = await api<HubCheckReply>(`${path}/${encodeURIComponent(id)}`, { signal: polling, dedupe: false });
+    }
+    if ("check_id" in reply) throw new ApiError(502, "", {});
+    return reply;
+  } catch (error) {
+    if (deadline.aborted && !signal.aborted) throw new HubTimeoutError();
+    throw error;
+  }
+}
+
+function waitForHubCheck(signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, 2_000);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
 export const startLatestHubUpdate = () => api<HubUpdateStatus>("/hub/update", { method: "POST", json: { target: "latest" } });
 export const cancelHubUpdate = () => api<HubUpdateStatus>("/hub/update/cancel", { method: "POST" });
 export const hubUpdateHistory = () => api<{ history: HubUpdateRecord[] | null }>("/hub/update/history").then(r => r.history ?? []);

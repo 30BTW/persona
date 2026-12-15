@@ -167,8 +167,10 @@ type updater struct {
 	attempt     *developmentAttempt // guarded by mu; nil once adoption wins
 	running     bool
 	checking    bool
-	opGen       uint64 // bumped whenever an update or check starts, preventing busy-check ABA races
-	now         bool   // the user confirmed "Update now": stop waiting for idle
+	checkRun    *updateCheckRun
+	checkReads  []*updateCheckRun // recent asynchronous results, guarded by mu
+	opGen       uint64            // bumped whenever an update or check starts, preventing busy-check ABA races
+	now         bool              // the user confirmed "Update now": stop waiting for idle
 	nowBy       upgradeRequester
 	confirmed   bool // no update to confirm, or this process confirmed it
 
@@ -1092,6 +1094,10 @@ func (u *updater) viewIn(l i18n.Lang) updateView {
 	managers, nodes := u.h.layerInputs()
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	return u.viewLocked(l, managers, nodes)
+}
+
+func (u *updater) viewLocked(l i18n.Lang, managers []updatelayers.ManagerInput, nodes []updatelayers.NodeInput) updateView {
 	selfUpdates, source := u.h.selfUpdates(), u.h.updateSource()
 	v := updateView{SupportsPreview: true, Version: u.h.version, Build: u.h.build.Number, Channel: u.h.build.Channel, CanUpdate: selfUpdates,
 		CanCancel: u.attempt != nil, Cancelling: u.attempt != nil && u.attempt.cancelling,
