@@ -94,6 +94,10 @@
                 },
                 "description": {
                   "type": "string"
+                },
+                "grants_execute": {
+                  "type": "boolean",
+                  "description": "{{if .Sota}}Set true only on the owner's explicit choice to unlock a read-only task's writable continuation; never for spending, outward writes or irreversible actions.{{else}}Set true only when the owner explicitly chooses to let a read-only task continue writably. It records an execute grant for the strict continuation gate; spending, personal unlocks, outward writes and irreversible choices still require the dedicated Start/approval flow.{{end}}"
                 }
               }
             }

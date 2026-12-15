@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -245,7 +247,8 @@ type TaskReview struct {
 // says is the owner's: when it was judged and the judge's reason. It goes to the supervisor, never straight to the
 // owner (noteOwnerWait). PushPending and NotifiedAt are what earlier versions recorded of their own push to the owner;
 // they are read and kept, never set. CardlessToldAt records this wait's own card-less hand-back independently of the
-// pending_review round marker on Supervision.
+// pending_review round marker on Supervision. InteractionID names the exact pending ask_user card this wait is bound
+// to; the answer to that card ends the wait.
 type OwnerWait struct {
 	Work           time.Time  `json:"work"`
 	At             time.Time  `json:"at"`
@@ -253,6 +256,7 @@ type OwnerWait struct {
 	PushPending    bool       `json:"push_pending,omitempty"`
 	NotifiedAt     *time.Time `json:"notified_at,omitempty"`
 	CardlessToldAt *time.Time `json:"cardless_told_at,omitempty"`
+	InteractionID  string     `json:"interaction_id,omitempty"`
 }
 
 type ReviewCheck = assistantwire.ReviewCheck
@@ -400,21 +404,79 @@ func (t *Todo) resetReopenedUserCheck(resetAt time.Time) {
 	}
 }
 
+// activeTimeSince discounts owner-wait intervals; the interval classification is ownerwait.Interval, and the
+// overlap arithmetic stays in taskapp.ActiveTimeOutsideParks.
 func (v *Supervision) activeTimeSince(since, now time.Time) time.Duration {
 	return taskapp.ActiveTimeOutsideParks(since, now, len(v.Reviews), func(i int) (time.Time, time.Time) {
 		r := v.Reviews[i]
-		if r.Verdict != reviewParked {
-			return time.Time{}, time.Time{}
+		next, hasNext := time.Time{}, i+1 < len(v.Reviews)
+		if hasNext {
+			next = v.Reviews[i+1].At
 		}
-		end := r.ParkEndedAt
-		if end.IsZero() {
-			end = v.UpdatedAt
-			if i+1 < len(v.Reviews) {
-				end = v.Reviews[i+1].At
-			}
-		}
-		return r.At, end
+		return ownerwait.Interval(r.Verdict, r.UserCheck, r.At, r.ParkEndedAt, next, hasNext, v.State, v.UpdatedAt, now)
 	})
+}
+
+func (s *Service) registerAskUserOwnerWait(ctx context.Context, id, ixID, reason string) {
+	if id == "" || ixID == "" {
+		return
+	}
+	now := time.Now().UTC()
+	if _, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
+		work, ok := ownerwait.RegisterDecision(v.Waits != nil, v.State, v.UpdatedAt, now, ixID)
+		if !ok {
+			return false
+		}
+		v.Waits = &OwnerWait{Work: work, At: now, Reason: ownerwait.ClipReason(reason), InteractionID: ixID}
+		return true
+	}); err != nil {
+		s.logf("task %s: register ask_user owner wait %s: %v", id, ixID, err)
+	}
+}
+
+func (s *Service) clearAskUserOwnerWait(ctx context.Context, ix proto.Interaction, r proto.Resolution) bool {
+	id := string(ix.TodoID)
+	if id == "" {
+		return false
+	}
+	cleared := false
+	if _, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
+		bound := ""
+		if v.Waits != nil {
+			bound = v.Waits.InteractionID
+		}
+		if !ownerwait.MatchesAnswer(bound, ix, r) {
+			return false
+		}
+		v.Waits, cleared = nil, true
+		return true
+	}); err != nil {
+		s.logf("task %s: clear ask_user owner wait %s: %v", id, ix.ID, err)
+		return false
+	}
+	return cleared
+}
+
+func (s *Service) bindExplicitAskTodo(ctx context.Context, machine, session, explicit string) (string, bool) {
+	id := strings.TrimSpace(explicit)
+	if id == "" || s.ensureTodosLoaded(ctx) != nil {
+		return "", false
+	}
+	t, ok := s.todoNow(id)
+	if !ok || t.DoneAt != nil || t.Cancelled() {
+		return "", false
+	}
+	// A task may not yet have a supervision ledger row; canReviewLedger handles a nil ledger, and the active-agent
+	// match below still binds the calling worker.
+	if t.Supervision != nil && s.canReviewLedger(ctx, session, t, t.Supervision) {
+		return id, true
+	}
+	for _, a := range t.Agents {
+		if a.SessionID == session && a.MachineID == machine && a.active() {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 func parkedDueReminder(r *TaskReview, key string) (int, bool) {

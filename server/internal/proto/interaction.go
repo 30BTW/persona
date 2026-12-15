@@ -127,7 +127,11 @@ const QuestionOptionDefer = "defer"
 type QuestionOption struct {
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
-	Action      string `json:"action,omitempty"` // Optional triage intent; empty means a normal answer.
+	// GrantsExecute marks an explicit owner choice that unlocks a read-only task's writable continuation.
+	// It is honored only for a real owner answer on a task-bound ask_user card that carries no spending,
+	// outward-write or irreversible action; ordinary options never grant authority.
+	GrantsExecute bool   `json:"grants_execute,omitempty"`
+	Action        string `json:"action,omitempty"` // Optional triage intent; empty means a normal answer.
 	// Preview is what the option would look like (a mockup, a snippet, a config), as the asker drew it: Claude Code's
 	// AskUserQuestion `preview`, which T3 Code passes on too. Plain text the clients show whole, in monospace, under the
 	// option; absent when the asker gave none.

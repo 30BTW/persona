@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
 	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -295,15 +296,28 @@ func (s *Service) cardDecisions(ctx context.Context, ix proto.Interaction, r pro
 	if err := s.ledgerCardDecisions(ctx, ix, r, status); err != nil {
 		s.logf("entries: card answer could not be recorded: %v", err)
 	}
-	st := s.todoDB()
-	if st == nil {
-		return
+	s.recordCardTodoDecisions(ctx, ix, r)
+}
+
+// recordCardTodoDecisions writes the todo decision rows for an answered question card and ends its task-bound owner
+// wait. It is separate from the entries ledger so the Action path (which records the ledger strictly itself) does not
+// write the behavior entry twice.
+func (s *Service) recordCardTodoDecisions(ctx context.Context, ix proto.Interaction, r proto.Resolution) {
+	// End the bound owner wait and wake the supervisor first: this must not depend on the decision-row eligibility
+	// or on a configured decision store.
+	if todoID := string(ix.TodoID); todoID != "" && s.clearAskUserOwnerWait(ctx, ix, r) {
+		s.signal(superviseSignal{Todo: todoID, Kind: sigOwnerWords, Key: ownerwait.CardAnswerWakeKey(ix.ID),
+			Detail: "The owner answered the task's ask_user card."})
 	}
-	todo, ok := askround.DecisionTodo(ix, r, status)
+	todo, ok := askround.DecisionTodo(ix, r, "resolved")
 	if !ok {
 		return
 	}
 	todoID := string(todo)
+	st := s.todoDB()
+	if st == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := s.ensureTodosLoaded(ctx); err != nil {
@@ -318,11 +332,17 @@ func (s *Service) cardDecisions(ctx context.Context, ix proto.Interaction, r pro
 		if q == "" || c == "" {
 			continue
 		}
-		// A microsecond apart, so they list in the card's order (the list orders by time, then by the random id).
-		at := at.Add(time.Duration(i) * time.Microsecond)
-		ok, err := s.insertDecision(insertCtx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todoID,
+		at := at.Add(time.Duration(i) * time.Microsecond) // microsecond apart, card order
+		row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todoID,
 			Question: q, Choice: c, Source: db.DecisionCard, SourceMachine: ix.MachineID, SourceSession: ix.SessionID,
-			SourceMessage: ix.ID, CreatedAt: at})
+			SourceMessage: ix.ID, CreatedAt: at}
+		// A selected grants_execute option gets the strict-gate round provenance; plain options keep ix.ID. The
+		// component derives the deterministic stamp the two answer paths share; validContinuationDecision still gates.
+		if _, ok := ownerwait.GrantOption(ix, a.Question, a.Answer); ok {
+			row.GrantsExecute = true
+			row.SourceMessage = ownerwait.DecisionSourceMessage(ix.CreatedAt, at)
+		}
+		ok, err := s.insertDecision(insertCtx, st, row)
 		if err != nil {
 			s.logf("decisions: todo %s, card %s: %v", todoID, ix.ID, err)
 			return

@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
 )
 
 // Use the same two-minute window as the conversation relay. OwnerWork only records
@@ -48,8 +50,7 @@ func routineSupervisionSuppressed(t Todo, g superviseSignal, now time.Time) bool
 	if t.DoneAt != nil {
 		return true
 	}
-	switch triageReviewState(t) {
-	case reviewUserCheck, reviewParked, reviewNeedsUser:
+	if ownerwait.SuppressesRoutine(triageReviewState(t)) {
 		return true
 	}
 	return t.Supervision != nil && t.Supervision.Waits != nil || recentOwnerInput(t, now)

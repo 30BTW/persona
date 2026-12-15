@@ -304,12 +304,7 @@ func TestPageTapDelivery(t *testing.T) {
 	// The owner moves work aside for their own messages, and conv-1 is on a round another message started: a message
 	// of theirs would interrupt it (ownerInterjects). A tap never does.
 	setSettings(t, s, func(v *Settings) { yes := true; v.InterjectBackground = &yes })
-	s.preempt.mu.Lock()
-	if s.preempt.rounds == nil {
-		s.preempt.rounds = map[string]backgroundRound{}
-	}
-	s.preempt.rounds["conv-1"] = backgroundRound{kind: "a2a", running: true, at: time.Now()}
-	s.preempt.mu.Unlock()
+	s.preempt.Seed("conv-1", "a2a", true, time.Now())
 	run := keptPage(t, database, "Morning run", "conv-1", time.Now().Add(-time.Hour), true)
 	state := pageState2("", run.Version)
 
