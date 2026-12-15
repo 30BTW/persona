@@ -37,9 +37,8 @@ type Layer interface {
 	AudioSocket(w http.ResponseWriter, r *http.Request)
 	// Capture returns the server-internal meeting capture port implemented by the recording module.
 	Capture() Capture
-	// Hook gives knowledge base e the module's callbacks (minutes written, live changes, day recaps) and its write
-	// side; core is e as the storage port, which the module's writers reach the store through.
-	Hook(e *kb.Engine, core recordingwire.Core)
+	// Hook builds the provider and callbacks for one writable knowledge base.
+	Hook(core recordingwire.Core, summaries recordingwire.WritersInCore, otherRecaps recordingwire.OtherDayRecaps) recordingwire.Hooks
 	// AttendResume picks the attended meetings up again from their live logs when e opens.
 	AttendResume(e *kb.Engine)
 	// FinalPasses runs hub transcription's final passes until ctx ends.

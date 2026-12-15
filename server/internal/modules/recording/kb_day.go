@@ -153,7 +153,7 @@ func dayRecording(e *kb.Engine, rawID string) (*recordingwire.Recording, bool) {
 	return r, true
 }
 
-// dayRecapWritten pushes the day's recap (kb.Engine.DayRecapWritten of engine e, told once a day across the day's
+// dayRecapWritten pushes the day's recap (called by the writers once a day across the day's
 // parts, and again until it returns nil): to the phone, with a stable id per day, so it shows one however often it
 // is sent, a tap opening the main conversation; and the same text with the recording's web page to the Lark bot and
 // the channels with pushes on, with that id as their key (with the channel's id for a plugin channel: channelPushTo),
@@ -163,10 +163,10 @@ func dayRecording(e *kb.Engine, rawID string) (*recordingwire.Recording, bool) {
 // (dayPushWait each), with nil only when every one took it or refused it for good (the hub refusing the notification,
 // a channel with nowhere to send it or that answered with a refusal of its own: sending it again would get the same).
 // The counts are the day's, all of its parts' recaps.
-func (s *Recordings) dayRecapWritten(ctx context.Context, e *kb.Engine, r recordingwire.Recording, d recordingwire.DayRecap) ([]string, error) {
+func (s *Recordings) dayRecapWritten(ctx context.Context, otherRecaps recordingwire.OtherDayRecaps, r recordingwire.Recording, d recordingwire.DayRecap) ([]string, error) {
 	l := s.lang(ctx)
 	day := cmp.Or(r.Day, d.Day)
-	meetings, actions := dayRecapCounts(e, day, string(r.ID), d)
+	meetings, actions := dayRecapCounts(append(otherRecaps(day, r.ID), d))
 	title := i18n.T(l, "assistant-day-recap.ready_title")
 	body := i18n.T(l, "assistant-day-recap.ready_body", i18n.Args{"day": day, "meetings": meetings, "actions": actions})
 	set := s.settings(ctx)
@@ -242,22 +242,9 @@ const dayPushWait = 30 * time.Second
 // which no plugin channel can have; the others are channel ids.
 const dayPushPhone = channel.App
 
-// dayRecapCounts are the meetings and the suggested to-dos of day, whose recording id's recap is d: across every part
-// of the day with a recap (one of e's day recordings of day), a meeting the hub knows of counted once whatever the
-// parts it is in. Only meetings the hub knows of count: an entry the model judged a meeting with nothing matching is
-// as often a one-to-one or a chat over lunch, and the push leads with this number (#5051).
-func dayRecapCounts(e *kb.Engine, day, id string, d recordingwire.DayRecap) (meetings, actions int) {
-	recaps := []recordingwire.DayRecap{d}
-	if e != nil {
-		for _, p := range e.DayRecordings(day) {
-			if string(p.ID) == id {
-				continue
-			}
-			if rc, err := e.ReadDayRecap(string(p.ID)); err == nil {
-				recaps = append(recaps, *rc)
-			}
-		}
-	}
+// dayRecapCounts totals suggested to-dos and distinct known meetings across the day's parts.
+// A model can label a casual chat as a meeting, so the push counts only meetings the hub knows (#5051).
+func dayRecapCounts(recaps []recordingwire.DayRecap) (meetings, actions int) {
 	known := map[[2]string]bool{}
 	for _, rc := range recaps {
 		for _, en := range rc.Timeline {

@@ -22,8 +22,29 @@ func (e *Engine) RecordingProvider() recordingwire.Provider {
 	return e.recordings
 }
 
-// SetRecordingProvider gives the knowledge base the recording module's write side, before e is used (the module's
-// hook, when e opens): the engine's rounds and the store's audio touch points go to p from then on.
+// HookRecording wires a writable engine before it is published. The writers need the store's previous
+// provider during construction so they can reuse its audio state when settings change.
+func (e *Engine) HookRecording(hook func(recordingwire.Core, recordingwire.WritersInCore, recordingwire.OtherDayRecaps) recordingwire.Hooks) {
+	h := hook(RecordingCore(e), RecordingWriters(e), e.otherDayRecaps)
+	e.SetRecordingProvider(h.Provider)
+	e.MeetingChanged, e.DayRecordingName = h.MeetingChanged, h.DayRecordingName
+}
+
+// otherDayRecaps reads the saved recaps for the other parts of the day from this engine.
+func (e *Engine) otherDayRecaps(day string, except recordingwire.ID) []DayRecap {
+	var recaps []DayRecap
+	for _, part := range e.DayRecordings(day) {
+		if part.ID == except {
+			continue
+		}
+		if recap, err := e.ReadDayRecap(string(part.ID)); err == nil {
+			recaps = append(recaps, *recap)
+		}
+	}
+	return recaps
+}
+
+// SetRecordingProvider directs the engine's rounds and the store's audio operations to p before e is used.
 func (e *Engine) SetRecordingProvider(p recordingwire.Provider) {
 	e.recordings = p
 	if e.Store != nil {

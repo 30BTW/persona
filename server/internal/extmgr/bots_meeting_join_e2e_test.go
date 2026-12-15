@@ -269,7 +269,7 @@ func TestLarkMeetingJoinEndToEndWithPostgresAndKeyRotation(t *testing.T) {
 	}
 	eng := &kb.Engine{Store: st, Logf: t.Logf, TranscriptionReady: func() bool { return false }, ModelFor: func(string) kb.Model { return nil }}
 	recHost.eng = eng
-	layer.Hook(eng, kb.RecordingCore(eng))
+	eng.HookRecording(layer.Hook)
 	layer.Routes(func(http.ResponseWriter, *http.Request) *kb.Engine { return eng })
 	t.Cleanup(func() {
 		stopRecording()

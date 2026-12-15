@@ -31,7 +31,7 @@ func TestDayRecapCountsOnlyKnownMeetings(t *testing.T) {
 		{Kind: recordingwire.RecapOutside, Title: "Writing the report"},
 		{Kind: recordingwire.RecapMeeting, Title: "Standup, after the break", Meeting: known},
 	}, Actions: []recordingwire.MinutesAction{{What: "send the notes"}}}
-	if meetings, actions := dayRecapCounts(nil, "2026-11-11", "r1", d); meetings != 1 || actions != 1 {
+	if meetings, actions := dayRecapCounts([]recordingwire.DayRecap{d}); meetings != 1 || actions != 1 {
 		t.Fatalf("meetings %d actions %d, want 1 and 1", meetings, actions)
 	}
 }

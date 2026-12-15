@@ -799,9 +799,11 @@ manifest declares `feature: module.recording`, which the kernel announces while 
   provider is `writers.Writers`: all of them are its own code but the summary round, which it carries to the
   knowledge base's own (`recordingwire.WritersInCore`, `kb.RecordingWriters`, `server/internal/kb/recordings_summary.go`):
   that round names the retry book, the tag and project machinery and a project's log, none of them about recordings,
-  so it stays in Core and runs only with the module. The audio touch points take a `recordingwire.ID`. The module's
-  `Hook` gives it to the knowledge base (`kb.Engine.SetRecordingProvider`); without the module the knowledge base
-  holds `recordingwire.NoProvider`, a value whose methods do nothing, so no call site checks for the module. The
+  so it stays in Core and runs only with the module. The audio touch points take a `recordingwire.ID`.
+  On a writable open, `kb.Engine.HookRecording` passes the storage port, summary round and a reader for the day's
+  other recaps to `recordinghost.Layer.Hook`. The host installs the returned provider on the engine and store,
+  then sets `MeetingChanged` and `DayRecordingName` before publishing the engine. Read-only opens and opens
+  without the module skip this step. Their engines return `recordingwire.NoProvider`, whose methods do nothing. The
   assistant's lanes and its retention tick call the rounds through `kb.Engine.RecordingProvider()`
   (`internal/assistant/knowledge/kb_lanes.go`, `kb.go`). Before this split the lanes ran whether or not the module was loaded;
   they now stop with it.

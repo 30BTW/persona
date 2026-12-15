@@ -302,6 +302,33 @@ func (s *Service) MeetingGlossary(context.Context) []string {
 	return slices.Clone(*s.set.MeetingGlossary)
 }
 
+func TestRecordingHooksFollowWritableReopens(t *testing.T) {
+	f := newFakeHub()
+	s := newCore(t, f)
+	for _, readOnly := range []bool{false, true, false} {
+		f.mu.Lock()
+		f.hello.KB = &KBSettings{ReadOnly: readOnly}
+		f.mu.Unlock()
+		e, err := s.KB(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := writersOf(e)
+		if readOnly {
+			if err := w.AskMinutes(meetingRec); !errors.Is(err, kb.ErrReadOnly) {
+				t.Fatalf("read-only minutes request: %v", err)
+			}
+			if _, off := e.RecordingProvider().(recordingwire.NoProvider); !off || e.MeetingChanged != nil || e.DayRecordingName != nil {
+				t.Fatal("read-only request installed recording hooks")
+			}
+			continue
+		}
+		if e.RecordingProvider() != w || kb.RecordingCore(e).Provider() != w || e.MeetingChanged == nil || e.DayRecordingName == nil {
+			t.Fatal("writable engine and store did not receive the recording hooks")
+		}
+	}
+}
+
 // KB opens the knowledge base once, with the module's callbacks (Hook), as the core's kbOpenLocked does.
 func (s *Service) KB(context.Context) (*kb.Engine, error) {
 	s.mu.Lock()
@@ -331,7 +358,7 @@ func (s *Service) KB(context.Context) (*kb.Engine, error) {
 	}
 	e := &kb.Engine{Store: st, Logf: func(string, ...any) {}, TranscriptionReady: s.transcriptionReady,
 		ModelFor: func(string) kb.Model { return s.Model(recordingwire.PurposeMeetingMinutes) }}
-	s.Recordings.Hook(e, kb.RecordingCore(e))
+	e.HookRecording(s.Recordings.Hook)
 	e.ObserveChanges()
 	s.eng = e
 	return e, nil

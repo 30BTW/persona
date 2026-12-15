@@ -141,7 +141,7 @@ func (s *Service) RecordingCapture() recordinghost.Capture {
 
 func (s *Service) recordingHook(e *kb.Engine) {
 	if s.rec != nil {
-		s.rec.Hook(e, kb.RecordingCore(e))
+		e.HookRecording(s.rec.Hook)
 	}
 }
 

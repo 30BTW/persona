@@ -5,6 +5,16 @@ import (
 	"time"
 )
 
+// Hooks are the provider and callbacks the host installs when it opens a writable knowledge base.
+type Hooks struct {
+	Provider         Provider
+	MeetingChanged   func(id string, parts []string)
+	DayRecordingName func(day string) string
+}
+
+// OtherDayRecaps reads the other parts of a day's recap when a push is due.
+type OtherDayRecaps func(day string, except ID) []DayRecap
+
 // Provider is the write side of recordings as the knowledge base reaches it (docs/plans/plan-kb-recording-port.md,
 // section 3.1): the background rounds and the audio writers' two touch points with retention and delete. It is the
 // recording module's; the knowledge base holds NoProvider when the module is left out of the build or switched off.

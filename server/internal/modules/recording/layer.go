@@ -26,27 +26,20 @@ func (s *Recordings) AudioSocket(w http.ResponseWriter, r *http.Request) { s.aud
 // Capture returns the server-internal meeting capture port (internal/recordinghost.Capture).
 func (s *Recordings) Capture() recordingwire.Capture { return capturePort{s: s} }
 
-// Hook gives knowledge base e the recordings' write side (recordingwire.Provider: the minutes, title, recap and summary
-// rounds, the sweep after a prune, the audio writers), which a knowledge base has only with this module, and the
-// module's callbacks: the minutes' push, the live log's and meeting.json's changes, the day recordings' names and the
-// day's push. The writers are this module's (internal/modules/recording/writers: the upload and a day's appends, the
-// live log, meeting.json, the minutes and day recaps, the titles, the photo intake, the audio, the hub's transcript)
-// and reach the store through core, the storage port; the summary round alone is kb's own code (kb.RecordingWriters).
-func (s *Recordings) Hook(e *kb.Engine, core recordingwire.Core) {
-	w := writers.New(core, kb.RecordingWriters(e))
+// Hook builds the writers and callbacks for the host to install together.
+func (s *Recordings) Hook(core recordingwire.Core, summaries recordingwire.WritersInCore, otherRecaps recordingwire.OtherDayRecaps) recordingwire.Hooks {
+	w := writers.New(core, summaries)
 	w.OnWritten(s.minutesWritten, func(ctx context.Context, r recordingwire.Recording, d recordingwire.DayRecap) ([]string, error) {
-		return s.dayRecapWritten(ctx, e, r, d)
+		return s.dayRecapWritten(ctx, otherRecaps, r, d)
 	})
 	w.OnMinutesFailed(s.minutesFailed)
 	w.OnLive(s.meetingKick)
 	w.OnSpeakersChanged(func(string) { s.kbWake() })
-	e.SetRecordingProvider(w)
-	e.MeetingChanged, e.DayRecordingName = s.meetingLiveChanged, s.dayRecordingName
+	return recordingwire.Hooks{Provider: w, MeetingChanged: s.meetingLiveChanged, DayRecordingName: s.dayRecordingName}
 }
 
-// writersOf is the writers of knowledge base e: the ones Hook gave it. One that was never
-// hooked (the core opens a read-only knowledge base without the module's hook) gets writers over its port for the
-// request: they read, and answer a write as a read-only knowledge base does.
+// writersOf uses the installed writers. A read-only knowledge base gets request-local writers
+// over its storage port so reads work and writes return the store's read-only error.
 func writersOf(e *kb.Engine) *writers.Writers {
 	if w := writers.Of(e.RecordingProvider()); w != nil {
 		return w

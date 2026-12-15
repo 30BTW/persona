@@ -45,7 +45,8 @@ func TestLongMeetingWithSharedMaterialFailsBeforeFixAndSucceedsAfter(t *testing.
 		disabledCalls   int
 		thinkingCalls   int
 	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/messages", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			MaxTokens int `json:"max_tokens"`
 			Thinking  *struct {
@@ -98,7 +99,8 @@ func TestLongMeetingWithSharedMaterialFailsBeforeFixAndSucceedsAfter(t *testing.
 			"open": [{"text": "Confirm backup window.", "line": %d}]
 		}`, lineN, lineN, lineN, lineN)
 		fmt.Fprintf(w, `{"model":"m-reason","content":[{"type":"text","text":%q}],"stop_reason":"end_turn","usage":{"input_tokens":4200,"output_tokens":180}}`, reply)
-	}))
+	})
+	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
 	realClient := kb.NewModel(ai.Config{API: "messages", BaseURL: srv.URL, APIKey: "example-key", Model: "m-reason"})
