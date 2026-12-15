@@ -59,6 +59,7 @@ import persona.core.designsystem.ModelPillContent
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.WindowLayout
 import persona.core.moduleapi.LocalUIPlacementState
+import persona.core.moduleapi.SecondaryAction
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "en-w400dp-h980dp-xhdpi")
@@ -85,6 +86,7 @@ class ChatPlacementUiTest {
     private var sent = 0
     private var dictated = 0
     private var forwarded: MessageTarget? = null
+    private var selected: MessageTarget? = null
 
     @Test fun defaultAndUnavailableLayoutsKeepTheSameNativeControls() {
         show()
@@ -128,6 +130,34 @@ class ChatPlacementUiTest {
         rule.onNodeWithText("Forward").assertDoesNotExist()
         rule.onNodeWithText("Request details").performClick()
         rule.onNodeWithText("1,200 tokens").assertExists()
+    }
+
+    @Test fun selectMessagesFollowsMenuOrderAndCanBePinnedInOneWindow() {
+        val select = SecondaryAction.SelectMessages
+        val state = selectionLayout(select)
+        val snapshot = requireNotNull(state.snapshot)
+        val menuOrder = snapshot.layout.overrides.single().copy(order = listOf(select.id, MessageFooterAction.Copy.id))
+        fun apply(bucket: UIPlacementBucket) {
+            source.value = state.copy(snapshot = snapshot.copy(layout = snapshot.layout.copy(overrides = listOf(bucket))))
+        }
+        apply(menuOrder)
+        show()
+        rule.runOnIdle { menu.open(reply) }
+        val row = rule.onNodeWithText(words(R.string.chat_export_select_messages))
+        assertTrue(row.fetchSemanticsNode().boundsInRoot.top <
+            rule.onNodeWithText(words(R.string.chat_menu_copy)).fetchSemanticsNode().boundsInRoot.top)
+        row.performClick()
+        rule.runOnIdle {
+            assertEquals(reply, selected)
+            selected = null
+            apply(menuOrder.copy(entries = listOf(UIPlacementEntry(select.id, visibility = UIPlacementVisibility.Pinned))))
+        }
+        fun leftOf(action: String) = replyAction(action).fetchSemanticsNode().boundsInRoot.left
+        assertTrue(leftOf("selectmessages") < leftOf("copy"))
+        assertTrue(leftOf("copy") < leftOf("more"))
+        replyAction("selectmessages").performClick()
+        rule.runOnIdle { assertEquals(reply, selected); regular.value = true }
+        replyAction("selectmessages").assertDoesNotExist()
     }
 
     @Test fun reorderedUsageKeepsTheNativeAmountAndOpensItsDetails() {
@@ -300,7 +330,7 @@ class ChatPlacementUiTest {
             reply, streaming = false, usage = usage)
         UserBubbleActionBar(message, menu)
         MessageMenuSheet(menu, writes = true, onQuote = {}, onEdit = {}, onContext = {}, onNotice = {},
-            onForward = { forwarded = it }, onFork = {})
+            onForward = { forwarded = it }, onFork = {}, onSelectMessages = { selected = it })
         ChatComposer(session, draft, working = working.value, sending = false, canClear = false, service = composer,
             onSend = { sent++; draft.value = androidx.compose.ui.text.input.TextFieldValue() }, onCommand = {}, onNotice = {},
             mentions = ComposerMentions(files = listOf("/notes.txt"), cwd = "/", sessions = emptyList(), except = session),

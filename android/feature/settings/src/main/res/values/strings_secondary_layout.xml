@@ -98,4 +98,6 @@
     <string name="settings_layout_show">Show</string>
     <string name="settings_layout_move_to_more">Move to More</string>
     <string name="settings_layout_restore_page">Restore %1$s defaults</string>
+    <string name="settings_layout_action_select_messages">Select messages</string>
+    <string name="settings_layout_action_export_image">Export selected messages as images</string>
 </resources>

@@ -98,4 +98,6 @@
     <string name="settings_layout_show">表示</string>
     <string name="settings_layout_move_to_more">その他に移動</string>
     <string name="settings_layout_restore_page">%1$s を既定に戻す</string>
+    <string name="settings_layout_action_select_messages">メッセージを複数選択</string>
+    <string name="settings_layout_action_export_image">選択したメッセージを画像として書き出す</string>
 </resources>

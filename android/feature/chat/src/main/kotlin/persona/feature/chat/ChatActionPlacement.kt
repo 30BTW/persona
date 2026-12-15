@@ -14,11 +14,15 @@ import persona.core.contracts.generated.UIPlacementRegionID
 import persona.core.contracts.generated.UIPlacementVisibility
 import persona.core.designsystem.LocalWindowLayout
 import persona.core.moduleapi.LocalUIPlacementState
+import persona.core.moduleapi.PlacementAction
+import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.UIPlacementFormFactor
 import persona.core.moduleapi.UIPlacementRegion
 import persona.core.moduleapi.project
 
-enum class MessageFooterAction(placementName: String, @StringRes val label: Int, val defaultVisibility: UIPlacementVisibility = UIPlacementVisibility.More) {
+enum class MessageFooterAction(
+    placementName: String, @StringRes val label: Int, override val defaultVisibility: UIPlacementVisibility = UIPlacementVisibility.More,
+) : PlacementAction {
     Copy("copy", R.string.chat_menu_copy, UIPlacementVisibility.Pinned),
     Translate("translate", R.string.chat_menu_translate, UIPlacementVisibility.Hidden),
     SelectText("select-text", R.string.chat_menu_select),
@@ -34,10 +38,11 @@ enum class MessageFooterAction(placementName: String, @StringRes val label: Int,
     Delete("delete", R.string.chat_delivery_delete),
     TurnUsage("turn-usage", R.string.chat_reply_details, UIPlacementVisibility.Pinned);
 
-    val id = UIPlacementID("core/message.$placementName")
+    override val id = UIPlacementID("core/message.$placementName")
 
     companion object {
-        val region = UIPlacementRegion(UIPlacementRegionID("core/message.footer"), entries.mapTo(mutableSetOf()) { it.id })
+        val actions: List<PlacementAction> = entries + SecondaryPlacementRegion.MessageFooter.actions
+        val region = UIPlacementRegion(UIPlacementRegionID("core/message.footer"), actions.mapTo(linkedSetOf()) { it.id })
     }
 }
 
@@ -69,7 +74,7 @@ class ChatActionPlacement(snapshot: UIPlacementSnapshot?, form: UIPlacementFormF
         ComposerModelVariant.entries.firstOrNull { it.id == entries[ComposerTool.Model.id]?.variant }
     } else null
 
-    fun choice(action: MessageFooterAction) = entries[action.id]?.visibility ?: action.defaultVisibility
+    fun choice(action: PlacementAction) = entries[action.id]?.visibility ?: action.defaultVisibility
     fun choice(tool: ComposerTool) = entries[tool.id]?.visibility ?: tool.defaultVisibility
     fun orders(id: UIPlacementID): Boolean = projection?.orders(id) == true
 

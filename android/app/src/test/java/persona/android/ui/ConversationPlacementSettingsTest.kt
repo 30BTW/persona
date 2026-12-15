@@ -223,6 +223,26 @@ class ConversationPlacementSettingsTest {
         row(summary.name, "In / menu").assertIsEnabled()
     }
 
+    @Test fun selectionAndImageExportAreSeparateMessageChoices() {
+        val original = chatSnapshot(accepted = true)
+        showChatSections(UIPlacementEditorState(original, UIPlacementAccess.Ready))
+        open("Message actions")
+        for ((title, entry) in listOf(
+            "Select messages" to SecondaryAction.SelectMessages,
+            "Export selected messages as images" to SecondaryAction.ExportImage,
+        )) {
+            row(title, "Hide").performScrollTo().assertIsEnabled()
+            select(title, "Show in toolbar")
+            rule.runOnIdle {
+                val (preview, edit) = editor.edits.last()
+                val set = edit.patch(preview).operations.single() as UIPlacementSetVisibility
+                assertEquals(UIPlacementTarget(phone, MessageFooterAction.region.id, entry.id), set.target)
+                assertEquals(UIPlacementVisibility.Pinned, set.visibility)
+                editor.complete(original)
+            }
+        }
+    }
+
     @Test fun composerAndMessageSectionsUseTheExistingEditorAndResetOnlyTheOpenSection() {
         showChatSections(UIPlacementEditorState(chatSnapshot(), UIPlacementAccess.Ready))
         rule.onNodeWithText("Copy").assertDoesNotExist()
@@ -430,8 +450,9 @@ class ConversationPlacementSettingsTest {
         showChatSections(UIPlacementEditorState(chatSnapshot(accepted = true, pinnedLocal = true), UIPlacementAccess.Ready))
         open("Message actions")
         capture("$name-messages") { row("Quote", "Hide").assertIsEnabled() }
-        open("Message actions")
-        open("Composer tools")
+        capture("$name-selection") { row("Export selected messages as images", "Hide").performScrollTo().assertIsEnabled() }
+        rule.onNodeWithText("Message actions").performScrollTo().performClick()
+        rule.onNodeWithText("Composer tools").performScrollTo().performClick()
         capture("$name-composer") {
             row("Attach from this device", "Show in toolbar").assertIsEnabled()
             rule.onNodeWithText("Message actions").assertExists()
@@ -461,7 +482,7 @@ class ConversationPlacementSettingsTest {
     ): UIPlacementSnapshot {
         val host = UIPlacementBinding(hosts = listOf("android"))
         val catalog = baseline + listOf(
-            UIPlacementBucket(UIPlacementScope("global"), MessageFooterAction.region.id, entries = MessageFooterAction.entries.map {
+            UIPlacementBucket(UIPlacementScope("global"), MessageFooterAction.region.id, entries = MessageFooterAction.actions.map {
                 UIPlacementEntry(it.id, host, it.defaultVisibility)
             }),
             UIPlacementBucket(UIPlacementScope("global"), ComposerTool.region.id, entries = ComposerTool.entries.map {

@@ -17,6 +17,7 @@ import persona.core.designsystem.JRadio
 import persona.core.designsystem.JRow
 import persona.core.designsystem.ModelPillContent
 import persona.core.designsystem.ModelPillWidth
+import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.UIPlacementEntryVariantTarget
 import persona.core.moduleapi.UIPlacementFormFactor
 import persona.core.moduleapi.UIPlacementRegion
@@ -39,6 +40,7 @@ import persona.feature.settings.PlacementRow
 import persona.feature.settings.PlacementSection
 import persona.feature.settings.PromptSection
 import persona.feature.settings.R
+import persona.feature.settings.layoutLabel
 
 internal object AppConversationPlacements : ConversationPlacements {
     @Composable
@@ -70,7 +72,8 @@ internal object AppConversationPlacements : ConversationPlacements {
     @Composable
     override fun messages(state: UIPlacementEditorState, form: UIPlacementFormFactor) =
         tools(state, form, MessageFooterAction.region) { layout ->
-            MessageFooterAction.entries.map { PlacementRow(it.id, stringResource(it.label), layout.choice(it)) }
+            MessageFooterAction.entries.map { PlacementRow(it.id, stringResource(it.label), layout.choice(it)) } +
+                SecondaryPlacementRegion.MessageFooter.actions.map { PlacementRow(it.id, stringResource(it.layoutLabel), layout.choice(it)) }
         }
 
     @Composable

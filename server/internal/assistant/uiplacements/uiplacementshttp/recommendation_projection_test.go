@@ -233,3 +233,41 @@ func TestWebActionAdoptionKeepsExistingSlotsAndOtherWidths(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidMessageSelectionAdoptionPreservesForwardAndCopy(t *testing.T) {
+	// The existing layout puts Forward ahead of Copy. Each new action is adopted separately.
+	client := composerFixture(t, assistantwire.UIPlacementBucket{
+		Scope: "global", RegionID: messageFooter, Entries: []assistantwire.UIPlacementEntry{
+			hostedPlacement("core/message.forward", more, "android"),
+			hostedPlacement(messageCopy, pinned, "android"),
+		},
+	})
+	existing := []string{"core/message.forward=more", "core/message.copy=pinned"}
+	check := func(want []string) {
+		t.Helper()
+		for _, path := range []string{presentationPath, legacyPath} {
+			state := client.get(t, path)
+			for _, scope := range []assistantwire.UIPlacementScope{"android:compact", "android:regular"} {
+				expected := existing
+				if scope == "android:compact" {
+					expected = want
+				}
+				if got := placementsOn(state.Effective, scope, messageFooter, "android"); !slices.Equal(got, expected) {
+					t.Fatalf("%s %s: got %v, want %v", path, scope, got, expected)
+				}
+			}
+		}
+	}
+	check(existing)
+	want := slices.Clone(existing)
+	for _, id := range []assistantwire.UIPlacementID{"core/message.select-messages", "core/message.export-image"} {
+		before := client.get(t, presentationPath)
+		target := assistantwire.UIPlacementTarget{Scope: "android:compact", RegionID: messageFooter, ID: id}
+		adopt := assistantwire.UIPlacementOp{Op: "adopt_recommendation", Revision: before.Layout.Revision, RecommendationDigest: before.Recommendation.Digest,
+			Confirmed: []assistantwire.UIPlacementConfirmation{{Target: target, Leaf: "binding"}}}
+		set := assistantwire.UIPlacementOp{Op: "set_visibility", Target: &target, Visibility: more}
+		client.patch(t, presentationPath, before.Layout.Revision, http.StatusOK, adopt, set)
+		want = append(want, id.String()+"=more")
+		check(want)
+	}
+}

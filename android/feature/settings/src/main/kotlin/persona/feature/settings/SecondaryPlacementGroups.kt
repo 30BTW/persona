@@ -38,7 +38,7 @@ val secondaryPlacementGroups = listOf(
     )),
 )
 
-internal val SecondaryAction.layoutLabel: Int get() = when (this) {
+val SecondaryAction.layoutLabel: Int get() = when (this) {
     SecondaryAction.InboxFilters -> R.string.settings_layout_action_inbox_filters
     SecondaryAction.InboxSearch -> R.string.settings_layout_action_inbox_search
     SecondaryAction.InboxSources -> R.string.settings_layout_action_inbox_sources
@@ -116,4 +116,6 @@ internal val SecondaryAction.layoutLabel: Int get() = when (this) {
     SecondaryAction.GitStageAll -> R.string.settings_layout_action_git_stage_all
     SecondaryAction.LinkCopy -> R.string.settings_layout_action_link_copy
     SecondaryAction.LinkOpen -> R.string.settings_layout_action_link_open
+    SecondaryAction.SelectMessages -> R.string.settings_layout_action_select_messages
+    SecondaryAction.ExportImage -> R.string.settings_layout_action_export_image
 }

@@ -36,6 +36,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import persona.core.contracts.Item
+import persona.core.contracts.generated.UIPlacementVisibility
 import persona.core.designsystem.JCard
 import persona.core.designsystem.JCheckMark
 import persona.core.designsystem.JChip
@@ -46,6 +47,7 @@ import persona.core.designsystem.Tokens
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcon
 import persona.core.designsystem.stableAlpha
+import persona.core.moduleapi.SecondaryAction
 
 /**
  * Multi-message selection state for a chat (#3901, #9470; iOS `MessagePick`):
@@ -404,13 +406,15 @@ internal fun ForwardPickFooter(
                     },
                     modifier = Modifier.weight(1f).testTag("pick-copy"),
                 )
-                PickActionTile(
-                    label = stringResource(R.string.chat_export_image),
-                    icon = PersonaIcons.photo,
-                    enabled = count > 0 && onExportImage != null,
-                    onClick = { onExportImage?.invoke() },
-                    modifier = Modifier.weight(1f).testTag("pick-export-image"),
-                )
+                if (messageFooterPlacement().choice(SecondaryAction.ExportImage) != UIPlacementVisibility.Hidden) {
+                    PickActionTile(
+                        label = stringResource(R.string.chat_export_image),
+                        icon = PersonaIcons.photo,
+                        enabled = count > 0 && onExportImage != null,
+                        onClick = { onExportImage?.invoke() },
+                        modifier = Modifier.weight(1f).testTag("pick-export-image"),
+                    )
+                }
             }
         }
     }
