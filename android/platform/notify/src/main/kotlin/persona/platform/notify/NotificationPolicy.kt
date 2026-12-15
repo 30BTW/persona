@@ -120,7 +120,8 @@ internal object NotificationPolicy {
     fun channel(event: NotifyEvent): String? = when (event.kind) {
         "done" -> Notifier.CH_DONE
         "reply" -> Notifier.CH_DONE // an agent still waiting on the user's answer (#5096): with its finished turn's
-        "assistant" -> Notifier.CH_ASSISTANT
+        // An explicit assistant reminder shows heads-up (#28878): an existing default-importance channel cannot be raised.
+        "assistant" -> Notifier.CH_ALERT
         "alert" -> Notifier.CH_ALERT
         else -> null
     }

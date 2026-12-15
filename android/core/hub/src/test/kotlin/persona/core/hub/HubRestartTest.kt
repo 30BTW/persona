@@ -552,6 +552,34 @@ class HubRestartTest {
         Unit
     }
 
+    @Test fun aSocketThatStartsOverKeepsAnAcceptedReminderWhileDroppingStaleState() = runBlocking {
+        // #28878: a refetch on Online rebuilds the old socket's state, but no snapshot holds a reminder it already took.
+        Fixture().use { fixture ->
+            val first = fixture.start()
+            val stuck = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val got = mutableListOf<String>()
+            val watcher = CoroutineScope(StandardTestDispatcher(fixture.scheduler) + Job()).launch {
+                fixture.connection.events.collect { got += it::class.simpleName.orEmpty(); stuck.await() }
+            }
+            try {
+                fixture.scheduler.runCurrent()
+                first.receive("""{"event_seq":2,"type":"todos"}""")
+                first.receive("""{"event_seq":3,"type":"inbox"}""")
+                first.receive("""{"type":"notify","kind":"assistant","machine_id":"machine","session_id":"conversation","title":"Reminder","body":"Ready"}""")
+                first.receive("""{"event_seq":4,"type":"inbox"}""")
+                fixture.pump(100)
+                first.close(1001, "hub restarting")
+                fixture.pump(2_000)
+                fixture.awaitSocket(2)
+                assertFalse(fixture.connection.resumed)
+                stuck.complete(Unit)
+                fixture.pump(100)
+                assertEquals(listOf("TodosEvent", "InboxEvent", "NotifyEvent", "Hello"), got)
+            } finally { watcher.cancel() }
+        }
+        Unit
+    }
+
     @Test fun aResumedSocketKeepsWhatTheOldOneStillHadQueued() = runBlocking {
         Fixture().use { fixture ->
             fixture.hello = { """{"type":"hello","hub_id":"test-hub","event_stream":"s1","event_seq":1,"resumed":false}""" }
