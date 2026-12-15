@@ -10,9 +10,17 @@ import persona.core.contracts.ArtifactLinkResponse
 import persona.core.contracts.ArtifactListResponse
 import persona.core.contracts.ArtifactNetworkLevel
 import persona.core.contracts.ArtifactOwnerSessionResponse
+import persona.core.contracts.ArtifactOwnerSessionsRevokeAllResponse
+import persona.core.contracts.ArtifactPermanentDeleteResponse
 import persona.core.contracts.ArtifactPreviewTokenResponse
+import persona.core.contracts.ArtifactStateExportResult
+import persona.core.contracts.ArtifactStateItem
+import persona.core.contracts.ArtifactStateListResponse
+import persona.core.contracts.ArtifactStateScope
+import persona.core.contracts.ArtifactStateScopeTarget
 import persona.core.contracts.ArtifactUpdateRequest
 import persona.core.contracts.ArtifactVersion
+import persona.core.contracts.ArtifactsApiException
 
 /**
  * Hub HTTP contract for Web Publishing (`/api/v1/artifacts*` and `/api/v1/artifact-drafts*`).
@@ -62,4 +70,47 @@ interface ArtifactsApi {
     suspend fun declineDraft(draftId: String, expectedRevision: Long): ArtifactDraft
 
     suspend fun mintOwnerSession(artifactId: String): ArtifactOwnerSessionResponse
+
+    suspend fun revokeAllOwnerSessions(): ArtifactOwnerSessionsRevokeAllResponse =
+        throw ArtifactsApiException(ArtifactsApiException.CODE_NOT_FOUND, "Not supported", 404)
+
+    suspend fun permanentDeleteArtifact(id: String, expectedRevision: Long): ArtifactPermanentDeleteResponse =
+        throw ArtifactsApiException(ArtifactsApiException.CODE_NOT_FOUND, "Not supported", 404)
+
+    suspend fun listArtifactState(
+        id: String,
+        scope: ArtifactStateScope = ArtifactStateScope.Mine,
+        prefix: String? = null,
+        limit: Int? = null,
+        cursor: String? = null,
+        includeValues: Boolean = false,
+    ): ArtifactStateListResponse =
+        throw ArtifactsApiException(ArtifactsApiException.CODE_NOT_FOUND, "Not supported", 404)
+
+    suspend fun getArtifactStateItem(
+        id: String,
+        scope: ArtifactStateScope,
+        key: String,
+    ): ArtifactStateItem =
+        throw ArtifactsApiException(ArtifactsApiException.CODE_NOT_FOUND, "Not supported", 404)
+
+    suspend fun deleteArtifactStateItem(
+        id: String,
+        scope: ArtifactStateScope,
+        key: String,
+        ifMatchRevision: Long? = null,
+    ): Boolean =
+        throw ArtifactsApiException(ArtifactsApiException.CODE_NOT_FOUND, "Not supported", 404)
+
+    suspend fun clearArtifactState(
+        id: String,
+        scope: ArtifactStateScopeTarget = ArtifactStateScopeTarget.All,
+    ): Int =
+        throw ArtifactsApiException(ArtifactsApiException.CODE_NOT_FOUND, "Not supported", 404)
+
+    suspend fun exportArtifactState(
+        id: String,
+        scope: ArtifactStateScopeTarget = ArtifactStateScopeTarget.All,
+    ): ArtifactStateExportResult =
+        throw ArtifactsApiException(ArtifactsApiException.CODE_NOT_FOUND, "Not supported", 404)
 }

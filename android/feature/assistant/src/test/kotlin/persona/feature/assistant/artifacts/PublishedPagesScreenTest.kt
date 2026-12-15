@@ -33,6 +33,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -50,6 +52,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlinx.serialization.json.Json
 import persona.core.contracts.Artifact
 import persona.core.contracts.ArtifactConfig
 import persona.core.contracts.ArtifactDraft
@@ -61,8 +64,19 @@ import persona.core.contracts.ArtifactLinkResponse
 import persona.core.contracts.ArtifactListResponse
 import persona.core.contracts.ArtifactNetworkLevel
 import persona.core.contracts.ArtifactOwnerSessionResponse
+import persona.core.contracts.ArtifactOwnerSessionsRevokeAllResponse
+import persona.core.contracts.ArtifactPermanentDeleteResponse
 import persona.core.contracts.ArtifactPreviewTokenResponse
 import persona.core.contracts.ArtifactSourceKind
+import persona.core.contracts.ArtifactStateEntryAuthor
+import persona.core.contracts.ArtifactStateExportResult
+import persona.core.contracts.ArtifactStateItem
+import persona.core.contracts.ArtifactStateLimits
+import persona.core.contracts.ArtifactStateListResponse
+import persona.core.contracts.ArtifactStateScope
+import persona.core.contracts.ArtifactStateScopeTarget
+import persona.core.contracts.ArtifactStateUsage
+import persona.core.contracts.ArtifactStateWriter
 import persona.core.contracts.ArtifactStatus
 import persona.core.contracts.ArtifactUpdateRequest
 import persona.core.contracts.ArtifactVersion
@@ -80,6 +94,7 @@ import java.io.File
 import java.util.Locale
 import persona.core.contracts.ArtifactLimits
 import persona.core.contracts.ArtifactWarning
+import persona.core.domain.artifacts.ArtifactPageDataState
 import persona.core.domain.artifacts.DraftPublishOutcome
 import persona.feature.chat.ArtifactPreviewFrame
 import persona.feature.chat.ArtifactPreviewState
@@ -819,6 +834,502 @@ class PublishedPagesScreenTest {
         }
     }
 
+    @Test
+    fun openPageAsOwnerUsesClaimUrlAndCustomTabsWhileShareCopyNeverLeaksClaimUrl() {
+        val fakeApi = FakeAssistantArtifactsApi(
+            artifacts = mutableListOf(
+                Artifact(
+                    artifactId = "art_owner",
+                    title = "Budget Sheet",
+                    status = ArtifactStatus.Active,
+                    currentVersion = 2,
+                    revision = 3,
+                    stateBytes = 1_536L,
+                    stateKeyCount = 3,
+                    ownerStateLocked = true,
+                ),
+            ),
+        )
+        val ownerUrls = mutableListOf<String>()
+        val otherExternalUrls = mutableListOf<String>()
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                PublishedPagesScreen(
+                    api = fakeApi,
+                    hubOrigin = "https://hub.example.com",
+                    onOpenExternalUrl = { otherExternalUrls += it },
+                    onOpenOwnerUrl = { ownerUrls += it },
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        // Card displays saved data summary & read-only badge.
+        rule.onNodeWithTag("artifact-data-summary-art_owner").assertIsDisplayed()
+        rule.onNodeWithTag("artifact-state-locked-art_owner").assertIsDisplayed()
+
+        // Open page mints owner session and opens claim_url via owner handler.
+        rule.onNodeWithTag("artifact-open-art_owner").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("https://pages.example.com/s/art_owner/__persona/claim?c=code"), ownerUrls)
+        assertTrue(otherExternalUrls.isEmpty())
+        assertEquals(1, fakeApi.ownerSessionRequests.size)
+
+        // Copy link calls /link only (public_url) and NEVER touches mintOwnerSession.
+        rule.onNodeWithTag("artifact-copy-art_owner").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("art_owner"), fakeApi.copiedLinks)
+        assertEquals(1, fakeApi.ownerSessionRequests.size)
+
+        // Verify Custom Tabs intent sets session extra & SHARE_STATE_OFF to avoid leaking claim_url.
+        val intent = buildCustomTabsIntent(
+            url = "https://pages.example.com/s/art_owner/__persona/claim?c=secret_tok",
+            toolbarColor = 0xFF111111.toInt(),
+            disableShare = true,
+        )
+        assertTrue(intent.hasExtra(EXTRA_CUSTOM_TABS_SESSION))
+        assertEquals(CUSTOM_TABS_SHARE_STATE_OFF, intent.getIntExtra(EXTRA_CUSTOM_TABS_SHARE_STATE, -1))
+        assertEquals(0xFF111111.toInt(), intent.getIntExtra(EXTRA_CUSTOM_TABS_TOOLBAR_COLOR, 0))
+
+        // Unsafe same-origin claim_url is rejected and never opened.
+        fakeApi.overrideClaimUrl = "https://hub.example.com/s/art_owner/__persona/claim?c=evil"
+        rule.onNodeWithTag("artifact-open-art_owner").performClick()
+        rule.waitForIdle()
+        assertEquals(1, ownerUrls.size)
+        rule.onNodeWithText("The sign-in destination address could not be verified.").assertIsDisplayed()
+    }
+
+    @Test
+    fun signOutOfAllPagesConfirmsAndRevokesOwnerSessions() {
+        val fakeApi = FakeAssistantArtifactsApi(
+            artifacts = mutableListOf(
+                Artifact(artifactId = "art_1", title = "Daily Notes", status = ArtifactStatus.Active, revision = 1),
+            ),
+        )
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                PublishedPagesScreen(api = fakeApi, hubOrigin = "https://hub.example.com")
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("published-pages-revoke-all").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Sign out of all published pages?").assertIsDisplayed()
+        rule.onNodeWithText("Sign out everywhere").performClick()
+        rule.waitForIdle()
+        assertEquals(1, fakeApi.revokeAllCalls)
+    }
+
+    @Test
+    fun pageDataSheetWorksForActiveExpiredAndRevokedWithQuotasScopesPagingJsonDeleteLockClearExport() {
+        val activeArt = Artifact(
+            artifactId = "art_active",
+            title = "Habit Tracker",
+            status = ArtifactStatus.Active,
+            revision = 2,
+            stateBytes = 200L,
+            stateKeyCount = 3,
+        )
+        val expiredArt = Artifact(
+            artifactId = "art_expired",
+            title = "Archived Trip",
+            status = ArtifactStatus.Active,
+            expired = true,
+            revision = 1,
+            stateBytes = 64L,
+            stateKeyCount = 1,
+        )
+        val revokedArt = Artifact(
+            artifactId = "art_revoked",
+            title = "Taken Down Page",
+            status = ArtifactStatus.Revoked,
+            revision = 4,
+            stateBytes = 128L,
+            stateKeyCount = 2,
+        )
+        val fakeApi = FakeAssistantArtifactsApi(
+            artifacts = mutableListOf(activeArt, expiredArt, revokedArt),
+        )
+        fakeApi.statePageSize = 1
+        fakeApi.stateByArtifact["art_active"] = mutableMapOf(
+            ArtifactStateScope.Mine to mutableListOf(
+                ArtifactStateItem(
+                    key = "prefs/theme",
+                    scope = ArtifactStateScope.Mine,
+                    value = Json.parseToJsonElement("""{"mode":"dark","accent":"teal"}"""),
+                    rev = 2,
+                    bytes = 30,
+                    updatedAt = "2026-12-15T01:00:00Z",
+                    updatedBy = ArtifactStateWriter.OwnerPage,
+                ),
+                ArtifactStateItem(
+                    key = "prefs/streak",
+                    scope = ArtifactStateScope.Mine,
+                    value = Json.parseToJsonElement("""{"days":14}"""),
+                    rev = 1,
+                    bytes = 12,
+                    updatedAt = "2026-12-15T01:05:00Z",
+                    updatedBy = ArtifactStateWriter.Assistant,
+                ),
+            ),
+            ArtifactStateScope.PublicRead to mutableListOf(
+                ArtifactStateItem(
+                    key = "public/summary",
+                    scope = ArtifactStateScope.PublicRead,
+                    value = Json.parseToJsonElement("""{"total":14}"""),
+                    rev = 3,
+                    bytes = 14,
+                    updatedAt = "2026-12-15T01:10:00Z",
+                    updatedBy = ArtifactStateWriter.OwnerApp,
+                ),
+            ),
+        )
+        val exportedFiles = mutableListOf<ArtifactStateExportResult>()
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                PublishedPagesScreen(
+                    api = fakeApi,
+                    hubOrigin = "https://hub.example.com",
+                    onExportJsonFile = { result ->
+                        exportedFiles += result
+                        true
+                    },
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        // Data action is available for active, expired, and revoked pages.
+        rule.onNodeWithTag("published-filter-expired").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("artifact-data-art_expired").assertIsDisplayed()
+
+        rule.onNodeWithTag("published-filter-revoked").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("artifact-data-art_revoked").assertIsDisplayed()
+
+        rule.onNodeWithTag("published-filter-active").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("artifact-data-art_active").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-data-sheet").assertIsDisplayed()
+        rule.onNodeWithTag("page-data-quota-page").assertIsDisplayed()
+        rule.onNodeWithTag("page-data-quota-owner").assertIsDisplayed()
+
+        // Cursor paging loads second key.
+        rule.onNodeWithTag("page-data-key-row-prefs/streak").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("page-data-load-more").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-data-key-row-prefs/theme").performScrollTo().assertIsDisplayed()
+
+        // Inspect key opens formatted JSON viewer with plain writer wording (never raw enum token).
+        rule.onNodeWithTag("page-data-key-row-prefs/streak").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-data-json-viewer").assertIsDisplayed()
+        rule.onNodeWithText("Last changed by Assistant").assertIsDisplayed()
+        rule.onNodeWithTag("page-data-copy-json").performScrollTo().assertIsEnabled().performClick()
+        rule.waitForIdle()
+
+        // Delete single key from viewer with confirmation.
+        rule.onNodeWithTag("page-data-viewer-delete").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Delete").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("prefs/streak" to 1L), fakeApi.deletedStateItems)
+
+        // Toggle read-only lock ON and then OFF (reversible).
+        rule.onNodeWithTag("page-data-lock-switch").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertTrue(fakeApi.artifacts.first { it.artifactId == "art_active" }.ownerStateLocked)
+        rule.onNodeWithTag("page-data-lock-switch").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertFalse(fakeApi.artifacts.first { it.artifactId == "art_active" }.ownerStateLocked)
+
+        // Switch scope to Public and verify public key & App attribution.
+        rule.onNodeWithTag("page-data-scope-public-read").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-data-key-row-public/summary").performScrollTo().assertIsDisplayed()
+
+        // Export JSON calls export endpoint & passes payload to file saver.
+        rule.onNodeWithTag("page-data-export").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(1, exportedFiles.size)
+        assertEquals("page-data-art_active.json", exportedFiles.single().filename)
+
+        // Clear all data with confirmation.
+        rule.onNodeWithTag("page-data-clear").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-data-clear-scope-all").performClick()
+        rule.onNodeWithText("Clear now").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("art_active" to ArtifactStateScopeTarget.All), fakeApi.clearedStateCalls)
+    }
+
+    @Test
+    fun permanentDeleteShowsSavedDataWarningWithExportFirstAndRemovesPage() {
+        val revokedWithData = Artifact(
+            artifactId = "art_rev_data",
+            title = "Event Registration",
+            status = ArtifactStatus.Revoked,
+            revision = 5,
+            stateBytes = 4_096L,
+            stateKeyCount = 6,
+        )
+        val fakeApi = FakeAssistantArtifactsApi(
+            artifacts = mutableListOf(revokedWithData),
+        )
+        val exportedFiles = mutableListOf<ArtifactStateExportResult>()
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                PublishedPagesScreen(
+                    api = fakeApi,
+                    hubOrigin = "https://hub.example.com",
+                    onExportJsonFile = { result ->
+                        exportedFiles += result
+                        true
+                    },
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("artifact-permanent-delete-art_rev_data").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("permanent-delete-data-warning").assertIsDisplayed()
+        rule.onNodeWithText("This page has 6 saved items (4.0 KB) that will also be permanently deleted.").assertIsDisplayed()
+
+        // Export first works inside the confirmation dialog and marks as exported.
+        rule.onNodeWithTag("permanent-delete-export-first").performClick()
+        rule.waitForIdle()
+        assertEquals(1, exportedFiles.size)
+        rule.onNodeWithTag("permanent-delete-exported-note").assertIsDisplayed()
+
+        // Confirm permanent delete removes the page.
+        rule.onNode(hasText("Delete permanently") and hasAnyAncestor(isDialog())).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("art_rev_data" to 5L), fakeApi.permanentDeleted)
+        assertTrue(fakeApi.artifacts.isEmpty())
+    }
+
+    @Test
+    fun captureOwnerSignInAndPageData360dpShotsWhenRequested() {
+        val outDirPath = (System.getenv("PERSONA_26634_SHOTS_DIR") ?: System.getProperty("PERSONA_26634_SHOTS_DIR"))
+            ?.takeIf(String::isNotBlank) ?: return
+        val outDir = File(outDirPath).apply { mkdirs() }
+
+        val activeArt = Artifact(
+            artifactId = "art_live",
+            title = "Habit Tracker & Notes",
+            summary = "Daily checklist with cloud sync and owner sign-in",
+            status = ArtifactStatus.Active,
+            expired = false,
+            currentVersion = 3,
+            revision = 5,
+            networkLevel = ArtifactNetworkLevel.Standard,
+            allowDownloads = false,
+            fileCount = 4,
+            totalBytes = 42_000L,
+            viewCount = 28,
+            autoUpdateEnabled = true,
+            canToggleAutoUpdate = true,
+            expiresAt = "2026-12-30T18:00:00Z",
+            stateBytes = 12_288L,
+            stateKeyCount = 8,
+            ownerStateLocked = true,
+        )
+        val revokedArt = Artifact(
+            artifactId = "art_rev",
+            title = "Retired Event RSVP",
+            status = ArtifactStatus.Revoked,
+            expired = false,
+            currentVersion = 2,
+            revision = 4,
+            networkLevel = ArtifactNetworkLevel.Offline,
+            fileCount = 2,
+            totalBytes = 14_336L,
+            viewCount = 19,
+            stateBytes = 4_096L,
+            stateKeyCount = 6,
+            ownerStateLocked = false,
+        )
+        val fakeApi = FakeAssistantArtifactsApi(
+            artifacts = mutableListOf(activeArt, revokedArt),
+        )
+        val sampleItems = listOf(
+            ArtifactStateItem(
+                key = "prefs/theme",
+                scope = ArtifactStateScope.Mine,
+                value = Json.parseToJsonElement("""{"mode":"dark","compact":false,"accent":"teal"}"""),
+                rev = 3,
+                bytes = 47,
+                updatedAt = "2026-12-15T01:15:00Z",
+                updatedBy = ArtifactStateWriter.OwnerPage,
+            ),
+            ArtifactStateItem(
+                key = "summary/week-50",
+                scope = ArtifactStateScope.Mine,
+                value = Json.parseToJsonElement("""{"completed":18,"streak":6}"""),
+                rev = 2,
+                bytes = 28,
+                updatedAt = "2026-12-15T01:20:00Z",
+                updatedBy = ArtifactStateWriter.Assistant,
+            ),
+            ArtifactStateItem(
+                key = "settings/export",
+                scope = ArtifactStateScope.Mine,
+                value = Json.parseToJsonElement("""{"autoBackup":true}"""),
+                rev = 1,
+                bytes = 19,
+                updatedAt = "2026-12-15T01:25:00Z",
+                updatedBy = ArtifactStateWriter.OwnerApp,
+            ),
+        )
+        val samplePageDataState = ArtifactPageDataState(
+            artifact = activeArt,
+            scope = ArtifactStateScope.Mine,
+            items = sampleItems,
+            nextCursor = "c2V0dGluZ3MvZXhwb3J0",
+            usage = ArtifactStateUsage(
+                mineBytes = 9_216L,
+                mineKeys = 6,
+                publicReadBytes = 3_072L,
+                publicReadKeys = 2,
+            ),
+            ownerBytes = 24_576L,
+            limits = ArtifactStateLimits(
+                maxValueBytes = 262_144,
+                maxPageBytes = 10_485_760L,
+                maxPageKeys = 5_000,
+                maxOwnerBytes = 104_857_600L,
+            ),
+            locked = true,
+            loading = false,
+        )
+
+        data class ShotVariant(
+            val name: String,
+            val mode: String,
+            val locale: Locale,
+            val dark: Boolean,
+            val style: AppStyle,
+        )
+
+        val variants = listOf(
+            ShotVariant("list_en_light_glass", "list", Locale.ENGLISH, false, AppStyle.Glass),
+            ShotVariant("list_en_dark_glass", "list", Locale.ENGLISH, true, AppStyle.Glass),
+            ShotVariant("list_zh_light_brief", "list", Locale.SIMPLIFIED_CHINESE, false, AppStyle.Brief),
+            ShotVariant("list_ja_dark_board", "list", Locale.JAPANESE, true, AppStyle.Board),
+            ShotVariant("page_data_en_light_glass", "page_data", Locale.ENGLISH, false, AppStyle.Glass),
+            ShotVariant("page_data_en_dark_glass", "page_data", Locale.ENGLISH, true, AppStyle.Glass),
+            ShotVariant("page_data_zh_light_brief", "page_data", Locale.SIMPLIFIED_CHINESE, false, AppStyle.Brief),
+            ShotVariant("page_data_ja_dark_board", "page_data", Locale.JAPANESE, true, AppStyle.Board),
+            ShotVariant("json_viewer_en_light", "json_viewer", Locale.ENGLISH, false, AppStyle.Glass),
+            ShotVariant("json_viewer_zh_dark", "json_viewer", Locale.SIMPLIFIED_CHINESE, true, AppStyle.Glass),
+            ShotVariant("perm_delete_en_light", "perm_delete", Locale.ENGLISH, false, AppStyle.Glass),
+            ShotVariant("perm_delete_zh_dark", "perm_delete", Locale.SIMPLIFIED_CHINESE, true, AppStyle.Glass),
+        )
+
+        var active by mutableStateOf(variants.first())
+        rule.setContent {
+            val v = active
+            val baseCtx = LocalContext.current
+            val cfg = Configuration(baseCtx.resources.configuration).apply { setLocale(v.locale) }
+            val localizedCtx = baseCtx.createConfigurationContext(cfg)
+            key(v.name) {
+                CompositionLocalProvider(
+                    LocalContext provides localizedCtx,
+                    LocalConfiguration provides cfg,
+                    LocalResources provides localizedCtx.resources,
+                ) {
+                    PersonaTheme(darkTheme = v.dark, style = v.style) {
+                        Box(
+                            modifier = Modifier
+                                .width(360.dp)
+                                .height(780.dp)
+                                .background(PersonaTheme.palette.background)
+                                .testTag("shot-26634"),
+                        ) {
+                            when (v.mode) {
+                                "list" -> PublishedPagesScreen(
+                                    api = fakeApi,
+                                    hubOrigin = "https://hub.example.com",
+                                    onBack = {},
+                                )
+                                "page_data" -> Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(Tokens.Space.m),
+                                ) {
+                                    PublishedPageDataSheetContent(
+                                        state = samplePageDataState,
+                                        onSelectScope = {},
+                                        onPrefixChange = {},
+                                        onLoadMore = {},
+                                        onInspectItem = {},
+                                        onDismissInspector = {},
+                                        onDeleteItem = {},
+                                        onToggleLock = { activeArt },
+                                        onClearData = {},
+                                        onExportData = { ArtifactStateExportResult(ByteArray(0), "page-data.json") },
+                                        onExportJson = { true },
+                                        onRetry = {},
+                                        onDismiss = {},
+                                    )
+                                }
+                                "json_viewer" -> ArtifactStateValueSheet(
+                                    item = sampleItems.first(),
+                                    loading = false,
+                                    error = null,
+                                    deleting = false,
+                                    onCopyJson = {},
+                                    onRequestDelete = {},
+                                    onDismiss = {},
+                                )
+                                "perm_delete" -> PermanentDeleteArtifactDialog(
+                                    artifact = revokedArt,
+                                    deleteBusy = false,
+                                    exportBusy = false,
+                                    exported = true,
+                                    error = null,
+                                    onExportFirst = {},
+                                    onConfirmDelete = {},
+                                    onDismiss = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (v in variants) {
+            rule.runOnIdle { active = v }
+            rule.waitForIdle()
+            val bitmap = when (v.mode) {
+                "list" -> rule.onNodeWithTag("shot-26634").captureToImage().asAndroidBitmap()
+                "page_data" -> {
+                    rule.onNodeWithTag("page-data-sheet").assertIsDisplayed()
+                    rule.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                }
+                "json_viewer" -> {
+                    rule.onNodeWithTag("page-data-json-viewer").assertIsDisplayed()
+                    rule.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                }
+                else -> {
+                    rule.onNodeWithTag("permanent-delete-data-warning").assertIsDisplayed()
+                    rule.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                }
+            }
+            val file = File(outDir, "${v.name}_360dp.png")
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            assertTrue(file.length() > 0L)
+        }
+    }
+
     private class FakeAssistantArtifactsApi(
         private val configError: Throwable? = null,
         private val globallyPaused: Boolean = false,
@@ -830,6 +1341,14 @@ class PublishedPagesScreenTest {
         val restored = mutableListOf<Pair<String, Int>>()
         val jsonDraftRequests = mutableListOf<ArtifactDraftJsonRequest>()
         val publishRequests = mutableListOf<ArtifactDraftPublishRequest>()
+        val ownerSessionRequests = mutableListOf<String>()
+        val permanentDeleted = mutableListOf<Pair<String, Long>>()
+        val deletedStateItems = mutableListOf<Pair<String, Long?>>()
+        val clearedStateCalls = mutableListOf<Pair<String, ArtifactStateScopeTarget>>()
+        val stateByArtifact = mutableMapOf<String, MutableMap<ArtifactStateScope, MutableList<ArtifactStateItem>>>()
+        var revokeAllCalls: Int = 0
+        var statePageSize: Int = 50
+        var overrideClaimUrl: String? = null
         private val mutableVersions = versions.toMutableList()
         private val pendingDrafts = mutableMapOf<String, ArtifactDraft>()
 
@@ -858,6 +1377,7 @@ class PublishedPagesScreenTest {
             val updated = artifacts[idx].copy(
                 revision = artifacts[idx].revision + 1,
                 autoUpdateEnabled = patch.autoUpdateEnabled ?: artifacts[idx].autoUpdateEnabled,
+                ownerStateLocked = patch.ownerStateLocked ?: artifacts[idx].ownerStateLocked,
             )
             artifacts[idx] = updated
             return updated
@@ -969,9 +1489,113 @@ class PublishedPagesScreenTest {
             )
         }
         override suspend fun declineDraft(draftId: String, expectedRevision: Long) = ArtifactDraft(draftId = draftId, status = ArtifactDraftStatus.Declined)
-        override suspend fun mintOwnerSession(artifactId: String) = ArtifactOwnerSessionResponse(
-            publicUrl = "https://pages.example.com/s/$artifactId/",
-            claimUrl = "https://pages.example.com/s/$artifactId/__persona/claim?c=code",
+        override suspend fun mintOwnerSession(artifactId: String): ArtifactOwnerSessionResponse {
+            ownerSessionRequests += artifactId
+            return ArtifactOwnerSessionResponse(
+                publicUrl = "https://pages.example.com/s/$artifactId/",
+                claimUrl = overrideClaimUrl ?: "https://pages.example.com/s/$artifactId/__persona/claim?c=code",
+            )
+        }
+
+        override suspend fun revokeAllOwnerSessions(): ArtifactOwnerSessionsRevokeAllResponse {
+            revokeAllCalls++
+            return ArtifactOwnerSessionsRevokeAllResponse(revoked = 2L)
+        }
+
+        override suspend fun permanentDeleteArtifact(
+            id: String,
+            expectedRevision: Long,
+        ): ArtifactPermanentDeleteResponse {
+            permanentDeleted += id to expectedRevision
+            artifacts.removeAll { it.artifactId == id }
+            return ArtifactPermanentDeleteResponse(artifactId = id, deleted = true, auditId = "aud_ui_1")
+        }
+
+        override suspend fun listArtifactState(
+            id: String,
+            scope: ArtifactStateScope,
+            prefix: String?,
+            limit: Int?,
+            cursor: String?,
+            includeValues: Boolean,
+        ): ArtifactStateListResponse {
+            val scopesMap = stateByArtifact[id].orEmpty()
+            val allInScope = scopesMap[scope].orEmpty()
+                .sortedBy { it.key }
+                .filter { prefix.isNullOrEmpty() || it.key.startsWith(prefix) }
+                .filter { cursor.isNullOrEmpty() || it.key > cursor }
+            val cap = minOf(limit ?: statePageSize, statePageSize)
+            val page = allInScope.take(cap).map { item ->
+                if (includeValues) item else item.copy(value = null)
+            }
+            val next = if (allInScope.size > cap && page.isNotEmpty()) page.last().key else null
+            val mine = scopesMap[ArtifactStateScope.Mine].orEmpty()
+            val pub = scopesMap[ArtifactStateScope.PublicRead].orEmpty()
+            val guest = scopesMap[ArtifactStateScope.GuestAppend].orEmpty()
+            val usage = ArtifactStateUsage(
+                mineBytes = mine.sumOf { it.bytes.toLong() },
+                mineKeys = mine.size,
+                publicReadBytes = pub.sumOf { it.bytes.toLong() },
+                publicReadKeys = pub.size,
+                guestAppendBytes = guest.sumOf { it.bytes.toLong() },
+                guestAppendKeys = guest.size,
+            )
+            val art = artifacts.firstOrNull { it.artifactId == id }
+            return ArtifactStateListResponse(
+                items = page,
+                nextCursor = next,
+                usage = usage,
+                ownerBytes = usage.totalBytes,
+                limits = ArtifactStateLimits(),
+                locked = art?.ownerStateLocked == true,
+            )
+        }
+
+        override suspend fun getArtifactStateItem(
+            id: String,
+            scope: ArtifactStateScope,
+            key: String,
+        ): ArtifactStateItem = stateByArtifact[id].orEmpty()[scope].orEmpty().first { it.key == key }
+
+        override suspend fun deleteArtifactStateItem(
+            id: String,
+            scope: ArtifactStateScope,
+            key: String,
+            ifMatchRevision: Long?,
+        ): Boolean {
+            deletedStateItems += key to ifMatchRevision
+            return stateByArtifact[id]?.get(scope)?.removeAll { it.key == key } == true
+        }
+
+        override suspend fun clearArtifactState(id: String, scope: ArtifactStateScopeTarget): Int {
+            clearedStateCalls += id to scope
+            val scopesMap = stateByArtifact[id] ?: return 0
+            val scopes = when (scope) {
+                ArtifactStateScopeTarget.All -> listOf(
+                    ArtifactStateScope.Mine,
+                    ArtifactStateScope.PublicRead,
+                    ArtifactStateScope.GuestAppend,
+                )
+                ArtifactStateScopeTarget.Mine -> listOf(ArtifactStateScope.Mine)
+                ArtifactStateScopeTarget.PublicRead -> listOf(ArtifactStateScope.PublicRead)
+                ArtifactStateScopeTarget.GuestAppend -> listOf(ArtifactStateScope.GuestAppend)
+                ArtifactStateScopeTarget.Unknown -> emptyList()
+            }
+            var count = 0
+            for (sc in scopes) {
+                val list = scopesMap[sc] ?: continue
+                count += list.size
+                list.clear()
+            }
+            return count
+        }
+
+        override suspend fun exportArtifactState(
+            id: String,
+            scope: ArtifactStateScopeTarget,
+        ): ArtifactStateExportResult = ArtifactStateExportResult(
+            bytes = """{"format":"persona.artifact.state.v1","artifact_id":"$id"}""".encodeToByteArray(),
+            filename = "page-data-$id.json",
         )
     }
 }

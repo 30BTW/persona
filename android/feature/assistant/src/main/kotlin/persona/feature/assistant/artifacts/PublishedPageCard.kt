@@ -45,12 +45,14 @@ data class PublishedPageCardActions(
     val onCopyLink: (Artifact) -> Unit,
     val onShareLink: (Artifact) -> Unit,
     val onOpenPreview: (Artifact) -> Unit,
+    val onOpenData: (Artifact) -> Unit = {},
     val onUploadNewVersion: (Artifact) -> Unit = {},
     val onExtendExpiry: (Artifact) -> Unit,
     val onDisableAutoUpdate: (Artifact) -> Unit,
     val onOpenVersions: (Artifact) -> Unit,
     val onRevoke: (Artifact) -> Unit,
     val onRepublish: (Artifact) -> Unit,
+    val onPermanentDelete: (Artifact) -> Unit = {},
     val onCopyUrl: (String) -> Unit,
     val onShareUrl: (String, String) -> Unit,
 )
@@ -70,6 +72,9 @@ internal fun PublishedPageCard(
     val palette = PersonaTheme.palette
     val status = effectiveStatusOf(artifact)
     val isActive = status == ArtifactEffectiveStatus.Active
+    val isRevoked = status == ArtifactEffectiveStatus.Revoked ||
+        status == ArtifactEffectiveStatus.ForcedOffline ||
+        status == ArtifactEffectiveStatus.RevokedByAssistant
 
     JCard(
         modifier = modifier.testTag("published-page-card-${artifact.artifactId}"),
@@ -105,6 +110,13 @@ internal fun PublishedPageCard(
                         JTag(
                             text = stringResource(DesignR.string.designsystem_web_publishing_auto_update_on_badge),
                             tone = Tone.Positive,
+                        )
+                    }
+                    if (artifact.ownerStateLocked) {
+                        JTag(
+                            text = stringResource(DesignR.string.designsystem_web_publishing_state_locked_badge),
+                            tone = Tone.Caution,
+                            modifier = Modifier.testTag("artifact-state-locked-${artifact.artifactId}"),
                         )
                     }
                 }
@@ -195,6 +207,21 @@ internal fun PublishedPageCard(
                     enabled = !busy,
                 )
 
+                val dataButtonLabel = if (artifact.stateKeyCount > 0) {
+                    stringResource(DesignR.string.designsystem_web_publishing_data_action_count, artifact.stateKeyCount)
+                } else {
+                    stringResource(DesignR.string.designsystem_web_publishing_data_action)
+                }
+                JButton(
+                    text = dataButtonLabel,
+                    onClick = { actions.onOpenData(artifact) },
+                    modifier = Modifier.testTag("artifact-data-${artifact.artifactId}"),
+                    kind = JButtonKind.Secondary,
+                    size = JButtonSize.Small,
+                    icon = PersonaIcons.space,
+                    enabled = !busy,
+                )
+
                 if (isActive) {
                     JButton(
                         text = stringResource(DesignR.string.designsystem_web_publishing_upload_new_version_action),
@@ -255,6 +282,17 @@ internal fun PublishedPageCard(
                         icon = PersonaIcons.retry,
                         enabled = !busy,
                     )
+                    if (isRevoked) {
+                        JButton(
+                            text = stringResource(DesignR.string.designsystem_web_publishing_permanent_delete_action),
+                            onClick = { actions.onPermanentDelete(artifact) },
+                            modifier = Modifier.testTag("artifact-permanent-delete-${artifact.artifactId}"),
+                            kind = JButtonKind.Destructive,
+                            size = JButtonSize.Small,
+                            icon = PersonaIcons.delete,
+                            enabled = !busy,
+                        )
+                    }
                 }
             }
         }
@@ -294,6 +332,16 @@ private fun PublishedPageStatsLine(artifact: Artifact) {
     } else {
         stringResource(DesignR.string.designsystem_web_publishing_expiry_long_term)
     }
+    val dataSummaryText = if (artifact.stateKeyCount > 0 || artifact.stateBytes > 0L) {
+        pluralStringResource(
+            DesignR.plurals.designsystem_web_publishing_card_data_summary,
+            artifact.stateKeyCount,
+            formatArtifactBytes(artifact.stateBytes),
+            artifact.stateKeyCount,
+        )
+    } else {
+        stringResource(DesignR.string.designsystem_web_publishing_card_data_empty)
+    }
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
@@ -302,6 +350,12 @@ private fun PublishedPageStatsLine(artifact: Artifact) {
         Text(filesText, style = PersonaTheme.type.caption, color = palette.ink3)
         Text(viewsText, style = PersonaTheme.type.caption, color = palette.ink3)
         Text(expiryText, style = PersonaTheme.type.caption, color = palette.ink3)
+        Text(
+            text = dataSummaryText,
+            style = PersonaTheme.type.caption,
+            color = if (artifact.stateKeyCount > 0 || artifact.stateBytes > 0L) palette.ink2 else palette.ink3,
+            modifier = Modifier.testTag("artifact-data-summary-${artifact.artifactId}"),
+        )
     }
 }
 

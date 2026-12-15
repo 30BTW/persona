@@ -1,14 +1,25 @@
 package persona.core.domain.artifacts
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import persona.core.contracts.ARTIFACT_EXPIRY_CHOICES
 import persona.core.contracts.ARTIFACT_EXPIRY_KEEP_CURRENT
 import persona.core.contracts.Artifact
 import persona.core.contracts.ArtifactNetworkLevel
+import persona.core.contracts.ArtifactStateEntryAuthor
+import persona.core.contracts.ArtifactStateItem
+import persona.core.contracts.ArtifactStateScope
+import persona.core.contracts.ArtifactStateWriter
 import persona.core.contracts.ArtifactStatus
 import persona.core.contracts.ArtifactsApiException
 import persona.core.contracts.api.HubCodedFailure
 import java.text.Normalizer
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Effective display status of a published page, matching Web `PublishedPages.tsx`. */
 enum class ArtifactEffectiveStatus {
@@ -175,4 +186,74 @@ fun isUnsupportedWebPublishingHub(error: Throwable): Boolean {
     if (error is ArtifactsApiException) return error.isUnavailableEndpoint
     if (error is HubCodedFailure) return error.status == 404 || error.status == 405
     return false
+}
+
+/** Quota utilization band matching Web `ArtifactStateDialog.tsx`. */
+enum class ArtifactQuotaLevel {
+    Normal,
+    Warning,
+    Critical,
+}
+
+private val ArtifactStatePrefixRegex = Regex("^[A-Za-z0-9._:/-]{0,128}$")
+
+private val PrettyArtifactJson = Json {
+    prettyPrint = true
+    prettyPrintIndent = "  "
+}
+
+/** Validates a page-data prefix filter (`^[A-Za-z0-9._:/-]{0,128}$` without `..`). */
+fun isValidArtifactStatePrefix(prefix: String): Boolean =
+    ArtifactStatePrefixRegex.matches(prefix) && ".." !in prefix
+
+/** Clamped `[0f, 1f]` quota utilization ratio. */
+fun artifactQuotaRatio(used: Long, max: Long): Float {
+    if (used <= 0L || max <= 0L) return 0f
+    return (used.toDouble() / max.toDouble()).toFloat().coerceIn(0f, 1f)
+}
+
+/** Human-readable quota percent label (`< 1%` for small positive usage). */
+fun formatArtifactQuotaPercent(used: Long, max: Long): String {
+    val ratio = artifactQuotaRatio(used, max)
+    if (used > 0L && ratio < 0.01f) return "< 1%"
+    return "${(ratio * 100f).roundToInt()}%"
+}
+
+/** Maps a quota ratio to its visual severity band. */
+fun artifactQuotaLevel(ratio: Float): ArtifactQuotaLevel = when {
+    ratio >= 0.95f -> ArtifactQuotaLevel.Critical
+    ratio >= 0.80f -> ArtifactQuotaLevel.Warning
+    else -> ArtifactQuotaLevel.Normal
+}
+
+/** Formats a stored JSON value with 2-space indentation for the inspector and copy action. */
+fun formatArtifactStateJson(value: JsonElement?): String {
+    if (value == null || value is JsonNull) return "null"
+    return PrettyArtifactJson.encodeToString(JsonElement.serializer(), value)
+}
+
+/**
+ * Formats a `guest-append` entry as plain text for compact list previews, matching Web `guestEntryText`.
+ * Scalars render directly, flat scalar objects render as `k: v · k2: v2`, and nested structures render compact JSON.
+ */
+fun formatGuestEntrySummary(value: JsonElement?): String {
+    if (value == null || value is JsonNull) return "null"
+    if (value is JsonPrimitive) return value.content
+    if (value is JsonObject && value.isNotEmpty() && value.values.all { it is JsonPrimitive }) {
+        return value.entries.joinToString(" · ") { (k, v) ->
+            val rendered = if (v is JsonNull) "null" else (v as JsonPrimitive).content
+            "$k: $rendered"
+        }
+    }
+    return Json.encodeToString(JsonElement.serializer(), value)
+}
+
+/** Whether a `guest-append` item was added by a visitor rather than the page's owner. */
+fun isVisitorGuestEntry(item: ArtifactStateItem): Boolean {
+    if (item.scope != ArtifactStateScope.GuestAppend) return false
+    return when (item.by) {
+        ArtifactStateEntryAuthor.Guest -> true
+        ArtifactStateEntryAuthor.Owner -> false
+        ArtifactStateEntryAuthor.Unknown, null -> item.updatedBy == ArtifactStateWriter.Guest
+    }
 }

@@ -203,4 +203,136 @@ class ArtifactsContractTest {
         assertTrue(jsonDraft.contains("\"summary\":\"\""))
         assertFalse(jsonDraft.contains("suggested_expiry_days"))
     }
+
+    @Test
+    fun decodesStateEnumsAndUnknownFutureValuesSafely() {
+        val raw = """
+            {
+              "items": [
+                {
+                  "key": "prefs/theme",
+                  "scope": "mine",
+                  "value": { "dark": true },
+                  "rev": 3,
+                  "bytes": 13,
+                  "updated_at": "2026-12-15T01:00:00Z",
+                  "updated_by": "owner_page"
+                },
+                {
+                  "key": "guest/001",
+                  "scope": "guest-append",
+                  "value": { "name": "Alex", "text": "Great!" },
+                  "rev": 1,
+                  "bytes": 32,
+                  "updated_at": "2026-12-15T01:05:00Z",
+                  "updated_by": "guest",
+                  "by": "guest"
+                },
+                {
+                  "key": "future/item",
+                  "scope": "future-scope-v2",
+                  "rev": 2,
+                  "bytes": 8,
+                  "updated_at": "bad-timestamp",
+                  "updated_by": "future_robot",
+                  "by": "future_author"
+                }
+              ],
+              "next_cursor": "Y3Vyc29yMQ",
+              "usage": {
+                "mine_bytes": 120,
+                "mine_keys": 2,
+                "public_read_bytes": 80,
+                "public_read_keys": 1,
+                "guest_append_bytes": 40,
+                "guest_append_keys": 1
+              },
+              "owner_bytes": 512,
+              "limits": {
+                "max_value_bytes": 262144,
+                "max_page_bytes": 10485760,
+                "max_page_keys": 5000,
+                "max_owner_bytes": 104857600
+              },
+              "locked": true
+            }
+        """.trimIndent()
+
+        val list = JsonCodec.decodeFromString(ArtifactStateListResponse.serializer(), raw)
+        assertTrue(list.locked)
+        assertEquals("Y3Vyc29yMQ", list.nextCursor)
+        assertEquals(512L, list.ownerBytes)
+        assertEquals(240L, list.usage.totalBytes)
+        assertEquals(4, list.usage.totalKeys)
+        assertEquals(200L, list.usage.ownerBytes)
+        assertEquals(3, list.usage.ownerKeys)
+        assertEquals(120L, list.usage.bytesFor(ArtifactStateScope.Mine))
+        assertEquals(80L, list.usage.bytesFor(ArtifactStateScope.PublicRead))
+        assertEquals(40L, list.usage.bytesFor(ArtifactStateScope.GuestAppend))
+        assertEquals(0L, list.usage.bytesFor(ArtifactStateScope.Unknown))
+        assertEquals(4, list.usage.keysFor(ArtifactStateScopeTarget.All))
+        assertEquals(2, list.usage.keysFor(ArtifactStateScopeTarget.Mine))
+
+        assertEquals(3, list.items.size)
+        val first = list.items[0]
+        assertEquals(ArtifactStateScope.Mine, first.scope)
+        assertEquals(ArtifactStateWriter.OwnerPage, first.updatedBy)
+        assertNull(first.by)
+
+        val second = list.items[1]
+        assertEquals(ArtifactStateScope.GuestAppend, second.scope)
+        assertEquals(ArtifactStateWriter.Guest, second.updatedBy)
+        assertEquals(ArtifactStateEntryAuthor.Guest, second.by)
+
+        val third = list.items[2]
+        assertEquals(ArtifactStateScope.Unknown, third.scope)
+        assertEquals(ArtifactStateWriter.Unknown, third.updatedBy)
+        assertEquals(ArtifactStateEntryAuthor.Unknown, third.by)
+        assertNull(third.updatedAt)
+
+        // Direct closed-set round-trip & unknown fallback checks
+        assertEquals(ArtifactStateScope.PublicRead, ArtifactStateScope.fromWire("PUBLIC-READ"))
+        assertEquals(ArtifactStateScope.Unknown, ArtifactStateScope.fromWire("future"))
+        assertEquals(ArtifactStateScopeTarget.All, ArtifactStateScopeTarget.fromWire("all"))
+        assertEquals(ArtifactStateScopeTarget.Unknown, ArtifactStateScopeTarget.fromWire("future"))
+        assertEquals(ArtifactStateWriter.OwnerApp, ArtifactStateWriter.fromWire("owner_app"))
+        assertEquals(ArtifactStateWriter.Assistant, ArtifactStateWriter.fromWire("assistant"))
+        assertEquals(ArtifactStateWriter.Unknown, ArtifactStateWriter.fromWire("unknown_writer"))
+        assertEquals(ArtifactStateEntryAuthor.Owner, ArtifactStateEntryAuthor.fromWire("owner"))
+        assertEquals(ArtifactStateEntryAuthor.Unknown, ArtifactStateEntryAuthor.fromWire("bot"))
+    }
+
+    @Test
+    fun redactsClaimUrlInOwnerSessionToStringAndClassifiesPermanentDeleteErrors() {
+        val secret = "https://pages.example.com/s/tok/__persona/claim?c=super_secret_code"
+        val session = ArtifactOwnerSessionResponse(
+            publicUrl = "https://pages.example.com/s/tok/",
+            claimUrl = secret,
+            claimExpiresAt = "2026-12-15T02:00:00Z",
+        )
+        assertFalse(session.toString().contains("super_secret_code"))
+        assertTrue(session.toString().contains("<redacted>"))
+
+        val revokedResp = JsonCodec.decodeFromString(
+            ArtifactOwnerSessionsRevokeAllResponse.serializer(),
+            """{"revoked":4}""",
+        )
+        assertEquals(4L, revokedResp.revoked)
+
+        val deletedResp = JsonCodec.decodeFromString(
+            ArtifactPermanentDeleteResponse.serializer(),
+            """{"artifact_id":"art_1","deleted":true,"audit_id":"99"}""",
+        )
+        assertTrue(deletedResp.deleted)
+        assertEquals("art_1", deletedResp.artifactId)
+        assertEquals("99", deletedResp.auditId)
+
+        val notRevoked = ArtifactsApiException("not_revoked", "Must revoke first", 409)
+        assertTrue(notRevoked.isNotRevoked)
+        assertFalse(notRevoked.isRevisionConflict)
+
+        val conflict = ArtifactsApiException("revision_conflict", "Stale", 409)
+        assertTrue(conflict.isRevisionConflict)
+        assertTrue(conflict.isDraftChanged)
+    }
 }

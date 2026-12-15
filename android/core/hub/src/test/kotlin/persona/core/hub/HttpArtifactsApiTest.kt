@@ -21,6 +21,10 @@ import org.junit.Test
 import persona.core.contracts.ArtifactDraftJsonRequest
 import persona.core.contracts.ArtifactDraftPublishRequest
 import persona.core.contracts.ArtifactNetworkLevel
+import persona.core.contracts.ArtifactStateEntryAuthor
+import persona.core.contracts.ArtifactStateScope
+import persona.core.contracts.ArtifactStateScopeTarget
+import persona.core.contracts.ArtifactStateWriter
 import persona.core.contracts.ArtifactStatus
 import persona.core.contracts.ArtifactUpdateRequest
 import persona.core.contracts.ArtifactsApiException
@@ -329,6 +333,180 @@ class HttpArtifactsApiTest {
         } catch (ex: ArtifactsApiException) {
             assertEquals(409, ex.httpStatus)
             assertTrue(ex.isNotActive)
+        }
+    }
+
+    @Test
+    fun mintsOwnerSessionRevokesAllSessionsAndPermanentlyDeletesArtifact() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"public_url":"https://pages.example.com/s/tok/","claim_url":"https://pages.example.com/s/tok/__persona/claim?c=one_time","claim_expires_at":"2026-12-15T01:01:00Z"}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"revoked":3}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"artifact_id":"art_old","deleted":true,"audit_id":"aud_7"}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody("""{"code":"not_revoked","error":"Page must be revoked first"}"""),
+        )
+
+        val session = api.mintOwnerSession("art_live")
+        assertEquals("https://pages.example.com/s/tok/", session.publicUrl)
+        assertEquals("https://pages.example.com/s/tok/__persona/claim?c=one_time", session.claimUrl)
+        val sessionReq = server.takeRequest()
+        assertEquals("POST", sessionReq.method)
+        assertEquals("/api/v1/artifacts/owner-session", sessionReq.path)
+        assertEquals(
+            "art_live",
+            Json.parseToJsonElement(sessionReq.body.readUtf8()).jsonObject["artifact_id"]!!.jsonPrimitive.content,
+        )
+
+        val revoked = api.revokeAllOwnerSessions()
+        assertEquals(3L, revoked.revoked)
+        val revokeReq = server.takeRequest()
+        assertEquals("POST", revokeReq.method)
+        assertEquals("/api/v1/artifacts/owner-sessions/revoke-all", revokeReq.path)
+
+        val deleted = api.permanentDeleteArtifact("art_old", expectedRevision = 9)
+        assertTrue(deleted.deleted)
+        assertEquals("art_old", deleted.artifactId)
+        assertEquals("aud_7", deleted.auditId)
+        val deleteReq = server.takeRequest()
+        assertEquals("POST", deleteReq.method)
+        assertEquals("/api/v1/artifacts/art_old/permanent-delete", deleteReq.path)
+        assertEquals(
+            9L,
+            Json.parseToJsonElement(deleteReq.body.readUtf8()).jsonObject["expected_revision"]!!.jsonPrimitive.long,
+        )
+
+        try {
+            api.permanentDeleteArtifact("art_active", expectedRevision = 2)
+            fail("Expected 409 not_revoked")
+        } catch (ex: ArtifactsApiException) {
+            assertEquals(409, ex.httpStatus)
+            assertTrue(ex.isNotRevoked)
+        }
+    }
+
+    @Test
+    fun managesPageStateListItemDeleteClearExportAndOwnerStateLock() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "items": [
+                    {"key":"notes/1","scope":"mine","rev":4,"bytes":64,"updated_at":"2026-12-15T01:00:00Z","updated_by":"assistant"},
+                    {"key":"notes/2","scope":"future_scope","rev":1,"bytes":12,"updated_at":"2026-12-15T01:02:00Z","updated_by":"future_writer","by":"future_author"}
+                  ],
+                  "next_cursor": "bm90ZXMvMg",
+                  "usage": {"mine_bytes":76,"mine_keys":2,"public_read_bytes":20,"public_read_keys":1,"guest_append_bytes":0,"guest_append_keys":0},
+                  "owner_bytes": 1024,
+                  "limits": {"max_value_bytes":262144,"max_page_bytes":10485760,"max_page_keys":5000,"max_owner_bytes":104857600},
+                  "locked": false
+                }
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"item":{"key":"notes/1","scope":"mine","value":{"title":"Hello","count":2},"rev":4,"bytes":64,"updated_at":"2026-12-15T01:00:00Z","updated_by":"assistant"}}""",
+            ),
+        )
+        server.enqueue(MockResponse().setBody("""{"deleted":true}"""))
+        server.enqueue(MockResponse().setBody("""{"deleted":3}"""))
+        server.enqueue(
+            MockResponse()
+                .addHeader("Content-Disposition", """attachment; filename="page-data-art_1.json"""")
+                .setBody("""{"format":"persona.artifact.state.v1","artifact_id":"art_1"}"""),
+        )
+        server.enqueue(
+            MockResponse()
+                .addHeader("Content-Disposition", """attachment; filename="../evil/path.json"""")
+                .setBody("""{"format":"persona.artifact.state.v1"}"""),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"artifact":{"artifact_id":"art_1","title":"Demo","status":"active","revision":6,"owner_state_locked":true,"state_bytes":96,"state_key_count":3}}""",
+            ),
+        )
+
+        val listed = api.listArtifactState(
+            id = "art_1",
+            scope = ArtifactStateScope.Mine,
+            prefix = "notes/",
+            limit = 50,
+            cursor = "prev_cur",
+            includeValues = true,
+        )
+        assertEquals(2, listed.items.size)
+        assertEquals(ArtifactStateScope.Mine, listed.items[0].scope)
+        assertEquals(ArtifactStateWriter.Assistant, listed.items[0].updatedBy)
+        assertEquals(ArtifactStateScope.Unknown, listed.items[1].scope)
+        assertEquals(ArtifactStateWriter.Unknown, listed.items[1].updatedBy)
+        assertEquals(ArtifactStateEntryAuthor.Unknown, listed.items[1].by)
+        assertEquals("bm90ZXMvMg", listed.nextCursor)
+        assertEquals(96L, listed.usage.totalBytes)
+        val listReq = server.takeRequest()
+        assertEquals("GET", listReq.method)
+        assertTrue(listReq.path!!.startsWith("/api/v1/artifacts/art_1/state?"))
+        assertTrue(listReq.path!!.contains("scope=mine"))
+        assertTrue(listReq.path!!.contains("prefix=notes%2F"))
+        assertTrue(listReq.path!!.contains("limit=50"))
+        assertTrue(listReq.path!!.contains("cursor=prev_cur"))
+        assertTrue(listReq.path!!.contains("include_values=1"))
+
+        val item = api.getArtifactStateItem("art_1", ArtifactStateScope.Mine, "notes/1")
+        assertEquals("notes/1", item.key)
+        assertEquals(4L, item.rev)
+        val itemReq = server.takeRequest()
+        assertEquals("GET", itemReq.method)
+        assertTrue(itemReq.path!!.startsWith("/api/v1/artifacts/art_1/state/item?"))
+        assertTrue(itemReq.path!!.contains("scope=mine"))
+        assertTrue(itemReq.path!!.contains("key=notes%2F1"))
+
+        assertTrue(api.deleteArtifactStateItem("art_1", ArtifactStateScope.Mine, "notes/1", ifMatchRevision = 4))
+        val delItemReq = server.takeRequest()
+        assertEquals("DELETE", delItemReq.method)
+        assertEquals("\"4\"", delItemReq.getHeader("If-Match"))
+
+        assertEquals(3, api.clearArtifactState("art_1", ArtifactStateScopeTarget.All))
+        val clearReq = server.takeRequest()
+        assertEquals("DELETE", clearReq.method)
+        assertEquals("/api/v1/artifacts/art_1/state?scope=all", clearReq.path)
+
+        val exported = api.exportArtifactState("art_1", ArtifactStateScopeTarget.All)
+        assertEquals("page-data-art_1.json", exported.filename)
+        assertTrue(exported.bytes.decodeToString().contains("persona.artifact.state.v1"))
+        val exportReq = server.takeRequest()
+        assertEquals("GET", exportReq.method)
+        assertEquals("/api/v1/artifacts/art_1/state/export?scope=all", exportReq.path)
+
+        val unsafeExport = api.exportArtifactState("art_1", ArtifactStateScopeTarget.PublicRead)
+        assertEquals("page-data-art_1.json", unsafeExport.filename)
+        assertEquals("/api/v1/artifacts/art_1/state/export?scope=public-read", server.takeRequest().path)
+
+        val lockedArt = api.updateArtifact(
+            "art_1",
+            ArtifactUpdateRequest(expectedRevision = 5, ownerStateLocked = true),
+        )
+        assertTrue(lockedArt.ownerStateLocked)
+        assertEquals(96L, lockedArt.stateBytes)
+        assertEquals(3, lockedArt.stateKeyCount)
+        val lockReq = server.takeRequest()
+        assertEquals("PATCH", lockReq.method)
+        val lockBody = Json.parseToJsonElement(lockReq.body.readUtf8()).jsonObject
+        assertEquals(true, lockBody["owner_state_locked"]!!.jsonPrimitive.boolean)
+
+        // Reject Unknown scope on client before issuing HTTP call.
+        try {
+            api.listArtifactState("art_1", scope = ArtifactStateScope.Unknown)
+            fail("Expected invalid_request for Unknown scope")
+        } catch (ex: ArtifactsApiException) {
+            assertEquals(400, ex.httpStatus)
+            assertTrue(ex.isInvalidRequest)
         }
     }
 }

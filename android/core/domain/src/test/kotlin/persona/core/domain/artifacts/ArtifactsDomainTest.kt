@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,7 +27,18 @@ import persona.core.contracts.ArtifactLinkResponse
 import persona.core.contracts.ArtifactListResponse
 import persona.core.contracts.ArtifactNetworkLevel
 import persona.core.contracts.ArtifactOwnerSessionResponse
+import persona.core.contracts.ArtifactOwnerSessionsRevokeAllResponse
+import persona.core.contracts.ArtifactPermanentDeleteResponse
 import persona.core.contracts.ArtifactPreviewTokenResponse
+import persona.core.contracts.ArtifactStateEntryAuthor
+import persona.core.contracts.ArtifactStateExportResult
+import persona.core.contracts.ArtifactStateItem
+import persona.core.contracts.ArtifactStateLimits
+import persona.core.contracts.ArtifactStateListResponse
+import persona.core.contracts.ArtifactStateScope
+import persona.core.contracts.ArtifactStateScopeTarget
+import persona.core.contracts.ArtifactStateUsage
+import persona.core.contracts.ArtifactStateWriter
 import persona.core.contracts.ArtifactStatus
 import persona.core.contracts.ArtifactUpdateRequest
 import persona.core.contracts.ArtifactVersion
@@ -384,6 +396,229 @@ class ArtifactsDomainTest {
         }
     }
 
+    @Test
+    fun ownerSignInNeverLeaksClaimUrlToShareAndSupportsRevokeAllAndPermanentDelete() = runBlocking {
+        val activeArt = Artifact(
+            artifactId = "art_live",
+            title = "Live App",
+            status = ArtifactStatus.Active,
+            revision = 3,
+            stateBytes = 256,
+            stateKeyCount = 2,
+        )
+        val revokedArt = Artifact(
+            artifactId = "art_revoked",
+            title = "Old App",
+            status = ArtifactStatus.Revoked,
+            revision = 4,
+            stateBytes = 512,
+            stateKeyCount = 3,
+        )
+        val fake = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            artifacts = mutableListOf(activeArt, revokedArt),
+            drafts = mutableListOf(
+                ArtifactDraft(draftId = "drf_revoked", targetArtifactId = "art_revoked", status = ArtifactDraftStatus.Pending),
+            ),
+        )
+        val store = PublishedPagesStore(fake)
+        store.load()
+
+        // Open as owner uses claim_url and redacts toString(), never persisting claim_url in store state.
+        val openTarget = store.fetchOwnerOpenTarget(activeArt)
+        assertTrue(openTarget.isClaimUrl)
+        assertEquals("https://pages.example.com/s/art_live/__persona/claim?c=code1", openTarget.url)
+        assertFalse(openTarget.toString().contains("code1"))
+        assertFalse(store.state.value.toString().contains("code1"))
+        assertEquals(1, fake.ownerSessionCalls)
+
+        // Share / copy link always uses /link public_url and NEVER touches mintOwnerSession.
+        val shareUrl = store.fetchShareLink(activeArt.artifactId)
+        assertEquals("https://pages.example.com/s/art_live/", shareUrl)
+        assertFalse(shareUrl.contains("__persona/claim"))
+        assertEquals(1, fake.ownerSessionCalls)
+
+        // Non-404 owner-session failure (e.g. 409 not_active) propagates instead of silently returning /link.
+        val notActiveApi = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            ownerSessionFailure = ArtifactsApiException("not_active", "Not active", 409),
+        )
+        try {
+            PublishedPagesStore(notActiveApi).fetchOwnerOpenTarget(activeArt)
+            fail("Expected 409 not_active to propagate")
+        } catch (ex: ArtifactsApiException) {
+            assertTrue(ex.isNotActive)
+        }
+
+        // Revoke all owner sessions.
+        assertEquals(2L, store.revokeAllOwnerSessions())
+        assertEquals(1, fake.revokeAllCalls)
+
+        // Permanent delete removes the artifact and any pending drafts targeting it.
+        val deleted = store.permanentDelete(revokedArt)
+        assertTrue(deleted.deleted)
+        assertTrue(store.state.value.artifacts.none { it.artifactId == "art_revoked" })
+        assertTrue(store.state.value.pendingDrafts.none { it.targetArtifactId == "art_revoked" })
+    }
+
+    @Test
+    fun pageDataStoreHandlesScopesPagingInspectionDeletionLockClearAndExport() = runBlocking {
+        val art = Artifact(
+            artifactId = "art_data",
+            title = "Habit Tracker",
+            status = ArtifactStatus.Active,
+            revision = 2,
+            stateBytes = 128,
+            stateKeyCount = 2,
+            ownerStateLocked = false,
+            guestAppendEnabled = true,
+        )
+        val fake = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            artifacts = mutableListOf(art),
+        )
+        fake.stateByScope[ArtifactStateScope.Mine] = mutableListOf(
+            ArtifactStateItem(
+                key = "day/1",
+                scope = ArtifactStateScope.Mine,
+                value = Json.parseToJsonElement("""{"done":true}"""),
+                rev = 2,
+                bytes = 13,
+                updatedBy = ArtifactStateWriter.OwnerPage,
+            ),
+            ArtifactStateItem(
+                key = "day/2",
+                scope = ArtifactStateScope.Mine,
+                value = Json.parseToJsonElement("""{"done":false}"""),
+                rev = 1,
+                bytes = 14,
+                updatedBy = ArtifactStateWriter.Assistant,
+            ),
+        )
+        fake.stateByScope[ArtifactStateScope.PublicRead] = mutableListOf(
+            ArtifactStateItem(
+                key = "summary",
+                scope = ArtifactStateScope.PublicRead,
+                value = Json.parseToJsonElement("""{"streak":5}"""),
+                rev = 3,
+                bytes = 12,
+                updatedBy = ArtifactStateWriter.OwnerApp,
+            ),
+        )
+        fake.stateByScope[ArtifactStateScope.GuestAppend] = mutableListOf(
+            ArtifactStateItem(
+                key = "msg/001",
+                scope = ArtifactStateScope.GuestAppend,
+                value = Json.parseToJsonElement("""{"name":"Sam","text":"Nice!"}"""),
+                rev = 1,
+                bytes = 28,
+                updatedBy = ArtifactStateWriter.Guest,
+                by = ArtifactStateEntryAuthor.Guest,
+            ),
+        )
+        fake.pageSizeForState = 1
+
+        var latestSummary: Triple<Long, Int, Boolean>? = null
+        val store = ArtifactPageDataStore(
+            api = fake,
+            initialArtifact = art,
+            onUsageChanged = { _, bytes, keys, locked -> latestSummary = Triple(bytes, keys, locked) },
+        )
+
+        // Initial load fetches page 1 with cursor.
+        store.load()
+        assertEquals(listOf("day/1"), store.state.value.items.map { it.key })
+        assertEquals("day/1", store.state.value.nextCursor)
+        assertEquals(4, store.state.value.pageKeys)
+        assertTrue(store.state.value.guestShown)
+        assertEquals(Triple(67L, 4, false), latestSummary)
+
+        // Load more appends page 2 and clears nextCursor.
+        store.load(append = true)
+        assertEquals(listOf("day/1", "day/2"), store.state.value.items.map { it.key })
+        assertNull(store.state.value.nextCursor)
+
+        // Inspect loads full item detail and caches it.
+        store.inspectItem(store.state.value.items.first().copy(value = null))
+        assertEquals("day/1", store.state.value.selectedItemDetail?.key)
+        assertEquals(1, fake.getStateItemCalls)
+
+        // Prefix validation rejects invalid characters / '..' and accepts valid prefixes.
+        assertFalse(store.updatePrefixInput("bad..prefix"))
+        assertFalse(store.state.value.prefixValid)
+        assertTrue(store.updatePrefixInput("day/2"))
+        store.applyPrefix("day/2")
+        assertEquals(listOf("day/2"), store.state.value.items.map { it.key })
+        store.applyPrefix("")
+
+        // Delete single item passes If-Match revision and refreshes list.
+        val toDelete = store.state.value.items.first()
+        assertTrue(store.deleteItem(toDelete))
+        assertEquals(listOf("day/1" to 2L), fake.deletedStateItems)
+        assertEquals(listOf("day/2"), store.state.value.items.map { it.key })
+
+        // Switch scope to GuestAppend requests includeValues=true.
+        store.selectScope(ArtifactStateScope.GuestAppend)
+        assertTrue(fake.lastListIncludeValues)
+        assertEquals(listOf("msg/001"), store.state.value.items.map { it.key })
+
+        // Toggle read-only lock is reversible.
+        val locked = store.toggleLock(true)
+        assertTrue(locked.ownerStateLocked)
+        assertTrue(store.state.value.locked)
+        val unlocked = store.toggleLock(false)
+        assertFalse(unlocked.ownerStateLocked)
+        assertFalse(store.state.value.locked)
+
+        // Export returns JSON bytes and filename.
+        val export = store.exportData(ArtifactStateScopeTarget.All)
+        assertEquals("page-data-art_data.json", export.filename)
+        assertTrue(export.bytes.isNotEmpty())
+
+        // Clear all deletes every scope.
+        val cleared = store.clearData(ArtifactStateScopeTarget.All)
+        assertEquals(3, cleared)
+        assertEquals(0, store.state.value.pageKeys)
+    }
+
+    @Test
+    fun presentationHelpersFormatJsonQuotasAndGuestSummaries() {
+        assertTrue(isValidArtifactStatePrefix(""))
+        assertTrue(isValidArtifactStatePrefix("notes/2026:a_b-c.d"))
+        assertFalse(isValidArtifactStatePrefix("bad..key"))
+        assertFalse(isValidArtifactStatePrefix("has space"))
+
+        assertEquals(0f, artifactQuotaRatio(0, 100))
+        assertEquals("< 1%", formatArtifactQuotaPercent(10, 10_000))
+        assertEquals("50%", formatArtifactQuotaPercent(50, 100))
+        assertEquals(ArtifactQuotaLevel.Normal, artifactQuotaLevel(0.5f))
+        assertEquals(ArtifactQuotaLevel.Warning, artifactQuotaLevel(0.85f))
+        assertEquals(ArtifactQuotaLevel.Critical, artifactQuotaLevel(0.96f))
+
+        val formatted = formatArtifactStateJson(Json.parseToJsonElement("""{"a":1,"b":"ok"}"""))
+        assertTrue(formatted.contains("\n  \"a\": 1"))
+        assertEquals("null", formatArtifactStateJson(null))
+
+        assertEquals(
+            "name: Alex · text: Hello",
+            formatGuestEntrySummary(Json.parseToJsonElement("""{"name":"Alex","text":"Hello"}""")),
+        )
+        assertEquals("plain text", formatGuestEntrySummary(Json.parseToJsonElement("\"plain text\"")))
+
+        val visitorEntry = ArtifactStateItem(
+            key = "g/1",
+            scope = ArtifactStateScope.GuestAppend,
+            by = ArtifactStateEntryAuthor.Guest,
+        )
+        val ownerEntry = ArtifactStateItem(
+            key = "g/2",
+            scope = ArtifactStateScope.GuestAppend,
+            by = ArtifactStateEntryAuthor.Owner,
+        )
+        assertTrue(isVisitorGuestEntry(visitorEntry))
+        assertFalse(isVisitorGuestEntry(ownerEntry))
+    }
+
     private class FakeConnection : HubConnection {
         override val state = MutableStateFlow(ConnectionState.Online)
         override val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 4)
@@ -403,6 +638,13 @@ class ArtifactsDomainTest {
         val jsonRequests = mutableListOf<ArtifactDraftJsonRequest>()
         val uploadDraftIds = mutableListOf<String?>()
         val declinedDrafts = mutableListOf<Pair<String, Long>>()
+        val deletedStateItems = mutableListOf<Pair<String, Long?>>()
+        val stateByScope = mutableMapOf<ArtifactStateScope, MutableList<ArtifactStateItem>>()
+        var pageSizeForState: Int = 50
+        var lastListIncludeValues: Boolean = false
+        var ownerSessionCalls: Int = 0
+        var revokeAllCalls: Int = 0
+        var getStateItemCalls: Int = 0
         var failNextReuseWithNotFound: Boolean = false
         var declineFailure: Throwable? = null
         private var nextDraftSeq = 0
@@ -424,6 +666,7 @@ class ArtifactsDomainTest {
             val updated = current.copy(
                 revision = current.revision + 1,
                 autoUpdateEnabled = patch.autoUpdateEnabled ?: current.autoUpdateEnabled,
+                ownerStateLocked = patch.ownerStateLocked ?: current.ownerStateLocked,
             )
             artifacts[artifacts.indexOfFirst { it.artifactId == id }] = updated
             return updated
@@ -553,11 +796,113 @@ class ArtifactsDomainTest {
         }
 
         override suspend fun mintOwnerSession(artifactId: String): ArtifactOwnerSessionResponse {
+            ownerSessionCalls++
             ownerSessionFailure?.let { throw it }
             return ArtifactOwnerSessionResponse(
                 publicUrl = "https://pages.example.com/s/$artifactId/",
                 claimUrl = "https://pages.example.com/s/$artifactId/__persona/claim?c=code1",
             )
         }
+
+        override suspend fun revokeAllOwnerSessions(): ArtifactOwnerSessionsRevokeAllResponse {
+            revokeAllCalls++
+            return ArtifactOwnerSessionsRevokeAllResponse(revoked = 2L)
+        }
+
+        override suspend fun permanentDeleteArtifact(
+            id: String,
+            expectedRevision: Long,
+        ): ArtifactPermanentDeleteResponse {
+            artifacts.removeAll { it.artifactId == id }
+            return ArtifactPermanentDeleteResponse(artifactId = id, deleted = true, auditId = "aud_1")
+        }
+
+        override suspend fun listArtifactState(
+            id: String,
+            scope: ArtifactStateScope,
+            prefix: String?,
+            limit: Int?,
+            cursor: String?,
+            includeValues: Boolean,
+        ): ArtifactStateListResponse {
+            lastListIncludeValues = includeValues
+            val allInScope = stateByScope[scope].orEmpty()
+                .sortedBy { it.key }
+                .filter { prefix.isNullOrEmpty() || it.key.startsWith(prefix) }
+                .filter { cursor.isNullOrEmpty() || it.key > cursor }
+            val cap = minOf(limit ?: pageSizeForState, pageSizeForState)
+            val page = allInScope.take(cap).map { item ->
+                if (includeValues) item else item.copy(value = null)
+            }
+            val next = if (allInScope.size > cap && page.isNotEmpty()) page.last().key else null
+            val mine = stateByScope[ArtifactStateScope.Mine].orEmpty()
+            val pub = stateByScope[ArtifactStateScope.PublicRead].orEmpty()
+            val guest = stateByScope[ArtifactStateScope.GuestAppend].orEmpty()
+            val usage = ArtifactStateUsage(
+                mineBytes = mine.sumOf { it.bytes.toLong() },
+                mineKeys = mine.size,
+                publicReadBytes = pub.sumOf { it.bytes.toLong() },
+                publicReadKeys = pub.size,
+                guestAppendBytes = guest.sumOf { it.bytes.toLong() },
+                guestAppendKeys = guest.size,
+            )
+            val art = artifacts.firstOrNull { it.artifactId == id }
+            return ArtifactStateListResponse(
+                items = page,
+                nextCursor = next,
+                usage = usage,
+                ownerBytes = usage.totalBytes,
+                limits = ArtifactStateLimits(),
+                locked = art?.ownerStateLocked == true,
+            )
+        }
+
+        override suspend fun getArtifactStateItem(
+            id: String,
+            scope: ArtifactStateScope,
+            key: String,
+        ): ArtifactStateItem {
+            getStateItemCalls++
+            return stateByScope[scope].orEmpty().first { it.key == key }
+        }
+
+        override suspend fun deleteArtifactStateItem(
+            id: String,
+            scope: ArtifactStateScope,
+            key: String,
+            ifMatchRevision: Long?,
+        ): Boolean {
+            deletedStateItems += key to ifMatchRevision
+            return stateByScope[scope]?.removeAll { it.key == key } == true
+        }
+
+        override suspend fun clearArtifactState(id: String, scope: ArtifactStateScopeTarget): Int {
+            val scopes = when (scope) {
+                ArtifactStateScopeTarget.All -> listOf(
+                    ArtifactStateScope.Mine,
+                    ArtifactStateScope.PublicRead,
+                    ArtifactStateScope.GuestAppend,
+                )
+                ArtifactStateScopeTarget.Mine -> listOf(ArtifactStateScope.Mine)
+                ArtifactStateScopeTarget.PublicRead -> listOf(ArtifactStateScope.PublicRead)
+                ArtifactStateScopeTarget.GuestAppend -> listOf(ArtifactStateScope.GuestAppend)
+                ArtifactStateScopeTarget.Unknown -> emptyList()
+            }
+            var removed = 0
+            for (sc in scopes) {
+                val list = stateByScope[sc] ?: continue
+                removed += list.size
+                list.clear()
+            }
+            return removed
+        }
+
+        override suspend fun exportArtifactState(
+            id: String,
+            scope: ArtifactStateScopeTarget,
+        ): ArtifactStateExportResult = ArtifactStateExportResult(
+            bytes = """{"format":"persona.artifact.state.v1","artifact_id":"$id"}""".encodeToByteArray(),
+            filename = "page-data-$id.json",
+        )
     }
 }

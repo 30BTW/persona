@@ -62,6 +62,7 @@ import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Status
 import persona.core.designsystem.Tokens
 import persona.core.designsystem.Tone
+import persona.core.designsystem.tone
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.domain.artifacts.ArtifactOriginSecurity
 import persona.core.domain.artifacts.DraftPublishOutcome
@@ -149,6 +150,149 @@ internal fun RevokeArtifactDialog(
         dismiss = stringResource(DesignR.string.designsystem_web_publishing_cancel) to onDismiss,
         destructive = true,
         confirmLoading = busy,
+    )
+}
+
+@Composable
+internal fun SignOutAllPagesDialog(
+    busy: Boolean,
+    error: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    JDialog(
+        onDismiss = { if (!busy) onDismiss() },
+        title = stringResource(DesignR.string.designsystem_web_publishing_sign_out_all_pages_dialog_title),
+        text = stringResource(DesignR.string.designsystem_web_publishing_sign_out_all_pages_dialog_body),
+        confirm = stringResource(DesignR.string.designsystem_web_publishing_sign_out_all_pages_confirm) to onConfirm,
+        dismiss = stringResource(DesignR.string.designsystem_web_publishing_cancel) to {
+            if (!busy) onDismiss()
+        },
+        destructive = true,
+        confirmLoading = busy,
+        content = if (!error.isNullOrBlank()) {
+            {
+                JNotice(
+                    text = error,
+                    status = Status.Offline,
+                    icon = PersonaIcons.error,
+                    modifier = Modifier.testTag("sign-out-all-error"),
+                )
+            }
+        } else {
+            null
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PermanentDeleteArtifactDialog(
+    artifact: Artifact,
+    deleteBusy: Boolean,
+    exportBusy: Boolean,
+    exported: Boolean,
+    error: String?,
+    onExportFirst: () -> Unit,
+    onConfirmDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = PersonaTheme.palette
+    val hasSavedData = artifact.stateKeyCount > 0 || artifact.stateBytes > 0L
+    val busy = deleteBusy || exportBusy
+    val titleDisplay = artifact.title.ifBlank {
+        stringResource(DesignR.string.designsystem_web_publishing_untitled_page)
+    }
+
+    JDialog(
+        onDismiss = { if (!busy) onDismiss() },
+        title = stringResource(DesignR.string.designsystem_web_publishing_permanent_delete_dialog_title),
+        text = stringResource(DesignR.string.designsystem_web_publishing_permanent_delete_dialog_body, titleDisplay),
+        confirm = stringResource(DesignR.string.designsystem_web_publishing_permanent_delete_confirm) to onConfirmDelete,
+        dismiss = stringResource(DesignR.string.designsystem_web_publishing_cancel) to {
+            if (!busy) onDismiss()
+        },
+        destructive = true,
+        confirmEnabled = !busy,
+        confirmLoading = deleteBusy,
+        dismissEnabled = !busy,
+        content = if (hasSavedData || !error.isNullOrBlank()) {
+            {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                ) {
+                    if (hasSavedData) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(PersonaTheme.shapes.controlShape)
+                                .background(palette.tone(Tone.Caution).tint)
+                                .border(Tokens.Size.line, palette.tone(Tone.Caution).dot, PersonaTheme.shapes.controlShape)
+                                .padding(Tokens.Space.m)
+                                .testTag("permanent-delete-data-warning"),
+                            verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                            ) {
+                                JIcon(
+                                    icon = PersonaIcons.error,
+                                    contentDescription = null,
+                                    size = Tokens.Size.markS,
+                                    tint = palette.tone(Tone.Caution).dot,
+                                )
+                                Text(
+                                    text = pluralStringResource(
+                                        DesignR.plurals.designsystem_web_publishing_permanent_delete_data_warning,
+                                        artifact.stateKeyCount,
+                                        artifact.stateKeyCount,
+                                        formatArtifactBytes(artifact.stateBytes),
+                                    ),
+                                    style = PersonaTheme.type.caption,
+                                    color = palette.ink,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                JButton(
+                                    text = stringResource(DesignR.string.designsystem_web_publishing_permanent_delete_export_first),
+                                    onClick = onExportFirst,
+                                    kind = JButtonKind.Secondary,
+                                    size = JButtonSize.Small,
+                                    icon = PersonaIcons.down,
+                                    enabled = !busy,
+                                    loading = exportBusy,
+                                    modifier = Modifier.testTag("permanent-delete-export-first"),
+                                )
+                                if (exported) {
+                                    JTag(
+                                        text = stringResource(DesignR.string.designsystem_web_publishing_permanent_delete_exported_note),
+                                        tone = Tone.Positive,
+                                        modifier = Modifier.testTag("permanent-delete-exported-note"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (!error.isNullOrBlank()) {
+                        JNotice(
+                            text = error,
+                            status = Status.Offline,
+                            icon = PersonaIcons.error,
+                            modifier = Modifier.testTag("permanent-delete-error"),
+                        )
+                    }
+                }
+            }
+        } else {
+            null
+        },
     )
 }
 

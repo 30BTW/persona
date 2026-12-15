@@ -16,9 +16,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import persona.core.contracts.ArtifactOwnerSessionsRevokeAllResponse
+import persona.core.contracts.ArtifactPermanentDeleteResponse
+import persona.core.contracts.ArtifactStateExportResult
+import persona.core.contracts.ArtifactStateItem
+import persona.core.contracts.ArtifactStateListResponse
+import persona.core.contracts.ArtifactStateScope
+import persona.core.contracts.ArtifactStateScopeTarget
+import persona.core.contracts.api.ArtifactsApi
 import persona.core.designsystem.LocalIsSidebarRoot
 import persona.core.domain.artifacts.ArtifactOriginSecurity
 import persona.core.domain.artifacts.ArtifactsAvailabilityStore
+import persona.core.hub.HttpArtifactsApi
+import persona.core.hub.OkHttpHubConnection
 import persona.core.navigation.Navigator
 import persona.core.navigation.PublishedPagesRoute
 import persona.feature.assistant.artifacts.PublishedPagesScreen
@@ -84,8 +94,59 @@ internal fun EntryProviderScope<NavKey>.shellPublishedPagesEntry(
                 session.hubAddresses().mapNotNull { ArtifactOriginSecurity.normalizeOrigin(it) }.toSet()
             }
         }
+        val effectiveApi = remember(session.artifactsApi, session.demo, session.connection, session.savedPromptsConnection) {
+            val base = session.artifactsApi.takeUnless { session.demo != null }
+            val rawConn = session.savedPromptsConnection ?: (session.connection as? OkHttpHubConnection)
+            if (base == null || base is HttpArtifactsApi || rawConn == null) {
+                base
+            } else {
+                val direct = HttpArtifactsApi(rawConn)
+                object : ArtifactsApi by base {
+                    override suspend fun revokeAllOwnerSessions(): ArtifactOwnerSessionsRevokeAllResponse =
+                        direct.revokeAllOwnerSessions()
+
+                    override suspend fun permanentDeleteArtifact(
+                        id: String,
+                        expectedRevision: Long,
+                    ): ArtifactPermanentDeleteResponse = direct.permanentDeleteArtifact(id, expectedRevision)
+
+                    override suspend fun listArtifactState(
+                        id: String,
+                        scope: ArtifactStateScope,
+                        prefix: String?,
+                        limit: Int?,
+                        cursor: String?,
+                        includeValues: Boolean,
+                    ): ArtifactStateListResponse =
+                        direct.listArtifactState(id, scope, prefix, limit, cursor, includeValues)
+
+                    override suspend fun getArtifactStateItem(
+                        id: String,
+                        scope: ArtifactStateScope,
+                        key: String,
+                    ): ArtifactStateItem = direct.getArtifactStateItem(id, scope, key)
+
+                    override suspend fun deleteArtifactStateItem(
+                        id: String,
+                        scope: ArtifactStateScope,
+                        key: String,
+                        ifMatchRevision: Long?,
+                    ): Boolean = direct.deleteArtifactStateItem(id, scope, key, ifMatchRevision)
+
+                    override suspend fun clearArtifactState(
+                        id: String,
+                        scope: ArtifactStateScopeTarget,
+                    ): Int = direct.clearArtifactState(id, scope)
+
+                    override suspend fun exportArtifactState(
+                        id: String,
+                        scope: ArtifactStateScopeTarget,
+                    ): ArtifactStateExportResult = direct.exportArtifactState(id, scope)
+                }
+            }
+        }
         PublishedPagesScreen(
-            api = session.artifactsApi.takeUnless { session.demo != null },
+            api = effectiveApi,
             hubOrigins = hubOriginsProvider,
             onBack = onBack,
         )

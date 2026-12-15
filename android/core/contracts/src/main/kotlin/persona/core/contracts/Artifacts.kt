@@ -135,6 +135,118 @@ object ArtifactSourceKindSerializer : KSerializer<ArtifactSourceKind> {
         ArtifactSourceKind.fromWire(decoder.decodeString())
 }
 
+/** Storage scope for per-page cloud data (`mine`, `public-read`, `guest-append`). */
+@Serializable(with = ArtifactStateScopeSerializer::class)
+enum class ArtifactStateScope(val wire: String) {
+    Mine("mine"),
+    PublicRead("public-read"),
+    GuestAppend("guest-append"),
+    Unknown("unknown");
+
+    fun toTarget(): ArtifactStateScopeTarget = when (this) {
+        Mine -> ArtifactStateScopeTarget.Mine
+        PublicRead -> ArtifactStateScopeTarget.PublicRead
+        GuestAppend -> ArtifactStateScopeTarget.GuestAppend
+        Unknown -> ArtifactStateScopeTarget.Unknown
+    }
+
+    companion object {
+        fun fromWire(raw: String?): ArtifactStateScope {
+            val normalized = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it != Unknown && it.wire == normalized } ?: Unknown
+        }
+    }
+}
+
+object ArtifactStateScopeSerializer : KSerializer<ArtifactStateScope> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("persona.core.contracts.ArtifactStateScope", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: ArtifactStateScope) = encoder.encodeString(value.wire)
+
+    override fun deserialize(decoder: Decoder): ArtifactStateScope =
+        ArtifactStateScope.fromWire(decoder.decodeString())
+}
+
+/** Target scope selector for clear and export operations (`all` or one specific scope). */
+@Serializable(with = ArtifactStateScopeTargetSerializer::class)
+enum class ArtifactStateScopeTarget(val wire: String) {
+    All("all"),
+    Mine("mine"),
+    PublicRead("public-read"),
+    GuestAppend("guest-append"),
+    Unknown("unknown");
+
+    companion object {
+        fun fromWire(raw: String?): ArtifactStateScopeTarget {
+            val normalized = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it != Unknown && it.wire == normalized } ?: Unknown
+        }
+    }
+}
+
+object ArtifactStateScopeTargetSerializer : KSerializer<ArtifactStateScopeTarget> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("persona.core.contracts.ArtifactStateScopeTarget", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: ArtifactStateScopeTarget) = encoder.encodeString(value.wire)
+
+    override fun deserialize(decoder: Decoder): ArtifactStateScopeTarget =
+        ArtifactStateScopeTarget.fromWire(decoder.decodeString())
+}
+
+/** Last writer attribution for a page-data key (`owner_page`, `owner_app`, `assistant`, `guest`). */
+@Serializable(with = ArtifactStateWriterSerializer::class)
+enum class ArtifactStateWriter(val wire: String) {
+    OwnerPage("owner_page"),
+    OwnerApp("owner_app"),
+    Assistant("assistant"),
+    Guest("guest"),
+    Unknown("unknown");
+
+    companion object {
+        fun fromWire(raw: String?): ArtifactStateWriter {
+            val normalized = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it != Unknown && it.wire == normalized } ?: Unknown
+        }
+    }
+}
+
+object ArtifactStateWriterSerializer : KSerializer<ArtifactStateWriter> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("persona.core.contracts.ArtifactStateWriter", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: ArtifactStateWriter) = encoder.encodeString(value.wire)
+
+    override fun deserialize(decoder: Decoder): ArtifactStateWriter =
+        ArtifactStateWriter.fromWire(decoder.decodeString())
+}
+
+/** Server-verified author of a `guest-append` entry (`owner` or `guest`). */
+@Serializable(with = ArtifactStateEntryAuthorSerializer::class)
+enum class ArtifactStateEntryAuthor(val wire: String) {
+    Owner("owner"),
+    Guest("guest"),
+    Unknown("unknown");
+
+    companion object {
+        fun fromWire(raw: String?): ArtifactStateEntryAuthor {
+            val normalized = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it != Unknown && it.wire == normalized } ?: Unknown
+        }
+    }
+}
+
+object ArtifactStateEntryAuthorSerializer : KSerializer<ArtifactStateEntryAuthor> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("persona.core.contracts.ArtifactStateEntryAuthor", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: ArtifactStateEntryAuthor) = encoder.encodeString(value.wire)
+
+    override fun deserialize(decoder: Decoder): ArtifactStateEntryAuthor =
+        ArtifactStateEntryAuthor.fromWire(decoder.decodeString())
+}
+
 /** Warning attached to a web publishing draft (for example, suspected secret content). */
 @KeepGeneratedSerializer
 @Serializable(with = ArtifactWarningSerializer::class)
@@ -172,6 +284,11 @@ data class ArtifactLimits(
     @SerialName("max_versions_per_site") val maxVersionsPerSite: Int = 0,
     @SerialName("max_pending_drafts_per_owner") val maxPendingDraftsPerOwner: Int = 0,
     @SerialName("max_total_hub_bytes") val maxTotalHubBytes: Long = 0L,
+    @SerialName("max_state_value_bytes") val maxStateValueBytes: Int = 0,
+    @SerialName("max_state_bytes_per_page") val maxStateBytesPerPage: Long = 0L,
+    @SerialName("max_state_keys_per_page") val maxStateKeysPerPage: Int = 0,
+    @SerialName("max_state_bytes_per_owner") val maxStateBytesPerOwner: Long = 0L,
+    @SerialName("max_state_total_hub_bytes") val maxStateTotalHubBytes: Long = 0L,
 )
 
 object ArtifactLimitsSerializer : WireSerializer<ArtifactLimits>(ArtifactLimits.generatedSerializer())
@@ -379,10 +496,179 @@ data class ArtifactOwnerSessionResponse(
     @SerialName("public_url") val publicUrl: String = "",
     @SerialName("claim_url") val claimUrl: String = "",
     @WireTime @SerialName("claim_expires_at") val claimExpiresAt: String? = null,
-)
+) {
+    /** Never expose the one-time `claim_url` credential in logs or stack traces. */
+    override fun toString(): String =
+        "ArtifactOwnerSessionResponse(publicUrl=$publicUrl, claimUrl=<redacted>, claimExpiresAt=$claimExpiresAt)"
+}
 
 object ArtifactOwnerSessionResponseSerializer :
     WireSerializer<ArtifactOwnerSessionResponse>(ArtifactOwnerSessionResponse.generatedSerializer())
+
+/** Response body for `POST /api/v1/artifacts/owner-sessions/revoke-all`. */
+@KeepGeneratedSerializer
+@Serializable(with = ArtifactOwnerSessionsRevokeAllResponseSerializer::class)
+data class ArtifactOwnerSessionsRevokeAllResponse(
+    val revoked: Long = 0L,
+)
+
+object ArtifactOwnerSessionsRevokeAllResponseSerializer :
+    WireSerializer<ArtifactOwnerSessionsRevokeAllResponse>(
+        ArtifactOwnerSessionsRevokeAllResponse.generatedSerializer(),
+    )
+
+/** Response body for `POST /api/v1/artifacts/{id}/permanent-delete`. */
+@KeepGeneratedSerializer
+@Serializable(with = ArtifactPermanentDeleteResponseSerializer::class)
+data class ArtifactPermanentDeleteResponse(
+    @SerialName("artifact_id") val artifactId: String = "",
+    val deleted: Boolean = false,
+    @SerialName("audit_id") val auditId: String = "",
+)
+
+object ArtifactPermanentDeleteResponseSerializer :
+    WireSerializer<ArtifactPermanentDeleteResponse>(ArtifactPermanentDeleteResponse.generatedSerializer())
+
+/** Per-scope byte and key usage totals for one published page (`GET /api/v1/artifacts/{id}/state`). */
+@KeepGeneratedSerializer
+@Serializable(with = ArtifactStateUsageSerializer::class)
+data class ArtifactStateUsage(
+    @SerialName("mine_bytes") val mineBytes: Long = 0L,
+    @SerialName("mine_keys") val mineKeys: Int = 0,
+    @SerialName("public_read_bytes") val publicReadBytes: Long = 0L,
+    @SerialName("public_read_keys") val publicReadKeys: Int = 0,
+    @SerialName("guest_append_bytes") val guestAppendBytes: Long = 0L,
+    @SerialName("guest_append_keys") val guestAppendKeys: Int = 0,
+) {
+    val ownerBytes: Long get() = mineBytes + publicReadBytes
+    val ownerKeys: Int get() = mineKeys + publicReadKeys
+    val totalBytes: Long get() = mineBytes + publicReadBytes + guestAppendBytes
+    val totalKeys: Int get() = mineKeys + publicReadKeys + guestAppendKeys
+
+    fun bytesFor(scope: ArtifactStateScope): Long = when (scope) {
+        ArtifactStateScope.Mine -> mineBytes
+        ArtifactStateScope.PublicRead -> publicReadBytes
+        ArtifactStateScope.GuestAppend -> guestAppendBytes
+        ArtifactStateScope.Unknown -> 0L
+    }
+
+    fun keysFor(scope: ArtifactStateScope): Int = when (scope) {
+        ArtifactStateScope.Mine -> mineKeys
+        ArtifactStateScope.PublicRead -> publicReadKeys
+        ArtifactStateScope.GuestAppend -> guestAppendKeys
+        ArtifactStateScope.Unknown -> 0
+    }
+
+    fun bytesFor(target: ArtifactStateScopeTarget): Long = when (target) {
+        ArtifactStateScopeTarget.All -> totalBytes
+        ArtifactStateScopeTarget.Mine -> mineBytes
+        ArtifactStateScopeTarget.PublicRead -> publicReadBytes
+        ArtifactStateScopeTarget.GuestAppend -> guestAppendBytes
+        ArtifactStateScopeTarget.Unknown -> 0L
+    }
+
+    fun keysFor(target: ArtifactStateScopeTarget): Int = when (target) {
+        ArtifactStateScopeTarget.All -> totalKeys
+        ArtifactStateScopeTarget.Mine -> mineKeys
+        ArtifactStateScopeTarget.PublicRead -> publicReadKeys
+        ArtifactStateScopeTarget.GuestAppend -> guestAppendKeys
+        ArtifactStateScopeTarget.Unknown -> 0
+    }
+}
+
+object ArtifactStateUsageSerializer :
+    WireSerializer<ArtifactStateUsage>(ArtifactStateUsage.generatedSerializer())
+
+/** Storage quota limits returned with page-data listings (`GET /api/v1/artifacts/{id}/state`). */
+@KeepGeneratedSerializer
+@Serializable(with = ArtifactStateLimitsSerializer::class)
+data class ArtifactStateLimits(
+    @SerialName("max_value_bytes") val maxValueBytes: Int = 262_144,
+    @SerialName("max_page_bytes") val maxPageBytes: Long = 10_485_760L,
+    @SerialName("max_page_keys") val maxPageKeys: Int = 5_000,
+    @SerialName("max_owner_bytes") val maxOwnerBytes: Long = 104_857_600L,
+)
+
+object ArtifactStateLimitsSerializer :
+    WireSerializer<ArtifactStateLimits>(ArtifactStateLimits.generatedSerializer())
+
+/** One stored key entry in a published page's cloud data (`GET /api/v1/artifacts/{id}/state[/item]`). */
+@KeepGeneratedSerializer
+@Serializable(with = ArtifactStateItemSerializer::class)
+data class ArtifactStateItem(
+    val key: String = "",
+    val scope: ArtifactStateScope = ArtifactStateScope.Unknown,
+    val value: JsonElement? = null,
+    val rev: Long = 0L,
+    val bytes: Int = 0,
+    @WireTime @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("updated_by") val updatedBy: ArtifactStateWriter = ArtifactStateWriter.Unknown,
+    val by: ArtifactStateEntryAuthor? = null,
+)
+
+object ArtifactStateItemSerializer :
+    WireSerializer<ArtifactStateItem>(ArtifactStateItem.generatedSerializer())
+
+/** Paginated list of saved page-data keys plus page/owner quota snapshots (`GET /api/v1/artifacts/{id}/state`). */
+@KeepGeneratedSerializer
+@Serializable(with = ArtifactStateListResponseSerializer::class)
+data class ArtifactStateListResponse(
+    val items: List<ArtifactStateItem> = emptyList(),
+    @SerialName("next_cursor") val nextCursor: String? = null,
+    val usage: ArtifactStateUsage = ArtifactStateUsage(),
+    @SerialName("owner_bytes") val ownerBytes: Long = 0L,
+    val limits: ArtifactStateLimits = ArtifactStateLimits(),
+    val locked: Boolean = false,
+)
+
+object ArtifactStateListResponseSerializer :
+    WireSerializer<ArtifactStateListResponse>(ArtifactStateListResponse.generatedSerializer())
+
+/** Single-key lookup envelope (`GET /api/v1/artifacts/{id}/state/item`). */
+@KeepGeneratedSerializer
+@Serializable(with = ArtifactStateItemResponseSerializer::class)
+data class ArtifactStateItemResponse(
+    val item: ArtifactStateItem = ArtifactStateItem(),
+)
+
+object ArtifactStateItemResponseSerializer :
+    WireSerializer<ArtifactStateItemResponse>(ArtifactStateItemResponse.generatedSerializer())
+
+/** Single-key deletion response (`DELETE /api/v1/artifacts/{id}/state/item`). */
+@KeepGeneratedSerializer
+@Serializable(with = ArtifactStateDeleteItemResponseSerializer::class)
+data class ArtifactStateDeleteItemResponse(
+    val deleted: Boolean = false,
+)
+
+object ArtifactStateDeleteItemResponseSerializer :
+    WireSerializer<ArtifactStateDeleteItemResponse>(ArtifactStateDeleteItemResponse.generatedSerializer())
+
+/** Scope or full page-data clear response (`DELETE /api/v1/artifacts/{id}/state`). */
+@KeepGeneratedSerializer
+@Serializable(with = ArtifactStateClearResponseSerializer::class)
+data class ArtifactStateClearResponse(
+    val deleted: Int = 0,
+)
+
+object ArtifactStateClearResponseSerializer :
+    WireSerializer<ArtifactStateClearResponse>(ArtifactStateClearResponse.generatedSerializer())
+
+/** Downloaded JSON export payload for a published page (`GET /api/v1/artifacts/{id}/state/export`). */
+class ArtifactStateExportResult(
+    val bytes: ByteArray,
+    val filename: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ArtifactStateExportResult) return false
+        return filename == other.filename && bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int = 31 * filename.hashCode() + bytes.contentHashCode()
+
+    override fun toString(): String = "ArtifactStateExportResult(filename=$filename, bytes=${bytes.size})"
+}
 
 /** Request body for `PATCH /api/v1/artifacts/{id}`. */
 @Serializable
@@ -454,6 +740,12 @@ data class ArtifactDraftDeclineRequest(
 @Serializable
 data class ArtifactOwnerSessionRequest(
     @SerialName("artifact_id") val artifactId: String,
+)
+
+/** Request body for `POST /api/v1/artifacts/{id}/permanent-delete`. */
+@Serializable
+data class ArtifactPermanentDeleteRequest(
+    @SerialName("expected_revision") val expectedRevision: Long,
 )
 
 /** Parsed payload of a `web_publish` confirmation interaction card (`Interaction.toolInput`). */
@@ -615,6 +907,15 @@ class ArtifactsApiException(
     val isNotFound: Boolean
         get() = code == CODE_NOT_FOUND || httpStatus == 404
 
+    val isNotRevoked: Boolean
+        get() = code == CODE_NOT_REVOKED
+
+    val isRevisionConflict: Boolean
+        get() = code == CODE_REVISION_CONFLICT
+
+    val isInvalidRequest: Boolean
+        get() = code == CODE_INVALID_REQUEST
+
     companion object {
         const val CODE_DRAFT_CHANGED = "draft_changed"
         const val CODE_REVISION_CONFLICT = "revision_conflict"
@@ -622,6 +923,8 @@ class ArtifactsApiException(
         const val CODE_LINK_KEY_UNAVAILABLE = "link_key_unavailable"
         const val CODE_NOT_ACTIVE = "not_active"
         const val CODE_NOT_FOUND = "not_found"
+        const val CODE_NOT_REVOKED = "not_revoked"
+        const val CODE_INVALID_REQUEST = "invalid_request"
         const val CODE_DISABLED = "disabled"
     }
 }
