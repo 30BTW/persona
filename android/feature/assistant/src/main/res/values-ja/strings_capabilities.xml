@@ -59,6 +59,7 @@
     <string name="assistant_cap_tab_mcp">外部 MCP</string>
     <string name="assistant_cap_tools_search_placeholder">ツールを絞り込む</string>
     <string name="assistant_cap_tools_empty">該当するツールがありません。</string>
+    <string name="assistant_cap_tools_unsupported">この Persona サーバーは利用統計と常駐管理に未対応です。サーバーを更新すると利用できます。</string>
     <string name="assistant_cap_tools_load_failed">利用状況を読み込めませんでした。再試行してください。</string>
     <string name="assistant_cap_forbidden">フルアクセス権限のあるデバイスでのみ管理できます。</string>
 
@@ -101,6 +102,7 @@
     <string name="assistant_cap_mcp_add">MCP サーバーを追加</string>
     <string name="assistant_cap_mcp_search_placeholder">MCP サーバーを絞り込む</string>
     <string name="assistant_cap_mcp_empty">管理対象の MCP サーバーはまだありません。</string>
+    <string name="assistant_cap_mcp_unsupported">この Persona サーバーは管理対象 MCP サーバー機能に未対応です。サーバーを更新すると利用できます。</string>
     <string name="assistant_cap_mcp_load_failed">MCP サーバーを読み込めませんでした。再試行してください。</string>
     <string name="assistant_cap_mcp_extensions_unavailable">拡張 MCP カタログは現在利用できませんが、カスタムサーバーは編集できます。</string>
     <string name="assistant_cap_mcp_source_custom">カスタム</string>

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -231,8 +232,12 @@ class SkillsCapabilitiesUiAndShotsTest {
     private fun capture(tag: String, fileName: String) {
         rule.waitForIdle()
         val bitmap = rule.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
-        File(shotsDir(), "$fileName.png").outputStream().use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        try {
+            File(shotsDir(), "$fileName.png").outputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        } finally {
+            bitmap.recycle()
         }
     }
 
@@ -375,6 +380,7 @@ class SkillsCapabilitiesUiAndShotsTest {
     @Test fun captureSimplifiedChinese360dpAndMcpList() {
         var tabMcp by mutableStateOf(false)
         var dark by mutableStateOf(false)
+        var capState by mutableStateOf(sampleCapState())
         rule.setContent {
             PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
                 val roster = ManagerRoster(listOf(HubManager("assistant", "Persona", online = true, isDefault = true)), "assistant")
@@ -382,7 +388,7 @@ class SkillsCapabilitiesUiAndShotsTest {
                     Box(Modifier.testTag("skills-zh-root").fillMaxSize().background(PersonaTheme.palette.background)) {
                         SkillsPart(
                             skillsState = sampleSkillsState(),
-                            capState = sampleCapState(),
+                            capState = capState,
                             machineName = "MacBook Pro",
                             onBack = {},
                             onRefresh = {},
@@ -407,18 +413,32 @@ class SkillsCapabilitiesUiAndShotsTest {
         capture("skills-zh-root", "skills-zh-360dp-glass-dark")
         rule.onNodeWithText("受管 MCP", substring = true).performClick()
         capture("skills-zh-root", "skills-zh-360dp-mcp-tab-dark")
+        rule.runOnIdle {
+            capState = sampleCapState().copy(
+                mcpServers = null,
+                mcpUnsupported = true,
+                usageUnsupported = false,
+            )
+        }
+        rule.onNodeWithText("受管 MCP").assertIsDisplayed()
+        rule.onNodeWithText("受管 MCP 0").assertDoesNotExist()
+        rule.onNodeWithTag("cap-mcp-unsupported-notice").assertIsDisplayed()
+        rule.onNodeWithTag("cap-mcp-add-button").assertDoesNotExist()
+        capture("skills-zh-root", "skills-partial-mcp-unsupported-zh-360dp-dark")
     }
 
     @Config(sdk = [35], qualifiers = "ja-w360dp-h1200dp-xhdpi")
     @Test fun captureJapanese360dp() {
+        var style by mutableStateOf(AppStyle.Brief)
+        var capState by mutableStateOf(sampleCapState())
         rule.setContent {
-            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Brief) {
+            PersonaTheme(darkTheme = false, reduceMotion = true, style = style) {
                 val roster = ManagerRoster(listOf(HubManager("assistant", "Persona", online = true, isDefault = true)), "assistant")
                 CompositionLocalProvider(LocalManagerRoster provides roster) {
                     Box(Modifier.testTag("skills-ja-root").fillMaxSize().background(PersonaTheme.palette.background)) {
                         SkillsPart(
                             skillsState = sampleSkillsState(),
-                            capState = sampleCapState(),
+                            capState = capState,
                             machineName = "MacBook Pro",
                             onBack = {},
                             onRefresh = {},
@@ -438,6 +458,19 @@ class SkillsCapabilitiesUiAndShotsTest {
             }
         }
         capture("skills-ja-root", "skills-ja-360dp-brief-light")
+        rule.runOnIdle {
+            style = AppStyle.Board
+            capState = sampleCapState().copy(
+                usage = null,
+                overrides = emptyList(),
+                usageUnsupported = true,
+                mcpUnsupported = false,
+            )
+        }
+        rule.onNodeWithText("Persona ツール").assertIsDisplayed()
+        rule.onNodeWithText("Persona ツール 0").assertDoesNotExist()
+        rule.onNodeWithTag("cap-tools-unsupported-notice").assertIsDisplayed()
+        capture("skills-ja-root", "skills-partial-tools-unsupported-ja-360dp-light")
     }
 
     @Config(sdk = [35], qualifiers = "en-w360dp-h1140dp-xhdpi")
@@ -462,5 +495,82 @@ class SkillsCapabilitiesUiAndShotsTest {
         capture("cap-mcp-editor-sheet", "skills-mcp-editor-360dp-light")
         rule.runOnIdle { dark = true }
         capture("cap-mcp-editor-sheet", "skills-mcp-editor-360dp-dark")
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h1200dp-xhdpi")
+    @Test fun partialHubUnsupportedHidesControlsAndZeroCounts() {
+        val mcpUnsupportedState = sampleCapState().copy(
+            mcpServers = null,
+            mcpUnsupported = true,
+            usageUnsupported = false,
+        )
+        val usageUnsupportedState = sampleCapState().copy(
+            usage = null,
+            overrides = emptyList(),
+            usageUnsupported = true,
+            mcpUnsupported = false,
+        )
+        var scenario by mutableStateOf(0)
+        var dark by mutableStateOf(false)
+        rule.setContent {
+            val style = if (scenario == 0) AppStyle.Glass else AppStyle.Brief
+            val capState = if (scenario == 0) mcpUnsupportedState else usageUnsupportedState
+            val startMcp = scenario == 0
+            PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
+                val roster = ManagerRoster(listOf(HubManager("assistant", "Persona", online = true, isDefault = true)), "assistant")
+                CompositionLocalProvider(LocalManagerRoster provides roster) {
+                    key(scenario) {
+                        Box(Modifier.testTag("partial-unsupported-root").fillMaxSize().background(PersonaTheme.palette.background)) {
+                            SkillsPart(
+                                skillsState = sampleSkillsState(),
+                                capState = capState,
+                                machineName = "MacBook Pro",
+                                onBack = {},
+                                onRefresh = {},
+                                onWindowChange = {},
+                                onSceneChange = {},
+                                onToolSurfaceChange = {},
+                                onToolPinChange = { _, _ -> },
+                                onToolVisibilityToggle = { _, _ -> },
+                                onResetAllPins = {},
+                                onSaveMcpServer = { _, _ -> null },
+                                onRetryUsage = {},
+                                onRetrySurface = {},
+                                onRetryMcp = {},
+                                initialTabIsMcp = startMcp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Case 1: MCP unsupported while usage analytics remain supported
+        rule.onNodeWithText("External MCP").assertIsDisplayed()
+        rule.onNodeWithText("External MCP 0").assertDoesNotExist()
+        rule.onNodeWithTag("cap-mcp-unsupported-notice").assertIsDisplayed()
+        rule.onNodeWithTag("cap-mcp-add-button").assertDoesNotExist()
+        rule.onNodeWithText("Filter MCP servers").assertDoesNotExist()
+        capture("partial-unsupported-root", "skills-partial-mcp-unsupported-en-360dp-light")
+        rule.runOnIdle { dark = true }
+        capture("partial-unsupported-root", "skills-partial-mcp-unsupported-en-360dp-dark")
+
+        // Case 2: Usage unsupported while managed MCP remains supported
+        rule.runOnIdle {
+            scenario = 1
+            dark = false
+        }
+        rule.onNodeWithText("Persona Tools").assertIsDisplayed()
+        rule.onNodeWithText("Persona Tools 0").assertDoesNotExist()
+        rule.onNodeWithTag("cap-budget-card").assertDoesNotExist()
+        rule.onNodeWithTag("cap-tools-unsupported-notice").assertIsDisplayed()
+        rule.onNodeWithText("Filter tools").assertDoesNotExist()
+        capture("partial-unsupported-root", "skills-partial-tools-unsupported-en-360dp-light")
+        rule.runOnIdle { dark = true }
+        capture("partial-unsupported-root", "skills-partial-tools-unsupported-en-360dp-dark")
+
+        // Switching to External MCP tab still exposes managed MCP controls
+        rule.onNodeWithText("External MCP", substring = true).performClick()
+        rule.onNodeWithTag("cap-mcp-add-button").assertIsDisplayed()
     }
 }

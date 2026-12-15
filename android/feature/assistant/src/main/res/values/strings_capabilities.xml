@@ -59,6 +59,7 @@
     <string name="assistant_cap_tab_mcp">External MCP</string>
     <string name="assistant_cap_tools_search_placeholder">Filter tools</string>
     <string name="assistant_cap_tools_empty">No matching tools in this view.</string>
+    <string name="assistant_cap_tools_unsupported">This Persona server does not support capability usage analytics or pinning yet. Update the server to unlock these controls.</string>
     <string name="assistant_cap_tools_load_failed">Couldn\'t load capability usage. Try again.</string>
     <string name="assistant_cap_forbidden">Only full-access devices can manage capabilities.</string>
 
@@ -101,6 +102,7 @@
     <string name="assistant_cap_mcp_add">Add MCP Server</string>
     <string name="assistant_cap_mcp_search_placeholder">Filter MCP servers</string>
     <string name="assistant_cap_mcp_empty">No managed MCP servers configured yet.</string>
+    <string name="assistant_cap_mcp_unsupported">This Persona server does not support external MCP server management yet. Update the server to unlock these controls.</string>
     <string name="assistant_cap_mcp_load_failed">Couldn\'t load MCP servers. Try again.</string>
     <string name="assistant_cap_mcp_extensions_unavailable">Extension MCP catalog is currently unavailable; custom servers remain editable.</string>
     <string name="assistant_cap_mcp_source_custom">Custom</string>

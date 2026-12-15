@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import persona.core.contracts.ProtocolCompatibility
 import java.net.URI
 
 /**
@@ -796,12 +797,12 @@ private val MCP_SERVER_NAME_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*$")
 fun isValidMcpEnvKey(key: String): Boolean =
     key.isNotEmpty() && key.length <= 255 && MCP_ENV_KEY_REGEX.matches(key)
 
-/** Matches server `tooltelemetry.validMCPUpdate` and Web `isValidMCPServerName`. */
+/** Matches server `tooltelemetry.validMCPUpdate` (`compat.IsMCPServer` + `persona-desktop`). */
 fun isValidMcpServerName(name: String): Boolean {
     val trimmed = name.trim()
     if (trimmed.isEmpty() || trimmed.length > 128) return false
     if (trimmed == "." || trimmed == ".." || trimmed.contains("__")) return false
-    if (trimmed == "persona" || trimmed == "persona-desktop") return false
+    if (trimmed in ProtocolCompatibility.personaServers || trimmed == "persona-desktop") return false
     return MCP_SERVER_NAME_REGEX.matches(trimmed)
 }
 

@@ -11,6 +11,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.ProtocolCompatibility
 import persona.core.contracts.api.CapabilityLoadingState
 import persona.core.contracts.api.CapabilityPin
 import persona.core.contracts.api.CapabilityPinMode
@@ -230,10 +231,12 @@ class SkillsCapabilitiesStateTest {
     }
 
     @Test fun customMcpFormValidationCatchesInvalidInputsAndAllowsEditsKeepingCurrent() {
-        assertEquals(
-            CustomMcpFormError.InvalidName,
-            validateCustomMcpForm(CustomMcpFormInput(name = "persona", transport = McpTransport.STDIO, command = "npx")),
-        )
+        for (reserved in ProtocolCompatibility.personaServers + "persona-desktop") {
+            assertEquals(
+                CustomMcpFormError.InvalidName,
+                validateCustomMcpForm(CustomMcpFormInput(name = reserved, transport = McpTransport.STDIO, command = "npx")),
+            )
+        }
         assertEquals(
             CustomMcpFormError.MissingCommand,
             validateCustomMcpForm(CustomMcpFormInput(name = "docs", transport = McpTransport.STDIO, command = "  ")),

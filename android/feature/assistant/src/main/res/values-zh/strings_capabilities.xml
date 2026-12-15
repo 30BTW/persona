@@ -59,6 +59,7 @@
     <string name="assistant_cap_tab_mcp">受管 MCP</string>
     <string name="assistant_cap_tools_search_placeholder">筛选工具</string>
     <string name="assistant_cap_tools_empty">当前视图下没有匹配的工具。</string>
+    <string name="assistant_cap_tools_unsupported">当前 Persona 服务器暂不支持能力调用统计与常驻管控，升级后即可启用。</string>
     <string name="assistant_cap_tools_load_failed">无法加载能力用量数据，请重试。</string>
     <string name="assistant_cap_forbidden">仅完整权限设备可管理能力设置。</string>
 
@@ -101,6 +102,7 @@
     <string name="assistant_cap_mcp_add">新增 MCP 服务器</string>
     <string name="assistant_cap_mcp_search_placeholder">筛选 MCP 服务器</string>
     <string name="assistant_cap_mcp_empty">尚未配置受管 MCP 服务器。</string>
+    <string name="assistant_cap_mcp_unsupported">当前 Persona 服务器暂不支持受管 MCP 服务器配置，升级后即可启用。</string>
     <string name="assistant_cap_mcp_load_failed">无法加载受管 MCP 服务器，请重试。</string>
     <string name="assistant_cap_mcp_extensions_unavailable">扩展 MCP 目录暂不可用，自定义服务器仍可编辑。</string>
     <string name="assistant_cap_mcp_source_custom">自定义</string>

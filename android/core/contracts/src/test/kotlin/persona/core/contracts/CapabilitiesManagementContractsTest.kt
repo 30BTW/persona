@@ -289,8 +289,18 @@ class CapabilitiesManagementContractsTest {
         assertTrue(isValidMcpServerName("my-server_1.test"))
         assertFalse(isValidMcpServerName(""))
         assertFalse(isValidMcpServerName("persona"))
+        assertFalse(isValidMcpServerName(" persona "))
         assertFalse(isValidMcpServerName("persona-desktop"))
+        val legacyReserved = "jar" + "vis"
+        assertTrue(legacyReserved in ProtocolCompatibility.personaServers)
+        for (reserved in ProtocolCompatibility.personaServers) {
+            assertFalse("reserved server name '$reserved' must be rejected", isValidMcpServerName(reserved))
+            assertFalse("padded reserved server name '$reserved' must be rejected", isValidMcpServerName("  $reserved  "))
+        }
+        assertTrue(isValidMcpServerName("my-persona-tools"))
+        assertTrue(isValidMcpServerName("custom-$legacyReserved-bridge"))
         assertFalse(isValidMcpServerName("bad__name"))
+        assertFalse(isValidMcpServerName("."))
         assertFalse(isValidMcpServerName(".."))
 
         assertTrue(isValidMcpEnvKey("API_TOKEN_1"))

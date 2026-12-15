@@ -237,8 +237,14 @@ internal fun SkillsPart(
             if (!capState.usageUnsupported || !capState.mcpUnsupported) {
                 item("cap-tabs") {
                     val tabOptions = listOf(
-                        JSegment(stringResource(R.string.assistant_cap_tab_tools), count = capState.toolEntries.size),
-                        JSegment(stringResource(R.string.assistant_cap_tab_mcp), count = allMcpServers.size),
+                        JSegment(
+                            stringResource(R.string.assistant_cap_tab_tools),
+                            count = if (capState.usageUnsupported || capState.usageForbidden) null else capState.toolEntries.size,
+                        ),
+                        JSegment(
+                            stringResource(R.string.assistant_cap_tab_mcp),
+                            count = if (capState.mcpUnsupported || capState.mcpForbidden) null else allMcpServers.size,
+                        ),
                     )
                     JSegmented(
                         options = tabOptions,
@@ -822,6 +828,16 @@ private fun LazyListScope.toolsSectionItems(
     onToolVisibilityToggle: (String, Boolean) -> Unit,
     onRetry: () -> Unit,
 ) {
+    if (state.usageUnsupported) {
+        item("tools-unsupported") {
+            JNotice(
+                text = stringResource(R.string.assistant_cap_tools_unsupported),
+                modifier = Modifier.padding(top = Tokens.Space.s).testTag("cap-tools-unsupported-notice"),
+                status = Status.Unknown,
+            )
+        }
+        return
+    }
     if (state.usageForbidden) {
         item("tools-forbidden") {
             JNotice(stringResource(R.string.assistant_cap_forbidden), status = Status.NeedsYou)
@@ -1067,6 +1083,16 @@ private fun LazyListScope.mcpSectionItems(
     onPinChange: (ManagedMcpServer, CapabilityPinMode) -> Unit,
     onRetry: () -> Unit,
 ) {
+    if (state.mcpUnsupported) {
+        item("mcp-unsupported") {
+            JNotice(
+                text = stringResource(R.string.assistant_cap_mcp_unsupported),
+                modifier = Modifier.padding(top = Tokens.Space.s).testTag("cap-mcp-unsupported-notice"),
+                status = Status.Unknown,
+            )
+        }
+        return
+    }
     if (state.mcpForbidden) {
         item("mcp-forbidden") {
             JNotice(stringResource(R.string.assistant_cap_forbidden), status = Status.NeedsYou)
