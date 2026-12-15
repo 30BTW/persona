@@ -5,10 +5,12 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/githubwire"
@@ -66,8 +68,9 @@ func TestGitHubMutedReposAreTheInboxMutes(t *testing.T) {
 	if o.CI != "all" {
 		t.Fatalf("the CI choice did not reach GitHub: %s", gh.Options())
 	}
-	if err := h.setConnectorOptions(ctx, "github", json.RawMessage(`{"muted_repos":["nope"]}`)); err == nil {
-		t.Fatal("a repository without its owner was taken")
+	before := string(gh.Options())
+	if err := h.setConnectorOptions(ctx, "github", json.RawMessage(`{"ci":"off","muted_repos":["nope"]}`)); err == nil || string(gh.Options()) != before {
+		t.Fatal("an invalid repository must reject the entire settings change")
 	}
 	// Options that do not list them (no muted_repos, or null) leave the mutes as they are.
 	for _, opts := range []string{`{"ci":"off"}`, `{"ci":"off","muted_repos":null}`} {
@@ -85,6 +88,112 @@ func TestGitHubMutedReposAreTheInboxMutes(t *testing.T) {
 		if info.ID == "github" && info.Options != nil {
 			t.Fatalf("GitHub's options without the manager: %s", info.Options)
 		}
+	}
+}
+
+func TestGitHubCISavePreservesConcurrentInboxMute(t *testing.T) {
+	ctx := t.Context()
+	var fm *fakeManager
+	h := settingsTestManager(t, pausedConnectorSettingsStore{connectorSettingsStore: newKeepStore(), pause: func() {
+		// A second device adds another mute during the first device's CI save.
+		fm.mu.Lock()
+		defer fm.mu.Unlock()
+		fm.repos["github"] = append(fm.repos["github"], "org/other")
+	}})
+	fm, _ = connectFakeManager(t, h)
+	fm.mu.Lock()
+	fm.repos["github"] = []string{"org/initial"}
+	fm.mu.Unlock()
+	if err := h.setConnectorOptions(ctx, "github", json.RawMessage(`{"ci":"off"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.withGitHubMutes(ctx, h.optionsOf("github")); string(got) != `{"ci":"off","muted_repos":["org/initial","org/other"]}` {
+		t.Fatalf("CI save lost the new mute: %s", got)
+	}
+}
+
+func TestGitHubSettingsFailureLeavesInboxUntouched(t *testing.T) {
+	for _, tc := range []struct {
+		name, ci string
+		store    Store
+		want     int
+	}{
+		{"validation", "invalid", newKeepStore(), http.StatusBadRequest},
+		{"storage", "off", rejectingConnectorSettingsStore{newKeepStore()}, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestManager(t)
+			h.store = tc.store
+			h.connectors = connector.NewRegistry(nil)
+			if err := h.addConnector(newGitHubForTest(t, nil)); err != nil {
+				t.Fatal(err)
+			}
+			a := withAssistant(h)
+			body := `{"options":{"ci":"` + tc.ci + `","muted_repos":["org/open"]}}`
+			if code, out := call(t, h.routes(), "PUT", "/api/v1/connectors/github/settings", h.cfg.Token, body); code != tc.want {
+				t.Fatalf("settings: %d %v", code, out)
+			}
+			// Inbox applies mutes and files matching open items in the same call.
+			if calls := a.got(assistantwire.MethodInboxRepoMutes); len(calls) != 0 {
+				t.Fatalf("failed save reached Inbox and could file open items: %s", calls)
+			}
+		})
+	}
+}
+
+func TestGitHubSingleRepoMuteUsesInboxOnly(t *testing.T) {
+	h := settingsTestManager(t, rejectingConnectorSettingsStore{newKeepStore()})
+	a := withAssistant(h)
+	a.on(assistantwire.MethodInboxMutes, func(json.RawMessage) (any, error) {
+		return assistantwire.InboxMutesResult{Mutes: []assistantwire.InboxMute{
+			{ID: "other", Tag: connector.TagRepo, Name: "org/other"},
+			{ID: "selected", Tag: connector.TagRepo, Name: "org/site"},
+		}}, nil
+	})
+	mux := h.routes()
+	for _, muted := range []string{"true", "false"} {
+		body := `{"repo_mute":{"repo":"org/site","muted":` + muted + `}}`
+		if code, out := call(t, mux, "PUT", "/api/v1/connectors/github/settings", h.cfg.Token, body); code != http.StatusOK {
+			t.Fatalf("repo_mute: %d %v", code, out)
+		}
+	}
+	var writes []string
+	for _, raw := range a.got(assistantwire.MethodInboxRepoMutes) {
+		var p assistantwire.InboxRepoMutes
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Set {
+			writes = append(writes, string(raw))
+		}
+	}
+	if !slices.Equal(writes, []string{`{"source":"github","set":true,"add":true,"repos":["org/site"]}`}) {
+		t.Fatalf("expected one additive write, got %v", writes)
+	}
+	if got := string(lastParams(a, assistantwire.MethodInboxUnmute)); got != `{"id":"selected"}` {
+		t.Fatalf("unmute: %s", got)
+	}
+}
+
+func TestGitHubMuteMigrationKeepsSourceOnFailure(t *testing.T) {
+	ctx := t.Context()
+	store := newKeepStore()
+	h := settingsTestManager(t, rejectingConnectorSettingsStore{store})
+	before := json.RawMessage(`{"muted_repos":["org/keep"]}`)
+	if err := h.connectors.Get("github").(connector.Options).SetOptions(before); err != nil {
+		t.Fatal(err)
+	}
+	a := withAssistant(h)
+	h.githubMutes(ctx)
+	if len(a.got(assistantwire.MethodInboxRepoMutes)) != 0 {
+		t.Fatal("migration reached Inbox despite the failed connector save")
+	}
+	h.store = store
+	a.on(assistantwire.MethodInboxRepoMutes, func(json.RawMessage) (any, error) { return nil, errAssistantOffline })
+	h.githubMutes(ctx)
+	saved, err := h.readConnectorSettings(ctx)
+	if err != nil || string(saved.Options["github"]) != string(before) || string(h.optionsOf("github")) != string(before) {
+		t.Fatalf("lost the migration source after Inbox refused it: %s, %v", saved.Options["github"], err)
 	}
 }
 

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import {
-  CI_MODES, connectorLogout, deleteConnectorData, deletedLine, feedsFooter, githubAuth, githubInboxFooter,
+  CI_MODES, connectorLogout, deleteConnectorData, deletedLine, feedsFooter, githubAuth, githubInboxFooter, githubOptions,
   githubMachineLine, githubMachineWarns, githubScopeAdvice, hasBoundAccount, isEnabled, isSignedIn, logoutMessage,
   mutableRepo, setConnector, setGitHubAuth, signsInHere, storesData, switchFooter, switchLabel, undescribed,
-  type GitHubAuth, type GitHubInboxOptions, type HubConnector, type LarkCLIInboxOptions,
+  type GitHubAuth, type GitHubInboxOptions, type HubConnector, type LarkCLIInboxOptions, type RepoMuteChange,
 } from "../../../lib/connectors";
 import type { ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
 import { Button, cx, Dialog, IconButton, Spinner, toast } from "../../../ui/atoms";
@@ -249,7 +249,7 @@ export function GitHubSections({ c, reload, client }: { c: HubConnector; reload:
   );
 }
 
-/** GitHub's "Inbox": which CI failures come in, and repositories that bring nothing in (PUT …/github/settings {options}). */
+/** CI settings belong to the connector. Each repository change edits one Inbox mute. */
 export function GitHubInbox({
   options,
   onSaved,
@@ -269,12 +269,20 @@ export function GitHubInbox({
   const [repo, setRepo] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const save = async (next: GitHubInboxOptions) => {
+  const save = async (change: { ci: string } | RepoMuteChange) => {
     const before = o;
+    const patch = "ci" in change
+      ? { options: { ci: change.ci, ignore_branches: o.ignore_branches } }
+      : { repo_mute: change };
+    const next = "ci" in change
+      ? { ...o, ci: change.ci }
+      : { ...o, muted_repos: change.muted ? [...o.muted_repos, change.repo] : o.muted_repos.filter((r) => r !== change.repo) };
     setO(next);
     setSaving(true);
     try {
-      onSaved(await setConnector("github", { options: next }, undefined, client));
+      const saved = await setConnector("github", patch, undefined, client);
+      setO(githubOptions(saved.options) ?? next);
+      onSaved(saved);
       setError("");
     } catch (e) {
       setO(before);
@@ -287,13 +295,13 @@ export function GitHubInbox({
     const r = mutableRepo(repo, o.muted_repos);
     if (!r) return;
     setRepo("");
-    void save({ ...o, muted_repos: [...o.muted_repos, r] });
+    void save({ repo: r, muted: true });
   };
   return (
     <Group title={title ?? t("settings-hubconnector.inbox")} footer={githubInboxFooter(o)}>
       <Row label={t("settings-hubconnector.ci_failures")}>
         {saving && <Spinner />}
-        <select value={o.ci} disabled={saving} onChange={(e) => void save({ ...o, ci: e.target.value })} aria-label={t("settings-hubconnector.ci_failures")} className={cx(settingsFieldClass, "w-auto min-w-[140px]")}>
+        <select value={o.ci} disabled={saving} onChange={(e) => void save({ ci: e.target.value })} aria-label={t("settings-hubconnector.ci_failures")} className={cx(settingsFieldClass, "w-auto min-w-[140px]")}>
           {CI_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
         </select>
       </Row>
@@ -301,7 +309,7 @@ export function GitHubInbox({
         <div key={r} className="flex items-center gap-3 px-4 py-2">
           <Icon name="bellOff" size={14} className="shrink-0 text-ink-3" />
           <span className="min-w-0 flex-1 truncate font-mono text-tree-row text-ink">{r}</span>
-          <IconButton icon="trash" label={t("settings-hubconnector.unmute", { repo: r })} disabled={saving} onClick={() => void save({ ...o, muted_repos: o.muted_repos.filter((x) => x !== r) })} />
+          <IconButton icon="trash" label={t("settings-hubconnector.unmute", { repo: r })} disabled={saving} onClick={() => void save({ repo: r, muted: false })} />
         </div>
       ))}
       <form

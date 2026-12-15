@@ -121,6 +121,11 @@ export interface GitHubAuth {
   missing?: GitHubMissing[];
 }
 
+export interface RepoMuteChange {
+  repo: string;
+  muted: boolean;
+}
+
 export interface GitHubInboxOptions {
   ci: string;
   muted_repos: string[];
@@ -490,7 +495,7 @@ export function connectorLogout(id: string, client?: ScopedAssistantClient): Pro
 
 /** The switch (`enabled`), "Add to knowledge base" (`archive`), "Add to Inbox" (`inbox`) or its own settings (`options`).
  *  `manager`: whose connector (another manager's extension page names it); none: the default's, or the page's pin. */
-export function setConnector(id: string, body: { enabled?: boolean; archive?: boolean; inbox?: boolean; options?: unknown }, manager?: string, client?: ScopedAssistantClient): Promise<HubConnector> {
+export function setConnector(id: string, body: { enabled?: boolean; archive?: boolean; inbox?: boolean; options?: unknown } | { repo_mute: RepoMuteChange }, manager?: string, client?: ScopedAssistantClient): Promise<HubConnector> {
   const path = `/connectors/${enc(id)}/settings`;
   const mutation = { method: "PUT", json: body } as const;
   return client

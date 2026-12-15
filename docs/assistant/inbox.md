@@ -682,8 +682,10 @@ Settings › Inbox Sources (#5278) shows the same mutes per source on each built
   their newest item's `sender`, #5306, by its `sender_id` when the recipe maps one, and its `chat`, #6165); Lark chat (`lark.feed_id`) and latest group speaker (`lark.sender_id`); lowercase mail sender address.
   Lark Docs and Moments items have none.
 - **GitHub muted repositories**: formerly GitHub connector setting `muted_repos`, now source `github`, tag `repo` mutes. On manager connection,
-  hub migrates old entries through `inbox.repo_mutes` and clears them from GitHub settings. Settings › Connectors › GitHub (and old Apps) still read / write `muted_repos`;
-  hub translates through the manager, so both entry points share the same data.
+  the manager moves old entries through `inbox.repo_mutes`. GitHub Settings reads the current Inbox list as `muted_repos`.
+  Web saves CI options without that field. To edit one repository it sends `{"repo_mute":{"repo":"owner/name","muted":true}}`
+  (or `false`) alone to `PUT /api/v1/connectors/github/settings`. Inbox adds that repository or removes its mute by ID.
+  For older clients, an explicit `options.muted_repos` list still replaces the repository mutes after the connector settings commit.
 
 ## Policies (2026-11-06, #5747)
 

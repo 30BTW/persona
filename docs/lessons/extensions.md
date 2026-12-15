@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- GitHub settings display a snapshot of Inbox mutes (#32388). Sending it back with an unrelated CI change
+  can erase another device’s edits. Keep the writes separate. Applying a mute files open messages, so rolling
+  back a connector preference cannot undo an early Inbox write.
+
 - When moving a connector into a standard built-in (#31852), replay the chosen account and preferences
   before its first poll. Drain the old watcher before starting the replacement. Restoring the legacy
   connector in that interval starts a second producer with access to the same sealed checkpoint.
