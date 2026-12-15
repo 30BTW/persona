@@ -37,7 +37,7 @@ import { DisclosureChevron } from "../../ui/Disclosure";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { conversationTitle } from "./conversations";
 import { shortSourceName, SOURCE_INLINE, SOURCE_NARROW, taskSourceId } from "../../lib/task-source";
-import { TaskSourceLabel } from "./TaskSourceLabel";
+import { TaskProvenance, TaskSourceLabel } from "./TaskSourceLabel";
 import { interactionTime, needsYouTime, needsYouTimeParts, type NeedsYouTime } from "../../lib/needs-you-time";
 import { subscribeVerifyDrawer, verifyDrawerEnabled } from "../../lib/labs";
 import { openPanel } from "../../lib/panel";
@@ -384,8 +384,9 @@ function AcceptAllButton({ conversation, rows }: { conversation: string; rows: r
 }
 
 /** The verify drawer's task picker (Labs; #24596, S08): a row for each task to verify instead of a native select, the
- *  chosen one drawn as the site's current row (`bg-hover`, `--ink`); arrow keys move the choice, as in a radio group. */
-function VerifyPicker({ items, selected, onSelect }: { items: AssistantEntries["verify"]; selected?: string; onSelect: (key: string) => void }) {
+ *  chosen one drawn as the site's current row (`bg-hover`, `--ink`); arrow keys move the choice, as in a radio group.
+ *  Each row keeps the list's provenance badge and pending-verification kicker (#32441). */
+function VerifyPicker({ items, selected, onSelect, conversation }: { items: AssistantEntries["verify"]; selected?: string; onSelect: (key: string) => void; conversation: string }) {
   return (
     <div role="radiogroup" aria-label={t("assistant-tasks.verify_choose_task")} data-verify-picker className="flex max-h-40 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5">
       {items.map((item, index) => {
@@ -412,6 +413,10 @@ function VerifyPicker({ items, selected, onSelect }: { items: AssistantEntries["
           >
             <span aria-hidden className="size-2 shrink-0 rounded-full bg-orange" />
             <span className="min-w-0 truncate">{item.todo.title}</span>
+            <TaskProvenance todo={item.todo} conversation={conversation} />
+            <span className="ml-auto max-w-[40%] shrink-0 truncate text-right text-xs text-ink-2">
+              {t(item.todo.supervision?.acceptance_recheck ? "assistant-brief.recheck_waiting" : "assistant-tasks.review_user_check")}
+            </span>
           </button>
         );
       })}
@@ -600,11 +605,11 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
       </div>
       {verifyPreview ? <div data-tray-verify className="flex min-h-0 flex-col">
         {entries.verify.length > 1 && <div className="shrink-0 border-b border-line">
-          <VerifyPicker items={entries.verify} selected={selectedVerify?.key} onSelect={setVerifyKey} />
+          <VerifyPicker items={entries.verify} selected={selectedVerify?.key} onSelect={setVerifyKey} conversation={conversation} />
           <div className="flex justify-end px-1.5 pb-1.5 empty:hidden"><AcceptAllButton conversation={conversation} rows={entries.verify} /></div>
         </div>}
         {selectedVerify
-          ? <Suspense fallback={<Loading />}><VerifyDrawer key={openKey(selectedVerify)} todo={selectedVerify.todo} /></Suspense>
+          ? <Suspense fallback={<Loading />}><VerifyDrawer key={openKey(selectedVerify)} todo={selectedVerify.todo} conversation={conversation} /></Suspense>
           : <p className="p-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
       </div> : <div data-tray-list className="min-h-0 grow overflow-y-auto overscroll-contain">
         {runningDetails && <div className="divide-y divide-line">
