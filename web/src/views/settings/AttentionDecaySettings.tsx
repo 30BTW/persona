@@ -8,8 +8,8 @@
 // Older hubs without `decay` or with `decay.available === false` quietly hide this card without
 // disturbing the rest of Settings › Notifications. Read-only / answer-only sessions lock controls
 // honestly and roll back on HTTP 403. Every read/write is fenced by credential generation + token,
-// monotonic sequence number, and mount guard to prevent cross-login leakage, double-click races,
-// and ABA overwrites.
+// selected assistant, monotonic sequence number, and mount guard to prevent cross-login or
+// cross-assistant leakage, double-click races, and ABA overwrites.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import {
@@ -20,6 +20,7 @@ import {
   isAbort,
   subscribeCredentialOwner,
 } from "../../lib/api";
+import { shownManager, useShownManager } from "../../lib/manager-choice";
 import {
   getAttention,
   updateAttentionDecay,
@@ -40,6 +41,7 @@ import { Group, Row, SettingMetaBadge, Switch } from "./SettingsParts";
 type LoadedDecay = {
   gen: string;
   token: string;
+  manager: string;
   canWrite: boolean;
   decay: AttentionDecayState;
 };
@@ -234,6 +236,7 @@ function DecayOptionRow({
 export function AttentionDecaySettings() {
   const readOnlySession = useStore((s) => s.readOnlySession);
   const credential = useSyncExternalStore(subscribeCredentialOwner, credentialOwner);
+  const manager = useShownManager();
   const [loaded, setLoaded] = useState<LoadedDecay | null>(null);
   const [saving, setSaving] = useState<SavingOp>(null);
 
@@ -262,10 +265,12 @@ export function AttentionDecaySettings() {
     abortRef.current = controller;
     setSaving(null);
 
-    const isCurrentContext = () => mountedRef.current && credentialOwner() === gen && getToken() === token;
+    const isCurrentContext = () =>
+      mountedRef.current && credentialOwner() === gen && getToken() === token && shownManager() === manager;
     const auth: AttentionAuthContext = {
       token: token || undefined,
       tokenOwner: gen,
+      manager,
       isAuthContextCurrent: isCurrentContext,
     };
 
@@ -280,6 +285,7 @@ export function AttentionDecaySettings() {
         setLoaded({
           gen,
           token,
+          manager,
           canWrite: reply.can_write !== false,
           decay,
         });
@@ -296,9 +302,9 @@ export function AttentionDecaySettings() {
       seqRef.current += 1;
       controller.abort();
     };
-  }, [credential]);
+  }, [credential, manager]);
 
-  const snapshot = loaded && loaded.gen === credential ? loaded : null;
+  const snapshot = loaded && loaded.gen === credential && loaded.manager === manager ? loaded : null;
   if (!snapshot) return null;
 
   const { decay } = snapshot;
@@ -318,8 +324,10 @@ export function AttentionDecaySettings() {
     if (!canWrite || inFlightRef.current) return;
     const gen = snapshot.gen;
     const token = snapshot.token;
-    const isCurrentContext = () => mountedRef.current && credentialOwner() === gen && getToken() === token;
-    // Synchronous live credential verification BEFORE optimistic mutation or PUT dispatch.
+    const targetManager = snapshot.manager;
+    const isCurrentContext = () =>
+      mountedRef.current && credentialOwner() === gen && getToken() === token && shownManager() === targetManager;
+    // Synchronous live credential and assistant verification BEFORE optimistic mutation or PUT dispatch.
     if (!isCurrentContext()) return;
 
     const mySeq = ++seqRef.current;
@@ -329,7 +337,7 @@ export function AttentionDecaySettings() {
 
     setSaving(op);
     setLoaded((current) =>
-      current && current.gen === gen
+      current && current.gen === gen && current.manager === targetManager
         ? { ...current, decay: optimistic(current.decay) }
         : current,
     );
@@ -337,6 +345,7 @@ export function AttentionDecaySettings() {
     const auth: AttentionAuthContext = {
       token: token || undefined,
       tokenOwner: gen,
+      manager: targetManager,
       isAuthContextCurrent: isCurrentContext,
     };
 
@@ -345,7 +354,7 @@ export function AttentionDecaySettings() {
       if (!isCurrentContext() || seqRef.current !== mySeq) return;
       const nextDecay = normalizeDecay(reply?.decay);
       setLoaded((current) => {
-        if (!current || current.gen !== gen) return current;
+        if (!current || current.gen !== gen || current.manager !== targetManager) return current;
         return {
           ...current,
           canWrite: reply?.can_write !== false,
@@ -356,19 +365,19 @@ export function AttentionDecaySettings() {
     } catch (e) {
       if (!isCurrentContext() || seqRef.current !== mySeq) return;
       if (isAbort(e)) {
-        setLoaded((current) => (current && current.gen === gen ? previous : current));
+        setLoaded((current) => (current && current.gen === gen && current.manager === targetManager ? previous : current));
         return;
       }
       if (isForbidden(e)) {
         setLoaded((current) =>
-          current && current.gen === gen
+          current && current.gen === gen && current.manager === targetManager
             ? { ...previous, canWrite: false }
             : current,
         );
         toast(t("settings-notifications.decay_readonly_error"), "error");
         return;
       }
-      setLoaded((current) => (current && current.gen === gen ? previous : current));
+      setLoaded((current) => (current && current.gen === gen && current.manager === targetManager ? previous : current));
       toast(t("settings-notifications.save_failed", { error: errorText(e) }), "error");
     } finally {
       if (seqRef.current === mySeq) {

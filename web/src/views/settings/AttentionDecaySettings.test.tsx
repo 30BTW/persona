@@ -9,6 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { setToken } from "../../lib/api";
+import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import type { AttentionDecayCategory, AttentionDecayState, AttentionReply } from "../../lib/space-entries";
 import { getState, reset as resetStore } from "../../lib/store";
 import { toast } from "../../ui/atoms";
@@ -26,6 +27,7 @@ type RecordedCall = {
   method: string;
   url: string;
   authorization: string | null;
+  manager: string | null;
   body?: unknown;
   signal?: AbortSignal | null;
 };
@@ -99,6 +101,7 @@ const restoreBtn = (source: string, kind: string) =>
 beforeEach(async () => {
   calls = [];
   localStorage.clear();
+  resetManagerChoice();
   resetStore();
   vi.mocked(toast).mockReset();
   await initI18n("en");
@@ -112,6 +115,7 @@ afterEach(async () => {
   act(() => root.unmount());
   host.remove();
   resetStore();
+  resetManagerChoice();
   setToken("");
   localStorage.clear();
   vi.unstubAllGlobals();
@@ -133,6 +137,7 @@ function stubAttentionServer(
       method,
       url,
       authorization: new Headers(init?.headers).get("Authorization"),
+      manager: new Headers(init?.headers).get(MANAGER_HEADER),
       body,
       signal: init?.signal,
     };
@@ -442,6 +447,124 @@ describe("AttentionDecaySettings", () => {
     expect(masterSwitch()!.disabled).toBe(false);
   });
 
+  it("reloads and clears decay state when the selected assistant changes", async () => {
+    const replies: Record<string, AttentionReply> = {
+      "assistant-a": makeReply({
+        decay: makeDecay({ categories: [makeCategory({ source_key: "item-a" })] }),
+      }),
+      "assistant-b": makeReply({
+        decay: makeDecay({ categories: [makeCategory({ source_key: "item-b" })] }),
+      }),
+    };
+    stubAttentionServer(makeReply(), (call) => {
+      if (call.method !== "GET") return undefined;
+      const reply = replies[call.manager ?? ""];
+      return reply ? json(reply) : json({ error: "unexpected assistant" }, 500);
+    });
+
+    act(() => chooseManager("assistant-a"));
+    await render();
+    await flush();
+
+    expect(host.querySelector('[data-attention-decay-category="item-a:notify_user"]')).not.toBeNull();
+    expect(host.querySelector('[data-attention-decay-category="item-b:notify_user"]')).toBeNull();
+    const readsBeforeSwitch = calls.filter((call) => call.method === "GET");
+    expect(readsBeforeSwitch.length).toBeGreaterThan(0);
+    expect(readsBeforeSwitch.every((call) => call.manager === "assistant-a")).toBe(true);
+
+    await act(async () => chooseManager("assistant-b"));
+    await flush();
+
+    expect(host.querySelector('[data-attention-decay-category="item-a:notify_user"]')).toBeNull();
+    expect(host.querySelector('[data-attention-decay-category="item-b:notify_user"]')).not.toBeNull();
+    const readsAfterSwitch = calls.filter((call) => call.method === "GET").slice(readsBeforeSwitch.length);
+    expect(readsAfterSwitch.length).toBeGreaterThan(0);
+    expect(readsAfterSwitch.every((call) => call.manager === "assistant-b")).toBe(true);
+  });
+
+  it("cancels and drops a late read from the previously selected assistant", async () => {
+    let releaseA: () => void = () => {};
+    const pendingA = new Promise<void>((resolve) => {
+      releaseA = () => resolve();
+    });
+    const replyA = makeReply({
+      decay: makeDecay({ categories: [makeCategory({ source_key: "item-a" })] }),
+    });
+    const replyB = makeReply({
+      decay: makeDecay({ categories: [makeCategory({ source_key: "item-b" })] }),
+    });
+    stubAttentionServer(makeReply(), (call) => {
+      if (call.method === "GET" && call.manager === "assistant-a") return pendingA.then(() => json(replyA));
+      if (call.method === "GET" && call.manager === "assistant-b") return json(replyB);
+      return json({ error: "unexpected assistant" }, 500);
+    });
+
+    act(() => chooseManager("assistant-a"));
+    await render();
+    await flush();
+    const assistantAReads = calls.filter((call) => call.method === "GET" && call.manager === "assistant-a");
+    const lastAssistantARead = assistantAReads.at(-1);
+    expect(lastAssistantARead).toBeDefined();
+
+    await act(async () => chooseManager("assistant-b"));
+    await flush();
+
+    expect(lastAssistantARead!.signal?.aborted).toBe(true);
+    expect(host.querySelector('[data-attention-decay-category="item-b:notify_user"]')).not.toBeNull();
+
+    await act(async () => {
+      releaseA();
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(host.querySelector('[data-attention-decay-category="item-a:notify_user"]')).toBeNull();
+    expect(host.querySelector('[data-attention-decay-category="item-b:notify_user"]')).not.toBeNull();
+  });
+
+  it("blocks stale clicks during an assistant switch and pins later writes to the new assistant", async () => {
+    let releaseB: () => void = () => {};
+    const pendingB = new Promise<void>((resolve) => {
+      releaseB = () => resolve();
+    });
+    const replyA = makeReply({ decay: makeDecay({ enabled: false }) });
+    const replyB = makeReply({ decay: makeDecay({ enabled: false }) });
+    stubAttentionServer(makeReply(), (call) => {
+      if (call.method === "GET" && call.manager === "assistant-a") return json(replyA);
+      if (call.method === "GET" && call.manager === "assistant-b") return pendingB.then(() => json(replyB));
+      if (call.method === "PUT") {
+        return json(makeReply({ decay: makeDecay({ enabled: true, recording: true }) }));
+      }
+      return json({ error: "unexpected assistant" }, 500);
+    });
+
+    act(() => chooseManager("assistant-a"));
+    await render();
+    await flush();
+    const staleSwitch = masterSwitch()!;
+
+    await act(async () => {
+      chooseManager("assistant-b");
+      staleSwitch.click();
+      await Promise.resolve();
+    });
+
+    expect(calls.filter((call) => call.method === "PUT")).toHaveLength(0);
+
+    await act(async () => {
+      releaseB();
+      await Promise.resolve();
+    });
+    await flush();
+    await act(async () => masterSwitch()!.click());
+    await flush();
+
+    const writes = calls.filter((call) => call.method === "PUT");
+    expect(writes).toHaveLength(1);
+    expect(writes[0].manager).toBe("assistant-b");
+    expect(writes[0].body).toEqual({ decay: { enabled: true } });
+  });
+
   it("isolates credentials across token switches, blocks stale cross-tab localStorage PUTs, and drops late failures", async () => {
     let resolvePutA: (res: Response) => void = () => {};
     const pendingPutA = new Promise<Response>((resolve) => {
@@ -470,8 +593,9 @@ describe("AttentionDecaySettings", () => {
         const url = String(typeof input === "string" ? input : (input as Request)?.url ?? "");
         const method = (init?.method ?? "GET").toUpperCase();
         const auth = new Headers(init?.headers).get("Authorization");
+        const manager = new Headers(init?.headers).get(MANAGER_HEADER);
         const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-        calls.push({ method, url, authorization: auth, body, signal: init?.signal });
+        calls.push({ method, url, authorization: auth, manager, body, signal: init?.signal });
         if (method === "PUT" && auth === "Bearer alpha") return pendingPutA;
         if (auth === "Bearer beta") return json(betaReply);
         return json(alphaReply);

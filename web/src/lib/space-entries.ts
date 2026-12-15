@@ -10,6 +10,7 @@
 // - GET /api/v1/recordings merges track-saved recordings, each row carrying `space`
 //   (server/internal/modules/recording/kb_recordings.go, recordingwire.RecordingState)
 import { api, enc } from "./api";
+import { defaultManager, MANAGER_HEADER } from "./manager-choice";
 import { taskBody, type Task } from "./routines";
 
 // ── Quick capture (#13530) ──────────────────────────────────────────────────
@@ -195,11 +196,16 @@ export interface AttentionDecayUpdate {
   restore?: AttentionDecayRestoreInput;
 }
 
-/** Optional credential fence pinned onto attention reads/writes to prevent cross-login leakage. */
+/** Optional credential and assistant fence pinned onto attention reads/writes to prevent cross-context leakage. */
 export interface AttentionAuthContext {
   token?: string;
   tokenOwner?: string;
+  manager?: string;
   isAuthContextCurrent?: () => boolean;
+}
+
+function attentionHeaders(manager: string | undefined): Record<string, string> | undefined {
+  return manager && manager !== defaultManager() ? { [MANAGER_HEADER]: manager } : undefined;
 }
 
 /** GET /assistant/attention's answer. `can_write` is false for a scoped client that may only read. */
@@ -214,6 +220,7 @@ export interface AttentionReply {
 export async function getAttention(signal?: AbortSignal, auth?: AttentionAuthContext): Promise<AttentionReply> {
   return api<AttentionReply>("/assistant/attention", {
     signal,
+    headers: attentionHeaders(auth?.manager),
     token: auth?.token,
     tokenOwner: auth?.tokenOwner,
     isAuthContextCurrent: auth?.isAuthContextCurrent,
@@ -246,6 +253,7 @@ export async function updateAttentionDecay(
   return api<AttentionReply>("/assistant/attention", {
     method: "PUT",
     json: { decay },
+    headers: attentionHeaders(auth?.manager),
     token: auth?.token,
     tokenOwner: auth?.tokenOwner,
     isAuthContextCurrent: auth?.isAuthContextCurrent,
