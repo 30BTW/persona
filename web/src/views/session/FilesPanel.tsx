@@ -33,6 +33,7 @@ export const WORKBENCH_TREE_KEY = "persona.files.workbenchTree";
 const gone = (e: unknown) => e instanceof ApiError && e.status === 404 && e.code === "not_found";
 import { hubHas, useStore } from "../../lib/store";
 import { useFsLive } from "../../lib/use-fs-live";
+import { useBackStack } from "../../lib/back-stack";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { NARROW, useMedia } from "../../lib/viewport";
 import { Button, copyText, cx, EASE, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
@@ -184,6 +185,15 @@ export function FilesPanel({
   // Opening a picture starts with the tree hidden. Expanding it for that picture leaves the regular file preference intact.
   const [imageWithTree, setImageWithTree] = useState<OpenFile | null>(null);
   const [headerPopoverOpen, setHeaderPopoverOpen] = useState(false);
+  const backBase = file && !kept ? 1 : 0;
+  useBackStack(
+    Math.max(0, open.length - backBase),
+    (n) => {
+      setHeaderPopoverOpen(false);
+      setOpen((files) => files.slice(0, backBase + n));
+    },
+    narrow,
+  );
   const headerPopoverId = useId();
   const headerTriggerRef = useRef<HTMLButtonElement>(null);
   const headerPopoverRef = useRef<HTMLDivElement>(null);

@@ -25,6 +25,7 @@ import { useStore } from "../../lib/store";
 import { openPanel, type GitSpot } from "../../lib/panel";
 import { REVIEW_FEATURE } from "../../lib/session-review";
 import { useFsLive } from "../../lib/use-fs-live";
+import { useBackStack } from "../../lib/back-stack";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { NARROW, useMedia } from "../../lib/viewport";
 import { Button, copyText, cx, IconButton, Loading, Spinner, toast } from "../../ui/atoms";
@@ -216,6 +217,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
   };
   const publicPlacements = usePublicUIPlacements();
   const narrow = useMedia(NARROW);
+  useBackStack(views.length, (n) => setViews((current) => current.slice(0, n)), narrow);
   const workspacePlacement = useMemo(
     () => projectWorkspaceTabs(publicPlacements, narrow ? "compact" : "regular"),
     [publicPlacements, narrow],

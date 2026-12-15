@@ -20,7 +20,7 @@ import {
 import { moduleOn, useModuleStates } from "../../core/module-host";
 import { readModuleSwitches, subscribeModuleSwitches } from "../../core/module-switch";
 import { t } from "../../i18n";
-import { takeOverlayEntry } from "../../lib/back-close";
+import { backPastOverlays, navigateOverlay } from "../../lib/back-close";
 import { BASE, stripBase } from "../../lib/base";
 import { settingsTarget } from "../../lib/channels";
 import { lazyPage } from "../../lib/lazy-page";
@@ -340,30 +340,58 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const navigateCategory = (cat: V2CategoryId, opts?: CategoryNavigationOptions) => {
     setLayoutReturn(cat === "interface-layout" ? null : (opts?.returnToLayout ?? null));
     const to = buildV2Href(cat, opts);
+    const fullTo = BASE + to;
     if (streamActive && !opts?.manager && !opts?.sub && !opts?.view && opts?.anchor !== "hub-recovery" && opts?.anchor !== "admission") {
-      history.replaceState(categoryState(history.state), "", BASE + to);
-      setLoc(readLoc());
-      setSpiedCategory(cat);
-      streamApiRef.current?.jumpTo(cat, opts?.anchor ? () => setLoc(readLoc()) : undefined);
+      const finish = () => {
+        setLoc(readLoc());
+        setSpiedCategory(cat);
+        streamApiRef.current?.jumpTo(cat, opts?.anchor ? () => setLoc(readLoc()) : undefined);
+      };
+      const nextState = categoryState(history.state);
+      if (!navigateOverlay(fullTo, nextState, true, finish)) {
+        history.replaceState(nextState, "", fullTo);
+        finish();
+      }
       return;
     }
 
-    if (listed) history.pushState({ [FROM_LIST]: true }, "", BASE + to);
-    else history.replaceState(categoryState(history.state), "", BASE + to);
-    setLoc(readLoc());
+    const syncLoc = () => setLoc(readLoc());
+    if (listed) {
+      if (!navigateOverlay(fullTo, { [FROM_LIST]: true }, false, syncLoc)) {
+        history.pushState({ [FROM_LIST]: true }, "", fullTo);
+        syncLoc();
+      }
+    } else {
+      const nextState = categoryState(history.state);
+      if (!navigateOverlay(fullTo, nextState, true, syncLoc)) {
+        history.replaceState(nextState, "", fullTo);
+        syncLoc();
+      }
+    }
   };
 
   const openIntegrationAddress = (destination: string, action: "push" | "replace" | "root" = "push") => {
     const to = preserveSafeUi(destination, location);
-    if (listed) history.pushState({ [FROM_LIST]: true }, "", BASE + to);
-    else if (action === "push" && integration && !integrationUnavailable) {
+    const fullTo = BASE + to;
+    const syncLoc = () => setLoc(readLoc());
+    if (listed) {
+      if (!navigateOverlay(fullTo, { [FROM_LIST]: true }, false, syncLoc)) {
+        history.pushState({ [FROM_LIST]: true }, "", fullTo);
+        syncLoc();
+      }
+    } else if (action === "push" && integration && !integrationUnavailable) {
       const child = integrationChildState(history.state, integration);
-      if (takeOverlayEntry()) history.replaceState(child, "", BASE + to);
-      else history.pushState(child, "", BASE + to);
+      if (!navigateOverlay(fullTo, child, false, syncLoc)) {
+        history.pushState(child, "", fullTo);
+        syncLoc();
+      }
     } else {
-      history.replaceState(action === "replace" ? history.state : categoryState(history.state), "", BASE + to);
+      const nextState = action === "replace" ? history.state : categoryState(history.state);
+      if (!navigateOverlay(fullTo, nextState, true, syncLoc)) {
+        history.replaceState(nextState, "", fullTo);
+        syncLoc();
+      }
     }
-    setLoc(readLoc());
   };
 
   const openIntegration = (next: IntegrationsRoute, action?: "push" | "replace" | "root") => {
@@ -409,9 +437,13 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
 
   const toMobileList = () => {
     const steps = stepsToList(history.state);
-    if (steps) return steps === 1 ? history.back() : history.go(-steps);
-    history.replaceState(null, "", BASE + preserveSafeUi(href({ name: "settings" }), location));
-    setLoc(readLoc());
+    if (steps) return backPastOverlays(steps);
+    const fullTo = BASE + preserveSafeUi(href({ name: "settings" }), location);
+    const syncLoc = () => setLoc(readLoc());
+    if (!navigateOverlay(fullTo, null, true, syncLoc)) {
+      history.replaceState(null, "", fullTo);
+      syncLoc();
+    }
   };
 
   const parent = integration ? integrationParent(loc.state) : null;
@@ -427,7 +459,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const goBack = () => {
     if (isRecoverySubpage) return navigateCategory("hub");
     if (isAdmissionSubpage) return navigateCategory("automation", { manager: linkedManager });
-    if (parent) return history.back();
+    if (parent) return backPastOverlays(1);
     if (integration && (integration.view.kind !== "list" || (namedManager && namedManager !== targetManager))) {
       return openIntegration({ scope: integrationScope(), view: { kind: "list" }, filter: integrationUnavailable ? "all" : integration.filter }, "root");
     }

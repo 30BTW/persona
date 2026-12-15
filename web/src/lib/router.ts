@@ -2,7 +2,7 @@ import { machineLocation, machinePath, type MachineLocation } from "./machine-ro
 import { assistantPath } from "./compatibility";
 // A tiny history router: the hub serves index.html for every path that isn't a file.
 import { useSyncExternalStore } from "react";
-import { takeOverlayEntry } from "./back-close";
+import { navigateOverlay } from "./back-close";
 import { BASE, stripBase } from "./base";
 import { decodeURIComponentSafe } from "./uri";
 import { moduleExtensionAt, moduleKBKindAt, modulePath, moduleRouteAt } from "../core/module-host";
@@ -531,11 +531,9 @@ export function navigate(r: Route | string, replace = false, state: Record<strin
     state = { ...state, extensionBack: location.pathname + location.search };
   }
   returnedTo = "";
-  // From inside an open overlay (a drawer's link, a sheet's action): the new page takes the overlay's entry, so Back
-  // from it goes to the page under the overlay, not to a dead copy of it (#1996). A replace keeps the entry's state:
-  // an overlay open over the page keeps its marker.
+  // From inside an open overlay stack: unwind the overlay entries and navigate, or carry a replace down to the base (#1996, #11643).
+  if (navigateOverlay(to, state, replace, routeChanged)) return;
   if (replace) history.replaceState(state ?? history.state, "", to);
-  else if (takeOverlayEntry()) history.replaceState(state, "", to);
   else history.pushState(state, "", to);
   routeChanged();
 }

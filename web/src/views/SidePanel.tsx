@@ -628,8 +628,9 @@ function SidePanelBody({
     (depsRef.current?.popPanel ?? popPanel)();
   };
 
-  const handleBack = () => {
-    if (!isCurrent()) return;
+  const handleBack = (navigating?: boolean) => {
+    // On a link to another page useSessionPanels saves the current panel and closes it there.
+    if (navigating || !isCurrent()) return;
     const overlays = [...document.querySelectorAll<HTMLElement>("[data-menu],[role=menu],[role=dialog]")].filter(
       (el) => !el.closest("[data-closing],[inert]"),
     );
