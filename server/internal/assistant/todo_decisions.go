@@ -296,20 +296,20 @@ func (s *Service) cardDecisions(ctx context.Context, ix proto.Interaction, r pro
 	if err := s.ledgerCardDecisions(ctx, ix, r, status); err != nil {
 		s.logf("entries: card answer could not be recorded: %v", err)
 	}
-	s.recordCardTodoDecisions(ctx, ix, r)
+	s.recordCardTodoDecisions(ctx, ix, r, status)
 }
 
-// recordCardTodoDecisions writes the todo decision rows for an answered question card and ends its task-bound owner
-// wait. It is separate from the entries ledger so the Action path (which records the ledger strictly itself) does not
-// write the behavior entry twice.
-func (s *Service) recordCardTodoDecisions(ctx context.Context, ix proto.Interaction, r proto.Resolution) {
+// recordCardTodoDecisions writes todo decision rows and ends the task-bound owner wait. status is the card resolution
+// status: only "resolved" records decisions, so failed/expired answers cannot write a grant. The Action path passes
+// "resolved" itself; the ledger there is recorded strictly, so this half stays separate.
+func (s *Service) recordCardTodoDecisions(ctx context.Context, ix proto.Interaction, r proto.Resolution, status string) {
 	// End the bound owner wait and wake the supervisor first: this must not depend on the decision-row eligibility
 	// or on a configured decision store.
 	if todoID := string(ix.TodoID); todoID != "" && s.clearAskUserOwnerWait(ctx, ix, r) {
 		s.signal(superviseSignal{Todo: todoID, Kind: sigOwnerWords, Key: ownerwait.CardAnswerWakeKey(ix.ID),
 			Detail: "The owner answered the task's ask_user card."})
 	}
-	todo, ok := askround.DecisionTodo(ix, r, "resolved")
+	todo, ok := askround.DecisionTodo(ix, r, status)
 	if !ok {
 		return
 	}
