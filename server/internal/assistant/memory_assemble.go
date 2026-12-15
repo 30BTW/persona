@@ -3,11 +3,13 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
+	"github.com/nwverse/persona/server/internal/assistant/memorylab"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -257,7 +259,15 @@ func (s *Service) checkMemoryApplicability(ctx context.Context, f *assembleFor, 
 
 // journalMemory records one section's extension ids; off/no-DB/no-entry is a no-op and errors never change memory.
 func (s *Service) journalMemory(ctx context.Context, session, role, scene string, entries []proto.AssistantEntry, extra ...string) {
-	if !s.memoryApplicabilityOn(ctx) || len(entries) == 0 {
+	if len(entries) == 0 {
+		return
+	}
+	taskID := ""
+	if len(extra) > 1 {
+		taskID = extra[1]
+	}
+	deliveries := memorylab.RecordTaskInjections(os.Getenv, taskID, scene, entries, time.Now().UTC())
+	if !s.memoryApplicabilityOn(ctx) {
 		return
 	}
 	var f assembleFor
@@ -265,9 +275,9 @@ func (s *Service) journalMemory(ctx context.Context, session, role, scene string
 	if len(extra) > 0 {
 		p = extra[0]
 	}
-	if session == "" && len(extra) > 1 && extra[1] != "" {
+	if session == "" && taskID != "" {
 		if st, ok := s.store().(todoStore); ok {
-			if row, err := st.GetTodo(ctx, extra[1]); err == nil && row != nil {
+			if row, err := st.GetTodo(ctx, taskID); err == nil && row != nil {
 				session = row.Origin
 			}
 		}
@@ -280,7 +290,7 @@ func (s *Service) journalMemory(ctx context.Context, session, role, scene string
 	err := memoryapp.RecordDeliveries(ctx, st, proto.AssistantMemoryDelivery{
 		DeliveredAt: time.Now().UTC(), ConversationID: proto.AssistantMemoryConversationID(session), Actor: proto.AssistantMemoryRole(f.MemoryRole), Scene: scene,
 		Space: f.MemoryPlace[memoryapp.PlaceSpace], Project: f.MemoryPlace[memoryapp.PlaceProject],
-	}, entries)
+	}, deliveries)
 	if err != nil {
 		s.logf("memory: delivery journal: %v", err)
 	}
