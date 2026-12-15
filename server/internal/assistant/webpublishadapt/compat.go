@@ -79,10 +79,6 @@ func HideNative(tools []proto.Tool) []proto.Tool {
 	return slices.DeleteFunc(tools, func(tool proto.Tool) bool { return Alias(tool.Name) != "" })
 }
 
-type installationHost interface {
-	BuiltinInstallation(context.Context, string) (extmgr.Installation, error)
-}
-
 func Bind(host Host, extensions func() any, appCall func(context.Context, string, string, any, any) error) *Port {
 	port := NewPort(host)
 	port.extensions, port.appCall = extensions, appCall
@@ -101,10 +97,7 @@ func (port *Port) installation(ctx context.Context) (extmgr.Installation, bool) 
 				return extmgr.Installation{}, false
 			}
 		}
-		if host, ok := extensions.(installationHost); ok {
-			slot, err := host.BuiltinInstallation(ctx, ID)
-			return slot, err == nil && slot.Enabled()
-		}
+		return extmgr.BindInstallation(ctx, extensions, ID)
 	}
 	return extmgr.Installation{}, false
 }
@@ -138,9 +131,6 @@ func prepare(ctx context.Context, slot extmgr.Installation, name string, args js
 	text := result.Content[0].Text
 	if result.IsError {
 		return errors.New(strings.TrimPrefix(text, native+": "))
-	}
-	if _, live := slot.ReadTool(ctx, native); !live {
-		return errors.New("publishing unavailable")
 	}
 	return json.Unmarshal([]byte(text), plan)
 }

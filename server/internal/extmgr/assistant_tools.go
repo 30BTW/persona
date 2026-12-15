@@ -120,8 +120,8 @@ func (slot Installation) readTool(name string) (offeredTool, *hubExtension) {
 	if slot.provider == nil || slot.provider.Manifest == nil || extension.DeclaresMemorySources(slot.provider) || !slot.provider.Record.UsesPublicRuntime() || slot.provider.Record.Remote != nil {
 		return offeredTool{}, nil
 	}
-	runtime := slot.host.aliasRuntime(slot.provider.Record)
-	if runtime == nil || slot.host.extensions.reg.SettingsMoved(slot.provider.Record.ID, slot.epoch) {
+	runtime := slot.activeRuntime()
+	if runtime == nil {
 		return offeredTool{}, nil
 	}
 	for _, item := range slot.provider.Manifest.MCPTools() {
@@ -144,6 +144,9 @@ func (slot Installation) CallReadTool(ctx context.Context, machine, session, nam
 	tool, runtime := slot.readTool(name)
 	if runtime != nil && (assistant || tool.agents) && slot.host.extensionCallAllowed(ctx, assistant) {
 		res := runtime.invokeMCPTool(ctx, asker{machine, session}, tool, args, assistant)
+		if slot.runtime != nil && !slot.Current(ctx) {
+			return proto.TextResult("extension tool unavailable", true)
+		}
 		if !res.IsError {
 			observeMCPToolWrite(string(tool.item.ID), tool.item, tool.item.Access != wire.MCPToolAccessRead, args, slot.host.logf)
 		}

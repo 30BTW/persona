@@ -168,6 +168,14 @@ func (client *marketClient) handoff(test *testing.T) {
 	client.admin(test, "POST", briefingAdmin+"upgrade", fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, preview.ID, preview.Digest), 200)
 }
 
+// Switch while the host decodes a successful response, before it accepts the plan.
+type switchOnDecode func()
+
+func (f switchOnDecode) UnmarshalJSON([]byte) error {
+	f()
+	return nil
+}
+
 func TestBriefingHandoffAndRestart(test *testing.T) {
 	if _, compiled := builtinext.LookupProgram(briefingadapt.ID); compiled {
 		testBriefingProvider(test, "")
@@ -302,6 +310,14 @@ func testBriefingProvider(test *testing.T, marketID string) {
 		return
 	}
 	verify(true, extension.SourceBuiltin)
+	revoke := switchOnDecode(func() {
+		change("disabled")
+		change("enabled")
+	})
+	err = resolve(ctx)(ctx, data, &revoke)
+	if !errors.Is(err, extension.ErrSettingsMoved) {
+		test.Fatalf("accepted a plan across disable and re-enable: %v", err)
+	}
 	start()
 	verify(true, extension.SourceBuiltin)
 	change("disabled")
@@ -318,6 +334,11 @@ func testBriefingProvider(test *testing.T, marketID string) {
 	}
 	start()
 	verify(true, extension.SourceInstalled)
+	market.admin(test, "PUT", briefingAdmin+"contributions/api/"+id, `{"enabled":false}`, 200)
+	if resolve(ctx) != nil {
+		test.Fatal("offered preparation with its API switched off")
+	}
+	market.admin(test, "PUT", briefingAdmin+"contributions/api/"+id, `{"enabled":true}`, 200)
 	market.admin(test, "POST", briefingAdmin+"rollback", "{}", 200)
 	verify(true, extension.SourceBuiltin)
 	for _, keep := range []bool{true, false} {

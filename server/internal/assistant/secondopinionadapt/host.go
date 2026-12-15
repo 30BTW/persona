@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/isolatedreview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -222,6 +223,9 @@ func (p *Client) SavePolicy(ctx context.Context, in assistantwire.SecondOpinionP
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if slot, bound := ctx.Value(reviewInstallation{}).(extmgr.Installation); bound && !slot.Current(ctx) {
+		return assistantwire.SecondOpinionPolicy{}, unavailableReviewer()
+	}
 	if err := p.putSetting(ctx, PolicySettingKey, saved); err != nil {
 		return assistantwire.SecondOpinionPolicy{}, err
 	}
@@ -244,7 +248,7 @@ func (p *Client) recordOutcome(ctx context.Context, key string, planID assistant
 	}
 	// A decision can arrive after its reviewer was switched off.
 	if p.extensions != nil {
-		slot, ok := p.provider(ctx)
+		slot, ok := extmgr.ResolveInstallation(ctx, p.extensions(), ID)
 		if !ok {
 			return
 		}

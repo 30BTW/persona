@@ -93,6 +93,22 @@ func TestPublishingToolArguments(test *testing.T) {
 	}
 }
 
+func TestReviewSharesRejectsRestartBetweenPlanAndRender(t *testing.T) {
+	manager := integration.Manager(t)
+	restarted := false
+	port := webpublishadapt.Bind(newFakeHost(newFakeHubClient()), func() any { return manager }, func(_ context.Context, _, _ string, _, out any) error {
+		integration.Admin(t, manager, "POST", "/api/v1/extensions/"+webpublishadapt.ID+"/-/restart", "{}", 200)
+		integration.Ready(t, manager)
+		restarted = true
+		out.(*assistantwire.ReviewsListResult).Reviews = []assistantwire.ReviewShareSummary{{ID: "review-1"}}
+		return nil
+	})
+	text, err := port.Call(t.Context(), "local", "chat", "review_shares_list", json.RawMessage(`{}`))
+	if !restarted || err == nil || text != "" {
+		t.Fatalf("review crossed a runtime restart: restarted=%t, text=%q, err=%v", restarted, text, err)
+	}
+}
+
 func TestHotWebPublishingSettlesStateAndGuestAppend(test *testing.T) {
 	manager := integration.Manager(test)
 	for _, change := range []struct {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -403,11 +404,12 @@ func testReviewProvider(test *testing.T, marketID string) {
 		test.Fatal("cached file review bypassed the revoked allowlist")
 	}
 	request := assistantwire.SecondOpinionRequest{Kind: "plan", PlanID: "plan", DraftTasks: []assistantwire.SecondOpinionDraftTask{{Prompt: "Edited plan"}}}
+	events := len(fake.events)
 	completed := make(chan error, 1)
 	go func() {
 		report, err := client.Review(ctx, assistantwire.SecondOpinionCaller{FromHTTP: true}, request)
-		if err == nil && (report.ContentHash == first.ContentHash || report.Quota.Used != 1) {
-			err = fmt.Errorf("stale draft or daily quota: %+v", report)
+		if report.OpinionID != "" {
+			err = fmt.Errorf("retired reviewer returned a report: %s", report.OpinionID)
 		}
 		completed <- err
 	}()
@@ -418,13 +420,39 @@ func testReviewProvider(test *testing.T, marketID string) {
 	case <-time.After(10 * time.Second):
 		test.Fatal("review did not start")
 	}
+	// The policy route also admitted a request on this installation. Hold
+	// the end of its body until the same package is running again.
+	body, writer := io.Pipe()
+	defer writer.Close()
+	req := httptest.NewRequestWithContext(ctx, "PUT", assistantwire.SecondOpinionPath+"/policy", body)
+	req.Header.Set(assistantwire.RoleHeader, "full")
+	saved := make(chan int, 1)
+	go func() {
+		defer body.Close()
+		out := httptest.NewRecorder()
+		mux.ServeHTTP(out, req)
+		saved <- out.Code
+	}()
+	_, err = io.WriteString(writer, `{"daily_limit":2}`)
+	checkReview(test, err)
 	switchTo("disabled")
 	web(plan, 404)
 	switchTo("enabled")
 	ready()
+	checkReview(test, writer.Close())
+	if status := <-saved; status != http.StatusServiceUnavailable {
+		test.Fatalf("stale policy write returned %d", status)
+	}
 	web(`{"kind":"plan","plan_id":"plan","force_refresh":true}`, 429)
 	close(resume)
-	checkReview(test, <-completed)
+	var failure *assistantwire.SecondOpinionError
+	if err := <-completed; !errors.As(err, &failure) || failure.Code != assistantwire.SecondOpinionErrReviewerUnavailable {
+		test.Fatalf("expected an unavailable reviewer after switching, got %v", err)
+	}
+	if len(fake.events) != events {
+		test.Fatal("retired reviewer recorded a completion")
+	}
+	web(`{"kind":"plan","plan_id":"plan","draft_tasks":[{"prompt":"Edited plan"}]}`, 429)
 	for _, keep := range []bool{true, false} {
 		market.handoff(test)
 		ready()
