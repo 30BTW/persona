@@ -9,7 +9,7 @@ import SwiftUI
 @MainActor final class ChatPin {
     /// The chat list's scroll view (`ChatPin.Finder` in its content). Moved directly: asking `ScrollPosition` for a
     /// point landed on it, then 10 pt off a moment later (the content margin), and back, frame after frame.
-    weak var list: UIScrollView? {
+    private(set) weak var list: UIScrollView? {
         didSet {
             guard list !== oldValue else { return }
             listWatch = list?.observe(\.contentOffset, options: [.new]) { @Sendable [weak self] _, _ in
@@ -19,6 +19,26 @@ import SwiftUI
     }
     /// The list's offset, watched for a kept hold (`keepHeld`).
     private var listWatch: NSKeyValueObservation?
+    private(set) lazy var jumps = ChatJumpRun()
+    private var attachment: ObjectIdentifier?
+
+    func attach(_ list: UIScrollView, owner: ObjectIdentifier) {
+        if self.list !== list {
+            if jumps.running { jumps.cancel() }
+            release()
+        }
+        attachment = owner
+        self.list = list
+    }
+
+    func detach(owner: ObjectIdentifier) {
+        guard attachment == owner else { return }
+        if jumps.running { jumps.cancel() }
+        release()
+        list = nil
+        attachment = nil
+    }
+
     /// The flipped list's actual distance from its newest end; SwiftUI geometry can lag a completed jump.
     var measuredNewestGap: CGFloat? {
         guard let list else { return nil }
@@ -39,21 +59,32 @@ import SwiftUI
     }
     /// Set by the chat: forget the position it last asked its list for. At the newest that is the newest end, and the
     /// list went back to it for a frame when a work line's steps arrived.
-    var letGo: () -> Void = {}
+    var letGo: (() -> Void)?
     /// Set by the chat: a held header began, or ended, rising to show what opened under it (`rising`). Meanwhile the
     /// newest end is off the screen for a moment, and ↓ came up for that moment only (#1123).
-    var onRising: (Bool) -> Void = { _ in }
+    var onRising: ((Bool) -> Void)?
     /// Set by the chat: a row is opening (`closing` false) or closing under the finger (`toggleInPlace`), and how it is
     /// held (`ChatFollow.toggledRow`). `keep`: the chat would take the list to whatever comes in next and holds it
     /// instead, the row kept where it is until the user takes the list, taps ↓ or sends (#3005). `rise`: opened at the
     /// newest end while following, it goes up to the top bar (`riseTop`) first, what opened growing up from the newest
     /// end, which stays on screen (#3757).
-    var toggled: (_ closing: Bool) -> (keep: Bool, rise: Bool) = { _ in (false, false) }
+    var toggled: ((_ closing: Bool) -> (keep: Bool, rise: Bool))?
     /// Set by the chat: how high on screen (window y) a held row may rise, just under the top bar.
     var riseTop: CGFloat = 0
     /// Set by the chat: a kept hold whose header the list could not keep where it was (a work line folded at the newest
     /// end, `glide`) took the list to the newest end. The chat follows again from there (#1173).
-    var landed: () -> Void = {}
+    var landed: (() -> Void)?
+
+    func unregisterCallbacks() {
+        release()
+        letGo = nil
+        onRising = nil
+        toggled = nil
+        landed = nil
+        #if DEBUG && (os(iOS) || os(visionOS))
+        PagePerf.touchers.removeValue(forKey: ObjectIdentifier(self))
+        #endif
+    }
 
     /// The coordinate space of the list's content: a place in it does not change when the list scrolls.
     nonisolated static let space = "chatContent"
@@ -137,7 +168,7 @@ import SwiftUI
         reach = 0
         stopGlide()
         gliding = nil
-        letGo()
+        letGo?()
         if slow || keep { watch() }
     }
 
@@ -362,9 +393,9 @@ import SwiftUI
         h.rising = true
         h.risenAt = CACurrentMediaTime()
         held = h
-        onRising(true)
+        onRising?(true)
         Task { @MainActor [weak self] in
-            defer { self?.onRising(false) }
+            defer { self?.onRising?(false) }
             while true {
                 try? await Task.sleep(for: .milliseconds(8))
                 guard let self, var h = self.held, let list = self.list, !list.isTracking, !list.isDecelerating else { return }
@@ -474,7 +505,7 @@ import SwiftUI
         gliding = nil
         if want != nil, let list, !list.isTracking { put(list) }
         if let h = held, h.until == .distantFuture, let list, list.contentOffset.y <= -list.adjustedContentInset.top + 0.5 {
-            landed()
+            landed?()
         }
     }
 
@@ -605,16 +636,27 @@ import SwiftUI
         func updateUIView(_ v: Probe, context: Context) { v.pin = pin }
 
         final class Probe: UIView {
-            weak var pin: ChatPin?
+            weak var pin: ChatPin? {
+                didSet {
+                    guard pin !== oldValue else { return }
+                    oldValue?.detach(owner: ObjectIdentifier(self))
+                    updateAttachment()
+                }
+            }
 
             override func didMoveToWindow() {
                 super.didMoveToWindow()
-                // Only on the way in: a list built again (`ChatView.listBuild`) takes the old one out after the new one is
-                // in, and the old one's probe, leaving, handed the pin the list on its way out (nil a moment later).
-                guard window != nil else { return }
+                updateAttachment()
+            }
+
+            private func updateAttachment() {
+                guard window != nil else {
+                    pin?.detach(owner: ObjectIdentifier(self))
+                    return
+                }
                 var v = superview
                 while let s = v, !(s is UIScrollView) { v = s.superview }
-                if let list = v as? UIScrollView { pin?.list = list }
+                if let list = v as? UIScrollView { pin?.attach(list, owner: ObjectIdentifier(self)) }
             }
         }
     }
@@ -732,7 +774,7 @@ private struct ChatPinReport: ViewModifier {
                              height: { [weak pin] in pin?.contentHeight }) { [weak pin] in pin?.screenY(key) }
     #endif
     guard let pin else { withAnimation(animation, change); return }
-    let how = pin.toggled(closing)
+    let how = pin.toggled?(closing) ?? (keep: false, rise: false)
     pin.hold(key, rise: how.rise && rises ? pin.room(above: key) : 0, keep: how.keep)
     let reveals = !closing && unfold != nil && !Theme.Motion.reduced
     if reveals { unfold?.wrappedValue.revealing = true }
