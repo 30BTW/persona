@@ -57,11 +57,14 @@ def api(root, path, method='GET', body=None):
     cfg = json.loads((root / 'hub.json').read_text())
     address = cfg.get('listen', ':18660')
     port = address.rsplit(':', 1)[1]
+    headers = {'Authorization': 'Bearer ' + cfg['token'], 'Content-Type': 'application/json'}
+    if path != 'health':
+        headers.update({'X-Persona-Client': 'hub-release/1', 'X-Persona-Client-Protocol': '2',
+                        'X-Persona-Min-Hub-Protocol': '1'})
     req = urllib.request.Request(f'http://127.0.0.1:{port}/api/v1/{path}',
                                  method=method, data=(json.dumps(body).encode() if body is not None
                                                       else b'{}' if method == 'POST' else None),
-                                 headers={'Authorization': 'Bearer ' + cfg['token'],
-                                          'Content-Type': 'application/json'})
+                                 headers=headers)
     # The check can stage a large candidate before the compatibility command runs.
     timeout = 12 * 60 if path == 'hub/update/check' else 30
     with urllib.request.urlopen(req, timeout=timeout) as response:

@@ -352,20 +352,13 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 		if refuseMessagingWrite(w, r, p) {
 			return
 		}
-		client := declaredClient(r)
-		if !h.admitClient(w, r, p, client) {
+		if r = h.admitClient(w, r, p); r == nil {
 			return
 		}
 		if p.registeredDevice && !signedAuth {
 			h.touchDeviceToken(p.ID)
 		}
 		notePeerAuth(r.Context(), p)
-		ctx := context.WithValue(r.Context(), principalKey{}, p)
-		ctx = context.WithValue(ctx, requestClientKey{}, client)
-		if signedAuth {
-			ctx = context.WithValue(ctx, signedURLKey{}, true)
-		}
-		r = r.WithContext(ctx)
 		if p.PairHash != "" && r.URL.Path == "/api/v1/ws" {
 			ctx, cancel := h.pairContext(r.Context(), p)
 			defer cancel()
@@ -408,11 +401,7 @@ func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 func logRequests(h *Hub, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		client := requestClient{}
-		if !compat.HeaderConflict(r.Header, "X-Persona-Client") {
-			client = parseRequestClient(compat.Header(r.Header, "X-Persona-Client"))
-		}
-		client.Instance = parseRequestClientInstance(r.Header.Get("X-Persona-Client-Instance"))
+		client := headerClient(r)
 		r = r.WithContext(context.WithValue(r.Context(), requestClientKey{}, client))
 		id := requestID(r.Header.Get("X-Client-Request-Id"))
 		w.Header().Set("X-Request-Id", id)
@@ -887,7 +876,7 @@ func (h *Hub) sessionImage(w http.ResponseWriter, r *http.Request, m *Machine) {
 		if signedURLOf(r.Context()) {
 			query.Del(urlSignParam)
 			u.RawQuery = query.Encode()
-			signed, _, signErr := h.signURLForPrincipal(principalOf(r.Context()), u.RequestURI(), time.Now().UTC())
+			signed, _, signErr := h.signURLForPrincipal(principalOf(ctx), requestClientOf(ctx), u.RequestURI(), time.Now().UTC())
 			if signErr != nil {
 				writeErr(w, http.StatusForbidden, signErr)
 				return

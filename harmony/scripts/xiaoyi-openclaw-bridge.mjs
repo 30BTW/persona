@@ -580,6 +580,10 @@ export class PersonaHubClient {
       'X-Persona-Client': this.clientHeader,
       'X-Persona-Source': this.sourceHeader
     };
+    if (path !== '/api/v1/health') {
+      headers['X-Persona-Client-Protocol'] = '2';
+      headers['X-Persona-Min-Hub-Protocol'] = '1';
+    }
     if (includeManager && this.manager) headers['X-Persona-Manager'] = this.manager;
     if (opId) headers['X-Persona-Op-Id'] = opId;
     if (body !== undefined) headers['Content-Type'] = 'application/json';

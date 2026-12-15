@@ -1,4 +1,5 @@
 // Sharing uses a separate bounded transport: never put capability responses in application breadcrumbs or receipts.
+import { CLIENT_HTTP_HEADERS } from "../lib/early-contract";
 import { BASE } from "../lib/base";
 import { credentialOwner, getToken } from "../lib/api";
 import { currentLanguage } from "../i18n";
@@ -28,7 +29,7 @@ export class SharesClient {
       if (body && new TextEncoder().encode(body).length > 64 * 1024) throw new ShareError("request_limit");
       const res = await fetch(`${BASE}/api/v1${path}`, {
         method, body, signal: controller.signal, credentials: "omit", cache: "no-store", redirect: "error",
-        headers: { Authorization: `Bearer ${this.token}`, ...(hub ? {} : { "X-Persona-Manager": this.manager }), "Accept-Language": currentLanguage(), "Content-Type": "application/json", Accept: "application/json" },
+        headers: { ...CLIENT_HTTP_HEADERS, Authorization: `Bearer ${this.token}`, ...(hub ? {} : { "X-Persona-Manager": this.manager }), "Accept-Language": currentLanguage(), "Content-Type": "application/json", Accept: "application/json" },
       });
       if (!this.valid()) throw new ShareError("scope_changed");
       if (!res.headers.get("Content-Type")?.includes("application/json")) throw new ShareError("invalid_response", res.status);

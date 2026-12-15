@@ -11,21 +11,33 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func (h *Hub) admitClient(w http.ResponseWriter, r *http.Request, who principal, client requestClient) bool {
+// An authenticated URL supplies the entire declaration, even when a legacy signature carries none.
+func (h *Hub) admitClient(w http.ResponseWriter, r *http.Request, who principal) *http.Request {
+	var client requestClient
+	if signed := who.signed; signed != nil {
+		client.ClientProtocol, client.MinHubProtocol, client.Build = signed.ClientProtocol, signed.MinHubProtocol, signed.Build
+		if signed.Web {
+			client.Platform = "web"
+		}
+	} else {
+		client = declaredClient(r)
+	}
+	ctx := context.WithValue(r.Context(), principalKey{}, who)
+	r = r.WithContext(context.WithValue(ctx, requestClientKey{}, client))
 	switch who.Role {
 	case roleLink, roleLinkPair, rolePeer, rolePeerPair, roleExtension:
-		return true
+		return r
 	}
 	if h.stopping.Load() || h.quiesce.switching.Load() {
 		if h.recoveryRequest(r) {
-			return true
+			return r
 		}
 		writeErr(w, http.StatusServiceUnavailable, i18n.Err("hub-selfupdate.err_quiesced"))
-		return false
+		return nil
 	}
 	code, err := client.incompatibility(proto.MinAppBuild, proto.MinClientProtocol)
 	if err == nil || h.recoveryRequest(r) {
-		return true
+		return r
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/ws" {
@@ -33,7 +45,7 @@ func (h *Hub) admitClient(w http.ResponseWriter, r *http.Request, who principal,
 	} else {
 		writeErrCode(w, http.StatusConflict, code, err)
 	}
-	return false
+	return nil
 }
 
 func (h *Hub) recoveryRequest(r *http.Request) bool {

@@ -358,11 +358,11 @@ func (u *updater) collectUpgradeClients(ctx context.Context, snapshot *installup
 			return
 		}
 		build, _ := strconv.Atoi(app.Build)
-		previous := current.CheckClient(proto.Protocol, build, app.ClientProtocol, app.MinHubProtocol) != installupgrade.ClientCompatible()
+		previous := current.CheckClient(proto.Protocol, build, app.ClientProtocol, app.MinHubProtocol, true) != installupgrade.ClientCompatible()
 		if !previous {
 			snapshot.AddClient(build, app.ClientProtocol, app.MinHubProtocol, active, requesting)
 		}
-		if policy.CheckClient(protocol, build, app.ClientProtocol, app.MinHubProtocol) == installupgrade.ClientCompatible() {
+		if policy.CheckClient(protocol, build, app.ClientProtocol, app.MinHubProtocol, true) == installupgrade.ClientCompatible() {
 			return
 		}
 		if !previous {
@@ -428,23 +428,28 @@ func (u *updater) visitUpgradeClients(ctx context.Context, apps map[string]assis
 		app.ClientProtocol, app.MinHubProtocol = max(0, meta.ClientProtocol), max(0, meta.MinHubProtocol)
 		requesting := false
 		for i, request := range requests {
-			if request.id != "" && c.device == request.id &&
-				(request.app.Platform == "" || (clientAppPlatform(request.app.Platform) == platform && requestVersionMatches(request.app.Version, app))) {
+			if request.id == "" || c.device != request.id {
+				continue
+			}
+			current := request.app
+			if current == (assistantwire.ClientApp{}) || sameClientBuild(current, app) {
 				initiatorSeen[i], requesting = true, true
+				if current.ClientProtocol != 0 || current.MinHubProtocol != 0 {
+					app.ClientProtocol, app.MinHubProtocol = current.ClientProtocol, current.MinHubProtocol
+				}
 			}
 		}
 		add(c.device, app, true, requesting)
 		delete(apps, c.device)
 	}
 	for i, request := range requests {
-		app, ok := apps[request.id]
-		requestPlatform := clientAppPlatform(request.app.Platform)
-		if initiatorSeen[i] || (!clientAppPlatforms[requestPlatform] && (request.app.Platform != "" || !clientAppPlatforms[app.Platform])) {
+		app := request.app
+		if initiatorSeen[i] || !clientAppPlatforms[app.Platform] {
 			continue
 		}
-		// Keep the observed protocol only for the same app build; a request can precede its new hello.
-		if !ok || request.app.Platform != "" && (app.Platform != requestPlatform || !requestVersionMatches(request.app.Version, app)) {
-			app, _ = clientAppOf(clientMeta{Platform: request.app.Platform, Version: request.app.Version})
+		// A request may precede its hello. Only reuse a whole pair from this exact build.
+		if previous := apps[request.id]; request.id != "" && app.ClientProtocol == 0 && app.MinHubProtocol == 0 && sameClientBuild(app, previous) {
+			app = previous
 		}
 		add(request.id, app, true, true)
 		delete(apps, request.id)
@@ -458,13 +463,21 @@ func (u *updater) visitUpgradeClients(ctx context.Context, apps map[string]assis
 
 type upgradeRequester struct {
 	id  string
-	app requestClient
+	app assistantwire.ClientApp
 }
 
 func upgradeRequestedBy(ctx context.Context) upgradeRequester {
-	return upgradeRequester{principalOf(ctx).ID, requestClientOf(ctx)}
+	c := requestClientOf(ctx)
+	version, build, _ := strings.Cut(c.Version, "+")
+	if c.Build > 0 {
+		build = strconv.Itoa(c.Build)
+	}
+	return upgradeRequester{principalOf(ctx).ID, assistantwire.ClientApp{
+		Platform: clientAppPlatform(c.Platform), Version: versionToken(version), Build: versionToken(build),
+		ClientProtocol: c.ClientProtocol, MinHubProtocol: c.MinHubProtocol,
+	}}
 }
 
-func requestVersionMatches(version string, app assistantwire.ClientApp) bool {
-	return version == app.Version || app.Build != "" && version == app.Version+"+"+app.Build
+func sameClientBuild(a, b assistantwire.ClientApp) bool {
+	return a.Platform == b.Platform && a.Version != "" && a.Version == b.Version && a.Build != "" && a.Build == b.Build
 }

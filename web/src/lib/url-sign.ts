@@ -2,6 +2,7 @@
 // Browser elements that cannot send an Authorization header (<img>, <video>, <audio>, <iframe>, streaming downloads,
 // and relayed WebSockets) obtain a short-lived `?sig=` URL from `POST /api/v1/auth/url-sign` instead of embedding the
 // long-lived device token in any URL.
+import { setClientHeaders } from "./early-contract";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, ApiError, credentialOwner, enc, getToken, onCredentialChange, subscribeCredentialOwner } from "./api";
 import { BASE } from "./base";
@@ -504,6 +505,7 @@ export function useSignedURLs(urls: readonly string[]): (string | undefined)[] {
 /** Returns Authorization headers for same-origin hub `fetch()` calls without placing credentials in URLs. */
 export function authHeaders(extra?: HeadersInit, token = getToken()): Headers {
   const headers = new Headers(extra);
+  setClientHeaders(headers);
   if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
   return headers;
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -170,7 +171,7 @@ func (h *hubClient) callWithHeaders(ctx context.Context, method, path string, bo
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+h.token)
+	req.Header = ext.HubHeaders(h.token)
 	if l := i18n.From(ctx); l != "" {
 		req.Header.Set("Accept-Language", string(l)) // what the hub answers in, where it says something for people
 	}

@@ -634,7 +634,7 @@ func TestMemberVoiceFallbackWhenCenterVoiceUnavailable(t *testing.T) {
 		member.waitCenter(t, hubB)
 		center.waitCenter(t, hubB)
 
-		centerTok, _ := center.deviceToken(t, roleFull)
+		centerTok, centerID := center.deviceToken(t, roleFull)
 		centerAnswerTok, _ := center.deviceToken(t, roleAnswer)
 
 		eventually(t, 15*time.Second, "member sees center reachable", func() bool {
@@ -656,6 +656,22 @@ func TestMemberVoiceFallbackWhenCenterVoiceUnavailable(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK || !hasRunningVoiceExtension(b, "extensions") {
 			t.Errorf("GET /api/v1/extensions = %d %s, want running local voice supplemented", resp.StatusCode, b)
+		}
+
+		signed, _, err := center.h.signURLForPrincipal(principal{ID: centerID, Role: roleFull, registeredDevice: true},
+			requestClient{Platform: "web", ClientProtocol: 2, MinHubProtocol: 1}, "/api/v1/extensions/voice/info", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ = http.NewRequest(http.MethodGet, memberPub.URL+signed, nil)
+		req.Header.Set("X-Persona-Min-Hub-Protocol", "99")
+		resp, err = h2.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != signedNoStoreHeader {
+			t.Fatalf("signed voice fallback: %d, %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
 		}
 
 		// Both memberTok and never-before-seen centerTok fall back to member's local voice.

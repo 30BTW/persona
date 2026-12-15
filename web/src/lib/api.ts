@@ -11,7 +11,7 @@ import type { Item } from "./types";
 import { clearFeedCache } from "./feed-cache";
 import { credentialEpoch, renewCredentialEpoch } from "./credential-epoch";
 import { clientInstance } from "./device-id";
-import { CLIENT_FEATURES, CLIENT_HEADERS, CLIENT_PLATFORM, CLIENT_PROTOCOL, CLIENT_PROTOCOL_HEADER, CLIENT_VERSION, MIN_HUB_PROTOCOL, MIN_HUB_PROTOCOL_HEADER, READ_TIMEOUT_MS } from "./early-contract";
+import { CLIENT_FEATURES, CLIENT_HEADERS, READ_TIMEOUT_MS, setClientHeaders } from "./early-contract";
 import { thumbEpoch } from "./thumb-epoch";
 
 export { CLIENT_FEATURES, CLIENT_PLATFORM, CLIENT_PROTOCOL, CLIENT_VERSION, MIN_HUB_PROTOCOL, READ_TIMEOUT_MS } from "./early-contract";
@@ -362,11 +362,9 @@ function buildHeaders(path: string, init: ApiOptions): Headers {
   headers.set("Authorization", `Bearer ${init.token ?? getToken()}`);
   // the hub writes its error and status text in the interface language (docs/protocol/i18n.md "Protocol")
   if (!headers.has("Accept-Language")) headers.set("Accept-Language", currentLanguage());
-  CLIENT_HEADERS.forEach(name => headers.set(name, `${CLIENT_PLATFORM}/${CLIENT_VERSION}`));
+  setClientHeaders(headers);
   // Match client_hello.instance so approval_mirrors cannot be borrowed from another tab.
   headers.set(CLIENT_HEADERS[0] + "-Instance", clientInstance);
-  headers.set(CLIENT_PROTOCOL_HEADER, String(CLIENT_PROTOCOL));
-  headers.set(MIN_HUB_PROTOCOL_HEADER, String(MIN_HUB_PROTOCOL));
   if (!headers.has("X-Persona-Features")) headers.set("X-Persona-Features", CLIENT_FEATURES.join(","));
   const op = OP_HEADERS.map(name => headers.get(name)).find(Boolean);
   if (op) OP_HEADERS.forEach(name => headers.set(name, op));

@@ -79,6 +79,7 @@ const (
 
 // principal is who a request comes from. Only the master token has an empty ID.
 type principal struct {
+	signed      *signedClient // only for a verified single-resource URL
 	ID          string
 	Name        string
 	Role        string

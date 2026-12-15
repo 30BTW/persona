@@ -1,5 +1,6 @@
 // The review-share list request and its error type: all the first screen needs (review-unread.ts's badge poll).
 // The rest of the review client (review-client.ts) loads with the review screens.
+import { CLIENT_HTTP_HEADERS } from "../lib/early-contract";
 import { getToken } from "../lib/api";
 import { BASE } from "../lib/base";
 import { currentLanguage } from "../i18n";
@@ -17,6 +18,7 @@ export async function requestReviewAPI<T>(path: string, method = "GET", body?: u
     method,
     cache: "no-store",
     headers: {
+      ...CLIENT_HTTP_HEADERS,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       "Accept-Language": currentLanguage(),
       Accept: "application/json",

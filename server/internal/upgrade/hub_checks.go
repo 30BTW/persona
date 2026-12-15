@@ -281,11 +281,13 @@ func ClientCompatible() ClientCompatibility { return ClientCompatibility{"compat
 func ClientTooOld() ClientCompatibility     { return ClientCompatibility{"app_too_old"} }
 func HubTooOld() ClientCompatibility        { return ClientCompatibility{"hub_too_old"} }
 
-func (p HubPolicy) CheckClient(hubProtocol, build, clientProtocol, minHubProtocol int) ClientCompatibility {
+func (p HubPolicy) CheckClient(hubProtocol, build, clientProtocol, minHubProtocol int, applyAppBuildFloor bool) ClientCompatibility {
 	floors := p.rules.Client
 	switch {
-	case floors.MinClientProtocol > 0 && clientProtocol < floors.MinClientProtocol,
-		floors.MinAppBuild > 0 && build < floors.MinAppBuild:
+	// Web skips only the native build comparison. Either floor requires both declarations.
+	case (floors.MinClientProtocol > 0 || floors.MinAppBuild > 0) && (clientProtocol <= 0 || minHubProtocol <= 0),
+		floors.MinClientProtocol > 0 && clientProtocol < floors.MinClientProtocol,
+		applyAppBuildFloor && floors.MinAppBuild > 0 && build < floors.MinAppBuild:
 		return ClientTooOld()
 	case hubProtocol < minHubProtocol:
 		return HubTooOld()
@@ -317,7 +319,7 @@ func DecideHubUpgrade(checks []proto.HubUpgradeCheck, attempt *proto.HubUpgradeA
 func (p HubPolicy) checkClients(s hubSnapshotWire) []proto.HubUpgradeCheck {
 	var initiating, active, offline bool
 	for _, client := range s.Clients {
-		if p.CheckClient(s.Protocol, client.Build, client.Protocol, client.MinHubProtocol) == ClientCompatible() {
+		if p.CheckClient(s.Protocol, client.Build, client.Protocol, client.MinHubProtocol, true) == ClientCompatible() {
 			continue
 		}
 		switch {

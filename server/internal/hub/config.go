@@ -536,7 +536,7 @@ func (c *Config) requestPairCodeWithLang(ctx context.Context, reqBody map[string
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header = managerconf.CLIHubHeaders(req.URL.Path, c.Token)
 	req.Header.Set("Accept-Language", string(l))
 	transport := &http.Transport{Proxy: nil, DialContext: managerconf.CLIDial}
 	defer transport.CloseIdleConnections()

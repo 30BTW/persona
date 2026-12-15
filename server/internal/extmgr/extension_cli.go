@@ -912,7 +912,7 @@ func (c *extensionClient) call(ctx context.Context, method, path string, body, o
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.cfg.Token)
+	req.Header = managerconf.CLIHubHeaders(req.URL.Path, c.cfg.Token)
 	req.Header.Set("Content-Type", "application/json")
 	// The hub's text (errors, permission lines, statuses it words) comes in the terminal's language, not the user
 	// language an app last set (#5520).

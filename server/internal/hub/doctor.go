@@ -421,7 +421,7 @@ func doctorLoopback(cfg *Config, port string) func(ctx context.Context, path str
 				err = reqErr
 				continue
 			}
-			req.Header.Set("Authorization", "Bearer "+cfg.Token)
+			req.Header = managerconf.CLIHubHeaders(req.URL.Path, cfg.Token)
 			if resp, err = client.Do(req); err == nil {
 				return resp, nil
 			}

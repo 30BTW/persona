@@ -52,9 +52,9 @@ func TestUpgradeClientInventory(t *testing.T) {
 	old := now.Add(-60 * 24 * time.Hour)
 	apps := map[string]assistantwire.ClientApp{
 		"online":    {Platform: "ios", Version: "0.8", ClientProtocol: 2, SeenAt: past},
-		"refreshed": {Platform: "android", Version: "0.8", ClientProtocol: 1, SeenAt: old},
-		"offline":   {Platform: "macos", Version: "1.1", Build: "7", ClientProtocol: 1, SeenAt: past},
-		"old":       {Platform: "android", Version: "0.9", ClientProtocol: 1, SeenAt: old},
+		"refreshed": {Platform: "android", Version: "0.8", ClientProtocol: 1, MinHubProtocol: 1, SeenAt: old},
+		"offline":   {Platform: "macos", Version: "1.1", Build: "7", ClientProtocol: 1, MinHubProtocol: 1, SeenAt: past},
+		"old":       {Platform: "android", Version: "0.9", ClientProtocol: 1, MinHubProtocol: 1, SeenAt: old},
 		"history":   {Platform: "ios", Version: "1.0", MinHubProtocol: proto.Protocol + 1, SeenAt: old.Add(-time.Hour)},
 		"stale":     {Platform: "android", SeenAt: now.Add(-clientAppsMaxAge - time.Hour)},
 		"revoked":   {Platform: "ios", SeenAt: now},
@@ -77,14 +77,14 @@ func TestUpgradeClientInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, meta := range map[string]clientMeta{
-		"online":    {Platform: "ios-app", Version: "1.2+12", ClientProtocol: 1},
-		"refreshed": {Platform: "android", Version: "2.0", ClientProtocol: 2},
+		"online":    {Platform: "ios-app", Version: "1.2+12", ClientProtocol: 1, MinHubProtocol: 1},
+		"refreshed": {Platform: "android", Version: "2.0", ClientProtocol: 2, MinHubProtocol: 1},
 		"revoked":   {Platform: "ios", Version: "1.0"},
 		"web":       {Platform: "web", Version: "1.0"},
 	} {
 		addTestClient(server, &client{device: id, role: roleFull, meta: meta})
 	}
-	addTestClient(server, &client{device: "online", role: roleFull, meta: clientMeta{Platform: "ios-app", Version: "1.2+12", ClientProtocol: 1}})
+	addTestClient(server, &client{device: "online", role: roleFull, meta: clientMeta{Platform: "ios-app", Version: "1.2+12", ClientProtocol: 1, MinHubProtocol: 1}})
 	manifest := &update.Manifest{Protocol: proto.Protocol, MinClientProtocol: 2}
 	candidate := &update.Published{Manifest: manifest}
 	result := server.upd.candidatePreflight(t.Context(), candidate, "")

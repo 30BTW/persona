@@ -307,26 +307,39 @@ func TestHubUpgradeDecision(t *testing.T) {
 }
 
 func TestCheckClientCompatibility(t *testing.T) {
-	var noFloors upgrade.HubPolicy
-	if noFloors.CheckClient(1, 0, 0, 0) != upgrade.ClientCompatible() || noFloors.CheckClient(1, 0, 0, 2) != upgrade.HubTooOld() {
-		t.Fatal("disabled client floors must not reject a legacy app or hide its Hub requirement")
-	}
-	policy := noFloors.WithClientFloors(10, 2)
+	compatible, old, hub := upgrade.ClientCompatible(), upgrade.ClientTooOld(), upgrade.HubTooOld()
 	for _, test := range []struct {
 		name                    string
-		build, protocol, minHub int
+		minProtocol, minBuild   int
+		protocol, minHub, build int
+		web                     bool
 		want                    upgrade.ClientCompatibility
 	}{
-		{"matching floors", 10, 2, 1, upgrade.ClientCompatible()},
-		{"newer client", 11, 3, 1, upgrade.ClientCompatible()},
-		{"missing protocol", 10, 0, 1, upgrade.ClientTooOld()},
-		{"old protocol", 10, 1, 1, upgrade.ClientTooOld()},
-		{"missing build", 0, 2, 1, upgrade.ClientTooOld()},
-		{"old build", 9, 2, 1, upgrade.ClientTooOld()},
-		{"old Hub", 10, 2, 2, upgrade.HubTooOld()},
-		{"both too old", 9, 1, 2, upgrade.ClientTooOld()},
+		{"legacy", 0, 0, 0, 0, 0, false, compatible},
+		{"legacy partial", 0, 0, 2, 0, 0, false, compatible},
+		{"legacy needs newer Hub", 0, 0, 0, 2, 0, false, hub},
+		{"first protocol", 1, 0, 1, 1, 0, false, compatible},
+		{"missing Hub requirement", 2, 0, 2, 0, 0, false, old},
+		{"invalid Hub requirement", 2, 0, 2, -1, 0, false, old},
+		{"missing protocol", 0, 10, 0, 1, 10, false, old},
+		{"invalid protocol", 0, 10, -1, 2, 10, false, old},
+		{"old protocol", 2, 10, 1, 1, 10, false, old},
+		{"matching floors", 2, 10, 2, 1, 10, false, compatible},
+		{"newer client", 2, 10, 3, 1, 11, false, compatible},
+		{"missing build", 2, 10, 2, 1, 0, false, old},
+		{"old build", 0, 10, 2, 1, 9, false, old},
+		{"old Hub", 2, 10, 2, 2, 10, false, hub},
+		{"build precedes Hub", 2, 10, 2, 2, 9, false, old},
+		{"CLI", 2, 0, 2, 1, 0, false, compatible},
+		{"future floor", 3, 0, 2, 2, 0, false, old},
+		{"web without build", 0, 10, 2, 1, 0, true, compatible},
+		{"web partial", 0, 10, 2, 0, 0, true, old},
+		{"web missing protocol", 0, 10, 0, 1, 0, true, old},
+		{"web old protocol", 2, 10, 1, 1, 0, true, old},
+		{"web old Hub", 2, 10, 2, 2, 0, true, hub},
 	} {
-		if got := policy.CheckClient(1, test.build, test.protocol, test.minHub); got != test.want {
+		policy := upgrade.HubPolicy{}.WithClientFloors(test.minBuild, test.minProtocol)
+		if got := policy.CheckClient(1, test.build, test.protocol, test.minHub, !test.web); got != test.want {
 			t.Errorf("%s: got %v, want %v", test.name, got, test.want)
 		}
 	}

@@ -418,7 +418,7 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 		if public && h.refuseBlockedSource(w, r, cred, ext) {
 			return
 		}
-		tok := requestToken(r)
+		tok, _, _ := httpauth.Credential(r)
 		accepted := func(p principal) {
 			h.cachePeerAuth(tok, p)
 			h.devtok.vouched.add(cred, time.Now(), p.ExpiresAt)

@@ -174,9 +174,14 @@ def files_changed(before, after):
     return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
 
 
+def hub_headers(token):
+    return {"Authorization": f"Bearer {token}", "X-Persona-Client": "core-smoke/1",
+            "X-Persona-Client-Protocol": "2", "X-Persona-Min-Hub-Protocol": "1"} if token else {}
+
+
 def http_raw(url, token=None):
     """http for a body that is not text: (status, headers, bytes)."""
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
+    req = urllib.request.Request(url, headers=hub_headers(token))
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status, resp.headers, resp.read()
@@ -186,9 +191,7 @@ def http_raw(url, token=None):
 
 def http_method(method, url, token=None, body=None):
     data = json.dumps(body).encode() if body is not None else None
-    headers = {}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    headers = hub_headers(token)
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
@@ -387,7 +390,7 @@ def postgres(name):
 
 
 def http(url, token=None):
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
+    req = urllib.request.Request(url, headers=hub_headers(token))
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status, resp.read().decode()

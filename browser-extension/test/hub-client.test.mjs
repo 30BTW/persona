@@ -31,6 +31,8 @@ test("annotation destinations use Hub directions, pins, machine names and activi
   const routine = row("routine", "01", { assistant: true, state: "unread" });
   const fetchFn = async (url, options) => {
     assert.equal(options.method, "GET");
+    assert.equal(options.headers["X-Persona-Client-Protocol"], "2");
+    assert.equal(options.headers["X-Persona-Min-Hub-Protocol"], "1");
     assert.equal(options.headers.Authorization, "Bearer fixture-token");
     const path = new URL(url).pathname;
     if (path === "/api/v1/assistant") return jsonResponse({
@@ -184,6 +186,10 @@ test("sendToMainConversation sends to existing main session with UUID idempotenc
   assert.equal(res.machineId, "box-main");
   assert.equal(res.sessionId, "sess-main");
   assert.equal(calls.length, 2);
+  for (const { headers } of calls) {
+    assert.equal(headers["X-Persona-Client-Protocol"], "2");
+    assert.equal(headers["X-Persona-Min-Hub-Protocol"], "1");
+  }
   assert.equal(calls[0].headers.Authorization, "Bearer web-tok");
   // The hub requires X-Persona-Op-Id to be a bare UUID (deployment real-hub 400 regression).
   assert.equal(calls[1].headers["X-Persona-Op-Id"], uuid);

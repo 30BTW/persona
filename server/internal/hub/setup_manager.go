@@ -426,7 +426,7 @@ func (e *setupEnv) builtinStatus(ctx context.Context, cfg *Config) (managerInfo,
 	if err != nil {
 		return managerInfo{}, false
 	}
-	req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	req.Header = managerconf.CLIHubHeaders(req.URL.Path, cfg.Token)
 	resp, err := client.Do(req)
 	if err != nil {
 		return managerInfo{}, false

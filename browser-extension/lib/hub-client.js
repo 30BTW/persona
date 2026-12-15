@@ -154,10 +154,7 @@ export async function revokeDeviceCredential(hubUrl, token, deviceId, { fetchFn 
   try {
     await fetchJson(`${base}/api/v1/auth/tokens/${encodeURIComponent(deviceId)}`, {
       method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "X-Persona-Client": EXTENSION_CLIENT_HEADER,
-      },
+      headers: deviceHeaders(token),
       fetchFn,
       timeoutMs,
     });
@@ -193,10 +190,19 @@ export function resolveOpId(clientMsgId, randomUuidFn = () => globalThis.crypto.
   return randomUuidFn();
 }
 
+function deviceHeaders(token) {
+  return {
+    Authorization: `Bearer ${token}`,
+    "X-Persona-Client": EXTENSION_CLIENT_HEADER,
+    "X-Persona-Client-Protocol": "2",
+    "X-Persona-Min-Hub-Protocol": "1",
+  };
+}
+
 function deliveryAuth(hubUrl, token) {
   const base = normalizeHubUrl(hubUrl);
   if (!base || !token) throw new HubRequestError("Not signed in", { status: 401, needsAuth: true });
-  return { base, headers: { Authorization: `Bearer ${token}`, "X-Persona-Client": EXTENSION_CLIENT_HEADER } };
+  return { base, headers: deviceHeaders(token) };
 }
 
 function isRouteId(id) {

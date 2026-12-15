@@ -20,6 +20,20 @@ from test_node_artifacts import release
 
 
 class PublisherSetupTests(unittest.TestCase):
+    def test_promotion_declares_protocol_without_assuming_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory, patch('urllib.request.urlopen') as open_url:
+            root = Path(directory)
+            (root / 'hub.json').write_text(json.dumps({'token': 'fixture'}))
+            open_url.return_value.__enter__.return_value.read.return_value = b'{}'
+            for path, method in [('hub/update/check', 'POST'), ('hub/update/settings', 'PUT')]:
+                promoter.api(root, path, method, {})
+                req = open_url.call_args.args[0]
+                self.assertEqual(req.get_header('X-persona-client-protocol'), '2')
+                self.assertEqual(req.get_header('X-persona-min-hub-protocol'), '1')
+                self.assertEqual(json.loads(req.data), {})
+            promoter.api(root, 'health')
+            self.assertFalse(open_url.call_args.args[0].has_header('X-persona-client-protocol'))
+
     def test_item_custom_labels_and_builtin_ids(self):
         fields = [{'id': 'random-host', 'label': 'host', 'value': 'example.invalid'},
                   {'id': 'random-port', 'label': 'port', 'value': '2222'},
