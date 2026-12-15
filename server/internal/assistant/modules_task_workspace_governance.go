@@ -23,10 +23,8 @@ func (p briefTodoPort) WorkspaceGovernance() modapi.WorkspaceGovernancePort {
 	return workspaceGovernancePort{s: p.s}
 }
 
-func (p workspaceGovernancePort) CheckTarget(w http.ResponseWriter, r *http.Request) bool {
-	return p.s.settingsTarget(w, r, r.Method != http.MethodGet && r.Method != http.MethodHead)
-}
-
+// WriteError keeps the batch limit in decision errors and the task-not-found code
+// on trace reads. The topology fallback would treat both as internal errors.
 func (p workspaceGovernancePort) WriteError(w http.ResponseWriter, err error) {
 	var badReorganization reorganizeBadRequestError
 	switch {

@@ -148,7 +148,7 @@ type progressStartResponse struct {
 // progressRoute starts a progress run. A request for another manager, or one that names none, is refused before
 // anything else (target, 403 / 400), as on every other workspace route; only then does an unavailable progress answer
 // 503.
-func progressRoute(p modapi.OwnerWordsProgressPort, target workspaceHTTPPort, logf func(string, ...any)) http.HandlerFunc {
+func progressRoute(p modapi.OwnerWordsProgressPort, target workspaceTarget, logf func(string, ...any)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if target != nil && !target.CheckTarget(w, r) {
 			return
@@ -174,7 +174,7 @@ func progressRoute(p modapi.OwnerWordsProgressPort, target workspaceHTTPPort, lo
 // route answers 503 and there is no job and no tool. target is the workspace's own check of the manager a request names
 // (CheckTarget), which the route runs first, as the workspace's other routes do; nil only in a host without the
 // workspace's to-dos.
-func registerProgress(h modapi.Host, words modapi.OwnerUtterancePort, target workspaceHTTPPort) error {
+func registerProgress(h modapi.Host, words modapi.OwnerUtterancePort, target workspaceTarget) error {
 	if err := h.AddSetting(progressAwaySetting(h.Prompts())); err != nil {
 		return err
 	}

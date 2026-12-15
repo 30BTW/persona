@@ -22,10 +22,8 @@ func (p briefTodoPort) WorkspaceOrchestration() modapi.WorkspaceOrchestrationPor
 	return workspaceOrchestrationPort{s: p.s}
 }
 
-func (p workspaceOrchestrationPort) CheckTarget(w http.ResponseWriter, r *http.Request) bool {
-	return p.s.settingsTarget(w, r, r.Method != http.MethodGet && r.Method != http.MethodHead)
-}
-
+// WriteError reports a missing parent on PUT as a bad request. The hierarchy
+// route reserves an empty parent for DELETE, which detaches the task.
 func (p workspaceOrchestrationPort) WriteError(w http.ResponseWriter, err error) {
 	var badReorganization reorganizeBadRequestError
 	switch {
