@@ -349,8 +349,8 @@ class TaskDecisionAnswersTest {
 
         fun questionOverflows(): Boolean {
             val layouts = mutableListOf<TextLayoutResult>()
-            rule.onNodeWithTag("decision-question").fetchSemanticsNode()
-                .config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            assertTrue(rule.onNodeWithTag("decision-question").fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult].action!!(layouts))
             return layouts.single().hasVisualOverflow
         }
 

@@ -131,7 +131,8 @@ internal fun attachmentName(context: Context, uri: Uri): String =
  */
 fun selectAttachment(context: Context, uri: Uri, image: Boolean, video: Boolean = false): ComposerAttachment {
     val resolver = context.contentResolver
-    runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    // Best effort: a grant that cannot be persisted throws here; attachmentReadable below finds it missing.
+    val _ = runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     val name = runCatching { attachmentName(context, uri) }.getOrDefault(context.getString(R.string.chat_attach_default_name))
     val size = runCatching {
         resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {

@@ -996,9 +996,9 @@ dependencies {
 ```
 
 The Android modules already compile a dropped must-use result as an error
-(`android/build-logic/convention/src/main/kotlin/persona/buildlogic/ReturnValues.kt`; the few modules its warning-level
-list names keep a warning until their last such lines change), so a feature that drops a domain module's answer does
-not compile. `kotlin-build-flags` fails if that file loses `-Xreturn-value-checker=check` or
+(`android/build-logic/convention/src/main/kotlin/persona/buildlogic/ReturnValues.kt`; its warning-level list names
+no module since #13128, and none may join it), so a feature that drops a domain module's answer does not compile.
+`kotlin-build-flags` fails if that file loses `-Xreturn-value-checker=check` or
 `-Xwarning-level=RETURN_VALUE_NOT_USED:error`, if a convention stops applying it, or if its warning-level list names a
 domain module.
 
