@@ -965,7 +965,7 @@ class CoreUIGovernanceTests(CommandCase):
             "android/spacepro/src/main/kotlin/Panel.kt": 'Switch(checked, onCheckedChange = setMode)',
             "web/src/views/extensions/New.tsx": 'export const More = () => <FeatureBadge />',
             "web/src/views/chat/Extra.tsx": 'export const Extra = () => <button onClick={run} />',
-            "web/src/views/chat/UnregisteredToggle.tsx": (ROOT / "web/src/views/chat/FollowUpModeToggle.tsx").read_text(),
+            "web/src/views/chat/UnregisteredToggle.tsx": (ROOT / "web/src/views/chat/FollowUpModeToggle.tsx").read_text(encoding="utf-8"),
             "web/src/views/chat/Tools.tsx": 'import {Panel} from "../settings/Panel"; const View = () => <Panel />',
             "web/src/views/chat/Side.tsx": 'import {Panel} from "../../modules/voice/Panel"; const View = () => <Panel />',
         }
@@ -1002,14 +1002,57 @@ class CoreUIGovernanceTests(CommandCase):
             self.write(path, "<FeatureButton />")
         self.write("apple/PersonaTests/Test.swift", 'Button(action: inspect) {}')
         self.write("android/module/voice/src/main/kotlin/Controls.kt", 'IconButton(onClick = inspect) {}')
+        self.write("integrations/guacamole-rdp/viewer/index.html", '<button id="viewer">View</button>')
         self.commit("Keep module and settings internals private to their owners")
         self.assertEqual(self.ui()[0], 0)
 
+    def test_extension_popup_and_manifest_entry_changes(self):
+        popup = "browser-extension/popup.html"
+        manifest = "browser-extension/manifest.json"
+        catalog = slots.local()
+        files = {path: (ROOT / path).read_text(encoding="utf-8") for path in (popup, manifest)}
+        controls = discovery.system_entries(popup, files[popup])
+        self.assertLessEqual(catalog.roles[popup]["bindings"], {key[0] for _, key, _ in controls})
+        data = json.loads(files[manifest])
+        self.assertLessEqual(set.union(*catalog.roles[manifest].values()), set(data))
+
+        def seed():
+            for path, source in files.items():
+                self.write(path, source)
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        data["commands"]["inspect"] = {"description": "Inspect"}
+        self.write(manifest, json.dumps(data))
+        self.write(popup, files[popup] + '<input type="checkbox" id="export">')
+        self.commit("Add an extension switch and a command")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("inspect", error)
+        self.assertIn("export", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_core_mounts_of_optional_modules_count(self):
+        modules = sorted(p.name for p in (ROOT / "web/src/modules").iterdir() if p.is_dir())
+        imports, mounts = [], []
+        for index, name in enumerate(modules):
+            self.write(f"web/src/modules/{name}/Panel.tsx", "export const Panel = () => <FeatureButton />")
+            imports.append(f'import {{ Panel as Extra{index} }} from "../../modules/{name}/Panel";')
+            mounts.append(f"<Extra{index} />")
+        path = "web/src/views/extensions/ExtensionSlots.tsx"
+        self.write(path, "\n".join(imports) + "function ExtensionNavPage() { return <>" + "".join(mounts) + "</> }")
+        self.commit("Expose optional module panels on the Core extension host")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("web/navigation/react/containers/ExtensionNavPage", error)
+        for index in range(len(modules)):
+            self.assertIn(f"external Extra{index}.", error)
+
     def test_candidate_only_native_slot_is_checked_on_its_first_merge(self):
         path = "apple/Persona/Voice/Toolbar.swift"
-        data = json.loads((ROOT / slots.PATH).read_text())
-        data["slots"] = [dict(client="watchos", surface="share", adapter="swift",
-                              binding={path: {"builders": ["shareMenu"]}})]
+        data = json.loads((ROOT / slots.PATH).read_text(encoding="utf-8"))
+        data["slots"].append(dict(client="watchos", surface="share", adapter="swift",
+                                  binding={path: {"builders": ["shareMenu"]}}))
         self.write(slots.PATH, json.dumps(data))
         self.write(path, "func shareMenu() { Button(action: share) {} }")
         self.commit("Register and mount a shared action from an optional module")
@@ -1022,8 +1065,9 @@ class CoreUIGovernanceTests(CommandCase):
         self.on_main(self.seed_header)
         self.git("merge", "-q", "main")
         path = "web/src/modules/voice/Tools.tsx"
-        data = json.loads((ROOT / slots.PATH).read_text())
-        data["web"]["builders"]["arrays"][path] = {"tools": "rows"}
+        data = json.loads((ROOT / slots.PATH).read_text(encoding="utf-8"))
+        header = next(row["binding"] for row in data["slots"] if "container" in row["binding"])
+        header["builders"]["arrays"][path] = {"tools": "rows"}
         self.write(slots.PATH, json.dumps(data))
         self.write(path, 'function tools() { const rows = [{key:"extra", onSelect: launch}]; return rows; }')
         self.commit("Add a new public action builder and register it together")

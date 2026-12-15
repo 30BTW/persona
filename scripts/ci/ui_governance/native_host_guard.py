@@ -109,6 +109,8 @@ class Source:
         while index < len(self.words):
             if self.words[index] == '{':
                 return index
+            if self.words[index:index + 3] == ['=', 'buildList', '{']:
+                return index + 2
             if self.words[index] in ('=', ';', '}', 'func', 'var', 'fun'):
                 return None
             index = self.ends.get(index, index) + 1
@@ -167,11 +169,13 @@ def task_toolbar(source, start, scope):
 def regions(path, source, builders):
     """Only declarations and actual action slots, never the body of a chat screen."""
     words = source.words
+    language = path.rsplit('.', 1)[-1]
     slot_owners = {name.partition('.')[0] for name in builders if '.' in name}
     for index, word in enumerate(words[:-1]):
         previous = words[index - 1] if index else ''
-        if word in builders and (previous in ('struct', 'enum', 'func', 'fun', 'var', 'get') or
-                                 path.endswith('.ets') and previous != '.' and words[index + 1] == '('):
+        if word in builders and (previous in ('struct', 'enum', 'func', 'fun', 'var', 'get', 'function') or
+                                 previous == '.' and index >= 3 and words[index - 3] == 'fun' or
+                                 language == 'ets' and previous != '.' and words[index + 1] == '('):
             if word == 'navigationItems':
                 start = words.index('listOf', index) + 1
             else:
@@ -182,12 +186,12 @@ def regions(path, source, builders):
                 yield from task_toolbar(source, start, word)
             else:
                 yield start + 1, source.ends[start], word
-        if path.endswith('.swift') and ('toolbar' in builders and word in ('ToolbarItem', 'ToolbarItemGroup', 'toolbar')
+        if language == 'swift' and ('toolbar' in builders and word in ('ToolbarItem', 'ToolbarItemGroup', 'toolbar')
                                         or word == 'pageToolbar' and word in builders):
             start = source.after(index + 1, '(')
             if words[start:start + 1] == ['{']:
                 yield index, source.ends[start] + 1, 'pageToolbar' if word == 'pageToolbar' else 'toolbar'
-        if not path.endswith('.kt'):
+        if language != 'kt':
             continue
         if 'optional' in builders and words[index:index + 4] == ['optional', '=', 'buildMap', '{']:
             yield index + 4, source.ends[index + 3], 'optional'
@@ -219,12 +223,13 @@ def control(source, index):
     fields = source.fields(start) if after != start else {}
     if words[start:start + 2] == ['(', '{']:
         fields.update(source.fields(start + 1))
-    name = identity(fields.get('identity') or fields.get('id') or fields.get('value') or [])
+    name = identity(fields.get('identity') or fields.get('id') or fields.get('value') or fields.get('navKey') or [])
     target = (fields.get('onClick') or fields.get('action') or fields.get('onCheckedChange') or
-              fields.get('isOn') or fields.get('destination') or fields.get('intent') or [])
-    if not target and words[index] in ('Button', 'onTapGesture', 'clickable') and words[after:after + 1] == ['{']:
+              fields.get('isOn') or fields.get('destination') or fields.get('intent') or fields.get('onToggle') or [])
+    if not target and words[index] in ('Button', 'MenuRow', 'onTapGesture', 'clickable') and words[after:after + 1] == ['{']:
         target = words[after + 1:source.ends[after]]
-    if words[index] in ('NavItem', 'JIconButton', 'IconButton', 'onClick') and after != start:
+    if words[index] in ('NavItem', 'JIconButton', 'IconButton', 'onClick', 'clickable', 'widgetURL',
+                        'setContentIntent', 'startActivityAndCollapse', 'addAction') and after != start:
         args = [words[left:right] for left, right in source.arguments(start)]
         if words[index] == 'NavItem':
             name = ''.join(args[0])
@@ -263,12 +268,22 @@ FILTERED = {'collectChatActions', 'buildWave40ChatActions'}
 COLLECTIONS = FILTERED | {'menus', 'destinationMenuItems', 'pinnedChatActions', 'placedChatMenuActions',
                           'pinnedConversationActions', 'overflowConversationActions', 'guardConversationLayoutActions'}
 
+# These wrappers are meaningful inside a declared host. Keep searching their content for nested controls.
+POSITIONAL_ACTIONS = {'hoverDeckPill': (2, 3), 'shortcut': (1, 4), 'setOnClickPendingIntent': (0, 1),
+                      'CapsuleControl': (1, 2)}
+HOST_CONTROLS = {'MenuRow', 'SidebarPageEntry', 'SidebarPageRow', 'SidebarMoreToggleRow', 'JMenu',
+                 'selectable', 'AssistPickerChip', 'startActivityAndCollapse', 'setContentIntent', 'addAction'}
+
 
 def actions(path, source, start, end, scope, binding=''):
     words = source.words
     index = start
     while index < end:
         word = words[index]
+        if word == '{' and path.endswith('.ts'):
+            fields = source.fields(index)
+            if 'shortcutId' in fields:
+                yield scope, 'shortcut', identity(fields['shortcutId']), identity(fields.get('visible') or fields.get('dest', []))
         if word == '{' and scope in COLLECTIONS:
             fields = source.fields(index)
             if 'action' in fields and fields.keys() & {'identity', 'title', 'value'}:
@@ -341,11 +356,25 @@ def actions(path, source, start, end, scope, binding=''):
             yield scope, word, name, name
             index = source.ends[index + 1] + 1
             continue
+        elif scope == 'ChatPageTopBar' and word in ('ChatHeader', 'ChatSlimHeader'):
+            for prop, value in source.fields(index + 1).items():
+                if prop.startswith('on') and not discovery.atomic(prop):
+                    yield scope, word, prop, operation(value)
+        elif word in POSITIONAL_ACTIONS and words[index + 1] == '(':
+            # Match the ID and dispatch, never the title, icon or other presentation arguments.
+            args = [words[left:right] for left, right in source.arguments(index + 1)]
+            key, target = POSITIONAL_ACTIONS[word]
+            if len(args) > max(key, target):
+                yield scope, word, identity(args[key]), operation(args[target])
         elif word in CONTROLS:
             index, name = control(source, index)
             if name is not None:
                 yield scope, word, name, binding
             continue
+        elif word in HOST_CONTROLS or extra_control(word):
+            _, name = control(source, index)
+            if name is not None:
+                yield scope, word, name, binding
         index += 1
 
 
@@ -431,6 +460,11 @@ EXTRA_CONTROLS = {'Link', 'Toggle', 'Switch', 'Badge', 'Picker', 'SegmentedButto
                   'NSMenuItem', 'clickable', 'onTapGesture', 'widgetURL', 'ActionButton', 'FilterChip'}
 
 
+def extra_control(word):
+    return word in EXTRA_CONTROLS or re.fullmatch(
+        r'[A-Z]\w*(?:Button|Toggle|Shortcut|MenuItem|Badge|Widget|LiveActivity|Control|Complication)', word)
+
+
 def page_actions(source, covered):
     """Continue through the rest of a registered file. Exact slots own controls they already inspected."""
     w = source.words
@@ -449,7 +483,7 @@ def page_actions(source, covered):
         if word in CONTROLS:
             if i in covered:
                 continue
-        elif word not in EXTRA_CONTROLS and not re.fullmatch(r'[A-Z]\w*(?:Button|Toggle|Shortcut|MenuItem|Badge|Widget|LiveActivity|Control)', word):
+        elif not extra_control(word):
             continue
         _, name = control(source, i)
         if name is not None:
@@ -461,10 +495,10 @@ def snapshot(files, catalog, parse, discover):
     hidden = set()
     offered = set()
     builders = catalog.builders
+    consumers = {client: catalog.consumers(client) | {path} for client, path in catalog.placements.items()}
     paths = (catalog.native_paths | discover).intersection(files)
     for path in sorted(paths, key=lambda path: (path not in catalog.placements.values(), path)):
-        platform = next((client for client, placement in catalog.placements.items()
-                         if path == placement or path in catalog.consumers(client)), None)
+        platform = next((client for client, hosts in consumers.items() if path in hosts), None)
         try:
             source = parse(files[path], path.rsplit('.', 1)[1])
             if path in catalog.placements.values():

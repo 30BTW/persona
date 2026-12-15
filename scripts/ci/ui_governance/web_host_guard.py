@@ -403,8 +403,10 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None):
                 kind = "control " + local
             owner, mount = extracted.get(path, (path, {}))
             condition = " && ".join(filter(None, [mount.get("condition"), item["condition"]]))
-            label = " ".join(filter(None, (kind, item["id"], target, item["position"])))
-            surface = catalog.location(path, item["owner"]) or "Core UI in " + owner
+            position = item["position"] or mount.get("position")
+            label = " ".join(filter(None, (kind, item["id"], target, position)))
+            surface = (catalog.location(path, item["owner"]) or catalog.location(owner, mount.get("owner"))
+                       or "Core UI in " + owner)
             entries.append(Entry(surface, label, bool(condition), path, item["line"], condition=condition))
     return entries, filters
 

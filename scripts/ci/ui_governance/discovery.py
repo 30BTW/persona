@@ -69,6 +69,7 @@ class Markup(HTMLParser):
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
         if (tag in {"button", "a", "option", "switch", "imagebutton", "togglebutton", "shortcut"}
+                or tag == "input" and fields.get("type") in {"button", "checkbox", "radio"}
                 or tag == "item" and "android:id" in fields
                 or fields.get("role") in {"button", "link", "switch", "menuitem"} or "onclick" in fields):
             target = fields.get("onclick") or fields.get("android:onclick") or ""

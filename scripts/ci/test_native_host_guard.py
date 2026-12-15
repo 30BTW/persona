@@ -62,6 +62,38 @@ class NativeHosts(unittest.TestCase):
                 found = {scope for _, _, scope in guard.regions(path, source, scopes)}
                 self.assertLessEqual(scopes, found)
 
+    def test_declared_native_hosts_supply_actions_without_page_discovery(self):
+        sources = {path: read(path) for path in CATALOG.builders}
+        exact = guard.snapshot(sources, CATALOG, guard.Source, set())
+        covered = {path for path, scope, *_ in exact if scope != 'display'}
+        self.assertEqual(set(sources) - covered, set())
+
+    def test_production_bindings_without_page_discovery(self):
+        cases = [
+            (SCREEN, 'onFiles = chrome.onFiles', 'onFiles = null', 'ChatPageTopBar'),
+            (TASKS + 'CoreTasksPanes.kt', 'onClick = onToggle', 'onClick = open', 'TasksSessionPaneToggle'),
+            (ETS + 'components/ShellHoverDeck.ets', "'fold.hover.prev'", "'fold.hover.jump'", 'hoverDeckPill'),
+            ('apple/PersonaWatch/PersonaWatchApp.swift', 'WatchSyncButton().watchCard()',
+             'WatchSyncButton().watchCard(); Button(action: jump) { Text(title) }', 'watchos/'),
+            ('apple/Vision/App/VisionShell.swift', 'Button(action: openNext)', 'Button(action: showAll)', 'visionos/'),
+            ('apple/PersonaWidgets/PersonaControls.swift', 'OpenPersonaAgentsIntent()', 'OpenFilesIntent()', 'apple-widgets/'),
+            ('apple/PersonaLink/App/Sources/PersonaLink/MenuView.swift', 'model.reconnect()', 'model.inspect()', 'persona-link/'),
+            ('android/app/src/main/java/persona/android/assist/AssistOverlaySheet.kt',
+             'onClick = onSelectMainConversation', 'onClick = jump', 'AssistConversationStrip'),
+            ('android/spacepro/src/main/kotlin/persona/spacepro/ui/SpatialQuickSwitcher.kt',
+             'role = Role.Button, onClick = onClick', 'role = Role.Button, onClick = share', 'android-spacepro/'),
+            ('android/platform/shortcuts/src/main/kotlin/persona/platform/shortcuts/ShortcutPublisher.kt',
+             'shortcut(context, ASK,', 'shortcut(context, SEARCH,', 'publishFixed'),
+            (ETS + 'core/HomeShortcuts.ts', "shortcutId: 'quick_search', visible: false",
+             "shortcutId: 'quick_search', visible: true", 'harmonyos/'),
+        ]
+        for path, old, new, expected in cases:
+            with self.subTest(path=path):
+                source = read(path)
+                self.assertIn(old, source)
+                failures = guard.compare({path: source}, {path: source.replace(old, new, 1)}, discover=set())
+                self.assertIn(expected, '\n'.join(failures))
+
     def test_outer_chat_and_assistant_top_bars_and_page_content(self):
         for path in (SCREEN, 'android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt'):
             button = 'IconButton(onClick = onExtra) {} '

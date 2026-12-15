@@ -197,7 +197,7 @@ function discover(source, imports, line, offers) {
   const entries = [], filters = [];
   const lists = /(?:actions?|tools?|buttons?|filters?|options?|tabs?|shortcuts?|menus?|menuItems|commands?|categories|badges?|features?|toolbar|overflow)$/i;
   const component = /(?:Button|Toggle|Switch|Shortcut|MenuItem|Action|Link|Badge|FilterChip|Launcher)$/;
-  function add(node, kind, fields = {}, value = "", local = "") {
+  function add(node, kind, fields = {}, value = "", local = "", supplier = "") {
     const id = key(fields, ["data-ui-placement", "placementId", "id", "key", "value", "command", "role"]);
     const owner = ts.findAncestor(node, p => ts.isFunctionDeclaration(p) || ts.isVariableDeclaration(p));
     const slot = ts.findAncestor(node, p => jsx(p) && /^(?:Menu|Toolbar|header|footer|nav)$/.test(ref(opening(p).tagName)));
@@ -205,7 +205,7 @@ function discover(source, imports, line, offers) {
       (slot ? ref(opening(slot).tagName) : "");
     const guard = ["visible", "hidden", "when", "show"].find(name => fields[name]);
     const condition = [visibility(node), guard && guard + "=" + compact(fields[guard])].filter(Boolean).join(" && ");
-    entries.push({ kind, id: id || value, owner: ref(owner?.name), position, condition,
+    entries.push({ kind, id: id || value, owner: supplier || ref(owner?.name), position, condition,
       target: operation(fields), local, line: line(node) });
   }
   function collection(node) {
@@ -232,6 +232,12 @@ function discover(source, imports, line, offers) {
       }
     } else if (ts.isObjectLiteralExpression(node) && !offers.has(node)) {
       const fields = props(node), list = collection(node);
+      // The extension's three entry switches are read together with unrelated connection data.
+      if (source.fileName === "browser-extension/lib/storage.js" && ts.isReturnStatement(node.parent)) {
+        for (const key of ["showSelectionButton", "annotateEnabled", "inPageHotkeys"]) {
+          if (fields[key]) add(node, "entry preference", { visible: fields[key] }, key);
+        }
+      }
       if (fields.click || fields.onSelect || fields.onClick || fields.onPress ||
           fields.role && /Menu|quit|close|reload|toggleDevTools/.test(ref(fields.role)) ||
           (fields.label || fields.title) && (fields.action || fields.run || fields.href || fields.role) ||
@@ -266,8 +272,15 @@ function discover(source, imports, line, offers) {
       const name = ref(node.expression), arg = ref(node.arguments[0]);
       if (/\.contextMenus\.create$/.test(name) && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0]))
         add(node, "context menu", props(node.arguments[0]));
-      if (name.endsWith(".addEventListener") && arg === "click")
-        add(node, "click", { click: node.arguments[1] }, name);
+      const popup = source.fileName === "browser-extension/popup.js";
+      if (name.endsWith(".addEventListener") && (arg === "click" || popup && arg === "change"))
+        add(node, arg, { click: node.arguments[1] }, name, "", popup ? ref(node.expression.expression) : "");
+      if (source.fileName === "desktop/src/main.ts" && (name === "appMenuTemplate" || name === "installTray")) {
+        const handlers = node.arguments.at(-1);
+        if (handlers && ts.isObjectLiteralExpression(handlers)) {
+          for (const [key, click] of Object.entries(props(handlers))) add(node, "menu binding", { click }, key, "", name);
+        } else add(node, "menu binding", { click: handlers }, name, "", name);
+      }
       if (name.endsWith(".createElement") && /^(button|a|option)$/.test(arg)) add(node, arg);
       if (/\.(?:filter|sort|toSorted)$/.test(name) && /action|menu|toolbar|placement|visible|hidden|pinned/i.test(compact(node)))
         filters.push(name + ":" + node.arguments.map(compact).join(","));
