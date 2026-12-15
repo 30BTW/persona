@@ -133,6 +133,7 @@ func TestAgyContextResourceHistory(t *testing.T) {
 	const label = "Content of persona-context:///snapshot.txt:\n"
 	const context = "<persona-context>Attached context with /compact</persona-context>"
 	for _, tc := range []struct{ name, content, want string }{
+		{"editor snapshot", "<USER_REQUEST>ask@[file]@[/.persona-snapshot]@[/.persona-snapshot (editor contents)]</USER_REQUEST>", "ask@[file]"},
 		{"native first request", "<USER_REQUEST>\n" + label + context + user + "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>clock</ADDITIONAL_METADATA>", user},
 		{"unwrapped resource", label + context + user, user},
 		{"another Persona URI", "Content of persona-context:///other.txt:\r\n" + context + user, user},

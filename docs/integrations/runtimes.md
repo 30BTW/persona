@@ -1030,11 +1030,13 @@ roster to that response. A running worker in `working` or `mentions` wake mode s
 respectively. Stopped and killed workers show as Stopped. The overview shows the worker count and an expandable
 roster. The coordinator and board messages are outside that count.
 
-Assistant context is an ACP embedded text resource (#12435). Antigravity exports it as a
-`Content of persona-context:///snapshot.txt:` line and context XML inside `USER_INPUT.content`. In compaction, agy
-can truncate recent requests to their prefixes in `# User Requests`. Sending ordinary text first lets that prefix
-carry the user's words even when agy cuts off a large snapshot (#18824). The companion and pane history readers
-remove the complete leading or trailing Persona resource envelope before projecting user text (#12813). A complete trailing
+The companion sends a live Assistant snapshot as an embedded whole-file ACP resource
+(`file:///.persona-snapshot`). No file is created. agy puts the editor buffer in `ADDITIONAL_METADATA`.
+Only two short mentions enter `USER_REQUEST`, which agy copies into the checkpoint's user request list.
+The companion and pane readers remove that pair. Typed records such as compaction recovery travel separately
+and remain available to the summary. The native trajectory owns existing requests. Editing the exported logs
+cannot change them, so both readers still recognize the old `Content of persona-context:///snapshot.txt:`
+envelope (#12813, #32861). A complete trailing
 envelope may contain literal `<persona-context>` tags and attributed recovery / skill-instruction blocks; malformed or
 whitespace URIs, bare labels, other URI schemes and ordinary quoted text retain their existing behavior. If ordinary
 prose follows a resource, only the envelope is removed and the prose stays. History format versions invalidate
@@ -1511,7 +1513,12 @@ The normalized text and ordered attachments must match, including an empty capti
 requires the same media type and exact bytes from the native export or a readable local file.
 The companion keeps the last 512 confirmed or withdrawn client IDs to suppress retries after a restart.
 
-An explicit `/compact` settles (`session.compaction.settled`) as soon as the export shows a new `CHECKPOINT` (#28400).
+An explicit `/compact` settles (`session.compaction.settled`) as soon as the export shows a new completed `CHECKPOINT` (#28400).
+For local Antigravity maintenance the node sends bare `/compact` when the generated `AGENTS.md` already
+contains the configured instructions. agy otherwise treats text after the command as a question to answer.
+When instructions must travel inline, the node marks the command with `compact_only: true` so the companion
+can cancel the extra reply after the checkpoint. A real question or a steer keeps its reply. Messages arriving
+during cancellation wait for a separate turn (#32861).
 For automatic compaction the node sends `silent_compaction: true`. The companion reports `session.compaction.checkpoint`
 to let waiting input reach the queue, then settles when the prompt finishes or a new message is successfully steered
 into it (#31119). This keeps the previous reply and timestamp in the session list while agy runs tools or acknowledges

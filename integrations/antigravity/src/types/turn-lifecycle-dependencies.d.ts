@@ -12,6 +12,7 @@ declare module "*/media-guard.js" {
 }
 
 declare module "*/runtime-sdk/lib/compat.js" {
+  export function findLeadingContextBlocks(text: string): { blocks: { start: number; end: number; attrs: string }[] };
   export function contextWrapped(text: string): boolean;
 }
 

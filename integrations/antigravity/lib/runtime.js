@@ -1047,13 +1047,22 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     rt.compactionSettled(pid);
     rt.sessionsChanged(0);
   }
-  function observeCompaction(rawId, pid, turn, steps, silent) {
+  function observeCompaction(rawId, pid, turn, steps, params, acp) {
+    const silent = params.silent_compaction === true;
     if (turn.compaction && turn.compactionCheckpoint === undefined && Number.isInteger(turn.exportedBaseMax)) {
-      const cp = steps.find(s => s.type === "CHECKPOINT" && s.step_index > turn.exportedBaseMax);
+      const cp = steps.find(s => s.type === "CHECKPOINT" && s.status === "DONE" && s.step_index > turn.exportedBaseMax);
       if (!cp) return;
       turn.compactionCheckpoint = cp.step_index;
-      // A silent prompt can still run tools and acknowledge the checkpoint. Allow input
-      // now, but keep that work classified as maintenance until completion or a steer.
+      // Cancel only the maintenance prompt. A session cancel also stops any concurrent steer.
+      if ((silent || params.compact_only || /^\/compact$/i.test(turn.userText)) &&
+          turn.written && !turn.cancelled && !turn.steering && !turn.hadBackground &&
+          !params.images?.length && !turn.toolActivity && !permissionAsks.get(rawId)?.size &&
+          !steps.some(s => s.step_index > turn.exportedBaseMax && (s.type === "SYSTEM_MESSAGE" ||
+            explicitInput(s) && cleanUserText(s.content) !== turn.userText || s.tool_calls?.length))) {
+        turn.compactStopping = true;
+        turn.cancelDeadline = workClock() + interruptSettleMs;
+        acp.cancel(rawId, "checkpoint");
+      }
       if (silent) rt.compactionCheckpoint(pid);
       else settleCompactionTurn(pid, turn);
     }
@@ -1064,7 +1073,7 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
   }
   const released = turn => turn?.yielded || turn?.bgSettledIndex !== undefined;
   function steerEligible(rawId, runner, entry) {
-    return !runner.turn?.cancelled && !cancelling.has(rawId) && !permissionAsks.get(rawId)?.size &&
+    return !runner.turn?.compactStopping && !runner.turn?.cancelled && !cancelling.has(rawId) && !permissionAsks.get(rawId)?.size &&
       !isCompactCommand(cleanUserText(entry.params.text || "")) && optionsMatchActiveTurn(rawId, runner, entry) &&
       !runner.acp?.mcpPromptIssue?.(rawId);
   }
@@ -1198,7 +1207,7 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
   }
   function pollForegroundTurn(rawId, pid, turn, acp, exported, now) {
     const runner = activeTurns.get(pid), native = runner.nativePrompt;
-    if (turn.cancelled) {
+    if (turn.cancelled || turn.compactStopping) {
       if (now >= turn.cancelDeadline) {
         turn.cancelUnconfirmed = true;
         native.settle(false);
@@ -4430,7 +4439,7 @@ prepared||(earlyPrepared||startLive(),turn.pollTimer=setInterval(() => {
     syncLiveWake(rawId, pid, turn, false, snapshot, snapshot.raw ? 0 : turn.exportBaseInputs);
     const at = exportProgress(turn, snapshot.exported, now, workEpoch);
     if (at !== undefined) markForeground(rawId, pid, turn, at);
-    observeCompaction(rawId, pid, turn, steps, params.silent_compaction === true);
+    observeCompaction(rawId, pid, turn, steps, params, acp);
     if (due && snapshot.raw || now >= turn.cancelDeadline) {
       pollForegroundTurn(rawId, pid, turn, acp, snapshot.exported, now);
     }
@@ -4476,6 +4485,7 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
     },
     startSteering: recovery ? undefined : send => {
       runner.steer = (steerEntry, delivery) => {
+        turn.steering = true;
         const steerBlocks = buildPromptBlocks(steerEntry.params, steerEntry.images);
         const images = steerBlocks.filter(block => block.type === "image");
         const text = cleanUserText(steerEntry.params.text || "");
@@ -4515,7 +4525,7 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
       }
     },
   });
-  if (semantic) return;
+  if (semantic || turn.compactStopping && (nativeResult?.stopReason === "cancelled" || isInterruptedErrorText(failure?.message))) return;
   if (entry.input?.dispatch && !turn.written) throw unconfirmedQueue();
   if (continuation && !turn.written) {
     turn.failed = true;
@@ -4615,7 +4625,7 @@ async function sendNow({ session_id, stop_background }) {
     first.fromQueue = true;
     return startQueue(rawId, pid, first);
   }
-  if (steerHead(rawId, pid, runner, head)) return;
+  if (runner.turn?.compactStopping || steerHead(rawId, pid, runner, head)) return;
   if (runner?.waiting && (!runner.finishPending || released(runner.turn))) {
     if (runner.nativePrompt.open && !handoffEligible(rawId, runner, head)) throw queuedPromptBusy();
     runner.nativePrompt.wake();

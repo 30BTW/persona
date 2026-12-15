@@ -93,22 +93,20 @@ func TestCompactRecoverySummaryInstructionsReachRuntimes(t *testing.T) {
 	cwd := filepath.Join(rn.home, ".persona", "assistant")
 	rn.state.put(rtID, sessionState{Launcher: agyAgent, Cwd: cwd, CompactInstructions: instructions})
 	host := dialAgyCompanionForStoppedTest(t, rn, rtID, time.Now().Add(-time.Minute))
-	var gotText string
+	var sent map[string]any
 	setRuntimeAnswer(host, func(method string, raw json.RawMessage) (any, error) {
 		if method == "session.send" {
-			var p struct {
-				Text string `json:"text"`
+			if err := json.Unmarshal(raw, &sent); err != nil {
+				return nil, err
 			}
-			_ = json.Unmarshal(raw, &p)
-			gotText = p.Text
 		}
 		return map[string]any{"ok": true}, nil
 	})
 	if err := rn.assistantCompactRuntime(context.Background(), rtID, false); err != nil {
 		t.Fatalf("assistantCompactRuntime: %v", err)
 	}
-	if gotText != "/compact "+instructions {
-		t.Fatalf("runtime compact text = %q, want %q", gotText, "/compact "+instructions)
+	if sent["text"] != "/compact "+instructions || sent["compact_only"] != true {
+		t.Fatalf("unexpected maintenance command: text=%q, compact_only=%v", sent["text"], sent["compact_only"])
 	}
 }
 

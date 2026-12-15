@@ -75,6 +75,18 @@ describe('antigravity transcript and tool mapping', () => {
     assert.equal(cleanUserText(raw), 'Hello world')
   })
 
+  it('hides just the virtual editor pair in native requests, keeping typed context and attachments', () => {
+    const refs = '@[/.persona-snapshot]@[/.persona-snapshot (editor contents)]'
+    const typed = ['forward', 'quote', 'message-source', 'compaction-recovery', 'context']
+      .map(kind => `<persona-context kind="${kind}">keep ${kind}</persona-context>`).join('\n')
+    const user = typed + '\nReview @[report.pdf] and @[/.persona-snapshot]'
+    for (const body of [refs + user, user + refs]) {
+      const raw = `<USER_REQUEST>\n${body}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<persona-context>live</persona-context>\n</ADDITIONAL_METADATA>`
+      assert.equal(cleanUserText(raw), user)
+    }
+    assert.equal(cleanUserText('Example ' + refs), 'Example ' + refs)
+  })
+
   it('projects native context resources without hiding ordinary user labels', () => {
     const user = 'Please reply OK.\nKeep this second line.'
     const label = 'Content of persona-context:///snapshot.txt:\n'

@@ -414,6 +414,14 @@ function nativeQueue(t, text) {
   return { q, input, step, logs, check: steps => q.reconcile(SESSION, steps, () => false) }
 }
 
+test('a whole-file snapshot echo confirms exactly the queued text', async t => {
+  const { q, input, step, check } = nativeQueue(t, 'Review @[report.pdf]')
+  const refs = '@[/.persona-snapshot]@[/.persona-snapshot (editor contents)]'
+  const content = `<USER_REQUEST>\n${input.text}${refs}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>live</ADDITIONAL_METADATA>`
+  assert.deepEqual(await check([{ ...step, content }]), [])
+  assert.equal(q.lookup(SESSION, input.clientMsgId), 'confirmed')
+})
+
 test('a native echo without an ID confirms delivery despite an injected compaction recovery block', async t => {
   const { q, input, step, check } = nativeQueue(t, 'Check progress on the release')
   const recovery = '<persona-context kind="compaction-recovery" checkpoint="cp-1">\nEarlier work, summarized\n</persona-context>'

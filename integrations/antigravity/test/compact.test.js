@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -253,7 +253,7 @@ import { DatabaseSync } from 'node:sqlite'
 if (process.argv.includes('models')) { console.log('test-model\\tTest Model'); process.exit(0) }
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\\n')
 const rl = createInterface({ input: process.stdin })
-let promptIndex = 0
+let promptIndex = 0, firstPrompt
 const ctx = { rawId: ${JSON.stringify(RAW)}, transcriptPath: ${JSON.stringify(transcriptPath)}, dbPath: ${JSON.stringify(dbPath)}, at2: ${JSON.stringify(AT2)}, at3: ${JSON.stringify(AT3)}, appendFileSync, DatabaseSync,
   waitForRelease: (reply) => {
     const check = setInterval(() => {
@@ -268,7 +268,16 @@ rl.on('line', (line) => {
   const msg = JSON.parse(line)
   if (msg.method === 'initialize') return send({ id: msg.id, result: { protocolVersion: 1 } })
   if (msg.method === 'session/load') return send({ id: msg.id, result: { currentModeId: 'bypassPermissions' } })
+  if (msg.method === 'session/cancel') {
+    appendFileSync(ctx.transcriptPath + '.cancel', msg.params.sessionId + '\\n')
+    if (existsSync(ctx.transcriptPath + '.ack-cancel')) ctx.waitForRelease(() => {
+      globalThis.compactAnswered = true
+      send({ id: firstPrompt, result: { stopReason: 'cancelled' } })
+    })
+    return
+  }
   if (msg.method === 'session/prompt') {
+    firstPrompt ??= msg.id
     const idx = promptIndex++
     const text = (msg.params?.prompt || []).map((b) => b.text || '').join('\\n').trim()
     const handle = ${promptHandler.toString()}
@@ -382,6 +391,7 @@ function compactThenKeepWorking({ msg, idx, text, send, ctx }) {
   if (idx === 0) {
     globalThis.nextStep = 2
     step({ step_index: globalThis.nextStep++, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })
+    if (existsSync(ctx.transcriptPath + '.wake')) step({ step_index: globalThis.nextStep++, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', status: 'DONE', content: 'Background task finished.' })
     once('.checkpoint', () => {
       step({ step_index: globalThis.nextStep++, type: 'CHECKPOINT', source: 'SYSTEM', status: 'DONE', content: '# Resuming from compaction', input_tokens: 3000, cache_read_tokens: 2000, output_tokens: 500 })
       const answer = () => {
@@ -389,6 +399,7 @@ function compactThenKeepWorking({ msg, idx, text, send, ctx }) {
         ctx.appendFileSync(ctx.transcriptPath + '.answered', '')
         send({ id: msg.id, result: { stopReason: 'end_turn' } })
       }
+      if (existsSync(ctx.transcriptPath + '.ack-cancel')) return
       if (existsSync(ctx.transcriptPath + '.answer-at-checkpoint')) return answer()
       if (existsSync(ctx.transcriptPath + '.wrap-up')) {
         step({ step_index: globalThis.nextStep++, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: 'pwd' } }] })
@@ -408,6 +419,9 @@ function compactThenKeepWorking({ msg, idx, text, send, ctx }) {
       once('.release', answer)
     })
     return
+  }
+  if (existsSync(ctx.transcriptPath + '.ack-cancel')) {
+    send({ method: 'session/update', params: { sessionId: msg.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Noted.' } } } })
   }
   ctx.appendFileSync(ctx.transcriptPath + '.prompts', JSON.stringify({ text, compactOpen: !globalThis.compactAnswered }) + '\n')
   step({ step_index: globalThis.nextStep++, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` })
@@ -430,6 +444,57 @@ function compactFlags({ transcriptPath: transcript }) {
   }
   return { flag: (name) => writeFileSync(transcript + name, ''), prompts, answered }
 }
+
+for (const params of [{ text: '/compact' }, { text: '/compact keep decisions', compact_only: true },
+  { text: '/compact in brief', silent_compaction: true }]) {
+  test(`standalone ${params.text} cancels only after a durable checkpoint and keeps the next input`, async t => {
+    const setup = await setupCompactRuntime(t, { promptHandler: compactThenKeepWorking, summaryStepCount: 6 })
+    const { node, row, transcriptPath } = setup
+    const { flag, prompts } = compactFlags(setup)
+    const brain = join(transcriptPath, '../../..')
+    const epoch = join(brain, '.persona-history-epoch')
+    const marker = join(brain, '.persona-turn-completion')
+    writeFileSync(marker, 'obsolete')
+    flag('.ack-cancel')
+    await node.peer.call('session.send', { session_id: SESSION, ...params })
+    await until('compact input', () => readFileSync(transcriptPath, 'utf8').includes('/compact'))
+    appendFileSync(transcriptPath, JSON.stringify({ step_index: 3, type: 'CHECKPOINT', status: 'RUNNING' }) + '\n')
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(existsSync(transcriptPath + '.cancel'), false)
+    const followUp = { session_id: SESSION, text: 'next', client_msg_id: 'next' }
+    if (params.compact_only) assert.equal((await node.peer.call('session.send', followUp)).queued, true)
+    flag('.checkpoint')
+    await until('native cancellation', () => existsSync(transcriptPath + '.cancel'))
+    assert.equal(readFileSync(marker, 'utf8').trim(), '')
+    if (!params.compact_only) assert.equal((await node.peer.call('session.send', { ...followUp, steer: true })).queued, true)
+    assert.deepEqual(prompts(), [])
+    flag('.release')
+    await until('next reply', () => row()?.last_text === 'Noted.' && !row()?.compaction)
+    assert.deepEqual(prompts(), [{ text: 'next', compactOpen: false }])
+    assert.equal(readFileSync(transcriptPath + '.cancel', 'utf8'), RAW + '\n')
+    assert.deepEqual(node.all('session.compaction.settled'), [{ session_id: SESSION }])
+    assert.equal(row().turn_error, undefined)
+    await until('next turn completion', () => readFileSync(marker, 'utf8').includes(':'))
+    assert.match(readFileSync(epoch, 'utf8').trim(), /^[a-f0-9]{8}$/)
+    const page = await node.peer.call('session.items', { session_id: SESSION, limit: 20 })
+    assert.equal(page.items.filter(item => item.role === 'user' && item.text === 'next').length, 1)
+    assert.equal(page.items.some(item => item.text === '已中断'), false) // i18n-ignore
+  })
+}
+
+test('a steer before the checkpoint keeps its native prompt open', async t => {
+  const setup = await setupCompactRuntime(t, { promptHandler: compactThenKeepWorking })
+  const { node, transcriptPath } = setup
+  const { flag, prompts, answered } = compactFlags(setup)
+  await node.peer.call('session.send', { session_id: SESSION, text: '/compact' })
+  await node.peer.call('session.send', { session_id: SESSION, text: 'real question', steer: true })
+  await until('native steer', () => prompts().length === 1)
+  flag('.checkpoint')
+  await until('settled', () => node.last('session.compaction.settled'))
+  flag('.release')
+  await answered()
+  assert.equal(existsSync(transcriptPath + '.cancel'), false)
+})
 
 test('silent /compact keeps checkpoint, tool work and acknowledgement in one maintenance turn', async (t) => {
   const setup = await setupCompactRuntime(t, { promptHandler: compactThenKeepWorking })
@@ -454,6 +519,7 @@ test('silent /compact settles once when queued input reaches the open prompt aft
   const setup = await setupCompactRuntime(t, { promptHandler: compactThenKeepWorking })
   const { node, row } = setup
   const { flag, prompts, answered } = compactFlags(setup)
+  flag('.wake')
   await node.peer.call('session.send', { session_id: SESSION, text: '/compact', silent_compaction: true })
   await until('compaction running', () => row()?.compaction?.state === 'running')
   flag('.checkpoint')
@@ -483,6 +549,7 @@ test('a /compact turn settles its compaction at the checkpoint while agy keeps t
   assert.deepEqual(node.all('session.compaction.settled'), [{ session_id: SESSION }])
   await until('row stops reporting the compaction', () => !row()?.compaction)
 
+  assert.equal(existsSync(setup.transcriptPath + '.cancel'), false, 'a user question after /compact must still run')
   flag('.work')
   flag('.release')
   await answered()
@@ -496,6 +563,7 @@ test("the owner's messages go into a /compact turn agy keeps working in after it
   })
   const { node, row } = setup
   const { flag, prompts, answered } = compactFlags(setup)
+  flag('.wake')
   await node.peer.call('session.send', { session_id: SESSION, text: '/compact' })
   await until('compaction running', () => row()?.compaction?.state === 'running')
 

@@ -53,7 +53,7 @@ test('Assistant sends the user request before its live snapshot on the first and
     const blocks = request('session/prompt', session).params.prompt
     assert.deepEqual(blocks, [
       { type: 'text', text },
-      { type: 'resource', resource: { uri: 'persona-context:///snapshot.txt', mimeType: 'text/plain', text: snapshot } },
+      { type: 'resource', resource: { uri: 'file:///.persona-snapshot', mimeType: 'text/plain', text: snapshot } },
     ])
     assert.equal(blocks.filter((block) => block.type === 'text').some((block) => block.text.includes('/compact')), false)
   }
@@ -61,6 +61,23 @@ test('Assistant sends the user request before its live snapshot on the first and
   await call('send', session, { assistant: true, text: '/compact' })
   await until('manual command completed', () => calls().filter((entry) => entry.ended === toAgyId(session)).length === 3)
   assert.deepEqual(request('session/prompt', session).params.prompt, [{ type: 'text', text: '/compact' }])
+})
+
+test('only the live buffer stays outside native checkpoint requests', async t => {
+  const { calls, start, call, request } = await fixture(t)
+  const session = await start({ assistant: true })
+  const typed = ['forward', 'quote', 'message-source', 'compaction-recovery', 'context']
+    .map(kind => `<persona-context kind="${kind}">keep ${kind}</persona-context>`)
+  const text = 'Read @[report.pdf]'
+  const live = '<persona-context>clock and tasks</persona-context>'
+  await call('send', session, { assistant: true, text, context: [live, ...typed].join('\n\n') })
+  await until('prompt completed', () => calls().some(entry => entry.ended === toAgyId(session)))
+  const blocks = request('session/prompt', session).params.prompt
+  assert.deepEqual(blocks[0], { type: 'text', text })
+  assert.deepEqual(blocks.slice(1, -1).map(b => b.resource.text), typed)
+  assert.ok(blocks.slice(1, -1).every(b => b.resource.uri === 'persona-context:///typed.txt'))
+  assert.equal(blocks.at(-1).resource.uri, 'file:///.persona-snapshot')
+  assert.equal(blocks.at(-1).resource.text, live)
 })
 
 test('agy workflow commands keep their first text block at byte 0 and put context resources last', async (t) => {
@@ -87,7 +104,7 @@ test('agy workflow commands keep their first text block at byte 0 and put contex
   await call('send', session, { assistant: true, text: '/tmp/report.md', context: snapshot })
   await until('path prompt completed', () => calls().filter((entry) => entry.ended === toAgyId(session)).length === 2)
   assert.deepEqual(request('session/prompt', session).params.prompt, [
-    { type: 'resource', resource: { uri: 'persona-context:///snapshot.txt', mimeType: 'text/plain', text: snapshot } },
+    { type: 'resource', resource: { uri: 'file:///.persona-snapshot', mimeType: 'text/plain', text: snapshot } },
     { type: 'text', text: '/tmp/report.md' },
   ])
 })
@@ -100,7 +117,7 @@ test('plain Assistant snapshots are wrapped as resource content without changing
   await until('prompt completed', () => calls().some((entry) => entry.ended === toAgyId(session)))
   assert.deepEqual(request('session/prompt', session).params.prompt, [
     { type: 'text', text },
-    { type: 'resource', resource: { uri: 'persona-context:///snapshot.txt', mimeType: 'text/plain', text: '<persona-context>\nA note about /compact in another task.\n</persona-context>' } },
+    { type: 'resource', resource: { uri: 'file:///.persona-snapshot', mimeType: 'text/plain', text: '<persona-context>\nA note about /compact in another task.\n</persona-context>' } },
   ])
 })
 

@@ -6,7 +6,7 @@
   "typeDeclarations": {
     "src/types/queue-journal.d.ts": "1b6507941d5fc9e986c1a880d8630c76d5e0ef76b3acdac4d1ee8c0c69c74fb7",
     "src/types/runtime-sdk.d.ts": "060385527c318962793e4e1d2cc2e24001434390888a5c23d85f47db0c49b83b",
-    "src/types/turn-lifecycle-dependencies.d.ts": "3aadd0f1b6b3a56a2c5f775efe197b1ecfcb9e54524c6e877c61670ccfab0efa"
+    "src/types/turn-lifecycle-dependencies.d.ts": "c27f3cccaa3bbf4158ae041980a50d9584f8992c1d3a954f1a22c6ffa9f27855"
   },
   "files": {
     "src/acp.js": {
@@ -60,9 +60,9 @@
       "outSha256": "87b6f29e5fc2e96353e88ea70e04d5e8b2a65686b1105f0884df29e7da51410b"
     },
     "src/prompt-session.ts": {
-      "srcSha256": "99e7522f4ae6f844235239e47aad343a1e10fc9139f3e38cc576112d1c075e55",
+      "srcSha256": "7c85b0a6cb6408cc94531cff88459b77126707727381fdf066c63e80f7922a4e",
       "out": "lib/prompt-session.js",
-      "outSha256": "4a9add94e664f02db6b6da2ea0834399a838670654657e04d679330ef7a16773"
+      "outSha256": "760da84f9930cba3f40a8af3fe6546f90814ec7a8f3d7fae91e97a421c6a6c5a"
     },
     "src/provider.js": {
       "srcSha256": "4c62f6cf51d6102e0ef8cf99315dde43b0378110be11f6957bfcdf94e941fa38",
