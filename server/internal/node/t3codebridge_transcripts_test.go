@@ -97,10 +97,7 @@ func TestT3CodeClaudeThreadIsListedOnceAndTakesWhatIsSentToItsTranscript(t *test
 	t3codeTranscript(t, n, sdkSession, answer)
 	t3codeTranscript(t, n, earlier, "An answer of the run T3 Code rolled back.")
 	t3codeTranscript(t, n, outside, "Run in a terminal.")
-	if _, err := nodeCall(t, n, "engine.use", map[string]any{"engine": proto.EngineT3Code}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { n.runtimeHost.setT3CodeBridge(false) })
+	useT3CodeEngine(t, n)
 
 	waitFor(t, "thr-1 listed with its transcript", func() bool { return listed(t, n)["t3code-thr-1"].LastText == answer })
 	freshOffline()
@@ -194,10 +191,7 @@ func TestT3CodeCodexThreadIsListedOnce(t *testing.T) {
 		outside:     {"originator": "codex-tui", "cwd": "/w/else"},
 	})
 	t3codeTranscript(t, n, sdkSession, "The build is tidy.")
-	if _, err := nodeCall(t, n, "engine.use", map[string]any{"engine": proto.EngineT3Code}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { n.runtimeHost.setT3CodeBridge(false) })
+	useT3CodeEngine(t, n)
 
 	// The Codex rows of the list by their thread.
 	threads := func(got map[string]proto.Session) map[string]proto.Session {
@@ -453,11 +447,12 @@ func TestT3CodeThreadIdentityStaysTheNodes(t *testing.T) {
 	}
 }
 
-// A finished thread read in T3 Code since its latest run ended (thr-2) is listed idle, not done (node/t3codestatus).
-func TestT3CodeThreadReadInT3CodeIsListedIdle(t *testing.T) {
+// A finished thread read in T3 Code since its latest run ended (thr-2) is listed idle, not done (node/t3codestatus); one
+// settled there (thr-3) asks nothing, so its last words do not make it Awaiting your reply (#32482). thr-1 has neither.
+func TestT3CodeThreadReadOrSettledInT3Code(t *testing.T) {
 	f := newFakeT3Code(t)
-	for _, id := range []string{"thr-1", "thr-2"} {
-		f.threads = append(f.threads, map[string]any{"threadId": id, "projectId": "proj-1", "title": id,
+	for _, id := range []string{"thr-1", "thr-2", "thr-3"} {
+		f.threads = append(f.threads, map[string]any{"threadId": id, "projectId": "proj-1", "title": id, "settled": id == "thr-3",
 			"status": "completed", "latestRunId": "run:" + id, "itemCount": 4, "updatedAt": "2026-12-04T10:00:00.000Z"})
 	}
 	useFakeT3Code(t, f)
@@ -469,11 +464,10 @@ INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES
 INSERT INTO orchestration_v2_projection_runs VALUES ('run:thr-1', 'thr-1', '2026-12-04T10:00:00.000Z'),
   ('run:thr-2', 'thr-2', '2026-12-04T10:00:00.000Z');`)
 	n, _ := runtimeNode(t)
-	if _, err := nodeCall(t, n, "engine.use", map[string]any{"engine": proto.EngineT3Code}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { n.runtimeHost.setT3CodeBridge(false) })
-	waitFor(t, "thr-1 listed done and thr-2, read in T3 Code since its run ended, idle", func() bool {
-		return listed(t, n)["t3code-thr-1"].Status == proto.StatusDone && listed(t, n)["t3code-thr-2"].Status == proto.StatusIdle
+	useT3CodeEngine(t, n)
+	waitFor(t, "thr-1 listed done and left to be read, thr-2 idle and thr-3 asking nothing", func() bool {
+		r := listed(t, n)
+		return r["t3code-thr-1"].Status == proto.StatusDone && !r["t3code-thr-1"].AsksRead &&
+			r["t3code-thr-2"].Status == proto.StatusIdle && r["t3code-thr-3"].AsksRead
 	})
 }

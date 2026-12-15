@@ -697,6 +697,12 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   in T3 Code. Once visited the thread is read in T3 Code, so the bridge lists it `idle` (**Read in T3 Code**, above) and it is not told
   again. Best effort: a visit that fails (an older or newer server whose socket speaks another protocol, a thread that is gone) is in
   the manager's log, and the thread stays Done in T3 Code until it is seen there.
+- **Settled in T3 Code** (#32482): `t3_thread_list` answers `settled` for a thread settled in T3 Code. Its owner settles one with
+  Settle, and T3 Code settles one by itself too: after 7 days without activity (its default), when its pull request merged (an
+  option), and a delegated thread or one whose run was quiet once that run ends. T3 Code clears the mark when the thread starts a new
+  turn. The row of a settled thread says the node read its reply and it asks nothing (`asks_read`, no `asks`), as a session archived
+  in its runtime does, so its closing words do not make it Awaiting your reply ([agent-states.md](../protocol/agent-states.md),
+  "Awaiting your reply"). Its Unread or Seen state does not change.
 - **Writing**: an ordinary message is `t3 thread send` (which sends with `mode: "queue"` on T3 Code) and a new thread `t3 thread start`
   (the message on standard input; pictures below), which run with the machine owner's authority as T3 Code's own clients do. A session
   the bridge issues has T3 Code's narrowest mode ceiling (approval-required), which would refuse sending to threads in T3 Code's default

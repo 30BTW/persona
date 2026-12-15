@@ -83,7 +83,9 @@ forgotten. So a stopped session carries `awaits_reply` (`state` is unchanged; ol
   wherever its question stands (#4110, `closeout.WaitsOnNobody`): it is the Agent's own word that the turn waits on
   nobody, so a closing question is conversation or an offer, as triage reads the same closeout. `not_done`, `blocked`,
   `done` with something missing or waited for, and no closeout at all leave the words to decide, as before. The node marks the session `asks_read`; only without it (an older node, a
-  host that does not say) the manager reads `last_text` itself, and only when it was not cut.
+  host that does not say) the manager reads `last_text` itself, and only when it was not cut. A session that asks nothing
+  whatever its words is marked `asks_read` with no `asks`: one archived in its runtime, and a T3 Code thread settled in T3 Code,
+  by its owner or by T3 Code itself, until its next turn (`docs/integrations/engines.md`, "T3 Code").
 - **Still waiting** (`awaits_reply`, the manager's): Unread or Seen, no pending interaction (that is Needs You), no model
   error, no background work or `/loop`, and either triage found an answerable user wait (not put off on its card:
   `work.deferred`), or triage has no word on the turn (off, not yet, unsure) and the turn has `asks`. A model's
