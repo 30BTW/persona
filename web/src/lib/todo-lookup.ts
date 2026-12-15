@@ -1,19 +1,21 @@
-// A row the to-do list left out (store.ts ensureTodo). The list keeps every open to-do but only the newest closed ones
-// (TODO_LIST_CLOSED_LIMIT, by creation), so the row may be closed long after it was made, not deleted. One read of the
-// row settles it: the row joins the older closed history, or a 404 marks it gone (State.todoGone). A failed read
-// decides nothing and is asked again by the next ensureTodo. Loaded with the first such row, off the first screen.
-import { api, ApiError, credentialOwner, enc, onCredentialChange } from "./api";
+// A row the caught-up to-do list lacks, for a hand-off card (HandoffCards in views/assistant/HandoffGroup.tsx). The list
+// keeps every open to-do but only the newest closed ones (TODO_LIST_CLOSED_LIMIT, by creation), so the row may be closed
+// long after it was made, not deleted. One read of the row settles it: the row joins the older closed history, or a 404
+// marks it gone (State.todoGone). A failed read decides nothing; the card asks again after the next list read. Loaded
+// with the hand-off cards, off the first screen.
+import { api, ApiError, credentialOwner, enc } from "./api";
 import { noteItemManager } from "./manager-choice";
 import { getState, updateTodoCache } from "./store";
 import { isClosedForHistory, type Todo } from "./todos";
 
+// one read at a time per login and to-do
 const asked = new Set<string>();
-onCredentialChange(() => asked.clear());
 
 export function lookUpTodo(id: string) {
-  if (asked.has(id) || getState().todoGone[id]) return;
-  asked.add(id);
   const owner = credentialOwner();
+  const key = `${owner}\u0000${id}`;
+  if (asked.has(key) || getState().todoGone[id]) return;
+  asked.add(key);
   const current = () => owner === credentialOwner();
   api<{ todo?: Todo }>(`/todos/${enc(id)}`, { isAuthContextCurrent: current }).then(({ todo }) => {
     if (!current() || todo?.id !== id) return;
@@ -24,5 +26,5 @@ export function lookUpTodo(id: string) {
     });
   }, (reason) => {
     if (current() && reason instanceof ApiError && reason.status === 404) updateTodoCache(() => ({ todoGone: { ...getState().todoGone, [id]: true } }));
-  }).finally(() => asked.delete(id));
+  }).finally(() => asked.delete(key));
 }
