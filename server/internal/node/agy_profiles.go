@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/link"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
@@ -101,7 +102,7 @@ func readAgyProfiles(root *os.Root) ([]agyProfile, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+	if !info.Mode().IsRegular() || osproc.PosixFileMode && info.Mode().Perm() != 0o600 {
 		return nil, errors.New("agy-profile: registry must be a regular file with mode 0600")
 	}
 	data, err := root.ReadFile(agyProfileRegistry)

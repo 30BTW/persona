@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/update/updatetest"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/types/key"
@@ -60,7 +61,7 @@ func TestKeyFilesAreFixedAndPrivate(t *testing.T) {
 	if a.Public() != b.Public() || !strings.HasPrefix(a.Public(), "nodekey:") {
 		t.Fatalf("hub key changed or malformed: %s vs %s", a.Public(), b.Public())
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(p); osproc.PosixFileMode && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("hub key file mode %v, want 0600", fi.Mode().Perm())
 	}
 }
@@ -85,7 +86,7 @@ func TestInitNodeKeyAddsHubsAndKeepsTheAddress(t *testing.T) {
 	if len(k.Hubs) != 2 {
 		t.Fatalf("hubs %v, want the two", k.Hubs)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(p); osproc.PosixFileMode && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("node key file mode %v, want 0600", fi.Mode().Perm())
 	}
 	ci, err := tailcat.ParseAddr(k.Addr())
@@ -346,7 +347,8 @@ func TestHubKeyCreatedOnce(t *testing.T) {
 	}
 }
 
-// A key file copied in by hand (cp keeps 0644) is made the owner's only when read.
+// A key file copied in by hand (cp keeps 0644) is made the owner's only when read. Windows has no mode bits for that
+// (#32500): the key is still read.
 func TestKeyFileMadePrivate(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "tailcat-hub.json")
 	if _, err := LoadOrCreateHubKey(p); err != nil {
@@ -356,7 +358,7 @@ func TestKeyFileMadePrivate(t *testing.T) {
 	if _, err := LoadOrCreateHubKey(p); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(p); osproc.PosixFileMode && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v after reading, want 0600", fi.Mode().Perm())
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -59,7 +58,7 @@ func privateDir(dir string) error {
 	if !st.IsDir() {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
-	if runtime.GOOS != "windows" && (st.Mode().Perm()&0o077 != 0 || !osproc.OwnedByMe(st)) {
+	if osproc.PosixFileMode && (st.Mode().Perm()&0o077 != 0 || !osproc.OwnedByMe(st)) {
 		return fmt.Errorf("%s is not private to this user (mode %v)", dir, st.Mode().Perm())
 	}
 	return nil

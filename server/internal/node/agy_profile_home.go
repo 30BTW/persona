@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/osproc"
 )
 
 var agyProfileSharedHome = []string{".ssh", ".gitconfig", ".config", ".local", ".agents", ".claude"}
@@ -31,7 +33,7 @@ func openAgyPrivateDir(parent *os.Root, name string, create bool) (*os.Root, err
 		return nil, err
 	}
 	info, err := dir.Stat(".")
-	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
+	if err != nil || (osproc.PosixFileMode && info.Mode().Perm() != 0o700) {
 		dir.Close()
 		return nil, errors.New("agy-profile: private directory must have mode 0700")
 	}

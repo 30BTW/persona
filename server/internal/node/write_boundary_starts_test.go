@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -21,7 +22,7 @@ func readWriteBoundaryStartsRecord(t *testing.T, dir string) map[string]writeBou
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if osproc.PosixFileMode && info.Mode().Perm() != 0o600 {
 		t.Fatalf("record mode %v, want 0600", info.Mode().Perm())
 	}
 	starts, ok := readWriteBoundaryStarts(dir)

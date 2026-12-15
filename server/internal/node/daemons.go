@@ -43,6 +43,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -273,7 +274,7 @@ func (rh *RuntimeHost) syncDaemons(ctx context.Context) {
 		if want == nil {
 			want = map[string]daemonConfig{}
 		}
-		if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 {
+		if st, err := os.Stat(path); err == nil && osproc.PosixFileMode && st.Mode().Perm()&0o077 != 0 {
 			for _, c := range want {
 				if c.Token != "" {
 					rh.logger.Printf("daemons: %s holds a token and others can read it; chmod 600 it", path)

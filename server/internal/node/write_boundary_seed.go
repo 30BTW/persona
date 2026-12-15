@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -201,10 +202,11 @@ func (n *Node) recordWriteBoundary(policy proto.AssistantWriteBoundary, seq int6
 	writeSeedRecords.recorded[n.dir] = seq
 }
 
-// writeBoundarySeedPrivate says the record in dir is readable by its owner alone (0600).
+// writeBoundarySeedPrivate says the record in dir is readable by its owner alone (0600; on Windows, where it is in the
+// user's own profile, it is).
 func writeBoundarySeedPrivate(dir string) bool {
 	info, err := os.Lstat(writeBoundarySeedPath(dir))
-	return err == nil && info.Mode().Perm() == 0o600
+	return err == nil && (!osproc.PosixFileMode || info.Mode().Perm() == 0o600)
 }
 
 // writeRecordSequence numbers the fetches committed across every Node of the process, in commit order: the order in

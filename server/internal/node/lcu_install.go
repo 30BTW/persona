@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/osproc"
 )
 
 // lcuReleaseAPI is the GitHub release Persona installs LCU from. The archive is checked against the release's
@@ -221,7 +223,7 @@ func extractLCU(dir string, archive []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+	if !info.IsDir() || osproc.PosixFileMode && info.Mode().Perm()&0o077 != 0 {
 		return "", errors.New("LCU staging directory is not private")
 	}
 	stage, err := os.OpenRoot(dir)
