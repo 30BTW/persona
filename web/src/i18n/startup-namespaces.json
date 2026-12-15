@@ -41,6 +41,7 @@
   "assistant-tasks.review_accepted",
   "assistant-tasks.review_cancelled",
   "assistant-tasks.review_dismissed",
+  "assistant-tasks.review_line",
   "assistant-tasks.review_needs_user",
   "assistant-tasks.review_ongoing",
   "assistant-tasks.review_parked",
