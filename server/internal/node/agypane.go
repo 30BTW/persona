@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/agypanebind"
+	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -275,111 +275,29 @@ func (n *Node) agyPaneClaimsLocked(a host.Agent, conversation string) bool {
 		n.agyHookReportedLocked(a.PaneID) == conversation)
 }
 
+func agySubagentSteps(steps []agyStep) []agysubagent.Step {
+	out := make([]agysubagent.Step, len(steps))
+	for i, s := range steps {
+		var calls []*agysubagent.ToolCall
+		if len(s.ToolCalls) > 0 {
+			calls = make([]*agysubagent.ToolCall, len(s.ToolCalls))
+			for k, tc := range s.ToolCalls {
+				if tc != nil {
+					calls[k] = agysubagent.NewToolCall(tc.Name, tc.Args)
+				}
+			}
+		}
+		out[i] = agysubagent.NewStep(s.seq, s.Index, s.Type, s.Status, s.CreatedAt, s.UpdatedAt, s.Content, s.Error, s.key, slices.Contains(s.TruncatedFields, "content"), calls)
+	}
+	return out
+}
+
 func extractAgyParentSubagents(root *os.Root, raw []byte, parent string) (bool, map[string]bool) {
-	if !bytes.Contains(raw, []byte("invoke_subagent")) &&
-		!bytes.Contains(raw, []byte("send_message")) &&
-		!bytes.Contains(raw, []byte("manage_subagents")) {
+	if !bytes.Contains(raw, []byte("invoke_subagent")) && !bytes.Contains(raw, []byte("send_message")) && !bytes.Contains(raw, []byte("manage_subagents")) {
 		return false, nil
 	}
-	steps := parseAgyStepsMeta(raw, parent)
-	var hasInvoke bool
-	var children map[string]bool
-	addChild := func(id string) {
-		id = strings.ToLower(strings.TrimSpace(id))
-		if !uuidRe.MatchString(id) || strings.EqualFold(id, parent) {
-			return
-		}
-		if children == nil {
-			children = make(map[string]bool)
-		}
-		children[id] = true
-	}
-
-	var plannerCalls []string
-	var plannerSeq int
-	var plannerHasIndex bool
-	var sawOtherBetween bool
-	for _, step := range steps {
-		switch step.Type {
-		case "PLANNER_RESPONSE":
-			plannerCalls = plannerCalls[:0]
-			plannerSeq = 0
-			plannerHasIndex = false
-			sawOtherBetween = false
-			if len(step.ToolCalls) > 0 {
-				plannerCalls = make([]string, len(step.ToolCalls))
-				plannerSeq = step.seq
-				plannerHasIndex = step.Index != nil && *step.Index >= 0
-			}
-			for k, tc := range step.ToolCalls {
-				if tc == nil {
-					continue
-				}
-				plannerCalls[k] = tc.Name
-				switch tc.Name {
-				case "invoke_subagent":
-					hasInvoke = true
-				case "send_message":
-					var args map[string]json.RawMessage
-					if json.Unmarshal(tc.Args, &args) == nil {
-						if recipient := agyToolString(args["Recipient"]); recipient != "" {
-							hasInvoke = true
-							addChild(recipient)
-						}
-					}
-				case "manage_subagents":
-					var args map[string]json.RawMessage
-					if json.Unmarshal(tc.Args, &args) == nil {
-						if cids := agyToolStringSlice(args["ConversationIds"]); len(cids) > 0 {
-							hasInvoke = true
-							for _, cid := range cids {
-								addChild(cid)
-							}
-						}
-					}
-				}
-			}
-		case "USER_INPUT", "ERROR_MESSAGE":
-			plannerCalls = plannerCalls[:0]
-			plannerSeq = 0
-			plannerHasIndex = false
-			sawOtherBetween = false
-		case "GENERIC":
-			callName := ""
-			if len(plannerCalls) > 0 {
-				idx := step.seq - plannerSeq - 1
-				if !sawOtherBetween && plannerHasIndex && step.Index != nil && *step.Index >= 0 && idx >= 0 && idx < len(plannerCalls) {
-					callName = plannerCalls[idx]
-					plannerCalls[idx] = ""
-				} else {
-					for i, name := range plannerCalls {
-						if name != "" {
-							callName = name
-							plannerCalls[i] = ""
-							break
-						}
-					}
-				}
-			}
-			if callName != "invoke_subagent" {
-				continue
-			}
-			for _, match := range agyEmbeddedUUIDRe.FindAllString(step.Content, -1) {
-				addChild(match)
-			}
-			if root != nil && step.Error == "" && (slices.Contains(step.TruncatedFields, "content") || transcript.IsAntigravityExternalOutputNotice(agyToolOutput(step.Content))) {
-				path := filepath.Join(".system_generated", "steps", fmt.Sprint(step.seq-1), "output.txt")
-				if output, err := agyReadFile(root, path); err == nil {
-					for _, match := range agyEmbeddedUUIDRe.FindAllString(string(output), -1) {
-						addChild(match)
-					}
-				}
-			}
-		default:
-			sawOtherBetween = true
-		}
-	}
-	return hasInvoke, children
+	res := agysubagent.Extract(parent, agySubagentSteps(parseAgyStepsMeta(raw, parent)), agysubagent.ExternalReader(root), time.Time{})
+	return res.HasInvoke(), res.Children()
 }
 
 func (n *Node) agyParentSubagents(dir, parent string) agyParentSubagentInfo {
@@ -520,10 +438,10 @@ func agyNotice(id string) agyHistory {
 }
 
 type agyWatch struct {
-	pane, history, conversation string
-	since                       int
-	file                        *agyPaneFiles
-	stepHashes                  map[int][32]byte
+	pane, fixedConv, history, conversation string
+	since                                  int
+	file                                   *agyPaneFiles
+	stepHashes                             map[int][32]byte
 }
 
 type agyWatchBaseline struct {
@@ -841,6 +759,54 @@ func (n *Node) agyEchoItems(id string, items []proto.Item) []proto.Item {
 	return n.echoes.tag(id, echoInTranscript, items)
 }
 
+func (n *Node) agySubagentCall(ctx context.Context, method, id string, raw json.RawMessage) (any, error, bool) {
+	parent, sub, ok := agysubagent.SplitID(id)
+	if !ok {
+		return nil, nil, false
+	}
+	var parentConv string
+	if a, live := n.agent(parent); live && a.Agent == agyAgent {
+		parentConv = n.agyConversation(parent, a.PaneID)
+	} else if conv, isAgy := agyConversationID(parent); isAgy {
+		parentConv = conv
+	} else {
+		if method == "session.unwatch" {
+			n.mu.Lock()
+			w := n.watches[id]
+			isAgyWatch := w != nil && w.agy != nil
+			n.mu.Unlock()
+			if isAgyWatch {
+				n.unwatch(id)
+				return okResult(nil), nil, true
+			}
+		}
+		return nil, nil, false
+	}
+	if method == "session.unwatch" {
+		n.unwatch(id)
+		return okResult(nil), nil, true
+	}
+	switch method {
+	case "session.info", "session.items", "session.item", "session.image", "session.watch", proto.MethodSessionInputPreviews, proto.MethodSessionItemsWindow:
+	default:
+		return nil, nil, false
+	}
+	if parentConv == "" || !n.agyParentSubagents(n.agyRootFor(parentConv), parentConv).children[sub] {
+		return nil, &rpc.Error{Code: codeNotFound, Message: "subagent not found"}, true
+	}
+	if method == "session.info" {
+		info := map[string]any{"session_id": id, "agent": agyAgent, "is_subagent": true, "parent_session_id": parent}
+		if u, ok := n.agyTranscriptMeta(sub); ok {
+			if u.model != "" {
+				info["model"] = u.model
+			}
+			info["turns"], info["context_tokens"], info["output_tokens"] = u.turns, u.contextTokens, u.outputTokens
+		}
+		return info, nil, true
+	}
+	return n.agyServeConversation(ctx, method, id, "", sub, raw)
+}
+
 func (n *Node) agyPaneCall(ctx context.Context, method, id, pane string, raw json.RawMessage) (any, error, bool) {
 	switch method {
 	case "session.unwatch":
@@ -852,18 +818,27 @@ func (n *Node) agyPaneCall(ctx context.Context, method, id, pane string, raw jso
 	default:
 		return nil, nil, false
 	}
+	return n.agyServeConversation(ctx, method, id, pane, "", raw)
+}
+
+func (n *Node) agyServeConversation(ctx context.Context, method, id, pane, fixedConv string, raw json.RawMessage) (any, error, bool) {
 	var p agyPageParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err, true
 	}
 	if method == "session.watch" {
-		n.watchAgyPane(rpc.ConnContext(ctx), id, pane, p.SinceSeq)
+		n.watchAgy(rpc.ConnContext(ctx), id, pane, fixedConv, p.SinceSeq)
 		return okResult(nil), nil, true
 	}
-
+	convNow := func() string {
+		if fixedConv != "" {
+			return fixedConv
+		}
+		return n.agyConversation(id, pane)
+	}
 	var brainRoot *os.Root
 	h := agyNotice(id)
-	conversation := n.agyConversation(id, pane)
+	conversation := convNow()
 	if conversation != "" {
 		h = agyStepsHistory(conversation)
 		dir := n.agyRootFor(conversation)
@@ -876,14 +851,14 @@ func (n *Node) agyPaneCall(ctx context.Context, method, id, pane string, raw jso
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("read Antigravity transcript: %w", err), true
 		}
-		if err == nil && n.agyConversation(id, pane) == conversation {
+		if err == nil && fixedConv == "" && convNow() == conversation {
 			h.items = n.agyEchoItems(id, h.items)
 		}
 		if method == "session.image" {
 			media, found := h.media[p.ItemID]
-			if found && n.agyConversation(id, pane) == conversation {
+			if found && convNow() == conversation {
 				image, err := media.image(root)
-				if n.agyConversation(id, pane) == conversation {
+				if convNow() == conversation {
 					return image, err, true
 				}
 			}
@@ -899,7 +874,7 @@ func (n *Node) agyPaneCall(ctx context.Context, method, id, pane string, raw jso
 						it.Text = agyToolOutput(string(output))
 					}
 				}
-				if n.agyConversation(id, pane) == conversation {
+				if convNow() == conversation {
 					one := []proto.Item{it}
 					n.toolViews.attachWithUses(id, one, false, nil)
 					return one[0], nil, true
@@ -907,7 +882,7 @@ func (n *Node) agyPaneCall(ctx context.Context, method, id, pane string, raw jso
 				break
 			}
 		}
-		if n.agyConversation(id, pane) != conversation {
+		if convNow() != conversation {
 			h = agyNotice(id)
 		}
 	}
@@ -1031,14 +1006,14 @@ func (n *Node) agyPaneSessionInfo(id, pane string) map[string]any {
 	return info
 }
 
-func (n *Node) watchAgyPane(parent context.Context, id, pane string, since int) {
+func (n *Node) watchAgy(parent context.Context, id, pane, fixedConv string, since int) {
 	n.mu.Lock()
 	if cur := n.watches[id]; cur != nil {
 		n.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
-	w := &watch{cancel: cancel, ctx: ctx, parent: parent, id: id, agy: &agyWatch{pane: pane, since: since}}
+	w := &watch{cancel: cancel, ctx: ctx, parent: parent, id: id, agy: &agyWatch{pane: pane, fixedConv: fixedConv, since: since}}
 	n.watches[id] = w
 	if !n.pumping {
 		n.pumping = true
@@ -1058,8 +1033,14 @@ func (n *Node) pollAgyPane(w *watch) {
 		return
 	}
 	a := w.agy
+	convNow := func() string {
+		if a.fixedConv != "" {
+			return a.fixedConv
+		}
+		return n.agyConversation(w.id, a.pane)
+	}
 	h := agyNotice(w.id)
-	conversation := n.agyConversation(w.id, a.pane)
+	conversation := convNow()
 	var info *agyPaneFiles
 	var brainRoot *os.Root
 	if conversation != "" {
@@ -1078,10 +1059,12 @@ func (n *Node) pollAgyPane(w *watch) {
 		if err != nil && (!errors.Is(err, os.ErrNotExist) || a.file != nil && a.conversation == conversation) {
 			return
 		}
-		if h.token == "" || n.agyConversation(w.id, a.pane) != conversation {
+		if h.token == "" || convNow() != conversation {
 			return
 		}
-		h.items = n.agyEchoItems(w.id, h.items)
+		if a.fixedConv == "" {
+			h.items = n.agyEchoItems(w.id, h.items)
+		}
 	}
 	since := a.since
 	initial := a.history == ""
@@ -1099,7 +1082,7 @@ func (n *Node) pollAgyPane(w *watch) {
 		(clientSince && hasBaseline && baseline.history != "" && baseline.history != h.token)
 	if reset {
 		a.stepHashes = nil
-		if n.agyConversation(w.id, a.pane) != conversation {
+		if convNow() != conversation {
 			return
 		}
 		if a.conversation == "" && conversation != "" && !hasBaseline && agyCanInlineInitialBind(h.items) {
@@ -1157,7 +1140,7 @@ func (n *Node) pollAgyPane(w *watch) {
 			updated = agyLastTurnItems(h.items[:agyAfter(h.items, since)])
 		}
 		if len(updated) > 0 {
-			if n.agyConversation(w.id, a.pane) != conversation {
+			if convNow() != conversation {
 				return
 			}
 			if n.peer != nil {
@@ -1175,7 +1158,7 @@ func (n *Node) pollAgyPane(w *watch) {
 	for since < h.seq {
 		items, span, more := h.after(since)
 		h.withOutputFullSizes(brainRoot, items)
-		if n.agyConversation(w.id, a.pane) != conversation {
+		if convNow() != conversation {
 			return
 		}
 		if n.peer != nil {

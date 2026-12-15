@@ -1852,6 +1852,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 	} else if hasRoute && (route.Kind == proto.SessionRouteAppServer || route.Kind == proto.SessionRouteTerminal) {
 		// Manager-leased app_server or terminal route bypasses runtime interception (#12604).
+	} else if res, err, handled := n.agySubagentCall(ctx, method, p.SessionID, params); handled {
+		return res, err
 	} else if pane, a, held := n.agyOpenCall(method, p.SessionID); held {
 		return n.agyHeldCall(ctx, method, p.SessionID, pane, a, params, paneMessage{Text: p.Text, Images: p.Images, Source: p.MessageSource})
 	} else if a, ok := n.agent(p.SessionID); ok && a.Agent == cursorAgent {
