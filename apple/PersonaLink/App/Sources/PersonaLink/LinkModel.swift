@@ -805,12 +805,13 @@ enum LinkText {
     // MARK: pairing and addresses: one-off runs of persona-link, which owns link.json
 
     /// A `persona://` link opened from outside: the pairing window fills in a link for this app and says what a link
-    /// for another one is. Nothing is sent to any hub here.
-    func openLink(_ url: URL) {
+    /// for another one is. Only a prefill or a recovery notice needs the pairing window.
+    @discardableResult
+    func openLink(_ url: URL) -> Bool {
         let check = PairLink.parseUpdateCheck(url)
         if check.isUpdateCheck {
-            checkForUpdates(channel: check.channel, userInitiated: false)
-            return
+            if updaterConfigured { checkForUpdates(channel: check.channel, userInitiated: false) }
+            return false
         }
         let parsed = PairLink.parse(url)
         if case .link(let l) = parsed {
@@ -819,7 +820,10 @@ enum LinkText {
         } else if let notice = PairLink.notice(for: parsed) {
             incoming = nil
             incomingNotice = notice
+        } else {
+            return false
         }
+        return true
     }
 
     /// The pairing window took the incoming link into its field.

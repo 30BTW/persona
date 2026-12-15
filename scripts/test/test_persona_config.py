@@ -286,7 +286,8 @@ class ReleaseProjectGenerationTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(('PERSONA_', PersonaConfigTests.former_prefix))}
         env.update(config.env(cfg))
-        env.update(HOME=str(home), DEVELOPMENT_TEAM='EXAMPLE')
+        # Keep the XcodeGen preparation script's bytecode out of the disposable checkout.
+        env.update(HOME=str(home), DEVELOPMENT_TEAM='EXAMPLE', PYTHONDONTWRITEBYTECODE='1')
         # XcodeGen asks for a username while writing the project. Keep the CI environment hermetic if it has neither.
         env.setdefault('USER', 'fixture')
         env.setdefault('LOGNAME', 'fixture')
@@ -298,6 +299,15 @@ class ReleaseProjectGenerationTests(unittest.TestCase):
         shutil.copytree(self.APPLE, root / 'apple', ignore=shutil.ignore_patterns(
             '*.xcodeproj', 'build', 'DerivedData', '.build', 'Config.xcconfig', 'PersonaOptIn.entitlements',
             'PersonaSiriCalls.entitlements', 'PersonaCarPlay.entitlements'))
+        # As in test_apple_offline_project, supply the header layout that XcodeGen prepares.
+        # This signing fixture copies only Apple sources, so there is no native builder to invoke.
+        framework = root / 'apple/Packages/PersonaTerminalVT/build/PersonaTerminalVTC.xcframework'
+        headers = framework / 'ios-arm64-simulator/Headers/PersonaTerminalVTC'
+        headers.mkdir(parents=True)
+        (framework / 'Info.plist').write_bytes(plistlib.dumps({
+            'AvailableLibraries': [{'LibraryIdentifier': 'ios-arm64-simulator', 'HeadersPath': 'Headers'}],
+        }))
+        (headers / 'module.modulemap').write_text('module PersonaTerminalVTC {}\n')
         shared_about = Path('android/refract/about/AboutVersionRow.swift')
         if (ROOT / shared_about).is_file():
             (root / shared_about).parent.mkdir(parents=True, exist_ok=True)
@@ -323,6 +333,38 @@ class ReleaseProjectGenerationTests(unittest.TestCase):
                           and c.get('buildSettings', {}).get('SDKROOT') == 'iphoneos']
         self.assertEqual(len(configurations), 1, 'expected the one iPhone app Release configuration')
         return configurations[0]['buildSettings']
+
+    def test_system_hosts_keep_their_own_registration_boundaries(self):
+        # Inspect the merged project, including the effects of the conditional includes.
+        for app in ({}, {'siri_calls': True}, {'carplay_voice': True}, {'meta_wearables': {'enabled': True}}):
+            with self.subTest(app=app), tempfile.TemporaryDirectory() as directory:
+                env = self.environment({'app': {'bundle_id': self.BID, **app}}, directory)
+                spec = json.loads(subprocess.check_output(
+                    ['xcodegen', 'dump', '--spec', str(self.APPLE / 'project.yml'), '--type', 'json'],
+                    env=env, text=True, timeout=120))
+                targets = spec['targets']
+                phone = targets['Persona']
+                signed = phone['entitlements']['properties']
+                self.assertEqual('PersonaCallIntents' in targets, 'siri_calls' in app)
+                self.assertEqual({'target': 'PersonaCallIntents'} in phone['dependencies'], 'siri_calls' in app)
+                self.assertEqual(signed.get('com.apple.developer.siri', False), 'siri_calls' in app)
+                self.assertEqual(signed.get('com.apple.developer.carplay-voice-based-conversation', False),
+                                 'carplay_voice' in app)
+                self.assertEqual('MWDAT' in spec['packages'], 'meta_wearables' in app)
+                # Changing package membership alone does not invalidate Swift's cached canImport result.
+                for host in ('Persona', 'PersonaVision'):
+                    flags = targets[host]['settings']['base'].get('OTHER_SWIFT_FLAGS', '').split()
+                    self.assertEqual('-DPERSONA_META_WEARABLES' in flags,
+                                     host == 'Persona' and 'meta_wearables' in app)
+                self.assertEqual({d['product'] for d in phone['dependencies'] if d.get('package') == 'MWDAT'},
+                                 {'MWDATCore', 'MWDATCamera'} if 'meta_wearables' in app else set())
+                for host, share, widgets in [('Persona', 'PersonaShare', 'PersonaWidgets'),
+                                             ('PersonaVision', 'PersonaVisionShare', 'PersonaVisionWidgets')]:
+                    deps = targets[host]['dependencies']
+                    self.assertIn({'target': share}, deps)
+                    self.assertIn({'target': widgets}, deps)
+                    self.assertEqual(targets[share]['settings']['base']['INFOPLIST_FILE'], 'PersonaShare/Info.plist')
+                self.assertNotIn({'target': 'PersonaCallIntents'}, targets['PersonaVision']['dependencies'])
 
     def test_release_generation_with_opt_ins_off_preserves_base_files(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WidgetKit
 @testable import Persona
 import PersonaWire
 
@@ -203,6 +204,30 @@ import PersonaWire
             #expect(await client.widget(key, family: "small", store: store) == nil)
             #expect(store.read().groups.isEmpty)
         }
+    }
+
+    @Test func widgetChoicesRequireAPlacementForThisHost() throws {
+        var watch = widget
+        watch.id = "watch"
+        watch.families = ["accessory_inline"]
+        var future = widget
+        future.id = "future"
+        future.families = ["future"]
+        let group = ExtensionSurfaceGroup(credential: credential, widgets: [watch, widget, future])
+        let snapshot = ExtensionSurfaceSnapshot(groups: ["work": group])
+        func choices(_ families: Set<String>) -> [ExtensionSurfaceKey] {
+            ExtensionSurfaceDirectory.widgetChoices(in: snapshot, supported: families).compactMap { ExtensionSurfaceKey(id: $0.id) }
+        }
+        #expect(choices([]).isEmpty)
+        let saved = ExtensionSurfaceKey(group: "work", owner: "sample", contribution: "watch").id
+        let restored = ExtensionSurfaceDirectory.widgetChoices(in: snapshot, supported: ["small"], restoring: [saved])
+        #expect(restored.map(\.id) == [saved])
+        #expect(choices(["accessory_inline"]) == [.init(group: "work", owner: "sample", contribution: "watch")])
+        #expect(choices(["small", "medium", "large"]) == [.init(group: "work", owner: "sample", contribution: "today")])
+        #expect(choices(ExtensionSystemWidget.supportedFamilies).map(\.contribution) == ["watch", "today"])
+        #expect(ExtensionSystemWidget.family(.systemExtraLarge) == nil)
+        #expect(ExtensionSystemWidget.family(.accessoryRectangular) == "accessory_rectangular")
+        #expect(ExtensionSurfaceDirectory.widgetChoices(in: ExtensionSurfaceSnapshot()).isEmpty)
     }
 
     @Test func systemEntityIDsAreCanonicalAcrossProcesses() {

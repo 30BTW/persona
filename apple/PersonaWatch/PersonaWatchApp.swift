@@ -18,8 +18,8 @@ struct PersonaWatchApp: App {
                     // Record one (persona://record?meeting=1): straight into a meeting recording.
                     if HubNaming.accepts(scheme: url.scheme), let action = AllDayLink.action(of: url) {
                         WatchAllDay.shared.open(action)
-                    } else if WatchModel.isMeetingLink(url) {
-                        model.meetingAsked = true
+                    } else if HubNaming.accepts(scheme: url.scheme), let request = WatchRecordingLink(url: url) {
+                        model.recordingRequest = request
                     } else {
                         model.openExtensionSurface(url)
                     }
@@ -97,14 +97,9 @@ final class WatchModel {
     var persona = UserDefaults.standard.string(forKey: WatchModel.personaKey)
     /// The meetings' minutes the phone relays (`WatchMinutes`, docs/apple/recording.md「Apple Watch」).
     var minutes = WatchMinutes()
-    /// A meeting recording asked for from outside the app (the complication): the home page opens it.
-    var meetingAsked = false
+    /// Recordings opens without starting unless the complication explicitly offered Record.
+    var recordingRequest: WatchRecordingLink?
 
-    /// persona://record (the Record complication's link); the All-Day Recording complication's is
-    /// persona://allday, a host of its own, read first (`AllDayLink`).
-    static func isMeetingLink(_ url: URL) -> Bool {
-        HubNaming.accepts(scheme: url.scheme) && url.host() == "record"
-    }
     /// The Milk Frog's files on this watch.
     let pet = WatchPetPack()
     /// The Milk Frog on the watch face.
@@ -432,8 +427,6 @@ struct WatchRootView: View {
     @Environment(WatchModel.self) private var model
     @State private var allDay = WatchAllDay.shared
     @State private var openedItem: InboxItem?
-    @State private var recordingOpen = false
-    @State private var meetingOpen = false
     #if DEBUG
     @State private var openedInteraction: Interaction?
     @State private var openedSession: Session?
@@ -629,17 +622,10 @@ struct WatchRootView: View {
                 #endif
             }
         }
-        .sheet(isPresented: $recordingOpen) {
-            NavigationStack { WatchRecordingView() }
+        .sheet(item: Binding(get: { model.recordingRequest }, set: { model.recordingRequest = $0 })) { request in
+            NavigationStack { WatchRecordingView(startsMeeting: request == .meeting) }
                 #if DEBUG
                 .largeTextIfAsked() // a sheet doesn't take the root's text size
-                #endif
-        }
-        // The Record complication's one-tap start (`model.meetingAsked`): the recording page, recording a meeting at once.
-        .sheet(isPresented: $meetingOpen) {
-            NavigationStack { WatchRecordingView(startsMeeting: true) }
-                #if DEBUG
-                .largeTextIfAsked()
                 #endif
         }
         // All-day recording's page, asked for by the complication or a notification (`WatchAllDay.open`).
@@ -649,16 +635,13 @@ struct WatchRootView: View {
                 .largeTextIfAsked() // a sheet doesn't take the root's text size
                 #endif
         }
-        .onChange(of: model.meetingAsked, initial: true) { _, asked in
-            guard asked else { return }
-            model.meetingAsked = false
-            meetingOpen = true
-        }
         .sheet(item: Binding(get: { model.extensionSurface }, set: { model.extensionSurface = $0 })) { destination in
             NavigationStack { WatchExtensionSurfacePage(destination: destination) }
         }
         #if DEBUG
-        .onAppear { recordingOpen = UserDefaults.standard.bool(forKey: "openRecording") }
+        .onAppear {
+            if UserDefaults.standard.bool(forKey: "openRecording") { model.recordingRequest = .open }
+        }
         #endif
     }
 }
