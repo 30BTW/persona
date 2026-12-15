@@ -1939,6 +1939,8 @@ struct StarterComposer: View {
     #endif
     /// The @ list's hardware keys, and the @word it was put away for (Escape, a swipe down; `MentionMenuKeys`).
     @State private var mentionKeys = MentionMenuKeys()
+    /// Escape dismissed the open "/" list while keeping focus in the box.
+    @State private var slashDismissed = false
     @State private var selection: TextSelection?
     @FocusState private var fieldFocused: Bool
     #if os(iOS)
@@ -2147,9 +2149,22 @@ struct StarterComposer: View {
         mentionToken.flatMap { mentionKeys.shows($0) ? $0 : nil }
     }
 
-    /// The field's ↑ ↓ Return and Escape while the @ list is up.
+    /// The field's ↑ ↓ Return and Escape while the @ list is up, or Escape while the "/" list is up.
     private var mentionListKeys: ComposerListKeys? {
         mentionShown.map { ComposerListKeys(keys: mentionKeys, token: $0) }
+    }
+
+    private var slashRows: [SlashMenuRow] {
+        guard offersClear, focused, !slashDismissed else { return [] }
+        return SlashMenuRow.matching(text, in: [.clear])
+    }
+
+    private var activeListKeys: ComposerListKeys? {
+        if let mentionListKeys { return mentionListKeys }
+        guard !slashRows.isEmpty else { return nil }
+        return ComposerListKeys(dismissID: "slash") {
+            withAnimation(Theme.Motion.standard) { slashDismissed = true }
+        }
     }
 
     /// A new conversation has no files or folder yet: Persona's workspaces, the other sessions, and what a typed
@@ -2252,12 +2267,10 @@ struct StarterComposer: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if offersClear {
-                let rows = SlashMenuRow.matching(text, in: [.clear])
-                if !rows.isEmpty {
-                    SlashMenu(rows: rows) { _ in text = "" }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+            let slash = slashRows
+            if !slash.isEmpty {
+                SlashMenu(rows: slash, dismiss: { withAnimation(Theme.Motion.standard) { slashDismissed = true } }) { _ in text = "" }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if shell != nil, let call, let dialing = model.voice?.starterDialing(page: call.page) {
                 // The iPad's call from here: "Calling…" in the composer's place while the conversation opens.
@@ -2310,7 +2323,7 @@ struct StarterComposer: View {
                 #if os(iOS)
                 .environment(\.composerPlacement, composerPlacement)
                 #endif
-                .environment(\.composerListKeys, mentionListKeys)
+                .environment(\.composerListKeys, activeListKeys)
                 .task(id: effortSource) {
                     if await starterModels.load(machine, launcher: shell.launcher, model: shell.launcherModel, fallback: model.launcherSetting(shell),
                                                 manager: starterManager, revision: model.assistantLauncherRequestRevision) {
@@ -2361,11 +2374,18 @@ struct StarterComposer: View {
                 picks = []
             }
         }
+        .animation(Theme.Motion.standard, value: slashRows.isEmpty)
         .animation(Theme.Motion.standard, value: mentionShown == nil)
         .onChange(of: mentionToken?.start) { _, start in
             if !TypedText.composingFocused { mentionKeys.follow(start) } // marked text keeps a list put away, away
         }
-        .preference(key: MentionMenuOpen.self, value: mentionShown != nil)
+        .onChange(of: text.hasPrefix("/")) { _, hasSlash in
+            if !hasSlash, slashDismissed { slashDismissed = false }
+        }
+        .onChange(of: focused) { _, isFocused in
+            if !isFocused, slashDismissed { slashDismissed = false }
+        }
+        .preference(key: MentionMenuOpen.self, value: mentionShown != nil || !slashRows.isEmpty)
         // The phone icon's side: the hub asked about voice while the page is in front, and why a call from here did not
         // start (docs/assistant/voice.md 6.14).
         .background { if let call { model.voice?.starterSupport(call, active: phase == .active) } }

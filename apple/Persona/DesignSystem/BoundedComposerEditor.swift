@@ -358,18 +358,18 @@ final class ComposerTextView: UITextView {
             }
             let modifiers = key.modifierFlags.subtracting([.alphaShift, .numericPad])
 
-            // Physical keyboard navigation for the open `@` mention list.
+            // Physical keyboard navigation for open composer suggestion lists (`@` mention and `/` slash).
             if let listKeys, !composing, modifiers.isEmpty {
                 let handled: Bool
                 switch key.keyCode {
                 case .keyboardUpArrow:
-                    handled = listKeys.keys.press(.up, token: listKeys.token)
+                    handled = listKeys.press(.up)
                 case .keyboardDownArrow:
-                    handled = listKeys.keys.press(.down, token: listKeys.token)
+                    handled = listKeys.press(.down)
                 case .keyboardReturnOrEnter, .keypadEnter, .keyboardTab:
-                    handled = listKeys.keys.press(.pick, token: listKeys.token)
+                    handled = listKeys.press(.pick)
                 case .keyboardEscape:
-                    handled = listKeys.keys.press(.escape, token: listKeys.token)
+                    handled = listKeys.handleEscape()
                 default:
                     handled = false
                 }
@@ -439,7 +439,6 @@ final class ComposerTextView: UITextView {
         let reservedTrailingWidth: CGFloat
         let typography: BoundedComposerTypography
         let maximumLines: Int
-        let needsUnreservedCheck: Bool
     }
 
     private var lastMeasuredInput: MeasurementInput?
@@ -618,16 +617,17 @@ final class ComposerTextView: UITextView {
         guard width > 0 else { return }
 
         let quantizedReserved = BoundedComposerQuantize.floorToPixel(reservedTrailingWidth, scale: currentTypography.effectiveScale)
-        // Unreserved width only affects `ComposerGrowth.showsExpandButton` for unfocused single-paragraph drafts.
-        let needsUnreserved = quantizedReserved > 0 && !isFocusedState && !currentText.isEmpty && !currentText.contains("\n")
+        // Unreserved width only affects `ComposerGrowth.showsExpandButton` for single-paragraph drafts that reach the
+        // expand threshold at the narrower reserved width; keeping it current avoids both redundant passes on short
+        // drafts and a 1-frame expand-button flicker when blurring a boundary-length draft (#32104).
+        let couldNeedUnreserved = quantizedReserved > 0 && !currentText.isEmpty && !currentText.contains("\n")
 
         let input = MeasurementInput(
             revision: draftRevision,
             width: width,
-            reservedTrailingWidth: needsUnreserved ? quantizedReserved : 0,
+            reservedTrailingWidth: couldNeedUnreserved ? quantizedReserved : 0,
             typography: currentTypography,
-            maximumLines: maximumLines,
-            needsUnreservedCheck: needsUnreserved
+            maximumLines: maximumLines
         )
         guard input != lastMeasuredInput else { return }
         lastMeasuredInput = input
@@ -641,7 +641,8 @@ final class ComposerTextView: UITextView {
         )
 
         let expandTextHeight: CGFloat
-        if needsUnreserved {
+        if couldNeedUnreserved,
+           ComposerGrowth.offersExpansion(textHeight: visible.textHeight, lineHeight: visible.lineHeight, maximumLines: maximumLines) {
             let unreserved = unreservedMeasurer.measure(
                 text: currentText,
                 width: width + quantizedReserved,
@@ -884,11 +885,13 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
             }
         }
 
-        // Synchronize programmatic focus transitions without racing user taps or mutating SwiftUI state synchronously.
+        // Synchronize programmatic focus transitions without racing user taps, `Keyboard.dismiss()`, or mutating SwiftUI state synchronously.
         if isFocused {
             coordinator.pendingBeginEditingSync = false
+        } else {
+            coordinator.pendingEndEditingSync = false
         }
-        if !coordinator.pendingBeginEditingSync {
+        if !coordinator.pendingBeginEditingSync && !coordinator.pendingEndEditingSync {
             let wantsFocus = isFocused && effectivelyActive
             let shouldSyncFocus = wantsFocus != coordinator.lastRequestedFocus
                 || (wantsFocus && becameActive && !textView.isFirstResponder)
@@ -931,6 +934,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
         var pendingPublishedTexts: [String] = []
         var lastRequestedFocus: Bool = false
         var pendingBeginEditingSync: Bool = false
+        var pendingEndEditingSync: Bool = false
 
         init(parent: BoundedComposerEditorRepresentable) {
             self.parent = parent
@@ -953,7 +957,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
 
             // Fallback hardware Tab pick when `@` list is open.
             if text == "\t", let listKeys = parent.listKeys, MentionMenuKeys.hardwareKeyboard, !composing,
-               listKeys.keys.press(.pick, token: listKeys.token) {
+               listKeys.press(.pick) {
                 return false
             }
 
@@ -963,7 +967,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
                 composerView.allowNextLineBreak = false
                 if !allowed, !composing, !ComposerTextView.hardwareLineBreakKeyHeld {
                     if let listKeys = parent.listKeys, MentionMenuKeys.hardwareKeyboard,
-                       listKeys.keys.press(.pick, token: listKeys.token) {
+                       listKeys.press(.pick) {
                         return false
                     }
                     if parent.returnSendsEnabled, !parent.returnSendsPaused {
@@ -1021,6 +1025,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ textView: UITextView) {
             lastRequestedFocus = true
+            pendingEndEditingSync = false
             pendingBeginEditingSync = true
             container?.pendingFocusRequest = false
             container?.isFocusedState = true
@@ -1051,10 +1056,24 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
             pendingBeginEditingSync = false
             container?.pendingFocusRequest = false
             container?.isFocusedState = false
-            guard parent.isFocused else { return }
+            guard parent.isFocused else {
+                pendingEndEditingSync = false
+                return
+            }
+            // Prevent synchronous `updateUIView` (e.g. from `KeyboardState.isUp` changing inside `resignFirstResponder()`)
+            // from bouncing focus back up before the deferred `setFocused(false)` runs (#32104).
+            pendingEndEditingSync = true
             RunLoop.main.perform { [weak self] in
-                guard let self, !self.lastRequestedFocus, self.parent.isFocused else { return }
-                self.parent.setFocused(false)
+                guard let self else { return }
+                guard !self.lastRequestedFocus else {
+                    self.pendingEndEditingSync = false
+                    return
+                }
+                if self.parent.isFocused {
+                    self.parent.setFocused(false)
+                } else {
+                    self.pendingEndEditingSync = false
+                }
             }
         }
     }

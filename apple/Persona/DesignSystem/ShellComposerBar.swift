@@ -569,7 +569,9 @@ struct ShellComposerBar<Attach: View, Modes: View & Equatable, Top: View>: View 
                 .font(Theme.Font.secondary)
                 .foregroundStyle(ink)
                 .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { enlargeWidth = $0 }
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.width) } action: { width in
+                    if width > 0, abs(enlargeWidth - width) >= 0.5 { enlargeWidth = width }
+                }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -984,7 +986,113 @@ nonisolated enum DictationSend {
 /// field (with the quotes over it), what sits at the box's leading corner, what sits at its trailing corner. The line: the
 /// corners either side of the field, bottom-aligned (an HStack's). The card: the field on top, the corners in a row
 /// under it, apart as far as the row allows (an HStack with a spacer between them).
-private struct ComposerBoxLayout: Layout {
+///
+/// Reuses cached sizing frames during placement only when the layout parameters, subview structure, and resolved bounds
+/// are equivalent (#32104), avoiding duplicate `arrange` passes without returning stale sizes across updates.
+struct ComposerBoxLayout: Layout {
+    struct Configuration: Equatable {
+        var open: Bool
+        var spacing: CGFloat
+        var rowGap: CGFloat
+        var rowLeading: CGFloat
+        var rowTrailing: CGFloat
+        var rowBottom: CGFloat
+    }
+
+    struct SubviewSignature: Equatable {
+        var count: Int
+        var priorities: [Double]
+
+        init(count: Int, priorities: [Double]) {
+            self.count = count
+            self.priorities = priorities
+        }
+
+        init(_ subviews: Subviews) {
+            count = subviews.count
+            priorities = subviews.map(\.priority)
+        }
+    }
+
+    struct CachedArrangement {
+        var configuration: Configuration
+        var subviews: SubviewSignature
+        var proposal: ProposedViewSize
+        var size: CGSize
+        var frames: [CGRect]
+    }
+
+    struct Cache {
+        var entries: [CachedArrangement] = []
+        var placedSinceLastMeasure = false
+        #if DEBUG
+        var arrangeCount = 0
+        var reuseCount = 0
+        #endif
+
+        mutating func invalidate() {
+            entries.removeAll(keepingCapacity: true)
+            placedSinceLastMeasure = false
+        }
+
+        mutating func record(_ entry: CachedArrangement) {
+            if let existing = entries.firstIndex(where: { Self.sameProposal($0.proposal, entry.proposal) }) {
+                entries.remove(at: existing)
+            }
+            entries.append(entry)
+            if entries.count > 4 {
+                entries.removeFirst(entries.count - 4)
+            }
+        }
+
+        func reusable(for configuration: Configuration, subviews: SubviewSignature,
+                      boundsSize: CGSize, proposal: ProposedViewSize) -> CachedArrangement? {
+            guard boundsSize.width.isFinite, boundsSize.height.isFinite else { return nil }
+            var fallback: CachedArrangement?
+            for entry in entries.reversed() {
+                guard entry.configuration == configuration,
+                      entry.subviews == subviews,
+                      abs(entry.size.width - boundsSize.width) <= ComposerBoxLayout.geometryTolerance,
+                      abs(entry.size.height - boundsSize.height) <= ComposerBoxLayout.geometryTolerance,
+                      Self.constraintsCompatible(entry.proposal, boundsSize: boundsSize, placementProposal: proposal)
+                else { continue }
+                if Self.sameProposal(entry.proposal, proposal) {
+                    return entry
+                }
+                if fallback == nil {
+                    fallback = entry
+                }
+            }
+            return fallback
+        }
+
+        private static func constraintsCompatible(_ cached: ProposedViewSize, boundsSize: CGSize,
+                                                  placementProposal: ProposedViewSize) -> Bool {
+            let widthOK = cached.width.map { abs($0 - boundsSize.width) <= ComposerBoxLayout.geometryTolerance } ?? true
+            let heightOK = cached.height.map {
+                $0 >= boundsSize.height - ComposerBoxLayout.geometryTolerance || sameDimension($0, placementProposal.height)
+            } ?? true
+            return widthOK && heightOK
+        }
+
+        private static func sameProposal(_ a: ProposedViewSize, _ b: ProposedViewSize) -> Bool {
+            sameDimension(a.width, b.width) && sameDimension(a.height, b.height)
+        }
+
+        private static func sameDimension(_ a: CGFloat?, _ b: CGFloat?) -> Bool {
+            switch (a, b) {
+            case (nil, nil): return true
+            case let (lhs?, rhs?):
+                if lhs.isInfinite && rhs.isInfinite { return lhs == rhs }
+                guard lhs.isFinite, rhs.isFinite else { return false }
+                return abs(lhs - rhs) <= ComposerBoxLayout.geometryTolerance
+            default: return false
+            }
+        }
+    }
+
+    private static let geometryTolerance: CGFloat = 0.001
+
     /// The card; else the line.
     var open: Bool
     /// Between the field and each corner in the line.
@@ -996,18 +1104,69 @@ private struct ComposerBoxLayout: Layout {
     var rowTrailing: CGFloat
     var rowBottom: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    private var configuration: Configuration {
+        Configuration(open: open, spacing: spacing, rowGap: rowGap,
+                      rowLeading: rowLeading, rowTrailing: rowTrailing, rowBottom: rowBottom)
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache()
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.invalidate()
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         #if DEBUG || PERF_SIGNPOST
         ChatBaseline.count("proposal")
         #endif
-        return arrange(proposal, subviews).size
+        if cache.placedSinceLastMeasure {
+            cache.invalidate()
+        }
+        let arranged = arrange(proposal, subviews)
+        #if DEBUG
+        cache.arrangeCount += 1
+        #endif
+        cache.record(CachedArrangement(
+            configuration: configuration,
+            subviews: SubviewSignature(subviews),
+            proposal: proposal,
+            size: arranged.size,
+            frames: arranged.frames
+        ))
+        return arranged.size
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         #if DEBUG || PERF_SIGNPOST
         ChatBaseline.count("placement")
         #endif
-        for (subview, frame) in zip(subviews, arrange(ProposedViewSize(bounds.size), subviews).frames) {
+        cache.placedSinceLastMeasure = true
+        let config = configuration
+        let signature = SubviewSignature(subviews)
+        let frames: [CGRect]
+        if let cached = cache.reusable(for: config, subviews: signature, boundsSize: bounds.size, proposal: proposal) {
+            #if DEBUG
+            cache.reuseCount += 1
+            #endif
+            frames = cached.frames
+        } else {
+            let boundsProposal = ProposedViewSize(bounds.size)
+            let arranged = arrange(boundsProposal, subviews)
+            #if DEBUG
+            cache.arrangeCount += 1
+            #endif
+            cache.record(CachedArrangement(
+                configuration: config,
+                subviews: signature,
+                proposal: boundsProposal,
+                size: arranged.size,
+                frames: arranged.frames
+            ))
+            frames = arranged.frames
+        }
+        for (subview, frame) in zip(subviews, frames) {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
         }
     }

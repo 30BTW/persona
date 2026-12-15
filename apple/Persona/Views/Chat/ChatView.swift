@@ -4697,6 +4697,7 @@ struct ChatView: View {
             #endif
         }
         .scrollDismissesKeyboard(.interactively)
+        .contentShape(.rect)
         .simultaneousGesture(TapGesture().onEnded { menu.dismiss(); Keyboard.dismiss() })
         // Only the user's own scrolling closes the bar; content streaming in also moves the offset (.animating).
         .onScrollGeometryChange(for: ListScroll.self, of: {
@@ -7811,6 +7812,8 @@ struct Composer: View, Equatable {
     @State private var clearing = false
     /// The draft a "/" row was picked into: the list stays closed for it until the draft changes.
     @State private var slashPicked: String?
+    /// Escape dismissed the open "/" list while keeping focus in the box; resets when "/" leaves the draft or focus ends.
+    @State private var slashDismissed = false
     /// `/permissions` (#6513): the mode list it opens, and the mode picked there, applied through `pickMode` once the
     /// sheet is gone (the page's confirmation is an alert, which can't show over it).
     @State private var showPermissions = false
@@ -8079,6 +8082,7 @@ struct Composer: View, Equatable {
     /// model through its menus would get the words as a message (#8144). `/permissions` where the mode can be switched
     /// here (#6513); another Persona conversation lists it alone, never an Agent's quick messages (#7996 review).
     private var slashRows: [SlashMenuRow] {
+        guard focused, !slashDismissed else { return [] }
         let plain = usesShellComposer || !AppStyle.current.usesBeautifulUI
         let assistant = model.session(key)?.assistant == true
         let agentList = !shellChat && !assistant && plain
@@ -8143,9 +8147,17 @@ struct Composer: View, Equatable {
         mentionToken.flatMap { mentionKeys.shows($0) ? $0 : nil }
     }
 
-    /// The field's ↑ ↓ Return and Escape while the @ list is up (`MentionMenuKeys`).
+    /// The field's ↑ ↓ Return and Escape while the @ list is up (`MentionMenuKeys`), or Escape while the "/" list is up.
     private var mentionListKeys: ComposerListKeys? {
         mentionShown.map { ComposerListKeys(keys: mentionKeys, token: $0) }
+    }
+
+    private var activeListKeys: ComposerListKeys? {
+        if let mentionListKeys { return mentionListKeys }
+        guard !slashRows.isEmpty else { return nil }
+        return ComposerListKeys(dismissID: "slash") {
+            withAnimation(Theme.Motion.standard) { slashDismissed = true }
+        }
     }
 
     /// What the @ list offers here: this chat's files and its session's folder, then Persona's workspaces and the other
@@ -8487,8 +8499,10 @@ struct Composer: View, Equatable {
                 let slash = slashRows
                 if !slash.isEmpty {
                     let epoch = savedPrompts.epoch
-                    SlashMenu(rows: slash) { pickSlash($0, promptEpoch: epoch) }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    SlashMenu(rows: slash, dismiss: { withAnimation(Theme.Motion.standard) { slashDismissed = true } }) {
+                        pickSlash($0, promptEpoch: epoch)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let token = mentionShown {
                     ComposerMentionMenu(token: token, text: textBinding, selection: $selection, source: mentionSource, keys: mentionKeys,
@@ -8582,7 +8596,7 @@ struct Composer: View, Equatable {
                 #if os(iOS)
                 .environment(\.composerPlacement, composerPlacement)
                 #endif
-                .environment(\.composerListKeys, mentionListKeys)
+                .environment(\.composerListKeys, activeListKeys)
             } else if AppStyle.current.usesBeautifulUI {
                 // The BeautifulUI style's prompt bar; every other style keeps the original input line. Its direct
                 // model action opens the main chat's Change Model sheet, including on macOS (#6542).
@@ -8737,6 +8751,8 @@ struct Composer: View, Equatable {
             guard let draft = UserDefaults.standard.string(forKey: "openSlashMenu") else { return }
             try? await Task.sleep(for: .seconds(4))
             text = draft.hasPrefix("/") ? draft : "/"
+            selection = .cursor(utf16: text.utf16.count, in: text)
+            focused = true
         }
         .task { // `-openPermissionModes YES`: the mode list `/permissions` opens (#6513), for screenshots
             guard UserDefaults.standard.bool(forKey: "openPermissionModes") else { return }
@@ -8764,17 +8780,27 @@ struct Composer: View, Equatable {
             }
         }
         #endif
+        .stackSegment() // split `Composer.body`'s modifier chain so `session` stays well under `MainPagesStackTests`'s stack budget
         .animation(Theme.Motion.standard, value: suggestion)
         .animation(Theme.Motion.standard, value: slashRows.isEmpty)
         .animation(Theme.Motion.standard, value: mentionShown == nil)
-        .preference(key: MentionMenuOpen.self, value: mentionShown != nil)
+        .preference(key: MentionMenuOpen.self, value: mentionShown != nil || !slashRows.isEmpty)
         // Another @word, or none (deleted, sent, the keyboard gone): a list put away for the last one opens again.
         .onChange(of: mentionToken?.start) { _, start in
             // Marked text hides the list without ending its @word: a list put away stays away once the words are confirmed.
             if !TypedText.composingFocused { mentionKeys.follow(start) }
         }
-        .onChange(of: key) { _, _ in mentionKeys.follow(nil) }
-        .onChange(of: focused) { _, f in onFocus?(f) }
+        .onChange(of: text.hasPrefix("/")) { _, hasSlash in
+            if !hasSlash, slashDismissed { slashDismissed = false }
+        }
+        .onChange(of: key) { _, _ in
+            mentionKeys.follow(nil)
+            if slashDismissed { slashDismissed = false }
+        }
+        .onChange(of: focused) { _, f in
+            if !f, slashDismissed { slashDismissed = false }
+            onFocus?(f)
+        }
         .onDisappear { if focused { onFocus?(false) } } // gone with the keyboard (a subagent opened, another pane)
         .modifier(CompactionTracking(key: key))
         // A quote (#1058) or Message Persona (#17789) asks for the keyboard. Taken once this chat is in front and the app
@@ -9251,25 +9277,43 @@ struct SlashMenuRow: Identifiable, Equatable {
 }
 
 /// The "/" list over the composer: a tap puts the row's text in the box (it does not send). Past five and a half rows it
-/// scrolls, the half row saying so: with the keyboard up a small phone has no room for all of them over the box.
+/// scrolls, the half row saying so, and it shares `MentionMenu.cap` against `mentionRoom` so overflow stays reachable and
+/// unclipped above the editor (#32104). Escape (hardware or VoiceOver) and tapping the transcript dismiss it cleanly.
 struct SlashMenu: View {
     var rows: [SlashMenuRow]
+    var dismiss: (() -> Void)? = nil
     var pick: (SlashMenuRow) -> Void
-    /// One row's height, as drawn (it follows the text size).
+    @Environment(\.mentionRoom) private var room
+    /// One row's height and the list's own height as drawn (quantized to prevent layout feedback loops).
     @State private var rowHeight: CGFloat = 0
-    private static let visibleRows: CGFloat = 5.5
+    @State private var ownHeight: CGFloat = 0
+
+    private var cap: CGFloat {
+        MentionMenu.cap(row: rowHeight > 0 ? rowHeight : Theme.Size.tapTarget, page: room?.mentionPage ?? 0,
+                        reserved: room?.mentionReserved ?? 0, footer: room?.mentionFooter ?? 0, own: ownHeight)
+    }
 
     var body: some View {
         ScrollView {
             list
         }
         .scrollBounceBehavior(.basedOnSize)
-        // Its rows' own height until one is measured, not what it is offered: the footer is laid out first (#3703).
-        .fixedSize(horizontal: false, vertical: rowHeight == 0)
-        .frame(height: rowHeight > 0 ? rowHeight * min(CGFloat(rows.count), Self.visibleRows) : nil)
+        // As tall as its rows up to the room-aware cap: stays inside the common ancestor without clipping top rows.
+        .frame(maxHeight: cap)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, Theme.Space.xs)
         .surface(in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            if abs(ownHeight - h) >= 0.5 { ownHeight = h }
+        }
+        .onKeyPress(.escape) {
+            guard let dismiss else { return .ignored }
+            dismiss()
+            return .handled
+        }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(String(localized: "Quick Commands [Chat View c813e6]"))
+        .accessibilityAction(.escape) { dismiss?() }
         .accessibilityIdentifier("slash-menu")
     }
 
@@ -9298,7 +9342,9 @@ struct SlashMenu: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-            if !rows.isEmpty { rowHeight = h / CGFloat(rows.count) }
+            guard !rows.isEmpty else { return }
+            let next = (h / CGFloat(rows.count)).rounded()
+            if abs(rowHeight - next) >= 0.5 { rowHeight = next }
         }
     }
 }
