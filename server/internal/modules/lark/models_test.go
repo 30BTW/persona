@@ -26,7 +26,7 @@ func TestBotModelsListsAndReplacesRemovedExternalModel(t *testing.T) {
 	var mainErr error
 
 	s.ch().catalog = func(q assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error) {
-		if q.Target.MachineID != "server" || q.Target.SessionID != "main" {
+		if !q.IncludeListed || q.Target.MachineID != "server" || q.Target.SessionID != "main" {
 			t.Fatalf("target = %+v", q)
 		}
 		return assistantwire.ChatModelCatalog{Launcher: saved.Launcher, Current: proto.ExecutionSpec{Model: saved.Model, Effort: saved.Effort}, Listed: proto.LauncherModels{Models: available}, CandidateListed: q.Candidate == available[0].ID}, mainErr

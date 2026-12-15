@@ -2,6 +2,7 @@ package lark
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -66,12 +67,28 @@ func (s core) threadMessage(ctx context.Context, ev botcard.MessageEvent, st Fei
 	}
 	// Who gets it is settled before anything is written; with no one, the words are still recorded and the user is told so.
 	routes, routeErr := s.threadRoutes(ctx, t.ID, st.Features)
+	var pinned *modelDelivery
+	if len(routes) > 0 && routes[0].Kind == targetPersona {
+		d, matched := s.prepareModel(ctx, ev, content, routes[0], topic, st.Features)
+		if matched {
+			if d == nil {
+				return
+			}
+			pinned = d
+			text = d.body
+			routes = []botTarget{d.target}
+		}
+	}
 	recorded := false
 	if text != "" {
 		// Noted as the to-do's decision (the core's ledger; a failure there is only logged: the words still go to the
 		// agent).
 		switch s.h.TopicDecision(ctx, t.ID, i18n.T(l, "assistant-feishu.thread_question"), text, msg.MessageID) {
 		case assistantwire.DecisionTodoGone: // deleted since it was looked up
+			if pinned != nil {
+				s.botNoteTo(ctx, to, msg.MessageID, i18n.T(l, "assistant-feishu_cards.model_unsent"))
+				return
+			}
 			s.unboundTopicMessage(ctx, ev, st, content, topic, mode)
 			return
 		case assistantwire.DecisionSeen:
@@ -110,7 +127,12 @@ func (s core) threadMessage(ctx context.Context, ev botcard.MessageEvent, st Fei
 	}
 	var err error
 	for _, target := range routes { // one that cannot take it (offline, gone, refusing) leaves it to the next
-		if err = s.botSendIn(ctx, &ev, content, target, topic); err == nil {
+		if pinned != nil {
+			err = s.sendResolved(i18n.With(ctx, l), &ev, content, target, topic, pinned.rt, pinned.start)
+		} else {
+			err = s.botSendIn(ctx, &ev, content, target, topic)
+		}
+		if err == nil {
 			if asked {
 				err := s.h.CloseAskTodo(ctx, t.ID)
 				s.h.SettleAskClaim(ctx, t.ID, err == nil)
@@ -121,6 +143,9 @@ func (s core) threadMessage(ctx context.Context, ev botcard.MessageEvent, st Fei
 	}
 	if asked {
 		s.h.SettleAskClaim(ctx, t.ID, false)
+	}
+	if pinned != nil {
+		err = errors.New(modelSendFailure(l, err, len(content.Media) > 0))
 	}
 	notDelivered(err)
 }
@@ -142,6 +167,9 @@ func (s core) unboundTopicMessage(ctx context.Context, ev botcard.MessageEvent, 
 		}
 		if err := s.botAllowed(l, st.Features, boundTarget); err != nil {
 			note(err.Error())
+			return
+		}
+		if s.handleModel(ctx, ev, content, boundTarget, topic, st.Features) {
 			return
 		}
 		if err := s.botSendIn(ctx, &ev, content, boundTarget, topic); err != nil {
@@ -172,6 +200,9 @@ func (s core) unboundTopicMessage(ctx context.Context, ev botcard.MessageEvent, 
 			note(err.Error())
 			return
 		}
+		if s.handleModel(ctx, ev, content, target, topic, st.Features) {
+			return
+		}
 		if err := s.botSendIn(ctx, &ev, content, target, topic); err != nil {
 			s.logf("bots: answer in space topic: %v", err)
 			note(i18n.T(l, "assistant-feishu.not_sent", i18n.Args{"error": clip(oneLine(err.Error()), 200)}))
@@ -185,6 +216,9 @@ func (s core) unboundTopicMessage(ctx context.Context, ev botcard.MessageEvent, 
 	}
 	topic.UnboundMode = mode
 	topic.Pairing = pairingKey(st)
+	if s.handleModel(ctx, ev, content, target, topic, st.Features) {
+		return
+	}
 	if err := s.botSendIn(ctx, &ev, content, target, topic); err != nil {
 		s.logf("bots: answer in unbound topic: %v", err)
 		note(i18n.T(l, "assistant-feishu.not_sent", i18n.Args{"error": clip(oneLine(err.Error()), 200)}))

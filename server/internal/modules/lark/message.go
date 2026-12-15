@@ -136,6 +136,11 @@ func (s core) feishuMessage(ev botcard.MessageEvent, st FeishuStatus, action str
 	if !content.Forward && len(content.Media) == 0 && s.h.NoReplyCommand(content.Text) && s.h.ChatNoReply(ctx, ev) {
 		return // "don't report back" for a to-do taken in this chat with no topic to say it in (the core's todo_source.go)
 	}
+	if !content.Forward {
+		if _, _, slash := parseBotCommand(content.Text); slash && s.handleModel(ctx, ev, content, s.botTargetFor(msg.RootID, msg.ParentID), nil, st.Features) {
+			return
+		}
+	}
 	var target botTarget
 	if cmd, _, isCommand := parseBotCommand(content.Text); isCommand && !content.Forward && len(content.Media) == 0 {
 		handled, rest := s.botCommand(ctx, st.Features, msg.MessageID, content.Text, msg.RootID, msg.ParentID)
@@ -190,6 +195,10 @@ func (s core) botSendIn(ctx context.Context, ev *botcard.MessageEvent, content b
 	if err != nil {
 		return err
 	}
+	return s.sendResolved(ctx, ev, content, t, topic, rt, nil)
+}
+
+func (s core) sendResolved(ctx context.Context, ev *botcard.MessageEvent, content botcard.Content, t botTarget, topic *feishuTopic, rt resolvedTarget, start *proto.ExecutionSpec) error {
 	msg := ev.Message
 	reaction, err := s.botReact(ctx, msg.MessageID, "OnIt")
 	if err != nil {
@@ -332,7 +341,7 @@ func (s core) botSendIn(ctx context.Context, ev *botcard.MessageEvent, content b
 			ext[assistantwire.FeishuTopicMayOpenTodo] = topic.Pairing
 		}
 	}
-	if err := s.h.StartRun(ctx, rt, t, msg.MessageID, text, images, botProbe(in.Text, in), reaction, ext, nil); err != nil {
+	if err := s.h.StartRun(ctx, rt, t, msg.MessageID, text, images, botProbe(in.Text, in), reaction, ext, start); err != nil {
 		return err
 	}
 	started = true

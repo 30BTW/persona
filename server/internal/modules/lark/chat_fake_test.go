@@ -52,6 +52,10 @@ type chatData struct {
 	pendingIx      func(id string) (proto.Interaction, bool)
 	deadline       func(ix proto.Interaction) (time.Time, bool)
 	gone           func(ix proto.Interaction) bool
+	wakeText       func(string)
+	askAnswer      func(string) (string, bool)
+	routes         []assistantwire.ChatTarget
+	startErr       error
 	todoOf         func(chat, thread string) (assistantwire.ChatTodo, bool)
 	decision       func(todoID, text, messageID string) string
 	closeAsk       func(context.Context, string) error
@@ -220,7 +224,7 @@ func (s *Service) StartRun(_ context.Context, rt assistantwire.ChatResolved, t a
 	d.started = append(d.started, startedRun{rt: rt, t: t, start: start, messageID: messageID, text: text, images: images, probe: probe,
 		reaction: reaction, ext: ext})
 	s.tmu.Unlock()
-	return nil
+	return d.startErr
 }
 
 func (s *Service) Hello(context.Context) assistantwire.Hello { return s.ch().hello }
@@ -510,7 +514,7 @@ func (s *Service) TodoOfThread(chat, thread string) (assistantwire.ChatTodo, boo
 func (s *Service) ThreadNoReply(context.Context, string, string, assistantwire.ChannelTarget) {}
 
 func (s *Service) ThreadRouteCandidates(context.Context, string) []assistantwire.ChatTarget {
-	return nil
+	return s.ch().routes
 }
 
 func (s *Service) TopicDecision(_ context.Context, todoID, _, text, messageID string) string {
@@ -520,9 +524,16 @@ func (s *Service) TopicDecision(_ context.Context, todoID, _, text, messageID st
 	return assistantwire.DecisionNoted
 }
 
-func (s *Service) TopicWake(context.Context, string, string, string, string) {}
+func (s *Service) TopicWake(_ context.Context, _, _, text, _ string) {
+	if f := s.ch().wakeText; f != nil {
+		f(text)
+	}
+}
 
-func (s *Service) AskTodoTopicAnswer(context.Context, string, string) (string, bool) {
+func (s *Service) AskTodoTopicAnswer(_ context.Context, _, text string) (string, bool) {
+	if f := s.ch().askAnswer; f != nil {
+		return f(text)
+	}
 	return "", false
 }
 func (s *Service) SettleAskClaim(_ context.Context, todoID string, ok bool) {
