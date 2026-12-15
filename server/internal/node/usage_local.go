@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/usagezst"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 )
@@ -319,6 +320,15 @@ func readLocalUsageFile(ctx context.Context, g *localUsageGuard, ad usageAdapter
 		return nil, false
 	}
 	defer closeReader()
+	var zstLimit *io.LimitedReader
+	if usagezst.IsZst(path) {
+		var size int64
+		if st, err := f.Stat(); err == nil {
+			size = st.Size()
+		}
+		zstLimit = usagezst.LimitReader(r, size)
+		r = zstLimit
+	}
 
 	checked := map[string]bool{cwd: true}
 	parser := ad.parser()
@@ -355,7 +365,7 @@ func readLocalUsageFile(ctx context.Context, g *localUsageGuard, ad usageAdapter
 		}
 		return true
 	})
-	if !allowed || ctx.Err() != nil {
+	if !allowed || ctx.Err() != nil || (zstLimit != nil && zstLimit.N == 0) {
 		return nil, false
 	}
 	keep(pending)

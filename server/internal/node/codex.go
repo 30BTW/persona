@@ -14,10 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
-
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/usagezst"
 )
 
 // Codex support: herdr reports Codex panes as agent "codex"; their conversations are rollouts under
@@ -447,53 +446,13 @@ func (c *rolloutCache) keepMeta(path string, m rolloutMeta) {
 	c.metaMu.Unlock()
 }
 
-// codexZstdDecoders pools single-threaded zstd stream decoders (WithDecoderConcurrency(1)) so
-// decompressing rollout headers spawns no background goroutines and reuses decoder state.
-var codexZstdDecoders sync.Pool
-
-const (
-	codexHeaderLineMax = 8 << 20
-	codexZstdMaxWindow = 32 << 20
-	codexZstdMaxMemory = 64 << 20
-)
+const codexHeaderLineMax = 8 << 20
 
 var codexLineReaders = sync.Pool{
 	New: func() any { return bufio.NewReaderSize(nil, 32<<10) },
 }
 
-func codexRolloutReader(f *os.File) (io.Reader, func(), error) {
-	if !strings.HasSuffix(f.Name(), ".zst") {
-		return f, func() {}, nil
-	}
-	var decoder *zstd.Decoder
-	if v := codexZstdDecoders.Get(); v != nil {
-		decoder = v.(*zstd.Decoder)
-		if err := decoder.Reset(f); err != nil {
-			decoder.Close()
-			return nil, func() {}, err
-		}
-	} else {
-		var err error
-		decoder, err = zstd.NewReader(f,
-			zstd.WithDecoderConcurrency(1),
-			zstd.WithDecoderMaxWindow(codexZstdMaxWindow),
-			zstd.WithDecoderMaxMemory(codexZstdMaxMemory),
-		)
-		if err != nil {
-			return nil, func() {}, err
-		}
-	}
-	var once sync.Once
-	return decoder, func() {
-		once.Do(func() {
-			if decoder.Reset(nil) == nil {
-				codexZstdDecoders.Put(decoder)
-			} else {
-				decoder.Close()
-			}
-		})
-	}, nil
-}
+func codexRolloutReader(f *os.File) (io.Reader, func(), error) { return usagezst.OpenFile(f) }
 
 // readRolloutMeta reads a rollout's first line (session_meta, tens of KB of instructions); whole says that line was all
 // written, and only then is what it says worth keeping. Codex 0.167 creates the file empty and writes the line 8–19 ms

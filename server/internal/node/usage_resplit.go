@@ -79,7 +79,7 @@ func (n *Node) resplitPass(ctx context.Context, dirs *usageDirs) bool {
 	lim := &readLimiter{rate: backfillRate, start: started}
 	files := slices.DeleteFunc(n.backfillFiles(ctx, since, lim), func(f backfillFile) bool { return !tokenuse.FileMetered(f.ad.agent()) })
 	queries := slices.DeleteFunc(n.usageQueries(), func(q usageQuery) bool { return !tokenuse.FileMetered(q.agent()) })
-	buckets, err := n.usageScan(ctx, files, queries, since, before, lim, int64(resplitStep/time.Second))
+	buckets, err := n.usageScanHorizon(ctx, files, queries, since, before, before, lim, int64(resplitStep/time.Second))
 	if err != nil {
 		return false
 	}

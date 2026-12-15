@@ -1,7 +1,6 @@
 package node
 
 import (
-	"bytes"
 	"context"
 	"hash/fnv"
 	"io"
@@ -9,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/usagezst"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sysmon"
 	"github.com/nwverse/persona/server/internal/tokenuse"
@@ -35,6 +35,8 @@ const (
 	usageMaxLine = 16 << 20 // longer lines (pictures) are skipped: usage lines are small
 )
 
+var usageOpen = os.Open // replaceable in tests to assert zero re-opens
+
 type usageKey struct {
 	minute   int64
 	model    string
@@ -53,6 +55,7 @@ type usageFile struct {
 	skip      bool
 	at        usageKey
 	atSession string // More belongs to the same request, even for a database row
+	zst       usagezst.LiveStamp
 }
 
 type usageMeter struct {
@@ -180,6 +183,10 @@ func newUsageFile(f usagePath, off int64) *usageFile {
 // scan reads what f gained since the last scan (a file seen for the first time: from about the cutoff), up to the
 // size its stat (usageFiles') says; what it gains after that is read on the next sweep.
 func (m *usageMeter) scan(f usagePath, cutoff time.Time) {
+	if usagezst.IsZst(f.path) {
+		m.scanZst(f, cutoff)
+		return
+	}
 	uf := m.files[f.path]
 	if uf == nil {
 		uf = m.newFile(f, startOffset(f.path, f.st.Size(), cutoff))
@@ -191,7 +198,7 @@ func (m *usageMeter) scan(f usagePath, cutoff time.Time) {
 	if f.st.Size() == uf.off {
 		return
 	}
-	fh, err := os.Open(f.path)
+	fh, err := usageOpen(f.path)
 	if err != nil {
 		return
 	}
@@ -202,6 +209,28 @@ func (m *usageMeter) scan(f usagePath, cutoff time.Time) {
 			m.add(uf, r, cutoff)
 		}
 	})
+}
+
+// scanZst streams a compressed .jsonl.zst rollout once per (size, mtime) snapshot through usagezst.
+func (m *usageMeter) scanZst(f usagePath, cutoff time.Time) {
+	uf := m.files[f.path]
+	if uf != nil && uf.zst.Unchanged(f.st.Size(), f.st.ModTime()) {
+		return
+	}
+	if uf == nil {
+		uf = m.newFile(f, 0)
+		m.files[f.path] = uf
+	} else {
+		*uf = usageFile{dir: uf.dir, session: uf.session, parser: f.ad.parser()}
+	}
+	if off, ok := usagezst.StreamLive(f.path, f.st.Size(), usageOpen, eachLine, func(line []byte) {
+		if r, ok := uf.parser.Line(line); ok {
+			m.add(uf, r, cutoff)
+		}
+	}); ok {
+		uf.off = off
+		uf.zst.Mark(f.st.Size(), f.st.ModTime())
+	}
 }
 
 // add counts a record of uf's session: a request, or more of the one before it (More). A request before cutoff or
@@ -320,53 +349,11 @@ func startOffset(path string, size int64, cutoff time.Time) int64 {
 // startOffsetFrom is startOffset with files of up to small bytes read whole (the backfill's weeks take less); probed
 // is what the search read (the backfill counts it against its rate).
 func startOffsetFrom(path string, size int64, cutoff time.Time, small int64) (off, probed int64) {
-	if size <= small {
-		return 0, 0
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, 0
-	}
-	defer f.Close()
-	buf := make([]byte, 256<<10)
-	for step := small; ; step *= 2 {
-		pos := size - step
-		if pos <= 0 {
-			return 0, probed
-		}
-		nr, _ := f.ReadAt(buf, pos)
-		probed += int64(nr)
-		chunk := buf[:nr]
-		nl := bytes.IndexByte(chunk, '\n')
-		if nl < 0 {
-			continue // inside a long line: step further back
-		}
-		if ts := firstTime(chunk[nl+1:]); !ts.IsZero() && ts.Before(cutoff) {
-			return pos + int64(nl) + 1, probed
-		}
-	}
+	return usagezst.StartOffsetFrom(path, size, cutoff, small)
 }
 
 // firstTime is the first "timestamp" or "created_at" value in b (escaped quotes inside messages do not match).
-func firstTime(b []byte) time.Time {
-	bestIdx := -1
-	var bestRest []byte
-	for _, key := range [][]byte{[]byte(`"timestamp":"`), []byte(`"created_at":"`)} {
-		if i := bytes.Index(b, key); i >= 0 && (bestIdx < 0 || i < bestIdx) {
-			bestIdx = i
-			bestRest = b[i+len(key):]
-		}
-	}
-	if bestIdx < 0 {
-		return time.Time{}
-	}
-	j := bytes.IndexByte(bestRest, '"')
-	if j < 0 {
-		return time.Time{}
-	}
-	t, _ := time.Parse(time.RFC3339Nano, string(bestRest[:j]))
-	return t
-}
+func firstTime(b []byte) time.Time { return usagezst.FirstTime(b) }
 
 // loadAverage is the 1-minute load average (0 when unknown). It uses sysmon's kernel read: the old path ran
 // `sysctl -n vm.loadavg` and parsed its text, which under a decimal-comma locale (de_DE, fr_FR) made ParseFloat

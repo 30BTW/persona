@@ -369,6 +369,12 @@ var UsageMeteredBefore = []string{"claude", "codex", "traex"}
 // first backfill read only two weeks of rollouts).
 var usageFirstRecord = []string{"", "claude"}
 
+// UsageZstBackfillAgents are the agents whose transcripts can be zstd-compressed (.jsonl.zst). A node that announces
+// zst support uses "<agent>:zst" progress records in usage_backfill so databases that finished backfilling before zst
+// decompression automatically run one idempotent pass to fill missing hours, while older nodes stay on the legacy
+// records and never mark the zst pass done prematurely.
+var UsageZstBackfillAgents = []string{tokenuse.Codex, tokenuse.Traex}
+
 // UsageBackfillRecord is the record an agent's backfill is kept in: "" for Claude Code (and an older node's), its own
 // otherwise.
 func UsageBackfillRecord(agent string) string {
@@ -376,6 +382,15 @@ func UsageBackfillRecord(agent string) string {
 		return ""
 	}
 	return agent
+}
+
+// UsageBackfillRecordFor is the usage_backfill record key for agent: with zst true, zst-capable agents use
+// "<agent>:zst"; otherwise UsageBackfillRecord(agent).
+func UsageBackfillRecordFor(agent string, zst bool) string {
+	if zst && slices.Contains(UsageZstBackfillAgents, agent) {
+		return agent + ":zst"
+	}
+	return UsageBackfillRecord(agent)
 }
 
 // UsageBackfill is machine's backfill of agent so far (zero: never started), from its record (UsageBackfillRecord).
@@ -403,6 +418,18 @@ func (d *DB) UsageBackfill(ctx context.Context, machine, agent string) (UsageBac
 // nothing; through (the last hour sent) and done move the agents' records on. One transaction; stored is the hours
 // added, an hour counted once a record.
 func (d *DB) PutUsageBackfill(ctx context.Context, machine string, agents []string, buckets []proto.UsageBucket, through time.Time, done bool) (stored int, err error) {
+	return d.putUsageBackfill(ctx, machine, agents, buckets, through, done, false)
+}
+
+// PutUsageBackfillZst is PutUsageBackfill for a node that decompresses .jsonl.zst transcripts: zst-capable agents
+// advance their "<agent>:zst" progress records (and also advance their legacy "<agent>" records' through/done_at so a
+// temporary rollback to an older node does not re-scan), while storing rows under the canonical agent name and
+// preserving legacy agent=” and existing same-hour rows without doubling.
+func (d *DB) PutUsageBackfillZst(ctx context.Context, machine string, agents []string, buckets []proto.UsageBucket, through time.Time, done bool) (stored int, err error) {
+	return d.putUsageBackfill(ctx, machine, agents, buckets, through, done, true)
+}
+
+func (d *DB) putUsageBackfill(ctx context.Context, machine string, agents []string, buckets []proto.UsageBucket, through time.Time, done, zst bool) (stored int, err error) {
 	ctx = Background(ctx) // a batch write of the manager's own work: the background pool (#18578)
 	n := len(buckets)
 	hours, models, launchers, names, dirs := make([]int64, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
@@ -412,12 +439,25 @@ func (d *DB) PutUsageBackfill(ctx context.Context, machine string, agents []stri
 		in[i], cw[i], cr[i], out[i], req[i] = b.Input, b.CacheWrite, b.CacheRead, b.Output, int64(b.Requests)
 	}
 	records := map[string]int{}
+	var legacySync []string
 	for _, a := range agents {
-		records[UsageBackfillRecord(a)] = 0
+		rec := UsageBackfillRecordFor(a, zst)
+		records[rec] = 0
+		if zst && slices.Contains(UsageZstBackfillAgents, a) {
+			if legacy := UsageBackfillRecord(a); legacy != rec && !slices.Contains(legacySync, legacy) {
+				legacySync = append(legacySync, legacy)
+			}
+		}
 	}
 	if len(records) == 0 {
 		records[""] = 0
 	}
+	recordKeys := make([]string, 0, len(records))
+	for k := range records {
+		recordKeys = append(recordKeys, k)
+	}
+	slices.Sort(recordKeys)
+	slices.Sort(legacySync)
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if n > 0 {
 			// had: the machine's hours and the agents with a row in them, as the statement starts (its own rows are
@@ -441,10 +481,14 @@ func (d *DB) PutUsageBackfill(ctx context.Context, machine string, agents []stri
 						AND (h.agent = b.agent OR h.agent = '' AND b.agent = ANY($12::text[])))
 					GROUP BY ts, model, launcher, agent, dir
 					ON CONFLICT (machine_id, ts, step, model, launcher, agent, dir) DO NOTHING
-					RETURNING ts, CASE WHEN agent = ANY($11::text[]) THEN '' ELSE agent END AS rec
+					RETURNING ts, CASE
+						WHEN agent = ANY($11::text[]) THEN ''
+						WHEN $14::boolean AND agent = ANY($15::text[]) THEN agent || ':zst'
+						ELSE agent
+					END AS rec
 				)
 				SELECT rec, count(DISTINCT ts) FROM added GROUP BY rec`,
-				machine, hours, models, launchers, names, in, cw, cr, out, req, usageFirstRecord, UsageMeteredBefore, dirs)
+				machine, hours, models, launchers, names, in, cw, cr, out, req, usageFirstRecord, UsageMeteredBefore, dirs, zst, UsageZstBackfillAgents)
 			if err != nil {
 				return err
 			}
@@ -469,12 +513,20 @@ func (d *DB) PutUsageBackfill(ctx context.Context, machine string, agents []stri
 		if !through.IsZero() {
 			th = &through
 		}
-		for rec, c := range records {
+		for _, rec := range recordKeys {
 			if _, err := tx.Exec(ctx, `INSERT INTO usage_backfill (machine_id, agent, through, done_at, hours)
 				VALUES ($1, $2, $3, CASE WHEN $4::boolean THEN now() END, $5)
 				ON CONFLICT (machine_id, agent) DO UPDATE SET through = GREATEST(usage_backfill.through, excluded.through),
 					done_at = COALESCE(usage_backfill.done_at, excluded.done_at), hours = usage_backfill.hours + excluded.hours,
-					updated_at = now()`, machine, rec, th, done, c); err != nil {
+					updated_at = now()`, machine, rec, th, done, records[rec]); err != nil {
+				return err
+			}
+		}
+		for _, rec := range legacySync {
+			if _, err := tx.Exec(ctx, `INSERT INTO usage_backfill (machine_id, agent, through, done_at, hours)
+				VALUES ($1, $2, $3, CASE WHEN $4::boolean THEN now() END, 0)
+				ON CONFLICT (machine_id, agent) DO UPDATE SET through = GREATEST(usage_backfill.through, excluded.through),
+					done_at = COALESCE(usage_backfill.done_at, excluded.done_at), updated_at = now()`, machine, rec, th, done); err != nil {
 				return err
 			}
 		}

@@ -146,7 +146,7 @@ func (codexUsage) session(path string) string {
 	if id := rolloutID(path); id != "" {
 		return id
 	}
-	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	return strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".zst"), ".jsonl")
 }
 
 // codexUsageSource uses the registry's public ID for a live report. Two
