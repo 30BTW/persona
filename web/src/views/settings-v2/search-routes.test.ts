@@ -71,6 +71,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ]],
   ["labs", { category: "labs" }, [
     "labs", "health-workspace-lab", "todo-detail-layout-lab", "verify-drawer-lab", "review-report-lab", "readable-work-rows-lab", "session-insights-lab",
+    "health-dashboard-lab",
     "task-detail-tabs-lab",
     "configuration-assistant-main-context-menu-main_context_menu",
     "configuration-assistant-timeline-highlights-timeline_highlights",
