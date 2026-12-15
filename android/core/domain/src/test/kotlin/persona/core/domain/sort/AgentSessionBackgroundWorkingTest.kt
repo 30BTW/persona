@@ -32,7 +32,7 @@ class AgentSessionBackgroundWorkingTest {
         assertTrue(bgWorking.isBackgroundWorking)
         assertFalse(bgWorking.waitsInBackground)
         assertEquals("Working (Background)", bgWorking.stateLabel.english())
-        assertEquals("工作中（后台）", bgWorking.stateLabel.zh())
+        assertEquals("进行中（后台）", bgWorking.stateLabel.zh())
         assertEquals("Working (Background)", bgWorking.stateWord(muted = false).english())
 
         // Server-computed AgentView(Working, ReasonBackground()) also surfaces background working.

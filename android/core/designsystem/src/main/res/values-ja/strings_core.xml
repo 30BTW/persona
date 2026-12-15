@@ -395,7 +395,7 @@
     <plurals name="designsystem_core_context_many">
         <item quantity="other">コンテキスト · %1$d件</item>
     </plurals>
-    <string name="designsystem_core_triage_unsupported">Agent の自動フォローアップを使うには、Persona サーバーを更新してください。</string>
+    <string name="designsystem_core_triage_unsupported">このハブはまだセッションの振り分けに対応していません。先にハブを更新してください</string>
     <string name="designsystem_core_channels_unsupported">このハブはまだチャネルに対応していません。先にハブを更新してください</string>
     <string name="designsystem_core_channel_not_found">このチャネルはもうこのハブにありません</string>
     <string name="designsystem_core_interaction_gone">このリクエストはすでに別の場所で処理されました</string>

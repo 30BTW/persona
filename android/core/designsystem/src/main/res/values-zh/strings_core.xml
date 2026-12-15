@@ -395,7 +395,7 @@
     <plurals name="designsystem_core_context_many">
         <item quantity="other">上下文 · %1$d 项</item>
     </plurals>
-    <string name="designsystem_core_triage_unsupported">更新 Persona 服务器后即可使用 Agent 自动跟进。</string>
+    <string name="designsystem_core_triage_unsupported">这台 hub 还不支持会话分诊，先更新 hub</string>
     <string name="designsystem_core_channels_unsupported">这台 hub 还不支持渠道，请先更新 hub</string>
     <string name="designsystem_core_channel_not_found">这台 hub 上没有这个渠道了</string>
     <string name="designsystem_core_interaction_gone">请求已在别处处理</string>

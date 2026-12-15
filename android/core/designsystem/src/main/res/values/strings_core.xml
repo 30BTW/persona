@@ -424,7 +424,7 @@
         <item quantity="one">Context · %1$d item</item>
         <item quantity="other">Context · %1$d items</item>
     </plurals>
-    <string name="designsystem_core_triage_unsupported">Update your Persona server to use automatic Agent check-ins.</string>
+    <string name="designsystem_core_triage_unsupported">This hub can’t triage sessions yet. Update the hub first</string>
     <string name="designsystem_core_channels_unsupported">This hub doesn’t support channels yet. Update the hub first</string>
     <string name="designsystem_core_channel_not_found">This channel is no longer on this hub</string>
     <string name="designsystem_core_interaction_gone">The request was already handled elsewhere</string>
