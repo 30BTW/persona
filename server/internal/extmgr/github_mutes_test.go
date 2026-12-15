@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -92,23 +93,37 @@ func TestGitHubMutedReposAreTheInboxMutes(t *testing.T) {
 }
 
 func TestGitHubCISavePreservesConcurrentInboxMute(t *testing.T) {
-	ctx := t.Context()
-	var fm *fakeManager
-	h := settingsTestManager(t, pausedConnectorSettingsStore{connectorSettingsStore: newKeepStore(), pause: func() {
-		// A second device adds another mute during the first device's CI save.
-		fm.mu.Lock()
-		defer fm.mu.Unlock()
-		fm.repos["github"] = append(fm.repos["github"], "org/other")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	store := newKeepStore()
+	saving, resume := make(chan struct{}), make(chan struct{})
+	h := settingsTestManager(t, pausedConnectorSettingsStore{connectorSettingsStore: store, pause: func() {
+		close(saving)
+		select {
+		case <-resume:
+		case <-ctx.Done():
+		}
 	}})
-	fm, _ = connectFakeManager(t, h)
+	fm, _ := connectFakeManager(t, h)
 	fm.mu.Lock()
 	fm.repos["github"] = []string{"org/initial"}
 	fm.mu.Unlock()
-	if err := h.setConnectorOptions(ctx, "github", json.RawMessage(`{"ci":"off"}`)); err != nil {
-		t.Fatal(err)
+
+	saved := make(chan error, 1)
+	go func() { saved <- h.setConnectorOptions(ctx, "github", json.RawMessage(`{"ci":"off"}`)) }()
+	waitTestSignal(t, saving, "CI save")
+	// Use the second device's single-repository write while the CI commit is pending.
+	muted := true
+	err := h.changeConnectorSettings(ctx, "github", connectorPatch{RepoMute: &repoMuteChange{Repo: "org/other", Muted: &muted}})
+	close(resume)
+	if saveErr := <-saved; saveErr != nil || err != nil || ctx.Err() != nil {
+		t.Fatalf("CI save: %v, mute: %v, context: %v", saveErr, err, ctx.Err())
 	}
 	if got := h.withGitHubMutes(ctx, h.optionsOf("github")); string(got) != `{"ci":"off","muted_repos":["org/initial","org/other"]}` {
 		t.Fatalf("CI save lost the new mute: %s", got)
+	}
+	if got := settingsTestManager(t, store).optionsOf("github"); string(got) != `{"ci":"off"}` {
+		t.Fatalf("expected only the CI preference in connector storage, got %s", got)
 	}
 }
 
@@ -195,6 +210,62 @@ func TestGitHubMuteMigrationKeepsSourceOnFailure(t *testing.T) {
 	if err != nil || string(saved.Options["github"]) != string(before) || string(h.optionsOf("github")) != string(before) {
 		t.Fatalf("lost the migration source after Inbox refused it: %s, %v", saved.Options["github"], err)
 	}
+}
+
+func TestGitHubMuteSettingsAfterImportTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newKeepStore()
+		before := json.RawMessage(`{"ci":"mine","muted_repos":["org/keep"]}`)
+		if err := store.PutSetting(t.Context(), connectorSettingsKey, connectorSettings{Options: map[string]json.RawMessage{"github": before}}); err != nil {
+			t.Fatal(err)
+		}
+		h := settingsTestManager(t, store)
+		var timeout error
+		h.opts.Assistant = func(ctx context.Context, method string, _ json.RawMessage) (json.RawMessage, error) {
+			if method != assistantwire.MethodInboxRepoMutes {
+				t.Fatalf("unexpected call: %s", method)
+			}
+			<-ctx.Done() // let the startup deadline expire on the virtual clock
+			timeout = ctx.Err()
+			return nil, timeout
+		}
+		h.inboxManagerConnected()
+		checkOptions := func(want json.RawMessage) {
+			t.Helper()
+			saved, err := h.readConnectorSettings(t.Context())
+			if err != nil || !sameValue(saved.Options["github"], want) || !sameValue(h.optionsOf("github"), want) {
+				t.Fatalf("want %s, got stored %s, live %s: %v", want, saved.Options["github"], h.optionsOf("github"), err)
+			}
+		}
+		if timeout != context.DeadlineExceeded {
+			t.Fatalf("startup did not exhaust the import deadline: %v", timeout)
+		}
+		checkOptions(before)
+
+		// Keep the pending import across CI edits until the owner explicitly clears it.
+		a := withAssistant(h)
+		save := func(opts string) {
+			t.Helper()
+			if err := h.setConnectorOptions(t.Context(), "github", json.RawMessage(opts)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save(`{"ci":"off"}`)
+		checkOptions(json.RawMessage(`{"ci":"off","muted_repos":["org/keep"]}`))
+		save(`{"ci":"all","muted_repos":null}`)
+		checkOptions(json.RawMessage(`{"ci":"all","muted_repos":["org/keep"]}`))
+		if calls := a.got(assistantwire.MethodInboxRepoMutes); len(calls) != 0 {
+			t.Fatalf("CI saves touched Inbox: %s", calls)
+		}
+		save(`{"ci":"all","muted_repos":[]}`)
+		checkOptions(json.RawMessage(`{"ci":"all","muted_repos":[]}`))
+		restarted := settingsTestManager(t, store)
+		restarted.opts.Assistant = h.opts.Assistant
+		restarted.inboxManagerConnected()
+		if calls := a.got(assistantwire.MethodInboxRepoMutes); len(calls) != 1 || string(calls[0]) != `{"source":"github","set":true}` {
+			t.Fatalf("expected one clear and no import after restart, got %s", calls)
+		}
+	})
 }
 
 func TestGitHubMuteMigrationRetriesAfterCancellationPostgres(t *testing.T) {

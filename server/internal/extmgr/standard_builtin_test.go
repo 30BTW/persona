@@ -133,6 +133,15 @@ func TestStandardBuiltinKeepsPreexistingMarketInstall(t *testing.T) {
 				t.Fatalf("loaded %s %s with enabled=%v and problem %q, want the enabled market installation",
 					got.Record.Source, got.Record.Version, got.Record.Enabled, got.Problem)
 			}
+			if got.Record.BuiltinPredecessor || !got.Record.InstalledAt.Equal(installed.Record.InstalledAt) {
+				t.Fatal("startup turned the independent installation into a built-in successor")
+			}
+			if _, err := h.extensions.reg.Rollback(t.Context(), id, "owner"); !errors.Is(err, extension.ErrNoRollback) {
+				t.Fatalf("independent package acquired a rollback target: %v", err)
+			}
+			if id == githubwire.ID {
+				checkModuleConnectorCatalog(t, h, id, extension.SourceInstalled)
+			}
 		})
 	}
 }

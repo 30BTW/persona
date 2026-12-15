@@ -19,6 +19,7 @@ import (
 
 	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/githubwire"
@@ -184,6 +185,9 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 		if row.Record.Source != source || row.Record.Version != version || row.Record.StorageKey() != id || row.Record.InstalledAt.UnixMicro() != builtin.Record.InstalledAt.UnixMicro() {
 			t.Fatalf("expected %s %s installed at %v, got %s %s installed at %v", source, version, builtin.Record.InstalledAt, row.Record.Source, row.Record.Version, row.Record.InstalledAt)
 		}
+		if row.Record.SupersedesPackage() || row.Record.VerifiedBuiltinPredecessor() != (source == extension.SourceInstalled) || githubInstall(row) != id {
+			t.Fatalf("%s %s lost the original built-in installation identity", source, version)
+		}
 		c := h.githubExtension()
 		if c == nil {
 			t.Fatalf("missing %s connector: %+v", source, h.extensions.get(id))
@@ -335,6 +339,7 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 		t.Fatal("old watcher was not drained")
 	}
 	second := check(extension.SourceInstalled, "2.0.0")
+	checkModuleConnectorCatalog(t, h, id, extension.SourceInstalled)
 	installed := reg.SnapshotExact(id)
 	for _, alter := range []func(*extension.Record){
 		func(r *extension.Record) { r.MarketKey = "untrusted" },
@@ -397,11 +402,16 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 	if h.githubExtension() != nil || !reg.ModuleHeld(id) {
 		t.Fatal("dormant installation started a worker")
 	}
+	if row := capabilityExtensionAt(t, h, id); !row.Dormant || !row.ReadOnly || row.Availability.State != assistantwire.IntegrationStateModuleOff {
+		t.Fatalf("expected the dormant package to be read-only: %+v", row)
+	}
 	h.SyncModules(moduleswitch.Set{})
 	check(extension.SourceInstalled, "2.0.0")
+	checkModuleConnectorCatalog(t, h, id, extension.SourceInstalled)
 	_, err = reg.Rollback(ctx, id, "test")
 	must(err)
 	check(extension.SourceBuiltin, "1.0.0")
+	checkModuleConnectorCatalog(t, h, id, extension.SourceBuiltin)
 	if _, err := second.Auth(ctx); err == nil {
 		t.Fatal("retired package still served calls")
 	}

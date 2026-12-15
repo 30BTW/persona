@@ -54,12 +54,14 @@ func TestGitHubLegacyPackageRequiresVerifiedMarket(t *testing.T) {
 	useOfficialMarket(t, "github:example/plugins", key.text)
 	installed := installLegacyGitHub(t, h, key)
 	for name, alter := range map[string]func(*extension.Record){
-		"missing key":  func(r *extension.Record) { r.MarketKey = "" },
-		"wrong key":    func(r *extension.Record) { r.MarketKey = newMarketKey(t).text },
-		"wrong market": func(r *extension.Record) { r.Origin = "market:other/github" },
-		"wrong entry":  func(r *extension.Record) { r.Origin = "market:official/other" },
-		"attached":     func(r *extension.Record) { r.Remote = &extension.Remote{Package: true} },
-		"renamed":      func(r *extension.Record) { r.StorageID = "other" },
+		"wrong version": func(r *extension.Record) { r.Version = "0.4.22" },
+		"missing grant": func(r *extension.Record) { r.Granted.GhLogin = false },
+		"missing key":   func(r *extension.Record) { r.MarketKey = "" },
+		"wrong key":     func(r *extension.Record) { r.MarketKey = newMarketKey(t).text },
+		"wrong market":  func(r *extension.Record) { r.Origin = "market:other/github" },
+		"wrong entry":   func(r *extension.Record) { r.Origin = "market:official/other" },
+		"attached":      func(r *extension.Record) { r.Remote = &extension.Remote{Package: true} },
+		"renamed":       func(r *extension.Record) { r.StorageID = "other" },
 	} {
 		p := *installed
 		alter(&p.Record)
@@ -168,6 +170,15 @@ func TestGitHubLegacyMarketUpgradePostgres(t *testing.T) {
 		}
 	}
 	check()
+	checkModuleConnectorCatalog(t, h, id, extension.SourceBuiltin)
+	if !p.Record.SupersedesPackage() || p.Record.Granted.Covers(old.Full.Permissions) {
+		t.Fatal("the built-in must serve the old installation with its own narrower grants")
+	}
+	wantMarker := fmt.Sprintf("%s@%d", id, old.Record.InstalledAt.Unix())
+	var marker string
+	if ok, err := store.Setting(ctx, githubMigratedKey, &marker); err != nil || !ok || marker != wantMarker {
+		t.Fatalf("migration marker = %q, want the original package identity %q: %v", marker, wantMarker, err)
+	}
 	must(reg.SetEnabled(ctx, id, false, "owner"))
 	if h.githubExtension() != nil || h.extensions.summaryView(ctx, reg.SnapshotExact(id)).Status != extensionDisabled {
 		t.Fatal("disabled built-in still active")
@@ -179,10 +190,26 @@ func TestGitHubLegacyMarketUpgradePostgres(t *testing.T) {
 	must(rollback.Load(ctx))
 	saved := rollback.SnapshotExact(id)
 	if saved == nil || saved.Record.Source != extension.SourceInstalled || saved.Record.Version != old.Record.Version || saved.Record.Enabled ||
-		saved.Record.BuiltinPredecessor || saved.Record.MarketKey != key.text || saved.Record.Origin != old.Record.Origin ||
+		saved.Record.BuiltinPredecessor || !saved.Record.Granted.Covers(old.Full.Permissions) ||
+		saved.Record.MarketKey != key.text || saved.Record.Origin != old.Record.Origin ||
 		!saved.Record.InstalledAt.Equal(p.Record.InstalledAt) || saved.Problem != "" || !extension.ManifestsEqual(saved.Full, old.Full) ||
 		!sameValue(saved.Record.Config, []byte(`{"host":"github.com","inbox":{"repos":["Example/*"]},"triage_rules":"Flag reviews"}`)) {
 		t.Fatal("rollback lost the original signed package, switch or settings")
+	}
+	// Reopen the same disabled installation on a build with GitHub embedded.
+	reopen := func() *extension.Extension {
+		t.Helper()
+		fresh := extension.NewRegistry(h.extensions.root, store, nil, h.build.Number)
+		h.addStandardBuiltins(fresh)
+		must(fresh.Load(ctx))
+		row := fresh.SnapshotExact(id)
+		if row == nil || row.Problem != "" || row.Record.Enabled || !row.Record.InstalledAt.Equal(p.Record.InstalledAt) {
+			t.Fatal("reopening lost the disabled installation")
+		}
+		return row
+	}
+	if got := reopen(); got.Record.Source != extension.SourceBuiltin || !got.Record.SupersedesPackage() || githubInstall(got) != marker {
+		t.Fatal("reopening lost the temporary handoff")
 	}
 	must(reg.SetEnabled(ctx, id, true, "owner"))
 	check()
@@ -204,6 +231,9 @@ func TestGitHubLegacyMarketUpgradePostgres(t *testing.T) {
 	updated := signedProvider(t, h, key, id, "2.0.0", raw)
 	if !updated.Record.VerifiedBuiltinPredecessor() || updated.Record.Enabled {
 		t.Fatal("signed upgrade lost the built-in predecessor or the switch")
+	}
+	if got := reopen(); !got.Record.VerifiedBuiltinPredecessor() || got.Record.SupersedesPackage() || got.Record.Version != updated.Record.Version {
+		t.Fatal("reopening confused the approved successor with the old package")
 	}
 	back, err := reg.Rollback(ctx, id, "owner")
 	must(err)
