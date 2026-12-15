@@ -305,6 +305,7 @@ type taskDefinitionSnapshot struct {
 	Push               string        `json:"push,omitempty"`
 	Inbox              string        `json:"inbox,omitempty"`
 	Until              time.Time     `json:"until,omitzero"`
+	CatchUpMinutes     int           `json:"catch_up_window_minutes,omitempty"`
 	RunIf              *RoutineCheck `json:"run_if,omitempty"`
 	FreshEachRun       bool          `json:"fresh_each_run,omitempty"`
 	TodoID             string        `json:"todo_id,omitempty"`
@@ -347,6 +348,7 @@ func canonicalTaskDefinition(t Task) []byte {
 		Push:               t.Push,
 		Inbox:              t.Inbox,
 		Until:              t.Until.UTC(),
+		CatchUpMinutes:     t.CatchUpMinutes,
 		RunIf:              t.RunIf,
 		FreshEachRun:       t.FreshEachRun,
 		TodoID:             t.TodoID,

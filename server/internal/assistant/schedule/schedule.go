@@ -48,7 +48,8 @@ import (
 //   - daily: at a time on some weekdays (the morning briefing on weekdays at 09:00…), set up in the app or with schedule_routine;
 //   - interval: every N minutes (a 30-minute patrol), from schedule_followup's `every` or the app;
 //   - cron: on a 5-field cron expression in the user's time zone ("*/30 9-18 * * 1-5"), from either tool's `cron` or
-//     the app (schedule_cron.go). It runs as a daily one does: a time missed by more than 30 minutes is skipped.
+//     the app (schedule_cron.go). It runs as a daily one does: by default a time missed by more than 30 minutes is
+//     skipped, and catch_up_window_minutes may widen that per task.
 // A daily, interval or cron task may set Until. Once that time has passed, the scheduler turns the task off and records a
 // skipped run instead of running it. A one-off ignores Until.
 // A run goes into the conversation the task came from (SessionID), else into the task's own conversation
@@ -56,8 +57,8 @@ import (
 // own launcher, permission mode and effort ("" = the assistant's defaults). A finished run pushes its answer like any agent turn
 // (Machine.notifyFinished). The list and the history of runs live in Postgres settings, so they outlive a hub
 // restart: a run is marked before it starts (no repeats), a once / interval task missed while the hub was down runs
-// once when it is back (and is told how late it is), a daily one missed by more than 30 minutes is skipped and the
-// skip shows in the history.
+// once when it is back (and is told how late it is), a daily one missed by more than its 30-minute default (or its
+// opt-in catch_up_window_minutes) is skipped and the skip shows in the history.
 //
 // Until 2026-10-31 routines and follow-ups were two lists; a follow-up vanished from the app the moment it started,
 // so a patrol re-scheduling itself at the end of each run was nowhere to be seen (or stopped) while a run was stuck
@@ -100,8 +101,11 @@ type Task struct {
 	Cron         string    `json:"cron,omitempty"` // cron: "minute hour day-of-month month day-of-week" or an alias (schedule_cron.go)
 	// Until is when a daily, interval or cron task stops, stored in UTC. Zero means unset and is omitted.
 	// A one-off ignores it: checkTask clears it, and the scheduler does not expire a one-off that still has one.
-	Until   time.Time `json:"until,omitempty"`
-	Enabled bool      `json:"enabled"`
+	Until time.Time `json:"until,omitempty"`
+	// CatchUpMinutes lets a daily or cron task run its latest missed occurrence after a downtime. Zero keeps
+	// the default 30-minute grace; 30..1440 bounds how old that occurrence may be. It never replays older slots.
+	CatchUpMinutes int  `json:"catch_up_window_minutes,omitempty"`
+	Enabled        bool `json:"enabled"`
 	// WakeOn: a one-off that also runs as soon as someone else writes in a chat (schedule_followup's wake_on,
 	// schedule_wake_on.go). Set by the tool only (an app's edit keeps it); checkTask drops it from a repeating task.
 	WakeOn *TaskWakeOn `json:"wake_on,omitempty"`
@@ -265,7 +269,7 @@ const (
 )
 
 // Calendar: the task runs at times of day (daily, cron), not some time after the last run. Such a run missed by more
-// than dailyCatchUp is skipped, and its message does not say how late it is.
+// than its catch-up window is skipped, and its message does not say how late it is inside the default grace.
 func (t Task) Calendar() bool { return t.Repeat == RepeatDaily || t.Repeat == RepeatCron }
 
 // minEvery: an interval task runs at most this often (each run is a whole claude turn).
@@ -1014,18 +1018,25 @@ func EveryText(minutes int) string {
 
 // RuleText is the schedule in words, for the tools' replies and list_followups.
 func RuleText(t Task, loc *time.Location) string {
+	var rule string
 	switch t.Repeat {
 	case RepeatDaily:
-		return weekdayText(t.Weekdays) + " " + t.Time
+		rule = weekdayText(t.Weekdays) + " " + t.Time
 	case RepeatInterval:
-		return "every " + EveryText(t.EveryMinutes)
+		rule = "every " + EveryText(t.EveryMinutes)
 	case RepeatCron:
 		if text := CronText(t.Cron, i18n.En); text != "" {
-			return "cron `" + t.Cron + "` (" + text + ")"
+			rule = "cron `" + t.Cron + "` (" + text + ")"
+		} else {
+			rule = "cron `" + t.Cron + "`"
 		}
-		return "cron `" + t.Cron + "`"
+	default:
+		rule = "once at " + t.At.In(loc).Format("01-02 15:04 Mon")
 	}
-	return "once at " + t.At.In(loc).Format("01-02 15:04 Mon")
+	if t.CatchUpMinutes > 0 && t.Calendar() {
+		rule += fmt.Sprintf("; latest missed run only if under %dm late", t.CatchUpMinutes)
+	}
+	return rule
 }
 
 func SameText(a, b string) bool {
@@ -1053,6 +1064,7 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 		UserRequested   bool            `json:"user_requested"`
 		Push            *string         `json:"push"`  // left out: new recurring defaults to asked, new one-off pushes every run, rescheduled keeps its push
 		Inbox           *string         `json:"inbox"` // left out: a new follow-up puts nothing in the Inbox, one rescheduled keeps its setting
+		CatchUp         *int            `json:"catch_up_window_minutes"`
 		Until           json.RawMessage `json:"until"`
 		// The task's own model configuration (schedule_model.go): nil leaves it as it is, "" clears that part.
 		Launcher *string `json:"launcher"`
@@ -1068,6 +1080,11 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	}
 	if err := a.taskInboxDestination.validate(); err != nil {
 		return "", err
+	}
+	if a.CatchUp != nil {
+		if err := validateCatchUpMinutes(*a.CatchUp); err != nil {
+			return "", err
+		}
 	}
 	tier, err := scheduleToolTier(a.Tier, a.Launcher, a.Model, a.Effort)
 	if err != nil {
@@ -1162,7 +1179,7 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	needsOwn := hasTaskModel(a.Launcher, a.Model, a.Effort) || nonEmpty(tier)
 	// A one-off ignores until, even a bad one. An interval task takes it; scheduleOwn applies it when this run is
 	// rescheduling its own task (including a one-off this call turns into an interval).
-	if out, ok, err := c.scheduleOwn(ctx, machine, sessionID, a.Title, a.Tags, a.Prompt, prompt, a.At, at, every, rule, a.UserRequested, push, inbox, a.taskInboxDestination, a.FreshEachRun, a.Until, a.Launcher, a.Model, a.Effort, tier, link, delivery, hasDelivery, wakeOn); ok || err != nil {
+	if out, ok, err := c.scheduleOwn(ctx, machine, sessionID, a.Title, a.Tags, a.Prompt, prompt, a.At, at, every, rule, a.UserRequested, push, inbox, a.taskInboxDestination, a.FreshEachRun, a.CatchUp, a.Until, a.Launcher, a.Model, a.Effort, tier, link, delivery, hasDelivery, wakeOn); ok || err != nil {
 		return out, err
 	}
 	space, _ := c.host.SelfSpace(ctx, sessionID) // not listed: the assistant's own, as before the health space
@@ -1189,6 +1206,14 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 	}
 	if a.FreshEachRun != nil && t.Repeat != RepeatOnce {
 		t.FreshEachRun = *a.FreshEachRun
+	}
+	if a.CatchUp != nil {
+		t.CatchUpMinutes = *a.CatchUp
+	} else if !t.Calendar() {
+		t.CatchUpMinutes = 0
+	}
+	if err := checkCatchUpWindow(&t); err != nil {
+		return "", err
 	}
 	if err := bindScheduleTodo(&t, link); err != nil {
 		return "", err
@@ -1321,7 +1346,7 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 // told so, nothing is scheduled (#4792), unless this conversation deleted it itself (#9090). A one-off given a cron rule (`cron`, zero spec for none) runs on it from now on (subject to owner consent). ok is false when this conversation's latest run isn't one of the task's
 // (rawPrompt is what was asked, before stripScheduleHeader), or the title and prompt are another task's. A one-off
 // given wakeOn waits for a reply again and stays a one-off; one asked without it no longer waits (schedule_wake_on.go).
-func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title string, tags *[]string, rawPrompt, prompt, atArg string, at time.Time, every int, cron cronrule.Rule, userRequested bool, push, inbox *string, destination taskInboxDestination, freshEachRun *bool, untilRaw json.RawMessage, launcher, model, effort, tier *string, link todoLink, delivery *TaskDelivery, hasDelivery bool, wakeOn *TaskWakeOn) (string, bool, error) {
+func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title string, tags *[]string, rawPrompt, prompt, atArg string, at time.Time, every int, cron cronrule.Rule, userRequested bool, push, inbox *string, destination taskInboxDestination, freshEachRun *bool, catchUp *int, untilRaw json.RawMessage, launcher, model, effort, tier *string, link todoLink, delivery *TaskDelivery, hasDelivery bool, wakeOn *TaskWakeOn) (string, bool, error) {
 	if sessionID == "" {
 		return "", false, nil
 	}
@@ -1404,6 +1429,9 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title s
 		if inbox != nil { // left out: it keeps its setting
 			t.Inbox = *inbox
 		}
+		if catchUp != nil {
+			t.CatchUpMinutes = *catchUp
+		}
 		destination.apply(&t)
 		if hasDelivery { // left out: it keeps its delivery anchor
 			t.Delivery = delivery
@@ -1470,6 +1498,12 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title s
 			dropStaleUntil(&t, hasUntil, applyNow)
 		}
 		if err := checkUntil(&t, applyNow); err != nil {
+			return Task{}, "", err
+		}
+		if catchUp == nil && !t.Calendar() {
+			t.CatchUpMinutes = 0
+		}
+		if err := checkCatchUpWindow(&t); err != nil {
 			return Task{}, "", err
 		}
 		if t.PageID != "" {
@@ -1832,8 +1866,9 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		Cron         string          `json:"cron"`
 		Enabled      *bool           `json:"enabled"`
 		Report       *bool           `json:"report"` // left out: kept
-		Push         *string         `json:"push"`   // left out: a new routine defaults to asked, an existing one keeps its push
-		Inbox        *string         `json:"inbox"`  // left out: a new routine puts nothing in the Inbox, an existing one keeps its setting
+		CatchUp      *int            `json:"catch_up_window_minutes"`
+		Push         *string         `json:"push"`  // left out: a new routine defaults to asked, an existing one keeps its push
+		Inbox        *string         `json:"inbox"` // left out: a new routine puts nothing in the Inbox, an existing one keeps its setting
 		Until        json.RawMessage `json:"until"`
 		RunIf        json.RawMessage `json:"run_if"`
 		// The task's own model configuration (schedule_model.go): nil leaves it as it is, "" clears that part.
@@ -1921,7 +1956,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	needsOwn := hasTaskModel(a.Launcher, a.Model, a.Effort) || nonEmpty(tier)
 	changesRun := needsOwn || a.Tier != nil || a.Time != "" || a.Weekdays != nil || a.Cron != "" || a.Until != nil ||
 		a.FreshEachRun != nil || a.Push != nil || a.Inbox != nil || a.taskInboxDestination.present() ||
-		a.Report != nil || a.RunIf != nil || a.TodoID != nil || a.PageID != nil || hasDelivery
+		a.Report != nil || a.RunIf != nil || a.TodoID != nil || a.PageID != nil || hasDelivery || a.CatchUp != nil
 	title := strings.TrimSpace(a.Title)
 	requiresOwner := func(t Task) bool {
 		enables := a.Enabled != nil && *a.Enabled && !t.Enabled
@@ -1974,7 +2009,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	isPurePause := a.ID != "" && a.Enabled != nil && !*a.Enabled &&
 		a.Title == "" && a.Tags == nil && a.Prompt == "" && a.Time == "" && a.Weekdays == nil && a.Cron == "" &&
 		a.Report == nil && a.Push == nil && a.Inbox == nil && !a.taskInboxDestination.present() && len(a.Until) == 0 && len(a.RunIf) == 0 &&
-		a.FreshEachRun == nil && a.Launcher == nil && a.Model == nil && a.Effort == nil &&
+		a.FreshEachRun == nil && a.Launcher == nil && a.Model == nil && a.Effort == nil && a.CatchUp == nil &&
 		a.Tier == nil && a.TodoID == nil && a.PageID == nil && !hasDelivery
 
 	approveNotice := a.Push != nil && *a.Push == "every"
@@ -2009,6 +2044,9 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		}
 		if a.Report != nil {
 			t.Report = *a.Report
+		}
+		if a.CatchUp != nil {
+			t.CatchUpMinutes = *a.CatchUp
 		}
 		if push != nil {
 			t.Push = *push
@@ -2473,6 +2511,9 @@ func CheckTask(t *Task, now time.Time) error {
 		return errPageRoutineOptions
 	}
 	if err := checkStallPolicy(t.StallPolicy); err != nil {
+		return err
+	}
+	if err := checkCatchUpWindow(t); err != nil {
 		return err
 	}
 	if t.Launcher != "" && !launcherName.MatchString(t.Launcher) {
@@ -3897,7 +3938,9 @@ func TaskPrompt(t Task, due, now time.Time, loc *time.Location, manual, kb, cont
 	if r.Interval {
 		r.Every = EveryText(t.EveryMinutes)
 	}
-	if late := now.Sub(due); !manual && !t.Calendar() && late > 2*time.Minute {
+	if late := now.Sub(due); !manual && late > 2*time.Minute && (!t.Calendar() || late >= dailyCatchUp) {
+		// Calendar runs normally stay inside the 30-minute grace and do not mention lateness; an opted-in catch-up
+		// can be hours late and the run should know its original slot.
 		r.Late = HumanDuration(late)
 	}
 	if prefix != "" {
@@ -4041,6 +4084,7 @@ func decodeTaskEdit(raw map[string]json.RawMessage, old Task) (Task, error) {
 		"title": old.Title, "tags": old.Tags, "prompt": old.Prompt, "repeat": old.Repeat, "enabled": old.Enabled,
 		"at": old.At, "time": old.Time, "weekdays": old.Weekdays, "every_minutes": old.EveryMinutes,
 		"cron": old.Cron, "permission_mode": old.PermissionMode, "session_id": old.SessionID,
+		"catch_up_window_minutes": old.CatchUpMinutes,
 	}
 	for name := range raw {
 		delete(fields, strings.ToLower(name))
@@ -4054,7 +4098,15 @@ func decodeTaskEdit(raw map[string]json.RawMessage, old Task) (Task, error) {
 	}
 	var in Task
 	err = json.Unmarshal(encoded, &in)
-	return in, err
+	if err != nil {
+		return Task{}, err
+	}
+	if _, sent := raw["catch_up_window_minutes"]; !sent && !in.Calendar() {
+		// An older client changing a daily/cron task into an interval/one-off cannot send the new field; do not
+		// strand the edit on a value that only calendar tasks accept.
+		in.CatchUpMinutes = 0
+	}
+	return in, nil
 }
 
 // editTask applies what the app changed (the hub's own fields and where runs go are kept; SessionID can only be
@@ -4069,6 +4121,7 @@ func editTask(old, in Task, now time.Time) Task {
 		t.SetLiteralPrompt(in.Prompt)
 	}
 	t.Time, t.Weekdays, t.EveryMinutes, t.Cron = in.Time, in.Weekdays, in.EveryMinutes, in.Cron
+	t.CatchUpMinutes = in.CatchUpMinutes
 	t.PermissionMode = in.PermissionMode
 	t.Launcher, t.Model, t.Effort = "", "", ""
 	DisabledTransition(old, &t, now)
@@ -4479,6 +4532,7 @@ func (c *Component) ScheduleRoutes() {
 				kept[prev.ID] = true
 			}
 			rt.Repeat, rt.Launcher, rt.Model, rt.PermissionMode, rt.Effort, rt.SessionID = RepeatDaily, prev.Launcher, prev.Model, prev.PermissionMode, prev.Effort, prev.SessionID
+			rt.CatchUpMinutes = prev.CatchUpMinutes // the legacy routine list cannot edit this task-endpoint setting
 			if rt.Tags == nil {
 				rt.Tags = prev.Tags
 			}

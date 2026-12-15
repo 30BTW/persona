@@ -1,8 +1,8 @@
-Create/edit routine (`id`: list_followups). `time` (+`weekdays`) or 5-field `cron` in user's zone (>=5m; aliases; 0/7=Sun, Vixie OR; no seconds/@every/TZ=; check next runs).{{if .Sota}}
+Create/edit routine (`id`: list_followups). `time`+`weekdays` or 5-field `cron` in the user's zone (>=5m; aliases; 0/7=Sun; Vixie OR; no seconds/@every/TZ=; check next runs).{{if .Sota}}
 
-Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select the follow-up path, which requires a prompt and a time, interval or cron rule. Edit a saved routine by `id` or schedule it for a clock time with `time` and optional `weekdays`.{{end}}
+Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select that path, which needs a prompt and time, interval or cron rule. Edit by `id` or set a clock time with `time` and optional `weekdays`.{{end}}
 
-Inherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fresh_each_run: true`: new chat/run + state note. `todo_id`: supervised to-do (""=clear; progress from run 2, asks on stalls). `page_id`: dashboard (1/page, immutable, >=60m; no push/inbox/report/todo_id; draft until Keep). Create/edit: phone card (75s, pending), unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`; pause (`enabled: false` alone)/`delete_routine`: no card.{{template "shared/mcp_language" .}}
+Inherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (""=clear; tracks progress/stalls). `page_id`: immutable dashboard; options enforced. Recurring writes need a card unless `user_requested` (verified) or `autonomous`; pause/delete need none.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -112,6 +112,12 @@ Inherits Main launcher/model/effort (or `tier`); permission mode unchanged. `fre
     "until": {
       "type": ["string", "null"],
       "description": "RFC3339 or 30m/2h/1d; null clears"
+    },
+    "catch_up_window_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440,
+      "description": "daily/cron: max late minutes (0=30m; 30-1440); one latest run only; omit=keep"
     },
     "launcher": {
       "type": "string",

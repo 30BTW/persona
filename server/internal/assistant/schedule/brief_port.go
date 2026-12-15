@@ -34,7 +34,8 @@ func (task Task) briefingSlot(now time.Time, loc *time.Location) time.Time {
 	if !task.Enabled || !task.Until.IsZero() && !now.Before(task.Until) {
 		return time.Time{}
 	}
-	due := task.Next(now.Add(-dailyCatchUp), loc)
+	window := task.catchUpWindow()
+	due := task.Next(now.Add(-window), loc)
 	if due.IsZero() || due.After(now) {
 		return time.Time{}
 	}
@@ -43,7 +44,7 @@ func (task Task) briefingSlot(now time.Time, loc *time.Location) time.Time {
 			due = next
 		}
 	}
-	if (task.Repeat == RepeatDaily || task.Repeat == RepeatCron) && (!due.After(task.ArmedAt) || now.Sub(due) >= dailyCatchUp) {
+	if (task.Repeat == RepeatDaily || task.Repeat == RepeatCron) && (!due.After(task.ArmedAt) || !task.withinCatchUp(due, now)) {
 		return time.Time{}
 	}
 	if task.skipMatches(loc) && due.Equal(task.SkipNextAt) {
@@ -54,11 +55,12 @@ func (task Task) briefingSlot(now time.Time, loc *time.Location) time.Time {
 
 func (sc *Schedule) manualBriefing(task Task, now time.Time, loc *time.Location) (time.Time, proto.Session, error) {
 	slot := task.briefingSlot(now, loc)
+	window := task.catchUpWindow()
 	for _, run := range slices.Backward(sc.Runs) {
 		if run.RefID != task.ID || run.Due.IsZero() || run.Due.Before(task.ArmedAt) {
 			continue
 		}
-		if slot.IsZero() && (!run.Manual || !run.Due.Equal(run.Of)) && !now.Before(run.Due) && now.Sub(run.Due) < dailyCatchUp {
+		if slot.IsZero() && (!run.Manual || !run.Due.Equal(run.Of)) && !now.Before(run.Due) && now.Sub(run.Due) < window {
 			slot = run.Due.UTC()
 		}
 		if !run.Due.Equal(slot) && !run.Due.Equal(now) {
@@ -72,7 +74,7 @@ func (sc *Schedule) manualBriefing(task Task, now time.Time, loc *time.Location)
 		}
 		return slot, proto.Session{}, ErrTaskBusy
 	}
-	pending := slot.IsZero() && task.StatusRun.Before(task.LastRun) && !now.Before(task.LastRun) && now.Sub(task.LastRun) < dailyCatchUp
+	pending := slot.IsZero() && task.StatusRun.Before(task.LastRun) && !now.Before(task.LastRun) && now.Sub(task.LastRun) < window
 	if pending || (!slot.IsZero() && !task.LastRun.Before(slot)) || task.LastRun.Equal(now) {
 		return slot, proto.Session{}, ErrTaskBusy
 	}
