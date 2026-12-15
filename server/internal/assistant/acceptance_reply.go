@@ -607,7 +607,7 @@ func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, as
 					return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, err)
 				}
 				if closed || changed {
-					s.taskReviewed(ctx, v.Supervisor, id, reviewAccepted, v)
+					s.taskReviewed(ctx, v.Supervisor, id, reviewAccepted, "", v)
 					if cur, ok := s.todoNow(id); ok {
 						s.syncRolePipelineTaskReview(ctx, cur, reviewAccepted, "", time.Now())
 					}

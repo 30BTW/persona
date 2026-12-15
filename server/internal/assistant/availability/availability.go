@@ -560,6 +560,9 @@ type AvailabilityStats struct {
 	// their rework rounds; per day and supervisor conversation, the tasks accepted next to the output
 	// tokens it generated (availability_supervision.go, #5086).
 	Supervision supervisionStats `json:"supervision"`
+	// Rework: per collaboration tier and the worker model/effort that actually did the task, dispatches, first-pass
+	// rate, average rework rounds, escalations and mean duration (rework_stats.go, #31963).
+	Rework reworkStats `json:"rework"`
 }
 
 type replyWaits struct {
@@ -651,7 +654,7 @@ func waitsOf(v []float64) waitStats {
 func SummarizeAvailability(hours int, since time.Time, events []db.WorkEvent, loc *time.Location, asks []TaskAsk, queued []QueuedNow) AvailabilityStats {
 	out := AvailabilityStats{Hours: hours, ReplyWait: replyWaits{All: map[string]replyWaitStats{}, Main: map[string]replyWaitStats{}, MainDays: []replyWaitDay{}},
 		BackgroundShare: []roundDay{}, QueueWait: queueWaits{ByKind: map[string]queueWaitStats{}, MainByKind: map[string]queueWaitStats{}, QueuedNow: queued},
-		AskOutcome: map[string]map[string]waitStats{}}
+		AskOutcome: map[string]map[string]waitStats{}, Rework: reworkStats{ByTierModel: []reworkTierModel{}}}
 	if out.QueueWait.QueuedNow == nil {
 		out.QueueWait.QueuedNow = []QueuedNow{}
 	}
@@ -846,7 +849,16 @@ func (c *Component) AvailabilityRoutes() {
 			apierr.Write(w, http.StatusServiceUnavailable, err)
 			return
 		}
-		apierr.WriteJSON(w, SummarizeAvailability(hours, since, events, c.host.Location(r.Context()), c.host.TaskAsks(r.Context(), since),
-			c.host.QueuedConversations(r.Context(), now)))
+		stats := SummarizeAvailability(hours, since, events, c.host.Location(r.Context()), c.host.TaskAsks(r.Context(), since),
+			c.host.QueuedConversations(r.Context(), now))
+		// The worker tier/model cells come from model_routing, the same dispatch record the ladder will act on.
+		if st := c.host.Store(); st != nil {
+			if reader, ok := st.(modelRoutingReader); ok {
+				if routings, rerr := reader.ModelRoutings(r.Context(), "", since); rerr == nil {
+					stats.Rework = SummarizeRework(since, routings, events)
+				}
+			}
+		}
+		apierr.WriteJSON(w, stats)
 	})
 }

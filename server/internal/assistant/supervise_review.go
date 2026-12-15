@@ -1083,7 +1083,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		s.workEvent("", "", reviewReworkEvent, map[string]any{"todo": t.ID, "judged_done": judgedDone})
 	}
 	if verdict != reviewAccepted { // by the reviewer's model and effort; an acceptance once it closed the task (below)
-		s.taskReviewed(ctx, self, t.ID, verdict, v)
+		s.taskReviewed(ctx, self, t.ID, verdict, a.ReworkKind, v)
 	}
 	if verdict == reviewRework || verdict == reviewNeedsUser || a.UserCheck || a.Outcome == outcomeCannot {
 		s.setTaskStageKind(ctx, t.ID, "unverified", "", "", false)
@@ -1170,7 +1170,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			if t.DoneAt == nil {
 				acceptedHere = closed && verdict == reviewAccepted
 				if closed && verdict == reviewAccepted { // accepted and closed (availability_supervision.go)
-					s.taskReviewed(ctx, self, t.ID, verdict, v)
+					s.taskReviewed(ctx, self, t.ID, verdict, a.ReworkKind, v)
 				}
 				// A failed start was closed already: its review clears the error without inventing completion effects.
 				switch {

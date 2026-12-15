@@ -2968,6 +2968,29 @@ What the numbers do and do not say:
   later than 24 hours after the acceptance is not held against it. An acceptance from before the window that is
   reopened inside it is not counted.
 
+### Rework by working model and tier (#31963)
+
+The same `GET /api/v1/assistant/availability` read carries `rework.by_tier_model`: the other side of `supervision`,
+attributed to the **working agent** the task was dispatched to rather than the reviewer. Each row is one collaboration
+`tier` × worker `model` × `effort` cell (`""` when the launcher's default could not be named), with:
+
+- `dispatches`: active `model_routing` rows for task dispatches in the window (one per candidate start; conversation
+  routings and inactive trial rows excluded);
+- `accepted`, `first_pass`, `first_pass_rate`: `task_reviewed` acceptances attributed to the worker cell that closed
+  the task, and how many took zero rework rounds since the previous acceptance;
+- `rework_events`: `verdict="rework"` reviews attributed to the worker cell sent back;
+- `rework_rounds` / `avg_rework_rounds`: the rounds each acceptance reports since its previous acceptance;
+- `escalations`: `rework_escalated` ladder steps whose from-cell is this one (the opt-in ladder writes them);
+- `avg_duration_seconds`: mean wall time from the task's first in-window active dispatch to its acceptance. A task
+  whose first dispatch is before the window contributes no duration rather than a guessed start.
+
+The `task_reviewed` event now also carries the round's `rework_kind` (`external_input`, `substantive_new`,
+`repeated_error`, `low_roi_edge`) and a snapshot of the reviewed worker's `tier`/`worker_model`/`worker_effort` read
+from the task's latest active dispatch at review time — the round that was judged, before the ladder starts a next
+candidate. Reviewer `model`/`effort` stay as they were, so the existing `supervision.by_model` semantics are
+unchanged. Like `supervision`, this is read-only over existing records (`session_work_events` kept 30 days plus
+`model_routing`), with no new table and no action on it unless the opt-in escalation switch is enabled.
+
 ## Chat titles
 
 Requested: "Generate titles after starting new chats; standardize as ‘MMDD | Type | Topic’." Implemented as follows:

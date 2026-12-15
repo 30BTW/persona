@@ -327,15 +327,15 @@ func (v Supervision) reworkedSinceAccepted() int {
 	return n
 }
 
-// taskReviewed records conversation self's review of task todo: verdict as written, v the task's ledger after it.
-func (s *Service) taskReviewed(ctx context.Context, self, todo, verdict string, v Supervision) {
-	s.availability().TaskReviewed(ctx, self, todo, verdict, v.Round, v.reworkedSinceAccepted())
+// taskReviewed records conversation self's review of task todo: verdict as written, kind the round's rework_kind, v the ledger after it.
+func (s *Service) taskReviewed(ctx context.Context, self, todo, verdict, kind string, v Supervision) {
+	s.availability().TaskReviewed(ctx, self, todo, verdict, v.Round, v.reworkedSinceAccepted(), kind)
 }
 
 // leaderTaskReviewed records task leader agent lead's review of its worker task todo, by what the agent's node lists
-// it running on.
-func (s *Service) leaderTaskReviewed(lead TodoAgent, todo, verdict string, v Supervision) {
-	s.availability().LeaderTaskReviewed(lead.MachineID, lead.SessionID, todo, verdict, v.Round, v.reworkedSinceAccepted())
+// it running on, kind the round's rework_kind.
+func (s *Service) leaderTaskReviewed(ctx context.Context, lead TodoAgent, todo, verdict, kind string, v Supervision) {
+	s.availability().LeaderTaskReviewed(ctx, lead.MachineID, lead.SessionID, todo, verdict, v.Round, v.reworkedSinceAccepted(), kind)
 }
 
 // availOpenTasks is how many tasks are open now; -1 when the to-dos are not loaded.

@@ -974,7 +974,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		up = s.settings(ctx).Main // reworked too often with nobody above the leader: the main conversation
 	}
 	if verdict != reviewAccepted { // by the leader's model and effort; an acceptance once it closed the worker (below)
-		s.leaderTaskReviewed(lead, t.ID, verdict, v)
+		s.leaderTaskReviewed(ctx, lead, t.ID, verdict, a.ReworkKind, v)
 	}
 	if verdict == reviewRework || verdict == reviewNeedsUser {
 		s.setTaskStageKind(ctx, t.ID, "unverified", "", "", false)
@@ -998,7 +998,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		if t.DoneAt == nil || t.StartError != "" {
 			wasOpen := t.DoneAt == nil
 			if wasOpen && closing.closed && verdict == reviewAccepted { // a failed start was closed already: no acceptance to count
-				s.leaderTaskReviewed(lead, t.ID, verdict, v)
+				s.leaderTaskReviewed(ctx, lead, t.ID, verdict, a.ReworkKind, v)
 			}
 		}
 		if verdict == reviewAccepted {
