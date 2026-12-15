@@ -9,17 +9,22 @@ from collections import Counter
 from functools import lru_cache
 import re
 
-from . import discovery, parity, slots
+from . import discovery, loom, parity, slots
 from .lexical import closing_tokens, literal
 
 
 VIEWS = 'apple/Persona/Views/'
+STATUS_MENU = 'apple/Mac/Sources/PersonaMac/StatusMenu.swift'
 INDEX = 'harmony/entry/src/main/ets/pages/Index.ets'
+CONVERSATION = 'harmony/entry/src/main/ets/components/Conversation.ets'
+COMPOSER = 'harmony/entry/src/main/ets/components/ConversationComposerTools.ets'
 CHROME = parity.ANDROID_CHAT + 'ChatChrome.kt'
 AGENT_MENU = VIEWS + 'Chats/AgentActionMenu.swift'
 
 
-TOKEN = re.compile(r'//[^\n]*|/\*|(?P<raw>\#+)?(?P<quote>"""|["\'`])|[\w$]+|::|==|!=|=>|\S')
+TOKEN = re.compile(r'[\w$]+|::|==|!=|=>|\S')
+QUOTED = re.compile(r'//[^\n]*|/\*|(?P<quote>"""|["\'`]|#+(?:"""|["\'`]))')
+INTERPOLATED = re.compile(QUOTED.pattern + r'|[(){}]')
 COMMENT = re.compile(r'/\*|\*/')
 
 
@@ -31,8 +36,8 @@ def literal_pattern(quote, raw, language):
 
 
 def literal_end(text, match, language):
-    raw = match['raw'] or ''
-    quote = match['quote']
+    quote = match['quote'].lstrip('#')
+    raw = match['quote'].removesuffix(quote)
     pattern, interpolation = literal_pattern(quote, raw, language)
     offset = match.end()
     while marker := pattern.search(text, offset):
@@ -41,22 +46,20 @@ def literal_end(text, match, language):
         offset = marker.end()
         if marker[0] == interpolation and (language in ('swift', 'kt') or quote == '`'):
             depth = 1
-            for word, offset in tokens(text, language, offset):
-                if word in ('(', '{'):
+            for part, offset in spans(text, language, offset, INTERPOLATED):
+                if part[0] in ('(', '{'):
                     depth += 1
-                elif word in (')', '}'):
+                elif part[0] in (')', '}'):
                     depth -= 1
                     if not depth:
                         break
     raise ValueError('unterminated literal')
 
 
-def tokens(text, language, offset=0):
-    """Keep quoted IDs atomic; punctuation in copy, raw strings or comments is never syntax."""
-    while match := TOKEN.search(text, offset):
+def spans(text, language, offset, pattern):
+    """Skip whole comments and literals, including those inside interpolations."""
+    while match := pattern.search(text, offset):
         offset = match.end()
-        if match[0].startswith('//'):
-            continue
         if match[0] == '/*':
             depth = 1
             while depth:
@@ -67,16 +70,25 @@ def tokens(text, language, offset=0):
                 offset = marker.end()
         elif match['quote']:
             offset = literal_end(text, match, language)
-            yield text[match.start():offset], offset
-        else:
-            yield match[0], offset
+        yield match, offset
 
 
 class Source:
     def __init__(self, text, language):
-        self.words = [word for word, _ in tokens(text, language)]
+        self.language = language
+        # Loom strings use Swift-style interpolation.
+        if language == 'loom':
+            language = 'swift'
+        self.words = []
+        offset = 0
+        for match, end in spans(text, language, offset, QUOTED):
+            self.words.extend(TOKEN.findall(text, offset, match.start()))
+            if match['quote']:
+                self.words.append(text[match.start():end])
+            offset = end
+        self.words.extend(TOKEN.findall(text, offset))
         self.ends = closing_tokens(self.words)
-        if 2 * len(self.ends) != sum(word in ('(', ')', '[', ']', '{', '}') for word in self.words):
+        if 2 * len(self.ends) != sum(map(self.words.count, '()[]{}')):
             raise ValueError('unbalanced delimiters')
 
     def direct(self, start):
@@ -171,7 +183,11 @@ def regions(path, source, builders):
     words = source.words
     language = path.rsplit('.', 1)[-1]
     slot_owners = {name.partition('.')[0] for name in builders if '.' in name}
+    bars = {'TopAppBar', 'CenterAlignedTopAppBar', 'JTopBar', 'ChatTopBar', 'ChatActionsSheet'}
+    candidates = builders | slot_owners | bars | {'ToolbarItem', 'ToolbarItemGroup', 'toolbar'}
     for index, word in enumerate(words[:-1]):
+        if word not in candidates:
+            continue
         previous = words[index - 1] if index else ''
         if word in builders and (previous in ('struct', 'enum', 'func', 'fun', 'var', 'get', 'function') or
                                  previous == '.' and index >= 3 and words[index - 3] == 'fun' or
@@ -195,7 +211,7 @@ def regions(path, source, builders):
             continue
         if 'optional' in builders and words[index:index + 4] == ['optional', '=', 'buildMap', '{']:
             yield index + 4, source.ends[index + 3], 'optional'
-        app_bar = word in ('TopAppBar', 'CenterAlignedTopAppBar', 'JTopBar', 'ChatTopBar', 'ChatActionsSheet')
+        app_bar = word in bars
         if previous == 'fun' or not (app_bar or word in slot_owners):
             continue
         if words[index + 1] == '(':
@@ -214,6 +230,16 @@ def identity(value):
     if len(value) > 2 and value[1] == '+' and literal(value[:1]):
         return literal(value[:1]) + '*'
     return literal(value) or (''.join(value) if all(re.fullmatch(r'[\w$]+|\.|::', part) for part in value) else '')
+
+
+def jaction(source, start):
+    """Kotlin puts onClick in the arguments or in a trailing lambda."""
+    w = source.words
+    end = source.ends[start] + 1
+    target = (w[end + 1:source.ends[end]] if w[end:end + 1] == ['{']
+              else source.fields(start).get('onClick', []))
+    # Some menus dismiss the sheet before dispatching. Retain both calls, never the label.
+    return operation(target, multiple=True).removeprefix('::')
 
 
 def control(source, index):
@@ -249,7 +275,7 @@ def control(source, index):
         if words[after + 1] == 'onClick':
             target = words[after + 3:end]
         after = end + 1
-    action = operation(target)
+    action = jaction(source, start) if words[index] == 'JAction' and words[start] == '(' else operation(target)
     if words[index] == 'Button' and not action and words[start:start + 1] == ['(']:
         if 'role' in fields and identity(fields['role']) == '.cancel':
             return after, None
@@ -338,7 +364,7 @@ def actions(path, source, start, end, scope, binding=''):
                 target = source.fields(index + 1).get('action')
                 if word == 'Shortcut':
                     target = args[-2]
-                elif word == 'add' and len(args) > 1 and args[1][0] == '#':
+                elif word == 'add' and len(args) > 1:
                     target = args[1]
                 yield scope, word, ''.join(target or []), binding
         elif path.endswith('.swift') and word in ('Action', 'AgentActionItem', 'init'):
@@ -379,28 +405,90 @@ def actions(path, source, start, end, scope, binding=''):
 
 
 # Inspect only display operations, never arbitrary callback bodies or labels.
-def operation(words):
+def operation(words, *, multiple=False):
     if direct := identity(words):
         return direct
     if 'selector' in words and '#' in words:
         return ''.join(words)
     calls = [words[i - 1] for i, token in enumerate(words) if i and token == '(' and
              re.fullmatch(r'[\w$]+', words[i - 1]) and words[i - 1] not in ('log', 'if')]
-    return calls[0] if len(calls) == 1 else ''
+    return '+'.join(calls) if multiple or len(calls) == 1 else ''
+
+
+def status_menu_targets(source):
+    """Match the same row across revisions as well as counting targets across the menu."""
+    w = source.words
+    for i, word in enumerate(w[:-1]):
+        if word in ('Selector', 'NSSelectorFromString') and w[i + 1] == '(' and w[i - 1] == '=':
+            yield w[i - 2], ''.join(w[i:source.ends[i + 1] + 1])
+        if word in ('NSMenuItem', 'add', 'addItem') and w[i + 1] == '(' and w[i - 1] != 'func':
+            args = [w[a:b] for a, b in source.arguments(i + 1)]
+            fields = source.fields(i + 1)
+            action = args[1] if word == 'add' and len(args) > 1 else fields.get('action')
+            if action:
+                row = w[i - 2] if w[i - 1] == '=' else ''.join(args[0])
+                yield row, ''.join(action) + ' on ' + ''.join(fields.get('target', ['self']))
+        if word in ('action', 'target') and w[i - 1] == '.' and w[i + 1] == '=':
+            end = i + 3
+            while w[end:end + 1] == ['.'] or w[end:end + 2] == ['?', '?']:
+                end += 2 if w[end] == '.' else 3
+            end = source.after(end + (w[i + 2] == '#'), '(')
+            yield w[i - 2] + '.' + word, ''.join(w[i + 2:end])
+        if word == 'func' and 'objc' in w[max(0, i - 3):i]:
+            body = source.body(i + 1)
+            for j in range(body, source.ends[body]):
+                if w[j:j + 2] == ['controller', '.'] and w[j + 3:j + 4] == ['(']:
+                    yield w[i + 1], ''.join(w[j + 2:source.ends[j + 3] + 1])
+
+
+def composer_edges(source):
+    """Track attachment keys independently of labels and of how the choices are grouped."""
+    w = source.words
+    aliases = {}
+    for i, word in enumerate(w[:-1]):
+        if word.endswith('Key') and w[i + 1] == '=' and (key := literal(w[i + 2:i + 3])):
+            aliases[word] = key
+        if word == 'ComposerChoice' and w[i - 1] == 'new' and w[i + 1] == '(':
+            args = [w[a:b] for a, b in source.arguments(i + 1)]
+            key = identity(args[1])
+            yield word, aliases.get(key, key)
+        if w[i:i + 4] == ['groups', '.', 'set', '('] and (key := literal(w[i + 4:i + 5])):
+            yield 'attachment group', key
+        if word == 'choices' and w[i + 1] == '.' and w[i + 2] in ('push', 'concat') and w[i + 3] == '(':
+            for first, end in source.arguments(i + 3):
+                if 'ComposerChoice' not in w[first:end]:
+                    yield 'choices', identity(w[first:end])
+        if w[i - 2:i + 2] == ['ordered', '.', 'filter', '(']:
+            # Collect fall-through cases as well as an unconditional return before the switch.
+            cases = []
+            for pos in range(i + 2, source.ends[i + 1]):
+                if w[pos] in ('case', 'default'):
+                    cases.append(w[pos + 1] if w[pos] == 'case' else 'default')
+                if w[pos] == 'return':
+                    if w[pos + 1] == 'true':
+                        for case in cases or ['unconditional']:
+                            yield 'direct pass', case
+                    cases.clear()
 
 
 def display_edges(source):
     """Inputs to visibility, ordering and direct-pass branches, including helpers outside the named slots."""
     w = source.words
     starts = {end: start for start, end in source.ends.items()}
+    ordered = {}
     for i, word in enumerate(w[:-1]):
         following = w[i + 1]
+        if following not in ('(', '=') and word not in {'+', 'concat', 'append', 'push', 'plus', 'addAll', 'to'}:
+            continue
         if word == 'selector' and following == '(' and i and w[i - 1] == '#':
             yield 'selector', ''.join(w[i + 2:source.ends[i + 1]])
         if word == 'target' and following == '=' and w[i - 1] == '.':
             yield 'target', ''.join(w[i - 2:i + 3])
         if word == 'to' and following == 'JAction' and w[i + 2:i + 3] == ['(']:
-            yield 'binding', w[i - 1] + ' to JAction ' + operation(source.fields(i + 2).get('onClick', []))
+            yield w[i - 1] + ' to JAction', jaction(source, i + 2)
+        if (source.language == 'kt' and word in ('menu', 'order') and following == '(' and
+                i >= 5 and w[i - 1] == '.' and w[i - 3] == '=' and w[i - 5] in ('val', 'var')):
+            ordered[w[i - 4]] = min((b for a, b in source.ends.items() if a < i < b and w[a] == '{'), default=len(w))
         if word in ('push', 'append', 'add') and following == '(' and i >= 2 and w[i - 1] == '.':
             owner = w[i - 2]
             if re.search('(?:actions|filters|tools|menuItems|shortcuts|options|buttons|tabs|ids)$', owner, re.I):
@@ -420,13 +508,15 @@ def display_edges(source):
                 for token in w[i + 2:end]:
                     if literal([token]):
                         yield 'direct pass', token
-        if word in ('+', 'concat', 'append', 'push') and i:
+        if word in ('+', 'concat', 'append', 'push', 'plus', 'addAll') and i:
             prior = i - 2 if w[i - 1] == '.' else i - 1
             while prior in starts:
                 prior = starts[prior] - 1
-                if w[prior] in ('compactMap', 'map', 'filter', 'sortedBy'):
+                if w[prior] in ('compactMap', 'map', 'mapNotNull', 'flatMap', 'filter', 'sortedBy'):
                     prior -= 2
-            if re.fullmatch(r'(?:nativeActionOrder|ordered|arranged|sorted\w*|pinnedDeviceEntries|order)', w[prior]):
+            if (i < ordered.get(w[prior], 0) or
+                    source.language == 'kt' and w[prior:prior + 2] == ['menu', '('] or
+                    re.fullmatch(r'(?:nativeActionOrder|ordered|arranged|sorted\w*|pinnedDeviceEntries|order)', w[prior])):
                 yield 'after ordering', ''.join(w[i:i + 3])
         if following == '=' and re.search(r'(?:actions|menuItems|filters|options|tabs|shortcuts|tools)$', word, re.I):
             start = i + 2
@@ -438,10 +528,51 @@ def display_edges(source):
                         yield word, name
 
 
-def projections(source):
+def message_filter(source, start):
+    """Direct passes are additions checked by display_edges. Only preserve the eligibility predicate."""
+    w = source.words
+    index = start + 1
+    while index < source.ends[start]:
+        if w[index:index + 2] == ['if', '(']:
+            body = source.ends[index + 1] + 1
+            condition = ''.join('ID' if literal([t]) else t for t in w[index + 2:body - 1])
+            if re.fullmatch(r'id===ID(?:\|\|id===ID)*', condition):
+                end = source.after(body, '{')
+                branch = w[body + 1:end - 1] if end != body else w[body:body + 2]
+                if branch in (['return', 'true'], ['return', 'true', ';']):
+                    index = end if end != body else body + 2
+                    index += w[index] == ';'
+                    continue
+        yield w[index]
+        index += 1
+
+
+def projections(path, source):
     """Keep the provenance of a display filter even when its action count stays constant."""
     w = source.words
     for i, word in enumerate(w[:-1]):
+        if path in (CONVERSATION, COMPOSER) and word == 'ForEach' and w[i + 1] == '(':
+            first, end = next(source.arguments(i + 1))
+            for feed in ('messageMenuIds', 'visibleTools'):
+                if feed in w[first:end]:
+                    yield 'ForEach', feed
+        if (path == CONVERSATION and word == 'messageMore' and w[i - 1] == 'private' or
+                path == COMPOSER and word == 'inMore' and w[i - 1] == 'function' or
+                path == COMPOSER and word == 'placed' and w[i - 1] != '.' and w[i + 1] == '('):
+            body = source.body(i)
+            yield word + ' eligibility', ''.join(w[body + 1:source.ends[body]])
+        if path == COMPOSER:
+            if word == 'inMore' and w[i - 1] != 'function' and w[i + 1] == '(':
+                yield word, ''.join(w[i + 2:source.ends[i + 1]])
+            if w[i:i + 4] == ['choice', '.', 'placed', '(']:
+                end = source.ends[i + 3]
+                if w[i - 3:i] == ['if', '(', '!'] and w[end + 1:end + 3] == [')', 'continue']:
+                    yield 'choice.placed filter', ''.join(w[i + 4:end])
+                else:
+                    yield 'choice.placed', ''.join(w[i + 4:end])
+            if w[i - 2:i + 2] == ['ordered', '.', 'filter', '(']:
+                predicate = w[i + 2:source.ends[i + 1]]
+                yield 'filter', 'ordered switch' if 'switch' in predicate else 'ordered'
         if word in ('shows', 'headerVisibility', 'deviceVisibility', 'messageMore', 'choice', 'nativeActionOrder',
                     'pinnedDeviceEntries', 'placedChatMenuActions', 'guardConversationLayoutActions') or (
                 word in ('order', 'menu', 'visibility', 'pinned', 'more') and i >= 2 and
@@ -450,6 +581,8 @@ def projections(source):
             yield word, identity(value)
         if word in ('filter', 'filterNot', 'takeIf', 'sortedBy', 'sorted') and w[i + 1] in ('(', '{'):
             predicate = w[i + 2:source.ends[i + 1]]
+            if path == CONVERSATION and 'messageMore' in predicate:
+                predicate = list(message_filter(source, i + 1))
             if any(re.search(r'placement|visibility|pinned|hidden|messageMore|choice|visible', t, re.I)
                    for t in predicate + w[max(0, i - 2):i]):
                 yield word, ''.join(predicate)
@@ -460,6 +593,7 @@ EXTRA_CONTROLS = {'Link', 'Toggle', 'Switch', 'Badge', 'Picker', 'SegmentedButto
                   'NSMenuItem', 'clickable', 'onTapGesture', 'widgetURL', 'ActionButton', 'FilterChip'}
 
 
+@lru_cache(maxsize=4096)
 def extra_control(word):
     return word in EXTRA_CONTROLS or re.fullmatch(
         r'[A-Z]\w*(?:Button|Toggle|Shortcut|MenuItem|Badge|Widget|LiveActivity|Control|Complication)', word)
@@ -470,6 +604,8 @@ def page_actions(source, covered):
     w = source.words
     guards = []
     for i, word in enumerate(w[:-1]):
+        if word != 'if' and w[i + 1] not in ('(', '{'):
+            continue
         while guards and guards[-1][0] <= i:
             guards.pop()
         if word == 'if':
@@ -501,6 +637,10 @@ def snapshot(files, catalog, parse, discover):
         platform = next((client for client, hosts in consumers.items() if path in hosts), None)
         try:
             source = parse(files[path], path.rsplit('.', 1)[1])
+            if source.language == 'loom':
+                for kind, name in loom.actions(source):
+                    entries[path, 'macos/screen/loom', kind, name, ''] += 1
+                continue
             if path in catalog.placements.values():
                 for name, wire, is_hidden in placements(path, source):
                     if not name or not wire:
@@ -512,6 +652,12 @@ def snapshot(files, catalog, parse, discover):
                 continue
             for kind, name in display_edges(source):
                 entries[path, 'display', kind, name, ''] += 1
+            if path == STATUS_MENU:
+                for _, target in status_menu_targets(source):
+                    entries[path, 'display', 'menu target', target, ''] += 1
+            if path == COMPOSER:
+                for kind, name in composer_edges(source):
+                    entries[path, 'display', kind, name, ''] += 1
             covered = 0
             inspected = set()
             for start, end, scope in regions(path, source, builders.get(path, set())):
@@ -539,7 +685,7 @@ def compare(base, head, catalog=None, discover=None):
     # A binding-only change compares unchanged consumers with two different sets of defaults.
     parse = lru_cache(maxsize=None)(Source)
     if discover is None:
-        discover = {p for p in base.keys() | head.keys() if slots.native_source(p)}
+        discover = {p for p in base.keys() | head.keys() if slots.native_source(p) or discovery.loom_screen(p)}
     if base == head:
         # Validate the catalog anchors once even when the trees are identical.
         snapshot(base, catalog, parse, discover)
@@ -550,14 +696,29 @@ def compare(base, head, catalog=None, discover=None):
     removed = before_entries - after_entries
     failures = []
     for path in sorted((base.keys() & head.keys()) & (catalog.native_paths | discover)):
-        if base[path] == head[path]:
+        if base[path] == head[path] or discovery.loom_screen(path):
             continue
         lang = path.rsplit('.', 1)[1]
-        before = Counter(projections(parse(base[path], lang)))
-        after = Counter(projections(parse(head[path], lang)))
+        if path == STATUS_MENU:
+            old = Counter(status_menu_targets(parse(base[path], lang)))
+            new = Counter(status_menu_targets(parse(head[path], lang)))
+            # A label edit has no matching old row. Swapping two selectors keeps both rows.
+            changed = {row for row, _ in old - new}
+            for row, target in new - old:
+                if row in changed:
+                    failures.append(f'{path}: {row} changed menu target to {target}')
+        before = Counter(projections(path, parse(base[path], lang)))
+        after = Counter(projections(path, parse(head[path], lang)))
         for name, key in before - after:
+            # A shared candidate filter can replace the per-group attachment checks.
+            if name == 'inMore' and ('choice.placed filter', 'layout') in after - before:
+                continue
             failures.append(f'{path}: lost visibility or ordering source {name} {key[:80]}')
     for (path, scope, kind, name, binding), count in sorted(added.items()):
+        # Even a required operation cannot lose an existing placement binding.
+        if kind == 'null to JAction' and discovery.atomic(name):
+            if not any(p == path and k.endswith(' to JAction') and n == name for p, _, k, n, _ in removed):
+                continue
         if scope == 'page' and binding:
             old = path, scope, kind, name, ''
             used = min(count, removed[old])

@@ -407,7 +407,8 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None):
             label = " ".join(filter(None, (kind, item["id"], target, position)))
             surface = (catalog.location(path, item["owner"]) or catalog.location(owner, mount.get("owner"))
                        or "Core UI in " + owner)
-            entries.append(Entry(surface, label, bool(condition), path, item["line"], condition=condition))
+            entries.append(Entry(surface, label, bool(condition), path, item["line"],
+                                 registered=kind == "opt-in preference", condition=condition))
     return entries, filters
 
 

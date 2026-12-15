@@ -33,6 +33,15 @@ def header(slot="", declarations="", imports=""):
 
 
 class CounterTests(unittest.TestCase):
+    def test_popup_only_allows_known_unchecked_preference_inputs(self):
+        path = "browser-extension/popup.html"
+        checkbox = '<input id="toggle-context-menus" class="toggle-input" type="checkbox" />'
+        self.assertFalse(guard.discovery.system_entries(path, '<details id="page-tools">' + checkbox + '</details>'))
+        self.assertTrue(guard.discovery.system_entries("browser-extension/other.html", checkbox))
+        for html in (checkbox.replace('context-menus', 'export'), checkbox.replace('/>', 'checked />'),
+                     checkbox.replace('/>', 'onchange="launch()" />'), '<button id="toggle-context-menus">Run</button>'):
+            self.assertTrue(guard.discovery.system_entries(path, html))
+
     def test_tightening_cannot_pay_for_an_extra_copy_or_a_promotion(self):
         shown = guard.Entry("toolbar", "Foo", False, HOST, 3)
         gated = guard.Entry("toolbar", "Foo", True, HOST, 90)
@@ -130,13 +139,44 @@ class WebHostTests(unittest.TestCase):
             ("browser-extension/background.js", "id: DISABLE_SITE_MENU_ID", 'id: "share"', "registerContextMenu"),
             ("browser-extension/popup.js", "saveInPageHotkeys(toggleInPageHotkeys.checked)",
              "saveOther(toggleInPageHotkeys.checked)", "toggleInPageHotkeys"),
-            ("browser-extension/lib/storage.js", "raw[STORAGE_KEYS.annotateEnabled] !== false", "true", "annotateEnabled"),
         ):
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIn(old, source)
                 failures = self.page_diff({path: source}, {path: source.replace(old, new, 1)})
                 self.assertIn(expected, str(failures))
+
+    def test_extension_preferences_can_only_tighten(self):
+        path = "browser-extension/lib/storage.js"
+        for key in ("showSelectionButton", "annotateEnabled", "inPageHotkeys", "contextMenusEnabled"):
+            def state(value):
+                return {path: f"function readState() {{ return {{ {key}: {value} }}; }}"}
+            saved = f"raw[STORAGE_KEYS.{key}]"
+            enabled = state(saved + " !== false")
+            opt_in = state(saved + " === true")
+            with self.subTest(key=key):
+                self.assertFalse(self.page_diff(enabled, opt_in))
+                self.assertFalse(self.page_diff({}, opt_in))
+                self.assertIn(key, str(self.page_diff(enabled, state("true"))))
+                for relaxed in (enabled, state("true"), state("raw[STORAGE_KEYS.other] === true")):
+                    self.assertIn(key, str(self.page_diff(opt_in, relaxed)))
+
+    def test_popup_preference_saves_are_distinct_from_feature_actions(self):
+        path = "browser-extension/popup.js"
+        save = 'toggleContextMenus.addEventListener("change", () => saveContextMenusEnabled(toggleContextMenus.checked));'
+        self.assertFalse(self.page_diff({}, {path: save}))
+        refresh = '''toggleInPageHotkeys.addEventListener("change", async () => {
+          await saveInPageHotkeys(toggleInPageHotkeys.checked);
+          renderPageTools();
+        });'''
+        self.assertFalse(self.page_diff({}, {path: refresh}))
+        for action in (save.replace("change", "click"), save.replace("saveContextMenusEnabled", "launch"),
+                       save.replace(".checked", ".value"), refresh.replace("renderPageTools();", "exportAll();"),
+                       refresh.replace("renderPageTools();", "if (ready) launch();")):
+            self.assertTrue(self.page_diff({}, {path: action}))
+        for file, code in (("content.js", 'document.createElement("button")'),
+                           ("background.js", 'chrome.contextMenus.create({ id: "export" })')):
+            self.assertTrue(self.page_diff({}, {"browser-extension/" + file: code}))
 
     def test_atomic_cosmetics_and_extracted_component_preserve_reachability(self):
         path = CHAT + "Panel.tsx"

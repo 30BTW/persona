@@ -173,6 +173,28 @@ function operation(fields) {
 }
 
 const compact = node => node.getText().replace(/\s+/g, "");
+
+const popupPreferences = new Map([
+  ["toggleSelectionBtn", "showSelectionButton"], ["toggleAnnotateBtn", "annotateEnabled"],
+  ["toggleInPageHotkeys", "inPageHotkeys"], ["toggleContextMenus", "contextMenusEnabled"],
+]);
+
+// Only the matching storage write and local presentation updates are preference changes.
+function preferenceSave(toggle, handler) {
+  const key = popupPreferences.get(toggle);
+  if (!key || !handler || !functionNode(handler)) return false;
+  const save = "save" + key[0].toUpperCase() + key.slice(1) + "(" + toggle + ".checked)";
+  const body = handler.body;
+  if (!ts.isBlock(body)) return compact(body) === save;
+  const [first, ...rest] = body.statements;
+  if (!first || !ts.isExpressionStatement(first)) return false;
+  const call = first.expression;
+  if (compact(ts.isAwaitExpression(call) ? call.expression : call) !== save) return false;
+  const updates = new Set(["renderPageTools()", "hidePickerStatus()", "setPickerCtaEnabled(toggleAnnotateBtn.checked)",
+                           "if(toggleAnnotateBtn.checked)hidePickerStatus()"]);
+  return rest.every(statement => updates.has(compact(statement).replace(/;$/, "")));
+}
+
 function visibility(node) {
   const conditions = [];
   for (let parent = node.parent; parent && !functionNode(parent); node = parent, parent = parent.parent) {
@@ -232,10 +254,14 @@ function discover(source, imports, line, offers) {
       }
     } else if (ts.isObjectLiteralExpression(node) && !offers.has(node)) {
       const fields = props(node), list = collection(node);
-      // The extension's three entry switches are read together with unrelated connection data.
+      // An explicit opt-in is a registered, hidden default. Retain any other expression for comparison.
       if (source.fileName === "browser-extension/lib/storage.js" && ts.isReturnStatement(node.parent)) {
-        for (const key of ["showSelectionButton", "annotateEnabled", "inPageHotkeys"]) {
-          if (fields[key]) add(node, "entry preference", { visible: fields[key] }, key);
+        for (const key of popupPreferences.values()) {
+          if (!fields[key]) continue;
+          const value = compact(fields[key]);
+          if (value === `raw[STORAGE_KEYS.${key}]===true` || value === "false")
+            add(node, "opt-in preference", {}, key);
+          else add(node, "entry preference", { visible: fields[key] }, key);
         }
       }
       if (fields.click || fields.onSelect || fields.onClick || fields.onPress ||
@@ -273,8 +299,12 @@ function discover(source, imports, line, offers) {
       if (/\.contextMenus\.create$/.test(name) && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0]))
         add(node, "context menu", props(node.arguments[0]));
       const popup = source.fileName === "browser-extension/popup.js";
-      if (name.endsWith(".addEventListener") && (arg === "click" || popup && arg === "change"))
-        add(node, arg, { click: node.arguments[1] }, name, "", popup ? ref(node.expression.expression) : "");
+      if (name.endsWith(".addEventListener") && (arg === "click" || popup && arg === "change")) {
+        const owner = popup ? ref(node.expression.expression) : "";
+        if (arg === "change" && preferenceSave(owner, node.arguments[1]))
+          add(node, "opt-in preference", {}, name, "", owner);
+        else add(node, arg, { click: node.arguments[1] }, name, "", owner);
+      }
       if (source.fileName === "desktop/src/main.ts" && (name === "appMenuTemplate" || name === "installTray")) {
         const handlers = node.arguments.at(-1);
         if (handlers && ts.isObjectLiteralExpression(handlers)) {

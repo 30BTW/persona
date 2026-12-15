@@ -80,7 +80,7 @@ UI_GUARDS = {"scripts/ci/changed_ratchets.py", "scripts/ci/ui_placement_ratchet.
              "scripts/ci/ratchet_base.py", "scripts/ci/guards.sh", "scripts/hooks/merge-pr.sh",
              "scripts/operations/pr_watch_verify.py", ".github/workflows/ui-governance.yml"}
 UI_GUARDS.update("scripts/ci/ui_governance/" + name for name in (
-    "discovery.py", "lexical.py", "native_host_guard.py", "parity.py", "policy.py", "ratchet.py", "registry.py", "slots.py",
+    "discovery.py", "lexical.py", "loom.py", "native_host_guard.py", "parity.py", "policy.py", "ratchet.py", "registry.py", "slots.py",
     "web_ast.mjs", "web_host_guard.py"))
 
 
@@ -446,7 +446,7 @@ def ui_governance_failures(change):
         for i, catalog in enumerate(catalogs):
             covered = catalog.roles.keys() & set(change.touched)
             targets = covered | (core if i == len(catalogs) - 1 else set())
-            native = {p for p in targets if slots.native_source(p)}
+            native = {p for p in targets if slots.native_source(p) or discovery.loom_screen(p)}
             if native or catalog.native_paths.intersection(change.touched):
                 failures.extend(native_host_guard.check(change, catalog, native))
             scripts = {p for p in targets if p.endswith(discovery.SCRIPTS) and not slots.native_source(p) and

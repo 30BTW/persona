@@ -1224,6 +1224,18 @@ class CoreUIGovernanceTests(CommandCase):
                 self.assertTrue(any(line.startswith(path + ':') and '1 new ' + kind in line
                                     for line in error.splitlines()), error)
 
+    def test_loom_screen_discovery_in_git_delta(self):
+        path = "apple/Mac/Sources/PersonaMacLoom/Screens/new.loom"
+        self.write(path.replace(".loom", ".test.loom"), 'Button("Fixture") { emit("mock") }')
+        self.commit("Add a Loom fixture")
+        self.assertEqual(self.ui()[0], 0)
+        self.write(path, 'slot actions { Button(title) { emit("export") } }')
+        self.commit("Introduce a Loom screen")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn(path, error)
+        self.assertIn("export", error)
+
     def check_single_native_action(self, path, anchor):
         source = (ROOT / path).read_text(encoding="utf-8")
         self.on_main(lambda: self.write(path, source))

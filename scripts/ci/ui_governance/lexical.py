@@ -23,10 +23,11 @@ def tokens(text):
 
 def closing_tokens(words):
     stack, ends = [], {}
+    pairs = {"(": ")", "[": "]", "{": "}"}
     for i, word in enumerate(words):
-        if word in ("(", "[", "{"):
+        if word in pairs:
             stack.append(i)
-        elif stack and word == {"(": ")", "[": "]", "{": "}"}[words[stack[-1]]]:
+        elif stack and word == pairs[words[stack[-1]]]:
             ends[stack.pop()] = i
     return ends
 

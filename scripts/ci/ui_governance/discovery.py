@@ -20,10 +20,15 @@ SETTINGS = re.compile(r"^web/src/views/settings(?:-v2)?/|^apple/Persona/Views/Se
 CATEGORY = re.compile(r"^Settings(?:Home|Entries|Navigation|View|V2|Categor)|^Categor|^registry\.", re.I)
 
 
+def loom_screen(path):
+    return (path.startswith("apple/Mac/Sources/PersonaMacLoom/Screens/") and path.endswith(".loom")
+            and not TEST.search(path))
+
+
 def production(path):
     return (path.startswith(ROOTS) and not TEST.search(path) and
             (path.endswith(SCRIPTS + (".swift", ".kt", ".ets", ".html", ".xml")) or
-             path == "browser-extension/manifest.json"))
+             loom_screen(path) or path == "browser-extension/manifest.json"))
 
 
 class Ownership:
@@ -62,12 +67,18 @@ def atomic(target):
 
 
 class Markup(HTMLParser):
-    def __init__(self):
+    def __init__(self, path):
         super().__init__()
         self.entries = Counter()
+        self.preferences = ({"toggle-selection-btn", "toggle-annotate-btn", "toggle-inpage-hotkeys",
+                             "toggle-context-menus"} if path == "browser-extension/popup.html" else set())
 
     def handle_starttag(self, tag, attrs):
         fields = dict(attrs)
+        if (tag == "input" and fields.get("type") == "checkbox" and fields.get("id") in self.preferences
+                and "checked" not in fields and "role" not in fields and not any(k.startswith("on") for k in fields)):
+            self.preferences.remove(fields["id"])
+            return
         if (tag in {"button", "a", "option", "switch", "imagebutton", "togglebutton", "shortcut"}
                 or tag == "input" and fields.get("type") in {"button", "checkbox", "radio"}
                 or tag == "item" and "android:id" in fields
@@ -87,7 +98,7 @@ def system_entries(path, text):
                 value = manifest[name]
                 entries[name, value.get("default_popup") or value.get("default_path") or value.get("page")] += 1
         return entries
-    parser = Markup()
+    parser = Markup(path)
     parser.feed(text)
     parser.close()
     return parser.entries
