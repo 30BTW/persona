@@ -269,6 +269,11 @@ written for a device may assume `/`:
   for every module; an androidx class that only one module's tests reach can keep its shadow in that module.
 - **Compare a host path as a `File`, not as text**: a `file:` URI of a Windows path reads `file:///C:%5C…%5CDownload/name`,
   so `endsWith("/Download/name")` never matches; `File(URI(uri.toString()))` is the file on every host.
+- **SQLite cannot open a database whose path is over 260 characters on Windows** (#33147), even with long paths switched
+  on: Room fails with `SQLiteCantOpenDatabaseException` (code 14, `SQLITE_CANTOPEN`), though `java.io.File` made its
+  folders without complaint. Robolectric's per-test folder, `robolectric-<class>_<method><19 digits>`, plus
+  `org.robolectric.default-dataDir\cache` already take 150 characters or more, so a database nested under `cacheDir` gets
+  there quickly. Give such a test's files a root of their own (`TemporaryFolder`, directly under `java.io.tmpdir`).
 - **Robolectric cannot load its native runtime from a Maven repository path with a space**, the default under
   `C:\Users\<first last>`: graphics tests fail with "Unable to load Robolectric native runtime library", caused by a
   `NoSuchFileException` for the android-all jar under `…\<first>%20<last>\.m2\…`. Give the test JVM the same repository by
