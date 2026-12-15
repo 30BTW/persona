@@ -8,7 +8,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadPages } from "../../lib/lazy-page";
 import { readView, type UIAction, type UIView } from "../../lib/extension-ui";
 import { openLink } from "../../lib/links";
-import { INERT, ViewSections } from "./ViewBody";
+import { INERT, ViewSections, type ViewHandlers } from "./ViewBody";
+import { streamItemRenderer } from "./NativeStreamItems";
 
 vi.mock("../../lib/links", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/links")>();
@@ -63,6 +64,11 @@ const click = (el: Element | null | undefined) => {
 const drawerToggle = (el: HTMLElement) => el.querySelector<HTMLButtonElement>("aside > button[aria-expanded]")!;
 const drawerBody = (el: HTMLElement) => el.querySelector<HTMLDivElement>("aside > div")!;
 const buttonByText = (el: Element, text: string) => [...el.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+const nativeStream = (extra: Partial<ViewHandlers> = {}) => {
+  const press = extra.onPress ?? INERT.onPress;
+  const handlers: ViewHandlers = { ...INERT, canPress: () => true, ...extra, onPress: (a, destructive, picked) => { press(a, destructive); picked?.(); } };
+  return { ...handlers, nodeHandlers: () => handlers, renderItem: streamItemRenderer() };
+};
 
 const SPLIT_ROW_VIEW: UIView = readView({
   layout: "split",
@@ -267,6 +273,89 @@ describe("ViewBody split layout sidebar drawer", () => {
     const overviewBtn = buttonByText(body, "Overview") as HTMLButtonElement;
     expect(overviewBtn.disabled).toBe(true);
     click(overviewBtn);
+    expect(pressed.map((a) => a.id)).toEqual(["rename_details"]);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("closes the narrow-screen drawer for a native-stream row and restores focus without scrolling", () => {
+    viewport.narrow = true;
+    const pressed: UIAction[] = [];
+    const { host: el } = mountSplit(SPLIT_ROW_VIEW, nativeStream({ onPress: (a) => pressed.push(a) }));
+    const toggle = drawerToggle(el);
+    const body = drawerBody(el);
+    const focus = vi.spyOn(toggle, "focus");
+
+    click(toggle);
+    const row = buttonByText(body, "Overview")!;
+    row.focus();
+    click(row);
+
+    expect(pressed.map((a) => a.id)).toEqual(["select_overview"]);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(document.activeElement).toBe(toggle);
+    expect(body.classList.contains("hidden")).toBe(true);
+  });
+
+  it("closes the narrow-screen drawer for a native-stream link only on an unmodified primary click", () => {
+    viewport.narrow = true;
+    const { host: el } = mountSplit(SPLIT_ROW_VIEW, nativeStream());
+    const toggle = drawerToggle(el);
+    const body = drawerBody(el);
+    const link = buttonByText(body, "Documentation")!;
+
+    click(toggle);
+    for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      act(() => {
+        link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    }
+    // Existing external-link activation is unchanged; only drawer dismissal is primary-click-only.
+    expect(openLink).toHaveBeenCalledTimes(5);
+    vi.mocked(openLink).mockClear();
+
+    const focus = vi.spyOn(toggle, "focus");
+    link.focus();
+    act(() => {
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    expect(openLink).toHaveBeenCalledWith("https://example.com/docs", "Documentation");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("keeps the native-stream drawer open for disabled or busy rows and inline auxiliary controls", () => {
+    viewport.narrow = true;
+    const pressed: UIAction[] = [];
+    const onPress = (a: UIAction) => pressed.push(a);
+    const canPress = (a: UIAction) => a.id !== "select_locked";
+    const { host: el, rerender } = mountSplit(SPLIT_ROW_VIEW, nativeStream({ onPress, canPress }));
+    const toggle = drawerToggle(el);
+    const body = drawerBody(el);
+
+    click(toggle);
+    const disabledRow = buttonByText(body, "Disabled item")!;
+    expect(disabledRow.disabled).toBe(true);
+    click(disabledRow);
+    expect(pressed).toEqual([]);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    click(body.querySelector('[role="switch"]'));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    const more = buttonByText(body, "Details")!.parentElement!.querySelector<HTMLButtonElement>("button[title]")!;
+    click(more);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    click(buttonByText(body, "Rename"));
+    expect(pressed.map((a) => a.id)).toEqual(["rename_details"]);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    rerender(SPLIT_ROW_VIEW, nativeStream({ busy: "select_overview", onPress, canPress }));
+    const busyRow = buttonByText(body, "Overview")!;
+    expect(busyRow.disabled).toBe(true);
+    click(busyRow);
     expect(pressed.map((a) => a.id)).toEqual(["rename_details"]);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
