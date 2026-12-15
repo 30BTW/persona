@@ -497,5 +497,6 @@
   "discovered_opt_in_source_shell_path": "シェル/PATH",
   "discovered_opt_in_source_desktop_app": "デスクトップアプリ",
   "title_cross_space_borrow": "メイン会話がプライベートスペースを一時参照できるようにする",
-  "change_cross_space_borrow": "メイン会話がプライベートスペースを一時参照できるようにする：{before} → {after}"
+  "change_cross_space_borrow": "メイン会話がプライベートスペースを一時参照できるようにする：{before} → {after}",
+  "title_rework_escalation": "差し戻し時にモデルを自動昇格"
 }

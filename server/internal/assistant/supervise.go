@@ -60,8 +60,7 @@ const (
 	reworkLowROIEdge     = "low_roi_edge"
 )
 
-func validReworkKind(kind string) bool     { return taskapp.ValidReworkKind(kind) }
-func isStalledReworkKind(kind string) bool { return taskapp.IsStalledReworkKind(kind) }
+func validReworkKind(kind string) bool { return taskapp.ValidReworkKind(kind) }
 
 // Supervision is a supervised task's ledger, as the apps get it on the todo (supervision).
 type Supervision struct {

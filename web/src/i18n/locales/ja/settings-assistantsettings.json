@@ -370,5 +370,17 @@
   "task_workspace_enable_label": "タスクワークスペースで管理",
   "task_workspace_enable_hint": "「連携」の「タスクワークスペース」で、方向メモ、メッセージからの自動タスク作成、タスク通知を管理できます。",
   "task_attention_title": "タスクの通知と表示",
-  "task_attention_footer": "タスク更新の自動既読、静観時間、ダイジェストまとめ、サブタスク折りたたみを設定します。このアシスタントの全デバイスに適用されます。"
+  "task_attention_footer": "タスク更新の自動既読、静観時間、ダイジェストまとめ、サブタスク折りたたみを設定します。このアシスタントの全デバイスに適用されます。",
+  "rework_escalation": "差し戻し時にモデルを自動昇格",
+  "rework_escalation_hint": "手戻りが続くと、ロールごとのはしごに従います：指摘を添えて再試行、強度を1段上げる（強度段階のない seed などは自動スキップ）、または次の候補へ引き継ぎ。既定はオフで、オフ時は容量と可用性だけで選択します。",
+  "rework_escalation_idle": "無進展・空転を失敗として数える",
+  "rework_escalation_top": "はしごの最後で",
+  "rework_escalation_top_retry": "最上位候補で再試行を続ける",
+  "rework_escalation_top_owner": "タスクを自分に渡す",
+  "rework_escalation_excluded": "はしごに進まない差し戻し理由",
+  "rework_escalation_ladder": "コラボレーションロール別のはしご",
+  "rework_escalation_action_retry": "再試行",
+  "rework_escalation_action_effort": "強度を上げる",
+  "rework_escalation_action_next": "次の候補",
+  "rework_escalation_action_stay": "維持"
 }

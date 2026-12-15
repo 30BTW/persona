@@ -497,5 +497,6 @@
   "discovered_opt_in_source_shell_path": "Shell/PATH",
   "discovered_opt_in_source_desktop_app": "桌面应用",
   "title_cross_space_borrow": "允许主对话临时借阅隐私空间",
-  "change_cross_space_borrow": "允许主对话临时借阅隐私空间：{before} → {after}"
+  "change_cross_space_borrow": "允许主对话临时借阅隐私空间：{before} → {after}",
+  "title_rework_escalation": "打回时自动升级模型"
 }

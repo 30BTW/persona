@@ -34,6 +34,9 @@ const (
 	// ScheduleLauncherFallbackKey reruns a scheduled run once on the role's next launcher when it hits a usage limit
 	// or fails to start, and escalates repeated failures (#30414).
 	ScheduleLauncherFallbackKey = "assistant.schedule_launcher_fallback"
+	// ReworkEscalationKey is the opt-in per-tier rework ladder (#31963); the validated document shape lives in
+	// internal/assistant/reworkescalation.Config, whose SettingKey is this same literal.
+	ReworkEscalationKey = "assistant.rework_escalation"
 )
 
 // promptSlimTierNote ends the catalog entry of each prompt-slimming switch (autonomy.PromptSlimSetting).
@@ -305,6 +308,17 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"and the round at which autonomous begins adding rework ROI reminders. 2 by default; always capped at 10 (the " +
 				"hard overall rework safety valve). Applies to subsequent task reviews",
 			Value: "a whole number from 1 to 10",
+		},
+		ReworkEscalationKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_rework_escalation"),
+			About: "off by default. On, a task sent back for rework follows a per-collaboration-role ladder: retry the same " +
+				"candidate with the review feedback, raise effort one level (skipped for models without effort levels such as " +
+				"seed), or continue on the tier's next ordered candidate with a handoff brief. Idle/no-progress stalls count as " +
+				"one failure by default; external input and new/changed requirements do not. At the ladder's end it keeps " +
+				"retrying the top candidate or hands the task to the owner. The existing maximum-rework-rounds safety cap to " +
+				"needs_user stays in force. When off, model choice is unchanged and follows quota/availability only",
+			Value: `{"enabled":bool,"idle_failure":bool,"top_action":"retry_top"|"owner","excluded_kinds":[…],` +
+				`"ladders":{"<tier>":["retry"|"effort+"|"next"|"stay",…]}}; an empty document is the off default`,
 		},
 		"assistant.autopull_idle_directions": {
 			Title: "Idle direction autopull",
@@ -1130,6 +1144,7 @@ var CardTitleKeys = map[string]string{
 	PromptContextDedupKey:                           "title_prompt_context_dedup",
 	ScheduleConclusionRelayKey:                      "title_schedule_conclusion_relay",
 	ScheduleLauncherFallbackKey:                     "title_schedule_launcher_fallback",
+	ReworkEscalationKey:                             "title_rework_escalation",
 	"assistant.approval_plain_explain":              "title_approval_plain_explain",
 	"assistant.cross_space_borrow_enabled":          "title_cross_space_borrow",
 	PromptWorkerSlimKey:                             "title_prompt_worker_slim",

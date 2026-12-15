@@ -60,6 +60,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
+	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
@@ -701,7 +702,8 @@ func New(o Options) *Service {
 	s.directionRoutes()
 	s.directionOutsideRoutes()
 	s.dispatchPolicyRoutes() // dispatch_policy_routes.go
-	s.dispatchGuardRoutes()  // dispatch_guard.go
+	reworkescalation.RegisterRoutes(s.handle, s.store())
+	s.dispatchGuardRoutes() // dispatch_guard.go
 	s.toolVisibilityRoutes()
 	s.capabilityRoutes()
 	settings.ToolSurfaceRoutes(s.handle, s)

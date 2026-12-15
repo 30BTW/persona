@@ -497,5 +497,6 @@
   "discovered_opt_in_source_shell_path": "shell/PATH",
   "discovered_opt_in_source_desktop_app": "desktop app",
   "title_cross_space_borrow": "Let the main conversation borrow from private spaces",
-  "change_cross_space_borrow": "“Let the main conversation borrow from private spaces”: {before} → {after}"
+  "change_cross_space_borrow": "“Let the main conversation borrow from private spaces”: {before} → {after}",
+  "title_rework_escalation": "Escalate the model on rework"
 }

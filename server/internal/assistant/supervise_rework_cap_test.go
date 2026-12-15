@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -128,7 +131,7 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		waitsForReview(t, s, f, todo.ID, "addressed external review")
 		res := reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkExternalInput, "note": "new PR comment"})
-		if !strings.Contains(res, reworkExternalInput) || !strings.Contains(res, "stalled/low-ROI 1 of 2") {
+		if !strings.Contains(res, reworkExternalInput) { // exact wording is pinned in reworkescalation/reply_test.go
 			t.Fatalf("external_input #%d: unexpected reply %q", i, res)
 		}
 		v := todoNow(s, todo.ID).Supervision
@@ -142,12 +145,9 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 		t.Fatalf("expected agent prompt to show 4 of 10, got %q", last)
 	}
 
-	// 2nd stalled rework (low_roi_edge) -> round=5, stalled=2.
+	// 2nd stalled rework (low_roi_edge) -> round=5, stalled=2. The reply count wording is pinned in reply_test.go.
 	waitsForReview(t, s, f, todo.ID, "done")
-	res := reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkLowROIEdge, "note": "minor edge case"})
-	if !strings.Contains(res, "stalled/low-ROI 2 of 2") {
-		t.Fatalf("2nd stalled rework reply: %q", res)
-	}
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkLowROIEdge, "note": "minor edge case"})
 	if v := todoNow(s, todo.ID).Supervision; v.Round != 5 || v.stalledReworkRounds() != 2 {
 		t.Fatalf("after 2nd stalled rework: %+v", v)
 	}
@@ -159,9 +159,8 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 		t.Fatalf("expected stalled refusal at stalled=2, got %v", err)
 	}
 
-	// But external_input is STILL allowed even when stalled==2 (keeps stalled at 2).
-	res = reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkExternalInput, "note": "upstream merge conflict"})
-	if !strings.Contains(res, "Rework round 6 of 10 (external_input; stalled/low-ROI 2 of 2)") {
+	res := reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkExternalInput, "note": "upstream merge conflict"})
+	if !strings.Contains(res, reworkExternalInput) {
 		t.Fatalf("external_input at stalled=2 reply: %q", res)
 	}
 	if v := todoNow(s, todo.ID).Supervision; v.Round != 6 || v.stalledReworkRounds() != 2 {
@@ -171,7 +170,7 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 	// substantive_new resets consecutive stalled_rework_rounds back to 0!
 	waitsForReview(t, s, f, todo.ID, "rebased cleanly")
 	res = reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkSubstantiveNew, "note": "prior fix landed; new auth bypass found"})
-	if !strings.Contains(res, "Rework round 7 of 10 (substantive_new; stalled/low-ROI 0 of 2)") {
+	if !strings.Contains(res, reworkSubstantiveNew) {
 		t.Fatalf("substantive_new reply: %q", res)
 	}
 	if v := todoNow(s, todo.ID).Supervision; v.Round != 7 || v.StalledReworkRounds != 0 || v.stalledReworkRounds() != 0 {
@@ -348,5 +347,27 @@ func TestTaskLeaderReworkKindTwoTrackCap(t *testing.T) {
 	}
 	if v := todoNow(s, w.ID).Supervision; v.State != reviewNeedsUser || v.Round != 5 {
 		t.Fatalf("leader after 3rd stalled rework: %+v", v)
+	}
+}
+
+func TestTaskReviewEscalatesToNextCandidate(t *testing.T) {
+	st := restartHistoryStore{&profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	s, f, todo := newSupervisedServiceOn(t, st)
+	setCollaborationRoles(t, s, true)
+	f.zshrc = map[string][]proto.Launcher{"box": {{Name: "first"}, {Name: "second"}}}
+	saveTier(t, s, "deep", models.ModelTier{CandidatePolicy: models.CandidatePolicyOrdered, Candidates: []models.TierCandidate{{Launcher: "first", Model: "m1"}, {Launcher: "second", Model: "m2", Effort: "low"}}})
+	raw, _ := json.Marshal(map[string]any{"enabled": true, "ladders": map[string][]string{"deep": {"retry", "next"}}})
+	if err := st.PutSetting(context.Background(), reworkescalation.SettingKey, json.RawMessage(raw)); err != nil {
+		t.Fatal(err)
+	}
+	st.SetModelRoutings([]db.ModelRoutingRow{{TodoID: todo.ID, Active: true, Tier: "deep", Candidate: 0, Of: 2, Launcher: "first", Model: "m1"}})
+	waitsForReview(t, s, f, todo.ID, "1")
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkRepeatedError, "note": "x"})
+	waitsForReview(t, s, f, todo.ID, "2")
+	b := len(startsOf(f))
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkLowROIEdge, "note": "y"})
+	waitFor(t, "candidate-2", func() bool { return len(startsOf(f)) > b })
+	if got := launchOf(startsOf(f)[b]); got != [3]string{"second", "m2", "low"} {
+		t.Fatalf("start %v", got)
 	}
 }

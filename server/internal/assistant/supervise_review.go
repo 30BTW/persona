@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/agentpick"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/parkconsent"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
+	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -20,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -612,7 +614,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			decision.Headline != "" && decision.Headline != decision.Reason && s.investigationDecisionPiece(ctx, self, t, decision.Headline) ||
 			followUpDecisionPiece(s, ctx, self, t))
 	ledger := t.Supervision != nil || isMain && verdict == reviewAccepted || a.UserCheck || decisionPiece || ownerDelivery != nil
-	if err := deferredScopeLedgerError(ledger, a.DeferredScope); err != nil {
+	if err := taskapp.DeferredScopeLedgerError(ledger, a.DeferredScope); err != nil {
 		return "", err
 	}
 	if t.Supervision == nil && (verdict == reviewRework || verdict == reviewNeedsUser && !decisionPiece || parkRequested) {
@@ -1420,32 +1422,82 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	s.clearBacklogHintForTask(self, t.ID)
 	displayMax := maxTotalReworkRounds
-	if isStalledReworkKind(a.ReworkKind) && v.Round <= reworkCap {
+	if reworkescalation.IsStalledKind(a.ReworkKind) && v.Round <= reworkCap {
 		displayMax = reworkCap
 	}
 	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Max: displayMax, Checks: taskapp.ReworkChecks(checks), Note: note})
 	// The task's origin still owns delivery. Attribute an owner-only refusal to the supervisor who tried this rework.
-	sent, err := s.sendToTask(context.WithValue(ctx, reworkReviewerKey{}, beginResumeReview(self)), t, text)
+	deliveryCtx := context.WithValue(ctx, reworkReviewerKey{}, beginResumeReview(self))
+	if s.reworkEscalate(deliveryCtx, t, v, a.ReworkKind, text) {
+		stalled := v.stalledReworkRounds()
+		return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds, "started on the next model candidate", a.ReworkKind, stalled, modelLed), nil
+	}
+	sent, err := s.sendToTask(deliveryCtx, t, text)
 	if err != nil {
 		return "", fmt.Errorf("recorded rework round %d, but sending it to the agent failed: %v (send it with agent_send)", v.Round, err)
 	}
 	stalled := v.stalledReworkRounds()
-	if modelLed {
-		roiNote := ""
-		if v.Round >= reworkCap {
-			roiNote = fmt.Sprintf(" Note: this task is now on rework round %d/%d; evaluate ROI before requesting another rework.", v.Round, maxTotalReworkRounds)
+	return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds, sent, a.ReworkKind, stalled, modelLed), nil
+}
+
+// reworkEscalate runs the opt-in ladder before the historical same-session send; true only when the ladder started a
+// replacement/owner hand-off. Off/corrupt/unavailable falls back to the old path (#31963).
+func (s *Service) reworkEscalate(ctx context.Context, t Todo, v Supervision, kind, text string) bool {
+	cfg, err := reworkescalation.Load(ctx, s.store())
+	if err != nil || !cfg.Enabled() {
+		return false
+	}
+	vs, ks := reworkHistoryOf(v.Reviews)
+	_, done, err := reworkescalation.NewBridge(s).Run(ctx, cfg, t.ID, "", kind, text, vs, ks)
+	if err != nil {
+		s.logf("task %s: rework escalation fell back to ordinary send: %v", t.ID, err)
+	}
+	return done
+}
+
+// reworkHistoryOf projects the ledger to the verdict/kind slices the pure planner counts (oldest first).
+func reworkHistoryOf(rs []TaskReview) ([]string, []string) {
+	vs, ks := make([]string, len(rs)), make([]string, len(rs))
+	for i, r := range rs {
+		vs[i], ks[i] = r.Verdict, r.ReworkKind
+	}
+	return vs, ks
+}
+
+func (s *Service) ReworkRouting(ctx context.Context, id string) (*db.ModelRoutingRow, error) {
+	st, ok := s.store().(models.ModelRoutingLatest)
+	if !ok {
+		return nil, nil
+	}
+	return st.LatestModelRouting(ctx, id)
+}
+
+func (s *Service) ReworkProfile(ctx context.Context) (*models.ModelProfile, error) {
+	return s.models().ActiveTiers(ctx)
+}
+
+func (s *Service) ReworkHandoff(ctx context.Context, id, _, launcher, model, effort, tier, prompt, _ string, _ int, _ int) error {
+	_, _, _, err := s.executeOwnerTodoHandoff(ctx, id, todoHandoffPostRequest{
+		Launcher: launcher, Tier: tier, Model: model, Effort: effort, Prompt: prompt})
+	return err
+}
+
+func (s *Service) ReworkEmit(ctx context.Context, d map[string]any) {
+	s.workEvent("", "", reworkescalation.ReworkEscalatedEvent, d)
+}
+
+func (s *Service) ReworkOwner(ctx context.Context, id, reason string) error {
+	_, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
+		if v.State == reviewNeedsUser {
+			return false
 		}
-		return fmt.Sprintf("Rework round %d of %d is %s. ", v.Round, maxTotalReworkRounds, sent) + reviewAgainNote + roiNote, nil
+		v.State, v.Waits = reviewNeedsUser, nil
+		return true
+	})
+	if err == nil {
+		s.push(ctx, Notification{Title: "Task needs you", Body: reason}) // i18n-ignore: ladder owner exit
 	}
-	if isStalledReworkKind(a.ReworkKind) && v.Round == stalled {
-		return fmt.Sprintf("Rework round %d of %d is %s. ", v.Round, reworkCap, sent) + reviewAgainNote, nil
-	}
-	if a.ReworkKind != "" {
-		return fmt.Sprintf("Rework round %d of %d (%s; stalled/low-ROI %d of %d) is %s. ", v.Round,
-			maxTotalReworkRounds, a.ReworkKind, stalled, reworkCap, sent) + reviewAgainNote, nil
-	}
-	return fmt.Sprintf("Rework round %d of %d (stalled/low-ROI %d of %d) is %s. ", v.Round,
-		maxTotalReworkRounds, stalled, reworkCap, sent) + reviewAgainNote, nil
+	return err
 }
 
 // withdrawNeedsUserError refuses task_review withdraw_needs_user on task t from conversation self unless self
@@ -1460,13 +1512,6 @@ func withdrawNeedsUserError(t Todo, self string, isMain bool) error {
 		return fmt.Errorf("task %s does not wait for the user (needs_user): nothing to withdraw; review it as usual", t.ID)
 	}
 	return nil
-}
-
-// reviewAgainNote ends every rework reply: the supervisor is told where its next look comes from.
-const reviewAgainNote = "When the agent stops again you get a 督办 message to review it again."
-
-func deferredScopeLedgerError(ledger bool, deferredScope string) error {
-	return taskapp.DeferredScopeLedgerError(ledger, deferredScope)
 }
 
 // followUpDecisionPiece permits an authorized supervisor of an ordinary supervised parent to open needs_user on a linked child.
@@ -1735,29 +1780,9 @@ func (s *Service) afterReviewClose(ctx context.Context, before Todo, row db.Todo
 // pickTaskAgent is the agent of a task that most needs what is sent to it: one waiting for the user, then working,
 // then done unseen, then the latest. No agent picks no agent: every caller lists a task's agents and checks the list
 // before sending, and one that cannot must get the zero Session — an index past the end here reaches a background
-// goroutine with no recover, which takes the whole manager down with it (#27079).
-func pickTaskAgent(agents []proto.Session) proto.Session {
-	if len(agents) == 0 {
-		return proto.Session{}
-	}
-	rank := map[string]int{proto.StateNeedsYou: 0, proto.StateWorking: 1, proto.StateUnread: 2}
-	list := slices.Clone(agents)
-	sort.SliceStable(list, func(i, j int) bool {
-		ri, ok := rank[list[i].State]
-		if !ok {
-			ri = 3
-		}
-		rj, ok := rank[list[j].State]
-		if !ok {
-			rj = 3
-		}
-		if ri != rj {
-			return ri < rj
-		}
-		return list[i].UpdatedAt.After(list[j].UpdatedAt)
-	})
-	return list[0]
-}
+// goroutine with no recover, which takes the whole manager down with it (#27079). The ordering itself lives in the
+// agentpick component so the root package only shrinks.
+func pickTaskAgent(agents []proto.Session) proto.Session { return agentpick.Pick(agents) }
 
 // sendToTask sends text to task t's agent (pickTaskAgent) and keeps it in the conversation's feed as Persona's
 // (routedFromAssistant); an agent closed after a stretch of work is resumed first (that can take minutes: it goes on in

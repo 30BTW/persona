@@ -374,5 +374,17 @@
   "task_workspace_enable_label": "Manage in Task Workspace",
   "task_workspace_enable_hint": "Open Task Workspace in Integrations to manage direction notes, automatic task creation from messages, and task notifications.",
   "task_attention_title": "Task attention",
-  "task_attention_footer": "Controls when task updates stay quiet, escalate to Needs you, batch into digests, or fold subtasks. Applies to this assistant across your devices."
+  "task_attention_footer": "Controls when task updates stay quiet, escalate to Needs you, batch into digests, or fold subtasks. Applies to this assistant across your devices.",
+  "rework_escalation": "Escalate the model when a task is sent back",
+  "rework_escalation_hint": "When rework repeats, follow a per-role ladder: retry with the feedback, raise effort (skipped for models without effort levels), or continue on the tier's next candidate with a handoff. Off by default; when off, only quota and availability choose models.",
+  "rework_escalation_idle": "Count idle or no-progress stalls as a failure",
+  "rework_escalation_top": "At the end of the ladder",
+  "rework_escalation_top_retry": "Keep retrying on the top candidate",
+  "rework_escalation_top_owner": "Hand the task to me",
+  "rework_escalation_excluded": "Rework reasons that do not advance the ladder",
+  "rework_escalation_ladder": "Ladder by collaboration role",
+  "rework_escalation_action_retry": "Retry",
+  "rework_escalation_action_effort": "Raise effort",
+  "rework_escalation_action_next": "Next candidate",
+  "rework_escalation_action_stay": "Stay"
 }
