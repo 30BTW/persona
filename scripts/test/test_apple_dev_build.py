@@ -1,12 +1,14 @@
 """The iOS development build (#10713): the switch that leaves the watch app and the share extension out, the line a lean
 build prints when the branch changes what it leaves out, and the commit stamp that runs only in Release. The project
 checks need xcodegen (skipped without it); the rest reads the scripts or runs them in disposable git repositories."""
+import errno
 import json
 import os
 from pathlib import Path
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -294,8 +296,9 @@ class LeanBuildNoteTests(unittest.TestCase):
     """scripts/app/lean-build-note.sh in a disposable repository with an origin/main."""
 
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix='persona-lean-note-'))
-        self.addCleanup(shutil.rmtree, self.root)
+        temporary = tempfile.TemporaryDirectory(prefix='persona-lean-note-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
         (self.root / 'scripts/app').mkdir(parents=True)
         shutil.copy2(ROOT / NOTE, self.root / NOTE)
         for path in ('apple/Shared/Hub.swift', 'apple/PersonaWatch/Watch.swift', 'apple/PersonaWatchWidgets/Face.swift',
@@ -406,6 +409,39 @@ class LeanBuildNoteTests(unittest.TestCase):
         self.write('apple/Shared/Hub.swift', 'two\n')
         self.git('update-ref', '-d', 'refs/remotes/origin/main')
         self.assertEqual(self.note(), '')
+
+    def test_cleanup_removes_readonly_git_objects_when_unlink_refuses_readonly(self):
+        real_unlink = os.unlink
+
+        def windows_like_unlink(path, *, dir_fd=None):
+            st = (
+                os.stat(path, follow_symlinks=False)
+                if dir_fd is None
+                else os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+            )
+            if not stat.S_ISLNK(st.st_mode) and not (st.st_mode & stat.S_IWRITE):
+                raise PermissionError(errno.EACCES, 'Access is denied', os.fspath(path))
+            if dir_fd is None:
+                return real_unlink(path)
+            return real_unlink(path, dir_fd=dir_fd)
+
+        case = LeanBuildNoteTests('test_without_origin_main_it_stays_quiet')
+        case.setUp()
+        scratch_root = case.root
+        try:
+            objects = [p for p in (scratch_root / '.git' / 'objects').rglob('*') if p.is_file()]
+            self.assertTrue(objects, 'expected scratch repository to contain loose git objects')
+            for obj in objects:
+                obj.chmod(0o444)
+            with mock.patch.object(os, 'unlink', side_effect=windows_like_unlink):
+                self.assertTrue(case.doCleanups())
+            self.assertFalse(scratch_root.exists())
+        finally:
+            if scratch_root.exists():
+                for item in scratch_root.rglob('*'):
+                    if item.is_file():
+                        item.chmod(item.stat().st_mode | stat.S_IWRITE)
+                shutil.rmtree(scratch_root, ignore_errors=True)
 
 
 @unittest.skipUnless(shutil.which('xcodegen') and shutil.which('git'), 'needs xcodegen and git')
