@@ -3,9 +3,11 @@ package traytell
 import (
 	"encoding/json"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/tray"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -196,6 +198,84 @@ func TestListRowsAreEncodedOnlyForANewGeneration(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("rows encoded %d times after a new generation", calls)
 	}
+}
+
+func TestAnalysisReuseMatchesFreshSort(t *testing.T) {
+	var tl Teller
+	r, _ := fixtureRound(t, "steps_fold_under_their_parent")
+	var rows []assistantwire.TrayTodo
+	if err := json.Unmarshal(r.rows(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	deadline := r.in.Now.Add(time.Second)
+	rows = append(rows,
+		assistantwire.TrayTodo{ID: "failed", Title: "Rebuild search index", Origin: string(r.in.Main), StartError: "did not start"},
+		assistantwire.TrayTodo{ID: "retry", Title: "Rebuild search index", Origin: string(r.in.Main), SomedayUntil: deadline},
+	)
+	r.rows = trayRowsJSON(t, rows)
+	check := func() string {
+		t.Helper()
+		tl.run(r)
+		in := r.in
+		in.SideFold, in.Conversation, in.Todos = true, in.Main, rows
+		want := entriesJSON(t, tray.SortWith(in, r.sessions, time.UTC))
+		if got, ok := tl.Of(in.Main); !ok || entriesJSON(t, got.Entries) != want {
+			t.Fatalf("cached round entries differ from a fresh sort at %s", in.Now)
+		}
+		return want
+	}
+	check()
+	first := tl.analysis
+	r.in.Now = deadline.Add(-time.Millisecond)
+	stopped := *r.sessions[len(r.sessions)-1]
+	stopped.State, stopped.Status = "idle", "idle"
+	r.sessions[len(r.sessions)-1] = &stopped
+	withoutCard := check()
+	agent := rows[1].Agents[0]
+	r.in.Interactions = []proto.Interaction{{ID: "question", Kind: "question", MachineID: string(agent.MachineID), SessionID: string(agent.SessionID), CreatedAt: r.in.Now}}
+	if check() == withoutCard {
+		t.Fatal("the new card should change the tray")
+	}
+	if first != tl.analysis {
+		t.Fatal("session and card changes do not invalidate the to-do analysis")
+	}
+	r.in.Now = deadline
+	check()
+	second := tl.analysis
+	if first == second {
+		t.Fatal("analysis was reused at a deadline")
+	}
+	rows = rows[:len(rows)-1]
+	r.gen, r.rows = r.gen+1, trayRowsJSON(t, rows)
+	check()
+	if second == tl.analysis {
+		t.Fatal("analysis was reused across generations")
+	}
+}
+
+func TestAnalysisReuseWithConcurrentReaders(t *testing.T) {
+	var tl Teller
+	r, _ := fixtureRound(t, "steps_fold_under_their_parent")
+	tl.run(r)
+	var work sync.WaitGroup
+	for range 4 {
+		work.Go(func() {
+			for range 20 {
+				if got, ok := tl.Of(r.in.Main); !ok || got.Entries.Running == nil || got.Entries.Running.N == 0 {
+					t.Error("reader did not see a running tray")
+				}
+			}
+		})
+	}
+	for i := range 20 {
+		next := r
+		next.gen += uint64(i / 2)
+		next.in.Now = next.in.Now.Add(time.Duration(i) * 100 * time.Millisecond)
+		if events := tl.run(next); len(events) != 0 {
+			t.Errorf("equivalent rows emitted new tray events: %v", events)
+		}
+	}
+	work.Wait()
 }
 
 func TestRunningOf(t *testing.T) {

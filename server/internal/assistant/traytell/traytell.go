@@ -30,13 +30,14 @@ type kept struct {
 
 // Teller keeps this run's trays. The zero Teller is ready: it draws its epoch at its first round.
 type Teller struct {
-	mu    sync.Mutex
-	epoch assistantwire.ConversationTrayEpoch
-	known bool // a round has sorted the trays since the manager started
-	gen   uint64
-	todos []assistantwire.TrayTodo
-	plans map[string]assistantwire.TrayPlan
-	trays map[wireids.ConversationID]*kept
+	mu       sync.Mutex
+	epoch    assistantwire.ConversationTrayEpoch
+	known    bool // a round has sorted the trays since the manager started
+	gen      uint64
+	todos    []assistantwire.TrayTodo
+	plans    map[string]assistantwire.TrayPlan
+	analysis *tray.Analysis
+	trays    map[wireids.ConversationID]*kept
 }
 
 // Round sorts this round's trays and answers those whose entries changed, each a rev up, as the messages that tell
@@ -60,14 +61,17 @@ func (t *Teller) Round(gen uint64, rows func() []byte, plans func([]string) []by
 			return nil // a list this build cannot read: keep the trays told
 		}
 		t.todos, t.gen, t.plans = todos, gen, t.loadPlans(todos, plans)
+		t.analysis = nil
 	}
 	t.known = true
 	in.SideFold, in.Todos, in.Plans = true, t.todos, t.plans
-	analysis := tray.Analyze(t.todos, in.Now)
+	if !t.analysis.ValidAt(in.Now) {
+		t.analysis = tray.Analyze(t.todos, in.Now)
+	}
 	var out []assistantwire.ConversationTrayEvent
 	for _, c := range t.conversations(in.Main, in.Now) {
 		in.Conversation = c
-		entries := tray.SortWithAnalysis(in, sessions, zone, analysis)
+		entries := tray.SortWithAnalysis(in, sessions, zone, t.analysis)
 		b, err := json.Marshal(entries)
 		if err != nil {
 			continue

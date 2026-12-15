@@ -470,20 +470,36 @@ func bestByRoot(todos []*todo, u unionFind, qualifies func(*todo) bool) map[wire
 	return best
 }
 
-// Analysis is the conversation-independent triage of one to-do list at one moment. A tray round sorts every
-// conversation from the same list and now, so the teller builds one and shares it; without this, each conversation
-// normalizes every title and PR link again.
+// Analysis is the conversation-independent triage of one to-do list. It is immutable once built.
 type Analysis struct {
-	superseded map[wireids.TodoID]bool
+	superseded  map[wireids.TodoID]bool
+	at, expires int64 // Unix milliseconds; 0 expires means no deadline
+}
+
+// ValidAt reports whether the analysis still applies to the same unchanged list at now.
+func (a *Analysis) ValidAt(now time.Time) bool {
+	if a == nil {
+		return false
+	}
+	at := ms(now)
+	// Zero has special semantics in somedayForSupersede. Do not reuse across it or a clock rollback.
+	return at == a.at || a.at > 0 && at > a.at && (a.expires == 0 || at < a.expires)
 }
 
 // Analyze works out the list-wide facts every conversation's tray shares.
 func Analyze(todos []assistantwire.TrayTodo, now time.Time) *Analysis {
+	a := &Analysis{at: ms(now)}
 	ptrs := make([]*todo, len(todos))
 	for i := range todos {
 		ptrs[i] = &todos[i]
+		// SomedayUntil is the only time-dependent input to supersession. A deadline may affect the result
+		// at its exact millisecond, even if no to-do update arrives.
+		if until := ms(todos[i].SomedayUntil); until > 0 && until > a.at && (a.expires == 0 || until < a.expires) {
+			a.expires = until
+		}
 	}
-	return &Analysis{superseded: supersededFailedStarts(ptrs, ms(now))}
+	a.superseded = supersededFailedStarts(ptrs, a.at)
+	return a
 }
 
 // supersededFailedStarts are the failed starts whose work a related active or finished to-do covers

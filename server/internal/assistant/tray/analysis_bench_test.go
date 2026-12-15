@@ -27,6 +27,16 @@ func BenchmarkSupersessionAnalysis(b *testing.B) {
 			_ = Analyze(todos, now)
 		}
 	})
+	b.Run("reuse_between_rounds", func(b *testing.B) {
+		analysis := Analyze(todos, now)
+		next := now.Add(100 * time.Millisecond)
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if !analysis.ValidAt(next) {
+				b.Fatal("analysis expired without a deadline")
+			}
+		}
+	})
 }
 
 func benchmarkTrayTodos(n int) []assistantwire.TrayTodo {
