@@ -6,15 +6,12 @@ Persona is an Agent product for everyone, not a tool built only for software dev
 - **Assistant** is for everyday people: plain language, simple defaults, no engineering jargon.
 - **Agents** is for people who collaborate directly with tools such as Claude Code; specialist workflows, engineering terminology, and advanced configuration belong here or in advanced settings.
 
-Every design names its intended audience and answers "who does this serve?". Public-facing experiences stay simple; do not let
-developer terminology, engineering details or accumulating options make them harder to use. Put specialist workflows in Agents or
-advanced settings, and disclose details only when needed.
-For example, asking Assistant to organize a trip must not require choosing an Agent runtime or a repository.
+Every design names its audience and answers "who does this serve?". Show details only when needed.
+For example, organizing a trip in Assistant must never require choosing an Agent runtime or repository.
 
 **Fast, local-first and stateful:** show local feedback immediately and Processing as soon as the hub receives a message,
 not after scheduling or model output. Keep receipt, delivery and execution distinct, make failures recoverable, and measure
 feedback latency separately from execution latency (`docs/design/PRINCIPLES.md`, principle 7; super rule 5).
-
 
 ## Highest-priority rules
 
@@ -97,6 +94,10 @@ This is a public open-source repository; everyone and every Agent maintains it t
   constraints every change keeps (the core never references a module, a switched-off module keeps the user's data, typed core
   values clients never derive themselves, constraints in the strongest layer, baselines only go down, rolling upgrades).
 - A rule goes into a type or a check where one can hold it; `scripts/hooks/merge-pr.sh` refuses a raised baseline.
+- **New vertical features go in the official external extension repository by default.** Bundling a standard extension
+  requires a documented constraint an external package cannot meet, Core approval and a `builtin_standard` allowlist entry.
+  Use the same public SDK. Never add a temporary Core implementation (`internal_temp`).
+  See [Extension admission](docs/extensions/extensions.md#extension-admission).
 
 ### Domain code
 
@@ -113,9 +114,8 @@ This is a public open-source repository; everyone and every Agent maintains it t
   its full-text search index (`.search/`) is a cache built from the files that can be deleted at any time (`docs/assistant/knowledge.md`, "Search index (#1273)").
 - **Register new runtime paths** in the upgrade-backup path registry and [runtime layout](docs/operations/runtime-layout.md#adding-a-new-runtime-path)
   after deciding whether Hub or Manager upgrades can change the path and whether rollback needs it.
-- **The hub is only a communication center**: new business logic (endpoints, tables, model calls) goes into the managers
-  (`server/internal/assistant`, `server/internal/devices`, `server/internal/extmgr`). `server/internal/hub/architecture_guard_test.go` pins the hub's routes,
-  dependencies and Store; when it fails, move the logic as its hint says (`docs/server/architecture.md`).
+- **The hub only handles communication.** Keep host business logic in the managers (`assistant`, `devices`, `extmgr`).
+  `server/internal/hub/architecture_guard_test.go` pins the hub's routes, dependencies and Store (`docs/server/architecture.md`).
 - **Server-first logic, thin clients**: any logic that defines shared product truth, domain rules, or must agree across
   clients (state transitions, validation/idempotency, querying/windowing, projections/counts, permissions/affordances,
   orchestration, and cross-device state) belongs in the Go server; clients own presentation, local transient UI state,

@@ -114,6 +114,9 @@ class CorePathsTests(unittest.TestCase):
         for f in mods:
             if f.startswith("server/internal/modules/all/") or f.count("/") < 4 and f.startswith("web/src/modules/"):
                 continue  # the composition roots and the module list, which are core
+            if f in ("server/internal/modules/CLAUDE.md", "server/internal/modules/AGENTS.md"):
+                self.assertTrue(cp.is_core(f), f)  # These rules apply to every server module.
+                continue
             self.assertFalse(cp.is_core(f), f)
             self.assertFalse(cp.is_panel(f), f)
 

@@ -120,9 +120,9 @@ func unbuilt(path string, d fs.DirEntry) bool {
 
 // imports are what every .go file under dir (a plugin's, a program's or the SDK's) imports, by file: tests, testdata
 // and every build constraint included (a _darwin.go or a `//go:build public` file counts as much as any). Such a
-// directory's files are its own: a link in it is an error (WalkDir does not follow one, and a package could hide behind
-// it). A file whose imports cannot be read (a template, a broken fixture) is noted and left: it cannot be built, so
-// it imports nothing.
+// directory's files are its own. WalkDir does not follow links, so a link could hide a package. Allow only the SDK's
+// local guide link. A file whose imports cannot be read (a template, a broken fixture) cannot be built, so it
+// imports nothing.
 func imports(t *testing.T, dir string) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}
@@ -136,6 +136,13 @@ func imports(t *testing.T, dir string) map[string][]string {
 		}
 		name, _ := filepath.Rel("..", path) // as the other guard names files: from server/
 		if d.Type()&fs.ModeSymlink != 0 {
+			if filepath.ToSlash(name) == "../sdk/go/AGENTS.md" {
+				target, linkErr := os.Readlink(path)
+				guide, statErr := os.Lstat(filepath.Join(dir, "CLAUDE.md"))
+				if linkErr == nil && target == "CLAUDE.md" && statErr == nil && guide.Mode().IsRegular() {
+					return nil
+				}
+			}
 			t.Errorf("%s is a symbolic link: the files of a plugin, its program and the SDK are their own", name)
 			return nil
 		}
@@ -459,7 +466,7 @@ func listDeps(t *testing.T, tests bool, dirs ...string) ([]pkg, error) {
 
 // The SDK is what a plugin may use of this repository, let through by its path: so it is read like a plugin, every
 // file whatever its build constraints, and imports nothing of this repository but itself (no server package, so no
-// plugin either), with no link in it. And the SDK is the only code of this repository a build takes from outside
+// plugin either). The SDK is the only code of this repository a build takes from outside
 // server/: the server's go.mod puts no other local directory outside server/, nor a version of this repository's code,
 // in place of a module, and a workspace in the repository (an editor's, say) uses only the server and the SDK.
 // An in-repo standard extension module directly under server/extensions/<id> may be replaced 1:1 by ./extensions/<id>

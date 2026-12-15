@@ -53,13 +53,26 @@
 /scripts/test/test_module_schema.py @chyroc @szupzj18
 /sdk/go/ @chyroc @szupzj18
 /server/ @chyroc @szupzj18
-/server/extensions/
 /server/cmd/briefing/
 /server/cmd/openai-speech/
 /server/cmd/second-opinion/
 /server/cmd/volc/
 /server/cmd/web-publishing/
 /server/cmd/weekly-review/
+/server/extensions/briefing/
+/server/extensions/cache-monitor/
+/server/extensions/engines-extra/
+/server/extensions/github/
+/server/extensions/imessage/
+/server/extensions/knowledge-history/
+/server/extensions/lark/
+/server/extensions/mail/
+/server/extensions/office/
+/server/extensions/openai-speech/
+/server/extensions/second-opinion/
+/server/extensions/volc/
+/server/extensions/web-publishing/
+/server/extensions/weekly-review/
 /server/internal/lark/
 /server/internal/protectedapps/
 /server/internal/knowledgeuihost/historyadapt/
