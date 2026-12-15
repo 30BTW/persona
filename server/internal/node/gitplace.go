@@ -18,15 +18,21 @@ type gitPlace struct{ root, worktree, branch string }
 // so is the root a host named: a host that writes it through a link would have its main checkout a linked worktree
 // of itself (physicalDirs). The assistant's own conversations are not in a project.
 func fillGitPlace(s *proto.Session) {
+	fillGitPlaceFrom(s, (*gitPlaceCache).lookup)
+}
+
+// fillGitPlaceFrom is fillGitPlace reading the caches through get: lookup (refresh in the background) or peek (only
+// what is already cached, no new read; personal_folders.go).
+func fillGitPlaceFrom(s *proto.Session, get func(*gitPlaceCache, string) gitPlace) {
 	if s.Cwd == "" || s.Assistant {
 		return
 	}
 	if filepath.IsAbs(s.RepoRoot) {
-		if real := physicalDirs.lookup(s.RepoRoot).root; real != "" {
+		if real := get(physicalDirs, s.RepoRoot).root; real != "" {
 			s.RepoRoot = real
 		}
 	}
-	p := gitPlaces.lookup(s.Cwd)
+	p := get(gitPlaces, s.Cwd)
 	if p.worktree == "" {
 		return
 	}

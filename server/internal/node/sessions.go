@@ -751,14 +751,17 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		// which the list would otherwise carry everywhere. Every lookup by title above has read the whole one already.
 		s.Title = transcript.ListTitle(s.Title)
 		if pass == nil || !pass.unavailable[s.SessionID] {
-			s.WorkspaceCwd = n.sessionWorkspaceCwd(s.Cwd)
-			fillGitPlace(s) // project, worktree and branch for the apps' tree (gitplace.go)
-			// Only a live pane agent can carry a stale start cwd: its row Cwd is the shell's directory, while a Bash
-			// `cd` moves the transcript's latest cwd. Offline/transcript/runtime rows already carry their latest cwd
-			// (#2368), so they need no current_* pass and must not pay a transcript lookup per row.
-			if a, live := agents[s.SessionID]; live {
-				fillCurrentGitPlace(s, n.currentCwdForRow(s, a, pass)) // where the agent works now (#26986)
-			}
+			_, live := agents[s.SessionID]
+			n.enrichListedWorkspace(s, live, func() {
+				s.WorkspaceCwd = n.sessionWorkspaceCwd(s.Cwd)
+				fillGitPlace(s) // project, worktree and branch for the apps' tree (gitplace.go)
+				// Only a live pane agent can carry a stale start cwd: its row Cwd is the shell's directory, while a Bash
+				// `cd` moves the transcript's latest cwd. Offline/transcript/runtime rows already carry their latest cwd
+				// (#2368), so they need no current_* pass and must not pay a transcript lookup per row.
+				if a, live := agents[s.SessionID]; live {
+					fillCurrentGitPlace(s, n.currentCwdForRow(s, a, pass)) // where the agent works now (#26986)
+				}
+			})
 			s.CanFork = n.forkableIn(*s, pass) // "Branch to New Chat" (fork.go)
 			if !s.CanFork && s.SourceKind == proto.SourceRuntime {
 				clearForkCap(s)
@@ -805,7 +808,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	linkHostChildren(out, agents)            // herdr's sub-agent terminals under the pane that started them
 	linkOrcaBotRuns(out, n.orcaBotHomes())   // an Orca bot's own runs under its Home Chat (orcabots.go, #16891)
 	placeClaudeDesktop(out, origins, n.home) // and in their projects (#8521)
-	n.joinFolderSpaces(out)                  // one folder, one space, whichever app placed a session there (folderspace.go)
+	n.joinFolderSpaces(out, agents)          // one folder, one space, whichever app placed a session there (folderspace.go)
 	if n.peer != nil {
 		n.noteCheckpointEnds(out)
 	}

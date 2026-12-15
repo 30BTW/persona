@@ -40,6 +40,16 @@ func newGitPlaceCache(read func(string) gitPlace) *gitPlaceCache {
 	return &gitPlaceCache{entries: make(map[string]*gitPlaceEntry), read: read}
 }
 
+// peek returns the last completed labels for cwd, however old, and never starts a read (#29180).
+func (c *gitPlaceCache) peek(cwd string) gitPlace {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.entries[cwd]; e != nil {
+		return e.place
+	}
+	return gitPlace{}
+}
+
 // lookup returns the last completed labels immediately. A cold or stale lookup
 // refreshes in the background; session discovery and busy state never depend on
 // a successful metadata read. Pending entries are never evicted or duplicated.

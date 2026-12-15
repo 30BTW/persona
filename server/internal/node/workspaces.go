@@ -56,6 +56,19 @@ func (n *Node) sessionWorkspaceCwd(cwd string) string {
 	return real
 }
 
+// cachedSessionWorkspaceCwd is sessionWorkspaceCwd's last answer for cwd, however old, without reading the
+// filesystem: "" when nothing was cached (#29180, personal_folders.go).
+func (n *Node) cachedSessionWorkspaceCwd(cwd string) string {
+	path := n.resolvePath(cwd, "")
+	if path == "" || inICloud(path) {
+		return ""
+	}
+	c := &n.workspaceDirs
+	c.Lock()
+	defer c.Unlock()
+	return c.entries[path].cwd
+}
+
 // fillSpaceDirectories uses actual pane directories only when they agree. A
 // workspace may contain panes opened in unrelated folders, so no root is guessed.
 func fillSpaceDirectories(spaces []host.Space, panes []host.Agent) {
