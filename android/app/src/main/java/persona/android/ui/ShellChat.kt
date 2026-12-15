@@ -168,9 +168,24 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
     val translationSettings = wiring?.translationSettings
     val translationPrefs = translationSettings?.prefs?.collectAsStateWithLifecycle()?.value
     // ultracode's quota line (#582) reads this chat's hub
+    val ambientArtifactsHost = persona.feature.chat.LocalArtifactsChatHost.current
+    val chatArtifactsHost = remember(wiring?.artifacts, ambientArtifactsHost, navigator) {
+        val api = wiring?.artifacts
+        when {
+            api != null -> persona.feature.chat.ArtifactsChatHost(
+                api = api,
+                hubOrigin = ambientArtifactsHost?.hubOrigin.orEmpty(),
+                publishingOrigin = ambientArtifactsHost?.publishingOrigin.orEmpty(),
+                onOpenPublishedPages = { navigator.navigate(PublishedPagesRoute) },
+                onOpenExternalUrl = ambientArtifactsHost?.onOpenExternalUrl,
+            )
+            else -> ambientArtifactsHost
+        }
+    }
     androidx.compose.runtime.CompositionLocalProvider(
         persona.feature.chat.LocalUsageRead provides wiring?.usage,
         persona.feature.chat.LocalHostAbilities provides hostAbilities,
+        persona.feature.chat.LocalArtifactsChatHost provides chatArtifactsHost,
         persona.core.moduleapi.LocalUIPlacementState provides wiring?.uiPlacements?.state,
         persona.feature.chat.LocalSavedPromptDraftOwner provides metadata?.let {
             persona.feature.chat.savedPromptDraftOwner(wiring?.scope?.hubId, it.manager?.takeIf(String::isNotBlank) ?: managerChoice.defaultId)

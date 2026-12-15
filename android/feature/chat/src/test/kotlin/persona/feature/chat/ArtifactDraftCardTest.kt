@@ -1,0 +1,383 @@
+package persona.feature.chat
+
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import persona.core.contracts.Artifact
+import persona.core.contracts.ArtifactConfig
+import persona.core.contracts.ArtifactConfirmCardPayload
+import persona.core.contracts.ArtifactDraft
+import persona.core.contracts.ArtifactDraftDetailResponse
+import persona.core.contracts.ArtifactDraftJsonRequest
+import persona.core.contracts.ArtifactDraftPublishRequest
+import persona.core.contracts.ArtifactDraftStatus
+import persona.core.contracts.ArtifactLinkResponse
+import persona.core.contracts.ArtifactListResponse
+import persona.core.contracts.ArtifactNetworkLevel
+import persona.core.contracts.ArtifactOwnerSessionResponse
+import persona.core.contracts.ArtifactPreviewTokenResponse
+import persona.core.contracts.ArtifactSourceKind
+import persona.core.contracts.ArtifactStatus
+import persona.core.contracts.ArtifactUpdateRequest
+import persona.core.contracts.ArtifactVersion
+import persona.core.contracts.ArtifactWarning
+import persona.core.contracts.ArtifactsApiException
+import persona.core.contracts.Interaction
+import persona.core.contracts.WEB_PUBLISH_TOOL
+import persona.core.contracts.api.ArtifactsApi
+import persona.core.designsystem.AppStyle
+import persona.core.designsystem.JCard
+import persona.core.designsystem.PersonaTheme
+import persona.core.designsystem.Tokens
+import java.io.File
+import java.util.Locale
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+class ArtifactDraftCardTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun previewsOnlyOnDedicatedOriginAndPublishesWithBindingAfter409Reload() {
+        val fakeApi = FakeChatArtifactsApi(failFirstPublishWith409 = true)
+        val openedUrls = mutableListOf<String>()
+        val interaction = Interaction(
+            id = "ix_pub_1",
+            kind = "question",
+            toolName = WEB_PUBLISH_TOOL,
+            toolInput = Json.parseToJsonElement(
+                """
+                {
+                  "draft_id": "drf_1",
+                  "revision": 1,
+                  "content_sha256": "sha_v1",
+                  "preview_url": "https://pages.example.com/p/prev_v1/",
+                  "title": "Q4 Launch Brief",
+                  "summary": "Executive summary page",
+                  "network_level": "open",
+                  "allow_downloads": true,
+                  "suggested_expiry_days": 7,
+                  "allow_auto_update_opt_in": true,
+                  "file_count": 3,
+                  "total_bytes": 18432,
+                  "warnings": [
+                    { "kind": "secret_suspected", "file": "config.js", "line": 12, "snippet": "token=***" }
+                  ],
+                  "source_kind": "agent_session",
+                  "source_machine_name": "Studio",
+                  "source_session_title": "Launch prep"
+                }
+                """.trimIndent(),
+            ),
+        )
+        val host = ArtifactsChatHost(
+            api = fakeApi,
+            hubOrigin = "https://hub.example.com",
+            publishingOrigin = "https://pages.example.com",
+            onOpenExternalUrl = { openedUrls += it },
+        )
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                CompositionLocalProvider(LocalArtifactsChatHost provides host) {
+                    InteractionPanel(
+                        requests = listOf(interaction),
+                        machine = null,
+                        maxHeight = 640.dp,
+                        busyId = null,
+                        uncertainIds = emptySet(),
+                        onResolve = { _, _ -> },
+                        onTerminal = null,
+                        onOverlay = {},
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithText("Q4 Launch Brief").assertIsDisplayed()
+        rule.onNodeWithTag("artifact-warnings-box").assertIsDisplayed()
+
+        // Preview opens strictly on the publishing origin.
+        rule.onNodeWithTag("artifact-draft-preview").performScrollTo().performClick()
+        assertEquals(listOf("https://pages.example.com/p/prev_v1/"), openedUrls)
+
+        // Choose 30 days and enable auto-update, then publish -> hits 409 draft_changed first.
+        rule.onNodeWithTag("artifact-expiry-30").performScrollTo().performClick()
+        rule.onNodeWithTag("artifact-draft-auto-update").performScrollTo().performClick()
+        rule.onNodeWithTag("artifact-draft-publish").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("artifact-draft-changed-notice").performScrollTo().assertIsDisplayed()
+        assertEquals(1, fakeApi.publishRequests.size)
+        assertEquals(1L, fakeApi.publishRequests[0].expectedRevision)
+        assertEquals("sha_v1", fakeApi.publishRequests[0].contentSha256)
+        assertEquals(true, fakeApi.publishRequests[0].confirmed)
+        assertEquals(30, fakeApi.publishRequests[0].expiresInDays)
+        assertEquals(true, fakeApi.publishRequests[0].autoUpdate)
+
+        // Second publish uses reloaded revision=2 and sha_v2!
+        rule.onNodeWithTag("artifact-draft-publish").performClick()
+        rule.waitForIdle()
+
+        assertEquals(2, fakeApi.publishRequests.size)
+        assertEquals(2L, fakeApi.publishRequests[1].expectedRevision)
+        assertEquals("sha_v2", fakeApi.publishRequests[1].contentSha256)
+        rule.onNodeWithTag("artifact-draft-published").assertIsDisplayed()
+    }
+
+    @Test
+    fun refusesSameOriginPreviewUrl() {
+        val fakeApi = FakeChatArtifactsApi()
+        val openedUrls = mutableListOf<String>()
+        val payload = ArtifactConfirmCardPayload(
+            draftId = "drf_bad",
+            revision = 1,
+            contentSha256 = "sha_1",
+            previewUrl = "https://hub.example.com/p/same_origin/",
+            title = "Bad Origin Draft",
+        )
+        val host = ArtifactsChatHost(
+            api = fakeApi,
+            hubOrigin = "https://hub.example.com",
+            onOpenExternalUrl = { openedUrls += it },
+        )
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                ArtifactDraftCard(
+                    interactionId = "ix_bad",
+                    initialPayload = payload,
+                    hostOverride = host,
+                )
+            }
+        }
+
+        rule.onNodeWithTag("artifact-draft-preview").performClick()
+        rule.waitForIdle()
+
+        assertTrue(openedUrls.isEmpty())
+        rule.onNodeWithTag("artifact-draft-error").assertIsDisplayed()
+    }
+
+    @Test
+    fun declinesDraftCleanly() {
+        val fakeApi = FakeChatArtifactsApi()
+        val payload = ArtifactConfirmCardPayload(
+            draftId = "drf_dec",
+            revision = 4,
+            contentSha256 = "sha_4",
+            previewUrl = "https://pages.example.com/p/p4/",
+            title = "Decline Me",
+        )
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                ArtifactDraftCard(
+                    interactionId = "ix_dec",
+                    initialPayload = payload,
+                    hostOverride = ArtifactsChatHost(api = fakeApi, hubOrigin = "https://hub.example.com"),
+                )
+            }
+        }
+
+        rule.onNodeWithTag("artifact-draft-decline").performClick()
+        rule.waitForIdle()
+
+        assertEquals(listOf("drf_dec" to 4L), fakeApi.declined)
+        rule.onNodeWithTag("artifact-draft-declined").assertIsDisplayed()
+    }
+
+    @Test
+    fun captureDraftCard360dpLightDarkLocalesWhenRequested() {
+        val outDirPath = (System.getenv("PERSONA_24820_SHOTS_DIR") ?: System.getProperty("PERSONA_24820_SHOTS_DIR"))
+            ?.takeIf(String::isNotBlank) ?: return
+        val outDir = File(outDirPath).apply { mkdirs() }
+        val payload = ArtifactConfirmCardPayload(
+            draftId = "drf_shot",
+            revision = 2,
+            contentSha256 = "sha_shot",
+            previewUrl = "https://pages.example.com/p/shot_tok/",
+            title = "Q4 Product Roadmap & Metrics",
+            summary = "Interactive static report with milestone charts and release timeline.",
+            networkLevel = ArtifactNetworkLevel.Open,
+            allowDownloads = true,
+            suggestedExpiryDays = 7,
+            allowAutoUpdateOptIn = true,
+            fileCount = 5,
+            totalBytes = 42_500L,
+            warnings = listOf(
+                ArtifactWarning(
+                    kind = "secret_suspected",
+                    file = "assets/env.js",
+                    line = 8,
+                    snippet = "API_TOKEN=\"pk_test_...\"",
+                ),
+            ),
+            sourceKind = ArtifactSourceKind.AgentSession,
+            sourceMachineName = "Workstation",
+            sourceSessionTitle = "Roadmap Builder",
+        )
+        val fakeApi = FakeChatArtifactsApi()
+        val configs = listOf(
+            Triple("en", Locale.ENGLISH, false),
+            Triple("en", Locale.ENGLISH, true),
+            Triple("zh", Locale.SIMPLIFIED_CHINESE, false),
+            Triple("zh", Locale.SIMPLIFIED_CHINESE, true),
+            Triple("ja", Locale.JAPANESE, false),
+            Triple("ja", Locale.JAPANESE, true),
+        )
+        var active by mutableStateOf(configs.first())
+        rule.setContent {
+            val (tag, locale, dark) = active
+            val suffix = if (dark) "dark" else "light"
+            val baseCtx = LocalContext.current
+            val cfg = Configuration(baseCtx.resources.configuration).apply { setLocale(locale) }
+            val localizedCtx = baseCtx.createConfigurationContext(cfg)
+            key(tag, dark) {
+                CompositionLocalProvider(
+                    LocalContext provides localizedCtx,
+                    LocalConfiguration provides cfg,
+                    LocalResources provides localizedCtx.resources,
+                ) {
+                    PersonaTheme(darkTheme = dark, style = AppStyle.Glass) {
+                        Box(
+                            Modifier
+                                .width(360.dp)
+                                .background(PersonaTheme.palette.background)
+                                .padding(Tokens.Space.m)
+                                .testTag("shot-root"),
+                        ) {
+                            JCard(modifier = Modifier.fillMaxWidth()) {
+                                ArtifactDraftCard(
+                                    interactionId = "ix_$tag-$suffix",
+                                    initialPayload = payload,
+                                    hostOverride = ArtifactsChatHost(
+                                        api = fakeApi,
+                                        hubOrigin = "https://hub.example.com",
+                                        publishingOrigin = "https://pages.example.com",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (entry in configs) {
+            val (tag, _, dark) = entry
+            val suffix = if (dark) "dark" else "light"
+            rule.runOnIdle { active = entry }
+            rule.waitForIdle()
+            val bitmap = rule.onNodeWithTag("shot-root").captureToImage().asAndroidBitmap()
+            val file = File(outDir, "draft_card_360dp_${tag}_$suffix.png")
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            assertTrue(file.length() > 0L)
+        }
+    }
+
+    private class FakeChatArtifactsApi(
+        private var failFirstPublishWith409: Boolean = false,
+    ) : ArtifactsApi {
+        val publishRequests = mutableListOf<ArtifactDraftPublishRequest>()
+        val declined = mutableListOf<Pair<String, Long>>()
+
+        override suspend fun getConfig() = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com")
+        override suspend fun listArtifacts() = ArtifactListResponse()
+        override suspend fun getArtifactLink(id: String) = ArtifactLinkResponse("https://pages.example.com/s/$id/")
+        override suspend fun mintPreviewToken(id: String) = ArtifactPreviewTokenResponse("https://pages.example.com/p/$id/")
+        override suspend fun updateArtifact(id: String, patch: ArtifactUpdateRequest) = Artifact(artifactId = id)
+        override suspend fun listVersions(id: String) = emptyList<ArtifactVersion>()
+        override suspend fun restoreVersion(id: String, version: Int, expectedRevision: Long) = Artifact(artifactId = id)
+        override suspend fun revokeArtifact(id: String, expectedRevision: Long) = Artifact(artifactId = id)
+        override suspend fun republishArtifact(id: String, expectedRevision: Long, expiresInDays: Int) = Artifact(artifactId = id)
+        override suspend fun listDrafts() = emptyList<ArtifactDraft>()
+
+        override suspend fun getDraft(draftId: String): ArtifactDraftDetailResponse = ArtifactDraftDetailResponse(
+            draft = ArtifactDraft(
+                draftId = draftId,
+                title = "Q4 Launch Brief",
+                summary = "Executive summary page (updated)",
+                status = ArtifactDraftStatus.Pending,
+                revision = 2,
+                contentSha256 = "sha_v2",
+                networkLevel = ArtifactNetworkLevel.Open,
+                allowDownloads = true,
+                allowAutoUpdateOptIn = true,
+                fileCount = 3,
+                totalBytes = 19_000L,
+            ),
+            previewUrl = "https://pages.example.com/p/prev_v2/",
+        )
+
+        override suspend fun createDraftJson(request: ArtifactDraftJsonRequest) = throw UnsupportedOperationException()
+        override suspend fun createDraftUpload(
+            bytes: ByteArray,
+            contentType: String,
+            title: String,
+            summary: String?,
+            networkLevel: ArtifactNetworkLevel?,
+            allowDownloads: Boolean?,
+            expiresInDays: Int?,
+            targetArtifactId: String?,
+            draftId: String?,
+        ) = throw UnsupportedOperationException()
+
+        override suspend fun publishDraft(draftId: String, request: ArtifactDraftPublishRequest): Artifact {
+            publishRequests += request
+            if (failFirstPublishWith409) {
+                failFirstPublishWith409 = false
+                throw ArtifactsApiException("draft_changed", "Draft changed after preview", 409)
+            }
+            return Artifact(
+                artifactId = "art_live_1",
+                title = "Q4 Launch Brief",
+                status = ArtifactStatus.Active,
+                currentVersion = 1,
+                revision = 1,
+                url = "https://pages.example.com/s/live_tok/",
+            )
+        }
+
+        override suspend fun declineDraft(draftId: String, expectedRevision: Long): ArtifactDraft {
+            declined += draftId to expectedRevision
+            return ArtifactDraft(draftId = draftId, status = ArtifactDraftStatus.Declined, revision = expectedRevision + 1)
+        }
+
+        override suspend fun mintOwnerSession(artifactId: String) = ArtifactOwnerSessionResponse(
+            publicUrl = "https://pages.example.com/s/$artifactId/",
+            claimUrl = "https://pages.example.com/s/$artifactId/__persona/claim?c=code",
+        )
+    }
+}

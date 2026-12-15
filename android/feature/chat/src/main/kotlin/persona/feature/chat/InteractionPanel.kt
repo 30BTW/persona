@@ -51,6 +51,8 @@ import persona.core.contracts.Machine
 import persona.core.contracts.Question
 import persona.core.contracts.Resolution
 import persona.core.contracts.ScreenDialog
+import persona.core.contracts.WEB_PUBLISH_TOOL
+import persona.core.contracts.parseArtifactConfirmPayload
 import persona.core.contracts.parseTime
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
@@ -115,7 +117,20 @@ internal fun InteractionPanel(
         blockedReason.takeUnless { answerSession?.canAnswerInteraction(request) == true }
     val body: @Composable (Interaction, Boolean) -> Unit = { request, complete ->
         val reviewModel = remember(request) { SessionReviewPresentation.cardOf(request) }
-        if (reviewModel != null) {
+        val webPublishPayload = remember(request) {
+            if (request.kind == "question" && request.toolName == WEB_PUBLISH_TOOL) {
+                parseArtifactConfirmPayload(request.toolInput)
+            } else {
+                null
+            }
+        }
+        if (webPublishPayload != null) {
+            ArtifactDraftCard(
+                interactionId = request.id,
+                initialPayload = webPublishPayload,
+                full = complete,
+            )
+        } else if (reviewModel != null) {
             SessionReviewCard(
                 interaction = request,
                 model = reviewModel,
@@ -165,8 +180,23 @@ internal fun InteractionPanel(
         for (request in PendingStack.order(requests, scrolling, first)) key(request.id) {
             val folded = folds.isFolded(request.id)
             val reviewModel = remember(request) { SessionReviewPresentation.cardOf(request) }
-            val headline = reviewModel?.title?.takeIf(String::isNotBlank) ?: request.cardTitle()
+            val webPublishPayload = remember(request) {
+                if (request.kind == "question" && request.toolName == WEB_PUBLISH_TOOL) {
+                    parseArtifactConfirmPayload(request.toolInput)
+                } else {
+                    null
+                }
+            }
+            val headline = webPublishPayload?.title?.takeIf(String::isNotBlank)
+                ?: reviewModel?.title?.takeIf(String::isNotBlank)
+                ?: request.cardTitle()
             val reviewKicker = reviewModel?.let { sessionReviewKicker(it) }
+            val webPublishKicker = webPublishPayload?.let { payload ->
+                stringResource(
+                    if (payload.isUpdate) persona.core.designsystem.R.string.designsystem_web_publishing_card_update_kicker
+                    else persona.core.designsystem.R.string.designsystem_web_publishing_card_kicker,
+                )
+            }
             // A card with its line is at most the stack's height; its form scrolls inside it.
             Column(Modifier.heightIn(max = cardMaxHeight).testTag("pending-card-${request.id}"), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
                 labels[request.id]?.let { StackLabelLine(it) }
@@ -180,6 +210,7 @@ internal fun InteractionPanel(
                     // an approval says it waits for the user, in the chat as on the web and iOS (#4883)
                     kicker = when {
                         request.isSupervisorHeld -> stringResource(R.string.chat_delegate_supervisor_held)
+                        webPublishKicker != null -> webPublishKicker
                         reviewKicker != null -> reviewKicker
                         request.isCommandInputPermission -> stringResource(R.string.chat_command_input_kicker)
                         request.kind == "permission" && !request.isSecretRun -> stringResource(DecisionKind.Tool.labelRes)
@@ -195,7 +226,12 @@ internal fun InteractionPanel(
         }
     }
     requests.firstOrNull { it.id == full }?.let { request ->
-        val fullTitle = SessionReviewPresentation.cardOf(request)?.title?.takeIf(String::isNotBlank) ?: request.cardTitle()
+        val webPublishTitle = if (request.kind == "question" && request.toolName == WEB_PUBLISH_TOOL) {
+            parseArtifactConfirmPayload(request.toolInput)?.title?.takeIf(String::isNotBlank)
+        } else null
+        val fullTitle = webPublishTitle
+            ?: SessionReviewPresentation.cardOf(request)?.title?.takeIf(String::isNotBlank)
+            ?: request.cardTitle()
         JSheet(onDismiss = { full = null }, title = fullTitle) {
             Column(Modifier.fillMaxHeight().imePadding()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

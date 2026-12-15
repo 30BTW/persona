@@ -142,6 +142,7 @@ internal fun ChatAppBindings.inGroup(names: GroupNames): ChatAppBindings {
         agentShares = agentShares?.inGroup(names),
         review = review?.inGroup(names),
         skillCatalog = skillCatalog?.inGroup(names),
+        artifacts = artifacts?.inGroup(names),
     )
 }
 
@@ -181,6 +182,67 @@ internal fun SkillCatalogApi.inGroup(names: GroupNames): SkillCatalogApi {
             manager: String?,
         ): SkillCatalogResponse? =
             source.assistantSkills(names.rawMachine(machineId), sessionId, launcher, manager)
+    }
+}
+
+internal fun ArtifactsApi.inGroup(names: GroupNames): ArtifactsApi {
+    if (names.plain) return this
+    val source = this
+    fun translateArtifact(a: Artifact): Artifact = a.copy(
+        sourceMachineId = a.sourceMachineId?.takeIf(String::isNotBlank)?.let(names::machineId),
+        autoUpdateMachineId = a.autoUpdateMachineId?.takeIf(String::isNotBlank)?.let(names::machineId),
+    )
+    fun translateDraft(d: ArtifactDraft): ArtifactDraft = d.copy(
+        sourceMachineId = d.sourceMachineId?.takeIf(String::isNotBlank)?.let(names::machineId),
+    )
+    return object : ArtifactsApi {
+        override suspend fun getConfig() = source.getConfig()
+        override suspend fun listArtifacts() = source.listArtifacts().let { res ->
+            res.copy(artifacts = res.artifacts.map(::translateArtifact))
+        }
+        override suspend fun getArtifactLink(id: String) = source.getArtifactLink(id)
+        override suspend fun mintPreviewToken(id: String) = source.mintPreviewToken(id)
+        override suspend fun updateArtifact(id: String, patch: ArtifactUpdateRequest) =
+            translateArtifact(source.updateArtifact(id, patch))
+        override suspend fun listVersions(id: String) = source.listVersions(id)
+        override suspend fun restoreVersion(id: String, version: Int, expectedRevision: Long) =
+            translateArtifact(source.restoreVersion(id, version, expectedRevision))
+        override suspend fun revokeArtifact(id: String, expectedRevision: Long) =
+            translateArtifact(source.revokeArtifact(id, expectedRevision))
+        override suspend fun republishArtifact(id: String, expectedRevision: Long, expiresInDays: Int) =
+            translateArtifact(source.republishArtifact(id, expectedRevision, expiresInDays))
+        override suspend fun listDrafts() = source.listDrafts().map(::translateDraft)
+        override suspend fun getDraft(draftId: String) = source.getDraft(draftId).let { res ->
+            res.copy(draft = translateDraft(res.draft))
+        }
+        override suspend fun createDraftJson(request: ArtifactDraftJsonRequest) =
+            source.createDraftJson(request).let { res -> res.copy(draft = translateDraft(res.draft)) }
+        override suspend fun createDraftUpload(
+            bytes: ByteArray,
+            contentType: String,
+            title: String,
+            summary: String?,
+            networkLevel: ArtifactNetworkLevel?,
+            allowDownloads: Boolean?,
+            expiresInDays: Int?,
+            targetArtifactId: String?,
+            draftId: String?,
+        ) = source.createDraftUpload(
+            bytes = bytes,
+            contentType = contentType,
+            title = title,
+            summary = summary,
+            networkLevel = networkLevel,
+            allowDownloads = allowDownloads,
+            expiresInDays = expiresInDays,
+            targetArtifactId = targetArtifactId,
+            draftId = draftId,
+        ).let { res -> res.copy(draft = translateDraft(res.draft)) }
+        override suspend fun publishDraft(draftId: String, request: ArtifactDraftPublishRequest) =
+            translateArtifact(source.publishDraft(draftId, request))
+        override suspend fun declineDraft(draftId: String, expectedRevision: Long) =
+            translateDraft(source.declineDraft(draftId, expectedRevision))
+        override suspend fun mintOwnerSession(artifactId: String) = source.mintOwnerSession(artifactId)
     }
 }
 

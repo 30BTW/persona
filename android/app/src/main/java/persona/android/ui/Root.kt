@@ -246,9 +246,11 @@ private fun PersonaRootContent(
                                 StarredMessagesHost(displayed.savedPromptsConnection) {
                                     OverviewPreferencesHost(displayed.savedPromptsConnection, displayed.identity) {
                                         WorkspaceBoardHost(displayed.savedPromptsConnection, displayed.identity) {
-                                            CompareRunsHost(displayed) {
-                                                ShellExtensionConversationHost(displayed) {
-                                                    PersonaShell(displayed, openNavigation, services.copy(connection = displayed.connection, sessions = displayed.sessions, demo = displayed.demo != null), remember(shell) { AppShellHost(shell) })
+                                            PublishedPagesHost(displayed) {
+                                                CompareRunsHost(displayed) {
+                                                    ShellExtensionConversationHost(displayed) {
+                                                        PersonaShell(displayed, openNavigation, services.copy(connection = displayed.connection, sessions = displayed.sessions, demo = displayed.demo != null), remember(shell) { AppShellHost(shell) })
+                                                    }
                                                 }
                                             }
                                         }
@@ -826,7 +828,8 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
             extensionPages = extensionPages,
             showWorkspaceBoard = session.demo == null,
         )
-        val organizerPages = shellTasksRouting(currentAssistant, hubFeatures, session).let { r -> shellSidebarOrganizerPages(sidebarPages, todosSupported, !merged || session.demo == null, session.knowledge != null && (KnowledgeRoute::class in modulePlaces), session.demo == null, tasksSplit = true, showPersonalTodos = r.personalTodosAvailable, showHomeTerminal = homeTerminalEnabled) }
+        val publishedPagesEnabled = LocalArtifactsAvailability.current?.state?.collectAsStateWithLifecycle()?.value?.enabled == true
+        val organizerPages = shellTasksRouting(currentAssistant, hubFeatures, session).let { r -> shellSidebarOrganizerPages(sidebarPages, todosSupported, !merged || session.demo == null, session.knowledge != null && (KnowledgeRoute::class in modulePlaces), session.demo == null, tasksSplit = true, showPersonalTodos = r.personalTodosAvailable, showHomeTerminal = homeTerminalEnabled, showPublishedPages = publishedPagesEnabled) }
         // Zero size is not compact: the first frame can be unmeasured, and a place route then stays pending.
         SideEffect { window.noteSize(windowWidth.value, windowHeight.value) }
         // Once, from the restored visible stack. A saved flag would skip this after process death, because
@@ -1035,6 +1038,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                         onKnowledge = { sidebarDestination(KnowledgeRoute) },
                         onTodos = { sidebarDestination(CoreTasksRoute) }, todoCount = uncompletedTodosCount, showTodos = todosSupported, tasksSplit = shellTasksSidebarSplit(currentAssistant, hubFeatures, session, ::sidebarDestination),
                         onHomeTerminal = if (homeTerminalEnabled) ({ dismissSidebar(); navigator.navigate(persona.core.navigation.HomeTerminalRoute()) }) else null,
+                        onPublishedPages = if (publishedPagesEnabled) ({ sidebarDestination(PublishedPagesRoute) }) else null,
                         inboxCount = inboxUnread, settingsCount = slotBadge.count, settingsDot = slotBadge.dot, settingsBadge = demoBadge,
                         pages = sidebarPages,
                         onPage = { key ->
@@ -1252,6 +1256,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                 listReplacement = if (merged) ({ AgentsEmptyPage(null) }) else null)
             shellOverviewAndScheduleEntries(navigator, session, services, currentAssistant, sessions, todos, pending, shellNeedsYou, preferences.mutes, extensionSlots, ::showAssistantHome, ::sidebarDestination) { openWithCard(it, fromPage = true) }
             shellWorkspaceBoardEntry(navigator, session, currentAssistant, sessions, todos, pending, preferences.mutes) { dismissSidebar(); settingsSheetStack.clear(); settingsSheetStack.add(SettingsRoute); settingsOpened = true }
+            shellPublishedPagesEntry(navigator, session)
             spaceEntries(navigator, agents)
             machineSpacesEntries(navigator, agents)
             chatEntries(navigator) {

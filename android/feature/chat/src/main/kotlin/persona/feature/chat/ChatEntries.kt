@@ -93,6 +93,8 @@ data class ChatAppBindings(
     val skillCatalog: SkillCatalogApi? = null,
     /** Terminal panes API for Put in terminal on shell code blocks; null when unavailable. */
     val terminalPanes: TerminalPanes? = null,
+    /** Web Publishing API scoped to this hub group's connection; null when unavailable. */
+    val artifacts: ArtifactsApi? = null,
 )
 
 interface ChatWiringSource {
@@ -324,9 +326,24 @@ fun ChatDestination(
     val translationSettings = wiring?.translationSettings
     val translationPrefs = translationSettings?.prefs?.collectAsStateWithLifecycle()?.value
     val managerGroup = persona.core.designsystem.LocalManagerGroup.current
+    val existingArtifactsHost = LocalArtifactsChatHost.current
+    val resolvedArtifactsHost = remember(wiring?.artifacts, existingArtifactsHost, navigator) {
+        val api = wiring?.artifacts
+        when {
+            api != null -> ArtifactsChatHost(
+                api = api,
+                hubOrigin = existingArtifactsHost?.hubOrigin.orEmpty(),
+                publishingOrigin = existingArtifactsHost?.publishingOrigin.orEmpty(),
+                onOpenPublishedPages = { navigator.navigate(persona.core.navigation.PublishedPagesRoute) },
+                onOpenExternalUrl = existingArtifactsHost?.onOpenExternalUrl,
+            )
+            else -> existingArtifactsHost
+        }
+    }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalUsageRead provides wiring?.usage,
         LocalReviewApi provides activeReview,
+        LocalArtifactsChatHost provides resolvedArtifactsHost,
         persona.core.moduleapi.LocalUIPlacementState provides wiring?.uiPlacements?.state,
         LocalSavedPromptDraftOwner provides roleSession?.let {
             savedPromptDraftOwner(wiring?.scope?.hubId, it.manager?.takeIf(String::isNotBlank) ?: managerChoice.defaultId)

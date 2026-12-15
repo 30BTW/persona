@@ -43,6 +43,7 @@ object AssistantSidebarShade {
     const val Knowledge = "knowledge"
     const val Machines = "machines"
     const val Terminal = "terminal"
+    const val Published = "published"
     const val Schedule = "schedule"
     const val Health = "health"
     const val None = "none"
@@ -132,6 +133,7 @@ fun AssistantSidebarContent(
     overviewDot: Boolean = false,
     tasksSplit: SidebarTasksSplit? = null,
     onHomeTerminal: (() -> Unit)? = null,
+    onPublishedPages: (() -> Unit)? = null,
     pendingRequests: List<persona.core.contracts.Interaction> = emptyList(),
 ) {
     val choice by AssistantManagerChoice.current.collectAsStateWithLifecycle()
@@ -312,6 +314,7 @@ fun AssistantSidebarContent(
                 others = if (conversationArrangeUi.arranging) groups.others
                     else groups.others.filterNot { chat -> groups.recent.any { it.key == chat.key } },
             )
+            CompositionLocalProvider(LocalSidebarPublishedPagesAction provides onPublishedPages) {
             AssistantDrawer(query, { query = it }, visibleGroups, active = active, hasMain = received.mainSession != null,
                 onEnd = management?.takeUnless { demo }?.let { target -> { session: Session -> ending = session to target } },
                 onMain = { received.mainSession?.let(onOpen) ?: onAction(AssistantSidebarAction.MainConversation) },
@@ -393,6 +396,7 @@ fun AssistantSidebarContent(
                 onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot,
                 tasksSplit = tasksSplit,
                 onHomeTerminal = onHomeTerminal)
+            }
             JToastHost(toast, Modifier.align(Alignment.TopCenter))
         }
     }

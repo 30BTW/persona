@@ -60,6 +60,7 @@ class GroupStack internal constructor(
     val assistantModulesApi: AssistantModulesApi by lazy { HttpAssistantModulesApi(connection) }
     val capabilitiesCatalogApi: CapabilitiesCatalogApi by lazy { HttpCapabilitiesCatalogApi(connection) }
     val integrationsProjectionApi: IntegrationsProjectionApi by lazy { HttpIntegrationsProjectionApi(connection) }
+    val artifactsApi: ArtifactsApi by lazy { HttpArtifactsApi(connection) { current }.inGroup(names) }
     val current: Boolean get() = group.data === data && group.active
 }
 

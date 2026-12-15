@@ -92,6 +92,7 @@ internal fun shellSidebarOrganizerPages(
     tasksSplit: Boolean = false,
     showPersonalTodos: Boolean = false,
     showHomeTerminal: Boolean = false,
+    showPublishedPages: Boolean = false,
 ): List<SidebarOrganizerPage> = buildList {
     add(SidebarOrganizerPage(
         key = "home",
@@ -149,6 +150,13 @@ internal fun shellSidebarOrganizerPages(
             key = "terminal",
             label = stringResource(persona.feature.assistant.R.string.assistant_terminal),
             icon = PersonaIcons.terminal,
+        ))
+    }
+    if (showPublishedPages) {
+        add(SidebarOrganizerPage(
+            key = "published",
+            label = stringResource(persona.core.designsystem.R.string.designsystem_web_publishing_page_title),
+            icon = PersonaIcons.servedPage,
         ))
     }
     sidebarPages.forEach { page ->

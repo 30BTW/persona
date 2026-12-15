@@ -187,6 +187,7 @@ object HubLinks {
             "starred" -> if (p.size == 1) HubPage.Screen(StarredMessagesRoute) else null
             "workspace-board" -> if (p.size == 1) HubPage.Screen(WorkspaceBoardRoute) else null
             "routines" -> if (p.size == 1) HubPage.Screen(SidebarScheduleRoute) else null
+            "published" -> if (p.size == 1) HubPage.Screen(PublishedPagesRoute) else null
             "agents", "a" -> if (p.size == 1) HubPage.Screen(AgentsRoute) else null
             "compare" -> if (p.size == 2) HubPage.Screen(CompareRunsRoute(p[1])) else null
             "inbox" -> when (p.size) {
