@@ -267,9 +267,9 @@ internal/teamdocs app-exported-record 2
 internal/terminalmaintenance app-exported-record 7
 internal/textfmt app-exported-record 1
 internal/tmux app-exported-record 2
-internal/tokenuse core-accessor 11
-internal/tokenuse core-collection 6
-internal/tokenuse core-constructor 8
+internal/tokenuse core-accessor 10
+internal/tokenuse core-collection 5
+internal/tokenuse core-constructor 6
 internal/tokenuse core-exported-const 6
 internal/tokenuse core-exported-field 49
 internal/tokenuse core-field-name 1
@@ -277,11 +277,11 @@ internal/tokenuse core-outcome-return 1
 internal/tokenuse core-package-var 6
 internal/tokenuse core-pointer-receiver 8
 internal/tokenuse core-primitive-field 49
-internal/tokenuse core-primitive-signature 20
+internal/tokenuse core-primitive-signature 18
 internal/tokenuse core-tag 5
 internal/tokenuse core-test-package 1
 internal/tokenuse core-zero-doc 8
-internal/tokenuse out-literal 9
+internal/tokenuse out-literal 8
 internal/transcribejob app-exported-record 1
 internal/transcript app-exported-record 12
 internal/transcript app-exported-record BotmuxTurn #10770 #12114 #12161 #12344

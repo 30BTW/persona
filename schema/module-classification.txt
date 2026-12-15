@@ -788,6 +788,7 @@ go server/internal/update core
 go server/internal/update/updatetest core
 go server/internal/updatelayers core
 go server/internal/upgrade core
+go server/internal/usagemeter core
 go server/internal/usagesource core
 go server/internal/visiblewrite core
 go server/internal/voicelint core

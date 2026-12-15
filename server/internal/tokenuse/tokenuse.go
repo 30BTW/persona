@@ -12,11 +12,7 @@
 //persona:layer core
 package tokenuse
 
-import (
-	"time"
-
-	"github.com/nwverse/persona/server/internal/proto"
-)
+import "time"
 
 // The agents, as proto.Session.Agent names them (Pi, Omp and Opencode too).
 const (
@@ -69,12 +65,6 @@ type Record struct {
 	More bool
 	Fast bool // Claude Code's fast mode, priced higher than the standard rate
 	Tokens
-}
-
-// Item is the record's usage as a chat item carries it (proto.Item.Usage).
-func (r Record) Item() proto.TokenUsage {
-	return proto.TokenUsage{Model: r.Model, Fast: r.Fast, Input: r.Input, Output: r.Output, CacheRead: r.CacheRead,
-		CacheWrite: r.CacheWrite, CacheWrite1h: r.CacheWrite1h}
 }
 
 // Parser reads one file of an agent's records line by line, keeping what the format needs between lines (the request

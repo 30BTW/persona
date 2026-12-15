@@ -65,6 +65,16 @@ func TestSegmentSpanPastTheSourceEndIsEmptyAtTheEnd(t *testing.T) {
 	}
 }
 
+func TestSegmentProjectionPreservesEmptyToolViews(t *testing.T) {
+	var s Segment
+	for _, views := range [][]wire.View{nil, {}} {
+		got, ok, err := s.Project(proto.Item{ToolViews: views}, "root", "chat", "h1")
+		if err != nil || !ok || len(got.ToolViews) != 0 || (got.ToolViews == nil) != (views == nil) {
+			t.Fatalf("projected %#v as %#v (ok=%v, err=%v)", views, got.ToolViews, ok, err)
+		}
+	}
+}
+
 func TestSegmentProjectionRewritesReferencesWithoutMutatingSource(t *testing.T) {
 	s := Segment{ID: "second", Ordinal: 2, Offset: 100, MachineID: "physical"}
 	lat, lon := 39.9, 116.3

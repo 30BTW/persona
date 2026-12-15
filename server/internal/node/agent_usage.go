@@ -345,7 +345,7 @@ func (e *agentUsageEntry) line(line []byte) {
 			return
 		}
 		if r, ok := e.parser.Line(line); ok {
-			e.sum = transcript.AddUsage(e.sum, r.Item())
+			e.sum = transcript.AddUsage(e.sum, transcript.ItemUsage(r.Model, r.Fast, r.Tokens))
 		}
 	}
 }

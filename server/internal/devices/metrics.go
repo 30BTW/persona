@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/tokenuse"
+	"github.com/nwverse/persona/server/internal/usagemeter"
 )
 
 // Machine monitoring (docs/server/machines.md) is the manager's: every node sends a sample every 10 s (sysmon); the manager
@@ -543,7 +543,7 @@ func (u *usageBook) applyWithDeltas(machine string, params json.RawMessage, now 
 	}
 	if p.Full {
 		for k := range m.buckets {
-			if k.agent == "" || tokenuse.FileMetered(k.agent) {
+			if k.agent == "" || usagemeter.FileMetered(k.agent) {
 				delete(m.buckets, k)
 			}
 		}

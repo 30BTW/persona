@@ -3,8 +3,8 @@ package conversationlog
 import (
 	"errors"
 	"math"
+	"slices"
 
-	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -98,7 +98,7 @@ func (s Segment) Project(it proto.Item, machine, session, history string) (proto
 		it.Stored = &copy
 	}
 	if len(it.ToolViews) > 0 {
-		it.ToolViews = append([]wire.View(nil), it.ToolViews...)
+		it.ToolViews = slices.Clone(it.ToolViews)
 	}
 	if it.Fold != nil {
 		copy := *it.Fold

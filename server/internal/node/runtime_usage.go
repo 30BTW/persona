@@ -6,7 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/tokenuse"
+	"github.com/nwverse/persona/server/internal/usagemeter"
 )
 
 const runtimeUsageMaxCount = 1_000_000_000
@@ -46,7 +46,7 @@ func (n *Node) runtimeUsageReport(h *runtimeConn, params json.RawMessage, now ti
 		return
 	}
 	agent := n.runtimes.usageAgent(h, p.SessionID)
-	if !runtimeIDRe.MatchString(agent) || tokenuse.FileMetered(agent) {
+	if !runtimeIDRe.MatchString(agent) || usagemeter.FileMetered(agent) {
 		return
 	}
 	st, _ := n.state.get(p.SessionID)

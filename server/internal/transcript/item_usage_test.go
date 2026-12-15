@@ -87,10 +87,11 @@ func TestClaudeRequestUsageOnce(t *testing.T) {
 		"n1#0": {{Model: "glm-5.3", Input: 100, Output: 10}},
 		"n2#0": {{Model: "glm-5.3", Input: 100, Output: 10}},
 	}
-	if got := usageOf(items); !reflect.DeepEqual(got, want) {
+	got := usageOf(items)
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("usage on %v,\nwant %v", got, want)
 	}
-	if b, _ := json.Marshal(want["a1#0"]); string(b) != `[{"model":"claude-opus-5-5","in":3,"out":90,"cache_read":40000,"cache_write":1200,"cache_write_1h":1000,"fast":true}]` {
+	if b, _ := json.Marshal(got["a1#0"]); string(b) != `[{"model":"claude-opus-5-5","in":3,"out":90,"cache_read":40000,"cache_write":1200,"cache_write_1h":1000,"fast":true}]` {
 		t.Fatalf("wire: %s", b)
 	}
 }

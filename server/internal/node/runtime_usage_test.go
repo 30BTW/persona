@@ -9,7 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/tokenuse"
+	"github.com/nwverse/persona/server/internal/usagemeter"
 )
 
 func TestRuntimeUsageReport(t *testing.T) {
@@ -51,7 +51,7 @@ func TestRuntimeUsageReport(t *testing.T) {
 		t.Fatalf("bucket %+v", b)
 	}
 	out.Reset()
-	for _, agent := range tokenuse.FileAgents() {
+	for _, agent := range usagemeter.FileAgents() {
 		h.hello.Agent = agent
 		n.runtimes.setSessions(h, []proto.Session{{SessionID: "s1", Agent: agent}})
 		push(report("s1", agent))
@@ -120,7 +120,7 @@ func TestDaemonUsageReportNamespace(t *testing.T) {
 
 func TestRuntimeUsageFileAgentBoundary(t *testing.T) {
 	n, _ := testNode(t)
-	got, want := n.usageAgents(), tokenuse.FileAgents()
+	got, want := n.usageAgents(), usagemeter.FileAgents()
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
