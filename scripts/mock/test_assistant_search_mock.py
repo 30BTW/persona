@@ -20,7 +20,7 @@ FIXTURE = HERE.parent.parent / "spec" / "fixtures" / "chat-search" / "cases.json
 class AssistantSearchRuleTests(unittest.TestCase):
     def test_index_text_follows_the_shared_rule(self):
         mock = runpy.run_path(str(HERE / "mock_hub.py"))
-        cases = json.loads(FIXTURE.read_text())["cases"]
+        cases = json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]
         self.assertGreater(len(cases), 10)
         for case in cases:
             with self.subTest(case["name"]):

@@ -18,6 +18,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from persona_identity import CONTEXT_TAG_PATTERN, FILE_TAG_PATTERN
 
 
+def _configure_utf8_stdio():
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+if __name__ == "__main__":
+    _configure_utf8_stdio()
+
+
 class TimeZoneDatabaseMissing(RuntimeError):
     """Python has no IANA time zone database, so no zone can be read, UTC included (#32456). macOS and most Linux systems
     have one; Windows has none of its own, only the tzdata package."""
@@ -12019,7 +12030,8 @@ TERMINAL_STREAM = bool(os.environ.get("MOCK_TERMINAL_STREAM"))
 
 def terminal_frames(cols=96, rows=24, ticks=40):
     if os.environ.get("MOCK_TERMINAL_FIXTURE"):  # frames recorded from herdr (apple/PersonaTests/Fixtures/terminal-observe.jsonl)
-        recorded = [json.loads(l) for l in open(os.environ["MOCK_TERMINAL_FIXTURE"]) if l.startswith("{")]
+        with open(os.environ["MOCK_TERMINAL_FIXTURE"], encoding="utf-8") as _f:
+            recorded = [json.loads(l) for l in _f if l.startswith("{")]
         return [{"seq": i + 1, "full": f["full"], "cols": f["width"], "rows": f["height"], "data": f["bytes"]}
                 for i, f in enumerate(recorded)]
     E = "\x1b["
@@ -12172,7 +12184,8 @@ def mock_orca_panes(mid):
 def mock_panes_file(mid):
     """MOCK_PANES_FILE=<json>: the answers of real computers saved locally ({"panes": {id: answer}}), handed out in order to
     the mock's computers. The file stays out of the repository."""
-    answers = list(json.load(open(os.environ["MOCK_PANES_FILE"])).get("panes", {}).values())
+    with open(os.environ["MOCK_PANES_FILE"], encoding="utf-8") as _f:
+        answers = list(json.load(_f).get("panes", {}).values())
     ids = [m["id"] for m in MACHINES]
     i = ids.index(mid) if mid in ids else -1
     a = answers[i] if 0 <= i < len(answers) else {"hosts": []}
@@ -20519,7 +20532,8 @@ def personas():
             if pid == "persona" or pid in RETIRED_LOOK_IDS or pid.startswith(".") or pid in seen or not os.path.isfile(mpath):
                 continue
             seen.add(pid)
-            m = json.load(open(mpath))
+            with open(mpath, encoding="utf-8") as _f:
+                m = json.load(_f)
             tiers = m.get("tiers")
             if not tiers:
                 rev, total = _persona_rev(root, _persona_files(root))
@@ -20578,7 +20592,8 @@ def _ext_looks():
     """id → (manifest, files, extension id, extension name, app_icon_fallback) of MOCK_LOOKS's looks."""
     if not LOOKS_ROOT or not os.path.isfile(os.path.join(LOOKS_ROOT, "persona-extension.json")):
         return {}
-    ext = json.load(open(os.path.join(LOOKS_ROOT, "persona-extension.json")))
+    with open(os.path.join(LOOKS_ROOT, "persona-extension.json"), encoding="utf-8") as _f:
+        ext = json.load(_f)
     out = {}
     for l in ext.get("contributes", {}).get("looks", []):
         if l["id"] in RETIRED_LOOK_IDS or l["id"] in {"persona", "nwverse"}:
@@ -20989,7 +21004,8 @@ def make_uploaded_look(name, image, subtitle="", lid=None, color="auto", states=
             source["states"] = source_states
     if subtitle:
         m["subtitle"] = subtitle
-    json.dump(m, open(os.path.join(root, "persona.json"), "w"), ensure_ascii=False, indent=2)
+    with open(os.path.join(root, "persona.json"), "w", encoding="utf-8") as _f:
+        json.dump(m, _f, ensure_ascii=False, indent=2)
     return lid
 
 
@@ -21090,7 +21106,8 @@ def look_uploads_route(handler, method, p, raw):
             if any(x["id"] == lid for x in personas()):
                 return _look_err(handler, 409, "not_uploaded", "Only avatars made from an uploaded image can be edited here")
             return _look_err(handler, 404, "not_found", "This avatar is no longer on the Persona server")
-        m = json.load(open(mpath))
+        with open(mpath, encoding="utf-8") as _f:
+            m = json.load(_f)
         if (m.get("source") or {}).get("kind") != "upload":
             return _look_err(handler, 409, "not_uploaded", "Only avatars made from an uploaded image can be edited here")
         body = json.loads(raw or b"{}")
@@ -21220,7 +21237,8 @@ def look_uploads_route(handler, method, p, raw):
             m["colors"] = _look_palette(seed)
             source["color"] = {"seed": seed, "auto": True}
         m["source"] = source
-        json.dump(m, open(mpath, "w"), ensure_ascii=False, indent=2)
+        with open(mpath, "w", encoding="utf-8") as _f:
+            json.dump(m, _f, ensure_ascii=False, indent=2)
         _push_live({"type": "personas"})
         looks = looks_list()
         handler.send_json({"look": next(l for l in looks if l["id"] == lid)})
@@ -21339,7 +21357,7 @@ if ASSISTANT_RUN:
 REPLAY = {"left": [], "sid": None, "mid": None}
 if os.environ.get("MOCK_ASSISTANT_REPLAY"):
     _path, _upto = os.environ["MOCK_ASSISTANT_REPLAY"].rsplit(":", 1)
-    with open(_path) as _f:
+    with open(_path, encoding="utf-8") as _f:
         _all = json.load(_f)["items"]
     ITEMS[ASK1] = [x for x in _all if x["seq"] <= int(_upto)]
     REPLAY["left"] = [x for x in _all if x["seq"] > int(_upto)]
@@ -32651,7 +32669,7 @@ def mock_showcase(handler, ui, body):
              "action": {"id": "snapshot-" + name, "push": {"ui": name, "title": name}}}
             for name in names]}]}
     elif ui in names:
-        view = json.loads((root / (ui + ".json")).read_text())
+        view = json.loads((root / (ui + ".json")).read_text(encoding="utf-8"))
     else:
         handler.send_json({"error": "没有这个快照"}, 404)
         return True

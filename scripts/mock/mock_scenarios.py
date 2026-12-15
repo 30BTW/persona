@@ -104,9 +104,13 @@ class Hub:
         """mock_hub.py with `env` on the hub port; returns once it answers. Called with the lock held."""
         # The child gets only the scenario's MOCK_* (none inherited from this process).
         base = {k: v for k, v in os.environ.items() if not k.startswith("MOCK_")}
-        out = open(self.log, "a") if self.log else subprocess.DEVNULL
-        self.child = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "mock_hub.py")],
-                                      env=dict(base, PORT=str(self.port), **env), stdout=out, stderr=out)
+        out = open(self.log, "ab") if self.log else subprocess.DEVNULL
+        try:
+            self.child = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "mock_hub.py")],
+                                          env=dict(base, PORT=str(self.port), **env), stdout=out, stderr=out)
+        finally:
+            if out is not subprocess.DEVNULL:
+                out.close()
         deadline = time.time() + 30  # a big data set (MOCK_BIG) takes seconds to build
         while not self.answers():
             if self.child.poll() is not None:

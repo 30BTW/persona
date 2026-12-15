@@ -59,10 +59,10 @@ class StopTests(unittest.TestCase):
             pid_file = Path(tmp) / "child.pid"
             launcher = subprocess.Popen([sys.executable, "-c", LAUNCHER, str(pid_file)])
             deadline = time.monotonic() + 30
-            while not (pid_file.exists() and pid_file.read_text()):
+            while not (pid_file.exists() and pid_file.read_text(encoding="utf-8")):
                 self.assertLess(time.monotonic(), deadline, "the launcher never started its child")
                 time.sleep(0.05)
-            child = int(pid_file.read_text())
+            child = int(pid_file.read_text(encoding="utf-8"))
             self.addCleanup(lambda: running(child) and subprocess.run(["taskkill", "/F", "/PID", str(child)],
                                                                        capture_output=True, check=False))
             self.assertTrue(running(child))

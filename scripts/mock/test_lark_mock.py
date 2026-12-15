@@ -56,7 +56,7 @@ class MockHub:
         raise RuntimeError("mock hub startup timed out")
 
     def output(self):
-        return Path(self.log.name).read_text(errors="replace")
+        return Path(self.log.name).read_text(encoding="utf-8", errors="replace")
 
     def url(self, path):
         return f"http://127.0.0.1:{self.port}{path}"

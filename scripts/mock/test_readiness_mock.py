@@ -63,7 +63,7 @@ class Hub:
         raise RuntimeError("mock hub startup timed out")
 
     def output(self):
-        return Path(self.log.name).read_text(errors="replace")
+        return Path(self.log.name).read_text(encoding="utf-8", errors="replace")
 
     def stop(self):
         mock_process.stop(self.process)

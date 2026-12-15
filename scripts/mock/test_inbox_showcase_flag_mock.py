@@ -125,7 +125,8 @@ class ShowcaseOnTests(unittest.TestCase):
         self.assertEqual(body, self.items[0])
 
     def test_help_lists_the_switch(self):
-        out = subprocess.run(["python3", "-I", str(HERE / "mock_hub.py"), "--help"], capture_output=True, text=True, timeout=60)
+        out = subprocess.run(["python3", "-I", str(HERE / "mock_hub.py"), "--help"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr[-2000:])
         self.assertIn("MOCK_INBOX_SHOWCASE=1", out.stdout)
 
