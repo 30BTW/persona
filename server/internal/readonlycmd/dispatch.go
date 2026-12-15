@@ -28,6 +28,56 @@ func metadataOnly(words []string) bool {
 	return words[1] == "--version" || words[1] == "--help"
 }
 
+func isReadonlyPersonaTool(name string) bool {
+	switch name {
+	case "report_to_supervisor", "a2a_report", "a2a_get", "expand_event":
+		return true
+	default:
+		return false
+	}
+}
+
+// safeReadonlyPersonaTool allows CLI-form invocations of internal Persona reporting tools that
+// capabilityadapt classifies as InteractionReport(), keeping CLI and MCP read-only rules aligned (#32217).
+func (policy scope) safeReadonlyPersonaTool(args []string, cwd string) bool {
+	if len(args) < 2 || args[0] != "tool" {
+		return false
+	}
+	rest := args[1:]
+	if len(rest) == 2 && (rest[0] == "--schema" || rest[0] == "--example") {
+		return isReadonlyPersonaTool(rest[1])
+	}
+	if !isReadonlyPersonaTool(rest[0]) {
+		return false
+	}
+	toolArgs := rest[1:]
+	switch len(toolArgs) {
+	case 0:
+		return true
+	case 1:
+		arg := toolArgs[0]
+		if arg == "--schema" || arg == "--example" || arg == "-" {
+			return true
+		}
+		if pathArg, ok := strings.CutPrefix(arg, "--json-file="); ok {
+			return pathArg == "-" || policy.readPath(pathArg, cwd, false) && policy.inWorkspace(pathArg, cwd)
+		}
+		if strings.HasPrefix(arg, "-") {
+			return false
+		}
+		var obj map[string]any
+		return json.Unmarshal([]byte(arg), &obj) == nil && obj != nil
+	case 2:
+		if toolArgs[0] != "--json-file" {
+			return false
+		}
+		pathArg := toolArgs[1]
+		return pathArg == "-" || policy.readPath(pathArg, cwd, false) && policy.inWorkspace(pathArg, cwd)
+	default:
+		return false
+	}
+}
+
 // Parse a small common BSD/GNU find grammar. Unknown actions, output files,
 // follow modes and execution predicates never become path operands.
 func (policy scope) safeFind(args []string, cwd string) bool {

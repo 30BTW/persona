@@ -297,3 +297,112 @@ func TestDispatchCustomSpaces(t *testing.T) {
 	}
 	check(a, "cat notes", true)
 }
+
+func TestReadonlyPersonaToolCLI(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	shared := filepath.Join(base, "shared")
+	for _, dir := range []string{root, shared} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "report.json"), []byte(`{"kind":"done","text":"ok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "outside.json"), []byte(`{"kind":"done","text":"out"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, ".env"), filepath.Join(root, "hidden.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(shared, "outside.json"), filepath.Join(root, "escape.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(cmd string, want bool) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if got := SafeForDispatch(raw, root); got != want {
+			t.Errorf("SafeForDispatch(%q) = %v, want %v", cmd, got, want)
+		}
+		if got := Safe(raw, root); got != want {
+			t.Errorf("Safe(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+
+	for _, cmd := range []string{
+		`personad tool report_to_supervisor '{"kind":"done","text":"Audit complete"}'`,
+		`personad tool report_to_supervisor "{\"kind\":\"progress\",\"text\":\"Checking logs\"}"`,
+		`personad tool report_to_supervisor -`,
+		`echo '{"kind":"done","text":"Audit complete"}' | personad tool report_to_supervisor -`,
+		`printf '%s' '{"kind":"done","text":"Audit complete"}' | personad tool report_to_supervisor -`,
+		`personad tool report_to_supervisor --schema`,
+		`personad tool --schema report_to_supervisor`,
+		`personad tool report_to_supervisor --example`,
+		`personad tool --example report_to_supervisor`,
+		`personad tool report_to_supervisor`,
+		`personad tool report_to_supervisor --json-file -`,
+		`personad tool report_to_supervisor --json-file=-`,
+		`personad tool report_to_supervisor --json-file report.json`,
+		`personad tool report_to_supervisor --json-file=report.json`,
+		`personad tool a2a_report '{"text":"summary"}'`,
+		`personad tool a2a_get '{"id":"msg_1"}'`,
+		`personad tool expand_event '{"id":"ev_1"}'`,
+		`personad tool report_to_supervisor '{"kind":"done","text":"ok"}' 2>/dev/null`,
+	} {
+		check(cmd, true)
+	}
+
+	for _, cmd := range []string{
+		`personad`,
+		`personad node`,
+		`personad manager`,
+		`personad mcp`,
+		`personad tool`,
+		`personad tool task_plan '{"tasks":[]}'`,
+		`personad tool agent_start '{"prompt":"edit"}'`,
+		`personad tool agent_send '{"text":"edit"}'`,
+		`personad tool todo_decision_add '{"choice":"approve"}'`,
+		`personad tool mail_send '{"to":"a@example.com"}'`,
+		`personad tool secret_store --from-file -`,
+		`personad tool --cli telegram send hi`,
+		`personad tool --schema task_plan`,
+		`personad tool --example agent_start`,
+		`/tmp/personad tool report_to_supervisor '{"kind":"done","text":"ok"}'`,
+		`./personad tool report_to_supervisor '{"kind":"done","text":"ok"}'`,
+		`PATH=/tmp personad tool report_to_supervisor '{"kind":"done","text":"ok"}'`,
+		`env personad tool report_to_supervisor '{"kind":"done","text":"ok"}'`,
+		`personad tool report_to_supervisor "$(cat .env)"`,
+		`personad tool report_to_supervisor "$PAYLOAD"`,
+		`personad tool report_to_supervisor '{"kind":"done","text":"ok"}' > out.txt`,
+		`personad tool report_to_supervisor - < /etc/passwd`,
+		`personad tool report_to_supervisor '{"kind":"done","text":"ok"}' ; touch pwned`,
+		`personad tool report_to_supervisor --json-file /etc/passwd`,
+		`personad tool report_to_supervisor --json-file .env`,
+		`personad tool report_to_supervisor --json-file ../shared/outside.json`,
+		`personad tool report_to_supervisor --json-file=~/.ssh/id_rsa`,
+		`personad tool report_to_supervisor 'not-json'`,
+		`personad tool report_to_supervisor '[]'`,
+		`personad tool report_to_supervisor 'null'`,
+		`personad tool report_to_supervisor --tag work '{"kind":"done"}'`,
+		`personad tool report_to_supervisor '{"kind":"done"}' extra`,
+		`personad tool report_to_supervisor --json-file`,
+	} {
+		check(cmd, false)
+	}
+
+	// Symlinks to credentials or outside workspace must fail SafeForDispatch even when named *.json inside workspace.
+	for _, cmd := range []string{
+		`personad tool report_to_supervisor --json-file hidden.json`,
+		`personad tool report_to_supervisor --json-file escape.json`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if SafeForDispatch(raw, root) {
+			t.Errorf("SafeForDispatch(%q) = true, want false for symlink escape", cmd)
+		}
+	}
+}

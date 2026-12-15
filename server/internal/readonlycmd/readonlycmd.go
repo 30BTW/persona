@@ -148,6 +148,8 @@ func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
 		return policy.safeReadonlyGit(words[1:], cwd)
 	case "gh":
 		return safeReadonlyGH(words[1:])
+	case "personad":
+		return policy.safeReadonlyPersonaTool(words[1:], cwd)
 	case "rg":
 		return policy.safeReadonlySearch(words[1:], cwd, true)
 	case "grep", "egrep", "fgrep":

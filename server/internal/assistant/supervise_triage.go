@@ -16,11 +16,10 @@ import (
 )
 
 const (
-	supervisionWake  = "wake"
-	supervisionDefer = "defer"
+	supervisionWake             = "wake"
+	supervisionDefer            = "defer"
+	supervisionTriageSettingKey = "assistant.supervision_triage"
 )
-
-const supervisionTriageSettingKey = "assistant.supervision_triage"
 
 func (v Settings) supervisionTriageOn() bool {
 	return v.SupervisionTriage != nil && *v.SupervisionTriage
@@ -37,13 +36,14 @@ type supervisionDecisionStore interface {
 	SupervisionBriefed(context.Context, []string, time.Time) error
 }
 
-// Eligibility is an allowlist. Owner decisions, explicit outcomes and active PR
-// conflicts take their ordinary delivery path, even when mixed with routine news.
+// Eligibility is an allowlist. Owner decisions, return-of-control stops and active PR conflicts take the direct path.
 func supervisionTriageEligible(g superviseSignal) bool {
 	switch g.Kind {
 	case sigIdle:
 		return !g.Handoff && !g.supervisorFollowUp()
-	case sigStalled, sigNoProgress, sigEstimateDue, sigOverdue, sigOrphaned, sigUnjudged, sigDraftPR, sigStaleTodo:
+	case sigUnjudged:
+		return g.JudgeDown
+	case sigStalled, sigNoProgress, sigEstimateDue, sigOverdue, sigOrphaned, sigDraftPR, sigStaleTodo:
 		return true
 	case sigPREvent:
 		return g.Report != prEventKindConflict

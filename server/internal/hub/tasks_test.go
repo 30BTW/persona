@@ -205,7 +205,7 @@ func TestTaskPlanReadOnlyStartsAtOnce(t *testing.T) {
 		t.Fatalf("todo = %+v", todo)
 	}
 	starts, _ := tn.calls()
-	wantPrompt := "iPad 横屏时登录页崩溃，修好并补测试\n\n本任务只读：不改项目文件、不提交、不对外写入"
+	wantPrompt := "iPad 横屏时登录页崩溃，修好并补测试\n\n本任务只读：不改项目文件、不提交、不对外写入；向监督者做内部汇报（report_to_supervisor）是允许的，不算对外写入。"
 	if prompt, _ := starts[0]["prompt"].(string); len(starts) != 1 ||
 		!strings.HasPrefix(prompt, wantPrompt+"\n\nPersona task handoffs:") ||
 		!strings.Contains(prompt, "file: <这台电脑上的绝对路径>") ||

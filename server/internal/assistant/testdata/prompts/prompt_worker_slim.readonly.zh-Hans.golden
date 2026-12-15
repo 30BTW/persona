@@ -2,7 +2,7 @@ Investigate the example.
 
 1. Explain the regression.
 
-本任务只读：不改项目文件、不提交、不对外写入
+本任务只读：不改项目文件、不提交、不对外写入；向监督者做内部汇报（report_to_supervisor）是允许的，不算对外写入。
 
 验收条件
 - Include the test result.

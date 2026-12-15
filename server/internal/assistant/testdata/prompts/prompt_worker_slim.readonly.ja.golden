@@ -2,7 +2,7 @@ Investigate the example.
 
 1. Explain the regression.
 
-このタスクは読み取り専用です。プロジェクトのファイル変更、コミット、外部システムへの書き込みは禁止です。
+このタスクは読み取り専用です。プロジェクトのファイル変更、コミット、外部システムへの書き込みは禁止です。監督者への内部報告（report_to_supervisor）は許可されており、外部書き込みには該当しません。
 
 受け入れ条件
 - Include the test result.
