@@ -902,6 +902,20 @@ Nothing, when the app is created in one authorization ("Pairing and permissions"
 3. Events and callbacks: select **Receive events through a long connection** as the subscription method; subscribe to **Receive message v2.0** (`im.message.receive_v1`), optionally **Bot menu** (`application.bot.menu_v6`, "The menu"), **User enters a chat with the bot** (`im.chat.access_event.bot_p2p_chat_entered_v1`, client v7.18 or newer) and **Message recalled** (`im.message.recalled_v1`: if the owner recalls a message before it is sent into the chat, it isn't sent, #4880; if already accepted and being answered, a turn answering only that message stops like /stop, changes its progress card to ‘Recalled, this turn stopped’, and sends no answer; if merged with other messages, only the recalled message is removed; already completed answers remain unchanged, #5248); for online meetings, subscribe to **Bot invited to meeting** (`vc.bot.meeting_invited_v1`) and **Bot meeting ended** (`vc.bot.meeting_ended_v1`); subscribe to **Card interaction callback** (`card.action.trigger`). The auto-configure sets the mode and subscribes the listed events and callback, retaining the legacy first-chat subscription (`p2p_chat_create`) as well. The schema-2.0 entered-chat event triggers the pairing hint while the bot is unpaired; the legacy event is a separate schema-1.0 notification, not an alias for it.
 4. Publish a version (enterprises usually require admin review; a version already under review counts as done), then enter the App ID / App Secret in the App, enable it and pair.
 
+## Answering from document comments
+
+In a Feishu document, the paired owner can mention the Persona bot in a comment and ask a question about the document.
+The bot replies as itself in the same comment thread. Each thread keeps its own conversation, separate from the owner's
+chats. The turn receives the triggering comment, its quoted text, and an excerpt of the document when accessible to the
+bot. The turn cannot use the owner's tools or follow links to look up other documents.
+
+To enable this for an existing bot, open its app in the Feishu Open Platform, add the tenant permissions
+`docs:document.comment:read`, `docs:document.comment:create`, and `docs:document.content:read`, and subscribe to
+`drive.notice.comment_add_v1` through the long connection. Publish the app version and give the bot access to the
+document. The bot's regular setup does not request these document permissions or subscribe to this event. Remove the
+subscription to turn it off. This works on the official Feishu/Lark connection for new-style documents (`docx`) and
+does not process comments written by unpaired users.
+
 ## Not implemented yet / limitations
 
 - Recall: a message recalled while queued at the hub or before it enters its conversation is not sent. After acceptance, a turn answering only that message stops; a merged turn removes only the recalled message, and completed answers remain unchanged. The bot can't obtain the new content of an edited message (the Open Platform provides no edit event to bots).
