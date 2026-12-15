@@ -1,3 +1,4 @@
+import type { EntryPreferences } from "./entry-preferences.js";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, posix } from "node:path";
 import type { BrowserWindow, ContextMenuParams, MenuItemConstructorOptions } from "electron";
@@ -65,17 +66,19 @@ export function installFileMenu(
   currentHub: () => HubAddress | undefined,
   strings: DesktopStrings,
   { Menu, shell, dialog }: Native,
+  entries: EntryPreferences,
   isLocal = localFile,
 ): void {
   const contents = window.webContents;
   contents.on("context-menu", (event, params) => {
+    if (!entries.enabled("fileMenu")) return;
     const hub = currentHub();
     const frame = params.frame;
     if (!hub || !frame || frame !== contents.mainFrame || !inHub(hub, params.pageURL) || contents.getURL() !== params.pageURL) return;
     const target = fileMenuTarget(hub, params);
     if (!target) return;
     event.preventDefault();
-    const current = () => !window.isDestroyed() && !contents.isDestroyed() && currentHub() === hub &&
+    const current = () => entries.enabled("fileMenu") && !window.isDestroyed() && !contents.isDestroyed() && currentHub() === hub &&
       contents.mainFrame === frame && contents.getURL() === params.pageURL;
     const failed = () => {
       if (current()) void dialog.showMessageBox(window, { type: "error", message: strings.file_open_failed!, detail: basename(target.path) });

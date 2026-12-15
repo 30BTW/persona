@@ -1,14 +1,17 @@
+import type { EntryPreferences } from "./entry-preferences.js";
 import type { MenuItemConstructorOptions } from "electron";
 import type { DesktopStrings } from "./strings.js";
 
-/** The macOS menu keeps Electron's default roles and adds Persona's View action. */
+/** The macOS menu keeps Electron's default roles even when no shortcuts are enabled. */
 export function appMenuTemplate(
   platform: NodeJS.Platform,
   appName: string,
   strings: DesktopStrings,
-  actions?: { readonly locateInSidebar?: () => void },
+  entries: EntryPreferences,
+  actions: { readonly locateInSidebar: () => void },
 ): MenuItemConstructorOptions[] | null {
   if (platform !== "darwin") return null;
+  const showLocate = entries.enabled("locateInSidebar");
   return [
     {
       label: appName, role: "appMenu", type: "submenu", submenu: [
@@ -68,8 +71,8 @@ export function appMenuTemplate(
         { role: "zoomOut", type: "normal" },
         { type: "separator" },
         { role: "togglefullscreen", type: "normal" },
-        { type: "separator" },
-        { label: strings.view_locate_in_sidebar ?? "Locate Current Conversation in Sidebar", type: "normal", click: () => actions?.locateInSidebar?.() },
+        { type: "separator", visible: showLocate },
+        { label: strings.view_locate_in_sidebar ?? "Locate Current Conversation in Sidebar", type: "normal", visible: showLocate, click: actions.locateInSidebar },
       ],
     },
     {

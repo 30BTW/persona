@@ -1,6 +1,5 @@
 import type { MenuItemConstructorOptions } from "electron";
-import type { DesktopLiveAction } from "../../spec/desktop-bridge.js";
-import type { LiveMenuItem } from "./live.js";
+import type { LiveMenuItem, TrayLiveAction } from "./live.js";
 import type { UpdateAction, UpdateMenuItem } from "./update-state.js";
 
 export interface TrayLabels {
@@ -14,7 +13,7 @@ export function trayTemplate(labels: TrayLabels, update: readonly UpdateMenuItem
   readonly open: () => void;
   readonly quit: () => void;
   readonly update: (action: UpdateAction) => void;
-  readonly live?: ((action: DesktopLiveAction) => void) | undefined;
+  readonly live?: ((action: TrayLiveAction) => void) | undefined;
 }, live: readonly LiveMenuItem[] = []): MenuItemConstructorOptions[] {
   // A status line has no action and is shown disabled, so it reads as text rather than as a dead button.
   const section = <A>(items: readonly { label: string; action?: A }[], act: ((action: A) => void) | undefined): MenuItemConstructorOptions[] =>

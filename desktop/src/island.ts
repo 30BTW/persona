@@ -1,3 +1,4 @@
+import type { EntryPreferences } from "./entry-preferences.js";
 import { join } from "node:path";
 import { BrowserWindow, ipcMain, net, protocol, screen } from "electron";
 import { notificationRoute } from "./contract.cjs";
@@ -71,9 +72,10 @@ export class NotchIsland {
 
   status(): IslandStatus { return { supported: this.supported, enabled: Boolean(this.window && !this.window.isDestroyed()) }; }
 
-  setEnabled(on: boolean): IslandStatus {
-    if (on && this.supported) this.create();
-    else this.destroy();
+  // Apply the same choice at startup and after a successful Settings write.
+  applyPreference(entries: EntryPreferences): IslandStatus {
+    if (entries.enabled("island") && this.supported) this.create();
+    else if (this.window) this.destroy();
     return this.status();
   }
 

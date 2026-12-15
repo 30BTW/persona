@@ -31,6 +31,7 @@ import { PageRoutes } from "./page-routes.js";
 import { installSetupIPC, installSetupProtocol } from "./setup-ipc.js";
 import type { ConnectResponse } from "./setup-ipc.js";
 import { SETUP_SCHEME, SETUP_URL } from "./setup-page.js";
+import { EntryPreferences, type SavedEntries } from "./entry-preferences.js";
 import { JSONStore } from "./store.js";
 import { restoreWindow, DEFAULT_WINDOW } from "./window-state.js";
 import { WindowZoom } from "./window-zoom.js";
@@ -63,7 +64,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow: BrowserWindow | undefined;
-let fileMenuStrings: DesktopStrings;
+let desktopStrings: DesktopStrings;
+let entries: EntryPreferences;
 let hub: HubAddress | undefined;
 let hubRoute: SavedHubRoute | undefined;
 let routeController: HubRouteController | undefined;
@@ -98,6 +100,8 @@ function liveAction(action: DesktopLiveAction): void {
   const window = mainWindow;
   if (!window || window.isDestroyed()) return;
   if (action === "call" || action === "start-meeting") {
+    // An open native menu can outlive the offer or the user's choice.
+    if (!liveLabels || !liveMenu(live.get(), liveLabels, entries).some(item => item.action === action)) return;
     window.show();
     window.focus();
   }
@@ -177,8 +181,14 @@ async function applySessionPin(window: BrowserWindow, owner: HubAddress): Promis
   windowPins.set(window, sessionPinKey(pin));
   await ses.closeAllConnections();
 }
+
+function drawAppMenu(): void {
+  const applicationMenu = appMenuTemplate(process.platform, app.name, desktopStrings, entries, { locateInSidebar });
+  if (applicationMenu) Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu));
+}
+
 function locateInSidebar() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!entries.enabled("locateInSidebar") || !mainWindow || mainWindow.isDestroyed()) return;
   if (!mainWindow.isVisible()) mainWindow.show();
   mainWindow.focus();
   mainWindow.webContents.send("desktop:locate-in-sidebar");
@@ -555,7 +565,7 @@ async function showMain(): Promise<BrowserWindow | undefined> {
   const admin = new AdminWindow(() => createAdminWindow(owner));
   secureHubWindow(current, url => { admin.open(url); });
   if (process.platform === "darwin") {
-    installFileMenu(current, () => mainWindow === current ? hub : undefined, fileMenuStrings, { Menu, shell, dialog });
+    installFileMenu(current, () => mainWindow === current ? hub : undefined, desktopStrings, { Menu, shell, dialog }, entries);
   }
   // Tier 1 native HTML sandbox (ADR-2): frame-level navigation + webRequest blocking and non-persistent detached views.
   const htmlSandbox = new HtmlSandboxController(current, {
@@ -601,9 +611,8 @@ async function showMain(): Promise<BrowserWindow | undefined> {
     island: {
       status: () => island.status(),
       set: async enabled => {
-        // Saved first: a choice that can't be kept changes nothing, so the island and the switch saying why agree.
-        await store().update({ island: enabled && island.supported });
-        return island.setEnabled(enabled);
+        await entries.setIsland(enabled);
+        return island.applyPreference(entries);
       },
       state: value => island.setState(value, page),
     },
@@ -683,7 +692,8 @@ async function showMain(): Promise<BrowserWindow | undefined> {
 }
 
 async function showSetup(): Promise<void> {
-  if (quitting) return;
+  // A second instance can queue a link during startup. Let startup open the window once its preferences are ready.
+  if (quitting || !entries) return;
   const isSettings = Boolean(mainWindow && !mainWindow.isDestroyed());
   if (!isSettings) setBadge(undefined, 0);
   if (setupWindow && !setupWindow.isDestroyed()) { setupWindow.show(); setupWindow.focus(); return; }
@@ -771,6 +781,12 @@ async function showSetup(): Promise<void> {
     }
   });
   const removeIPC = installSetupIPC(setup, {
+    entries,
+    shortcutChanged: surface => {
+      if (surface === "view") drawAppMenu();
+      if (surface === "tray") drawLive(live.get());
+      // The file menu reads the current choice on each right-click.
+    },
     hub: () => configuredHubAddress(),
     hasMainWindow: () => Boolean(mainWindow && !mainWindow.isDestroyed()),
     connectionFailed: () => connectionFailed,
@@ -981,7 +997,7 @@ else {
     powerMonitor.on("resume", publishPresence);
     presenceTimer = setInterval(publishPresence, 30_000);
     const strings = await loadStrings(join(import.meta.dirname, "locales"), desktopLocale(app.getLocale()));
-    fileMenuStrings = strings;
+    desktopStrings = strings;
     liveLabels = {
       call: strings.tray_call ?? "Call Persona", startMeeting: strings.tray_start_meeting ?? "Start Meeting",
       onCall: strings.tray_on_call ?? "On a call with {name}", mute: strings.tray_mute ?? "Mute", unmute: strings.tray_unmute ?? "Unmute",
@@ -996,13 +1012,6 @@ else {
       call: strings.quit_live_call ?? "A call is on. Quit Persona anyway?", recording: strings.quit_live_recording ?? "A meeting is being recorded. Quit Persona anyway?",
       detail: strings.quit_live_detail ?? "Quitting ends it.", quit: strings.quit_live_quit ?? "Quit", cancel: strings.quit_live_cancel ?? "Cancel",
     };
-    const applicationMenu = appMenuTemplate(process.platform, app.name, strings, { locateInSidebar });
-    if (applicationMenu) {
-      Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu));
-      app.setAboutPanelOptions({ applicationName: "Persona" });
-    } else {
-      windowZoom.connectMenu(Menu.getApplicationMenu());
-    }
     // The first check starts here, before any window loads; its state is kept until the tray exists to show it.
     let tray: DesktopTray | undefined;
     let updateItems: readonly UpdateMenuItem[] = [];
@@ -1011,7 +1020,14 @@ else {
       prepareQuit: () => { quitting = true; },
       mayQuit,
     });
-    const saved = await store().read<{ hub?: string; hubRoute?: unknown; island?: boolean; pins?: Record<string, string>; zoomFactor?: unknown }>();
+    const saved = await store().read<SavedEntries & { hub?: string; hubRoute?: unknown; pins?: Record<string, string>; zoomFactor?: unknown }>();
+    entries = new EntryPreferences(process.platform, store(), saved);
+    drawAppMenu();
+    if (process.platform === "darwin") {
+      app.setAboutPanelOptions({ applicationName: "Persona" });
+    } else {
+      windowZoom.connectMenu(Menu.getApplicationMenu());
+    }
     windowZoom.restore(saved?.zoomFactor);
     if (saved?.pins && typeof saved.pins === "object" && !Array.isArray(saved.pins)) {
       for (const [origin, fp] of Object.entries(saved.pins)) {
@@ -1029,7 +1045,7 @@ else {
     if (hub && hubRoute) {
       hub = await pickSavedRoute(hubRoute) ?? hub;
     }
-    if (saved?.island === true) island.setEnabled(true);
+    island.applyPreference(entries);
     for (const scheme of ["persona", "jarvis"]) {
       if (!app.isDefaultProtocolClient(scheme)) app.setAsDefaultProtocolClient(scheme);
     }
@@ -1046,7 +1062,7 @@ else {
     }, liveAction);
     tray.setUpdate(updateItems);
     const shownTray = tray;
-    drawLive = next => shownTray.setLive(liveLabels ? liveMenu(next, liveLabels) : []);
+    drawLive = next => shownTray.setLive(liveLabels ? liveMenu(next, liveLabels, entries) : []);
     drawLive(live.get());
   }).catch(error => {
     if (quitting) return;
