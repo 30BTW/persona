@@ -212,39 +212,76 @@ object PersonaModelPanel {
         val s = chat.session
         val speed = if (s != null) SessionSpeed.current(s)
             else chat.pageSpeed?.takeIf { chat.startSpeedSupported }?.let(SessionSpeed::speedId)?.takeIf(String::isNotEmpty)
+        val isAgyLauncher: (String, String?) -> Boolean = { provider, runtime ->
+            runtime.equals("agy", ignoreCase = true) ||
+                canonicalLauncher(provider).equals("agy", ignoreCase = true) ||
+                info?.launchers?.firstOrNull { canonicalLauncher(it.name) == canonicalLauncher(provider) }?.let(::engineOf) == "agy"
+        }
         val sessionEffort = ModelPanel.normalizeEffort(s?.effort)
         pick(chat)?.takeUnless { s != null && pickNeedsSwitch(chat, it, info) }?.let {
+            val isAgyPick = s?.agent == "agy" || isAgyLauncher(it.launcher, it.runtime)
+            val pickModel = it.model?.takeIf(String::isNotEmpty)
+            val pickEffort = ModelPanel.normalizeEffort(it.effort)
+            val resolvedVariant = if (isAgyPick) ModelVariantGroups.resolveAgyEffortVariant(pickModel, pickEffort) else null
+            val misaligned = resolvedVariant != null && pickModel != null && !resolvedVariant.equals(pickModel.trim(), ignoreCase = true)
+            val effectiveModel = if (misaligned) resolvedVariant else pickModel
+            val variantParts = if (isAgyPick) ModelVariantGroups.splitAgyEffortVariant(effectiveModel) else null
+            val effectiveEffort = when {
+                misaligned -> null
+                pickEffort != null -> if (variantParts != null && pickEffort.equals(variantParts.effort, ignoreCase = true)) null else pickEffort
+                variantParts != null -> null
+                else -> sessionEffort
+            }
             return Setup(
                 it.launcher,
-                it.model?.takeIf(String::isNotEmpty),
-                ModelPanel.normalizeEffort(it.effort) ?: sessionEffort,
+                effectiveModel,
+                effectiveEffort,
                 Source.Pick,
                 speed = speed,
             )
         }
         if (s != null && (pick(chat) != null || mainChatAgentMismatch(chat, info))) {
-            return Setup(s.launcher.orEmpty(), sessionRequestedOrModel(s), sessionEffort, Source.Own, speed = speed)
+            val provider = s.launcher.orEmpty()
+            val model = sessionRequestedOrModel(s)
+            val isAgy = s.agent == "agy" || isAgyLauncher(provider, null)
+            val effectiveEffort = if (isAgy && ModelVariantGroups.splitAgyEffortVariant(model) != null) null else sessionEffort
+            return Setup(provider, model, effectiveEffort, Source.Own, speed = speed)
         }
         val def = info?.default
         val defEffort = ModelPanel.normalizeEffort(def?.effort)
         if (s == null || chat.followsDefault) {
             val provider = def?.provider?.takeIf(String::isNotEmpty) ?: chat.config?.takeIf(String::isNotEmpty) ?: s?.launcher?.takeIf(String::isNotEmpty) ?: "claude"
-            val model = def?.model?.takeIf(String::isNotEmpty)
+            val rawModel = def?.model?.takeIf(String::isNotEmpty)
                 ?: s?.takeIf { it.launcher == provider }?.let(::sessionRequestedOrModel)
+            val isAgy = isAgyLauncher(provider, null) || (s?.agent == "agy" && s.launcher == provider)
+            val resolvedVariant = if (isAgy) ModelVariantGroups.resolveAgyEffortVariant(rawModel, defEffort) else null
+            val misaligned = resolvedVariant != null && rawModel != null && !resolvedVariant.equals(rawModel.trim(), ignoreCase = true)
+            val model = if (misaligned) resolvedVariant else rawModel
+            val variantParts = if (isAgy) ModelVariantGroups.splitAgyEffortVariant(model) else null
+            val rawEffort = if (chat.isMain) defEffort ?: sessionEffort else sessionEffort ?: defEffort
+            val effort = when {
+                misaligned -> null
+                variantParts != null -> null
+                else -> rawEffort
+            }
             return Setup(
                 provider,
                 model,
-                if (chat.isMain) defEffort ?: sessionEffort else sessionEffort ?: defEffort,
+                effort,
                 Source.Default,
                 speed = speed,
             )
         }
         // a launcher the list no longer offers is not what the next message runs on: the hub moves the chat to the assistant's
         val own = s.launcher?.takeIf { l -> l.isNotEmpty() && (info == null || info.launchers.any { it.name == l }) }
+        val provider = own ?: chat.config?.takeIf(String::isNotEmpty) ?: "claude"
+        val model = if (own != null) sessionRequestedOrModel(s) else null
+        val isAgy = s.agent == "agy" || isAgyLauncher(provider, null)
+        val effectiveEffort = if (isAgy && ModelVariantGroups.splitAgyEffortVariant(model) != null) null else sessionEffort
         return Setup(
-            own ?: chat.config?.takeIf(String::isNotEmpty) ?: "claude",
-            if (own != null) sessionRequestedOrModel(s) else null,
-            sessionEffort,
+            provider,
+            model,
+            effectiveEffort,
             Source.Own,
             speed = speed,
         )
@@ -270,7 +307,11 @@ object PersonaModelPanel {
             description = m.description?.takeIf(String::isNotBlank),
             resolved = m.resolved?.takeIf(String::isNotBlank),
             aliases = m.aliases,
-            efforts = m.selectableEfforts.ifEmpty { if (m.custom && engine == "claude") AgentModelPanel.CLAUDE_EFFORTS else emptyList() },
+            efforts = if (engine == "agy" && ModelVariantGroups.effortVariantBase(m.id, m.defaultEffort) != null) {
+                emptyList()
+            } else {
+                m.selectableEfforts.ifEmpty { if (m.custom && engine == "claude") AgentModelPanel.CLAUDE_EFFORTS else emptyList() }
+            },
             defaultEffort = m.defaultEffort?.takeIf(String::isNotBlank),
             speeds = if (starting && engine == "codex") SessionSpeed.startOptions(m.serviceTiers) else emptyList(),
             custom = m.custom,
@@ -367,8 +408,9 @@ object PersonaModelPanel {
             }
             else -> setup.speed
         }
+        val currentEffort = ModelVariantGroups.effortOfModel(row, setup.model) ?: setup.effort
         val state = PanelState(
-            current = model?.takeIf(String::isNotEmpty)?.let { PanelConfig(setup.provider, it, setup.effort, speed = speed).clean() },
+            current = model?.takeIf(String::isNotEmpty)?.let { PanelConfig(setup.provider, it, currentEffort, speed = speed).clean() },
             recommended = if (currentOwn != null && currentOwn.unavailable == null) listOf(setup.provider) else emptyList(),
             starting = starting,
         )
@@ -380,10 +422,36 @@ object PersonaModelPanel {
      * effort when the setup has one. null: nothing to keep (an id the hub would refuse, or the setup the chat runs now).
      */
     fun pickOf(config: PanelConfig, list: LauncherModels?, current: PanelConfig?): ModelPick? {
-        val row = list?.models?.firstOrNull { it.id == config.model }
-        if (row == null && ModelPanel.typedModelId(config.model) == null) return null
-        if (current != null && current.provider == config.provider && current.model == config.model && current.effort.orEmpty() == config.effort.orEmpty()) return null
-        return ModelPick(config.provider, config.model.takeUnless { row?.isDefault == true }, config.effort?.takeIf(String::isNotEmpty))
+        val models = list?.models.orEmpty()
+        val normalizedEffort = ModelPanel.normalizeEffort(config.effort)
+        val isAgy = list?.agent.equals("agy", ignoreCase = true) || canonicalLauncher(config.provider).equals("agy", ignoreCase = true)
+        val resolvedVariant = if (isAgy && normalizedEffort != null) {
+            ModelVariantGroups.resolveAgyEffortVariant(config.model, normalizedEffort)
+        } else null
+        val targetModel = if (resolvedVariant != null && (models.isEmpty() || models.any { it.id.equals(resolvedVariant, ignoreCase = true) })) {
+            resolvedVariant
+        } else {
+            config.model
+        }
+        val row = models.firstOrNull { it.id.equals(targetModel, ignoreCase = true) }
+        val targetEffort = when {
+            resolvedVariant != null && targetModel == resolvedVariant -> null
+            row != null && normalizedEffort != null &&
+                ModelVariantGroups.effortVariantBase(row.id, row.defaultEffort) != null &&
+                normalizedEffort.equals(row.defaultEffort, ignoreCase = true) -> null
+            else -> normalizedEffort
+        }
+        if (row == null && ModelPanel.typedModelId(targetModel) == null) return null
+        val canonicalModel = row?.id ?: targetModel
+        if (current != null && current.provider == config.provider &&
+            current.model == canonicalModel &&
+            ModelPanel.normalizeEffort(current.effort).orEmpty() == targetEffort.orEmpty()
+        ) return null
+        return ModelPick(
+            config.provider,
+            canonicalModel.takeUnless { row?.isDefault == true },
+            targetEffort?.takeIf(String::isNotEmpty),
+        )
     }
 
     /**
@@ -398,23 +466,38 @@ object PersonaModelPanel {
         val models = own.list?.models.orEmpty()
         val row = AgentModelPanel.currentModelRow(models, activeModel)
             ?: if (id != activeModel) AgentModelPanel.currentModelRow(models, id) else null
+        val engine = launcher?.let(::engineOf) ?: own.list?.agent?.takeIf(String::isNotEmpty)?.let(::canonicalEngine)
+            ?: chat.session?.let(AgentModelPanel::engine) ?: "claude"
         val runs = if (activeModel == null && row?.id == AgentModelPanel.LAUNCHER_DEFAULT_MODEL_ID) {
             AgentModelPanel.defaultRunsName(own.list, fixed = id).takeIf(String::isNotEmpty)
         } else null
-        val model = runs
-            ?: row?.label
-            ?: id?.takeIf(String::isNotEmpty)?.let(AgentModelPanel::modelLabel)
-            ?: if (activeModel == null && chat.session?.requestedModel == "" && !chat.session.model.isNullOrEmpty()) {
-                AgentModelPanel.modelLabel(chat.session.model!!)
-            } else null
-        val engine = launcher?.let(::engineOf) ?: chat.session?.let(AgentModelPanel::engine) ?: "claude"
+        val (rawModel, variantEffort) = when {
+            runs != null -> runs to null
+            row != null -> ModelVariantGroups.pillModel(row, activeModel, id)
+            id != null && id.isNotEmpty() -> {
+                val agyParts = if (engine == "agy") ModelVariantGroups.splitAgyEffortVariant(id) else null
+                if (agyParts != null) {
+                    AgentModelPanel.modelLabel(agyParts.base + agyParts.window) to agyParts.effort
+                } else {
+                    AgentModelPanel.modelLabel(id) to null
+                }
+            }
+            activeModel == null && chat.session?.requestedModel == "" && !chat.session.model.isNullOrEmpty() -> {
+                AgentModelPanel.modelLabel(chat.session.model!!) to null
+            }
+            else -> null to null
+        }
+        val explicitEffort = ModelPanel.normalizeEffort(setup.effort)
+            ?.takeUnless { ModelVariantGroups.effortOfModel(row, activeModel) != null }
+        val effort = explicitEffort ?: variantEffort
+        val model = ModelVariantGroups.pillDisplayName(rawModel, effort, engine)
         val speed = when {
             chat.session != null -> SessionSpeed.badge(chat.session)
             chat.startSpeedSupported -> startServiceTier(row, setup.speed)?.let(SessionSpeed::speedId)
             else -> null
         }
         return PillView(
-            PillSetup(engine, launcher?.title ?: setup.provider, model, ModelPanel.normalizeEffort(setup.effort), speed = speed),
+            PillSetup(engine, launcher?.title ?: setup.provider, model, effort, speed = speed),
             loading = !own.read && own.loading && model == null,
             failed = !own.read && own.error != null && model == null,
         )

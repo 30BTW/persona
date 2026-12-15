@@ -28,6 +28,7 @@ import persona.core.contracts.generated.ModelSwitchSourceGroup
 import persona.core.contracts.generated.ModelSwitchSourceHealth
 import persona.core.contracts.generated.ModelSwitchTargetKind
 import persona.core.designsystem.*
+import persona.core.domain.models.ModelVariantGroups
 
 /**
  * The entry on Model configuration: one row under the defaults, and after a switch what it did with Undo. A failed
@@ -156,25 +157,39 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
                         Modifier.padding(top = Tokens.Space.s).testTag("switch-all-balanced-hint"))
                 }
             }
-            if (!state.isBalanced) state.source?.let { source ->
+            if (!state.isBalanced) state.source?.let { _ ->
                 item("model-header") { JSectionHeader(stringResource(R.string.settings_switch_all_model)) }
-                val models = listOf("" to sourceDefault) +
-                    source.models.map { it.id.raw to (it.name ?: it.id.raw) }
-                models.forEachIndexed { index, (id, name) ->
-                    item("model-$id") {
-                        JGroupItem(GroupPosition.of(index, models.size)) {
-                            JRow(name, chevron = false,
-                                trailing = { JRadio(id == choice.model, null) }, onClick = { model.pickModel(id) })
+                val folded = state.foldedModels
+                val totalModels = 1 + folded.size
+                item("model-") {
+                    JGroupItem(GroupPosition.of(0, totalModels)) {
+                        JRow(sourceDefault, chevron = false,
+                            trailing = { JRadio(choice.model.isEmpty(), null) }, onClick = { model.pickModel("") })
+                    }
+                }
+                folded.forEachIndexed { index, entry ->
+                    val keyId = entry.baseId ?: entry.id
+                    val checked = entry.matchesModel(choice.model)
+                    item("model-$keyId") {
+                        JGroupItem(GroupPosition.of(index + 1, totalModels)) {
+                            JRow(entry.name, chevron = false,
+                                trailing = { JRadio(checked, null) }, onClick = { if (!checked) model.pickModel(entry.baseId ?: entry.id) })
                         }
                     }
                 }
-                val efforts = listOf("" to keepEffort) + state.efforts.map { it to it }
+                val selectedEffort = state.selectedEffort
+                val foldedEffort = state.selectedFoldedModel?.variants?.isNotEmpty() == true
+                val efforts = if (foldedEffort) {
+                    state.efforts.map { it to it }
+                } else {
+                    listOf("" to keepEffort) + state.efforts.map { it to it }
+                }
                 item("effort-header") { JSectionHeader(stringResource(R.string.settings_switch_all_effort)) }
                 efforts.forEachIndexed { index, (id, name) ->
                     item("effort-$id") {
                         JGroupItem(GroupPosition.of(index, efforts.size)) {
                             JRow(name, chevron = false,
-                                trailing = { JRadio(id == choice.effort, null) }, onClick = { model.pickEffort(id) })
+                                trailing = { JRadio(id == selectedEffort, null) }, onClick = { model.pickEffort(id) })
                         }
                     }
                 }
@@ -363,9 +378,15 @@ private fun LazyListScope.switchAllOptions(state: ModelSwitchAllState, model: Mo
 }
 
 @Composable
-private fun bindingText(binding: ModelSwitchBinding): String =
-    listOfNotNull(binding.providerName ?: binding.provider, binding.model ?: stringResource(R.string.settings_switch_all_source_default),
-        binding.effort).filter(String::isNotBlank).joinToString(" · ")
+private fun bindingText(binding: ModelSwitchBinding): String {
+    val effort = binding.effort?.takeIf(String::isNotBlank)
+    val model = binding.model?.takeIf(String::isNotBlank)?.let { m ->
+        if (effort != null) ModelVariantGroups.withoutEffortQualifier(m) else m
+    } ?: stringResource(R.string.settings_switch_all_source_default)
+    return listOfNotNull(binding.providerName ?: binding.provider, model, effort)
+        .filter(String::isNotBlank)
+        .joinToString(" · ")
+}
 
 /** A source's health when not ok, and the quota it has left: "Quota is low. · 8% left". */
 @Composable

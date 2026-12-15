@@ -4,6 +4,7 @@ import persona.core.contracts.Item
 import persona.core.contracts.ModelNames
 import persona.core.contracts.ModelRefusal
 import persona.core.contracts.Session
+import persona.core.domain.models.ModelVariantGroups
 import persona.core.domain.models.OrchestratorModelLogic
 import java.util.Locale
 
@@ -456,26 +457,11 @@ object ModelChanges {
         return latest?.item?.model?.trim()
     }
 
-    private fun splitAgyEffortVariant(id: String?): Pair<String, String>? {
-        val trimmed = id?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        val noWindow = windowSuffix.replace(trimmed, "")
-        val lower = noWindow.lowercase(Locale.ROOT)
-        for (level in variantEffortLevels) {
-            val suffix = "-$level"
-            if (lower.endsWith(suffix) && noWindow.length > suffix.length) {
-                return noWindow.dropLast(suffix.length) to level
-            }
-        }
-        return null
-    }
+    private fun splitAgyEffortVariant(id: String?): Pair<String, String>? =
+        ModelVariantGroups.splitAgyEffortVariant(id)?.let { it.base to it.effort }
 
-    private fun resolveAgyEffortVariant(requested: String, effort: String): String? {
-        val trimmed = requested.trim()
-        val window = windowSuffix.find(trimmed)?.value.orEmpty()
-        val parts = splitAgyEffortVariant(trimmed)
-        return if (parts != null) "${parts.first}-$effort$window" else null
-    }
+    private fun resolveAgyEffortVariant(requested: String, effort: String): String? =
+        ModelVariantGroups.resolveAgyEffortVariant(requested, effort)
 
     private const val MAX_IDENTITIES = 256
     private val variantEffortLevels = setOf("low", "medium", "high", "xhigh", "max")

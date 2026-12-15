@@ -38,7 +38,12 @@ data class PanelModel(
     val runs: String? = null,
     /** True when [runs] comes from Model settings rather than the launcher's own default. */
     val runsFromSettings: Boolean = false,
-)
+    /** Effort-suffixed sibling models folded into this row (#12315, #14392, #14436). */
+    val variants: EffortVariants? = null,
+) {
+    /** Stable key for per-model preference overrides: the folded family base ID when folded, else [id]. */
+    val overrideId: String get() = variants?.base ?: id
+}
 
 /** Why a provider's rows can't be picked here, in the words the UI gives each. */
 sealed interface PanelReason {
@@ -154,6 +159,14 @@ data class PanelPrefs(
         if (favorites.any { it.setup.same(config) }) this else copy(favorites = favorites + PanelFavorite(uid, config.clean()))
 
     fun removeFavorite(uid: String): PanelPrefs = copy(favorites = favorites.filterNot { it.uid == uid })
+
+    /** A favorite's Customize edit: cleans [setup], and drops the edited favorite if it becomes identical to another. */
+    fun updateFavorite(uid: String, setup: PanelConfig): PanelPrefs {
+        if (favorites.none { it.uid == uid }) return this
+        val next = PanelFavorite(uid, setup.clean())
+        if (favorites.any { it.uid != uid && it.setup.same(next.setup) }) return removeFavorite(uid)
+        return copy(favorites = favorites.map { if (it.uid == uid) next else it })
+    }
 
     /** After [config] applied: it moves to the front of Recent (once), [RECENT_MAX] at most. */
     fun pushRecent(config: PanelConfig): PanelPrefs =
@@ -329,13 +342,22 @@ object ModelPanel {
             it.id == config.model || sameLauncherModel(it.id, config.model)
         } ?: return null
         if (runsNow(provider, target, state.current) || was in target.efforts) return null
+        val targetBase = variantBase(target)
+        if (targetBase != null) {
+            val siblings = provider.models.orEmpty().filter { variantBase(it)?.equals(targetBase, ignoreCase = true) == true }
+            if (siblings.size > 1) {
+                if (siblings.any { runsNow(provider, it, state.current) }) return null
+                if (siblings.any { it.defaultEffort.equals(was, ignoreCase = true) }) return null
+                return ModelVariantGroups.variantName(siblings.map { it.name }, targetBase) to was
+            }
+        }
         return (target.runs ?: target.name) to was
     }
 
     /** A saved copy as it applies to the model now: an effort or speed it no longer takes is left out. A list not read yet keeps the copy. */
     fun copySetup(copy: PanelConfig, model: PanelModel, listed: Boolean): PanelConfig =
         if (!listed) copy.clean() else PanelConfig(
-            copy.provider, model.id, takes(model, copy.effort),
+            copy.provider, model.id, if (model.variants != null) null else takes(model, copy.effort),
             copy.fast.takeIf { model.speeds.isEmpty() },
             takesSpeed(model, copy.effectiveSpeed ?: SessionSpeed.STANDARD),
         ).clean()
@@ -382,13 +404,123 @@ object ModelPanel {
         return words.all { it in text }
     }
 
+    /**
+     * The ID a model would have without its level suffix when it belongs to an effort-variant family
+     * (e.g. `gemini-4-neon-high` with `defaultEffort = "high"` -> `gemini-4-neon`); null for other models.
+     */
+    private fun variantBase(m: PanelModel): String? {
+        if (m.custom || m.providerDefault || m.variants != null) return null
+        return ModelVariantGroups.effortVariantBase(m.id, m.defaultEffort)
+    }
+
+    /**
+     * Groups a provider's models in catalog order, placing effort-suffixed siblings of the same base model
+     * together at the position of their first variant. Standalone singletons remain alone.
+     */
+    fun variantGroups(models: List<PanelModel>): List<List<PanelModel>> =
+        ModelVariantGroups.groupVariants(models, ::variantBase)
+
+    /**
+     * Folds a multi-variant sibling group (2+ models) into a single logical [PanelModel] standing for [chosen]:
+     * strips the effort qualifier from the display name, orders available effort levels weakest-first, and records
+     * the sibling mapping in [PanelModel.variants].
+     */
+    fun foldVariants(levels: List<PanelModel>, chosen: PanelModel): PanelModel {
+        val base = variantBase(levels.first()) ?: chosen.id
+        val name = ModelVariantGroups.variantName(levels.map { it.name }, base)
+        val sorted = levels
+            .map { EffortVariantLevel(effort = it.defaultEffort.orEmpty(), id = it.id) }
+            .sortedBy { ModelVariantGroups.levelRank(it.effort) }
+        val first = ModelVariantGroups.defaultVariant(levels) { it.defaultEffort }.defaultEffort.orEmpty()
+        val aliases = (levels.flatMap { listOf(it.id) + it.aliases } + base).distinct()
+        return chosen.copy(
+            name = name,
+            efforts = sorted.map { it.effort },
+            aliases = aliases,
+            variants = EffortVariants(base = base, levels = sorted, first = first),
+        )
+    }
+
+    /**
+     * What choosing [effort] on a folded variant [row] applies: that level's concrete model ID with no redundant
+     * standalone effort field (preserving speed). Returns null for non-folded rows or unsupported levels.
+     */
+    fun levelSetup(row: PanelRow, effort: String): PanelConfig? {
+        val level = row.model.variants?.levels?.firstOrNull { it.effort.equals(effort, ignoreCase = true) } ?: return null
+        return row.setup.copy(provider = row.provider.id, model = level.id, effort = null).clean()
+    }
+
+    private fun chosenLevel(
+        provider: PanelProvider,
+        levels: List<PanelModel>,
+        base: String,
+        state: PanelState,
+        override: PanelOverride?,
+    ): PanelModel {
+        val defaultPick = ModelVariantGroups.defaultVariant(levels) { it.defaultEffort }
+        val current = state.current
+        if (current != null && current.provider == provider.id) {
+            val now = levels.firstOrNull { runsNow(provider, it, current) }
+            val eff = normalizeEffort(current.effort)
+            if (now != null) {
+                if (eff != null && !eff.equals(now.defaultEffort, ignoreCase = true)) {
+                    levels.firstOrNull { it.defaultEffort.equals(eff, ignoreCase = true) }?.let { return it }
+                }
+                return now
+            }
+            if (sameLauncherModel(base, current.model)) {
+                return eff?.let { e -> levels.firstOrNull { it.defaultEffort.equals(e, ignoreCase = true) } } ?: defaultPick
+            }
+        }
+        val pending = state.pending
+        if (pending != null && pending.provider == provider.id) {
+            val waiting = levels.firstOrNull { isCurrentModel(it.id, it.resolved, pending.model, it.aliases) }
+            val eff = normalizeEffort(pending.effort)
+            if (waiting != null) {
+                if (eff != null && !eff.equals(waiting.defaultEffort, ignoreCase = true)) {
+                    levels.firstOrNull { it.defaultEffort.equals(eff, ignoreCase = true) }?.let { return it }
+                }
+                return waiting
+            }
+            if (sameLauncherModel(base, pending.model)) {
+                return eff?.let { e -> levels.firstOrNull { it.defaultEffort.equals(e, ignoreCase = true) } } ?: defaultPick
+            }
+        }
+        override?.effort?.let { eff ->
+            levels.firstOrNull { it.defaultEffort.equals(eff, ignoreCase = true) }?.let { return it }
+        }
+        return defaultPick
+    }
+
     private class Resolved(val provider: PanelProvider, val model: PanelModel, val listed: Boolean)
 
     /** A saved copy's model among the providers: null when its provider is gone, or its read list lacks it (unless it takes typed ids). */
     private fun resolve(providers: List<PanelProvider>, copy: PanelConfig): Resolved? {
         val provider = providers.firstOrNull { it.id == copy.provider } ?: return null
         val models = provider.models ?: return Resolved(provider, PanelModel(copy.model, copy.model), false)
-        models.firstOrNull { isCurrentModel(it.id, it.resolved, copy.model, it.aliases) }?.let { return Resolved(provider, it, true) }
+        val matched = models.firstOrNull { isCurrentModel(it.id, it.resolved, copy.model, it.aliases) }
+        if (matched != null) {
+            val base = variantBase(matched)
+            if (base != null) {
+                val siblings = models.filter { variantBase(it)?.equals(base, ignoreCase = true) == true }
+                if (siblings.size > 1) {
+                    val eff = normalizeEffort(copy.effort)
+                    val chosen = if (eff != null && !eff.equals(matched.defaultEffort, ignoreCase = true)) {
+                        siblings.firstOrNull { it.defaultEffort.equals(eff, ignoreCase = true) } ?: matched
+                    } else matched
+                    return Resolved(provider, foldVariants(siblings, chosen), true)
+                }
+            }
+            return Resolved(provider, matched, true)
+        }
+        variantGroups(models).firstOrNull { group ->
+            group.size > 1 && variantBase(group.first())?.let { sameLauncherModel(it, copy.model) } == true
+        }?.let { siblings ->
+            val eff = normalizeEffort(copy.effort)
+            val chosen = eff?.let { e -> siblings.firstOrNull { it.defaultEffort.equals(e, ignoreCase = true) } }
+                ?: ModelVariantGroups.defaultVariant(siblings) { it.defaultEffort }
+            return Resolved(provider, foldVariants(siblings, chosen), true)
+        }
         if (provider.typable) return Resolved(provider, PanelModel(copy.model, copy.model, custom = true), false)
         return null
     }
@@ -437,10 +569,24 @@ object ModelPanel {
         val groups = LinkedHashMap<String, List<PanelRow>>()
         for (p in shown) {
             val models = p.models ?: continue
-            groups[p.id] = models.distinctBy { it.id }.filter { matches(p, it, q) }.map { m ->
-                val override = prefs.overrides[PanelPrefs.overrideKey(p.id, m.id)]
-                PanelRow("model:${p.id}\n${m.id}", PanelRow.Kind.Model, p, m, rowSetup(p, m, state, override),
-                    current = runsNow(p, m, state.current), customized = override != null)
+            val filtered = models.distinctBy { it.id }.filter { matches(p, it, q) }
+            groups[p.id] = variantGroups(filtered).map { levels ->
+                if (levels.size == 1) {
+                    val m = levels[0]
+                    val override = prefs.overrides[PanelPrefs.overrideKey(p.id, m.id)]
+                    PanelRow("model:${p.id}\n${m.id}", PanelRow.Kind.Model, p, m, rowSetup(p, m, state, override),
+                        current = runsNow(p, m, state.current), customized = override != null)
+                } else {
+                    val base = variantBase(levels[0])!!
+                    val override = prefs.overrides[PanelPrefs.overrideKey(p.id, base)]
+                    val chosen = chosenLevel(p, levels, base, state, override)
+                    val model = foldVariants(levels, chosen)
+                    val current = levels.any { runsNow(p, it, state.current) } ||
+                        (state.current != null && state.current.provider == p.id && sameLauncherModel(base, state.current.model))
+                    val setup = rowSetup(p, chosen.copy(efforts = emptyList()), state, override)
+                    PanelRow("model:${p.id}\n$base", PanelRow.Kind.Model, p, model, setup,
+                        current = current, customized = override != null)
+                }
             }
         }
 

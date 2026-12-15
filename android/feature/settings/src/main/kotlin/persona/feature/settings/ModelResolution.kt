@@ -10,6 +10,7 @@ import persona.core.contracts.api.ProviderModels
 import persona.core.contracts.api.ResolvedBinding
 import persona.core.contracts.generated.ModelInheritanceKind
 import persona.core.domain.models.ModelPanel
+import persona.core.domain.models.ModelVariantGroups
 import persona.core.domain.models.OrchestratorModelLogic
 
 internal sealed interface OriginJumpTarget {
@@ -56,6 +57,8 @@ internal fun findAgentModel(modelId: String?, models: List<AgentModel>): AgentMo
     if (query.isEmpty()) return models.firstOrNull { it.isDefault }
     return models.firstOrNull { candidate ->
         ModelPanel.isCurrentModel(candidate.id, candidate.resolved, query, candidate.aliases)
+    } ?: ModelVariantGroups.exactModelMatch(ModelVariantGroups.foldLauncherModels(models), query)?.let { folded ->
+        models.firstOrNull { it.id == folded.id } ?: folded
     }
 }
 
@@ -224,7 +227,6 @@ internal fun effectiveOverviewSummary(
         ?: purpose.effective.provider?.takeIf(String::isNotBlank)
     val resolvedProvider = er?.providerName?.takeIf(String::isNotBlank)
         ?: resolvedProviderId?.let { id -> providers.firstOrNull { it.id == id }?.displayName ?: id }
-    val resolvedModel = resolvedModelDisplay(er) ?: purpose.effective.model?.takeIf(String::isNotBlank)
     val rawModelId = er?.model?.takeIf(String::isNotBlank) ?: purpose.effective.model?.takeIf(String::isNotBlank)
     val isOrch = isOrchestratorModelForProvider(rawModelId, resolvedProviderId, providers)
     val resolvedOrch = if (isOrch) {
@@ -235,12 +237,16 @@ internal fun effectiveOverviewSummary(
             executorLabel = res.getString(R.string.settings_src_orch_executor_short),
         ).takeIf(String::isNotEmpty)
     } else null
-    val resolvedEffort = if (isOrch) {
+    val resolvedEffortRaw = if (isOrch) {
         null
     } else {
-        (er?.effort?.takeIf(String::isNotBlank) ?: purpose.effective.effort?.takeIf(String::isNotBlank))
-            ?.let { effortDisplayLabel(res, it) }
+        er?.effort?.takeIf(String::isNotBlank) ?: purpose.effective.effort?.takeIf(String::isNotBlank)
     }
+    val resolvedEffort = resolvedEffortRaw?.let { effortDisplayLabel(res, it) }
+    val rawResolvedModel = resolvedModelDisplay(er) ?: purpose.effective.model?.takeIf(String::isNotBlank)
+    val resolvedModel = if (rawResolvedModel != null && resolvedEffortRaw != null) {
+        ModelVariantGroups.withoutEffortQualifier(rawResolvedModel)
+    } else rawResolvedModel
     val detail = listOfNotNull(resolvedProvider, resolvedModel, resolvedOrch, resolvedEffort).joinToString(" · ")
     if (detail.isNotEmpty()) return detail
     return if (purpose.effective.provider.isNullOrBlank()) {

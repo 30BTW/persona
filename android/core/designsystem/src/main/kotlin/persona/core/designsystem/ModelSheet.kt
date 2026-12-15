@@ -20,6 +20,7 @@ import persona.core.contracts.ModelNames
 import persona.core.contracts.api.AgentModel
 import persona.core.contracts.api.modelName
 import persona.core.designsystem.icons.PhIcons
+import persona.core.domain.models.ModelVariantGroups
 
 /** The synthetic catalog entry that stands for following the launcher's own default (e.g. Claude Code's `default`). */
 const val LauncherDefaultModelId = "default"
@@ -57,14 +58,19 @@ fun JModelSheet(
     suggestCustomId: ((String) -> String?)? = null,
     /** Context-specific label for the follow-default row (`""` selection). */
     defaultLabel: String = stringResource(R.string.designsystem_modelpanel_default_row),
+    /** Fold sibling thinking-effort variants into a single base model row when paired with an effort selector. */
+    foldVariants: Boolean = false,
 ) {
     val res = LocalResources.current
     var query by remember { mutableStateOf(initialQuery) }
-    val shown = remember(models, query) {
-        models.filter { it.id != LauncherDefaultModelId && it.matches(query) }.distinctBy { it.id }
+    val catalog = remember(models, foldVariants) {
+        if (foldVariants) ModelVariantGroups.foldLauncherModels(models) else models
     }
-    val unlisted = selected.takeIf { custom && it.isNotEmpty() && models.none { m -> m.id == it || it in m.aliases } }
-    val typed = if (custom) customModelId(models, query)?.takeIf(acceptsCustomId) else null
+    val shown = remember(catalog, query) {
+        catalog.filter { it.id != LauncherDefaultModelId && it.matches(query) }.distinctBy { it.id }
+    }
+    val unlisted = selected.takeIf { custom && it.isNotEmpty() && ModelVariantGroups.exactModelMatch(catalog, it) == null }
+    val typed = if (custom) customModelId(catalog, query)?.takeIf(acceptsCustomId) else null
     val trimmedQuery = query.trim()
     val invalidCustomId = custom && trimmedQuery.isNotEmpty() && !acceptsCustomId(trimmedQuery)
     val suggestion = if (invalidCustomId) suggestCustomId?.invoke(query) else null
@@ -137,7 +143,12 @@ fun JModelSheet(
                 }
             }
             itemsIndexed(shown, key = { _, model -> model.id }) { index, model ->
-                val isSelected = selected.isNotEmpty() && (model.id == selected || selected in model.aliases)
+                val folded = ModelVariantGroups.isFoldedLauncherModel(model)
+                val isSelected = selected.isNotEmpty() && (
+                    model.id.equals(selected, ignoreCase = true) ||
+                        model.aliases.any { it.equals(selected, ignoreCase = true) } ||
+                        (folded && model.resolved.equals(selected, ignoreCase = true))
+                    )
                 val badge = if (model.isDefault && !model.custom) currentDefaultBadge else null
                 val rowDesc = ModelCopy.rowDescription(
                     id = model.id,
@@ -151,16 +162,21 @@ fun JModelSheet(
                     effortLabel = { it.replaceFirstChar(Char::uppercaseChar) },
                     res = res,
                 )
+                val rowModelId = if (folded) {
+                    if (isSelected) selected else (model.resolved ?: model.id)
+                } else {
+                    model.detailLine() ?: model.id
+                }
                 JGroupItem(GroupPosition.of(index, shown.size)) {
                     ModelChoice(
                         title = ModelCopy.localizeModelName(model.label, model.id, res),
-                        detail = model.detailLine(),
+                        detail = if (folded) null else model.detailLine(),
                         description = rowDesc,
-                        modelId = model.detailLine() ?: model.id,
+                        modelId = rowModelId,
                         selected = isSelected,
                         owner = owner,
                         badge = badge,
-                        modifier = Modifier.testTag("modelSheet.row.${model.id}"),
+                        modifier = Modifier.testTag("modelSheet.row.${if (folded) model.resolved ?: model.id else model.id}"),
                     ) { onPick(model.id); onDismiss() }
                 }
             }
@@ -259,5 +275,5 @@ fun AgentModel.matches(query: String): Boolean {
 /** What is typed in the search, as an id to use when no model has exactly that id (or alias); null when it is no id (blank, words). */
 fun customModelId(models: List<AgentModel>, query: String): String? {
     val id = query.trim()
-    return id.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) && models.none { m -> m.id == it || it in m.aliases } }
+    return id.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) && ModelVariantGroups.exactModelMatch(models, it) == null }
 }

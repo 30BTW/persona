@@ -26,6 +26,7 @@ import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.models.ModelPanel
+import persona.core.domain.models.ModelVariantGroups
 import persona.core.domain.models.OrchestratorModelLogic
 import persona.core.navigation.LocalDetailKey
 import persona.core.navigation.ModelPurposeRoute
@@ -539,6 +540,7 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
             onDismiss = { pickingModel = false }, custom = true,
             acceptsCustomId = { ModelPanel.typedModelId(it) != null },
             suggestCustomId = { ModelPanel.suggestModelId(it, modelList.models) },
+            foldVariants = true,
         )
     }
     if (choosingProvider && purpose != null) JActionSheet(providerOptions(res, purpose, state.detail?.providers.orEmpty(), state.draft.provider).map { option ->
@@ -547,6 +549,7 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
         JAction(stringResource(R.string.settings_src_provider_new_more), icon = PhIcons.Plus, separatorBefore = true, onClick = { adding = true })
     }), { choosingProvider = false }, title = stringResource(R.string.settings_src_model_provider), multilineActions = true)
     if (choosingEffort && purpose != null && showsEffort(purpose, state.provider, isOrchestrator = state.isOrchestratorActive)) {
+        val binding = state.launcherBinding
         val effectiveModelId = state.draft.model.trim().ifEmpty {
             if (state.draft.provider.isEmpty() || state.draft.provider == purpose.effectiveResolved?.provider) {
                 purpose.effectiveResolved?.model ?: purpose.effective.model.orEmpty()
@@ -557,21 +560,25 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
         val sameResolvedTarget =
             (state.draft.provider.isEmpty() || state.draft.provider == purpose.effectiveResolved?.provider) &&
                 (state.draft.model.isEmpty() || state.draft.model == purpose.effectiveResolved?.model)
-        val efforts = filteredEffortLevels(
-            modelId = effectiveModelId,
-            models = state.modelList?.models.orEmpty(),
-            resolvedEfforts = purpose.effectiveResolved?.modelEfforts?.takeIf { sameResolvedTarget },
-            currentEffort = state.draft.effort,
-            effortRule = state.modelList?.effortRule,
-        )
-        val defaultEffort = purposeDefaultEffort(purpose, state.draft.provider, state.draft.model, state.modelList)
-        val current = state.draft.effort
+        val efforts = if (binding.folded) {
+            binding.choices
+        } else {
+            filteredEffortLevels(
+                modelId = effectiveModelId,
+                models = state.modelList?.models.orEmpty(),
+                resolvedEfforts = purpose.effectiveResolved?.modelEfforts?.takeIf { sameResolvedTarget },
+                currentEffort = state.draft.effort,
+                effortRule = state.modelList?.effortRule,
+            )
+        }
+        val defaultEffort = if (binding.folded) binding.defaultEffort else purposeDefaultEffort(purpose, state.draft.provider, state.draft.model, state.modelList)
+        val current = binding.value
         val actions = listOf(
             JAction(followDefaultEffortLabel(res, defaultEffort), checked = current.isEmpty(),
-                onClick = { model.edit(state.draft.copy(effort = "")) })
+                onClick = { model.edit(state.draftPickingEffort("")) })
         ) + efforts.map { level ->
             JAction(effortDisplayLabel(res, level), checked = current == level,
-                onClick = { model.edit(state.draft.copy(effort = level)) })
+                onClick = { model.edit(state.draftPickingEffort(level)) })
         }
         JActionSheet(actions, { choosingEffort = false }, title = stringResource(R.string.settings_src_model_effort))
     }
@@ -733,7 +740,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.form(
         if (state.picksModel) {
             // A launcher's /model list (#943): the pick, "Default", or an id the list does not have.
             val list = state.modelList
-            val picked = list?.models?.firstOrNull { it.id == draft.model }
+            val foldedModels = list?.models?.let(ModelVariantGroups::foldLauncherModels).orEmpty()
+            val picked = if (draft.model.isNotEmpty()) ModelVariantGroups.exactModelMatch(foldedModels, draft.model) else null
+            val foldedPicked = picked != null && ModelVariantGroups.isFoldedLauncherModel(picked)
             JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.m)) {
                 if (list == null) JRow(stringResource(R.string.settings_src_model_model), subtitle = stringResource(R.string.settings_src_model_list_loading, state.provider?.displayName.orEmpty()), chevron = false,
                     trailing = { JSpinner() })
@@ -742,6 +751,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.form(
                     enabled = false, chevron = false, trailing = { JIcon(PhIcons.LockSimple, stringResource(R.string.settings_src_model_locked), tint = PersonaTheme.palette.ink3) })
                 else JRow(stringResource(R.string.settings_src_model_model), value = picked?.label ?: draft.model.ifEmpty { stringResource(R.string.settings_src_default) },
                     subtitle = when {
+                        foldedPicked -> state.launcherBinding.model.ifBlank { draft.model }
                         picked != null -> picked.detailLine()
                         draft.model.isNotEmpty() -> stringResource(R.string.settings_src_model_not_listed)
                         else -> state.defaultModelDetail
@@ -801,8 +811,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.form(
         )
     }
     if (showsEffort(purpose, state.provider, isOrchestrator = state.isOrchestratorActive)) item("effort") {
-        val defaultEffort = purposeDefaultEffort(purpose, draft.provider, draft.model, state.modelList)
-        val effortLabel = draft.effort.takeIf(String::isNotBlank)?.let { effortDisplayLabel(res, it) }
+        val binding = state.launcherBinding
+        val defaultEffort = if (binding.folded) binding.defaultEffort else purposeDefaultEffort(purpose, draft.provider, draft.model, state.modelList)
+        val effortLabel = binding.value.takeIf(String::isNotBlank)?.let { effortDisplayLabel(res, it) }
             ?: followDefaultEffortLabel(res, defaultEffort)
         JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.m)) {
             JRow(stringResource(R.string.settings_src_model_effort), value = effortLabel, enabled = editable, onClick = onEffort)

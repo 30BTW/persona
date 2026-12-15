@@ -118,8 +118,11 @@ fun JModelPanel(
             val effortNote = if (state.note == PanelNote.NextStart && onApplyCurrent != null && open.current) {
                 words.note(PanelNote.NextStart)
             } else null
-            SetupPage(open, prefs, onPrefs, words, live = onApplyCurrent != null && open.current, starting = state.starting,
+            SetupPage(open, state, prefs, onPrefs, words, live = onApplyCurrent != null && open.current,
+                picking = picking,
+                starting = state.starting,
                 effortNote = effortNote,
+                onPick = onPick,
                 onApplyCurrent = onApplyCurrent,
                 onApplySpeed = if (open.current) onApplySpeed else null, speedApplying = speedApplying,
                 extra = if (open.current) currentExtra else null, onBack = { customizing = null })
@@ -421,13 +424,17 @@ private const val DIMMED = 0.5f
  */
 @Composable
 private fun SetupPage(
-    row: PanelRow, prefs: PanelPrefs, onPrefs: (PanelPrefs) -> Unit, words: ModelPanelWords, live: Boolean, starting: Boolean,
+    row: PanelRow, state: PanelState, prefs: PanelPrefs, onPrefs: (PanelPrefs) -> Unit, words: ModelPanelWords,
+    live: Boolean, picking: Boolean, starting: Boolean,
     effortNote: String? = null,
+    onPick: (PanelConfig) -> Unit,
     onApplyCurrent: ((String) -> Unit)?, onApplySpeed: ((String) -> Unit)?, speedApplying: Boolean,
     extra: (@Composable () -> Unit)?, onBack: () -> Unit,
 ) {
     val palette = PersonaTheme.palette
     val model: PanelModel = row.model
+    val variants = model.variants
+    val overrideModelId = model.overrideId
     val shown = row.shownEffort
     val edit = row.effortEdit(live)
     val shownSpeed = row.setup.effectiveSpeed ?: SessionSpeed.STANDARD
@@ -441,7 +448,7 @@ private fun SetupPage(
             JProviderTile(row.provider.name)
             Text(listOf(row.provider.name, words.engine(row.provider.engine)).joinToString(" · "), style = PersonaTheme.type.caption, color = palette.ink2)
         }
-        if (edit == PanelRow.EffortEdit.ReadOnly) {
+        if (edit == PanelRow.EffortEdit.ReadOnly && variants == null) {
             val label = shown.takeIf(String::isNotEmpty)?.let(words.effort) ?: stringResource(R.string.designsystem_status_unknown)
             Text(stringResource(R.string.designsystem_modelpanel_effort) + " · " + label,
                 style = PersonaTheme.type.callout, color = palette.ink)
@@ -453,7 +460,8 @@ private fun SetupPage(
         }
         if (model.efforts.isNotEmpty()) {
             val nowEffort = ModelPanel.normalizeEffort(shown).orEmpty()
-            val showDefaultOption = model.defaultEffort.isNullOrBlank()
+            val showDefaultOption = variants == null && model.defaultEffort.isNullOrBlank()
+            val recommendedEffort = variants?.first ?: model.defaultEffort
             val defaultWord = stringResource(R.string.designsystem_modelpanel_effort_default)
             val currentWord = nowEffort.takeIf(String::isNotEmpty)?.let(words.effort) ?: defaultWord
             Text(
@@ -466,14 +474,17 @@ private fun SetupPage(
                     if (showDefaultOption) add("")
                     addAll(model.efforts)
                 }
+                val blockedCurrentVariant = variants != null && row.current && row.kind == PanelRow.Kind.Model &&
+                    (picking || ModelPanel.rowBlock(row.provider, state, current = true) != null)
                 options.forEachIndexed { idx, level ->
                     val checked = level == nowEffort
                     val label = if (level.isEmpty()) defaultWord else words.effort(level)
-                    val rec = level.isNotEmpty() && level == model.defaultEffort
+                    val rec = level.isNotEmpty() && level == recommendedEffort
                     JGroupItem(GroupPosition.of(idx, options.size)) {
                         JRow(
                             title = label,
                             modifier = Modifier.semantics { selected = checked },
+                            enabled = !blockedCurrentVariant,
                             chevron = false,
                             titleAccessory = if (rec) ({
                                 JTag(stringResource(R.string.designsystem_modelpanel_recommended))
@@ -483,9 +494,38 @@ private fun SetupPage(
                             }) else null,
                             onClick = {
                                 if (checked) return@JRow
-                                if (edit == PanelRow.EffortEdit.Live) onApplyCurrent?.invoke(level)
-                                else if (level.isEmpty()) onPrefs(prefs.resetOverride(row.provider.id, model.id))
-                                else onPrefs(prefs.setOverride(row.provider.id, model.id, PanelOverride(effort = level)))
+                                val favorite = row.favorite
+                                if (row.kind == PanelRow.Kind.Favorite && favorite != null) {
+                                    val nextSetup = if (variants != null) {
+                                        ModelPanel.levelSetup(row, level)
+                                    } else {
+                                        favorite.setup.copy(effort = level.ifEmpty { null }).clean()
+                                    }
+                                    if (nextSetup != null) onPrefs(prefs.updateFavorite(favorite.uid, nextSetup))
+                                } else if (variants != null) {
+                                    val nextPrefs = if (level == variants.first) {
+                                        prefs.resetOverride(row.provider.id, variants.base)
+                                    } else {
+                                        prefs.setOverride(row.provider.id, variants.base, PanelOverride(effort = level))
+                                    }
+                                    if (row.current && row.kind == PanelRow.Kind.Model) {
+                                        val nextSetup = ModelPanel.levelSetup(row, level)
+                                        if (nextSetup != null && !blockedCurrentVariant) {
+                                            onPrefs(nextPrefs)
+                                            if (nextSetup.model != model.id || state.pending != null) {
+                                                onPick(nextSetup)
+                                            }
+                                        }
+                                    } else {
+                                        onPrefs(nextPrefs)
+                                    }
+                                } else if (edit == PanelRow.EffortEdit.Live) {
+                                    onApplyCurrent?.invoke(level)
+                                } else if (level.isEmpty()) {
+                                    onPrefs(prefs.resetOverride(row.provider.id, overrideModelId))
+                                } else {
+                                    onPrefs(prefs.setOverride(row.provider.id, overrideModelId, PanelOverride(effort = level)))
+                                }
                             },
                         )
                     }
@@ -498,7 +538,7 @@ private fun SetupPage(
         val speedAction: ((String) -> Unit)? = when {
             model.speeds.isEmpty() -> null
             onApplySpeed != null -> onApplySpeed
-            starting -> { chosen -> onPrefs(prefs.setOverride(row.provider.id, model.id, PanelOverride(speed = chosen))) }
+            starting -> { chosen -> onPrefs(prefs.setOverride(row.provider.id, overrideModelId, PanelOverride(speed = chosen))) }
             else -> null
         }
         if (speedAction != null) {
@@ -506,15 +546,15 @@ private fun SetupPage(
         }
         extra?.invoke()
         JDivider()
-        val override = prefs.overrides[PanelPrefs.overrideKey(row.provider.id, model.id)]
+        val override = prefs.overrides[PanelPrefs.overrideKey(row.provider.id, overrideModelId)]
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(when {
                 row.kind == PanelRow.Kind.Favorite -> R.string.designsystem_modelpanel_setup_saved
                 override != null -> R.string.designsystem_modelpanel_setup_customized
                 else -> R.string.designsystem_modelpanel_setup_recommended
             }), Modifier.weight(1f), style = PersonaTheme.type.caption, color = palette.ink2)
-            if (override != null && edit == PanelRow.EffortEdit.Preference) JTextButton(stringResource(R.string.designsystem_modelpanel_reset),
-                { onPrefs(prefs.resetOverride(row.provider.id, model.id)) })
+            if (row.kind != PanelRow.Kind.Favorite && override != null && (edit == PanelRow.EffortEdit.Preference || variants != null)) JTextButton(stringResource(R.string.designsystem_modelpanel_reset),
+                { onPrefs(prefs.resetOverride(row.provider.id, overrideModelId)) })
         }
         Spacer(Modifier.height(Tokens.Space.s))
     }

@@ -6,7 +6,9 @@ import persona.core.contracts.generated.ModelOverrideResetRequest
 import persona.core.contracts.generated.ModelOverrideScope
 import persona.core.designsystem.UiText
 import persona.core.designsystem.failureReasonText
+import persona.core.domain.models.LauncherBindingState
 import persona.core.domain.models.ModelPanel
+import persona.core.domain.models.ModelVariantGroups
 import persona.core.domain.models.OrchestratorModelLogic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,7 +31,6 @@ internal fun summaryWords(res: Resources, purpose: ModelPurpose, providers: List
             ?: purpose.effective.provider?.takeIf(String::isNotBlank)
         val provider = resolved.providerName?.takeIf(String::isNotBlank)
             ?: providerId?.let { id -> providers.firstOrNull { it.id == id }?.displayName ?: id }
-        val model = resolvedModelDisplay(resolved)
         val isOrch = isOrchestratorModelForProvider(resolved.model ?: purpose.effective.model, providerId, providers)
         val orch = if (isOrch) {
             OrchestratorModelLogic.formatSummary(
@@ -39,7 +40,11 @@ internal fun summaryWords(res: Resources, purpose: ModelPurpose, providers: List
                 executorLabel = res.getString(R.string.settings_src_orch_executor_short),
             ).takeIf(String::isNotEmpty)
         } else null
-        val effort = if (isOrch) null else resolved.effort?.takeIf(String::isNotBlank)?.let { res.getString(R.string.settings_src_model_effort_summary, it) }
+        val effortRaw = if (isOrch) null else resolved.effort?.takeIf(String::isNotBlank)
+        val model = resolvedModelDisplay(resolved)?.let { display ->
+            if (effortRaw != null) ModelVariantGroups.withoutEffortQualifier(display) else display
+        }
+        val effort = effortRaw?.let { res.getString(R.string.settings_src_model_effort_summary, it) }
         val words = listOfNotNull(provider, model, orch, effort)
         if (words.isNotEmpty()) return words
     }
@@ -433,12 +438,55 @@ internal data class ModelPurposeState(
             OrchestratorModelLogic.isOrchestratorModelRow(row)
     }
 
+    /** Coordinated model + effort binding state for effort-suffixed variant folding (mirrors Web `launcherBindingState`). */
+    val launcherBinding: LauncherBindingState get() {
+        val purp = purpose
+        val sameProvider = draft.provider.isEmpty() || draft.provider == purp?.effectiveResolved?.provider ||
+            draft.provider == purp?.effective?.provider
+        val followedModel = if (sameProvider) {
+            purp?.effectiveResolved?.model?.takeIf(String::isNotBlank)
+                ?: purp?.effective?.model?.takeIf(String::isNotBlank)
+                ?: provider?.model.orEmpty()
+        } else {
+            provider?.model.orEmpty()
+        }
+        val followedEffort = if (sameProvider && purp?.override?.effort.isNullOrBlank()) {
+            purp?.effectiveResolved?.effort?.takeIf(String::isNotBlank)
+                ?: purp?.effective?.effort?.takeIf(String::isNotBlank)
+                ?: ""
+        } else ""
+        return ModelVariantGroups.launcherBindingState(
+            models = modelList?.models.orEmpty(),
+            model = draft.model,
+            effort = draft.effort,
+            followedModel = followedModel,
+            followedEffort = followedEffort,
+            allowed = ModelProfileRules.EFFORT_LEVELS,
+            effortRule = modelList?.effortRule,
+        )
+    }
+
     fun draftPickingModel(nextModel: String): ModelConfigurationDraft {
         val nextIsOrch = isOrchestratorModel(nextModel)
+        if (nextIsOrch) {
+            return draft.copy(model = nextModel, effort = "", orchestrator = draft.orchestrator)
+        }
+        if (nextModel.isBlank()) {
+            return draft.copy(model = "", orchestrator = null)
+        }
+        val patch = launcherBinding.pickModel(nextModel)
         return draft.copy(
-            model = nextModel,
-            effort = if (nextIsOrch) "" else draft.effort,
-            orchestrator = if (nextIsOrch) draft.orchestrator else null,
+            model = patch.model ?: nextModel,
+            effort = patch.effort ?: draft.effort,
+            orchestrator = null,
+        )
+    }
+
+    fun draftPickingEffort(nextEffort: String): ModelConfigurationDraft {
+        val patch = launcherBinding.pickEffort(nextEffort)
+        return draft.copy(
+            model = patch.model ?: draft.model,
+            effort = patch.effort ?: draft.effort,
         )
     }
 
@@ -598,13 +646,19 @@ internal class ModelPurposeModel(
         val current = state.value
         val purpose = current.purpose ?: return null
         if (current.busy || current.conflict || (!restore && (current.invalidModelDraft || current.orchestratorProblem)) || current.candidateChanged && (restore || current.candidateProblem != null)) return null
+        val canonicalDraft = current.launcherBinding.legacy?.let { patch ->
+            current.draft.copy(
+                model = patch.model ?: current.draft.model,
+                effort = patch.effort ?: current.draft.effort,
+            )
+        } ?: current.draft
         val draftToSave = when {
             restore -> ModelConfigurationDraft.Restore
-            current.isOrchestratorActive -> current.draft.copy(
+            current.isOrchestratorActive -> canonicalDraft.copy(
                 effort = "",
-                orchestrator = OrchestratorModelLogic.normalize(current.draft.orchestrator),
+                orchestrator = OrchestratorModelLogic.normalize(canonicalDraft.orchestrator),
             )
-            else -> current.draft.copy(orchestrator = null)
+            else -> canonicalDraft.copy(orchestrator = null)
         }
         mutable.update { it.copy(busy = true, error = null) }
         return try {

@@ -17,10 +17,12 @@ import persona.core.contracts.generated.ModelSwitchAllRequest
 import persona.core.contracts.generated.ModelSwitchAllResult
 import persona.core.contracts.generated.ModelSwitchSource
 import persona.core.contracts.generated.ModelSwitchSourceGroup
+import persona.core.contracts.generated.ModelSwitchSourceModel
 import persona.core.contracts.generated.ModelSwitchSourceTarget
 import persona.core.contracts.generated.ModelSwitchTargetKind
 import persona.core.contracts.generated.ModelSwitchTiersMode
 import persona.core.designsystem.failureReasonText
+import persona.core.domain.models.ModelVariantGroups
 
 /**
  * Switch all models (docs/assistant/model-config.md "Switch all models"): the choice, the hub's preview, the switch and
@@ -122,8 +124,38 @@ internal class ModelSwitchAllModel(
         mutable.update { it.copy(choice = change(it.choice), preview = null, previewReplacesBalanced = false, error = null) }
 
     fun pickSource(provider: String) = choose { it.copy(provider = provider, model = "", effort = "") }
-    fun pickModel(model: String) = choose { it.copy(model = model, effort = "") }
-    fun pickEffort(effort: String) = choose { it.copy(effort = effort) }
+    fun pickModel(model: String) {
+        val snapshot = state.value
+        val carryEffort = snapshot.selectedEffort
+        val folded = snapshot.foldedModels
+        choose { current ->
+            val group = folded.firstOrNull { it.matchesModel(model) }
+            if (group != null && group.variants.isNotEmpty()) {
+                val matched = group.variants.firstOrNull { it.id.raw.equals(model, ignoreCase = true) }
+                    ?: carryEffort.takeIf(String::isNotBlank)?.let { eff ->
+                        group.variants.firstOrNull { it.defaultEffort.equals(eff, ignoreCase = true) }
+                    }
+                    ?: ModelVariantGroups.defaultVariant(group.variants) { it.defaultEffort }
+                current.copy(model = matched.id.raw, effort = "")
+            } else {
+                current.copy(model = model, effort = "")
+            }
+        }
+    }
+    fun pickEffort(effort: String) = choose { current ->
+        val group = state.value.selectedFoldedModel
+        if (group != null && group.variants.isNotEmpty()) {
+            val target = if (effort.isBlank()) {
+                ModelVariantGroups.defaultVariant(group.variants) { it.defaultEffort }
+            } else {
+                group.variants.firstOrNull { it.defaultEffort.equals(effort, ignoreCase = true) }
+                    ?: ModelVariantGroups.defaultVariant(group.variants) { it.defaultEffort }
+            }
+            current.copy(model = target.id.raw, effort = "")
+        } else {
+            current.copy(effort = effort)
+        }
+    }
     fun pickMode(mode: ModelSwitchAllMode) = choose { it.copy(mode = mode) }
     fun setIncludeTiers(on: Boolean) = choose {
         it.copy(includeTiers = on, replaceBalancedTiers = if (on) it.replaceBalancedTiers else false)
@@ -259,6 +291,48 @@ internal data class ModelSwitchAllChoice(
     }
 }
 
+internal data class FoldedSwitchModel(
+    val id: String,
+    val name: String,
+    val baseId: String? = null,
+    val variants: List<ModelSwitchSourceModel> = emptyList(),
+    val efforts: List<String> = emptyList(),
+) {
+    fun matchesModel(modelId: String): Boolean {
+        if (modelId.isBlank()) return false
+        return id.equals(modelId, ignoreCase = true) ||
+            (baseId != null && baseId.equals(modelId, ignoreCase = true)) ||
+            variants.any { it.id.raw.equals(modelId, ignoreCase = true) }
+    }
+}
+
+internal fun foldSwitchSourceModels(models: List<ModelSwitchSourceModel>): List<FoldedSwitchModel> =
+    ModelVariantGroups.groupVariants(models) { m -> ModelVariantGroups.effortVariantBase(m.id.raw, m.defaultEffort) }
+        .map { group ->
+            if (group.size == 1) {
+                val m = group[0]
+                FoldedSwitchModel(
+                    id = m.id.raw,
+                    name = m.name ?: m.id.raw,
+                    efforts = m.efforts.orEmpty(),
+                )
+            } else {
+                val rec = ModelVariantGroups.defaultVariant(group) { it.defaultEffort }
+                val base = ModelVariantGroups.effortVariantBase(group[0].id.raw, group[0].defaultEffort)!!
+                val name = ModelVariantGroups.variantName(group.map { it.name ?: it.id.raw }, base)
+                val efforts = group.mapNotNull { it.defaultEffort?.trim()?.takeIf(String::isNotEmpty) }
+                    .distinct()
+                    .sortedBy(ModelVariantGroups::levelRank)
+                FoldedSwitchModel(
+                    id = rec.id.raw,
+                    name = name,
+                    baseId = base,
+                    variants = group,
+                    efforts = efforts,
+                )
+            }
+        }
+
 internal data class ModelSwitchAllState(
     val sources: List<ModelSwitchSource>? = null,
     /** True when the server advertises balanced-pool support on switch-sources. */
@@ -313,7 +387,19 @@ internal data class ModelSwitchAllState(
         choice.provider.isNotBlank()
     }
     val source: ModelSwitchSource? get() = sources?.firstOrNull { it.provider == choice.provider }
-    val efforts: List<String> get() = source?.models?.firstOrNull { it.id.raw == choice.model }?.efforts.orEmpty()
+    val foldedModels: List<FoldedSwitchModel> get() = foldSwitchSourceModels(source?.models.orEmpty())
+    val selectedFoldedModel: FoldedSwitchModel? get() = foldedModels.firstOrNull { it.matchesModel(choice.model) }
+    val selectedEffort: String get() {
+        val group = selectedFoldedModel
+        if (group != null && group.variants.isNotEmpty()) {
+            return choice.effort.ifBlank {
+                group.variants.firstOrNull { it.id.raw.equals(choice.model, ignoreCase = true) }?.defaultEffort.orEmpty()
+            }
+        }
+        return choice.effort
+    }
+    val efforts: List<String> get() = selectedFoldedModel?.efforts
+        ?: source?.models?.firstOrNull { it.id.raw == choice.model }?.efforts.orEmpty()
     val canApply: Boolean get() = busy == null && preview != null &&
         (preview.changes.isNotEmpty() || preview.conversations.isNotEmpty() || preview.willCreateProfile == true)
     val showsReplaceBalancedPreview: Boolean get() = previewReplacesBalanced &&
