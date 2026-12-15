@@ -677,6 +677,15 @@ var movedClusters = []struct {
 	// cardPush) and gave up pushLevelRank, which only the moved code read, and impliedLevel, which nothing called; the
 	// row lists both.
 	{"assistant", "assistant/trackdispatch", nil, []string{"pushLevelRank", "impliedLevel"}},
+	// The supervision instructions (#7891; item 7 of the 24-hour notice on #19908): which role an assistant
+	// conversation supervises as, the policy, role, direct launch and tone card a send, start or warm start carries,
+	// and which runtime sessions take a separate policy, a component that holds no state. The root keeps the file's
+	// name, supervision_instructions.go, for its side (supervisionStartup, an alias of the component's Startup; the
+	// accessor; the forwarders under the names the rest of the package calls; the settings row and the Host adapter),
+	// so the row has no prefix: supervision_*.go are other things. It lists the set's own top-level names that left,
+	// which the package keeps unexported; the rest were Service methods, which the check does not read.
+	{"assistant", "assistant/task/supervisionpolicy", nil, []string{"runtimeSessionSupportsSupervisionPolicy",
+		"putDirectLeader"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

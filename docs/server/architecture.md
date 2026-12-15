@@ -2738,6 +2738,26 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   upload, and a turn's items; no root type is in it. The root's task file tests run them through a whole `Service`; the
   paths, the book's merge, the receiver, the copies with their limits and failures, an old node's terminal paste and
   the whole answer are the component's own tests, on a fake `Host`.
+- **The supervision instructions** are `assistant/task/supervisionpolicy` (#7891; item 7 of the 24-hour notice on
+  #19908; `docs/assistant/assistant.md` "Role-scoped supervision instructions (#8251)"), a sibling of
+  `assistant/task/supervision`: which role an assistant conversation supervises as (the main conversation, the
+  background supervisor, a direction's leader, or a side conversation with an open task of its own), the policy, role,
+  direct launch and tone card a send, start or warm start carries, overwriting the caller's, and which runtime sessions
+  take a separate policy. `supervision_instructions.go`'s body moved with the codemod
+  (`server/scripts/assistant_extract/supervisionpolicy.map` has the replay command and the hand edits). It holds no
+  state, so the root makes it at each use through `supervisionPolicyOf`, and the `Service` gains no field. The root
+  keeps `supervision_instructions.go` for its side: `supervisionStartup`, an alias of the component's `Startup` (the
+  start's context key), the forwarders under the names the rest of the package calls (which keep `start.go`,
+  `service.go`, `profile.go`, the logical calls and switches, the context and the channels' plugin unchanged), the
+  settings row and the `Host` adapter. The component reads the settings through its own `Settings` interface, which
+  the root answers with a row over one snapshot of its `Settings` per call, as before; `DirectionMachine` and
+  `LeaderPolicy` take that snapshot back, so `directions.go` and `direction_notes.go` are not edited. Its `Host`
+  embeds nothing: it names the `platform.Base` method it uses (`Session`), the settings, the supervisor registry,
+  the to-do book's open supervision, the guests, a direction's machine and notes, the background supervisor's
+  conversations, the recorded roles, the conversations' origins, the scheduled tasks, the Inbox twin's place, the
+  node's announcement of tone cards (the assertion on the physical devices stays in the adapter) and the tone cards
+  themselves. The root's tests of the policy run it through a whole `Service`; each role's choice, the params a send
+  and a start carry and the tone card's view of a conversation are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
