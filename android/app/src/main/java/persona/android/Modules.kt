@@ -17,6 +17,7 @@ object Modules {
         module("voice") { persona.module.voice.VoiceModule },
         module("knowledge-ui") { persona.module.knowledge.KnowledgeModule },
         module("weekly-review") { persona.module.weeklyreview.WeeklyReviewModule },
+        module("task-workspace") { persona.module.taskworkspace.TaskWorkspaceModule },
     )
 
     /** The modules this build carries (BuildConfig.PERSONA_MODULES, from `-Ppersona.modules`). */

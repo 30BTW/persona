@@ -4,6 +4,7 @@
     <string name="agents_tasks_kernel_detail_title">タスク</string>
     <string name="agents_tasks_kernel_personal_title">個人 To-do</string>
     <string name="agents_tasks_kernel_personal_detail_title">個人 To-do</string>
+    <string name="agents_tasks_kernel_workspace_title">ワークスペース</string>
 
     <string name="agents_tasks_kernel_upgrade_title">タスクを使うにはアシスタントを更新してください</string>
     <string name="agents_tasks_kernel_upgrade_body">このアシスタントまたはハブは現在のタスク契約に対応していません。ここでタスクを表示・管理するにはハブとアシスタントを更新してください。</string>

@@ -4,6 +4,7 @@
     <string name="agents_tasks_kernel_detail_title">Task</string>
     <string name="agents_tasks_kernel_personal_title">Personal To-dos</string>
     <string name="agents_tasks_kernel_personal_detail_title">Personal To-do</string>
+    <string name="agents_tasks_kernel_workspace_title">Workspace</string>
 
     <string name="agents_tasks_kernel_upgrade_title">Update assistant to use Tasks</string>
     <string name="agents_tasks_kernel_upgrade_body">This assistant or hub does not support the current Tasks contract yet. Update the hub and assistant to view and manage tasks here.</string>

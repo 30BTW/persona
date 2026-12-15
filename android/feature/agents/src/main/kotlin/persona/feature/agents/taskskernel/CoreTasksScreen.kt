@@ -167,6 +167,7 @@ fun CoreTasksScreen(
     onOpenTask: (TaskAddress) -> Unit,
     onBack: (() -> Unit)?,
     onOpenPersonalTodos: (() -> Unit)? = null,
+    onOpenTaskWorkspace: (() -> Unit)? = null,
     initialCreateOpen: Boolean = false,
     selectedTask: TaskAddress? = null,
     modifier: Modifier = Modifier,
@@ -234,6 +235,20 @@ fun CoreTasksScreen(
             }
         },
     ) {
+        if (onOpenTaskWorkspace != null) {
+            item(key = "core-tasks-workspace-entry") {
+                JGroupItem(GroupPosition.Single) {
+                    JRow(
+                        title = stringResource(R.string.agents_tasks_kernel_workspace_title),
+                        leadingIcon = PersonaIcons.workflow,
+                        onClick = onOpenTaskWorkspace,
+                        chevron = true,
+                        modifier = Modifier.testTag("core-tasks-open-workspace"),
+                    )
+                }
+                Spacer(Modifier.height(Tokens.Space.s))
+            }
+        }
         item(key = "core-tasks-filters") {
             CoreTasksFilterStrip(
                 selected = filter,

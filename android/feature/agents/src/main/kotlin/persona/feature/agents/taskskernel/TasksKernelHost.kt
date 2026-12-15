@@ -28,12 +28,14 @@ import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.generated.TodoID
 import persona.core.designsystem.LocalManagerGroup
 import persona.core.designsystem.currentAssistant
+import persona.core.moduleapi.LocalModulePlaces
 import persona.core.navigation.ChatRoute
 import persona.core.navigation.CoreTaskDetailRoute
 import persona.core.navigation.CoreTasksRoute
 import persona.core.navigation.Navigator
 import persona.core.navigation.PersonalTodoDetailRoute
 import persona.core.navigation.PersonalTodosRoute
+import persona.core.navigation.TaskWorkspaceRoute
 import persona.core.navigation.TerminalRoute
 import persona.feature.agents.AgentsDependencies
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -178,6 +180,16 @@ fun TasksKernelCoreListHost(
     }
     val controller = rememberCoreController(routeState.managerId, coreApi, dependencies.connection())
     val env = rememberCoreTasksPaneEnvironment(dependencies, routeState.managerId, managerGroup)
+    val modulePlaces = LocalModulePlaces.current
+    val onOpenTaskWorkspace: (() -> Unit)? = if (modulePlaces != null && TaskWorkspaceRoute::class in modulePlaces) {
+        {
+            navigator.navigate(
+                TaskWorkspaceRoute(manager = routeState.managerId.raw.trim().takeIf { it.isNotEmpty() }),
+            )
+        }
+    } else {
+        null
+    }
     CoreTasksWorkspace(
         controller = controller,
         access = routeState.coreAccess,
@@ -195,6 +207,7 @@ fun TasksKernelCoreListHost(
         } else {
             null
         },
+        onOpenTaskWorkspace = onOpenTaskWorkspace,
         initialCreateOpen = openCreateInitially,
         machines = env.machines,
         sessions = env.sessions,
@@ -309,6 +322,16 @@ fun TasksKernelPersonalListHost(
         val managerGroup = LocalManagerGroup.current
         val coreController = rememberCoreController(routeState.managerId, coreApi, dependencies.connection())
         val env = rememberCoreTasksPaneEnvironment(dependencies, routeState.managerId, managerGroup)
+        val modulePlaces = LocalModulePlaces.current
+        val onOpenTaskWorkspace: (() -> Unit)? = if (modulePlaces != null && TaskWorkspaceRoute::class in modulePlaces) {
+            {
+                navigator.navigate(
+                    TaskWorkspaceRoute(manager = routeState.managerId.raw.trim().takeIf { it.isNotEmpty() }),
+                )
+            }
+        } else {
+            null
+        }
         CoreTasksWorkspace(
             controller = coreController,
             access = routeState.coreAccess,
@@ -320,6 +343,7 @@ fun TasksKernelPersonalListHost(
             },
             onBack = { navigator.back() },
             onOpenPersonalTodos = null,
+            onOpenTaskWorkspace = onOpenTaskWorkspace,
             machines = env.machines,
             sessions = env.sessions,
             pendingInteractions = env.pendingInteractions,

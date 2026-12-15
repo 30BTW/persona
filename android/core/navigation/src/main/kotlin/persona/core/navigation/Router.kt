@@ -195,6 +195,7 @@ class Router(
         is ManagerRoute -> key.takeIf { it.managerId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
         is WeeklyReviewSettingsRoute -> ResolvedRoute(AppTab.Persona, key)
         is WeeklyReviewRoute -> key.takeIf { it.reviewId.isNotBlank() }?.let { ResolvedRoute(AppTab.Persona, it) }
+        is TaskWorkspaceRoute -> ResolvedRoute(AppTab.Persona, key)
         is HubFileRoute -> key.takeIf { it.isValid }?.let { ResolvedRoute(AppTab.Persona, it) }
         else -> resolve(key)
     }

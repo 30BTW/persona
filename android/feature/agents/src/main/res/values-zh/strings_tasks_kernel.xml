@@ -4,6 +4,7 @@
     <string name="agents_tasks_kernel_detail_title">任务</string>
     <string name="agents_tasks_kernel_personal_title">个人待办</string>
     <string name="agents_tasks_kernel_personal_detail_title">个人待办</string>
+    <string name="agents_tasks_kernel_workspace_title">工作区</string>
 
     <string name="agents_tasks_kernel_upgrade_title">请升级助手以使用新版任务</string>
     <string name="agents_tasks_kernel_upgrade_body">当前助手或 Hub 尚未支持新版任务契约。请升级 Hub 与助手后再查看和管理任务。</string>

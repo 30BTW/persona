@@ -506,6 +506,7 @@ fun CoreTasksWorkspace(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onOpenPersonalTodos: (() -> Unit)? = null,
+    onOpenTaskWorkspace: (() -> Unit)? = null,
     initialCreateOpen: Boolean = false,
     initialSelectedTask: TaskAddress? = null,
     machines: List<Machine> = emptyList(),
@@ -550,6 +551,7 @@ fun CoreTasksWorkspace(
                 onOpenTask = onOpenTaskSinglePane,
                 onBack = onBack,
                 onOpenPersonalTodos = onOpenPersonalTodos,
+                onOpenTaskWorkspace = onOpenTaskWorkspace,
                 initialCreateOpen = initialCreateOpen,
             )
             return@BoxWithConstraints
@@ -604,6 +606,7 @@ fun CoreTasksWorkspace(
                     onOpenTask = selectTask,
                     onBack = onBack,
                     onOpenPersonalTodos = onOpenPersonalTodos,
+                    onOpenTaskWorkspace = onOpenTaskWorkspace,
                     initialCreateOpen = initialCreateOpen,
                     selectedTask = selectedTask,
                 )
