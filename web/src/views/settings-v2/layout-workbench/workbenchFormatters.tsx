@@ -2,6 +2,7 @@
 import { formatLocale, t } from "../../../i18n";
 import type { UIPlacementVisibility } from "../../../lib/ui-placements-wire";
 import type {
+  WorkbenchItemDef,
   WorkbenchManagementLink,
   WorkbenchPlatform,
   WorkbenchRegionDef,
@@ -91,7 +92,8 @@ export function formatHistorySummary(entry: LayoutHistoryEntry): string {
   return parts.length > 0 ? parts.join(" · ") : t("settings-ui-layout.history_summary_default");
 }
 
-export function visibilityModesFor(region: WorkbenchRegionDef): readonly UIPlacementVisibility[] {
+export function visibilityModesFor(region: WorkbenchRegionDef, item?: WorkbenchItemDef): readonly UIPlacementVisibility[] {
+  if (item?.menuOnly) return ["more", "hidden"];
   if (region.containerKind === "ordered_with_more") return ["pinned", "more", "hidden"];
   return ["pinned", "hidden"];
 }

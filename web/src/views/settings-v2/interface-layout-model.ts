@@ -66,6 +66,7 @@ import {
 } from "../sidebar-placements";
 import { DEFAULT_USAGE_POPOVER, USAGE_POPOVER_REGION } from "../usage-popover-placements";
 import {
+  getWorkbenchItem,
   OVERVIEW_PLACEMENT_ID_BY_SECTION,
   WORKBENCH_REGIONS,
   type WorkbenchItemDef,
@@ -163,13 +164,13 @@ export function indentChoicesAt(
 }
 
 export function supportsWorkbenchReorder(regionId: string): boolean {
-  return regionId !== CONVERSATION_CHROME_REGION;
+  return regionId !== CONVERSATION_CHROME_REGION && regionId !== "core/message.more";
 }
 
 function bundledVisibilityOf(item: WorkbenchItemDef, formFactor: UIPlacementFormFactor): UIPlacementVisibility {
   if (item.id === CONVERSATION_TASKS) return bundledConversationTasks(formFactor);
   if (formFactor === "compact" && item.compactVisibility) return item.compactVisibility;
-  return item.defaultVisibility;
+  return item.releasedVisibility ?? item.defaultVisibility;
 }
 
 /**
@@ -224,6 +225,7 @@ function adoptableVisibilityOf(
   hasProjectedBucket: boolean,
   formFactor: UIPlacementFormFactor,
 ): UIPlacementVisibility {
+  if (item.releasedVisibility) return bundledVisibilityOf(item, formFactor);
   if (recVisibility === "hidden" || RUNTIME_HIDDEN_UNTIL_ADOPTED.has(item.id)) {
     return "hidden";
   }
@@ -508,7 +510,7 @@ export function resolveWorkbenchRegion(
   const indent = indentChoices ? resolveSidebarConversationIndent(projectedBucket?.indent, indentChoices) : undefined;
 
   return {
-    region: supportsReorder ? region : { ...region, containerKind: "content_surface" },
+    region: region.id === CONVERSATION_CHROME_REGION ? { ...region, containerKind: "content_surface" } : region,
     items,
     limit,
     variant,
@@ -793,10 +795,13 @@ export function buildAdoptAndReorderOps(
   const needed = participants.filter((id) => pending.has(id));
   if (!needed.length) return placementOrderEdits(regionId, participants, desired);
   const liveOrder = participants.filter((id) => !pending.has(id));
-  return [
-    adoptBindings(snapshot, regionId, needed),
-    ...placementOrderEdits(regionId, liveOrder, desired),
-  ];
+  // Reordering a shipped row must not hide it when adoption seeds a hidden recommendation.
+  const ops = [adoptBindings(snapshot, regionId, needed)];
+  for (const id of needed) {
+    const visibility = getWorkbenchItem(id)?.item.releasedVisibility;
+    if (visibility) ops.push({ op: "set_visibility", target: { region_id: regionId, id }, visibility });
+  }
+  return [...ops, ...placementOrderEdits(regionId, liveOrder, desired)];
 }
 
 /** Build a `set_variant` edit for a server-offered region variant. */

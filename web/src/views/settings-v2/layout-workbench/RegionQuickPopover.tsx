@@ -307,7 +307,7 @@ export function RegionQuickPopover({ controller, effectiveScale }: RegionQuickPo
                 const canEditRow = isOverviewCards
                   ? true
                   : canWritePlacements && (source === "live" || source === "adoptable");
-                const modes = visibilityModesFor(popoverResolved!.region);
+                const modes = visibilityModesFor(popoverResolved!.region, item);
                 const orderIdx = popoverOrder.indexOf(item.id);
                 const canReorderRow =
                   showReorderInPopover &&

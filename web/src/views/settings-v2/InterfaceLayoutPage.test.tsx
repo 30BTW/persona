@@ -373,7 +373,7 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
     );
     const validCategories = new Set(Object.values(SETTINGS_CATEGORY_GROUPS).flat());
 
-    expect(WORKBENCH_REGIONS.length).toBe(40);
+    expect(WORKBENCH_REGIONS.length).toBe(41);
     for (const id of [
       "core/navigation.sidebar-hover-card",
       "core/navigation.sidebar-agents",
@@ -382,6 +382,7 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
       "core/conversation.chrome",
       "core/conversation.task-tray",
       "core/message.process-blocks",
+      "core/message.more",
       "core/composer.status-bar",
       "core/files.browser-toolbar",
       "core/files.workspace-tabs",
@@ -492,6 +493,8 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
       ["core/navigation.sidebar-agents-add", "pinned"],
       ["core/navigation.sidebar-history", "pinned"],
       ["core/navigation.sidebar-terminal", "pinned"],
+      ["core/navigation.sidebar-agents-archives", "hidden"],
+      ["core/navigation.sidebar-agents-mark-all-seen", "hidden"],
     ]);
     const sidebarFooterRegion = WORKBENCH_REGIONS.find((r) => r.id === "core/navigation.sidebar-footer")!;
     expect(sidebarFooterRegion.items.map((i) => [i.id, i.defaultVisibility])).toEqual([
@@ -950,6 +953,48 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     expect(publicPlacementsSnapshot()?.layout.revision).toBe("rev-9");
   });
 
+  it.each([
+    ["core/message.more", "core/message.publish-review", "more"],
+    ["core/message.more", "core/message.send-to-parent", "pinned"],
+    ["core/navigation.sidebar-agents", "core/navigation.sidebar-agents-mark-all-seen", "pinned"],
+    ["core/tasks.detail-toolbar", "core/tasks.add-gate", "more"],
+    ["core/tasks.detail-toolbar", "core/tasks.split", "more"],
+  ])("adopts only the selected action in %s and can reset %s", async (regionId, itemId, position) => {
+    const id = uIPlacementID(itemId);
+    const target = { scope: uIPlacementScope("web:regular"), region_id: uIPlacementRegionID(regionId) };
+    const bucket: UIPlacementBucket = {
+      ...target, scope: uIPlacementScope("global"), entries: [{ id, visibility: "hidden", binding: { hosts: ["web"] } }],
+    };
+    const initial = makeSnapshot();
+    initial.recommendation.baseline.push(bucket);
+    const saved = makeSnapshot({ revision: "rev-2", headerRegularOverrides: [{ ...target, entries: [{ id, visibility: "hidden" }] }] });
+    saved.recommendation = initial.recommendation;
+    saved.layout.baseline.push({ ...bucket, scope: target.scope });
+    const seeded = await seedLivePlacements(initial, () => {
+      seeded.setCurrent(saved);
+      return Response.json(saved);
+    });
+    await act(async () => root.render(<InterfaceLayoutPage />));
+    await flush();
+    const button = (mode: string) => host.querySelector<HTMLButtonElement>(`[data-vis-btn="${id}:${mode}"]`);
+    expect(button(position)?.getAttribute("aria-pressed")).toBe("true");
+    if (itemId === "core/message.publish-review") expect(button("pinned")).toBeNull();
+    if (itemId === "core/message.send-to-parent") expect(button("more")).not.toBeNull();
+    expect(seeded.patches).toHaveLength(0);
+    await act(async () => button("hidden")!.click());
+    await flush();
+    expect(seeded.patches[0].operations).toMatchObject([
+      { op: "adopt_recommendation", confirmed: [{ target: { ...target, id }, leaf: "binding" }] },
+      { op: "set_visibility", target: { ...target, id }, visibility: "hidden" },
+    ]);
+    expect(button("hidden")?.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => host.querySelector<HTMLButtonElement>(`[data-feed-reset="${regionId}"]`)!.click());
+    await flush();
+    expect(seeded.patches[1].operations).toMatchObject([
+      { op: "clear_override", target: { ...target, id }, leaf: "visibility" },
+    ]);
+  });
+
   it("adopts chat width only on regular Web and previews the saved header action", async () => {
     const initial = makeSnapshot();
     const id = uIPlacementID(CONVERSATION_CHAT_WIDTH);
@@ -1095,12 +1140,12 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     });
     await flush();
 
-    // Non-fullscreen Feed shows all 36 public regions + 1 assistant-private Saved Prompts region;
+    // Non-fullscreen Feed shows all public regions + 1 assistant-private Saved Prompts region;
     // filter to "agents" narrows to 5 regions, and "workspace" narrows to 15 regions
     // (Overview Cards, Overview Header, File Browser, Workspace Tabs, File Toolbar, File Preview,
     // Terminal Actions, Inbox Filter Bar, Inbox Detail Toolbar, Tasks Board Toolbar, Task Detail Toolbar,
     // Schedules, Devices, Spaces, Web Preview)
-    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(41);
+    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(WORKBENCH_REGIONS.length + 1);
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-feed-filter="agents"]')!.click();
     });
@@ -2277,7 +2322,8 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     await flush();
 
     const hiddenToggle = host.querySelector<HTMLButtonElement>('[data-testid="uil-show-hidden-toggle"]')!;
-    expect(hiddenToggle.textContent).toContain("(5)");
+    expect(hiddenToggle.textContent).toContain("(6)");
+    expect(host.querySelector('[data-vis-btn="core/composer.follow-up-mode:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector(`[data-vis-btn="${CONVERSATION_CHAT_WIDTH}:hidden"]`)?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-default-hidden-badge="core/navigation.fullscreen"]')).not.toBeNull();
     expect(host.querySelector('[data-default-hidden-badge="core/files.preview-reload"]')).not.toBeNull();
@@ -2533,7 +2579,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     const agentsPop = document.body.querySelector<HTMLElement>('[data-testid="uil-region-popover"]')!;
     expect(agentsPop).not.toBeNull();
     expect(agentsPop.dataset.popoverRegion).toBe("core/navigation.sidebar-agents");
-    expect(agentsPop.querySelectorAll("[data-rpop-row]")).toHaveLength(7);
+    expect(agentsPop.querySelectorAll("[data-rpop-row]")).toHaveLength(9);
 
     await act(async () => {
       agentsPop.querySelector<HTMLButtonElement>('[data-rpop-vis="core/navigation.sidebar-history:hidden"]')!.click();

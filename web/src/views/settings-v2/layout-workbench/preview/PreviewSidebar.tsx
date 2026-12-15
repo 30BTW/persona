@@ -19,7 +19,7 @@ import {
 import { conversationPinsOrthogonal } from "../../../../lib/assistant-conversation-pins";
 import { hasSidebarVisibility, patchSidebarVisibility } from "../../../../lib/start-page";
 import { useStore } from "../../../../lib/store";
-import { IconButton, SidebarFoldChevron, cx, toast } from "../../../../ui/atoms";
+import { IconButton, Menu, SidebarFoldChevron, cx, toast, useMenu } from "../../../../ui/atoms";
 import { Icon } from "../../../../ui/icons";
 import type { PageArrangement } from "../../../SidebarPageList";
 import { pageIconStyle, type NavPage } from "../../../SidebarParts";
@@ -41,6 +41,7 @@ import {
   createPickItem,
   entryOf,
   isEntryShown,
+  makeMenuItems,
   navPagePlacementId,
   PreviewZone,
 } from "./previewShared";
@@ -254,6 +255,9 @@ export function PreviewSidebar({
   const agentsSectionEntry = entryOf(sidebarAgentsRegion, "core/navigation.sidebar-agents-section");
   const agentsCountsEntry = entryOf(sidebarAgentsRegion, "core/navigation.sidebar-agents-counts");
   const agentsPinnedChipEntry = entryOf(sidebarAgentsRegion, "core/navigation.sidebar-agents-pinned-chip");
+  const agentsMenu = useMenu();
+  const archiveEntry = entryOf(sidebarAgentsRegion, "core/navigation.sidebar-agents-archives");
+  const markSeenEntry = entryOf(sidebarAgentsRegion, "core/navigation.sidebar-agents-mark-all-seen");
   const agentsDisplayEntry = entryOf(sidebarAgentsRegion, "core/navigation.sidebar-agents-display");
   const agentsAddEntry = entryOf(sidebarAgentsRegion, "core/navigation.sidebar-agents-add");
   const sidebarHistoryEntry = entryOf(sidebarAgentsRegion, "core/navigation.sidebar-history");
@@ -1123,6 +1127,19 @@ export function PreviewSidebar({
                       <span>2</span>
                     </button>
                   )}
+                  {markSeenEntry && shown(markSeenEntry) && (
+                    <button
+                      type="button"
+                      className="uil-preview-action-btn"
+                      data-ui-placement={markSeenEntry.item.id}
+                      data-ui-focused={focusedItemId === markSeenEntry.item.id ? "true" : undefined}
+                      data-ui-ghost={markSeenEntry.visibility === "hidden" ? "true" : undefined}
+                      aria-label={t(markSeenEntry.item.titleKey)}
+                      onClick={pickItem(sidebarAgentsRegion.region.id, markSeenEntry.item.id)}
+                    >
+                      <Icon name={markSeenEntry.item.icon} size={12} />
+                    </button>
+                  )}
                   {shown(agentsDisplayEntry) && (
                     <div
                       data-ui-placement="core/navigation.sidebar-agents-display"
@@ -1130,7 +1147,21 @@ export function PreviewSidebar({
                       data-ui-ghost={showHidden && agentsDisplayEntry?.visibility === "hidden" ? "true" : undefined}
                       onClick={pickItem("core/navigation.sidebar-agents", "core/navigation.sidebar-agents-display")}
                     >
-                      <IconButton icon="more" label={t("settings-ui-layout.item_sidebar_agents_display")} size={22} iconSize={12} onClick={() => {}} />
+                      <IconButton
+                        icon="more" label={t("settings-ui-layout.item_sidebar_agents_display")} size={22} iconSize={12}
+                        onClick={(e) => {
+                          if (!shown(archiveEntry)) return;
+                          e.stopPropagation();
+                          agentsMenu.open(e);
+                        }}
+                      />
+                      {agentsMenu.anchor && agentsDisplayEntry && archiveEntry && shown(archiveEntry) && (
+                        <Menu
+                          anchor={agentsMenu.anchor}
+                          onClose={agentsMenu.close}
+                          items={makeMenuItems(sidebarAgentsRegion.region.id, [agentsDisplayEntry, archiveEntry], onSelectItem, agentsMenu.anchor)}
+                        />
+                      )}
                     </div>
                   )}
                   {shown(agentsAddEntry) && (

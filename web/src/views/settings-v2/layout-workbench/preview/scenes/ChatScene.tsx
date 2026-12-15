@@ -101,6 +101,7 @@ export function ChatScene({
   const chatTaskTrayRegion = regionsById.get("core/conversation.task-tray")!;
   const messageProcessBlocksRegion = regionsById.get("core/message.process-blocks")!;
   const messageFooterRegion = regionsById.get("core/message.footer")!;
+  const messageMenu = regionsById.get("core/message.more")!;
   const selectionRegion = regionsById.get("core/message.selection-toolbar")!;
   const interactionRegion = regionsById.get("core/conversation.interactive-cards")!;
   const composerRegion = regionsById.get("core/composer.actions")!;
@@ -127,7 +128,13 @@ export function ChatScene({
 
   const replySplit = visibleForBar(messageFooterRegion.items, showHidden);
   const replyLabeled = messageFooterRegion.variant === "labeled";
-  const replyMoreItems = makeMenuItems("core/message.footer", replySplit.overflow, onSelectItem, replyMoreMenu.anchor);
+  const replyMenuEntries = messageMenu.items.filter(shown);
+  const inlineReplies = replyMenuEntries.filter(({ item, visibility }) =>
+    formFactor === "regular" && !item.menuOnly && visibility === "pinned");
+  const replyMoreItems = [
+    ...makeMenuItems("core/message.footer", replySplit.overflow, onSelectItem, replyMoreMenu.anchor),
+    ...makeMenuItems(messageMenu.region.id, replyMenuEntries, onSelectItem, replyMoreMenu.anchor),
+  ];
 
   const selectionVisible = selectionRegion.items.filter((e) => e.visibility !== "hidden" || showHidden);
 
@@ -674,30 +681,51 @@ export function ChatScene({
                   </button>
                 );
               })}
-              {replyMoreItems.length > 0 && (
-                <>
-                  <IconButton
-                    icon="more"
-                    label={t("settings-ui-layout.item_header_more")}
-                    size={24}
-                    iconSize={13}
-                    active={Boolean(replyMoreMenu.anchor)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectZone("core/message.footer", null);
-                      replyMoreMenu.open(e);
-                    }}
-                  />
-                  {replyMoreMenu.anchor && (
-                    <Menu
-                      anchor={replyMoreMenu.anchor}
-                      onClose={replyMoreMenu.close}
-                      width={196}
-                      items={replyMoreItems}
+              <PreviewZone
+                regionId={messageMenu.region.id}
+                activeRegionId={activeRegionId}
+                focusedItemId={focusedItemId}
+                onSelectZone={onSelectZone}
+                className="flex flex-wrap items-center gap-1"
+              >
+                {inlineReplies.map(({ item }) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="uil-preview-action-btn"
+                    data-ui-placement={item.id}
+                    data-ui-focused={focusedItemId === item.id ? "true" : undefined}
+                    aria-label={t(item.titleKey)}
+                    onClick={pickItem(messageMenu.region.id, item.id)}
+                  >
+                    <Icon name={item.icon} size={13} />
+                  </button>
+                ))}
+                {replyMoreItems.length > 0 && (
+                  <>
+                    <IconButton
+                      icon="more"
+                      label={t("settings-ui-layout.item_header_more")}
+                      size={24}
+                      iconSize={13}
+                      active={Boolean(replyMoreMenu.anchor)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectZone(messageMenu.region.id, null);
+                        replyMoreMenu.open(e);
+                      }}
                     />
-                  )}
-                </>
-              )}
+                    {replyMoreMenu.anchor && (
+                      <Menu
+                        anchor={replyMoreMenu.anchor}
+                        onClose={replyMoreMenu.close}
+                        width={196}
+                        items={replyMoreItems}
+                      />
+                    )}
+                  </>
+                )}
+              </PreviewZone>
             </PreviewZone>
 
             {/* Usage Card Overlay (shown when Usage Card region is active) */}

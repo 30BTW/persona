@@ -126,7 +126,6 @@ export function RegionEditorBody({
   const hiddenCount = items.filter((e) => e.visibility === "hidden").length;
   const showOnlyHidden = onlyHidden || (compact && deckFilter === "hidden");
   const visibleItems = showOnlyHidden ? items.filter((e) => e.visibility === "hidden") : items;
-  const modes = visibilityModesFor(region);
 
   const isOverviewCards = region.containerKind === "overview_cards";
   const supportsReorder = supportsWorkbenchReorder(region.id);
@@ -419,7 +418,7 @@ export function RegionEditorBody({
               role="group"
               aria-label={t(item.titleKey)}
             >
-              {modes.map((mode) => (
+              {visibilityModesFor(region, item).map((mode) => (
                 <button
                   key={mode}
                   type="button"

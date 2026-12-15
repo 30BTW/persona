@@ -75,7 +75,7 @@ export function entryVisibilityModesFor(
 ): readonly UIPlacementVisibility[] {
   const choices = entry.entryChoices?.visibilities;
   if (choices?.length) return choices;
-  return visibilityModesFor(region);
+  return visibilityModesFor(region, entry.item);
 }
 
 export function entryDestinationsFor(entry: ResolvedWorkbenchItem): ComposerDestination[] {
