@@ -387,17 +387,18 @@ func (s *Component) recordScheduledDispatchSkip(ctx context.Context, cur Task, w
 		due = cur.Until.UTC()
 	}
 	run := ScheduleRun{
-		ID:     "run_" + w.ID,
-		Kind:   cur.Kind(),
-		RefID:  cur.ID,
-		Title:  cur.Label(),
-		Due:    due,
-		Manual: d.RunManual,
-		At:     at,
-		Status: RunSkipped,
-		Error:  reason,
-		Ended:  ended,
-		Of:     d.StartedAt,
+		ID:         "run_" + w.ID,
+		Kind:       cur.Kind(),
+		RefID:      cur.ID,
+		Title:      cur.Label(),
+		SpaceAtRun: new(cur.Space),
+		Due:        due,
+		Manual:     d.RunManual,
+		At:         at,
+		Status:     RunSkipped,
+		Error:      reason,
+		Ended:      ended,
+		Of:         d.StartedAt,
 	}
 	_, err := s.recordRecoveredDispatchRun(ctx, run, ended)
 	return err

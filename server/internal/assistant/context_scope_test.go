@@ -220,7 +220,7 @@ func TestScopeSnapshotLeavesOutPersonalTodos(t *testing.T) {
 
 func TestLiveSnapshotBacklogKeepsKnowledgeAndRoutines(t *testing.T) {
 	f := newFakeHub().withMachine()
-	f.settings = &Settings{Main: "main", Leaders: []string{"lead"}, Timezone: "UTC"}
+	f.settings = &Settings{Main: "main", Leaders: []string{"lead"}, BackgroundSupervisor: "bg", Timezone: "UTC"}
 	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 		return FeishuStatus{PublicURL: "https://assistant-snapshot-fixtures.example.com"}, nil
 	})
@@ -228,17 +228,17 @@ func TestLiveSnapshotBacklogKeepsKnowledgeAndRoutines(t *testing.T) {
 	if _, err := kbEng(t, s).Apply(kb.KindProject, "Reference notes", kb.Update{Summary: "Project reference notes"}); err != nil {
 		t.Fatal(err)
 	}
-	setTasks(s, schedule.Task{ID: "daily", Title: "Daily check", Enabled: true, Repeat: schedule.RepeatDaily, Time: "09:00"})
-
+	setTasks(s, schedule.Task{ID: "health", Space: "health", Title: "Space-only check", Enabled: true, Repeat: schedule.RepeatDaily, Time: "09:00"},
+		schedule.Task{ID: "daily", Title: "Daily check", Enabled: true, Repeat: schedule.RepeatDaily, Time: "09:00"})
 	check := func(t *testing.T, text string) {
 		t.Helper()
-		for _, want := range []string{"Reference notes", "Daily check"} {
-			if !strings.Contains(text, want) {
-				t.Errorf("snapshot omitted %q (%d characters)", want, runes(text))
+		for label, visible := range map[string]bool{"Reference notes": true, "Daily check": true, "Space-only check": false} {
+			if strings.Contains(text, label) != visible {
+				t.Errorf("snapshot visibility of %q: want %t (%d characters)", label, visible, runes(text))
 			}
 		}
 	}
-	check(t, scopedContext(t, s, "main"))
+	check(t, scopedContext(t, s, "bg"))
 	now := time.Now()
 	due := now.Add(time.Hour)
 	overdue := now.Add(-time.Hour)
@@ -264,7 +264,7 @@ func TestLiveSnapshotBacklogKeepsKnowledgeAndRoutines(t *testing.T) {
 		{SessionID: "working", MachineID: "server", State: proto.StateWorking, UpdatedAt: now},
 		{SessionID: "waiting", MachineID: "server", State: proto.StateWorking, BackgroundWorking: true, UpdatedAt: now},
 	}
-	f.setSessions("server", active...)
+	f.setSessions("server", append(slices.Clone(active), proto.Session{SessionID: "side", MachineID: "server"})...)
 	for _, agent := range active {
 		putTodo(s, Todo{ID: "todo_" + agent.SessionID, Title: "Active " + agent.SessionID, CreatedAt: fitNow.Add(-time.Hour),
 			UpdatedAt: now, Origin: "side", Supervision: &Supervision{Supervisor: "lead"},

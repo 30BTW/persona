@@ -319,7 +319,7 @@ func TestGoldenAssistantSnapshotWork(t *testing.T) {
 	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 		return FeishuStatus{PublicURL: "http://hub.example.com:18660"}, nil
 	})
-	res := s.Context(context.Background(), ContextParams{SessionID: "side-session"})
+	res := s.Context(context.Background(), ContextParams{SessionID: "side-session", Cwd: "/code/demo"})
 	head := regexp.MustCompile(`^- 现在：\d{4}-\d\d-\d\d 周[日一二三四五六] \d\d:\d\d（([^）]+)）\n`)
 	m := head.FindStringSubmatch(res.Text)
 	if m == nil {

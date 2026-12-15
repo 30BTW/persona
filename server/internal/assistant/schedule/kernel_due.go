@@ -125,7 +125,7 @@ func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks)
 			t.DisabledAt = now.UTC()
 			t.Started(now)
 			t.ended(RunSkipped, reason, now)
-			skipped = append(skipped, ScheduleRun{Kind: t.Kind(), RefID: t.ID, Title: t.Label(), Due: t.Until.UTC(), At: now.UTC(),
+			skipped = append(skipped, ScheduleRun{Kind: t.Kind(), RefID: t.ID, Title: t.Label(), SpaceAtRun: new(t.Space), Due: t.Until.UTC(), At: now.UTC(),
 				Status: RunSkipped, Error: reason, Ended: true, Of: now.UTC()})
 			changed = true
 			continue
@@ -188,7 +188,7 @@ func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks)
 				due = append(due, dueTask{t: *t, due: next})
 			} else { // missed by a long hub outage: skip rather than send a stale briefing
 				t.ended(RunSkipped, i18n.T(checks.lang(), "assistant-schedule.missed"), now)
-				skipped = append(skipped, ScheduleRun{Kind: t.Kind(), RefID: t.ID, Title: t.Label(), Due: next.UTC(), At: now.UTC(),
+				skipped = append(skipped, ScheduleRun{Kind: t.Kind(), RefID: t.ID, Title: t.Label(), SpaceAtRun: new(t.Space), Due: next.UTC(), At: now.UTC(),
 					Status: RunSkipped, Error: t.LastError, Of: now.UTC()})
 			}
 		case RepeatOnce:

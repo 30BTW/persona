@@ -413,8 +413,9 @@ type ScheduleRun struct {
 	Execution             *TaskExecution                 `json:"execution,omitempty"`
 	CompatibilityFallback string                         `json:"compatibility_fallback,omitempty"`
 	ID                    string                         `json:"id"`
-	Kind                  string                         `json:"kind"`   // routine / followup (Task.kind)
-	RefID                 string                         `json:"ref_id"` // the task's id
+	Kind                  string                         `json:"kind"`                   // routine / followup (Task.kind)
+	RefID                 string                         `json:"ref_id"`                 // the task's id
+	SpaceAtRun            *string                        `json:"space_at_run,omitempty"` // nil: no historical space evidence; "": main
 	Title                 string                         `json:"title"`
 	Due                   time.Time                      `json:"due"` // when it was meant to run (the tap for "Run now")
 	At                    time.Time                      `json:"at"`  // when it ran
@@ -621,13 +622,17 @@ type taskDeletion struct {
 // The caller must hold sc.mu. Runs are appended when they end, so compare start times
 // across the whole history, using append order only to break equal-time ties.
 func (sc *Schedule) MissedRuns(since time.Time) []ScheduleRun {
+	return missedRuns(sc.Runs, since)
+}
+
+func missedRuns(runs []ScheduleRun, since time.Time) []ScheduleRun {
 	var missed []ScheduleRun
-	for i, r := range sc.Runs {
+	for i, r := range runs {
 		if r.Phase.Unresolved() || r.At.Before(since) || (r.Status != RunFailed && r.Status != RunSkipped) || r.Manual || r.ConditionSkipped || r.OwnerSkipped {
 			continue
 		}
 		recovered := false
-		for j, o := range sc.Runs {
+		for j, o := range runs {
 			if o.RefID == r.RefID && o.Status == RunOK && !o.Phase.Unresolved() &&
 				(o.At.After(r.At) || (o.At.Equal(r.At) && j > i)) {
 				recovered = true
@@ -1718,6 +1723,10 @@ func (sc *Schedule) noteDeletionLocked(id, sessionID string, now time.Time) {
 	sc.deletedBy[id] = taskDeletion{session: sessionID, at: now}
 }
 
+func (c *Component) scheduleSpaceVisible(ctx context.Context, caller string, scope spaceprofile.ListScope, task string) bool {
+	return c.host.ListScopeIncludes(scope, task) && !c.host.CrossSpaceDenied(ctx, caller, task)
+}
+
 func (c *Component) DescribeSchedule(ctx context.Context, space string) string {
 	return c.DescribeScheduleScope(ctx, space, spaceprofileadapt.DefaultScope(space))
 }
@@ -1734,7 +1743,7 @@ func (c *Component) DescribeScheduleScope(ctx context.Context, callerSpace strin
 	b.WriteString("Scheduled tasks (the user sees and edits them in Persona › 定时任务; permission mode is theirs to set; a launcher / model / effort is the task's own when it has one, Main chat's otherwise):\n")
 	n := 0
 	for _, t := range sc.Tasks {
-		if t.Done() || c.host.CrossSpaceDenied(ctx, callerSpace, t.Space) || !c.host.ListScopeIncludes(scope, t.Space) {
+		if t.Done() || !c.scheduleSpaceVisible(ctx, callerSpace, scope, t.Space) {
 			continue
 		}
 		n++

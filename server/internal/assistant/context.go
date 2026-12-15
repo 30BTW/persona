@@ -13,7 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -224,10 +223,9 @@ func (s *Service) contextSnapshotWithSourceSync(ctx context.Context, scope strin
 
 // contextSnapshotRev is contextSnapshotWithSourceSync and the revision the snapshot's live part was read at
 // (contextRevisions). leaderDirect: a direction leader under the direct prompt profile (leaderDirectOn), which gets
-// the direct snapshot of its scope. notified: the conversation is positively in the main space, so its snapshot may
-// list the notifications sent there (a conversation whose space could not be told gets none: it may be another's).
-// machine/self ("" for none known) mark the questions this conversation itself asked.
-func (s *Service) contextSnapshotRev(ctx context.Context, scope string, background, main, leaderDirect, notified bool, machine, self string, lookup func() string) (string, int64) {
+// the direct snapshot of its scope. mainKnown: only a conversation known to be in the main space may see its
+// schedule and notifications. machine/self ("" for none known) mark the questions this conversation itself asked.
+func (s *Service) contextSnapshotRev(ctx context.Context, scope string, background, main, leaderDirect, mainKnown bool, machine, self string, lookup func() string) (string, int64) {
 	cs := &s.live
 	cs.mu.Lock()
 	snap, at, took, most, slowest := cs.snap, cs.at, cs.took, cmp.Or(cs.wait, snapshotWait), cmp.Or(cs.slowest, snapshotSlowest)
@@ -271,9 +269,10 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	// (never waiting for its lock), and numbered with the read: overlapping sends to one conversation may arrive out of
 	// order, and the node drops the older answer (node/assistant_context.go).
 	var rev int64
-	if notified {
+	if mainKnown {
 		s.notifiedView(ctx) // a cold log is read before the numbering lock is taken
 		rev = cs.rev.readLive(func() {
+			s.schedule().FillSnapshot(ctx, "", &out)
 			var ok bool
 			out.Notified, out.NotifiedTotal, ok = s.readNotified(ctx, time.Now())
 			out.NotifiedUnavailable = !ok
@@ -437,7 +436,7 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 	if snap.FollowingEnabled {
 		snap.Following, snap.FollowingTotal = s.snapshotFollowing(ctx, loc)
 	}
-	snap.Followups, snap.FollowupsTotal, snap.Routines, snap.RoutinesTotal, snap.Missed, snap.MissedTotal = s.snapshotSchedule(ctx, loc, now)
+	s.schedule().LoadSchedule(ctx) // warm the schedule off the message path; its rows are scoped as they are read
 	wg.Wait()
 	took := time.Since(start)
 	if most := cmp.Or(s.live.wait, snapshotWait); took > most {
@@ -683,63 +682,6 @@ func (s *Service) snapshotFollowing(ctx context.Context, loc *time.Location) ([]
 		out = append(out, row)
 	}
 	return out, total
-}
-
-// snapshotSchedule is the schedule as the snapshot says it: the follow-ups to come, the daily tasks with how their
-// last run went, and the scheduled runs that failed or were skipped since yesterday 18:00 (#4124: the "Morning briefing" tells them
-// without calling list_followups). Bounded: the next eight follow-ups, eight daily tasks and the six newest misses, with the totals. The words
-// for a status are the template's (prompts/assistant/snapshot.md).
-func (s *Service) snapshotSchedule(ctx context.Context, loc *time.Location, now time.Time) (follow []prompts.SnapshotFollowup,
-	followTotal int, routines []prompts.SnapshotRoutine, routinesTotal int, misses []prompts.SnapshotMiss, missed int) {
-	sc, err := s.schedule().LockedSchedule(ctx)
-	if err != nil {
-		return nil, 0, nil, 0, nil, 0
-	}
-	defer sc.Mu.Unlock()
-	for _, t := range sc.Tasks {
-		if !t.Enabled {
-			continue
-		}
-		if t.Calendar() {
-			routinesTotal++
-			if len(routines) < 8 {
-				r := prompts.SnapshotRoutine{Label: clip(t.Label(), 30), Rule: schedule.RuleText(t, loc)}
-				if at := t.LastShown(); !at.IsZero() { // the outcome's own run, not one still starting (#10182)
-					r.LastAt, r.LastStatus = at.In(loc), t.LastStatus
-					if t.LastStatus == schedule.RunFailed || t.LastStatus == schedule.RunSkipped {
-						r.LastWhy = clip(oneLine(t.LastError), 60)
-					}
-				}
-				routines = append(routines, r)
-			}
-			continue
-		}
-		f := prompts.SnapshotFollowup{At: t.At.In(loc), Label: clip(oneLine(t.Label()), 30)}
-		if t.Repeat == schedule.RepeatInterval {
-			f.Every = schedule.EveryText(t.EveryMinutes)
-		}
-		follow = append(follow, f)
-	}
-	n := now.In(loc)
-	since := time.Date(n.Year(), n.Month(), n.Day()-1, 18, 0, 0, 0, loc) // as the "Today" card's "overnight" (today.go)
-	// Runs are kept in the order they ended, At is when they started: a long run recorded late sits after a later
-	// one, so the whole history (at most maxRuns) is looked through, not cut at the first run before since.
-	var all []prompts.SnapshotMiss
-	for _, r := range sc.MissedRuns(since) {
-		all = append(all, prompts.SnapshotMiss{At: r.At.In(loc), Label: clip(r.Title, 30), Why: clip(oneLine(r.Error), 60),
-			Skipped: r.Status == schedule.RunSkipped})
-	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].At.After(all[j].At) }) // newest first
-	missed = len(all)
-	if len(all) > 6 {
-		all = all[:6]
-	}
-	sort.SliceStable(follow, func(i, j int) bool { return follow[i].At.Before(follow[j].At) })
-	followTotal = len(follow)
-	if len(follow) > 8 {
-		follow = follow[:8]
-	}
-	return follow, followTotal, routines, routinesTotal, all, missed
 }
 
 // snapshotPlans are the plan cards in the main conversation still waiting for the user's "Start" (#4453), newest first:
