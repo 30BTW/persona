@@ -362,6 +362,69 @@ class SessionItemsCacheTest {
         db.close()
     }
 
+    /** Version 8 drops tool results cached before the client started decoding `Item.outcome` (#32207). */
+    @Test fun migratingToEightEmptiesTheCache() {
+        val db = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(RuntimeEnvironment.getApplication()).name(null)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(7) {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE items (scope TEXT, machine TEXT, session TEXT, seq INTEGER, part INTEGER, id TEXT, json TEXT)")
+                        db.execSQL("CREATE TABLE cursors (scope TEXT, machine TEXT, session TEXT)")
+                        db.execSQL("INSERT INTO items VALUES ('s','m','x',1,0,'u','{}')")
+                        db.execSQL("INSERT INTO cursors VALUES ('s','m','x')")
+                    }
+                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                }).build()).writableDatabase
+        ItemsDatabase.MIGRATION_7_8.migrate(db)
+        db.query("SELECT (SELECT COUNT(*) FROM items) + (SELECT COUNT(*) FROM cursors)").use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+        db.close()
+    }
+
+    /** Opening a v7 items cache migrates in place to v8 via [ItemsDatabase.MIGRATION_7_8] rather than rebuilding. */
+    @Test fun openingVersionSevenDatabaseMigratesInPlaceToEight() {
+        val context = RuntimeEnvironment.getApplication()
+        val dir = File(context.cacheDir, "items-v7-migrate-${java.util.UUID.randomUUID()}").apply { mkdirs() }
+        val dbPath = File(dir, "items.db")
+        try {
+            val helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+                androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context).name(dbPath.absolutePath)
+                    .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(7) {
+                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            db.execSQL("CREATE TABLE IF NOT EXISTS `items` (`scope` TEXT NOT NULL, `machine` TEXT NOT NULL, `session` TEXT NOT NULL, `seq` INTEGER NOT NULL, `part` INTEGER NOT NULL, `id` TEXT NOT NULL, `json` TEXT NOT NULL, PRIMARY KEY(`scope`, `machine`, `session`, `id`))")
+                            db.execSQL("CREATE TABLE IF NOT EXISTS `cursors` (`scope` TEXT NOT NULL, `machine` TEXT NOT NULL, `session` TEXT NOT NULL, `history` TEXT, `covered` INTEGER NOT NULL, `has_more` INTEGER, `accessed_at` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`scope`, `machine`, `session`))")
+                            db.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)")
+                            db.execSQL("INSERT OR REPLACE INTO room_master_table (id, identity_hash) VALUES(42, '4c40b6ce6ff0938689614ae3479176ff')")
+                            db.execSQL("CREATE TABLE migration_marker (id INTEGER PRIMARY KEY)")
+                            db.execSQL("INSERT INTO items VALUES ('s','m','x',1,0,'u','{}')")
+                            db.execSQL("INSERT INTO cursors VALUES ('s','m','x','h',1,0,0)")
+                            db.execSQL("INSERT INTO migration_marker VALUES (1)")
+                        }
+                        override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                    }).build()
+            )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migrated = openItemsDatabase(context, dbPath)
+            try {
+                val sqlite = migrated.openHelper.readableDatabase
+                assertEquals(8, sqlite.version)
+                sqlite.query("SELECT (SELECT COUNT(*) FROM items) + (SELECT COUNT(*) FROM cursors)").use {
+                    it.moveToFirst()
+                    assertEquals(0, it.getInt(0))
+                }
+                sqlite.query("SELECT COUNT(*) FROM migration_marker").use {
+                    it.moveToFirst()
+                    assertEquals(1, it.getInt(0))
+                }
+            } finally {
+                migrated.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun corruptDatabaseFileAndSidecarsAreDeletedAndRebuiltOnOpen() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val dir = File(context.cacheDir, "items-corrupt-${java.util.UUID.randomUUID()}").apply { mkdirs() }

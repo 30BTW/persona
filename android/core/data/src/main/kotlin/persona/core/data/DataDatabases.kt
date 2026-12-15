@@ -299,7 +299,7 @@ interface ItemsDao {
     suspend fun insert(items: List<ItemRow>)
 }
 
-@Database(entities = [ItemRow::class, SessionCursorRow::class], version = 7,
+@Database(entities = [ItemRow::class, SessionCursorRow::class], version = 8,
     autoMigrations = [AutoMigration(from = 2, to = 3)], exportSchema = true)
 abstract class ItemsDatabase : RoomDatabase() {
     abstract fun items(): ItemsDao
@@ -349,6 +349,18 @@ abstract class ItemsDatabase : RoomDatabase() {
          * hub now serves under the same ids (#10436); these are only cache rows.
          */
         val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM `items`")
+                db.execSQL("DELETE FROM `cursors`")
+            }
+        }
+
+        /**
+         * Tool results cached before the client started decoding and rendering `Item.outcome` (#32207, #27830) lack
+         * outcome metadata (such as approval denials vs. failures) and must be fetched again from the hub
+         * (`docs/protocol/protocol.md`); these are only cache rows.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("DELETE FROM `items`")
                 db.execSQL("DELETE FROM `cursors`")
