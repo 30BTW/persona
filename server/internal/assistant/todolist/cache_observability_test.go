@@ -183,3 +183,30 @@ func TestCacheStatsCollapsesUnknownLabels(t *testing.T) {
 		t.Fatalf("summary = %q, want %q", got, want)
 	}
 }
+
+func TestObservationRefreshDue(t *testing.T) {
+	prior := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return prior.Add(d).Format(time.RFC3339Nano) }
+	for _, tc := range []struct {
+		name     string
+		previous string
+		next     string
+		interval time.Duration
+		want     bool
+	}{
+		{"missing previous fails open", "", at(time.Second), 10 * time.Minute, true},
+		{"malformed previous fails open", "not-a-time", at(time.Second), 10 * time.Minute, true},
+		{"malformed next fails open", at(0), "not-a-time", 10 * time.Minute, true},
+		{"same timestamp is not due", at(0), at(0), 10 * time.Minute, false},
+		{"inside interval is not due", at(0), at(2 * time.Second), 10 * time.Minute, false},
+		{"exact interval boundary is due", at(0), at(10 * time.Minute), 10 * time.Minute, true},
+		{"after interval is due", at(0), at(11 * time.Minute), 10 * time.Minute, true},
+		{"older event is not due", at(time.Minute), at(30 * time.Second), 10 * time.Minute, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := todolist.ObservationRefreshDue(tc.previous, tc.next, tc.interval); got != tc.want {
+				t.Fatalf("ObservationRefreshDue(%q, %q, %s) = %v, want %v", tc.previous, tc.next, tc.interval, got, tc.want)
+			}
+		})
+	}
+}

@@ -387,7 +387,7 @@ type deployWatch struct {
 // deployWatchMost is how long a held task is watched for its deploy.
 const deployWatchMost = 14 * 24 * time.Hour
 
-// deployRecheck is how often a watch whose check could not tell (or saw the PR open) asks again with the same hub.
+// deployRecheck paces unresolved deploy/PR rechecks and unchanged deployment observation read-time heartbeats.
 const deployRecheck = 10 * time.Minute
 
 func (s *Service) watchDeploy(ctx context.Context, id string, w deployWatch) {

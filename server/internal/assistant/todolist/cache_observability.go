@@ -257,6 +257,18 @@ func (stats *CacheStats) Record(now time.Time, lookup, store string) string {
 	return line.String()
 }
 
+// ObservationRefreshDue reports whether an unchanged provider observation may advance its served read time.
+// Periodic deployment observations share the global to-do revision, so identical facts keep their prior time for
+// the recheck interval. A malformed timestamp fails open and leaves the existing ordering path in charge.
+func ObservationRefreshDue(previous, next string, interval time.Duration) bool {
+	prior, priorErr := time.Parse(time.RFC3339Nano, previous)
+	at, atErr := time.Parse(time.RFC3339Nano, next)
+	if priorErr != nil || atErr != nil {
+		return true
+	}
+	return !at.Before(prior.Add(interval))
+}
+
 func boundedLookupReason(reason string) string {
 	switch reason {
 	case "", LookupHit, LookupCold, LookupRevision, LookupView, LookupDeadline, LookupInput, LookupIncomplete,
