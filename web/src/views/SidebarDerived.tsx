@@ -18,6 +18,7 @@ import { activityOf, baseName, sessionTitle } from "../lib/format";
 import { cardState } from "../lib/card-focus";
 import { firstAndCurrent } from "../lib/persona-nav";
 import { autoOrigin, isContinuation, recentConversations } from "../lib/conversation-origins";
+import { useTaskChatFallback } from "../lib/task-chat-origins";
 import { conversationGroups, groupConversations, useGroupPreview, withPendingTags } from "../lib/conversation-groups";
 import { groupProfileCurrent } from "../lib/conversation-groups-scope";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
@@ -231,16 +232,17 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
       matchesDisplayedPinnedConversation(filed, displayedPinnedChats, assistantMachine),
     [displayedPinnedChats, assistantMachine],
   );
-  const mainline = useMemo(() => allConversations.filter((c) => !autoOrigin(c, background) && !isContinuation(c)), [allConversations, background]);
+  const taskChats = useTaskChatFallback(allConversations, assistant?.main, background);
+  const mainline = useMemo(() => allConversations.filter((c) => !autoOrigin(c, background, taskChats) && !isContinuation(c)), [allConversations, background, taskChats]);
   const { continuations, tasks } = useMemo(() => {
     const live = new Map(liveChats.filter((c) => c.assistant && sameManager(c.manager, manager)).map((c) => [c.session_id, c]));
     const current = (c: Session) => ({ ...c, ...live.get(c.session_id) });
     const others = allConversations.filter((c) => c.session_id !== assistant?.main && (orthogonal || !leaders.includes(c.session_id)) && !displayedPinIds.has(c.session_id));
     return {
-      continuations: newestFirst(others.filter((c) => isContinuation(c) && autoOrigin(c, background) !== "task").map(current)),
-      tasks: newestFirst(others.filter((c) => autoOrigin(c, background) === "task").map(current)),
+      continuations: newestFirst(others.filter((c) => isContinuation(c) && autoOrigin(c, background, taskChats) !== "task").map(current)),
+      tasks: newestFirst(others.filter((c) => autoOrigin(c, background, taskChats) === "task").map(current)),
     };
-  }, [allConversations, liveChats, manager, assistant?.main, background, leaders, displayedPinIds, orthogonal]);
+  }, [allConversations, liveChats, manager, assistant?.main, background, taskChats, leaders, displayedPinIds, orthogonal]);
   const conversationById = useMemo(
     () => new Map(allConversations.map((c) => [c.session_id, c])),
     [allConversations],
@@ -389,6 +391,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     heldMainline.timeOf,
     displayedPinIds,
     heldMainline.compare,
+    taskChats,
   );
   // the conversation groups (#25940), as in Sidebar.tsx
   const canGroup = groupProfileCurrent(assistant);
@@ -576,6 +579,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={chatRoute(c)} go={go}
       label={isDir && !opts?.label ? directionLabel(directionNames, c.session_id, title) : title} isDirection={orthogonal && isDir} arrangeId={isDir || isPin ? undefined : c.session_id} hint={hint} hintFull keepTrailing={isDir || Boolean(hint)}
       showState={showState} directionId={isDir || conversationTrees.has(c.session_id) ? c.session_id : undefined} workingMark={Boolean(count?.running || (derived && derived.working > 0))} leading={opts?.leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={opts?.noNativeDrag}
+      background={background} taskChats={taskChats}
       onRowClick={hasDerivedPopover ? onChatRowClick : undefined} hasPopover={hasDerivedPopover} popoverOpen={derivedPopover?.target.kind === "conversation" && derivedPopover.target.conversation.session_id === c.session_id} />;
   };
   const conversationRow = (c: Session, reserveSlot: boolean, pinned = false, noNativeDrag = false, dragHeaderProps?: DirectionDragHeaderProps) => {
@@ -998,6 +1002,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
           anchor={allChats?.anchor ?? null}
           chats={listedChats}
           background={background}
+          taskChats={taskChats}
           activeKey={activeKey}
           routeOf={chatRoute}
           originFilters

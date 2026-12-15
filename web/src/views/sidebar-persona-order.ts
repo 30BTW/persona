@@ -7,7 +7,7 @@ import { awaitsReply, type AgentMutes } from "../lib/agent-groups";
 import { conversationPinsOrthogonal, resolveSidebarPinnedConversations } from "../lib/assistant-conversation-pins";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
 import { conversationGroups, groupConversations, withPendingTags, type ConversationTagGroup, type GroupPreview } from "../lib/conversation-groups";
-import { recentConversations } from "../lib/conversation-origins";
+import { recentConversations, type TaskChatFallback } from "../lib/conversation-origins";
 import { directionExternal } from "../lib/direction-names";
 import { activityOf } from "../lib/format";
 import { ALWAYS_SHOWN_CAP, planRecent, type AlwaysKind, type RecentPlan } from "../lib/sidebar-recent";
@@ -83,6 +83,8 @@ export function personaChatOrder(o: {
   kindOf?: (c: Session) => AlwaysKind | undefined;
   /** Optional stabilized comparator for Recent chats when opt-in time-bucket sorting is enabled. */
   compareRecent?: (a: Session, b: Session) => number;
+  /** Older-hub scheduled-task fallback when `Session.origin` is absent (#25038). */
+  taskChats?: TaskChatFallback;
 }): PersonaChatOrder {
   const a = o.assistant;
   const orthogonal = conversationPinsOrthogonal(a);
@@ -120,6 +122,7 @@ export function personaChatOrder(o: {
     o.timeOf,
     displayedPinIds,
     o.compareRecent,
+    o.taskChats,
   );
   const chats = withPendingTags(own, o.preview.tags);
   const groupableChats = displayedPins.length > 0 ? withPendingTags([...displayedPins, ...own], o.preview.tags) : chats;

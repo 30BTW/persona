@@ -12,6 +12,7 @@ import { namedLauncher, providerIdNote, useProviderNames } from "../../lib/provi
 import { machineLaunchers, type MachineLaunchers } from "../../lib/launcher-models";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { isAutoConversation } from "../../lib/conversation-origins";
+import { noteTaskChatSchedule } from "../../lib/task-chat-origins";
 import {
   taskConversations, parseTime, historyRuns, type RunHistory,
   fromTemplate, hm, blankTask, dayLabel, lastRunText, nextText, ruleText, runDays, runsWith, splitTasks, taskBody, taskTitle, TEMPLATES,
@@ -149,6 +150,7 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
       if (mine !== seq.current || !current()) return;
       const tasks = reply.tasks ?? [];
       taskViews.keep(viewKey, tasks);
+      noteTaskChatSchedule(origin.owner, origin.manager, { tasks });
       setTasks(tasks);
       setError("");
     }, (e) => {
@@ -158,6 +160,7 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
       if (runRead !== runSeq.current || !current()) return;
       const runs = historyRuns(reply);
       runViews.keep(viewKey, runs);
+      noteTaskChatSchedule(origin.owner, origin.manager, { runs });
       setRuns(runs);
       setRunsError("");
     }, (e) => {

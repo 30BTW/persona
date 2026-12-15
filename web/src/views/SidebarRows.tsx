@@ -35,7 +35,7 @@ import { ultracodeMarkShown } from "../lib/ultracode";
 import { Rolling } from "../ui/Rolling";
 import { BrandMark } from "../ui/BrandMark";
 import { OriginMark } from "../ui/ChannelMark";
-import { autoOrigin } from "../lib/conversation-origins";
+import { autoOrigin, type TaskChatFallback } from "../lib/conversation-origins";
 import { InfoTip } from "../ui/InfoTip";
 import { Icon, type IconName } from "../ui/icons";
 import { UltraMark } from "./chat/Ultracode";
@@ -554,7 +554,11 @@ type SessionRowProps = { spawned?: boolean; menuLabel?: string; /** The mark at 
   /** Subtle direction lead indicator shown in orthogonal mode so direction rows stay recognizable in Pinned and Recent. */
   isDirection?: boolean;
   /** Disable native anchor/split drag so an outer draggable header owns drag-and-drop reordering. */
-  noNativeDrag?: boolean };
+  noNativeDrag?: boolean;
+  /** Built-in background supervisor id, so its row keeps its scheduled origin mark even without `origin`. */
+  background?: string;
+  /** Older-hub scheduled-task fallback when `Session.origin` is absent (#25038). */
+  taskChats?: TaskChatFallback };
 
 // Every sessions push re-renders the sidebar and the Agents list, while lib/sessions-delta.ts keeps the object of each
 // session that did not change: a row renders again only when one of its props did. The props compare by identity
@@ -570,7 +574,7 @@ export function isSplitStagePath(pathname: string, base?: string): boolean {
   return parse(stripBase(pathname, base)).name === "split";
 }
 
-export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, hover, active, to, go, tab, tabFallback, label, prefix, prefixClass, arrangeId, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false, hideTitleDetail, leading, directionId, subline, onRowClick, hasPopover = false, popoverOpen = false, pinned = false, isDirection = false, noNativeDrag = false }: SessionRowProps) {
+export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, hover, active, to, go, tab, tabFallback, label, prefix, prefixClass, arrangeId, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false, hideTitleDetail, leading, directionId, subline, onRowClick, hasPopover = false, popoverOpen = false, pinned = false, isDirection = false, noNativeDrag = false, background, taskChats }: SessionRowProps) {
   // a parent of child sessions in its folded state (#5120): one of them waiting makes it need you, one working makes it
   // work; the rows of the paged list come as the hub sends them, the other lists' folded already (lib/folded-rows.ts)
   // its side sessions' part from their rows when an open chat holds them (#7944): a side seen here shows at once
@@ -622,8 +626,8 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   // where it was opened, marked at the row's end: not on a tab with several panes (endRoom), where a herdr tab is a
   // terminal by definition, each pane's row under it says so, and the mark's room is the title's
   const source = showState && !s.assistant && !endRoom ? sessionSource(s) : undefined;
-  // a Persona conversation the hub opened by itself (#3758, #5195): what opened it, in the source mark's place
-  const origin = source ? undefined : autoOrigin(s);
+  // a Persona conversation the hub opened by itself (#3758, #5195, #25038): what opened it, in the source mark's place
+  const origin = source ? undefined : autoOrigin(s, background, taskChats);
   const hasTabAssociation = !!(s.slot_id?.trim() || s.tab_id?.trim());
   const primaryTab = sessionDisplayTab(s, preferTab);
   const associatedTab = hasTabAssociation && !primaryTab ? tabLabel(s) : "";

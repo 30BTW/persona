@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildTaskChatFallback } from "../lib/conversation-origins";
 import { groupPreview } from "../lib/conversation-groups";
 import type { AssistantInfo, Session } from "../lib/types";
 import { personaChatOrder } from "./sidebar-persona-order";
@@ -147,5 +148,35 @@ describe("personaChatOrder with server-backed ordinary pins (#31269)", () => {
     expect(order.plan.recent.map((s) => s.session_id)).toEqual(["r1", "r2", "dir-unpinned"]);
     // Pinned direction never duplicates into own / waiting / recent.
     expect(order.own.map((s) => s.session_id)).not.toContain("dir-pinned");
+  });
+
+  it("hides fallback-identified scheduled task chats from Recent by default and shows them when recent_task_chats is enabled (#25038)", () => {
+    const conversations = [
+      chat("main", 0, { origin: undefined }),
+      chat("task-own", 1, { origin: undefined }),
+      chat("plain", 2, { origin: undefined }),
+    ];
+    const taskChats = buildTaskChatFallback([{ id: "t1", title: "Morning Briefing", run_session_id: "task-own" }], [], "main");
+    const assistant: AssistantInfo = { machine_id: "hub", main: "main", conversations };
+
+    const hidden = personaChatOrder({
+      assistant,
+      conversations,
+      preview: groupPreview(assistant),
+      recentCount: 5,
+      mutes: EMPTY_MUTES,
+      taskChats,
+    });
+    expect(hidden.plan.recent.map((s) => s.session_id)).toEqual(["plain"]);
+
+    const shown = personaChatOrder({
+      assistant: { ...assistant, recent_task_chats: true },
+      conversations,
+      preview: groupPreview(assistant),
+      recentCount: 5,
+      mutes: EMPTY_MUTES,
+      taskChats,
+    });
+    expect(shown.plan.recent.map((s) => s.session_id)).toEqual(["task-own", "plain"]);
   });
 });

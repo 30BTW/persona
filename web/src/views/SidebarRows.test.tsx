@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import { Icon } from "../ui/icons";
 import type { AgentSession } from "../lib/agents";
 import { chooseAgentRowStyle } from "../lib/agents-display";
+import { buildTaskChatFallback } from "../lib/conversation-origins";
 import type { Session } from "../lib/types";
 import { setAgentDetails } from "../lib/context-usage";
 import { when } from "../lib/format";
@@ -483,5 +484,23 @@ describe("isSplitStagePath", () => {
     expect(isSplitStagePath("/persona/overview", "/persona")).toBe(false);
     expect(isSplitStagePath("/personax/split", "/persona")).toBe(false);
     expect(isSplitStagePath("/persona/split/extra", "/persona")).toBe(false);
+  });
+});
+
+describe("SessionRow scheduled-task origin fallback (#25038)", () => {
+  it("draws the Scheduled origin mark from taskChats or background when a hub omits origin", () => {
+    const taskChats = buildTaskChatFallback([{ id: "t1", title: "Morning Brief", run_session_id: "s1" }], [], "main");
+    const conv: Session = { ...session, assistant: true, session_id: "s1", origin: undefined };
+    const plain = renderToStaticMarkup(<SessionRow {...rowProps} s={conv} showState={false} active={false} />);
+    expect(plain).not.toContain("data-origin-mark");
+
+    const fromTask = renderToStaticMarkup(<SessionRow {...rowProps} s={conv} showState={false} active={false} taskChats={taskChats} />);
+    expect(fromTask).toContain('data-origin-mark="task"');
+
+    const fromBg = renderToStaticMarkup(<SessionRow {...rowProps} s={{ ...conv, session_id: "bg" }} showState={false} active={false} background="bg" />);
+    expect(fromBg).toContain('data-origin-mark="task"');
+
+    const explicitUser = renderToStaticMarkup(<SessionRow {...rowProps} s={{ ...conv, origin: "user" }} showState={false} active={false} taskChats={taskChats} />);
+    expect(explicitUser).not.toContain("data-origin-mark");
   });
 });
