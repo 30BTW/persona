@@ -996,11 +996,12 @@ function mapTranscriptItemsOpts(rawId,transcript,{full=!1,includeMedia=!0,captur
   const released = turn => turn?.yielded || turn?.bgSettledIndex !== undefined;
   function steerEligible(rawId, runner, entry) {
     return !runner.turn?.cancelled && !cancelling.has(rawId) && !permissionAsks.get(rawId)?.size &&
-      !isCompactCommand(cleanUserText(entry.params.text || "")) && optionsMatchActiveTurn(rawId, runner, entry);
+      !isCompactCommand(cleanUserText(entry.params.text || "")) && optionsMatchActiveTurn(rawId, runner, entry) &&
+      !runner.acp?.mcpPromptIssue?.(rawId);
   }
   function handoffEligible(rawId, runner, entry) {
     return !entry.steerFailed && runner.acp === acpOf(rawId) && runner.acp.isSessionLoaded(rawId) &&
-      steerEligible(rawId, runner, entry);
+      !runner.acp?.mcpPromptIssue?.(rawId) && steerEligible(rawId, runner, entry);
   }
   // Only the companion sees both queue edits and the exact ACP write boundary. A successful
   // send receipt upstream does not own the payload once this runtime answers queued:true.
@@ -4311,6 +4312,14 @@ function markUndeliveredHead(rawId, entry) {
   promptFailures.set(rawId, { input: inputKey(rawId), fields: { turn_error: error.message, turn_error_kind: "transient", turn_error_after_work: false } });
   rt.sessionsChanged(0);
 }
+// Compaction invalidation is deferred while the native PromptSession stays open so a live continuation can still
+// verify MCP. Run it once the prompt closes, before the first independent turn, and on queue teardown.
+function flushDeferredMcpInvalidation(runner, rawId) {
+  if (runner.invalidateMcpOnClose) {
+    runner.invalidateMcpOnClose = false;
+    runner.acp?.invalidateMcp(rawId);
+  }
+}
 async function runQueue(rawId, pid, runner, entry) {
   const abandoned = () => stopped || runner.parkQueue || archived.has(rawId) || unreadableSessions.has(rawId);
   try {
@@ -4347,21 +4356,29 @@ async function runQueue(rawId, pid, runner, entry) {
       };
       const native = runner.nativePrompt;
       if (done?.cancelled) native?.settle(false);
-      runner.waiting = !!native?.open;
-      do {
-        entry = runner.waiting ? await native.next(head, {
-          abandoned,
-          ready: () => !runner.finishPending || released(done) || done.cancelled || !runner.acp.proc,
-          compatible: head => handoffEligible(rawId, runner, head),
-          timeoutMs: interruptSettleMs,
-          expired: head => markUndeliveredHead(rawId, head),
-        }) : head();
-        // Queue edits can arrive while the scheduler awaits the native request.
-      } while (!abandoned() && entry !== head());
-      runner.waiting = false;
-      const finish = runner.finishPending;
-      runner.finishPending = undefined;
-      finish?.();
+      const nextOptions = {
+        abandoned,
+        ready: () => !runner.finishPending || released(done) || done.cancelled || !runner.acp.proc,
+        compatible: head => handoffEligible(rawId, runner, head),
+        timeoutMs: interruptSettleMs,
+        expired: head => markUndeliveredHead(rawId, head),
+      };
+      for (;;) {
+        runner.waiting = !!native?.open;
+        do {
+          entry = runner.waiting ? await native.next(head, nextOptions) : head();
+          // Queue edits can arrive while the scheduler awaits the native request.
+        } while (!abandoned() && entry !== head());
+        runner.waiting = false;
+        const finish = runner.finishPending;
+        runner.finishPending = undefined;
+        finish?.();
+        if (!native?.open) flushDeferredMcpInvalidation(runner, rawId);
+        if (!entry || abandoned()) break;
+        // finish() may have invalidated MCP; never bind a continuation that verifyMcp would reject.
+        if (native?.open && !handoffEligible(rawId, runner, entry)) continue;
+        break;
+      }
       if (!entry || abandoned()) break;
       entry.continuation = native?.open ? native : undefined;
       entry.fromQueue = entry !== followUp;
@@ -4369,6 +4386,7 @@ async function runQueue(rawId, pid, runner, entry) {
     }
   } finally {
     runner.finishPending?.();
+    flushDeferredMcpInvalidation(runner, rawId);
     if (activeTurns.get(pid) === runner) {
       activeTurns.delete(pid);
       cancelling.delete(rawId);
@@ -4394,10 +4412,18 @@ if (!acp) {
 const credentialChannel = params.channel ? resolveChannel(params.channel, { markLatest: false }) : acpOf(rawId)?.channelSpec;
 if(await checkCredentials(false, credentialChannel),stopped||turn.cancelled||archived.has(rawId)){readyResolve?.();return}
 acp=acpFor(rawId,isAsst,params.env,params.channel,cwd,{origin:params.origin,inboxPolicy:params.inbox_policy,guestPolicy:params.guest_policy,restartWorker:params.restart_worker===!0,markLatest:!entry.preserveLatest,fromTurn:!0,envSeq:entry.envSeq,originToken:params.origin_token,guestToken:params.guest_token})}}catch(err){turn.failed=!0,!readyResolve&&!stopped&&!turn.cancelled&&!archived.has(rawId)&&!cancelling.has(rawId)&&(promptFailures.set(rawId,{input:inputKey(rawId),fields:{turn_error:err.message,turn_error_after_work:!1}}),rt.sessionsChanged(0));throw err}runner.acp=acp,runner.activeEnvKey=acp.isAsst?envKey(acp.assistantEnv):"",runner.activeChannelKey=acp.channelSpec?.key||runner.activeChannelKey,runner.activeGuest=!!acp.guest,runner.activeInbox=!!acp.inbox,runner.activeGuestPolicyKey=acp.guest?acp.guestPolicyKey:"",runner.activeInboxPolicyKey=acp.inbox?acp.inboxPolicyKey:"";let retireUnreadable=!1,markedUnreadable=!1;
-const finish = () => {try{    if (compactPrompted) acp.invalidateMcp(rawId);
+const invalidateMcpForTurn = () => {
+  // A compaction invalidates the receipt, but while the background prompt keeps the same worker/session open the
+  // live receipt is still the one that verifies safe continuations. Defer its deletion until the prompt closes;
+  // a genuinely dead proxy is still caught by mcpReceiptIssue without removing the file here.
+  if (runner.nativePrompt?.open && !wasCancelled && !stopped && !archived.has(rawId)) runner.invalidateMcpOnClose = true;
+  else acp.invalidateMcp(rawId);
+};
+const finish = () => {try{    wasCancelled=turn.cancelled||cancelling.has(rawId);
+    if (compactPrompted) invalidateMcpForTurn();
     if(clearTimeout(turn.thoughtTimer),turn.thoughtTimer=void 0,clearInterval(turn.pollTimer),wasCancelled=turn.cancelled||cancelling.has(rawId),(promptTurns.get(pid)===turn||activeTurns.get(pid)?.turn===turn)&&cancelling.delete(rawId),((wasCancelled||turn.gateStopped)&&turn.exportedBaseMax!==void 0||turn.signInReplaced)){markStaleWorking(rawId)}withdrawPermissionAsks(rawId,"the turn ended");const missingSteers=!stopped&&!archived.has(rawId)&&finishSteerInputs(rawId,pid,turn);const expectReply=!!turn.streamingText.trim(),rollbackEarly=earlyPrepared&&!prepared||entry.input&&!continuation&&!turn.written;rollbackEarly&&(turn.liveSteps.length=0,turn.clientMsgId&&sentMsgIds.get(`${rawId}:${turn.inputCount}`)?.clientMsgId===turn.clientMsgId&&(sentMsgIds.delete(`${rawId}:${turn.inputCount}`),bumpSentMsgVersion(rawId)));let awaitExport=!1;if(!rollbackEarly&&!stopped&&!archived.has(rawId)&&turn.exportedBaseMax!==void 0){const notice=turn.streamedError?`API Error: ${turn.streamedError.turn_error}`:wasCancelled&&!expectReply&&!turn.pendingDetach&&!turn.cancelUnconfirmed?"\u5DF2\u4E2D\u65AD":turn.emptyResponse?`API Error: ${EMPTY_RESPONSE}`:!wasCancelled&&!turn.pendingDetach&&!turn.failed&&turn.gateRuleDenials?.length&&(entry.policyFollowUpCount||0)>=MAX_GATE_RULE_FOLLOW_UPS&&!turn.repliedAfterGateRule?formatGateRuleNotice(turn.gateRuleDenials):"",recorded=notice&&rememberPromptNotice(rawId,turn,notice,turn.streamedError),keepPartial=wasCancelled&&expectReply&&!turn.pendingDetach,keepPrior=!recorded&&!keepPartial&&(wasCancelled||turn.failed)&&turn.priorPending.length>0;if(recorded||keepPartial||!wasCancelled&&!turn.failed&&!turn.yielded){const exported=exportedTranscriptOf(rawId);
         if (acp.verifyPersonaMcp && exported.steps.findLast(step => step.type === "CHECKPOINT")?.step_index > turn.exportedBaseMax) {
-          acp.invalidateMcp(rawId);
+          invalidateMcpForTurn();
         }
         const curMax=maxStepIndex(exported.steps),exportedReply=expectReply&&exportedHasReply(exported.steps,turn.exportedBaseMax,turn.streamingText,turn.inputCount,!0)?lastRelevantStep(exported.steps)?.step_index:void 0;let replyIndex;if((!(recorded||missingSteers)||explicitInputs(exported.steps)>=turn.inputCount)&&curMax>turn.exportedBaseMax&&(!expectReply||exportedHasReply(exported.steps,turn.exportedBaseMax,turn.streamingText,turn.inputCount))){
           unexportedTurns.delete(rawId);

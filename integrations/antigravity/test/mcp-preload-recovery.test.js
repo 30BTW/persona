@@ -451,3 +451,29 @@ describe('agy acp MCP preload timeout detection and recovery', () => {
     assert.equal(newEntry?.appliedOrch, undefined)
   })
 })
+
+describe('mcpPromptIssue', () => {
+  it('is the single prompt-verification source and honors the verify flag and guest isolation', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agy-mcp-issue-'))
+    try {
+      const receipt = join(dir, 'mcp-receipt')
+      assert.equal(new AgyAcpClient({ verifyPersonaMcp: false }).mcpPromptIssue('s'), undefined)
+
+      const client = new AgyAcpClient({ verifyPersonaMcp: true })
+      assert.equal(client.mcpPromptIssue('missing'), 'session_changed')
+      client.loadedSessions.set('s', { mcpReceipt: receipt })
+      assert.equal(client.mcpPromptIssue('s'), 'discovery_unconfirmed')
+      writeFileSync(receipt, 'proxy_exited')
+      assert.equal(client.mcpPromptIssue('s'), 'proxy_exited')
+      writeFileSync(receipt, String(process.pid))
+      assert.equal(client.mcpPromptIssue('s'), undefined)
+
+      const guest = new AgyAcpClient({ verifyPersonaMcp: true, guest: true })
+      guest.loadedSessions.set('g', { mcpReceipt: receipt })
+      writeFileSync(receipt, 'proxy_exited')
+      assert.equal(guest.mcpPromptIssue('g'), undefined, 'guest MCP is not receipt-verified')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

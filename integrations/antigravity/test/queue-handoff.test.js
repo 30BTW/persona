@@ -79,6 +79,16 @@ input.on('line', (line) => {
     const resolvedId = req.method === 'session/resume'
       ? (req.params?.sessionId || sessionId)
       : (ctrl.nextSessionId || sessionId)
+    // Stand in for the live mcp-proxy: write this worker's pid into the receipt the runtime hands us.
+    if (ctrl.confirmMcp) {
+      for (const server of req.params?.mcpServers || []) {
+        const args = server?.args || []
+        const receiptAt = args.indexOf('--receipt')
+        if (receiptAt >= 0 && args[receiptAt + 1]) {
+          writeFileSync(args[receiptAt + 1], ctrl.badMcp ? 'proxy_exited' : String(process.pid))
+        }
+      }
+    }
     send({
       id: req.id,
       result: {
@@ -216,6 +226,21 @@ function appendJsonLine(path, value) {
   appendFileSync(path, JSON.stringify(value) + '\n')
 }
 
+function receiptPaths(fx) {
+  return fx.calls().flatMap((call) => {
+    if (call.method !== 'session/resume' && call.method !== 'session/new') return []
+    return (call.params?.mcpServers || []).flatMap((server) => {
+      const args = server?.args || []
+      const at = args.indexOf('--receipt')
+      return at >= 0 && args[at + 1] ? [args[at + 1]] : []
+    })
+  })
+}
+
+function removeAllReceipts(fx) {
+  for (const path of receiptPaths(fx)) rmSync(path, { force: true })
+}
+
 function heldPromptExport(fx) {
   const brain = join(fx.agyDir, 'brain', SESSION)
   const log = join(brain, '.system_generated', 'logs', 'transcript_full.jsonl')
@@ -231,6 +256,7 @@ function heldPromptExport(fx) {
     marker: () => readFileSync(marker, 'utf8').trim(),
     input: (text, id, media) => step('USER_INPUT', 'USER_EXPLICIT', text, id, media),
     reply: text => step('PLANNER_RESPONSE', 'MODEL', text),
+    checkpoint: () => step('CHECKPOINT', 'SYSTEM', '# Resuming from compaction'),
     prompts: () => promptRequests().map(call => call.params.prompt[0].text),
     respond: (index, error) => {
       const { id, worker_pid } = promptRequests()[index]
@@ -796,6 +822,142 @@ test('incompatible queue heads get a retryable undelivered receipt while the nat
       assert.deepEqual(items.filter(item => item.text === text).map(item => item.client_msg_id), ['queued-example'])
     })
   }
+})
+
+test('compaction checkpoint with an open native prompt keeps the queued continuation on the live MCP receipt and resumes only on the first independent turn', async (t) => {
+  const fx = await startFixture(t, { confirmMcp: true }, {
+    verifyPersonaMcp: true, promptInactivityMs: 0, quietSettleMs: 70, exportPollMs: 20, interruptSettleMs: 120,
+  })
+  const history = heldPromptExport(fx)
+  const send = (text, id) => fx.n.peer.call('session.send', { session_id: fx.pid, assistant: true, text, client_msg_id: id })
+  await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: true, prompt: 'Open background work' })
+  await until('turn 1 prompt held by ACP', () => history.prompts().length === 1, SLOW)
+  await until('initial MCP receipt is live', () => receiptPaths(fx).some(p => existsSync(p)), SLOW)
+
+  // Turn 1 exports a compaction checkpoint and its foreground reply releases while the ACP prompt stays held.
+  history.input('Open background work')
+  history.reply('Foreground answer.')
+  history.checkpoint()
+  await until('turn 1 releases while the native prompt stays open', () => fx.row()?.status === 'done' && history.marker(), SLOW)
+  // Let the scheduler park on the open PromptSession with the deferred finish pending.
+  await new Promise((resolve) => setTimeout(resolve, 60))
+
+  // Queue turn 2 after release: native.next admits it as a continuation before the deferred finish() runs,
+  // which is exactly the ordering that used to delete the live receipt and poison the head.
+  const turn2Sent = send('Queued continuation', 'q-cont')
+  await until('queued turn 2 is sent as a continuation', () => history.prompts().length === 2, SLOW)
+  assert.equal(history.prompts()[1], 'Queued continuation')
+  await turn2Sent
+  assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
+  assert.equal((fx.row()?.turn_error || '').includes('Persona tools'), false)
+
+  // Complete turn 2's own request; the held first request (the background keepalive) still keeps native open.
+  history.input('Queued continuation')
+  history.reply('Continuation answer.')
+  history.respond(1)
+  await new Promise((resolve) => setTimeout(resolve, 120))
+
+  // Closing the held native prompt flushes the deferred invalidation; the next message is an independent turn.
+  const resumesBeforeClose = fx.calls().filter(call => call.method === 'session/resume').length
+  history.respond(0)
+  await until('runner drains after the native prompt closes', () => fx.runtime.idle(), SLOW)
+  const resumesAtClose = fx.calls().filter(call => call.method === 'session/resume').length
+  assert.ok(resumesAtClose >= resumesBeforeClose)
+
+  const turn3 = send('Independent after close', 'q-indep')
+  await until('independent turn 3 is sent', () => history.prompts().length === 3, SLOW)
+  await turn3
+  assert.ok(
+    fx.calls().filter(call => call.method === 'session/resume').length > resumesAtClose,
+    'the first independent turn must session/resume to reconfirm MCP',
+  )
+  assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
+  assert.equal((fx.row()?.turn_error || '').includes('Persona tools'), false)
+
+  history.input('Independent after close')
+  history.reply('Recovered answer.')
+  history.respond(2)
+  await until('independent turn settles', () => fx.runtime.idle(), SLOW)
+})
+
+test('a compaction checkpoint with no queued turn invalidates after the native prompt closes and the next message resumes MCP', async (t) => {
+  const fx = await startFixture(t, { confirmMcp: true }, {
+    verifyPersonaMcp: true, promptInactivityMs: 0, quietSettleMs: 70, exportPollMs: 20, interruptSettleMs: 120,
+  })
+  const history = heldPromptExport(fx)
+  await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: true, prompt: 'Compact then idle' })
+  await until('turn 1 prompt held by ACP', () => history.prompts().length === 1, SLOW)
+  await until('initial MCP receipt is live', () => receiptPaths(fx).some(p => existsSync(p)), SLOW)
+
+  history.input('Compact then idle')
+  history.reply('Answer before compaction.')
+  history.checkpoint()
+  await until('turn 1 releases with a checkpoint', () => fx.row()?.status === 'done' && history.marker(), SLOW)
+
+  const resumesBeforeClose = fx.calls().filter(call => call.method === 'session/resume').length
+  history.respond(0)
+  await until('runner drains after close', () => fx.runtime.idle(), SLOW)
+
+  await fx.n.peer.call('session.send', { session_id: fx.pid, assistant: true, text: 'Next message', client_msg_id: 'next-1' })
+  await until('next turn is sent', () => history.prompts().length === 2, SLOW)
+  assert.ok(
+    fx.calls().filter(call => call.method === 'session/resume').length > resumesBeforeClose,
+    'the next independent turn must session/resume to reconfirm MCP',
+  )
+  assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
+
+  history.input('Next message')
+  history.reply('Next answer.')
+  history.respond(1)
+  await until('next turn settles', () => fx.runtime.idle(), SLOW)
+})
+
+test('a dead MCP receipt while the native prompt is open returns retryable busy instead of poisoning a continuation, then resumes after close', async (t) => {
+  const fx = await startFixture(t, { confirmMcp: true }, {
+    verifyPersonaMcp: true, promptInactivityMs: 0, quietSettleMs: 70, exportPollMs: 20, interruptSettleMs: 120,
+  })
+  const history = heldPromptExport(fx)
+  await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: true, prompt: 'Hold with a failing proxy' })
+  await until('turn 1 prompt held by ACP', () => history.prompts().length === 1, SLOW)
+  await until('initial MCP receipt is live', () => receiptPaths(fx).some(p => existsSync(p)), SLOW)
+
+  history.input('Hold with a failing proxy')
+  history.reply('Foreground answer.')
+  await until('turn 1 releases while the native prompt stays open', () => fx.row()?.status === 'done' && history.marker(), SLOW)
+
+  // The proxy dies / its receipt is invalid while the session is still open.
+  fx.setControl({ confirmMcp: true, badMcp: true })
+  for (const path of receiptPaths(fx)) writeFileSync(path, 'proxy_exited')
+
+  const params = { session_id: fx.pid, assistant: true, text: 'Deliver despite the proxy', client_msg_id: 'dead-receipt' }
+  const busy = { code: 'busy', data: { delivered: 'none', reason: 'agy_prompt_busy', retryable: true } }
+  const busyStarted = Date.now()
+  await assert.rejects(fx.n.peer.call('session.send', params), busy)
+  const busyElapsed = Date.now() - busyStarted
+  // The eligibility gate must hold the head for the settle window and only then return the retryable busy,
+  // rather than wrongly dispatching a continuation that fails verifyMcp and poisons steerFailed.
+  assert.ok(busyElapsed >= 90, `expected the scheduler settle delay (~120ms), got ${busyElapsed}ms`)
+  await until('the head stays queued after the busy receipt', () => fx.row()?.queued?.[0] === 'Deliver despite the proxy', SLOW)
+  assert.equal(history.prompts().length, 1, 'the head must never be sent as a doomed continuation')
+  assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
+
+  // Restore a healthy proxy for the resume that follows the native prompt closing.
+  fx.setControl({ confirmMcp: true })
+  assert.equal((await fx.n.peer.call('session.send', params)).queued, true)
+  const resumesBeforeClose = fx.calls().filter(call => call.method === 'session/resume').length
+  history.respond(0)
+  await until('the retained head is delivered as an independent turn', () => history.prompts().length === 2, SLOW)
+  assert.ok(
+    fx.calls().filter(call => call.method === 'session/resume').length > resumesBeforeClose,
+    'closing the native prompt must resume and reconfirm MCP',
+  )
+  assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
+
+  history.input('Deliver despite the proxy')
+  history.reply('Recovered delivery.')
+  history.respond(1)
+  await until('recovered turn settles', () => fx.runtime.idle(), SLOW)
+  assert.equal((fx.row()?.turn_error || '').includes('Persona tools'), false)
 })
 
 test('flushes turn 1 output immediately and publishes synthetic USER_INPUT for queued turn 2 before delayed setup completes', async (t) => {

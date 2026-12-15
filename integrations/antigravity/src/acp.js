@@ -202,8 +202,7 @@ notify(method,params,path=""){if(method==="session/cancel"){this.log(`agy acp: s
       const sentAt = Date.now();
       try {
         if (opts?.verifyMcp) {
-          const loaded = this.loadedSessions.get(params.sessionId);
-          const issue = !loaded ? "session_changed" : !this.guest && mcpReceiptIssue(loaded.mcpReceipt);
+          const issue = this.mcpPromptIssue(params.sessionId);
           if (issue) throw this._mcpUnavailable(method, issue);
         }
         const requestParams = opts?.prepareParams?.(params, child) ?? params;
@@ -386,6 +385,15 @@ async _awaitNativeLog(child, marker, ms, signal) {
 }
 invalidateMcp(sessionId) {
   removeMcpReceipt(this.loadedSessions.get(sessionId)?.mcpReceipt);
+}
+// Single source of truth for whether a session's Persona MCP receipt is safe to prompt with.
+// Returns undefined when prompting is allowed, otherwise a stable mcpReceiptIssue reason.
+mcpPromptIssue(sessionId) {
+  if (!this.verifyPersonaMcp) return undefined;
+  const loaded = this.loadedSessions.get(sessionId);
+  if (!loaded) return "session_changed";
+  if (!this.guest) return mcpReceiptIssue(loaded.mcpReceipt);
+  return undefined;
 }
 async _recoverMcpPreload({ sessionId, params, originMethod, probe, seq, signal, timeoutMs, reason }) {
   const child = probe.child;
