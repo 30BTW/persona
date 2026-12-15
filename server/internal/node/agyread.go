@@ -131,9 +131,37 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 	} else if cached != nil {
 		n.agyForgetSnapshot(key)
 	}
-	primary, prefixChanged, err := readAgyExport(root, source, info, conversation, lastPrimary, old, now, allowAppend)
+	primary, prefixChanged, primaryUnchanged, err := readAgyExport(root, source, info, conversation, lastPrimary, old, now, allowAppend)
 	if err != nil {
 		return empty, nil, err
+	}
+	var full *agyParsed
+	var fullChecked, fullUnchanged bool
+	if cached != nil && cached.files.source == source && primaryUnchanged && cached.files.screen == screenVersion &&
+		sameAgyExport(cached.files.primary, files.primary) &&
+		sameAgyExport(cached.files.receipts, files.receipts) && agyExportReusable(files.receipts, now) &&
+		sameAgyExport(cached.files.full, files.full) {
+		switch {
+		case fullFile == nil && cached.full == nil:
+			fullChecked, fullUnchanged = true, true
+		case fullFile != nil && cached.full == nil && !slices.ContainsFunc(primary.fold.steps, agyNeedsFullText):
+			fullChecked, fullUnchanged = true, true
+		case fullFile != nil && cached.full != nil:
+			var fullErr error
+			full, _, fullUnchanged, fullErr = readAgyExport(root, agyFullTranscriptPath, fullFile, conversation, lastFull, agyRevision{}, now, allowAppend)
+			if fullErr == nil {
+				fullChecked = true
+			} else {
+				full = nil
+			}
+		}
+		if fullChecked && fullUnchanged {
+			files.unverifiedAppend = primary.unverifiedAppend || (full != nil && full.unverifiedAppend)
+			n.mu.Lock()
+			n.agyRememberSnapshot(key, files, primary, full, cached.history)
+			n.mu.Unlock()
+			return cached.history, files, nil
+		}
 	}
 	steps := agyOwnSteps(primary.fold.steps)
 	if !slices.ContainsFunc(steps, func(step agyStep) bool { return step.Type != "" }) && primary.hasData {
@@ -141,12 +169,15 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 		return empty, nil, errors.New("unrecognized Antigravity transcript format")
 	}
 	rev := primary.fold.revision(primary.length, [32]byte(primary.digest.Sum(nil)))
-	var full *agyParsed
 	if fullFile != nil && slices.ContainsFunc(steps, agyNeedsFullText) {
-		full, _, err = readAgyExport(root, agyFullTranscriptPath, fullFile, conversation, lastFull, agyRevision{}, now, allowAppend)
+		if !fullChecked {
+			full, _, _, err = readAgyExport(root, agyFullTranscriptPath, fullFile, conversation, lastFull, agyRevision{}, now, allowAppend)
+		} else {
+			err = nil
+		}
 		if err != nil {
 			files.full = nil // Retry the optional source on the next poll.
-		} else if restoreAgyFullText(steps, full.fold.steps, rev.steps) {
+		} else if full != nil && restoreAgyFullText(steps, full.fold.steps, rev.steps) {
 			rev.full = full.file
 		}
 	}
@@ -178,6 +209,7 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 		}
 	}
 	h := mapAgySteps(steps, info.ModTime(), receipts)
+	markTextLang(h.items)
 	h.token = empty.token
 	if rev.branch != "" || rev.native != "" || rev.rewrite != "" {
 		h.token += ":" + rev.branch + ":" + rev.native + ":" + rev.rewrite
@@ -229,21 +261,21 @@ func (n *Node) agyForgetSnapshot(key string) {
 	}
 }
 
-func readAgyExport(root *os.Root, source string, info os.FileInfo, conversation string, last *agyParsed, old agyRevision, now time.Time, allowAppend bool) (*agyParsed, bool, error) {
+func readAgyExport(root *os.Root, source string, info os.FileInfo, conversation string, last *agyParsed, old agyRevision, now time.Time, allowAppend bool) (*agyParsed, bool, bool, error) {
 	if last != nil && sameAgyExport(info, last.file) && agyExportReusable(info, now) && !last.unverifiedAppend {
-		return last, false, nil
+		return last, false, true, nil
 	}
 	f, err := root.Open(source)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, errAgyExportChanged
+		return nil, false, false, errAgyExportChanged
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer f.Close()
 	before, err := f.Stat()
 	if err != nil || !before.Mode().IsRegular() || !sameAgyExport(info, before) {
-		return nil, false, errAgyExportChanged
+		return nil, false, false, errAgyExportChanged
 	}
 
 	parsed := &agyParsed{file: info, fold: agyFold{conversation: conversation}, digest: sha256.New(), verifiedAt: now}
@@ -257,15 +289,15 @@ func readAgyExport(root *os.Root, source string, info os.FileInfo, conversation 
 	if raw == nil {
 		raw, err = agyReadAt(f, 0, info.Size())
 		if errors.Is(err, io.EOF) {
-			return nil, false, errAgyExportChanged
+			return nil, false, false, errAgyExportChanged
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 	}
 	after, err := f.Stat()
 	if err != nil || !sameAgyExport(info, after) {
-		return nil, false, errAgyExportChanged
+		return nil, false, false, errAgyExportChanged
 	}
 	stat := root.Stat
 	if source == agyFullTranscriptPath {
@@ -273,35 +305,51 @@ func readAgyExport(root *os.Root, source string, info os.FileInfo, conversation 
 	}
 	current, err := stat(source)
 	if err != nil || !sameAgyExport(info, current) {
-		return nil, false, errAgyExportChanged
+		return nil, false, false, errAgyExportChanged
 	}
 
 	raw = raw[:bytes.LastIndexByte(raw, '\n')+1]
 	prefixChanged := false
+	unchanged := false
 	if parsed.length == 0 {
-		prefixChanged = old.length > len(raw) || (old.length > 0 && sha256.Sum256(raw[:old.length]) != old.hash)
-		parsed.head = sha256.Sum256(raw[:min(len(raw), agyAppendAnchor)])
-		parsed.tail = sha256.Sum256(raw[max(0, len(raw)-agyAppendAnchor):])
+		fullRaw := raw
+		parsed.head = sha256.Sum256(fullRaw[:min(len(fullRaw), agyAppendAnchor)])
+		parsed.tail = sha256.Sum256(fullRaw[max(0, len(fullRaw)-agyAppendAnchor):])
 		// A full read can still prove the old fold is valid. In particular,
 		// polling a recent unchanged file should not decode its records again.
-		if last != nil && last.length <= len(raw) && os.SameFile(info, last.file) {
-			parsed.digest.Write(raw[:last.length])
-			if bytes.Equal(parsed.digest.Sum(nil), last.digest.Sum(nil)) {
+		var lastHash []byte
+		if last != nil && last.length <= len(fullRaw) && os.SameFile(info, last.file) {
+			parsed.digest.Write(fullRaw[:last.length])
+			lastHash = parsed.digest.Sum(nil)
+			if bytes.Equal(lastHash, last.digest.Sum(nil)) {
 				parsed.length, parsed.fold, parsed.hasData = last.length, last.fold, last.hasData
-				raw = raw[last.length:]
-				if len(raw) != 0 {
+				raw = fullRaw[last.length:]
+				if len(raw) == 0 {
+					unchanged = true
+				} else {
 					parsed.fold.steps = slices.Clone(last.fold.steps)
 				}
 			} else {
 				parsed.digest.Reset()
 			}
 		}
+		if old.length > len(fullRaw) {
+			prefixChanged = true
+		} else if old.length > 0 {
+			if lastHash != nil && old.length == last.length {
+				prefixChanged = !bytes.Equal(lastHash, old.hash[:])
+			} else {
+				prefixChanged = sha256.Sum256(fullRaw[:old.length]) != old.hash
+			}
+		}
 	}
-	parsed.fold.add(raw)
-	parsed.digest.Write(raw)
-	parsed.hasData = parsed.hasData || len(bytes.TrimSpace(raw)) > 0
-	parsed.length += len(raw)
-	return parsed, prefixChanged, nil
+	if len(raw) > 0 {
+		parsed.fold.add(raw)
+		parsed.digest.Write(raw)
+		parsed.hasData = parsed.hasData || len(bytes.TrimSpace(raw)) > 0
+		parsed.length += len(raw)
+	}
+	return parsed, prefixChanged, unchanged, nil
 }
 
 func (p *agyParsed) appendable(info os.FileInfo, now time.Time) bool {

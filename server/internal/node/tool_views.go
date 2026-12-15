@@ -200,16 +200,23 @@ func (t *toolViewTracker) attach(sessionID string, items []proto.Item, allowBind
 }
 
 func (t *toolViewTracker) attachWithUses(sessionID string, items []proto.Item, allowBind bool, extraUses map[string]proto.Item) bool {
+	return t.attachWithUsesLazy(sessionID, items, allowBind, func() map[string]proto.Item { return extraUses })
+}
+
+func (t *toolViewTracker) attachWithUsesLazy(sessionID string, items []proto.Item, allowBind bool, extraUsesFn func() map[string]proto.Item) bool {
 	if t == nil || sessionID == "" || len(items) == 0 {
 		return false
 	}
-	batchUses := map[string]proto.Item{}
+	var batchUses map[string]proto.Item
 	hasCandidateResult := false
 	hasRelevantUse := false
 	for _, it := range items {
 		switch it.Kind {
 		case proto.KindToolUse:
 			if it.ToolUseID != "" {
+				if batchUses == nil {
+					batchUses = make(map[string]proto.Item)
+				}
 				batchUses[it.ToolUseID] = it
 				if couldInvokeConnector(it.ToolName) {
 					hasRelevantUse = true
@@ -242,6 +249,8 @@ func (t *toolViewTracker) attachWithUses(sessionID string, items []proto.Item, a
 		return false
 	}
 
+	var extraUses map[string]proto.Item
+	extraLoaded := false
 	changed := false
 	for i := range items {
 		it := &items[i]
@@ -263,8 +272,14 @@ func (t *toolViewTracker) attachWithUses(sessionID string, items []proto.Item, a
 			continue
 		}
 		use, hasUse := batchUses[it.ToolUseID]
-		if !hasUse && extraUses != nil {
-			use, hasUse = extraUses[it.ToolUseID]
+		if !hasUse && extraUsesFn != nil {
+			if !extraLoaded {
+				extraUses = extraUsesFn()
+				extraLoaded = true
+			}
+			if extraUses != nil {
+				use, hasUse = extraUses[it.ToolUseID]
+			}
 		}
 		if !hasUse && st.recentUses != nil {
 			use, hasUse = st.recentUses[it.ToolUseID]

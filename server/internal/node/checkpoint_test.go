@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -870,5 +871,64 @@ func TestGitReviewUncommittedKeepsCachedRemoval(t *testing.T) {
 	f := fileOf(t, r.review(proto.ReviewUncommitted, ""), "tracked.txt")
 	if f.Status != "deleted" {
 		t.Fatalf("uncommitted cached removal = %+v, want deleted", f)
+	}
+}
+
+func TestCheckpointPathBytesLimitAndConcurrencyCap(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []struct {
+		name string
+		size int
+	}{{"a.bin", 100}, {"b.bin", 200}, {"c.bin", 5000}} {
+		if err := os.WriteFile(filepath.Join(dir, f.name), make([]byte, f.size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Stops as soon as total exceeds limit (100+200=300 > 150) without adding c.bin (5000).
+	got, err := pathBytesLimit(context.Background(), dir, []string{"a.bin", "b.bin", "c.bin"}, 150)
+	if err != nil || got != 300 {
+		t.Fatalf("pathBytesLimit = (%d, %v), want (300, nil)", got, err)
+	}
+
+	// noteCheckpointEnds bounds concurrent background captures to checkpointMaxConcurrent.
+	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
+	entered := make(chan struct{}, 8)
+	release := make(chan struct{})
+	var cur, peak, done atomic.Int32
+	r.node.checkpoints.capture = func(_ context.Context, _, _ string, _ int64) (checkpointResult, error) {
+		n := cur.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		entered <- struct{}{}
+		<-release
+		cur.Add(-1)
+		done.Add(1)
+		return checkpointResult{}, nil
+	}
+	var rows []proto.Session
+	for i := range 8 {
+		rows = append(rows, proto.Session{SessionID: fmt.Sprintf("sess-%d", i), Cwd: r.dir, Status: proto.StatusDone})
+	}
+	r.node.noteCheckpointEnds(rows)
+	for range checkpointMaxConcurrent {
+		<-entered
+	}
+	select {
+	case <-entered:
+		t.Fatalf("more than %d concurrent captures entered", checkpointMaxConcurrent)
+	default:
+	}
+	close(release)
+	for _, row := range rows {
+		if err := r.node.waitCheckpoint(context.Background(), row.SessionID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if done.Load() != 8 || peak.Load() > checkpointMaxConcurrent {
+		t.Fatalf("done=%d peak=%d, want done=8 peak<=%d", done.Load(), peak.Load(), checkpointMaxConcurrent)
 	}
 }

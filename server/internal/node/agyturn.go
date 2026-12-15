@@ -1,7 +1,6 @@
 package node
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -94,12 +93,10 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 	var out agyTurnEvidence
 	// activity is the newest tool call no assistant text or new prompt came after (as transcript.trackActivity keeps
 	// LastTool): a reported step lands within the list's next pass, without any polling of its own. Only the call
-	// that survives is worded, once, so a long transcript costs no more than the evidence beside it.
-	var actName string
-	var actArgs json.RawMessage
-	var actAt time.Time
-	var hasAct bool
-	clearActivity := func() { actName, actArgs, actAt, hasAct = "", nil, time.Time{}, false }
+	// that survives is decoded and worded, once, so a long transcript costs no more than the evidence beside it.
+	var actStep *agyStep
+	var actCall *agyToolCall
+	clearActivity := func() { actStep, actCall = nil, nil }
 	for i := range steps {
 		step := &steps[i]
 		out.lastSeq = step.seq
@@ -137,14 +134,11 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 			if len(step.ToolCalls) != 0 {
 				afterWork = true
 			}
-			truncated := slices.Contains(step.TruncatedFields, "tool_calls")
 			for _, call := range step.ToolCalls {
 				if call == nil {
 					continue
 				}
-				actName, actArgs = agyToolInput(call.Name, call.Args, truncated)
-				actAt, _ = time.Parse(time.RFC3339Nano, step.CreatedAt)
-				hasAct = true
+				actStep, actCall = step, call
 			}
 		case "GENERIC":
 			final = nil
@@ -166,9 +160,10 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 			final = nil
 		}
 	}
-	if hasAct {
+	if actCall != nil {
+		actName, actArgs := agyToolInput(actCall.Name, actCall.Args, slices.Contains(actStep.TruncatedFields, "tool_calls"))
 		out.activity, out.activityWords = transcript.ActivityWords(actName, actArgs)
-		out.activityAt = actAt
+		out.activityAt, _ = time.Parse(time.RFC3339Nano, actStep.CreatedAt)
 	}
 	if reply != nil {
 		out.lastText = snippet(agyAssistantText(reply.Content))

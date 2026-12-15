@@ -3,8 +3,10 @@ package node
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -79,7 +83,6 @@ type agyStep struct {
 	seq                      int
 	key                      string
 	branch                   string
-	record                   [32]byte
 	rendered                 [32]byte
 	backgroundStart          string
 }
@@ -149,14 +152,18 @@ func isAgyStepRunning(status string) bool {
 // changes do not masquerade as history rewrites.
 func (s agyStep) renderedHash() [32]byte {
 	h := sha256.New()
-	write := func(v string) {
-		var lenBuf [8]byte
-		n := len(v)
-		for i := range lenBuf {
-			lenBuf[i] = byte(n >> (i * 8))
-		}
+	var lenBuf [8]byte
+	writeLen := func(n int) {
+		binary.LittleEndian.PutUint64(lenBuf[:], uint64(n))
 		_, _ = h.Write(lenBuf[:])
-		_, _ = h.Write([]byte(v))
+	}
+	write := func(v string) {
+		writeLen(len(v))
+		_, _ = io.WriteString(h, v)
+	}
+	writeBytes := func(v []byte) {
+		writeLen(len(v))
+		_, _ = h.Write(v)
 	}
 	write(s.Type)
 	write(s.Source)
@@ -169,15 +176,29 @@ func (s agyStep) renderedHash() [32]byte {
 	} else {
 		write("")
 	}
-	write(strings.Join(s.TruncatedFields, "\x00"))
-	write(string(bytes.TrimSpace(s.Media)))
+	if len(s.TruncatedFields) == 0 {
+		writeLen(0)
+	} else {
+		n := len(s.TruncatedFields) - 1
+		for _, f := range s.TruncatedFields {
+			n += len(f)
+		}
+		writeLen(n)
+		for i, f := range s.TruncatedFields {
+			if i > 0 {
+				_, _ = h.Write([]byte{0})
+			}
+			_, _ = io.WriteString(h, f)
+		}
+	}
+	writeBytes(bytes.TrimSpace(s.Media))
 	for _, tc := range s.ToolCalls {
 		if tc == nil {
 			write("")
 			continue
 		}
 		write(tc.Name)
-		write(string(bytes.TrimSpace(tc.Args)))
+		writeBytes(bytes.TrimSpace(tc.Args))
 	}
 	var sum [32]byte
 	h.Sum(sum[:0])
@@ -263,6 +284,14 @@ func parseAgySteps(raw []byte, conversation string) ([]agyStep, agyRevision) {
 	return f.steps, f.revision(len(raw), sha256.Sum256(raw))
 }
 
+// parseAgyStepsMeta parses steps for metadata/usage/subagent inspection without computing
+// per-step rendered hashes, non-input/checkpoint step keys, or a full-file revision digest.
+func parseAgyStepsMeta(raw []byte, conversation string) []agyStep {
+	f := agyFold{conversation: conversation}
+	f.addWithMode(raw, true)
+	return f.steps
+}
+
 // agyFold is parseAgySteps' state after the complete lines it has read: the steps kept and the branch and native
 // revisions so far. Each line folds in on its own, so lines appended later go on from it (agyParse, agypane.go).
 type agyFold struct {
@@ -273,6 +302,10 @@ type agyFold struct {
 
 // add folds raw's lines in, raw starting at a line.
 func (f *agyFold) add(raw []byte) {
+	f.addWithMode(raw, false)
+}
+
+func (f *agyFold) addWithMode(raw []byte, metaOnly bool) {
 	steps, rev := f.steps, agyRevision{branch: f.branch, native: f.native}
 	conversation := f.conversation
 	defer func() { f.steps, f.branch, f.native = steps, rev.branch, rev.native }()
@@ -285,8 +318,9 @@ func (f *agyFold) add(raw []byte) {
 		if json.Unmarshal(line, &step) != nil {
 			continue
 		}
-		step.record = sha256.Sum256(line)
-		step.rendered = step.renderedHash()
+		if !metaOnly {
+			step.rendered = step.renderedHash()
+		}
 		if step.Index != nil && *step.Index >= 0 {
 			step.seq = *step.Index + 1
 		} else if len(steps) > 0 {
@@ -319,7 +353,10 @@ func (f *agyFold) add(raw []byte) {
 			}
 			if step.seq < last.seq && (floor < 0 || steps[floor].seq != step.seq) {
 				at = floor + 1
-				rev.native = fmt.Sprintf("%x", step.record[:10])
+				if !metaOnly {
+					sum := sha256.Sum256(line)
+					rev.native = fmt.Sprintf("%x", sum[:10])
+				}
 			} else if step.seq < last.seq && (updatesRunning || step.backgroundStart != "") {
 				// An earlier RUNNING step (such as a background tool call) finished after later steps were logged.
 				// Update it in place without treating it as a branch rewind or discarding later steps.
@@ -331,8 +368,9 @@ func (f *agyFold) add(raw []byte) {
 				if step.seq < last.seq || step.Type != last.Type || step.CreatedAt != last.CreatedAt {
 					rev.branch = agyDigest(rev.branch + "\n" + string(line))
 					rev.native = ""
-				} else if !isAgyStepRunning(last.Status) && step.rendered != last.rendered {
-					rev.native = fmt.Sprintf("%x", step.record[:10])
+				} else if !metaOnly && !isAgyStepRunning(last.Status) && step.rendered != last.rendered {
+					sum := sha256.Sum256(line)
+					rev.native = fmt.Sprintf("%x", sum[:10])
 				}
 				for len(steps) > 0 && steps[len(steps)-1].seq >= step.seq {
 					steps = steps[:len(steps)-1]
@@ -343,7 +381,9 @@ func (f *agyFold) add(raw []byte) {
 		// Pane item IDs deliberately differ from the companion's. Mixing in the conversation
 		// isolates IDs across pane session switches, and named suffixes survive step completions.
 		step.branch = rev.branch
-		step.key = strconv.Itoa(step.seq) + "@" + agyDigest(conversation+"\n"+step.CreatedAt+"\n"+rev.branch)
+		if !metaOnly || step.Type == "USER_INPUT" || step.Type == "CHECKPOINT" {
+			step.key = strconv.Itoa(step.seq) + "@" + agyDigest(conversation+"\n"+step.CreatedAt+"\n"+rev.branch)
+		}
 		steps = slices.Insert(steps, at, step)
 	}
 }
@@ -407,7 +447,32 @@ var (
 	agyViewErrorsTrailing   = lazyre.New(`(?is)(?:^|\n)<persona-view-errors\b[^>]*>.*?</persona-view-errors>` + agySpace + `*$`)
 )
 
-var agyTrimSpace = lazyre.New(`^` + agySpace + `+|` + agySpace + `+$`)
+func isAgyJSSpace(r rune) bool {
+	if r <= 0x20 {
+		return r == 0x20 || (r >= 0x09 && r <= 0x0D)
+	}
+	return r == 0x00A0 || r == 0x1680 || (r >= 0x2000 && r <= 0x200A) ||
+		r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F || r == 0x3000 || r == 0xFEFF
+}
+
+func trimAgySpace(s string) string {
+	return strings.TrimFunc(s, isAgyJSSpace)
+}
+
+func containsFileScheme(s string) bool {
+	for off := 0; off < len(s); {
+		idx := strings.Index(s[off:], "://")
+		if idx < 0 {
+			return false
+		}
+		pos := off + idx
+		if pos >= 4 && (s[pos-4]|0x20) == 'f' && (s[pos-3]|0x20) == 'i' && (s[pos-2]|0x20) == 'l' && (s[pos-1]|0x20) == 'e' {
+			return true
+		}
+		off = pos + 3
+	}
+	return false
+}
 
 var agyInterruptedError = lazyre.New(`(?is)^(?:api error:\s*)?the stream was interrupted\.?(?:\s+please continue\b.*)?$`)
 
@@ -435,8 +500,16 @@ func isAgyCancelledErrorStep(step agyStep) bool {
 }
 
 func isAgyCompactCommand(text string) bool {
-	fields := strings.Fields(strings.TrimSpace(text))
-	return len(fields) > 0 && strings.EqualFold(fields[0], "/compact")
+	text = strings.TrimSpace(text)
+	const cmd = "/compact"
+	if len(text) < len(cmd) || !strings.EqualFold(text[:len(cmd)], cmd) {
+		return false
+	}
+	if len(text) == len(cmd) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(text[len(cmd):])
+	return unicode.IsSpace(r)
 }
 
 func isAgyAbsPath(p string) bool {
@@ -450,10 +523,12 @@ func isAgyAbsPath(p string) bool {
 // (`Content of persona-context:///workspace.txt:\n<persona-context>\nWorking directory: ...\n</persona-context>`).
 // Only leading context envelopes before the user's text are inspected so prompt body text cannot spoof cwd.
 func agyWorkspaceCwd(raw string) string {
-	if m := agyUserRequest.FindStringSubmatch(raw); m != nil {
-		raw = m[1]
+	if strings.Contains(raw, "<USER_REQUEST>") {
+		if m := agyUserRequest.FindStringSubmatch(raw); m != nil {
+			raw = m[1]
+		}
 	}
-	rest := agyTrimSpace.ReplaceAllString(raw, "")
+	rest := trimAgySpace(raw)
 	for strings.HasPrefix(rest, "Content of persona-context://") {
 		nl := strings.IndexByte(rest, '\n')
 		if nl < 0 {
@@ -478,7 +553,7 @@ func agyWorkspaceCwd(raw string) string {
 				}
 			}
 		}
-		rest = agyTrimSpace.ReplaceAllString(afterHeader[openEnd+1+closeIdx+len("</persona-context>"):], "")
+		rest = trimAgySpace(afterHeader[openEnd+1+closeIdx+len("</persona-context>"):])
 	}
 	return ""
 }
@@ -525,17 +600,27 @@ func agySystemMessageMeta(raw string) (parentID, prompt string) {
 }
 
 func agyUserText(text string) string {
-	if m := agyUserRequest.FindStringSubmatch(text); m != nil {
-		text = m[1]
+	if strings.IndexByte(text, '<') < 0 {
+		return trimAgySpace(text)
+	}
+	if strings.Contains(text, "<USER_REQUEST>") {
+		if m := agyUserRequest.FindStringSubmatch(text); m != nil {
+			text = m[1]
+		}
 	}
 	for {
-		clean := agyStripContextResources(text)
-		clean = agyViewErrorsTrailing.ReplaceAllString(clean, "")
-		clean = compat.StripSnapshotBlocksUnicode(clean)
-		clean = agyViewErrors.ReplaceAllString(clean, "")
-		clean = agyContextEnd.ReplaceAllString(clean, "")
+		clean := text
+		if strings.Contains(clean, "Content of persona-context://") {
+			clean = agyStripContextResources(clean)
+		}
+		if strings.IndexByte(clean, '<') >= 0 {
+			clean = agyViewErrorsTrailing.ReplaceAllString(clean, "")
+			clean = compat.StripSnapshotBlocksUnicode(clean)
+			clean = agyViewErrors.ReplaceAllString(clean, "")
+			clean = agyContextEnd.ReplaceAllString(clean, "")
+		}
 		if clean == text {
-			return agyTrimSpace.ReplaceAllString(text, "")
+			return trimAgySpace(text)
 		}
 		text = clean
 	}
@@ -738,7 +823,7 @@ func agyUnescapedBracket(line string, idx int) bool {
 }
 
 func agyRewriteFileLinksLine(line string) string {
-	if !strings.Contains(strings.ToLower(line), "file://") {
+	if !containsFileScheme(line) {
 		return line
 	}
 	if def := agyRefDefRe.FindStringSubmatch(line); def != nil {
@@ -853,7 +938,7 @@ func agyRewriteFileLinksLine(line string) string {
 // exclude at the generic Markdown boundary (#12102, #12296). Normalize local file:// links
 // outside code blocks and inline code spans into plain machine paths.
 func agyAssistantText(raw string) string {
-	if !strings.Contains(strings.ToLower(raw), "file://") {
+	if !containsFileScheme(raw) {
 		return raw
 	}
 	lines := strings.Split(raw, "\n")
@@ -1007,7 +1092,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 				}
 				history.usage.turns++
 				if visible := transcript.StripAutomaticPromptContext(text); visible != text {
-					text = agyTrimSpace.ReplaceAllString(visible, "")
+					text = trimAgySpace(visible)
 				}
 				if text != "" {
 					add("0", "user", proto.KindText, text).ClientMsgID = step.ClientMsgID

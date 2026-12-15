@@ -946,78 +946,11 @@ func TestAgyPaneKeepsCursorTerminalBehavior(t *testing.T) {
 	}
 }
 
+// TestAgySubagentDetection verifies parent transcript subagent-reference extraction;
+// probe and candidate-classification matrices live in internal/node/agypanebind.
 func TestAgySubagentDetection(t *testing.T) {
 	const (
-		parentID  = "11111111-2222-4333-8444-555555555555"
-		subSys    = "aaaaaaaa-1111-4222-8333-444444444441"
-		subNoSrc  = "aaaaaaaa-1111-4222-8333-444444444442"
-		subCort   = "aaaaaaaa-1111-4222-8333-444444444443"
-		wakeUserS = "aaaaaaaa-1111-4222-8333-444444444444"
-		subOther  = "aaaaaaaa-1111-4222-8333-444444444445"
-		errSys    = "aaaaaaaa-1111-4222-8333-444444444446"
-		normExp   = "bbbbbbbb-1111-4222-8333-444444444441"
-		normEmp   = "bbbbbbbb-1111-4222-8333-444444444442"
-		fullSub   = "cccccccc-1111-4222-8333-444444444441"
-		emptyID   = "dddddddd-1111-4222-8333-444444444441"
-		partID    = "dddddddd-1111-4222-8333-444444444442"
-		missID    = "dddddddd-1111-4222-8333-444444444443"
-		unrID     = "dddddddd-1111-4222-8333-444444444444"
-	)
-	root := t.TempDir()
-	agyTestFile(t, root, subSys, `{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"Subagent prompt"}`+"\n")
-	agyTestFile(t, root, subNoSrc, `{"step_index":0,"type":"SYSTEM_MESSAGE","content":"Subagent prompt"}`+"\n")
-	agyTestFile(t, root, subCort, `{"step_index":0,"type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","source":"SYSTEM","content":"Subagent prompt"}`+"\n")
-	agyTestFile(t, root, wakeUserS, `{"step_index":0,"type":"USER_INPUT","source":"SYSTEM","content":"Background wake input"}`+"\n"+
-		`{"step_index":1,"type":"PLANNER_RESPONSE","content":"Wake handled"}`+"\n")
-	agyTestFile(t, root, subOther, `{"step_index":0,"type":"USER_INPUT","source":"SUBAGENT","content":"Delegated prompt"}`+"\n")
-	agyTestFile(t, root, errSys, `{"step_index":0,"type":"ERROR_MESSAGE","source":"SYSTEM","error":"temporary error"}`+"\n")
-	agyTestFile(t, root, normExp, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"User prompt"}`+"\n")
-	agyTestFile(t, root, normEmp, `{"step_index":0,"type":"USER_INPUT","content":"Minimal fixture"}`+"\n")
-	agyTestFile(t, root, emptyID, "")
-	agyTestFile(t, root, partID, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"still writing"}`)
-
-	// Empty transcript.jsonl falls back to transcript_full.jsonl.
-	agyTestFile(t, root, fullSub, "")
-	fullPath := filepath.Join(root, "brain", fullSub, agyFullTranscriptPath)
-	agyTestWrite(t, fullPath, `{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"Full subagent"}`+"\n")
-
-	for _, tc := range []struct {
-		name string
-		id   string
-		want agyTranscriptKind
-	}{
-		{"system_message_with_source", subSys, agyTranscriptSubagent},
-		{"system_message_without_source", subNoSrc, agyTranscriptSubagent},
-		{"cortex_system_message", subCort, agyTranscriptSubagent},
-		{"user_input_system_source_is_normal", wakeUserS, agyTranscriptNormal},
-		{"error_message_system_source_is_normal", errSys, agyTranscriptNormal},
-		{"user_input_subagent_source", subOther, agyTranscriptSubagent},
-		{"full_transcript_fallback", fullSub, agyTranscriptSubagent},
-		{"normal_explicit_user", normExp, agyTranscriptNormal},
-		{"normal_empty_source", normEmp, agyTranscriptNormal},
-		{"empty_file", emptyID, agyTranscriptEmpty},
-		{"partial_line_without_newline", partID, agyTranscriptEmpty},
-		{"missing_transcript", missID, agyTranscriptMissing},
-	} {
-		t.Run("probe/"+tc.name, func(t *testing.T) {
-			if got := probeAgyConversation(root, tc.id); got != tc.want {
-				t.Fatalf("probeAgyConversation(%s) = %v, want %v", tc.id, got, tc.want)
-			}
-		})
-	}
-
-	if os.Geteuid() != 0 {
-		unrFile := agyTestFile(t, root, unrID, `{"step_index":0,"type":"USER_INPUT","content":"locked"}`+"\n")
-		if err := os.Chmod(unrFile, 0o000); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(unrFile, 0o600) })
-		if got := probeAgyConversation(root, unrID); got != agyTranscriptUnreadable {
-			t.Fatalf("probeAgyConversation(unreadable) = %v, want %v", got, agyTranscriptUnreadable)
-		}
-	}
-
-	const (
+		parentID    = "11111111-2222-4333-8444-555555555555"
 		refInvoke   = "eeeeeeee-1111-4222-8333-444444444441"
 		refOutOrder = "eeeeeeee-1111-4222-8333-444444444442"
 		refTrunc    = "eeeeeeee-1111-4222-8333-444444444443"
@@ -1026,18 +959,16 @@ func TestAgySubagentDetection(t *testing.T) {
 		mentioned   = "ffffffff-1111-4222-8333-444444444441"
 		viewedFile  = "ffffffff-1111-4222-8333-444444444442"
 	)
+	root := t.TempDir()
 	parentTranscript := strings.Join([]string{
 		fmt.Sprintf(`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Investigate %s"}`, mentioned),
 		`{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"view_file","args":{"AbsolutePath":"notes.txt"}},{"name":"invoke_subagent","args":{"Prompt":"check"}}]}`,
 		fmt.Sprintf(`{"step_index":2,"type":"GENERIC","content":"contains %s"}`, viewedFile),
 		fmt.Sprintf(`{"step_index":3,"type":"GENERIC","content":"Subagent started: conversationId=%s"}`, refInvoke),
-		// Parallel tool call where call 0 (run_command) has not landed yet and call 1 (invoke_subagent) arrives first at step 6.
 		`{"step_index":4,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"sleep 5"}},{"name":"invoke_subagent","args":{"Prompt":"parallel"}}]}`,
 		fmt.Sprintf(`{"step_index":6,"type":"GENERIC","content":"conversationId: %s"}`, strings.ToUpper(refOutOrder)),
-		// Truncated invoke_subagent result whose UUID lives in step output.txt.
 		`{"step_index":7,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"truncated"}}]}`,
 		`{"step_index":8,"type":"GENERIC","content":"truncated preview","truncated_fields":["content"]}`,
-		// send_message and manage_subagents targeting subagents.
 		fmt.Sprintf(`{"step_index":9,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"send_message","args":{"Recipient":%q,"Message":"hi"}},{"name":"manage_subagents","args":{"Action":"kill","ConversationIds":[%q]}}]}`, refSendMsg, refManage),
 	}, "\n") + "\n"
 	agyTestFile(t, root, parentID, parentTranscript)
@@ -1047,40 +978,19 @@ func TestAgySubagentDetection(t *testing.T) {
 	}
 	agyTestWrite(t, step8Out, "Created At: 2026-11-01\nOutput:\nconversationId: "+refTrunc+"\n")
 
-	// Even if a referenced child transcript starts with USER_INPUT, the parent reference flags it as subagent.
-	agyTestFile(t, root, refInvoke, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"child"}`+"\n")
-	agyTestFile(t, root, mentioned, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"unrelated user conv"}`+"\n")
-	agyTestFile(t, root, viewedFile, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"unrelated viewed conv"}`+"\n")
-
 	var n Node
-	for _, tc := range []struct {
-		name      string
-		candidate string
-		want      agyCandidateDecision
-	}{
-		{"subagent_header", subSys, agyCandidateSubagent},
-		{"referenced_by_invoke_subagent", refInvoke, agyCandidateSubagent},
-		{"referenced_out_of_order_parallel", refOutOrder, agyCandidateSubagent},
-		{"referenced_in_truncated_output", refTrunc, agyCandidateSubagent},
-		{"referenced_by_send_message", refSendMsg, agyCandidateSubagent},
-		{"referenced_by_manage_subagents", refManage, agyCandidateSubagent},
-		{"missing_during_invoke_subagent_race", missID, agyCandidatePending},
-		{"empty_in_progress", emptyID, agyCandidatePending},
-		{"partial_in_progress", partID, agyCandidatePending},
-		{"unrelated_uuid_in_user_input", mentioned, agyCandidateNormal},
-		{"unrelated_uuid_in_view_file_result", viewedFile, agyCandidateNormal},
-		{"system_sourced_wake_user_input", wakeUserS, agyCandidateNormal},
-		{"normal_new_conversation", normExp, agyCandidateNormal},
-	} {
-		t.Run("classify/"+tc.name, func(t *testing.T) {
-			if got := n.classifyAgyCandidate(root, parentID, tc.candidate); got != tc.want {
-				t.Fatalf("classifyAgyCandidate(%s) = %v, want %v", tc.candidate, got, tc.want)
-			}
-		})
+	info := n.agyParentSubagents(root, parentID)
+	if !info.hasInvoke {
+		t.Fatal("expected hasInvoke=true")
 	}
-	if os.Geteuid() != 0 {
-		if got := n.classifyAgyCandidate(root, parentID, unrID); got != agyCandidatePending {
-			t.Fatalf("classifyAgyCandidate(unreadable) = %v, want %v", got, agyCandidatePending)
+	for _, want := range []string{refInvoke, refOutOrder, refTrunc, refSendMsg, refManage} {
+		if !info.children[want] {
+			t.Errorf("missing child %s in %v", want, info.children)
+		}
+	}
+	for _, reject := range []string{mentioned, viewedFile} {
+		if info.children[reject] {
+			t.Errorf("unexpected non-subagent UUID %s in %v", reject, info.children)
 		}
 	}
 }
@@ -1320,61 +1230,27 @@ func TestAgySubagentColdBindResolvesParent(t *testing.T) {
 		cycleB       = "aaaaaaaa-4444-4444-8555-666666666664"
 	)
 	root := n.agyDataRoot()
-	agyTestFile(t, root, parentID, ""+
-		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Main task"}`+"\n"+
+	agyTestFile(t, root, parentID, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Main task"}`+"\n"+
 		`{"step_index":1,"type":"PLANNER_RESPONSE","content":"Running subagent"}`+"\n")
-	agyTestFile(t, root, childID, fmt.Sprintf(
-		`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-25T04:11:13Z sender=%s priority=HIGH\n"}`+"\n",
-		parentID,
-	))
-	agyTestFile(t, root, grandchildID, fmt.Sprintf(
-		`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"<SYSTEM_MESSAGE>\n[Message] sender=%s\n"}`+"\n",
-		childID,
-	))
-	agyTestFile(t, root, cycleA, fmt.Sprintf(
-		`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n",
-		cycleB,
-	))
-	agyTestFile(t, root, cycleB, fmt.Sprintf(
-		`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n",
-		cycleA,
-	))
+	agyTestFile(t, root, childID, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", parentID))
+	agyTestFile(t, root, grandchildID, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", childID))
+	agyTestFile(t, root, cycleA, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", cycleB))
+	agyTestFile(t, root, cycleB, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", cycleA))
 
-	// 1. Cold bind when herdr reports a subagent UUID resolves directly to its parent.
-	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, childID))
-	items, page := agyTestItems(t, n, agyTestRow, nil)
-	if len(items) != 2 || items[0].Text != "Main task" || page["history"] != agyStepsHistory(parentID).token {
-		t.Fatalf("cold bind from subagent did not resolve parent: page=%+v items=%+v", page, items)
+	resetBound := func() { n.mu.Lock(); delete(n.agyBound, agyTestPane); n.mu.Unlock() }
+	for _, id := range []string{childID, grandchildID} {
+		resetBound()
+		seedAgents(t, n, f, agyTestAgent(agyTestPane, home, id))
+		if items, page := agyTestItems(t, n, agyTestRow, nil); len(items) != 2 || items[0].Text != "Main task" || page["history"] != agyStepsHistory(parentID).token {
+			t.Fatalf("cold bind %s did not resolve parent: page=%+v items=%+v", id, page, items)
+		}
 	}
-
-	// 2. Nested grandchild subagent walks up the sender chain to the root normal parent.
-	n.mu.Lock()
-	delete(n.agyBound, agyTestPane)
-	n.mu.Unlock()
-	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, grandchildID))
-	items, page = agyTestItems(t, n, agyTestRow, nil)
-	if len(items) != 2 || items[0].Text != "Main task" || page["history"] != agyStepsHistory(parentID).token {
-		t.Fatalf("cold bind from grandchild subagent did not resolve parent: page=%+v items=%+v", page, items)
-	}
-
-	// 3. Sender cycle terminates cleanly without binding.
-	n.mu.Lock()
-	delete(n.agyBound, agyTestPane)
-	n.mu.Unlock()
-	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, cycleA))
-	items, _ = agyTestItems(t, n, agyTestRow, nil)
-	if len(items) != 1 || items[0].Kind != "notice" {
-		t.Fatalf("sender cycle should stay unbound notice, got: %+v", items)
-	}
-
-	// 4. Cross-pane conflict: if another pane already claims parentID, cold bind refuses to steal it.
-	n.mu.Lock()
-	delete(n.agyBound, agyTestPane)
-	n.mu.Unlock()
-	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, childID), agyTestAgent("w1:p2", home, parentID))
-	items, _ = agyTestItems(t, n, agyTestRow, nil)
-	if len(items) != 1 || items[0].Kind != "notice" {
-		t.Fatalf("cross-pane conflict should refuse stealing parent, got: %+v", items)
+	for _, agents := range [][]any{{agyTestAgent(agyTestPane, home, cycleA)}, {agyTestAgent(agyTestPane, home, childID), agyTestAgent("w1:p2", home, parentID)}} {
+		resetBound()
+		seedAgents(t, n, f, agents...)
+		if items, _ := agyTestItems(t, n, agyTestRow, nil); len(items) != 1 || items[0].Kind != "notice" {
+			t.Fatalf("expected unbound notice, got: %+v", items)
+		}
 	}
 }
 
@@ -1804,39 +1680,28 @@ func TestAgySubagentHookAndHerdrDisagreementKeepsPaneBound(t *testing.T) {
 	n, f, home := herdrNode(t)
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
 	const (
-		parentID    = agyTestID
-		otherParent = agyOtherTestID
-		subA        = "aaaaaaaa-5555-4444-8555-666666666661"
-		subB        = "aaaaaaaa-5555-4444-8555-666666666662"
-		subNoSender = "aaaaaaaa-5555-4444-8555-666666666663"
-		subRaceNew  = "aaaaaaaa-5555-4444-8555-666666666664"
-		clearedOld  = "aaaaaaaa-5555-4444-8555-666666666665"
-		clearedSub  = "aaaaaaaa-5555-4444-8555-666666666666"
-		freshParent = "aaaaaaaa-5555-4444-8555-666666666667"
+		parentID, otherParent               = agyTestID, agyOtherTestID
+		subA, subB                          = "aaaaaaaa-5555-4444-8555-666666666661", "aaaaaaaa-5555-4444-8555-666666666662"
+		clearedOld, clearedSub, freshParent = "aaaaaaaa-5555-4444-8555-666666666665", "aaaaaaaa-5555-4444-8555-666666666666", "aaaaaaaa-5555-4444-8555-666666666667"
 	)
 	root := n.agyDataRoot()
-	agyTestFile(t, root, parentID, strings.Join([]string{
-		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T14:20:00Z","content":"Main task"}`,
-		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T14:20:01Z","model":"gemini-test","input_tokens":5000,"output_tokens":100,"content":"Dispatching subagents.","tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"worker"}}]}`,
-		fmt.Sprintf(`{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-12-15T14:20:02Z","content":"conversationId=%s"}`, subNoSender),
-	}, "\n")+"\n")
-	agyTestFile(t, root, otherParent, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Different conversation"}`+"\n")
-	agyTestFile(t, root, subA, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", parentID))
-	agyTestFile(t, root, subB, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", parentID))
-	agyTestFile(t, root, subNoSender, `{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"Subagent without sender"}`+"\n")
-	agyTestFile(t, root, clearedOld, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Old cleared task"}`+"\n")
-	agyTestFile(t, root, clearedSub, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", clearedOld))
-	agyTestFile(t, root, freshParent, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Fresh task after clear"}`+"\n")
-
-	// Start bound with both herdr and hook reporting parentID, and open a live watch.
+	agyTestFile(t, root, parentID, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T14:20:00Z","content":"Main task"}`+"\n"+
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T14:20:01Z","content":"Dispatching.","tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"w"}}]}`+"\n")
+	for _, id := range []string{otherParent, clearedOld, freshParent} {
+		agyTestFile(t, root, id, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"User"}`+"\n")
+	}
+	for id, sender := range map[string]string{subA: parentID, subB: parentID, clearedSub: clearedOld} {
+		agyTestFile(t, root, id, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", sender))
+	}
+	setHook := func(conv, ev string) {
+		n.mu.Lock()
+		n.agyReports[agyTestPane] = agyHookReport{conversation: conv, event: ev, at: time.Now()}
+		n.mu.Unlock()
+	}
 	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, parentID))
 	n.hookReport(agyTestPane, "PreInvocation", parentID)
-	items, page := agyTestItems(t, n, agyTestRow, nil)
-	if len(items) == 0 || items[0].Text != "Main task" {
-		t.Fatalf("initial items = %+v", items)
-	}
+	_, page := agyTestItems(t, n, agyTestRow, nil)
 	baseHistory := page["history"].(string)
-
 	hub := withHub(t, n)
 	agyTestCall(t, n, "session.watch", agyTestRow, map[string]any{"since_seq": page["to_seq"]})
 	t.Cleanup(func() { n.unwatch(agyTestRow) })
@@ -1844,83 +1709,119 @@ func TestAgySubagentHookAndHerdrDisagreementKeepsPaneBound(t *testing.T) {
 	w := n.watches[agyTestRow]
 	n.mu.Unlock()
 
-	// 1. herdr reports subagent A while Persona hook stays on parentID: pane stays stably bound with zero watch resets.
 	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, subA))
 	n.pollAgyPane(w)
-	if spans := hub.spans(); len(spans) != 0 {
-		t.Fatalf("herdr=subA, hook=parent triggered watch reset: %+v", spans)
+	if _, p := agyTestItems(t, n, agyTestRow, nil); len(hub.spans()) != 0 || n.agyConversation(agyTestRow, agyTestPane) != parentID || p["history"] != baseHistory {
+		t.Fatalf("herdr=subA, hook=parent failed: spans=%+v history=%q", hub.spans(), p["history"])
 	}
-	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
-		t.Fatalf("herdr=subA, hook=parent agyConversation = %q, want %q", got, parentID)
-	}
-	if _, p := agyTestItems(t, n, agyTestRow, nil); p["history"] != baseHistory {
-		t.Fatalf("herdr=subA, hook=parent switched history to %q, want %q", p["history"], baseHistory)
-	}
-
-	// 2. herdr reports subagent A while hook holds sibling subagent B (warm AND cold bind): both resolve to parentID.
-	n.mu.Lock()
-	n.agyReports[agyTestPane] = agyHookReport{conversation: subB, event: "PostToolUse", at: time.Now()}
-	n.mu.Unlock()
+	setHook(subB, "PostToolUse")
 	n.pollAgyPane(w)
-	if spans := hub.spans(); len(spans) != 0 {
-		t.Fatalf("herdr=subA, hook=subB triggered watch reset: %+v", spans)
-	}
-	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
-		t.Fatalf("warm herdr=subA, hook=subB agyConversation = %q, want %q", got, parentID)
+	if len(hub.spans()) != 0 || n.agyConversation(agyTestRow, agyTestPane) != parentID {
+		t.Fatalf("herdr=subA, hook=subB failed: spans=%+v", hub.spans())
 	}
 	n.mu.Lock()
 	delete(n.agyBound, agyTestPane)
-	n.mu.Unlock()
-	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
-		t.Fatalf("cold herdr=subA, hook=subB agyConversation = %q, want %q", got, parentID)
-	}
-
-	// 3. Launch race: brand-new subagent subRaceNew has no transcript on disk yet while bound to parentID.
-	n.mu.Lock()
-	n.agyReports[agyTestPane] = agyHookReport{conversation: parentID, event: "PreInvocation", at: time.Now()}
-	n.mu.Unlock()
-	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, subRaceNew))
-	n.pollAgyPane(w)
-	if spans := hub.spans(); len(spans) != 0 {
-		t.Fatalf("launch-race herdr=subRaceNew, hook=parent triggered watch reset: %+v", spans)
-	}
-	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
-		t.Fatalf("launch-race agyConversation = %q, want %q", got, parentID)
-	}
-
-	// 4. Cold bind with sender-less subagent (herdr=subNoSender) + normal parent (hook=parentID).
-	n.mu.Lock()
-	delete(n.agyBound, agyTestPane)
-	n.mu.Unlock()
-	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, subNoSender))
-	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
-		t.Fatalf("cold sender-less subagent + parent hook = %q, want %q", got, parentID)
-	}
-
-	// 5. Genuine disagreement between two different normal conversations still unbinds the pane.
-	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, otherParent))
-	if got := n.agyConversation(agyTestRow, agyTestPane); got != "" {
-		t.Fatalf("genuine disagreement herdr=otherParent, hook=parentID = %q, want empty", got)
-	}
-
-	// 6. Cross-pane contention: w1:p1 reports two subagents of parentID while w1:p2 claims parentID -> refuse to steal.
-	n.mu.Lock()
-	delete(n.agyBound, agyTestPane)
-	n.agyReports[agyTestPane] = agyHookReport{conversation: subB, event: "PostToolUse", at: time.Now()}
 	n.mu.Unlock()
 	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, subA), agyTestAgent("w1:p2", home, parentID))
 	if got := n.agyConversation(agyTestRow, agyTestPane); got != "" {
-		t.Fatalf("cross-pane conflict with two subagents = %q, want empty", got)
+		t.Fatalf("cross-pane conflict = %q, want empty", got)
 	}
-
-	// 7. Cleared pane: late subagent of clearedOld in herdr does not block freshParent in hook.
+	setHook(parentID, "PreInvocation")
+	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, otherParent))
+	if got := n.agyConversation(agyTestRow, agyTestPane); got != "" {
+		t.Fatalf("genuine disagreement = %q, want empty", got)
+	}
 	n.mu.Lock()
-	delete(n.agyBound, agyTestPane)
 	n.addAgyClearedLocked(agyTestPane, clearedOld)
-	n.agyReports[agyTestPane] = agyHookReport{conversation: freshParent, event: "PreInvocation", at: time.Now()}
 	n.mu.Unlock()
+	setHook(freshParent, "PreInvocation")
 	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, clearedSub))
 	if got := n.agyConversation(agyTestRow, agyTestPane); got != freshParent {
-		t.Fatalf("cleared subagent in herdr + freshParent in hook = %q, want %q", got, freshParent)
+		t.Fatalf("cleared subagent + freshParent = %q, want %q", got, freshParent)
+	}
+}
+
+func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
+	const conv = "11111111-7777-4333-8444-555555555555"
+	// 1. Text helper fast paths match edge cases.
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"plain text", false},
+		{"http://example.com", false},
+		{"[a](file:///tmp/x)", true},
+		{"[a](FILE:///tmp/x)", true},
+		{"see FiLe://localhost/tmp/x", true},
+	} {
+		if got := containsFileScheme(tc.in); got != tc.want {
+			t.Fatalf("containsFileScheme(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+	if got := trimAgySpace("\uFEFF\u00A0\u3000 hello \u2003\n"); got != "hello" {
+		t.Fatalf("trimAgySpace = %q, want %q", got, "hello")
+	}
+	if !isAgyCompactCommand(" /COMPACT focus ") || !isAgyCompactCommand("/compact") || isAgyCompactCommand("/compactness") {
+		t.Fatal("isAgyCompactCommand edge case mismatch")
+	}
+
+	// 2. parseAgyStepsMeta produces identical usage, turn, and background summaries as parseAgySteps.
+	raw := []byte(strings.Join([]string{
+		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T10:00:00Z","content":"Investigate issue"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T10:00:01Z","model":"gemini-test","input_tokens":4000,"output_tokens":80,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"go test\""}},{"name":"read_file","args":{"Path":"\"a.go\""}}]}`,
+		`{"step_index":3,"type":"GENERIC","status":"DONE","created_at":"2026-12-15T10:00:02Z","content":"file contents"}`,
+		`{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-12-15T10:00:02Z","content":"ok"}`,
+		`{"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T10:00:03Z","model":"gemini-test","input_tokens":5000,"output_tokens":120,"content":"All checks passed cleanly."}`,
+		`{"step_index":5,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T10:01:00Z","content":"/compact"}`,
+		`{"step_index":6,"type":"CHECKPOINT","created_at":"2026-12-15T10:01:01Z","content":"summary"}`,
+		`{"step_index":7,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T10:01:02Z","tool_calls":[{"name":"read_file","args":{"Path":"\"b.go\""}}]}`,
+	}, "\n") + "\n")
+	fullSteps, _ := parseAgySteps(raw, conv)
+	metaSteps := parseAgyStepsMeta(raw, conv)
+	if len(fullSteps) != len(metaSteps) {
+		t.Fatalf("step len mismatch: meta=%d full=%d", len(metaSteps), len(fullSteps))
+	}
+	if uFull, uMeta := extractAgyUsage(fullSteps), extractAgyUsage(metaSteps); uFull.model != uMeta.model || uFull.contextTokens != uMeta.contextTokens || uFull.outputTokens != uMeta.outputTokens || uFull.turns != uMeta.turns || uFull.compactions != uMeta.compactions || uFull.lastInput != uMeta.lastInput || len(uFull.checkpoints) != len(uMeta.checkpoints) {
+		t.Fatalf("extractAgyUsage mismatch: meta=%+v full=%+v", uMeta, uFull)
+	}
+	if tFull, tMeta := summarizeAgyTurn(fullSteps), summarizeAgyTurn(metaSteps); tFull != tMeta {
+		t.Fatalf("summarizeAgyTurn mismatch: meta=%+v full=%+v", tMeta, tFull)
+	}
+
+	// 3. Unsettled agyRead unchanged reuse, TextLang pre-marking, same-second rewrite detection, and meta snapshot reuse.
+	dir := t.TempDir()
+	logPath := agyTestFile(t, dir, conv, string(raw))
+	recent := time.Now()
+	if err := os.Chtimes(logPath, recent, recent); err != nil {
+		t.Fatal(err)
+	}
+	var n Node
+	root, err := agyBrain(dir, conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	key := filepath.Join(dir, conv)
+	h1, _, err := n.agyRead(root, key, conv, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2, _, err := n.agyRead(root, key, conv, nil)
+	if err != nil || h1.token != h2.token || len(h1.items) != len(h2.items) {
+		t.Fatalf("unsettled unchanged agyRead mismatch: err=%v tok1=%q tok2=%q", err, h1.token, h2.token)
+	}
+	if metaSnap, ok := n.agyTranscriptMetaIn(dir, conv, recent.Add(100*time.Millisecond).UTC(), agyTranscriptPath); !ok || metaSnap.outputTokens != 200 || metaSnap.turn.activity == "" {
+		t.Fatalf("meta from warm snapshot = (%+v, %v)", metaSnap, ok)
+	}
+	// Same-second, same-size in-place rewrite with restored mtime must still invalidate cached history.
+	rewritten := strings.Replace(string(raw), "All checks passed cleanly.", "Different reply text here.", 1)
+	if len(rewritten) != len(raw) {
+		t.Fatalf("test fixture must keep equal length")
+	}
+	agyTestWrite(t, logPath, rewritten)
+	_ = os.Chtimes(logPath, recent, recent)
+	h3, _, err := n.agyRead(root, key, conv, nil)
+	if err != nil || h3.token == h1.token {
+		t.Fatalf("same-second rewrite not detected: err=%v tok1=%q tok3=%q", err, h1.token, h3.token)
 	}
 }

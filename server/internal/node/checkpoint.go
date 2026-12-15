@@ -44,6 +44,10 @@ var checkpointDefaults = checkpointLimits{
 // checkpointRefTimeout bounds each git step once the snapshot is published: the ref write, the prune, the repair.
 var checkpointRefTimeout = 10 * time.Second
 
+// checkpointMaxConcurrent bounds background turn-end checkpoint captures so startup does not spawn
+// dozens of concurrent Git and working-tree walks across large repositories.
+const checkpointMaxConcurrent = 2
+
 type checkpointTracker struct {
 	mu      sync.Mutex
 	status  map[string]string
@@ -51,6 +55,7 @@ type checkpointTracker struct {
 	pending map[string][]string
 	waiters map[string][]chan struct{}
 	repo    map[string]*sync.Mutex
+	sem     chan struct{}
 	limits  checkpointLimits
 	capture func(context.Context, string, string, int64) (checkpointResult, error)
 }
@@ -191,8 +196,14 @@ func (n *Node) captureTurnCheckpoint(session, cwd string) {
 		if n.checkpoints.capture != nil {
 			capture = n.checkpoints.capture
 		}
+		if n.checkpoints.sem == nil {
+			n.checkpoints.sem = make(chan struct{}, checkpointMaxConcurrent)
+		}
+		sem := n.checkpoints.sem
 		n.checkpoints.mu.Unlock()
+		sem <- struct{}{}
 		_, err := capture(context.Background(), cwd, session, 0)
+		<-sem
 		if err != nil {
 			n.logf("checkpoint %s: %v", checkpointSessionLabel(session), err)
 		}
@@ -305,30 +316,26 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 	if _, err := os.Stat(dir); err != nil {
 		return fail("folder is not there")
 	}
-	root, err := git(ctx, dir, "rev-parse", "--show-toplevel")
+	revOut, err := git(ctx, dir, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
 	if err != nil {
 		if ctx.Err() != nil {
 			return fail("timed out")
 		}
 		return fail("not a Git repository")
 	}
-	root = strings.TrimSpace(root)
+	revLines := strings.Split(strings.TrimRight(revOut, "\r\n"), "\n")
+	if len(revLines) < 3 {
+		return fail("not a Git repository")
+	}
+	root := strings.TrimSpace(revLines[0])
+	gitDir := strings.TrimSpace(revLines[1])
+	commonDir := strings.TrimSpace(revLines[2])
 	if root == "" {
 		return fail("not a Git repository")
 	}
-	gitDir, err := git(ctx, root, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return fail(checkpointErrReason(ctx, err))
-	}
-	gitDir = strings.TrimSpace(gitDir)
 	cleanupCheckpointTemps(gitDir)
-	commonDir, err := git(ctx, root, "rev-parse", "--git-common-dir")
-	if err != nil {
-		return fail(checkpointErrReason(ctx, err))
-	}
-	commonDir = strings.TrimSpace(commonDir)
 	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(root, commonDir)
+		commonDir = filepath.Join(dir, commonDir)
 	}
 	commonDir = filepath.Clean(commonDir)
 	objectsDir := filepath.Join(commonDir, "objects")
@@ -365,7 +372,7 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 	if err != nil {
 		return fail(checkpointErrReason(ctx, err))
 	}
-	snapshotBytes, err := pathBytes(ctx, root, splitNul(allOut))
+	snapshotBytes, err := pathBytesLimit(ctx, root, splitNul(allOut), cfg.maxSnapshotBytes)
 	if err != nil {
 		return fail(checkpointErrReason(ctx, err))
 	}
@@ -388,7 +395,7 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 		}
 		changed = append(changed, splitNul(othersOut)...)
 	}
-	changedBytes, err := pathBytes(ctx, root, uniqueStrings(changed))
+	changedBytes, err := pathBytesLimit(ctx, root, uniqueStrings(changed), cfg.maxChangedBytes)
 	if err != nil {
 		return fail(checkpointErrReason(ctx, err))
 	}
@@ -535,6 +542,10 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 }
 
 func pathBytes(ctx context.Context, root string, paths []string) (int64, error) {
+	return pathBytesLimit(ctx, root, paths, 0)
+}
+
+func pathBytesLimit(ctx context.Context, root string, paths []string, limit int64) (int64, error) {
 	var total int64
 	for i, p := range paths {
 		if i%64 == 0 {
@@ -556,6 +567,9 @@ func pathBytes(ctx context.Context, root string, paths []string) (int64, error) 
 			continue
 		}
 		total += st.Size()
+		if limit > 0 && total > limit {
+			return total, nil
+		}
 	}
 	return total, nil
 }

@@ -833,6 +833,9 @@ type codexListPass struct {
 	agentKinds map[string]string
 	// agyMetas holds compact-first CLI metadata by conversation, including misses, for this rebuild.
 	agyMetas map[string]agyMetaResult
+	// agyTitleBooks pins parsed conversation_metadata.json books by path for one list rebuild so
+	// recently updated metadata is not re-read and unmarshaled once per untitled agy pane.
+	agyTitleBooks map[string]*agyTitleBook
 	// liveClaudes holds a single liveClaudes() scan for the whole pass so decorateIn and claudeSessions
 	// do not re-glob and re-stat every sessions/<pid>.json for each row in the list (#19312).
 	liveClaudesSet bool

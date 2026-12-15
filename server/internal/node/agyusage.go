@@ -629,6 +629,32 @@ func (n *Node) forgetMissingAgyMeta(key string, cached *agyMetaEntry, err error)
 	}
 }
 
+func (n *Node) agySnapshotSteps(snapKey, rel string, info os.FileInfo, now time.Time) ([]agyStep, bool, bool) {
+	if fileChangeTime(info).IsZero() && !agyExportReusable(info, now) {
+		return nil, false, false
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.agySnapshots == nil {
+		return nil, false, false
+	}
+	snap, ok := n.agySnapshots.peek(snapKey)
+	if !ok || snap == nil || snap.files == nil {
+		return nil, false, false
+	}
+	var parsed *agyParsed
+	if snap.files.source == rel {
+		parsed = snap.primary
+	} else if rel == agyFullTranscriptPath {
+		parsed = snap.full
+	}
+	if parsed == nil || parsed.unverifiedAppend || !sameAgyExport(info, parsed.file) {
+		return nil, false, false
+	}
+	completeRead := parsed.length > 0 && int64(parsed.length) == info.Size()
+	return parsed.fold.steps, completeRead, true
+}
+
 func (n *Node) readAgyTranscriptMeta(dir, conversation string, now time.Time, rel, key string, cached *agyMetaEntry, files agyMetaFiles) (agySessionMeta, bool) {
 	root, err := agyBrain(dir, conversation)
 	if err != nil {
@@ -656,13 +682,16 @@ func (n *Node) readAgyTranscriptMeta(dir, conversation string, now time.Time, re
 		return cached.meta, true
 	}
 
-	raw, err := root.ReadFile(rel)
-	if err != nil {
-		return agySessionMeta{}, false
+	steps, completeRead, fromSnap := n.agySnapshotSteps(filepath.Join(dir, conversation), rel, info, now)
+	if !fromSnap {
+		raw, err := root.ReadFile(rel)
+		if err != nil {
+			return agySessionMeta{}, false
+		}
+		end := bytes.LastIndexByte(raw, '\n') + 1
+		completeRead = end > 0 && end == len(raw) && int64(end) == info.Size()
+		steps = parseAgyStepsMeta(raw[:end], conversation)
 	}
-	end := bytes.LastIndexByte(raw, '\n') + 1
-	completeRead := end > 0 && end == len(raw) && int64(end) == info.Size()
-	steps, _ := parseAgySteps(raw[:end], conversation)
 	usage := extractAgyUsage(steps)
 	usage.turn = summarizeAgyTurn(steps)
 	usage.modTime = info.ModTime().UTC()
