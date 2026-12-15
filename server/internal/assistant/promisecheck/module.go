@@ -4,18 +4,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/agentref"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Host is the assistant-root behaviour this component needs. Eligible applies the saved switch and the main/direction
+// Host is the assistant-root behaviour this component needs. Eligible applies the saved switch and the main/supervisor
 // scope; LastTurn reads the exact settled exchange; SameTurn refuses a newer turn; QueueReminder admits the advisory
 // through the existing durable relay.
 type Host interface {
@@ -27,10 +30,12 @@ type Host interface {
 
 // Module checks settled turns. The zero Module has no dependencies; only NewModule makes one.
 type Module struct {
-	base platform.Base
-	host Host
-	ids  func(agentref.Ref) assistantwire.SessionRef
-	mu   sync.Mutex
+	base                  platform.Base
+	host                  Host
+	ids                   func(agentref.Ref) assistantwire.SessionRef
+	mu                    sync.Mutex
+	seats                 supervisionstore.Directory
+	detections, untracked uint64
 }
 
 var _ seam.Module = (*Module)(nil)
@@ -41,7 +46,7 @@ func NewModule(base platform.Base, host Host, ids func(agentref.Ref) assistantwi
 	if base == nil || host == nil || ids == nil {
 		defect.Raise("promisecheck.NewModule", "the base, host or ids is nil")
 	}
-	return &Module{base: base, host: host, ids: ids}
+	return &Module{base: base, host: host, ids: ids, seats: supervisionstore.Open(base.Store(), "", "", nil)}
 }
 
 // Name is the module's kernel name.
@@ -73,10 +78,33 @@ func (m *Module) Check(ctx context.Context, machine, session string) {
 		return
 	}
 	reply, items, err := m.host.LastTurn(ctx, machine, session)
-	if err != nil || promiseActionInTurn(items) {
+	if err != nil || reminderTurn(items) {
 		return
 	}
-	promises := untrackedPromises(reply)
+	promises := listPromises(reply)
+	k := len(promises)
+	var recorded int
+	var role string
+	if k >= 2 {
+		recorded = actionCount(items, true)
+		if k <= recorded {
+			return
+		}
+		// Eligibility already limits the remaining conversations to main.
+		role = "main"
+		if seat, ok := m.seats.ActiveSupervisor(ctx, session); ok {
+			if seat.IsSpace() {
+				role = "space"
+			} else {
+				role = "direction"
+			}
+		}
+	} else {
+		if promiseActionInTurn(items) {
+			return
+		}
+		promises = untrackedPromises(reply)
+	}
 	store := m.base.Store()
 	if len(promises) == 0 || store == nil {
 		return
@@ -98,6 +126,10 @@ func (m *Module) Check(ctx context.Context, machine, session string) {
 	}
 	var fresh []string
 	for _, p := range promises {
+		if k >= 2 {
+			// A shadow receipt must never suppress a later sentence advisory.
+			p = "list\x00" + p
+		}
 		h := fmt.Sprintf("%x", sha256.Sum256([]byte(p)))
 		if !seen[h] {
 			fresh = append(fresh, h)
@@ -111,6 +143,18 @@ func (m *Module) Check(ctx context.Context, machine, session string) {
 		seen[h] = true
 	}
 	if err := store.PutSetting(ctx, key, seen); err != nil {
+		return
+	}
+	if k >= 2 {
+		// Writes are a proxy, not an item mapping. Cap the estimated gap
+		// at the number of newly observed items on a partial replay.
+		gap := min(k-recorded, len(fresh))
+		m.detections++
+		m.untracked += uint64(gap)
+		slices.Sort(fresh)
+		fingerprint := sha256.Sum256([]byte(key + strings.Join(fresh, "")))
+		m.base.Logf("promise_check shadow session_role=%s K=%d M=%d untracked_count=%d fingerprint_hash=%x matched_rule=first_person_list detections_total=%d untracked_total=%d",
+			role, k, recorded, gap, fingerprint, m.detections, m.untracked)
 		return
 	}
 	text := prompts.RenderPromiseCheckReminder(string(m.base.Lang(ctx)))
