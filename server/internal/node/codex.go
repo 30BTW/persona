@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/codexrewrite"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/usagezst"
 )
@@ -43,13 +44,14 @@ type codexRollout struct {
 
 // rolloutMeta is what a rollout's first line (session_meta) says about its thread.
 type rolloutMeta struct {
-	threadID string
-	cwd      string
-	sub      bool      // a subagent: thread_source "subagent", or a source of {"subagent": …}
-	root     string    // the conversation a subagent belongs to (session_id, else parent_thread_id); "" when not given
-	valid    bool      // true once a complete session_meta line was parsed (never changes after)
-	negSize  int64     // file size when last negative parse occurred (valid == false)
-	negMtime time.Time // file mtime when last negative parse occurred (valid == false)
+	threadID   string
+	cwd        string
+	sub        bool      // a subagent: thread_source "subagent", or a source of {"subagent": …}
+	root       string    // the conversation a subagent belongs to (session_id, else parent_thread_id); "" when not given
+	forkedFrom string    // non-subagent parent thread id from session_meta.payload.forked_from_id
+	valid      bool      // true once a complete session_meta line was parsed (never changes after)
+	negSize    int64     // file size when last negative parse occurred (valid == false)
+	negMtime   time.Time // file mtime when last negative parse occurred (valid == false)
 }
 
 // rolloutCache is one rollout home's scan (Codex: ~/.codex, a compatible CLI: the CLI-specific data directory — the same layout).
@@ -126,9 +128,10 @@ func (c *rolloutCache) publishCompleted(snapshot *rolloutSnapshot) {
 
 // The slice and index are built anew each scan. Segments also include older files of a continued thread.
 type rolloutSnapshot struct {
-	rollouts []codexRollout
-	byID     map[string]string
-	segments []codexRollout
+	rollouts     []codexRollout
+	byID         map[string]string
+	byForkParent map[string][]string
+	segments     []codexRollout
 }
 
 type rolloutRefresh struct {
@@ -151,46 +154,8 @@ type rolloutFile struct {
 	id   string
 }
 
-// rolloutID is a rollout filename's thread UUID, before any _<segment UUID> suffix, or empty when absent:
-// what rolloutIDRe captures, without a regular expression. rollouts reads it for every rollout on disk once a minute,
-// where rolloutIDRe took most of each refresh's CPU time.
-func rolloutID(path string) string {
-	path = strings.TrimSuffix(path, ".zst")
-	const ext, idLen = ".jsonl", 36
-	if len(path) < idLen+len(ext) || !strings.HasSuffix(path, ext) {
-		return ""
-	}
-	end := len(path) - len(ext)
-	start := end - idLen
-	if !rolloutUUID(path[start:end]) {
-		return ""
-	}
-	for start >= idLen+1 && path[start-1] == '_' && rolloutUUID(path[start-idLen-1:start-1]) {
-		end, start = start-1, start-idLen-1
-	}
-	return path[start:end]
-}
-
-func rolloutUUID(id string) bool {
-	const idLen = 36
-	if len(id) != idLen {
-		return false
-	}
-	for i := range idLen {
-		c := id[i]
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F') {
-				return false
-			}
-		}
-	}
-	return true
-}
+func rolloutID(path string) string { return codexrewrite.RolloutID(path) }
+func rolloutUUID(id string) bool   { return codexrewrite.IsUUID(id) }
 
 func (n *Node) codexHome() string {
 	if n.sessionScope != nil {
@@ -409,16 +374,23 @@ func scanRolloutsSnapshot(home string, pass *codexListPass, indexRun *codexHomeR
 	seen := map[string]bool{}
 	unique := out[:0]
 	byID := make(map[string]string, len(out))
+	var byForkParent map[string][]string
 	for _, r := range out {
 		if !seen[r.id] {
 			seen[r.id] = true
 			byID[r.id] = r.path
 			unique = append(unique, r)
+			if !r.sub && r.forkedFrom != "" && r.forkedFrom != r.id {
+				if byForkParent == nil {
+					byForkParent = map[string][]string{}
+				}
+				byForkParent[r.forkedFrom] = append(byForkParent[r.forkedFrom], r.id)
+			}
 		}
 	}
 	out = unique
 	c.at = now
-	snap := &rolloutSnapshot{rollouts: out, byID: byID, segments: segments}
+	snap := &rolloutSnapshot{rollouts: out, byID: byID, byForkParent: byForkParent, segments: segments}
 	c.publishCompleted(snap)
 	return snap, true
 }
@@ -507,6 +479,7 @@ func readRolloutMeta(path string) (m rolloutMeta, whole bool) {
 			Cwd          string          `json:"cwd"`
 			SessionID    string          `json:"session_id"`
 			ParentThread string          `json:"parent_thread_id"`
+			ForkedFrom   string          `json:"forked_from_id"`
 			ThreadSource string          `json:"thread_source"`
 			Source       json.RawMessage `json:"source"`
 		} `json:"payload"`
@@ -521,6 +494,9 @@ func readRolloutMeta(path string) (m rolloutMeta, whole bool) {
 	m = rolloutMeta{cwd: stripWinExtendedPath(p.Cwd), valid: whole}
 	if rolloutUUID(p.ID) {
 		m.threadID = p.ID
+	}
+	if rolloutUUID(p.ForkedFrom) && p.ForkedFrom != p.ID {
+		m.forkedFrom = p.ForkedFrom
 	}
 	var source map[string]json.RawMessage
 	m.sub = p.ThreadSource == "subagent" || (json.Unmarshal(p.Source, &source) == nil && source["subagent"] != nil)
@@ -1047,19 +1023,8 @@ func (n *Node) codexSession(a host.Agent, taken map[string]host.Agent) string {
 	return ""
 }
 
-// codexTitleName is the thread's name in a Codex pane's title ("<name> | <directory>"; either part may be cut short
-// with "..."), and a test for a name in the index that it could be. ok is false when the title carries no name.
-func codexTitleName(title string) (name string, match func(string) bool, ok bool) {
-	i := strings.LastIndex(title, " | ")
-	if i <= 0 {
-		return "", nil, false
-	}
-	name = strings.TrimSpace(title[:i])
-	// Codex adds this state prefix while a question is open; it is not part of the thread's name.
-	name = strings.TrimPrefix(name, "[ . ] Action Required | ")
-	name = strings.TrimPrefix(name, "[ ! ] Action Required | ")
-	cut := strings.TrimSuffix(strings.TrimSuffix(name, "..."), "…")
-	return name, func(t string) bool { return t == name || (cut != name && strings.HasPrefix(t, cut)) }, true
+func codexTitleName(title string) (string, func(string) bool, bool) {
+	return codexrewrite.TitleName(title)
 }
 
 // codexByTitle finds the thread a Codex pane shows by the name in its title (codexTitleName). Of several threads with
@@ -1195,30 +1160,9 @@ func (c *threadTitleCache) reloadLocked(home string) *threadTitleSnapshot {
 var openThreadTitleIndex atomic.Pointer[func(string) (*os.File, error)]
 
 func readThreadTitleIndex(path string) (map[string]string, map[string][]string) {
-	titles, former := map[string]string{}, map[string][]string{}
-	open := os.Open
+	var open func(string) (*os.File, error)
 	if hook := openThreadTitleIndex.Load(); hook != nil {
 		open = *hook
 	}
-	f, err := open(path)
-	if err != nil {
-		return titles, former
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		var e struct {
-			ID   string `json:"id"`
-			Name string `json:"thread_name"`
-		}
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.ID != "" && strings.TrimSpace(e.Name) != "" {
-			name := strings.TrimSpace(e.Name)
-			if last, ok := titles[e.ID]; ok && last != name {
-				former[e.ID] = append(former[e.ID], last)
-			}
-			titles[e.ID] = name
-		}
-	}
-	return titles, former
+	return codexrewrite.ReadThreadTitleIndex(path, open)
 }

@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -321,4 +323,31 @@ func TestCodexPaneIdentitySupersedesTimedOutReadAfterCooldown(t *testing.T) {
 			return n.codices.paneReads.inflight[a.PaneID] == 0
 		})
 	})
+}
+
+func TestHerdrFollowsCodexInPlaceRewriteAndLegacyHookBinary(t *testing.T) {
+	if !codexHookBinary("/opt/bin/"+compat.DaemonBinary) || !codexHookBinary("/opt/bin/"+compat.NodeUpgrade+".exe") {
+		t.Fatal("codexHookBinary rejected legacy daemon or node binary")
+	}
+	n, childID := remoteTestNode(t), "f8000000-0000-4000-8000-000000000002"
+	writeThread(t, n.home, remoteRaw, n.home, "original")
+	home := n.codexHome()
+	childPath := filepath.Join(filepath.Dir(rolloutPath(home, remoteRaw)), "rollout-2026-12-15T17-16-37-"+childID+".jsonl")
+	meta := `{"timestamp":"2026-12-15T17:16:37Z","type":"session_meta","payload":{"id":"` + childID + `","forked_from_id":"` + remoteRaw + `","cwd":` + strconv.Quote(n.home) + `,"source":"cli","thread_source":"user"}}` + "\n"
+	idx := `{"id":"` + remoteRaw + `","thread_name":"Shared Title"}` + "\n" + `{"id":"` + childID + `","thread_name":"Shared Title"}` + "\n"
+	if os.WriteFile(childPath, []byte(meta), 0o600) != nil || os.WriteFile(filepath.Join(home, "session_index.jsonl"), []byte(idx), 0o600) != nil {
+		t.Fatal("write fixture failed")
+	}
+	expireRollouts(home, true)
+	if f, err := os.Open(childPath); err != nil {
+		t.Fatal(err)
+	} else {
+		defer f.Close()
+	}
+	a := host.Agent{Agent: "codex", PaneID: "w1:p1", Cwd: n.home, AgentStatus: proto.StatusDone, Title: "Shared Title | repo", AgentSession: &host.AgentSession{Kind: "id", Value: remoteRaw}}
+	n.codices.byPane, n.codices.byPanePID = map[string]string{a.PaneID: home}, map[string]int{a.PaneID: os.Getpid()}
+	n.setAgentsAt([]host.Agent{a}, 0, nil)
+	if _, ok := n.agent(childID); !ok {
+		t.Fatalf("pane did not follow rewrite to %s; agents=%v", childID, n.agents)
+	}
 }
