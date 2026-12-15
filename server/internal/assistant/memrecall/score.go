@@ -24,10 +24,14 @@ const EnvRecallSNR = "PERSONA_MEMRECALL_SNR"
 // recall selector ("1", "true", "on", "yes", case-insensitive). Passing nil or an
 // unset/unrecognized value returns false so legacy recall remains the default.
 func RecallSNREnabled(getenv func(string) string) bool {
+	return recallEnvEnabled(getenv, EnvRecallSNR)
+}
+
+func recallEnvEnabled(getenv func(string) string, key string) bool {
 	if getenv == nil {
 		return false
 	}
-	switch strings.ToLower(strings.TrimSpace(getenv(EnvRecallSNR))) {
+	switch strings.ToLower(strings.TrimSpace(getenv(key))) {
 	case "1", "true", "on", "yes":
 		return true
 	default:

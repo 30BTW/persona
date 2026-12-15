@@ -183,11 +183,16 @@ type scoredCandidate struct {
 	matchTier         int
 	sameProject       bool
 	discriminativeHit bool
+	lexicalMatch      int
+	lexicalScore      int
 	legacyScore       int
 	index             int
 }
 
 func compareSNR(x, y scoredCandidate) int {
+	if c := compareWeightedLexical(x, y); c != 0 {
+		return c
+	}
 	if x.fullMatch != y.fullMatch {
 		if x.fullMatch {
 			return -1
@@ -213,6 +218,9 @@ func compareSNR(x, y scoredCandidate) int {
 }
 
 func compareLegacy(x, y scoredCandidate) int {
+	if c := compareWeightedLexical(x, y); c != 0 {
+		return c
+	}
 	if x.fullMatch != y.fullMatch {
 		if x.fullMatch {
 			return -1
@@ -232,7 +240,8 @@ func compareLegacy(x, y scoredCandidate) int {
 }
 
 // SelectRecallWithMode dispatches to SelectRecall when snrEnabled is true, or
-// SelectRecallLegacy when snrEnabled is false.
+// SelectRecallLegacy when snrEnabled is false. When both score v2 switches are
+// enabled, either mode applies deterministic weighted lexical ordering first.
 func SelectRecallWithMode(
 	snrEnabled bool,
 	entries []RecallEntry,
@@ -243,6 +252,12 @@ func SelectRecallWithMode(
 	maxBytes int,
 	normText func(string) string,
 ) []SelectedEntry {
+	if recallScoreV2FromEnvironment() {
+		if snrEnabled {
+			return selectRecall(entries, query, projectSlug, projectName, ledger, session, maxBytes, normText, true)
+		}
+		return selectRecallLegacy(entries, query, projectSlug, projectName, ledger, session, maxBytes, normText, true)
+	}
 	if snrEnabled {
 		return SelectRecall(entries, query, projectSlug, projectName, ledger, session, maxBytes, normText)
 	}
@@ -308,6 +323,19 @@ func SelectRecallLegacy(
 	maxBytes int,
 	normText func(string) string,
 ) []SelectedEntry {
+	return selectRecallLegacy(entries, query, projectSlug, projectName, ledger, session, maxBytes, normText, false)
+}
+
+func selectRecallLegacy(
+	entries []RecallEntry,
+	query string,
+	projectSlug, projectName string,
+	ledger *TurnRecallLedger,
+	session string,
+	maxBytes int,
+	normText func(string) string,
+	scoreV2 bool,
+) []SelectedEntry {
 	if len(entries) == 0 || maxBytes <= 0 {
 		return nil
 	}
@@ -359,6 +387,10 @@ func SelectRecallLegacy(
 		if matched == 0 {
 			continue
 		}
+		lexicalMatch, lexicalScore := lexicalMatchNone, 0
+		if scoreV2 {
+			lexicalMatch, lexicalScore = weightedLexicalScore(e.MatchText(), e.facet, e.tags, e.categories, terms)
+		}
 		candidates = append(candidates, scoredCandidate{
 			entry:        e,
 			norm:         normText(e.text),
@@ -367,6 +399,8 @@ func SelectRecallLegacy(
 			matchedTerms: matched,
 			matchTier:    ComputeMatchTier(matched, subjectHits, exactSubjectHits, len(terms), matchesProject),
 			sameProject:  matchesProject,
+			lexicalMatch: lexicalMatch,
+			lexicalScore: lexicalScore,
 			legacyScore:  exactSubjectHits*40 + subjectHits*15 + matched*10 + e.rank + projectBoost,
 		})
 	}
@@ -412,6 +446,19 @@ func SelectRecall(
 	session string,
 	maxBytes int,
 	normText func(string) string,
+) []SelectedEntry {
+	return selectRecall(entries, query, projectSlug, projectName, ledger, session, maxBytes, normText, false)
+}
+
+func selectRecall(
+	entries []RecallEntry,
+	query string,
+	projectSlug, projectName string,
+	ledger *TurnRecallLedger,
+	session string,
+	maxBytes int,
+	normText func(string) string,
+	scoreV2 bool,
 ) []SelectedEntry {
 	if len(entries) == 0 || maxBytes <= 0 {
 		return nil
@@ -468,6 +515,10 @@ func SelectRecall(
 		if matched == 0 {
 			continue
 		}
+		lexicalMatch, lexicalScore := lexicalMatchNone, 0
+		if scoreV2 {
+			lexicalMatch, lexicalScore = weightedLexicalScore(e.MatchText(), e.facet, e.tags, e.categories, terms)
+		}
 		// Summary Gate: derived summary blocks enter only when explicitly matched by subject.
 		if layer == LayerSummary && subjectHits == 0 {
 			continue
@@ -483,6 +534,8 @@ func SelectRecall(
 			matchTier:         tier,
 			sameProject:       matchesProject,
 			discriminativeHit: discriminativeHit,
+			lexicalMatch:      lexicalMatch,
+			lexicalScore:      lexicalScore,
 		})
 	}
 	if len(candidates) == 0 {
