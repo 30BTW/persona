@@ -50,6 +50,61 @@ def failures(root, base, only=()):
     return {key: (errors[key], "".join(output[key])) for key in tests if key not in parents or errors[key]}
 
 
+def over_limit(test, message):
+    """Match whole count diagnostics. Named additions and baseline edits stay literal."""
+    # guardDiagnostic in server/internal/archguard/archguard_test.go cuts at ". FIX " and ". WHY ".
+    # Go 1.27 marks only the resulting "Violated: ..." line as OutputType == "error".
+    if test == "TestAssistantRootOnlyShrinks":
+        match = re.fullmatch(
+            r"Violated: RULE assistant-root-((?:test-)?files|fields|(?:src|test)-lines) internal/assistant "
+            r"has ([0-9]+) ((?:source|test) (?:files|lines)|Service fields), above its limit ([0-9]+): "
+            r"baseline [0-9]+ \+ [0-9]+ allowances in the tree; ([0-9]+) at the merge base\n?", message)
+        if match:
+            rule, actual, unit, limit, base = match.groups()
+            metric = rule, unit, base
+    elif test in ("TestRootPackageSizeOnlyShrinks/hub", "TestRootPackageSizeOnlyShrinks/node"):
+        pkg = test.split("/")[1]
+        match = re.fullmatch(
+            rf"Violated: RULE {pkg}-root internal/{pkg} ((?:src|test)_(?:files|lines)) "
+            r"is ([0-9]+), above its limit ([0-9]+)\n?", message)
+        if match:
+            metric, actual, limit = match.groups()
+    elif test == "TestAssistantHostWidthOnlyShrinks":
+        match = re.fullmatch(
+            r"Violated: RULE assistant-host-width internal/assistant/([\w/]+'s Host|platform\.\w+) "
+            r"declares ([0-9]+) methods, above the ([0-9]+) it may \(baseline [0-9]+; "
+            r"([0-9]+) at the merge base\)\n?", message)
+        if match:
+            subject, actual, limit, base = match.groups()
+            metric = subject, base
+    else:
+        return None
+    if match and int(actual) > int(limit):
+        return metric, int(actual), int(limit)
+
+
+def inherited(test, before, head):
+    added = head - before
+    if not added:
+        return True
+    available = defaultdict(list)
+    for message in (before - head).elements():
+        old = over_limit(test, message)
+        if old:
+            metric, actual, limit = old
+            available[metric].append((limit, actual))
+    # Match largest counts first, spending the smallest compatible limit only once.
+    needed = [over_limit(test, message) for message in added.elements()]
+    if None in needed:
+        return False
+    for metric, actual, limit in sorted(needed, reverse=True):
+        match = min((pair for pair in available[metric] if pair[0] >= limit and pair[1] >= actual), default=None)
+        if match is None:
+            return False
+        available[metric].remove(match)
+    return True
+
+
 def check(root, base):
     head = failures(root, base)
     if not head:
@@ -68,7 +123,7 @@ def check(root, base):
     new = False
     for key, (errors, log) in sorted(head.items()):
         name = " ".join(key)
-        if key in before and not errors - before[key][0]:
+        if key in before and inherited(key[1], before[key][0], errors):
             print(f"::warning::{name} already fails on the base")
         else:
             print(f"::error::{name} adds a failure on HEAD")
