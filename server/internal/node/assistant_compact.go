@@ -385,14 +385,15 @@ func explicitCompactBeforeSendFrom(ctx context.Context) bool {
 const explicitCompactPollInterval = 25 * time.Millisecond
 
 // explicitCompactBeforeInput honors compact_if_full on the managed-assistant send route: when the conversation is
-// demonstrably nearly full it starts the runtime's own compaction and waits for that generation to settle before the
-// caller writes its text. It returns compacted=true only when this call started and completed a compaction, so the
-// caller skips the ordinary idle pass for the same request and never issues two /compact commands.
+// demonstrably nearly full and idle it starts the runtime's own compaction and waits for that generation to settle
+// before the caller writes its text. It returns compacted=true only when this call started and completed a
+// compaction, so the caller skips the ordinary idle pass for the same request and never issues two /compact commands.
 //
-// Every refusal is a delivered:"none" rpc refusal: the user text has not reached the process, and the scheduler may
-// retry the same deterministic dispatch idempotently (scheduledrun busyDeferCodes). A busy or already-running
-// compaction is deferred rather than joined or interrupted; an unknown window means "not known full" and the message
-// goes through the ordinary path instead of inventing a threshold.
+// A mid-turn (busy) conversation is not compacted inline (that would interleave with the active turn): return
+// false,nil and let the ordinary send/queue path deliver it, as before this flag was honoured here. Hard-rejecting
+// dropped the text for callers that cannot retry a busy refusal (agent_send, PR-event routing, wait wake). Only an
+// already-running compaction withholds the message with a delivered:"none" refusal the scheduler retries idempotently
+// (scheduledrun busyDeferCodes); an unknown window means "not known full" and goes through the ordinary path.
 //
 // Called with the typing and assistantLife locks held, exactly like idleCompactBeforeInput; it must not take either
 // lock again.
@@ -416,10 +417,10 @@ func (n *Node) explicitCompactBeforeInput(ctx context.Context, p *assistantProc,
 	p.mu.Lock()
 	agent := p.agent
 	compacting := p.compacting || p.manual || p.releaseCompaction
-	foregroundBusy := p.busy || slices.ContainsFunc(p.written, p.holdsLocked)
+	busy := p.busy || slices.ContainsFunc(p.written, p.holdsLocked)
 	if p.cx != nil {
 		p.cx.mu.Lock()
-		foregroundBusy = foregroundBusy || p.cx.turnID != "" || len(p.cx.asks) > 0
+		busy = busy || p.cx.turnID != "" || len(p.cx.asks) > 0
 		p.cx.mu.Unlock()
 	}
 	p.mu.Unlock()
@@ -433,12 +434,11 @@ func (n *Node) explicitCompactBeforeInput(ctx context.Context, p *assistantProc,
 	if compacting {
 		return false, refusal(assistantwire.CodeConversationCompacting, i18n.T(lang, "assistant-start.compacting"), nil)
 	}
-	if foregroundBusy {
-		// A turn is active: typing /compact now would interleave with its work. Defer the whole message; the
-		// scheduler retries once the turn settles and the near-full check then starts the compaction.
-		return false, refusal(assistantwire.CodeConversationBusy, i18n.T(lang, "assistant-start.compact_if_full_busy"), map[string]any{
-			"reason": assistantwire.BusyReasonTurn,
-		})
+	if busy {
+		// Inline /compact would interleave with the active turn; deliver via the ordinary send/queue path (pre-#32652
+		// behaviour). Rejecting here drops non-retryable agent_send/PR-event/wake messages (#32652 review).
+		n.logf("assistant %s: compact_if_full skipped while a turn is active; delivering through the ordinary path", short(p.id))
+		return false, nil
 	}
 
 	startedAt := time.Now().UTC()

@@ -710,18 +710,51 @@ func TestExplicitCompactIfFullRefusesWhileCompacting(t *testing.T) {
 	}
 }
 
-func TestExplicitCompactIfFullRefusesWhileBusy(t *testing.T) {
+// A mid-turn, nearly full send must keep the base delivery behaviour: the message is written (or queued by the
+// runtime) rather than hard-rejected. Starting /compact while a turn is active would interleave with its work, so
+// the explicit gate skips itself and leaves compaction to the idle/after-turn pass. Non-scheduler callers
+// (agent_send, PR-event route, wait wake) cannot retry a busy refusal, so rejecting here dropped their message.
+func TestExplicitCompactIfFullBusyTurnFallsBackToDelivery(t *testing.T) {
 	n, p, sink := explicitFullFixture(t)
 	p.busy = true
 	const marker = "busy marker 5d3b"
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, err := n.handle(ctx, "assistant.send", mustJSON(explicitCompactParams(p.id, marker, "ec-busy-turn-1")))
-	assertRPCRefusal(t, err, assistantwire.CodeConversationBusy)
-	got := sink.String()
-	if strings.Contains(got, marker) || strings.Contains(got, `"/compact"`) {
-		t.Fatalf("a busy turn must not receive /compact or the user text: %s", got)
+	if err != nil {
+		t.Fatalf("a busy turn must still accept the message through the ordinary path, got %v", err)
 	}
+	got := sink.String()
+	if strings.Contains(got, `"/compact"`) {
+		t.Fatalf("a busy turn must not start an inline /compact: %s", got)
+	}
+	if !strings.Contains(got, marker) {
+		t.Fatalf("busy-turn user text must be delivered to the process, got %s", got)
+	}
+}
+
+// VkaZas follow-up (#32652): the session.send compact_if_full probe on a busy, nearly full managed assistant
+// used to return conversation_busy with written=false. It must instead confirm delivery or queueing, never reject.
+func TestExplicitCompactIfFullSessionSendBusyDeliversOrQueues(t *testing.T) {
+	n, p, sink := explicitFullFixture(t)
+	p.busy = true // a turn is active; this is the foregroundBusy signal the old refusal keyed on
+	const marker = "session busy marker 6e4c"
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	res, err := n.handle(ctx, "session.send", mustJSON(explicitCompactParams(p.id, marker, "ec-session-busy-1")))
+	if err != nil {
+		t.Fatalf("session.send on a busy turn must not be rejected: %v", err)
+	}
+	if strings.Contains(sink.String(), marker) {
+		return // delivered to the process; the runtime queues it behind the active turn
+	}
+	raw, _ := json.Marshal(res)
+	var reply map[string]any
+	_ = json.Unmarshal(raw, &reply)
+	if reply["queued"] == true || reply["written"] == true {
+		return
+	}
+	t.Fatalf("busy session.send was neither delivered nor queued: result=%s sink=%s", raw, sink.String())
 }
 
 func TestExplicitCompactIfFullFailureWithholdsMessage(t *testing.T) {
