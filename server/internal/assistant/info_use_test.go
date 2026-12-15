@@ -179,7 +179,7 @@ func TestExitUseSkipsCLIInMainSpace(t *testing.T) {
 		{MachineID: "server", SessionID: "qa-main", Space: ""},
 		{MachineID: "server", SessionID: "qa-plain-1", Space: "qa-plain"},
 	})
-	devs := &runDevs{text: `{"categories":["finance"]}`}
+	devs := &viaDevs{run: true, text: `{"categories":["finance"]}`}
 	s.devs = devs
 
 	if err := s.models().SaveModelRecord(ctx, "inbox.triage", 0, ModelBinding{Provider: "launcher.claude", Model: "m-cli"}); err != nil {
@@ -196,24 +196,24 @@ func TestExitUseSkipsCLIInMainSpace(t *testing.T) {
 	if got := s.exitPolicy(ctx, "qa: passport or invoice", "qa-main", ""); got != (TrackPolicy{}) {
 		t.Fatalf("main space on CLI = %+v, want all off (general)", got)
 	}
-	if len(devs.saw) != 0 {
-		t.Fatalf("main space on CLI made %d model.run calls, want 0", len(devs.saw))
+	if len(devs.runs) != 0 {
+		t.Fatalf("main space on CLI made %d model.run calls, want 0", len(devs.runs))
 	}
 
 	// Main space without conversation id on CLI route: skips model.run and uses the main space's general default.
 	if got := s.exitPolicy(ctx, "qa: unplaced text", "", ""); got != (TrackPolicy{}) {
 		t.Fatalf("main space without sid on CLI = %+v, want general default", got)
 	}
-	if len(devs.saw) != 0 {
-		t.Fatalf("main space without sid on CLI made %d model.run calls, want 0", len(devs.saw))
+	if len(devs.runs) != 0 {
+		t.Fatalf("main space without sid on CLI made %d model.run calls, want 0", len(devs.runs))
 	}
 
 	// Non-main track on CLI route still invokes synchronous exit tagging.
 	if got := s.exitPolicy(ctx, "qa: track text", "qa-plain-1", "qa-plain"); got != strictPolicy {
 		t.Fatalf("non-main track on CLI = %+v, want strict", got)
 	}
-	if len(devs.saw) != 1 {
-		t.Fatalf("non-main track on CLI made %d model.run calls, want 1", len(devs.saw))
+	if len(devs.runs) != 1 {
+		t.Fatalf("non-main track on CLI made %d model.run calls, want 1", len(devs.runs))
 	}
 }
 

@@ -2590,6 +2590,7 @@ type ctxAwareLinkStore struct {
 	rows        []db.TodoRow
 	linked      int
 	failSession string
+	decisions   []db.TodoDecisionRow // what ListTodoDecisions answers
 }
 
 func newCtxAwareLinkStore() *ctxAwareLinkStore {
@@ -2621,7 +2622,7 @@ func (st *ctxAwareLinkStore) ListTodoSources(context.Context) (map[string]db.Tod
 }
 
 func (st *ctxAwareLinkStore) ListTodoDecisions(context.Context, string, bool) ([]db.TodoDecisionRow, error) {
-	return nil, nil
+	return append([]db.TodoDecisionRow(nil), st.decisions...), nil
 }
 
 func (st *ctxAwareLinkStore) CreateTodo(_ context.Context, t db.TodoRow) error {

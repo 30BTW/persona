@@ -406,7 +406,7 @@ func TestOutcomeLogLineKeepsLinks(t *testing.T) {
 
 func TestTodoOutcomeAfterReopening(t *testing.T) {
 	ctx := context.Background()
-	store := &phaseOutcomeStore{ctxAwareLinkStore: newCtxAwareLinkStore()}
+	store := newCtxAwareLinkStore()
 	s := newServiceOn(t, newFakeHub(), store)
 	first := time.Date(2026, 11, 14, 1, 0, 0, 0, time.UTC)
 	second := first.Add(time.Hour)

@@ -401,27 +401,15 @@ func TestDurableHistoryBacksOffUnsupportedSourcesUntilNewActivity(t *testing.T) 
 	}
 }
 
-type contendedLogicalHistoryStore struct {
-	*logicalHistoryMemStore
-	revisionErr  error
-	observations int
-}
-
-func (st *contendedLogicalHistoryStore) ObserveConversationRevision(context.Context, string, string, int64) error {
-	st.observations++
-	return st.revisionErr
-}
-
 func TestDurableHistoryObservationLockContentionDoesNotBackOff(t *testing.T) {
 	active := placeholderSegment("main-segment", 0, "server", "main-chat", "", "active")
 	active.SourceHistory = "h1"
-	st := &contendedLogicalHistoryStore{
-		logicalHistoryMemStore: newLogicalHistoryMemStore(db.LogicalConversation{
-			MachineID: "server", SessionID: "main-chat", Epoch: 1, History: "h1",
-			Segments: []conversationlog.Segment{active},
-		}),
-		revisionErr: db.ErrConversationSwitchBusy,
-	}
+	st := newLogicalHistoryMemStore(db.LogicalConversation{
+		MachineID: "server", SessionID: "main-chat", Epoch: 1, History: "h1",
+		Segments: []conversationlog.Segment{active},
+	})
+	observations, revisionErr := 0, db.ErrConversationSwitchBusy
+	st.observe = func() error { observations++; return revisionErr }
 	f := newFakeHub().withMachine()
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: func(string, ...any) {}}))
 	setSettings(t, s, func(cfg *Settings) { cfg.Main = "main-chat" })
@@ -436,18 +424,18 @@ func TestDurableHistoryObservationLockContentionDoesNotBackOff(t *testing.T) {
 	durablehistory.UseClock(s.durableHistory(), func() time.Time { return now })
 
 	s.historySweep(t.Context(), st)
-	if st.observations != 1 {
-		t.Fatalf("fixture did not reach revision observation: %d calls", st.observations)
+	if observations != 1 {
+		t.Fatalf("fixture did not reach revision observation: %d calls", observations)
 	}
 	if backedOff := durablehistory.Retrying(s.durableHistory(), "server", "main-chat"); backedOff {
 		t.Fatal("transient observation lock contention installed a retry backoff")
 	}
 
 	// Once contention clears, the ordinary next sweep retries the observation.
-	st.revisionErr = nil
+	revisionErr = nil
 	s.historySweep(t.Context(), st)
-	if st.observations != 2 {
-		t.Fatalf("contention suppressed the next normal observation: %d calls", st.observations)
+	if observations != 2 {
+		t.Fatalf("contention suppressed the next normal observation: %d calls", observations)
 	}
 }
 

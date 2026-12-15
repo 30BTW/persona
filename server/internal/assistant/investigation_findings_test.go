@@ -1569,7 +1569,7 @@ func TestInvestigationConfirmedStaleDeadWorkerUnblocksPassCloseDeleteAndFailsClo
 	// P1-3: Unanswered needs_user child decision must stay fail-closed when stale; answered child decision unblocks.
 	t.Run("needs_user_child_decision_requires_answered_row_when_stale", func(t *testing.T) {
 		s, f, primary := findingTaskWithHub(t, nil)
-		store := &memDecisionAutoDoneStore{memOwnerDropStore: &memOwnerDropStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}}
+		store := &memOwnerDropStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}, autoDone: true}
 
 		r := reportFindings(t, s, primary, []investigationFinding{findingA})
 		decisionTodo := createRequestAndPiece(t, s, "conv1", "Decide finding disposition", "", primary.ID, nil)
@@ -1794,17 +1794,6 @@ func TestInvestigationWakesCacheBoundedAndHandoffFingerprintIsolated(t *testing.
 	if kOrd == kEmpty {
 		t.Fatalf("handoff fingerprint collided with ordinary sigIdle: %q", kOrd)
 	}
-}
-
-type memDecisionAutoDoneStore struct{ *memOwnerDropStore }
-
-func (st *memDecisionAutoDoneStore) AutoDoneTodo(_ context.Context, id, reason string, at, _ time.Time, guard func() error, _ ...*db.TodoRun) (*db.TodoRow, bool, error) {
-	if guard != nil {
-		if err := guard(); err != nil {
-			return nil, false, err
-		}
-	}
-	return &db.TodoRow{ID: id, DoneAt: &at, DoneBy: db.DoneByAuto, DoneReason: reason, UpdatedAt: at}, true, nil
 }
 
 func TestMainFindingsTakeoverForUnavailableParentSupervisor(t *testing.T) {

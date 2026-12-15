@@ -22,6 +22,7 @@ type memOwnerDropStore struct {
 	todoStore
 	decMu     sync.Mutex
 	decisions []db.TodoDecisionRow
+	autoDone  bool // AutoDoneTodo closes the row itself once guard passes (false: todoStore's)
 }
 
 func (st *memOwnerDropStore) InsertTodoDecision(_ context.Context, row db.TodoDecisionRow) (bool, error) {
@@ -32,6 +33,18 @@ func (st *memOwnerDropStore) InsertTodoDecision(_ context.Context, row db.TodoDe
 }
 
 func (st *memOwnerDropStore) AppendFeed(context.Context, db.FeedRow) error { return nil }
+
+func (st *memOwnerDropStore) AutoDoneTodo(ctx context.Context, id, reason string, at, workSince time.Time, guard func() error, runs ...*db.TodoRun) (*db.TodoRow, bool, error) {
+	if !st.autoDone {
+		return st.todoStore.AutoDoneTodo(ctx, id, reason, at, workSince, guard, runs...)
+	}
+	if guard != nil {
+		if err := guard(); err != nil {
+			return nil, false, err
+		}
+	}
+	return &db.TodoRow{ID: id, DoneAt: &at, DoneBy: db.DoneByAuto, DoneReason: reason, UpdatedAt: at}, true, nil
+}
 
 func (*memOwnerDropStore) AutoSeeTodo(context.Context, string, time.Time, *time.Time, time.Time) (*db.TodoRow, bool, error) {
 	return nil, false, nil

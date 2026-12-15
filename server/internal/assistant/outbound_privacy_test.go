@@ -255,18 +255,18 @@ func TestOutboundPrivacyUsesIndependentTimeoutBudget(t *testing.T) {
 	if err := s.models().SaveModelRecord(ctx, "inbox.triage", 0, ModelBinding{Provider: "launcher.claude", Model: "m-cli"}); err != nil {
 		t.Fatal(err)
 	}
-	devs := &runDevs{text: `{"categories":[]}`}
+	devs := &viaDevs{run: true, text: `{"categories":[]}`}
 	s.devs = devs
 
 	if confirm := s.outboundPrivacyNeedsOwner(ctx, "Test the bank transfer flow with 20 dollars of fake funds."); confirm {
 		t.Fatal("clean model verdict should clear outbound send")
 	}
-	if len(devs.saw) != 1 {
-		t.Fatalf("model.run calls = %d, want 1", len(devs.saw))
+	if len(devs.runs) != 1 {
+		t.Fatalf("model.run calls = %d, want 1", len(devs.runs))
 	}
 	wantMinMS := (outboundPrivacyTimeout - 5*time.Second).Milliseconds()
 	wantMaxMS := outboundPrivacyTimeout.Milliseconds()
-	if got := devs.saw[0].TimeoutMS; got < wantMinMS || got > wantMaxMS {
+	if got := devs.runs[0].TimeoutMS; got < wantMinMS || got > wantMaxMS {
 		t.Fatalf("outboundPrivacyNeedsOwner TimeoutMS = %d, want between %d and %d",
 			got, wantMinMS, wantMaxMS)
 	}

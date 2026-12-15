@@ -27,7 +27,7 @@ import (
 // not a run.
 func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 	s, f, _ := modelService(t)
-	devs := &runDevs{}
+	devs := &viaDevs{run: true}
 	s.devs = devs
 
 	p := purposeOf(t, s, "kb")
@@ -44,10 +44,10 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 		t.Fatalf("status: %q", p.Status)
 	}
 	text, err := s.models().PurposeModel("kb.compress").Complete(context.Background(), "sys", "hi", 64)
-	if err != nil || text != "answer to hi" || len(devs.saw) != 1 {
-		t.Fatalf("complete: %q %v %d", text, err, len(devs.saw))
+	if err != nil || text != "answer to hi" || len(devs.runs) != 1 {
+		t.Fatalf("complete: %q %v %d", text, err, len(devs.runs))
 	}
-	if got := devs.saw[0]; got.Launcher != "claude" || got.Model != "m-1" || got.System != "sys" || got.TimeoutMS <= 0 {
+	if got := devs.runs[0]; got.Launcher != "claude" || got.Model != "m-1" || got.System != "sys" || got.TimeoutMS <= 0 {
 		t.Fatalf("params: %+v", got)
 	}
 	reply, err := s.models().PurposeModel("kb").Chat(context.Background(), ai.Request{Messages: []ai.Message{
@@ -55,7 +55,7 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 	if err != nil || reply.Model != "m-run" {
 		t.Fatalf("chat: %+v %v", reply, err)
 	}
-	if in := devs.saw[1].Prompt; !strings.Contains(in, "User:\nfirst") || !strings.Contains(in, "Assistant:\nreply") || !strings.HasSuffix(strings.TrimSpace(strings.Split(in, "second")[0]), "User:") {
+	if in := devs.runs[1].Prompt; !strings.Contains(in, "User:\nfirst") || !strings.Contains(in, "Assistant:\nreply") || !strings.HasSuffix(strings.TrimSpace(strings.Split(in, "second")[0]), "User:") {
 		t.Fatalf("transcript: %q", in)
 	}
 
@@ -63,8 +63,8 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 	if r := modelRequest(s, "PATCH", "inbox.triage", `{"revision":0,"provider":"launcher.claude"}`); r.Code != 200 {
 		t.Fatalf("triage: %d %s", r.Code, r.Body.String())
 	}
-	if _, err := s.models().PurposeModel("inbox.judge").Complete(context.Background(), "", "x", 16); err != nil || devs.saw[2].Effort != "" {
-		t.Fatalf("triage run: %v %+v", err, devs.saw[2])
+	if _, err := s.models().PurposeModel("inbox.judge").Complete(context.Background(), "", "x", 16); err != nil || devs.runs[2].Effort != "" {
+		t.Fatalf("triage run: %v %+v", err, devs.runs[2])
 	}
 
 	lang := s.lang(context.Background())
@@ -114,12 +114,12 @@ func TestAPIPurposeRunsOnALauncher(t *testing.T) {
 		if r := modelRequest(s, "PATCH", "kb", body); r.Code != 200 {
 			t.Fatalf("pick %s: %d %s", tc.name, r.Code, r.Body.String())
 		}
-		before := len(devs.saw)
+		before := len(devs.runs)
 		text, err := s.models().PurposeModel("kb").Complete(context.Background(), "sys-"+tc.name, "hi-"+tc.name, 64)
-		if err != nil || text != "answer to hi-"+tc.name || len(devs.saw) != before+1 {
+		if err != nil || text != "answer to hi-"+tc.name || len(devs.runs) != before+1 {
 			t.Fatalf("%s complete: %q %v", tc.name, text, err)
 		}
-		got := devs.saw[len(devs.saw)-1]
+		got := devs.runs[len(devs.runs)-1]
 		if got.Launcher != tc.name || got.Model != tc.model || got.Effort != tc.effort || got.System != "sys-"+tc.name {
 			t.Fatalf("%s params: %+v", tc.name, got)
 		}
@@ -150,7 +150,7 @@ func TestInboxGroupUsageReportsBothRoutes(t *testing.T) {
 	var logs logBuffer
 	s.logf = logs.logf
 	usage := ai.Usage{InputTokens: 14, OutputTokens: 7, CacheReadInputTokens: 95, CacheCreationInputTokens: 83}
-	s.devs = &runDevs{usage: usage}
+	s.devs = &viaDevs{run: true, usage: usage}
 
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" {

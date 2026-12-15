@@ -1714,6 +1714,18 @@ type planMemStore struct {
 	pmu   sync.Mutex
 	plans map[string]db.TaskPlanRow
 	feed  []db.FeedRow
+	onPut func(key string, v any) // sees each PutSetting before memStore writes it (nil: none)
+	// onTaskPlan runs first in each TaskPlan, and onTaskPlansByID in each TaskPlansByID, which fails with its error
+	// (nil: none).
+	onTaskPlan      func(ctx context.Context)
+	onTaskPlansByID func(ctx context.Context, ids []string) error
+}
+
+func (m *planMemStore) PutSetting(ctx context.Context, key string, v any) error {
+	if m.onPut != nil {
+		m.onPut(key, v)
+	}
+	return m.memStore.PutSetting(ctx, key, v)
 }
 
 func (m *planMemStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error {
@@ -1723,7 +1735,10 @@ func (m *planMemStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error
 	return nil
 }
 
-func (m *planMemStore) TaskPlan(_ context.Context, id string) (*db.TaskPlanRow, error) {
+func (m *planMemStore) TaskPlan(ctx context.Context, id string) (*db.TaskPlanRow, error) {
+	if m.onTaskPlan != nil {
+		m.onTaskPlan(ctx)
+	}
 	m.pmu.Lock()
 	defer m.pmu.Unlock()
 	p, ok := m.plans[id]
@@ -1745,7 +1760,12 @@ func (m *planMemStore) TaskPlans(_ context.Context, conversation string) ([]db.T
 	return out, nil
 }
 
-func (m *planMemStore) TaskPlansByID(_ context.Context, ids []string) ([]db.TaskPlanRow, error) {
+func (m *planMemStore) TaskPlansByID(ctx context.Context, ids []string) ([]db.TaskPlanRow, error) {
+	if m.onTaskPlansByID != nil {
+		if err := m.onTaskPlansByID(ctx, ids); err != nil {
+			return nil, err
+		}
+	}
 	m.pmu.Lock()
 	defer m.pmu.Unlock()
 	var out []db.TaskPlanRow

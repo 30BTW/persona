@@ -113,14 +113,14 @@ func TestTranslateSaysAHeldConnectionIsOutOfQuota(t *testing.T) {
 }
 
 // translateOnAgy is a service whose Translation use runs an Antigravity launcher on the main chat's computer.
-func translateOnAgy(t *testing.T) (*Service, *runDevs, *usageStore, *logBuffer) {
+func translateOnAgy(t *testing.T) (*Service, *viaDevs, *usageStore, *logBuffer) {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	f.ownModels = true
 	f.devices = []Device{{ID: "server", Name: "Build machine"}}
 	st := &usageStore{downStore: &downStore{memStore: &memStore{}}}
 	s := newServiceOn(t, f, st)
-	devs := &runDevs{}
+	devs := &viaDevs{run: true}
 	s.devs = devs
 	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "anti", Agent: "agy", API: "responses"}})
 	if r := modelRequest(s, "PATCH", models.PurposeTranslate, `{"revision":0,"provider":"launcher.anti","model":"gemini-4-hydrogen-high"}`); r.Code != 200 {

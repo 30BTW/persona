@@ -128,7 +128,7 @@ func TestModelUsageWriteSurvivesCheckpoint(t *testing.T) {
 				return st.usageStore.AddModelCall(ctx, at, call)
 			}
 		}
-		s := New(Options{Hub: newFakeHub(), Devices: &runDevs{usage: ai.Usage{InputTokens: 11}}, Store: func() Store { return st }})
+		s := New(Options{Hub: newFakeHub(), Devices: &viaDevs{run: true, usage: ai.Usage{InputTokens: 11}}, Store: func() Store { return st }})
 		// The process-wide CLI gate keeps a wake channel owned by this bubble.
 		// Give each invocation its own gate key, including repeated runs of the same test name.
 		model := fmt.Sprintf("usage-checkpoint-%d", usageCheckpointModelSequence.Add(1))

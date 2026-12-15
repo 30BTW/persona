@@ -524,6 +524,7 @@ type selfCheckTestStore struct {
 	modelUsage     map[string]db.ModelUsage
 	sentAsUser     []db.SentAsUser
 	cardSettingErr error
+	putSettingsErr error // what PutSettings answers (nil: memStore's)
 }
 
 func (s *selfCheckTestStore) Setting(ctx context.Context, key string, dst any) (bool, error) {
@@ -531,6 +532,13 @@ func (s *selfCheckTestStore) Setting(ctx context.Context, key string, dst any) (
 		return false, s.cardSettingErr
 	}
 	return s.memStore.Setting(ctx, key, dst)
+}
+
+func (s *selfCheckTestStore) PutSettings(ctx context.Context, values map[string]any) error {
+	if s.putSettingsErr != nil {
+		return s.putSettingsErr
+	}
+	return s.memStore.PutSettings(ctx, values)
 }
 
 func (s *selfCheckTestStore) MarkConfirmationNotified(context.Context, string, time.Time, time.Time, string) error {
@@ -930,6 +938,8 @@ type logicalHistoryMemStore struct {
 	lmu        sync.Mutex
 	logical    []db.LogicalConversation
 	dispatched map[string]bool
+	epochRace  func() error // runs first in each epoch check, AcquireConversationLease's too (nil: none)
+	observe    func() error // what ObserveConversationRevision answers (nil: nil)
 }
 
 var (
@@ -976,6 +986,11 @@ func (st *logicalHistoryMemStore) LogicalConversation(_ context.Context, machine
 }
 
 func (st *logicalHistoryMemStore) CheckConversationEpoch(ctx context.Context, machine, session string, epoch int64) (*db.LogicalConversation, error) {
+	if st.epochRace != nil {
+		if err := st.epochRace(); err != nil {
+			return nil, err
+		}
+	}
 	c, err := st.LogicalConversation(ctx, machine, session)
 	if err != nil {
 		return nil, err
@@ -1037,6 +1052,9 @@ func (st *logicalHistoryMemStore) ObserveConversationSource(context.Context, str
 }
 
 func (st *logicalHistoryMemStore) ObserveConversationRevision(context.Context, string, string, int64) error {
+	if st.observe != nil {
+		return st.observe()
+	}
 	return nil
 }
 

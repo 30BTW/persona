@@ -232,9 +232,17 @@ func managedProfile(t *testing.T, s *Service, id string) models.ModelProfileView
 // profileTaskStore adds only the plan operations needed by task dispatch to the existing settings fake.
 type profileTaskStore struct {
 	*memStore
-	planMu sync.Mutex
-	plans  map[string]db.TaskPlanRow
-	feed   []db.FeedRow
+	planMu  sync.Mutex
+	plans   map[string]db.TaskPlanRow
+	feed    []db.FeedRow
+	failKey string // the setting whose reads fail ("": none)
+}
+
+func (st *profileTaskStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if st.failKey != "" && key == st.failKey {
+		return false, errors.New("simulated store outage")
+	}
+	return st.memStore.Setting(ctx, key, out)
 }
 
 func (st *profileTaskStore) CreateTaskPlan(_ context.Context, p db.TaskPlanRow) error {
@@ -981,29 +989,6 @@ func withFreshGatewayCatalog(t *testing.T, launcher models.StoredLauncher) model
 
 func ptr[T any](v T) *T { return &v }
 
-// runDevs answers model.run as a node would, or with err.
-type runDevs struct {
-	viaDevs
-	saw   []proto.ModelRunParams
-	usage ai.Usage
-	text  string // the run's answer, "": "answer to <prompt>"
-}
-
-func (d *runDevs) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
-	if method != proto.MethodModelRun || id != "server" {
-		return nil, fmt.Errorf("unexpected %s on %s", method, id)
-	}
-	var p proto.ModelRunParams
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, err
-	}
-	d.saw = append(d.saw, p)
-	if d.err != nil {
-		return nil, d.err
-	}
-	return json.Marshal(proto.ModelRunAnswer{Text: cmp.Or(d.text, "answer to "+p.Prompt), Model: "m-run", Usage: d.usage})
-}
-
 // rawSetting is key's value as the store holds it.
 func rawSetting(t *testing.T, s *Service, key string) string {
 	t.Helper()
@@ -1100,13 +1085,18 @@ func putLaunchers(t *testing.T, s *Service, list ...models.StoredLauncher) {
 	}
 }
 
-// viaDevs answers model.http as a node would, or with err.
+// viaDevs answers model.http as a node would, or with err. With run set it answers model.run instead, as a node
+// would, or with err, and keeps the params of each run in runs.
 type viaDevs struct {
 	Devices
 	calls atomic.Int32
 	viaMu sync.Mutex
 	err   error
 	saw   proto.ModelHTTPParams
+	run   bool
+	runs  []proto.ModelRunParams // under viaMu
+	usage ai.Usage               // each run's usage
+	text  string                 // each run's answer, "": "answer to <prompt>"
 }
 
 func (d *viaDevs) getErr() error                { d.viaMu.Lock(); defer d.viaMu.Unlock(); return d.err }
@@ -1115,6 +1105,9 @@ func (d *viaDevs) Canonical(id string) string   { return id }
 func (d *viaDevs) List() []devices.Summary      { return nil }
 func (d *viaDevs) ConnectedAt(string) time.Time { return time.Time{} }
 func (d *viaDevs) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
+	if d.run {
+		return d.answerRun(id, method, params)
+	}
 	d.calls.Add(1)
 	if method != proto.MethodModelHTTP || id != "server" {
 		return nil, fmt.Errorf("unexpected %s on %s", method, id)
@@ -1141,6 +1134,23 @@ func (d *viaDevs) CallNode(ctx context.Context, id, method string, params json.R
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	return json.Marshal(proto.ModelHTTPAnswer{Status: resp.StatusCode, Header: resp.Header, Body: body})
+}
+
+func (d *viaDevs) answerRun(id, method string, params json.RawMessage) (json.RawMessage, error) {
+	if method != proto.MethodModelRun || id != "server" {
+		return nil, fmt.Errorf("unexpected %s on %s", method, id)
+	}
+	var p proto.ModelRunParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, err
+	}
+	d.viaMu.Lock()
+	d.runs = append(d.runs, p)
+	d.viaMu.Unlock()
+	if d.err != nil {
+		return nil, d.err
+	}
+	return json.Marshal(proto.ModelRunAnswer{Text: cmp.Or(d.text, "answer to "+p.Prompt), Model: "m-run", Usage: d.usage})
 }
 
 // resultText is a tool result's text.
