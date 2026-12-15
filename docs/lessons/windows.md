@@ -19,6 +19,7 @@ Read this before changing the Windows node (#1090), or developing or testing `pe
 
 ## Development environment
 
+- **Every web test file's fresh worker costs several times Linux's** (#32596): starting `node` (90 ms against Linux's 19 ms), each file access (0.5–1.1 ms against 0.015 ms, about 840 of them to import jsdom) and each zero-delay timer (15 ms, the system tick, against 1 ms) cost more, so the whole suite takes about 1,150 s on a 16-thread machine and `npm test`'s deadline is 1,800 s there (`docs/operations/testing.md`). A test that stacks hundreds of 0 ms timer turns or loads a large lazy graph cold in one case can cross the 5 s per-test limit only on Windows (#32593, #32595). Time a full run only on an otherwise idle machine: other jobs' compiles made one 282-file subset take 490 s.
 - **Check out the repository with LF endings**: Git for Windows defaults to `core.autocrlf=true`, so every checked-out `.go` file has CRLF endings. `gofmt -l` reports many files, and scripts and golden files can also fail to match.
   After cloning, run `git config core.autocrlf false && git config core.eol lf` in this repository, then `git rm -q --cached -r . && git reset -q --hard` to check it out again (commit or stash your changes first).
 - **Retained third-party bytes use `-text`, not `-whitespace`** in `.gitattributes`, and keep their original line endings (#9342); `scripts/test/test_retained_file_bytes.py` checks staging, checkout and archive under `core.autocrlf=true`.
