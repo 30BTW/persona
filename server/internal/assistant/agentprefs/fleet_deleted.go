@@ -1,4 +1,4 @@
-package assistant
+package agentprefs
 
 import (
 	"maps"
@@ -10,9 +10,9 @@ import (
 
 // ---- hub-deleted sessions (#21216) ----
 
-// setHubDeleted stores the hub's session deletion notes (from Hello.DeletedSessions or fleet.deleted_sessions).
+// SetHubDeleted stores the hub's session deletion notes (from Hello.DeletedSessions or fleet.deleted_sessions).
 // Returns true when the stored map changed.
-func (s *Service) setHubDeleted(d assistantwire.DeletedSessions) bool {
+func (c *Component) SetHubDeleted(d assistantwire.DeletedSessions) bool {
 	next := make(map[string]map[string]time.Time)
 	for _, entry := range d.Sessions {
 		mid, sid := string(entry.MachineID), string(entry.SessionID)
@@ -24,12 +24,12 @@ func (s *Service) setHubDeleted(d assistantwire.DeletedSessions) bool {
 		}
 		next[mid][sid] = entry.DeletedAt
 	}
-	s.fleet.deletedMu.Lock()
-	defer s.fleet.deletedMu.Unlock()
-	if hubDeletedEqual(s.fleet.hubDeleted, next) {
+	c.deletedMu.Lock()
+	defer c.deletedMu.Unlock()
+	if hubDeletedEqual(c.hubDeleted, next) {
 		return false
 	}
-	s.fleet.hubDeleted = next
+	c.hubDeleted = next
 	return true
 }
 
@@ -47,22 +47,22 @@ func hubDeletedEqual(a, b map[string]map[string]time.Time) bool {
 }
 
 // hubDeletedAt returns the read-only deletion map for machine (nil when none).
-func (s *Service) hubDeletedAt(machine string) map[string]time.Time {
-	s.fleet.deletedMu.RLock()
-	defer s.fleet.deletedMu.RUnlock()
-	return s.fleet.hubDeleted[machine]
+func (c *Component) hubDeletedAt(machine string) map[string]time.Time {
+	c.deletedMu.RLock()
+	defer c.deletedMu.RUnlock()
+	return c.hubDeleted[machine]
 }
 
-// sessionHiddenByHubDeletion reports whether row is currently hidden by a hub sessions.deleted note.
-func (s *Service) sessionHiddenByHubDeletion(machine string, row proto.Session) bool {
-	del := s.hubDeletedAt(machine)
+// SessionHiddenByHubDeletion reports whether row is currently hidden by a hub sessions.deleted note.
+func (c *Component) SessionHiddenByHubDeletion(machine string, row proto.Session) bool {
+	del := c.hubDeletedAt(machine)
 	return len(del) > 0 && proto.SessionHiddenByDeletion(row, del)
 }
 
-// withoutHubDeleted returns list with any rows currently hidden by hub deletion notes removed.
+// WithoutHubDeleted returns list with any rows currently hidden by hub deletion notes removed.
 // Returns list itself without allocation when nothing is hidden.
-func (s *Service) withoutHubDeleted(machine string, list []proto.Session) []proto.Session {
-	del := s.hubDeletedAt(machine)
+func (c *Component) WithoutHubDeleted(machine string, list []proto.Session) []proto.Session {
+	del := c.hubDeletedAt(machine)
 	if len(del) == 0 {
 		return list
 	}
@@ -82,9 +82,9 @@ func (s *Service) withoutHubDeleted(machine string, list []proto.Session) []prot
 	return list
 }
 
-// filterHubDeletedInPlace removes rows currently hidden by hub deletion notes in place, preserving list's backing array.
-func (s *Service) filterHubDeletedInPlace(machine string, list []proto.Session) []proto.Session {
-	del := s.hubDeletedAt(machine)
+// FilterHubDeletedInPlace removes rows currently hidden by hub deletion notes in place, preserving list's backing array.
+func (c *Component) FilterHubDeletedInPlace(machine string, list []proto.Session) []proto.Session {
+	del := c.hubDeletedAt(machine)
 	if len(del) == 0 {
 		return list
 	}

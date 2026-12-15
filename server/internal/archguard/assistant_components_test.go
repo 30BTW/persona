@@ -118,6 +118,9 @@ var componentHooks = []struct {
 	{"internal/assistant/entries/hooks.go", 1},
 	// the root's meeting room test: the recordings at a calendar item (#7891)
 	{"internal/assistant/kbtools/hooks.go", 1},
+	// the root's Agents display, list view, naming, highlights and Lark card tests: the six settings keys they seed
+	// and read; its Agent-introduced Unread tests: the quiet mode's cache they read and set (#7891)
+	{"internal/assistant/agentprefs/hooks.go", 8},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

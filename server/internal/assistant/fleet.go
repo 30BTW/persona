@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentprefs"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
@@ -149,9 +150,9 @@ type fleetBook struct {
 	subagents             map[[2]string]subagentLink
 	subagentsChecked      map[string]map[string]struct{} // machine -> checked sessionIDs
 	subagentsByTask       map[string][2]string
-	// hideAgentIntro packs (generation << 2) | state (0=unloaded, 1=off, 2=on) for lock-free reads (#19545).
-	hideAgentIntro   atomic.Uint64
-	hideAgentIntroAt atomic.Int64
+	// prefs: the Agents display settings with the hub's pins and deleted-session notes, made on first use
+	// (agents_display.go).
+	prefs atomic.Pointer[agentprefs.Component]
 
 	// rep is the last snapshot's parts the session lists show (fleetKeepSnapshot).
 	rep fleetReport
@@ -159,14 +160,6 @@ type fleetBook struct {
 	mutesMu sync.Mutex
 	mutes   *Pins
 	// mutes are the hub's, as fleet.mutes handed them over last (nil: not yet).
-
-	pinsMu sync.Mutex
-	pins   *assistantwire.Pins
-	// pins are the hub's, as fleet.pins handed them over last (nil: not yet).
-
-	deletedMu  sync.RWMutex
-	hubDeleted map[string]map[string]time.Time
-	// hubDeleted are the hub's sessions.deleted notes by machine → conversation id → deleted_at (#21216).
 
 	askMu sync.Mutex
 	asked map[string]*askedOne // the assistant's own questions and cards on the phone (by interaction id)

@@ -419,12 +419,26 @@ var movedClusters = []struct {
 	// the rest were Service methods, which the check does not read, or names the root keeps as forwarders.
 	{"assistant", "assistant/sharedresources", nil, []string{"resourceDB", "resourceParams"}},
 	// The BotMux Owner Union ID (#7891): its read and save, the hand-over to the nodes and the suggestions' route, a
-	// component on platform.Base whose accessor and Host adapter are in agents_display.go, beside the display settings
-	// the id is kept with. The row lists the set's own top-level names, which the package keeps unexported (the
-	// refusal is its ErrUnionID); the rest were Service methods, which the check does not read.
+	// component on platform.Base whose accessor and Host adapter are in agents_display.go, beside those of the display
+	// settings the id is kept with (assistant/agentprefs, the next row). The row lists the set's own top-level names,
+	// which the package keeps unexported (the refusal is its ErrUnionID); the rest were Service methods, which the check
+	// does not read.
 	{"assistant", "assistant/botmuxowner", []string{"agents_botmux_owner"}, []string{"agentsBotmuxOwnerKey",
 		"errBotmuxOwnerUnionID", "botmuxOwnerPush", "botmuxOwnerCandidate", "botmuxOwnerCandidates",
 		"botmuxOwnerCandidatesWait", "botmuxOwnerCandidatesMax"}},
+	// The Agents display settings (#7891): GET and PUT /api/v1/agents/display-settings, the herdr tab name choice and
+	// the cached quiet mode for Agent-introduced Unread, with the fleet book's sub-book of the hub's pins and
+	// deleted-session notes, a component on platform.Base that the fleet book holds in one field. The root keeps
+	// agents_display.go for its side (the accessor, the Host adapter, the forwarders under the old names and the BotMux
+	// Owner Union ID's wire), so the row lists the moved files by their whole names: agents_display_settings.go is the
+	// settings' part of agents_display.go under the component's name for it. It lists the set's own top-level names
+	// that left, which the package keeps unexported (the answer's record is assistantwire.AgentsDisplay); the rest
+	// were Service methods, which the check does not read.
+	{"assistant", "assistant/agentprefs", []string{"agents_display_settings.go", "fleet_deleted.go", "fleet_pins.go"},
+		[]string{"agentsShowBotmuxKey", "agentsUseHerdrTabNameKey", "agentsSortByActivityKey", "agentsShowFilterKey",
+			"agentsKeepSeenUnreadKey", "agentsGroupingKey", "agentsSortKey", "agentsRowStyleKey",
+			"agentsHideAgentIntroducedUnreadKey", "agentsDisplay", "readAgentsListView", "hideAgentIntroSharedTTL",
+			"hubDeletedEqual"}},
 	// The question rail's read marks (#7891, #13021): GET and POST /api/v1/sessions/{mid}/{sid}/question-reads, a
 	// component on platform.Base. The root keeps the file's name, question_reads.go, for its side (the question cancel's
 	// error, the accessor, the Host adapter and the routes' forwarder), so the row has no prefix. It lists the set's own

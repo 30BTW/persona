@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
+	"github.com/nwverse/persona/server/internal/assistant/agentprefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -770,7 +771,7 @@ func TestAgentNameUsesHerdrTabAndProtectsManualRename(t *testing.T) {
 	c := f.sessions["server"][0]
 	c.SpaceKind, c.SlotID, c.SlotName = "herdr", "w1:t1", "agent-1"
 	f.sessions["server"][0] = c
-	if err := s.store().PutSetting(ctx, agentsUseHerdrTabNameKey, true); err != nil {
+	if err := s.store().PutSetting(ctx, agentprefs.AgentsUseHerdrTabNameKeyForTest, true); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
@@ -807,7 +808,7 @@ func TestAgentNameTabRenameDoesNotHoldTheNamingLock(t *testing.T) {
 	c := f.sessions["server"][0]
 	c.SpaceKind, c.SlotID, c.SlotName = "herdr", "w1:t1", "agent-1"
 	f.sessions["server"][0] = c
-	if err := s.store().PutSetting(ctx, agentsUseHerdrTabNameKey, true); err != nil {
+	if err := s.store().PutSetting(ctx, agentprefs.AgentsUseHerdrTabNameKeyForTest, true); err != nil {
 		t.Fatal(err)
 	}
 	held := false
@@ -833,7 +834,7 @@ func TestAgentNameDoesNotOverwriteTabRenamedDuringNaming(t *testing.T) {
 		namingReply(w, "Fix export")
 	})
 	ctx := context.Background()
-	if err := s.store().PutSetting(ctx, agentsUseHerdrTabNameKey, true); err != nil {
+	if err := s.store().PutSetting(ctx, agentprefs.AgentsUseHerdrTabNameKeyForTest, true); err != nil {
 		t.Fatal(err)
 	}
 	c := f.sessions["server"][0]
@@ -877,7 +878,7 @@ func TestFeishuAgentsCardHerdrSessionNames(t *testing.T) {
 		{"no tab", row.Title, "", row.Title, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := s.store().PutSetting(ctx, agentsUseHerdrTabNameKey, tc.on); err != nil {
+			if err := s.store().PutSetting(ctx, agentprefs.AgentsUseHerdrTabNameKeyForTest, tc.on); err != nil {
 				t.Fatal(err)
 			}
 			c := row
