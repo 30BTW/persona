@@ -291,7 +291,7 @@ func (m *Machine) setBlockedClaudeDirs(ctx context.Context, patterns []string) e
 	patterns = proto.CleanClaudeDirPatterns(patterns)
 	for _, p := range patterns {
 		if !proto.ValidClaudeDirPattern(p) {
-			return fmt.Errorf("%w %q: a path or glob starting with / or ~/", errBadPattern, p)
+			return fmt.Errorf("%w %q: a path or glob starting with / or ~/ (on Windows also a drive or share: C:\\…, \\\\server\\share\\…)", errBadPattern, p)
 		}
 	}
 	if err := m.storeBlockedClaudeDirs(ctx, patterns); err != nil {

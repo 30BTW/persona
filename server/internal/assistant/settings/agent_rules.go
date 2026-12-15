@@ -46,7 +46,8 @@ func HiddenAgentDirsEntry() assistantwire.Setting {
 			"(agents_list, snapshots, tasks, notifications); active supervised tasks stay visible. A rule switched off keeps its place and does nothing. " +
 			"get lists each machine's rules, their action, and how many of its listed sessions each matches now (a blocking rule's are 0 " +
 			"once that computer's node keeps them out; an older node's are only hidden)",
-		Value: `add: {"machine": machine id, "pattern": a path or glob starting with / or ~/ (~ is that machine's home), or a folder name glob ` +
+		Value: `add: {"machine": machine id, "pattern": a path or glob starting with / or ~/ (~ is that machine's home) or, on Windows, with a ` +
+			`drive or share (C:\…, \\server\share\…), or a folder name glob ` +
 			`starting with *, e.g. "~/.automation/workspaces/*", "action": "block" (default for a new rule) or "hide" (an existing rule keeps ` +
 			`its action unless given), "enabled": true (default) or false to switch an existing rule off}; remove: "<machine id>:<pattern>"`,
 	}

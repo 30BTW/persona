@@ -20,8 +20,8 @@ func (h *Hub) blockedClaudeDirsSetting() selfSetting {
 		about: "per machine, Claude Code config directories (CLAUDE_CONFIG_DIR) whose sessions are kept out of Agents: " +
 			"not scanned, not remembered, their sessions not listed (for automations that run claude with a directory of " +
 			"their own). get lists each machine's directories and patterns",
-		value: `add: {"machine": machine id, "pattern": a path or glob starting with / or ~/ (~ is that machine's home), ` +
-			`e.g. "~/.automation/*"}; remove: "<machine id>:<pattern>"`,
+		value: `add: {"machine": machine id, "pattern": a path or glob starting with / or ~/ (~ is that machine's home) or, on Windows, ` +
+			`with a drive or share (C:\…, \\server\share\…), e.g. "~/.automation/*"}; remove: "<machine id>:<pattern>"`,
 		get: h.getBlockedClaudeDirs, add: h.addBlockedClaudeDir, remove: h.removeBlockedClaudeDir}
 }
 
@@ -61,7 +61,7 @@ func (h *Hub) addBlockedClaudeDir(ctx context.Context, v json.RawMessage) (*self
 	}
 	p := strings.TrimSuffix(strings.TrimSpace(a.Pattern), "/")
 	if len(proto.CleanClaudeDirPatterns([]string{p})) == 0 || !proto.ValidClaudeDirPattern(p) {
-		return nil, fmt.Errorf("bad pattern %q: a path or glob starting with / or ~/", a.Pattern)
+		return nil, fmt.Errorf("bad pattern %q: a path or glob starting with / or ~/ (on Windows also a drive or share: C:\\…, \\\\server\\share\\…)", a.Pattern)
 	}
 	now, err := m.readBlockedClaudeDirs(ctx)
 	if err != nil {

@@ -22,8 +22,8 @@ func (h *Hub) blockedCodexDirsSetting() selfSetting {
 		about: "per machine, Codex home directories (CODEX_HOME) kept out of Agents: " +
 			"not discovered, not remembered in codex_inventory, not hooked, not scanned with sqlite3, their sessions not listed " +
 			"(for automations that run codex with ephemeral CODEX_HOME directories). get lists each machine's directories and patterns",
-		value: `add: {"machine": machine id, "pattern": a path or glob starting with /, ~/ or * (~ is that machine's home), ` +
-			`e.g. "~/multica_workspaces_*/**/codex-home"}; remove: "<machine id>:<pattern>"`,
+		value: `add: {"machine": machine id, "pattern": a path or glob starting with /, ~/ or * (~ is that machine's home) or, on ` +
+			`Windows, with a drive or share (C:\…, \\server\share\…), e.g. "~/multica_workspaces_*/**/codex-home"}; remove: "<machine id>:<pattern>"`,
 		get: h.getBlockedCodexDirs, add: h.addBlockedCodexDir, remove: h.removeBlockedCodexDir,
 	}
 }
@@ -64,7 +64,7 @@ func (h *Hub) addBlockedCodexDir(ctx context.Context, v json.RawMessage) (*selfC
 	}
 	p := strings.TrimSuffix(strings.TrimSpace(a.Pattern), "/")
 	if len(proto.CleanCodexDirPatterns([]string{p})) == 0 || !proto.ValidCodexDirPattern(p) {
-		return nil, fmt.Errorf("bad pattern %q: a path or glob starting with /, ~/ or *", a.Pattern)
+		return nil, fmt.Errorf("bad pattern %q: a path or glob starting with /, ~/ or * (on Windows also a drive or share: C:\\…, \\\\server\\share\\…)", a.Pattern)
 	}
 	now, err := m.readBlockedCodexDirs(ctx)
 	if err != nil {
