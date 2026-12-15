@@ -509,6 +509,8 @@
   "item_msg_rewind_code_desc": "Restore both workspace files and conversation state to this message.",
   "item_msg_rewind_conversation": "Rewind Chat",
   "item_msg_rewind_conversation_desc": "Roll the conversation back to this message without changing files.",
+  "item_msg_rewind_fork": "Fork from checkpoint",
+  "item_msg_rewind_fork_desc": "Create an isolated worktree from this message's checkpoint as a new candidate session.",
   "item_msg_save_prompt": "Save as Prompt",
   "item_msg_save_prompt_desc": "Save this text as a reusable prompt template.",
   "item_msg_scroll_to_top": "Scroll to Top",

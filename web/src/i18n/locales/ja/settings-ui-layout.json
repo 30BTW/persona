@@ -506,6 +506,8 @@
   "item_msg_rewind_code_desc": "ファイルと会話の状態をこのメッセージ時点まで復元します。",
   "item_msg_rewind_conversation": "会話のみ巻き戻す",
   "item_msg_rewind_conversation_desc": "ファイルは変更せず会話のみをこの地点へ戻します。",
+  "item_msg_rewind_fork": "チェックポイントからフォーク",
+  "item_msg_rewind_fork_desc": "このメッセージのチェックポイントから独立したワークツリーを作成し、新しい候補セッションを開始します。",
   "item_msg_save_prompt": "プロンプトとして保存",
   "item_msg_save_prompt_desc": "再利用できる定型プロンプトとして登録。",
   "item_msg_scroll_to_top": "先頭へスクロール",

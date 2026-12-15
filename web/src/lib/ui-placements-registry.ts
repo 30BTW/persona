@@ -249,7 +249,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/message.share-image", "core/message.star", "core/message.save-as-prompt",
         "core/message.edit", "core/message.select-text", "core/message.scroll-to-top",
         "core/message.use-as-context", "core/message.rewind-conversation", "core/message.rewind-code",
-        "core/message.delete"),
+        "core/message.rewind-fork", "core/message.delete"),
       migratedHosts: [
         "web/src/views/chat/MessageActions.tsx",
         "web/src/views/chat/ReplyBar.tsx",

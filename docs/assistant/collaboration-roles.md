@@ -130,14 +130,17 @@ The same hidden checkpoint is also a generic fork primitive rather than a fixed 
 `ForkToWorktree` proves the turn's `refs/persona/checkpoints/<session>/<turn>` commit exists, creates an isolated managed
 worktree under the repository's worktrees directory (`forks/fork-<token>`) on its own branch, and materializes the
 checkpoint snapshot through a private `GIT_INDEX_FILE`; the source worktree, HEAD, index and branches are never
-touched. `DiscardWorktree` accepts only a path proved to be a Persona-managed fork worktree, removes it with
+touched. Fork directories are keyed by the repository's main worktree root and that common-root identity is
+persisted as `root`, so a source session running in a linked worktree and a later discard resolve the same managed
+directory. `DiscardWorktree` accepts only a path proved to be a Persona-managed fork worktree, removes it with
 `git worktree remove` and deletes its temporary branch; it is idempotent and refuses the main worktree, unmanaged
 directories and mismatched branches.
 
 The manager component `server/internal/assistant/checkpointfork` records each candidate in `checkpoint_forks` with its
 source session and turn, candidate session, worktree path, branch, optional parent to-do and closed state (`active`,
-`adopted`, `discarded`), so candidates survive restarts. All routes require the `workspace_checkpoint_rewind` switch and
-a full-access device:
+`adopted`, `discarded`), so candidates survive restarts. Each resolution atomically claims the candidate row before
+any side effect, so concurrent adopt and discard requests cannot stop or remove an adopted candidate's work. All
+routes require the `workspace_checkpoint_rewind` switch and a full-access device:
 
 | Route | Meaning |
 | --- | --- |
@@ -148,10 +151,11 @@ a full-access device:
 The SuperAgent tool `workspace_fork` exposes the same generic primitive (`fork`, `adopt`, `discard`) to Main and
 Direction conversations. Its description and schema are injected only while `workspace_checkpoint_rewind` is on; with
 the switch off the tool is absent and default prompt bytes are unchanged. The web client adds **Fork from checkpoint**
-to the checkpoint action menu (an isolated worktree is created and the new candidate session opens), with an optional
-role selector read from the enabled `/model-roles` catalog and an optional first instruction, and shows a minimal
-adopt / discard bar at the top of a candidate session whose discard asks for confirmation. When the switch is off none
-of these requests are made and the menu and bundle stay unchanged.
+to the checkpoint action menu through the registered `core/message.rewind-fork` placement (hidden by default and
+ordered with the rewind entries, so hiding every rewind placement hides the submenu), with an optional role selector
+read from the enabled `/model-roles` catalog and an optional first instruction, and shows a minimal adopt / discard
+bar at the top of a candidate session whose discard asks for confirmation. When the switch is off none of these
+requests are made and the menu and bundle stay unchanged.
 
 When the switch is off, no checkpoint read is made, the menu shows its existing two choices, and the first screen
 bundle is unchanged: both the checkpoint loader and the role pipeline UI are loaded on demand.

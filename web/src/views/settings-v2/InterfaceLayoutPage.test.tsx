@@ -2327,7 +2327,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     await flush();
 
     const hiddenToggle = host.querySelector<HTMLButtonElement>('[data-testid="uil-show-hidden-toggle"]')!;
-    expect(hiddenToggle.textContent).toContain("(8)");
+    expect(hiddenToggle.textContent).toContain("(9)");
     expect(host.querySelector('[data-vis-btn="core/composer.follow-up-mode:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/conversation.direction-handoff:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector(`[data-vis-btn="${CONVERSATION_CHAT_WIDTH}:hidden"]`)?.getAttribute("aria-pressed")).toBe("true");

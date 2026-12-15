@@ -96,9 +96,44 @@ func (d *DB) CheckpointForksBySource(ctx context.Context, machineID, sourceSessi
 	return out, rows.Err()
 }
 
+// ClaimCheckpointFork atomically claims an active fork candidate for one resolution (adopt or discard) before any
+// destructive side effect. The compare-and-swap succeeds only at expectedRevision while no non-stale claim is held,
+// so a concurrent resolver loses without touching the candidate's session or worktree.
+func (d *DB) ClaimCheckpointFork(ctx context.Context, id, token string, expectedRevision int64, now, staleBefore time.Time) (*assistantwire.CheckpointFork, error) {
+	row := d.pool.QueryRow(ctx,
+		`UPDATE checkpoint_forks
+		 SET resolution_claim = $2, resolution_claimed_at = $3, updated_at = $3
+		 WHERE id = $1 AND revision = $4 AND state = 'active'
+		   AND (resolution_claim = '' OR resolution_claimed_at IS NULL OR resolution_claimed_at < $5)
+		 RETURNING record, revision, state, updated_at`,
+		id, token, now, expectedRevision, staleBefore)
+	rec, err := scanCheckpointFork(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrCheckpointForkConflict
+	}
+	return rec, err
+}
+
+// ReleaseCheckpointForkClaim clears a held resolution claim after a failed attempt so a retry can resolve the
+// candidate again. It succeeds only for the holder's token at the claimed revision.
+func (d *DB) ReleaseCheckpointForkClaim(ctx context.Context, id, token string, expectedRevision int64) error {
+	tag, err := d.pool.Exec(ctx,
+		`UPDATE checkpoint_forks
+		 SET resolution_claim = '', resolution_claimed_at = NULL
+		 WHERE id = $1 AND revision = $2 AND resolution_claim = $3 AND state = 'active'`,
+		id, expectedRevision, token)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCheckpointForkConflict
+	}
+	return nil
+}
+
 // PutCheckpointFork inserts or replaces a fork record. expectedRevision 0 inserts a new row; a positive revision
-// updates only when the stored row is still at that revision. Conflicts return ErrCheckpointForkConflict so callers
-// can re-read and decide again.
+// updates only when the stored row is still at that revision. A successful update also clears any resolution claim.
+// Conflicts return ErrCheckpointForkConflict so callers can re-read and decide again.
 func (d *DB) PutCheckpointFork(ctx context.Context, rec assistantwire.CheckpointFork, expectedRevision int64) (*assistantwire.CheckpointFork, error) {
 	raw, err := json.Marshal(rec)
 	if err != nil {
@@ -128,7 +163,7 @@ func (d *DB) PutCheckpointFork(ctx context.Context, rec assistantwire.Checkpoint
 	var updatedAt time.Time
 	err = d.pool.QueryRow(ctx,
 		`UPDATE checkpoint_forks SET state = $2, parent_todo_id = $3, idempotency_key = $4, record = $5,
-		        revision = revision + 1, updated_at = $6
+		        revision = revision + 1, updated_at = $6, resolution_claim = '', resolution_claimed_at = NULL
 		 WHERE id = $1 AND revision = $7
 		 RETURNING revision, updated_at`,
 		string(rec.ID), string(rec.State), string(rec.ParentTodoID), rec.IdempotencyKey, raw, rec.UpdatedAt, expectedRevision).

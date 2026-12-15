@@ -8,6 +8,7 @@ import { Button, Dialog, toast } from "../../ui/atoms";
 import { roleMention } from "../../lib/collaboration-roles";
 import { conversationPage } from "../../lib/conversation-page";
 import { checkpointForkFailure, forkCheckpoint, type CheckpointForkRequest, type CheckpointForkResponse } from "../../lib/checkpoint-fork";
+import { uuid } from "../../lib/format";
 import { modelRoleKind, modelRoles, type ModelRole } from "../../lib/model-profiles";
 import { navigate } from "../../lib/router";
 import { refresh } from "../../lib/store";
@@ -56,7 +57,7 @@ export function CheckpointForkDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const idempotencyKey = useRef("");
-  if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
+  if (!idempotencyKey.current) idempotencyKey.current = uuid();
 
   useEffect(() => {
     if (!open || !rolesEnabled) return;

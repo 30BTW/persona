@@ -162,6 +162,7 @@ func globalChatBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement("core/message.use-as-context", more, "web", "android", "harmony"),
 				hostedPlacement("core/message.rewind-conversation", more, "web", "android", "harmony", "ios"),
 				hostedPlacement("core/message.rewind-code", more, "web", "android", "harmony", "ios"),
+				web("core/message.rewind-fork", hidden),
 				hostedPlacement("core/message.delete", more, "web", "android", "ios"),
 				hostedPlacement("core/message.select-messages", hidden, "android", "ios"),
 				hostedPlacement("core/message.export-image", hidden, "android"),

@@ -1109,6 +1109,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "core/message.use-as-context", titleKey: "settings-ui-layout.item_msg_use_as_context", descKey: "settings-ui-layout.item_msg_use_as_context_desc", icon: "clip", defaultVisibility: "more" },
       { id: "core/message.rewind-conversation", titleKey: "settings-ui-layout.item_msg_rewind_conversation", descKey: "settings-ui-layout.item_msg_rewind_conversation_desc", icon: "undo", defaultVisibility: "more" },
       { id: "core/message.rewind-code", titleKey: "settings-ui-layout.item_msg_rewind_code", descKey: "settings-ui-layout.item_msg_rewind_code_desc", icon: "undo", defaultVisibility: "more" },
+      { id: "core/message.rewind-fork", titleKey: "settings-ui-layout.item_msg_rewind_fork", descKey: "settings-ui-layout.item_msg_rewind_fork_desc", icon: "fork", defaultVisibility: "hidden" },
       { id: "core/message.delete", titleKey: "settings-ui-layout.item_msg_delete", descKey: "settings-ui-layout.item_msg_delete_desc", icon: "trash", defaultVisibility: "more" },
     ],
   },

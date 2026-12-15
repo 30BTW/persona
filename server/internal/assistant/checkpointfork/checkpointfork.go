@@ -45,21 +45,35 @@ type Store interface {
 	CheckpointForkByCandidate(ctx context.Context, machineID, candidateSessionID string) (*assistantwire.CheckpointFork, error)
 	CheckpointForksBySource(ctx context.Context, machineID, sourceSessionID string, turn int64) ([]assistantwire.CheckpointFork, error)
 	PutCheckpointFork(ctx context.Context, rec assistantwire.CheckpointFork, expectedRevision int64) (*assistantwire.CheckpointFork, error)
+	ClaimCheckpointFork(ctx context.Context, id, token string, expectedRevision int64, now, staleBefore time.Time) (*assistantwire.CheckpointFork, error)
+	ReleaseCheckpointForkClaim(ctx context.Context, id, token string, expectedRevision int64) error
 }
 
 // Component is the checkpoint fork component. New makes one for tests; Shared returns the one bound to host for a
 // manager process, so REST and tool calls share storeless state too.
 type Component struct {
-	host Host
-	mu   sync.Mutex
-	book map[string]assistantwire.CheckpointFork
+	host   Host
+	mu     sync.Mutex
+	book   map[string]assistantwire.CheckpointFork
+	claims map[string]forkResolutionClaim
+}
+
+// forkResolutionClaim is one in-memory fallback resolution claim; durable stores keep the claim columns in
+// checkpoint_forks instead.
+type forkResolutionClaim struct {
+	token string
+	at    time.Time
 }
 
 var sharedComponents sync.Map
 
 // New makes a component over host with its own in-memory fallback book.
 func New(host Host) *Component {
-	return &Component{host: host, book: map[string]assistantwire.CheckpointFork{}}
+	return &Component{
+		host:   host,
+		book:   map[string]assistantwire.CheckpointFork{},
+		claims: map[string]forkResolutionClaim{},
+	}
 }
 
 // Shared returns the component bound to host. host must be comparable (the assistant's *Service is a pointer).
@@ -88,6 +102,8 @@ const (
 	startWait          = 3 * time.Minute
 	stopWait           = 30 * time.Second
 	checkpointListWait = 20 * time.Second
+	// forkResolveClaimLease lets a resolver reclaim a claim left behind by a crashed Manager process.
+	forkResolveClaimLease = 10 * time.Minute
 )
 
 // apiError carries the HTTP status and stable code a handler writes for a component refusal.
@@ -230,6 +246,63 @@ func (c *Component) listForksBySource(ctx context.Context, machineID, sourceSess
 	return out, nil
 }
 
+// claimResolution claims one active candidate for adopt or discard before any side effect. A concurrent resolver
+// loses the compare-and-swap and must re-read the record rather than stop or delete the candidate's work.
+func (c *Component) claimResolution(ctx context.Context, id string, expectedRevision int64, now time.Time) (*assistantwire.CheckpointFork, string, error) {
+	token := newForkID()
+	if st := c.forkStore(); st != nil {
+		rec, err := st.ClaimCheckpointFork(ctx, id, token, expectedRevision, now, now.Add(-forkResolveClaimLease))
+		if errors.Is(err, db.ErrCheckpointForkConflict) {
+			return nil, "", newAPIError(http.StatusConflict, "checkpoint_fork_conflict", err)
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		return rec, token, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.book == nil {
+		c.book = map[string]assistantwire.CheckpointFork{}
+	}
+	if c.claims == nil {
+		c.claims = map[string]forkResolutionClaim{}
+	}
+	rec, ok := c.book[id]
+	if !ok || rec.Revision != expectedRevision || rec.State != assistantwire.CheckpointForkActive {
+		return nil, "", newAPIError(http.StatusConflict, "checkpoint_fork_conflict", errors.New("fork record changed"))
+	}
+	if held, ok := c.claims[id]; ok && held.token != "" && now.Sub(held.at) < forkResolveClaimLease {
+		return nil, "", newAPIError(http.StatusConflict, "checkpoint_fork_conflict", errors.New("fork record is being resolved"))
+	}
+	c.claims[id] = forkResolutionClaim{token: token, at: now}
+	rec.UpdatedAt = now
+	c.book[id] = rec
+	copyRec := rec
+	return &copyRec, token, nil
+}
+
+// releaseResolution drops a claim after a failed side effect so a later attempt can resolve the candidate again.
+func (c *Component) releaseResolution(ctx context.Context, rec assistantwire.CheckpointFork, token string) {
+	if st := c.forkStore(); st != nil {
+		if err := st.ReleaseCheckpointForkClaim(ctx, string(rec.ID), token, rec.Revision); err != nil {
+			c.host.Logf("checkpoint fork: release resolution claim %s: %v", shortID(string(rec.ID)), err)
+		}
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if current, ok := c.book[string(rec.ID)]; ok && current.Revision == rec.Revision && c.claims[string(rec.ID)].token == token {
+		delete(c.claims, string(rec.ID))
+		c.book[string(rec.ID)] = current
+	}
+}
+
+func isResolutionConflict(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.code == "checkpoint_fork_conflict"
+}
+
 func (c *Component) putFork(ctx context.Context, rec assistantwire.CheckpointFork, expectedRevision int64) (*assistantwire.CheckpointFork, error) {
 	if st := c.forkStore(); st != nil {
 		saved, err := st.PutCheckpointFork(ctx, rec, expectedRevision)
@@ -266,6 +339,7 @@ func (c *Component) putFork(ctx context.Context, rec assistantwire.CheckpointFor
 	}
 	rec.Revision = current.Revision + 1
 	c.book[string(rec.ID)] = rec
+	delete(c.claims, string(rec.ID))
 	copyRec := rec
 	return &copyRec, nil
 }

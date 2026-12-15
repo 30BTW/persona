@@ -129,6 +129,60 @@ func TestForkToWorktreeMaterializesCheckpointWithoutTouchingSource(t *testing.T)
 	}
 }
 
+func TestForkAndDiscardFromLinkedWorktreeSource(t *testing.T) {
+	mainDir, port, head := initForkRepo(t)
+	port.rootBase = true
+	linkedDir := filepath.Join(t.TempDir(), "linked-source")
+	mustGit(t, port, "worktree", "add", "-b", "linked-source", "--", linkedDir, head)
+	linked := port
+	linked.root = linkedDir
+	linked.write("a.txt", "linked turn\n")
+	linked.write("linked.txt", "from linked worktree\n")
+	first := snapshotTurn(t, linked, 1)
+	linked.write("a.txt", "linked dirty\n")
+	ctx := context.Background()
+	res, err := ForkToWorktree(ctx, linked, "session-1", 1, linkedDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !samePath(res.Root, mainDir) {
+		t.Fatalf("fork root = %q, want the main worktree root %q", res.Root, mainDir)
+	}
+	mainBase := port.WorktreeBase(mainDir)
+	if !strings.HasPrefix(res.Path, mainBase+string(filepath.Separator)) {
+		t.Fatalf("fork path = %q, want it under the main-root managed base %q", res.Path, mainBase)
+	}
+	if res.Hash != first {
+		t.Fatalf("fork hash = %s, want %s", res.Hash, first)
+	}
+	if got := read(t, res.Path, "a.txt"); got != "linked turn\n" {
+		t.Fatalf("fork a.txt = %q", got)
+	}
+	if got := read(t, res.Path, "linked.txt"); got != "from linked worktree\n" {
+		t.Fatalf("fork linked.txt = %q", got)
+	}
+	if got := read(t, linkedDir, "a.txt"); got != "linked dirty\n" {
+		t.Fatalf("source linked worktree changed: %q", got)
+	}
+	discarded, err := DiscardWorktree(ctx, linked, res.Path, res.Branch, res.Root)
+	if err != nil {
+		t.Fatalf("discard linked-source fork: %v", err)
+	}
+	if !discarded.Removed || !discarded.BranchDeleted || discarded.AlreadyGone {
+		t.Fatalf("discard = %+v, want removed worktree and branch deleted", discarded)
+	}
+	if _, err := os.Stat(res.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("discarded worktree still exists: %v", err)
+	}
+	if exists, err := branchExists(ctx, port.Git, mainDir, res.Branch); err != nil || exists {
+		t.Fatalf("fork branch still exists: exists=%v err=%v", exists, err)
+	}
+	again, err := DiscardWorktree(ctx, linked, res.Path, res.Branch, res.Root)
+	if err != nil || again.Removed || again.BranchDeleted || !again.AlreadyGone {
+		t.Fatalf("repeat discard = %+v, %v; want already gone", again, err)
+	}
+}
+
 func TestForkToWorktreeRefusesMissingCheckpoint(t *testing.T) {
 	dir, port, _ := initForkRepo(t)
 	port.write("a.txt", "dirty\n")

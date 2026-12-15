@@ -99,7 +99,7 @@ type CheckpointFork struct {
 	CandidateSessionID CheckpointForkSessionID `json:"candidate_session_id"`
 	WorktreePath       string                  `json:"worktree_path"`
 	Branch             string                  `json:"branch"`
-	Root               string                  `json:"root,omitempty"`
+	Root               string                  `json:"root,omitempty"` // repository main worktree root; stable managed-fork-base identity across linked source worktrees
 	Title              string                  `json:"title,omitempty"`
 	ParentTodoID       CheckpointForkTodoID    `json:"parent_todo_id,omitempty"`
 	State              CheckpointForkState     `json:"state"`
@@ -171,7 +171,8 @@ type CheckpointForkNodeRequest struct {
 	Branch    string                  `json:"branch,omitempty"`
 }
 
-// CheckpointForkNodeResult is the checkpoint.fork node answer.
+// CheckpointForkNodeResult is the checkpoint.fork node answer. Root is the repository's main worktree root (the
+// stable common-root identity used for the managed fork directory), never a linked source worktree path.
 type CheckpointForkNodeResult struct {
 	Turn   int64  `json:"turn"`
 	Ref    string `json:"ref"`

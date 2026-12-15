@@ -155,6 +155,27 @@ describe("CheckpointForkDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("creates an idempotency key on plain HTTP without crypto.randomUUID", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis.crypto, "randomUUID");
+    Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true });
+    try {
+      mocks.forkCheckpoint.mockResolvedValue({ fork: forkRecord(), session: { session_id: "cand-1" } });
+      await act(async () => {
+        root.render(<CheckpointForkDialog open onClose={() => {}} mid="m" sid="src-1" turn={1} />);
+      });
+      const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+      await act(async () => void buttonByText(dialog(), t("rewind.fork_submit"))!.click());
+      await until(() => mocks.forkCheckpoint.mock.calls.length > 0);
+      expect(mocks.forkCheckpoint).toHaveBeenCalledWith("m", "src-1", {
+        turn: 1,
+        idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      });
+    } finally {
+      if (original) Object.defineProperty(globalThis.crypto, "randomUUID", original);
+      else delete (globalThis.crypto as { randomUUID?: unknown }).randomUUID;
+    }
+  });
+
   it("shows a localized refusal in the dialog without closing it", async () => {
     mocks.forkCheckpoint.mockRejectedValue(new ApiError(409, "off", { code: "workspace_checkpoint_rewind_off" }));
     const onClose = vi.fn();

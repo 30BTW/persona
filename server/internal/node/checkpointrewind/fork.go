@@ -43,13 +43,20 @@ func ForkToWorktree(ctx context.Context, p Port, session string, turn int64, cwd
 	}
 	ctx, cancel := context.WithTimeout(ctx, forkTimeout)
 	defer cancel()
-	root, _, commonDir, err := repository(ctx, p, cwd)
+	sourceRoot, _, commonDir, err := repository(ctx, p, cwd)
 	if err != nil {
 		return res, err
 	}
+	// Worktree bases are keyed by the repository's main worktree root so a source session running in a linked
+	// worktree and a later discard resolve the same managed directory. Refs and the source HEAD still come from the
+	// source checkout.
+	mainRoot, err := mainWorktreeRoot(ctx, p.Git, sourceRoot)
+	if err != nil {
+		return res, fail("worktree_failed", "could not resolve the repository root: %v", err)
+	}
 	unlock := p.Lock(commonDir)
 	defer unlock()
-	refs, err := refsOf(ctx, p.Git, root, session)
+	refs, err := refsOf(ctx, p.Git, sourceRoot, session)
 	if err != nil {
 		return res, err
 	}
@@ -63,7 +70,7 @@ func ForkToWorktree(ctx context.Context, p Port, session string, turn int64, cwd
 	if target == nil {
 		return res, fail("checkpoint_not_found", "no checkpoint for that turn")
 	}
-	hashOut, err := p.Git(ctx, root, nil, "rev-parse", "--verify", "-q", target.Ref+"^{commit}")
+	hashOut, err := p.Git(ctx, sourceRoot, nil, "rev-parse", "--verify", "-q", target.Ref+"^{commit}")
 	if err != nil {
 		return res, fail("checkpoint_not_found", "the checkpoint's commit is not there")
 	}
@@ -71,11 +78,11 @@ func ForkToWorktree(ctx context.Context, p Port, session string, turn int64, cwd
 	if hash == "" || hash != target.Hash {
 		return res, fail("checkpoint_not_found", "the checkpoint moved; reload and try again")
 	}
-	base := p.WorktreeBase(root)
+	base := p.WorktreeBase(mainRoot)
 	if base == "" || !filepath.IsAbs(base) {
 		return res, fail("worktree_failed", "the managed worktrees directory is not configured")
 	}
-	if withinDir(root, base) {
+	if withinDir(mainRoot, base) || withinDir(sourceRoot, base) {
 		return res, fail("worktree_failed", "the managed worktrees directory is inside the repository")
 	}
 	if err := os.MkdirAll(base, 0o755); err != nil {
@@ -85,10 +92,10 @@ func ForkToWorktree(ctx context.Context, p Port, session string, turn int64, cwd
 	generated := branch == ""
 	if generated {
 		branch = fmt.Sprintf("%s%s/%d-%s", ForkBranchPrefix, sessionComponent(session), turn, forkToken())
-	} else if err := checkForkBranch(ctx, p.Git, root, branch); err != nil {
+	} else if err := checkForkBranch(ctx, p.Git, mainRoot, branch); err != nil {
 		return res, err
 	}
-	if exists, err := branchExists(ctx, p.Git, root, branch); err != nil {
+	if exists, err := branchExists(ctx, p.Git, mainRoot, branch); err != nil {
 		return res, err
 	} else if exists {
 		return res, fail("branch_exists", "the branch already exists")
@@ -96,7 +103,7 @@ func ForkToWorktree(ctx context.Context, p Port, session string, turn int64, cwd
 	// Start from the source repository's current HEAD so the candidate's uncommitted diff shows the checkpoint's
 	// changes; an unborn HEAD falls back to the checkpoint commit itself.
 	baseCommit := hash
-	if headOut, err := p.Git(ctx, root, nil, "rev-parse", "--verify", "-q", "HEAD^{commit}"); err == nil {
+	if headOut, err := p.Git(ctx, sourceRoot, nil, "rev-parse", "--verify", "-q", "HEAD^{commit}"); err == nil {
 		if head := strings.TrimSpace(headOut); head != "" {
 			baseCommit = head
 		}
@@ -111,24 +118,24 @@ func ForkToWorktree(ctx context.Context, p Port, session string, turn int64, cwd
 	if dest == "" {
 		return res, fail("worktree_failed", "could not choose a free worktree path")
 	}
-	if _, err := p.Git(ctx, root, nil, "worktree", "add", "-b", branch, "--", dest, baseCommit); err != nil {
+	if _, err := p.Git(ctx, mainRoot, nil, "worktree", "add", "-b", branch, "--", dest, baseCommit); err != nil {
 		return res, fail("worktree_failed", "%s", strings.TrimSpace(err.Error()))
 	}
 	cleanup := func(cause error) (assistantwire.CheckpointForkNodeResult, error) {
 		cleanupCtx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), forkCleanupWait)
 		defer ccancel()
-		_, _ = p.Git(cleanupCtx, root, nil, "worktree", "remove", "--force", "--", dest)
-		_, _ = p.Git(cleanupCtx, root, nil, "branch", "-D", branch)
+		_, _ = p.Git(cleanupCtx, mainRoot, nil, "worktree", "remove", "--force", "--", dest)
+		_, _ = p.Git(cleanupCtx, mainRoot, nil, "branch", "-D", branch)
 		if _, statErr := os.Lstat(dest); statErr == nil {
 			_ = os.RemoveAll(dest)
-			_, _ = p.Git(cleanupCtx, root, nil, "worktree", "prune")
+			_, _ = p.Git(cleanupCtx, mainRoot, nil, "worktree", "prune")
 		}
 		return res, cause
 	}
 	if err := materializeSnapshot(ctx, p.Git, dest, hash, baseCommit); err != nil {
 		return cleanup(fail("worktree_failed", "could not materialize the checkpoint: %v", err))
 	}
-	return assistantwire.CheckpointForkNodeResult{Turn: turn, Ref: target.Ref, Hash: hash, Path: dest, Branch: branch, Root: root}, nil
+	return assistantwire.CheckpointForkNodeResult{Turn: turn, Ref: target.Ref, Hash: hash, Path: dest, Branch: branch, Root: mainRoot}, nil
 }
 
 // materializeSnapshot writes checkpointHash's tree into dest through a private index, and removes files of
@@ -206,12 +213,16 @@ func DiscardWorktree(ctx context.Context, p Port, path, branch, root string) (as
 	if err != nil {
 		return res, fail("worktree_failed", "could not inspect the repository: %v", err)
 	}
-	base := p.WorktreeBase(top)
+	mainRoot, err := mainWorktreeRoot(ctx, p.Git, top)
+	if err != nil {
+		return res, fail("worktree_failed", "could not resolve the repository root: %v", err)
+	}
+	base := p.WorktreeBase(mainRoot)
 	if base == "" || !filepath.IsAbs(base) || !withinDir(base, path) || !strings.HasPrefix(filepath.Base(path), ForkFolderPrefix) {
 		return res, fail("not_fork_worktree", "this folder is not a managed checkpoint fork worktree")
 	}
 	if branch != "" {
-		exists, err := forkBranchExists(ctx, p.Git, top, branch)
+		exists, err := forkBranchExists(ctx, p.Git, mainRoot, branch)
 		if err != nil {
 			return res, err
 		}
@@ -228,7 +239,7 @@ func DiscardWorktree(ctx context.Context, p Port, path, branch, root string) (as
 		if inUse {
 			return res, fail("branch_in_use", "the fork branch is checked out in another worktree")
 		}
-		if _, err := p.Git(ctx, top, nil, "branch", "-D", branch); err != nil {
+		if _, err := p.Git(ctx, mainRoot, nil, "branch", "-D", branch); err != nil {
 			return res, fail("worktree_failed", "%s", strings.TrimSpace(err.Error()))
 		}
 		res = assistantwire.CheckpointDiscardNodeResult{Path: path, Branch: branch, AlreadyGone: true, BranchDeleted: true}
@@ -290,8 +301,11 @@ func discardExistingFork(ctx context.Context, p Port, path, branch, root string)
 		return res, fail("worktree_failed", "could not inspect the repository's worktrees")
 	}
 	mainRoot := listing[0]
-	if root != "" && !samePath(mainRoot, root) {
-		return res, fail("not_fork_worktree", "the repository root does not match the worktree")
+	if root != "" {
+		_, recordCommon, err := repoTop(ctx, p.Git, root)
+		if err != nil || !samePath(recordCommon, common) {
+			return res, fail("not_fork_worktree", "the repository root does not match the worktree")
+		}
 	}
 	if samePath(path, mainRoot) {
 		return res, fail("not_fork_worktree", "the main worktree is never discarded")
@@ -363,6 +377,19 @@ func branchCheckedOut(ctx context.Context, git gitFunc, commonDir, branch string
 		}
 	}
 	return false, nil
+}
+
+// mainWorktreeRoot returns the repository's main worktree root (the first `git worktree list` entry), which is the
+// stable identity for managed fork directories across main and linked source worktrees.
+func mainWorktreeRoot(ctx context.Context, git gitFunc, dir string) (string, error) {
+	roots, err := worktreeListing(ctx, git, dir)
+	if err != nil {
+		return "", err
+	}
+	if len(roots) == 0 || roots[0] == "" {
+		return "", errors.New("repository has no worktree")
+	}
+	return roots[0], nil
 }
 
 func worktreeListing(ctx context.Context, git gitFunc, dir string) ([]string, error) {
