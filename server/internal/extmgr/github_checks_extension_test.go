@@ -219,6 +219,10 @@ func TestGitHubExtensionGetAndConnectedDeviceFlow(t *testing.T) {
 		t.Fatal("GitHubConnected = false for signed-in standalone GitHub extension")
 	}
 
+	if _, _, available, err := h.PRChecks(ctx, "o/r", 9); available || err != nil || reqCount.Load() != 0 {
+		t.Fatal("a prose-only connector must leave snapshots unavailable")
+	}
+
 	var pr struct {
 		Merged bool   `json:"merged"`
 		SHA    string `json:"merge_commit_sha"`
@@ -228,6 +232,10 @@ func TestGitHubExtensionGetAndConnectedDeviceFlow(t *testing.T) {
 		t.Fatalf("GitHubGet PR = ok=%v err=%v pr=%+v", ok, err, pr)
 	}
 
+	// The legacy reader can still use the saved choice while auth.get is unavailable.
+	ext.mu.Lock()
+	ext.authErr = &rpc.Error{Code: serve.CodeNoCapability}
+	ext.mu.Unlock()
 	var cmpResp struct {
 		Status string `json:"status"`
 	}
@@ -356,6 +364,9 @@ func TestGitHubExtensionGetMachineAuthErrorsAndGuards(t *testing.T) {
 	ext.mu.Unlock()
 	if !h.GitHubConnected(ctx) {
 		t.Fatal("rate-limited extension should still report GitHubConnected=true")
+	}
+	if _, reset, available, err := h.PRChecks(ctx, "o/r", 9); !available || reset.IsZero() || err != nil {
+		t.Fatalf("rate-limited snapshot: available=%v reset=%v err=%v", available, reset, err)
 	}
 	if ok, err := h.GitHubGet(ctx, "/repos/o/r/pulls/9", &pr); !ok || err == nil || !strings.Contains(err.Error(), "429") {
 		t.Fatalf("rate-limited GitHubGet = ok=%v err=%v", ok, err)

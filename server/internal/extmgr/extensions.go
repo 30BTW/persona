@@ -686,9 +686,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	ps.reg = reg
 	ps.mu.Unlock()
 	// Adopt the host and proxy before either program can ask for a credential.
-	if p := reg.SnapshotExact(githubwire.ID); p != nil && h.trustedGitHub(p.Record, p.Full) {
-		h.migrateGitHubConfig(ctx, githubwire.ID)
-	}
+	h.migrateGitHubConfig(ctx)
 	reg.OnChange = ps.changed
 	go ps.refreshLeaseReadiness(ctx)        // the plugins' lease round answers from memory from the start (#18578)
 	ps.loadSandboxes(ctx)                   // before any of them starts (extension_sandbox.go)
@@ -2131,12 +2129,8 @@ func (h *Manager) syncGitHubConnector() bool {
 		return false
 	}
 	reg.HoldModule(githubwire.ID, off)
-	if !off {
-		// A config write invokes the registry's runtime callback synchronously.
-		p := reg.SnapshotExact(githubwire.ID)
-		if p != nil && h.trustedGitHub(p.Record, p.Full) && h.migrateGitHubConfig(h.ctx, githubwire.ID) {
-			return true
-		}
+	if !off && h.migrateGitHubConfig(h.ctx) {
+		return true // SaveConfig already invoked the runtime callback.
 	}
 	h.extensions.apply(h.ctx, githubwire.ID)
 	return true

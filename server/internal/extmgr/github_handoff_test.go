@@ -494,7 +494,7 @@ func TestGitHubFirstEnableAfterDormantStartupPostgres(t *testing.T) {
 	if c == nil || h.connectors.Enabled(githubwire.ID) {
 		t.Fatal("saved connector switch was lost")
 	}
-	if host, _ := h.githubExtensionSettings(c); host != "git.example.org" {
+	if host, _ := h.githubExtensionSettings(); host != "git.example.org" {
 		t.Fatalf("first enable uses host %q", host)
 	}
 	h.SyncModules(moduleswitch.Off(githubwire.ID))
