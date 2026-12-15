@@ -39,6 +39,11 @@
       "out": "lib/live-tps.js",
       "outSha256": "10a242b57a79b6c0a6979f85c02d79d20cb0affa239c2dc21d674dc06d8e29e1"
     },
+    "src/media-guard.js": {
+      "srcSha256": "63f9dd0bb0ad4ade18eaa03b12f5ef0681991a4dae0b22608bec02bba60e1280",
+      "out": "lib/media-guard.js",
+      "outSha256": "6cb3a059bab04ef6f0d9feccab30a2e0936cd4a48ce302a511102901ad855018"
+    },
     "src/media.ts": {
       "srcSha256": "9a126805e4c7595227baf140196ba1ac5c4002ca02e7398e4ecf16689f5f4597",
       "out": "lib/media.js",

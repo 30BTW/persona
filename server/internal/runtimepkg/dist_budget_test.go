@@ -561,7 +561,10 @@ func TestDistBudget(t *testing.T) {
 	// Subsequent Antigravity changes on main (087d293b2d) measured 476,853 B; surfacing OpenCode 2.x background shell
 	// jobs from the `job` table and refreshing on job/shell events (`integrations/opencode/lib/{map,opencode,companion}.js`,
 	// #32087) adds 1,482 B packed (476,853 B -> 478,335 B, Go 1.27.3).
-	const budget = 478_335
+	// Per-conversation cumulative image payload budget in `integrations/antigravity/{src,lib}/media-guard.js` and
+	// compaction/rewind budget reset in `integrations/antigravity/lib/runtime.js` (#31201) add 861 B packed over
+	// origin/main (477,858 B on 0d78e40f -> 478,719 B, Go 1.27.4).
+	const budget = 478_719
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
