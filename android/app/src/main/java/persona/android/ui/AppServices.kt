@@ -15,6 +15,7 @@ import persona.android.PersonaApp
 import persona.android.di.ConnectionRuntime
 import persona.core.contracts.*
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.*
 import persona.core.data.*
 import persona.core.demo.DemoHub
 import persona.core.demo.fromAssets
@@ -416,6 +417,13 @@ internal class OnlyWithRoute(private val delegate: KnowledgeRepository, private 
     override suspend fun setTopicsCurationEnabled(enabled: Boolean) = routed { delegate }.setTopicsCurationEnabled(enabled)
     override suspend fun liveMeetingRoom(id: String) = routed { delegate }.liveMeetingRoom(id)
     override suspend fun setMeetingAttendance(id: String, role: MeetingAttendanceRole) = routed { delegate }.setMeetingAttendance(id, role)
+    override suspend fun stopRecording(id: String) = routed { delegate }.stopRecording(id)
+    override suspend fun recordingsNow() = routed { delegate }.recordingsNow()
+    override suspend fun larkUpcomingMeetings() = routed { delegate }.larkUpcomingMeetings()
+    override suspend fun larkCalendarGrant() = routed { delegate }.larkCalendarGrant()
+    override suspend fun joinLarkMeeting(request: LarkMeetingJoinRequest) = routed { delegate }.joinLarkMeeting(request)
+    override suspend fun larkMeetingJoinStatus(recordingId: LarkJoinRecordingID) = routed { delegate }.larkMeetingJoinStatus(recordingId)
+    override suspend fun configureFeishuMeetingPermissions() = routed { delegate }.configureFeishuMeetingPermissions()
 }
 
 @Module

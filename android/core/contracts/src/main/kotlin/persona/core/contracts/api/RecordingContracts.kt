@@ -456,3 +456,36 @@ data class RecordingDeleteResponse(
 data class RecordingStopResponse(
     val state: RecordingStopState = RecordingStopState.UNKNOWN,
 )
+
+/** Hub hello feature flag advertised while the Feishu meeting bot can join an owner-picked meeting (#32149). */
+const val LARK_MEETING_JOIN_FEATURE = "lark_meeting_join"
+
+/** One meeting currently being recorded on another device or by the Feishu meeting bot (`GET /api/v1/recordings?now=1`). */
+@Serializable
+data class RecordingNowWire(
+    val id: String = "",
+    val name: String = "",
+    val device: RecordingDevice = RecordingDevice.UNKNOWN,
+    @SerialName("started_at") val startedAt: String = "",
+)
+
+/** Response from `GET /api/v1/recordings?now=1`. Older hubs omit `now` and decode cleanly as an empty list. */
+@Serializable
+data class RecordingsNowResponse(
+    val now: List<RecordingNowWire> = emptyList(),
+)
+
+/** Response from `POST /api/v1/bots/feishu/meetings/configure` (`docs/extensions/bots.md`). */
+@Serializable
+data class FeishuMeetingConfigureResponse(
+    val ok: Boolean = false,
+    val configured: Boolean = false,
+    val published: Boolean = false,
+    val skipped: Boolean = false,
+    @SerialName("version_id") val versionId: String? = null,
+    val issue: String? = null,
+    val reason: String? = null,
+    @SerialName("apply_url") val applyUrl: String? = null,
+    @SerialName("material_apply_url") val materialApplyUrl: String? = null,
+    @SerialName("console_url") val consoleUrl: String? = null,
+)

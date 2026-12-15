@@ -71,6 +71,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import persona.module.knowledge.recording.LarkMeetingCallbacks
+import persona.module.knowledge.recording.LarkMeetingUiState
 import persona.module.knowledge.recording.MeetingRecordingCallbacks
 import persona.module.knowledge.recording.MeetingRecordingUiState
 import persona.module.knowledge.recording.meetingRecorderSection
@@ -91,6 +93,9 @@ internal fun KnowledgeScreen(
     recordingOn: Boolean = true,
     recordingState: MeetingRecordingUiState? = null,
     recordingCallbacks: MeetingRecordingCallbacks? = null,
+    larkFeatureOn: Boolean = false,
+    larkState: LarkMeetingUiState? = null,
+    larkCallbacks: LarkMeetingCallbacks? = null,
 ) {
     val page by model.page.collectAsStateWithLifecycle()
     val topicsCuration by model.topicsCuration.collectAsStateWithLifecycle()
@@ -100,15 +105,27 @@ internal fun KnowledgeScreen(
     var ignored by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
     val search = page.filter.query.isNotBlank()
     val shown = if (search) page.groups.isNotEmpty() else page.entries.isNotEmpty()
+    val isMeetingsTab = !search && (page.filter.kind == KnowledgeKind.Meetings || page.filter.kind == KnowledgeKind.Recordings)
+    val currentLarkCallbacks by rememberUpdatedState(larkCallbacks)
+    LaunchedEffect(isMeetingsTab) {
+        currentLarkCallbacks?.onMeetingsTabVisible(isMeetingsTab)
+    }
+    DisposableEffect(Unit) {
+        onDispose { currentLarkCallbacks?.onMeetingsTabVisible(false) }
+    }
+    val onRefreshAll: () -> Unit = {
+        model.refresh()
+        if (isMeetingsTab) currentLarkCallbacks?.onRefresh()
+    }
     // A regular-width root draws the sidebar button (LocalIsSidebarRoot); elsewhere this Back stays (iOS sidebarRootPage).
     JListPage(stringResource(R.string.knowledge_ui_title), onBack = if (LocalIsSidebarRoot.current) null else navigator::back, largeTitle = true,
-        refreshing = page.loading && shown, onRefresh = model::refresh,
+        refreshing = page.loading && shown, onRefresh = onRefreshAll,
         actions = {
             JIconButton(PersonaIcons.knowledgeMap, stringResource(R.string.knowledge_ui_map_open), { navigator.navigate(KnowledgeMapRoute(owner)) })
             if (!search) JIconButton(PhIcons.FunnelSimple, page.filter.tag?.let { stringResource(R.string.knowledge_ui_filter_tag_current, it) }
                 ?: stringResource(R.string.knowledge_ui_filter_tag), { tagMenu = true },
                 badge = page.filter.tag != null)
-            JIconButton(PhIcons.ArrowClockwise, stringResource(R.string.knowledge_ui_refresh), model::refresh, enabled = !page.loading)
+            JIconButton(PhIcons.ArrowClockwise, stringResource(R.string.knowledge_ui_refresh), onRefreshAll, enabled = !page.loading)
         }) {
         item("search") {
             JSearchField(page.filter.query, model::query, stringResource(R.string.knowledge_ui_search), Modifier.padding(vertical = Tokens.Space.s))
@@ -128,15 +145,18 @@ internal fun KnowledgeScreen(
             else -> {
                 val effectiveRecordingState = recordingState
                 if (effectiveRecordingState != null) {
-                    val isMeetingsTab = page.filter.kind == KnowledgeKind.Meetings || page.filter.kind == KnowledgeKind.Recordings
+                    val meetingsTab = page.filter.kind == KnowledgeKind.Meetings || page.filter.kind == KnowledgeKind.Recordings
                     val callbacks = recordingCallbacks ?: MeetingRecordingCallbacks(
                         onOpenMinutes = { id -> navigator.navigate(KnowledgeDetailRoute(KnowledgeKind.Recordings, id, owner)) },
                     )
                     meetingRecorderSection(
                         state = effectiveRecordingState,
-                        showIdleEntry = isMeetingsTab,
+                        showIdleEntry = meetingsTab,
                         recordingOn = recordingOn,
                         callbacks = callbacks,
+                        larkJoinAvailable = larkFeatureOn && larkState != null && !larkState.hiddenByHub,
+                        larkState = larkState,
+                        larkCallbacks = larkCallbacks,
                     )
                 }
                 if (page.filter.kind == KnowledgeKind.Topics) {

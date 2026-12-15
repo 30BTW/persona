@@ -69,7 +69,22 @@ internal fun LazyListScope.meetingRecorderSection(
     showIdleEntry: Boolean,
     recordingOn: Boolean,
     callbacks: MeetingRecordingCallbacks,
+    larkJoinAvailable: Boolean = false,
+    larkState: LarkMeetingUiState? = null,
+    larkCallbacks: LarkMeetingCallbacks? = null,
 ) {
+    if (showIdleEntry && larkState != null && larkCallbacks != null) {
+        recordingsElsewhereSection(
+            elsewhere = larkState.elsewhere,
+            stoppingIds = larkState.stoppingElsewhereIds,
+            stopError = larkState.elsewhereStopError,
+            activeLocalRecordingId = state.activeRecordingId,
+            onOpenRecording = larkCallbacks.onOpenRecording,
+            onStopElsewhere = larkCallbacks.onStopElsewhere,
+            onDismissStopError = larkCallbacks.onDismissElsewhereError,
+        )
+    }
+
     state.alert?.let { alert ->
         item("meeting-recording-alert", contentType = "recording-alert") {
             RecordingAlertCard(
@@ -110,11 +125,34 @@ internal fun LazyListScope.meetingRecorderSection(
         }
         MeetingRecordingPhase.Idle -> {
             if (showIdleEntry) {
-                item("meeting-recording-start", contentType = "recording-start") {
-                    IdleRecordEntryCard(
-                        recordingOn = recordingOn,
-                        onStart = callbacks.onStart,
-                    )
+                val activeLarkJoin = larkState?.join
+                when {
+                    activeLarkJoin != null && larkCallbacks != null -> {
+                        item("lark-meeting-join-status", contentType = "lark-join-status") {
+                            LarkJoinStatusCard(
+                                join = activeLarkJoin,
+                                callbacks = larkCallbacks,
+                            )
+                        }
+                    }
+                    larkJoinAvailable && larkState != null && larkCallbacks != null -> {
+                        item("meeting-recording-start", contentType = "recording-start") {
+                            MeetingSourceEntryCard(
+                                recordingOn = recordingOn,
+                                larkState = larkState,
+                                onStartLocalRecording = callbacks.onStart,
+                                larkCallbacks = larkCallbacks,
+                            )
+                        }
+                    }
+                    else -> {
+                        item("meeting-recording-start", contentType = "recording-start") {
+                            IdleRecordEntryCard(
+                                recordingOn = recordingOn,
+                                onStart = callbacks.onStart,
+                            )
+                        }
+                    }
                 }
             }
         }

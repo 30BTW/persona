@@ -3,6 +3,11 @@ package persona.core.hub
 import persona.core.contracts.HubScope
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.LarkCalendarGrant
+import persona.core.contracts.generated.LarkJoinRecordingID
+import persona.core.contracts.generated.LarkMeetingJoin
+import persona.core.contracts.generated.LarkMeetingJoinRequest
+import persona.core.contracts.generated.LarkUpcomingMeetings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +29,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 private const val MAX_RECORDING_AUDIO_CHUNK_BYTES = 10 * 1024 * 1024
 
@@ -320,6 +326,48 @@ class HttpKnowledgeRepository(
     override suspend fun stopRecording(id: String): RecordingStopResponse {
         val answer = postResult<RecordingStopResponse>(url("recordings", recording(id), "stop"), buildJsonObject {})
         return answer
+    }
+
+    override suspend fun recordingsNow(): RecordingsNowResponse =
+        get(url("recordings").newBuilder().addQueryParameter("now", "1").build())
+
+    override suspend fun larkUpcomingMeetings(): LarkUpcomingMeetings =
+        get(url("meetings", "lark", "upcoming"))
+
+    override suspend fun larkCalendarGrant(): LarkCalendarGrant =
+        postResult(url("meetings", "lark", "calendar-grant"), buildJsonObject {})
+
+    override suspend fun joinLarkMeeting(request: LarkMeetingJoinRequest): LarkMeetingJoin {
+        val body = buildJsonObject {
+            put("meeting_no", JsonPrimitive(request.meetingNo))
+            request.password?.let { put("password", JsonPrimitive(it)) }
+            request.eventId?.let { put("event_id", JsonPrimitive(it.raw)) }
+        }
+        return postResult(url("meetings", "lark", "join"), body)
+    }
+
+    override suspend fun larkMeetingJoinStatus(recordingId: LarkJoinRecordingID): LarkMeetingJoin =
+        get(url("meetings", "lark", "join", recording(recordingId.raw)))
+
+    override suspend fun configureFeishuMeetingPermissions(): FeishuMeetingConfigureResponse {
+        checkScope()
+        val longHttp = http.newBuilder().readTimeout(40L, TimeUnit.SECONDS).build()
+        val request = Request.Builder()
+            .url(url("bots", "feishu", "meetings", "configure").withRequestManager())
+            .header("Authorization", "Bearer $token")
+            .post("{}".toRequestBody("application/json".toMediaType()))
+            .build()
+        val answer = longHttp.newCall(request).awaitResponse().use { response ->
+            checkScope()
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            response.body?.string() ?: throw HubFailure(HubError.Protocol)
+        }
+        val decoded = withContext(dispatcher) {
+            try { JsonCodec.decodeFromString(FeishuMeetingConfigureResponse.serializer(), answer) }
+            catch (error: SerializationException) { throw HubFailure(HubError.Protocol, cause = error) }
+        }
+        checkScope()
+        return decoded
     }
 
     private fun decodeMeetingLiveRoomState(raw: JsonObject): MeetingLiveRoomState {

@@ -11,6 +11,7 @@ import persona.core.contracts.Endpoint
 import persona.core.contracts.Health
 import persona.core.contracts.HubScope
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.*
 import persona.core.hub.HubError
 import persona.core.hub.HubFailure
 import persona.core.hub.HubRoute
@@ -128,5 +129,77 @@ class KnowledgeRouteTest {
         val updated = kept.setMeetingAttendance("r1", MeetingAttendanceRole.Participant)
         assertEquals(MeetingAttendanceRole.Participant, updated.role)
         assertEquals(listOf("live:r1", "set:r1:participant"), calls)
+    }
+
+    @Test fun onlyWithRouteForwardsLarkMeetingJoinStopAndRecordingsNowAndFailsWithNoNetworkWhenOffline() = runTest {
+        val calls = mutableListOf<String>()
+        val inner = object : KnowledgeRepository {
+            override val scope = HubScope("hub1", "gen1")
+            override suspend fun list(kind: KnowledgeKind, tag: String?) = KnowledgeList()
+            override suspend fun detail(kind: KnowledgeKind, id: String): KnowledgeDetail = error("unused")
+            override suspend fun search(query: String): List<KnowledgeHit> = emptyList()
+            override suspend fun stopRecording(id: String): RecordingStopResponse {
+                calls += "stop:$id"
+                return RecordingStopResponse(RecordingStopState.Ended)
+            }
+            override suspend fun recordingsNow(): RecordingsNowResponse {
+                calls += "now"
+                return RecordingsNowResponse(
+                    now = listOf(RecordingNowWire(id = "rec-bot", name = "Sync", device = RecordingDevice.Lark)),
+                )
+            }
+            override suspend fun larkUpcomingMeetings(): LarkUpcomingMeetings {
+                calls += "upcoming"
+                return LarkUpcomingMeetings(calendar = LarkCalendarAccess.Ready, events = emptyList())
+            }
+            override suspend fun larkCalendarGrant(): LarkCalendarGrant {
+                calls += "grant"
+                return LarkCalendarGrant(link = "https://accounts.example.com/verify")
+            }
+            override suspend fun joinLarkMeeting(request: LarkMeetingJoinRequest): LarkMeetingJoin {
+                calls += "join:${request.meetingNo}"
+                return LarkMeetingJoin(
+                    recordingId = LarkJoinRecordingID("rec-wait"),
+                    state = LarkMeetingJoinState.Waiting,
+                )
+            }
+            override suspend fun larkMeetingJoinStatus(recordingId: LarkJoinRecordingID): LarkMeetingJoin {
+                calls += "status:${recordingId.raw}"
+                return LarkMeetingJoin(
+                    recordingId = recordingId,
+                    state = LarkMeetingJoinState.Joined,
+                )
+            }
+            override suspend fun configureFeishuMeetingPermissions(): FeishuMeetingConfigureResponse {
+                calls += "configure"
+                return FeishuMeetingConfigureResponse(ok = true)
+            }
+        }
+        var route = false
+        val kept = OnlyWithRoute(inner) { route }
+        val joinReq = LarkMeetingJoinRequest(meetingNo = "123456789")
+        val recId = LarkJoinRecordingID("rec-wait")
+
+        assertEquals(HubError.NoNetwork, (runCatching { kept.stopRecording("rec-wait") }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.recordingsNow() }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.larkUpcomingMeetings() }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.larkCalendarGrant() }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.joinLarkMeeting(joinReq) }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.larkMeetingJoinStatus(recId) }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.configureFeishuMeetingPermissions() }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(emptyList<String>(), calls)
+
+        route = true
+        assertEquals(RecordingStopState.Ended, kept.stopRecording("rec-wait").state)
+        assertEquals(RecordingDevice.Lark, kept.recordingsNow().now.single().device)
+        assertEquals(LarkCalendarAccess.Ready, kept.larkUpcomingMeetings().calendar)
+        assertEquals("https://accounts.example.com/verify", kept.larkCalendarGrant().link)
+        assertEquals(LarkMeetingJoinState.Waiting, kept.joinLarkMeeting(joinReq).state)
+        assertEquals(LarkMeetingJoinState.Joined, kept.larkMeetingJoinStatus(recId).state)
+        assertTrue(kept.configureFeishuMeetingPermissions().ok)
+        assertEquals(
+            listOf("stop:rec-wait", "now", "upcoming", "grant", "join:123456789", "status:rec-wait", "configure"),
+            calls,
+        )
     }
 }

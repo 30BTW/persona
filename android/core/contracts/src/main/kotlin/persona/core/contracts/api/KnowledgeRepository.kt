@@ -5,6 +5,11 @@ import persona.core.contracts.CoreText
 import persona.core.contracts.HubScope
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
+import persona.core.contracts.generated.LarkCalendarGrant
+import persona.core.contracts.generated.LarkJoinRecordingID
+import persona.core.contracts.generated.LarkMeetingJoin
+import persona.core.contracts.generated.LarkMeetingJoinRequest
+import persona.core.contracts.generated.LarkUpcomingMeetings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -385,6 +390,29 @@ interface KnowledgeRepository {
     /** Requests the hub to stop an active meeting recording (`POST /api/v1/recordings/{id}/stop`). */
     suspend fun stopRecording(id: String): RecordingStopResponse =
         throw UnsupportedOperationException("Recording stop unavailable")
+
+    /** Reads meetings currently being recorded on any device or by the Feishu meeting bot (`GET /api/v1/recordings?now=1`). */
+    suspend fun recordingsNow(): RecordingsNowResponse = RecordingsNowResponse()
+
+    /** Reads today's upcoming Feishu video meetings (`GET /api/v1/meetings/lark/upcoming`, #32149). */
+    suspend fun larkUpcomingMeetings(): LarkUpcomingMeetings =
+        throw UnsupportedOperationException("Lark meeting join unavailable")
+
+    /** Starts one-tap Feishu calendar authorization (`POST /api/v1/meetings/lark/calendar-grant`, #32149). */
+    suspend fun larkCalendarGrant(): LarkCalendarGrant =
+        throw UnsupportedOperationException("Lark calendar grant unavailable")
+
+    /** Sends the Feishu meeting bot into one meeting the owner picked (`POST /api/v1/meetings/lark/join`, #32149). */
+    suspend fun joinLarkMeeting(request: LarkMeetingJoinRequest): LarkMeetingJoin =
+        throw UnsupportedOperationException("Lark meeting join unavailable")
+
+    /** Polls a waiting or active Feishu meeting join (`GET /api/v1/meetings/lark/join/{recording_id}`, #32149). */
+    suspend fun larkMeetingJoinStatus(recordingId: LarkJoinRecordingID): LarkMeetingJoin =
+        throw UnsupportedOperationException("Lark meeting join unavailable")
+
+    /** Enables meeting permissions on the paired Feishu bot (`POST /api/v1/bots/feishu/meetings/configure`, #32149). */
+    suspend fun configureFeishuMeetingPermissions(): FeishuMeetingConfigureResponse =
+        throw UnsupportedOperationException("Feishu meeting permissions unavailable")
 }
 
 /** The composition root clears this before disposing a pairing's HTTP client. */
