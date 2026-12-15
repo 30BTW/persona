@@ -98,7 +98,7 @@ func TestCaptureFullDuplexTranscribesHumanSpeechDuringBotSpeaking(t *testing.T) 
 	recTimings(h.s, map[string]time.Duration{"finalGapWait": 0}, nil)
 	h.finalState(meetingRec, "final")
 
-	segs := h.engine().Store.RecordingSegments(meetingRec)
+	segs := h.engine().RecordingSegments(meetingRec)
 	var nonEcho []string
 	for _, sg := range segs {
 		if !sg.Echo {

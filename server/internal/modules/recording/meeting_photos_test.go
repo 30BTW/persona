@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"io"
 	"net/http"
 	"slices"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // A photo whose send went in but whose answer was lost (or a restart cut it off) is forwarded from before the send:
@@ -108,7 +108,7 @@ func TestMeetingPhotosInTheFollowup(t *testing.T) {
 	if ps := r.photosOf(meetingRec); len(ps) != 1 || ps[0]["cited"] != true {
 		t.Fatalf("cited %v", ps)
 	}
-	e.PruneRecordings(time.Now().AddDate(0, 0, 30))
+	e.trim(meetingRec)
 	m, rec, err := writersOf(e).MeetingRead(meetingRec)
 	if err != nil || !rec.Trimmed() {
 		t.Fatalf("not trimmed: %v", err)
@@ -151,7 +151,7 @@ func TestMeetingPhotoDeletedBeforeTheFollowup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mins, err := e.Store.ReadMinutes(meetingRec)
+	mins, err := e.ReadMinutes(meetingRec)
 	if err != nil || mins.Overview == nil {
 		t.Fatalf("minutes %+v: %v", mins, err)
 	}
@@ -643,8 +643,7 @@ func TestMeetingPhotoSendFailing(t *testing.T) {
 	}
 }
 
-// GET …/live has the photos' revision (none before the first photo) and ?parts=photos only that; detail.meta has
-// neither the photos nor their revision; the meeting_live event says photos changed with their revision.
+// GET …/live has the photos' revision and ?parts=photos only that. The meeting_live event carries the revision.
 func TestMeetingPhotosLive(t *testing.T) {
 	r := newRoomFixture(t)
 	r.roomUp(meetingRec, "listener")
@@ -676,13 +675,6 @@ func TestMeetingPhotosLive(t *testing.T) {
 		}
 		return false
 	})
-	d, err := r.engine().Get(recordingwire.KindRecording, meetingRec, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(d.Meta), "photo") {
-		t.Fatalf("detail.meta %s", d.Meta)
-	}
 }
 
 // meeting.answer reads the photos' words as this meeting's material, never a deleted photo's or an image.

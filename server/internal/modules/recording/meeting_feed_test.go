@@ -3,14 +3,13 @@ package recording
 import (
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/kbwire"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -81,6 +80,24 @@ func TestMeetingFeedSchedules(t *testing.T) {
 	}
 }
 
+// New lines during a send request one follow-up. More lines before the
+// busy poll must not bring it forward or start a second timer.
+func TestMeetingFeedUpdatesDuringSend(t *testing.T) {
+	ft := newFeedTest(t)
+	ft.upload(recordingwire.AttendanceListener, nil, false, false)
+	ft.say(0, "First line.")
+	ft.f.beforeAssistantSend = func() { ft.say(1, "During send.") }
+	ft.timed = nil
+	ft.s.attendRun(feedRec)
+	ft.say(2, "After send.")
+	if len(ft.timed) != 1 || ft.timed[0] != feedBusyPoll {
+		t.Fatalf("follow-up timers %v, want one after %v", ft.timed, feedBusyPoll)
+	}
+	if live := ft.live(); live.Fed != 1 || len(live.Segments) != 3 {
+		t.Fatalf("expected just the first of three lines to be fed: %+v", live)
+	}
+}
+
 const feedRec = "a0000000-0000-4000-8000-0000000000a1"
 
 // feedTest is an assistant with a knowledge base whose main chat main1 (on "server") attends recordings, a clock the
@@ -89,7 +106,7 @@ type feedTest struct {
 	t     *testing.T
 	s     *Service
 	f     *fakeHub
-	e     *kb.Engine
+	e     recordingwire.UploadStore
 	now   time.Time
 	start time.Time
 	rev   int64

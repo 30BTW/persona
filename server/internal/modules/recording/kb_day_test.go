@@ -14,7 +14,7 @@ func TestDayRecordingNameUsesOwnerLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	const day = "2026-11-11"
-	if got := e.DayRecordingName(day); got != i18n.T(s.Lang(t.Context()), "assistant-day-recap.name", i18n.Args{"date": day}) {
+	if got := e.hooks.DayRecordingName(day); got != i18n.T(s.Lang(t.Context()), "assistant-day-recap.name", i18n.Args{"date": day}) {
 		t.Fatalf("name %q", got)
 	}
 }

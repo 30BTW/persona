@@ -1,4 +1,6 @@
-package recording
+//go:build !persona_without_recording && !persona_core_only
+
+package all
 
 import (
 	"bytes"
@@ -25,9 +27,8 @@ func speakerTurnsPath(id string) string { return "/api/v1/recordings/" + id + "/
 
 // setupHubMeetingForSpeakers uploads a hub-transcribed meeting with a final turn-timed transcript so speaker
 // timeline import and editing routes can exercise the full contract.
-func setupHubMeetingForSpeakers(t *testing.T, m *meetingFixture, id string) {
+func setupHubMeetingForSpeakers(t *testing.T, m *recordingModule, id string) {
 	t.Helper()
-	m.engine().TranscriptionReady = func() bool { return true }
 	m.upload(id, 1, map[string]any{
 		"title":         "Speaker Route Review",
 		"duration":      120,
@@ -39,7 +40,7 @@ func setupHubMeetingForSpeakers(t *testing.T, m *meetingFixture, id string) {
 			{"start": 73, "end": 110, "text": "Ada closed with the release checklist."},
 		},
 	})
-	if _, err := writersOf(m.engine()).HubTranscriptPutWithTiming(id, recordingwire.HubPassFinal, recordingwire.TimingTurn, []kbwire.RecordingSegment{
+	if _, err := m.writers().HubTranscriptPutWithTiming(id, recordingwire.HubPassFinal, recordingwire.TimingTurn, []kbwire.RecordingSegment{
 		{Start: 0, End: 35, Text: "Ada opened the sprint review."},
 		{Start: 36, End: 72, Text: "Grace walked through the speaker API."},
 		{Start: 73, End: 110, Text: "Ada closed with the release checklist."},
@@ -48,28 +49,11 @@ func setupHubMeetingForSpeakers(t *testing.T, m *meetingFixture, id string) {
 	}
 }
 
-func doRawStatus(t *testing.T, m *meetingFixture, method, path, role string, body []byte) int {
-	t.Helper()
-	req, err := http.NewRequest(method, m.srv.URL+path, bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if role != "" {
-		req.Header.Set(RoleHeader, role)
-	}
-	resp, err := m.srv.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	return resp.StatusCode
-}
-
 // Debug import switch off -> 404; switch on -> imports timeline, labels detail.segments ("No action needed"),
 // enforces idempotency vs op_id_reused, rejects non-full credentials, read-only KB, non-meeting/device/track
 // recordings, oversized body/turns, and emits meeting_live with changed: ["speakers"].
 func TestSpeakerTurnsImportRoute(t *testing.T) {
-	m := newMeetingFixture(t)
+	m := newRecordingModule(t)
 	setupHubMeetingForSpeakers(t, m, speakerRecID)
 
 	importBody := map[string]any{
@@ -82,50 +66,42 @@ func TestSpeakerTurnsImportRoute(t *testing.T) {
 	rawImport, _ := json.Marshal(importBody)
 
 	// Switch off by default -> 404.
-	if got := doRawStatus(t, m, "PUT", speakerTurnsPath(speakerRecID), "", rawImport); got != http.StatusNotFound {
+	if got := m.request("PUT", speakerTurnsPath(speakerRecID), "", rawImport).Code; got != http.StatusNotFound {
 		t.Fatalf("import with switch off: got %d, want 404", got)
 	}
 
 	// Enable debug switch on the fake host.
-	m.s.mu.Lock()
-	m.s.speakerTurnsImport = true
-	m.s.mu.Unlock()
+	m.speakerTurnsImport = true
 
 	// Non-full credentials -> 403.
 	m.do("PUT", speakerTurnsPath(speakerRecID), "answer", importBody, http.StatusForbidden)
 
 	// Read-only KB -> 403 kb_read_only.
-	m.s.mu.Lock()
-	m.s.readOnly = true
-	m.s.mu.Unlock()
-	wantCode(t, m.do("PUT", speakerTurnsPath(speakerRecID), "", importBody, http.StatusForbidden), "kb_read_only")
-	m.s.mu.Lock()
-	m.s.readOnly = false
-	m.s.mu.Unlock()
+	m.readOnly = true
+	wantRecordingCode(t, m.do("PUT", speakerTurnsPath(speakerRecID), "", importBody, http.StatusForbidden), "kb_read_only")
+	m.readOnly = false
 
 	// Track recording -> 409 not_meeting.
-	m.s.mu.Lock()
-	m.s.inSpace = map[string]bool{speakerTrackRecID: true}
-	m.s.mu.Unlock()
-	wantCode(t, m.do("PUT", speakerTurnsPath(speakerTrackRecID), "", importBody, http.StatusConflict), codeNotMeeting)
+	m.track = speakerTrackRecID
+	wantRecordingCode(t, m.do("PUT", speakerTurnsPath(speakerTrackRecID), "", importBody, http.StatusConflict), "not_meeting")
 
 	// Non-meeting (note) recording -> 409 not_meeting.
 	m.upload(speakerNoteRecID, 1, map[string]any{
 		"kind": "note", "duration": 30, "complete": true,
 		"segments": []map[string]any{{"start": 0, "end": 20, "text": "A voice memo."}},
 	})
-	wantCode(t, m.do("PUT", speakerTurnsPath(speakerNoteRecID), "", importBody, http.StatusConflict), codeNotMeeting)
+	wantRecordingCode(t, m.do("PUT", speakerTurnsPath(speakerNoteRecID), "", importBody, http.StatusConflict), "not_meeting")
 
 	// Device-transcribed meeting -> 409 not_meeting.
 	m.upload(speakerDevRecID, 1, map[string]any{
 		"kind": "meeting", "duration": 30, "complete": true,
 		"segments": []map[string]any{{"start": 0, "end": 20, "text": "Device meeting."}},
 	})
-	wantCode(t, m.do("PUT", speakerTurnsPath(speakerDevRecID), "", importBody, http.StatusConflict), codeNotMeeting)
+	wantRecordingCode(t, m.do("PUT", speakerTurnsPath(speakerDevRecID), "", importBody, http.StatusConflict), "not_meeting")
 
 	// Body > 2 MiB -> 413.
 	huge := bytes.Repeat([]byte(" "), recordingwire.MaxSpeakerTurnsBody+16)
-	if got := doRawStatus(t, m, "PUT", speakerTurnsPath(speakerRecID), "", huge); got != http.StatusRequestEntityTooLarge {
+	if got := m.request("PUT", speakerTurnsPath(speakerRecID), "", huge).Code; got != http.StatusRequestEntityTooLarge {
 		t.Fatalf("body > 2 MiB: got %d, want 413", got)
 	}
 
@@ -147,23 +123,23 @@ func TestSpeakerTurnsImportRoute(t *testing.T) {
 	}
 
 	// GET .../live carries revs.speakers and ?parts=speakers returns only revs.speakers.
-	live := m.do("GET", livePath(speakerRecID), "", nil, http.StatusOK)
+	live := m.do("GET", meetingLivePath(speakerRecID), "", nil, http.StatusOK)
 	if live["revs"].(map[string]any)["speakers"] != float64(1) {
 		t.Fatalf("GET live revs: %v", live["revs"])
 	}
-	only := m.do("GET", livePath(speakerRecID)+"?parts=speakers", "", nil, http.StatusOK)
+	only := m.do("GET", meetingLivePath(speakerRecID)+"?parts=speakers", "", nil, http.StatusOK)
 	if raw, _ := json.Marshal(only); string(raw) != `{"revs":{"speakers":1}}` {
 		t.Fatalf("parts=speakers: %s", raw)
 	}
 
 	// meeting_live event carries changed: ["speakers"] and revs.speakers.
-	waitFor(t, "meeting_live event for speakers", func() bool {
-		m.f.mu.Lock()
-		defer m.f.mu.Unlock()
-		for _, ev := range m.f.liveEvents {
-			changed, _ := ev["changed"].([]any)
-			revs, _ := ev["revs"].(map[string]any)
-			if ev["recording_id"] == speakerRecID && slices.Contains(changed, any("speakers")) && revs["speakers"] != nil {
+	waitForRecording(t, "meeting_live event for speakers", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for _, ev := range m.liveEvents {
+			changed, _ := ev["changed"].([]string)
+			revs, _ := ev["revs"].(map[string]int64)
+			if ev["recording_id"] == speakerRecID && slices.Contains(changed, "speakers") && revs["speakers"] > 0 {
 				return true
 			}
 		}
@@ -184,7 +160,7 @@ func TestSpeakerTurnsImportRoute(t *testing.T) {
 		"covered": [][]float64{{0, 120}},
 		"turns":   [][]any{{0, 35, "c1"}, {36, 110, "c2"}},
 	}
-	wantCode(t, m.do("PUT", speakerTurnsPath(speakerRecID), "", diffBody, http.StatusConflict), codeOpIDReused)
+	wantRecordingCode(t, m.do("PUT", speakerTurnsPath(speakerRecID), "", diffBody, http.StatusConflict), "op_id_reused")
 
 	// > 20000 turns -> 413.
 	tooMany := make([][]any, recordingwire.MaxSpeakerTurns+1)
@@ -201,12 +177,10 @@ func TestSpeakerTurnsImportRoute(t *testing.T) {
 // undo round-trip, rev conflict (409 speakers_stale), clear lock (409 speakers_cleared), validation errors (400),
 // non-full credentials (403), read-only KB (403 kb_read_only), and track/non-meeting refusal (409 not_meeting).
 func TestSpeakersEditRoute(t *testing.T) {
-	m := newMeetingFixture(t)
-	setSettings(t, m.s, func(v *Settings) { v.OwnerName = "Grace" })
-	m.s.mu.Lock()
-	m.s.speakerTurnsImport = true
-	m.s.inSpace = map[string]bool{speakerTrackRecID: true}
-	m.s.mu.Unlock()
+	m := newRecordingModule(t)
+	m.owner = "Grace"
+	m.speakerTurnsImport = true
+	m.track = speakerTrackRecID
 
 	setupHubMeetingForSpeakers(t, m, speakerRecID)
 	m.do("PUT", speakerTurnsPath(speakerRecID), "", map[string]any{
@@ -223,20 +197,16 @@ func TestSpeakersEditRoute(t *testing.T) {
 	}, http.StatusForbidden)
 
 	// Read-only -> 403 kb_read_only.
-	m.s.mu.Lock()
-	m.s.readOnly = true
-	m.s.mu.Unlock()
-	wantCode(t, m.do("POST", speakersPath(speakerRecID), "", map[string]any{
+	m.readOnly = true
+	wantRecordingCode(t, m.do("POST", speakersPath(speakerRecID), "", map[string]any{
 		"rev": 1, "ops": []map[string]any{{"op": "name", "id": "s1", "name": "Ada"}},
 	}, http.StatusForbidden), "kb_read_only")
-	m.s.mu.Lock()
-	m.s.readOnly = false
-	m.s.mu.Unlock()
+	m.readOnly = false
 
 	// Track recording -> 409 not_meeting.
-	wantCode(t, m.do("POST", speakersPath(speakerTrackRecID), "", map[string]any{
+	wantRecordingCode(t, m.do("POST", speakersPath(speakerTrackRecID), "", map[string]any{
 		"rev": 1, "ops": []map[string]any{{"op": "name", "id": "s1", "name": "Ada"}},
-	}, http.StatusConflict), codeNotMeeting)
+	}, http.StatusConflict), "not_meeting")
 
 	// Bad JSON / unknown op / multiline name / over 100 runes / unknown speaker -> 400.
 	m.do("POST", speakersPath(speakerRecID), "", "{bad json", http.StatusBadRequest)
@@ -254,9 +224,9 @@ func TestSpeakersEditRoute(t *testing.T) {
 	}, http.StatusBadRequest)
 
 	// Stale rev -> 409 speakers_stale.
-	wantCode(t, m.do("POST", speakersPath(speakerRecID), "", map[string]any{
+	wantRecordingCode(t, m.do("POST", speakersPath(speakerRecID), "", map[string]any{
 		"rev": 99, "ops": []map[string]any{{"op": "name", "id": "s1", "name": "Ada"}},
-	}, http.StatusConflict), codeSpeakersStale)
+	}, http.StatusConflict), "speakers_stale")
 
 	// Name s1 = "Ada", s2 with me: true (fills owner "Grace") -> 200 with undo.
 	named := m.do("POST", speakersPath(speakerRecID), "", map[string]any{
@@ -301,24 +271,21 @@ func TestSpeakersEditRoute(t *testing.T) {
 	if cleared["speakers"].(map[string]any)["state"] != "cleared" {
 		t.Fatalf("after clear: %v", cleared)
 	}
-	wantCode(t, m.do("POST", speakersPath(speakerRecID), "", map[string]any{
+	wantRecordingCode(t, m.do("POST", speakersPath(speakerRecID), "", map[string]any{
 		"rev": 5, "ops": []map[string]any{{"op": "name", "id": "s1", "name": "Ada"}},
-	}, http.StatusConflict), codeSpeakersCleared)
-	wantCode(t, m.do("PUT", speakerTurnsPath(speakerRecID), "", map[string]any{
+	}, http.StatusConflict), "speakers_cleared")
+	wantRecordingCode(t, m.do("PUT", speakerTurnsPath(speakerRecID), "", map[string]any{
 		"run": "after-clear", "engine": "e", "source": "hub",
 		"covered": [][]float64{{0, 120}}, "turns": [][]any{{0, 35, "c1"}},
-	}, http.StatusConflict), codeSpeakersCleared)
+	}, http.StatusConflict), "speakers_cleared")
 }
 
 // A trimmed meeting still accepts speaker edits via HTTP, while late timeline import returns 409 transcript_expired.
 func TestSpeakersRoutesAfterTrim(t *testing.T) {
-	m := newMeetingFixture(t)
-	m.s.mu.Lock()
-	m.s.speakerTurnsImport = true
-	m.s.meetingModel = &meetingModelFake{reply: `{"title":"Trimmed","points":[{"text":"Kept","line":1}]}`}
-	m.s.mu.Unlock()
+	m := newRecordingModule(t)
+	m.speakerTurnsImport = true
+	m.reply = `{"title":"Trimmed","points":[{"text":"Kept","line":1}]}`
 	m.engine().RecordingDaysFunc = func() int { return 14 }
-	m.engine().TranscriptionReady = func() bool { return true }
 
 	old := time.Now().UTC().AddDate(0, 0, -20)
 	// Put the meeting at its own timestamp (20 days ago) via writers so retention pruning can trim it at time.Now().
@@ -331,27 +298,27 @@ func TestSpeakersRoutesAfterTrim(t *testing.T) {
 		},
 	}
 	u.SetTranscription(recordingwire.TranscriptionHub, nil)
-	if p, err := writersOf(m.engine()).PutRecording(speakerRecID, u, old.Add(time.Hour)); err != nil || p.Status != recordingwire.RecordingStored {
+	if p, err := m.writers().PutRecording(speakerRecID, u, old.Add(time.Hour)); err != nil || p.Status != recordingwire.RecordingStored {
 		t.Fatalf("PutRecording: %+v %v", p, err)
 	}
-	if _, err := writersOf(m.engine()).HubTranscriptPutWithTiming(speakerRecID, recordingwire.HubPassFinal, recordingwire.TimingTurn, u.Segments); err != nil {
+	if _, err := m.writers().HubTranscriptPutWithTiming(speakerRecID, recordingwire.HubPassFinal, recordingwire.TimingTurn, u.Segments); err != nil {
 		t.Fatalf("HubTranscriptPutWithTiming: %v", err)
 	}
-	if _, err := writersOf(m.engine()).TranscriptionUpdate(speakerRecID, func(tr *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
+	if _, err := m.writers().TranscriptionUpdate(speakerRecID, func(tr *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
 		tr.State = recordingwire.TranscriptionFinal
 		tr.FinalAt = old.Add(time.Hour)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := writersOf(m.engine()).FinalTranscriptStored(speakerRecID); err != nil {
+	if err := m.writers().FinalTranscriptStored(speakerRecID); err != nil {
 		t.Fatal(err)
 	}
 	m.do("PUT", speakerTurnsPath(speakerRecID), "", map[string]any{
 		"run": "pre-trim", "engine": "e", "source": "hub",
 		"covered": [][]float64{{0, 120}}, "turns": [][]any{{0, 35, "c1"}, {36, 72, "c2"}},
 	}, http.StatusOK)
-	if n := writersOf(m.engine()).WriteMinutes(t.Context(), 1); n != 1 {
+	if n := m.writers().WriteMinutes(t.Context(), 1); n != 1 {
 		t.Fatalf("WriteMinutes wrote %d, want 1", n)
 	}
 	m.engine().PruneRecordings(time.Now().UTC())
@@ -365,8 +332,8 @@ func TestSpeakersRoutesAfterTrim(t *testing.T) {
 		t.Fatalf("trimmed speaker detail: %v", sp)
 	}
 	// Late timeline import is refused with 409 transcript_expired.
-	wantCode(t, m.do("PUT", speakerTurnsPath(speakerRecID), "", map[string]any{
+	wantRecordingCode(t, m.do("PUT", speakerTurnsPath(speakerRecID), "", map[string]any{
 		"run": "post-trim", "engine": "e", "source": "hub",
 		"covered": [][]float64{{0, 120}}, "turns": [][]any{{0, 35, "c1"}},
-	}, http.StatusConflict), codeTranscriptExpired)
+	}, http.StatusConflict), "transcript_expired")
 }

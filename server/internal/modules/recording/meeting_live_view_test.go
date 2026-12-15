@@ -99,7 +99,7 @@ func TestMeetingTopics(t *testing.T) {
 	}
 
 	// The follow-up's seed lists them.
-	rec, _ := r.engine().Store.Recording(meetingRec)
+	rec, _ := r.engine().Recording(meetingRec)
 	m, _, _ := writersOf(r.engine()).MeetingRead(meetingRec)
 	if seed := r.s.followupSeed(context.Background(), followupOf(r.engine()), *rec, m, "Draft the email."); !strings.Contains(seed, "- open: Hiring") {
 		t.Fatalf("seed %s", seed)
@@ -156,7 +156,7 @@ func TestMeetingHighlights(t *testing.T) {
 	if _, has := out["highlights"]; has || out["highlights_at"] != nil {
 		t.Fatalf("POST …/live: %v", out)
 	}
-	rec, _ := r.engine().Store.Recording(meetingRec)
+	rec, _ := r.engine().Recording(meetingRec)
 	clock := func(sec float64) string { return writers.LiveClock(*rec, sec, loc) }
 	m0, m1, m3 := clock(5), clock(61), clock(190)
 	if clock(59) != m0 || clock(60) != m1 {
@@ -246,13 +246,6 @@ func TestMeetingHighlights(t *testing.T) {
 	}
 	if l, _, _ := writersOf(r.engine()).LiveRead(meetingRec); l.HighlightsRev != 2 || l.Highlights[0].End != 59.5 {
 		t.Fatalf("a grown minute %+v", l)
-	}
-	d, err := r.engine().Get(recordingwire.KindRecording, meetingRec, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(d.Meta), "highlights") || strings.Contains(string(d.Meta), "export cap stays") {
-		t.Fatalf("detail.meta %s", d.Meta)
 	}
 
 	// The batch shows the room the highlights so far after the topics, each "- [HH:MM] text", never a line that
@@ -421,11 +414,4 @@ func TestMeetingLiveLines(t *testing.T) {
 		}
 		return false
 	})
-	d, err := r.engine().Get(recordingwire.KindRecording, meetingRec, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(d.Meta), "line 1") || strings.Contains(string(d.Meta), "topics") || strings.Contains(string(d.Meta), "lines") {
-		t.Fatalf("detail.meta %s", d.Meta)
-	}
 }
