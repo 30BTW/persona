@@ -82,7 +82,8 @@ SELECT tgenabled::text || ' ' || pg_get_triggerdef(oid) FROM pg_trigger
 WHERE NOT tgisinternal AND (tgrelid IN (SELECT oid FROM related) OR tgconstrrelid IN (SELECT oid FROM related))
 UNION ALL
 SELECT pg_get_indexdef(indexrelid)
-FROM pg_index WHERE indisunique AND indisvalid AND indisready AND indrelid IN (SELECT oid FROM related)
+FROM pg_index WHERE indisvalid AND indisready AND indrelid IN (SELECT oid FROM related)
+    AND (indisunique OR indexrelid = to_regclass('todo_decisions_card_lookup'))
 UNION ALL
 SELECT 'reference ' || c.relname || '.' || a.attname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
 WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r','p')
@@ -133,7 +134,7 @@ CREATE UNIQUE INDEX todo_category_assignments_pkey ON public.todo_category_assig
 CREATE UNIQUE INDEX todo_conditions_pkey ON public.todo_conditions USING btree (todo_id)
 CREATE UNIQUE INDEX todo_context_handoffs_op_idx ON public.todo_context_handoffs USING btree (todo_id, operation_id)
 CREATE UNIQUE INDEX todo_context_handoffs_pkey ON public.todo_context_handoffs USING btree (id)
-CREATE UNIQUE INDEX todo_decisions_card ON public.todo_decisions USING btree (todo_id, source_message, question) WHERE (source_message <> ''::text)
+CREATE INDEX todo_decisions_card_lookup ON public.todo_decisions USING btree (todo_id, source_message, md5(question)) WHERE (source_message <> ''::text)
 CREATE UNIQUE INDEX todo_decisions_pkey ON public.todo_decisions USING btree (id)
 CREATE UNIQUE INDEX todo_decisions_todo_ask_id ON public.todo_decisions USING btree (todo_id, ask_id) WHERE (ask_id <> ''::text)
 CREATE UNIQUE INDEX todo_freshness_signals_todo_id_source_kind_source_ref_key ON public.todo_freshness_signals USING btree (todo_id, source_kind, source_ref)

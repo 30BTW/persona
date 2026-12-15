@@ -235,20 +235,50 @@ func InsertTodoDecisionTx(ctx context.Context, tx pgx.Tx, r TodoDecisionRow) (bo
 			return false, err
 		}
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO todo_decisions (id, todo_id, question, choice, reason, source, source_machine,
-			source_session, source_message, ask_id, supersedes_id, created_at, grants_execute)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $12, NULLIF($10, ''), $11, $13)
-		ON CONFLICT DO NOTHING`,
-		r.ID, r.TodoID, r.Question, r.Choice, r.Reason, r.Source, r.SourceMachine, r.SourceSession, r.SourceMessage,
-		r.SupersedesID, r.CreatedAt, r.AskID, r.GrantsExecute)
-	if err != nil {
+	inserted, err := insertDecisionRow(ctx, tx, r, true)
+	if err != nil || !inserted {
 		return false, err
-	}
-	if tag.RowsAffected() == 0 {
-		return false, nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE todos SET updated_at = $2 WHERE id = $1`, r.TodoID, r.CreatedAt)
 	return err == nil, err
+}
+
+// All writers lock the to-do first. Take the card lock in a separate statement so
+// the insert sees the previous writer's commit under READ COMMITTED. The digest
+// narrows the search. Only an exact match of the original question skips a row.
+func insertDecisionRow(ctx context.Context, tx pgx.Tx, r TodoDecisionRow, ignoreConflicts bool) (bool, error) {
+	if r.SourceMessage != "" {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, r.TodoID, r.SourceMessage); err != nil {
+			return false, err
+		}
+	}
+	query := `INSERT INTO todo_decisions (id, todo_id, question, choice, reason, source, source_machine,
+			source_session, source_message, ask_id, supersedes_id, created_at, grants_execute)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $12, NULLIF($10, ''), $11, $13
+		WHERE $9 = '' OR NOT EXISTS (
+			SELECT 1 FROM todo_decisions
+			WHERE todo_id = $2 AND source_message = $9 AND source_message <> ''
+				AND md5(question) = md5($3) AND question = $3
+		)`
+	if ignoreConflicts {
+		query += " ON CONFLICT DO NOTHING"
+	}
+	tag, err := tx.Exec(ctx, query, r.ID, r.TodoID, r.Question, r.Choice, r.Reason, r.Source,
+		r.SourceMachine, r.SourceSession, r.SourceMessage, r.SupersedesID, r.CreatedAt, r.AskID, r.GrantsExecute)
+	return tag.RowsAffected() != 0, err
+}
+
+// A feed edit, authorization or concern report must roll back without a new audit row.
+func insertDecisionAudit(ctx context.Context, tx pgx.Tx, r TodoDecisionRow) error {
+	r.AskID, r.GrantsExecute = "", false
+	inserted, err := insertDecisionRow(ctx, tx, r, false)
+	if err != nil {
+		return err
+	}
+	if !inserted {
+		return ErrDecisionRecorded
+	}
+	return nil
 }
 
 // ReportConcern writes r, the report of a concern's outcome to the owner (Source DecisionReported), and closes the
@@ -272,11 +302,8 @@ func (d *DB) ReportConcern(ctx context.Context, r TodoDecisionRow, reason string
 		if cur.Kind != KindConcern {
 			return ErrNotConcern
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO todo_decisions (id, todo_id, question, choice, reason, source, source_machine,
-				source_session, source_message, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-			r.ID, r.TodoID, r.Question, r.Choice, r.Reason, r.Source, r.SourceMachine, r.SourceSession, r.SourceMessage,
-			r.CreatedAt); err != nil {
+		r.SupersedesID = ""
+		if err := insertDecisionAudit(ctx, tx, r); err != nil {
 			return err
 		}
 		at := r.CreatedAt

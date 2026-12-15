@@ -69,8 +69,8 @@ func (d *DB) FinishStandingInteraction(ctx context.Context, setting, grant strin
 		if decision.TodoID == "" {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO todo_decisions (id,todo_id,question,choice,reason,source,source_machine,source_session,source_message,created_at)
-   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, decision.ID, decision.TodoID, decision.Question, decision.Choice, decision.Reason, decision.Source, decision.SourceMachine, decision.SourceSession, decision.SourceMessage, decision.CreatedAt); err != nil {
+		decision.SupersedesID = ""
+		if err := insertDecisionAudit(ctx, tx, decision); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE todos SET updated_at=$2 WHERE id=$1`, decision.TodoID, decision.CreatedAt)

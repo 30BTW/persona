@@ -33,7 +33,7 @@ func GrantOption(ix proto.Interaction, question, answer string) (proto.QuestionO
 
 // DecisionSourceMessage builds the deterministic decision-round provenance for a selected grant. The round stamp
 // derives from card creation so the fleet-resolve and Action answer paths write the same source message and the
-// unique (todo_id, source_message, question) index keeps one row.
+// store checks the full question under the same card lock.
 func DecisionSourceMessage(createdAt, fallback time.Time) string {
 	roundAt := createdAt.UTC()
 	if roundAt.IsZero() {

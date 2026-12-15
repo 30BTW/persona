@@ -219,8 +219,7 @@ func (s *Service) saveAnsweredDecision(ctx context.Context, at time.Time, row db
 	next := *cur
 	next.AcceptedAt, next.Chosen, next.OptionTaken = row.CreatedAt, row.Choice, receipt.Answer != ""
 	next.Response, next.TextDelivery, next.Answer, next.prepared = "", "", receipt, nil
-	st := s.todoDB()
-	first := true
+	st, first := s.todoDB(), true
 	var err error
 	if atomic, ok := st.(interface {
 		CommitTodoDecisionAnswer(context.Context, db.TodoDecisionRow, any) (db.TodoDecisionRow, bool, error)
@@ -247,6 +246,7 @@ func (s *Service) saveAnsweredDecision(ctx context.Context, at time.Time, row db
 		b.asks[row.TodoID] = cur
 	}
 	if err != nil {
+		s.logf("task %s: save answered decision: %v", row.TodoID, err)
 		return acceptAsk{}, row, false, fmt.Errorf("%w: %w", errAcceptStore, err)
 	}
 	b.asks[row.TodoID] = &next
