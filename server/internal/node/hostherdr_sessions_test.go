@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/osproc/osproctest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -39,7 +40,7 @@ type namedFakes struct {
 // namedHerdr is a herdr host on own (a new fake when nil) whose account also runs the named sessions of namedFakes.
 func namedHerdr(t *testing.T, own *fakeHerdr) (*herdrHost, namedFakes) {
 	t.Helper()
-	fakeHerdrTerminalShell(t)
+	osproctest.HerdrTerminalShell(t)
 	if own == nil {
 		own = newFakeHerdr(t)
 	}

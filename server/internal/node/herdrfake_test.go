@@ -9,16 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
-	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/osproc/osproctest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -375,7 +373,7 @@ func herdrNode(t *testing.T, concurrent ...bool) (*Node, *fakeHerdr, string) {
 	// herdr's config is the temp home's, not one the environment points at (herdr.WorktreesDir)
 	t.Setenv("HERDR_CONFIG_PATH", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
-	fakeHerdrTerminalShell(t)
+	osproctest.HerdrTerminalShell(t)
 	// The fixture's claudes are this test process or made-up pids: their engine pane variables are the fixture's, not those
 	// of the terminal the tests were started in (a developer's herdr pane would otherwise make every claude "driven"
 	// there, and a send would type into that pane instead of being refused). A test that wants a pane sets its own.
@@ -413,28 +411,6 @@ func herdrNode(t *testing.T, concurrent ...bool) (*Node, *fakeHerdr, string) {
 	})
 	t.Cleanup(n.starts.close) // before firstWait, caches and the fake socket: starts can still use all of them
 	return n, f, home
-}
-
-// fakeHerdrTerminalShell configures the fake herdr as a Windows herdr is set up: %APPDATA%\herdr\config.toml names
-// PowerShell 7 as its [terminal] default_shell. The node opens no Windows terminal in herdr without that
-// (windowsClassicTerminalGuard, #23497), so without it every start or restore in a fake pane stopped at the guard
-// (#32732). APPDATA is a temporary directory outside the test's home, so the developer's own herdr config never
-// reaches a test and the home holds what it held before. With no PowerShell 7 on the machine the config stays unset
-// and a start stops at the guard, which says what to install. Off Windows herdr reads home's .config/herdr, which the
-// tests that need it write themselves.
-func fakeHerdrTerminalShell(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS != "windows" {
-		return
-	}
-	appData := filepath.Join(t.TempDir(), "Roaming")
-	t.Setenv("APPDATA", appData)
-	pwsh, err := osproc.PowerShell("")
-	if err != nil {
-		t.Logf("fake herdr without [terminal] default_shell: %v", err)
-		return
-	}
-	writeFile(t, filepath.Join(appData, "herdr", "config.toml"), "[terminal]\ndefault_shell = "+strconv.Quote(pwsh)+"\n")
 }
 
 // withFirstPromptWaits shortens how long a start waits for its first message to reach the transcript, and for the
