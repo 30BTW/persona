@@ -112,7 +112,7 @@ func (n *Node) codexResumableIn(ctx context.Context, id string, pass *codexListP
 	if n.codexEncryptedFailed(id, turn) || desktop && n.codexTurnRunning(src, turn) {
 		return false
 	}
-	return !m.sub && m.cwd != "" && !n.codexWriterLockHeld(src)
+	return !m.sub && m.cwd != "" && !n.codexWriterLockHeldIn(src, pass)
 }
 
 // codexRemoteConnecting: an app-server of home is configured but not connected yet.

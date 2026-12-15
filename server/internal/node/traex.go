@@ -45,14 +45,17 @@ func (n *Node) traexHome() string {
 	return filepath.Join(n.home, ".trae", "cli")
 }
 
-func (n *Node) traexPath(id string) string {
-	if _, ok := n.traexThread(id); ok {
+func (n *Node) traexPath(id string) string { return n.traexPathIn(id, nil) }
+
+// traexPathIn is traexPath sharing the list pass's paginated snapshot, existence cache, and missLook.
+func (n *Node) traexPathIn(id string, pass *codexListPass) string {
+	if _, ok := n.traexThreadIn(id, pass); ok {
 		p := n.codexAppHistoryFile(codexSource{home: n.traexHome(), thread: id})
-		if fileExists(p) {
+		if transcriptFileExistsIn(p, pass) {
 			return p
 		}
 	}
-	return rolloutPath(n.traexHome(), id)
+	return rolloutPathIn(n.traexHome(), id, pass)
 }
 
 func (n *Node) traexTitle(id string) string {

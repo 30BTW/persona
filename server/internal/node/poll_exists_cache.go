@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -28,6 +29,7 @@ const (
 type pollExistsEntry struct {
 	dir       os.FileInfo
 	exists    bool
+	info      os.FileInfo // non-nil only for settled, non-symlink regular files when exists is true
 	checkedAt time.Time
 }
 
@@ -104,6 +106,13 @@ func (p *codexListPass) settledPollDir(dir os.FileInfo) bool {
 		p.pollExistsAt.Sub(dir.ModTime()) > pollExistsSettle
 }
 
+func (p *codexListPass) settledPollFile(info os.FileInfo) bool {
+	// Require the file's own mtime and ctime to have settled before caching its metadata across passes.
+	changed := fileChangeTime(info)
+	return !changed.IsZero() && p.pollExistsAt.Sub(changed) > pollExistsSettle &&
+		p.pollExistsAt.Sub(info.ModTime()) > pollExistsSettle
+}
+
 func (p *codexListPass) samePollDir(cached, current os.FileInfo, checkedAt time.Time) bool {
 	age := p.pollExistsAt.Sub(checkedAt)
 	return age >= 0 && age < pollExistsMaxAge && os.SameFile(cached, current) &&
@@ -129,11 +138,15 @@ func (p *codexListPass) pollPathPresence(path string, dir os.FileInfo) (bool, er
 	// A symlink's target can appear or disappear without changing this directory. Lstat distinguishes a missing
 	// entry from a dangling link, and gives the same FileInfo as Stat for an ordinary file or directory.
 	info, err := p.lstatPath(path)
+	var cachedInfo os.FileInfo
 	switch {
 	case err == nil && info.Mode()&os.ModeSymlink == 0:
 		p.stats[path] = codexStat{info: info}
 		if info.IsDir() {
 			return true, nil
+		}
+		if info.Mode().IsRegular() && p.settledPollFile(info) {
+			cachedInfo = info
 		}
 	case errors.Is(err, os.ErrNotExist):
 		// A missing entry can be reused under the same limits as a present file.
@@ -145,9 +158,76 @@ func (p *codexListPass) pollPathPresence(path string, dir os.FileInfo) (bool, er
 	if cache.entries == nil {
 		cache.entries = newLRU[string, pollExistsEntry](pollExistsMax)
 	}
-	cache.entries.put(path, pollExistsEntry{dir: dir, exists: err == nil, checkedAt: p.pollExistsAt})
+	cache.entries.put(path, pollExistsEntry{dir: dir, exists: err == nil, info: cachedInfo, checkedAt: p.pollExistsAt})
 	cache.mu.Unlock()
 	return false, err
+}
+
+// archiveStat returns FileInfo for a compressed Codex rollout archive (.jsonl.zst). Unlike an active .jsonl
+// rollout, Codex does not append to a .jsonl.zst archive in place; compressing, replacing, renaming, or
+// deleting one updates the parent directory's mtime and ctime, invalidating pollExists. Non-archive paths,
+// non-polling passes, unsettled files or directories, symlinks, and entries past pollExistsMaxAge fall back
+// to pass.stat.
+func (p *codexListPass) archiveStat(path string) (os.FileInfo, error) {
+	if p == nil || p.pollExists == nil || !strings.HasSuffix(path, ".jsonl.zst") {
+		return p.stat(path)
+	}
+	if st, seen := p.stats[path]; seen {
+		return st.info, st.err
+	}
+	dir, missing := p.settledPollParent(path)
+	if missing {
+		p.stats[path] = codexStat{err: os.ErrNotExist}
+		return nil, os.ErrNotExist
+	}
+	if dir != nil {
+		cache := p.pollExists
+		cache.mu.Lock()
+		var entry pollExistsEntry
+		var hit bool
+		if cache.entries != nil {
+			entry, hit = cache.entries.get(path)
+		}
+		cache.mu.Unlock()
+		if hit && p.samePollDir(entry.dir, dir, entry.checkedAt) {
+			if !entry.exists {
+				p.stats[path] = codexStat{err: os.ErrNotExist}
+				return nil, os.ErrNotExist
+			}
+			if entry.info != nil {
+				p.stats[path] = codexStat{info: entry.info}
+				return entry.info, nil
+			}
+		}
+		info, err := p.lstatPath(path)
+		switch {
+		case err == nil && info.Mode()&os.ModeSymlink == 0:
+			p.stats[path] = codexStat{info: info}
+			if !info.IsDir() {
+				var cachedInfo os.FileInfo
+				if info.Mode().IsRegular() && p.settledPollFile(info) {
+					cachedInfo = info
+				}
+				cache.mu.Lock()
+				if cache.entries == nil {
+					cache.entries = newLRU[string, pollExistsEntry](pollExistsMax)
+				}
+				cache.entries.put(path, pollExistsEntry{dir: dir, exists: true, info: cachedInfo, checkedAt: p.pollExistsAt})
+				cache.mu.Unlock()
+			}
+			return info, nil
+		case errors.Is(err, os.ErrNotExist):
+			p.stats[path] = codexStat{err: os.ErrNotExist}
+			cache.mu.Lock()
+			if cache.entries == nil {
+				cache.entries = newLRU[string, pollExistsEntry](pollExistsMax)
+			}
+			cache.entries.put(path, pollExistsEntry{dir: dir, exists: false, checkedAt: p.pollExistsAt})
+			cache.mu.Unlock()
+			return nil, os.ErrNotExist
+		}
+	}
+	return p.stat(path)
 }
 
 // dirNames lists sorted entry names, including any read before an error. Treat the returned slice as read-only.

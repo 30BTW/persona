@@ -666,7 +666,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			n.traexRefreshHistory(id)
 		}
 	}
-	for _, s := range n.traexSessions(seen) {
+	for _, s := range n.traexSessionsIn(seen, pass) {
 		out = append(out, s)
 		seen[s.SessionID] = true
 	}
@@ -745,7 +745,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			continue
 		}
 		if s.Status == proto.StatusWorking && (s.Agent == "" || s.Agent == "claude" || s.Agent == "codex") {
-			s.ToolLoop = n.toolLoopOf(s.SessionID)
+			s.ToolLoop = n.toolLoopOfIn(s.SessionID, pass)
 		}
 		// The row leaves with a title it can show (#16343): whatever source named it may hold a whole opening prompt,
 		// which the list would otherwise carry everywhere. Every lookup by title above has read the whole one already.

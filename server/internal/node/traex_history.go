@@ -100,6 +100,10 @@ func (n *Node) traexRefreshHistory(id string) {
 
 // Keep a conversation readable and listed after its terminal exits, as for rollout-backed agents.
 func (n *Node) traexSessions(seen map[string]bool) []proto.Session {
+	return n.traexSessionsIn(seen, nil)
+}
+
+func (n *Node) traexSessionsIn(seen map[string]bool, pass *codexListPass) []proto.Session {
 	var out []proto.Session
 	for id, t := range n.traexThreads() {
 		if seen[id] || !traexConversation(t) {
@@ -107,8 +111,8 @@ func (n *Node) traexSessions(seen map[string]bool) []proto.Session {
 		}
 		s := proto.Session{SessionID: id, Agent: traexAgent, Title: t.Title, Cwd: t.Cwd, Model: t.Model, Effort: t.Effort,
 			Status: proto.StatusOffline, UpdatedAt: t.updated(), CodexRoute: codexRouteTerminal}
-		if p := n.traexPath(id); p != "" {
-			if st, err := os.Stat(p); err == nil {
+		if p := n.traexPathIn(id, pass); p != "" {
+			if st, err := pass.stat(p); err == nil {
 				m := n.meta(p, st)
 				s.LastText, s.Rev = snippet(m.lastText), st.Size()
 				if !m.activity.IsZero() && (s.UpdatedAt.IsZero() || m.activity.After(s.UpdatedAt)) {
@@ -117,7 +121,7 @@ func (n *Node) traexSessions(seen map[string]bool) []proto.Session {
 				m.turnErr.set(&s)
 			}
 		}
-		n.decorate(&s)
+		n.decorateIn(&s, pass)
 		out = append(out, s)
 	}
 	// The final list's stable time sort must not inherit random map order for ties.

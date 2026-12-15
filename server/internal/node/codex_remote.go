@@ -972,10 +972,15 @@ func (n *Node) codexSourceOwner(src codexSource) (*codexRemote, remoteThread, er
 // codexSharedRemote returns an unambiguous ready shared app-server connection for home, preferring the official
 // control socket when multiple instances exist. Returns nil when none is connected or selection is ambiguous.
 func (n *Node) codexSharedRemote(home string) *codexRemote {
+	return n.codexSharedRemoteIn(home, nil)
+}
+
+// codexSharedRemoteIn is codexSharedRemote sharing the list pass's canonicalized home path.
+func (n *Node) codexSharedRemoteIn(home string, pass *codexListPass) *codexRemote {
 	if n == nil || n.codices == nil || home == "" {
 		return nil
 	}
-	home = canonicalCodexHome(home, n.home)
+	home = canonicalCodexHomeIn(home, n.home, pass)
 	if home == "" {
 		return nil
 	}

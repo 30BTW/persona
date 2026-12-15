@@ -3,6 +3,7 @@ package node
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -805,6 +806,9 @@ func newMissLookIn(home string, pass *codexListPass, refresh bool) *missLook {
 	stampPass := pass
 	if refresh {
 		stampPass = nil
+	}
+	if _, err := stampPass.stat(home); errors.Is(err, os.ErrNotExist) {
+		return &missLook{home: home, at: now, dirs: dirs, stamp: make([]int64, len(dirs)), pass: pass}
 	}
 	return &missLook{home: home, at: now, dirs: dirs, stamp: dirStampsIn(dirs, stampPass), pass: pass}
 }

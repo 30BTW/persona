@@ -61,11 +61,41 @@ func takeoverRefusal(key string) error {
 	return refusal("codex_takeover_"+key, i18n.Err("codex-takeover."+key).Error(), nil)
 }
 
+// probeCodexWriterLock is codexWriterLockHeldOS, indirected so tests can count OS flock probes.
+var probeCodexWriterLock = codexWriterLockHeldOS
+
 func (n *Node) codexWriterLockHeld(src codexSource) bool {
+	return n.codexWriterLockHeldIn(src, nil)
+}
+
+// codexWriterLockHeldIn is codexWriterLockHeld sharing a per-pass directory listing of
+// <home>/thread-writer-locks. When <thread>.lock is absent from the directory listing, the
+// thread cannot hold a writer lock, avoiding per-row os.Open syscalls on every 1s list pass.
+// Present lock files are still flock-probed once per pass; nil-pass callers always probe directly.
+func (n *Node) codexWriterLockHeldIn(src codexSource, pass *codexListPass) bool {
 	if n != nil && n.takeovers.lockHeld != nil {
 		return n.takeovers.lockHeld(src)
 	}
-	return codexWriterLockHeldOS(src)
+	if src.home == "" || src.thread == "" {
+		return false
+	}
+	if pass == nil {
+		return probeCodexWriterLock(src)
+	}
+	key := codexWriterLockKey{home: src.home, thread: src.thread}
+	if held, ok := pass.writerLocks[key]; ok {
+		return held
+	}
+	names, ok := pass.writerLockNames(src.home)
+	held := false
+	if !ok || names[src.thread+".lock"] {
+		held = probeCodexWriterLock(src)
+	}
+	if pass.writerLocks == nil {
+		pass.writerLocks = make(map[codexWriterLockKey]bool)
+	}
+	pass.writerLocks[key] = held
+	return held
 }
 
 // codexLiveCannotQuit reports whether discoverCodex saw the rollout's current holder as a process that cannot be
@@ -263,7 +293,7 @@ func (n *Node) codexTakeoverRowIn(id string, src codexSource, m quickMeta, runni
 		}
 	}
 	_, hostErr := n.takeoverHost(context.Background())
-	hasShared := n.codexSharedRemote(src.home) != nil
+	hasShared := n.codexSharedRemoteIn(src.home, pass) != nil
 	canResumeTarget := hostErr == nil || hasShared
 	if !canResumeTarget && !n.canContinueCodex(context.Background()) {
 		return nil
@@ -289,10 +319,10 @@ func (n *Node) codexTakeoverRowIn(id string, src codexSource, m quickMeta, runni
 			}
 		}
 		// App takeover, like ordinary terminal resume, is supported only in the legacy home.
-		if state.CanResume && (src.path == "" || src.thread != id || n.codexTurnRunning(src, m) || n.codexWriterLockHeld(src)) {
+		if state.CanResume && (src.path == "" || src.thread != id || n.codexTurnRunning(src, m) || n.codexWriterLockHeldIn(src, pass)) {
 			state.CanResume, state.Reason = false, "unavailable"
 		}
-	case !running && n.codexWriterLockHeld(src):
+	case !running && n.codexWriterLockHeldIn(src, pass):
 		state.Running = true
 		state.CanResume, state.Reason = false, "unavailable"
 	case running && (runtime.GOOS == "windows" || n.codexLiveCannotQuit(id)):

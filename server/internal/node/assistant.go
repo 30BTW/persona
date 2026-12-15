@@ -356,7 +356,18 @@ func (n *Node) isAssistantSessionIn(id string, pass *codexListPass) bool {
 	return assistant
 }
 
-func (n *Node) assistantSessionRoute(id string, pass *codexListPass) (bool, string) {
+func (n *Node) assistantSessionRoute(id string, pass *codexListPass) (assistant bool, cwd string) {
+	if pass != nil {
+		if r, ok := pass.assistantRoutes[id]; ok {
+			return r.assistant, r.cwd
+		}
+		defer func() {
+			if pass.assistantRoutes == nil {
+				pass.assistantRoutes = make(map[string]assistantRouteMemo)
+			}
+			pass.assistantRoutes[id] = assistantRouteMemo{assistant: assistant, cwd: cwd}
+		}()
+	}
 	n.mu.Lock()
 	_, ok := n.procs[id]
 	a := n.agents[id]

@@ -850,6 +850,63 @@ type codexListPass struct {
 	// Lstat every projects root for every row (#27051). Nil until built; an empty
 	// non-nil map means the pass enumerated the roots and found nothing.
 	claudeTranscriptIndex map[string][]string
+	// assistantRoutes memoizes assistantSessionRoute(id, pass) within one list pass
+	// so sibling Codex subagents sharing a parent/root and repeated per-row checks do
+	// not re-run transcript lookups for the same id.
+	assistantRoutes map[string]assistantRouteMemo
+	// writerLockDirs caches <home>/thread-writer-locks entry names per home for this pass
+	// (backed by pollDirNames across polling passes) so offline Codex rows with no lock file
+	// do not call os.Open on every 1s pass.
+	writerLockDirs map[string]writerLockDirEntry
+	// writerLocks memoizes codexWriterLockHeldIn per (home, thread) within one pass so
+	// codexResumableIn and codexTakeoverRowIn probe an existing lock file at most once per pass.
+	writerLocks map[codexWriterLockKey]bool
+}
+
+type assistantRouteMemo struct {
+	assistant bool
+	cwd       string
+}
+
+type codexWriterLockKey struct {
+	home   string
+	thread string
+}
+
+type writerLockDirEntry struct {
+	names map[string]bool
+	ok    bool
+}
+
+func (p *codexListPass) writerLockNames(home string) (map[string]bool, bool) {
+	if p == nil || home == "" {
+		return nil, false
+	}
+	if entry, seen := p.writerLockDirs[home]; seen {
+		return entry.names, entry.ok
+	}
+	if p.writerLockDirs == nil {
+		p.writerLockDirs = make(map[string]writerLockDirEntry)
+	}
+	lockDir := filepath.Join(home, "thread-writer-locks")
+	names, err := p.dirNames(lockDir)
+	switch {
+	case err == nil:
+		set := make(map[string]bool, len(names))
+		for _, name := range names {
+			set[name] = true
+		}
+		p.writerLockDirs[home] = writerLockDirEntry{names: set, ok: true}
+		return set, true
+	case errors.Is(err, os.ErrNotExist):
+		// A missing lock directory means no lock files exist in this pass.
+		p.writerLockDirs[home] = writerLockDirEntry{ok: true}
+		return nil, true
+	default:
+		// Permission or I/O error: fall back to direct os.Open probes (which fail closed as held).
+		p.writerLockDirs[home] = writerLockDirEntry{ok: false}
+		return nil, false
+	}
 }
 
 func (p *codexListPass) markHomeUnavailable(home string, failure codexHomeFailure) {
@@ -1035,8 +1092,9 @@ func (p *codexListPass) desktopRunning(n *Node, home string) bool {
 			return run
 		}
 	}
+	canon := canonicalCodexHomeIn(home, n.home, p)
 	n.codices.mu.Lock()
-	run := n.codices.desktopHomes[canonicalCodexHome(home, n.home)]
+	run := n.codices.desktopHomes[canon]
 	n.codices.mu.Unlock()
 	if p != nil {
 		if p.desktopRun == nil {
@@ -1309,7 +1367,14 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 			readPath = p
 		}
 		if readPath != "" {
-			if st, err := pass.stat(readPath); err == nil {
+			var st os.FileInfo
+			var err error
+			if readPath == src.path && liveRollouts[id] == "" {
+				st, err = pass.archiveStat(readPath)
+			} else {
+				st, err = pass.stat(readPath)
+			}
+			if err == nil {
 				m = n.meta(readPath, st)
 				if !n.codexAgentEligible(id, src.path, m.cwd, n.keptSessions(), allowAssistantChild) {
 					continue

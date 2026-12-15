@@ -218,14 +218,18 @@ func codexQueueThreadCLI(ctx context.Context, cli string, src codexSource) strin
 }
 
 func codexQueueCanOpen(cli, home string) bool {
+	return codexQueueCanOpenIn(cli, home, nil)
+}
+
+func codexQueueCanOpenIn(cli, home string, pass *codexListPass) bool {
 	userHome, err := os.UserHomeDir()
 	return runtime.GOOS == "darwin" && codexQueueApp(cli) != "" && err == nil &&
-		canonicalCodexHome(home, userHome) == canonicalCodexHome(filepath.Join(userHome, ".codex"), userHome)
+		canonicalCodexHomeIn(home, userHome, pass) == canonicalCodexHomeIn(filepath.Join(userHome, ".codex"), userHome, pass)
 }
 
 func (p *codexListPass) desktopQueueAvailable(src codexSource) bool {
 	cli := p.desktopQueueCLI(src.home)
-	return cli != "" && (codexQueueCanOpen(cli, src.home) || codexQueueDesktopWriter(context.Background(), "", src))
+	return cli != "" && (codexQueueCanOpenIn(cli, src.home, p) || codexQueueDesktopWriter(context.Background(), "", src))
 }
 
 // Target the same bundle as the sender CLI even when a second app handles codex:// links.
