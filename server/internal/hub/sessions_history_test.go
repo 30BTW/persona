@@ -143,14 +143,14 @@ func historyGet(t *testing.T, srv *httptest.Server, token, path string) (int, []
 }
 
 // The hub merges every machine's history pages newest first until each row came once, stamps the machine on each,
-// keeps the history fields, and says which machines and sources were not honored.
+// keeps history fields and reports unserved sources. Namespaced offline ids stay opaque; unread rows never enter live.
 func TestSessionsHistoryMergesMachinesPageByPage(t *testing.T) {
 	h := newTestHub(t)
 	now := time.Now().UTC().Add(-time.Minute) // the newest row before the window's end (until: now)
 	rowsOf := func(prefix string, n int, every time.Duration) []sessionhistory.Row {
 		var out []sessionhistory.Row
 		for i := 0; i < n; i++ {
-			r := sessionhistory.Row{Session: proto.Session{SessionID: fmt.Sprintf("%s%03d", prefix, i), Status: proto.StatusOffline,
+			r := sessionhistory.Row{Session: proto.Session{SessionID: fmt.Sprintf("%s.ext.ses_retired_%03d", prefix, i), Status: proto.StatusOffline, State: proto.StateUnread,
 				UpdatedAt: now.Add(-time.Duration(i) * every)}, Source: sessionhistory.SourceClaude}
 			if i%10 == 0 { // archived just now, last active where it was
 				r.ActiveAt, r.Session.UpdatedAt, r.Session.Archived = r.Session.UpdatedAt, now.Add(-time.Second), true
@@ -241,8 +241,8 @@ func TestSessionsHistoryMergesMachinesPageByPage(t *testing.T) {
 	}
 	for _, asked := range [][]string{askedA(), askedB()} {
 		for _, m := range asked {
-			if m != "sessions.history" {
-				t.Fatalf("the hub asked a node %s", m)
+			if m != "sessions.history" || runtimePage(t, h, "summary=1&limit=50").Total != 0 {
+				t.Fatalf("history caused node method %s or unread rows entered the live list", m)
 			}
 		}
 	}
