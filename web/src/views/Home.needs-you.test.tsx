@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Todo } from "../lib/todos";
 import type { Interaction, Machine, Session } from "../lib/types";
 
@@ -45,6 +45,12 @@ const { t } = await import("../i18n");
 const at = new Date(Date.now() - 3_600_000).toISOString();
 
 describe("Home cross-direction needs_user decisions", () => {
+  // Every case first loads Home's lazy pages. The first load of that graph is a cold transform that took the first
+  // case past 5 s (#32595); loading it once here, with its own budget, leaves the cases' own calls quick.
+  beforeAll(async () => {
+    await loadPages();
+  }, 60_000);
+
   it("surfaces cross-direction needs_user to-do decisions in Overview with direction label and waiting count", async () => {
     await loadPages();
     fake.interactions = [];
