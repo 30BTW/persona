@@ -1,4 +1,4 @@
-package assistant
+package entrysources
 
 import (
 	"context"
@@ -11,16 +11,34 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/behaviorevents"
+	"github.com/nwverse/persona/server/internal/assistant/entries"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
 	// cardDecisionDefaultTTL bounds interactive question-card decisions unless superseded earlier.
-	cardDecisionDefaultTTL  = 14 * 24 * time.Hour
-	entryTagTodoPrefix      = "todo:"
-	entryTagDirectionPrefix = "direction:"
+	cardDecisionDefaultTTL = 14 * 24 * time.Hour
+	// TodoTagPrefix starts the tag a card decision carries for the to-do its card is about ("todo:<id>"). The root's
+	// leader memory reads it back.
+	TodoTagPrefix = "todo:"
+	// DirectionTagPrefix starts the tag a card decision carries for the direction it belongs to ("direction:<leader
+	// conversation>"). The root's leader memory reads it back.
+	DirectionTagPrefix = "direction:"
 )
+
+// recalledMemory is one of the memory extension's entries as the entries tool's answer gives it: the root's
+// recalledMemory (memory_extension_source.go) as JSON.
+type recalledMemory struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// ledger is the store's ledger, as entries' DB has it: nil without the manager database.
+func (c *Component) ledger() entries.Ledger {
+	st, _ := c.host.Store().(entries.Ledger)
+	return st
+}
 
 func interactionTodoID(ix proto.Interaction) string {
 	if id := strings.TrimSpace(string(ix.TodoID)); id != "" {
@@ -39,7 +57,7 @@ func interactionTodoID(ix proto.Interaction) string {
 	return ""
 }
 
-func (s *Service) cardDecisionScopeAndMeta(ctx context.Context, ix proto.Interaction) (projects []string, tags []string, expiresAt time.Time) {
+func (c *Component) cardDecisionScopeAndMeta(ctx context.Context, ix proto.Interaction) (projects []string, tags []string, expiresAt time.Time) {
 	addProject := func(slug string) {
 		slug = strings.TrimSpace(slug)
 		if slug != "" && !slices.Contains(projects, slug) {
@@ -53,38 +71,24 @@ func (s *Service) cardDecisionScopeAndMeta(ctx context.Context, ix proto.Interac
 		}
 	}
 
-	todoID := interactionTodoID(ix)
-	if todoID == "" && ix.MachineID != "" && ix.SessionID != "" {
-		s.todos.mu.RLock()
-		todoID = strings.TrimSpace(s.todos.activeBySession[[2]string{ix.MachineID, ix.SessionID}])
-		s.todos.mu.RUnlock()
-	}
+	todoID, project, supervisor, direction := c.host.CardTodoScope(ctx, interactionTodoID(ix), ix.MachineID, ix.SessionID)
 	if todoID != "" {
-		addTag(entryTagTodoPrefix + todoID)
-		if s.todoDB() != nil {
-			_ = s.ensureTodosLoaded(ctx)
-		}
-		if todo, ok := s.todoNow(todoID); ok {
-			addProject(todo.Project)
-			sup := ""
-			if todo.Supervision != nil {
-				sup = strings.TrimSpace(todo.Supervision.Supervisor)
+		addTag(TodoTagPrefix + todoID)
+		addProject(project)
+		if sup := strings.TrimSpace(supervisor); sup != "" && c.host.IsLeader(ctx, sup) {
+			addTag(DirectionTagPrefix + sup)
+			if len(projects) == 0 {
+				slug, _ := c.host.LeaderBoundProject(ctx, sup)
+				addProject(slug)
 			}
-			if sup != "" && s.supervisionRoleOf(ctx, sup).IsLeader() {
-				addTag(entryTagDirectionPrefix + sup)
-				if len(projects) == 0 {
-					slug, _ := s.leaderBoundProject(ctx, sup)
-					addProject(slug)
-				}
-			} else if d := strings.TrimSpace(todo.DirectionID); d != "" {
-				addTag(entryTagDirectionPrefix + d)
-			}
+		} else if d := strings.TrimSpace(direction); d != "" {
+			addTag(DirectionTagPrefix + d)
 		}
 	}
-	if s.supervisionRoleOf(ctx, ix.SessionID).IsLeader() {
-		addTag(entryTagDirectionPrefix + ix.SessionID)
+	if c.host.IsLeader(ctx, ix.SessionID) {
+		addTag(DirectionTagPrefix + ix.SessionID)
 		if len(projects) == 0 {
-			slug, _ := s.leaderBoundProject(ctx, ix.SessionID)
+			slug, _ := c.host.LeaderBoundProject(ctx, ix.SessionID)
 			addProject(slug)
 		}
 	}
@@ -99,18 +103,24 @@ func (s *Service) cardDecisionScopeAndMeta(ctx context.Context, ix proto.Interac
 	return projects, tags, expiresAt
 }
 
-// These are trusted card resolutions. Model-supplied quotes enter as inferred
-// until the source messages verify them.
-func (s *Service) ledgerCardDecisions(ctx context.Context, ix proto.Interaction, r proto.Resolution, status string) error {
-	st := s.entries().DB()
+// CardDecisions writes the owner's answers to question card ix, resolved as r with status, into the ledger as
+// decisions, and records the answer's behavior event. These are trusted card resolutions. Model-supplied quotes enter
+// as inferred until the source messages verify them.
+func (c *Component) CardDecisions(ctx context.Context, ix proto.Interaction, r proto.Resolution, status string) error {
+	st := c.ledger()
 	if st == nil || ix.Kind != proto.IxQuestion || ix.Secret || len(ix.Fields) > 0 || r.Dismiss || r.Cancel || (status != "resolved" && !(status == "expired" && r.AnsweredBy == proto.AnsweredByDefault)) {
 		return nil
 	}
-	if s.isGuest(ctx, ix.MachineID, ix.SessionID) {
+	// A conversation that cannot be told about counts as an ordinary one (the root's isGuest).
+	guest, err := c.host.Guest(ctx, ix.MachineID, ix.SessionID)
+	if err != nil {
+		c.host.Logf("assistant: %v", err)
+	}
+	if guest {
 		return nil
 	}
 	if ix.ID != "" && len(r.Answers) > 0 {
-		behaviorevents.New(func() any { return s.store() }, s.logf).RecordAskBehavior(ctx, ix, r.AnsweredBy)
+		behaviorevents.New(func() any { return c.host.Store() }, c.host.Logf).RecordAskBehavior(ctx, ix, r.AnsweredBy)
 	}
 	if r.AnsweredBy != "" || status != "resolved" {
 		return nil
@@ -139,9 +149,9 @@ func (s *Service) ledgerCardDecisions(ctx context.Context, ix proto.Interaction,
 				}
 			}
 		}
-		projects, tags, expiresAt := s.cardDecisionScopeAndMeta(ctx, ix)
+		projects, tags, expiresAt := c.cardDecisionScopeAndMeta(ctx, ix)
 		e := proto.AssistantEntry{ID: proto.AssistantEntryID(entrySourceID("card", ix.MachineID, ix.ID, q.Question)), Type: "decision", Text: q.Question + ": " + answer, Quote: answer,
-			OriginSpace: s.entriesSourceSpace(ctx, ix.MachineID, ix.SessionID), Source: proto.AssistantEntrySource{Machine: ix.MachineID, Session: ix.SessionID, Card: proto.AssistantEntryCardID(ix.ID)}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{ix.MachineID}, Project: projects, Personal: true},
+			OriginSpace: c.entriesSourceSpace(ctx, ix.MachineID, ix.SessionID), Source: proto.AssistantEntrySource{Machine: ix.MachineID, Session: ix.SessionID, Card: proto.AssistantEntryCardID(ix.ID)}, Scope: proto.AssistantEntryScope{Executor: "system", Machine: []string{ix.MachineID}, Project: projects, Personal: true},
 			ExpiresAt: expiresAt, Tag: tags,
 			Trust: "user_verbatim", By: "user", Status: "active", Decision: &proto.AssistantEntryDecision{Options: options, Selected: selected, Rejected: rejected, Reason: r.Reason, Reversible: ix.Reversible}}
 		if _, err := st.AppendAssistantEntry(ctx, e); err != nil {
@@ -157,11 +167,14 @@ func entrySourceID(parts ...string) string {
 	return "entry_" + hex.EncodeToString(sum[:16])
 }
 
-func (s *Service) toolEntries(ctx context.Context, machine, session, name string, args json.RawMessage) (string, error) {
+// Tool is the entries tool for machine's conversation session: name is decisions_query (the ledger's decisions, as a
+// recall takes them, with the memory extension's entries) or decision_record (a model's decision and the user quotes
+// it cites). The answer is JSON.
+func (c *Component) Tool(ctx context.Context, machine, session, name string, args json.RawMessage) (string, error) {
 	// Only private assistant sessions have these tools; still enforce the boundary
 	// here so a direct call cannot bypass the catalog.
-	_, guest, err := s.guestOf(ctx, machine, session)
-	if err != nil || guest || isOutwardReader(ctx) {
+	guest, err := c.host.Guest(ctx, machine, session)
+	if err != nil || guest || c.host.OutwardReader(ctx) {
 		return "", errors.New("entries are only available in the owner's assistant conversations")
 	}
 	if name == "decisions_query" {
@@ -170,36 +183,37 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 			return "", err
 		}
 		p.Type = "decision"
-		personal := machine != "" && machine == s.settings(ctx).MachineID
-		out, err := s.entries().List(ctx, p, personal)
+		personal := machine != "" && machine == c.host.OwnerMachine(ctx)
+		out, err := c.host.ListEntries(ctx, p, personal)
 		if err != nil {
 			return "", err
 		}
-		// A recall (scene 2, memory_assemble.go): what the conversation's track said, general entries from elsewhere,
-		// and sensitive ones from elsewhere only when the conversation carries their categories. Filtered after the
-		// page is read, so the cursor and has_more stay the ledger's.
-		out.Entries = s.recallMemory(ctx, session, out.Entries).Entries
+		// A recall (scene 2, the root's memory_assemble.go): what the conversation's track said, general entries
+		// from elsewhere, and sensitive ones from elsewhere only when the conversation carries their categories.
+		// Filtered after the page is read, so the cursor and has_more stay the ledger's.
+		out.Entries = c.host.RecallMemory(ctx, session, out.Entries)
 		if out.Entries == nil {
 			out.Entries = []proto.AssistantEntry{}
 		}
 		// The memory extension's entries a recall returns, on the first page and beside the ledger's, so the cursor
-		// stays the ledger's (memory_extension_source.go). Filters the extension's entries have no field for (who wrote
-		// one, how far it is trusted, a status other than active) leave them out.
+		// stays the ledger's (the root's memory_extension_source.go). Filters the extension's entries have no field for
+		// (who wrote one, how far it is trusted, a status other than active) leave them out.
 		var memory []recalledMemory
 		var memoryOmitted string
 		if personal && p.After == "" {
+			var recalled []proto.AssistantEntry
 			if p.By != "" || p.Trust != "" || (p.Status != "" && p.Status != "active") {
 				memoryOmitted = "ledger_filters"
 			} else {
-				projectSlug, projectName := s.resolveRecallProject(ctx, machine, session, p.Project, p.Tag)
-				memory = s.recallExtensionMemoryFor(ctx, session, p.Tag, projectSlug, projectName)
+				recalled = c.host.RecallExtensionMemory(ctx, machine, session, p.Project, p.Tag)
 			}
-			if len(memory) > 0 {
-				delivered := make([]proto.AssistantEntry, 0, len(memory))
-				for _, m := range memory {
-					delivered = append(delivered, proto.AssistantEntry{ID: proto.AssistantEntryID(m.ID), MemoryExtension: m.Extension})
+			if len(recalled) > 0 {
+				delivered := make([]proto.AssistantEntry, 0, len(recalled))
+				for _, m := range recalled {
+					memory = append(memory, recalledMemory{ID: string(m.ID), Text: m.Text})
+					delivered = append(delivered, proto.AssistantEntry{ID: m.ID, MemoryExtension: m.MemoryExtension})
 				}
-				s.journalMemory(ctx, session, "", "recall", delivered)
+				c.host.JournalMemory(ctx, session, "", "recall", delivered)
 			}
 		}
 		b, err := json.Marshal(struct {
@@ -235,7 +249,7 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 		}
 		quotes = append(quotes, q)
 	}
-	st := s.entries().DB()
+	st := c.ledger()
 	if st == nil {
 		return "", errors.New("entries require the manager database")
 	}
@@ -259,7 +273,7 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 	if e.Scope.Executor == "" {
 		e.Scope.Executor = "assistant"
 	}
-	if e.Scope.Personal && machine != s.settings(ctx).MachineID {
+	if e.Scope.Personal && machine != c.host.OwnerMachine(ctx) {
 		return "", errors.New("personal entries require the owner's machine")
 	}
 	// Validate every quote before making any writes. user_quotes is a bounded
@@ -284,15 +298,15 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 		if q.Scope.Executor == "" {
 			q.Scope.Executor = "assistant"
 		}
-		if q.Scope.Personal && machine != s.settings(ctx).MachineID {
+		if q.Scope.Personal && machine != c.host.OwnerMachine(ctx) {
 			return "", errors.New("personal quotes require the owner's machine")
 		}
-		q.OriginSpace = s.recordedSpace(ctx, machine, session, q.Source)
+		q.OriginSpace = c.recordedSpace(ctx, machine, session, q.Source)
 		if err := db.ValidateAssistantEntry(*q); err != nil {
 			return "", err
 		}
 	}
-	e.OriginSpace = s.recordedSpace(ctx, machine, session, e.Source)
+	e.OriginSpace = c.recordedSpace(ctx, machine, session, e.Source)
 	if err := db.ValidateAssistantEntry(e); err != nil {
 		return "", err
 	}
@@ -326,18 +340,18 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 // never what the model states (a model could otherwise move a finance space's entry into a general one). The
 // recording conversation's space when it is in one, so that what a space's conversation records stays its own,
 // else the space of the conversation the entry names as its source ("" the main track, or one not found).
-func (s *Service) recordedSpace(ctx context.Context, machine, session string, source proto.AssistantEntrySource) string {
-	if own := s.entriesSourceSpace(ctx, machine, session); own != "" {
+func (c *Component) recordedSpace(ctx context.Context, machine, session string, source proto.AssistantEntrySource) string {
+	if own := c.entriesSourceSpace(ctx, machine, session); own != "" {
 		return own
 	}
 	if source.Machine == machine && source.Session == session {
 		return ""
 	}
-	return s.entriesSourceSpace(ctx, source.Machine, source.Session)
+	return c.entriesSourceSpace(ctx, source.Machine, source.Session)
 }
 
-func (s *Service) entriesSourceSpace(ctx context.Context, machine, session string) string {
-	if row, ok := s.session(ctx, machine, session); ok {
+func (c *Component) entriesSourceSpace(ctx context.Context, machine, session string) string {
+	if row, ok := c.host.Session(ctx, machine, session); ok {
 		return spaceOf(row)
 	}
 	return ""

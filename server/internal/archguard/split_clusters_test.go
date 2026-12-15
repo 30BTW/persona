@@ -704,7 +704,7 @@ var movedClusters = []struct {
 	// the RPC answers, the hub's live read grant and the same-machine proof, a component on the Service's entriesDial
 	// field whose Host names what it uses. The root keeps the file's name, entries.go, for its side (entriesRef, the
 	// field's type; the accessor; the Host adapter; and BusHub's two ledger calls with their interfaces), so the row
-	// has no prefix: entries_sources.go and the root's entries tests are other things. It lists the set's own
+	// has no prefix: the root's entries tests are other things. It lists the set's own
 	// top-level names that left (entriesStore is the package's Ledger, entriesQuery stays unexported); the rest were
 	// Service methods, which the check does not read.
 	{"assistant", "assistant/entries", nil, []string{"entriesStore", "entriesQuery"}},
@@ -715,6 +715,15 @@ var movedClusters = []struct {
 	// top-level names that left, prefix and outward_reader.go's profileSkip; the rest were Service methods, which the
 	// check does not read.
 	{"assistant", "assistant/kbtools", []string{"kbtools.go"}, []string{"prefix", "profileSkip"}},
+	// The memory ledger's sources (#7891): the owner's answers to question cards written into the ledger as decisions,
+	// with the card's to-do, project, direction and expiry and the answer's behavior event, and the entries tool
+	// (decisions_query, decision_record), a component without state whose Host names what it uses.
+	// entries_sources.go moved whole and the root's side is in entries.go, so the row lists the moved file by its
+	// full name: entries.go and the root's entries tests stay. It lists the set's own top-level names that left
+	// (the tag prefixes are the package's TodoTagPrefix and DirectionTagPrefix, which the root's entryTagTodoPrefix
+	// and entryTagDirectionPrefix name); the rest were Service methods, which the check does not read.
+	{"assistant", "assistant/entrysources", []string{"entries_sources.go"}, []string{"interactionTodoID",
+		"entrySourceID", "cardDecisionDefaultTTL"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
