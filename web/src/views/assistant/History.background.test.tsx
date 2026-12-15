@@ -35,7 +35,7 @@ vi.mock("../../lib/store", async (original) => {
 });
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
 import { History } from "./History";
-import { forgetTaskChatFallback } from "../../lib/task-chat-origins";
+import { forgetTaskChatFallback } from "../../lib/task-chat-fallback";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;

@@ -74,7 +74,8 @@ vi.mock("./store", async (original) => {
   };
 });
 
-import { forgetTaskChatFallback, noteTaskChatSchedule, useTaskChatFallback } from "./task-chat-origins";
+import { forgetTaskChatFallback, noteTaskChatSchedule } from "./task-chat-fallback";
+import { useTaskChatFallback } from "./task-chat-origins";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

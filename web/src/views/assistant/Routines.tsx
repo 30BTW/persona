@@ -12,7 +12,7 @@ import { namedLauncher, providerIdNote, useProviderNames } from "../../lib/provi
 import { machineLaunchers, type MachineLaunchers } from "../../lib/launcher-models";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { isAutoConversation } from "../../lib/conversation-origins";
-import { noteTaskChatSchedule } from "../../lib/task-chat-origins";
+import { noteTaskChatSchedule } from "../../lib/task-chat-fallback";
 import {
   taskConversations, parseTime, historyRuns, type RunHistory,
   fromTemplate, hm, blankTask, dayLabel, lastRunText, nextText, ruleText, runDays, runsWith, splitTasks, taskBody, taskTitle, TEMPLATES,
