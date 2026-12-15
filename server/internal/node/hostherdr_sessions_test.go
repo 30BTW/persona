@@ -39,6 +39,7 @@ type namedFakes struct {
 // namedHerdr is a herdr host on own (a new fake when nil) whose account also runs the named sessions of namedFakes.
 func namedHerdr(t *testing.T, own *fakeHerdr) (*herdrHost, namedFakes) {
 	t.Helper()
+	fakeHerdrTerminalShell(t)
 	if own == nil {
 		own = newFakeHerdr(t)
 	}
