@@ -98,6 +98,9 @@ var Routes = []string{
 	// A Feishu document for the native reader, read through the manager's lark-cli (feature lark_docs, #22873). A Lark
 	// gateway extension that takes the lark prefix answers it instead (migratablePrefixes).
 	"GET /api/v1/lark/raw/documents/read",
+	// The cross-extension read-only cursor (assistantwire.AggregateCursorPath): registered only while
+	// assistant.aggregate_cursor is on; an extension's token reads it with agents.read.
+	"GET /api/v1/assistant/extensions/aggregate-cursor",
 }
 
 // KeptRoutes are GET routes whose last answer the hub keeps and gives while the manager is away, so the apps keep

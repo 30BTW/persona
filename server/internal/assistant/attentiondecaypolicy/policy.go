@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -20,9 +19,9 @@ const (
 )
 
 const (
-	applyKey    = "assistant.attention_decay_apply"
-	modeKey     = "assistant.attention_decay_mode"
-	deliveryKey = "assistant.attention_decay_delivery"
+	applyKey    = ApplySetting
+	modeKey     = ModeSetting
+	deliveryKey = DeliverySetting
 )
 
 // StatsSource reads the same fixed-category counts as attentiondecay.Recorder.
@@ -118,25 +117,26 @@ func (p policy) decide(notice assistantwire.AttentionDecayNotice, stats []assist
 	if !p.enabled || !p.eligible(notice) {
 		return none
 	}
+	settings := Settings{enabled: p.enabled, mode: p.mode, delivery: p.delivery}
 	for _, stat := range stats {
 		if stat.SourceKey != notice.SourceKey || stat.Kind != notice.Kind || stat.IgnoreRate == nil {
 			continue
 		}
-		rate := *stat.IgnoreRate
-		resolved := stat.Acted + stat.Dismissed + stat.Timeout
-		if resolved < DefaultMinResolved || math.IsNaN(rate) || math.IsInf(rate, 0) || rate < DefaultIgnoreThreshold || rate > 1 {
+		action := settings.Action(stat)
+		if action == assistantwire.AttentionDecayPolicyNone {
 			return none
 		}
-		if p.mode == assistantwire.AttentionDecayPolicyModeSuggest {
+		if action == assistantwire.AttentionDecayPolicyActionSuggest {
 			return assistantwire.AttentionDecayPolicyResult{
-				Action: assistantwire.AttentionDecayPolicyActionSuggest,
+				Action: action,
 				Suggestion: &assistantwire.AttentionDecaySuggestion{
-					SourceKey: notice.SourceKey, Kind: notice.Kind, Resolved: resolved, IgnoreRate: rate,
-					RecommendedAction: p.delivery,
+					SourceKey: notice.SourceKey, Kind: notice.Kind,
+					Resolved:   stat.Acted + stat.Dismissed + stat.Timeout,
+					IgnoreRate: *stat.IgnoreRate, RecommendedAction: p.delivery,
 				},
 			}
 		}
-		return assistantwire.AttentionDecayPolicyResult{Action: p.delivery}
+		return assistantwire.AttentionDecayPolicyResult{Action: action}
 	}
 	return none
 }

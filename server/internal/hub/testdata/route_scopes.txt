@@ -271,6 +271,7 @@ dispatch.guard       GET /api/v1/assistant/dispatch-guard
 assistant.dispatch_policy GET /api/v1/assistant/dispatch-policy
 assistant.entries.read GET /api/v1/assistant/entries
 -                    GET /api/v1/assistant/extension-trust
+agents.read          GET /api/v1/assistant/extensions/aggregate-cursor
 -                    GET /api/v1/assistant/external-source-bindings
 -                    GET /api/v1/assistant/external-source-bindings/lookup
 -                    GET /api/v1/assistant/external-source-bindings/summary

@@ -235,7 +235,8 @@ func (h *Manager) registerRoutes(api *http.ServeMux) {
 	h.collabRoutes(api) // multi-agent group collaboration (collab_host.go)
 	h.avatarRoutes(api)
 	h.mapTileRoutes(api)
-	h.larkDocsRoutes(api) // a Feishu document for the native reader, through lark-cli (lark_docs.go)
+	h.larkDocsRoutes(api)        // a Feishu document for the native reader, through lark-cli (lark_docs.go)
+	h.aggregateCursorRoutes(api) // read-only, off unless assistant.aggregate_cursor is on
 	api.HandleFunc("POST /api/v1/error-reports", h.postErrorReports)
 	withMachine := func(fn func(http.ResponseWriter, *http.Request, *Machine)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

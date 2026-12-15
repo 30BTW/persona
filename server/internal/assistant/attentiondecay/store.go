@@ -14,6 +14,10 @@ import (
 // Retention is the rolling window for reading and pruning outcome facts.
 const Retention = 30 * 24 * time.Hour
 
+// EventsSetting is where a manager keeps the recorded outcome facts. Its owner is
+// this package: the settings reader and the HTTP status view both use this key.
+const EventsSetting = "assistant.attention_decay.events"
+
 // Store is the persistence seam for outcome facts. Implementations used by
 // concurrent callers must support concurrent calls.
 type Store interface {
@@ -31,13 +35,14 @@ type Recorder struct {
 	now     func() time.Time
 }
 
-// Open reads assistant.attention_decay from the manager config file. A missing
-// file or setting leaves recording off. A nil clock uses the wall clock.
-func Open(configFile string, store Store, now func() time.Time) (Recorder, error) {
-	const key = "assistant.attention_decay"
+// Enabled reads assistant.attention_decay: whether outcome recording is on. A
+// missing file or setting is off. It is the same read Open makes, exposed for
+// the settings view.
+func Enabled(configFile string) (bool, error) {
+	const key = RecordingSetting
 	raw, err := managerconf.Sections(configFile, key)
 	if err != nil {
-		return Recorder{}, err
+		return false, err
 	}
 	var cfg struct {
 		Assistant struct {
@@ -45,9 +50,22 @@ func Open(configFile string, store Store, now func() time.Time) (Recorder, error
 		} `json:"assistant"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return Recorder{}, fmt.Errorf("%s: %w", key, err)
+		return false, fmt.Errorf("%s: %w", key, err)
 	}
-	if !cfg.Assistant.Enabled {
+	return cfg.Assistant.Enabled, nil
+}
+
+// RecordingSetting is the outcome-recording opt-in.
+const RecordingSetting = "assistant.attention_decay"
+
+// Open reads assistant.attention_decay from the manager config file. A missing
+// file or setting leaves recording off. A nil clock uses the wall clock.
+func Open(configFile string, store Store, now func() time.Time) (Recorder, error) {
+	enabled, err := Enabled(configFile)
+	if err != nil {
+		return Recorder{}, err
+	}
+	if !enabled {
 		return Recorder{}, nil
 	}
 	if store == nil {
@@ -58,6 +76,10 @@ func Open(configFile string, store Store, now func() time.Time) (Recorder, error
 	}
 	return Recorder{enabled: true, store: store, now: now}, nil
 }
+
+// Enabled reports whether outcome recording is on. A disabled Recorder never
+// reads or writes the store.
+func (r Recorder) Enabled() bool { return r.enabled }
 
 // Record appends a fact only when enabled. Categories are fixed product labels,
 // not notification, session, contact, schedule or account identifiers.
