@@ -215,10 +215,10 @@ type Task struct {
 	DeterministicFails  int       `json:"deterministic_fails,omitempty"`
 	FailureBackoffUntil time.Time `json:"failure_backoff_until,omitempty"`
 	// EmptyAnswerFails counts the task's consecutive runs that ended with an empty model answer, EmptyAnswerUntil is
-	// the backoff they armed and EmptyAnswerInput the input they ran (Task.emptyInput); kept by the hub across restarts
-	// and run generations, apart from the deterministic backoff above (schedulebackoff.FailEmpty, #26235). At
-	// schedulebackoff.EmptyAnswerCap the task stops dispatching automatically until a Run now, being switched back on,
-	// or a change of what it runs.
+	// the backoff or cooldown they armed and EmptyAnswerInput the input they ran (Task.emptyInput); kept by the hub across
+	// restarts and run generations, apart from the deterministic backoff above (schedulebackoff.FailEmpty, #26235). At
+	// schedulebackoff.EmptyAnswerCap automatic dispatch pauses for schedulebackoff.EmptyAnswerCooldown, then starts a fresh streak. A Run
+	// now, being switched back on, or a change of what it runs still releases the pause early.
 	EmptyAnswerFails int       `json:"empty_answer_fails,omitempty"`
 	EmptyAnswerUntil time.Time `json:"empty_answer_until,omitzero"`
 	EmptyAnswerInput string    `json:"empty_answer_input,omitempty"`
@@ -2770,9 +2770,9 @@ func (c *Component) UpdateRunResultMissing(r ScheduleRun, status, errText string
 			task.resetEmpty() // a real success ends the empty-answer streak
 		case phase == assistantwire.ScheduleFailed && r.emptyAnswer && !r.transientRetrying:
 			if task.failEmpty(time.Now(), c.emptyInputOf(context.Background(), *task)) {
-				// Automatic dispatch stops here: say so where the owner looks, once, instead of failing again.
+				// Automatic dispatch pauses for one bounded cooldown; include its resume time in the single notice.
 				errText = i18n.T(c.host.Lang(context.Background()), "assistant-schedule.empty_answer_paused",
-					i18n.Args{"n": task.EmptyAnswerFails})
+					i18n.Args{"n": task.EmptyAnswerFails, "resume": task.EmptyAnswerUntil.In(c.host.Location(context.Background())).Format("2006-01-02 15:04")})
 				sc.Runs[i].Error = errText
 			}
 		}
@@ -3446,7 +3446,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		return // never schedule a second prompt while in-conversation transient recovery is still pending
 	}
 	if emptyCapped {
-		c.host.Logf("task %s run %s: %d empty answers in a row; automatic runs stop until the owner acts", t.ID, run.ID,
+		c.host.Logf("task %s run %s: %d empty answers in a row; automatic runs pause for the empty-answer cooldown", t.ID, run.ID,
 			schedulebackoff.EmptyAnswerCap)
 		return
 	}

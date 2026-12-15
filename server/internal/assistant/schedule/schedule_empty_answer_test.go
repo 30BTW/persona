@@ -88,20 +88,13 @@ func watchOneRun(t *testing.T, c *Component, e *emptyAnswerHost, task Task) {
 	synctest.Wait()
 }
 
-// releaseByPromptEdit stands for the owner's meaningful edit: the stored task's prompt changes.
-func releaseByPromptEdit(c *Component) {
-	c.sched.Mu.Lock()
-	c.sched.Tasks[0].Prompt += " and say why"
-	c.sched.Mu.Unlock()
-}
-
 func (c *Component) testTask() Task {
 	c.sched.Mu.Lock()
 	defer c.sched.Mu.Unlock()
 	return c.sched.Tasks[0]
 }
 
-func TestEmptyAnswersBackOffThenStopAutomaticRuns(t *testing.T) {
+func TestEmptyAnswersBackOffThenPauseForCooldown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runCtx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -136,41 +129,51 @@ func TestEmptyAnswersBackOffThenStopAutomaticRuns(t *testing.T) {
 			t.Fatalf("next due %v, want the backoff deadline %v", next, got.EmptyAnswerUntil)
 		}
 
-		// The next occurrence comes back empty again: the cap stops automatic runs without a replay, with one notice.
+		// The next occurrence comes back empty again: the cap pauses automatic runs for one cooldown, with one notice.
 		pushesBefore := len(e.pushList())
 		watchOneRun(t, c, e, c.testTask())
 		if times, _ := e.sendRecords(); len(times) != 1 {
 			t.Fatalf("an automatic retry went out after the cap (%d sends)", len(times))
 		}
 		got = c.testTask()
-		paused := i18n.T(e.Lang(context.Background()), "assistant-schedule.empty_answer_paused", i18n.Args{"n": schedulebackoff.EmptyAnswerCap})
+		resume := got.EmptyAnswerUntil
+		paused := i18n.T(e.Lang(context.Background()), "assistant-schedule.empty_answer_paused", i18n.Args{
+			"n": schedulebackoff.EmptyAnswerCap, "resume": resume.In(e.Location(context.Background())).Format("2006-01-02 15:04")})
 		if got.EmptyAnswerFails != schedulebackoff.EmptyAnswerCap || got.LastError != paused {
 			t.Fatalf("at the cap: fails %d, last error %q; want %d and %q", got.EmptyAnswerFails, got.LastError, schedulebackoff.EmptyAnswerCap, paused)
 		}
 		pushes := e.pushList()[pushesBefore:]
 		if len(pushes) != 1 || !strings.Contains(pushes[0].Body, paused) {
-			t.Fatalf("notices at the cap = %+v, want one saying it paused", pushes)
+			t.Fatalf("notices at the cap = %+v, want one saying when it resumes", pushes)
 		}
-		// Long past any backoff, ticks still do not run it; the view shows no next run.
-		later := time.Now().Add(48 * time.Hour)
-		c.RunDue(context.Background(), later)
+
+		// Before the cooldown ends, ticks still do not run it and the view points at the resume deadline.
+		before := resume.Add(-time.Minute)
+		c.RunDue(context.Background(), before)
 		synctest.Wait()
 		if times, _ := e.sendRecords(); len(times) != 1 {
-			t.Fatalf("a tick dispatched the capped task (%d sends)", len(times))
+			t.Fatalf("a tick dispatched the task during its cooldown (%d sends)", len(times))
 		}
-		if next := c.NextDue(context.Background(), later); !next.IsZero() {
-			t.Fatalf("next due %v for a capped task, want none", next)
+		got = c.testTask()
+		if got.EmptyAnswerFails != schedulebackoff.EmptyAnswerCap {
+			t.Fatalf("a cooldown tick changed the streak to %d", got.EmptyAnswerFails)
 		}
-		// Control: once the owner changes what it runs, the same tick dispatches it.
-		releaseByPromptEdit(c)
-		c.RunDue(context.Background(), later)
+		if next := c.NextDue(context.Background(), before); !next.Equal(resume) {
+			t.Fatalf("next due %v during the cooldown, want %v", next, resume)
+		}
+		if next := got.nextAfterEmptyHold(got.Next(before, time.UTC), before, got.emptyInput(noOwnModel)); !next.Equal(resume) {
+			t.Fatalf("the view would show next run %v during the cooldown, want %v", next, resume)
+		}
+
+		// At the deadline the next scheduled run proceeds and starts a fresh empty-answer streak.
+		c.RunDue(context.Background(), resume)
 		synctest.Wait()
 		if times, _ := e.sendRecords(); len(times) != 2 {
-			t.Fatalf("the edited task was not dispatched (%d sends)", len(times))
+			t.Fatalf("the task was not dispatched after its cooldown (%d sends)", len(times))
 		}
-		// TasksView shows the same next run (none) through nextAfterEmptyHold.
-		if next := got.nextAfterEmptyHold(got.Next(later, time.UTC), later, got.emptyInput(noOwnModel)); !next.IsZero() {
-			t.Fatalf("the view would show a next run %v for the capped task", next)
+		got = c.testTask()
+		if got.EmptyAnswerFails != 0 || !got.EmptyAnswerUntil.IsZero() || got.EmptyAnswerInput != "" {
+			t.Fatalf("cooldown left the old streak: (%d, %v, %q)", got.EmptyAnswerFails, got.EmptyAnswerUntil, got.EmptyAnswerInput)
 		}
 		cancel()
 		synctest.Wait()
@@ -244,7 +247,7 @@ func TestEmptyAnswerStreakSurvivesReload(t *testing.T) {
 		now := time.Now().UTC()
 		task := emptyTestTask(now)
 		task.At = now.Add(-time.Minute) // due
-		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now.Add(-time.Hour), task.emptyInput(noOwnModel)
+		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now.Add(time.Hour), task.emptyInput(noOwnModel)
 		c, e := newEmptyAnswerHarness(t, runCtx, task)
 		c.sched.Mu.Lock()
 		if err := c.SaveLocked(&c.sched, []Task{task}); err != nil {
@@ -274,29 +277,31 @@ func TestEmptyAnswerStreakSurvivesReload(t *testing.T) {
 		if times, _ := e.sendRecords(); len(times) != 0 {
 			t.Fatalf("the reloaded capped task was dispatched (%d sends)", len(times))
 		}
-		// Control: once the owner changes what it runs, the same tick dispatches it.
-		releaseByPromptEdit(again)
-		again.RunDue(context.Background(), now)
+		// The same persisted deadline releases the reloaded task and starts a fresh streak after the cooldown.
+		again.RunDue(context.Background(), now.Add(2*time.Hour))
 		synctest.Wait()
 		if times, _ := e.sendRecords(); len(times) != 1 {
-			t.Fatalf("the edited task was not dispatched (%d sends)", len(times))
+			t.Fatalf("the reloaded task was not dispatched after its cooldown (%d sends)", len(times))
+		}
+		if got := again.testTask(); got.EmptyAnswerFails != 0 || !got.EmptyAnswerUntil.IsZero() || got.EmptyAnswerInput != "" {
+			t.Fatalf("the reloaded cooldown left the old streak: (%d, %v, %q)", got.EmptyAnswerFails, got.EmptyAnswerUntil, got.EmptyAnswerInput)
 		}
 		cancel()
 		synctest.Wait()
 	})
 }
 
-func TestEmptyAnswerStreakClearsOnlyOnOwnerAction(t *testing.T) {
+func TestEmptyAnswerStreakClearsOnOwnerAction(t *testing.T) {
 	now := time.Now().UTC()
 	capped := emptyTestTask(now)
-	capped.EmptyAnswerFails, capped.EmptyAnswerUntil, capped.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now, capped.emptyInput(noOwnModel)
+	capped.EmptyAnswerFails, capped.EmptyAnswerUntil, capped.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now.Add(time.Hour), capped.emptyInput(noOwnModel)
 
 	// Bookkeeping a run or a tick changes (its time, its status, its own conversation) keeps the task held.
 	ticked := capped
 	ticked.Started(now.Add(time.Hour))
 	ticked.ended(RunSkipped, "x", now.Add(time.Hour))
 	ticked.RunSessionID, ticked.At, ticked.Title = "chat-2", now.Add(2*time.Hour), "Renamed"
-	if held, _ := ticked.emptyHold(now.Add(time.Hour), ticked.emptyInput(noOwnModel)); !held {
+	if held, _ := ticked.emptyHold(now.Add(time.Minute), ticked.emptyInput(noOwnModel)); !held {
 		t.Fatal("run bookkeeping or a rename released the capped task")
 	}
 	// A meaningful change of what it runs releases it.
@@ -328,7 +333,7 @@ func TestRunNowClearsTheEmptyAnswerStreak(t *testing.T) {
 		defer cancel()
 		now := time.Now().UTC()
 		task := emptyTestTask(now)
-		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now, task.emptyInput(noOwnModel)
+		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now.Add(time.Hour), task.emptyInput(noOwnModel)
 		c, e := newEmptyAnswerHarness(t, runCtx, task)
 		e.reply.Store("All good")
 		if _, err := c.RunTaskNow(context.Background(), task.ID, now); err != nil {
@@ -370,7 +375,7 @@ func TestEmptyAnswerCapReleasedByTheTaskOwnModel(t *testing.T) {
 		saveOwn(own)
 		// Capped while it ran with that binding: the fingerprint the record path keeps (emptyInputOf).
 		c.sched.Mu.Lock()
-		c.sched.Tasks[0].EmptyAnswerFails, c.sched.Tasks[0].EmptyAnswerUntil = schedulebackoff.EmptyAnswerCap, now
+		c.sched.Tasks[0].EmptyAnswerFails, c.sched.Tasks[0].EmptyAnswerUntil = schedulebackoff.EmptyAnswerCap, now.Add(time.Hour)
 		c.sched.Tasks[0].EmptyAnswerInput = c.emptyInputOf(ctx, c.sched.Tasks[0])
 		c.sched.Mu.Unlock()
 		e.base.SetSessions("mac", proto.Session{MachineID: "mac", SessionID: "chat-1", Assistant: true,
@@ -389,8 +394,8 @@ func TestEmptyAnswerCapReleasedByTheTaskOwnModel(t *testing.T) {
 		if times, _ := e.sendRecords(); len(times) != 0 {
 			t.Fatalf("a main chat model change released the capped task (%d sends)", len(times))
 		}
-		if next := c.NextDue(ctx, now); !next.IsZero() {
-			t.Fatalf("next due %v for the capped task, want none", next)
+		if next := c.NextDue(ctx, now); !next.Equal(now.Add(time.Hour)) {
+			t.Fatalf("next due %v during the empty-answer cooldown, want %v", next, now.Add(time.Hour))
 		}
 		// A change of only the task's own launcher, model or effort, as the task editor and SetTaskModel write it,
 		// releases it; the stored Task is untouched.

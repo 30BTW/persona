@@ -134,7 +134,12 @@ func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks)
 			continue
 		} // deterministic config/auth backoff; manual Run-now bypasses
 		if capped, backoff := checks.backoff(*t); capped || backoff {
-			continue // repeated empty answers (#26235): backing off, or stopped until the owner acts; Run now bypasses
+			continue // repeated empty answers (#26235): backing off or cooling down; Run now bypasses
+		}
+		if t.EmptyAnswerFails >= schedulebackoff.EmptyAnswerCap {
+			// The cooldown expired (or the owner changed the input): admit a fresh streak, even if its cadence is not due yet.
+			t.resetEmpty()
+			changed = true
 		}
 		switch t.Repeat {
 		case RepeatDaily, RepeatCron:
