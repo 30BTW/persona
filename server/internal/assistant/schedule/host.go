@@ -82,9 +82,9 @@ type Host interface {
 	IsStopping() bool
 	// KeepNoticeLater is Service.keepNoticeLater (2 uses).
 	KeepNoticeLater(to string, src string, title string, text string) (int, bool)
-	// KeepTrainingChat is Tell Health's KeepTrainingChat (assistant/healthtell).
+	// KeepTrainingChat links a newly started conversation to the workout's local start day.
 	KeepTrainingChat(ctx context.Context, day string, ref assistantwire.SessionRef, replace bool)
-	// KeepWorkoutReceipt is the workout uploads' KeepReceipt (assistant/workouts) (2 uses).
+	// KeepWorkoutReceipt must succeed before deletion or pruning can remove the upload's deduplication key.
 	KeepWorkoutReceipt(ctx context.Context, t Task) error
 	// KnownMain is Service.knownMain (4 uses).
 	KnownMain(ctx context.Context) (string, bool)
@@ -123,6 +123,9 @@ type Host interface {
 	OwnerHold(now time.Time) func(Task, time.Time) time.Duration
 	// PrepareSpace is Service.prepareSpace (3 uses).
 	PrepareSpace(ctx context.Context, machine string, space string) (string, error)
+	// PrepareWorkoutRun assembles the report and selects the training chat for its local start day.
+	// Without a fresh report it returns the original task and an empty day.
+	PrepareWorkoutRun(ctx context.Context, t Task) (Task, string)
 	// PublishSessions is Service.publishSessions (1 uses).
 	PublishSessions(machine string)
 	// QuietRow is Service.quietRow (1 uses).
@@ -170,8 +173,6 @@ type Host interface {
 	TaskOwnOrigin(ctx context.Context, t Task) bool
 	// TitleFixed names a new scheduled conversation after its task.
 	TitleFixed(machine, id string, started time.Time, topic string)
-	// TrainingChat is Tell Health's TrainingChat (assistant/healthtell).
-	TrainingChat(ctx context.Context, day string) (assistantwire.SessionRef, bool)
 	// TransientTriageOn is Service.transientTriageOn (1 uses).
 	TransientTriageOn(ctx context.Context) bool
 	// UserOpened is Service.userOpened (1 uses).
@@ -186,8 +187,6 @@ type Host interface {
 	WaitPreparedCard(ctx context.Context, ix proto.Interaction, op approval.Operation) (approval.Outcome, error)
 	// WorkEntry is Service.workEntry (2 uses).
 	WorkEntry(k [2]string) (db.SessionWork, bool)
-	// WorkoutPromptNow is the workout uploads' PromptNow (assistant/workouts) (1 uses).
-	WorkoutPromptNow(ctx context.Context, t Task) (Task, string)
 	// The root's rules and shared constants the schedule asks for (schedule.map's c.host ident lines).
 	// AgentState is the state a session row shows (fleet.go).
 	AgentState(sess proto.Session, seenAt time.Time) string

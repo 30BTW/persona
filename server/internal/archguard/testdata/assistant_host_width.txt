@@ -13,7 +13,7 @@
 #
 # python3 scripts/ci/lower_baselines.py --only assistant-host-width lowers the numbers and drops the line of an
 # interface that is gone. Nothing raises them, and nothing but a reviewed change adds a line.
-schedule              86   # embeds platform.Base, platform.Routes, platform.SessionLookup, platform.Request
+schedule              85   # embeds platform.Base, platform.Routes, platform.SessionLookup, platform.Request
 models                59   # embeds platform.Base, platform.Routes, platform.SessionLookup, platform.Request
 views                 52   # embeds platform.Base, platform.Routes, platform.SessionLookup
 knowledge             30   # embeds platform.Base

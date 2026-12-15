@@ -23,10 +23,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The schedule's side of the root package (#23799): what the scheduler reads of the rest of the assistant, as
-// methods whose words the schedule can name on its own. Each is a read of a book the root keeps (the fleet's cards,
-// the manager's questions, the settings, the pages, the plan tasks' trust, the sends a person made) or a write the root
-// does for it (a notice kept for a supervisor, a push recorded in the notification log).
+// The scheduler reaches the rest of the assistant through its Host (#23799). The root pairs data from sibling
+// components, such as a workout report and the Health conversation for the day the workout started.
 
 // schedule is the Service's schedule component (internal/assistant/schedule). A Service gets it at its first use, a
 // Service a test builds as a literal too, with the empty books the Service's own fields had before the move (#23799).
@@ -216,6 +214,16 @@ func (h scheduleHost) PrepareSpace(ctx context.Context, machine string, space st
 	return h.s.prepareSpace(ctx, machine, space)
 }
 
+func (h scheduleHost) PrepareWorkoutRun(ctx context.Context, t schedule.Task) (schedule.Task, string) {
+	t, day := h.s.workouts().PromptNow(ctx, t)
+	if day != "" {
+		if ref, ok := h.s.healthTell().TrainingChat(ctx, day); ok {
+			t.MachineID, t.SessionID = ref.MachineID, ref.SessionID
+		}
+	}
+	return t, day
+}
+
 func (h scheduleHost) PublishSessions(machine string) { h.s.publishSessions(machine) }
 
 func (h scheduleHost) QuietRow(c proto.Session) func(proto.Session) bool { return h.s.quietRow(c) }
@@ -326,10 +334,6 @@ func (h scheduleHost) TitleFixed(machine, id string, started time.Time, topic st
 	h.s.titleFixed(machine, id, started, titleTask, topic)
 }
 
-func (h scheduleHost) TrainingChat(ctx context.Context, day string) (SessionRef, bool) {
-	return h.s.healthTell().TrainingChat(ctx, day)
-}
-
 func (h scheduleHost) TransientTriageOn(ctx context.Context) bool { return h.s.transientTriageOn(ctx) }
 
 func (h scheduleHost) UserOpened(ctx context.Context, id string) bool { return h.s.userOpened(ctx, id) }
@@ -351,10 +355,6 @@ func (h scheduleHost) WaitPreparedCard(ctx context.Context, ix proto.Interaction
 }
 
 func (h scheduleHost) WorkEntry(k [2]string) (db.SessionWork, bool) { return h.s.workEntry(k) }
-
-func (h scheduleHost) WorkoutPromptNow(ctx context.Context, t schedule.Task) (schedule.Task, string) {
-	return h.s.workouts().PromptNow(ctx, t)
-}
 
 // The root's rules and shared constants the schedule asks for (schedule.map's c.host ident lines).
 func (scheduleHost) AgentState(sess proto.Session, seenAt time.Time) string {

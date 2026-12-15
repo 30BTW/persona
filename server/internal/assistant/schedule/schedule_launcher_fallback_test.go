@@ -85,9 +85,6 @@ func (h *fallbackHost) MissingAssistantMachine(context.Context) error {
 }
 func (h *fallbackHost) TaskOwnOrigin(context.Context, Task) bool     { return true }
 func (h *fallbackHost) TitleFixed(string, string, time.Time, string) {}
-func (h *fallbackHost) TrainingChat(context.Context, string) (assistantwire.SessionRef, bool) {
-	return assistantwire.SessionRef{}, false
-}
 
 func (h *fallbackHost) StartTaskConversation(_ context.Context, _ Task, _ string, ex TaskExecution, _ string) (proto.Session, error) {
 	h.fmu.Lock()

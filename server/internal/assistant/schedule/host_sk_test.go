@@ -92,11 +92,10 @@ func (hostSK) RetargetFormerMainTask(_ context.Context, t *Task, _ *ScheduleRun)
 	}
 }
 
-// WorkoutPromptNow is the workout uploads' PromptNow (assistant/workouts) for a task that is no workout's: its own
-// prompt, no date. A workout's task panics.
-func (hostSK) WorkoutPromptNow(_ context.Context, t Task) (Task, string) {
+// PrepareWorkoutRun leaves ordinary tasks alone. This host has no workout reports or training chats.
+func (hostSK) PrepareWorkoutRun(_ context.Context, t Task) (Task, string) {
 	if t.WorkoutID != "" {
-		panic("hostSK: no answer for the workout of task " + t.ID + " (the workouts' PromptNow)")
+		panic("hostSK: no answer for the workout of task " + t.ID)
 	}
 	return t, ""
 }

@@ -178,12 +178,7 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 		t.kbDir = knowledgeDir // the hint names where the knowledge base is, not the default
 	}
 	t.WakeText = c.TaskWakeText(ctx, t) // what answered in the chat it waited on (schedule_wake_on.go)
-	t, trainingDay := c.host.WorkoutPromptNow(ctx, t)
-	if trainingDay != "" {
-		if ref, ok := c.host.TrainingChat(ctx, trainingDay); ok {
-			t.MachineID, t.SessionID = ref.MachineID, ref.SessionID
-		}
-	}
+	t, trainingDay := c.host.PrepareWorkoutRun(ctx, t)
 	// Allocate before delivery so even identical consecutive prompts can be distinguished.
 	run.ID = "run_" + randomHex(12)
 	t.promptRunID = run.ID
