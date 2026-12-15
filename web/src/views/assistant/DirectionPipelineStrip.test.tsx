@@ -94,3 +94,28 @@ it("names a stopped card's task status instead of Running", () => {
   expect(other?.getAttribute("data-direction-pipeline-stopped")).toBeNull();
   expect(other?.textContent).toContain("运行中");
 });
+
+it("shows compact verify seat pills on a parallel verification stage", () => {
+  const parallel: Todo = {
+    ...todo("t1", "dir_a", "running"),
+    role_pipeline: {
+      state: "running", current: 1, total: 2, rework_rounds: 0, max_rework_rounds: 2, updated_at: "2026-12-14T01:00:00Z",
+      stages: [
+        { id: rolePipelineStageID("a"), kind: "implement", role: collaborationRoleSlug("@dev"), done: true },
+        { id: rolePipelineStageID("b"), kind: "review", role: collaborationRoleSlug("@review"), current: true, verify_seats: [
+          { role: collaborationRoleSlug("@review"), state: "passed" },
+          { role: collaborationRoleSlug("@qa"), state: "running" },
+        ] },
+      ],
+    },
+  };
+  Object.assign(getState(), {
+    assistant: { manager: "assistant", collaboration_roles: true, conversations: [] },
+    todos: [parallel],
+  });
+  act(() => root.render(<DirectionPipelineStrip sid="dir_a" name="Release" manager="assistant" />));
+  const pills = [...host.querySelectorAll("[data-verify-seat]")];
+  expect(pills.map((p) => p.getAttribute("data-verify-seat-state"))).toEqual(["passed", "running"]);
+  expect(host.querySelector("[data-direction-pipeline-seats]")?.textContent).toContain("@qa");
+  expect(host.querySelector("[data-direction-pipeline-collapse]")).not.toBeNull();
+});

@@ -109,3 +109,20 @@ it("marks the current stage stopped and names the task's status when its Agent w
   expect(host.querySelector('[data-mini-stage="0"]')?.textContent).toContain("●");
   expect(api).not.toHaveBeenCalled();
 });
+
+it("draws compact verify seat pills from the summary projection", () => {
+  Object.assign(getState(), { assistant: { manager: "assistant", collaboration_roles: true, conversations: [] } });
+  const parallel = summary({ state: "running", rework_rounds: 0, last_finding: undefined, stages: [
+    { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev"), done: true },
+    { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review"), current: true, verify_seats: [
+      { role: collaborationRoleSlug("@review"), state: "running" },
+      { role: collaborationRoleSlug("@qa"), state: "passed" },
+      { role: collaborationRoleSlug("@sec"), state: "failed" },
+    ] },
+  ] });
+  act(() => root.render(<RolePipelineMiniRail todo={todo(parallel)} />));
+  const pills = [...host.querySelectorAll("[data-verify-seat]")];
+  expect(pills.map((p) => p.getAttribute("data-verify-seat-state"))).toEqual(["running", "passed", "failed"]);
+  expect(host.querySelector("[data-role-pipeline-mini-seats]")?.textContent).toContain("@review");
+  expect(api).not.toHaveBeenCalled();
+});

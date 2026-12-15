@@ -13,6 +13,19 @@ export interface RoleStageContract {
   summary?: boolean;
 }
 
+export type RolePipelineSeatState = "pending" | "running" | "passed" | "changes" | "failed";
+
+export interface RolePipelineVerifySeat {
+  role: string;
+  state: RolePipelineSeatState;
+  session_id?: string;
+  machine_id?: string;
+  head?: string;
+  summary?: string;
+  findings?: string[];
+  started_at?: string;
+}
+
 export interface RolePipelineStage {
   id: string;
   kind: RoleStageKind;
@@ -24,6 +37,10 @@ export interface RolePipelineStage {
   readonly?: boolean;
   prompt?: string;
   contract: RoleStageContract;
+  /** Optional read-only parallel verification seats (2-4 unique @roles) on a review or verify stage. */
+  parallel_roles?: string[];
+  /** Persisted per-seat state while the stage runs its verification group. */
+  verify_seats?: RolePipelineVerifySeat[];
 }
 
 export interface RolePipelineAttempt {

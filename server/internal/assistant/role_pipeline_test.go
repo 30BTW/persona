@@ -625,7 +625,7 @@ func TestRoleStageHandoffStartsNewRuntimeAndReleasesPrevious(t *testing.T) {
 		return ok && linked && agent.SessionID != "s0"
 	})
 	cur, _ := s.todoNow(todo.ID)
-	next, ok := stageSessionFor(mustRolePipeline(t, s, todo.ID), 1)
+	next, ok := rolepipeline.StageSessionFor(mustRolePipeline(t, s, todo.ID), 1)
 	if !ok || next.Agent != "codex" || next.SessionID == "" || next.SessionID == "s0" {
 		t.Fatalf("stage 1 session = %+v (found %v)", next, ok)
 	}
@@ -794,7 +794,7 @@ func TestRolePipelineReportSuppressesIntermediateDoneAndWakesOnlyOnFinalPass(t *
 	roleReportFixture(t, s, "todo_report")
 	todo := todoNow(s, "todo_report")
 
-	out := s.rolePipelineReport(t.Context(), todo, upReportDone, "", "findings.md", "", "found the retry loop", nil, nil, time.Now())
+	out := s.rolePipelineReport(t.Context(), todo, "", "", upReportDone, "", "findings.md", "", "found the retry loop", nil, nil, time.Now())
 	if !out.Handled || out.Refused || out.WaitReview || !out.Intermediate {
 		t.Fatalf("intermediate outcome = %+v", out)
 	}
@@ -809,7 +809,7 @@ func TestRolePipelineReportSuppressesIntermediateDoneAndWakesOnlyOnFinalPass(t *
 	}
 
 	head := strings.Repeat("a", 40)
-	out = s.rolePipelineReport(t.Context(), todoNow(s, todo.ID), upReportDone, head, "", assistantwire.RoleVerdictPass, "passed", nil, nil, time.Now())
+	out = s.rolePipelineReport(t.Context(), todoNow(s, todo.ID), "", "", upReportDone, head, "", assistantwire.RoleVerdictPass, "passed", nil, nil, time.Now())
 	if !out.Handled || !out.WaitReview || out.Intermediate {
 		t.Fatalf("final outcome = %+v", out)
 	}
@@ -832,7 +832,7 @@ func TestRolePipelineReportRefusesAContractMissWithoutWakingOrClosing(t *testing
 	roleReportFixture(t, s, "todo_refuse")
 	todo := todoNow(s, "todo_refuse")
 
-	out := s.rolePipelineReport(t.Context(), todo, upReportDone, "", "", "", "done", nil, nil, time.Now())
+	out := s.rolePipelineReport(t.Context(), todo, "", "", upReportDone, "", "", "", "done", nil, nil, time.Now())
 	if !out.Handled || !out.Refused || out.WaitReview {
 		t.Fatalf("contract miss outcome = %+v", out)
 	}
@@ -1076,7 +1076,7 @@ func TestRoleHotSwapStartsANewAgentWhenTheRuntimeChanges(t *testing.T) {
 	})
 	cur, _ := s.todoNow(todo.ID)
 	agent, _ := rolePipelineAgent(cur)
-	ss, ok := stageSessionFor(mustRolePipeline(t, s, todo.ID), 0)
+	ss, ok := rolepipeline.StageSessionFor(mustRolePipeline(t, s, todo.ID), 0)
 	if !ok || string(ss.SessionID) != agent.SessionID || ss.Agent != "codex" || !ss.ReadOnly {
 		t.Fatalf("hot-swapped stage session = %+v (active %+v)", ss, agent)
 	}
@@ -1134,7 +1134,7 @@ func TestRolePipelineBlockedReceiptNeedsTheUserWithoutAFalseReview(t *testing.T)
 	s := newServiceOn(t, f, newPipelineTestStore())
 	enablePipeline(t, s, nil)
 	roleReportFixture(t, s, "todo_blocked")
-	out := s.rolePipelineReport(t.Context(), todoNow(s, "todo_blocked"), upReportBlocked, "", "", "", "the checkout is gone", nil, nil, time.Now())
+	out := s.rolePipelineReport(t.Context(), todoNow(s, "todo_blocked"), "", "", upReportBlocked, "", "", "", "the checkout is gone", nil, nil, time.Now())
 	if !out.Handled || !out.NeedsUser || out.WaitReview || out.Intermediate {
 		t.Fatalf("blocked outcome = %+v", out)
 	}
@@ -1238,7 +1238,7 @@ func TestRolePipelineCrossRuntimeReworkReusesTheExistingWorktree(t *testing.T) {
 	if got := sentToAgent(f); len(got) != sentBefore {
 		t.Fatalf("rework messaged the old review Agent instead of starting: %v", got)
 	}
-	next, ok := stageSessionFor(mustRolePipeline(t, s, todo.ID), 1)
+	next, ok := rolepipeline.StageSessionFor(mustRolePipeline(t, s, todo.ID), 1)
 	active, _ := rolePipelineAgent(todoNow(s, todo.ID))
 	if !ok || string(next.SessionID) != active.SessionID || !next.Worktree || next.Cwd != "/wt/app" {
 		t.Fatalf("rework Stage 1 session = %+v (active %+v)", next, active)
@@ -1298,7 +1298,7 @@ func TestRolePipelineCrossRuntimeReworkToStageZeroStartsTheAgent(t *testing.T) {
 	if len(starts) != 1 || starts[0]["launcher"] != "isoline-claude" || starts[0]["cwd"] != "/wt/app" {
 		t.Fatalf("Stage 0 start = %+v", starts)
 	}
-	next, ok := stageSessionFor(mustRolePipeline(t, s, todo.ID), 0)
+	next, ok := rolepipeline.StageSessionFor(mustRolePipeline(t, s, todo.ID), 0)
 	active, _ := rolePipelineAgent(todoNow(s, todo.ID))
 	if !ok || string(next.SessionID) != active.SessionID || next.Agent != "claude" {
 		t.Fatalf("Stage 0 session = %+v (active %+v)", next, active)
@@ -1339,7 +1339,7 @@ func TestRoleHotSwapWithoutStageSessionsStartsTheNewRuntime(t *testing.T) {
 	if len(f.worktrees) < 2 {
 		t.Fatalf("hot-swap did not create the stage worktree: %+v", f.worktrees)
 	}
-	next, ok := stageSessionFor(mustRolePipeline(t, s, todo.ID), 0)
+	next, ok := rolepipeline.StageSessionFor(mustRolePipeline(t, s, todo.ID), 0)
 	if !ok || next.Agent != "codex" || next.SessionID == "s0" || !next.Worktree {
 		t.Fatalf("hot-swapped stage session = %+v", next)
 	}
@@ -1403,7 +1403,7 @@ func TestRolePipelineReportToolDoesNotInterceptWhileOff(t *testing.T) {
 	s.bindTestRoleStage(t.Context(), todo.ID, 0, "box", "s1", "claude", "", "/code/app", false, false, time.Now())
 	off := false
 	setSettings(t, s, func(v *Settings) { v.CollaborationRoles = &off })
-	if out := s.rolePipelineReport(t.Context(), todoNow(s, todo.ID), upReportDone, "", "", "", "done", nil, nil, time.Now()); out.Handled {
+	if out := s.rolePipelineReport(t.Context(), todoNow(s, todo.ID), "", "", upReportDone, "", "", "", "done", nil, nil, time.Now()); out.Handled {
 		t.Fatalf("rolePipelineReport intercepted while off: %+v", out)
 	}
 	out, err := s.reportToSupervisor(t.Context(), "box", "s1", json.RawMessage(`{"kind":"done","text":"plain report"}`), time.Now())

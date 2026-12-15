@@ -12,6 +12,7 @@ import { cx, Menu, toast, useMenu } from "../../ui/atoms";
 import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 import { useStoppedStages } from "./role-pipeline-status";
+import { VerifySeatPills } from "./role-pipeline-seats";
 
 const ACTIVE: readonly string[] = ["running", "rework", "pending_review"];
 
@@ -122,6 +123,12 @@ export default function DirectionPipelineStrip({ sid, name, manager }: { sid: st
                   })}
                   {more > 0 && <span className="shrink-0 text-ink-3">· +{more}</span>}
                 </div>
+                {rp.stages.map((stage, i) => (stage.verify_seats?.length ?? 0) > 1 ? (
+                  <div key={`seats-${stage.id}-${i}`} data-direction-pipeline-seats={i} className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
+                    <span className="shrink-0 text-ink-3">{t("role-pipeline.parallel_label")}</span>
+                    <VerifySeatPills seats={stage.verify_seats!} />
+                  </div>
+                ) : null)}
               </div>
             );
           })}

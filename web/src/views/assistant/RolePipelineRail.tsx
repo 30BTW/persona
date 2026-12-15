@@ -14,6 +14,7 @@ import { Button, Loading, Menu, useMenu, toast } from "../../ui/atoms";
 import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 import { useStoppedStage } from "./role-pipeline-status";
+import { VerifySeatPills } from "./role-pipeline-seats";
 
 
 function contractLabels(stage: RolePipelineStage): string[] {
@@ -211,6 +212,13 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
         <DisclosureButton kind="details" open={details} onToggle={() => setDetails((v) => !v)}
           data-role-pipeline-details-toggle className="shrink-0" />
       </div>
+      {pipeline.stages.map((stage, i) => (stage.verify_seats?.length ?? 0) > 1 ? (
+        <div key={`seats-${stage.id}-${i}`} data-role-pipeline-seats={i}
+          className="flex min-w-0 flex-wrap items-center gap-1 px-3 pb-1.5 text-xs sm:px-4">
+          <span className="shrink-0 text-ink-3">{t("role-pipeline.parallel_label")}</span>
+          <VerifySeatPills seats={stage.verify_seats!} />
+        </div>
+      ) : null)}
       {swap.anchor && (
         <Menu anchor={swap.anchor} onClose={swap.close} width={260} items={roles.map((r) => ({
           key: r.role,

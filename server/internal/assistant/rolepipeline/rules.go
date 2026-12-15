@@ -51,6 +51,14 @@ func Normalize(todoID string, title string, in assistantwire.RolePipelineStartRe
 	stages := make([]assistantwire.RolePipelineStage, 0, len(in.Stages))
 	for i, st := range in.Stages {
 		pos := i + 1
+		parallelRoles, err := NormalizeParallel(st.ParallelRoles)
+		if err != nil {
+			return nil, fmt.Errorf("stage %d: %w", pos, err)
+		}
+		st.ParallelRoles = parallelRoles
+		if len(st.ParallelRoles) > 0 && strings.TrimSpace(string(st.Role)) == "" {
+			st.Role = st.ParallelRoles[0]
+		}
 		st.Role = assistantwire.CollaborationRoleSlug(strings.ToLower(strings.TrimSpace(string(st.Role))))
 		if !ValidRoleSlug(string(st.Role)) {
 			return nil, fmt.Errorf("%w: stage %d needs a role such as @dev", ErrInvalid, pos)
@@ -73,6 +81,21 @@ func Normalize(todoID string, title string, in assistantwire.RolePipelineStartRe
 			return nil, fmt.Errorf("%w: stage %d kind must be investigate, design, implement, verify, review or custom", ErrInvalid, pos)
 		}
 		st.Kind = assistantwire.RolePipelineStageKind(kind)
+		parallel := len(st.ParallelRoles) > 0
+		if parallel {
+			for _, slug := range st.ParallelRoles {
+				if _, known := Find(roles, string(slug)); !known {
+					return nil, fmt.Errorf("%w: stage %d parallel role %s is not in the configured collaboration roles", ErrInvalid, pos, slug)
+				}
+			}
+			if kind != assistantwire.RoleStageReview && kind != assistantwire.RoleStageVerify {
+				return nil, fmt.Errorf("%w: stage %d parallel_roles is only allowed on a review or verify stage", ErrInvalid, pos)
+			}
+			if st.Worktree {
+				return nil, fmt.Errorf("%w: stage %d parallel verification is read-only and cannot use a worktree", ErrInvalid, pos)
+			}
+			st.ReadOnly, st.Worktree = true, false
+		}
 		if role.ReadOnly {
 			if st.Worktree || kind == assistantwire.RoleStageImplement {
 				return nil, fmt.Errorf("%w: stage %d role %s is read-only and cannot write in a worktree", ErrInvalid, pos, st.Role)
@@ -104,6 +127,12 @@ func Normalize(todoID string, title string, in assistantwire.RolePipelineStartRe
 				st.Contract = ContractForKind(kind)
 			}
 		}
+		if parallel {
+			st.Contract.Commit, st.Contract.Verdict = true, true
+			st.VerifySeats = InitialSeats(st.ParallelRoles)
+		} else {
+			st.VerifySeats = nil
+		}
 		if st.Launcher == "" {
 			st.Launcher = role.Launcher
 		}
@@ -114,6 +143,21 @@ func Normalize(todoID string, title string, in assistantwire.RolePipelineStartRe
 			st.Model = role.Model
 		}
 		stages = append(stages, st)
+	}
+	for i, st := range stages {
+		if len(st.ParallelRoles) == 0 {
+			continue
+		}
+		produced := false
+		for j := 0; j < i; j++ {
+			if stages[j].Contract.Commit && !stages[j].Contract.Verdict {
+				produced = true
+				break
+			}
+		}
+		if !produced {
+			return nil, fmt.Errorf("%w: stage %d parallel_roles needs an earlier commit-producing stage", ErrInvalid, i+1)
+		}
 	}
 	rounds := maxRework
 	if in.MaxReworkRounds != nil {
@@ -141,6 +185,9 @@ func Decide(p *assistantwire.RolePipeline, in assistantwire.RolePipelineReceipt,
 	}
 	if in.Kind != assistantwire.RoleReceiptDone && in.Kind != assistantwire.RoleReceiptBlocked {
 		return decision, fmt.Errorf("%w: kind must be done or blocked", ErrInvalid)
+	}
+	if len(p.Stages[p.Current].ParallelRoles) > 0 {
+		return decideParallel(p, &p.Stages[p.Current], in, now)
 	}
 	stage := p.Stages[p.Current]
 	in.Head = strings.ToLower(strings.TrimSpace(in.Head))
@@ -239,6 +286,7 @@ func Decide(p *assistantwire.RolePipeline, in assistantwire.RolePipelineReceipt,
 	}
 	p.Current++
 	p.State = assistantwire.RolePipelineRunning
+	EnterParallelStage(p, p.Current)
 	decision.NextStage, decision.State = p.Current, p.State
 	return decision, nil
 }
