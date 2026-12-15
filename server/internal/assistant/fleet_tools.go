@@ -529,6 +529,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		return proto.TextResult("unknown tool "+name, true)
 	case strings.HasPrefix(name, "phone_"):
 		if s.phoneKept.recognizes(name) {
+			s.live.phone.Note(machine, session, time.Now())
 			tooltelemetry.RecognizeTool(ctx, name)
 		}
 		var phoneNotifyTitle, phoneNotifyBody, phoneNotifySpace string

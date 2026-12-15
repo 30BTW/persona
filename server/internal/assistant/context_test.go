@@ -67,7 +67,7 @@ func TestSnapshotTaskListHintUsesGraduatedKernel(t *testing.T) {
 		t.Errorf("cached snapshot list hints:\n%s", got)
 	}
 	cleared := s.directionClearSnapshot(ctx, "server", "owner")
-	if !strings.Contains(cleared, "- 开放任务：共 1 件（完整列表用 task_list）\n") {
+	if strings.Contains(cleared, "- 开放任务：共") || !strings.Contains(cleared, "task_list") {
 		t.Errorf("first snapshot after direction clear:\n%s", cleared)
 	}
 }

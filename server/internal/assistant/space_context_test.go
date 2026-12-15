@@ -54,7 +54,7 @@ func TestContextOfATrackConversationIsItsOwn(t *testing.T) {
 	if got := text("m1"); !strings.HasPrefix(got, "**这是主对话**") || !strings.Contains(got, "- Agents：") {
 		t.Errorf("the main conversation lost its snapshot:\n%s", got)
 	}
-	if got := text("side"); !strings.Contains(got, "- Agents：") || strings.Contains(got, "空间的对话") {
+	if got := text("side"); strings.Contains(got, "- Agents：") || !strings.Contains(got, "- 在线的电脑：") || strings.Contains(got, "空间的对话") {
 		t.Errorf("a side conversation of the main space lost its snapshot:\n%s", got)
 	}
 }
@@ -62,7 +62,7 @@ func TestContextOfATrackConversationIsItsOwn(t *testing.T) {
 func assertSpaceContextOutput(t *testing.T, label, space, got string) {
 	t.Helper()
 	if space == "" {
-		if !strings.Contains(got, "- Agents：") || strings.Contains(got, "空间的对话") {
+		if !strings.Contains(got, "- 在线的电脑：") || strings.Contains(got, "空间的对话") {
 			t.Fatalf("%s: expected main snapshot, got:\n%s", label, got)
 		}
 		return

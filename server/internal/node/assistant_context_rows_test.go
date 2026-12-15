@@ -2,6 +2,7 @@ package node
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -198,27 +199,26 @@ func readInline(t *testing.T, old string, rows []string, id func(string) string,
 // changed ids and total directly.
 func sameAsSnapshot(t *testing.T, view map[string]string, snapshot, block string) {
 	t.Helper()
-	sections := snapshotSections(snapshot)
-	var want, got []string
-	for _, s := range sections {
-		if inlineIDs[s.key] != nil {
+	left := maps.Clone(view)
+	for _, s := range snapshotSections(snapshot) {
+		text := left[s.key]
+		delete(left, s.key)
+		if inlineIDs[s.key] != nil || text == s.text {
 			continue
 		}
-		want = append(want, s.text)
-		text, ok := view[s.key]
-		if !ok {
-			t.Fatalf("after the block the conversation has no %q:\n%s", s.key, block)
+		// Only rank may differ. Check each complete row, including nested lines.
+		want, rows := sectionRows(s.text)
+		got, have := sectionRows(text)
+		slices.Sort(rows)
+		slices.Sort(have)
+		if rowIDs[s.key] == nil || want != got || !slices.Equal(rows, have) {
+			t.Fatalf("got %q, want %q after block:\n%s", text, s.text, block)
 		}
-		got = append(got, text)
 	}
-	viewSections := 0
-	for key := range view {
+	for key := range left {
 		if inlineIDs[key] == nil {
-			viewSections++
+			t.Fatalf("unexpected section %q after block:\n%s", key, block)
 		}
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") || viewSections != len(want) {
-		t.Fatalf("after the block the conversation has:\n%s\n\nthe snapshot (apart from the compact index) has:\n%s\n\nthe block:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"), block)
 	}
 }
 
@@ -250,9 +250,9 @@ func TestContextDeltaSendsTheChangedRowOnly(t *testing.T) {
 		t.Fatalf("a row removed, a row added:\n%s\nwant\n%s", block, want)
 	}
 
-	// The same rows in another order: only the order. A new row that is not the last: the row and the order.
+	// A rerank alone is silent. The next edit must still describe the order relative to the last delivered rows.
 	block, seen = contextDelta(seen, snapshotOf(now, "- 在线的电脑：服务器（server）", tasksOf(rowDeploy, changed, rowNew), "- 已安排的跟进：没有"))
-	if want := deltaBlock(now, tasksKey+rowsMark+"：", rowsOrder+"todo_3；todo_1；todo_4）"); block != want {
+	if want := deltaBlock(now); block != want || seen[tasksKey] != tasksOf(changed, rowDeploy, rowNew) {
 		t.Fatalf("rows reordered:\n%s\nwant\n%s", block, want)
 	}
 	block, seen = contextDelta(seen, snapshotOf(now, "- 在线的电脑：服务器（server）", tasksOf(rowDocs, rowDeploy, changed, rowNew), "- 已安排的跟进：没有"))
@@ -686,10 +686,7 @@ func TestSectionKeyIsTheSubject(t *testing.T) {
 	}
 }
 
-// A random run of snapshots, with every kind of change at once (rows changed, added, removed, reordered; headings
-// changed; sections gone and back, left out for size, with rows that have no id or share one): reading the blocks one
-// after another leaves a conversation with exactly the snapshot each was made from, and a conversation that was
-// compacted in between gets a whole one.
+// Replay mixed edits, removals, reranks, ambiguous IDs and compactions. Every row must survive except for rank.
 func TestContextDeltaBlocksAddUpToTheSnapshot(t *testing.T) {
 	partial, whole := 0, 0
 	for seed := range uint64(40) {

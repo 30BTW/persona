@@ -436,6 +436,9 @@ func todoOwner(t Todo) prompts.SnapshotOwner {
 func snapshotTask(t Todo, st string, agents []proto.Session, now time.Time) prompts.SnapshotTask {
 	task := prompts.SnapshotTask{ID: t.ID, Title: clip(oneLine(t.Title), 60), State: taskStateLabel(st), Owner: todoOwner(t),
 		Unstarted: st == "not_started"}
+	if st == "done" || st == "auto_done" || st == "cancelled" {
+		task.ClosedAt = t.DoneAt
+	}
 	last := taskLead(st, agents)
 	if st == "interrupted" && last.TurnErrorKind == proto.TurnErrorStopped {
 		task.State = taskStateLabel("stopped")

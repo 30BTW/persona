@@ -314,6 +314,7 @@ type SnapshotMiss struct {
 
 // SnapshotTask is a task opened from an assistant conversation: a todo and its agents (docs/assistant/unified-entry.md).
 type SnapshotTask struct {
+	ClosedAt            *time.Time // actual completion or cancellation, excluding failed starts
 	ID, Title, State    string
 	Unstarted           bool   // the projected state is not_started
 	Machine, Session    string // its latest agent, when it has one
@@ -444,7 +445,8 @@ type Snapshot struct {
 	// agents_list (#11261).
 	Working         []SnapshotAgent
 	PhoneOnline     bool
-	NoPhone         bool               // leaves the iPhone line out: the background supervisor's (assistant/context.go backgroundSnapshot)
+	NoPhone         bool               // omit phone state and app versions
+	NoOverview      bool               // omit global counters for scoped conversations and standalone supervision or schedule runs
 	Apps            []SnapshotApp      // one per kind of device, the user's own before a simulator
 	KB              string             // RenderKBDigest, "" leaves it out
 	Chats           *SnapshotChats     // nil: Feishu did not answer in time
@@ -485,8 +487,7 @@ type Snapshot struct {
 	Approvals []SnapshotApproval
 	// Scoped: the snapshot of a conversation other than the main one and its stand-ins: Tasks, Unaccepted and Approvals
 	// hold only the tasks it handed out or supervises, and OpenTodos only its open ones Tasks does not show; other
-	// conversations' tasks and the user's own to-dos are left to todo_list (OpenTodosTotal still counts every open
-	// to-do; assistant/livesnapshot.Scope).
+	// conversations' tasks and the user's own to-dos are left to task_list.
 	Scoped bool
 	// Omit: the sections left out to keep the block within its budget (assistant/livesnapshot.Fit).
 	Omit SnapshotOmit

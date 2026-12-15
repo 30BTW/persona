@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -21,8 +22,6 @@ const (
 	leaderDecisionsMax = 1536
 	// leaderDecisionsMaxCount bounds the number of user decisions injected into one snapshot.
 	leaderDecisionsMaxCount = 12
-	// decisionRecencyCutoff ages non-standing decisions out of first-turn and recovery snapshots.
-	decisionRecencyCutoff = 14 * 24 * time.Hour
 )
 
 // withLeaderMemory appends a leader conversation's bound-project extension memory and active scoped user decisions
@@ -248,20 +247,8 @@ func entryDirectionID(e proto.AssistantEntry) string {
 	return entryTagValue(e.Tag, entryTagDirectionPrefix)
 }
 
-// isStandingLedgerDecision reports whether an active decision is explicitly marked as a standing/permanent rule
-// that should persist in snapshots beyond the default recency cutoff.
-func isStandingLedgerDecision(e proto.AssistantEntry) bool {
-	for _, tag := range e.Tag {
-		t := strings.ToLower(strings.TrimSpace(tag))
-		if t == "standing" || t == "global" || t == "permanent" || strings.HasPrefix(t, proto.RulebookTagPrefix) {
-			return true
-		}
-	}
-	return false
-}
-
 // scopedLedgerUserDecisions reads active, non-expired user decisions from the unified ledger visible to session.
-// Non-standing decisions age out after decisionRecencyCutoff (14 days) in both main and leader snapshots, and
+// Both main and leader snapshots age out non-standing decisions (livesnapshot.RecentDecision), and
 // decisions linked to a completed or closed to-do are filtered automatically. Outside main chat, task- or
 // direction-scoped decisions never leak globally across unrelated directions; only truly unscoped global decisions
 // (excluding cards answered outside main chat, #25801), decisions scoped to the direction's bound project/direction,
@@ -279,7 +266,6 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 		return nil
 	}
 	now := time.Now().UTC()
-	cutoff := now.Add(-decisionRecencyCutoff)
 	todosLoaded := false
 	lookupTodo := func(id string) (Todo, bool) {
 		if id == "" {
@@ -296,9 +282,6 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 		if e.By != "user" || e.Status != "active" {
 			continue
 		}
-		if !e.ExpiresAt.IsZero() && !e.ExpiresAt.After(now) {
-			continue
-		}
 		todoID := entryTodoID(e)
 		var todo Todo
 		var hasTodo bool
@@ -308,7 +291,7 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 				continue
 			}
 		}
-		if !isStandingLedgerDecision(e) && !e.At.IsZero() && e.At.Before(cutoff) {
+		if !livesnapshot.RecentDecision(e, hasTodo, now) {
 			continue
 		}
 		if main {

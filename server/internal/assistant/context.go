@@ -175,6 +175,7 @@ type contextState struct {
 	snapping            chan struct{} // closed when the snapshot being taken is in
 	rev                 contextRevisions
 	turnRecall          memrecall.TurnRecallLedger
+	phone               livesnapshot.PhoneActivity
 	profiles            sync.Map // session id → the prompt profile notePromptProfile last logged for it
 }
 
@@ -208,7 +209,7 @@ func (s *Service) notePromptProfile(session string, c prompts.AssistantContext) 
 // snapshotWait (the last one did), a message does not wait at all: the read it starts would come too late for it
 // anyway, and is there for the next message (#8948). Each source has a short deadline; a slow one is left out. The
 // sources are read once for every conversation: scope ("" for all of them, snapshotScope) picks the tasks this one's
-// lists show, background leaves out what only the main conversation acts on (backgroundSnapshot), and lookup says
+// lists show, background leaves out what only the main conversation acts on (livesnapshot.Background), and lookup says
 // which tool this one reads the profile's tiers with (tierLookup; asked only when the profile in use has tiers, and
 // nil or "" keeps what each tier is for in the snapshot).
 func (s *Service) contextSnapshot(ctx context.Context, scope string, background bool, lookup func() string) string {
@@ -299,10 +300,15 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		}
 		out.DefaultCodingAgent = s.models().DefaultCodingAgentSummary(ctx)
 	}
+	if background {
+		out = livesnapshot.Background(out)
+	} else if !main && scope == "" && self != "" && (cfg.Main != "" || s.runsScheduledTask(ctx, self)) {
+		out.NoOverview = true
+	}
 	out = livesnapshot.Scope(out, scope)
 	out.Asked = livesnapshot.MarkAskedBy(out.Asked, machine, self)
-	if background {
-		out = backgroundSnapshot(out)
+	if out.NoOverview && cs.phone.Active(machine, self, out.Now) && (!background || backgroundKeepsContext(cfg)) {
+		out.NoPhone, out.Apps = false, snap.Apps
 	}
 	return livesnapshot.Fit(out, autonomy.SnapshotBudget(s.settings(ctx).OrchestrationPolicy, snapshotBudget)), rev
 }
@@ -313,15 +319,6 @@ func (s *Service) addSnapshotRoles(ctx context.Context, out *prompts.Snapshot) {
 		return
 	}
 	out.SetRoleCatalog(*profile, models.EffectiveDefaultRole(profile.Tiers, string(profile.DefaultRole)))
-}
-
-// backgroundSnapshot is snap for the background supervisor (#7315): without what only the main conversation acts on,
-// its plan cards waiting for Start (only it withdraws them, toolTaskPlanWithdraw), the owner's unread chats and the
-// iPhone line. Their tools are not among a round's (supervise_round.go roundToolNames), and its supervision needs none
-// of them.
-func backgroundSnapshot(snap prompts.Snapshot) prompts.Snapshot {
-	snap.Plans, snap.PlansTotal, snap.Chats, snap.NoPhone = nil, 0, nil, true
-	return snap
 }
 
 // tierLookupTools are the tools that tell a model profile's tiers in full (what each runs on and is for), the one in
