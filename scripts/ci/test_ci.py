@@ -57,6 +57,28 @@ class TrustedSourceRootTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("implementation-target=implementation", result.stdout)
 
+    def test_source_root_takes_the_hosts_absolute_spellings_and_refuses_relative_ones(self):
+        # #33079: Windows' Python CI code sets and accepts C:\... and C:/... (Path.is_absolute()), so common.sh enters
+        # them through cygpath. Off Windows a drive spelling is relative and refused as before, like any relative root.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "target"
+            (root / "implementation/scripts/ci").mkdir(parents=True)
+            target.mkdir()
+            (root / "implementation/scripts/ci/common.sh").write_bytes(Path(__file__).with_name("common.sh").read_bytes())
+            probe = root / "implementation/scripts/ci/probe.sh"
+            probe.write_text('source "$(dirname "$0")/common.sh"\nprintf \'cwd=%s\\n\' "${PWD##*/}"\n')
+            drive = [str(target), target.as_posix()] if host_bash.WINDOWS else ["C:" + target.as_posix(), "c:\\target"]
+            for source_root, accepted in [*((spelling, host_bash.WINDOWS) for spelling in drive),
+                                          ("target", False), ("./target", False), ("C:target", False)]:
+                result = subprocess.run([host_bash.bash(), str(probe)], cwd=root, capture_output=True, text=True, timeout=30,
+                                        env=dict(os.environ, PERSONA_CI_SOURCE_ROOT=source_root))
+                if accepted:
+                    self.assertEqual((result.returncode, result.stdout), (0, "cwd=target\n"), (source_root, result.stderr))
+                else:
+                    self.assertEqual((result.returncode, result.stdout), (2, ""), source_root)
+                    self.assertIn("PERSONA_CI_SOURCE_ROOT must be absolute", result.stderr, source_root)
+
 
 class PathTests(unittest.TestCase):
     def test_docs_do_not_start_macos(self):
