@@ -30,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -353,6 +354,143 @@ class TerminalEnhancementsEnglish360dpTest {
             "Expected canvas to scroll up toward matched row 3 after layout, offsetY=${view.currentOffsetY} (preLayout=$preLayoutOffset)",
             view.currentOffsetY < 200f,
         )
+    }
+
+    @Test
+    fun lineBoxNonStreamingDisablesMultilineAndAllowsSingleLineAndSecretEn360dp() {
+        val transport = FakeEnhancementsTransport(streaming = false)
+        val prefs = MemoryTerminalPreferences(drive = false)
+        val model = TerminalViewModel(SessionKey("mac", "s-legacy"), transport, preferences = prefs)
+        var dark by mutableStateOf(false)
+        var style by mutableStateOf(AppStyle.Glass)
+        rule.mainClock.autoAdvance = false
+
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
+                Box(Modifier.testTag("shot").width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                    TerminalPage(
+                        model = model,
+                        onBack = {},
+                        sessionTitle = "Terminal",
+                        grab = null,
+                    )
+                }
+            }
+        }
+        settle()
+        assertFalse(model.state.value.isReadOnly)
+        assertFalse(model.state.value.driving)
+
+        // Open LineBox on legacy non-streaming hub: Multi-line toggle is disabled and hint explains why.
+        rule.onNodeWithTag("terminal-keybar-line-box").performClick()
+        settle()
+        rule.onNodeWithTag("terminal-line-box").assertIsDisplayed()
+        rule.onNodeWithTag("terminal-line-box-multiline-toggle").assertIsDisplayed().assertIsNotEnabled()
+        rule.onNodeWithText("Take over the terminal to paste multiple lines safely.").assertIsDisplayed()
+        writeShot("terminal-linebox-nonstreaming-en-glass-light.png", rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap())
+        rule.runOnIdle {
+            dark = true
+            style = AppStyle.Brief
+        }
+        settle()
+        writeShot("terminal-linebox-nonstreaming-en-brief-dark.png", rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap())
+
+        // Pasting multi-line text into single-line box keeps draft, disables Send, and shows hint.
+        rule.onNode(hasSetTextAction()).performTextInput("echo 1\necho 2")
+        settle()
+        rule.onNodeWithTag("terminal-line-box-send").assertIsNotEnabled()
+        rule.onNodeWithText("Take over the terminal to paste multiple lines safely.").assertIsDisplayed()
+        rule.onNodeWithText("echo 1\necho 2").assertIsDisplayed()
+
+        // Replacing with single-line text sends normally via /keys.
+        rule.onNode(hasSetTextAction()).performTextReplacement("pwd")
+        settle()
+        rule.onNodeWithTag("terminal-line-box-send").assertIsEnabled()
+        rule.onNodeWithTag("terminal-line-box-send").performClick()
+        settle()
+        assertTrue(transport.legacyKeys.any { (_, text) -> text == "pwd" })
+        assertTrue(transport.legacyKeys.any { (keys, _) -> "enter" in keys })
+
+        // Password mode also sends normally via /keys on non-streaming hub.
+        transport.legacyKeys.clear()
+        rule.onNodeWithTag("terminal-line-box-password-toggle").performClick()
+        settle()
+        rule.onNodeWithText("Password input").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).performTextInput("s3cret")
+        settle()
+        rule.onNodeWithTag("terminal-line-box-send").assertIsEnabled()
+        rule.onNodeWithTag("terminal-line-box-send").performClick()
+        settle()
+        assertTrue(transport.legacyKeys.any { (_, text) -> text == "s3cret" })
+        assertTrue(transport.legacyKeys.any { (keys, _) -> "enter" in keys })
+    }
+
+    @Test
+    fun lineBoxPreservesMultilineDraftOnDrivingLossAndRecoversEn360dp() {
+        val transport = FakeEnhancementsTransport(streaming = true)
+        val prefs = MemoryTerminalPreferences(drive = true)
+        val model = TerminalViewModel(SessionKey("mac", "s-fit"), transport, preferences = prefs)
+        var dark by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
+                Box(Modifier.testTag("shot").width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                    TerminalPage(
+                        model = model,
+                        onBack = {},
+                        sessionTitle = "Terminal",
+                        grab = null,
+                    )
+                }
+            }
+        }
+        settle()
+        assertTrue(model.state.value.driving)
+
+        // Start in driving mode, switch to multi-line, and compose a multi-line draft.
+        rule.onNodeWithTag("terminal-keybar-line-box").performClick()
+        settle()
+        rule.onNodeWithTag("terminal-line-box-multiline-toggle").assertIsEnabled().performClick()
+        settle()
+        rule.onNode(hasSetTextAction()).performTextInput("echo 1\necho 2")
+        settle()
+        rule.onNodeWithTag("terminal-line-box-send").assertIsEnabled()
+
+        // Degrade at runtime to fitted (non-driving, non-read-only): draft stays intact, Send disables, hint displays.
+        transport.events.tryEmit(TerminalControlEvent("mac", "s-fit", "fitted", 44, 30))
+        settle()
+        assertTrue(model.state.value.fitted)
+        assertFalse(model.state.value.driving)
+        assertFalse(model.state.value.isReadOnly)
+        rule.onNodeWithText("echo 1\necho 2").assertIsDisplayed()
+        rule.onNodeWithTag("terminal-line-box-send").assertIsNotEnabled()
+        rule.onNodeWithText("Take over the terminal to paste multiple lines safely.").assertIsDisplayed()
+        writeShot("terminal-linebox-degraded-en-glass-light.png", rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap())
+
+        rule.runOnIdle {
+            dark = true
+        }
+        settle()
+        writeShot("terminal-linebox-degraded-en-glass-dark.png", rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap())
+
+        // Leaving multi-line mode while draft still contains a newline keeps draft, keeps Send disabled, and disables re-entering multi-line.
+        rule.onNodeWithTag("terminal-line-box-multiline-toggle").performClick()
+        settle()
+        rule.onNodeWithText("echo 1\necho 2").assertIsDisplayed()
+        rule.onNodeWithTag("terminal-line-box-send").assertIsNotEnabled()
+        rule.onNodeWithTag("terminal-line-box-multiline-toggle").assertIsNotEnabled()
+
+        // Restoring driving re-enables multi-line toggle and Send, and submits the preserved multi-line draft atomically.
+        transport.inputs.clear()
+        transport.events.tryEmit(TerminalControlEvent("mac", "s-fit", "active"))
+        settle()
+        assertTrue(model.state.value.driving)
+        rule.onNodeWithTag("terminal-line-box-multiline-toggle").assertIsEnabled()
+        rule.onNodeWithTag("terminal-line-box-send").assertIsEnabled()
+        rule.onNodeWithTag("terminal-line-box-send").performClick()
+        settle()
+        assertEquals(listOf("\u001b[200~echo 1\recho 2\u001b[201~", "\r"), transport.inputs)
     }
 }
 

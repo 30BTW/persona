@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -25,6 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -39,6 +41,7 @@ import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
 import persona.core.designsystem.JChip
+import persona.core.designsystem.JChipTokens
 import persona.core.designsystem.JDivider
 import persona.core.designsystem.JIconButton
 import persona.core.designsystem.JTextField
@@ -84,10 +87,21 @@ internal fun prepareLineBoxSubmission(
     return TerminalLineBoxPayload(
         text = cleaned,
         sendEnter = true,
-        multiline = multiline && cleaned.contains('\n'),
+        multiline = cleaned.contains('\n'),
         isSecret = false,
     )
 }
+
+/**
+ * Whether [payload] can be submitted under the current read-only ([canSend]) and active-stream
+ * ([canSendMultiline]) states. Multi-line payloads require an active driving stream for atomic bracketed paste,
+ * matching [TerminalViewModel.sendLineBox] and [TerminalViewModel.pasteCommandWithoutEnter].
+ */
+internal fun canSendLineBoxPayload(
+    payload: TerminalLineBoxPayload?,
+    canSend: Boolean,
+    canSendMultiline: Boolean,
+): Boolean = canSend && payload != null && (!payload.multiline || canSendMultiline)
 
 /**
  * Collapsible bottom line-input composer for mobile IME editing and masked password entry (aligned with Web `LineBox`).
@@ -103,6 +117,7 @@ internal fun TerminalLineBox(
     onSend: (TerminalLineBoxPayload) -> Boolean,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    canSendMultiline: Boolean = canSend,
     initialSecretMode: Boolean = false,
     initialMultiline: Boolean = false,
 ) {
@@ -110,7 +125,7 @@ internal fun TerminalLineBox(
     var text by remember { mutableStateOf("") }
     var secretMode by remember { mutableStateOf(initialSecretMode) }
     var revealSecret by remember { mutableStateOf(false) }
-    var multiline by remember { mutableStateOf(initialMultiline && !initialSecretMode) }
+    var multiline by remember { mutableStateOf(initialMultiline && !initialSecretMode && canSendMultiline) }
 
     DisposableEffect(Unit) {
         onDispose { text = "" }
@@ -118,15 +133,20 @@ internal fun TerminalLineBox(
     LaunchedEffect(canSend) {
         if (!canSend && secretMode) text = ""
     }
+    LaunchedEffect(canSendMultiline) {
+        if (!canSendMultiline && text.isEmpty()) multiline = false
+    }
 
     val palette = PersonaTheme.palette
     val effectiveMultiline = multiline && !secretMode
+    val canToggleMultiline = canSend && (canSendMultiline || multiline)
     val submission = prepareLineBoxSubmission(text, secretMode = secretMode, multiline = effectiveMultiline)
-    val sendEnabled = canSend && submission != null
+    val sendEnabled = canSendLineBoxPayload(submission, canSend = canSend, canSendMultiline = canSendMultiline)
+    val multilineBlocked = canSend && !secretMode && !canSendMultiline && (effectiveMultiline || submission?.multiline == true)
 
     fun submit() {
         val payload = prepareLineBoxSubmission(text, secretMode = secretMode, multiline = effectiveMultiline) ?: return
-        if (!canSend) return
+        if (!canSendLineBoxPayload(payload, canSend = canSend, canSendMultiline = canSendMultiline)) return
         val sent = onSend(payload)
         if (sent) {
             text = ""
@@ -211,14 +231,17 @@ internal fun TerminalLineBox(
                 JChip(
                     text = multilineToggleLabel,
                     selected = multiline,
+                    muted = !canToggleMultiline,
                     role = Role.Switch,
-                    onClick = { multiline = !multiline },
+                    onClick = if (canToggleMultiline) ({ multiline = !multiline }) else null,
                     modifier = Modifier
+                        .heightIn(min = JChipTokens.height)
                         .semantics {
                             role = Role.Switch
                             contentDescription = multilineToggleLabel
                             selected = multiline
                             toggleableState = ToggleableState(multiline)
+                            if (!canToggleMultiline) disabled()
                         }
                         .testTag("terminal-line-box-multiline-toggle"),
                 )
@@ -287,12 +310,13 @@ internal fun TerminalLineBox(
         val hintText = when {
             !canSend -> stringResource(R.string.terminal_line_box_readonly_hint)
             secretMode -> stringResource(R.string.terminal_line_box_password_hint)
+            !canSendMultiline -> stringResource(R.string.terminal_paste_multiline_needs_control)
             else -> stringResource(R.string.terminal_line_box_hint)
         }
         Text(
             text = hintText,
             style = PersonaTheme.type.micro,
-            color = if (!canSend) palette.cautionText else palette.ink3,
+            color = if (!canSend || multilineBlocked) palette.cautionText else palette.ink3,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier

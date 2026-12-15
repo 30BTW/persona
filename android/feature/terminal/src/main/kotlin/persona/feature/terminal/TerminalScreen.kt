@@ -300,6 +300,7 @@ internal fun TerminalPage(
             if (showLineBox) {
                 TerminalLineBox(
                     canSend = canSendMacrosAndLineBox,
+                    canSendMultiline = state.driving,
                     onSend = model::sendLineBox,
                     onClose = { showLineBox = false },
                     initialSecretMode = initialLineBoxSecret,

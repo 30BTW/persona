@@ -139,6 +139,20 @@ class TerminalEnhancementsLogicTest {
         // Normal multi-line preserves internal newlines and strips trailing Enter.
         val multi = prepareLineBoxSubmission("cd app\r\nnpm test\u0007\n", secretMode = false, multiline = true)
         assertEquals(TerminalLineBoxPayload("cd app\nnpm test", sendEnter = true, multiline = true, isSecret = false), multi)
+
+        // Internal newlines pasted into single-line mode (or kept after turning multi-line off) still require multi-line transport.
+        val pastedMulti = prepareLineBoxSubmission("echo 1\necho 2\n", secretMode = false, multiline = false)
+        assertEquals(TerminalLineBoxPayload("echo 1\necho 2", sendEnter = true, multiline = true, isSecret = false), pastedMulti)
+
+        // canSendLineBoxPayload matches read-only and active-stream bracketed-paste rules.
+        assertFalse(canSendLineBoxPayload(null, canSend = true, canSendMultiline = true))
+        assertFalse(canSendLineBoxPayload(single, canSend = false, canSendMultiline = false))
+        assertTrue(canSendLineBoxPayload(single, canSend = true, canSendMultiline = false))
+        assertTrue(canSendLineBoxPayload(secret, canSend = true, canSendMultiline = false))
+        assertFalse(canSendLineBoxPayload(multi, canSend = true, canSendMultiline = false))
+        assertFalse(canSendLineBoxPayload(pastedMulti, canSend = true, canSendMultiline = false))
+        assertTrue(canSendLineBoxPayload(multi, canSend = true, canSendMultiline = true))
+        assertTrue(canSendLineBoxPayload(pastedMulti, canSend = true, canSendMultiline = true))
     }
 
     @Test
@@ -332,13 +346,48 @@ class TerminalEnhancementsLogicTest {
             assertFalse(legacyModel.state.value.drive)
             assertFalse(legacyModel.state.value.isReadOnly)
 
-            assertTrue(legacyModel.sendSavedCommand("ls -la", run = true))
             val singleLine = prepareLineBoxSubmission("pwd", secretMode = false, multiline = false)!!
+            val secretLine = prepareLineBoxSubmission("tok_old", secretMode = true, multiline = false)!!
+            val multiLine = prepareLineBoxSubmission("echo 1\necho 2", secretMode = false, multiline = true)!!
+            assertFalse(legacyModel.state.value.driving)
+            assertFalse(canSendLineBoxPayload(multiLine, canSend = !legacyModel.state.value.isReadOnly, canSendMultiline = legacyModel.state.value.driving))
+            assertFalse(legacyModel.sendLineBox(multiLine))
+            assertTrue(legacyTransport.inputs.isEmpty())
+            assertTrue(legacyTransport.keys.isEmpty())
+            assertTrue(legacyModel.sendSavedCommand("ls -la", run = true))
             assertTrue(legacyModel.sendLineBox(singleLine))
+            assertTrue(legacyModel.sendLineBox(secretLine))
             runCurrent()
             assertTrue(legacyTransport.keys.any { it.text == "ls -la" || "enter" in it.keys })
             assertTrue(legacyTransport.keys.any { it.text == "pwd" || "enter" in it.keys })
+            assertTrue(legacyTransport.keys.any { it.text == "tok_old" || "enter" in it.keys })
             legacyJob.cancel()
+
+            // 1b. Fitted terminal (Orca: online, not streaming, not driving, not read-only): blocks multi-line while allowing single-line and password.
+            val fitTransport = FakeTerminal()
+            fitTransport.features.value = setOf("terminal_stream", "terminal_control", "terminal_fit")
+            val fitModel = TerminalViewModel(SessionKey("m-fit", "s-fit"), fitTransport, dispatcher)
+            fitModel.grid(TerminalSize(44, 30))
+            val fitJob = launch { fitModel.run() }
+            runCurrent()
+            fitTransport.events.emit(TerminalControlEvent("m-fit", "s-fit", "fitted", 44, 30))
+            advanceTimeBy(300)
+            runCurrent()
+            assertTrue(fitModel.state.value.fitted)
+            assertFalse(fitModel.state.value.driving)
+            assertFalse(fitModel.state.value.isReadOnly)
+            assertFalse(canSendLineBoxPayload(multiLine, canSend = !fitModel.state.value.isReadOnly, canSendMultiline = fitModel.state.value.driving))
+            assertFalse(fitModel.sendLineBox(multiLine))
+            assertTrue(fitTransport.inputs.isEmpty())
+            assertTrue(fitTransport.keys.isEmpty())
+            assertTrue(canSendLineBoxPayload(singleLine, canSend = !fitModel.state.value.isReadOnly, canSendMultiline = fitModel.state.value.driving))
+            assertTrue(fitModel.sendLineBox(singleLine))
+            assertTrue(canSendLineBoxPayload(secretLine, canSend = !fitModel.state.value.isReadOnly, canSendMultiline = fitModel.state.value.driving))
+            assertTrue(fitModel.sendLineBox(secretLine))
+            runCurrent()
+            assertTrue(fitTransport.keys.any { it.text == "pwd" || "enter" in it.keys })
+            assertTrue(fitTransport.keys.any { it.text == "tok_old" || "enter" in it.keys })
+            fitJob.cancel()
 
             // 2. Streaming Hub: Watching, Busy, TakenOver, and Offline must all stay strictly read-only.
             val streamTransport = FakeTerminal()
