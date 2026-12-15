@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -20,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -158,12 +156,7 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 			return backup
 		}
 		capacityQueued := capacityUnavailableTurn(c)
-		defaultBase := 15
-		if capacityQueued {
-			defaultBase = int(models.AgyCapacityCooldownInitial / time.Second)
-		}
-		ceiling := modelretry.Ceiling(time.Duration(min(cmp0(cfg.RetryBaseSeconds, defaultBase), 1800))*time.Second, e.Retries, modelretry.RateLimited(c.TurnError) || transientRateLimited(c))
-		after := modelretry.DelayWithHint(ceiling, 0, modelretry.MaxDelay, 0, transcript.ProviderRetryAfter(c.TurnError, now), true)
+		after := s.models().TransientWakeDelay(ctx, machine, c, e.Retries, cfg, capacityQueued, now)
 		at := now.Add(after).UTC()
 		e.WakeAt, w.WakeAt = &at, at
 		if capacityQueued {

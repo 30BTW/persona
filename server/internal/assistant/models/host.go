@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -189,6 +190,7 @@ type Component struct {
 	gatewayModels      gatewayModelRefreshes
 	purposeHealth      PurposeHealthBook
 	terminalCooldown   terminalCooldownBook
+	ratePace           channelpace.Coordinator
 	terminalCfgMu      sync.Mutex
 	terminalCfgAt      time.Time
 	terminalCfg        terminalCooldownConfig

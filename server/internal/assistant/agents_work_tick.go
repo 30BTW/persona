@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -323,6 +324,16 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 			c = latest
 		}
 	}
+	pace := s.models().AcquireWorkerWake(ctx, k[0], c, e.Work.On == proto.WaitTransient && transientRateLimited(c), s.triageCfg(ctx), now)
+	if pace.Action == assistantwire.ChannelPaceDefer {
+		at := pace.RetryAt.UTC()
+		e.WakeAt, e.Work.WakeAt = &at, at
+		s.putWork(ctx, e)
+		s.logf("work %s/%s: deferred by shared 429 %s until %s", k[0], short(k[1]), pace.Reason, at.Format(time.RFC3339))
+		return
+	}
+	probeToken := pace.ProbeToken
+	defer func() { s.models().ReleaseChannelProbe(ctx, k[0], c, probeToken) }()
 	var text, kind, retryModel string
 	switch {
 	case !e.Work.ResetsAt.IsZero():
@@ -375,6 +386,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		if s.prepareCI(ctx, e, text) {
 			if pending, ok := s.workEntry(k); ok {
 				s.deliverCI(ctx, pending, now)
+				probeToken = 0
 			}
 		}
 		return
@@ -395,6 +407,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 	if !delivered {
 		return
 	}
+	probeToken = 0
 	s.logf("work %s/%s: %s (%d)", k[0], short(k[1]), kind, attempt)
 	s.workEvent(k[0], k[1], kind, map[string]any{"attempt": attempt, "after": now.Sub(e.TurnAt).Seconds()})
 }

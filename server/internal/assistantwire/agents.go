@@ -231,6 +231,8 @@ type TriageConfig struct {
 	// JustFinishedHours: how long after its turn ended a done turn nobody has seen stays Just finished on the lists
 	// (proto.WorkState.JustFinished, #9751). Default 3.
 	JustFinishedHours int `json:"just_finished_hours,omitempty"`
+	// Channel429 overrides defaults for shared channel HTTP 429 pacing, cooldown, and half-open probe recovery.
+	Channel429 *ChannelPacePolicy `json:"channel_429,omitempty"`
 }
 
 // WorkReport is the snapshot's work (Snapshot.Work): where each agent stands after its latest turn, as the manager

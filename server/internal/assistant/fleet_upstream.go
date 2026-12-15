@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -134,23 +133,10 @@ func (s *Service) noteUpstreamRow(machine string, c proto.Session, now time.Time
 	}
 }
 
-// noteCapacityRow updates short-lived per-model capacity cooldowns from stopped session rows
-// and clears them after a clean completed reply, without mutating hard launcher health.
+// noteCapacityRow updates short-lived capacity and shared channel 429 cooldowns from stopped session rows.
 func (s *Service) noteCapacityRow(machine string, c proto.Session, now time.Time) {
-	if c.Launcher == "" || c.Model == "" {
-		return
-	}
-	if c.Status != proto.StatusDone && c.Status != proto.StatusIdle {
-		return
-	}
 	errText, _ := latestTurnError(c)
-	if errText == "" && c.LastText != "" {
-		s.models().ClearModelCapacityCooldown(context.Background(), machine, c.Launcher, c.QuotaScope(), c.Model, c.UpdatedAt)
-		return
-	}
-	if errText != "" && models.IsCapacityUnavailableSession(c, errText) {
-		s.models().RecordModelCapacityCooldownAt(context.Background(), machine, c.Launcher, c.QuotaScope(), c.Model, c.SessionID, errText, c.UpdatedAt, now)
-	}
+	s.models().ObserveSessionTurn(context.Background(), machine, c, errText, s.triageCfg(context.Background()), now)
 }
 
 func (s *Service) pruneGoneUpstream(machine string, list []proto.Session) {
