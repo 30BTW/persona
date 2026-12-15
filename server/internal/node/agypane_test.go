@@ -947,8 +947,7 @@ func TestAgyPaneKeepsCursorTerminalBehavior(t *testing.T) {
 	}
 }
 
-// TestAgySubagentDetection verifies parent extraction wiring and fail-closed <parent>@<subUUID> reads;
-// extraction matrices live in internal/node/agysubagent.
+// TestAgySubagentDetection verifies parent extraction wiring, metadata tool_use_id, and fail-closed <parent>@<subUUID> reads.
 func TestAgySubagentDetection(t *testing.T) {
 	const parentID, subConv, refTrunc, otherID = "11111111-2222-4333-8444-555555555555", "eeeeeeee-1111-4222-8333-444444444441", "eeeeeeee-1111-4222-8333-444444444443", "ffffffff-1111-4222-8333-444444444441"
 	n, f, home := herdrNode(t)
@@ -960,15 +959,16 @@ func TestAgySubagentDetection(t *testing.T) {
 		`{"step_index":3,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"truncated"}}]}`+"\n"+
 		`{"step_index":4,"type":"GENERIC","content":"truncated preview","truncated_fields":["content"]}`+"\n", otherID, subConv))
 	step4Out := filepath.Join(root, "brain", parentID, ".system_generated", "steps", "4", "output.txt")
-	if err := os.MkdirAll(filepath.Dir(step4Out), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.MkdirAll(filepath.Dir(step4Out), 0o700)
 	agyTestWrite(t, step4Out, "Created At: 2026-11-01\nOutput:\nconversationId: "+refTrunc+"\n")
 	agyTestFile(t, root, subConv, `{"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-sub","content":"Findings ready"}`+"\n")
 	agyTestFile(t, root, otherID, `{"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","content":"Unrelated"}`+"\n")
 	info := n.agyParentSubagents(root, parentID)
 	if !info.hasInvoke || !info.children[subConv] || !info.children[refTrunc] || info.children[otherID] {
 		t.Fatalf("agyParentSubagents = %+v", info)
+	}
+	if meta, ok := n.agyTranscriptMetaIn(root, parentID, time.Date(2026, 12, 15, 10, 5, 0, 0, time.UTC), agyTranscriptPath); !ok || len(meta.subagents) == 0 || !strings.HasPrefix(meta.subagents[0].ToolUseID, "call_2@") {
+		t.Fatalf("meta subagents missing tool_use_id: ok=%v subs=%+v", ok, meta.subagents)
 	}
 	compSubID := agyAgent + "-" + parentID + "@" + subConv
 	res, err, handled := n.agySubagentCall(context.Background(), "session.items", compSubID, json.RawMessage(`{}`))

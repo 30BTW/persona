@@ -286,8 +286,7 @@ func parseAgySteps(raw []byte, conversation string) ([]agyStep, agyRevision) {
 	return f.steps, f.revision(len(raw), sha256.Sum256(raw))
 }
 
-// parseAgyStepsMeta parses steps for metadata/usage/subagent inspection without computing
-// per-step rendered hashes, non-input/checkpoint step keys, or a full-file revision digest.
+// parseAgyStepsMeta parses steps for metadata/usage/subagent inspection without full hashes or revision digests.
 func parseAgyStepsMeta(raw []byte, conversation string) []agyStep {
 	f := agyFold{conversation: conversation}
 	f.addWithMode(raw, true)
@@ -380,10 +379,11 @@ func (f *agyFold) addWithMode(raw []byte, metaOnly bool) {
 				at = len(steps)
 			}
 		}
-		// Pane item IDs deliberately differ from the companion's. Mixing in the conversation
-		// isolates IDs across pane session switches, and named suffixes survive step completions.
+		// Pane item IDs mix in the conversation to isolate pane switches; suffixes survive completions.
 		step.branch = rev.branch
-		if !metaOnly || step.Type == "USER_INPUT" || step.Type == "CHECKPOINT" {
+		if !metaOnly || step.Type == "USER_INPUT" || step.Type == "CHECKPOINT" || (step.Type == "PLANNER_RESPONSE" && slices.ContainsFunc(step.ToolCalls, func(tc *agyToolCall) bool {
+			return tc != nil && strings.TrimPrefix(strings.TrimSpace(tc.Name), "default_api:") == "invoke_subagent"
+		})) {
 			step.key = strconv.Itoa(step.seq) + "@" + agyDigest(conversation+"\n"+step.CreatedAt+"\n"+rev.branch)
 		}
 		steps = slices.Insert(steps, at, step)

@@ -26,6 +26,7 @@ var (
 	uuidExactRe       = lazyre.New(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	embeddedUUIDRe    = lazyre.New(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
 	subagentIdleRe    = lazyre.New(`(?i)\bSubagent ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) has gone idle\b`)
+	subagentMsgRe     = lazyre.New(`(?is)\[Message\]\s+(?:timestamp=([^\s]+)\s+)?sender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(?:priority=[^\s]+\s+)?content=(.*)`)
 	serverRestartRe   = lazyre.New(`(?i)All your subagents and background tasks have been stopped due to server restart\b`)
 	emptySubagentList = lazyre.New(`^You have 0 active subagent\(s\):(?:\s*\[\])?$`)
 )
@@ -250,6 +251,22 @@ func Extract(parent string, steps []Step, readExternal func(stepSeq int) string,
 						rec := ensureRecord(id, stepAt, stepIdx)
 						rec.sub.Running = false
 						if preview := extractIdlePreview(step.content[m[1]:]); preview != "" {
+							rec.sub.LastText = preview
+						}
+					}
+				}
+			}
+			if strings.Contains(step.content, "[Message]") && strings.Contains(step.content, "sender=") {
+				if m := subagentMsgRe.FindStringSubmatch(step.content); m != nil {
+					id := strings.ToLower(m[2])
+					if rec := records[id]; rec != nil {
+						msgAt := stepAt
+						if parsed := parseStepTime(m[1], ""); !parsed.IsZero() && (msgAt.IsZero() || parsed.After(msgAt)) {
+							msgAt = parsed
+						}
+						ensureRecord(id, msgAt, stepIdx)
+						rec.sub.Running = false
+						if preview := extractIdlePreview(m[3]); preview != "" {
 							rec.sub.LastText = preview
 						}
 					}
@@ -501,7 +518,10 @@ func extractIdlePreview(tail string) string {
 	if idx := strings.Index(strings.ToLower(tail), marker); idx >= 0 {
 		tail = tail[idx+len(marker):]
 	}
-	tail = strings.TrimSuffix(strings.TrimSpace(tail), "</SYSTEM_MESSAGE>")
+	if cut, _, ok := strings.Cut(tail, "</SYSTEM_MESSAGE>"); ok {
+		tail = cut
+	}
+	tail = strings.TrimSpace(tail)
 	for line := range strings.SplitSeq(tail, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {

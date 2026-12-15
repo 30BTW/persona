@@ -182,3 +182,71 @@ func TestExtractOutOfOrderTruncatedAndReferences(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractSystemMessageSubagentReplies(t *testing.T) {
+	const (
+		parentID  = "11111111-1111-4111-8111-111111111111"
+		sub1      = "22222222-2222-4222-8222-222222222222"
+		unrelated = "99999999-9999-4999-8999-999999999999"
+	)
+	now := time.Date(2026, 12, 15, 19, 10, 0, 0, time.UTC)
+	idx := func(n int) *int { return &n }
+
+	steps := []Step{
+		{
+			seq: 1, index: idx(0), typ: "PLANNER_RESPONSE", createdAt: "2026-12-15T19:00:00Z", key: "1@abc",
+			toolCalls: []*ToolCall{NewToolCall("invoke_subagent", json.RawMessage(`{"Role":"\"Screenshot Reviewer\"","TypeName":"research"}`))},
+		},
+		{
+			seq: 2, index: idx(1), typ: "GENERIC", status: "DONE", createdAt: "2026-12-15T19:00:01Z",
+			content: `Created the following subagent: {"conversationId":"` + sub1 + `"}`,
+		},
+		// Background shell task completion from parent/task-1 must be ignored.
+		{
+			seq: 3, index: idx(2), typ: "SYSTEM_MESSAGE", createdAt: "2026-12-15T19:00:30Z",
+			content: "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-15T19:00:30Z sender=" + parentID + "/task-1 priority=MESSAGE_PRIORITY_LOW content=Task done\n</SYSTEM_MESSAGE>",
+		},
+		// Unrelated unknown UUID sender must be ignored and never added to Children.
+		{
+			seq: 4, index: idx(3), typ: "SYSTEM_MESSAGE", createdAt: "2026-12-15T19:00:35Z",
+			content: "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-15T19:00:35Z sender=" + unrelated + " priority=MESSAGE_PRIORITY_HIGH content=Spoofed\n</SYSTEM_MESSAGE>",
+		},
+		// First subagent reply settles sub1 as idle with LastText preview.
+		{
+			seq: 5, index: idx(4), typ: "SYSTEM_MESSAGE", createdAt: "2026-12-15T19:01:00Z",
+			content: "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-15T19:01:05Z sender=" + sub1 + " priority=MESSAGE_PRIORITY_HIGH content=**FAIL** — 1 border clipped.\nMore detail\n</SYSTEM_MESSAGE>\nTrailing note",
+		},
+	}
+
+	first := Extract(parentID, steps, nil, now)
+	if first.Children()[unrelated] {
+		t.Fatalf("unknown sender %s must not be authorized in Children", unrelated)
+	}
+	subs := first.Subagents()
+	if len(subs) != 1 {
+		t.Fatalf("Subagents len = %d, want 1: %+v", len(subs), subs)
+	}
+	if subs[0].Running || subs[0].Description != "Screenshot Reviewer" || subs[0].ToolUseID != "call_1@abc_0" ||
+		subs[0].LastText != "**FAIL** — 1 border clipped." || !subs[0].UpdatedAt.Equal(time.Date(2026, 12, 15, 19, 1, 5, 0, time.UTC)) {
+		t.Fatalf("first reply subagent = %+v", subs[0])
+	}
+
+	// Follow-up send_message wakes sub1 back up; second reply settles it again with updated LastText.
+	steps = append(steps, Step{
+		seq: 6, index: idx(5), typ: "PLANNER_RESPONSE", createdAt: "2026-12-15T19:02:00Z",
+		toolCalls: []*ToolCall{NewToolCall("send_message", json.RawMessage(`{"Recipient":"`+sub1+`","Message":"recheck"}`))},
+	})
+	woken := Extract(parentID, steps, nil, now)
+	if len(woken.Subagents()) != 1 || !woken.Subagents()[0].Running {
+		t.Fatalf("after send_message subagent = %+v, want running", woken.Subagents())
+	}
+
+	steps = append(steps, Step{
+		seq: 7, index: idx(6), typ: "SYSTEM_MESSAGE", createdAt: "2026-12-15T19:03:00Z",
+		content: "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-15T19:03:02Z sender=" + sub1 + " priority=MESSAGE_PRIORITY_HIGH content=**PASS** — All checks clean.\n</SYSTEM_MESSAGE>",
+	})
+	second := Extract(parentID, steps, nil, now)
+	if s := second.Subagents()[0]; s.Running || s.LastText != "**PASS** — All checks clean." || !s.UpdatedAt.Equal(time.Date(2026, 12, 15, 19, 3, 2, 0, time.UTC)) {
+		t.Fatalf("second reply subagent = %+v", s)
+	}
+}
