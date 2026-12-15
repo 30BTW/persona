@@ -198,7 +198,7 @@ func (f *inboxForms) localize(slot inboxSlot, top []byte, items []scannedItem) (
 			form := next[keys[i]]
 			if form.form == nil {
 				form.form = i18n.InboxReencoded(it.raw)
-				_, form.shape = scanItem(form.form, 0)
+				_, form.shape, _ = scanItem(form.form, 0, false)
 				next[keys[i]] = form
 			}
 			out[i] = scannedItem{raw: form.form, shape: form.shape}
@@ -234,6 +234,6 @@ func inboxFormOf(l i18n.Lang, it scannedItem) inboxForm {
 	if bytes.Equal(localized, it.raw) {
 		return inboxForm{}
 	}
-	_, shape := scanItem(localized, 0)
+	_, shape, _ := scanItem(localized, 0, false)
 	return inboxForm{changed: true, form: localized, shape: shape}
 }

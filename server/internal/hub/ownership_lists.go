@@ -301,9 +301,11 @@ func writeTaggedList(w http.ResponseWriter, r *http.Request, key string, answers
 // noteTodoOwners notes a's manager as the owner of each todo in a, a 2xx answer to a todos list. It reads the ids from
 // the scan the merge then writes a from, where that scan alone says what decodedTodoIDs reads, else by decoding.
 func (h *Hub) noteTodoOwners(a *listAnswer) {
-	s, use := scanAnswer(a.body, "todos")
-	a.scanned = &scannedAnswer{s: s, use: use}
-	if ids, ok := scannedTodoIDs(s, use); ok {
+	if a.scanned == nil {
+		s, use := scanAnswer(a.body, "todos")
+		a.scanned = &scannedAnswer{s: s, use: use}
+	}
+	if ids, ok := scannedTodoIDs(a.scanned.s, a.scanned.use); ok {
 		for _, id := range ids {
 			if len(id) > 0 {
 				h.noteTodoOwner(string(id), a.id)

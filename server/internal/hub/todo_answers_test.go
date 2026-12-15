@@ -309,8 +309,8 @@ func TestTodoAnswersCopiesBodyAndHeaders(t *testing.T) {
 	a.body[0] = '['
 	a.header["Etag"][0] = "changed"
 	kept := c.get(id, shape)
-	if string(kept.body) != todoAnswersFirst || kept.header.Get("ETag") != tag || kept.tag != tag {
-		t.Fatalf("original buffer or header mutation changed the kept response: %q %v", kept.body, kept.header)
+	if string(kept.body) != todoAnswersFirst || kept.header.Get("ETag") != tag || kept.tag != tag || kept.scanned == nil {
+		t.Fatalf("original buffer or header mutation changed the kept response, or its scan was not retained: %q %v", kept.body, kept.header)
 	}
 }
 
