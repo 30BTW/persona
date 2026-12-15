@@ -16,6 +16,7 @@ import { LineCache } from "../../lib/code-review";
 import { NativeMediaContext } from "./native-media";
 import { t } from "../../i18n";
 import { mergeBoundModel, RefreshAnchor } from "./extension-refresh";
+import { evaluateActionValues } from "../../lib/view-expr";
 import "./ExtensionSheet.css";
 const reviewCaches = new WeakMap<ExtensionUIStreamSession, { epoch: string; lines: Map<string, LineCache> }>();
 
@@ -111,7 +112,16 @@ function AvailableSections(props: ExtensionStreamSectionsProps & { session: Exte
         // Freeze carried fields BEFORE asking for confirmation, never collect a newer draft after awaiting it.
         // Native SDK callbacks receive a string-value record, including an empty record for a
         // plain press. Protocol scalar/null values remain available only to explicit adapters.
-        const value: UIStreamValue = Object.freeze({ ...fields, ...extra, ...callback.values });
+        const display = session.getState().display;
+        const fieldDrafts: Record<string, string> = {};
+        for (const section of display?.sections ?? []) for (const item of section.items) {
+          if (item.type === "field" && item.kind !== "secret" && item.name && item.key) {
+            const draft = session.getDraft(item.key);
+            if (draft !== undefined) fieldDrafts[item.name] = draft;
+          }
+        }
+        const carried = evaluateActionValues(registered.action.values, mergeBoundModel(display, fieldDrafts) ?? {});
+        const value: UIStreamValue = Object.freeze({ ...fields, ...extra, ...carried });
         const secretNames = before.view.sections.flatMap((s) => s.items).filter((it) => it.type === "field" && it.kind === "secret").map((it) => (it as { name: string }).name);
         if (value && typeof value === "object" && secretNames.some((name) => Object.prototype.hasOwnProperty.call(value, name))) throw new Error("Secret action values forbidden");
         const displayed = Object.freeze({ session: before.session, epoch: before.epoch, version: before.version, key, action: action.id });

@@ -40,6 +40,19 @@ describe("UI 18: version advertisement and protocol parsing", () => {
     expect(empty.bind).toBeUndefined();
   });
 
+  it("keeps Action.values expressions beside literal values without changing legacy action shapes", () => {
+    const dynamic = { $expr: ["fmt", "B={0}", ["get", "batch"]] };
+    const view = readView({ sections: [{ items: [
+      { type: "button", title: "Mixed", action: { id: "mixed", values: { selected: dynamic, mode: "full", ignored: { value: 1 } } } },
+      { type: "button", title: "Dynamic", action: { id: "dynamic", values: { selected: dynamic } } },
+      { type: "button", title: "Legacy", action: { id: "legacy", values: { mode: "full" } } },
+    ] }] });
+    const [mixed, only, legacy] = view.sections[0].items;
+    expect(mixed.action?.values).toEqual({ selected: dynamic, mode: "full" });
+    expect(only.action?.values).toEqual({ selected: dynamic });
+    expect(legacy.action).toEqual({ id: "legacy", values: { mode: "full" } });
+  });
+
   it("parses Action.copy and rejects invalid or conflicting copy actions without turning them into RPCs", () => {
     const view = readView({
       sections: [{

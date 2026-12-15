@@ -26,11 +26,12 @@ import { navigate } from "../../lib/router";
 import { isResumed } from "../../lib/reconnect";
 import { appSocketReady, onAppSocket, onHubEvent, useStore } from "../../lib/store";
 import { wideView } from "../../lib/code-view";
-import { evalBindableBoolean } from "../../lib/view-expr";
+import { evalBindableBoolean, evaluateActionValues } from "../../lib/view-expr";
 import { runCopyAction } from "../../lib/extension-copy";
 import { composerKey, isFormStackView, refreshedEdits, RefreshAnchor, resolveViewBindings, useExtensionModel } from "../extensions/extension-refresh";
 import { ExtensionSheet } from "../extensions/ExtensionSheet";
 import { INERT, sectionVisible, ViewSections, type ViewHandlers } from "../extensions/ViewBody";
+import { OverlayBoundary } from "../LazyOverlay";
 import { Button, cx, Dialog, Loading, Spinner, toast } from "../../ui/atoms";
 import { NATIVE, NativeTabs } from "../../ui/ExtensionNative";
 import { keepLoaded, patchView } from "../../lib/code-review";
@@ -325,6 +326,11 @@ function ExtensionView({ remember, target, partition, ...props }: ExtensionUIPro
   );
 }
 
+function SectionsBoundary({ children, resetKey }: { children: ReactNode; resetKey?: unknown }) {
+  const fallback = <p role="alert" data-extension-view-error className="rounded-card bg-surface px-4 py-6 text-center text-meta text-ink-3 shadow-card">{t("ui-assistantcard.unavailable")}</p>;
+  return <OverlayBoundary open onClose={() => {}} ownNotice resetKey={resetKey} fallback={fallback}>{children}</OverlayBoundary>;
+}
+
 function firstVisibleItem(view: UIView | null, model = view?.model) {
   return view?.sections.find((section) => sectionVisible(section, model))
     ?.items.find((item) => evalBindableBoolean(item.visible, model ?? {}, true));
@@ -353,7 +359,7 @@ function KeptView({ view, native, compact, bare, title, onWide, onTitle }: { vie
           {(view.search || view.filter) && (
             <SearchFilterBar search={view.search} filter={view.filter} query={view.search?.value ?? ""} filterValue={filterValue} compact busy="" onQuery={NOOP} onFilter={NOOP} />
           )}
-          <ViewSections view={view} compact {...INERT} values={values} />
+          <SectionsBoundary resetKey={view}><ViewSections view={view} compact {...INERT} values={values} /></SectionsBoundary>
         </div>
       </div>
     );
@@ -406,7 +412,7 @@ function KeptView({ view, native, compact, bare, title, onWide, onTitle }: { vie
             )}
           </>
         )}
-        <ViewSections view={view} {...INERT} values={values} />
+        <SectionsBoundary resetKey={view}><ViewSections view={view} {...INERT} values={values} /></SectionsBoundary>
       </div>
     </div>
   );
@@ -491,6 +497,8 @@ export function LegacyExtensionUI({
   const pageRoot = useRef<HTMLDivElement>(null);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const { model: liveModel, change: changeModel, apply: applyModel, clearKey: clearModelKey } = useExtensionModel(view, edits);
+  const modelRef = useRef(liveModel);
+  modelRef.current = liveModel;
   const [copiedId, setCopiedId] = useState<string>();
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const triggerCopy = useCallback((action: UIAction): Promise<boolean> => {
@@ -883,6 +891,9 @@ export function LegacyExtensionUI({
     }
     return run(action, extra, ids);
   };
+  // Evaluate carried bindings against the model that is current when the request is made, not an older callback closure.
+  const carriedValues = (action: UIAction) => evaluateActionValues(action.values, modelRef.current ?? {});
+
   // resolves to whether the action was done: false when it did not go (a field not a number) or failed
   const run = async (action: UIAction, extra?: Record<string, string>, uploads?: string[]): Promise<boolean> => {
     if (action.copy) return triggerCopy(action);
@@ -900,7 +911,8 @@ export function LegacyExtensionUI({
       return true;
     }
     // the fields' values (when it submits), what the component sends, then what the action carries (UI version 4)
-    const merged = { ...(action.submit ? submitValues(view, values) : {}), ...extra, ...action.values };
+    const own = carriedValues(action);
+    const merged = { ...(action.submit ? submitValues(view, values) : {}), ...extra, ...own };
     const sent = action.submit || extra || action.values ? merged : undefined;
     if (sent && view) {
       const bad = view.sections.flatMap((s) => s.items).find((it) => it.type === "field" && it.kind === "number" && it.name && numberProblem(sent[it.name] ?? ""));
@@ -967,7 +979,7 @@ export function LegacyExtensionUI({
       const expectedVisit = visitRef.current;
       const expectedTarget = targetKey;
       try {
-        const r = await actUI(extension, top.ui, action.id, { context, state: stateRef.current, values: { ...extra, ...action.values }, manager: viewManager, client });
+        const r = await actUI(extension, top.ui, action.id, { context, state: stateRef.current, values: { ...extra, ...carriedValues(action) }, manager: viewManager, client });
         if (!isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return null;
         if (r.items?.length) patchItems(r.items);
         if (r.view && at === asked.current) show(r.view, viewManager, true, expectedKey, expectedId, expectedVisit, expectedTarget);
@@ -1002,7 +1014,7 @@ export function LegacyExtensionUI({
     let r: ReturnType<typeof pageOutcome> | null = null;
     let failed: unknown = null;
     try {
-      r = pageOutcome(await actUI(extension, top.ui, c.action.id, { context, state: stateRef.current, values: { ...c.action.values, [c.name]: value }, manager: viewManager, client }), context?.item, extension);
+      r = pageOutcome(await actUI(extension, top.ui, c.action.id, { context, state: stateRef.current, values: { ...carriedValues(c.action), [c.name]: value }, manager: viewManager, client }), context?.item, extension);
     } catch (e) {
       failed = e;
     }
@@ -1166,7 +1178,8 @@ export function LegacyExtensionUI({
       onImageFailed: imageFailed,
     };
     const Sections = renderSections;
-    return Sections ? <Sections {...sectionProps} /> : <ViewSections {...sectionProps} />;
+    const content = Sections ? <Sections {...sectionProps} /> : <ViewSections {...sectionProps} />;
+    return <SectionsBoundary key={`${targetKey}/${pageKey}`} resetKey={currentView}>{content}</SectionsBoundary>;
   };
   const formRestrained = !light && isFormStackView(view);
   return (

@@ -208,6 +208,38 @@ describe("ExtensionView UI v18 primitives", () => {
     expect(host.querySelector("#extension-ui-oauth_client")).toBeNull();
   });
 
+  it("evaluates dynamic Action.values for plain presses, form submits and row controls using the latest model", async () => {
+    const selected = { $expr: ["fmt", "B={0}", ["get", "batch"]] };
+    await act(async () => root.render(<LegacyExtensionUI extension="demo" ui="reactive" history={false} />));
+    await resolveDraw({
+      model: { batch: 32 },
+      sections: [{ items: [
+        { type: "field", key: "batch", name: "batch_field", bind: "batch", kind: "number", label: "Batch", value: "32" },
+        { type: "button", title: "Preview", action: { id: "preview", values: { selected_batch: selected, mode: "full" } } },
+        { type: "button", title: "Save", action: { id: "save", submit: true, values: { selected_batch: selected, mode: "full" } } },
+        { type: "row", title: "Power", control: { kind: "switch", name: "power", on: false, action: { id: "toggle", values: { selected_batch: selected, mode: "full", power: "from-action" } } } },
+      ] }],
+    });
+    await typeInput(host.querySelector<HTMLInputElement>("#extension-ui-batch_field")!, "256");
+
+    await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Preview")!.click());
+    await settle();
+    const preview = await resolveAct({});
+    expect(preview.values).toEqual({ selected_batch: "B=256", mode: "full" });
+
+    await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click());
+    await settle();
+    const saved = await resolveAct({});
+    expect(saved.values).toMatchObject({ batch_field: "256", selected_batch: "B=256", mode: "full" });
+    expect(saved.values).not.toHaveProperty("batch");
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    await settle();
+    const toggled = await resolveAct({});
+    expect(toggled.values).toEqual({ selected_batch: "B=256", mode: "full", power: "true" });
+    for (const request of [preview, saved, toggled]) expect(JSON.stringify(request.values)).not.toContain("$expr");
+  });
+
   it("executes Action.copy locally across buttons and rows with zero RPCs", async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });

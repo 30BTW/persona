@@ -2,7 +2,7 @@
 // a reply actually contains a ```persona-view / ```persona-card block or a feed mounts a LiveCard. Keeping this module
 // and its static imports (lib/assistant-view.ts, lib/assistant-html.ts, views/extensions/view-sections-lazy.tsx) out of
 // the cold first screen reduces first-screen bytes without adding anything to IDLE_TIER_BUDGET.
-import { lazy, Suspense, useContext, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { assistantView, cardText } from "../lib/assistant-view";
 import { assistantCardSummary, blockKey, blockOf, cardKnown, cardTooLarge, checkCard } from "../lib/assistant-blocks";
 import { hasHtml, HTML_BRIDGE_FEATURE } from "../lib/assistant-html";
@@ -21,6 +21,7 @@ import {
   type DataModelMap,
 } from "../lib/view-expr";
 import { INERT, ViewSections } from "../views/extensions/view-sections-lazy";
+import { OverlayBoundary } from "../views/LazyOverlay";
 import { PinnedCardLook } from "../views/extensions/pinned-look";
 import { t } from "../i18n";
 import { CardConversation, CardExportMode, CardItem, HtmlRuntime, openTargetOf, VIEWS_FEATURE, type AssistantCardProps } from "./AssistantCard";
@@ -103,7 +104,7 @@ function LegacyCard({ lang, code, fallback }: { lang: string; code: string; fall
   return (
     <div className="card-ui my-3 flex flex-col gap-3 text-meta leading-normal" data-assistant-card={lang}>
       {view.title && <p className="px-1 text-meta font-semibold text-ink">{view.title}</p>}
-      <ViewSections view={view} {...INERT} />
+      <CardSectionsBoundary resetKey={`${lang}\u0000${code}`}><ViewSections view={view} {...INERT} /></CardSectionsBoundary>
     </div>
   );
 }
@@ -114,6 +115,15 @@ function FallbackCard({ text }: { text: string }) {
     <div className="card-ui my-3 rounded-card bg-surface px-4 py-3 shadow-card" data-assistant-card="fallback">
       <p className="text-meta leading-relaxed whitespace-pre-wrap break-words text-ink select-text">{text}</p>
     </div>
+  );
+}
+
+/** Local error boundary so a malformed card degrades in place without replacing the chat shell. */
+function CardSectionsBoundary({ children, resetKey }: { children: ReactNode; resetKey?: unknown }) {
+  return (
+    <OverlayBoundary open onClose={() => {}} ownNotice resetKey={resetKey} fallback={<FallbackCard text={t("ui-assistantcard.unavailable")} />}>
+      {children}
+    </OverlayBoundary>
   );
 }
 
@@ -454,6 +464,7 @@ export function CardBody({
 
   // the pinned card draws its sections as a card without chrome does, in its own look (pinned-look.ts)
   const sectionsNode = (
+    <CardSectionsBoundary key={`${cardKey}/${page}`} resetKey={version}>
     <PinnedCardLook.Provider value={!!pinned}>
     <ViewSections
       view={displayedView}
@@ -492,6 +503,7 @@ export function CardBody({
       ) : undefined}
     />
     </PinnedCardLook.Provider>
+    </CardSectionsBoundary>
   );
 
   const showModeButtons = intelligentUI && !exportMode && hasComplexVisual(raw) && !hasHtml(raw) && displayMode === "inline";

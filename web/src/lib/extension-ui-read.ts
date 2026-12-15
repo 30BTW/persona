@@ -4,6 +4,7 @@ import type { UIAction, UIPush } from "./extension-ui";
 import type { CopyAction } from "./extension-wire";
 
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isExprValue = (v: unknown): boolean => isObject(v) && Array.isArray(v.$expr) && Object.keys(v).length === 1;
 const runeLen = (s: string) => Array.from(s).length;
 
 function hasCtrlOrSpace(url: string): boolean {
@@ -68,8 +69,8 @@ export function readAction(raw: unknown): UIAction | undefined {
   const p = readPush(raw.push);
   if (p) a.push = p;
   if (isObject(raw.values)) {
-    const values = Object.fromEntries(Object.entries(raw.values).filter((e): e is [string, string] => typeof e[1] === "string"));
-    if (Object.keys(values).length) a.values = values;
+    const values = Object.fromEntries(Object.entries(raw.values).filter(([, value]) => typeof value === "string" || isExprValue(value)));
+    if (Object.keys(values).length) a.values = values as UIAction["values"];
   }
   if (isObject(raw.set) && Object.keys(raw.set).length > 0) {
     a.set = raw.set;
