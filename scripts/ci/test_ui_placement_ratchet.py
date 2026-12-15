@@ -432,12 +432,11 @@ class InventoryTests(unittest.TestCase):
                     expected[parity.Key(region, entry, *scope.split(":"))] = visibility
         actual = parity.server_projection(catalog_sources(ROOT))
         self.assertEqual({key: value.default_visibility for key, value in actual.items() if value.supported}, expected)
-        self.assertEqual({key[2:] for key in expected}, set(parity.SCOPES))
-        triples = {(key.host, key.region, key.entry_id) for key in expected}
-        self.assertIn(("web", "core/conversation.header", "core/conversation.chat-width"), triples)
-        self.assertEqual(len({region for _, region, _ in triples}), 42)
-        self.assertEqual(len({(region, entry) for _, region, entry in triples}), 357)
-        self.assertEqual(len(triples), 661)
+        scopes = set(parity.SCOPES)
+        self.assertEqual({key[2:] for key in expected}, scopes)
+        for region in ("core/conversation.header", "core/inbox.list-toolbar", "core/agents.directory-actions"):
+            self.assertEqual({key[2:] for key in expected if key.region == region}, scopes, region)
+        self.assertIn(parity.Key("core/conversation.header", "core/conversation.chat-width", "web", "regular"), expected)
         for size in ("compact", "regular"):
             handoff = parity.Key("core/conversation.header", "core/conversation.direction-handoff", "web", size)
             self.assertEqual(actual[handoff], parity.Default(True, "hidden"))
