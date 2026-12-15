@@ -333,3 +333,12 @@ provider is a local stand-in leaves the user's own Codex login and history alone
 Desktop launch instructions are not a first message. When combining automatic platform instructions with a
 desktop start, keep a blank user prompt blank: Claude may import an empty session, while Codex must refuse before
 creating one. Test this with explicit task instructions too, so the check covers hosts without automatic platform text.
+
+## An over-long file name is ERROR_INVALID_NAME, not ENAMETOOLONG (#33052)
+
+On NTFS a path element over 255 UTF-16 units fails `os.Lstat` and `os.OpenFile` with `ERROR_INVALID_NAME` (123),
+with or without the `\\?\` prefix: the same code as a name holding `*`, `?`, `:` or a control character, and Go never
+turns it into `syscall.ENAMETOOLONG`. Code that shortens a name on `ENAMETOOLONG` (the uploads) never shortened one on
+Windows, and the upload failed. Ask `osproc.NameTooLong(err, name)`, which counts Windows' codes (and
+`ERROR_FILENAME_EXCED_RANGE`) only when the name is over that length, so a short name refused for its characters is
+not shortened for nothing.
