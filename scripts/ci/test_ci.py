@@ -262,8 +262,10 @@ class PullRequestBaseTests(unittest.TestCase):
             shutil.copyfile(root / name, target)
         base = self.commit("server/main.go", "package main", "the base adds the guards and server code")
         runner = self.output_file.parent
+        # RUNNER_TEMP is spelled as on the workflow's POSIX runner: the step's `tar -x -C "$RUNNER_TEMP"` unquotes its
+        # argument, so a native Windows path's backslashes (\t, \NNN, ...) would become escapes (#33077).
         env = dict(os.environ, GITHUB_WORKSPACE=str(self.repo), GITHUB_EVENT_PATH=str(self.event_file),
-                   GITHUB_ENV=str(runner / "env"), GITHUB_OUTPUT=str(self.output_file), RUNNER_TEMP=str(runner))
+                   GITHUB_ENV=str(runner / "env"), GITHUB_OUTPUT=str(self.output_file), RUNNER_TEMP=runner.as_posix())
         for path, expected, core in (
             ("docs/guide.md", [], False),
             ("server/internal/db/migrations/CLAUDE.md", ["archguard=true", "migrations=true", "guides=true"], True),
