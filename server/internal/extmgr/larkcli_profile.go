@@ -218,10 +218,9 @@ func (h *Manager) syncLarkCLIProfile(ctx context.Context) error {
 	if err == nil && current.AppID == appID {
 		return nil
 	}
-	brand := larkCLIBrand(domain)
 	initRunner := cliport.NewRunner(cliwire.Config{Bin: cli.Bin, Timeout: 15 * time.Second})
 	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = initRunner.InitProfile(initCtx, managedLarkCLIProfile, appID, secret, brand)
+	err = initRunner.InitProfile(initCtx, managedLarkCLIProfile, appID, secret, domain)
 	cancel()
 	if err != nil {
 		return err
@@ -281,14 +280,6 @@ func (h *Manager) setLarkCLIProfile(ctx context.Context, choice string) error {
 	h.refreshLarkCLIConnector(ctx)
 	h.kickInbox()
 	return nil
-}
-
-func larkCLIBrand(domain string) string {
-	d := strings.ToLower(strings.TrimSpace(domain))
-	if d == "lark" || d == "larksuite" || strings.Contains(d, "larksuite.com") {
-		return "lark"
-	}
-	return "feishu"
 }
 
 // newLarkCLIConnector builds the connector for an effective profile with its

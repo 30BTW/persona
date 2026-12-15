@@ -29,7 +29,9 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | A-L03 | CLI execution | larkcli/runner.go, larkcli/cliwire.go, larkcli/status_cache.go, larkcli/image.go | Bind the executable, arguments and resolved profile on the host. Adapt the result to the host contract. |
 | A-L03 | CLI execution | extensions/lark/larkcli/runner.go, extensions/lark/larkcli/proc_unix.go, extensions/lark/larkcli/proc_windows.go | Bound each host-selected invocation and clean up its process group on timeout or cancellation. |
 | A-L03 | CLI execution | extensions/lark/larkcli/cliwire.go, extensions/lark/larkcli/status_cache.go, extensions/lark/larkcli/image.go | Decode output, isolate cached reads by profile and remove private downloads on every outcome. |
-| A-L04 | Identity and login | larkauth/larkauth.go, larkauth/configure.go, larkauth/device.go, larkauth/token.go, larkcli/auth.go | OAuth redirect, challenge, device flow, identity, exchange, refresh and CLI expiry decoding. Keep the existing holder of each grant. |
+| A-L04 | Identity and login | larkauth/larkauth.go, larkauth/configure.go, larkauth/device.go, larkauth/token.go, larkcli/auth.go | Adapt the existing grant holder, bot client, token provider and CLI contract to the shared protocol. |
+| A-L04 | Identity and login | extensions/lark/larkauth/internal/wire/oauth.go, extensions/lark/larkauth/internal/wire/cli.go | Share protocol values and closed enums with the current owner. |
+| A-L04 | Identity and login | extensions/lark/larkauth/larkauth.go, extensions/lark/larkauth/configure.go, extensions/lark/larkauth/device.go, extensions/lark/larkauth/token.go, extensions/lark/larkauth/error.go, extensions/lark/larkauth/cli.go | Build OAuth requests, interpret redirects and device polls, exchange and refresh once per call, and decode CLI identity and expiry. |
 | A-L04 | Identity and login | extmgr/larkcli_profile.go | Profile choice, recovery and connector replacement. Extract identity logic only. The manager cancels pending login and preserves enabled and feed settings. |
 | A-L05 | Connector formats | connector/larkcli/applink.go, connector/larkcli/clizone.go, connector/larkcli/threads.go, connector/larkcli/options.go | Preserve links, wall times, chat and thread IDs and option formats. Reads, visibility and option writes stay with the active connector. |
 | A-L05 | Connector formats | larkcli/outbound_card.go | Markdown, mentions, card limits and text fallback for the approved outbound payload. |
@@ -155,13 +157,20 @@ the node's confirmation path for suspected outbound writes.
 | A-L03 | extensions/lark/larkcli/image.go | DownloadImage | Validate the resource, bound the read and remove the private directory. |
 | A-L03 | larkcli/image.go | Runner.DownloadImage | Fetch only the authorized message and image key. |
 | A-L03 | larkcli/status_cache.go | Runner.Version, Runner.AuthStatus, Runner.FreshAuthStatus | Share probes and invalidate on login, logout or profile change. |
+| A-L04 | extensions/lark/larkauth/internal/wire/oauth.go | GrantType.Valid, DeviceStatus.Valid, ConfigureIssue.Valid, ErrorKind.Valid, Error.Error | Define typed grants, device and redirect outcomes, user identity and errors. |
+| A-L04 | extensions/lark/larkauth/internal/wire/cli.go | CLIStatus.Valid | Define the CLI identity and login states. |
+| A-L04 | extensions/lark/larkauth/larkauth.go | NewClient, AuthorizeURL, Challenge | Build the authorization URL and PKCE challenge. |
+| A-L04 | extensions/lark/larkauth/configure.go | RedirectResult | Interpret the app configuration response and select the manual fallback. |
+| A-L04 | extensions/lark/larkauth/device.go | Client.DeviceBegin, Client.DevicePoll | Start and poll a device grant without a second polling loop. |
+| A-L04 | extensions/lark/larkauth/token.go | Client.Exchange, Client.Refresh | Read user identity and token lifetimes without retaining a grant. |
+| A-L04 | extensions/lark/larkauth/cli.go | CLIBrand, DecodeCLI | Select the profile cloud and interpret CLI login and refresh expiry. |
 | A-L04 | larkauth/larkauth.go | NewUserAuth, UserAuth.AuthorizeURL, Challenge | Build an authorization request with a proof challenge. |
 | A-L04 | larkauth/configure.go | UserAuth.ConfigureRedirect | Configure the app redirect on the selected cloud. |
 | A-L04 | larkauth/device.go | UserAuth.DeviceBegin, UserAuth.DevicePoll | Begin and poll the same device authorization. |
 | A-L04 | larkauth/token.go | UserAuth.Exchange, UserAuth.Refresh | Exchange or refresh under the binding lock. Never share a rotating grant with the CLI. |
 | A-L04 | extmgr/larkcli_profile.go | larkCLIRecovery.clock, Manager.deferLarkCLIRecovery, Manager.requestLarkCLIRecovery | Allow one recovery at a time with a cooldown. |
 | A-L04 | extmgr/larkcli_profile.go | Manager.larkCLIExecutionProfile, Manager.effectiveLarkCLIProfile, Manager.resolveLarkCLIProfile, Manager.larkCLIProfileChoice, Manager.configuredLarkCLIProfile, Manager.larkCLIMode | Resolve the effective account without treating unavailable settings as defaults. |
-| A-L04 | extmgr/larkcli_profile.go | Manager.botAppCredentials, Manager.botAppCredentialsID, Manager.syncLarkCLIProfile, Manager.validateLarkCLIProfile, Manager.setLarkCLIProfile, larkCLIBrand | Manage app credentials, validate the selection and preserve the separate CLI login. |
+| A-L04 | extmgr/larkcli_profile.go | Manager.botAppCredentials, Manager.botAppCredentialsID, Manager.syncLarkCLIProfile, Manager.validateLarkCLIProfile, Manager.setLarkCLIProfile | Manage app credentials, validate the selection and preserve the separate CLI login. |
 | B-L01 | extmgr/larkcli_profile.go | Manager.newLarkCLIConnector, Manager.refreshLarkCLIConnector, Manager.refreshLarkCLIConnectorAtPublication | Replace the registry entry with its existing Inbox wiring. |
 | A-L04 | extmgr/larkcli_profile.go | Manager.larkCLIView | Project non-secret profile and managed credential status. |
 

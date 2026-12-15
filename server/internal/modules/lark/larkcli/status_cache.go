@@ -2,7 +2,6 @@ package larkcli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
@@ -37,11 +36,7 @@ func (r *Runner) authStatus(ctx context.Context, live bool) (AuthStatus, error) 
 	if err != nil {
 		return AuthStatus{}, cacheError(err)
 	}
-	var raw authStatusWire
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return AuthStatus{}, cliError(KindOther, errors.New("invalid auth status JSON"))
-	}
-	return raw.result(r.now()), nil
+	return decodeAuth(out, r.now())
 }
 
 func cacheError(err error) error {

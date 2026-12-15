@@ -2,7 +2,6 @@ package larkcli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -467,8 +466,7 @@ func TestRecordedFixtures(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.HasPrefix(name, "auth_") && name != "error_missing_scope.json" {
-			var v authStatusWire
-			if err := jsonUnmarshal(raw, &v); err != nil {
+			if _, err := decodeAuth(raw, time.Now()); err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
 			continue
@@ -496,10 +494,6 @@ func TestRecordedFixtures(t *testing.T) {
 		}
 	}
 }
-
-// Kept as a tiny indirection so the fixture contract test cannot accidentally
-// accept a non-JSON sample through a helper with a different decoder.
-func jsonUnmarshal(raw []byte, out any) error { return json.Unmarshal(raw, out) }
 
 func writeHardeningScript(t *testing.T, body string) string {
 	t.Helper()
@@ -828,5 +822,31 @@ func TestBinaryValidationAndCliEnvHardening(t *testing.T) {
 	}
 	if pathCount != 1 {
 		t.Fatalf("cliEnv produced %d PATH entries, want 1", pathCount)
+	}
+}
+
+func TestAuthStatusDoesNotReusePreviousIdentity(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, user        string
+		loggedIn, expired bool
+	}{
+		{"signed out", `{"open_id":"ou_new","status":"ready","token_status":"signed_out"}`, false, false},
+		{"unknown", `{"open_id":"ou_new","status":"ready","token_status":"future_status"}`, false, false},
+		{"switched", `{"open_id":"ou_new","token_status":"valid"}`, true, false},
+		{"revoked", `{"open_id":"ou_new","token_status":"revoked"}`, false, true},
+		{"refresh expired", `{"open_id":"ou_new","token_status":"valid","refresh_expires_at":"2026-01-01T00:00:00Z"}`, false, true},
+		{"unavailable", `{"open_id":"ou_new","available":false,"token_status":"valid"}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"user":{"openId":"ou_old","status":"ready"},"identities":{"user":` + tc.user + `}}`
+			got, err := decodeAuth([]byte(raw), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.OpenID != "ou_new" || got.LoggedIn != tc.loggedIn || got.Expired != tc.expired {
+				t.Fatalf("wrong identity or login state: %+v", got)
+			}
+		})
 	}
 }

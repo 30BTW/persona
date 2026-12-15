@@ -5,6 +5,7 @@ package larkcli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/lark/larkauth"
 	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -188,11 +190,11 @@ func (r *Runner) ConfigShow(ctx context.Context) (ConfigInfo, error) {
 
 // InitProfile creates or updates a named profile. The secret is written only
 // to stdin; it is never put in argv, an error, or a log.
-func (r *Runner) InitProfile(ctx context.Context, name, appID, secret, brand string) error {
+func (r *Runner) InitProfile(ctx context.Context, name, appID, secret, domain string) error {
 	if strings.TrimSpace(name) == "" || strings.TrimSpace(appID) == "" || secret == "" {
 		return errors.New("lark-cli profile initialization needs a name, app id and secret")
 	}
-	args := []string{"config", "init", "--name", name, "--app-id", appID, "--app-secret-stdin", "--brand", brand}
+	args := []string{"config", "init", "--name", name, "--app-id", appID, "--app-secret-stdin", "--brand", larkauth.CLIBrand(domain)}
 	_, err := r.executeInput(ctx, args, outputRaw, "", []byte(secret))
 	r.invalidateAuth()
 	return err
@@ -316,16 +318,16 @@ func (r *Runner) Profiles(ctx context.Context) ([]Profile, error) {
 	}
 	profiles := make([]Profile, 0, len(raw))
 	for _, p := range raw {
-		name := strings.TrimSpace(firstNonEmpty(p.Name, p.NameSnake))
+		name := strings.TrimSpace(cmp.Or(p.Name, p.NameSnake))
 		if name == "" {
 			continue
 		}
 		profiles = append(profiles, Profile{
 			Name:        name,
-			AppID:       strings.TrimSpace(firstNonEmpty(p.AppID, p.AppIDSnake)),
+			AppID:       strings.TrimSpace(cmp.Or(p.AppID, p.AppIDSnake)),
 			Brand:       strings.TrimSpace(p.Brand),
-			User:        strings.TrimSpace(firstNonEmpty(p.User, p.UserSnake)),
-			TokenStatus: strings.TrimSpace(firstNonEmpty(p.TokenStatus, p.TokenStatusSnake)),
+			User:        strings.TrimSpace(cmp.Or(p.User, p.UserSnake)),
+			TokenStatus: strings.TrimSpace(cmp.Or(p.TokenStatus, p.TokenStatusSnake)),
 			Active:      p.Active,
 		})
 	}
@@ -1870,7 +1872,7 @@ func classifyDeleteFailure(result commandResult) (alreadyGone bool, err error) {
 		if topCode == "0" {
 			topCode = ""
 		}
-		code := firstNonEmpty(errCode, topCode)
+		code := cmp.Or(errCode, topCode)
 		sub := strings.ToLower(strings.TrimSpace(env.Error.Subtype))
 		typ := strings.ToLower(strings.TrimSpace(env.Error.Type))
 		words := strings.ToLower(env.Msg + " " + env.Error.Message + " " + env.Error.Subtype)
@@ -1979,7 +1981,7 @@ func classifyMessageLookupFailure(result commandResult) (notFound bool, err erro
 		if topCode == "0" {
 			topCode = ""
 		}
-		code := firstNonEmpty(errCode, topCode)
+		code := cmp.Or(errCode, topCode)
 		sub := strings.ToLower(strings.TrimSpace(env.Error.Subtype))
 		typ := strings.ToLower(strings.TrimSpace(env.Error.Type))
 		words := strings.ToLower(env.Msg + " " + env.Error.Message + " " + env.Error.Subtype)
