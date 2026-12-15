@@ -26,6 +26,12 @@ func manifestFor(t *testing.T, module string) modapi.Info {
 			Title: "Messages (iMessage)", Categories: []string{"channels"}, Tier: modapi.TierFeatured,
 			HostTarget: &modapi.HostTarget{Kind: modapi.HostTargetExtension, ID: "imessage"}}
 	}
+	if module == "mail" {
+		// Mail has no module.json since #32285: server/internal/modules/all/mail.go reports this.
+		return modapi.Info{ID: "mail", API: modapi.API, Origin: modapi.OriginBuiltin, Feature: "module.mail",
+			Title: "Mail", Categories: []string{"data"}, Tier: modapi.TierFeatured,
+			HostTarget: &modapi.HostTarget{Kind: modapi.HostTargetService, ID: "mail"}}
+	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "modules", module, "module.json"))
 	if err != nil {
 		t.Fatal(err)
