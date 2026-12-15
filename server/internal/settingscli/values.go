@@ -15,11 +15,19 @@ import (
 )
 
 func sensitive(key string) bool {
-	key = strings.ToLower(key)
-	for _, part := range []string{"token", "secret", "password", "api_key", "api-key", "apikey", "credential", "pairing", "pair_code", "device_pair"} {
+	key = strings.ToLower(strings.TrimSpace(key))
+	if key == "" {
+		return false
+	}
+	for _, part := range []string{"secret", "password", "api_key", "api-key", "apikey", "credential", "pairing", "pair_code", "device_pair"} {
 		if strings.Contains(key, part) {
 			return true
 		}
+	}
+	// Delegate token-named keys to settings.SensitiveKey so numeric *_auto_compact_tokens
+	// thresholds stay aligned with the server policy while unknown token keys remain redacted.
+	if strings.Contains(key, "token") {
+		return settings.SensitiveKey("assistant." + strings.TrimPrefix(key, "assistant."))
 	}
 	return false
 }
