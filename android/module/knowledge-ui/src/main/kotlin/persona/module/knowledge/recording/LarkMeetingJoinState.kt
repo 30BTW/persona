@@ -1,5 +1,9 @@
 package persona.module.knowledge.recording
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.RecordingNowWire
 import persona.core.contracts.api.hubCodedFailure
@@ -13,6 +17,7 @@ import persona.core.contracts.generated.LarkUpcomingMeeting
 import java.net.URI
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.util.Locale
 
 /** Maximum meeting password length accepted by the hub (`LarkMeetingJoinRequest`). */
 internal const val LARK_PASSWORD_MAX = 64
@@ -29,45 +34,138 @@ internal const val LARK_GRANT_WAIT_MILLIS = 10 * 60_000L
 /** How often `GET /api/v1/recordings?now=1` is polled while the Meetings tab is visible. */
 internal const val RECORDINGS_ELSEWHERE_POLL_MILLIS = 30_000L
 
-private val LARK_LINK_REGEX = Regex("""/j/(\d{9})(?!\d)""")
-private val DIGITS_SEPARATORS_REGEX = Regex("""^[\d\s-]*$""")
-private val IN_TEXT_NUMBER_REGEX = Regex("""(?<!\d)(\d{3})[ -]?(\d{3})[ -]?(\d{3})(?!\d)""")
+private val ALLOWED_LARK_MEETING_HOSTS = listOf("feishu.cn", "larksuite.com", "larkoffice.com")
+private val DIGITS_SEPARATORS_REGEX = Regex("""^[0-9\s\u00A0-]*$""")
+private val IN_TEXT_NUMBER_REGEX = Regex("""(?<![0-9])([0-9]{3})[ -]?([0-9]{3})[ -]?([0-9]{3})(?![0-9])""")
+private val WHITESPACE_SPLIT_REGEX = Regex("""\s+""")
+private val URL_TRIM_CHARS = charArrayOf('<', '>', '(', ')', '[', ']', ',', ';', '"', '\'')
+
+/** Reports whether [host] is a Feishu or Lark domain accepted by the hub (`larkmeetingwire.larkMeetingHost`). */
+internal fun isAllowedLarkMeetingHost(host: String?): Boolean {
+    val normalized = host?.trim()?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
+    if (normalized.isEmpty()) return false
+    return ALLOWED_LARK_MEETING_HOSTS.any { root ->
+        normalized == root || normalized.endsWith(".$root")
+    }
+}
 
 /**
- * Extracts the 9-digit meeting number from typed digits (with optional spaces/dashes) or a pasted meeting link
- * ending in `/j/<9 digits>`. Returns null if [text] is not a valid 9-digit number or link.
+ * Extracts the 9-digit meeting number from a single Feishu/Lark meeting URL ending in `/j/<9 digits>`
+ * on an allowed host (`feishu.cn`, `larksuite.com`, `larkoffice.com`), matching server `MeetingNoFromURL`
+ * and iOS `LarkMeetingJoinRules.extractDigits`. Returns null for untrusted hosts or invalid paths.
+ */
+internal fun meetingDigitsFromUrl(raw: String): String? {
+    val trimmed = raw.trim()
+    if (!trimmed.contains("/j/")) return null
+    val candidate = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+    val uri = try {
+        URI(candidate)
+    } catch (_: Exception) {
+        return null
+    }
+    val scheme = uri.scheme?.lowercase(Locale.ROOT)
+    if (scheme != "http" && scheme != "https") return null
+    if (uri.userInfo != null) return null
+    if (!isAllowedLarkMeetingHost(uri.host)) return null
+    val path = uri.path?.trimEnd('/') ?: return null
+    val marker = path.lastIndexOf("/j/")
+    if (marker < 0) return null
+    val digits = path.substring(marker + 3)
+    if (digits.length != 9 || !digits.all { it in '0'..'9' }) return null
+    return digits
+}
+
+/**
+ * Extracts the 9-digit meeting number from typed digits (with optional spaces/dashes/NBSP) or a pasted
+ * Feishu/Lark meeting link ending in `/j/<9 digits>`. Returns null if [text] is not a valid 9-digit
+ * number or trusted Feishu/Lark meeting link.
  */
 internal fun meetingDigits(text: String): String? {
-    val link = LARK_LINK_REGEX.find(text)
-    if (link != null) return link.groupValues[1]
-    if (!DIGITS_SEPARATORS_REGEX.matches(text)) return null
-    val digits = text.filter { it.isDigit() }
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.contains("://") || trimmed.contains("/j/")) {
+        return meetingDigitsFromUrl(trimmed)
+    }
+    if (!DIGITS_SEPARATORS_REGEX.matches(trimmed)) return null
+    val digits = trimmed.filter { it in '0'..'9' }
     return digits.takeIf { it.length == 9 }
 }
 
-/** Formats digits in groups of three (`123456789` → `123 456 789`). */
+/**
+ * Normalizes a valid typed meeting number or pasted Feishu/Lark meeting link for `LarkMeetingJoinRequest.meetingNo`.
+ * Preserves valid links containing `://` or `/j/` so the hub runs its authoritative host check too, matching iOS.
+ */
+internal fun meetingNoForRequest(text: String): String? {
+    val trimmed = text.trim()
+    val digits = meetingDigits(trimmed) ?: return null
+    return if (trimmed.contains("://") || trimmed.contains("/j/")) trimmed else digits
+}
+
+/** Formats ASCII digits in groups of three (`123456789` → `123 456 789`). */
 internal fun groupMeetingDigits(digits: String): String =
     digits.chunked(3).joinToString(" ")
 
 /**
- * Formats what the owner typed or pasted into the meeting number field:
- * - A meeting link (`/j/<9 digits>`) or a single 9-digit number inside a pasted invite becomes grouped digits.
- * - Typed digits (with spaces/dashes) are grouped in threes as they come.
- * - Anything else is kept verbatim so the field can indicate that it is not a valid meeting number.
+ * Normalizes what the owner typed or pasted into the meeting number field without injecting grouping spaces
+ * into the underlying text (display grouping is handled by [MeetingNumberVisualTransformation] so cursor
+ * position never jumps while typing one digit at a time):
+ * - Typed digits (with optional spaces/dashes) become pure digits (`1234` → `"1234"`).
+ * - A valid Feishu/Lark meeting link (bare or inside pasted invite text) becomes the trimmed link verbatim.
+ * - An untrusted URL or invalid link is kept verbatim so the field displays an error instead of silently
+ *   extracting digits from an arbitrary host.
+ * - A single 9-digit number inside plain pasted invite text (with no URL) becomes its 9 pure digits.
  */
-internal fun formatMeetingNumberInput(text: String): String {
-    val link = LARK_LINK_REGEX.find(text)
-    if (link != null) return groupMeetingDigits(link.groupValues[1])
+internal fun normalizeMeetingNumberInput(text: String): String {
+    if (text.isEmpty()) return ""
     if (DIGITS_SEPARATORS_REGEX.matches(text)) {
-        val digits = text.filter { it.isDigit() }
-        return if (digits.isEmpty()) "" else groupMeetingDigits(digits)
+        return text.filter { it in '0'..'9' }
+    }
+    val trimmed = text.trim()
+    if (trimmed.contains("://") || trimmed.contains("/j/")) {
+        if (meetingDigitsFromUrl(trimmed) != null) return trimmed
+        val tokens = trimmed.split(WHITESPACE_SPLIT_REGEX)
+            .map { it.trim(*URL_TRIM_CHARS) }
+            .filter { it.contains("://") || it.contains("/j/") }
+        if (tokens.isNotEmpty()) {
+            val validLinks = tokens.filter { meetingDigitsFromUrl(it) != null }
+            return if (tokens.size == 1 && validLinks.size == 1) validLinks[0] else text
+        }
+        return text
     }
     val matches = IN_TEXT_NUMBER_REGEX.findAll(text).toList()
     if (matches.size == 1) {
         val m = matches[0]
-        return groupMeetingDigits(m.groupValues[1] + m.groupValues[2] + m.groupValues[3])
+        return m.groupValues[1] + m.groupValues[2] + m.groupValues[3]
     }
     return text
+}
+
+/**
+ * Visually formats up to 9 pure ASCII digits in groups of three (`123456789` → `123 456 789`) with an exact
+ * [OffsetMapping] while leaving links, non-digit text, and >9-digit inputs untouched.
+ */
+internal object MeetingNumberVisualTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        if (raw.isEmpty() || raw.length > 9 || !raw.all { it in '0'..'9' }) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+        val grouped = groupMeetingDigits(raw)
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int {
+                val clamped = offset.coerceIn(0, raw.length)
+                val spaces = if (clamped == 0) 0 else (clamped - 1) / 3
+                return (clamped + spaces).coerceAtMost(grouped.length)
+            }
+
+            override fun transformedToOriginal(offset: Int): Int {
+                val clamped = offset.coerceIn(0, grouped.length)
+                val spacesBefore = clamped / 4
+                return (clamped - spacesBefore).coerceIn(0, raw.length)
+            }
+        }
+        return TransformedText(AnnotatedString(grouped), mapping)
+    }
 }
 
 /** Validates an external Feishu / developer console URL before opening it in-app. */

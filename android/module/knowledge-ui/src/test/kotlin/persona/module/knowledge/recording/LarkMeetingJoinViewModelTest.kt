@@ -1,7 +1,11 @@
 package persona.module.knowledge.recording
 
+import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -18,7 +22,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import persona.core.contracts.Hello
 import persona.core.contracts.HubScope
+import persona.core.contracts.ServerEvent
 import persona.core.contracts.api.FeishuMeetingConfigureResponse
 import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.KnowledgeConnection
@@ -27,6 +33,7 @@ import persona.core.contracts.api.KnowledgeHit
 import persona.core.contracts.api.KnowledgeKind
 import persona.core.contracts.api.KnowledgeList
 import persona.core.contracts.api.KnowledgeRepository
+import persona.core.contracts.api.LARK_MEETING_JOIN_FEATURE
 import persona.core.contracts.api.RecordingDevice
 import persona.core.contracts.api.RecordingNowWire
 import persona.core.contracts.api.RecordingStopResponse
@@ -64,19 +71,56 @@ class LarkMeetingJoinViewModelTest {
         assertEquals("123456789", meetingDigits(" 123-456-789 "))
         assertEquals("123456789", meetingDigits("https://vc.feishu.cn/j/123456789"))
         assertEquals("987654321", meetingDigits("https://vc.larksuite.com/j/987654321?from=cal"))
+        assertEquals("111222333", meetingDigits("https://meet.larkoffice.com/j/111222333/"))
+        assertEquals("123456789", meetingDigits("vc.feishu.cn/j/123456789"))
+        assertEquals("123456789", meetingDigits("https://VC.FEISHU.CN./j/123456789"))
         assertNull(meetingDigits(""))
         assertNull(meetingDigits("12345678"))
         assertNull(meetingDigits("1234567890"))
         assertNull(meetingDigits("12345678a"))
         assertNull(meetingDigits("https://vc.feishu.cn/j/1234567890"))
+        assertNull(meetingDigits("https://vc.feishu.cn/j/123456789/extra"))
+        // Untrusted / spoofed hosts must be rejected (matches server larkMeetingHost and iOS)
+        assertNull(meetingDigits("https://evil.example.com/j/123456789"))
+        assertNull(meetingDigits("https://evilfeishu.cn/j/123456789"))
+        assertNull(meetingDigits("https://feishu.cn.example.com/j/123456789"))
+        assertNull(meetingDigits("https://vc.feishu.cn@untrusted.example.com/j/123456789"))
+        assertNull(meetingDigits("javascript://vc.feishu.cn/j/123456789"))
+
+        // Wire request preserves valid Feishu/Lark links so hub verifies host too
+        assertEquals("123456789", meetingNoForRequest("123 456 789"))
+        assertEquals("https://vc.feishu.cn/j/123456789", meetingNoForRequest("https://vc.feishu.cn/j/123456789"))
+        assertNull(meetingNoForRequest("https://evil.example.com/j/123456789"))
 
         assertEquals("123 456 789", groupMeetingDigits("123456789"))
-        assertEquals("123 4", formatMeetingNumberInput("1234"))
-        assertEquals("123 456 789", formatMeetingNumberInput("123-456-789"))
-        assertEquals("123 456 789", formatMeetingNumberInput("https://vc.feishu.cn/j/123456789"))
-        assertEquals("123 456 789", formatMeetingNumberInput("Meeting ID: 123 456 789"))
-        assertEquals("123 456 789 or 987 654 321", formatMeetingNumberInput("123 456 789 or 987 654 321"))
-        assertEquals("weekly sync", formatMeetingNumberInput("weekly sync"))
+        assertEquals("1234", normalizeMeetingNumberInput("1234"))
+        assertEquals("123456789", normalizeMeetingNumberInput("123-456-789"))
+        assertEquals("https://vc.feishu.cn/j/123456789", normalizeMeetingNumberInput("https://vc.feishu.cn/j/123456789"))
+        assertEquals("https://vc.feishu.cn/j/123456789", normalizeMeetingNumberInput("Join meeting: https://vc.feishu.cn/j/123456789"))
+        assertEquals("https://evil.example.com/j/123456789", normalizeMeetingNumberInput("https://evil.example.com/j/123456789"))
+        assertEquals("Join: https://evil.example.com/j/123456789", normalizeMeetingNumberInput("Join: https://evil.example.com/j/123456789"))
+        assertEquals("123456789", normalizeMeetingNumberInput("Meeting ID: 123 456 789"))
+        assertEquals("123 456 789 or 987 654 321", normalizeMeetingNumberInput("123 456 789 or 987 654 321"))
+        assertEquals("weekly sync", normalizeMeetingNumberInput("weekly sync"))
+
+        // VisualTransformation groups 1..9 digits with exact bidirectional OffsetMapping
+        for (len in 1..9) {
+            val digits = "123456789".take(len)
+            val transformed = MeetingNumberVisualTransformation.filter(AnnotatedString(digits))
+            assertEquals(groupMeetingDigits(digits), transformed.text.text)
+            for (orig in 0..len) {
+                val mapped = transformed.offsetMapping.originalToTransformed(orig)
+                assertTrue("orig=$orig len=$len mapped=$mapped", mapped in 0..transformed.text.length)
+                assertEquals("roundtrip orig=$orig len=$len", orig, transformed.offsetMapping.transformedToOriginal(mapped))
+            }
+            for (trans in 0..transformed.text.length) {
+                val orig = transformed.offsetMapping.transformedToOriginal(trans)
+                assertTrue("trans=$trans len=$len orig=$orig", orig in 0..len)
+            }
+        }
+        // Non-digit links pass through VisualTransformation unchanged
+        val linkTransformed = MeetingNumberVisualTransformation.filter(AnnotatedString("https://vc.feishu.cn/j/123456789"))
+        assertEquals("https://vc.feishu.cn/j/123456789", linkTransformed.text.text)
 
         assertEquals("https://accounts.example.com/auth", safeExternalWebUrl(" https://accounts.example.com/auth "))
         assertNull(safeExternalWebUrl("javascript:alert(1)"))
@@ -199,7 +243,7 @@ class LarkMeetingJoinViewModelTest {
             assertTrue(vm.state.value.pick.isReady)
             vm.updateNumber("987654321")
             assertNull(vm.state.value.pick.event)
-            assertEquals("987 654 321", vm.state.value.pick.number)
+            assertEquals("987654321", vm.state.value.pick.number)
         } finally {
             vm.closeForTest()
         }
@@ -274,6 +318,7 @@ class LarkMeetingJoinViewModelTest {
             vm.updateNumber("https://vc.feishu.cn/j/987654321")
             vm.submitJoin()
             runCurrent()
+            assertEquals("https://vc.feishu.cn/j/987654321", repo.joinCalls.last().meetingNo)
             assertEquals(LarkJoinPhase.Waiting, vm.state.value.join?.phase)
             vm.cancelWaiting()
             runCurrent()
@@ -461,6 +506,290 @@ class LarkMeetingJoinViewModelTest {
         }
     }
 
+    @Test fun lostWaitingStateProbeOnlyClearsOn404AndKeepsWaitingOn503OrNetworkError() = runTest(testDispatcher) {
+        val repo = FakeLarkRepository().apply {
+            upcomingAnswers += { LarkUpcomingMeetings(LarkCalendarAccess.Unavailable, emptyList()) }
+            joinAnswer = {
+                LarkMeetingJoin(
+                    recordingId = LarkJoinRecordingID("rec-lost-probe"),
+                    state = LarkMeetingJoinState.Waiting,
+                    reason = LarkMeetingJoinReason.NotStarted,
+                )
+            }
+            pollAnswers += {
+                throw FakeHubCodedException(404, "join_not_found", """{"error":"Not tracked","code":"join_not_found"}""")
+            }
+            pollAnswers += {
+                throw FakeHubCodedException(404, "join_not_found", """{"error":"Not tracked","code":"join_not_found"}""")
+            }
+            pollAnswers += {
+                throw FakeHubCodedException(404, "join_not_found", """{"error":"Not tracked","code":"join_not_found"}""")
+            }
+            // Tick 1: transient 503 on detail probe -> must keep Waiting card
+            detailAnswer = { _, _ -> throw FakeHubCodedException(503, "unavailable", """{"error":"Busy"}""") }
+        }
+        val vm = LarkMeetingJoinViewModel(FakeConnection(repo), waitingPollMillis = 15_000L, elsewherePollMillis = 60_000L)
+        val opened = mutableListOf<String>()
+        val collectJob = launch { vm.openRecordingEvents.collect { opened += it } }
+        try {
+            vm.setFeatureEnabled(true)
+            vm.setMeetingsTabVisible(true)
+            vm.selectSource(MeetingSourceChoice.FeishuMeeting)
+            runCurrent()
+            vm.updateNumber("123456789")
+            vm.submitJoin()
+            runCurrent()
+            assertEquals(LarkJoinPhase.Waiting, vm.state.value.join?.phase)
+
+            // Tick 1: 503 -> stays Waiting
+            advanceTimeBy(15_000L)
+            runCurrent()
+            assertEquals(LarkJoinPhase.Waiting, vm.state.value.join?.phase)
+            assertTrue(opened.isEmpty())
+
+            // Tick 2: network IOException -> stays Waiting
+            repo.detailAnswer = { _, _ -> throw IOException("timeout") }
+            advanceTimeBy(15_000L)
+            runCurrent()
+            assertEquals(LarkJoinPhase.Waiting, vm.state.value.join?.phase)
+            assertTrue(opened.isEmpty())
+
+            // Tick 3: explicit 404 -> clears card without opening
+            repo.detailAnswer = { _, _ -> throw FakeHubCodedException(404, "not_found", """{"error":"Not found"}""") }
+            advanceTimeBy(15_000L)
+            runCurrent()
+            assertNull(vm.state.value.join)
+            assertTrue(opened.isEmpty())
+        } finally {
+            collectJob.cancel()
+            vm.closeForTest()
+        }
+    }
+
+    @Test fun sameScopeReconnectPreservesInFlightJoinAndSwitchesWaitingLoopToLatestRepository() = runTest(testDispatcher) {
+        val joinGate = CompletableDeferred<LarkMeetingJoin>()
+        val repo1 = FakeLarkRepository(scope = HubScope("hub-1", "gen-1")).apply {
+            upcomingAnswers += { LarkUpcomingMeetings(LarkCalendarAccess.Unavailable, emptyList()) }
+            joinSuspend = { joinGate.await() }
+            // Simulate old route's HttpKnowledgeRepository.checkScope throwing CancellationException on route swap
+            pollAnswers += { throw CancellationException("Pairing changed") }
+        }
+        val repo2 = FakeLarkRepository(scope = HubScope("hub-1", "gen-1")).apply {
+            pollAnswers += {
+                LarkMeetingJoin(
+                    recordingId = LarkJoinRecordingID("rec-reconn"),
+                    state = LarkMeetingJoinState.Waiting,
+                    reason = LarkMeetingJoinReason.NotStarted,
+                )
+            }
+            pollAnswers += {
+                LarkMeetingJoin(
+                    recordingId = LarkJoinRecordingID("rec-reconn"),
+                    state = LarkMeetingJoinState.Joined,
+                )
+            }
+        }
+        val conn = FakeConnection(repo1)
+        val vm = LarkMeetingJoinViewModel(conn, waitingPollMillis = 15_000L, elsewherePollMillis = 60_000L)
+        val opened = mutableListOf<String>()
+        val collectJob = launch { vm.openRecordingEvents.collect { opened += it } }
+        try {
+            vm.setFeatureEnabled(true)
+            vm.setMeetingsTabVisible(true)
+            vm.selectSource(MeetingSourceChoice.FeishuMeeting)
+            runCurrent()
+
+            vm.updateNumber("123456789")
+            vm.submitJoin()
+            runCurrent()
+            assertEquals(LarkJoinPhase.Joining, vm.state.value.join?.phase)
+
+            // Same-scope reconnect replaces repository instance while POST /join is in flight!
+            conn.current.value = repo2
+            runCurrent()
+
+            // In-flight answer from repo1 must NOT be dropped
+            joinGate.complete(
+                LarkMeetingJoin(
+                    recordingId = LarkJoinRecordingID("rec-reconn"),
+                    state = LarkMeetingJoinState.Waiting,
+                    reason = LarkMeetingJoinReason.NotStarted,
+                ),
+            )
+            runCurrent()
+            assertEquals(LarkJoinPhase.Waiting, vm.state.value.join?.phase)
+
+            // Waiting loop uses the latest repo2 on tick 1
+            advanceTimeBy(15_000L)
+            runCurrent()
+            assertEquals(0, repo1.pollCalls.size)
+            assertEquals(1, repo2.pollCalls.size)
+            assertEquals(LarkJoinPhase.Waiting, vm.state.value.join?.phase)
+
+            // Even if a route switch causes a poll to throw CancellationException("Pairing changed"),
+            // the waiting loop stays alive and polls the fresh repository on the next tick!
+            val repo3 = FakeLarkRepository(scope = HubScope("hub-1", "gen-1")).apply {
+                pollAnswers += { throw CancellationException("Pairing changed") }
+            }
+            conn.current.value = repo3
+            runCurrent()
+            advanceTimeBy(15_000L)
+            runCurrent()
+            assertEquals(1, repo3.pollCalls.size)
+            assertEquals(LarkJoinPhase.Waiting, vm.state.value.join?.phase)
+
+            // Route finishes reconnecting to repo2 -> next tick sees Joined and auto-opens!
+            conn.current.value = repo2
+            runCurrent()
+            advanceTimeBy(15_000L)
+            runCurrent()
+            assertEquals(2, repo2.pollCalls.size)
+            assertEquals(LarkJoinPhase.Joined, vm.state.value.join?.phase)
+            assertEquals(listOf("rec-reconn"), opened)
+        } finally {
+            collectJob.cancel()
+            vm.closeForTest()
+        }
+    }
+
+    @Test fun routeSwapCancellationMidJoinUnfreezesJoiningIntoRetryableFailure() = runTest(testDispatcher) {
+        val repo = FakeLarkRepository().apply {
+            upcomingAnswers += { LarkUpcomingMeetings(LarkCalendarAccess.Unavailable, emptyList()) }
+            joinAnswer = { throw CancellationException("Pairing changed") }
+        }
+        val vm = LarkMeetingJoinViewModel(FakeConnection(repo), elsewherePollMillis = 60_000L)
+        try {
+            vm.setFeatureEnabled(true)
+            vm.setMeetingsTabVisible(true)
+            vm.selectSource(MeetingSourceChoice.FeishuMeeting)
+            runCurrent()
+
+            vm.updateNumber("123456789")
+            vm.submitJoin()
+            runCurrent()
+
+            val failed = vm.state.value.join
+            assertNotNull(failed)
+            assertEquals(LarkJoinPhase.Failed, failed!!.phase)
+            assertTrue(failed.retryable)
+            assertEquals(LarkJoinFailureNote.Request, failed.note)
+        } finally {
+            vm.closeForTest()
+        }
+    }
+
+    @Test fun crossScopeSwitchDropsLateResponsesFromPreviousHub() = runTest(testDispatcher) {
+        val hub1JoinGate = CompletableDeferred<LarkMeetingJoin>()
+        val repoHub1 = FakeLarkRepository(scope = HubScope("hub-1", "gen-1")).apply {
+            upcomingAnswers += { LarkUpcomingMeetings(LarkCalendarAccess.Unavailable, emptyList()) }
+            joinSuspend = { hub1JoinGate.await() }
+        }
+        val repoHub2 = FakeLarkRepository(scope = HubScope("hub-2", "gen-1")).apply {
+            upcomingAnswers += { LarkUpcomingMeetings(LarkCalendarAccess.Ready, listOf(SAMPLE_EVENT)) }
+        }
+        val conn = FakeConnection(repoHub1)
+        val vm = LarkMeetingJoinViewModel(conn, elsewherePollMillis = 60_000L)
+        try {
+            vm.setFeatureEnabled(true)
+            vm.setMeetingsTabVisible(true)
+            vm.selectSource(MeetingSourceChoice.FeishuMeeting)
+            runCurrent()
+
+            vm.updateNumber("123456789")
+            vm.submitJoin()
+            runCurrent()
+            assertEquals(LarkJoinPhase.Joining, vm.state.value.join?.phase)
+
+            // Switch to hub-2 -> resets state and bumps scopeGeneration
+            conn.current.value = repoHub2
+            runCurrent()
+            assertNull(vm.state.value.join)
+
+            // Late answer from hub-1 must be ignored and never pollute hub-2
+            hub1JoinGate.complete(
+                LarkMeetingJoin(
+                    recordingId = LarkJoinRecordingID("rec-stale-hub1"),
+                    state = LarkMeetingJoinState.Waiting,
+                ),
+            )
+            runCurrent()
+            assertNull(vm.state.value.join)
+        } finally {
+            vm.closeForTest()
+        }
+    }
+
+    @Test fun hiddenByHubRecoversWhenHelloReEnablesLarkMeetingJoin() = runTest(testDispatcher) {
+        val repo = FakeLarkRepository().apply {
+            upcomingAnswers += {
+                throw FakeHubCodedException(409, "lark_meeting_join_off", """{"error":"Join off","code":"lark_meeting_join_off"}""")
+            }
+            upcomingAnswers += {
+                LarkUpcomingMeetings(LarkCalendarAccess.Ready, listOf(SAMPLE_EVENT))
+            }
+            upcomingAnswers += {
+                throw FakeHubCodedException(403, "forbidden", """{"error":"Forbidden","code":"forbidden"}""")
+            }
+        }
+        val conn = FakeConnection(repo)
+        val vm = LarkMeetingJoinViewModel(conn, elsewherePollMillis = 60_000L)
+        try {
+            vm.setFeatureEnabled(true)
+            vm.setMeetingsTabVisible(true)
+            vm.selectSource(MeetingSourceChoice.FeishuMeeting)
+            runCurrent()
+            assertTrue(vm.state.value.hiddenByHub)
+            assertFalse(vm.state.value.isLarkAvailable(true))
+
+            // Repeated setFeatureEnabled(true) on the same hello must NOT unhide
+            vm.setFeatureEnabled(true)
+            assertTrue(vm.state.value.hiddenByHub)
+
+            // Transition false -> true (hello drops then re-lists lark_meeting_join) clears hiddenByHub
+            vm.setFeatureEnabled(false)
+            vm.setFeatureEnabled(true)
+            assertFalse(vm.state.value.hiddenByHub)
+            assertTrue(vm.state.value.isLarkAvailable(true))
+
+            // Trigger 403 hiddenByHub again, then recover via a fresh Hello event on connection.events
+            vm.selectSource(MeetingSourceChoice.FeishuMeeting)
+            runCurrent() // loads Ready
+            vm.loadUpcoming(quiet = false)
+            runCurrent() // hits 403
+            assertTrue(vm.state.value.hiddenByHub)
+
+            conn.events.emit(Hello(features = listOf(LARK_MEETING_JOIN_FEATURE)))
+            runCurrent()
+            assertFalse(vm.state.value.hiddenByHub)
+            assertTrue(vm.state.value.isLarkAvailable(true))
+        } finally {
+            vm.closeForTest()
+        }
+    }
+
+    @Test fun untrustedHostLinkIsRefusedWithoutCallingHub() = runTest(testDispatcher) {
+        val repo = FakeLarkRepository().apply {
+            upcomingAnswers += { LarkUpcomingMeetings(LarkCalendarAccess.Unavailable, emptyList()) }
+        }
+        val vm = LarkMeetingJoinViewModel(FakeConnection(repo), elsewherePollMillis = 60_000L)
+        try {
+            vm.setFeatureEnabled(true)
+            vm.setMeetingsTabVisible(true)
+            vm.selectSource(MeetingSourceChoice.FeishuMeeting)
+            runCurrent()
+
+            vm.updateNumber("https://evil.example.com/j/123456789")
+            assertFalse(vm.state.value.pick.isReady)
+            vm.submitJoin()
+            runCurrent()
+            assertTrue(vm.state.value.pick.numberRefused)
+            assertTrue(repo.joinCalls.isEmpty())
+            assertNull(vm.state.value.join)
+        } finally {
+            vm.closeForTest()
+        }
+    }
+
     private companion object {
         val SAMPLE_EVENT = LarkUpcomingMeeting(
             eventId = LarkCalendarEventID("ev-1"),
@@ -478,6 +807,7 @@ class LarkMeetingJoinViewModelTest {
 
 private class FakeConnection(repo: KnowledgeRepository?) : KnowledgeConnection {
     override val current = MutableStateFlow(repo)
+    override val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 8)
 }
 
 private class FakeHubCodedException(
@@ -486,8 +816,9 @@ private class FakeHubCodedException(
     override val rawBody: String?,
 ) : IOException("HTTP $status"), HubCodedFailure
 
-private class FakeLarkRepository : KnowledgeRepository {
-    override val scope = HubScope("hub-1", "gen-1")
+private class FakeLarkRepository(
+    override val scope: HubScope = HubScope("hub-1", "gen-1"),
+) : KnowledgeRepository {
     var upcomingCalls = 0
     var grantCalls = 0
     val joinCalls = mutableListOf<LarkMeetingJoinRequest>()
@@ -497,6 +828,7 @@ private class FakeLarkRepository : KnowledgeRepository {
     val upcomingAnswers = ArrayDeque<() -> LarkUpcomingMeetings>()
     var grantAnswer: () -> LarkCalendarGrant = { LarkCalendarGrant("https://accounts.example.com/grant") }
     var joinAnswer: () -> LarkMeetingJoin = { LarkMeetingJoin(state = LarkMeetingJoinState.Joined, recordingId = LarkJoinRecordingID("rec-1")) }
+    var joinSuspend: (suspend () -> LarkMeetingJoin)? = null
     val pollAnswers = ArrayDeque<() -> LarkMeetingJoin>()
     var nowAnswer: () -> RecordingsNowResponse = { RecordingsNowResponse() }
     var configureAnswer: () -> FeishuMeetingConfigureResponse = { FeishuMeetingConfigureResponse(ok = true) }
@@ -521,7 +853,7 @@ private class FakeLarkRepository : KnowledgeRepository {
 
     override suspend fun joinLarkMeeting(request: LarkMeetingJoinRequest): LarkMeetingJoin {
         joinCalls += request
-        return joinAnswer()
+        return joinSuspend?.invoke() ?: joinAnswer()
     }
 
     override suspend fun larkMeetingJoinStatus(recordingId: LarkJoinRecordingID): LarkMeetingJoin {

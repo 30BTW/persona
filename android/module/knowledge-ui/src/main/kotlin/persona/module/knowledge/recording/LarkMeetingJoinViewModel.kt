@@ -5,17 +5,21 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import persona.core.contracts.Hello
 import persona.core.contracts.HubScope
 import persona.core.contracts.api.KnowledgeConnection
 import persona.core.contracts.api.KnowledgeKind
 import persona.core.contracts.api.KnowledgeRepository
+import persona.core.contracts.api.LARK_MEETING_JOIN_FEATURE
 import persona.core.contracts.api.hubCodedFailure
 import persona.core.contracts.generated.LarkCalendarAccess
 import persona.core.contracts.generated.LarkJoinRecordingID
@@ -47,10 +51,17 @@ internal class LarkMeetingJoinViewModel(
     val openRecordingEvents = _openRecordingEvents.receiveAsFlow()
 
     private var currentScope: HubScope? = connection.current.value?.scope
+    private var scopeGeneration: Long = 0L
     private var featureEnabled: Boolean = false
     private var meetingsVisible: Boolean = false
     private var appForeground: Boolean = true
     private var joinGeneration: Long = 0L
+
+    private enum class LostStateProbe {
+        Exists,
+        NotFound,
+        TransientError,
+    }
 
     private var upcomingJob: Job? = null
     private var grantPollJob: Job? = null
@@ -77,10 +88,36 @@ internal class LarkMeetingJoinViewModel(
                             loadUpcoming(quiet = false)
                         }
                     }
+                } else if (repository != null) {
+                    // Same-scope route reconnect replaced the KnowledgeRepository instance.
+                    // Keep active state and ensure polling loops continue against the fresh instance.
+                    syncLoops()
+                }
+            }
+        }
+        viewModelScope.launch {
+            connection.events.collect { event ->
+                if (event is Hello) {
+                    val listed = LARK_MEETING_JOIN_FEATURE in event.features
+                    if (listed) {
+                        // A new hello handshake confirmed lark_meeting_join is available again:
+                        // clear hiddenByHub so the Feishu option recovers without hub switch.
+                        if (_state.value.hiddenByHub) {
+                            _state.update { it.copy(hiddenByHub = false) }
+                        }
+                        if (!featureEnabled) {
+                            setFeatureEnabled(true)
+                        }
+                    } else if (event.features.isNotEmpty() && featureEnabled) {
+                        setFeatureEnabled(false)
+                    }
                 }
             }
         }
     }
+
+    private fun isScopeCurrent(scope: HubScope, scopeGen: Long): Boolean =
+        scopeGen == scopeGeneration && currentScope == scope
 
     fun setFeatureEnabled(enabled: Boolean) {
         if (featureEnabled == enabled) return
@@ -93,8 +130,14 @@ internal class LarkMeetingJoinViewModel(
                     join = null,
                 )
             }
-        } else if (meetingsVisible && _state.value.isLarkSelected(featureEnabled) && !_state.value.calendarLoadedOnce) {
-            loadUpcoming(quiet = false)
+        } else {
+            // Re-enabled by hello capabilities (false -> true): clear hiddenByHub (mirrors iOS).
+            if (_state.value.hiddenByHub) {
+                _state.update { it.copy(hiddenByHub = false) }
+            }
+            if (meetingsVisible && _state.value.isLarkSelected(featureEnabled) && !_state.value.calendarLoadedOnce) {
+                loadUpcoming(quiet = false)
+            }
         }
         syncLoops()
     }
@@ -169,12 +212,12 @@ internal class LarkMeetingJoinViewModel(
     }
 
     fun updateNumber(raw: String) {
-        val formatted = formatMeetingNumberInput(raw)
+        val normalized = normalizeMeetingNumberInput(raw)
         _state.update { cur ->
             cur.copy(
                 pick = cur.pick.copy(
-                    number = formatted,
-                    event = if (formatted.isNotBlank()) null else cur.pick.event,
+                    number = normalized,
+                    event = if (normalized.isNotBlank()) null else cur.pick.event,
                     numberRefused = false,
                     numberErrorMessage = null,
                 ),
@@ -196,6 +239,8 @@ internal class LarkMeetingJoinViewModel(
     fun loadUpcoming(quiet: Boolean = false) {
         if (!_state.value.isLarkAvailable(featureEnabled)) return
         val repository = connection.current.value ?: return
+        val scope = repository.scope
+        val scopeGen = scopeGeneration
         upcomingJob?.cancel()
         if (!quiet) {
             _state.update { it.copy(calendar = LarkCalendarState.Loading) }
@@ -203,7 +248,7 @@ internal class LarkMeetingJoinViewModel(
         upcomingJob = viewModelScope.launch {
             try {
                 val response = repository.larkUpcomingMeetings()
-                if (connection.current.value !== repository) return@launch
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
                 val calendarState = when (response.calendar) {
                     LarkCalendarAccess.Ready -> {
                         val validEvents = response.events.filter { event ->
@@ -245,9 +290,13 @@ internal class LarkMeetingJoinViewModel(
                 }
                 syncLoops()
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
+                if (!quiet) {
+                    _state.update { it.copy(calendar = LarkCalendarState.Failed, calendarLoadedOnce = true) }
+                }
             } catch (error: Exception) {
-                if (connection.current.value !== repository) return@launch
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
                 val larkError = parseLarkMeetingJoinError(error)
                 if (larkError?.code?.hidesLarkOption() == true) {
                     hideLarkOption()
@@ -270,6 +319,8 @@ internal class LarkMeetingJoinViewModel(
             return
         }
         val repository = connection.current.value ?: return
+        val scope = repository.scope
+        val scopeGen = scopeGeneration
         grantJob?.cancel()
         _state.update { cur ->
             val cal = cur.calendar as? LarkCalendarState.NeedsGrant ?: return@update cur
@@ -278,7 +329,7 @@ internal class LarkMeetingJoinViewModel(
         grantJob = viewModelScope.launch {
             try {
                 val answer = repository.larkCalendarGrant()
-                if (connection.current.value !== repository) return@launch
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
                 val link = safeExternalWebUrl(answer.link)
                 if (link == null) {
                     _state.update { cur ->
@@ -301,9 +352,14 @@ internal class LarkMeetingJoinViewModel(
                 syncLoops()
                 onOpenLink(link)
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
+                _state.update { cur ->
+                    val cal = cur.calendar as? LarkCalendarState.NeedsGrant ?: return@update cur
+                    cur.copy(calendar = cal.copy(askingGrant = false, grantError = true))
+                }
             } catch (error: Exception) {
-                if (connection.current.value !== repository) return@launch
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
                 val larkError = parseLarkMeetingJoinError(error)
                 when {
                     larkError?.code?.hidesLarkOption() == true -> hideLarkOption()
@@ -334,7 +390,7 @@ internal class LarkMeetingJoinViewModel(
         if (!_state.value.isLarkAvailable(featureEnabled)) return
         val pick = _state.value.pick
         val event = pick.event
-        val meetingNo = event?.meetingNo?.takeIf { it.isNotBlank() } ?: meetingDigits(pick.number)
+        val meetingNo = event?.meetingNo?.takeIf { it.isNotBlank() } ?: meetingNoForRequest(pick.number)
         if (meetingNo == null) {
             _state.update { cur ->
                 cur.copy(pick = cur.pick.copy(numberRefused = true, numberErrorMessage = null))
@@ -361,6 +417,8 @@ internal class LarkMeetingJoinViewModel(
 
     private fun startJoin(wireRequest: LarkMeetingJoinRequest, title: String) {
         val repository = connection.current.value ?: return
+        val scope = repository.scope
+        val scopeGen = scopeGeneration
         joinJob?.cancel()
         waitingPollJob?.cancel()
         waitingOneShotJob?.cancel()
@@ -381,48 +439,54 @@ internal class LarkMeetingJoinViewModel(
         joinJob = viewModelScope.launch {
             try {
                 val answer = repository.joinLarkMeeting(wireRequest)
-                if (connection.current.value !== repository || generation != joinGeneration) return@launch
+                if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return@launch
                 applyJoinAnswer(answer)
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return@launch
+                applyJoinRequestError(cancelled, wireRequest)
             } catch (error: Exception) {
-                if (connection.current.value !== repository || generation != joinGeneration) return@launch
-                val larkError = parseLarkMeetingJoinError(error)
-                if (larkError?.code == LarkMeetingJoinErrorCode.InvalidMeetingNo && wireRequest.eventId == null) {
-                    _state.update { cur ->
-                        cur.copy(
-                            join = null,
-                            pick = cur.pick.copy(
-                                numberRefused = true,
-                                numberErrorMessage = larkError.error.trim().takeIf { it.isNotEmpty() },
-                            ),
-                        )
-                    }
-                    return@launch
-                }
-                val code = larkError?.code
-                val note = when (code) {
-                    LarkMeetingJoinErrorCode.LarkMeetingJoinOff -> LarkJoinFailureNote.Off
-                    LarkMeetingJoinErrorCode.Forbidden -> LarkJoinFailureNote.Forbidden
-                    else -> LarkJoinFailureNote.Request
-                }
-                val retryable = code == null || code is LarkMeetingJoinErrorCode.Unknown
-                val message = larkError?.error?.trim().orEmpty()
-                _state.update { cur ->
-                    val existing = cur.join ?: return@update cur
-                    cur.copy(
-                        hiddenByHub = cur.hiddenByHub || code?.hidesLarkOption() == true,
-                        join = existing.copy(
-                            phase = LarkJoinPhase.Failed,
-                            message = message,
-                            retryable = retryable,
-                            action = LarkMeetingJoinAction.None,
-                            note = note,
-                            cancelling = false,
-                        ),
-                    )
-                }
+                if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return@launch
+                applyJoinRequestError(error, wireRequest)
             }
+        }
+    }
+
+    private fun applyJoinRequestError(error: Exception, wireRequest: LarkMeetingJoinRequest) {
+        val larkError = parseLarkMeetingJoinError(error)
+        if (larkError?.code == LarkMeetingJoinErrorCode.InvalidMeetingNo && wireRequest.eventId == null) {
+            _state.update { cur ->
+                cur.copy(
+                    join = null,
+                    pick = cur.pick.copy(
+                        numberRefused = true,
+                        numberErrorMessage = larkError.error.trim().takeIf { it.isNotEmpty() },
+                    ),
+                )
+            }
+            return
+        }
+        val code = larkError?.code
+        val note = when (code) {
+            LarkMeetingJoinErrorCode.LarkMeetingJoinOff -> LarkJoinFailureNote.Off
+            LarkMeetingJoinErrorCode.Forbidden -> LarkJoinFailureNote.Forbidden
+            else -> LarkJoinFailureNote.Request
+        }
+        val retryable = code == null || code is LarkMeetingJoinErrorCode.Unknown
+        val message = larkError?.error?.trim().orEmpty()
+        _state.update { cur ->
+            val existing = cur.join ?: return@update cur
+            cur.copy(
+                hiddenByHub = cur.hiddenByHub || code?.hidesLarkOption() == true,
+                join = existing.copy(
+                    phase = LarkJoinPhase.Failed,
+                    message = message,
+                    retryable = retryable,
+                    action = LarkMeetingJoinAction.None,
+                    note = note,
+                    cancelling = false,
+                ),
+            )
         }
     }
 
@@ -502,45 +566,67 @@ internal class LarkMeetingJoinViewModel(
         val recordingId = curJoin.recordingId ?: return
         if (curJoin.phase != LarkJoinPhase.Waiting || curJoin.cancelling) return
         val repository = connection.current.value ?: return
+        val scope = repository.scope
+        val scopeGen = scopeGeneration
         val generation = joinGeneration
         waitingOneShotJob?.cancel()
         waitingOneShotJob = viewModelScope.launch {
-            pollWaitingInternal(repository, recordingId, generation)
+            pollWaitingInternal(repository, scope, scopeGen, recordingId, generation)
         }
     }
 
     private suspend fun pollWaitingInternal(
         repository: KnowledgeRepository,
+        scope: HubScope,
+        scopeGen: Long,
         recordingId: LarkJoinRecordingID,
         generation: Long,
     ) {
         try {
             val answer = repository.larkMeetingJoinStatus(recordingId)
-            if (connection.current.value !== repository || generation != joinGeneration) return
+            if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return
             if (_state.value.join?.recordingId != recordingId) return
             applyJoinAnswer(answer)
         } catch (cancelled: CancellationException) {
-            throw cancelled
+            // Re-throw genuine coroutine cancellation, but absorb route-switch CancellationException
+            // thrown by HttpKnowledgeRepository.checkScope so the waiting loop stays alive for the next tick.
+            currentCoroutineContext().ensureActive()
+            return
         } catch (error: Exception) {
-            if (connection.current.value !== repository || generation != joinGeneration) return
+            if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return
             if (_state.value.join?.recordingId != recordingId) return
             val larkError = parseLarkMeetingJoinError(error)
             when {
                 larkError?.code == LarkMeetingJoinErrorCode.JoinNotFound -> {
                     // Lost state (protocol.md): probe GET /api/v1/kb/recordings/{id} to check if bot joined.
-                    val exists = try {
-                        repository.detail(KnowledgeKind.Recordings, recordingId.raw)
-                        true
+                    // Only clear the card on an explicit 404; keep waiting on transient 503/network errors.
+                    val probeRepo = connection.current.value?.takeIf { it.scope == scope } ?: repository
+                    val probeOutcome = try {
+                        probeRepo.detail(KnowledgeKind.Recordings, recordingId.raw)
+                        LostStateProbe.Exists
                     } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        false
+                        currentCoroutineContext().ensureActive()
+                        LostStateProbe.TransientError
+                    } catch (probeError: Exception) {
+                        if (hubCodedFailure(probeError)?.status == 404) {
+                            LostStateProbe.NotFound
+                        } else {
+                            LostStateProbe.TransientError
+                        }
                     }
-                    if (connection.current.value !== repository || generation != joinGeneration) return
-                    _state.update { it.copy(join = null) }
-                    syncLoops()
-                    if (exists) {
-                        _openRecordingEvents.trySend(recordingId.raw)
+                    if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return
+                    if (_state.value.join?.recordingId != recordingId) return
+                    when (probeOutcome) {
+                        LostStateProbe.Exists -> {
+                            _state.update { it.copy(join = null) }
+                            syncLoops()
+                            _openRecordingEvents.trySend(recordingId.raw)
+                        }
+                        LostStateProbe.NotFound -> {
+                            _state.update { it.copy(join = null) }
+                            syncLoops()
+                        }
+                        LostStateProbe.TransientError -> Unit
                     }
                 }
                 larkError?.code?.hidesLarkOption() == true -> hideLarkOption()
@@ -557,6 +643,8 @@ internal class LarkMeetingJoinViewModel(
             return
         }
         val repository = connection.current.value ?: return
+        val scope = repository.scope
+        val scopeGen = scopeGeneration
         val generation = joinGeneration
         cancelJob?.cancel()
         _state.update { cur ->
@@ -566,14 +654,19 @@ internal class LarkMeetingJoinViewModel(
         cancelJob = viewModelScope.launch {
             try {
                 repository.stopRecording(recordingId.raw)
-                if (connection.current.value !== repository || generation != joinGeneration) return@launch
+                if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return@launch
                 if (_state.value.join?.recordingId == recordingId) {
                     leaveJoin()
                 }
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return@launch
+                _state.update { cur ->
+                    val existing = cur.join?.takeIf { it.recordingId == recordingId } ?: return@update cur
+                    cur.copy(join = existing.copy(cancelling = false, cancelError = true))
+                }
             } catch (error: Exception) {
-                if (connection.current.value !== repository || generation != joinGeneration) return@launch
+                if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return@launch
                 val status = hubCodedFailure(error)?.status
                 if (status == 404) {
                     if (_state.value.join?.recordingId == recordingId) leaveJoin()
@@ -591,6 +684,8 @@ internal class LarkMeetingJoinViewModel(
         val curJoin = _state.value.join ?: return
         if (curJoin.enablingPermissions) return
         val repository = connection.current.value ?: return
+        val scope = repository.scope
+        val scopeGen = scopeGeneration
         val generation = joinGeneration
         permissionsJob?.cancel()
         _state.update { cur ->
@@ -600,7 +695,7 @@ internal class LarkMeetingJoinViewModel(
         permissionsJob = viewModelScope.launch {
             try {
                 val res = repository.configureFeishuMeetingPermissions()
-                if (connection.current.value !== repository || generation != joinGeneration) return@launch
+                if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return@launch
                 if (res.ok) {
                     _state.update { cur ->
                         val existing = cur.join ?: return@update cur
@@ -637,9 +732,14 @@ internal class LarkMeetingJoinViewModel(
                     )
                 }
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return@launch
+                _state.update { cur ->
+                    val existing = cur.join ?: return@update cur
+                    cur.copy(join = existing.copy(enablingPermissions = false, permissionsError = true))
+                }
             } catch (_: Exception) {
-                if (connection.current.value !== repository || generation != joinGeneration) return@launch
+                if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) return@launch
                 _state.update { cur ->
                     val existing = cur.join ?: return@update cur
                     cur.copy(join = existing.copy(enablingPermissions = false, permissionsError = true))
@@ -682,11 +782,13 @@ internal class LarkMeetingJoinViewModel(
 
     fun refreshElsewhere() {
         val repository = connection.current.value ?: return
+        val scope = repository.scope
+        val scopeGen = scopeGeneration
         elsewhereRefreshJob?.cancel()
         elsewhereRefreshJob = viewModelScope.launch {
             try {
                 val res = repository.recordingsNow()
-                if (connection.current.value !== repository) return@launch
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
                 val valid = res.now.filter { it.id.isNotBlank() }
                 val activeIds = valid.mapTo(HashSet()) { it.id }
                 _state.update { cur ->
@@ -696,7 +798,7 @@ internal class LarkMeetingJoinViewModel(
                     )
                 }
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
             } catch (_: Exception) {
                 // Keep whatever was already shown; older hubs or transient offline states stay quiet.
             }
@@ -706,6 +808,8 @@ internal class LarkMeetingJoinViewModel(
     fun stopElsewhere(recordingId: String) {
         if (recordingId.isBlank()) return
         val repository = connection.current.value ?: return
+        val scope = repository.scope
+        val scopeGen = scopeGeneration
         _state.update { cur ->
             cur.copy(
                 stoppingElsewhereIds = cur.stoppingElsewhereIds + recordingId,
@@ -715,7 +819,7 @@ internal class LarkMeetingJoinViewModel(
         viewModelScope.launch {
             try {
                 val res = repository.stopRecording(recordingId)
-                if (connection.current.value !== repository) return@launch
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
                 if (res.state == persona.core.contracts.api.RecordingStopState.Ended) {
                     _state.update { cur ->
                         cur.copy(
@@ -726,9 +830,16 @@ internal class LarkMeetingJoinViewModel(
                 }
                 refreshElsewhere()
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
+                _state.update { cur ->
+                    cur.copy(
+                        stoppingElsewhereIds = cur.stoppingElsewhereIds - recordingId,
+                        elsewhereStopError = true,
+                    )
+                }
             } catch (_: Exception) {
-                if (connection.current.value !== repository) return@launch
+                if (!isScopeCurrent(scope, scopeGen)) return@launch
                 _state.update { cur ->
                     cur.copy(
                         stoppingElsewhereIds = cur.stoppingElsewhereIds - recordingId,
@@ -755,22 +866,27 @@ internal class LarkMeetingJoinViewModel(
     }
 
     private fun syncLoops() {
-        val visibleAndForeground = meetingsVisible && appForeground && connection.current.value != null
+        val scope = currentScope
+        val visibleAndForeground = meetingsVisible && appForeground && scope != null
 
-        // 1) Waiting join 15s poll
+        // 1) Waiting join 15s poll — reads connection.current.value on every tick so same-scope
+        //    reconnects seamlessly switch to the latest repository without dropping answers.
         val waitingJoin = _state.value.join?.takeIf { it.phase == LarkJoinPhase.Waiting && it.recordingId != null }
-        if (visibleAndForeground && waitingJoin != null) {
+        if (visibleAndForeground && waitingJoin != null && scope != null) {
             if (waitingPollJob?.isActive != true) {
                 val recordingId = waitingJoin.recordingId!!
                 val generation = joinGeneration
-                val repository = connection.current.value!!
+                val scopeGen = scopeGeneration
                 waitingPollJob = viewModelScope.launch {
                     while (true) {
                         delay(waitingPollMillis)
                         val latest = _state.value.join
                         if (latest?.phase != LarkJoinPhase.Waiting || latest.recordingId != recordingId) break
+                        if (!isScopeCurrent(scope, scopeGen) || generation != joinGeneration) break
                         if (!latest.cancelling) {
-                            pollWaitingInternal(repository, recordingId, generation)
+                            val repository = connection.current.value ?: continue
+                            if (repository.scope != scope) break
+                            pollWaitingInternal(repository, scope, scopeGen, recordingId, generation)
                         }
                     }
                 }
@@ -845,6 +961,7 @@ internal class LarkMeetingJoinViewModel(
     }
 
     private fun resetForScopeChange() {
+        scopeGeneration++
         stopLarkJobs()
         elsewherePollJob?.cancel()
         elsewhereRefreshJob?.cancel()

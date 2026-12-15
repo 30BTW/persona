@@ -33,6 +33,9 @@ import java.util.concurrent.TimeUnit
 
 private const val MAX_RECORDING_AUDIO_CHUNK_BYTES = 10 * 1024 * 1024
 
+/** Slightly above the hub's 45-second timeout (`larkMeetingJoinRequestTimeout`) for Feishu-backed meeting routes. */
+internal const val LARK_MEETING_TIMEOUT_SECONDS = 50L
+
 /** Formats recording audio offset in decimal seconds accepted by the hub's `audioAt` validator (digits and at most one `.`). */
 internal fun formatAudioOffset(seconds: Double): String {
     if (seconds == 0.0) return "0"
@@ -54,6 +57,9 @@ class HttpKnowledgeRepository(
     }
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).build()
+    private val larkMeetingHttp = http.newBuilder()
+        .readTimeout(LARK_MEETING_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
 
     private fun url(vararg parts: String): HttpUrl = base.newBuilder()
         .addPathSegment("api").addPathSegment("v1").apply { parts.forEach(::addPathSegment) }.build()
@@ -64,10 +70,10 @@ class HttpKnowledgeRepository(
 
     // The knowledge base is the current assistant's (the hub client names it), unless the calling page pinned its own
     // (an entry's page keeps the assistant it was opened for, docs/assistant/managers.md "Clients"): put on the URL here.
-    private suspend inline fun <reified T> get(url: HttpUrl): T {
+    private suspend inline fun <reified T> get(url: HttpUrl, client: OkHttpClient = http): T {
         checkScope()
         val request = Request.Builder().url(url.withRequestManager()).header("Authorization", "Bearer $token").build()
-        val body = http.newCall(request).awaitResponse().use { response ->
+        val body = client.newCall(request).awaitResponse().use { response ->
             checkScope()
             if (!response.isSuccessful) throw HubFailure.from(response)
             response.body?.string() ?: throw HubFailure(HubError.Protocol)
@@ -151,11 +157,15 @@ class HttpKnowledgeRepository(
     }
 
     /** A recording write whose answer is the authoritative result the page shows at once. */
-    private suspend inline fun <reified T> postResult(url: HttpUrl, body: JsonObject): T {
+    private suspend inline fun <reified T> postResult(
+        url: HttpUrl,
+        body: JsonObject,
+        client: OkHttpClient = http,
+    ): T {
         checkScope()
         val request = Request.Builder().url(url.withRequestManager()).header("Authorization", "Bearer $token")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        val answer = http.newCall(request).awaitResponse().use { response ->
+        val answer = client.newCall(request).awaitResponse().use { response ->
             checkScope()
             if (!response.isSuccessful) throw HubFailure.from(response)
             response.body?.string() ?: throw HubFailure(HubError.Protocol)
@@ -332,10 +342,10 @@ class HttpKnowledgeRepository(
         get(url("recordings").newBuilder().addQueryParameter("now", "1").build())
 
     override suspend fun larkUpcomingMeetings(): LarkUpcomingMeetings =
-        get(url("meetings", "lark", "upcoming"))
+        get(url("meetings", "lark", "upcoming"), client = larkMeetingHttp)
 
     override suspend fun larkCalendarGrant(): LarkCalendarGrant =
-        postResult(url("meetings", "lark", "calendar-grant"), buildJsonObject {})
+        postResult(url("meetings", "lark", "calendar-grant"), buildJsonObject {}, client = larkMeetingHttp)
 
     override suspend fun joinLarkMeeting(request: LarkMeetingJoinRequest): LarkMeetingJoin {
         val body = buildJsonObject {
@@ -343,7 +353,7 @@ class HttpKnowledgeRepository(
             request.password?.let { put("password", JsonPrimitive(it)) }
             request.eventId?.let { put("event_id", JsonPrimitive(it.raw)) }
         }
-        return postResult(url("meetings", "lark", "join"), body)
+        return postResult(url("meetings", "lark", "join"), body, client = larkMeetingHttp)
     }
 
     override suspend fun larkMeetingJoinStatus(recordingId: LarkJoinRecordingID): LarkMeetingJoin =

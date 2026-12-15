@@ -80,7 +80,8 @@ internal data class LarkMeetingCallbacks(
     val onCancelWaiting: () -> Unit = {},
     val onEnablePermissions: () -> Unit = {},
     val onOpenPermissionsLink: (String) -> Unit = {},
-    val onOpenRecording: (String) -> Unit = {},
+    val onOpenJoinedRecording: (String) -> Unit = {},
+    val onOpenElsewhereRecording: (String) -> Unit = {},
     val onLeaveJoin: () -> Unit = {},
     val onRecordWithThisDevice: () -> Unit = {},
     val onStopElsewhere: (String) -> Unit = {},
@@ -773,6 +774,7 @@ private fun LarkNumberAndPasswordSection(
             supportingText = errorText,
             singleLine = true,
             isError = invalid,
+            visualTransformation = MeetingNumberVisualTransformation,
             autofill = false,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Text,
@@ -829,8 +831,8 @@ internal fun LarkJoinStatusCard(
 ) {
     val palette = PersonaTheme.palette
     val locale = currentLocale
-    val digits = join.request.meetingNo.filter { it.isDigit() }
-    val formattedNo = if (digits.length == 9) groupMeetingDigits(digits) else join.request.meetingNo
+    val digits = meetingDigits(join.request.meetingNo)
+    val formattedNo = if (digits != null) groupMeetingDigits(digits) else join.request.meetingNo
     val meetingTitle = join.title.trim().ifEmpty {
         stringResource(R.string.knowledge_ui_lark_number_title, formattedNo)
     }
@@ -915,7 +917,7 @@ internal fun LarkJoinStatusCard(
                         join.recordingId?.raw?.takeIf { it.isNotBlank() }?.let { recId ->
                             JButton(
                                 text = stringResource(R.string.knowledge_ui_lark_open_recording),
-                                onClick = { callbacks.onOpenRecording(recId) },
+                                onClick = { callbacks.onOpenJoinedRecording(recId) },
                                 kind = JButtonKind.Primary,
                                 size = JButtonSize.Medium,
                                 icon = PersonaIcons.open,

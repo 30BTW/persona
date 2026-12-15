@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
@@ -28,10 +29,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -48,11 +51,15 @@ import persona.core.contracts.api.KnowledgeList
 import persona.core.contracts.api.KnowledgeRepository
 import persona.core.contracts.api.RecordingDevice
 import persona.core.contracts.api.RecordingNowWire
+import persona.core.contracts.generated.LarkCalendarAccess
 import persona.core.contracts.generated.LarkCalendarEventID
 import persona.core.contracts.generated.LarkJoinRecordingID
+import persona.core.contracts.generated.LarkMeetingJoin
 import persona.core.contracts.generated.LarkMeetingJoinAction
 import persona.core.contracts.generated.LarkMeetingJoinRequest
+import persona.core.contracts.generated.LarkMeetingJoinState
 import persona.core.contracts.generated.LarkUpcomingMeeting
+import persona.core.contracts.generated.LarkUpcomingMeetings
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
 import persona.core.navigation.AppTab
@@ -138,7 +145,7 @@ class LarkMeetingJoinUiAndShotsTest {
                             },
                             onNumberChange = { raw ->
                                 larkState = larkState.copy(
-                                    pick = larkState.pick.copy(number = formatMeetingNumberInput(raw), event = null),
+                                    pick = larkState.pick.copy(number = normalizeMeetingNumberInput(raw), event = null),
                                 )
                             },
                             onTogglePassword = {
@@ -150,7 +157,7 @@ class LarkMeetingJoinUiAndShotsTest {
                             onCancelWaiting = { cancelledCount++ },
                             onRetryJoin = { pwd -> retriedPassword = pwd },
                             onEnablePermissions = { enabledPermissionsCount++ },
-                            onOpenRecording = { id -> openedRecordingId = id },
+                            onOpenElsewhereRecording = { id -> openedRecordingId = id },
                             onRecordWithThisDevice = {
                                 fallbackCount++
                                 larkState = larkState.copy(join = null, sourceChoice = MeetingSourceChoice.ThisDevice)
@@ -237,6 +244,154 @@ class LarkMeetingJoinUiAndShotsTest {
         assertEquals(1, fallbackCount)
         rule.waitForIdle()
         rule.onNodeWithTag("meeting-record-start-button").assertIsDisplayed()
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+    @Test fun typingNineDigitsOneCharacterAtATimePreservesOrderAndGroupedDisplay() {
+        val submittedRequests = mutableListOf<LarkMeetingJoinRequest>()
+        val repo = object : KnowledgeRepository {
+            override val scope = HubScope("hub-1", "gen-1")
+            override suspend fun list(kind: KnowledgeKind, tag: String?) = KnowledgeList()
+            override suspend fun detail(kind: KnowledgeKind, id: String) = KnowledgeDetail(kind.wire, id, "${kind.wire}/$id")
+            override suspend fun search(query: String): List<KnowledgeHit> = emptyList()
+            override suspend fun larkUpcomingMeetings() = LarkUpcomingMeetings(LarkCalendarAccess.Unavailable, emptyList())
+            override suspend fun joinLarkMeeting(request: LarkMeetingJoinRequest): LarkMeetingJoin {
+                submittedRequests += request
+                return LarkMeetingJoin(recordingId = LarkJoinRecordingID("rec-typed"), state = LarkMeetingJoinState.Joined)
+            }
+        }
+        val connection = object : KnowledgeConnection {
+            override val current = MutableStateFlow<KnowledgeRepository?>(repo)
+        }
+        val vm = LarkMeetingJoinViewModel(connection, elsewherePollMillis = 60_000L)
+        vm.setFeatureEnabled(true)
+        vm.setMeetingsTabVisible(true)
+        vm.selectSource(MeetingSourceChoice.FeishuMeeting)
+        val model = sampleModel()
+
+        try {
+            rule.setContent {
+                val larkState by vm.state.collectAsStateWithLifecycle()
+                PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                    Box(Modifier.width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                        KnowledgeScreen(
+                            model = model,
+                            navigator = NoOpNavigator,
+                            recordingOn = true,
+                            recordingState = MeetingRecordingUiState(phase = MeetingRecordingPhase.Idle),
+                            recordingCallbacks = MeetingRecordingCallbacks(),
+                            larkFeatureOn = true,
+                            larkState = larkState,
+                            larkCallbacks = LarkMeetingCallbacks(
+                                onSelectSource = vm::selectSource,
+                                onNumberChange = vm::updateNumber,
+                                onSubmitJoin = vm::submitJoin,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            rule.waitForIdle()
+            val input = rule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("lark-number-field")))
+            input.performScrollTo()
+            for (digit in listOf("1", "2", "3", "4", "5", "6", "7", "8")) {
+                input.performTextInput(digit)
+                rule.waitForIdle()
+            }
+            assertEquals("12345678", vm.state.value.pick.number)
+            rule.onNodeWithTag("lark-join-submit-button").performScrollTo().assertIsNotEnabled()
+
+            // 9th digit completes the number in exact order and displays grouped as "123 456 789"
+            input.performScrollTo().performTextInput("9")
+            rule.waitForIdle()
+            assertEquals("123456789", vm.state.value.pick.number)
+            input.assertTextEquals("123 456 789")
+
+            rule.onNodeWithTag("lark-join-submit-button").performScrollTo().assertIsEnabled().performClick()
+            rule.waitForIdle()
+            assertEquals(listOf("123456789"), submittedRequests.map { it.meetingNo })
+        } finally {
+            vm.closeForTest()
+        }
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+    @Test fun openingElsewhereRecordingDoesNotClearWaitingFeishuCard() {
+        var openedElsewhere: String? = null
+        var openedJoined: String? = null
+        var leaveJoinCalls = 0
+        var larkState by mutableStateOf(
+            LarkMeetingUiState(
+                sourceChoice = MeetingSourceChoice.FeishuMeeting,
+                elsewhere = listOf(
+                    RecordingNowWire(
+                        id = "rec-mac-live",
+                        name = "Design Sync on Mac",
+                        device = RecordingDevice.Computer,
+                        startedAt = "2026-12-15T08:00:00Z",
+                    ),
+                ),
+                join = LarkJoinCardState(
+                    phase = LarkJoinPhase.Waiting,
+                    request = LarkMeetingJoinRequest(meetingNo = "123456789"),
+                    title = "Weekly Product Sync",
+                    recordingId = LarkJoinRecordingID("rec-wait-1"),
+                    message = "The meeting hasn't started. Persona will join when it does.",
+                ),
+            ),
+        )
+        val model = sampleModel()
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                Box(Modifier.width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                    KnowledgeScreen(
+                        model = model,
+                        navigator = NoOpNavigator,
+                        recordingOn = true,
+                        recordingState = MeetingRecordingUiState(phase = MeetingRecordingPhase.Idle),
+                        recordingCallbacks = MeetingRecordingCallbacks(),
+                        larkFeatureOn = true,
+                        larkState = larkState,
+                        larkCallbacks = LarkMeetingCallbacks(
+                            onOpenElsewhereRecording = { id -> openedElsewhere = id },
+                            onOpenJoinedRecording = { id ->
+                                leaveJoinCalls++
+                                openedJoined = id
+                                larkState = larkState.copy(join = null)
+                            },
+                            onLeaveJoin = {
+                                leaveJoinCalls++
+                                larkState = larkState.copy(join = null)
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onNodeWithTag("recording-elsewhere-card-rec-mac-live").assertIsDisplayed()
+        rule.onNodeWithTag("lark-join-status-card").assertIsDisplayed()
+
+        // Opening the Mac's elsewhere recording must NOT clear the waiting Feishu card
+        rule.onNodeWithTag("recording-elsewhere-open-rec-mac-live").performClick()
+        rule.waitForIdle()
+        assertEquals("rec-mac-live", openedElsewhere)
+        assertNull(openedJoined)
+        assertEquals(0, leaveJoinCalls)
+        rule.onNodeWithTag("lark-join-status-card").assertIsDisplayed()
+
+        // By contrast, tapping Open on a Joined Feishu card invokes onOpenJoinedRecording
+        larkState = larkState.copy(
+            join = larkState.join!!.copy(phase = LarkJoinPhase.Joined),
+        )
+        rule.waitForIdle()
+        rule.onNodeWithTag("lark-join-open-button").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals("rec-wait-1", openedJoined)
+        assertEquals(1, leaveJoinCalls)
     }
 
     @Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h780dp-xhdpi")
@@ -437,7 +592,7 @@ class LarkMeetingJoinUiAndShotsTest {
     private fun grantNeedsAuthState() = LarkMeetingUiState(
         sourceChoice = MeetingSourceChoice.FeishuMeeting,
         calendar = LarkCalendarState.NeedsGrant(grantPending = false),
-        pick = LarkMeetingPick(number = "123 456 789"),
+        pick = LarkMeetingPick(number = "123456789"),
     )
 
     private fun waitingCardState() = LarkMeetingUiState(

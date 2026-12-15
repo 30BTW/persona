@@ -10,6 +10,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 import persona.core.contracts.HubScope
 import persona.core.contracts.api.RecordingDevice
 import persona.core.contracts.api.RecordingStopState
@@ -227,6 +228,49 @@ class LarkMeetingJoinHttpTest {
             assertEquals(LarkMeetingJoinAction.Password, failed.action)
             assertEquals(true, failed.retryable)
             assertEquals("This meeting needs a password.", failed.message)
+        }
+    }
+
+    @Test fun feishuBackedRoutesUse50SecondReadTimeout() = runBlocking {
+        MockWebServer().use { server ->
+            val recordedTimeouts = mutableListOf<Pair<String, Int>>()
+            val baseClient = OkHttpClient.Builder()
+                .readTimeout(15, TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    recordedTimeouts += req.url.encodedPath to chain.readTimeoutMillis()
+                    chain.proceed(req)
+                }
+                .build()
+            val repository = HttpKnowledgeRepository(
+                HubScope("demo", "generation"),
+                server.url("/").toString(),
+                "fixture-token",
+                baseClient,
+                { true },
+            )
+
+            server.enqueue(MockResponse().setBody("""{"calendar":"ready","events":[]}"""))
+            repository.larkUpcomingMeetings()
+
+            server.enqueue(MockResponse().setBody("""{"link":"https://accounts.example.com/grant"}"""))
+            repository.larkCalendarGrant()
+
+            server.enqueue(MockResponse().setBody("""{"recording_id":"rec-1","state":"joined"}"""))
+            repository.joinLarkMeeting(LarkMeetingJoinRequest(meetingNo = "123456789"))
+
+            server.enqueue(MockResponse().setBody("""{"recording_id":"rec-1","state":"waiting"}"""))
+            repository.larkMeetingJoinStatus(LarkJoinRecordingID("rec-1"))
+
+            assertEquals(
+                listOf(
+                    "/api/v1/meetings/lark/upcoming" to (LARK_MEETING_TIMEOUT_SECONDS * 1000L).toInt(),
+                    "/api/v1/meetings/lark/calendar-grant" to (LARK_MEETING_TIMEOUT_SECONDS * 1000L).toInt(),
+                    "/api/v1/meetings/lark/join" to (LARK_MEETING_TIMEOUT_SECONDS * 1000L).toInt(),
+                    "/api/v1/meetings/lark/join/rec-1" to 15_000,
+                ),
+                recordedTimeouts,
+            )
         }
     }
 }

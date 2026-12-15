@@ -79,7 +79,7 @@ internal fun LazyListScope.meetingRecorderSection(
             stoppingIds = larkState.stoppingElsewhereIds,
             stopError = larkState.elsewhereStopError,
             activeLocalRecordingId = state.activeRecordingId,
-            onOpenRecording = larkCallbacks.onOpenRecording,
+            onOpenRecording = larkCallbacks.onOpenElsewhereRecording,
             onStopElsewhere = larkCallbacks.onStopElsewhere,
             onDismissStopError = larkCallbacks.onDismissElsewhereError,
         )
