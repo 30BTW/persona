@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -2098,5 +2100,985 @@ func TestServiceInboxSessionDeletedEmptyMachine(t *testing.T) {
 			it := readStoredInboxItem(t, st, itemID)
 			return it.Agent != nil && it.Agent.SessionID != "" && it.Agent.SessionID != "s-legacy-sweep-del"
 		})
+	})
+}
+
+func TestShouldRejectSuggestForPendingNewMessages(t *testing.T) {
+	cases := []struct {
+		name              string
+		kind              string
+		outcome           string
+		replyPolicyActive bool
+		hasPendingNew     bool
+		want              bool
+	}{
+		{"no_pending_conclusion_done", assistant.SuggestConclusion, "done", false, false, false},
+		{"no_pending_reply_under_policy", assistant.SuggestReply, "", true, false, false},
+		{"pending_conclusion_done_no_policy", assistant.SuggestConclusion, "done", false, true, true},
+		{"pending_conclusion_done_with_policy", assistant.SuggestConclusion, "done", true, true, true},
+		{"pending_conclusion_fyi_allowed", assistant.SuggestConclusion, "fyi", true, true, false},
+		{"pending_reply_with_policy_rejected", assistant.SuggestReply, "", true, true, true},
+		{"pending_reply_without_policy_allowed", assistant.SuggestReply, "", false, true, false},
+		{"pending_agent_with_policy_rejected", assistant.SuggestAgent, "", true, true, true},
+		{"pending_agent_without_policy_allowed", assistant.SuggestAgent, "", false, true, false},
+		{"pending_todo_with_policy_allowed", assistant.SuggestTodo, "", true, true, false},
+		{"pending_recap_only_allowed", "", "", true, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := inboxreconcile.ShouldRejectSuggestForPendingNewMessages(tc.kind, tc.outcome, tc.replyPolicyActive, tc.hasPendingNew)
+			if got != tc.want {
+				t.Fatalf("ShouldRejectSuggestForPendingNewMessages(%q,%q,%v,%v) = %v, want %v",
+					tc.kind, tc.outcome, tc.replyPolicyActive, tc.hasPendingNew, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFilterClosedPendingNotes(t *testing.T) {
+	type note struct {
+		name     string
+		deferred bool
+	}
+	isClosed := func(n note) bool { return n.name == prompts.NoteClosed }
+
+	if kept, dropped := inboxreconcile.FilterClosedPendingNotes([]note(nil), isClosed); len(kept) != 0 || dropped {
+		t.Fatalf("empty: kept=%+v dropped=%v", kept, dropped)
+	}
+	if kept, dropped := inboxreconcile.FilterClosedPendingNotes([]note{{name: prompts.NoteClosed}}, isClosed); len(kept) != 1 || dropped {
+		t.Fatalf("closed only: kept=%+v dropped=%v", kept, dropped)
+	}
+	if kept, dropped := inboxreconcile.FilterClosedPendingNotes([]note{
+		{name: prompts.NoteNewMessages},
+		{name: prompts.NoteSelfReplied, deferred: true},
+	}, isClosed); len(kept) != 0 || !dropped {
+		t.Fatalf("work only: kept=%+v dropped=%v", kept, dropped)
+	}
+	kept, dropped := inboxreconcile.FilterClosedPendingNotes([]note{
+		{name: prompts.NoteNewMessages},
+		{name: prompts.NoteClosed},
+		{name: prompts.NoteCheck, deferred: true},
+	}, isClosed)
+	if !dropped || len(kept) != 1 || kept[0].name != prompts.NoteClosed {
+		t.Fatalf("mixed: kept=%+v dropped=%v", kept, dropped)
+	}
+}
+
+func TestClosedAgentNeedsCleanupAndDeliverPendingEligible(t *testing.T) {
+	cleanupCases := []struct {
+		name         string
+		pendingCount int
+		hasNonClosed bool
+		handled      bool
+		wake         bool
+		wakeSlot     bool
+		hasDeferred  bool
+		hasDebounce  bool
+		want         bool
+	}{
+		{"clean_empty_unhandled", 0, false, false, false, false, false, false, false},
+		{"empty_handled_with_wake_preserved", 0, false, true, true, false, false, false, false},
+		{"empty_unhandled_with_wake_cleaned", 0, false, false, true, false, false, false, true},
+		{"empty_unhandled_with_wake_slot_cleaned", 0, false, false, false, true, false, false, true},
+		{"empty_unhandled_with_deferred_at_cleaned", 0, false, false, false, false, true, false, true},
+		{"empty_unhandled_with_debounce_cleaned", 0, false, false, false, false, false, true, true},
+		{"note_closed_only_clean", 1, false, false, false, false, false, false, false},
+		{"note_closed_with_orphaned_wake_slot", 1, false, true, true, true, false, false, true},
+		{"non_closed_work_note_even_if_handled", 1, true, true, false, false, false, false, true},
+	}
+	for _, tc := range cleanupCases {
+		t.Run("cleanup_"+tc.name, func(t *testing.T) {
+			got := inboxreconcile.ClosedAgentNeedsCleanup(tc.pendingCount, tc.hasNonClosed, tc.handled, tc.wake, tc.wakeSlot, tc.hasDeferred, tc.hasDebounce)
+			if got != tc.want {
+				t.Fatalf("ClosedAgentNeedsCleanup() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	eligibleCases := []struct {
+		name          string
+		open          bool
+		pendingCount  int
+		hasReady      bool
+		hasNonClosed  bool
+		hasReadyNonNM bool
+		handled       bool
+		wake          bool
+		wakeSlot      bool
+		hasDeferred   bool
+		hasDebounce   bool
+		deliveryReady bool
+		debounceReady bool
+		want          bool
+	}{
+		{"closed_deferred_work_note_ignores_backoff", false, 1, false, true, false, false, false, true, true, false, false, false, true},
+		{"closed_orphaned_wake_slot_empty_pending", false, 0, false, false, false, false, true, true, false, false, false, false, true},
+		{"closed_clean_empty_skips", false, 0, false, false, false, false, false, false, false, false, true, true, false},
+		{"closed_clean_note_closed_ready_admits", false, 1, true, false, true, false, false, false, false, false, true, false, true},
+		{"closed_clean_note_closed_backed_off_skips", false, 1, true, false, true, false, false, false, false, false, false, true, false},
+		{"open_debounced_new_messages_skips", true, 1, true, true, false, true, true, false, false, true, true, false, false},
+		{"open_non_new_messages_bypasses_debounce", true, 1, true, true, true, true, true, false, false, true, true, false, true},
+		{"open_backed_off_skips", true, 1, true, true, true, true, true, false, false, false, false, true, false},
+	}
+	for _, tc := range eligibleCases {
+		t.Run("eligible_"+tc.name, func(t *testing.T) {
+			got := inboxreconcile.DeliverPendingEligible(tc.open, tc.pendingCount, tc.hasReady, tc.hasNonClosed, tc.hasReadyNonNM,
+				tc.handled, tc.wake, tc.wakeSlot, tc.hasDeferred, tc.hasDebounce, tc.deliveryReady, tc.debounceReady)
+			if got != tc.want {
+				t.Fatalf("DeliverPendingEligible() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFormatProcessingPrompt(t *testing.T) {
+	src := &proto.MessageSource{Kind: proto.SourceNotice, Title: "Inbox"}
+	withTurn := inboxreconcile.FormatProcessingPrompt("tok-123", "body", src)
+	if !strings.Contains(withTurn, `processing_turn: "tok-123"`) || !strings.Contains(withTurn, "body") {
+		t.Fatalf("withTurn missing token or body:\n%s", withTurn)
+	}
+	withoutTurn := inboxreconcile.FormatProcessingPrompt("", "closed notice", src)
+	if strings.Contains(withoutTurn, "processing_turn:") || !strings.Contains(withoutTurn, "closed notice") {
+		t.Fatalf("withoutTurn unexpected:\n%s", withoutTurn)
+	}
+}
+
+type hookedFilingStore struct {
+	*failingReconcileStore
+	mu           sync.Mutex
+	onPut        func(id string, data []byte) error
+	onTaskLinkTx func() error
+}
+
+func (s *hookedFilingStore) PutInboxItem(ctx context.Context, id string, data []byte, updatedAt time.Time, doneAt *time.Time) error {
+	s.mu.Lock()
+	hook := s.onPut
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(id, data); err != nil {
+			return err
+		}
+	}
+	return s.failingReconcileStore.PutInboxItem(ctx, id, data, updatedAt, doneAt)
+}
+
+func (s *hookedFilingStore) TransactionContext(_ context.Context, _ func(context.Context, pgx.Tx) error) error {
+	s.mu.Lock()
+	hook := s.onTaskLinkTx
+	s.mu.Unlock()
+	if hook != nil {
+		return hook()
+	}
+	return nil
+}
+
+func (s *hookedFilingStore) TaskLinks() db.TaskLinkStore { return db.TaskLinkStore{} }
+
+func readStoredClosedAgentFields(t *testing.T, st *failingReconcileStore, id string) struct {
+	ProcessingTurn string     `json:"processing_turn"`
+	Wake           bool       `json:"wake"`
+	Back           string     `json:"back"`
+	DeferredAt     *time.Time `json:"deferred_at"`
+	WakeSlot       bool       `json:"wake_slot"`
+	DebounceUntil  time.Time  `json:"debounce_until"`
+	Pending        []struct {
+		Name     string `json:"name"`
+		Text     string `json:"text"`
+		Deferred bool   `json:"deferred"`
+	} `json:"pending"`
+} {
+	t.Helper()
+	st.mu.RLock()
+	raw := append([]byte(nil), st.items[id]...)
+	st.mu.RUnlock()
+	if len(raw) == 0 {
+		t.Fatalf("missing stored item %q", id)
+	}
+	var env struct {
+		Agent struct {
+			ProcessingTurn string     `json:"processing_turn"`
+			Wake           bool       `json:"wake"`
+			Back           string     `json:"back"`
+			DeferredAt     *time.Time `json:"deferred_at"`
+			WakeSlot       bool       `json:"wake_slot"`
+			DebounceUntil  time.Time  `json:"debounce_until"`
+			Pending        []struct {
+				Name     string `json:"name"`
+				Text     string `json:"text"`
+				Deferred bool   `json:"deferred"`
+			} `json:"pending"`
+		} `json:"agent"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("decode stored agent %q: %v", id, err)
+	}
+	return env.Agent
+}
+
+func TestClosedItemDeliveryGateAndDebouncedConclusionRace(t *testing.T) {
+	t.Run("debounced_new_messages_rejects_stale_conclusion_done_then_delivers_fresh_turn", func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Second)
+		st := &failingReconcileStore{}
+		const itemID = "lark:F1:debounced-race"
+		debounceUntil := now.Add(2 * time.Minute)
+		seedInboxItemJSON(t, st, map[string]any{
+			"id":         itemID,
+			"source":     "lark",
+			"kind":       assistant.KindGroup,
+			"title":      "Debounced race item",
+			"sender":     "Alex",
+			"preview":    "Latest follow-up message",
+			"count":      2,
+			"last":       "901",
+			"triaged_at": "901",
+			"triaged_by": "model",
+			"tier":       assistant.TierAction,
+			"summary":    "Ongoing thread",
+			"context":    "Alex: Latest follow-up message",
+			"started_at": now.Add(-time.Minute),
+			"updated_at": now,
+			"follow": map[string]any{
+				"who":      "Alex",
+				"next":     "Wait for confirmation",
+				"check_at": now.Add(24 * time.Hour),
+			},
+			"group": map[string]any{"connector": "lark", "thread": "chat:F1"},
+			"lark":  map[string]any{"account_id": 1, "feed_id": "F1", "is_group": true, "start_position": "900"},
+			"handling": map[string]any{
+				"owner":      assistant.HandlingOwner,
+				"state":      assistant.HandlingLooking,
+				"machine_id": "server",
+				"session_id": "s-race",
+				"since":      now,
+			},
+			"agent": map[string]any{
+				"state":           assistant.AgentRunning,
+				"machine_id":      "server",
+				"session_id":      "s-race",
+				"of":              "901",
+				"started_at":      now,
+				"wake":            true,
+				"processing_turn": "turn-1",
+				"debounce_until":  debounceUntil,
+				"pending": []map[string]any{
+					{"name": prompts.NoteNewMessages, "context": "Alex: Latest follow-up message"},
+				},
+			},
+		})
+		hub := newDeliveryTestHub(proto.Session{
+			MachineID:    "server",
+			SessionID:    "s-race",
+			Assistant:    true,
+			Status:       proto.StatusIdle,
+			Capabilities: &proto.SessionCapabilities{Read: true, Send: true},
+		})
+		hub.groupDebounceSeconds = 90
+		svc := assistant.New(assistant.Options{
+			Hub:     hub,
+			Store:   func() assistant.Store { return st },
+			Modules: []modapi.Module{},
+			Logf:    safeTestLogf(t),
+		})
+
+		// T+32s: Turn 1 (which has not seen the debounced NoteNewMessages) tries to mark done -> MUST be rejected!
+		argsStale, _ := json.Marshal(map[string]any{
+			"kind":            assistant.SuggestConclusion,
+			"outcome":         "done",
+			"text":            "Settled before seeing new message",
+			"recap":           "Closing early",
+			"processing_turn": "turn-1",
+		})
+		res := svc.Tool(ctx, assistant.ToolCall{
+			MachineID: "server", SessionID: "s-race", Name: "inbox_suggest", Arguments: argsStale,
+		})
+		if !res.IsError || !strings.Contains(res.Content[0].Text, "superseded") {
+			t.Fatalf("stale conclusion(done) with pending NoteNewMessages was not rejected: %+v", res)
+		}
+		stillOpen := readStoredInboxItem(t, st, itemID)
+		if stillOpen.DoneAt != nil || stillOpen.DoneBy != "" {
+			t.Fatalf("rejected conclusion(done) archived item: done_at=%v done_by=%q", stillOpen.DoneAt, stillOpen.DoneBy)
+		}
+
+		// Debounce finishes (mode disabled/expired): NoteNewMessages delivers with a fresh valid processing_turn.
+		hub.mu.Lock()
+		hub.groupDebounceSeconds = 0
+		hub.mu.Unlock()
+		triggerInboxPass(t, ctx, svc, 1)
+		waitUntil(t, 5*time.Second, "debounced NoteNewMessages delivered with fresh turn", func() bool {
+			hub.mu.Lock()
+			sends := hub.sendCalls
+			hub.mu.Unlock()
+			if sends != 1 {
+				return false
+			}
+			ag := readStoredClosedAgentFields(t, st, itemID)
+			return len(ag.Pending) == 0 && ag.ProcessingTurn != "" && ag.ProcessingTurn != "turn-1"
+		})
+		hub.mu.Lock()
+		deliveredPrompt := hub.sentTexts[0]
+		hub.mu.Unlock()
+		freshTurn := extractProcessingTurn(t, deliveredPrompt)
+		if freshTurn == "turn-1" {
+			t.Fatalf("expected rotated processing_turn, got %q", freshTurn)
+		}
+
+		// Now concluding with the fresh processing_turn succeeds and leaves a clean closed item.
+		argsFresh, _ := json.Marshal(map[string]any{
+			"kind":            assistant.SuggestConclusion,
+			"outcome":         "done",
+			"text":            "Handled after reading new message",
+			"recap":           "Settled cleanly",
+			"processing_turn": freshTurn,
+		})
+		if res := svc.Tool(ctx, assistant.ToolCall{
+			MachineID: "server", SessionID: "s-race", Name: "inbox_suggest", Arguments: argsFresh,
+		}); res.IsError {
+			t.Fatalf("conclusion(done) with fresh turn failed: %+v", res)
+		}
+		closed := readStoredInboxItem(t, st, itemID)
+		if closed.DoneAt == nil || closed.DoneBy != "manager" || closed.Follow != nil {
+			t.Fatalf("unexpected closed item state: done_at=%v done_by=%q follow=%+v", closed.DoneAt, closed.DoneBy, closed.Follow)
+		}
+		ag := readStoredClosedAgentFields(t, st, itemID)
+		if len(ag.Pending) != 0 || ag.Wake || ag.DeferredAt != nil || ag.WakeSlot || !ag.DebounceUntil.IsZero() {
+			t.Fatalf("closed agent retained stale state: %+v", ag)
+		}
+	})
+
+	t.Run("conclusion_done_clears_pending_and_preserves_processing_turn", func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Second)
+		st := &failingReconcileStore{}
+		const itemID = "example:clean-close:1"
+		seedInboxItemJSON(t, st, map[string]any{
+			"id":         itemID,
+			"source":     "example-chat",
+			"kind":       assistant.KindDM,
+			"title":      "Clean close item",
+			"sender":     "Alex",
+			"preview":    "Thanks",
+			"count":      1,
+			"last":       "m1",
+			"triaged_at": "m1",
+			"tier":       assistant.TierAction,
+			"summary":    "Summary",
+			"context":    "Alex: Thanks",
+			"started_at": now.Add(-time.Minute),
+			"updated_at": now,
+			"follow": map[string]any{
+				"who":      "Alex",
+				"next":     "Wait",
+				"check_at": now.Add(12 * time.Hour),
+			},
+			"handling": map[string]any{
+				"owner":      assistant.HandlingOwner,
+				"state":      assistant.HandlingLooking,
+				"machine_id": "server",
+				"session_id": "s-clean",
+				"since":      now,
+			},
+			"agent": map[string]any{
+				"state":           assistant.AgentRunning,
+				"machine_id":      "server",
+				"session_id":      "s-clean",
+				"of":              "m1",
+				"started_at":      now,
+				"wake":            true,
+				"back":            assistant.HandlingWaiting,
+				"deferred_at":     now,
+				"wake_slot":       true,
+				"debounce_until":  now.Add(time.Minute),
+				"processing_turn": "turn-clean",
+				"pending": []map[string]any{
+					{"name": prompts.NoteSelfRead, "deferred": true},
+				},
+			},
+		})
+		hub := newDeliveryTestHub(proto.Session{
+			MachineID:    "server",
+			SessionID:    "s-clean",
+			Assistant:    true,
+			Status:       proto.StatusIdle,
+			Capabilities: &proto.SessionCapabilities{Read: true, Send: true},
+		})
+		svc := assistant.New(assistant.Options{
+			Hub:     hub,
+			Store:   func() assistant.Store { return st },
+			Modules: []modapi.Module{},
+			Logf:    safeTestLogf(t),
+		})
+
+		argsDone, _ := json.Marshal(map[string]any{
+			"kind":            assistant.SuggestConclusion,
+			"outcome":         "done",
+			"text":            "Completed",
+			"recap":           "All done",
+			"processing_turn": "turn-clean",
+		})
+		if res := svc.Tool(ctx, assistant.ToolCall{
+			MachineID: "server", SessionID: "s-clean", Name: "inbox_suggest", Arguments: argsDone,
+		}); res.IsError {
+			t.Fatalf("conclusion(done) failed: %+v", res)
+		}
+		ag := readStoredClosedAgentFields(t, st, itemID)
+		if ag.ProcessingTurn != "turn-clean" {
+			t.Fatalf("processing_turn = %q, want preserved turn-clean", ag.ProcessingTurn)
+		}
+		if len(ag.Pending) != 0 || ag.Wake || ag.Back != "" || ag.DeferredAt != nil || ag.WakeSlot || !ag.DebounceUntil.IsZero() {
+			t.Fatalf("conclusion(done) left stale agent state: %+v", ag)
+		}
+		// Subsequent recap-only still works with the preserved processing_turn, while a late kind is refused as already filed.
+		argsRecap, _ := json.Marshal(map[string]any{"recap": "Final recap", "processing_turn": "turn-clean"})
+		if res := svc.Tool(ctx, assistant.ToolCall{
+			MachineID: "server", SessionID: "s-clean", Name: "inbox_suggest", Arguments: argsRecap,
+		}); res.IsError {
+			t.Fatalf("recap-only after conclusion(done) failed: %+v", res)
+		}
+		argsLate, _ := json.Marshal(map[string]any{"kind": assistant.SuggestReply, "text": "Late", "processing_turn": "turn-clean"})
+		if res := svc.Tool(ctx, assistant.ToolCall{
+			MachineID: "server", SessionID: "s-clean", Name: "inbox_suggest", Arguments: argsLate,
+		}); !res.IsError || !strings.Contains(res.Content[0].Text, "already filed") {
+			t.Fatalf("late kind after conclusion(done) = %+v, want already filed", res)
+		}
+	})
+
+	t.Run("committed_closed_item_drops_stale_work_notes_and_still_delivers_note_closed", func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Second)
+		st := &failingReconcileStore{}
+		const workOnlyID = "example:closed-work-only:1"
+		const mixedID = "example:closed-mixed:1"
+		const fyiConfirmID = "example:fyi-confirm:1"
+
+		seedInboxItemJSON(t, st, map[string]any{
+			"id": workOnlyID, "source": "example-chat", "kind": assistant.KindGroup,
+			"title": "Closed work only", "last": "m1", "triaged_at": "m1", "tier": assistant.TierAction,
+			"started_at": now.Add(-time.Hour), "updated_at": now.Add(-time.Minute),
+			"done_at": now, "done_by": "manager",
+			"handling": map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingDone, "machine_id": "server", "session_id": "s-work-only", "since": now},
+			"agent": map[string]any{
+				"state": assistant.AgentSkipped, "machine_id": "server", "session_id": "s-work-only", "of": "m1",
+				"wake": true, "debounce_until": now.Add(time.Minute),
+				"pending": []map[string]any{
+					{"name": prompts.NoteNewMessages, "context": "Stale new message"},
+					{"name": prompts.NoteSelfReplied, "text": "2026-12-10 09:00"},
+				},
+			},
+		})
+		seedInboxItemJSON(t, st, map[string]any{
+			"id": mixedID, "source": "example-chat", "kind": assistant.KindGroup,
+			"title": "Closed mixed", "last": "m2", "triaged_at": "m2", "tier": assistant.TierAction,
+			"started_at": now.Add(-time.Hour), "updated_at": now.Add(-time.Minute),
+			"done_at": now, "done_by": "user",
+			"handling": map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingDone, "machine_id": "server", "session_id": "s-mixed", "since": now},
+			"agent": map[string]any{
+				"state": assistant.AgentSkipped, "machine_id": "server", "session_id": "s-mixed", "of": "m2",
+				"wake": true,
+				"pending": []map[string]any{
+					{"name": prompts.NoteNewMessages, "context": "Stale work note beside close"},
+					{"name": prompts.NoteClosed, "text": "user"},
+				},
+			},
+		})
+		seedInboxItemJSON(t, st, map[string]any{
+			"id": fyiConfirmID, "source": "example-chat", "kind": assistant.KindDM,
+			"title": "FYI confirm", "last": "m3", "triaged_at": "m3", "tier": assistant.TierFYI,
+			"started_at": now.Add(-time.Hour), "updated_at": now.Add(-time.Minute),
+			"suggest_seq": 1,
+			"suggestion":  map[string]any{"version": 1, "kind": assistant.SuggestConclusion, "text": "FYI only", "at": now},
+			"handling":    map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingDone, "machine_id": "server", "session_id": "s-fyi", "since": now},
+			"agent": map[string]any{
+				"state": assistant.AgentSkipped, "machine_id": "server", "session_id": "s-fyi", "of": "m3",
+				"pending": []map[string]any{
+					{"name": prompts.NoteSelfReplied, "text": "2026-12-10 09:15"},
+				},
+			},
+		})
+
+		hub := newDeliveryTestHub(
+			proto.Session{MachineID: "server", SessionID: "s-work-only", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
+			proto.Session{MachineID: "server", SessionID: "s-mixed", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
+			proto.Session{MachineID: "server", SessionID: "s-fyi", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
+		)
+		hub.groupDebounceSeconds = 90
+		svc := assistant.New(assistant.Options{
+			Hub:     hub,
+			Store:   func() assistant.Store { return st },
+			Modules: []modapi.Module{},
+			Logf:    safeTestLogf(t),
+		})
+
+		// Confirm FYI conclusion via HTTP first: must close cleanly and clear stale pending notes without sending.
+		code, out := postInboxSuggestionHTTP(t, svc, fyiConfirmID, map[string]any{"version": 1, "action": "confirm"})
+		if code != http.StatusOK {
+			t.Fatalf("confirm FYI conclusion failed: %d %v", code, out)
+		}
+
+		// Trigger delivery pass across all items.
+		triggerInboxPass(t, ctx, svc, 1)
+
+		waitUntil(t, 5*time.Second, "closed items drained and NoteClosed delivered", func() bool {
+			agWork := readStoredClosedAgentFields(t, st, workOnlyID)
+			agMixed := readStoredClosedAgentFields(t, st, mixedID)
+			agFYI := readStoredClosedAgentFields(t, st, fyiConfirmID)
+			hub.mu.Lock()
+			sends := hub.sendCalls
+			hub.mu.Unlock()
+			return len(agWork.Pending) == 0 && !agWork.Wake && agWork.DebounceUntil.IsZero() &&
+				len(agMixed.Pending) == 0 && !agMixed.Wake &&
+				len(agFYI.Pending) == 0 &&
+				sends == 1
+		})
+
+		hub.mu.Lock()
+		sentSessions := slices.Clone(hub.sentSessions)
+		sentTexts := slices.Clone(hub.sentTexts)
+		hub.mu.Unlock()
+		if len(sentSessions) != 1 || sentSessions[0] != "s-mixed" {
+			t.Fatalf("unexpected sends: sessions=%v texts=%v, want single NoteClosed to s-mixed", sentSessions, sentTexts)
+		}
+		if strings.Contains(sentTexts[0], "Stale work note beside close") || strings.Contains(sentTexts[0], "processing_turn:") {
+			t.Fatalf("closed delivery leaked stale work note or processing_turn:\n%s", sentTexts[0])
+		}
+		wantClosed := strings.TrimSpace(prompts.RenderInboxHandlingNote(prompts.NoteClosed, prompts.InboxHandlingNote{
+			Language: "English", Owner: "Owner", Text: "user",
+		}))
+		if !strings.Contains(sentTexts[0], wantClosed) {
+			t.Fatalf("expected NoteClosed (%q), got:\n%s", wantClosed, sentTexts[0])
+		}
+	})
+
+	t.Run("optimistic_filing_in_flight_preserves_pending_until_rollback", func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Second)
+		baseStore := &failingReconcileStore{}
+		st := &hookedFilingStore{failingReconcileStore: baseStore}
+		const itemID = "example:opt-filing:1"
+		seedInboxItemJSON(t, baseStore, map[string]any{
+			"id": itemID, "source": "example-chat", "kind": assistant.KindDM,
+			"title": "Optimistic filing", "last": "m1", "triaged_at": "m1", "tier": assistant.TierAction,
+			"started_at": now.Add(-time.Hour), "updated_at": now.Add(-time.Minute),
+			"handling": map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingLooking, "machine_id": "server", "session_id": "s-opt", "since": now},
+			"agent": map[string]any{
+				"state": assistant.AgentRunning, "machine_id": "server", "session_id": "s-opt", "of": "m1",
+				"started_at": now, "wake": true,
+				"pending": []map[string]any{
+					{"name": prompts.NoteNewMessages, "context": "Must survive failed optimistic filing"},
+				},
+			},
+		})
+		hub := newDeliveryTestHub(proto.Session{
+			MachineID:    "server",
+			SessionID:    "s-opt",
+			Assistant:    true,
+			Status:       proto.StatusIdle,
+			Capabilities: &proto.SessionCapabilities{Read: true, Send: true},
+		})
+		svc := assistant.New(assistant.Options{
+			Hub:     hub,
+			Store:   func() assistant.Store { return st },
+			Modules: []modapi.Module{},
+			Logf:    safeTestLogf(t),
+		})
+
+		inWrite := make(chan struct{})
+		releaseWrite := make(chan struct{})
+		var once sync.Once
+		st.mu.Lock()
+		st.onPut = func(id string, _ []byte) error {
+			if id == itemID {
+				once.Do(func() { close(inWrite) })
+				<-releaseWrite
+				return errors.New("simulated filing write failure")
+			}
+			return nil
+		}
+		st.mu.Unlock()
+
+		doneHTTP := make(chan int, 1)
+		go func() {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/inbox/"+itemID+"/done", strings.NewReader(`{"done":true}`))
+			req.Header.Set(assistant.RoleHeader, "full")
+			svc.ServeHTTP(rec, req)
+			doneHTTP <- rec.Code
+		}()
+
+		select {
+		case <-inWrite:
+		case <-time.After(5 * time.Second):
+			t.Fatal("filing did not reach store write")
+		}
+
+		// While the optimistic filing write is still in progress (!it.open() && holdsFiling), run a delivery pass:
+		// it must neither send nor drop Pending notes.
+		triggerInboxPass(t, ctx, svc, 1)
+
+		hub.mu.Lock()
+		midSends := hub.sendCalls
+		hub.mu.Unlock()
+		if midSends != 0 {
+			t.Fatalf("delivery sent %d message(s) while optimistic filing was in flight", midSends)
+		}
+
+		// Fail the filing write so it rolls back, then clear the hook and verify NoteNewMessages still delivers on rollback.
+		st.mu.Lock()
+		st.onPut = nil
+		st.mu.Unlock()
+		close(releaseWrite)
+
+		select {
+		case code := <-doneHTTP:
+			if code == http.StatusOK {
+				t.Fatalf("failed filing unexpectedly returned 200")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("filing request did not return")
+		}
+
+		triggerInboxPass(t, ctx, svc, 2)
+		waitUntil(t, 5*time.Second, "rolled-back NoteNewMessages delivered", func() bool {
+			hub.mu.Lock()
+			sends := hub.sendCalls
+			hub.mu.Unlock()
+			return sends == 1
+		})
+		hub.mu.Lock()
+		gotPrompt := hub.sentTexts[0]
+		hub.mu.Unlock()
+		if !strings.Contains(gotPrompt, "Must survive failed optimistic filing") {
+			t.Fatalf("rolled-back pending note was lost:\n%s", gotPrompt)
+		}
+		_ = extractProcessingTurn(t, gotPrompt)
+	})
+
+	t.Run("genuine_new_message_after_done_reopens_with_fresh_processing_turn", func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Second)
+		st := &failingReconcileStore{}
+		const itemID = "lark:F1:reopen-after-done"
+		seedInboxItemJSON(t, st, map[string]any{
+			"id": itemID, "source": "lark", "kind": assistant.KindGroup, "account": "example",
+			"title": "Reopen after done", "sender": "Bob", "preview": "Initial ping",
+			"count": 1, "last": "900", "triaged_at": "900", "triaged_by": "model",
+			"tier": assistant.TierAction, "summary": "Initial topic", "context": "Bob: Initial ping",
+			"started_at": now.Add(-time.Hour), "updated_at": now.Add(-time.Minute),
+			"meta":  json.RawMessage(`{"messages":["m900"]}`),
+			"group": map[string]any{"connector": "lark", "thread": "chat:F1"},
+			"lark":  map[string]any{"account_id": 1, "feed_id": "F1", "is_group": true, "start_position": "900"},
+			"handling": map[string]any{
+				"owner": assistant.HandlingOwner, "state": assistant.HandlingLooking,
+				"machine_id": "server", "session_id": "s-reopen-done", "since": now,
+			},
+			"agent": map[string]any{
+				"state": assistant.AgentRunning, "machine_id": "server", "session_id": "s-reopen-done",
+				"of": "900", "started_at": now, "processing_turn": "turn-before-done",
+			},
+		})
+		hub := newReopenGroupTestHub(w.InboxConfig{
+			Agent: w.InboxAgentConfig{Enabled: true, Concurrency: 4, TimeoutMinutes: 15},
+		}, proto.Session{
+			MachineID: "server", SessionID: "s-reopen-done", Assistant: true, Status: proto.StatusIdle,
+			Capabilities: &proto.SessionCapabilities{Read: true, Send: true},
+		})
+		hub.targetEvent = itemID
+		hub.appendKind = assistant.KindGroup
+		hub.appendRule = "action"
+		hub.appendCtx = "Alice: One more follow-up after closing"
+		hub.appendLast = "1060"
+		hub.appendAt = now.Add(time.Minute)
+
+		svc := assistant.New(assistant.Options{
+			Hub:     hub,
+			Store:   func() assistant.Store { return st },
+			Modules: []modapi.Module{},
+			Logf:    safeTestLogf(t),
+		})
+
+		// Close cleanly via conclusion(done).
+		argsDone, _ := json.Marshal(map[string]any{
+			"kind": assistant.SuggestConclusion, "outcome": "done",
+			"text": "Resolved first round", "recap": "Closed", "processing_turn": "turn-before-done",
+		})
+		if res := svc.Tool(ctx, assistant.ToolCall{
+			MachineID: "server", SessionID: "s-reopen-done", Name: "inbox_suggest", Arguments: argsDone,
+		}); res.IsError {
+			t.Fatalf("conclusion(done) failed: %+v", res)
+		}
+		if closed := readStoredInboxItem(t, st, itemID); closed.DoneAt == nil {
+			t.Fatal("item did not archive on conclusion(done)")
+		}
+
+		// Genuine new grouped message arrives after done -> must reopen and deliver with fresh processing_turn.
+		sendReopenBatch(t, ctx, svc, 1, assistant.KindGroup)
+		waitUntil(t, 5*time.Second, "reopened item delivers NoteNewMessages with fresh turn", func() bool {
+			hub.mu.Lock()
+			n := len(hub.sentTexts)
+			hub.mu.Unlock()
+			return n == 1
+		})
+		hub.mu.Lock()
+		reopenPrompt := hub.sentTexts[0]
+		hub.mu.Unlock()
+		freshTurn := extractProcessingTurn(t, reopenPrompt)
+		if freshTurn == "turn-before-done" {
+			t.Fatalf("reopen reused old processing_turn %q", freshTurn)
+		}
+
+		// Submitting a new suggestion with the fresh processing_turn succeeds.
+		argsTodo, _ := json.Marshal(map[string]any{
+			"kind": assistant.SuggestTodo, "text": "Handle reopened follow-up",
+			"recap": "Reopened by new message", "processing_turn": freshTurn,
+		})
+		if res := svc.Tool(ctx, assistant.ToolCall{
+			MachineID: "server", SessionID: "s-reopen-done", Name: "inbox_suggest", Arguments: argsTodo,
+		}); res.IsError {
+			t.Fatalf("inbox_suggest on reopened item failed: %+v", res)
+		}
+		reopened := readStoredInboxItem(t, st, itemID)
+		if reopened.DoneAt != nil || reopened.Suggestion == nil || reopened.Suggestion.Kind != assistant.SuggestTodo {
+			t.Fatalf("unexpected reopened item state: done_at=%v sug=%+v", reopened.DoneAt, reopened.Suggestion)
+		}
+	})
+
+	t.Run("toctou_new_messages_injected_during_unlock_rejects_conclusion_done", func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Second)
+		baseStore := &failingReconcileStore{}
+		st := &hookedFilingStore{failingReconcileStore: baseStore}
+		const itemID = "lark:F1:toctou-task-link"
+		seedInboxItemJSON(t, baseStore, map[string]any{
+			"id": itemID, "source": "lark", "kind": assistant.KindGroup, "account": "example",
+			"title": "TOCTOU item", "sender": "Bob", "preview": "Initial ping",
+			"count": 1, "last": "900", "triaged_at": "900", "triaged_by": "model",
+			"tier": assistant.TierAction, "summary": "Initial topic", "context": "Bob: Initial ping",
+			"started_at": now.Add(-time.Hour), "updated_at": now.Add(-time.Minute),
+			"meta":  json.RawMessage(`{"messages":["m900"]}`),
+			"group": map[string]any{"connector": "lark", "thread": "chat:F1"},
+			"lark":  map[string]any{"account_id": 1, "feed_id": "F1", "is_group": true, "start_position": "900"},
+			"handling": map[string]any{
+				"owner": assistant.HandlingOwner, "state": assistant.HandlingLooking,
+				"machine_id": "server", "session_id": "s-toctou", "since": now,
+			},
+			"agent": map[string]any{
+				"state": assistant.AgentRunning, "machine_id": "server", "session_id": "s-toctou",
+				"of": "900", "started_at": now, "processing_turn": "turn-toctou-1",
+			},
+		})
+		if err := baseStore.PutSetting(ctx, "assistant.origins", map[string]any{
+			"s-toctou": map[string]any{
+				"machine_id": "server",
+				"origin":     assistant.OriginInbox,
+				"ref":        itemID,
+				"by":         "start",
+				"at":         now.Add(-time.Minute),
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		hub := newReopenGroupTestHub(w.InboxConfig{
+			Agent: w.InboxAgentConfig{
+				Enabled:              true,
+				Concurrency:          4,
+				TimeoutMinutes:       15,
+				GroupDebounceSeconds: 90,
+			},
+		}, proto.Session{
+			MachineID: "server", SessionID: "s-toctou", Assistant: true, Status: proto.StatusWorking,
+			Capabilities: &proto.SessionCapabilities{Read: true, Send: true},
+		})
+		hub.targetEvent = itemID
+		hub.appendKind = assistant.KindGroup
+		hub.appendRule = "action"
+		hub.appendCtx = "Alice: Debounced new message arriving during unlock"
+		hub.appendLast = "905"
+		hub.appendAt = now
+
+		svc := assistant.New(assistant.Options{
+			Hub:     hub,
+			Store:   func() assistant.Store { return st },
+			Modules: []modapi.Module{},
+			Logf:    safeTestLogf(t),
+		})
+
+		var injectOnce sync.Once
+		injected := false
+		st.mu.Lock()
+		st.onTaskLinkTx = func() error {
+			injectOnce.Do(func() {
+				// Confirm initial pending check already passed with empty Pending before unlock.
+				if before := readStoredClosedAgentFields(t, baseStore, itemID); len(before.Pending) != 0 {
+					t.Errorf("expected empty Pending on entry to ApplyTwinTaskLink, got %+v", before.Pending)
+					return
+				}
+				injected = true
+				err := svc.InboxCollected(ctx, w.InboxRound{
+					Epoch: "ep-toctou",
+					Seq:   1,
+					Round: w.RoundPoll,
+					Sources: []w.InboxSource{{
+						ID:       "lark",
+						Name:     "Example Chat",
+						Group:    true,
+						Meta:     true,
+						Migrated: true,
+						Things: []connector.InboxThing{{
+							Thread:  "chat:F1",
+							Kind:    assistant.KindGroup,
+							Title:   "TOCTOU item",
+							Context: "Alice: Debounced new message arriving during unlock",
+							At:      now,
+							Group: &connector.ThingGroup{
+								Batch: "chat:F1@1",
+								New:   []string{"m1060"},
+							},
+						}},
+					}},
+				})
+				if err != nil {
+					t.Errorf("InboxCollected during unlock: %v", err)
+					return
+				}
+				waitUntil(t, 5*time.Second, "debounced NoteNewMessages persisted during unlock", func() bool {
+					ag := readStoredClosedAgentFields(t, baseStore, itemID)
+					return slices.ContainsFunc(ag.Pending, func(n struct {
+						Name     string `json:"name"`
+						Text     string `json:"text"`
+						Deferred bool   `json:"deferred"`
+					}) bool {
+						return n.Name == prompts.NoteNewMessages
+					})
+				})
+			})
+			return nil
+		}
+		st.mu.Unlock()
+
+		argsDone, _ := json.Marshal(map[string]any{
+			"kind":            assistant.SuggestConclusion,
+			"outcome":         "done",
+			"text":            "Settled before concurrent new message",
+			"recap":           "Closing",
+			"processing_turn": "turn-toctou-1",
+			"task_link": map[string]any{
+				"action":  "reject",
+				"task_id": "todo-toctou",
+			},
+		})
+		res := svc.Tool(ctx, assistant.ToolCall{
+			MachineID: "server", SessionID: "s-toctou", Name: "inbox_suggest", Arguments: argsDone,
+		})
+		if !injected {
+			t.Fatal("ApplyTwinTaskLink unlock hook did not fire")
+		}
+		if !res.IsError || !strings.Contains(res.Content[0].Text, "superseded") {
+			t.Fatalf("conclusion(done) after TOCTOU NoteNewMessages was not rejected: %+v", res)
+		}
+		stillOpen := readStoredInboxItem(t, baseStore, itemID)
+		if stillOpen.DoneAt != nil || stillOpen.DoneBy != "" {
+			t.Fatalf("TOCTOU conclusion(done) archived item: done_at=%v done_by=%q", stillOpen.DoneAt, stillOpen.DoneBy)
+		}
+		ag := readStoredClosedAgentFields(t, baseStore, itemID)
+		if ag.ProcessingTurn != "turn-toctou-1" {
+			t.Fatalf("processing_turn unexpectedly changed: %q", ag.ProcessingTurn)
+		}
+		if !slices.ContainsFunc(ag.Pending, func(n struct {
+			Name     string `json:"name"`
+			Text     string `json:"text"`
+			Deferred bool   `json:"deferred"`
+		}) bool {
+			return n.Name == prompts.NoteNewMessages
+		}) {
+			t.Fatalf("debounced NoteNewMessages was lost: pending=%+v", ag.Pending)
+		}
+	})
+
+	t.Run("committed_closed_item_drains_deferred_only_and_orphaned_wake_slot", func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now().UTC().Truncate(time.Second)
+		st := &failingReconcileStore{}
+		const deferredOnlyID = "example:closed-deferred-only:1"
+		const closedOrphanSlotID = "example:closed-note-orphan-slot:1"
+		const emptyOrphanSlotID = "example:closed-empty-orphan-slot:1"
+
+		seedInboxItemJSON(t, st, map[string]any{
+			"id": deferredOnlyID, "source": "example-chat", "kind": assistant.KindGroup,
+			"title": "Closed deferred only", "last": "m1", "triaged_at": "m1", "tier": assistant.TierAction,
+			"started_at": now.Add(-time.Hour), "updated_at": now.Add(-time.Minute),
+			"done_at": now, "done_by": "manager",
+			"handling": map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingDone, "machine_id": "server", "session_id": "s-def-only", "since": now},
+			"agent": map[string]any{
+				"state": assistant.AgentSkipped, "machine_id": "server", "session_id": "s-def-only", "of": "m1",
+				"wake": true, "deferred_at": now, "wake_slot": true,
+				"pending": []map[string]any{
+					{"name": prompts.NoteSelfReplied, "text": "2026-12-10 09:00", "deferred": true},
+				},
+			},
+		})
+		seedInboxItemJSON(t, st, map[string]any{
+			"id": closedOrphanSlotID, "source": "example-chat", "kind": assistant.KindGroup,
+			"title": "Closed note with orphaned slot", "last": "m2", "triaged_at": "m2", "tier": assistant.TierAction,
+			"started_at": now.Add(-time.Hour), "updated_at": now.Add(-time.Minute),
+			"done_at": now, "done_by": "user",
+			"handling": map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingDone, "machine_id": "server", "session_id": "s-note-orphan", "since": now},
+			"agent": map[string]any{
+				"state": assistant.AgentSkipped, "machine_id": "server", "session_id": "s-note-orphan", "of": "m2",
+				"wake": true, "wake_slot": true, "deferred_at": now,
+				"pending": []map[string]any{
+					{"name": prompts.NoteClosed, "text": "user"},
+				},
+			},
+		})
+		seedInboxItemJSON(t, st, map[string]any{
+			"id": emptyOrphanSlotID, "source": "example-chat", "kind": assistant.KindGroup,
+			"title": "Closed empty with orphaned slot", "last": "m3", "triaged_at": "m3", "tier": assistant.TierAction,
+			"started_at": now.Add(-time.Hour), "updated_at": now.Add(-time.Minute),
+			"done_at": now, "done_by": "manager",
+			"handling": map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingDone, "machine_id": "server", "session_id": "s-empty-orphan", "since": now},
+			"agent": map[string]any{
+				"state": assistant.AgentSkipped, "machine_id": "server", "session_id": "s-empty-orphan", "of": "m3",
+				"wake": true, "wake_slot": true, "deferred_at": now, "debounce_until": now.Add(time.Minute),
+			},
+		})
+
+		hub := newDeliveryTestHub(
+			proto.Session{MachineID: "server", SessionID: "s-def-only", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
+			proto.Session{MachineID: "server", SessionID: "s-note-orphan", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
+			proto.Session{MachineID: "server", SessionID: "s-empty-orphan", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
+		)
+		hub.groupDebounceSeconds = 90
+		svc := assistant.New(assistant.Options{
+			Hub:     hub,
+			Store:   func() assistant.Store { return st },
+			Modules: []modapi.Module{},
+			Logf:    safeTestLogf(t),
+		})
+
+		triggerInboxPass(t, ctx, svc, 1)
+
+		waitUntil(t, 5*time.Second, "deferred-only and orphaned closed items cleaned and NoteClosed delivered", func() bool {
+			agDef := readStoredClosedAgentFields(t, st, deferredOnlyID)
+			agNote := readStoredClosedAgentFields(t, st, closedOrphanSlotID)
+			agEmpty := readStoredClosedAgentFields(t, st, emptyOrphanSlotID)
+			hub.mu.Lock()
+			sends := hub.sendCalls
+			hub.mu.Unlock()
+			return len(agDef.Pending) == 0 && !agDef.Wake && !agDef.WakeSlot && agDef.DeferredAt == nil &&
+				len(agNote.Pending) == 0 && !agNote.Wake && !agNote.WakeSlot && agNote.DeferredAt == nil &&
+				len(agEmpty.Pending) == 0 && !agEmpty.Wake && !agEmpty.WakeSlot && agEmpty.DeferredAt == nil && agEmpty.DebounceUntil.IsZero() &&
+				sends == 1
+		})
+
+		hub.mu.Lock()
+		sentSessions := slices.Clone(hub.sentSessions)
+		sentTexts := slices.Clone(hub.sentTexts)
+		hub.mu.Unlock()
+		if len(sentSessions) != 1 || sentSessions[0] != "s-note-orphan" {
+			t.Fatalf("unexpected sends: sessions=%v texts=%v, want single NoteClosed to s-note-orphan", sentSessions, sentTexts)
+		}
+		if strings.Contains(sentTexts[0], "processing_turn:") {
+			t.Fatalf("NoteClosed unexpectedly carried processing_turn:\n%s", sentTexts[0])
+		}
 	})
 }

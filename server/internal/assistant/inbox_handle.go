@@ -161,7 +161,9 @@ func (b *inboxBook) admitInboxSourceWake(it *InboxItem, now time.Time) {
 					}
 					a.StartedAt = startedAt
 				} else {
-					b.setHandling(it, HandlingWaiting, "", now)
+					if it.Suggestion == nil {
+						b.setHandling(it, HandlingWaiting, "", now)
+					}
 					b.wakeInboxConversation(it, now)
 					b.setHandling(it, HandlingLooking, "", now)
 				}
@@ -306,16 +308,22 @@ func (b *inboxBook) closeHandling(it *InboxItem, why string, now time.Time) bool
 		}
 	}
 	it.Suggestion = nil
-	a.Wake, a.Back, a.Pending, a.Lost, a.RecoveryAttempts, a.TurnRetries = false, "", nil, nil, 0, 0
-	a.StartedAt, a.DeferredAt, a.WakeSlot = nil, nil, false
-	a.AutoAgentNotify, a.DebounceUntil = nil, time.Time{}
-	a.deliveryFails, a.deliveryAfter = 0, time.Time{}
+	clearClosedAgent(a)
 	b.setHandling(it, HandlingDone, "", now)
 	if !active || a.SessionID == "" {
 		return false
 	}
 	a.queueNote(inboxNote{Name: prompts.NoteClosed, Text: why})
 	return true
+}
+
+func clearClosedAgent(a *InboxAgent) {
+	if a == nil {
+		return
+	}
+	a.Wake, a.Back, a.Pending, a.Lost, a.RecoveryAttempts, a.TurnRetries = false, "", nil, nil, 0, 0
+	a.StartedAt, a.DeferredAt, a.WakeSlot, a.AutoAgentNotify = nil, nil, false, nil
+	a.DebounceUntil, a.deliveryFails, a.deliveryAfter = time.Time{}, 0, time.Time{}
 }
 
 func inboxChatCooldownKey(it *InboxItem) string {
@@ -400,9 +408,7 @@ func (b *inboxBook) escalateWithPolicyAndDebounce(since, now time.Time, policy r
 			continue
 		}
 		w := beginWrite(it)
-		if it.Follow != nil {
-			it.Follow.Checks, it.Follow.Due = 0, false
-		}
+		resetInboxFollowChecks(it)
 		if a == nil {
 			a = &InboxAgent{State: AgentQueued}
 			it.Agent = a
@@ -479,9 +485,13 @@ func (s *Service) deliverPending(ctx context.Context) {
 	b.mu.Lock()
 	var todo []*InboxItem
 	for _, it := range b.items {
-		if a := it.Agent; !it.VisibilityExcluded && a != nil && a.SessionID != "" && a.hasReadyPending() &&
-			inboxreconcile.DeliveryReady(now, a.deliveryAfter) &&
-			(inboxautoagent.ChatDebounceReady(a.DebounceUntil, now, inboxItemDebounceEnabled(b, it, cfg, now)) || slices.ContainsFunc(a.Pending, func(n inboxNote) bool { return !n.Deferred && n.Name != prompts.NoteNewMessages })) {
+		if a := it.Agent; !it.VisibilityExcluded && a != nil && a.SessionID != "" &&
+			inboxreconcile.DeliverPendingEligible(it.open(), len(a.Pending), a.hasReadyPending(),
+				slices.ContainsFunc(a.Pending, func(n inboxNote) bool { return n.Name != prompts.NoteClosed }),
+				slices.ContainsFunc(a.Pending, func(n inboxNote) bool { return !n.Deferred && n.Name != prompts.NoteNewMessages }),
+				it.handled(), a.Wake, a.WakeSlot, a.DeferredAt != nil, !a.DebounceUntil.IsZero(),
+				inboxreconcile.DeliveryReady(now, a.deliveryAfter),
+				inboxautoagent.ChatDebounceReady(a.DebounceUntil, now, inboxItemDebounceEnabled(b, it, cfg, now))) {
 			todo = append(todo, it)
 		}
 	}
@@ -497,13 +507,8 @@ func inboxProcessingSource() *proto.MessageSource {
 	return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Inbox"}
 }
 
-// inboxProcessingPrompt adds the write precondition and provenance to each new processing prompt.
 func inboxProcessingPrompt(turn, text string) string {
-	if turn != "" {
-		text += "\n\n[Persona Inbox processing turn: include processing_turn: \"" + turn +
-			"\" in inbox_suggest or inbox_draft calls for this prompt. If superseded, end this turn.]"
-	}
-	return prompts.MessageSourceText(text, inboxProcessingSource())
+	return inboxreconcile.FormatProcessingPrompt(turn, text, inboxProcessingSource())
 }
 
 // deliverNotes sends what waits for the event's conversation into it. A conversation found gone is dropped: a note
@@ -524,13 +529,12 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 		return
 	}
 	s.quarantineInboxVisibility(ctx, fullCfg.Visibility)
-	enabled := fullCfg.Agent.Enabled
-	replyPolicy := fullCfg.ReplyPolicy
+	enabled, replyPolicy := fullCfg.Agent.Enabled, fullCfg.ReplyPolicy
 	policy := compileReplyPolicy(fullCfg.ReplyPolicy)
 	owner, language := inboxPromptOwner(hello), answerLanguage(hello.Locale)
-	debounceCleared := false
+	stateCleaned := false
 	defer func() {
-		if debounceCleared {
+		if stateCleaned {
 			s.saveInbox(ctx, []*InboxItem{it})
 		}
 	}()
@@ -553,32 +557,41 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 		return
 	}
 	a, nowCheck := it.Agent, time.Now()
+	if !it.open() && b.filing[it.ID] != nil && b.holdsFiling(b.filing[it.ID]) {
+		b.mu.Unlock()
+		return
+	}
 	debounceOn := inboxItemDebounceEnabled(b, it, fullCfg.Agent, nowCheck)
 	if a != nil && inboxautoagent.ChatDebounceExpired(a.DebounceUntil, nowCheck, debounceOn) {
-		a.DebounceUntil, debounceCleared = time.Time{}, true
+		a.DebounceUntil, stateCleaned = time.Time{}, true
 	}
-	if a == nil || a.SessionID == "" || len(a.Pending) == 0 || a.savingRetry ||
-		!inboxreconcile.DeliveryReady(nowCheck, a.deliveryAfter) ||
+	if a == nil || a.SessionID == "" || a.savingRetry {
+		b.mu.Unlock()
+		return
+	}
+	if !it.open() {
+		kept, dropped := inboxreconcile.FilterClosedPendingNotes(a.Pending, func(n inboxNote) bool { return n.Name == prompts.NoteClosed })
+		if inboxreconcile.ClosedAgentNeedsCleanup(len(a.Pending), dropped, it.handled(), a.Wake, a.WakeSlot, a.DeferredAt != nil, !a.DebounceUntil.IsZero()) {
+			a.Pending, a.Wake, a.DeferredAt, a.WakeSlot, a.DebounceUntil = kept, false, nil, false, time.Time{}
+			stateCleaned = true
+		}
+	}
+	if len(a.Pending) == 0 || !inboxreconcile.DeliveryReady(nowCheck, a.deliveryAfter) ||
 		it.Handling != nil && it.Handling.State == HandlingAgent && a.hasRetryNote() {
 		b.mu.Unlock()
 		return
 	}
-	machine, sid, wake := a.MachineID, a.SessionID, a.Wake
+	machine, sid, wake := a.MachineID, a.SessionID, a.Wake && it.open()
 	notes := inboxreconcile.FilterReadyNotes(a.Pending, func(n inboxNote) bool { return n.Deferred })
 	if len(notes) == 0 || (!inboxautoagent.ChatDebounceReady(a.DebounceUntil, nowCheck, debounceOn) &&
 		!slices.ContainsFunc(notes, func(n inboxNote) bool { return n.Name != prompts.NoteNewMessages })) {
 		b.mu.Unlock()
 		return
 	}
-	if replyPolicyItemApplies(replyPolicy, it) && (replyPolicyQueueBlocked(it, replyPolicy) || replyPolicyQueuePending(it, replyPolicy)) ||
-		!replyPolicyAllowsQueueLocked(it, policy) {
-		// Work-bearing turns require the same current owner-draft authorization as a new queue start. A terminal closed
-		// notice performs no work and remains deliverable so the existing processing session can shut down cleanly.
-		terminalOnly := !it.open() && !slices.ContainsFunc(notes, func(n inboxNote) bool { return n.Name != prompts.NoteClosed })
-		if !terminalOnly {
-			b.mu.Unlock()
-			return
-		}
+	if it.open() && (replyPolicyItemApplies(replyPolicy, it) && (replyPolicyQueueBlocked(it, replyPolicy) || replyPolicyQueuePending(it, replyPolicy)) ||
+		!replyPolicyAllowsQueueLocked(it, policy)) {
+		b.mu.Unlock()
+		return
 	}
 	turn := ""
 	if it.open() {
@@ -628,7 +641,7 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 	}
 	b.mu.Unlock()
 	if err == nil || gone {
-		debounceCleared = false
+		stateCleaned = false
 		s.saveInbox(ctx, []*InboxItem{it})
 	}
 	if gone && retryNow {
@@ -751,8 +764,7 @@ func (s *Service) inboxAgentStarted(ctx context.Context, self, machine, session,
 	b.mu.Lock()
 	it := b.itemOfAgent(self)
 	if it == nil || !it.open() {
-		lateAuto := it != nil && b.autoStarting[it.ID]
-		itemID := ""
+		lateAuto, itemID := it != nil && b.autoStarting[it.ID], ""
 		if lateAuto {
 			itemID = it.ID
 		}
@@ -807,8 +819,7 @@ func settleInboxSpawnedTodos(ctx context.Context, s *Service, itemID, trigger st
 		}
 		var todos, sessions []string
 		if o.Agent != nil {
-			todos = append(todos, o.Agent.TodoID)
-			todos = append(todos, o.Agent.SpawnedTodoIDs...)
+			todos = append(append(todos, o.Agent.TodoID), o.Agent.SpawnedTodoIDs...)
 		}
 		if o.TodoForward != nil {
 			todos = append(todos, o.TodoForward.TodoID)
@@ -1016,9 +1027,12 @@ func (s *Service) linkTaskFor(ctx context.Context, it *InboxItem, tasks []prompt
 	if id == "" {
 		return false
 	}
+	linkStale := func() bool {
+		return b.items[it.ID] != it || !it.open() || it.Last != version || it.Agent == nil ||
+			it.Agent.TodoID != priorTodo || it.externallyRouted() || !inboxTaskLinkEligible(it)
+	}
 	b.mu.Lock()
-	stale := b.items[it.ID] != it || !it.open() || it.Last != version || it.Agent == nil ||
-		it.Agent.TodoID != priorTodo || it.externallyRouted() || !inboxTaskLinkEligible(it)
+	stale := linkStale()
 	b.mu.Unlock()
 	if stale {
 		return false
@@ -1034,8 +1048,7 @@ func (s *Service) linkTaskFor(ctx context.Context, it *InboxItem, tasks []prompt
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.items[it.ID] != it || !it.open() || it.Last != version || it.Agent == nil ||
-		it.Agent.TodoID != priorTodo || it.externallyRouted() || !inboxTaskLinkEligible(it) {
+	if linkStale() {
 		return false
 	}
 	delete(b.listMemo.kept, it.ID)

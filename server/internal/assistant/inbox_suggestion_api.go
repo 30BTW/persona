@@ -379,6 +379,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		b.setHandling(it, HandlingLooking, "", now)
 	case g.Kind == SuggestConclusion:
 		b.chainAdd(it, confirmedEntry(l, text, false, now))
+		clearClosedAgent(it.Agent)
 		b.setHandling(it, HandlingDone, "", now)
 		b.file(it, now, "user")
 	case g.Kind == SuggestHandoff:

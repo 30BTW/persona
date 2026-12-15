@@ -20,15 +20,9 @@ import (
 // With the AI twin off, these changes are still recorded. With the twin off, an existing conversation gets no note or
 // wake and is not moved to Looking.
 func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxSource, things []connector.InboxThing) ([]connector.InboxThing, []*InboxItem) {
-	rest := things[:0:0]
-	var states []connector.InboxThing
-	for _, t := range things {
-		if t.Group != nil && t.Group.Batch == "" && len(t.Group.New) == 0 {
-			states = append(states, t)
-		} else {
-			rest = append(rest, t)
-		}
-	}
+	rest, states := inboxreconcile.PartitionGroupStates(things, func(t connector.InboxThing) bool {
+		return t.Group != nil && t.Group.Batch == "" && len(t.Group.New) == 0
+	})
 	if len(states) == 0 {
 		return rest, nil
 	}
@@ -68,34 +62,39 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 			b.roundWrite(it)
 			b.noteSelfReplied(it, now)
 			entry := &it.Chain[len(it.Chain)-1]
-			entry.Via = it.Source
-			entry.Link.Type = LinkSource
-			entry.Link.Position = t.Last
+			entry.Via, entry.Link.Type, entry.Link.Position = it.Source, LinkSource, t.Last
 			it.RepliedOf = t.Last
-			if hasConversation {
-				follow := defaultInboxFollow(now)
-				if it.Follow != nil {
-					follow.Who, follow.Next = it.Follow.Who, it.Follow.Next
+			action := inboxreconcile.DecideGroupRepliedAction(it.Suggestion != nil, replaceableReplyDraft(it, it.Suggestion),
+				it.Suggestion != nil && it.Suggestion.Kind == SuggestConclusion && !it.Suggestion.Handback,
+				legacySuggestion(it) != nil, it.Handling != nil && it.Handling.State == HandlingAgent)
+			if action.ClearSuggestion() {
+				if it.Suggestion != nil && it.Suggestion.OnDemand {
+					rememberRejectedReplyDraft(it, it.Suggestion.Text)
 				}
-				it.Follow = follow
-				resetInboxFollowChecks(it)
-				it.Suggestion = nil // the owner's source reply supersedes a suggestion still waiting for confirmation
+				it.Suggestion = nil
 				clearDraft(it)
-				wasAgent := it.Handling != nil && it.Handling.State == HandlingAgent
-				interrupted := HandlingWaiting
-				if wasAgent {
-					interrupted = HandlingAgent
-				}
-				b.setHandling(it, interrupted, "", now)
-				if twinEnabled {
-					at := t.At
-					if at.IsZero() {
-						at = now
+			} else if action.DisarmAutoStart() && it.Suggestion != nil && it.Suggestion.Kind == SuggestAgent && it.Suggestion.AutoStartAt != nil {
+				it.Suggestion.AutoStartAt, it.Suggestion.AutoStartPaused = nil, ""
+			}
+			resetInboxFollowChecks(it)
+			if hasConversation {
+				if action.SynthesizeFollow() {
+					follow := defaultInboxFollow(now)
+					if it.Follow != nil {
+						follow.Who, follow.Next = it.Follow.Who, it.Follow.Next
 					}
-					b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfReplied, Text: at.In(loc).Format("2006-01-02 15:04")}, reuseSlot, now)
+					it.Follow = follow
+				}
+				if action.KeepAgent() {
+					b.setHandling(it, HandlingAgent, "", now)
+				} else if action.SetWaiting() {
+					b.setHandling(it, HandlingWaiting, "", now)
+				}
+				if twinEnabled {
+					b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfReplied, Text: inboxreconcile.GroupStateReplyStamp(t.At, now, loc)}, reuseSlot, now)
 					fresh[it] = it.Agent.DeferredAt != nil
 				}
-			} else {
+			} else if action.ClearSuggestion() {
 				it.done(now, connector.DoneReplied)
 				b.closeHandling(it, "self_replied", now)
 			}
@@ -125,19 +124,10 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 	return rest, changed
 }
 
-// groupStateHasSelfReply says whether this position already has the reply's idempotency marker: RepliedOf, or the
-// self_replied entry at it, which is all an item recorded before RepliedOf has (while the chain still keeps it).
+// groupStateHasSelfReply reports whether last already has the reply's idempotency marker.
 func groupStateHasSelfReply(it *InboxItem, last string) bool {
-	if positionAfter(it.SettledOf, "-1") && !positionAfter(last, it.SettledOf) { // a conversation position, not mail: / todo:
-		return true // the manager filed it on evidence up to there (inbox_settle.go): reopened since, it stays open
-	}
-	if it.RepliedOf != "" && it.RepliedOf == last {
-		return true
-	}
-	for _, e := range it.Chain {
-		if e.Kind == ChainSelfReplied && e.Link != nil && e.Link.Position == last {
-			return true
-		}
-	}
-	return false
+	return inboxreconcile.GroupStateHasSelfReply(it.SettledOf, it.RepliedOf, last, it.Chain, positionAfter,
+		func(e InboxChainEntry) bool {
+			return e.Kind == ChainSelfReplied && e.Link != nil && e.Link.Position == last
+		})
 }

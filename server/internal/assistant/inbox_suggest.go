@@ -131,12 +131,11 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 	var loc *time.Location
 	if in.Follow != nil {
 		var err error
-		follow, err = parseSuggestFollow(in.Follow, time.Now())
-		if err != nil {
+		if follow, err = parseSuggestFollow(in.Follow, time.Now()); err != nil {
 			return "", nil, nil, false, false, nil, err
 		}
-		loc = s.location(ctx)
-	} else if in.Kind == SuggestAgent {
+	}
+	if in.Follow != nil || in.Kind == SuggestAgent {
 		loc = s.location(ctx)
 	}
 	if s.inboxReady(ctx) != nil {
@@ -213,12 +212,9 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			return "", nil, nil, false, false, nil, errNotProcessing
 		}
 		it, from = associated, associatedFrom
-		replyPolicy = cfg.ReplyPolicy
-		visibility = cfg.Visibility
+		replyPolicy, visibility, policy = cfg.ReplyPolicy, cfg.Visibility, replyPolicySpec{}
 		if policyAuthorization {
 			policy = compileReplyPolicy(replyPolicy)
-		} else {
-			policy = replyPolicySpec{}
 		}
 	}
 	if err != nil {
@@ -241,16 +237,14 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		b.mu.Unlock()
 		return "", nil, nil, false, false, nil, errCannotReply
 	}
-	if from == nil && (in.Kind == SuggestReply || in.Kind == SuggestAgent) && it.Agent != nil &&
-		(replyPolicyItemApplies(replyPolicy, it) || policy.appliesToItem(it)) {
-		for _, note := range it.Agent.Pending {
-			if note.Name == prompts.NoteNewMessages {
-				// Collection has newer content that this turn has not seen. Classification may already have advanced while
-				// delivery still waits; publishing now would stamp old text with the new target and authorization.
-				b.mu.Unlock()
-				return "", nil, nil, false, false, nil, errStaleInboxTurn
-			}
-		}
+	stalePendingNew := func() bool {
+		return from == nil && it.Agent != nil && inboxreconcile.ShouldRejectSuggestForPendingNewMessages(
+			in.Kind, in.Outcome, replyPolicyItemApplies(replyPolicy, it) || policy.appliesToItem(it),
+			slices.ContainsFunc(it.Agent.Pending, func(n inboxNote) bool { return n.Name == prompts.NoteNewMessages }))
+	}
+	if stalePendingNew() {
+		b.mu.Unlock()
+		return "", nil, nil, false, false, nil, errStaleInboxTurn
 	}
 	if from == nil && (in.Kind != "" || in.Follow != nil || in.TaskLink != nil) && !it.open() {
 		b.mu.Unlock()
@@ -280,7 +274,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			b.mu.Unlock()
 			return "", nil, nil, false, false, nil, errNotProcessing
 		}
-		if in.ProcessingTurn != it.Agent.ProcessingTurn {
+		if in.ProcessingTurn != it.Agent.ProcessingTurn || stalePendingNew() {
 			b.mu.Unlock()
 			return "", nil, nil, false, false, nil, errStaleInboxTurn
 		}
@@ -321,13 +315,11 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 					b.mu.Unlock()
 					return itemID, nil, nil, false, false, nil, errCannotReply
 				}
-				cfg = freshCfg
-				visibility = freshCfg.Visibility
+				cfg, visibility = freshCfg, freshCfg.Visibility
 				if !reflect.DeepEqual(policy, freshCfg.ReplyPolicy) {
 					b.mu.Unlock()
 					return itemID, nil, nil, false, false, nil, errReplyPolicyDenied
 				}
-				cfg = freshCfg
 				replyPolicy = freshCfg.ReplyPolicy
 				if classifyErr != nil || replyRoute(category, policy) != ReplyRouteOwnerDraft {
 					b.mu.Unlock()
@@ -387,8 +379,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			b.mu.Unlock()
 			return "", nil, nil, false, false, nil, errCannotReply
 		}
-		cfg = freshCfg
-		visibility = freshCfg.Visibility
+		cfg, visibility = freshCfg, freshCfg.Visibility
 		if !livePolicy.appliesToItem(it) || livePolicy.revision != policy.revision || replyPolicyContentVersion(it) != itemData.contentVersion ||
 			livePolicy.allowsOwnerDraft(snap, itemData.contentVersion) != nil {
 			b.mu.Unlock()
@@ -506,9 +497,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 				return itemID, nil, nil, false, false, linkRes, errSuggestion{fmt.Sprintf("follow.task_id %q became terminal before follow could be saved", follow.TaskID)}
 			}
 		}
-		hasWrite := in.Kind != "" || in.Follow != nil || in.Reported != nil ||
-			strings.TrimSpace(in.Recap) != "" || strings.TrimSpace(in.Title) != "" ||
-			strings.TrimSpace(in.Summary) != "" || len(in.Related) > 0
+		hasWrite := inboxreconcile.SuggestHasWrite(in.Kind, in.Follow != nil, in.Reported != nil, in.Recap, in.Title, in.Summary, len(in.Related))
 		b.mu.Lock()
 		it = b.items[itemID]
 		if it == nil || it.Agent == nil || it.Agent.SessionID != sessionID {
@@ -538,6 +527,10 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			return itemID, nil, nil, false, false, linkRes, nil
 		}
 	}
+	if stalePendingNew() {
+		b.mu.Unlock()
+		return it.ID, nil, nil, false, false, linkRes, errStaleInboxTurn
+	}
 	now := time.Now().UTC()
 	w := beginWrite(it)
 	if r := in.Reported; r != nil {
@@ -566,15 +559,11 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 	}
 	var card *MessageCard
 	var handed *handoffCard
-	stop, autoStartNow, autoStartFuture, autoNotifyReady := false, false, false, false
-	autoNotifyTrigger := 0
+	stop, autoStartNow, autoStartFuture, autoNotifyReady, autoNotifyTrigger := false, false, false, false, 0
 	if from == nil && in.Kind == "" && in.Follow == nil && it.open() && it.Handling != nil && it.Handling.State == HandlingLooking &&
 		(in.TaskLink == nil || strings.TrimSpace(in.Recap) != "" || in.Reported != nil) {
 		// No kind or follow: this turn offers nothing new to confirm, so the event goes back to where it was.
-		back := it.Agent.Back
-		if it.Suggestion != nil || back == "" || back == HandlingLooking || back == HandlingFailed {
-			back = HandlingDone
-		}
+		back := inboxreconcile.ResolveRecapOnlyBackState(it.Agent.Back, it.Suggestion != nil, HandlingLooking, HandlingFailed, HandlingDone)
 		it.Agent.Wake = false
 		if back == HandlingWaiting {
 			agentStopped := len(it.Chain) > 0 && it.Chain[len(it.Chain)-1].Kind == ChainAgentStopped
@@ -636,9 +625,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			}
 		}
 		if in.Kind == SuggestHandoff {
-			g.MachineID = handoffTarget.MachineID
-			g.SessionID = handoffTarget.SessionID
-			g.TargetTitle = handoffTarget.Title
+			g.MachineID, g.SessionID, g.TargetTitle = handoffTarget.MachineID, handoffTarget.SessionID, handoffTarget.Title
 		}
 		if samePendingReply(it, g) {
 			if it.Suggestion != nil && len(it.Suggestion.Links) == 0 && len(g.Links) > 0 && suggestionAttempt(it, it.Suggestion.Version) == nil {
@@ -647,6 +634,9 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			// The reply and its authority/target are unchanged. Keep its card/version and any failed or uncertain
 			// attempt, while still saving this call's independently supplied recap/title/relationship updates.
 			goto suggestionKept
+		}
+		if it.Follow != nil && inboxreconcile.ShouldClearFollowOnSuggest(from == nil, in.Kind, in.Outcome, in.Handback, it.Follow.TargetKind) {
+			it.Follow = nil
 		}
 		it.SuggestSeq++
 		it.Suggestion = g
@@ -670,19 +660,20 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			link = &InboxChainLink{Type: LinkSession, MachineID: from.MachineID, SessionID: from.SessionID}
 		}
 		l := b.userLang()
-		switch {
-		case in.Kind == SuggestConclusion:
+		if in.Kind == SuggestConclusion {
 			b.chainAdd(it, InboxChainEntry{Kind: ChainConcluded, At: now, Text: i18n.T(l, "assistant-inbox_chain.concluded"), Detail: in.Text})
 			if in.Outcome == "done" {
 				it.Suggestion = nil
 				b.file(it, now, doneByManager)
 				if from != nil {
 					stop = b.closeHandling(it, "read", now) // a processing conversation still on it stops
+				} else {
+					clearClosedAgent(it.Agent)
 				}
 			} else {
 				it.Tier = TierFYI
 			}
-		default:
+		} else {
 			chainText := inboxreconcile.SuggestionChainText(l, in.Kind, in.Handback, handoffTarget.Main, handoffTarget.Title, g.SessionID, g.TargetTitle)
 			b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now, Text: chainText, Detail: clip(in.Text, 600), Link: link})
 		}
@@ -693,6 +684,10 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 	}
 suggestionKept:
 	if in.Follow != nil && it.open() {
+		if from == nil && in.Kind == "" && it.Suggestion != nil &&
+			inboxreconcile.ShouldClearSuggestionOnFollow(it.Suggestion.Kind, it.Suggestion.Handback) {
+			it.Suggestion = nil
+		}
 		if g := legacySuggestion(it); g != nil {
 			it.SuggestSeq = max(it.SuggestSeq, 1)
 			it.Suggestion = g
@@ -790,12 +785,11 @@ func legacySuggestion(it *InboxItem) *InboxSuggestion {
 	if it.Suggestion != nil || it.Handling != nil || a == nil || a.State != AgentDrafted || strings.TrimSpace(a.Draft) == "" {
 		return nil
 	}
-	g := &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: a.Draft, Note: a.Note, Changes: a.Changes}
-	g.At = it.UpdatedAt.UTC()
+	at := it.UpdatedAt.UTC()
 	if a.DraftedAt != nil {
-		g.At = a.DraftedAt.UTC()
+		at = a.DraftedAt.UTC()
 	}
-	return g
+	return &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: a.Draft, Note: a.Note, Changes: a.Changes, At: at}
 }
 
 // currentSuggestion is the item's suggestion as listed (an old draft's too).
