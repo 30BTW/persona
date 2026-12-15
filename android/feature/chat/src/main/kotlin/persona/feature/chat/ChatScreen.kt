@@ -1582,9 +1582,49 @@ private fun ChatPageBottomBar(
     val session = ctx.session
     val renderStyle = inputs.renderStyle
     if (ctx.messageMenu.forwardPick.selected != null) {
+        val context = LocalContext.current
+        val resources = LocalResources.current
+        val personaName = LocalPersonaName.current
+        val canForward = LocalChatForwarding.current != null
         ForwardPickFooter(
-            ctx.messageMenu.forwardPick, ctx.viewSnapshot.items,
-            Modifier.onSizeChanged { flags.footerHeight.intValue = it.height },
+            pick = ctx.messageMenu.forwardPick,
+            timeline = ctx.viewSnapshot.items,
+            modifier = Modifier.onSizeChanged { flags.footerHeight.intValue = it.height },
+            textUpdates = inputs.textUpdates,
+            canonicalIds = ctx.viewSnapshot.canonicalItemIds,
+            canForward = canForward,
+            onCopy = { targets ->
+                ctx.scope.launch {
+                    try {
+                        val messages = resolveExportMessages(
+                            targets = targets,
+                            key = ctx.key,
+                            session = session,
+                            machine = ctx.pageRequests.machine,
+                            style = renderStyle,
+                            repository = inputs.repository,
+                            resources = resources,
+                            personaName = personaName,
+                        )
+                        val text = ExportText.copy(messages, resources)
+                        if (copyExportTextToClipboard(context, text)) {
+                            ctx.messageMenu.forwardPick.end()
+                            val notice = if (messages.size == 1) resources.getString(R.string.chat_export_copied_one)
+                            else resources.getString(R.string.chat_export_copied_other, messages.size)
+                            if (ctx.feedback?.notice(notice, FeedbackStyle.Success) != true) actions.onNotice(notice)
+                        } else {
+                            val err = resources.getString(R.string.chat_export_copy_failed)
+                            if (ctx.feedback?.notice(err, FeedbackStyle.Error) != true) actions.onNotice(err)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        val err = resources.getString(R.string.chat_export_copy_failed)
+                        if (ctx.feedback?.notice(err, FeedbackStyle.Error) != true) actions.onNotice(err)
+                    }
+                }
+            },
+            onExportImage = { ctx.messageMenu.forwardPick.openExport() },
         )
         return
     }
@@ -2174,6 +2214,10 @@ private fun ChatPageOverlaysHost(ctx: ChatPageContext) {
         viewingHistory = rewindEdit.branchView.viewingHistory,
         contextInspector = flags.contextInspector,
         onInspectContext = { openContextInspector(ctx) },
+        timeline = ctx.viewSnapshot.items,
+        turns = ctx.projection.turns,
+        textUpdates = inputs.textUpdates,
+        canonicalIds = ctx.viewSnapshot.canonicalItemIds,
     )
 }
 

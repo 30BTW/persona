@@ -250,6 +250,8 @@ internal fun MessageMenuSheet(
     eligibilityOf: ((MessageTarget) -> RewindEligibility?)? = null,
     /** True while viewing a read-only historical branch (#18238). */
     viewingHistory: Boolean = false,
+    /** "Select messages" (#9470): bottom row under a divider that starts multi-select with the pressed message picked. */
+    onSelectMessages: ((MessageTarget) -> Unit)? = null,
 ) {
     var sharing by remember { mutableStateOf<MessagePicture?>(null) }
     val pictures = share
@@ -338,7 +340,19 @@ internal fun MessageMenuSheet(
         // Modules keep their own availability and ordering at the end of the native menu.
         val moduleActions = if (at.text.isBlank()) emptyList() else persona.core.moduleapi.LocalModuleActions.current.actions(
             persona.core.moduleapi.MenuSlot.MessageActions, persona.core.moduleapi.ModuleActionTarget(messageId = at.canonicalId, text = at.text))
-        layout.order(native) { it.first.placement.id }.map { it.second } + moduleActions.asMenuActions(menu::close)
+        val baseActions = layout.order(native) { it.first.placement.id }.map { it.second } + moduleActions.asMenuActions(menu::close)
+        val selectAction = if (onSelectMessages != null && canPickTarget(at)) {
+            listOf(
+                JAction(
+                    label = resources.getString(R.string.chat_export_select_messages),
+                    icon = PersonaIcons.success,
+                    separatorBefore = baseActions.isNotEmpty(),
+                ) { onSelectMessages(at) },
+            )
+        } else {
+            emptyList()
+        }
+        baseActions + selectAction
     }.orEmpty()
     if (target != null) {
         if (resolvedActions.isNotEmpty()) MessageMenuOverlay(menu.pointerAnchor, resolvedActions, onDismiss = menu::close)

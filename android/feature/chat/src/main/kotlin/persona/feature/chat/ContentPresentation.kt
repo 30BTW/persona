@@ -75,12 +75,33 @@ internal data class MessageModel(
     }.joinToString("\n\n")
 }
 
+private val legacyCompactionRecoveryTitles = setOf(
+    "Compaction recovery",
+    "压缩恢复块", // i18n-ignore: canonical persisted prompt title
+    "圧縮後の復元", // i18n-ignore: canonical persisted prompt title
+)
+
+/**
+ * Whether [this] is a hub compaction-recovery block rather than user-picked context (#27061, #27124).
+ * Drops both the explicit `compaction-recovery` kind and the legacy `context` header with a nonblank
+ * `checkpoint`, absent `url`, and either an absent or canonical recovery title.
+ */
+internal fun MessageContext.isCompactionRecoveryContext(): Boolean {
+    val normalizedKind = kind.ifBlank { "context" }
+    if (normalizedKind == "compaction-recovery") return true
+    if (normalizedKind != "context" || url != null) return false
+    val checkpoint = attributes["checkpoint"]?.trim()
+    if (checkpoint.isNullOrEmpty()) return false
+    return title.isEmpty() || title in legacyCompactionRecoveryTitles
+}
+
 internal fun messageModel(raw: String, from: String? = null, user: Boolean = false): MessageModel {
-    // The hub's interject note is model instructions, never a quote chip in the owner's bubble (#6595); parseContexts
-    // already strips the block from the written text, so only drop it from the rendered contexts.
+    // The hub's interject note and compaction recovery blocks are model instructions, never quote chips or
+    // forwarded/exported user quotes (#6595, #27124).
     val (parsedContexts, rawWritten) = parseContexts(raw)
     val contexts = parsedContexts.filterNot {
         it.isInterjectContext() ||
+            it.isCompactionRecoveryContext() ||
             it.kind == SkillContextRef.KIND_SKILL_INSTRUCTIONS ||
             (user && EngineChanges.fromContext(it, collaborationRoles = true) != null)
     }
