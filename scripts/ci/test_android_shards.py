@@ -261,6 +261,28 @@ class ShellLaneTests(unittest.TestCase):
                     self.assertIn("--evidence", self.hub_log.read_text())
                 self.assertIn("run 1.98.0 cargo --version", (self.root / "rustup-arguments").read_text())
 
+    def test_compile_release_lane_compiles_only_the_release_kotlin(self):
+        # #27133's PR check: the release APK's Kotlin compile, with no NDK, Rust, checkers, tests or hub.
+        shutil.rmtree(self.root / "sdk/ndk")
+        result = self.run_lane("--lane", "compile-release")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 1, calls)
+        arguments = calls[0]
+        self.assertEqual(arguments[-1], ":app:compileReleaseKotlin")
+        self.assertNotIn("-Ppersona.releaseUnitTests=true", arguments)
+        for flag in ("-PpersonaApplicationId=com.example.persona", "-PpersonaGoogleOAuthScheme=persona.oauth.unset",
+                     "--max-workers=2", "--no-daemon"):
+            self.assertIn(flag, arguments)
+        self.assertFalse((self.root / "rustup-arguments").exists())
+        self.assertFalse(self.hub_log.exists())
+        self.assertNotIn("checker tests", result.stdout)
+        self.assertIn("PASSED (lane compile-release)", result.stdout)
+        self.env["MOCK_GRADLE_STATUS"] = "1"
+        result = self.run_lane("--lane", "compile-release")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAILED (Gradle compile-release", result.stderr)
+
     def test_profile_and_gradle_failure_are_preserved(self):
         self.env["MOCK_GRADLE_STATUS"] = "1"
         result = self.run_lane("--profile", "--lane", "test-1")

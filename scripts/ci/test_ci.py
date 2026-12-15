@@ -283,6 +283,55 @@ class PullRequestBaseTests(unittest.TestCase):
                 result = subprocess.run([host_bash.bash(), "-e", "-c", metadata], cwd=self.repo, env=env, capture_output=True)
                 self.assertEqual(result.returncode, 0 if valid or not core else 1, (path, result.stderr))
 
+    def test_android_release_compile_runs_only_for_android_changes_and_otherwise_fails_closed(self):
+        # #27133: the selection step of .github/workflows/android-release-compile.yml, run on synthetic merges.
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.load((root / ".github/workflows/android-release-compile.yml").read_text(), Loader=yaml.BaseLoader)
+        select = next(step["run"] for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "paths")
+        runner = self.output_file.parent
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
+        env.update(GITHUB_OUTPUT=str(self.output_file), RUNNER_TEMP=str(runner), EVENT_NAME="pull_request")
+
+        def selected(event="pull_request"):
+            self.output_file.write_text("")
+            result = subprocess.run([host_bash.bash(), "-c", select], cwd=self.repo, env=dict(env, EVENT_NAME=event),
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return self.output_file.read_text().splitlines()
+
+        # setUp's merge: the PR changed a doc while main gained a Web change; neither is an Android input.
+        self.assertEqual(selected(), ["android=false"])
+        self.assertEqual(selected("workflow_dispatch"), ["android=true"])
+        for path, expected in (
+            ("android/feature/assistant/src/main/kotlin/Settings.kt", "true"),
+            ("android/gradle.properties", "true"),
+            ("scripts/ci/android.sh", "true"),
+            (".github/workflows/android-release-compile.yml", "true"),
+            # The Rust side of the core builds native libraries only; the Kotlin binding lives under android/.
+            ("native/app-core/crates/persona-core/src/lib.rs", "false"),
+            ("scripts/ci/android-shards.py", "false"),
+            ("web/src/App.tsx", "false"),
+        ):
+            with self.subTest(path=path):
+                self.git("checkout", "-q", "--detach", self.tip)
+                head = self.commit(path, "changed\n", "the PR's change")
+                self.git("checkout", "-q", "--detach", self.tip)
+                self.git("merge", "-q", "--no-ff", "-m", "synthetic merge", head)
+                self.assertEqual(selected(), ["android=" + expected])
+        # Moving a file out of android/ still changes an Android input.
+        self.git("checkout", "-q", "--detach", self.tip)
+        self.commit("android/app/Moved.kt", "moved\n", "an Android file")
+        base = self.git("rev-parse", "HEAD")
+        self.git("mv", "android/app/Moved.kt", "Moved.kt")
+        self.git("commit", "-q", "-m", "move it out")
+        head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", base)
+        self.git("merge", "-q", "--no-ff", "-m", "synthetic merge", head)
+        self.assertEqual(selected(), ["android=true"])
+        # Not the two-parent synthetic merge: nothing was compared, so the compile runs.
+        self.git("checkout", "-q", "--detach", self.head)
+        self.assertEqual(selected(), ["android=true"])
+
     def test_event_base_sha_is_only_a_fallback(self):
         parents = (self.tip, self.head)
         self.assertEqual(paths.resolve_base(event=self.event, parents=parents), self.tip)
@@ -324,6 +373,8 @@ class ManualWorkflowTests(unittest.TestCase):
                 'scripts/ci/dist_budget_check.sh',
                 '.github/workflows/budget-check.yml',
             ]}},
+            # #27133: every PR, so the check can be required; PRs without Android changes skip the compile job.
+            'android-release-compile.yml': {'pull_request': ''},
         }
         for workflow in workflows:
             with self.subTest(workflow=workflow.name):
@@ -450,6 +501,39 @@ class ManualWorkflowTests(unittest.TestCase):
         self.assertIn('python3 -I -B "$RUNNER_TEMP/scripts/ci/changed_ratchets.py" --ui-only', check['run'])
         self.assertIn('--base "$base" --head HEAD', check['run'])
         self.assertNotRegex(check['run'], r'\b(?:PR_BASE|fetch|npm|npx|node)\b')
+
+    def test_android_release_compile_is_a_requireable_read_only_compile(self):
+        # #27133: the release APK's Kotlin compile on PRs, without what the release build needs beyond it.
+        path = Path(__file__).resolve().parents[2] / '.github/workflows/android-release-compile.yml'
+        text = path.read_text()
+        workflow = yaml.load(text, Loader=yaml.BaseLoader)
+        self.assertEqual(workflow['on'], {'pull_request': '', 'workflow_dispatch': ''})
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        self.assertEqual(workflow['concurrency']['cancel-in-progress'], 'true')
+        self.assertIn('github.event.pull_request.number', workflow['concurrency']['group'])
+        jobs = workflow['jobs']
+        self.assertEqual(set(jobs), {'changes', 'compile'})
+        changes, compile_job = jobs['changes'], jobs['compile']
+        self.assertNotIn('if', changes)
+        self.assertEqual(changes['outputs'], {'android': '${{ steps.paths.outputs.android }}'})
+        checkout = changes['steps'][0]['with']
+        self.assertEqual((checkout['ref'], checkout['fetch-depth'], checkout['filter'], checkout['persist-credentials']),
+                         ('${{ github.sha }}', '2', 'blob:none', 'false'))
+        # The required check: a stable name, skipped (which GitHub counts as passed) only on an explicit "false".
+        self.assertEqual(compile_job['name'], 'Android release Kotlin compile')
+        self.assertEqual(compile_job['needs'], 'changes')
+        self.assertEqual(compile_job['if'], "!cancelled() && needs.changes.outputs.android != 'false'")
+        steps = compile_job['steps']
+        self.assertEqual(steps[0]['uses'], 'actions/checkout@v4')
+        self.assertEqual(steps[0]['with'], {'persist-credentials': 'false'})
+        self.assertEqual([step['run'] for step in steps if 'run' in step],
+                         ["sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'",
+                          'scripts/ci/android.sh --lane compile-release'])
+        gradle = next(step for step in steps if step.get('uses') == 'gradle/actions/setup-gradle@v4')
+        self.assertEqual(gradle['with'], {'cache-read-only': 'true'})
+        # No signing material, protected environment, NDK, Rust or caches written from a PR.
+        for absent in ('secrets.', 'environment:', 'ndk;', 'rustup', 'cache/save', 'continue-on-error'):
+            self.assertNotIn(absent, text)
 
     def test_fast_guards_use_read_only_merge_checkouts_and_scope_go(self):
         path = Path(__file__).resolve().parents[2] / '.github/workflows/pr-fast-guards.yml'

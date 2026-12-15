@@ -44,8 +44,8 @@ and copyable `gh` commands: [`docs/operations/collaboration.md`](docs/operations
    `origin/main` (preferred over a rebase), and never force-push.
 5. **Open one PR per issue**, in English, with `Fixes #N` / `Closes #N` (or `Refs #N`) in the body, and fill in
    [the PR template](.github/pull_request_template.md). A PR that links no issue is closed until it does.
-6. **Merge after local verification passes.** PR Fast Guards and Core UI Governance cover a subset of CI. Say what you ran
-   locally and what you skipped. With write access, merge through `scripts/hooks/merge-pr.sh <number>`; otherwise a maintainer merges.
+6. **Merge after local verification passes.** PR Fast Guards, Core UI Governance and the Android release compile cover
+   a subset of CI. Say what you ran locally and what you skipped. With write access, merge through `scripts/hooks/merge-pr.sh <number>`; otherwise a maintainer merges.
 
 ## Changing Persona Core
 

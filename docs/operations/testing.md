@@ -66,6 +66,20 @@ Guard edits are named in the log, must preserve the guard files, and trigger par
 are syntax-checked, not executed. Exit 1 means a violation; exit 2 means verification was impossible. Resolve merge
 conflicts, restore missing tools or inputs, or fix invalid host syntax and retry. Neither result is approval.
 
+**Android release compile** (`.github/workflows/android-release-compile.yml`, #27133) runs the release APK's Kotlin
+compile on PRs that change Android. Before it, that compile first ran in the release workflow's signed build: #26488
+merged a break that `android-release.yml` hit about two hours later. A selection job reads the synthetic merge's diff
+against its first parent, as Git objects only. When `android/`, `scripts/ci/android.sh` or the workflow changed, the compile job runs
+`scripts/ci/android.sh --lane compile-release`: `:app:compileReleaseKotlin`, the Kotlin `:app:assembleRelease` compiles,
+with the CI lanes' placeholder application id. It installs no NDK or Rust targets and runs no native build, lint, tests or
+signing, and it only restores Gradle caches. `native/app-core` is not an input: the Rust core's Kotlin binding and its
+generated codecs live under `android/`. The workflow runs on every PR so that `Android release Kotlin compile` can be a
+required check (branch protection is an administrator's setting): GitHub counts a job its condition skipped as passed,
+whereas a path filter on the trigger would leave the check pending on other PRs. Only an explicit "no Android change"
+skips it; a selection that fails or finds no two-parent merge compiles. Reproduce it locally with the same command
+(JDK 21 and the SDK platform and build tools only); on Windows it runs in Git Bash from a `subst` drive
+(`docs/android/android.md`, "Windows host").
+
 Before merging a PR, run the relevant
 commands in `docs/operations/development-workflow.md` ("Build and verify") locally, inspect required screenshots and run `scripts/privacy_check.py`. The `CI required` check is
 not a PR gate. A scheduler explicitly dispatches full CI on the latest `main`; a failure is fixed separately. Local PR verification
