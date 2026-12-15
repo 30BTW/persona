@@ -7,7 +7,7 @@
 // screen. "later" only shrinks: a new name goes into "icons"; a name the code no longer writes leaves "later"; and its
 // length may not grow past LATER_MOST, which goes down with it.
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -52,7 +52,7 @@ function firstScreenNames(): Map<string, Set<string>> {
     seen.add(file);
     const text = readFileSync(file, "utf8");
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-    const rel = file.slice(SRC.length);
+    const rel = relative(SRC, file).split(sep).join("/"); // with "/" on every OS, as NOT_DRAWN is written (#32505)
     const scan = !NOT_DRAWN.some((p) => rel.startsWith(p));
     const here = new Set<string>();
     const visit = (node: ts.Node) => {

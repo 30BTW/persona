@@ -2,7 +2,7 @@
 // and the first screen's modules reach the card only through its lazy import (ui/AssistantCard.tsx). The build's
 // first-screen budget (src/startup-preload.ts) measures the bytes; this says where they may come from.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const SRC = join(__dirname, "../..");
@@ -11,7 +11,8 @@ const files = (dir: string): string[] =>
     const p = join(dir, f);
     return statSync(p).isDirectory() ? files(p) : /\.(ts|tsx|js)$/.test(f) && !/\.test\.(ts|tsx)$/.test(f) ? [p] : [];
   });
-const ALL = files(SRC).map((p) => ({ path: relative(SRC, p), code: readFileSync(p, "utf8") }));
+// Named with "/" on every OS, as the expectations below are written (#32505).
+const ALL = files(SRC).map((p) => ({ path: relative(SRC, p).split(sep).join("/"), code: readFileSync(p, "utf8") }));
 /** A file's static imports (not `import(…)`), as written. */
 const staticImports = (code: string) => [...code.matchAll(/^\s*import\s+(?:type\s+)?[^;]*?from\s+"([^"]+)"/gm)].filter((m) => !/^\s*import\s+type\s/.test(m[0])).map((m) => m[1]);
 
