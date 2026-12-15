@@ -98,6 +98,10 @@ func (c *Component) agyVariantOn(ctx context.Context, machine, launcher, runtime
 	if model == "" || !c.launcherIsAgy(ctx, machine, launcher, runtime) {
 		return proto.CatalogModelMatch{}, nil
 	}
+	return c.agyVariantCatalog(ctx, machine, launcher, model, effort, clamp)
+}
+
+func (c *Component) agyVariantCatalog(ctx context.Context, machine, launcher, model, effort string, clamp bool) (proto.CatalogModelMatch, []proto.AgentModel) {
 	ctx = WithLauncherPurpose(ctx, "assistant")
 	opts := proto.CatalogResolveOptions{AllowDefaultEffort: true, ClampUnsupported: clamp}
 	rows := c.cachedLauncherModelRows(ctx, machine, launcher)
@@ -119,11 +123,28 @@ func (c *Component) agyVariantOn(ctx context.Context, machine, launcher, runtime
 }
 
 func (c *Component) normalizeAgyVariantOn(ctx context.Context, machine, launcher, runtime, model, effort string) (string, string) {
-	match, _ := c.agyVariantOn(ctx, machine, launcher, runtime, model, effort, false)
+	model = strings.TrimSpace(model)
+	effort = strings.TrimSpace(effort)
+	if model == "" || !c.launcherIsAgy(ctx, machine, launcher, runtime) {
+		return model, effort
+	}
+	match, rows := c.agyVariantCatalog(ctx, machine, launcher, model, effort, false)
 	if match.Matched {
 		return match.ConcreteModel, match.WireEffort
 	}
-	return strings.TrimSpace(model), strings.TrimSpace(effort)
+	// Cold-catalog fallback matching the node's agyRuntimeModelEffort: with no model rows available, an inherited
+	// Antigravity variant ID that already carries a recognized effort suffix folds to the requested effort's
+	// sibling variant (gemini-neon-xhigh + low -> gemini-neon-low) and drops the separate effort. When the effort
+	// already matches the suffix the pair is aligned and stays as carried, so a configured xhigh/xhigh binding keeps
+	// its explicit effort (the pre-#32231 caller only rewrote when the model id changed). A warm catalog that has no
+	// matching row keeps the pair literal (including lone IDs ending in an effort word such as solo-max), as do
+	// non-agy runtimes.
+	if len(rows) == 0 {
+		if folded, ok := proto.ResolveEffortVariantModel(model, effort); ok && folded != model {
+			return folded, ""
+		}
+	}
+	return model, effort
 }
 
 // EffectiveRequestedModel projects a conversation's persisted pick into the effective requested model ID used for

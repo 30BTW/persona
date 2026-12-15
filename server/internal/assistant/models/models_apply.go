@@ -276,8 +276,11 @@ func (c *Component) FinishModel(ctx context.Context, id string, params map[strin
 		c.WithBindingTurn(ctx, params, name, b.Model, b.Effort)
 	}
 	// Project only the outgoing pair. Keep the requested spec intact for
-	// conversation picks, attribution and older clients.
-	if machine, _ := params["machine_id"].(string); machine != "" && b.Model != "" && !ExternalProvider(b.Provider) {
+	// conversation picks, attribution and older clients. A missing machine id
+	// still allows the cold-catalog suffix fold (normalize skips the node probe
+	// without a machine), matching the pre-#32231 contract for direct sends.
+	if b.Model != "" && !ExternalProvider(b.Provider) {
+		machine, _ := params["machine_id"].(string)
 		turn, hasTurn := params["exec"].(proto.ExecTurn)
 		model, effort := c.normalizeAgyVariantOn(ctx, machine, name, turn.Spec.Runtime, b.Model, b.Effort)
 		if model != b.Model || effort != b.Effort {
