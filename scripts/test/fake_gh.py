@@ -23,7 +23,7 @@ FAKE_GH = r'''
 import json, os, re, sys
 args = sys.argv[1:]
 state_path, log_path = os.environ["FAKE_GH_STATE"], os.environ["FAKE_GH_LOG"]
-state = json.load(open(state_path))
+state = json.load(open(state_path, encoding="utf-8"))
 entry = {"argv": args, "cwd": os.getcwd()}
 out = ""
 
@@ -79,8 +79,8 @@ elif args[:2] == ["pr", "merge"]:
     now = state.get("at_merge") or state["pr"]
     entry["subject"] = args[args.index("--subject") + 1] if "--subject" in args else now["title"] + " (#7)"
     body_file = args[args.index("--body-file") + 1] if "--body-file" in args else None
-    entry["body"] = open(body_file, newline="").read() if body_file else now["body"]
-with open(log_path, "a") as log:
+    entry["body"] = open(body_file, encoding="utf-8", newline="").read() if body_file else now["body"]
+with open(log_path, "a", encoding="utf-8") as log:
     log.write(json.dumps(entry) + "\n")
 print(out)
 '''

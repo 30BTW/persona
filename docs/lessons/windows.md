@@ -45,6 +45,10 @@ Read this before changing the Windows node (#1090), or developing or testing `pe
   compared. Git Bash's `$(…)` drops only the last line's `\r`, so a script that reads several printed lines with `read`
   keeps a `\r` on every other one (a path then names nothing). A helper whose output a script reads calls
   `sys.stdout.reconfigure(newline="\n")` (#32355).
+- **Python prints to a pipe in the ANSI code page too**: with stdout or stderr redirected, `print` encodes with the
+  locale (GBK on a Chinese system), not UTF-8, so Chinese text that bash, Git Bash's terminal or an Agent reads as UTF-8
+  comes out garbled. A script that starts Python for output others read exports `PYTHONUTF8=1` (`merge-pr.sh` does,
+  #32853); `python -I` ignores that variable, so pass `-X utf8` there.
 - **A repository path a script prints or looks up goes through `.as_posix()`**: `str(p.relative_to(root))`,
   `os.path.relpath()` and `os.path.join()` use `\` on Windows, so a checker's findings read differently there and an
   allowlist or baseline written with `/` stops matching (a file it lists shows up as a new violation), and

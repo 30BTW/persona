@@ -14,6 +14,10 @@
 # A PR that changes a doc also gets the docs checks on its merge (scripts/ci/merge_docs_checks.py, #23256).
 # The Go files it changes must be gofmt-formatted (scripts/ci/merge_gofmt.py).
 set -euo pipefail
+# The Python it starts (the gate scripts, the heredocs below, a fake gh in tests) prints, reads and writes UTF-8, as on
+# macOS and Linux, not Windows' ANSI code page, so a refused title is not garbled (#32853). `python3 -I` ignores this:
+# merge_docs_checks.py passes -X utf8 to the checks it runs that way.
+export PYTHONUTF8=1
 expect_head="${PR_WATCH_EXPECT_HEAD:-}"
 expect_base="${PR_WATCH_EXPECT_BASE:-}"
 if [ "${1:-}" = "--expect-head" ]; then
