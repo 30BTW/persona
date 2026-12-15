@@ -14,6 +14,7 @@ import { browserStorage } from "../../lib/compatibility";
 import { BASE, stripBase } from "../../lib/base";
 import type { ScopedAssistantClient } from "../../lib/scoped-assistant-api";
 import { extIdOf } from "../../lib/extension-api";
+import { uuid } from "../../lib/format";
 import { openLink } from "../../lib/links";
 import { openTargetOf } from "../../ui/AssistantCard";
 import {
@@ -1448,8 +1449,9 @@ function LauncherSection({ place, launcher, machine }: { place: UIPlace; launche
 /** Sends the subscription pages' Set Up with … text to the assistant's main conversation (Ask Persona), loading the
  *  outbox only then; a conversation that can't start says so. Inbox Sources' relationship view sends the same. */
 export function askAssistant(text: string, assistantId: string) {
-  void import("../../lib/outbox")
-    .then((m) => m.askPersonaOf(assistantId, text))
+  const context = { credential: credentialOwner(), opId: uuid() };
+  void import("../../lib/ask-persona")
+    .then((m) => m.askPersonaOfWithContext(assistantId, text, context))
     .catch((e: unknown) => toast(t("settings-extensionview.action_failed", { error: errorText(e) }), "error"));
 }
 

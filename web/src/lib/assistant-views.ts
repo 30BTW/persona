@@ -10,7 +10,7 @@ import { deletedConversationID, onConversationDeleted } from "./conversation-del
 // A submit names the version the user saw (expected_version); a card that changed since answers 409 view_changed: the
 // draft stays, the newer card shows, and the user confirms again. Never sent again by itself with another version.
 import { useSyncExternalStore } from "react";
-import { ApiError, api, enc } from "./api";
+import { ApiError, api, credentialOwner, enc, onCredentialChange } from "./api";
 import { uuid } from "./format";
 import { onHubEvent } from "./store";
 import type { AssistantView, ViewAction, ViewActionInput, ViewChangedError } from "./extension-wire";
@@ -69,6 +69,7 @@ export interface CardsState {
 
 const EMPTY: ConversationCards = { views: {}, actions: {}, blocks: {} };
 let st: CardsState = { hub: "", conversations: {}, drafts: {} };
+let cardsEpoch = 0;
 const listeners = new Set<() => void>();
 
 function set(next: CardsState) {
@@ -206,6 +207,8 @@ export const actionsPath = (conversation: string, key: CardKey) => `/assistant/c
  * client_msg_id, so the hub answers with the record it has instead of a second message.
  */
 export async function submitAction(conversation: string, key: CardKey, req: Omit<Sending, "clientMsgId" | "inFlight">): Promise<SubmitOutcome> {
+  credentialOwner();
+  const epoch = cardsEpoch;
   const d = getDraft(conversation, key);
   if (d?.sending?.inFlight) return "busy";
   if (conversationCards(conversation).actions[key]) return "answered_elsewhere";
@@ -227,10 +230,12 @@ export async function submitAction(conversation: string, key: CardKey, req: Omit
   };
   try {
     const res = await api<{ action?: ViewAction }>(actionsPath(conversation, key), { method: "POST", json });
+    if (epoch !== cardsEpoch) return "failed";
     if (res.action) applyAction(conversation, res.action);
     updateDraft(conversation, key, (x) => ({ ...x, sending: undefined, changed: false }));
     return "sent";
   } catch (e) {
+    if (epoch !== cardsEpoch) return "failed";
     return failed(conversation, key, e);
   }
 }
@@ -267,6 +272,8 @@ function failed(conversation: string, key: CardKey, e: unknown): SubmitOutcome {
 export function resetCards(hub = "") {
   set({ hub, conversations: {}, drafts: {} });
 }
+
+onCredentialChange(() => { cardsEpoch++; resetCards(); });
 
 onConversationDeleted((_mid, sid) => {
   const conversations = { ...st.conversations };

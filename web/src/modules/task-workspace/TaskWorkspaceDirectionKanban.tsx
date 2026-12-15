@@ -17,7 +17,7 @@
 // preserving full subtree move semantics) and flattens its direct active subtasks into standalone cards
 // (keeping deeper grandchildren converged inside their parent card). Never shown in single-direction mode.
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createTask, getCachedTaskDetail, type TaskSummary } from "../../features/tasks";
+import { createTask, getCachedTaskDetail, type TaskCreateRetry, type TaskSummary } from "../../features/tasks";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { composing } from "../../lib/send-history";
@@ -553,6 +553,7 @@ export function TaskWorkspaceDirectionKanban({
   const draggingIdRef = useRef<string | null>(null);
   const lanesRef = useRef<HTMLDivElement>(null);
   const addInputRef = useRef<HTMLInputElement>(null);
+  const addRetry = useRef<TaskCreateRetry>({});
   const drawerPanelRef = useRef<HTMLElement>(null);
   const drawerCloseBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -823,7 +824,7 @@ export function TaskWorkspaceDirectionKanban({
     if (!title || addSubmitting || !canWrite) return;
     setAddSubmitting(true);
     try {
-      const reply = await createTask({ title }, manager);
+      const reply = await createTask({ title }, manager, undefined, addRetry.current);
       const createdId = reply.task.id;
       const createdMgr = reply.task.manager || manager;
 

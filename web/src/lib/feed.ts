@@ -4,10 +4,10 @@ import { conversationDeletionScope, deletedConversationID, onConversationDeleted
 // each conversation's feed (what the hub inserted into it), where those go among the chat's lines, the day lines and
 // the quick results. A task is a todo whose `origin` is the conversation; its state is the todo's (lib/todos.ts).
 import { useEffect, useSyncExternalStore, type ReactElement } from "react";
-import { api, enc } from "./api";
+import { api, credentialOwner, enc, getToken, onCredentialChange } from "./api";
 import { formatDate, t } from "../i18n";
 import { parseAPIError } from "./api-errors";
-import { getState, onHubEvent, refreshTodos, todosPushed } from "./store";
+import { getState, onHubEvent, todosPushed } from "./store";
 import { applySnapshot, clearConversationCardSnapshot } from "./assistant-views";
 import type { AssistantView, ViewAction } from "./extension-wire";
 import { afterFirstMessages, isMainFirstScreenPending } from "./first-screen-gate";
@@ -459,12 +459,15 @@ interface FeedState {
   later: Record<string, boolean>;
 }
 
-let st: FeedState = { feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, trays: {}, routes: {}, busy: {}, later: {} };
+const emptyFeedState = (): FeedState => ({ feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, trays: {}, routes: {}, busy: {}, later: {} });
+let st: FeedState = emptyFeedState();
 export interface FeedTail {
   manager: string;
   watermark: string;
   older?: string;
   oldest?: number;
+  /** A mounted reader has explicitly prepended history; keep it until the last reader releases the conversation. */
+  historyLoaded?: boolean;
   earlier?: { through: number; done: Promise<void> };
 }
 // A live item or Today's card can arrive before the first HTTP snapshot. Null marks a legacy snapshot.
@@ -497,6 +500,8 @@ export function setFeedClearFloor(conversation: string, at: string) {
   set({ feeds: { ...st.feeds, [conversation]: after }, beforeClearFeeds, taskCards });
 }
 let feedRevision = 0;
+let feedEpoch = 0;
+const feedGeneration = () => { credentialOwner(); return feedEpoch; };
 const itemRevisions = new Map<string, number>();
 // A live plan transition or an owner action wins over an older feed snapshot.
 const planRevisions = new Map<string, number>();
@@ -505,12 +510,16 @@ const MAX_FEED_CHARS = 4_000_000;
 const MAX_PLANS = 1_000;
 const MAX_REVISIONS = 8_000;
 const feedChars = new Map<string, number>();
-const feedMounts = new MountReferences();
+let feedMounts = new MountReferences();
 
 export function retainFeedConversation(conversation: string): () => void {
   if (!conversation) return () => {};
-  feedMounts.retain(conversation);
-  return () => feedMounts.release(conversation);
+  const mounts = feedMounts;
+  mounts.retain(conversation);
+  return () => {
+    mounts.release(conversation);
+    if (feedMounts === mounts && !mounts.has(conversation)) received(st.feeds[conversation] ?? [], undefined, false, false, true);
+  };
 }
 
 export function feedItemChars(item: FeedItem): number {
@@ -558,7 +567,7 @@ export function rememberRevision(map: Map<string, number>, key: string, revision
   map.set(key, revision);
   while (map.size > max) map.delete(map.keys().next().value!);
 }
-const draftOwners = new WeakMap<FeedItem, string>();
+let draftOwners = new WeakMap<FeedItem, string>();
 const feedKey = (item: FeedItem) => `${item.conversation}/${item.id}`;
 export const currentCard = (card: FeedItem) => st.feeds[card.conversation]?.find((it) => it.id === card.id) ?? card;
 const listeners = new Set<() => void>();
@@ -631,7 +640,11 @@ export function itemPlan(item: FeedItem): TaskPlan | undefined {
   return p && p.id === item.ref && p.conversation === item.conversation && Array.isArray(p.tasks) ? p : undefined;
 }
 
-function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeClear = false, history = false) {
+export function receiveFeedItems(items: FeedItem[]) {
+  received(items);
+}
+
+function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeClear = false, history = false, maintenance = false) {
   items = items.filter((it) => !deletedConversationID(it.conversation));
   const feeds = { ...(beforeClear ? st.beforeClearFeeds : st.feeds) };
   let currentPlans = st.plans;
@@ -672,10 +685,12 @@ function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeCle
       chars += feedItemChars(item);
     }
     const overBudget = merged.length > MAX_FEED_ITEMS || chars > MAX_FEED_CHARS;
-    if (!feedMounts.has(c) && !loading.has(c) && overBudget) {
+    const mounted = feedMounts.has(c);
+    const preserveMountedHistory = mounted && (history || feedReads.get(c)?.historyLoaded);
+    if (!loading.has(c) && overBudget && !preserveMountedHistory && (!mounted || feedReads.get(c)?.older)) {
       const kept = capFeedItems(merged);
       feeds[c] = kept;
-      if (kept.length < merged.length) feedReads.delete(c); // the next mount starts a fresh history read
+      if (kept.length < merged.length && !mounted) feedReads.delete(c); // the next mount starts a fresh history read
       chars = kept.reduce((sum, item) => sum + feedItemChars(item), 0);
     } else {
       feeds[c] = merged;
@@ -692,7 +707,7 @@ function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeCle
     currentPlans = mergePlans(currentPlans, updates);
   }
   set({ ...(beforeClear ? { beforeClearFeeds: feeds } : { feeds }), plans: capPlans(currentPlans) });
-  if (items.some((i) => i.kind === "task" || i.kind === "receipt")) todosPushed();
+  if (!maintenance && items.some((i) => i.kind === "task" || i.kind === "receipt")) todosPushed();
 }
 
 const loading = new Set<string>();
@@ -728,12 +743,13 @@ export interface FeedPage {
 }
 
 const feedEndpoint = (conversation: string) => `/assistant/conversations/${enc(conversation)}/feed`;
-const canApplyFeed = (conversation: string, scope: number) => scope === conversationDeletionScope() && !deletedConversationID(conversation);
+const canApplyFeed = (conversation: string, scope: number, epoch: number) => epoch === feedEpoch && scope === conversationDeletionScope() && !deletedConversationID(conversation);
 
 /** A conversation's feed: its initial window or the changes since it was last read. A read asked for while one is out runs once more
  *  after it (a reconnect's hello during the first read on open was dropped, and what was pushed meanwhile stayed missing). */
 export async function loadFeed(conversation: string, { main = false } = {}) {
   if (deletedConversationID(conversation)) return;
+  const epoch = feedGeneration();
   if (loading.has(conversation)) {
     again.add(conversation);
     return;
@@ -749,10 +765,13 @@ export async function loadFeed(conversation: string, { main = false } = {}) {
         // A clear can invalidate an in-flight cursor. Only a newer boundary needs the queued refresh.
         if (floor === feedClearFloor(conversation)) break;
       }
-    } while (again.has(conversation));
+    } while (epoch === feedEpoch && again.has(conversation));
   } finally {
-    again.delete(conversation);
-    loading.delete(conversation);
+    if (epoch === feedEpoch) {
+      again.delete(conversation);
+      loading.delete(conversation);
+      received(st.feeds[conversation] ?? [], undefined, false, false, true);
+    }
   }
 }
 
@@ -764,12 +783,12 @@ export async function loadBeforeClearFeed(conversation: string, signal: AbortSig
 async function readFeedPages(conversation: string, { beforeClear = false, signal, main = false }: {
   beforeClear?: boolean; signal?: AbortSignal; main?: boolean;
 } = {}) {
-  const scope = conversationDeletionScope();
+  const scope = conversationDeletionScope(), epoch = feedGeneration();
   let floor = feedClearFloor(conversation);
   if (!beforeClear && !feedReads.has(conversation)) {
     const rosterRead = initialRosterRead();
     if (rosterRead) await rosterRead;
-    if (!canApplyFeed(conversation, scope)) return;
+    if (!canApplyFeed(conversation, scope, epoch)) return;
     floor = feedClearFloor(conversation);
   }
   const endpoint = feedEndpoint(conversation);
@@ -785,7 +804,7 @@ async function readFeedPages(conversation: string, { beforeClear = false, signal
     const manager = owner ?? (onAssistantPage ? assistant?.manager ?? roster?.default : undefined)
       ?? (roster?.managers.length === 1 ? roster.managers[0].id : undefined);
     const tailSize = main || assistant?.main === conversation ? MAIN_FEED_TAIL : FEED_TAIL;
-    if (manager && managerOf(roster, manager)?.feed_tail === true && await readFeedTail(conversation, manager, tailSize)) return;
+    if (manager && managerOf(roster, manager)?.feed_tail === true && await readFeedTail(conversation, manager, tailSize, epoch)) return;
   }
   const headers = tail ? stampedHeaders(tail.manager) : itemHeaders(owner);
   let last = beforeClear ? undefined : tail?.watermark ?? st.feeds[conversation]?.at(-1)?.at;
@@ -795,7 +814,7 @@ async function readFeedPages(conversation: string, { beforeClear = false, signal
     const readingAt = feedRevision;
     const query = cursor ? `?cursor=${enc(cursor)}&snapshot=0` : `?paginate=1${last ? `&since=${enc(last)}` : ""}`;
     const res = await api<FeedPage>(endpoint + query + (beforeClear ? "&before_clear=1" : ""), { headers, signal });
-    if (signal?.aborted || !canApplyFeed(conversation, scope)) return;
+    if (signal?.aborted || !canApplyFeed(conversation, scope, epoch)) return;
     if (res.clear_floor_at) setFeedClearFloor(conversation, res.clear_floor_at);
     const currentFloor = feedClearFloor(conversation);
     if (currentFloor !== undefined && timeNs(res.clear_floor_at) !== currentFloor) return;
@@ -845,6 +864,10 @@ function applyFeedPage(conversation: string, res: FeedPage, readingAt: number, o
     set({ plans });
   }
   const items = (res.items ?? []).filter((it) => (itemRevisions.get(feedKey(it)) ?? 0) <= readingAt);
+  if (history && items.length) {
+    const tail = feedReads.get(conversation);
+    if (tail) tail.historyLoaded = true;
+  }
   if (owner) for (const it of items) draftOwners.set(it, owner);
   received(items, res.plans && plans, beforeClear, history);
   if (res.task_cards?.length) {
@@ -861,13 +884,13 @@ function keepTray(conversation: string, tray: ConversationTray) {
   set({ trays: { ...st.trays, [conversation]: tray } });
 }
 
-async function readFeedTail(conversation: string, manager: string, tailSize: number): Promise<boolean> {
+async function readFeedTail(conversation: string, manager: string, tailSize: number, epoch: number): Promise<boolean> {
   const scope = conversationDeletionScope();
   const readingAt = feedRevision;
   const endpoint = feedEndpoint(conversation);
   const headers = stampedHeaders(manager);
   const first = await api<FeedPage>(`${endpoint}?tail=${tailSize}&plans=ref`, { headers });
-  if (!canApplyFeed(conversation, scope)) return true;
+  if (!canApplyFeed(conversation, scope, epoch)) return true;
   if (!first.watermark) return false; // the manager may have rolled back since the roster was read
   if (first.clear_floor_at) setFeedClearFloor(conversation, first.clear_floor_at);
   const floor = timeNs(first.clear_floor_at);
@@ -883,7 +906,7 @@ async function readFeedTail(conversation: string, manager: string, tailSize: num
     if (seen.has(cursor)) throw new Error("Pending feed cursor did not advance");
     seen.add(cursor);
     const page = await api<FeedPage>(`${endpoint}?pending_cursor=${enc(cursor)}&plans=ref`, { headers });
-    if (!canApplyFeed(conversation, scope)) return true;
+    if (!canApplyFeed(conversation, scope, epoch)) return true;
     if (page.clear_floor_at) setFeedClearFloor(conversation, page.clear_floor_at);
     if (floor !== timeNs(page.clear_floor_at) || floor !== (feedClearFloor(conversation) ?? null)) return true;
     items.push(...(page.pending_items ?? []));
@@ -903,7 +926,7 @@ async function readFeedTail(conversation: string, manager: string, tailSize: num
 
 /** Fill the timeline back to the transcript's oldest loaded time. Multiple readers share the same cursor. */
 export function loadEarlierFeed(conversation: string, through: number): Promise<void> | undefined {
-  const scope = conversationDeletionScope();
+  const scope = conversationDeletionScope(), epoch = feedGeneration();
   const floor = feedClearFloor(conversation);
   const tail = feedReads.get(conversation);
   if (!tail?.older || (floor !== undefined && through < Number(floor / 1_000_000n))) return;
@@ -916,7 +939,7 @@ export function loadEarlierFeed(conversation: string, through: number): Promise<
   tail.earlier = earlier;
   earlier.done = import("./feed-history").then(({ readEarlierFeed }) => readEarlierFeed(conversation, feedEndpoint(conversation), tail, earlier, {
     floor,
-    current: () => canApplyFeed(conversation, scope) && feedReads.get(conversation) === tail,
+    current: () => canApplyFeed(conversation, scope, epoch) && feedReads.get(conversation) === tail,
     revision: () => feedRevision,
     apply: (page, readingAt) => applyFeedPage(conversation, page, readingAt, tail.manager, { history: true }),
     refresh: (clearFloor) => {
@@ -945,14 +968,14 @@ export function useEarlierFeed(conversation: string | undefined, oldest: number 
 
 /** The main conversation's "Today" card, once a day (the hub makes it on the first ask). */
 export async function loadToday(conversation: string) {
-  const day = new Date().toLocaleDateString("sv");
-  if (todayAsked.get(conversation) === day) return;
-  todayAsked.set(conversation, day);
+  const epoch = feedEpoch, day = new Date().toLocaleDateString("sv"), ticket = `${day}:${epoch}`;
+  if (todayAsked.get(conversation) === ticket) return;
+  todayAsked.set(conversation, ticket);
   try {
     const res = await api<{ item: FeedItem }>(`/assistant/conversations/${enc(conversation)}/today`, { method: "POST" });
-    if (res.item) received([res.item]);
+    if (epoch === feedEpoch && res.item) received([res.item]);
   } catch {
-    todayAsked.delete(conversation);
+    if (todayAsked.get(conversation) === ticket) todayAsked.delete(conversation);
   }
 }
 
@@ -971,10 +994,11 @@ let reconnectReaders = 0;
 
 async function refreshReconnectFeeds() {
   reconnectReaders++;
+  const epoch = feedGeneration();
   try {
     for (const [conversation, scope] of reconnectFeeds) {
       reconnectFeeds.delete(conversation);
-      if (scope === conversationDeletionScope()) await loadFeed(conversation);
+      if (epoch === feedEpoch && scope === conversationDeletionScope()) await loadFeed(conversation);
     }
   } finally {
     reconnectReaders--;
@@ -1061,33 +1085,22 @@ export function setRoute(conversation: string, todoId: string | null, askedAt?: 
   set({ routes });
 }
 
-/** Sends text straight to a task. A decision card supplies its own route and leaves the conversation's draft alone. */
+/** Sends text straight to a task, loading the mutation path only when the owner uses it. */
 export async function sendRouted(conversation: string, text: string, decision?: { todoId: string; askedAt: string; manager?: string; verification?: boolean }): Promise<boolean> {
   return (await sendRoutedAnswer(conversation, text, decision)) !== undefined;
 }
 
-/** sendRouted, saying what came of it: undefined when nothing was sent, else the route's `delivered` ("" when it says
- *  none: the Agent took it). An answer to a decision the hub recorded before its Agent has it says "pending" (#25289). */
-export async function sendRoutedAnswer(conversation: string, text: string, decision?: { todoId: string; askedAt: string; manager?: string; verification?: boolean }): Promise<string | undefined> {
+export function sendRoutedAnswer(conversation: string, text: string, decision?: { todoId: string; askedAt: string; manager?: string; verification?: boolean }): Promise<string | undefined> {
+  const owner = credentialOwner(), token = getToken();
   const route = decision ?? st.routes[conversation];
   const todoId = routeTodoId(route);
-  if (!todoId) return undefined;
-  // A failed send keeps the route for the retry, so a task gone elsewhere (its chip no longer drawn) must not hold it.
+  if (!todoId) return Promise.resolve(undefined);
   const { todos, todosLoaded } = getState();
-  if (!decision && todosLoaded && !todos.some((t) => t.id === todoId)) {
+  if (!decision && todosLoaded && !todos.some((todo) => todo.id === todoId)) {
     setRoute(conversation, null);
-    return undefined;
+    return Promise.resolve(undefined);
   }
-  const askedAt = typeof route === "object" ? route.askedAt : undefined;
-  const res = await api<{ item: FeedItem; delivered?: string }>(`/assistant/conversations/${enc(conversation)}/route`, {
-    method: "POST",
-    json: { todo_id: todoId, text, ...(askedAt ? { asked_at: askedAt } : {}), ...(decision?.verification ? { verification: true } : {}) },
-    headers: stampedHeaders(decision?.manager),
-  });
-  if (!decision && st.routes[conversation] === route) setRoute(conversation, null);
-  if (res.item?.id) received([res.item]);
-  if (askedAt) void refreshTodos();
-  return res.delivered ?? "";
+  return import("./feed-actions").then((m) => m.sendRoutedAnswer(conversation, text, decision, route, owner, token));
 }
 
 export function feedItemManager(card: FeedItem): string | undefined {
@@ -1279,3 +1292,16 @@ onConversationDeleted((_mid, sid) => {
   }));
   set({ feeds, beforeClearFeeds, taskCards, trays, routes, plans });
 });
+
+function resetFeedState() {
+  st = emptyFeedState();
+  for (const memory of [feedReads, clearFloors, feedChars, itemRevisions, planRevisions, loading, again, todayAsked, reconnectFeeds]) memory.clear();
+  feedMounts = new MountReferences();
+  draftOwners = new WeakMap();
+  feedEpoch++;
+  feedRevision = 0;
+  clearScope = conversationDeletionScope();
+  listeners.forEach((listener) => listener());
+}
+
+onCredentialChange(resetFeedState);

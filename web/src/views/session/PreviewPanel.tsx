@@ -32,6 +32,7 @@ import { Empty } from "./files/parts";
 import { LineBox } from "./files/LineComment";
 
 const MAX_DPR = 2;
+const RECOVERY_PROBE_MS = 4000;
 
 /** The server last shown for a session, so the panel opens on it again (lib/panel-memory.ts, kept in this browser). */
 function remembered(mid: string, sid: string): { port: number; path: string } | null {
@@ -768,6 +769,26 @@ function PreviewView({ mid, sid, cwd, port, path, machineName, hostnames, canDir
     let gone = false;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout>;
+    let probe: ReturnType<typeof setTimeout> | undefined;
+    let restarted = false;
+    const stopProbe = () => { clearTimeout(probe); probe = undefined; };
+    const restart = () => {
+      if (gone || restarted) return;
+      restarted = true;
+      stopProbe();
+      setReconnect((n) => n + 1);
+    };
+    const recover = () => {
+      if (gone || restarted || document.visibilityState === "hidden") return;
+      const s = sock.current;
+      if (!s || s.readyState !== WebSocket.OPEN) return restart();
+      if (probe !== undefined) return;
+      // A still screenshot is an existing read-only round trip. Its id is deliberately not in shots: the reply is
+      // only proof that this socket is alive, never a picture added to the composer or downloaded.
+      try { s.send(JSON.stringify({ t: "shot", id: ++shotSeq.current })); } catch { return restart(); }
+      probe = setTimeout(restart, RECOVERY_PROBE_MS);
+    };
+    const foreground = () => { if (document.visibilityState === "visible") recover(); };
     setConn({ kind: "connecting" });
     setDrawn(false);
     setPicking(false);
@@ -810,6 +831,7 @@ function PreviewView({ mid, sid, cwd, port, path, machineName, hostnames, canDir
       };
       s.onmessage = (ev) => {
         if (gone || sock.current !== s) return;
+        stopProbe();
         if (typeof ev.data !== "string") {
           const b = parseBinary(ev.data as ArrayBuffer);
           if (b?.kind === "frame") {
@@ -845,6 +867,7 @@ function PreviewView({ mid, sid, cwd, port, path, machineName, hostnames, canDir
       };
       s.onclose = () => {
         if (gone || sock.current !== s) return;
+        stopProbe();
         sock.current = null;
         dismissSelect(false, false);
         if (refused) return;
@@ -853,9 +876,14 @@ function PreviewView({ mid, sid, cwd, port, path, machineName, hostnames, canDir
         timer = setTimeout(open, Math.min(15_000, 1000 * 2 ** Math.min(tries - 1, 4)));
       };
     };
+    window.addEventListener("online", recover);
+    document.addEventListener("visibilitychange", foreground);
     void open();
     return () => {
       gone = true;
+      window.removeEventListener("online", recover);
+      document.removeEventListener("visibilitychange", foreground);
+      stopProbe();
       clearTimeout(timer);
       shots.current.clear();
       dismissSelect(false, false);

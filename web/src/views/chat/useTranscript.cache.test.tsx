@@ -40,8 +40,8 @@ const item = (id: string, seq: number, text = id, role: Item["role"] = "assistan
 const saved = (patch: Partial<FeedCache> = {}): FeedCache => ({
   machineID: "m", sessionID: "main", items: [item("question", 10, "Question", "user"), item("answer", 11, "Cached answer")], hasMore: true, history: "v1", ...patch,
 });
-function Probe({ sid = "main", main = true, manager = "", isFollowing }: { sid?: string; main?: boolean; manager?: string; isFollowing?: () => boolean }) {
-  shown = useTranscript("m", sid, { cache: main ? { scope, manager } : undefined, isFollowing });
+function Probe({ sid = "main", main = true, manager = "", isFollowing, readOnly }: { sid?: string; main?: boolean; manager?: string; isFollowing?: () => boolean; readOnly?: boolean }) {
+  shown = useTranscript("m", sid, { cache: main ? { scope, manager } : undefined, isFollowing, readOnly });
   renders.push({ loading: shown.loading, ids: shown.items.map((row) => row.id) });
   return <div>{shown.items.map((row) => row.text).join("|")}</div>;
 }
@@ -95,6 +95,93 @@ describe("main conversation first-screen cache", () => {
     expect(shown.items[0]?.id).toBe("first");
     expect(shown.hasMore).toBe(false);
     expect(shown.items.at(-1)?.id).toBe("next");
+  });
+
+  it("bounds a single oversized turn and restores it before caching", async () => {
+    vi.useFakeTimers();
+    let following = true;
+    render({ isFollowing: () => following });
+    await answer({ history: "v1", items: [item("first", 1)], to_seq: 1, has_more: false });
+    const rows = Array.from({ length: 140 }, (_, index) => item(`long-${index}#${index}`, 2, `part-${index}`));
+    push({ history: "v1", items: rows, from_seq: 1, to_seq: 2 });
+    expect(shown.items).toHaveLength(128);
+    expect(shown.items.at(-1)?.id).toBe("long-139#139");
+    expect(shown.hasMore).toBe(true);
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    // A partial sequence never replaces the last complete cache page.
+    expect(readFeedCache(scope)?.items.map(row => row.id)).toEqual(["first"]);
+
+    push({ history: "v1", items: [item("after-gap", 6)], from_seq: 5, to_seq: 6 });
+    await act(async () => void vi.advanceTimersByTime(1500));
+    expect(calls[0].path).toContain("after_seq=2");
+    await answer({ history: "v1", items: [], to_seq: 2, more_after: false });
+
+    following = false;
+    render({ isFollowing: () => following, readOnly: true });
+    await fail();
+    act(() => { void shown.loadEarlier(); });
+    expect(calls[0].path).toContain("before_seq=3");
+    await answer({ history: "v1", items: [item("first", 1), ...rows], to_seq: 2, has_more: false });
+    expect(shown.items).toHaveLength(142);
+    expect(shown.items[0].id).toBe("first");
+    expect(shown.items.some(row => row.id === "long-0#0")).toBe(true);
+    expect(shown.items.at(-1)?.id).toBe("after-gap");
+    expect(shown.hasMore).toBe(false);
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    expect(readFeedCache(scope)?.items).toHaveLength(141);
+    expect(readFeedCache(scope)?.items[0].id).toBe("long-0#0");
+    expect(readFeedCache(scope)?.hasMore).toBe(true);
+  });
+
+  it("resumes cache writes when a full page restores a cut sequence", async () => {
+    vi.useFakeTimers();
+    let following = true;
+    render({ isFollowing: () => following });
+    await answer({ history: "v1", items: [item("first", 1)], to_seq: 1, has_more: false });
+    const rows = Array.from({ length: 140 }, (_, index) => item(`long-${index}#${index}`, 2));
+    push({ history: "v1", items: rows, from_seq: 1, to_seq: 2 });
+    expect(shown.items).toHaveLength(128);
+
+    act(() => { void shown.refresh?.(); });
+    await answer({ history: "v1", items: [item("first", 1), ...rows], to_seq: 2, has_more: false });
+    following = false;
+    push({ history: "v1", items: [item("next", 3)], from_seq: 2, to_seq: 3 });
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    expect(readFeedCache(scope)?.items).toHaveLength(142);
+    expect(readFeedCache(scope)?.items.at(-1)?.id).toBe("next");
+  });
+
+  it.each(["queued", "open fold", "agent task"])("keeps a protected %s row when one turn exceeds the window", async (protectedKind) => {
+    render({ isFollowing: () => true });
+    const first: Item = protectedKind === "queued"
+      ? { ...item("protected", 1, "Queued question", "user"), queued: true }
+      : protectedKind === "open fold"
+        ? { id: "protected", seq: 1, role: "assistant", kind: "fold", fold: { through_seq: 2, items: 140, tools: 1, thoughts: 0 } } as Item
+        : { ...item("protected", 1), kind: "tool_use", tool_name: "Agent" };
+    await answer({ history: "v1", items: [first], to_seq: 1, has_more: false });
+    if (protectedKind === "open fold") {
+      act(() => { void shown.expandFold(first); });
+      await answer({ history: "v1", items: [item("expanded-detail", 1)] });
+      expect(ids()).toEqual(["expanded-detail"]);
+    }
+    const rows = Array.from({ length: 140 }, (_, index) => item(`long-${index}#${index}`, 2, `part-${index}`));
+    push({ history: "v1", items: rows, from_seq: 1, to_seq: 2 });
+    expect(shown.items).toHaveLength(141);
+    expect(shown.items[0].id).toBe(protectedKind === "open fold" ? "expanded-detail" : "protected");
+  });
+
+  it("still trims when an expanded fold lies wholly inside the retained tail", async () => {
+    render({ isFollowing: () => true });
+    const rows = Array.from({ length: 140 }, (_, index) => item(`row-${index + 1}`, index + 1));
+    const fold: Item = { id: "recent-fold", seq: 100, role: "assistant", kind: "fold", fold: { through_seq: 101, items: 2, tools: 1, thoughts: 0 } };
+    rows[99] = fold;
+    await answer({ history: "v1", items: rows, to_seq: 140, has_more: false });
+    act(() => { void shown.expandFold(fold); });
+    await answer({ history: "v1", items: [item("recent-detail", 100)] });
+
+    push({ history: "v1", items: [item("next", 141)], from_seq: 140, to_seq: 141 });
+    expect(shown.items).toHaveLength(128);
+    expect(shown.hasMore).toBe(true);
   });
 
   it("keeps a reader's window when new turns first cross the limit", async () => {

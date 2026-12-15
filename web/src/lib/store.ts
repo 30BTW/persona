@@ -1032,8 +1032,6 @@ export function connect() {
     opened = true;
     socketOpenedAt = Date.now(); // a direction tree read since then serves this hello (lib/direction-tree.ts)
     sendHello(sock);
-    retry = 0;
-    fastTries = 0;
     lastMessage = Date.now();
     lastPing = Date.now();
   };
@@ -1071,6 +1069,8 @@ export function connect() {
       }
       refreshOnHello = refresh;
       authenticatedSocket = sock;
+      retry = 0;
+      fastTries = 0;
       refusals = 0;
       refusedUntil = 0;
       cancelLinkProbe();

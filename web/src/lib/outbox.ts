@@ -6,19 +6,17 @@ import { conversationDeleted, conversationKeyDeleted, onConversationDeleted } fr
 // those that fails comes here (keepFailed), so its words stay in the chat and not in the box, as in the apps (#1122).
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";
-import { api, ApiError, credentialOwner, errorText, getToken, isWriteBlockedByCompat, sessionPath } from "./api";
-import { pickedLauncher, pickedModel, conversationKey } from "./assistant-chat";
-import { showLauncherNote, startConversation } from "./assistant-start";
+import { api, ApiError, credentialOwner, errorText, getToken, isWriteBlockedByCompat, onCredentialChange, sessionPath } from "./api";
+import { conversationKey } from "./assistant-chat";
+import { showLauncherNote } from "./assistant-start";
 import { removeStoredValue, storedValue, storeValue } from "./compatibility";
 import { isUUID, uuid } from "./format";
-import { conversationPage } from "./conversation-page";
-import { navigate } from "./router";
-import { getState, onHubEvent, refreshAssistant, setOutbox, subscribe } from "./store";
-import { chosenManager, noteConversation, otherManager, ownerHeaders, stampedHeaders } from "./manager-choice";
+import { getState, onHubEvent, setOutbox, subscribe } from "./store";
+import { chosenManager, noteConversation, otherManager } from "./manager-choice";
 import { apiOp, isTransient, OP_OFFLINE_MS, OP_RETRY_MS } from "./ops";
 import { echoed, isEcho, type Seen, type Sent } from "./echo";
 import { parseUserText, type ChatLine, type UserMessage } from "./turns";
-import type { AssistantInfo, Item } from "./types";
+import type { Item } from "./types";
 import { beginMessageSend, settleMessageEcho } from "./message-send";
 import { assertDelivered, isKept, showKept, type KeptReply } from "./undelivered";
 
@@ -511,8 +509,11 @@ async function deliver(mid: string, sid: string, e: OutboxEntry, clearDraft?: st
         reuse_images_from_item_id: e.reuseImagesFromItemId || undefined,
       },
     }));
-    if (!flight.current()) return true;
     assertDelivered(r); // a bare operation receipt is no delivery (#10194)
+    if (!flight.current()) {
+      if (list(key).includes(e)) keepFailed(mid, sid, e, new ApiError(502, "", { delivered: "unknown" }));
+      return true;
+    }
     if (isKept(r)) {
       // the assistant keeps it and sends it by itself: the row's bubble shows it on every device from now on
       flight.finish("failed");
@@ -529,7 +530,10 @@ async function deliver(mid: string, sid: string, e: OutboxEntry, clearDraft?: st
     if (relayed) toast(relayed, "info");
     return true;
   } catch (err) {
-    if (!flight.current()) return false;
+    if (!flight.current()) {
+      if (list(key).includes(e)) keepFailed(mid, sid, e, err);
+      return false;
+    }
     if (flight.echoed()) return true;
     flight.finish("failed");
     update(key, e.id, failedWith(err));
@@ -795,59 +799,10 @@ export function discardOutbox(mid: string, sid: string, id: string): (() => void
   };
 }
 
-/**
- * "Ask Persona": the text goes to Persona's main conversation (AppModel.askPersona), which opens at once with the message
- * on its way; with no main conversation yet, this one starts it (and becomes it). Throws only when starting fails.
- */
-export async function askPersona(text: string): Promise<void> {
-  let a = getState().assistant;
-  if (!a?.main) {
-    await refreshAssistant().catch(() => {});
-    a = getState().assistant;
-  }
-  const chosen = chosenManager() ?? undefined;
-  if (a?.main) {
-    void sendToMain(a.machine_id, a.main, text, chosen);
-    return;
-  }
-  const r = await startConversation({ prompt: text, main: true });
-  // the manager the page showed when it started (it named that one): the conversation's requests go there
-  noteConversation(r.session.session_id, chosen);
-  noteSent(r.session.machine_id, r.session.session_id, { text });
-  void refreshAssistant().catch(() => {});
-  navigate(conversationPage(r.session.session_id, r.session.machine_id, chosen));
-}
-
-/**
- * askPersona for one manager's main conversation (an inbox item's `manager`, none: the default's), whatever the assistant
- * page shows (Android's mainConversationOf): its main conversation is read from that manager, the page opens that
- * conversation (the current assistant stays as it is, docs/assistant/managers.md "Clients") and the text goes there;
- * with none yet, the text starts it. Throws when the manager can't be read or the conversation can't start, before the
- * page moves; `sent` then says whether the text got there (a failed bubble says why).
- */
-export async function askPersonaOf(owner: string | undefined, text: string): Promise<{ sent: Promise<boolean> }> {
-  const credential = credentialOwner();
-  const headers = stampedHeaders(owner) ?? ownerHeaders(owner);
-  const a = await api<AssistantInfo>("/assistant", { headers });
-  if (credentialOwner() !== credential) throw new DOMException("aborted", "AbortError");
-  if (a.machine_id && a.main) {
-    adoptConversation(owner, a.main, a.machine_id);
-    return { sent: sendToMain(a.machine_id, a.main, text, owner) };
-  }
-  const r = await startConversation({ prompt: text, main: true }, headers);
-  adoptConversation(owner, r.session.session_id, r.session.machine_id);
-  noteSent(r.session.machine_id, r.session.session_id, { text });
-  void refreshAssistant().catch(() => {});
-  navigate(conversationPage(r.session.session_id, r.session.machine_id, owner));
-  return { sent: Promise.resolve(true) };
-}
-
-/** Opens owner's main conversation (owner none: the default's) and sends text there with the launcher and model picked
- *  for it. */
-function sendToMain(mid: string, sid: string, text: string, owner: string | undefined): Promise<boolean> {
-  navigate(conversationPage(sid, mid, owner));
-  const key = outboxKey(mid, sid);
-  return sendToSession(mid, sid, { text }, { launcher: pickedLauncher(key), model: pickedModel(key) });
+/** Ask Persona loads its manager/op-id orchestration only when the owner uses it. */
+export function askPersona(text: string): Promise<void> {
+  const context = { credential: credentialOwner(), manager: chosenManager() ?? undefined, opId: uuid() };
+  return import("./ask-persona").then((m) => m.askPersona(text, context));
 }
 
 // The conversations a page opened for an item's own assistant (a hand-off, an inbox item's Ask Persona, an inbox
@@ -875,4 +830,10 @@ onConversationDeleted((mid, sid) => {
   for (const name of [...keptImages.keys()]) if (name.startsWith(prefix)) keptImages.delete(name);
   for (const name of [...keptImageOnly.keys()]) if (name.startsWith(prefix)) keptImageOnly.delete(name);
   restored.delete(key);
+});
+
+onCredentialChange(() => {
+  // Keep durable words/op ids for recovery, but no private memory or in-page restore marks cross a credential boundary.
+  for (const key of Object.keys(getState().outbox)) setOutbox(key, []);
+  for (const memory of [restored, claimedBy, written, sendTurns, keptImages, keptImageOnly, rechecks, homes]) memory.clear();
 });

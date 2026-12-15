@@ -15,6 +15,7 @@ import {
   parseCoreTaskPhase,
   taskManagerID,
   taskPhaseTone,
+  type TaskCreateRetry,
   type TaskSummary,
 } from "../../features/tasks";
 import { t } from "../../i18n";
@@ -91,6 +92,7 @@ export function TaskWorkspaceDetailContext({
   const [quickAddTitle, setQuickAddTitle] = useState("");
   const [quickAddBusy, setQuickAddBusy] = useState(false);
   const quickAddInputRef = useRef<HTMLInputElement>(null);
+  const quickAddRetry = useRef<TaskCreateRetry>({});
 
   useEffect(() => {
     const ac = new AbortController();
@@ -362,7 +364,7 @@ export function TaskWorkspaceDetailContext({
     if (!title || quickAddBusy || !canWrite) return;
     setQuickAddBusy(true);
     try {
-      const created = await createTask({ title }, manager);
+      const created = await createTask({ title }, manager, undefined, quickAddRetry.current);
       const childId = created.task.id;
       const childMgr = created.task.manager || manager;
 

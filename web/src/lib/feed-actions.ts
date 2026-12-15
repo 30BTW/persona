@@ -1,14 +1,14 @@
 // Plan, task and draft actions load with the cards and panels that offer them.
 import { t } from "../i18n";
 import { askConfirm } from "../ui/confirm";
-import { api, ApiError, enc } from "./api";
+import { api, ApiError, credentialOwner, enc } from "./api";
 import {
   applyDraftReceipt, cardDismissed, cardFiled, cardSent, clearTaskRoutes, conversationHeaders,
-  currentCard, draftHeaders, field, getFeedState, markDraftSent, recordPlanDecision,
-  setFeedActionBusy, type FeedItem, type PlanStartOptions, type PlanTask, type TaskPlan,
+  currentCard, draftHeaders, field, getFeedState, markDraftSent, receiveFeedItems, recordPlanDecision,
+  routeTodoId, setFeedActionBusy, setRoute, type FeedItem, type PlanStartOptions, type PlanTask, type TaskPlan,
 } from "./feed";
 import { getInbox, itemPath, loadRoutedItem } from "./inbox";
-import { itemHeaders, MANAGER_HEADER, sameManager } from "./manager-choice";
+import { itemHeaders, MANAGER_HEADER, sameManager, stampedHeaders } from "./manager-choice";
 import { closePanel, getPanel } from "./panel";
 import { getState, putTodo, refreshTodos } from "./store";
 import { deleteTodo, type TaskResultReport, type Todo } from "./todos";
@@ -16,6 +16,7 @@ import { deleteTodo, type TaskResultReport, type Todo } from "./todos";
 /** Starts an open plan. `scheduleGrant` (#8045): the owner lets the scheduled task whose run planned it start this kind
  *  of task by itself from now on; sent only when ticked, so a hub before it never sees the key. */
 export async function startPlan(plan: TaskPlan, remember: boolean, edits?: Partial<PlanTask>[], scheduleGrant = false, options?: PlanStartOptions): Promise<TaskPlan | undefined> {
+  const owner = credentialOwner(), alive = () => owner === credentialOwner();
   if (getFeedState().busy[plan.id]) return;
   setFeedActionBusy(plan.id, true);
   try {
@@ -35,7 +36,7 @@ export async function startPlan(plan: TaskPlan, remember: boolean, edits?: Parti
         const bodyPlan = err.body.plan;
         if (bodyPlan && typeof bodyPlan === "object" && typeof (bodyPlan as TaskPlan).id === "string" && Array.isArray((bodyPlan as TaskPlan).tasks)) {
           const updated = bodyPlan as TaskPlan;
-          recordPlanDecision(updated, plan.manager);
+          if (alive()) recordPlanDecision(updated, plan.manager);
         }
         throw err;
       }
@@ -45,22 +46,24 @@ export async function startPlan(plan: TaskPlan, remember: boolean, edits?: Parti
       if (!settled) throw err;
       return current!;
     });
+    if (!alive()) return undefined;
     recordPlanDecision(res.plan, plan.manager);
     void refreshTodos();
     return res.plan;
   } finally {
-    setFeedActionBusy(plan.id, false);
+    if (alive()) setFeedActionBusy(plan.id, false);
   }
 }
 
 export async function dismissPlan(plan: TaskPlan) {
+  const owner = credentialOwner(), alive = () => owner === credentialOwner();
   if (getFeedState().busy[plan.id]) return;
   setFeedActionBusy(plan.id, true);
   try {
     const res = await api<{ plan: TaskPlan }>(`/task-plans/${enc(plan.id)}/dismiss`, { method: "POST", headers: conversationHeaders(plan.conversation) });
-    recordPlanDecision(res.plan, plan.manager);
+    if (alive()) recordPlanDecision(res.plan, plan.manager);
   } finally {
-    setFeedActionBusy(plan.id, false);
+    if (alive()) setFeedActionBusy(plan.id, false);
   }
 }
 
@@ -147,12 +150,34 @@ export function draftPlaceholder(text: string): string | undefined {
   return /【[^】\n]*】|\{\{[^}\n]*\}\}/.exec(text)?.[0];
 }
 
+/** Returns the route's delivery marker, or undefined when the route was unavailable or retired. */
+export async function sendRoutedAnswer(conversation: string, text: string, decision: { todoId: string; askedAt: string; manager?: string; verification?: boolean } | undefined,
+  route: string | { todoId: string; askedAt: string }, owner: string, token: string): Promise<string | undefined> {
+  if (owner !== credentialOwner()) return undefined;
+  const todoId = routeTodoId(route)!;
+  const askedAt = typeof route === "object" ? route.askedAt : undefined;
+  const res = await api<{ item: FeedItem; delivered?: string }>(`/assistant/conversations/${enc(conversation)}/route`, {
+    method: "POST",
+    json: { todo_id: todoId, text, ...(askedAt ? { asked_at: askedAt } : {}), ...(decision?.verification ? { verification: true } : {}) },
+    headers: stampedHeaders(decision?.manager),
+    token,
+    tokenOwner: owner,
+    isAuthContextCurrent: () => owner === credentialOwner(),
+  });
+  if (owner !== credentialOwner()) return undefined;
+  if (!decision && getFeedState().routes[conversation] === route) setRoute(conversation, null);
+  if (res.item?.id) receiveFeedItems([res.item]);
+  if (askedAt) void refreshTodos();
+  return res.delivered ?? "";
+}
+
 /**
  * "Send" on a message card: the (edited) draft goes out through the inbox, which files the item as done and records it
  * on the card (the hub sends once per card, however many taps or devices). The card shows it sent once the hub says
  * so; taps while it is on its way do nothing. A draft with a blank to fill in is not sent.
  */
 export async function sendMessage(card: FeedItem, text: string, selectedSender?: string, clientId?: string) {
+  const owner = credentialOwner(), alive = () => owner === credentialOwner();
   const itemId = card.ref;
   const latest = () => currentCard(card);
   // Handled elsewhere (#5095): the hub would refuse it, so nothing goes out.
@@ -167,6 +192,7 @@ export async function sendMessage(card: FeedItem, text: string, selectedSender?:
     const manager = headers[MANAGER_HEADER];
     if (!listed.some((it) => sameManager(it.manager, manager))
       && !history.some((it) => it.id === itemId && sameManager(it.manager, manager))) await loadRoutedItem(itemId, manager);
+    if (!alive()) return undefined;
     await api(`${itemPath(itemId)}/reply`, {
       method: "POST",
       json: {
@@ -178,15 +204,17 @@ export async function sendMessage(card: FeedItem, text: string, selectedSender?:
       headers,
     });
     // The hub's assistant_feed event brings the card as it recorded it; this draws it sent without waiting.
+    if (!alive()) return undefined;
     markDraftSent(card, text);
     return true;
   } finally {
-    setFeedActionBusy(card.id, false);
+    if (alive()) setFeedActionBusy(card.id, false);
   }
 }
 
 /** Resolve only this draft on the hub. Send and dismiss share a synchronous admission guard. */
 export async function dismissMessage(card: FeedItem): Promise<string | undefined> {
+  const owner = credentialOwner(), alive = () => owner === credentialOwner();
   const latest = currentCard(card);
   if (card.kind !== "message" || getFeedState().busy[card.id] || cardSent(latest) || cardFiled(latest) || cardDismissed(latest)) return;
   const headers = draftHeaders(card);
@@ -196,15 +224,17 @@ export async function dismissMessage(card: FeedItem): Promise<string | undefined
     const result = await api<{ item: FeedItem; dismissal_id: string }>(`/assistant/feed/${enc(card.id)}/dismiss`, {
       method: "POST", json: { draft: field(card, "draft") ?? "" }, headers,
     });
+    if (!alive()) return undefined;
     applyDraftReceipt(card, beforeBody, result.item, headers[MANAGER_HEADER]);
     return result.dismissal_id;
   } finally {
-    setFeedActionBusy(card.id, false);
+    if (alive()) setFeedActionBusy(card.id, false);
   }
 }
 
 /** Undo names the dismissal receipt, so a newer draft or decision cannot be overwritten. */
 export async function undoDismissMessage(card: FeedItem, dismissalId: string): Promise<boolean> {
+  const owner = credentialOwner(), alive = () => owner === credentialOwner();
   if (!dismissalId || getFeedState().busy[card.id]) return false;
   const headers = draftHeaders(card);
   const beforeBody = currentCard(card).body;
@@ -213,10 +243,11 @@ export async function undoDismissMessage(card: FeedItem, dismissalId: string): P
     const result = await api<{ item: FeedItem }>(`/assistant/feed/${enc(card.id)}/undo-dismiss`, {
       method: "POST", json: { dismissal_id: dismissalId }, headers,
     });
+    if (!alive()) return false;
     applyDraftReceipt(card, beforeBody, result.item, headers[MANAGER_HEADER]);
     const now = currentCard(card);
     return !cardDismissed(now) && !cardSent(now) && !cardFiled(now);
   } finally {
-    setFeedActionBusy(card.id, false);
+    if (alive()) setFeedActionBusy(card.id, false);
   }
 }
