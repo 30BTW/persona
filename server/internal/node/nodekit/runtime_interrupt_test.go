@@ -9,8 +9,8 @@ func TestRuntimeInterruptParams(t *testing.T) {
 	if got := InterruptParams("agy-1", true); got["session_id"] != "agy-1" || got["interactive"] != true {
 		t.Fatalf("interactive params = %v", got)
 	}
-	if got := InterruptParams("agy-1", false); got["session_id"] != "agy-1" || got["interactive"] != false {
-		t.Fatalf("programmatic params = %v", got)
+	if got := InterruptParams("agy-1", false); got["session_id"] != "agy-1" || got["interactive"] != nil {
+		t.Fatalf("programmatic params = %v, want no interactive field", got)
 	}
 }
 

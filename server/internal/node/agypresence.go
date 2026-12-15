@@ -656,13 +656,13 @@ func (b *runtimeRegistry) agyWorkObserveSessionsLocked(h *runtimeConn, agent str
 		if !e.active || e.ownerSerial != h.serial {
 			continue
 		}
+		status, listed := statusByConv[conv]
 		// Expire an unconfirmed fast turn before inspecting StatusWorking so it can never later latch onto an external
-		// terminal agy's working status.
-		if !e.sawWorking && e.inFlight == 0 && now.Sub(e.endedAt) > agyExportSettleWindow {
+		// terminal agy's working status. An acknowledged cancel that still reports working is not expired, though.
+		if !e.sawWorking && e.inFlight == 0 && now.Sub(e.endedAt) > agyExportSettleWindow && !(e.cancelled && listed && (status == proto.StatusWorking || status == proto.StatusBlocked)) {
 			e.active, e.cancelled = false, false
 			continue
 		}
-		status, listed := statusByConv[conv]
 		if listed && (status == proto.StatusWorking || status == proto.StatusBlocked) {
 			e.sawWorking = true
 			e.endedAt = now

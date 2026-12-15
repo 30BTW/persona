@@ -1,10 +1,14 @@
 package nodekit
 
 // InterruptParams are the parameters the node sends a runtime for session.interrupt. A person's Stop
-// (interactive) may be acknowledged before the turn ends; programmatic callers send false and keep the
-// runtime's full settle wait, which older runtimes read as the field being absent.
+// (interactive) may be acknowledged before the turn ends; programmatic callers omit the field and keep
+// the runtime's full settle wait, as older runtimes read the field's absence.
 func InterruptParams(sessionID string, interactive bool) map[string]any {
-	return map[string]any{"session_id": sessionID, "interactive": interactive}
+	params := map[string]any{"session_id": sessionID}
+	if interactive {
+		params["interactive"] = true
+	}
+	return params
 }
 
 // InterruptAnswer is the node's answer to a runtime's session.interrupt: the runtime's error, a settled
