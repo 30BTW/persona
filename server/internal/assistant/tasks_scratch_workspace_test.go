@@ -201,11 +201,11 @@ func TestTaskWorkspaceScratchAutoPlacementAndOldNodeFiltering(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newPlacementTestEnv(t)
-			for i, d := range env.f.devices {
-				env.f.devices[i].ScratchWorkspace = d.ID == tc.machine
+			for i, d := range env.f.Hub.(*fakeHub).devices {
+				env.f.Hub.(*fakeHub).devices[i].ScratchWorkspace = d.ID == tc.machine
 			}
 			prefix := tc.home + "/.persona/scratch/"
-			env.f.nodes = map[string]nodeAnswer{
+			env.f.Hub.(*fakeHub).nodes = map[string]nodeAnswer{
 				nodeproto.MethodWorkspaceScratchPrepare: func(machine string, raw json.RawMessage) (any, error) {
 					var req nodeproto.ScratchWorkspaceRequest
 					_ = json.Unmarshal(raw, &req)
@@ -255,7 +255,7 @@ func TestTaskWorkspaceScratchAutoPlacementAndOldNodeFiltering(t *testing.T) {
 		if !sawHit {
 			t.Fatalf("expected scratch_unsupported candidate hit, got %+v", pt.Placement.Candidates)
 		}
-		env.f.nodes = map[string]nodeAnswer{
+		env.f.Hub.(*fakeHub).nodes = map[string]nodeAnswer{
 			"fs.stat": func(string, json.RawMessage) (any, error) {
 				return map[string]any{"stats": []any{}}, nil
 			},
@@ -279,7 +279,7 @@ func TestTaskWorkspaceScratchAutoPlacementAndOldNodeFiltering(t *testing.T) {
 		}
 		assertAssignRefusal("directory_unknown")
 		env.f.mu.Lock()
-		env.f.nodes["fs.stat"] = func(_ string, raw json.RawMessage) (any, error) {
+		env.f.Hub.(*fakeHub).nodes["fs.stat"] = func(_ string, raw json.RawMessage) (any, error) {
 			return directoryStats(statRequestPath(t, raw), "missing"), nil
 		}
 		env.f.mu.Unlock()

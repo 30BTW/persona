@@ -279,7 +279,7 @@ func TestStoppedTaskSecondMessageGoesToTheStartingAgent(t *testing.T) {
 			}
 			got[r.text] = r
 		}
-		f := h.fakeHub
+		f := h.Hub.(*fakeHub)
 		f.mu.Lock()
 		starts := len(f.starts)
 		var prompt string
@@ -348,13 +348,13 @@ func TestStoppedTaskMessageAfterAFailedStartStartsTheAgent(t *testing.T) {
 			t.Fatalf("the waiting message: %v", second.err)
 		}
 		agent := newAgentOf(second.item)
-		h.fakeHub.mu.Lock()
-		starts := len(h.fakeHub.starts)
+		h.Hub.(*fakeHub).mu.Lock()
+		starts := len(h.Hub.(*fakeHub).starts)
 		var prompt string
 		if starts > 0 {
-			prompt, _ = h.fakeHub.starts[starts-1]["prompt"].(string)
+			prompt, _ = h.Hub.(*fakeHub).starts[starts-1]["prompt"].(string)
 		}
-		h.fakeHub.mu.Unlock()
+		h.Hub.(*fakeHub).mu.Unlock()
 		if starts != 1 || agent == "" || !strings.HasSuffix(prompt, "顺便把同比也算上") {
 			t.Fatalf("after the failed start: %d starts reached the fake, new agent %q, prompt %q", starts, agent, prompt)
 		}
@@ -380,7 +380,7 @@ func TestStoppedTaskUncertainStartDoesNotRepeatTheMessage(t *testing.T) {
 					t.Fatalf("complete task: %v, %v", ok, err)
 				}
 				if tc.err == nil {
-					h.answerNode(DeviceSessionStart, unreadableWriteReceipt)
+					h.Hub.(*fakeHub).answerNode(DeviceSessionStart, unreadableWriteReceipt)
 				} else {
 					h.fail, h.startErr = 1, tc.err
 				}
@@ -472,7 +472,7 @@ func TestStoppedTaskExitWaitsForTheStartingAgent(t *testing.T) {
 					t.Fatal("/exit started an agent")
 				default:
 				}
-				f := h.fakeHub
+				f := h.Hub.(*fakeHub)
 				f.mu.Lock()
 				starts := len(f.starts) // a start the gate failed never reaches the fake
 				var exits []map[string]any

@@ -128,7 +128,7 @@ func TestDecisionThatCannotBeKeptAsHeldIsPushed(t *testing.T) {
 	s.accept.mu.Lock()
 	s.loadAcceptLocked(context.Background())
 	s.accept.mu.Unlock()
-	st := &acceptPutFails{memStore: &memStore{}, fail: true}
+	st := acceptPutFails()
 	// Only the acceptance write fails: keep the settings so the replacement store cannot reset the briefing's time zone.
 	if err := st.memStore.PutSetting(context.Background(), settingsKey, s.settings(context.Background())); err != nil {
 		t.Fatal(err)

@@ -1455,7 +1455,7 @@ func newPlacementTestEnv(t *testing.T) *placementTestEnv {
 	base.sessions["linux-heavy"] = nil
 	base.sessions["linux-idle"] = nil
 	base.sessions["mac-1"] = nil
-	th := &todoEventHub{fakeHub: base}
+	th := &todoEventHub{Hub: base}
 
 	d := &resourceDevs{
 		fleetDevs: newFleetDevs(),
@@ -1550,10 +1550,10 @@ func extractPlanID(t *testing.T, res string) string {
 func (e *placementTestEnv) setDevicesOnline(online map[string]bool) {
 	e.f.mu.Lock()
 	defer e.f.mu.Unlock()
-	for i := range e.f.devices {
-		on := online[e.f.devices[i].ID]
-		e.f.devices[i].Online = on
-		e.f.devices[i].Reachable = on
+	for i := range e.f.Hub.(*fakeHub).devices {
+		on := online[e.f.Hub.(*fakeHub).devices[i].ID]
+		e.f.Hub.(*fakeHub).devices[i].Online = on
+		e.f.Hub.(*fakeHub).devices[i].Reachable = on
 	}
 }
 
@@ -2329,7 +2329,7 @@ type recordedKBEvent struct {
 
 // todoEventHub is a hub that carries extensions: it takes the todo events.
 type todoEventHub struct {
-	*fakeHub
+	Hub
 	mu    sync.Mutex
 	sent  []recordedKBEvent
 	block chan struct{} // when set, the hub takes no event until it is closed
@@ -2356,7 +2356,7 @@ type todoEventEnv struct {
 // runs the one-second wait and the thread posts' waits only when advanced.
 func newTodoEventEnv(t *testing.T, st Store, modulesOff ...string) *todoEventEnv {
 	t.Helper()
-	f := &todoEventHub{fakeHub: newFakeHub().withMachine()}
+	f := &todoEventHub{Hub: newFakeHub().withMachine()}
 	opts := Options{Hub: f, Logf: testLogf(t), ModulesOff: modulesOff}
 	if st != nil {
 		opts.Store = func() Store { return st }
@@ -2368,8 +2368,8 @@ func newTodoEventEnv(t *testing.T, st Store, modulesOff ...string) *todoEventEnv
 	// Install before settings publish: a wall-clock callback left from setup can otherwise
 	// re-arm the direction tree in the middle of a fake-clock scheduling assertion.
 	s.directions.after, s.dtree.after = clock.After, clock.After
-	s = withSettings(t, f.fakeHub, s)
-	return &todoEventEnv{todoEnv: &todoEnv{t: t, s: s, f: f.fakeHub}, hub: f, clock: clock}
+	s = withSettings(t, f.Hub.(*fakeHub), s)
+	return &todoEventEnv{todoEnv: &todoEnv{t: t, s: s, f: f.Hub.(*fakeHub)}, hub: f, clock: clock}
 }
 
 // told waits for the queue to reach the hub and returns what it has been told since the last call.
@@ -4161,17 +4161,16 @@ func waitingDecision() map[string]any {
 	return a
 }
 
-// acceptPutFails is a store that cannot write the asks.
-type acceptPutFails struct {
-	*memStore
-	fail bool
-}
-
-func (m *acceptPutFails) PutSetting(ctx context.Context, key string, v any) error {
-	if key == acceptanceKey && m.fail {
-		return errors.New("the store is away")
+// acceptPutFails returns a store that cannot write the asks.
+func acceptPutFails() *memOver {
+	m := &memOver{memStore: &memStore{}}
+	m.putSetting = func(ctx context.Context, key string, v any) error {
+		if key == acceptanceKey {
+			return errors.New("the store is away")
+		}
+		return m.memStore.PutSetting(ctx, key, v)
 	}
-	return m.memStore.PutSetting(ctx, key, v)
+	return m
 }
 
 func (m *memStore) PlacementAudit(_ context.Context, since time.Time, limit int) ([]db.PlacementRow, error) {

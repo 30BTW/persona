@@ -178,7 +178,7 @@ func TestGoldenTaskReviewResults(t *testing.T) {
 		s.accept.mu.Lock()
 		s.loadAcceptLocked(context.Background())
 		s.accept.mu.Unlock()
-		st := &acceptPutFails{memStore: &memStore{}, fail: true}
+		st := acceptPutFails()
 		if err := st.memStore.PutSetting(context.Background(), settingsKey, s.settings(context.Background())); err != nil {
 			t.Fatal(err)
 		}

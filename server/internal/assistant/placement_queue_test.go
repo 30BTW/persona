@@ -39,8 +39,8 @@ func TestTaskPlanExplicitMachineKeepsBackwardCompatibility(t *testing.T) {
 	if p.Tasks[0].Queue != nil && p.Tasks[0].Queue.Key == pendingPlacementQueueKey {
 		t.Fatalf("explicit machine task must not enter pending_placement: %+v", p.Tasks[0].Queue)
 	}
-	waitFor(t, "explicit machine agent start", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-	if got := taskStartMachines(e.f.fakeHub); got[0] != "linux-idle" {
+	waitFor(t, "explicit machine agent start", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+	if got := taskStartMachines(e.f.Hub.(*fakeHub)); got[0] != "linux-idle" {
 		t.Fatalf("started on %v, want [linux-idle]", got)
 	}
 }
@@ -98,7 +98,7 @@ func TestTaskPlanOptionalMachineConstraintsValidationAndPersistence(t *testing.T
 		rpt.PlacementConstraints == nil || rpt.PlacementConstraints.OS != "linux" {
 		t.Fatalf("persisted pending_placement lost after restart reload: %+v", rpt)
 	}
-	if starts := taskStartMachines(e.f.fakeHub); len(starts) != 0 {
+	if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
 		t.Fatalf("deferred task should not start before placement: %v", starts)
 	}
 }
@@ -229,10 +229,10 @@ func TestPlacementAssignEnforcesHardConstraintsAdmissionAndCAS(t *testing.T) {
 
 	// 4b. Missing target directory returns 422 directory_missing.
 	e.f.mu.Lock()
-	if e.f.nodes == nil {
-		e.f.nodes = map[string]nodeAnswer{}
+	if e.f.Hub.(*fakeHub).nodes == nil {
+		e.f.Hub.(*fakeHub).nodes = map[string]nodeAnswer{}
 	}
-	e.f.nodes["fs.stat"] = func(_ string, _ json.RawMessage) (any, error) {
+	e.f.Hub.(*fakeHub).nodes["fs.stat"] = func(_ string, _ json.RawMessage) (any, error) {
 		return directoryStats("/home/linux/repo", "missing"), nil
 	}
 	e.f.mu.Unlock()
@@ -241,7 +241,7 @@ func TestPlacementAssignEnforcesHardConstraintsAdmissionAndCAS(t *testing.T) {
 		t.Fatalf("missing dir assign = %d %s, want 422 directory_missing", rec.Code, rec.Body.String())
 	}
 	e.f.mu.Lock()
-	delete(e.f.nodes, "fs.stat")
+	delete(e.f.Hub.(*fakeHub).nodes, "fs.stat")
 	e.f.mu.Unlock()
 
 	// 5. Stale CAS version returns 409 placement_version_mismatch.
@@ -263,9 +263,9 @@ func TestPlacementAssignEnforcesHardConstraintsAdmissionAndCAS(t *testing.T) {
 		t.Fatalf("assign response = %v", assigned)
 	}
 	waitFor(t, "assigned task starts on linux-idle", func() bool {
-		return len(taskStartMachines(e.f.fakeHub)) == 1 && e.s.taskStarting.Load() == 0
+		return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 && e.s.taskStarting.Load() == 0
 	})
-	if starts := taskStartMachines(e.f.fakeHub); len(starts) != 1 || starts[0] != "linux-idle" {
+	if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 1 || starts[0] != "linux-idle" {
 		t.Fatalf("started machines = %v, want [linux-idle]", starts)
 	}
 	stored, _ := e.s.loadPlan(ctx, planID)
@@ -285,14 +285,14 @@ func TestPlacementAssignEnforcesHardConstraintsAdmissionAndCAS(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "placement_conflict") {
 		t.Fatalf("duplicate assign = %d %s, want 409 placement_conflict", rec.Code, rec.Body.String())
 	}
-	if starts := taskStartMachines(e.f.fakeHub); len(starts) != 1 {
+	if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 1 {
 		t.Fatalf("duplicate assign started extra agent: %v", starts)
 	}
 }
 
 func TestPlacementAssignPreservesTraexModelAndEffort(t *testing.T) {
 	e := newPlacementTestEnv(t)
-	e.f.launcherList = append(e.f.launcherList, proto.Launcher{Name: "traex", Agent: "traex"})
+	e.f.Hub.(*fakeHub).launcherList = append(e.f.Hub.(*fakeHub).launcherList, proto.Launcher{Name: "traex", Agent: "traex"})
 	ctx := context.Background()
 	_ = e.doReq(http.MethodGet, "/api/v1/assistant/placement/pending", roleExtension, "sched-ext", "")
 
@@ -325,14 +325,14 @@ func TestPlacementAssignPreservesTraexModelAndEffort(t *testing.T) {
 		t.Fatalf("assign = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 	waitFor(t, "assigned TRAE CLI task starts", func() bool {
-		return len(taskStartMachines(e.f.fakeHub)) == 1 && e.s.taskStarting.Load() == 0
+		return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 && e.s.taskStarting.Load() == 0
 	})
 	e.f.mu.Lock()
 	defer e.f.mu.Unlock()
-	if len(e.f.starts) != 1 || e.f.starts[0]["launcher"] != "traex" {
-		t.Fatalf("starts = %v, want one TRAE CLI start", e.f.starts)
+	if len(e.f.Hub.(*fakeHub).starts) != 1 || e.f.Hub.(*fakeHub).starts[0]["launcher"] != "traex" {
+		t.Fatalf("starts = %v, want one TRAE CLI start", e.f.Hub.(*fakeHub).starts)
 	}
-	start := e.f.starts[0]
+	start := e.f.Hub.(*fakeHub).starts[0]
 	if start["model"] != "example-fast" || start["effort"] != "xhigh" {
 		t.Fatalf("TRAE CLI start got model %q and effort %q, want example-fast and xhigh", start["model"], start["effort"])
 	}
@@ -428,8 +428,8 @@ func TestPlacementFallbackZeroSecondFifteenSecondAndTimeout(t *testing.T) {
 		planID := extractPlanID(t, res)
 		// No lease exists -> 0s immediate fallback on sweep picks linux-idle (lowest load, excluding hub-1).
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "0s fallback starts on linux-idle", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "linux-idle" {
+		waitFor(t, "0s fallback starts on linux-idle", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-idle" {
 			t.Fatalf("0s fallback picked %v, want [linux-idle]", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -459,8 +459,8 @@ func TestPlacementFallbackZeroSecondFifteenSecondAndTimeout(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "hidden task falls back at 0s", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "linux-idle" {
+		waitFor(t, "hidden task falls back at 0s", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-idle" {
 			t.Fatalf("hidden task fallback picked %v, want [linux-idle]", starts)
 		}
 	})
@@ -488,14 +488,14 @@ func TestPlacementFallbackZeroSecondFifteenSecondAndTimeout(t *testing.T) {
 		// At 10s, lease is active and 15s fallback window has not elapsed -> must NOT fall back yet.
 		e.advance(10 * time.Second)
 		e.s.sweepPendingPlacement(ctx)
-		if starts := taskStartMachines(e.f.fakeHub); len(starts) != 0 {
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
 			t.Fatalf("fell back too early at 10s: %v", starts)
 		}
 		// At 15s, fallback triggers and picks mac-1 (the only darwin/xcode-capable machine).
 		e.advance(5 * time.Second)
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "15s fallback starts on mac-1", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "mac-1" {
+		waitFor(t, "15s fallback starts on mac-1", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "mac-1" {
 			t.Fatalf("15s fallback picked %v, want [mac-1]", starts)
 		}
 	})
@@ -566,9 +566,9 @@ func TestPlacementFallbackUsesHubWhenNoEligibleNonHubOnline(t *testing.T) {
 		planID := extractPlanID(t, res)
 		e.s.sweepPendingPlacement(ctx)
 		waitFor(t, "hub fallback starts on hub-1", func() bool {
-			return len(taskStartMachines(e.f.fakeHub)) == 1 && e.s.taskStarting.Load() == 0
+			return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 && e.s.taskStarting.Load() == 0
 		})
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "hub-1" {
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "hub-1" {
 			t.Fatalf("started on %v, want [hub-1]", starts)
 		}
 		p, err := e.s.loadPlan(ctx, planID)
@@ -606,9 +606,9 @@ func TestPlacementFallbackUsesHubWhenNoEligibleNonHubOnline(t *testing.T) {
 		}
 		e.s.sweepPendingPlacement(ctx)
 		waitFor(t, "linux task falls back to hub-1", func() bool {
-			return len(taskStartMachines(e.f.fakeHub)) == 1 && e.s.taskStarting.Load() == 0
+			return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 && e.s.taskStarting.Load() == 0
 		})
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "hub-1" {
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "hub-1" {
 			t.Fatalf("started on %v, want [hub-1]", starts)
 		}
 	})
@@ -636,7 +636,7 @@ func TestPlacementFallbackUsesHubWhenNoEligibleNonHubOnline(t *testing.T) {
 		}
 		planID := extractPlanID(t, res)
 		e.s.sweepPendingPlacement(ctx)
-		if starts := taskStartMachines(e.f.fakeHub); len(starts) != 0 {
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
 			t.Fatalf("hub not in candidate_machines must not start: %v", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -674,9 +674,9 @@ func TestPlacementFallbackUsesHubWhenNoEligibleNonHubOnline(t *testing.T) {
 			t.Fatalf("hub assign with no online non-hub = %d %s, want 200", rec.Code, rec.Body.String())
 		}
 		waitFor(t, "assigned hub task starts", func() bool {
-			return len(taskStartMachines(e.f.fakeHub)) == 1 && e.s.taskStarting.Load() == 0
+			return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 && e.s.taskStarting.Load() == 0
 		})
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "hub-1" {
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "hub-1" {
 			t.Fatalf("started on %v, want [hub-1]", starts)
 		}
 	})
@@ -686,7 +686,7 @@ func TestPlacementDiagnosticReasonAndGiveUpLogNameGateAndNumbers(t *testing.T) {
 	t.Run("overloaded-non-hub-keeps-hub-protected-and-reports-exact-numbers", func(t *testing.T) {
 		e := newPlacementTestEnv(t)
 		ctx := context.Background()
-		e.f.hello.Locale = "en"
+		e.f.Hub.(*fakeHub).hello.Locale = "en"
 		e.setDevicesOnline(map[string]bool{"hub-1": true, "linux-idle": true, "linux-heavy": true})
 		e.d.samples["linux-idle"] = admissionSample(99.0, 32<<30, 8<<30, 0)
 		e.d.samples["linux-heavy"] = admissionSample(0.5, 32<<30, 8<<30, 40)
@@ -710,7 +710,7 @@ func TestPlacementDiagnosticReasonAndGiveUpLogNameGateAndNumbers(t *testing.T) {
 		planID := extractPlanID(t, res)
 		e.s.sweepPendingPlacement(ctx)
 
-		if starts := taskStartMachines(e.f.fakeHub); len(starts) != 0 {
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
 			t.Fatalf("hub must stay protected when matching non-hub workers are online: %v", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -759,7 +759,7 @@ func TestPlacementDiagnosticReasonAndGiveUpLogNameGateAndNumbers(t *testing.T) {
 	t.Run("hub-only-hits-hub-procs-limit-and-reports-count-and-limit", func(t *testing.T) {
 		e := newPlacementTestEnv(t)
 		ctx := context.Background()
-		e.f.hello.Locale = "en"
+		e.f.Hub.(*fakeHub).hello.Locale = "en"
 		e.setDevicesOnline(map[string]bool{"hub-1": true})
 		e.d.samples["hub-1"] = admissionSample(0.2, 32<<30, 8<<30, admissionHubMaxClaudeProcs)
 
@@ -780,7 +780,7 @@ func TestPlacementDiagnosticReasonAndGiveUpLogNameGateAndNumbers(t *testing.T) {
 		}
 		planID := extractPlanID(t, res)
 		e.s.sweepPendingPlacement(ctx)
-		if starts := taskStartMachines(e.f.fakeHub); len(starts) != 0 {
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
 			t.Fatalf("hub over hub_max_claude_procs must not start: %v", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -799,7 +799,7 @@ func TestPlacementDiagnosticReasonAndGiveUpLogNameGateAndNumbers(t *testing.T) {
 	t.Run("hub-only-hits-direction-cap-and-reports-running-and-limit", func(t *testing.T) {
 		e := newPlacementTestEnv(t)
 		ctx := context.Background()
-		e.f.hello.Locale = "en"
+		e.f.Hub.(*fakeHub).hello.Locale = "en"
 		e.setDevicesOnline(map[string]bool{"hub-1": true})
 		on := true
 		cap1 := 1
@@ -823,7 +823,7 @@ func TestPlacementDiagnosticReasonAndGiveUpLogNameGateAndNumbers(t *testing.T) {
 		}
 		planID := extractPlanID(t, res)
 		e.s.sweepPendingPlacement(ctx)
-		if starts := taskStartMachines(e.f.fakeHub); len(starts) != 0 {
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
 			t.Fatalf("direction cap exceeded must not start: %v", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -836,7 +836,7 @@ func TestPlacementDiagnosticReasonAndGiveUpLogNameGateAndNumbers(t *testing.T) {
 func TestPlacementTaskRetryReenqueuesLogsAndGuardsDuplicateRemedy(t *testing.T) {
 	e := newPlacementTestEnv(t)
 	ctx := context.Background()
-	e.f.hello.Locale = "en"
+	e.f.Hub.(*fakeHub).hello.Locale = "en"
 	e.setDevicesOnline(map[string]bool{"hub-1": true})
 	e.d.samples["hub-1"] = admissionSample(0.2, 32<<30, 8<<30, admissionHubMaxClaudeProcs)
 
@@ -903,9 +903,9 @@ func TestPlacementTaskRetryReenqueuesLogsAndGuardsDuplicateRemedy(t *testing.T) 
 	e.d.samples["hub-1"] = admissionSample(0.2, 32<<30, 8<<30, 0)
 	e.s.sweepPendingPlacement(ctx)
 	waitFor(t, "retried task starts on hub-1", func() bool {
-		return len(taskStartMachines(e.f.fakeHub)) == 1 && e.s.taskStarting.Load() == 0
+		return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 && e.s.taskStarting.Load() == 0
 	})
-	if starts := taskStartMachines(e.f.fakeHub); starts[0] != "hub-1" {
+	if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "hub-1" {
 		t.Fatalf("retried task started on %v, want [hub-1]", starts)
 	}
 	p, _ = e.s.loadPlan(ctx, planID)
@@ -999,8 +999,8 @@ func TestPlacementFallbackChecksResolvedLauncherHealthAndPresence(t *testing.T) 
 		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
 
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts on the healthy machine", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "linux-heavy" {
+		waitFor(t, "fallback starts on the healthy machine", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-heavy" {
 			t.Fatalf("fallback picked %v, want [linux-heavy]", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -1017,12 +1017,12 @@ func TestPlacementFallbackChecksResolvedLauncherHealthAndPresence(t *testing.T) 
 		ctx := context.Background()
 		setModel(t, e.s, "agent.new", ModelBinding{Provider: "launcher.codex"})
 		// linux-idle no longer lists codex; the other machines still use the fixture's [codex, claude] list.
-		e.f.zshrc = map[string][]proto.Launcher{"linux-idle": {{Name: "claude"}}}
+		e.f.Hub.(*fakeHub).zshrc = map[string][]proto.Launcher{"linux-idle": {{Name: "claude"}}}
 		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
 
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts where the default launcher exists", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "linux-heavy" {
+		waitFor(t, "fallback starts where the default launcher exists", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-heavy" {
 			t.Fatalf("fallback picked %v, want [linux-heavy]", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -1039,8 +1039,8 @@ func TestPlacementFallbackChecksResolvedLauncherHealthAndPresence(t *testing.T) 
 		planID := createFallbackPlan(t, e, queuedFallbackTask(t, map[string]any{"tier": "dev"}))
 
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts on a machine with a healthy tier launcher", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "linux-heavy" {
+		waitFor(t, "fallback starts on a machine with a healthy tier launcher", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-heavy" {
 			t.Fatalf("fallback picked %v, want [linux-heavy]", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -1062,8 +1062,8 @@ func TestPlacementFallbackChecksResolvedLauncherHealthAndPresence(t *testing.T) 
 		planID := createFallbackPlan(t, e, queuedFallbackTask(t, map[string]any{"tier": "dev"}))
 
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts on the lowest-load machine", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "linux-idle" {
+		waitFor(t, "fallback starts on the lowest-load machine", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-idle" {
 			t.Fatalf("fallback picked %v, want [linux-idle]", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -1079,15 +1079,15 @@ func TestPlacementFallbackChecksResolvedLauncherHealthAndPresence(t *testing.T) 
 		setModel(t, e.s, "agent.new", ModelBinding{Provider: "launcher.codex"})
 		// No candidate machine offers codex: fitLauncher swaps a missing default launcher rather than refusing, so
 		// the fallback must not starve the task at the queue deadline (it keeps preferring machines that offer it).
-		e.f.zshrc = map[string][]proto.Launcher{
+		e.f.Hub.(*fakeHub).zshrc = map[string][]proto.Launcher{
 			"linux-idle":  {{Name: "claude"}},
 			"linux-heavy": {{Name: "claude"}},
 		}
 		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
 
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "task starts despite the missing default launcher", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "linux-idle" {
+		waitFor(t, "task starts despite the missing default launcher", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-idle" {
 			t.Fatalf("fallback picked %v, want [linux-idle]", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -1105,12 +1105,12 @@ func TestPlacementFallbackChecksResolvedLauncherHealthAndPresence(t *testing.T) 
 		_ = createFallbackPlan(t, e, queuedFallbackTask(t, nil))
 
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts on the probed machine", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "linux-idle" {
+		waitFor(t, "fallback starts on the probed machine", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-idle" {
 			t.Fatalf("fallback picked %v, want [linux-idle]", starts)
 		}
-		if !slices.Contains(e.f.fakeHub.checked, "linux-idle/claude") {
-			t.Fatalf("no on-the-spot health probe ran for linux-idle/claude: %v", e.f.fakeHub.checked)
+		if !slices.Contains(e.f.Hub.(*fakeHub).checked, "linux-idle/claude") {
+			t.Fatalf("no on-the-spot health probe ran for linux-idle/claude: %v", e.f.Hub.(*fakeHub).checked)
 		}
 	})
 
@@ -1124,7 +1124,7 @@ func TestPlacementFallbackChecksResolvedLauncherHealthAndPresence(t *testing.T) 
 		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
 
 		e.s.sweepPendingPlacement(ctx)
-		if starts := taskStartMachines(e.f.fakeHub); len(starts) != 0 {
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
 			t.Fatalf("no machine is usable, but started on %v", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -1191,12 +1191,12 @@ func TestFallbackTaskLauncherJudgesTheLauncherResolveLaunchStarts(t *testing.T) 
 		e := setup(t)
 		ctx := context.Background()
 		// linux-idle has the least load but only claude, the agent.new launcher; the task joins the codex pool.
-		e.f.zshrc = map[string][]proto.Launcher{"linux-idle": {{Name: "claude"}}}
+		e.f.Hub.(*fakeHub).zshrc = map[string][]proto.Launcher{"linux-idle": {{Name: "claude"}}}
 		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
 
 		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts where the pool's launcher exists", func() bool { return len(taskStartMachines(e.f.fakeHub)) == 1 })
-		if starts := taskStartMachines(e.f.fakeHub); starts[0] != "linux-heavy" {
+		waitFor(t, "fallback starts where the pool's launcher exists", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
+		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-heavy" {
 			t.Fatalf("fallback picked %v, want [linux-heavy]", starts)
 		}
 		p, _ := e.s.loadPlan(ctx, planID)
@@ -1226,7 +1226,7 @@ func TestPlacementAssignUnhealthyDefaultLauncherNamesResolvedLauncher(t *testing
 	if !strings.Contains(body, "claude") || strings.Contains(body, "Launcher  is") {
 		t.Fatalf("error must name the resolved claude launcher, got %q", body)
 	}
-	if starts := taskStartMachines(e.f.fakeHub); len(starts) != 0 {
+	if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
 		t.Fatalf("refused assignment must not start an agent: %v", starts)
 	}
 }
@@ -1250,7 +1250,7 @@ func TestTaskPlanRejectsConfirmedMissingDirectoryBeforeSaving(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newPlacementTestEnv(t)
 			e.setDevicesOnline(tc.online)
-			e.f.nodes = map[string]nodeAnswer{"fs.stat": func(_ string, raw json.RawMessage) (any, error) {
+			e.f.Hub.(*fakeHub).nodes = map[string]nodeAnswer{"fs.stat": func(_ string, raw json.RawMessage) (any, error) {
 				if tc.rpcFails {
 					return nil, errors.New("connection closed")
 				}
@@ -1322,7 +1322,7 @@ func TestPendingPlacementProjectsLatestReason(t *testing.T) {
 	e.s.sweepPendingPlacement(ctx)
 	assertWait("Linux Idle: " + i18n.T(e.s.lang(ctx), "assistant-tasks.placement_hit_offline"))
 	e.setDevicesOnline(map[string]bool{"linux-idle": true})
-	e.f.nodes = map[string]nodeAnswer{"fs.stat": func(_ string, raw json.RawMessage) (any, error) {
+	e.f.Hub.(*fakeHub).nodes = map[string]nodeAnswer{"fs.stat": func(_ string, raw json.RawMessage) (any, error) {
 		return directoryStats(statRequestPath(t, raw), "missing"), nil
 	}}
 	e.advance(pendingPlacementRetryInterval)

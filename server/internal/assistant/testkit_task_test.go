@@ -2677,7 +2677,7 @@ func shortTaskStartReconcile(t *testing.T) {
 // successorGateHub holds session.start at a gate, outside the fake's own lock, the way a node that is still building
 // the session holds its answer; fail answers that many of the held starts with an error once the gate opens.
 type successorGateHub struct {
-	*fakeHub
+	Hub
 	arrived  chan struct{}
 	gate     chan struct{}
 	mu       sync.Mutex
@@ -2702,7 +2702,7 @@ func (h *successorGateHub) DeviceCall(ctx context.Context, p DeviceCall) (json.R
 			return nil, errors.New("the node could not start the agent")
 		}
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }
 
 // stoppedTaskOnGate is newQuietService with h as the service's hub from the start, and a task whose only agent has
@@ -2721,7 +2721,7 @@ func stoppedTaskOnGate(t *testing.T) (*Service, *successorGateHub, Todo) {
 	// No fake model server: its listener would never count as durably blocked in the test's bubble, and nothing here
 	// asks a model.
 	f.ownModels = true
-	h := &successorGateHub{fakeHub: f, arrived: make(chan struct{}, 4), gate: make(chan struct{})}
+	h := &successorGateHub{Hub: f, arrived: make(chan struct{}, 4), gate: make(chan struct{})}
 	s := withSettings(t, f, New(Options{Hub: h, Logf: testLogf(t)}))
 	t.Cleanup(s.stopQuietTimers)
 	shortSupervise(t, s)
