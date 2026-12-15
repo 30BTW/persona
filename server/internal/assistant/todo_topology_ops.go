@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -44,29 +45,9 @@ type todoSplitRequest struct {
 	Children []todoSplitChildInput `json:"children"`
 }
 
-type todoSplitChildResult struct {
-	ID    string   `json:"id"`
-	Title string   `json:"title"`
-	After []string `json:"after,omitempty"`
-}
-
-type todoSplitResponse struct {
-	SourceID      string                 `json:"source_id"`
-	Children      []todoSplitChildResult `json:"children"`
-	MovedBlockers int                    `json:"moved_blockers"`
-}
-
 type todoMergeRequest struct {
 	SourceID             string `json:"source_id"`
 	ForceWithActiveAgent bool   `json:"force_with_active_agent,omitempty"`
-}
-
-type todoMergeResponse struct {
-	TargetID            string   `json:"target_id"`
-	SourceID            string   `json:"source_id"`
-	ReparentedChildren  []string `json:"reparented_children"`
-	TransferredBlockers int      `json:"transferred_blockers"`
-	TransferredLinks    int      `json:"transferred_links"`
 }
 
 // todoTopologyOpsRoutes registers atomic split and merge endpoints strictly gated under todos_v2=true (#16433).
@@ -140,22 +121,17 @@ func normalizeTopologyPriority(raw string) (string, error) {
 	}
 }
 
-// splitTodo serves the compatibility entry points.
-func (s *Service) splitTodo(ctx context.Context, sourceID string, in todoSplitRequest) (todoSplitResponse, error) {
-	return s.splitTodoTopology(ctx, sourceID, in)
-}
-
-// splitTodoTopology creates children, their dependencies, copied links and the source's audit in one write.
-func (s *Service) splitTodoTopology(ctx context.Context, sourceID string, in todoSplitRequest) (todoSplitResponse, error) {
+// splitTodo creates children, their dependencies, copied links and the source's audit in one write.
+func (s *Service) splitTodo(ctx context.Context, sourceID string, in todoSplitRequest) (assistantwire.WorkspaceSplitResult, error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return todoSplitResponse{}, errTodosUnavailable
+		return assistantwire.WorkspaceSplitResult{}, errTodosUnavailable
 	}
 	sourceID = strings.TrimSpace(sourceID)
 	if sourceID == "" {
-		return todoSplitResponse{}, topologyBadRequestError{err: errors.New("source todo id is required")}
+		return assistantwire.WorkspaceSplitResult{}, topologyBadRequestError{err: errors.New("source todo id is required")}
 	}
 	if len(in.Children) == 0 || len(in.Children) > maxTodoSplitChildren {
-		return todoSplitResponse{}, topologyBadRequestError{
+		return assistantwire.WorkspaceSplitResult{}, topologyBadRequestError{
 			err: fmt.Errorf("children must contain between 1 and %d items", maxTodoSplitChildren),
 		}
 	}
@@ -165,7 +141,7 @@ func (s *Service) splitTodoTopology(ctx context.Context, sourceID string, in tod
 	}
 	order, err := topology.OrderChildren(after)
 	if err != nil {
-		return todoSplitResponse{}, topologyBadRequestError{err}
+		return assistantwire.WorkspaceSplitResult{}, topologyBadRequestError{err}
 	}
 
 	children := slices.Clone(in.Children)
@@ -174,12 +150,12 @@ func (s *Service) splitTodoTopology(ctx context.Context, sourceID string, in tod
 	for i, c := range children {
 		c.Title = strings.TrimSpace(c.Title)
 		if c.Title == "" {
-			return todoSplitResponse{}, topologyBadRequestError{err: fmt.Errorf("child %d: title is required", i)}
+			return assistantwire.WorkspaceSplitResult{}, topologyBadRequestError{err: fmt.Errorf("child %d: title is required", i)}
 		}
 		c.Notes = strings.TrimSpace(c.Notes)
 		c.Priority, err = normalizeTopologyPriority(c.Priority)
 		if err != nil {
-			return todoSplitResponse{}, topologyBadRequestError{err: fmt.Errorf("child %d: %w", i, err)}
+			return assistantwire.WorkspaceSplitResult{}, topologyBadRequestError{err: fmt.Errorf("child %d: %w", i, err)}
 		}
 		c.After = cleanIDs(c.After)
 		c.AfterIndices = uniqueSplitIndices(c.AfterIndices)
@@ -187,7 +163,7 @@ func (s *Service) splitTodoTopology(ctx context.Context, sourceID string, in tod
 		slices.Sort(c.MoveBlockerIDs)
 		for _, bid := range c.MoveBlockerIDs {
 			if prev, dup := blockerMoves[bid]; dup {
-				return todoSplitResponse{}, topologyBadRequestError{
+				return assistantwire.WorkspaceSplitResult{}, topologyBadRequestError{
 					err: fmt.Errorf("blocker %q cannot be moved to both child %d and child %d", bid, prev, i),
 				}
 			}
@@ -198,10 +174,14 @@ func (s *Service) splitTodoTopology(ctx context.Context, sourceID string, in tod
 	}
 	childIDs, err := splitChildIDs(sourceID, children)
 	if err != nil {
-		return todoSplitResponse{}, err
+		return assistantwire.WorkspaceSplitResult{}, err
 	}
 
-	result := todoSplitResponse{SourceID: sourceID, Children: make([]todoSplitChildResult, len(children)), MovedBlockers: len(blockerMoves)}
+	result := assistantwire.WorkspaceSplitResult{
+		SourceID:      assistantwire.TaskID(sourceID),
+		Children:      make([]assistantwire.WorkspaceSplitChildResult, len(children)),
+		MovedBlockers: len(blockerMoves),
+	}
 	_, err = s.writeTodoTopology(ctx, nil, func(w *todoTopologyWrite) error {
 		source, ok := s.todoNow(sourceID)
 		if !ok {
@@ -213,7 +193,7 @@ func (s *Service) splitTodoTopology(ctx context.Context, sourceID string, in tod
 				if cur.PartOf != sourceID || cur.SplitFrom != "" && cur.SplitFrom != sourceID {
 					return topology.NewConflict(i18n.Err("assistant-todos.split_children_changed"))
 				}
-				result.Children[i] = todoSplitChildResult{ID: cur.ID, Title: cur.Title, After: cur.After}
+				result.Children[i] = splitChildResult(cur.ID, cur.Title, cur.After)
 				found++
 			}
 		}
@@ -284,14 +264,20 @@ func (s *Service) splitTodoTopology(ctx context.Context, sourceID string, in tod
 		}
 		for _, row := range w.created {
 			i := slices.Index(childIDs, row.ID)
-			result.Children[i] = todoSplitChildResult{ID: row.ID, Title: row.Title, After: row.After}
+			result.Children[i] = splitChildResult(row.ID, row.Title, row.After)
 		}
 		return nil
 	})
 	if err != nil {
-		return todoSplitResponse{}, err
+		return assistantwire.WorkspaceSplitResult{}, err
 	}
 	return result, nil
+}
+
+func splitChildResult(id, title string, after []string) assistantwire.WorkspaceSplitChildResult {
+	return assistantwire.WorkspaceSplitChildResult{
+		ID: assistantwire.TaskID(id), Title: assistantwire.TaskTitle(title), After: workspaceIDs[assistantwire.TaskID](after),
+	}
 }
 
 func uniqueSplitIndices(indices []int) []int {
@@ -348,26 +334,22 @@ func splitSourceBlockers(ctx context.Context, st topology.Edges, sourceID string
 	return byID, nil
 }
 
-// mergeTodos serves the compatibility entry points.
-func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeRequest) (todoMergeResponse, error) {
-	return s.mergeTodoTopology(ctx, targetID, in)
-}
-
-// mergeTodoTopology transfers the source's links, blockers, active decisions and children before closing it.
-func (s *Service) mergeTodoTopology(ctx context.Context, targetID string, in todoMergeRequest) (todoMergeResponse, error) {
+// mergeTodos transfers the source's links, blockers, active decisions and children before closing it.
+func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeRequest) (assistantwire.WorkspaceMergeResult, error) {
+	empty := assistantwire.WorkspaceMergeResult{ReparentedChildren: []assistantwire.TaskID{}}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return todoMergeResponse{}, errTodosUnavailable
+		return empty, errTodosUnavailable
 	}
 	targetID = strings.TrimSpace(targetID)
 	sourceID := strings.TrimSpace(in.SourceID)
 	if targetID == "" {
-		return todoMergeResponse{}, topologyBadRequestError{err: errors.New("target todo id is required")}
+		return empty, topologyBadRequestError{err: errors.New("target todo id is required")}
 	}
 	if sourceID == "" {
-		return todoMergeResponse{}, topologyBadRequestError{err: errors.New("source_id is required")}
+		return empty, topologyBadRequestError{err: errors.New("source_id is required")}
 	}
 	if sourceID == targetID {
-		return todoMergeResponse{}, topologyBadRequestError{err: errors.New("source_id and target_id must differ")}
+		return empty, topologyBadRequestError{err: errors.New("source_id and target_id must differ")}
 	}
 
 	s.loadSeen(ctx)
@@ -380,7 +362,8 @@ func (s *Service) mergeTodoTopology(ctx context.Context, targetID string, in tod
 	}
 	var source, target Todo
 	var replay bool
-	result := todoMergeResponse{TargetID: targetID, SourceID: sourceID, ReparentedChildren: []string{}}
+	result := empty
+	result.TargetID, result.SourceID = assistantwire.TaskID(targetID), assistantwire.TaskID(sourceID)
 	prepare := func() error {
 		var ok bool
 		source, ok = s.todoNow(sourceID)
@@ -423,7 +406,7 @@ func (s *Service) mergeTodoTopology(ctx context.Context, targetID string, in tod
 			return topology.NewConflict(fmt.Errorf("cannot merge %q into its descendant %q", sourceID, targetID))
 		}
 		children := hierarchy.Children(sourceID)
-		result.ReparentedChildren = append(result.ReparentedChildren, children...)
+		result.ReparentedChildren = workspaceIDs[assistantwire.TaskID](children)
 		incoming, err := w.incoming(ctx, sourceID)
 		if err != nil {
 			return err
@@ -475,7 +458,7 @@ func (s *Service) mergeTodoTopology(ctx context.Context, targetID string, in tod
 		return s.taskCloseSnapshotError(source, time.Now())
 	})
 	if err != nil {
-		return todoMergeResponse{}, err
+		return empty, err
 	}
 	if !replay {
 		s.todoPushOver(sourceID)

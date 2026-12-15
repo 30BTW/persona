@@ -195,12 +195,12 @@ func TestTodoTopologyPostgresSplitRollbackAndRetry(t *testing.T) {
 		t.Fatalf("split changed source notes: parent=%+v", parent)
 	}
 	for _, child := range first.Children {
-		row := mustTodoRow(t, ctx, st.DB, child.ID)
+		row := mustTodoRow(t, ctx, st.DB, child.ID.String())
 		if row.SplitFrom != source.ID || row.PartOf != source.ID {
 			t.Fatalf("split child lost its provenance: %+v", row)
 		}
 	}
-	links, err := st.TodoRepositories(ctx, first.Children[0].ID)
+	links, err := st.TodoRepositories(ctx, first.Children[0].ID.String())
 	if err != nil || len(links.Repositories) != 1 || len(links.Repositories[0].Links) != 1 ||
 		links.Repositories[0].Links[0].Role != repository.LinkRoleReference {
 		t.Fatalf("split did not copy a reference link: %+v, %v", links, err)
@@ -297,7 +297,7 @@ func TestTodoTopologyPostgresMergeRollbackAndRetry(t *testing.T) {
 
 	allowWrite()
 	first, err := e.s.mergeTodos(ctx, target.ID, in)
-	if err != nil || !slices.Equal(first.ReparentedChildren, []string{child.ID}) || first.TransferredLinks != 1 || first.TransferredBlockers != 1 {
+	if err != nil || !slices.Equal(first.ReparentedChildren, []assistantwire.TaskID{assistantwire.TaskID(child.ID)}) || first.TransferredLinks != 1 || first.TransferredBlockers != 1 {
 		t.Fatalf("merge retry failed: %+v, %v", first, err)
 	}
 	reloaded := newServiceOn(t, e.f, st)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -171,11 +172,11 @@ func TestTodosV2TopologySplit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("splitTodo: %v", err)
 		}
-		if res.SourceID != src.ID || len(res.Children) != 2 || res.MovedBlockers != 1 {
+		if res.SourceID.String() != src.ID || len(res.Children) != 2 || res.MovedBlockers != 1 {
 			t.Fatalf("unexpected split response: %+v", res)
 		}
 
-		c0, ok := s.todoNow(res.Children[0].ID)
+		c0, ok := s.todoNow(res.Children[0].ID.String())
 		if !ok {
 			t.Fatalf("child 0 missing")
 		}
@@ -183,7 +184,7 @@ func TestTodosV2TopologySplit(t *testing.T) {
 			t.Fatalf("child 0 metadata mismatch: %+v", c0)
 		}
 
-		c1, ok := s.todoNow(res.Children[1].ID)
+		c1, ok := s.todoNow(res.Children[1].ID.String())
 		if !ok {
 			t.Fatalf("child 1 missing")
 		}
@@ -279,10 +280,10 @@ func TestTodosV2TopologyMerge(t *testing.T) {
 		if err != nil {
 			t.Fatalf("mergeTodos: %v", err)
 		}
-		if res.TargetID != target.ID || res.SourceID != source.ID {
+		if res.TargetID.String() != target.ID || res.SourceID.String() != source.ID {
 			t.Fatalf("unexpected ids in merge response: %+v", res)
 		}
-		if !slices.Equal(res.ReparentedChildren, []string{child.ID}) {
+		if !slices.Equal(res.ReparentedChildren, []assistantwire.TaskID{assistantwire.TaskID(child.ID)}) {
 			t.Fatalf("expected reparented [%s], got %v", child.ID, res.ReparentedChildren)
 		}
 		if res.TransferredLinks != 1 {
@@ -433,18 +434,18 @@ func TestTodosV2TopologyHTTPAndToolDispatch(t *testing.T) {
 		if err != nil {
 			t.Fatalf("todo_split tool: %v", err)
 		}
-		var splitRes todoSplitResponse
-		if err := json.Unmarshal([]byte(outSplit), &splitRes); err != nil || len(splitRes.Children) != 1 {
-			t.Fatalf("unexpected todo_split output: %s (err=%v)", outSplit, err)
+		splitRes := pureCoreJSON[assistantwire.WorkspaceSplitResult](t, []byte(outSplit))
+		if splitRes.SourceID.String() != src.ID || len(splitRes.Children) != 1 || splitRes.Children[0].Title != "Sub 1" {
+			t.Fatalf("unexpected todo_split output: %s", outSplit)
 		}
 
 		outMerge, err := s.runTool(ctx, "m1", "conv1", "todo_merge", mergeArgs)
 		if err != nil {
 			t.Fatalf("todo_merge tool: %v", err)
 		}
-		var mergeRes todoMergeResponse
-		if err := json.Unmarshal([]byte(outMerge), &mergeRes); err != nil || len(mergeRes.ReparentedChildren) != 1 {
-			t.Fatalf("unexpected todo_merge output: %s (err=%v)", outMerge, err)
+		mergeRes := pureCoreJSON[assistantwire.WorkspaceMergeResult](t, []byte(outMerge))
+		if mergeRes.TargetID.String() != tgt.ID || mergeRes.SourceID != splitRes.SourceID || !slices.Equal(mergeRes.ReparentedChildren, []assistantwire.TaskID{splitRes.Children[0].ID}) {
+			t.Fatalf("unexpected todo_merge output: %s", outMerge)
 		}
 	})
 }

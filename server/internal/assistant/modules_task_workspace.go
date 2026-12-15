@@ -3,15 +3,14 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type workspaceRead struct {
@@ -45,7 +44,7 @@ func (port briefTodoPort) readWorkspaceRows(ctx context.Context) (workspaceRead,
 }
 
 func applyWorkspaceTerminalSection(row *listedTodo, phase assistantwire.CoreTaskPhase) {
-	if terminal := assistantwire.TodoBoardSectionKey(phase); isBoardClosedSection(terminal) {
+	if terminal := assistantwire.TodoBoardSectionKey(phase); workspace.ClosedSection(terminal) {
 		// Keep the v2 sort order for rows already in the correct terminal bucket.
 		if section, _ := classifyBoardSection(*row); section != terminal {
 			row.stateSection = string(terminal)
@@ -67,7 +66,16 @@ func (port briefTodoPort) WorkspaceBoard(ctx context.Context, query modapi.Works
 		}
 		if query.StaleAfter != 0 {
 			section, _ := classifyBoardSection(row)
-			if !isBoardOpenSection(section) || !workspaceBoardProgressAt(row.Todo, read.facts[i].Sessions).Before(read.now.Add(-query.StaleAfter)) {
+			if !workspace.OpenSection(section) {
+				continue
+			}
+			var reported time.Time
+			if sv := row.Supervision; sv != nil && sv.Progress != nil &&
+				cmp.Or(strings.TrimSpace(sv.Progress.Line), strings.TrimSpace(sv.Progress.Text)) != "" {
+				reported = sv.Progress.At
+			}
+			hasResponsibleNotes := row.Responsible != nil && strings.TrimSpace(row.Notes) != ""
+			if !taskapp.WorkspaceBoardProgressAt(&read.facts[i], reported, hasResponsibleNotes).Before(read.now.Add(-query.StaleAfter)) {
 				continue
 			}
 		}
@@ -90,7 +98,7 @@ func (port briefTodoPort) WorkspaceHistory(ctx context.Context, query modapi.Wor
 	page, more := taskapp.PageWorkspaceHistory(query, func(yield func(modapi.WorkspaceHistoryItem, []repository.TaskRepository) bool) {
 		for i, row := range read.rows {
 			section, _ := classifyBoardSection(row)
-			if !read.tasks[i].listed || !isBoardClosedSection(section) {
+			if !read.tasks[i].listed || !workspace.ClosedSection(section) {
 				continue
 			}
 			if !yield(modapi.WorkspaceHistoryItem{
@@ -103,17 +111,4 @@ func (port briefTodoPort) WorkspaceHistory(ctx context.Context, query modapi.Wor
 		}
 	})
 	return page, more, nil
-}
-
-func workspaceBoardProgressAt(task Todo, sessions []proto.Session) time.Time {
-	var last time.Time
-	if sv := task.Supervision; sv != nil && sv.Progress != nil &&
-		cmp.Or(strings.TrimSpace(sv.Progress.Line), strings.TrimSpace(sv.Progress.Text)) != "" {
-		last = sv.Progress.At
-	}
-	return taskapp.WorkspaceBoardProgressAt(todoRowOf(task), last, sessions, func(session proto.Session) bool {
-		return slices.ContainsFunc(task.Agents, func(agent TodoAgent) bool {
-			return agent.MachineID == session.MachineID && agent.SessionID == session.SessionID && agent.ReleasedAt == nil
-		})
-	})
 }

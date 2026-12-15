@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -262,18 +263,6 @@ func (s *Service) retitleTodo(ctx context.Context, id, from, to string) (Todo, b
 	return t, ok, nil
 }
 
-// TodoRetitle is one todo POST /api/v1/todos/retitle renamed (or would rename).
-type TodoRetitle struct {
-	ID       string `json:"id"`
-	OldTitle string `json:"old_title"`
-	NewTitle string `json:"new_title"`
-}
-
-type todoRetitleResponse struct {
-	DryRun bool          `json:"dry_run"`
-	Todos  []TodoRetitle `json:"todos"`
-}
-
 // retitleable: a todo's title is still the one a task gave it before #2775, its prompt's first line cut: longer
 // than max characters and how its notes (the prompt) start. A todo keeps no record of who titled it, so a title that only
 // looks like a prompt ("[urgent] fix login", "11/05 feedback: fix login", in Chinese) is taken as the user's and left.
@@ -304,9 +293,9 @@ func (s *Service) todoRetitleRoute() {
 	})
 }
 
-func (s *Service) retitleTodos(ctx context.Context, dryRun bool) (todoRetitleResponse, error) {
+func (s *Service) retitleTodos(ctx context.Context, dryRun bool) (assistantwire.WorkspaceRetitleResult, error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return todoRetitleResponse{}, errTodosUnavailable
+		return assistantwire.WorkspaceRetitleResult{}, errTodosUnavailable
 	}
 	max := todoTitleMax(s.hello(ctx).Locale)
 	var todo []Todo
@@ -334,7 +323,7 @@ func (s *Service) retitleTodos(ctx context.Context, dryRun bool) (todoRetitleRes
 	}
 	wg.Wait()
 
-	out := todoRetitleResponse{DryRun: dryRun, Todos: make([]TodoRetitle, 0, len(todo))}
+	out := assistantwire.WorkspaceRetitleResult{DryRun: dryRun, Todos: make([]assistantwire.WorkspaceRetitledTask, 0, len(todo))}
 	for i, t := range todo {
 		if names[i] == "" || names[i] == t.Title {
 			continue
@@ -342,13 +331,15 @@ func (s *Service) retitleTodos(ctx context.Context, dryRun bool) (todoRetitleRes
 		if !dryRun {
 			_, ok, err := s.retitleTodo(ctx, t.ID, t.Title, names[i])
 			if err != nil {
-				return todoRetitleResponse{}, err
+				return assistantwire.WorkspaceRetitleResult{}, err
 			}
 			if !ok { // renamed or deleted meanwhile
 				continue
 			}
 		}
-		out.Todos = append(out.Todos, TodoRetitle{ID: t.ID, OldTitle: t.Title, NewTitle: names[i]})
+		out.Todos = append(out.Todos, assistantwire.WorkspaceRetitledTask{
+			ID: assistantwire.TaskID(t.ID), OldTitle: assistantwire.TaskTitle(t.Title), NewTitle: assistantwire.TaskTitle(names[i]),
+		})
 	}
 	return out, nil
 }
