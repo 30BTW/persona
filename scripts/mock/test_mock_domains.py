@@ -31,6 +31,7 @@ from urllib.request import ProxyHandler, Request as HTTPRequest, build_opener
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mock_domains  # noqa: E402
+import mock_process  # noqa: E402
 
 LOOPBACK = "127.0.0.1"
 OPENER = build_opener(ProxyHandler({}))  # loopback, never through a proxy in the shell's environment
@@ -802,12 +803,7 @@ class EndToEndTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.process.terminate()
-        try:
-            cls.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            cls.process.kill()
-            cls.process.wait(timeout=5)
+        mock_process.stop(cls.process)
         cls.log.close()
         cls.tmp.cleanup()
         deadline = time.monotonic() + 5

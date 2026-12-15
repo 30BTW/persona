@@ -27,6 +27,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:  # python3 -I leaves the script's folder out
+    sys.path.insert(0, HERE)
+import mock_process  # noqa: E402
 
 # The data sets the UI tests and the screenshot scripts already use (tools: ui-regress, idrun), by name.
 SCENARIOS = {
@@ -76,12 +79,7 @@ class Hub:
 
     def stop(self):
         if self.child and self.child.poll() is None:
-            self.child.terminate()
-            try:
-                self.child.wait(5)
-            except subprocess.TimeoutExpired:
-                self.child.kill()
-                self.child.wait()
+            mock_process.stop(self.child)
         self.child = None
 
     def answers(self):

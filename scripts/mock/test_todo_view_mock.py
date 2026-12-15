@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
+import mock_process
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -76,12 +77,7 @@ class Hub:
         return self.log.read().decode(errors="replace")[-2000:]
 
     def stop(self):
-        self.process.terminate()
-        try:
-            self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait(timeout=5)
+        mock_process.stop(self.process)
         self.log.close()
 
     def call(self, path, method="GET", body=None, headers=None):

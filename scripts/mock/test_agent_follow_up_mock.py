@@ -10,6 +10,7 @@ import time
 import unittest
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+import mock_process
 
 FIELDS = ("start_requested_tasks", "task_workspace_preference", "main_supervises_own_tasks", "agent_tasks", "close_ended_terminals", "idle_close_hours",
           "archive_closed_days", "agent_auto_naming", "agent_auto_naming_max", "agent_auto_naming_interval_hours")
@@ -35,12 +36,7 @@ def start(env):
 
 
 def stop(process, log):
-    process.terminate()
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait(timeout=5)
+    mock_process.stop(process)
     log.close()
 
 

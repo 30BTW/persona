@@ -15,6 +15,7 @@ import time
 import unittest
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+import mock_process
 
 HERE = Path(__file__).resolve().parent
 LINK_CASES = HERE.parent.parent / "spec" / "fixtures" / "provider-import-link" / "cases.json"
@@ -45,12 +46,7 @@ class Hub:
         raise RuntimeError("mock hub startup timed out")
 
     def stop(self):
-        self.process.terminate()
-        try:
-            self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait(timeout=5)
+        mock_process.stop(self.process)
         self.log.close()
 
     def call(self, method, path, body=None):

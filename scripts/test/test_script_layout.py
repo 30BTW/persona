@@ -15,6 +15,8 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS / "mock"))
+import mock_process  # noqa: E402
 ALIASES = {
     "sim.sh": "app/sim.sh", "android.sh": "app/android.sh", "ui-test.sh": "app/ui-test.sh",
     "deploy.sh": "deploy/deploy.sh", "publish.sh": "release/publish.sh",
@@ -184,13 +186,17 @@ class ScriptLayoutTests(unittest.TestCase):
                     with urlopen(f"http://127.0.0.1:{control}/scenario?name=offline", timeout=10) as response:
                         self.assertEqual(json.load(response)["scenario"], "offline")
                 finally:
-                    # Kill only this isolated process group, including a child that may still be starting.
-                    import signal
-                    try:
-                        os.killpg(child.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
-                    child.wait(timeout=10)
+                    # Kill only this isolated process group (on Windows, which has no killpg, its process tree),
+                    # including a child that may still be starting.
+                    if mock_process.WINDOWS:
+                        mock_process.stop(child, timeout=10)
+                    else:
+                        import signal
+                        try:
+                            os.killpg(child.pid, signal.SIGTERM)
+                        except ProcessLookupError:
+                            pass
+                        child.wait(timeout=10)
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 import uuid
+import mock_process
 
 MOCK = Path(__file__).with_name("mock_hub.py")
 LOOPBACK = "127.0.0.1"
@@ -80,12 +81,7 @@ class Mock:
         return self.log.read().decode(errors="replace")[-2000:]
 
     def stop(self):
-        self.process.terminate()
-        try:
-            self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait(timeout=5)
+        mock_process.stop(self.process)
         self.log.close()
         deadline = time.monotonic() + 5
         while listening(self.port) and time.monotonic() < deadline:

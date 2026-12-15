@@ -11,6 +11,7 @@ import time
 import unittest
 from urllib.error import URLError
 from urllib.request import Request, urlopen
+import mock_process
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE.parent.parent / "spec" / "fixtures" / "chat-search" / "cases.json"
@@ -111,12 +112,7 @@ class AssistantSearchMockTests(unittest.TestCase):
 
     @classmethod
     def stop(cls):
-        cls.process.terminate()
-        try:
-            cls.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            cls.process.kill()
-            cls.process.wait(timeout=5)
+        mock_process.stop(cls.process)
         cls.log.close()
 
     def get(self, path):

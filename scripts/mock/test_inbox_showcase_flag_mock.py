@@ -14,6 +14,7 @@ import time
 import unittest
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+import mock_process
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -55,12 +56,7 @@ class Hub:
 
     def stop(self):
         if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=5)
+            mock_process.stop(self.process)
         self.log.close()
         self.home.cleanup()
 
