@@ -1,6 +1,7 @@
 package archguard
 
 import (
+	"bytes"
 	"encoding/json"
 	"go/build"
 	"go/parser"
@@ -33,12 +34,13 @@ const (
 
 // goFile is one .go file's package (its directory under the server module), whether it is a test, and its imports.
 type goFile struct {
-	pkg, name string
-	test      bool
-	imports   []string
+	pkg, name       string
+	test            bool
+	imports         []string
+	mentionsBuiltin bool // A registry method can be called without importing its package.
 }
 
-// serverGoFiles are the server module's files as scanGoFiles reads them. Five guards read the whole module, which does
+// serverGoFiles are the server module's files as scanGoFiles reads them. Several guards read the whole module, which does
 // not change while they run, so it is read once per test binary and every guard gets that one list (none changes it).
 func serverGoFiles(t *testing.T) []goFile {
 	t.Helper()
@@ -81,12 +83,17 @@ func readGoFiles(root string) ([]goFile, error) {
 		if !strings.HasSuffix(name, ".go") {
 			return nil
 		}
-		f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		f, err := parser.ParseFile(fset, path, src, parser.ImportsOnly)
 		if err != nil {
 			return err
 		}
 		dir, _ := filepath.Rel(root, filepath.Dir(path))
 		g := goFile{pkg: filepath.ToSlash(dir), name: name, test: strings.HasSuffix(name, "_test.go")}
+		g.mentionsBuiltin = bytes.Contains(src, []byte("Builtin"))
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
 			g.imports = append(g.imports, p)

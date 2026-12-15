@@ -1,0 +1,14 @@
+# One RegisterStandard ID per server/extensions/<id>/manifest.json.
+# Additions require a documented reason to bundle, Core review and maintainer
+# approval under docs/extensions/extensions.md "Extension admission".
+briefing
+cache-monitor
+github
+imessage
+knowledge-history
+mail
+openai-speech
+second-opinion
+volc
+web-publishing
+weekly-review
