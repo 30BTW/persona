@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -383,10 +384,99 @@ func (n *Node) agyHookKind(req sockRequest) map[string]any {
 		}
 		n.mu.Lock()
 	}
+	prevAtProbe := n.agyReports[req.Pane].conversation
+	boundAtProbe := n.agyBound[req.Pane].conversation
+	n.mu.Unlock()
+
+	dir := n.agyRootKnownFor(identity.Conversation)
+	kind, _ := probeAgyConversationWithSender(dir, identity.Conversation)
+	isSubagent := kind == agyTranscriptSubagent
+	var subagentParent string
+	if isSubagent {
+		subagentParent = resolveAgySubagentParent(dir, identity.Conversation)
+	} else if kind != agyTranscriptNormal {
+		if owner := cmp.Or(boundAtProbe, prevAtProbe); owner != "" && owner != identity.Conversation {
+			if n.agyParentSubagents(n.agyRootKnownFor(owner), owner).children[strings.ToLower(identity.Conversation)] {
+				isSubagent = true
+				subagentParent = owner
+			}
+		}
+	}
+	prevIsSubagent := false
+	if isSubagent && prevAtProbe != "" && prevAtProbe != identity.Conversation && prevAtProbe != subagentParent {
+		prevKind, _ := probeAgyConversationWithSender(n.agyRootKnownFor(prevAtProbe), prevAtProbe)
+		prevIsSubagent = prevKind == agyTranscriptSubagent
+	}
+
+	n.mu.Lock()
+	for {
+		if n.agyIsClearedLocked(req.Pane, identity.Conversation) ||
+			(isSubagent && subagentParent != "" && n.agyIsClearedLocked(req.Pane, subagentParent)) {
+			n.mu.Unlock()
+			return map[string]any{"ok": true}
+		}
+		var unchecked map[string]bool
+		for parent := range n.agyCleared[req.Pane] {
+			if !checked[parent] {
+				if unchecked == nil {
+					unchecked = map[string]bool{}
+				}
+				unchecked[parent] = true
+			}
+		}
+		if len(unchecked) == 0 {
+			break
+		}
+		n.mu.Unlock()
+		if n.agyIsSubagentOfCleared(identity.Conversation, unchecked) {
+			return map[string]any{"ok": true}
+		}
+		if checked == nil {
+			checked = map[string]bool{}
+		}
+		for parent := range unchecked {
+			checked[parent] = true
+		}
+		n.mu.Lock()
+	}
 	if n.agyReports == nil {
 		n.agyReports = map[string]agyHookReport{}
 	}
 	prev := n.agyReports[req.Pane]
+	if isSubagent {
+		// Built-in subagents inherit the pane's environment and fire their own hooks (#32816).
+		// Keep an existing parent report untouched so subagent PostToolUse/Stop events never
+		// clobber parent lifecycle state or create herdr/hook mismatches; on a cold pane (or
+		// replacing an earlier subagent entry written before step 0 landed), seed a neutral
+		// parent observation without inheriting subagent Stop/settled/promptDigest fields.
+		if prev.conversation != "" && prev.conversation != identity.Conversation && !(prevIsSubagent && prev.conversation == prevAtProbe) {
+			n.mu.Unlock()
+			return map[string]any{"ok": true}
+		}
+		if subagentParent == "" {
+			n.mu.Unlock()
+			return map[string]any{"ok": true}
+		}
+		next := agyHookReport{
+			conversation: subagentParent,
+			event:        "PostToolUse",
+			at:           time.Now(),
+			loopbackAddr: prev.loopbackAddr,
+			pid:          prev.pid,
+		}
+		if addr := nodeclient.AgyLoopbackAddr(rep.LoopbackAddr); addr != "" {
+			next.loopbackAddr = addr
+		}
+		if rep.PID > 0 {
+			next.pid = rep.PID
+		}
+		n.agyReports[req.Pane] = next
+		n.mu.Unlock()
+		if sig, ok := n.watcherSignal(host.ParsePane(req.Pane).Kind); ok {
+			sig.poke(false)
+		}
+		return map[string]any{"ok": true}
+	}
 	next := agyHookReport{conversation: identity.Conversation, path: identity.TranscriptPath, event: identity.Event, at: time.Now(),
 		promptDigest: rep.PromptDigest}
 	if next.conversation == prev.conversation {

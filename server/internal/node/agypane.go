@@ -26,9 +26,31 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
+type agyRawReports struct {
+	herdr string
+	hook  string
+}
+
+func (r agyRawReports) single() (string, bool) {
+	if r.herdr == r.hook {
+		return r.herdr, r.herdr != ""
+	}
+	if r.herdr == "" {
+		return r.hook, true
+	}
+	if r.hook == "" {
+		return r.herdr, true
+	}
+	return "", false
+}
+
 type agyPaneBinding struct {
 	conversation string
 	verified     bool
+	// verifiedFor caches the exact (herdr, hook) reporter pair that already resolved
+	// definitively to this verified binding (e.g. herdr=subagent, hook=parent), avoiding
+	// repeated disk probes while concurrent subagents run (#32816).
+	verifiedFor agyRawReports
 }
 
 type agyTranscriptKind uint8
@@ -253,6 +275,48 @@ func (n *Node) rawAgyConversationLocked(id, pane string) string {
 		return ""
 	}
 	return conversation
+}
+
+// rawAgyReportsLocked returns the uncontested per-pane (herdr, hook) report pair for id/pane.
+// Unlike rawAgyConversationLocked, it preserves a pair where herdr and hook report different
+// UUIDs so agyConversation can reconcile parent and built-in subagent reports off-lock (#32816),
+// while still rejecting missing rows, duplicate pane entries, and cross-pane contention.
+func (n *Node) rawAgyReportsLocked(id, pane string) (agyRawReports, bool) {
+	a := n.agents[id]
+	if a.Agent != agyAgent || a.PaneID != pane || id != otherSession(a) {
+		return agyRawReports{}, false
+	}
+	rep := agyRawReports{
+		herdr: n.agyHerdrReportedLocked(a),
+		hook:  n.agyHookReportedLocked(a.PaneID),
+	}
+	if rep.herdr == "" && rep.hook == "" {
+		return agyRawReports{}, false
+	}
+	matches := 0
+	for _, agents := range n.hostAgents {
+		for _, raw := range agents {
+			if raw.PaneID == pane {
+				if raw.Agent != agyAgent ||
+					n.agyHerdrReportedLocked(raw) != rep.herdr ||
+					n.agyHookReportedLocked(raw.PaneID) != rep.hook {
+					return agyRawReports{}, false
+				}
+				matches++
+			} else {
+				if rep.herdr != "" && n.agyPaneClaimsLocked(raw, rep.herdr) {
+					return agyRawReports{}, false
+				}
+				if rep.hook != "" && rep.hook != rep.herdr && n.agyPaneClaimsLocked(raw, rep.hook) {
+					return agyRawReports{}, false
+				}
+			}
+		}
+	}
+	if matches != 1 {
+		return agyRawReports{}, false
+	}
+	return rep, true
 }
 
 func (n *Node) agyConversationClaimedElsewhereLocked(pane, conversation string) bool {
@@ -571,13 +635,98 @@ func (n *Node) classifyAgyCandidate(dir, parent, candidate string) agyCandidateD
 	}
 }
 
+type agyResolvedReport struct {
+	binding    agyPaneBinding
+	keepBound  bool
+	clearedSub bool
+	confirmed  bool
+}
+
+// agyIsChildOfParent reports whether candidate is a built-in subagent owned by parent
+// (either via its SYSTEM_MESSAGE sender chain, listed in parent's subagent invocations,
+// or a sender-less subagent transcript while parent has invoked subagents).
+func (n *Node) agyIsChildOfParent(parent, candidate string) bool {
+	if parent == "" || candidate == "" || strings.EqualFold(parent, candidate) {
+		return false
+	}
+	dir := n.agyRootFor(candidate)
+	kind, sender := probeAgyConversationWithSender(dir, candidate)
+	if kind == agyTranscriptSubagent {
+		if resolved := resolveAgySubagentParent(dir, candidate); resolved != "" {
+			return strings.EqualFold(resolved, parent)
+		}
+		if sender != "" && !strings.EqualFold(sender, parent) {
+			return false
+		}
+		return n.agyParentSubagents(n.agyRootFor(parent), parent).hasInvoke
+	}
+	if kind != agyTranscriptNormal {
+		return n.agyParentSubagents(n.agyRootFor(parent), parent).children[strings.ToLower(candidate)]
+	}
+	return false
+}
+
+func (n *Node) resolveAgyReport(raw string, bound agyPaneBinding, cleared map[string]bool) agyResolvedReport {
+	if len(cleared) > 0 && n.agyIsSubagentOfCleared(raw, cleared) {
+		return agyResolvedReport{
+			binding:    agyPaneBinding{conversation: bound.conversation, verified: bound.verified},
+			keepBound:  bound.conversation != "",
+			clearedSub: true,
+		}
+	}
+	dir := n.agyRootFor(raw)
+	if bound.conversation == "" || bound.conversation == raw {
+		switch probeAgyConversation(dir, raw) {
+		case agyTranscriptSubagent:
+			if parent := resolveAgySubagentParent(dir, raw); parent != "" {
+				return agyResolvedReport{
+					binding:   agyPaneBinding{conversation: parent, verified: true},
+					confirmed: true,
+				}
+			}
+			return agyResolvedReport{}
+		case agyTranscriptNormal:
+			return agyResolvedReport{
+				binding:   agyPaneBinding{conversation: raw, verified: true},
+				confirmed: true,
+			}
+		default:
+			return agyResolvedReport{
+				binding: agyPaneBinding{conversation: raw, verified: false},
+			}
+		}
+	}
+	switch n.classifyAgyCandidate(dir, bound.conversation, raw) {
+	case agyCandidateSubagent:
+		return agyResolvedReport{
+			binding:   agyPaneBinding{conversation: bound.conversation, verified: bound.verified},
+			keepBound: true,
+			confirmed: bound.verified,
+		}
+	case agyCandidatePending:
+		return agyResolvedReport{
+			binding:   agyPaneBinding{conversation: bound.conversation, verified: bound.verified},
+			keepBound: true,
+		}
+	case agyCandidateNormal:
+		return agyResolvedReport{
+			binding:   agyPaneBinding{conversation: raw, verified: true},
+			confirmed: true,
+		}
+	default: // agyCandidateUnverified
+		return agyResolvedReport{
+			binding: agyPaneBinding{conversation: raw, verified: false},
+		}
+	}
+}
+
 // agyConversation resolves the pane's active parent agy conversation while ignoring
-// built-in subagent conversation IDs reported via inherited HERDR_PANE_ID hooks (#13336).
+// built-in subagent conversation IDs reported via inherited HERDR_PANE_ID hooks (#13336, #32816).
 func (n *Node) agyConversation(id, pane string) string {
 	for range 3 {
 		n.mu.Lock()
-		raw := n.rawAgyConversationLocked(id, pane)
-		if raw == "" {
+		rep, ok := n.rawAgyReportsLocked(id, pane)
+		if !ok {
 			delete(n.agyBound, pane)
 			n.mu.Unlock()
 			return ""
@@ -587,58 +736,82 @@ func (n *Node) agyConversation(id, pane string) string {
 			bound = agyPaneBinding{}
 			delete(n.agyBound, pane)
 		}
-		if bound.conversation == raw && bound.verified {
-			n.mu.Unlock()
-			return raw
+		if bound.verified && bound.conversation != "" && !n.agyIsClearedLocked(pane, bound.conversation) {
+			if single, isSingle := rep.single(); isSingle && bound.conversation == single {
+				n.mu.Unlock()
+				return single
+			}
+			if bound.verifiedFor == rep && rep != (agyRawReports{}) {
+				n.mu.Unlock()
+				return bound.conversation
+			}
 		}
 		cleared := n.agyClearedCopyLocked(pane)
 		n.mu.Unlock()
 
-		dir := n.agyRootFor(raw)
 		var next agyPaneBinding
 		var result string
 		var keepBound bool
+		var confirmed bool
 
-		if len(cleared) > 0 && n.agyIsSubagentOfCleared(raw, cleared) {
-			if bound.conversation != "" {
-				keepBound = true
-				next = bound
-				result = bound.conversation
-			}
-		} else if bound.conversation == "" || bound.conversation == raw {
-			switch probeAgyConversation(dir, raw) {
-			case agyTranscriptSubagent:
-				if parent := resolveAgySubagentParent(dir, raw); parent != "" {
-					next = agyPaneBinding{conversation: parent, verified: true}
-					result = parent
-				} else {
-					next = agyPaneBinding{}
-					result = ""
-				}
-			case agyTranscriptNormal:
-				next = agyPaneBinding{conversation: raw, verified: true}
-				result = raw
-			default:
-				next = agyPaneBinding{conversation: raw, verified: false}
-				result = raw
-			}
+		if single, isSingle := rep.single(); isSingle {
+			res := n.resolveAgyReport(single, bound, cleared)
+			next = res.binding
+			keepBound = res.keepBound
+			confirmed = res.confirmed
+			result = next.conversation
 		} else {
-			switch n.classifyAgyCandidate(dir, bound.conversation, raw) {
-			case agyCandidateSubagent, agyCandidatePending:
-				keepBound = true
-				next = bound
-				result = bound.conversation
-			case agyCandidateNormal:
-				next = agyPaneBinding{conversation: raw, verified: true}
-				result = raw
-			case agyCandidateUnverified:
-				next = agyPaneBinding{conversation: raw, verified: false}
-				result = raw
+			herdrRes := n.resolveAgyReport(rep.herdr, bound, cleared)
+			hookRes := n.resolveAgyReport(rep.hook, bound, cleared)
+			switch {
+			case herdrRes.clearedSub && hookRes.clearedSub:
+				if bound.conversation != "" {
+					next = agyPaneBinding{conversation: bound.conversation, verified: bound.verified}
+					keepBound = true
+					result = bound.conversation
+				}
+			case herdrRes.clearedSub:
+				next = hookRes.binding
+				keepBound = hookRes.keepBound
+				result = next.conversation
+			case hookRes.clearedSub:
+				next = herdrRes.binding
+				keepBound = herdrRes.keepBound
+				result = next.conversation
+			default:
+				if herdrRes.binding.conversation != "" && herdrRes.binding.verified &&
+					hookRes.binding.conversation != herdrRes.binding.conversation &&
+					n.agyIsChildOfParent(herdrRes.binding.conversation, rep.hook) {
+					hookRes = agyResolvedReport{
+						binding:   herdrRes.binding,
+						confirmed: herdrRes.confirmed,
+					}
+				} else if hookRes.binding.conversation != "" && hookRes.binding.verified &&
+					herdrRes.binding.conversation != hookRes.binding.conversation &&
+					n.agyIsChildOfParent(hookRes.binding.conversation, rep.herdr) {
+					herdrRes = agyResolvedReport{
+						binding:   hookRes.binding,
+						confirmed: hookRes.confirmed,
+					}
+				}
+				if herdrRes.binding.conversation != "" && herdrRes.binding.conversation == hookRes.binding.conversation {
+					next = agyPaneBinding{
+						conversation: herdrRes.binding.conversation,
+						verified:     herdrRes.binding.verified || hookRes.binding.verified,
+					}
+					keepBound = herdrRes.keepBound || hookRes.keepBound
+					confirmed = herdrRes.confirmed && hookRes.confirmed
+					result = next.conversation
+				}
 			}
+		}
+		if next.verified && confirmed {
+			next.verifiedFor = rep
 		}
 
 		n.mu.Lock()
-		if n.rawAgyConversationLocked(id, pane) != raw {
+		cur, curOK := n.rawAgyReportsLocked(id, pane)
+		if !curOK || cur != rep {
 			n.mu.Unlock()
 			continue
 		}
@@ -660,8 +833,7 @@ func (n *Node) agyConversation(id, pane string) string {
 				continue
 			}
 		}
-		if (keepBound || (next.conversation != "" && next.conversation != raw)) &&
-			n.agyConversationClaimedElsewhereLocked(pane, next.conversation) {
+		if next.conversation != "" && n.agyConversationClaimedElsewhereLocked(pane, next.conversation) {
 			delete(n.agyBound, pane)
 			n.mu.Unlock()
 			if keepBound {

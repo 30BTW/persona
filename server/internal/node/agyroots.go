@@ -149,8 +149,16 @@ func (n *Node) agyScanRoots() bool {
 	n.mu.Lock()
 	for _, agents := range n.hostAgents {
 		for _, a := range agents {
-			if conversation := n.agyReportedLocked(a); a.PaneID != "" && validID(conversation) {
-				reported = append(reported, paneConversation{a.PaneID, conversation})
+			if a.Agent != agyAgent || a.PaneID == "" {
+				continue
+			}
+			herdr := n.agyHerdrReportedLocked(a)
+			hook := n.agyHookReportedLocked(a.PaneID)
+			if validID(herdr) {
+				reported = append(reported, paneConversation{a.PaneID, herdr})
+			}
+			if validID(hook) && hook != herdr {
+				reported = append(reported, paneConversation{a.PaneID, hook})
 			}
 		}
 	}

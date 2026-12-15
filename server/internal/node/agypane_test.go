@@ -1799,3 +1799,128 @@ func TestAgyParentSubagentExtractionEdgeCases(t *testing.T) {
 		t.Errorf("parent conversation UUID %s from external output file path must not be added as a child subagent", parentID)
 	}
 }
+
+func TestAgySubagentHookAndHerdrDisagreementKeepsPaneBound(t *testing.T) {
+	n, f, home := herdrNode(t)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
+	const (
+		parentID    = agyTestID
+		otherParent = agyOtherTestID
+		subA        = "aaaaaaaa-5555-4444-8555-666666666661"
+		subB        = "aaaaaaaa-5555-4444-8555-666666666662"
+		subNoSender = "aaaaaaaa-5555-4444-8555-666666666663"
+		subRaceNew  = "aaaaaaaa-5555-4444-8555-666666666664"
+		clearedOld  = "aaaaaaaa-5555-4444-8555-666666666665"
+		clearedSub  = "aaaaaaaa-5555-4444-8555-666666666666"
+		freshParent = "aaaaaaaa-5555-4444-8555-666666666667"
+	)
+	root := n.agyDataRoot()
+	agyTestFile(t, root, parentID, strings.Join([]string{
+		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T14:20:00Z","content":"Main task"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T14:20:01Z","model":"gemini-test","input_tokens":5000,"output_tokens":100,"content":"Dispatching subagents.","tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"worker"}}]}`,
+		fmt.Sprintf(`{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-12-15T14:20:02Z","content":"conversationId=%s"}`, subNoSender),
+	}, "\n")+"\n")
+	agyTestFile(t, root, otherParent, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Different conversation"}`+"\n")
+	agyTestFile(t, root, subA, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", parentID))
+	agyTestFile(t, root, subB, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", parentID))
+	agyTestFile(t, root, subNoSender, `{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"Subagent without sender"}`+"\n")
+	agyTestFile(t, root, clearedOld, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Old cleared task"}`+"\n")
+	agyTestFile(t, root, clearedSub, fmt.Sprintf(`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"[Message] sender=%s"}`+"\n", clearedOld))
+	agyTestFile(t, root, freshParent, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Fresh task after clear"}`+"\n")
+
+	// Start bound with both herdr and hook reporting parentID, and open a live watch.
+	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, parentID))
+	n.hookReport(agyTestPane, "PreInvocation", parentID)
+	items, page := agyTestItems(t, n, agyTestRow, nil)
+	if len(items) == 0 || items[0].Text != "Main task" {
+		t.Fatalf("initial items = %+v", items)
+	}
+	baseHistory := page["history"].(string)
+
+	hub := withHub(t, n)
+	agyTestCall(t, n, "session.watch", agyTestRow, map[string]any{"since_seq": page["to_seq"]})
+	t.Cleanup(func() { n.unwatch(agyTestRow) })
+	n.mu.Lock()
+	w := n.watches[agyTestRow]
+	n.mu.Unlock()
+
+	// 1. herdr reports subagent A while Persona hook stays on parentID: pane stays stably bound with zero watch resets.
+	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, subA))
+	n.pollAgyPane(w)
+	if spans := hub.spans(); len(spans) != 0 {
+		t.Fatalf("herdr=subA, hook=parent triggered watch reset: %+v", spans)
+	}
+	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
+		t.Fatalf("herdr=subA, hook=parent agyConversation = %q, want %q", got, parentID)
+	}
+	if _, p := agyTestItems(t, n, agyTestRow, nil); p["history"] != baseHistory {
+		t.Fatalf("herdr=subA, hook=parent switched history to %q, want %q", p["history"], baseHistory)
+	}
+
+	// 2. herdr reports subagent A while hook holds sibling subagent B (warm AND cold bind): both resolve to parentID.
+	n.mu.Lock()
+	n.agyReports[agyTestPane] = agyHookReport{conversation: subB, event: "PostToolUse", at: time.Now()}
+	n.mu.Unlock()
+	n.pollAgyPane(w)
+	if spans := hub.spans(); len(spans) != 0 {
+		t.Fatalf("herdr=subA, hook=subB triggered watch reset: %+v", spans)
+	}
+	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
+		t.Fatalf("warm herdr=subA, hook=subB agyConversation = %q, want %q", got, parentID)
+	}
+	n.mu.Lock()
+	delete(n.agyBound, agyTestPane)
+	n.mu.Unlock()
+	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
+		t.Fatalf("cold herdr=subA, hook=subB agyConversation = %q, want %q", got, parentID)
+	}
+
+	// 3. Launch race: brand-new subagent subRaceNew has no transcript on disk yet while bound to parentID.
+	n.mu.Lock()
+	n.agyReports[agyTestPane] = agyHookReport{conversation: parentID, event: "PreInvocation", at: time.Now()}
+	n.mu.Unlock()
+	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, subRaceNew))
+	n.pollAgyPane(w)
+	if spans := hub.spans(); len(spans) != 0 {
+		t.Fatalf("launch-race herdr=subRaceNew, hook=parent triggered watch reset: %+v", spans)
+	}
+	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
+		t.Fatalf("launch-race agyConversation = %q, want %q", got, parentID)
+	}
+
+	// 4. Cold bind with sender-less subagent (herdr=subNoSender) + normal parent (hook=parentID).
+	n.mu.Lock()
+	delete(n.agyBound, agyTestPane)
+	n.mu.Unlock()
+	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, subNoSender))
+	if got := n.agyConversation(agyTestRow, agyTestPane); got != parentID {
+		t.Fatalf("cold sender-less subagent + parent hook = %q, want %q", got, parentID)
+	}
+
+	// 5. Genuine disagreement between two different normal conversations still unbinds the pane.
+	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, otherParent))
+	if got := n.agyConversation(agyTestRow, agyTestPane); got != "" {
+		t.Fatalf("genuine disagreement herdr=otherParent, hook=parentID = %q, want empty", got)
+	}
+
+	// 6. Cross-pane contention: w1:p1 reports two subagents of parentID while w1:p2 claims parentID -> refuse to steal.
+	n.mu.Lock()
+	delete(n.agyBound, agyTestPane)
+	n.agyReports[agyTestPane] = agyHookReport{conversation: subB, event: "PostToolUse", at: time.Now()}
+	n.mu.Unlock()
+	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, subA), agyTestAgent("w1:p2", home, parentID))
+	if got := n.agyConversation(agyTestRow, agyTestPane); got != "" {
+		t.Fatalf("cross-pane conflict with two subagents = %q, want empty", got)
+	}
+
+	// 7. Cleared pane: late subagent of clearedOld in herdr does not block freshParent in hook.
+	n.mu.Lock()
+	delete(n.agyBound, agyTestPane)
+	n.addAgyClearedLocked(agyTestPane, clearedOld)
+	n.agyReports[agyTestPane] = agyHookReport{conversation: freshParent, event: "PreInvocation", at: time.Now()}
+	n.mu.Unlock()
+	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, clearedSub))
+	if got := n.agyConversation(agyTestRow, agyTestPane); got != freshParent {
+		t.Fatalf("cleared subagent in herdr + freshParent in hook = %q, want %q", got, freshParent)
+	}
+}
