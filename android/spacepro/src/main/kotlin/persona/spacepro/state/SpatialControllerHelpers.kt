@@ -469,6 +469,13 @@ internal object SpatialErrorFormatting {
         if (OutboundSenderRules.isPermissionEditedTextError(failure.status, failure.code, failure.message)) {
             return "hub_err_edited_text_invalid"
         }
+        if (failure.kind == HubError.Incompatible) {
+            return when (failure.code) {
+                persona.core.contracts.api.HubCompat.CodeAppTooOld -> "hub_err_app_too_old"
+                persona.core.contracts.api.HubCompat.CodeHubTooOld -> "hub_err_hub_too_old"
+                else -> "hub_err_incompatible"
+            }
+        }
         val authOrTransportBoundary = failure.kind in setOf(
             HubError.PairingExpired, HubError.HubMismatch, HubError.CertificateMismatch,
             HubError.Incompatible, HubError.TlsRequired, HubError.LocalNetworkPermission,

@@ -23,6 +23,10 @@
     <string name="spacepro_live_badge">已连接 hub</string>
     <string name="spacepro_offline_badge">未运行</string>
     <string name="spacepro_connecting_badge">连接中</string>
+    <string name="spacepro_connection_app_too_old">需要更新应用</string>
+    <string name="spacepro_connection_hub_too_old">需要更新服务端</string>
+    <string name="spacepro_connection_app_too_old_guidance">当前 Persona 应用版本过旧，已停止自动重连。请更新 Persona 应用后再重新连接。</string>
+    <string name="spacepro_connection_hub_too_old_guidance">当前 Persona 服务端版本过旧，已停止自动重连。请更新 Persona 服务端后再重新连接。</string>
 
     <string name="spacepro_composer_placeholder">给助手发消息…</string>
     <string name="spacepro_agent_composer_placeholder">给这个 Agent 发消息…</string>

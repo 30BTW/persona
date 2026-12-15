@@ -33,6 +33,10 @@
     <string name="spacepro_live_badge">Live hub</string>
     <string name="spacepro_offline_badge">Offline</string>
     <string name="spacepro_connecting_badge">Connecting</string>
+    <string name="spacepro_connection_app_too_old">App update required</string>
+    <string name="spacepro_connection_hub_too_old">Hub update required</string>
+    <string name="spacepro_connection_app_too_old_guidance">This Persona app is too old for the hub, so automatic reconnect paused. Update the Persona app, then reconnect.</string>
+    <string name="spacepro_connection_hub_too_old_guidance">The Persona server is too old for this app, so automatic reconnect paused. Update the Persona server, then reconnect.</string>
 
     <string name="spacepro_composer_placeholder">Ask your assistant…</string>
     <string name="spacepro_agent_composer_placeholder">Send a message to this agent…</string>

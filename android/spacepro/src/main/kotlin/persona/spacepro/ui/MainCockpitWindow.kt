@@ -77,7 +77,6 @@ import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.platform.ViewPoint
 import kotlinx.coroutines.delay
 import persona.core.contracts.Machine
-import persona.core.contracts.api.ConnectionState
 import persona.spacepro.R
 import persona.spacepro.hooks.PicoOsHooks
 import persona.spacepro.pairing.QrPairingScanActivity
@@ -260,6 +259,20 @@ private fun CockpitContent(
                     notice?.let {
                         NoticeStrip(notice = it, onDismiss = controller::dismissBannerNotice)
                     }
+                }
+
+                val liveCompat = (state.workspaceMode as? WorkspaceMode.Live)
+                    ?.connectionState
+                    ?.spatialPresentation()
+                    ?.takeIf { it.isCompatibilityBlocked }
+                if (liveCompat != null &&
+                    activeSlot != MainContentSlot.Settings &&
+                    activeSlot != MainContentSlot.Agents
+                ) {
+                    SpatialConnectionWarningBanner(
+                        presentation = liveCompat,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                    )
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -798,21 +811,23 @@ private fun BrandStatusHeader(
     onCollapseSidebar: () -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
-    val (statusRes, dotColor) = when (val mode = state.workspaceMode) {
+    val (statusRes, dotColor, labelColor) = when (val mode = state.workspaceMode) {
         WorkspaceMode.Unpaired -> when {
-            state.autoPairingInProgress -> Pair(R.string.spacepro_connecting_badge, palette.accent)
-            state.localHubProbe.detected -> Pair(R.string.spacepro_local_hub_detected_title, palette.unreadDot)
-            state.localHubProbe.probing -> Pair(R.string.spacepro_connecting_badge, palette.accent)
-            else -> Pair(R.string.spacepro_offline_badge, PicoTheme.colorScheme.labelTertiary)
+            state.autoPairingInProgress -> Triple(R.string.spacepro_connecting_badge, palette.accent, PicoTheme.colorScheme.labelSecondary)
+            state.localHubProbe.detected -> Triple(R.string.spacepro_local_hub_detected_title, palette.unreadDot, palette.positiveText)
+            state.localHubProbe.probing -> Triple(R.string.spacepro_connecting_badge, palette.accent, PicoTheme.colorScheme.labelSecondary)
+            else -> Triple(R.string.spacepro_offline_badge, PicoTheme.colorScheme.labelTertiary, PicoTheme.colorScheme.labelSecondary)
         }
-        WorkspaceMode.Demo -> Pair(R.string.spacepro_demo_badge, palette.accent)
-        is WorkspaceMode.Live -> when (mode.connectionState) {
-            ConnectionState.Online -> Pair(R.string.spacepro_hub_live_connected, palette.unreadDot)
-            ConnectionState.Connecting -> Pair(R.string.spacepro_connecting_badge, palette.accent)
-            else -> Pair(R.string.spacepro_offline_badge, PicoTheme.colorScheme.labelTertiary)
+        WorkspaceMode.Demo -> Triple(R.string.spacepro_demo_badge, palette.accent, PicoTheme.colorScheme.labelSecondary)
+        is WorkspaceMode.Live -> {
+            val presentation = mode.connectionState.spatialPresentation()
+            Triple(
+                presentation.badgeRes,
+                presentation.tone.dotColor(palette, PicoTheme.colorScheme),
+                presentation.tone.labelColor(palette, PicoTheme.colorScheme),
+            )
         }
     }
-    val labelColor = if (dotColor == palette.unreadDot) palette.positiveText else PicoTheme.colorScheme.labelSecondary
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp, bottom = 2.dp),
@@ -838,6 +853,7 @@ private fun BrandStatusHeader(
                     style = spatialMetaStyle(),
                     color = labelColor,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

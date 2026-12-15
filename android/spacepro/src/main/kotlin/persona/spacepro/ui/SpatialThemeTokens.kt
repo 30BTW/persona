@@ -685,6 +685,8 @@ internal fun coreOrHubErrorRes(lower: String): Int? = when (lower) {
     "hub_err_pairing_expired" -> R.string.spacepro_err_hub_pairing_expired
     "hub_err_hub_mismatch" -> R.string.spacepro_err_hub_hub_mismatch
     "hub_err_tls_required" -> R.string.spacepro_err_hub_tls_required
+    "hub_err_app_too_old" -> R.string.spacepro_connection_app_too_old_guidance
+    "hub_err_hub_too_old" -> R.string.spacepro_connection_hub_too_old_guidance
     "hub_err_incompatible" -> R.string.spacepro_err_hub_incompatible
     "hub_err_local_network_permission" -> R.string.spacepro_err_hub_local_network_permission
     "hub_err_no_network" -> R.string.spacepro_err_hub_no_network
