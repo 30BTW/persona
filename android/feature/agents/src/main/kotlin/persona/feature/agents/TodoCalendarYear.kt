@@ -21,7 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,14 +77,47 @@ internal fun TodoCalendarYear(
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val zone = ZoneId.systemDefault()
-    val years = remember(anchor.year) { yearWindow(anchor.year, YearWindowRadius) }
-    val initialIndex = remember(years, anchor.year) { years.indexOf(anchor.year).coerceAtLeast(0) }
+    var centerYear by remember { mutableIntStateOf(anchor.year) }
+    val years = remember(centerYear) { yearWindow(centerYear, YearWindowRadius) }
+    val initialIndex = remember { years.indexOf(anchor.year).coerceAtLeast(0) }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    var lastScrolledYear by remember { mutableIntStateOf(anchor.year) }
+    var pendingYear by remember { mutableStateOf<Int?>(null) }
+    var handledRefocus by remember { mutableIntStateOf(0) }
+    var recenteredForRefocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(refocus) {
-        if (refocus > 0) {
+    LaunchedEffect(anchor.year, years) {
+        val target = pendingYear ?: anchor.year
+        if (pendingYear == null && target == lastScrolledYear) return@LaunchedEffect
+        val idx = years.indexOf(target)
+        if (idx < 0) {
+            pendingYear = target
+            centerYear = target
+        } else {
+            val recentered = pendingYear != null
+            pendingYear = null
+            lastScrolledYear = target
+            if (recentered) listState.scrollToItem(idx) else listState.animateScrollToItem(idx)
+        }
+    }
+
+    LaunchedEffect(refocus, years) {
+        if (refocus > handledRefocus) {
             val idx = years.indexOf(today.year)
-            if (idx >= 0) listState.animateScrollToItem(idx)
+            if (idx < 0) {
+                recenteredForRefocus = true
+                centerYear = today.year
+            } else {
+                handledRefocus = refocus
+                pendingYear = null
+                lastScrolledYear = today.year
+                if (recenteredForRefocus) {
+                    recenteredForRefocus = false
+                    listState.scrollToItem(idx)
+                } else {
+                    listState.animateScrollToItem(idx)
+                }
+            }
         }
     }
 

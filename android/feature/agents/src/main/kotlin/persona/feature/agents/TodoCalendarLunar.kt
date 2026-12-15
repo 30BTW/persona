@@ -56,10 +56,12 @@ internal object TodoCalendarLunar {
             get() = yearName + monthName + dayName
     }
 
-    private val cache = ConcurrentHashMap<Long, LunarParts>()
+    private data class CacheKey(val epochDay: Long, val zoneId: String)
+
+    private val cache = ConcurrentHashMap<CacheKey, LunarParts>()
 
     private fun partsOf(date: LocalDate, zone: ZoneId): LunarParts {
-        val key = date.toEpochDay()
+        val key = CacheKey(date.toEpochDay(), zone.id)
         cache[key]?.let { return it }
         val cal = ChineseCalendar()
         cal.timeZone = android.icu.util.TimeZone.getTimeZone(zone.id)

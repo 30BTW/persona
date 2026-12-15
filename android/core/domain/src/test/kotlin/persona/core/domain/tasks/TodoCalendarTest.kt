@@ -498,6 +498,27 @@ class TodoCalendarTest {
         // Small slow drag -> snaps back
         assertEquals(0, evaluateCalendarPagerSettle(-40f, -50f, width))
         assertEquals(0, evaluateCalendarPagerSettle(40f, 50f, width))
+        // Reverse flick-back cancellation: dragging one way then flicking back cancels to 0
+        assertEquals(0, evaluateCalendarPagerSettle(-30f, 800f, width))
+        assertEquals(0, evaluateCalendarPagerSettle(30f, -800f, width))
+        assertEquals(0, evaluateCalendarPagerSettle(-140f, 1200f, width))
+        assertEquals(0, evaluateCalendarPagerSettle(140f, -1200f, width))
+        // Deep drag with gentle opposing drift still finishes in original direction
+        assertEquals(1, evaluateCalendarPagerSettle(-220f, 200f, width))
+        assertEquals(-1, evaluateCalendarPagerSettle(220f, -200f, width))
+        // Strong opposite whip past projected threshold turns in the flick direction
+        assertEquals(-1, evaluateCalendarPagerSettle(-30f, 1600f, width))
+        assertEquals(1, evaluateCalendarPagerSettle(30f, -1600f, width))
+        // Exact left/right symmetry across combinations
+        for (offset in listOf(-200f, -140f, -60f, -30f, 0f, 30f, 60f, 140f, 200f)) {
+            for (vel in listOf(-1600f, -900f, -300f, 0f, 300f, 900f, 1600f)) {
+                assertEquals(
+                    "Asymmetric settle for offset=$offset vel=$vel",
+                    -evaluateCalendarPagerSettle(offset, vel, width),
+                    evaluateCalendarPagerSettle(-offset, -vel, width),
+                )
+            }
+        }
     }
 
     @Test fun simplifiedChineseLocaleDetectionForLunarLabels() {

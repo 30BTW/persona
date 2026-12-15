@@ -8,6 +8,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,6 +69,10 @@ internal fun TodoCalendarZoomContainer(
 ) {
     val reduceMotion = PersonaTheme.reduceMotion
     val motion = PersonaTheme.motion
+    LaunchedEffect(level) {
+        // Consume any one-shot hierarchical zoom once committed so subsequent non-hierarchical switches fade cleanly.
+        zoom.fade()
+    }
     AnimatedContent(
         targetState = level,
         modifier = modifier,

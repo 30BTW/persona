@@ -627,7 +627,12 @@ internal fun TodoCalendar(
                 },
                 onStep = { delta ->
                     zoom.fade()
-                    onAnchor(stepLevelAnchor(anchor, level, delta, compact = compact))
+                    val stepBase = if (level == CalendarLevel.Month) {
+                        monthInSight.atDay(anchor.dayOfMonth.coerceAtMost(monthInSight.lengthOfMonth()))
+                    } else {
+                        anchor
+                    }
+                    onAnchor(stepLevelAnchor(stepBase, level, delta, compact = compact))
                 },
             )
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -716,7 +721,9 @@ internal fun TodoCalendar(
                                         onAdd = onAdd,
                                         onMove = onMove,
                                         onReschedule = reschedule,
-                                        onHoldPage = { pageHeld = it },
+                                        onHoldPage = if (offset == 0) {
+                                            { pageHeld = it }
+                                        } else null,
                                         refocus = if (offset == 0) refocus else 0,
                                         sharedScrollMinutes = sharedScrollMinutes,
                                         isCurrentPage = offset == 0,
@@ -750,7 +757,7 @@ internal fun TodoCalendar(
                                     TodoCalendarTimeline(
                                         days = pageDays,
                                         entries = entries,
-                                        narrow = false,
+                                        narrow = pageDays.size > 1,
                                         showsDayHeader = true,
                                         today = today,
                                         now = now,
@@ -766,7 +773,9 @@ internal fun TodoCalendar(
                                         onAdd = onAdd,
                                         onMove = onMove,
                                         onReschedule = reschedule,
-                                        onHoldPage = { pageHeld = it },
+                                        onHoldPage = if (offset == 0) {
+                                            { pageHeld = it }
+                                        } else null,
                                         refocus = if (offset == 0) refocus else 0,
                                         sharedScrollMinutes = sharedScrollMinutes,
                                         isCurrentPage = offset == 0,
@@ -881,7 +890,9 @@ private fun CalendarHeader(
             )
         } else {
             val days = remember(level, anchor, firstDay) { calendarLevelDays(level, anchor, firstDay, compact = false) }
-            val title = remember(level, days, anchor, locale) { calendarLevelTitle(level, days, anchor, locale) }
+            val title = remember(level, days, anchor, monthInSight, locale) {
+                calendarLevelTitle(level, days, anchor, monthInSight, locale)
+            }
             val (previous, next) = when (level) {
                 CalendarLevel.Day -> R.string.agents_todo_calendar_previous_day to R.string.agents_todo_calendar_next_day
                 CalendarLevel.Week -> R.string.agents_todo_calendar_previous_week to R.string.agents_todo_calendar_next_week
@@ -916,7 +927,13 @@ private fun CalendarHeader(
     }
 }
 
-private fun calendarLevelTitle(level: CalendarLevel, days: List<LocalDate>, anchor: LocalDate, locale: Locale): String = when (level) {
+private fun calendarLevelTitle(
+    level: CalendarLevel,
+    days: List<LocalDate>,
+    anchor: LocalDate,
+    monthInSight: YearMonth,
+    locale: Locale,
+): String = when (level) {
     CalendarLevel.Day -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMdEEE"), locale).format(anchor)
     CalendarLevel.Week -> {
         val zone = ZoneId.systemDefault()
@@ -925,7 +942,7 @@ private fun calendarLevelTitle(level: CalendarLevel, days: List<LocalDate>, anch
             .format(DateInterval(millis(days.first()), millis(days.last())), StringBuffer(), FieldPosition(0)).toString()
     }
     CalendarLevel.Month -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale)
-        .format(YearMonth.from(anchor))
+        .format(monthInSight)
     CalendarLevel.Year -> anchor.year.toString()
 }
 
@@ -943,7 +960,7 @@ internal class EntryMoves(
     val lift: (CalendarEntry, LayoutCoordinates, Offset) -> Unit,
     val carry: (LayoutCoordinates, Offset) -> Unit,
     val drop: () -> Unit,
-    val cancel: () -> Unit,
+    val cancel: (String?) -> Unit,
 )
 
 /** The carried to-do under the finger, its chip or block lifted off the page, and above it where it would land. */
@@ -1040,15 +1057,19 @@ internal fun EntryChip(
             .then(
                 if (moves == null) Modifier
                 else Modifier.onGloballyPositioned { placed.coordinates = it }.pointerInput(entry.todoId) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
-                        },
-                        onDragEnd = { handler?.drop?.invoke() },
-                        onDragCancel = { handler?.cancel?.invoke() },
-                    )
+                    try {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
+                            },
+                            onDragEnd = { handler?.drop?.invoke() },
+                            onDragCancel = { handler?.cancel?.invoke(current.todoId) },
+                        )
+                    } finally {
+                        handler?.cancel?.invoke(current.todoId)
+                    }
                 },
             )
             .clip(RoundedCornerShape(CalendarTokens.chipRadius))

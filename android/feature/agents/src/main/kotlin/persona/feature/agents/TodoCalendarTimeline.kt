@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -293,7 +294,7 @@ internal fun TodoCalendarTimeline(
 
     val scroll = rememberScrollState()
     var allDayExpanded by remember(days.firstOrNull()) { mutableStateOf(false) }
-    var overlapSheet by remember { mutableStateOf<Pair<LocalDate, List<CalendarEntry>>?>(null) }
+    var overlapSheet by remember { mutableStateOf<Pair<LocalDate, Set<String>>?>(null) }
 
     val anyTimed = timed.values.any { it.isNotEmpty() }
     var aimedAtTodos by remember { mutableStateOf(false) }
@@ -404,13 +405,17 @@ internal fun TodoCalendarTimeline(
         }
     }
 
+    val currentOnBaseHourChange by rememberUpdatedState(onBaseHourHeightChange)
+    val currentOnHoldPage by rememberUpdatedState(onHoldPage)
+    val currentOnAdd by rememberUpdatedState(onAdd)
+
     val moves = onMove?.let { move ->
         EntryMoves(
             lift = { entry, chip, at ->
                 viewport.coordinates?.takeIf { it.isAttached && chip.isAttached }?.let { page ->
                     makingFinger = null
                     drag = CalendarDrag(entry, at, chip.size, page.localPositionOf(chip, at))
-                    onHoldPage?.invoke(true)
+                    currentOnHoldPage?.invoke(true)
                     haptics(Haptic.Tap)
                 }
             },
@@ -424,21 +429,29 @@ internal fun TodoCalendarTimeline(
             drop = {
                 val d = drag
                 drag = null
-                onHoldPage?.invoke(false)
+                currentOnHoldPage?.invoke(false)
                 val landing = d?.let(targetOf)
                 if (d != null && landing != null) move(d.entry.todoId, d.entry.dropOn(landing, zone))
             },
-            cancel = {
-                drag = null
-                onHoldPage?.invoke(false)
+            cancel = { id ->
+                if (drag != null && (id == null || drag?.entry?.todoId == id)) {
+                    drag = null
+                    currentOnHoldPage?.invoke(false)
+                }
             },
         )
     }
     val lifted = drag?.entry?.todoId
     val gutterAccentTime = (target as? AxisTarget.At)?.time ?: makingSlot?.time
-    val currentOnBaseHourChange by rememberUpdatedState(onBaseHourHeightChange)
-    val currentOnHoldPage by rememberUpdatedState(onHoldPage)
-    val currentOnAdd by rememberUpdatedState(onAdd)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pinching = false
+            drag = null
+            makingFinger = null
+            currentOnHoldPage?.invoke(false)
+        }
+    }
 
     Box(modifier.fillMaxSize().onGloballyPositioned { viewport.coordinates = it }) {
         Column(Modifier.fillMaxSize()) {
@@ -476,13 +489,17 @@ internal fun TodoCalendarTimeline(
                 },
                 onHoldEnd = {
                     val slot = makingFinger?.let(makingSlotOf)
-                    makingFinger = null
-                    onHoldPage?.invoke(false)
+                    if (makingFinger != null) {
+                        makingFinger = null
+                        currentOnHoldPage?.invoke(false)
+                    }
                     if (slot != null) currentOnAdd?.invoke(slot)
                 },
                 onHoldCancel = {
-                    makingFinger = null
-                    onHoldPage?.invoke(false)
+                    if (makingFinger != null) {
+                        makingFinger = null
+                        currentOnHoldPage?.invoke(false)
+                    }
                 },
             )
             Box(Modifier.fillMaxWidth().height(Tokens.Size.line).background(palette.line))
@@ -498,36 +515,39 @@ internal fun TodoCalendarTimeline(
                             var pinchActive = false
                             var anchorMinutes = 0f
                             var anchorY = 0f
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val pressed = event.changes.count { it.pressed }
-                                if (pressed == 0) break
-                                if (pressed >= 2) {
-                                    val zoom = event.calculateZoom()
-                                    val centroid = event.calculateCentroid(useCurrent = true)
-                                    if (!pinchActive) {
-                                        pinchActive = true
-                                        pinching = true
-                                        currentOnHoldPage?.invoke(true)
-                                        val curHourPx = with(density) { (Tokens.Size.line * scaledHourHeightDp(liveBaseHourDp, fontScale)).toPx() }
-                                        anchorY = centroid.y
-                                        anchorMinutes = ((scroll.value + anchorY) / curHourPx * 60f).coerceIn(0f, 24f * 60f)
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.count { it.pressed }
+                                    if (pressed == 0) break
+                                    if (pressed >= 2) {
+                                        val zoom = event.calculateZoom()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        if (!pinchActive) {
+                                            pinchActive = true
+                                            pinching = true
+                                            currentOnHoldPage?.invoke(true)
+                                            val curHourPx = with(density) { (Tokens.Size.line * scaledHourHeightDp(liveBaseHourDp, fontScale)).toPx() }
+                                            anchorY = centroid.y
+                                            anchorMinutes = ((scroll.value + anchorY) / curHourPx * 60f).coerceIn(0f, 24f * 60f)
+                                        }
+                                        if (zoom.isFinite() && zoom > 0f && abs(zoom - 1f) > 0.002f) {
+                                            liveBaseHourDp = clampBaseHourHeightDp(liveBaseHourDp * zoom)
+                                            val nextHourPx = with(density) { (Tokens.Size.line * scaledHourHeightDp(liveBaseHourDp, fontScale)).toPx() }
+                                            val nextScroll = (anchorMinutes / 60f * nextHourPx - anchorY).roundToInt().coerceAtLeast(0)
+                                            scope.launch { scroll.scrollTo(nextScroll) }
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    } else if (pinchActive) {
+                                        break
                                     }
-                                    if (zoom.isFinite() && zoom > 0f && abs(zoom - 1f) > 0.002f) {
-                                        liveBaseHourDp = clampBaseHourHeightDp(liveBaseHourDp * zoom)
-                                        val nextHourPx = with(density) { (Tokens.Size.line * scaledHourHeightDp(liveBaseHourDp, fontScale)).toPx() }
-                                        val nextScroll = (anchorMinutes / 60f * nextHourPx - anchorY).roundToInt().coerceAtLeast(0)
-                                        scope.launch { scroll.scrollTo(nextScroll) }
-                                    }
-                                    event.changes.forEach { it.consume() }
-                                } else if (pinchActive) {
-                                    break
                                 }
-                            }
-                            if (pinchActive) {
-                                pinching = false
-                                currentOnHoldPage?.invoke(false)
-                                currentOnBaseHourChange(liveBaseHourDp)
+                            } finally {
+                                if (pinchActive) {
+                                    pinching = false
+                                    currentOnHoldPage?.invoke(false)
+                                    currentOnBaseHourChange(liveBaseHourDp)
+                                }
                             }
                         }
                     }
@@ -561,18 +581,24 @@ internal fun TodoCalendarTimeline(
                     onMakingMove = { finger -> makingFinger = finger },
                     onMakingEnd = {
                         val slot = makingFinger?.let(makingSlotOf)
-                        makingFinger = null
-                        currentOnHoldPage?.invoke(false)
+                        if (makingFinger != null) {
+                            makingFinger = null
+                            currentOnHoldPage?.invoke(false)
+                        }
                         if (slot != null) currentOnAdd?.invoke(slot)
                     },
                     onMakingCancel = {
-                        makingFinger = null
-                        currentOnHoldPage?.invoke(false)
+                        if (makingFinger != null) {
+                            makingFinger = null
+                            currentOnHoldPage?.invoke(false)
+                        }
                     },
                     onQuickAddAction = { slot -> currentOnAdd?.invoke(slot) },
                     onToggleDone = onToggleDone,
                     onOpen = onOpen,
-                    onExpandOverlap = { day, groupEntries -> overlapSheet = day to groupEntries },
+                    onExpandOverlap = { day, groupEntries ->
+                        overlapSheet = day to groupEntries.mapTo(linkedSetOf()) { it.todoId }
+                    },
                     onReschedule = onReschedule,
                 )
             }
@@ -580,19 +606,24 @@ internal fun TodoCalendarTimeline(
         drag?.let { d -> CalendarDragGhost(d, target?.let { dueWords(d.entry.dropOn(it, zone), locale, zone, now) }) }
     }
 
-    overlapSheet?.let { (day, entriesInGroup) ->
-        TodoCalendarOverlapSheet(
-            day = day,
-            entries = entriesInGroup,
-            locale = locale,
-            onDismiss = { overlapSheet = null },
-            onOpen = { id ->
-                overlapSheet = null
-                onOpen(id)
-            },
-            onToggleDone = onToggleDone,
-            onReschedule = onReschedule?.let { r -> { id -> overlapSheet = null; r(id) } },
-        )
+    overlapSheet?.let { (day, ids) ->
+        val liveEntries = entries[day].orEmpty().filter { it.todoId in ids }
+        if (liveEntries.isEmpty()) {
+            LaunchedEffect(day, ids) { overlapSheet = null }
+        } else {
+            TodoCalendarOverlapSheet(
+                day = day,
+                entries = liveEntries,
+                locale = locale,
+                onDismiss = { overlapSheet = null },
+                onOpen = { id ->
+                    overlapSheet = null
+                    onOpen(id)
+                },
+                onToggleDone = onToggleDone,
+                onReschedule = onReschedule?.let { r -> { id -> overlapSheet = null; r(id) } },
+            )
+        }
     }
 }
 
@@ -682,25 +713,40 @@ private fun TimelineAxisGrid(
                             .onGloballyPositioned { colPlaced.coordinates = it }
                             .pointerInput(day) {
                                 // Hold empty time slot to create; a plain tap adds nothing (#19237).
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { at ->
-                                        val page = viewport.coordinates
-                                        val col = colPlaced.coordinates
-                                        if (page != null && col != null && page.isAttached && col.isAttached) {
-                                            currentMakingStart(page.localPositionOf(col, at))
-                                        }
-                                    },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        val page = viewport.coordinates
-                                        val col = colPlaced.coordinates
-                                        if (page != null && col != null && page.isAttached && col.isAttached) {
-                                            currentMakingMove(page.localPositionOf(col, change.position))
-                                        }
-                                    },
-                                    onDragEnd = { currentMakingEnd() },
-                                    onDragCancel = { currentMakingCancel() },
-                                )
+                                var startedHere = false
+                                try {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { at ->
+                                            val page = viewport.coordinates
+                                            val col = colPlaced.coordinates
+                                            if (page != null && col != null && page.isAttached && col.isAttached) {
+                                                startedHere = true
+                                                currentMakingStart(page.localPositionOf(col, at))
+                                            }
+                                        },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            val page = viewport.coordinates
+                                            val col = colPlaced.coordinates
+                                            if (page != null && col != null && page.isAttached && col.isAttached) {
+                                                currentMakingMove(page.localPositionOf(col, change.position))
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            startedHere = false
+                                            currentMakingEnd()
+                                        },
+                                        onDragCancel = {
+                                            startedHere = false
+                                            currentMakingCancel()
+                                        },
+                                    )
+                                } finally {
+                                    if (startedHere) {
+                                        startedHere = false
+                                        currentMakingCancel()
+                                    }
+                                }
                             }
                             .clearAndSetSemantics {
                                 testTag = "todo-calendar-axis-$day"
@@ -746,6 +792,7 @@ private fun TimelineAxisGrid(
                         AxisTimedLine(
                             group = group,
                             narrow = narrow,
+                            compactMoreBadge = columns > 2,
                             lifted = id == lifted,
                             moves = moves,
                             onToggleDone = onToggleDone?.let { toggle -> { toggle(id, !group.primary.done) } },
@@ -898,15 +945,34 @@ private fun AllDayRow(
                     .then(
                         if (onHoldStart == null) Modifier
                         else Modifier.pointerInput(day) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { at -> cellPlaced.coordinates?.let { currentHoldStart?.invoke(it, at) } },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    cellPlaced.coordinates?.let { currentHoldMove(it, change.position) }
-                                },
-                                onDragEnd = { currentHoldEnd() },
-                                onDragCancel = { currentHoldCancel() },
-                            )
+                            var startedHere = false
+                            try {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { at ->
+                                        cellPlaced.coordinates?.let {
+                                            startedHere = true
+                                            currentHoldStart?.invoke(it, at)
+                                        }
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        cellPlaced.coordinates?.let { currentHoldMove(it, change.position) }
+                                    },
+                                    onDragEnd = {
+                                        startedHere = false
+                                        currentHoldEnd()
+                                    },
+                                    onDragCancel = {
+                                        startedHere = false
+                                        currentHoldCancel()
+                                    },
+                                )
+                            } finally {
+                                if (startedHere) {
+                                    startedHere = false
+                                    currentHoldCancel()
+                                }
+                            }
                         },
                     )
                     .testTag("todo-calendar-allday-$day")
@@ -1044,15 +1110,19 @@ private fun AllDayEntryItem(
                     else Modifier
                         .onGloballyPositioned { placed.coordinates = it }
                         .pointerInput(entry.todoId) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
-                                },
-                                onDragEnd = { handler?.drop?.invoke() },
-                                onDragCancel = { handler?.cancel?.invoke() },
-                            )
+                            try {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
+                                    },
+                                    onDragEnd = { handler?.drop?.invoke() },
+                                    onDragCancel = { handler?.cancel?.invoke(current.todoId) },
+                                )
+                            } finally {
+                                handler?.cancel?.invoke(current.todoId)
+                            }
                         },
                 )
                 .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xxs),
@@ -1192,6 +1262,7 @@ private fun NewTodoPreviewLine(narrow: Boolean, modifier: Modifier = Modifier) {
 private fun AxisTimedLine(
     group: AxisFoldedGroup,
     narrow: Boolean,
+    compactMoreBadge: Boolean,
     lifted: Boolean,
     moves: EntryMoves?,
     onToggleDone: (() -> Unit)?,
@@ -1212,7 +1283,10 @@ private fun AxisTimedLine(
     val trailingWord: Pair<String, androidx.compose.ui.graphics.Color>? = when {
         entry.done -> null
         entry.overdue -> stringResource(R.string.agents_todo_calendar_overdue) to palette.danger.text
-        entry.state == TodoState.NeedsYou || entry.state == TodoState.Working || entry.state == TodoState.Unread ->
+        entry.state == TodoState.NeedsYou ||
+            entry.state == TodoState.Working ||
+            entry.state == TodoState.Unread ||
+            entry.state == TodoState.FollowUp ->
             (entry.restStatus?.label ?: entry.state.label) to colors.text
         else -> null
     }
@@ -1256,15 +1330,19 @@ private fun AxisTimedLine(
                     else Modifier
                         .onGloballyPositioned { placed.coordinates = it }
                         .pointerInput(entry.todoId) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
-                                },
-                                onDragEnd = { handler?.drop?.invoke() },
-                                onDragCancel = { handler?.cancel?.invoke() },
-                            )
+                            try {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
+                                    },
+                                    onDragEnd = { handler?.drop?.invoke() },
+                                    onDragCancel = { handler?.cancel?.invoke(current.todoId) },
+                                )
+                            } finally {
+                                handler?.cancel?.invoke(current.todoId)
+                            }
                         },
                 )
                 .padding(horizontal = Tokens.Space.xs),
@@ -1294,8 +1372,13 @@ private fun AxisTimedLine(
             }
         }
         if (group.moreCount > 0) {
+            val badgeText = if (compactMoreBadge) {
+                stringResource(R.string.agents_todo_calendar_more, group.moreCount)
+            } else {
+                stringResource(R.string.agents_todo_calendar_and_more, group.moreCount)
+            }
             Text(
-                text = stringResource(R.string.agents_todo_calendar_and_more, group.moreCount),
+                text = badgeText,
                 style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.SemiBold),
                 color = if (group.hasOverdueHidden) palette.danger.text else palette.accent,
                 maxLines = 1,

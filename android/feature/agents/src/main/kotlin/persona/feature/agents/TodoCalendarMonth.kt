@@ -30,6 +30,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -147,25 +148,47 @@ internal fun TodoCalendarMonth(
     var centerMonth by remember { mutableStateOf(YearMonth.from(anchor)) }
     val months = remember(centerMonth) { monthWindow(centerMonth, MonthScrollRadius) }
     val anchorMonth = YearMonth.from(anchor)
-    val initialIndex = remember(months, anchorMonth) { months.indexOf(anchorMonth).coerceAtLeast(0) }
+    val initialIndex = remember { months.indexOf(anchorMonth).coerceAtLeast(0) }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    var lastScrolledAnchorMonth by remember { mutableStateOf(anchorMonth) }
+    var pendingAnchorMonth by remember { mutableStateOf<YearMonth?>(null) }
+    var handledRefocus by remember { mutableIntStateOf(0) }
+    var recenteredForRefocus by remember { mutableStateOf(false) }
 
-    // Keep the month window centered when jumping far away (e.g., Today or Year pick).
-    LaunchedEffect(anchorMonth) {
-        val idx = months.indexOf(anchorMonth)
+    // Scroll whenever anchorMonth changes from outside (including List cross-month stepping) or after recentering;
+    // tapping a different day inside the same month under List style keeps the current scroll position.
+    LaunchedEffect(anchorMonth, months) {
+        val target = pendingAnchorMonth ?: anchorMonth
+        if (pendingAnchorMonth == null && target == lastScrolledAnchorMonth) return@LaunchedEffect
+        val idx = months.indexOf(target)
         if (idx < 0) {
-            centerMonth = anchorMonth
-        } else if (style != CalendarMonthStyle.List) {
-            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == idx }
-            if (!visible) listState.scrollToItem(idx)
+            pendingAnchorMonth = target
+            centerMonth = target
+        } else {
+            pendingAnchorMonth = null
+            lastScrolledAnchorMonth = target
+            listState.scrollToItem(idx)
         }
     }
 
-    LaunchedEffect(refocus) {
-        if (refocus > 0) {
+    LaunchedEffect(refocus, months) {
+        if (refocus > handledRefocus) {
             val todayMonth = YearMonth.from(today)
             val idx = months.indexOf(todayMonth)
-            if (idx >= 0) listState.animateScrollToItem(idx) else centerMonth = todayMonth
+            if (idx < 0) {
+                recenteredForRefocus = true
+                centerMonth = todayMonth
+            } else {
+                handledRefocus = refocus
+                pendingAnchorMonth = null
+                lastScrolledAnchorMonth = todayMonth
+                if (recenteredForRefocus) {
+                    recenteredForRefocus = false
+                    listState.scrollToItem(idx)
+                } else {
+                    listState.animateScrollToItem(idx)
+                }
+            }
         }
     }
 
@@ -233,8 +256,11 @@ internal fun TodoCalendarMonth(
                 val day = d?.let(dayUnder)
                 if (d != null && day != null) move(d.entry.todoId, d.entry.dropOnDay(day, zone))
             },
-            cancel = { drag = null },
+            cancel = { id -> if (id == null || drag?.entry?.todoId == id) drag = null },
         )
+    }
+    DisposableEffect(Unit) {
+        onDispose { drag = null }
     }
 
     val hasLunar = remember(locale) { TodoCalendarLunar.dayLabel(anchor, locale, zone) != null }
@@ -622,15 +648,19 @@ private fun MonthStackedLine(
                 else Modifier
                     .onGloballyPositioned { placed.coordinates = it }
                     .pointerInput(entry.todoId) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
-                            },
-                            onDragEnd = { handler?.drop?.invoke() },
-                            onDragCancel = { handler?.cancel?.invoke() },
-                        )
+                        try {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { at -> placed.coordinates?.let { handler?.lift?.invoke(current, it, at) } },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    placed.coordinates?.let { handler?.carry?.invoke(it, change.position) }
+                                },
+                                onDragEnd = { handler?.drop?.invoke() },
+                                onDragCancel = { handler?.cancel?.invoke(current.todoId) },
+                            )
+                        } finally {
+                            handler?.cancel?.invoke(current.todoId)
+                        }
                     },
             )
             .stableAlpha(

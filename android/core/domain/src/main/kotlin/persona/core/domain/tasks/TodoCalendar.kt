@@ -502,21 +502,32 @@ fun isInSystemBackEdgeZone(startX: Float, containerWidth: Float, edgeWidth: Floa
 /**
  * Settles a horizontal finger-following pager drag by distance and velocity:
  * returns `+1` (next page), `-1` (previous page), or `0` (snap back).
+ *
+ * A reverse flick (velocity opposing the initial drag) snaps back to `0` unless [projectedX] crosses the settle
+ * threshold; direction is evaluated symmetrically from [projectedX] (falling back to [offsetX]).
  */
 fun evaluateCalendarPagerSettle(offsetX: Float, velocityX: Float, pageWidth: Float): Int {
     if (!offsetX.isFinite() || !velocityX.isFinite() || !pageWidth.isFinite() || pageWidth <= 0f) return 0
     val projectedX = offsetX + velocityX * 0.15f
     val distanceThreshold = pageWidth * 0.35f
     val projectedThreshold = pageWidth * 0.5f
-    val fastFlick = kotlin.math.abs(velocityX) >= 600f && kotlin.math.abs(offsetX) >= 24f
-    if (kotlin.math.abs(offsetX) >= distanceThreshold || kotlin.math.abs(projectedX) >= projectedThreshold || fastFlick) {
-        return when {
-            offsetX < 0f || projectedX < 0f -> 1
-            offsetX > 0f || projectedX > 0f -> -1
-            else -> 0
-        }
+    val reversing = (offsetX < 0f && velocityX > 0f) || (offsetX > 0f && velocityX < 0f)
+    if (reversing) {
+        val required = if (projectedX * offsetX < 0f) projectedThreshold else distanceThreshold
+        if (kotlin.math.abs(projectedX) < required) return 0
+        return if (projectedX < 0f) 1 else -1
     }
-    return 0
+    val fastFlick = kotlin.math.abs(velocityX) >= 600f && kotlin.math.abs(offsetX) >= 24f
+    val shouldTurn = kotlin.math.abs(offsetX) >= distanceThreshold ||
+        kotlin.math.abs(projectedX) >= projectedThreshold ||
+        fastFlick
+    if (!shouldTurn) return 0
+    val basis = if (projectedX != 0f) projectedX else offsetX
+    return when {
+        basis < 0f -> 1
+        basis > 0f -> -1
+        else -> 0
+    }
 }
 
 /** True only for Simplified Chinese locales (`zh`, `zh-CN`, `zh-Hans`, `zh-SG`), where lunar calendar labels are shown (#19237). */

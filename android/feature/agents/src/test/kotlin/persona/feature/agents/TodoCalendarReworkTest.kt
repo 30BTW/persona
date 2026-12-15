@@ -13,6 +13,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -211,6 +214,10 @@ class TodoCalendarReworkTest {
             assertNull("fullDateLabel must be null for $other", TodoCalendarLunar.fullDateLabel(LocalDate.of(2026, 2, 17), other, shanghai))
             assertNull("yearLabel must be null for $other", TodoCalendarLunar.yearLabel(2026, other, shanghai))
         }
+        // Cache key includes zone so lookups in distinct time zones stay independent
+        val la = ZoneId.of("America/Los_Angeles")
+        assertNotNull(TodoCalendarLunar.dayLabel(LocalDate.of(2026, 2, 17), zhHans, la))
+        assertEquals("正月", TodoCalendarLunar.dayLabel(LocalDate.of(2026, 2, 17), zhHans, shanghai))
     }
 
     @Test fun preferencesPersistLevelMonthStyleAndClampedHourHeight() {
@@ -281,14 +288,35 @@ class TodoCalendarReworkTest {
 
     @Config(qualifiers = "zh-w800dp-h900dp-xhdpi")
     @Test fun tabletKeepsSegmentedFourLevelControl() {
-        mount(listOf(Todo("t1", title = "周会", dueAt = at("2026-11-05T10:00"))), level = CalendarLevel.Month, width = 800.dp, height = 900.dp)
+        mount(
+            listOf(Todo("t1", title = "周会", dueAt = at("2026-11-05T10:00"))),
+            level = CalendarLevel.Month,
+            monthStyle = CalendarMonthStyle.List,
+            width = 800.dp,
+            height = 900.dp,
+        )
         rule.onNodeWithTag("todo-calendar-mode").assertExists()
+        // Stepping Month forward under List style scrolls to the next month and updates header title
+        rule.onNodeWithContentDescription("下个月").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("todo-calendar-month-block-2026-12").assertExists()
+        val monthTitle = rule.onNodeWithTag("todo-calendar-title").fetchSemanticsNode()
+            .config.getOrElse(SemanticsProperties.Text) { emptyList() }.joinToString("") { it.text }
+        assertTrue("Tablet Month header should show December after stepping forward (was $monthTitle)", monthTitle.contains("12月"))
+
+        // Switch to Year and step forward to next year
         rule.onNode(hasText("年") and hasAnyAncestor(hasTestTag("todo-calendar-mode"))).performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("todo-calendar-year").assertExists()
+        rule.onNodeWithContentDescription("下一年").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("todo-calendar-year-2027").assertExists()
+
+        // Switch to Week: tablet Week shows all 7 days (Mon..Sun)
         rule.onNode(hasText("周") and hasAnyAncestor(hasTestTag("todo-calendar-mode"))).performClick()
         rule.waitForIdle()
-        // Tablet Week shows all 7 days (Mon Nov 2 .. Sun Nov 8)
+        rule.onNodeWithTag("todo-calendar-today").performClick()
+        rule.waitForIdle()
         rule.onNodeWithTag("todo-calendar-day-header-2026-11-02").assertExists()
         rule.onNodeWithTag("todo-calendar-day-header-2026-11-08").assertExists()
     }
@@ -433,13 +461,16 @@ class TodoCalendarReworkTest {
         rule.onNodeWithTag("todo-calendar-overlap-sheet").assertExists()
         rule.onNodeWithTag("todo-calendar-list-entry-ov2").assertExists()
         rule.onNodeWithTag("todo-calendar-list-entry-ov3").assertExists()
-        // Tick inside overlap sheet works with Undo
+        // Tick inside overlap sheet immediately updates live ToggleableState (not frozen snapshot) and Undo restores Off
+        rule.onNodeWithTag("todo-calendar-tick-ov2").assertIsOff()
         rule.onNodeWithTag("todo-calendar-tick-ov2").performClick()
         rule.waitForIdle()
         assertEquals(listOf("ov2" to true), api.doneCalls)
+        rule.onNodeWithTag("todo-calendar-tick-ov2").assertIsOn()
         feedback.notices.last().second!!.run()
         rule.waitForIdle()
         assertEquals("ov2" to false, api.doneCalls.last())
+        rule.onNodeWithTag("todo-calendar-tick-ov2").assertIsOff()
         // Dismiss overlap sheet by opening ov3
         rule.onNodeWithTag("todo-calendar-list-entry-ov3").performClick()
         rule.waitForIdle()

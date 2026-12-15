@@ -106,6 +106,7 @@ internal fun TodoCalendarPager(
                     tracker.addPosition(down.uptimeMillis, down.position)
                     var totalDx = 0f
                     var totalDy = 0f
+                    var lastClamped = 0f
                     var paging = false
                     var cancelled = false
 
@@ -142,13 +143,14 @@ internal fun TodoCalendarPager(
                             change.consume()
                             val slopAdjust = if (totalDx > 0f) touchSlop else -touchSlop
                             val clamped = (totalDx - slopAdjust).coerceIn(-widthPx, widthPx)
+                            lastClamped = clamped
                             scope.launch { offsetAnim.snapTo(clamped) }
                         }
                     }
 
                     if (!paging) return@awaitEachGesture
 
-                    val dragPx = offsetAnim.value
+                    val dragPx = lastClamped
                     val rawVelocity = runCatching { tracker.calculateVelocity().x }.getOrDefault(0f)
                     val logicalOffset = if (rtl) -dragPx else dragPx
                     val logicalVelocity = if (rtl) -rawVelocity else rawVelocity
@@ -158,6 +160,7 @@ internal fun TodoCalendarPager(
                     settling = true
                     scope.launch {
                         try {
+                            if (offsetAnim.value != dragPx) offsetAnim.snapTo(dragPx)
                             if (currentReduceMotion) {
                                 offsetAnim.snapTo(targetVisualPx)
                             } else {
