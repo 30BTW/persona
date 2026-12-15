@@ -455,6 +455,9 @@ saw it: the palette, the extension chart and Files find on the first screen (en 
 startup-preload reported as unlisted first-screen keys. Listing those namespaces (#25235) hid the symptom. A plan root
 the graph does not hold now stops the build. When a Windows-only build reports first-screen keys that macOS and Linux
 builds do not, compare the module ids before adding keys: simulate by making `src()` return backslashes.
+The same bug, under Vite 7's `manualChunks`, was behind the two "Windows gzip drift" raises of `IDLE_TIER_BUDGET`
+(#24868, #25001): with it fixed, Windows and Linux builds of one commit send the same idle tier (#25313). Before raising
+a byte budget for one platform, build that platform and Linux at the same commit with the same Node and compare.
 
 ## Translate the full item, not the page's preview (#8650)
 
