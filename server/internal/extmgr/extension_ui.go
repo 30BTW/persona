@@ -929,11 +929,17 @@ func (ps *extensions) clearBadges(id string) {
 }
 
 // emit tells the plugins subscribed to topic (running ones: events need on_startup) about it; never waits.
+// A subscription that opted in to durability is delivered by the durable bus instead, once, from its own offset
+// (extension_eventbus.go); with no such subscription this loop and its wire are exactly what they were.
 func (ps *extensions) emit(topic string, payload map[string]any) {
 	if ps == nil {
 		return
 	}
+	ps.publishDurable(topic, payload)
 	for _, id := range ps.eventSubscribers(topic) {
+		if ps.durableCovers(id, topic) {
+			continue
+		}
 		if hp := ps.get(id); hp != nil && hp.proc != nil {
 			_ = hp.proc.Notify("event."+topic, payload)
 		}
