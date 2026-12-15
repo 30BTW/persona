@@ -2473,6 +2473,8 @@ nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
     /// It was written while the agent worked (the composer's queue mode): the queue strip draws it, not the chat
     /// (`QueuePlacement`, #1461). nil for one written while the agent was idle, and in outboxes saved before this.
     var queuedMode: Bool?
+    /// The follow-up choice at send time, kept with its message ID across outbox retries.
+    var steer: Bool?
     /// The latest effort choice seen while this message waited. Kept across app and node restarts.
     var requiredEffort: String?
     /// In-place edit branch group returned by Phase-1 rewind (`edit_group_id`, #18238). Preserved across retries.
@@ -2489,7 +2491,7 @@ nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
     var switchDispatched: Bool? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case id, text, images, state, failure, failureCode, inboxHandOff, createdAt, mayHaveArrived, refused, via, queuedMode, requiredEffort
+        case id, text, images, state, failure, failureCode, inboxHandOff, createdAt, mayHaveArrived, refused, via, queuedMode, steer, requiredEffort
         case editGroupID, reuseImagesFromItemID, editClearDraft
         case switchIntent, waitsForSwitch, switchDispatched
     }

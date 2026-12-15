@@ -2654,9 +2654,10 @@ final class AppModel {
                 let retryKey = DirectSendRetryKey(key: main, text: text, imageFingerprints: [])
                 let id = directSendID(for: retryKey)
                 let socket = socket(main.group)
+                let steer = followUpSteer(main, text: text)
                 do {
                     try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
-                        try await api.send(main, text: text, clientMsgID: id.uuidString, opID: id)
+                        try await api.send(main, text: text, clientMsgID: id.uuidString, opID: id, steer: steer)
                     }
                     directSendRetries.sent(retryKey)
                 } catch {
@@ -2801,8 +2802,7 @@ final class AppModel {
         }
     }
 
-    /// Settings › Assistant › Follow-up Messages (#3278, #23266): whether a message sent while Persona is still replying
-    /// interrupts immediately (`true`) or queues until the reply finishes (`false`, default). Shown at once, put back if
+    /// Follow-ups in Assistant and Agents queue by default. Show a change immediately and roll it back if
     /// the hub refuses or does not confirm the write.
     func setInterjectBackground(_ on: Bool) async {
         guard let api, var shown = assistantConfig, shown.interjectBackground != nil, shown.interjectBackground != on else { return }
@@ -3052,16 +3052,14 @@ final class AppModel {
     }
 
     func interactions(for key: SessionKey) -> [Interaction] {
-        pendingInteractions.filter { ix in
-            if ix.sessionKey == key { return true }
-            // A folded child's card is shown on the parent (same-machine or cross-machine via `folded_under_machine_id`),
-            // and only when that parent row is in hand. A row of a side session's chat (`folded_side`, #7944) is shown
-            // in that side's chat too.
-            let matchesParent = ix.requestHomeKey == key
-            let matchesSide = ix.group == key.group && ix.machineID == key.machineID && ix.foldedSide == key.sessionID
-            guard matchesParent || matchesSide else { return false }
-            return session(key) != nil
-        }
+        pendingInteractions.filter { showsInteraction($0, in: key) }
+    }
+
+    private func showsInteraction(_ ix: Interaction, in key: SessionKey) -> Bool {
+        if ix.sessionKey == key { return true }
+        // Folded cards can also appear on their parent or in their side session.
+        let matchesSide = ix.group == key.group && ix.machineID == key.machineID && ix.foldedSide == key.sessionID
+        return (ix.requestHomeKey == key || matchesSide) && session(key) != nil
     }
 
     /// Folded children of an open session. One cell per parent, filled when the lists land: a view reads that cell,
@@ -6019,6 +6017,33 @@ final class AppModel {
     /// The model picked for the next message here, with assistantLaunchers (nil: the launcher's default).
     var assistantModels: [SessionKey: String] = [:]
 
+    /// An older hub omits this setting. Never borrow a different hub's or manager's preference.
+    func followUpPreference(for row: Session) -> Bool? {
+        let settings = row.group == (hub?.group ?? "") ? assistantConfig : heldAssistant(row.group)
+        guard !row.assistant || row.manager == nil || row.manager == settings?.manager else { return nil }
+        return settings?.interjectBackground
+    }
+
+    /// Only the node chooses how to deliver a steer. Check live guards when dispatching, including outbox retries.
+    func followUpSteer(_ key: SessionKey, text: String, choice: Bool? = nil) -> Bool? {
+        guard let row = latest(key), row.canSend, text != "/clear", text != "/compact",
+              let preference = followUpPreference(for: row) else { return nil }
+        if row.state == .needsYou || row.status == .blocked || row.pendingInteractions > 0 ||
+            row.pendingSwitch != nil || row.switching == true || row.bypassPending ||
+            row.compaction?.state == .running || compactionRequests[key] != nil || liveCompactionCells[key]?.value != nil ||
+            row.undelivered?.contains(where: \.isBackgroundBlocked) == true ||
+            interactions.values.contains(where: { showsInteraction($0, in: key) }) {
+            return false
+        }
+        guard row.state == .working, !row.backgroundWaiting, !row.backgroundWorking, row.ownQueuedCount == 0 else { return nil }
+        if row.assistant {
+            if row.guest == true || row.origin == "inbox" { return nil }
+            if let launcher = assistantLaunchers[key], launcher != row.launcher { return nil }
+            if let model = assistantModels[key], model != row.model && model != row.requestedModel { return nil }
+        }
+        return choice ?? preference
+    }
+
     /// Check at dispatch time too: capabilities can change while a menu or outbox bubble is on screen.
     func allowSend(_ key: SessionKey, forMessage: Bool = false) -> Bool {
         guard let s = session(key) else { return false }
@@ -6048,8 +6073,9 @@ final class AppModel {
         }
         var msg = PendingMessage(text: text, images: images)
         msg.via = via
-        // The composer says "queued" while the agent works: such a message is drawn in the queue strip (#1461).
-        if session(key)?.status.isActive == true { msg.queuedMode = true }
+        if via == nil { msg.steer = followUpSteer(key, text: text) }
+        // A steer stays in the transcript. Preserve the old queue prediction when the hub omits the setting.
+        if msg.steer == false || (msg.steer == nil && session(key)?.status.isActive == true) { msg.queuedMode = true }
         let store = chat(key)
         msg.requiredEffort = effortRequests[key] ?? latest(key)?.pendingEffort
             ?? store.pending.first(where: {
@@ -6222,11 +6248,12 @@ final class AppModel {
         readiness.failure = nil // the refusal card goes with the next try
         let retryKey = DirectSendRetryKey(key: key, text: text, imageFingerprints: images.map { DeviceCredentialTrade.fingerprint($0.mime + ":" + $0.data) })
         let id = clientMsgID ?? directSendID(for: retryKey)
+        let steer = followUpSteer(key, text: text)
         let socket = socket(key.group)
         do {
             try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
                 try await api.send(key, text: text, images: images, launcher: assistantLaunchers[key], model: assistantModels[key],
-                                   clientMsgID: id.uuidString, opID: id)
+                                   clientMsgID: id.uuidString, opID: id, steer: steer)
             }
             if clientMsgID == nil { directSendRetries.sent(retryKey) }
             if haptic { Haptics.tap() }

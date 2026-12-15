@@ -218,10 +218,12 @@ extension AppModel {
             let holds = false
             #endif
             let effectiveClearDraft = clearDraft ?? msg.editClearDraft
+            // A card or compaction can arrive while the message waits offline.
+            let steer = msg.steer.flatMap { followUpSteer(key, text: msg.text, choice: $0) }
             let reply = try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
                 try await api.sendReply(key, text: msg.text, images: msg.images, launcher: launcher, model: model,
                                         clientMsgID: msg.id.uuidString, clearDraft: effectiveClearDraft, via: msg.via, opID: msg.id,
-                                        holdsAgentMessages: holds, waitForEffort: session.agent == "claude",
+                                        holdsAgentMessages: holds, waitForEffort: session.agent == "claude", steer: steer,
                                         editGroupID: msg.editGroupID, reuseImagesFromItemID: msg.reuseImagesFromItemID)
             }
             if reply.kept {
