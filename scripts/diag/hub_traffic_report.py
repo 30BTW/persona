@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -108,6 +109,33 @@ def aggregate(records, identity=None):
     return all_clients, target
 
 
+def aggregate_journal(command, since, until, identity, timeout=120):
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        # A wait timeout alone cannot interrupt a read stalled halfway through a line.
+        expired = False
+
+        def expire():
+            nonlocal expired
+            expired = True
+            process.kill()
+
+        timer = threading.Timer(timeout, expire)
+        timer.start()
+        try:
+            totals = aggregate(rows(process.stdout, since, until), identity)
+            status = process.wait()
+        finally:
+            timer.cancel()
+            timer.join()
+            if process.poll() is None:
+                process.kill()
+        if expired:
+            raise subprocess.TimeoutExpired(command, timeout)
+        if status:
+            raise subprocess.CalledProcessError(status, command)
+        return totals
+
+
 def connection_report(sessions, since, until, identity=None):
     selected = [s for s in sessions if identity is None or s["identity"] == identity]
     hours = collections.defaultdict(lambda: {"opens": 0, "closes": 0, "connected_seconds": 0, "reasons": collections.Counter()})
@@ -201,8 +229,10 @@ def main():
         if not unit:
             raise RuntimeError("no active hub unit; provide --unit")
         # Allow the final minute to flush; the payload bucket timestamp clips the window.
-        text = subprocess.check_output(["journalctl", "--user", "-u", unit, "--since", since.strftime("%Y-%m-%d %H:%M:%S UTC"), "--until", (until+dt.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S UTC"), "--grep", "traffic minute=", "-o", "json", "--no-pager"], text=True, timeout=120)
-        all_clients, target = aggregate(rows(text.splitlines(), since, until), identity)
+        command = ["journalctl", "--user", "-u", unit, "--since", since.strftime("%Y-%m-%d %H:%M:%S UTC"),
+                   "--until", (until + dt.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                   "--grep", "traffic minute=", "-o", "json", "--no-pager"]
+        all_clients, target = aggregate_journal(command, since, until, identity)
     sessions = read_connections(args, since, until)
     report = {"window_start": iso(since), "window_end": iso(until), "window_seconds": (until-since).total_seconds(),
               "full_day": until-since == dt.timedelta(days=1), "all_clients": all_clients.report(),

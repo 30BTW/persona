@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -41,6 +42,13 @@ class TrafficReportTests(unittest.TestCase):
         totals, _ = report.aggregate(report.rows(lines, start, end))
         data = totals.report()
         self.assertEqual([(row["count"], row["body_bytes"]) for row in data["hourly"]], [(8, 16)])
+
+    def test_live_journal_deadline_interrupts_an_unfinished_line(self):
+        start = report.timestamp("2026-01-01T00:00:00Z")
+        end = report.timestamp("2026-01-02T00:00:00Z")
+        command = [sys.executable, "-c", "import threading; print('{', end='', flush=True); threading.Event().wait(5)"]
+        with self.assertRaises(subprocess.TimeoutExpired):
+            report.aggregate_journal(command, start, end, None, timeout=0.3)
 
     def test_connection_overlap_and_redaction(self):
         start, end = report.timestamp("2026-01-01T00:00:00Z"), report.timestamp("2026-01-02T00:00:00Z")
@@ -163,6 +171,27 @@ class TrafficReportTests(unittest.TestCase):
                 self.assertEqual((row["count"], row["body_bytes"], row["max_body_bytes"], totals["untagged_bucket_rows"]),
                                  expected)
                 self.assertEqual(totals["unknown_platform_requests"], expected[0])
+
+            # Exercise the same bytes through the live command, including the broken line.
+            journalctl = root / "journalctl"
+            journalctl.write_text('#!/bin/sh\ncat "$JOURNAL"\nexit "$STATUS"\n')
+            journalctl.chmod(0o700)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], JOURNAL=str(root / "journal.jsonl"))
+            index = command.index("--journal-file")
+            command[index:index + 2] = ["--unit", "test.service"]
+            for status in ("0", "7"):
+                with self.subTest(status=status):
+                    destination = root / f"live-{status}.json"
+                    command[-1] = str(destination)
+                    run = subprocess.run(command, env=dict(env, STATUS=status), text=True, capture_output=True, timeout=10)
+                    self.assertNotIn(identity, run.stdout + run.stderr)
+                    if status == "0":
+                        self.assertEqual(run.returncode, 0, run.stderr)
+                        self.assertEqual(destination.read_text(), output)
+                    else:
+                        self.assertNotEqual(run.returncode, 0)
+                        self.assertIn("VERDICT: FAILED", run.stderr)
+                        self.assertFalse(destination.exists())
 
 
 if __name__ == "__main__":
