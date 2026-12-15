@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -171,6 +172,9 @@ func deviceError(id string, err error) error {
 	case devicewire.CodeNodeClosed:
 		return &nodeError{msg: re.Message, kind: rpc.ErrDropped}
 	case devicewire.CodeDeadline:
+		if clientop.DeadlineDeliveredNone(re) {
+			return err
+		}
 		return &nodeError{msg: re.Message, kind: context.DeadlineExceeded}
 	}
 	return err

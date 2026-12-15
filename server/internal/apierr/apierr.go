@@ -317,6 +317,8 @@ func callStatus(err error) int {
 				status = http.StatusBadGateway
 			case "node_reconnecting", proto.CodeTerminalNotReady: // the connection is reconnecting or the new tab would not take the start command; nothing ran
 				status = http.StatusServiceUnavailable
+			case "deadline":
+				status = http.StatusGatewayTimeout
 			default:
 				status = http.StatusConflict
 			}
@@ -602,7 +604,7 @@ func callUserMessage(l i18n.Lang, status int, code string, err error, body map[s
 		base = "apierr-apierr.computer_offline"
 	case code == "node_unreachable":
 		base = "apierr-apierr.computer_unreachable"
-	case code == "timeout":
+	case code == "timeout" || code == "deadline":
 		base = "apierr-apierr.computer_timeout"
 	case code == "delivery_unknown" || body["delivered"] == "unknown":
 		base = "apierr-apierr.computer_delivery_unknown"

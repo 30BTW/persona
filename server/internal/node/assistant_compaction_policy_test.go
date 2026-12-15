@@ -92,7 +92,7 @@ func TestAssistantCompactionRPCAndSpare(t *testing.T) {
 	testkit.Slow(t, "starts the assistant through a login shell in each case")
 	for _, main := range []bool{true, false} {
 		t.Run(strconv.FormatBool(main), func(t *testing.T) {
-			fakeClaudeHome(t, "read line\nprintf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 30\n")
+			fakeClaudeHome(t, fakeClaudeSignedIn+"read line\nprintf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 30\n")
 			t.Setenv("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000")
 			n := codexTestNode(t)
 			n.dir = t.TempDir()

@@ -142,7 +142,7 @@ func reconnectStartPending(todo Todo, task *PlanTask) bool {
 
 func startAttemptUnconfirmed(err error) bool {
 	return startResultUnknown(err) || errors.Is(err, apierr.ErrOffline) || errors.Is(err, apierr.ErrReconnecting) ||
-		refusedWith(err, devicewire.CodeNodeClosed) || refusedWith(err, devicewire.CodeDeadline) ||
+		refusedWith(err, devicewire.CodeNodeClosed) || refusedWith(err, devicewire.CodeDeadline) && nodeDelivered(err) != "none" ||
 		refusedWith(err, proto.CodeStartOutcomeUnknown) || refusedWith(err, proto.CodeStartIdempotencyExpired) ||
 		refusedWith(err, proto.CodeNodeOutdated)
 }

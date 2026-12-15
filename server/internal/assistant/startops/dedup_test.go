@@ -242,6 +242,26 @@ func TestRetryableFailureForgetsReceiptWhileDefiniteAndUnknownStayRecorded(t *te
 		t.Fatalf("retry after node_unreachable = %d %s runs=%d", w2.Code, w2.Body.String(), retryRuns.Load())
 	}
 
+	// 1b. Pre-start deadline refusal (504 deadline, delivered: none, retryable: true) also releases receipt.
+	const deadlineOp = "34343434-3434-4343-8343-343434343434"
+	var deadlineRuns atomic.Int32
+	wd1 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, wd1, startReq(deadlineOp, "extension", "lark", ""), samplePayload("deadline"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		deadlineRuns.Add(1)
+		return ClassifyHTTP(http.StatusGatewayTimeout, []byte(`{"code":"deadline","delivered":"none","retryable":true,"stage":"preparation_timeout"}`), false)
+	})
+	if wd1.Code != http.StatusGatewayTimeout {
+		t.Fatalf("deadline first = %d %s", wd1.Code, wd1.Body.String())
+	}
+	wd2 := httptest.NewRecorder()
+	d.ServeStart(t.Context(), st, wd2, startReq(deadlineOp, "extension", "lark", ""), samplePayload("deadline"), 5*time.Second, func(context.Context, i18n.Lang, proto.StartOpID) Outcome {
+		deadlineRuns.Add(1)
+		return Done(http.StatusOK, []byte(`{"session":{"session_id":"s-after-deadline"}}`))
+	})
+	if wd2.Code != http.StatusOK || deadlineRuns.Load() != 2 {
+		t.Fatalf("retry after pre-start deadline = %d %s runs=%d", wd2.Code, wd2.Body.String(), deadlineRuns.Load())
+	}
+
 	// 2. Definite non-retryable failure (409 conversation_busy) stays recorded and replays verbatim.
 	const busyOp = "44444444-4444-4444-8444-444444444444"
 	var busyRuns atomic.Int32

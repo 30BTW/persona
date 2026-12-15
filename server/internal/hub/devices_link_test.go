@@ -479,6 +479,7 @@ func TestDeviceErrorsKeepWhatMayHaveBeenDone(t *testing.T) {
 		{"no bus", fmt.Errorf("assistant: %w", errBusOffline), "", true},
 		{"its node's connection dropped", &rpc.Error{Code: devicewire.CodeNodeClosed, Message: "dropped"}, sendUnknown, false},
 		{"the manager's time ran out", &rpc.Error{Code: devicewire.CodeDeadline, Message: "deadline"}, sendUnknown, false},
+		{"pre-start deadline none", &rpc.Error{Code: devicewire.CodeDeadline, Message: "prep", Data: json.RawMessage(`{"delivered":"none","retryable":true,"stage":"preparation_timeout"}`)}, "", false},
 		{"the machine offline", &rpc.Error{Code: devicewire.CodeMachineOffline, Message: "offline"}, "", true},
 		{"the connection reconnecting", &rpc.Error{Code: devicewire.CodeNodeReconnecting, Message: "reconnecting"}, "", true},
 		{"the node's refusal", &rpc.Error{Code: "input_draft", Message: "draft"}, "", false},

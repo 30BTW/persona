@@ -1115,5 +1115,32 @@ func TestNodeSendErrorMapping(t *testing.T) {
 			t.Fatalf("timeout net.Error: %d %v", status, body)
 		}
 		var _ net.Error = fakeNetErr{}
+
+		// CodeDeadline carrying delivered:"none" preserves retryability and stage on 504.
+		rec = httptest.NewRecorder()
+		status, body = NodeSendError(langWriter{rec, i18n.En}, &rpc.Error{
+			Code:    "deadline",
+			Message: "Launch preparation did not finish within 1s.",
+			Data:    json.RawMessage(`{"delivered":"none","retryable":true,"stage":"preparation_timeout"}`),
+		})
+		if status != http.StatusGatewayTimeout || body["code"] != "deadline" || body["delivered"] != "none" ||
+			body["retryable"] != true || body["stage"] != "preparation_timeout" ||
+			body["user_message"] != i18n.T(i18n.En, "apierr-apierr.computer_timeout_here") {
+			t.Fatalf("deadline delivered=none retryable: %d %v", status, body)
+		}
+		rec = httptest.NewRecorder()
+		status, body = NodeSendError(langWriter{rec, i18n.En}, &rpc.Error{
+			Code:    "deadline",
+			Message: "context canceled",
+			Data:    json.RawMessage(`{"delivered":"none","retryable":false}`),
+		})
+		if status != http.StatusGatewayTimeout || body["code"] != "deadline" || body["delivered"] != "none" || body["retryable"] != false {
+			t.Fatalf("deadline delivered=none canceled: %d %v", status, body)
+		}
+		rec = httptest.NewRecorder()
+		status, body = NodeSendError(langWriter{rec, i18n.En}, &rpc.Error{Code: "deadline", Message: "deadline"})
+		if status != http.StatusGatewayTimeout || body["code"] != "deadline" || body["delivered"] != nil || body["retryable"] != nil {
+			t.Fatalf("bare deadline: %d %v", status, body)
+		}
 	})
 }

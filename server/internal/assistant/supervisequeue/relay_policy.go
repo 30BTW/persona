@@ -46,6 +46,9 @@ const (
 
 // ReplyInDoubt reports whether a failed send may have landed without a clear answer.
 func ReplyInDoubt(err error) bool {
+	if callerror.Delivered(err) == "none" {
+		return false
+	}
 	var re *rpc.Error
 	return errors.Is(err, rpc.ErrDropped) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.As(err, &re) && (re.Code == assistantwire.CodeAssistantInDoubt ||

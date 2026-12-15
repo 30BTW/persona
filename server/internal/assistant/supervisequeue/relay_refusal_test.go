@@ -256,10 +256,15 @@ func TestRelayRefusalIsNotLookedFor(t *testing.T) {
 		rpc.NotSent(rpc.ErrClosed),
 		errors.Join(rpc.ErrNotWritten, context.DeadlineExceeded),
 		fmt.Errorf("send: %w", rpc.NotSent(rpc.ErrClosed)),
+		&rpc.Error{Code: devicewire.CodeDeadline, Message: "prep", Data: json.RawMessage(`{"delivered":"none","retryable":true,"stage":"preparation_timeout"}`)},
+		errors.Join(&rpc.Error{Code: devicewire.CodeDeadline, Message: "prep", Data: json.RawMessage(`{"delivered":"none","retryable":true,"stage":"preparation_timeout"}`)}, context.DeadlineExceeded),
 	} {
 		if RelayInDoubt(err) {
 			t.Fatalf("expected RelayInDoubt(%v) = false", err)
 		}
+	}
+	if f := classifyRelayTestError(&rpc.Error{Code: devicewire.CodeDeadline, Message: "prep", Data: json.RawMessage(`{"delivered":"none","retryable":true,"stage":"preparation_timeout"}`)}); f != FailureBusy {
+		t.Fatalf("CodeDeadline delivered=none = %d, want FailureBusy (%d)", f, FailureBusy)
 	}
 	for _, err := range []error{
 		context.DeadlineExceeded,

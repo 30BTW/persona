@@ -128,17 +128,16 @@ func TestClientOpsCleanupRetention(t *testing.T) {
 	}
 }
 
-// #13360: which answers let an operation's receipt go (the same op id runs again) and which are kept. Besides
-// assistant_offline (no manager had it), a conversation's start, an approval question and an inbox hand-off let go
-// the manager's answer that their node got nothing (apierr.Body of ErrOffline: delivered "none", retryable). A refusal
-// that is not retryable, and anything that may have been delivered, stays; so does every answer of the kinds whose
-// clients take a manager's answer as final for that id.
+// #13360: which answers release an operation's receipt for retry vs stay recorded.
 func TestClientOpRetryNodeGotNothing(t *testing.T) {
 	const (
 		offline      = `{"code":"assistant_offline","error":"the assistant is offline"}`
 		inDoubt      = `{"code":"assistant_in_doubt","delivered":"unknown","retryable":false}`
 		gotNothing   = `{"code":"node_unreachable","delivered":"none","retryable":true,"error":"machine is offline"}`
 		reconnecting = `{"code":"node_reconnecting","delivered":"none","retryable":true,"error":"reconnecting"}`
+		prepDeadline = `{"code":"deadline","delivered":"none","retryable":true,"stage":"preparation_timeout"}`
+		bareDeadline = `{"code":"deadline","error":"deadline"}`
+		canceledNone = `{"code":"deadline","delivered":"none","retryable":false}`
 		askNothing   = `{"code":"bad_request","delivered":"none","retryable":true,"error":"machine is offline"}` // a question's ErrOffline (400)
 		itemDone     = `{"code":"inbox_item_done","delivered":"none","retryable":false}`
 		busy         = `{"code":"conversation_busy","delivered":"none","retryable":false}`
@@ -151,13 +150,13 @@ func TestClientOpRetryNodeGotNothing(t *testing.T) {
 		started      = `{"session":{"machine_id":"m1","session_id":"s1"}}`
 		notJSON      = `node unreachable`
 	)
-	bodies := []string{offline, inDoubt, gotNothing, reconnecting, askNothing, itemDone, busy, sourceFailed, mayHave, typed, noDelivered,
+	bodies := []string{offline, inDoubt, gotNothing, reconnecting, prepDeadline, bareDeadline, canceledNone, askNothing, itemDone, busy, sourceFailed, mayHave, typed, noDelivered,
 		noRetryable, retryText, started, notJSON, ``}
 	released := map[string][]string{
-		"assistant_start":   {offline, inDoubt, gotNothing, reconnecting, askNothing, sourceFailed},
-		"modes":             {offline, gotNothing, reconnecting, askNothing, sourceFailed},
-		"clarify":           {offline, inDoubt, gotNothing, reconnecting, askNothing, sourceFailed},
-		"inbox_handoff":     {offline, inDoubt, gotNothing, reconnecting, askNothing, sourceFailed},
+		"assistant_start":   {offline, inDoubt, gotNothing, reconnecting, prepDeadline, askNothing, sourceFailed},
+		"modes":             {offline, gotNothing, reconnecting, prepDeadline, askNothing, sourceFailed},
+		"clarify":           {offline, inDoubt, gotNothing, reconnecting, prepDeadline, askNothing, sourceFailed},
+		"inbox_handoff":     {offline, inDoubt, gotNothing, reconnecting, prepDeadline, askNothing, sourceFailed},
 		"inbox_reply":       {offline, inDoubt}, // a source's refusal is replayed as it is (protocol.md "Lark API")
 		"choose":            {offline},
 		meetingJustMeOp:     {offline},

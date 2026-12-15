@@ -857,7 +857,7 @@ func sendOutcome(err error) string {
 			Delivered string `json:"delivered"`
 		}
 		_ = json.Unmarshal(re.Data, &d)
-		if d.Delivered == sendUnknown {
+		if d.Delivered == sendUnknown || re.Code == devicewire.CodeDeadline && d.Delivered != "none" {
 			return sendUnknown
 		}
 		return ""

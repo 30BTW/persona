@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -397,6 +398,41 @@ func TestAssistantColdStartDeadlineInPreparationNamesTheStage(t *testing.T) {
 	// The probe's shell goes on without the caller: let it finish before the home goes away.
 	if _, err := f.n.keptProbe(context.Background(), "slow"); err != nil {
 		t.Fatalf("probe: %v", err)
+	}
+}
+
+func TestAssistantPreStartDeadlineRefusesWithoutStarting(t *testing.T) {
+	slowAuth := "case \" $* \" in *\" auth status \"*) echo 1 > \"$CLI_FAKE_DIR/auth-waiting\"; sleep 2; exit 0 ;; esac\n" + fakeCLI
+	for _, tc := range []struct {
+		name, mode, effort string
+		cancelOnly         bool
+	}{{"no_settings_deadline", "", "", false}, {"with_settings_deadline", "acceptEdits", "high", false}, {"pre_start_canceled", "", "", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := cliTest(t)
+			writeFile(t, filepath.Join(os.Getenv("HOME"), "bin", "claude"), "#!/bin/sh\n"+slowAuth)
+			if _, err := f.n.keptProbe(context.Background(), "claude"); err != nil {
+				t.Fatal(err)
+			}
+			ctx, trigger := context.WithCancel(context.Background())
+			if !tc.cancelOnly {
+				ctx, trigger = newManualDeadlineContext(context.Background())
+			}
+			defer trigger()
+			go func() { cliWait(t, "auth probe", func() bool { return f.file("auth-waiting") != "" }); trigger() }()
+			_, err := f.n.assistantSend(ctx, "", t.TempDir(), "claude", "hello", nil, tc.mode, tc.effort, cliExec())
+			var re *rpc.Error
+			var data map[string]any
+			if !errors.As(err, &re) || re.Code != "deadline" || json.Unmarshal(re.Data, &data) != nil {
+				t.Fatalf("err = %#v, want coded deadline rpc.Error", err)
+			}
+			wantRetry := !tc.cancelOnly
+			if data["delivered"] != "none" || data["retryable"] != wantRetry || (wantRetry && data["stage"] != "preparation_timeout") {
+				t.Fatalf("data = %v", data)
+			}
+			if f.file("cli-argv") != "" || f.file("stdin.jsonl") != "" {
+				t.Fatalf("started process or wrote input after ctx ended: argv=%q stdin=%q", f.file("cli-argv"), f.file("stdin.jsonl"))
+			}
+		})
 	}
 }
 

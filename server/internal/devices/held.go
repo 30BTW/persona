@@ -1132,11 +1132,17 @@ func heldOutcomeOf(err error) (heldOutcome, string) {
 	}
 	var data struct {
 		Delivered string `json:"delivered"`
+		Retryable bool   `json:"retryable"`
 	}
 	_ = json.Unmarshal(re.Data, &data)
 	switch {
 	case re.Code == proto.CodeEchoUnconfirmed:
 		return heldEchoUnknown, ""
+	case re.Code == devicewire.CodeDeadline && data.Delivered == "none":
+		if data.Retryable {
+			return heldNotSent, ""
+		}
+		return heldRefused, textfmt.Clip(textfmt.OneLine(cmp.Or(re.Message, re.Code)), 300)
 	case data.Delivered == "unknown", re.Code == devicewire.CodeNodeClosed, re.Code == devicewire.CodeDeadline:
 		return heldUnclear, ""
 	case re.Code == "" && (re.Message == rpc.ErrClosed.Error() || re.Message == context.DeadlineExceeded.Error() ||
