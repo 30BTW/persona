@@ -84,6 +84,13 @@ func TestGitHubLegacyMarketUpgradePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Both kinds of write can survive the switch from the old market package.
+	comment, review := githubRowOf("github_comment", chatIssue12), githubRowOf("github_review", chatReview)
+	comment.MessageRef, review.MessageRef = "71", "72"
+	commentID, err := store.RecordSentAsUser(ctx, comment)
+	must(err)
+	reviewID, err := store.RecordSentAsUser(ctx, review)
+	must(err)
 	must(h.extensions.reg.SetConfig(ctx, id, []byte(`{"inbox":{"repos":["Example/*"]},"triage_rules":"Flag reviews"}`), "owner"))
 	must(h.secretsFor(id).Save(ctx, []byte(`{"token":"synthetic-grant","account":{"login":"tester","epoch":7}}`)))
 	must(store.PutSetting(ctx, githubAuthKey, githubAuth{Source: "device"}))
@@ -149,6 +156,10 @@ func TestGitHubLegacyMarketUpgradePostgres(t *testing.T) {
 		})
 		if who, ok := c.ExtensionIdentity(); !ok || who.Source != extension.SourceBuiltin || !bytes.Contains(c.Options(), []byte("off")) {
 			t.Fatalf("unexpected worker or options: %+v %s", who, c.Options())
+		}
+		page := ledgerPage(t, h)
+		if page[commentID]["can_recall"] != true || page[reviewID]["can_recall"] != false {
+			t.Fatalf("recall after market handoff: comment %v, review %v", page[commentID], page[reviewID])
 		}
 		sub, err := subs.GetSubscription(ctx, "existing")
 		must(err)
