@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -55,6 +56,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,6 +75,7 @@ import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
 import persona.core.designsystem.JCard
+import persona.core.designsystem.JIcon
 import persona.core.designsystem.JIconButton
 import persona.core.designsystem.JSpinner
 import persona.core.designsystem.JToastHost
@@ -197,8 +200,14 @@ internal fun collectScreenshotTargets(
 
 private class ScreenshotColorHolder(var value: ExportCanvasColors? = null)
 
+private data class CaptureRequest(
+    val runId: Int,
+    val sessionKey: SessionKey,
+)
+
 private data class ScreenshotStageJob(
     val runId: Int,
+    val sessionKey: SessionKey,
     val identity: ScreenshotAssistantIdentity,
     val blocks: List<ExportRenderBlock>,
     val markdownCache: ChatMarkdownCache,
@@ -209,7 +218,15 @@ private data class ScreenshotStageJob(
 private sealed interface ScreenshotOverlayState {
     data object Hidden : ScreenshotOverlayState
     data object Preparing : ScreenshotOverlayState
-    data class Ready(val output: BrandedScreenshotFile, val thumbnail: Bitmap?) : ScreenshotOverlayState
+    data class Ready(val output: BrandedScreenshotFile, val thumbnail: ImageBitmap?) : ScreenshotOverlayState
+}
+
+private fun recycleStagePhotos(blocks: List<ExportRenderBlock>) {
+    blocks.forEach { block ->
+        if (block is ExportRenderBlock.UserBubble) {
+            block.photos.forEach { if (!it.isRecycled) it.recycle() }
+        }
+    }
 }
 
 private const val CAPTURE_DEBOUNCE_MS = 600L
@@ -274,37 +291,54 @@ internal fun ChatScreenshotBannerHost(
         onDispose { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
     }
 
-    var captureNonce by remember { mutableIntStateOf(0) }
+    var pendingCapture by remember { mutableStateOf<CaptureRequest?>(null) }
+    val nextRunId = remember { intArrayOf(0) }
     var stageJob by remember { mutableStateOf<ScreenshotStageJob?>(null) }
     var stageLaidOutRun by remember { mutableIntStateOf(0) }
     var overlayState by remember { mutableStateOf<ScreenshotOverlayState>(ScreenshotOverlayState.Hidden) }
     var actionBusy by remember { mutableStateOf(false) }
+    var saveJob by remember { mutableStateOf<Job?>(null) }
     val resolvedColorsRef = remember { ScreenshotColorHolder() }
     val lastCaptureAt = remember { longArrayOf(0L) }
 
     fun dismissOverlay() {
-        val prev = overlayState
+        // Clearing pendingCapture immediately cancels any in-flight synthesis LaunchedEffect so a
+        // dismissed Preparing state or a previous session's job can never resurface.
+        // Thumbnail is a Compose ImageBitmap reclaimed by GC/NativeAllocationRegistry once Compose drops
+        // its frame reference; never synchronously recycle a Bitmap still referenced by RenderThread.
+        pendingCapture = null
         overlayState = ScreenshotOverlayState.Hidden
         stageJob = null
-        if (prev is ScreenshotOverlayState.Ready) {
-            prev.thumbnail?.let { if (!it.isRecycled) it.recycle() }
-        }
     }
 
     DisposableEffect(Unit) {
-        onDispose { dismissOverlay() }
+        onDispose {
+            saveJob?.cancel()
+            saveJob = null
+            dismissOverlay()
+        }
     }
 
-    LaunchedEffect(enabled, key) {
-        if (!enabled) dismissOverlay()
+    LaunchedEffect(key) {
+        saveJob?.cancel()
+        saveJob = null
+        actionBusy = false
+        lastCaptureAt[0] = 0L
+        dismissOverlay()
     }
 
+    LaunchedEffect(enabled, blocked) {
+        if (!enabled || blocked) dismissOverlay()
+    }
+
+    val currentKey by rememberUpdatedState(key)
     val shouldObserve = enabled && !blocked && lifecycleStarted
     val triggerCapture by rememberUpdatedState(newValue = {
         val now = SystemClock.elapsedRealtime()
         if (lastCaptureAt[0] == 0L || now - lastCaptureAt[0] >= CAPTURE_DEBOUNCE_MS) {
             lastCaptureAt[0] = now
-            captureNonce++
+            nextRunId[0] += 1
+            pendingCapture = CaptureRequest(runId = nextRunId[0], sessionKey = currentKey)
         }
     })
 
@@ -319,19 +353,15 @@ internal fun ChatScreenshotBannerHost(
 
     val exportWidthDp = ExportPages.exportWidthDp(config.screenWidthDp.toFloat())
     val exportScale = ExportPages.exportScale(density.density)
-    val exportWidthPx = (exportWidthDp * exportScale).roundToInt()
     val columnWidthPx = ((exportWidthDp - 2f * Tokens.Space.Standard.m.value - 2f * Tokens.Space.Standard.l.value) * exportScale)
         .roundToInt()
         .coerceAtLeast(1)
 
-    LaunchedEffect(captureNonce) {
-        if (captureNonce == 0 || !enabled) return@LaunchedEffect
-        val runId = captureNonce
-        val previous = overlayState
+    LaunchedEffect(pendingCapture, key, enabled, blocked) {
+        val request = pendingCapture ?: return@LaunchedEffect
+        if (request.sessionKey != key || !enabled || blocked) return@LaunchedEffect
+        val runId = request.runId
         overlayState = ScreenshotOverlayState.Preparing
-        if (previous is ScreenshotOverlayState.Ready) {
-            previous.thumbnail?.let { if (!it.isRecycled) it.recycle() }
-        }
         stageJob = null
         var loadedPhotos: Map<String, List<Bitmap>> = emptyMap()
         try {
@@ -346,6 +376,7 @@ internal fun ChatScreenshotBannerHost(
                 resources = resources,
             )
             if (targets.isEmpty()) {
+                if (pendingCapture?.runId == runId) pendingCapture = null
                 overlayState = ScreenshotOverlayState.Hidden
                 return@LaunchedEffect
             }
@@ -360,6 +391,7 @@ internal fun ChatScreenshotBannerHost(
                 personaName = personaName,
             )
             if (messages.isEmpty()) {
+                if (pendingCapture?.runId == runId) pendingCapture = null
                 overlayState = ScreenshotOverlayState.Hidden
                 return@LaunchedEffect
             }
@@ -377,6 +409,7 @@ internal fun ChatScreenshotBannerHost(
             )
             if (blocks.isEmpty()) {
                 loadedPhotos.values.forEach { list -> list.forEach { if (!it.isRecycled) it.recycle() } }
+                if (pendingCapture?.runId == runId) pendingCapture = null
                 overlayState = ScreenshotOverlayState.Hidden
                 return@LaunchedEffect
             }
@@ -385,17 +418,20 @@ internal fun ChatScreenshotBannerHost(
             stageLaidOutRun = 0
             stageJob = ScreenshotStageJob(
                 runId = runId,
+                sessionKey = key,
                 identity = identity,
                 blocks = blocks,
                 markdownCache = markdownCache,
                 widthDp = exportWidthDp,
                 scale = exportScale,
             )
+            if (pendingCapture?.runId == runId) pendingCapture = null
         } catch (cancelled: CancellationException) {
             loadedPhotos.values.forEach { list -> list.forEach { if (!it.isRecycled) it.recycle() } }
             throw cancelled
         } catch (_: Exception) {
             loadedPhotos.values.forEach { list -> list.forEach { if (!it.isRecycled) it.recycle() } }
+            if (pendingCapture?.runId == runId) pendingCapture = null
             overlayState = ScreenshotOverlayState.Hidden
             toast.show(FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_render_failed), style = FeedbackStyle.Error))
         }
@@ -409,7 +445,16 @@ internal fun ChatScreenshotBannerHost(
         }
     }
 
-    val activeStage = stageJob
+    // Recycle any user-photo bitmaps held by stageJob once the stage unmounts on every exit path
+    // (normal completion, exception, cancellation, dismiss, session switch, disabled, or blocked).
+    DisposableEffect(stageJob) {
+        val ownedStage = stageJob
+        onDispose {
+            if (ownedStage != null) recycleStagePhotos(ownedStage.blocks)
+        }
+    }
+
+    val activeStage = stageJob?.takeIf { it.sessionKey == key && enabled && !blocked }
     if (activeStage != null) {
         key(activeStage.runId) {
             val bannerLayer = rememberGraphicsLayer()
@@ -431,16 +476,17 @@ internal fun ChatScreenshotBannerHost(
                     if (stageLaidOutRun != activeStage.runId) stageLaidOutRun = activeStage.runId
                 },
             )
-            LaunchedEffect(activeStage.runId, stageLaidOutRun) {
-                if (stageLaidOutRun != activeStage.runId) return@LaunchedEffect
+            LaunchedEffect(activeStage.runId, stageLaidOutRun, key, enabled, blocked) {
+                if (stageLaidOutRun != activeStage.runId || !enabled || blocked) return@LaunchedEffect
                 yield()
                 try {
                     val colors = resolvedColorsRef.value ?: error("Screenshot palette unresolved")
+                    val stageWidthPx = (activeStage.widthDp * activeStage.scale).roundToInt().coerceAtLeast(1)
                     val bannerBmp = withContext(Dispatchers.Main) {
                         bannerLayer.toImageBitmap().asAndroidBitmap()
                     }
                     val (bannerPng, _) = ChatExportRenderer.encodeFooterPng(bannerBmp)
-                    val roomPx = ExportPages.maxPageHeightPx(exportWidthPx)
+                    val roomPx = ExportPages.maxPageHeightPx(stageWidthPx)
                     val captured = ArrayList<CapturedExportBlock>(activeStage.blocks.size)
                     for (index in activeStage.blocks.indices) {
                         if (index in emptyBlocks) continue
@@ -455,24 +501,19 @@ internal fun ChatScreenshotBannerHost(
                     val output = ChatScreenshotBannerRenderer.writeBrandedScreenshot(
                         bannerPng = bannerPng,
                         blocks = captured,
-                        widthPx = exportWidthPx,
+                        widthPx = stageWidthPx,
                         scale = activeStage.scale,
                         colors = colors,
                         folder = folder,
                     )
-                    val thumbnail = ChatScreenshotBannerRenderer.decodeThumbnail(output.file)
-                    // Recycle any user photo bitmaps held by ExportRenderBlock.UserBubble after capture completes.
-                    activeStage.blocks.forEach { block ->
-                        if (block is ExportRenderBlock.UserBubble) {
-                            block.photos.forEach { if (!it.isRecycled) it.recycle() }
-                        }
-                    }
-                    stageJob = null
+                    val thumbnail = ChatScreenshotBannerRenderer.decodeThumbnail(output.file)?.asImageBitmap()
+                    if (stageJob?.runId == activeStage.runId) stageJob = null
                     overlayState = ScreenshotOverlayState.Ready(output = output, thumbnail = thumbnail)
                 } catch (cancelled: CancellationException) {
+                    if (stageJob?.runId == activeStage.runId) stageJob = null
                     throw cancelled
                 } catch (_: Exception) {
-                    stageJob = null
+                    if (stageJob?.runId == activeStage.runId) stageJob = null
                     overlayState = ScreenshotOverlayState.Hidden
                     toast.show(FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_render_failed), style = FeedbackStyle.Error))
                 }
@@ -488,43 +529,49 @@ internal fun ChatScreenshotBannerHost(
                 .statusBarsPadding()
                 .padding(horizontal = Tokens.Space.page, vertical = Tokens.Space.s),
         ) {
-            if (state != ScreenshotOverlayState.Hidden) {
-                ScreenshotBannerOverlay(
-                    state = state,
-                    busy = actionBusy,
-                    onShare = { output ->
-                        if (actionBusy) return@ScreenshotBannerOverlay
-                        val shared = onShareFiles?.invoke(listOf(output.file))
-                            ?: MediaShare.shareImageFiles(context, listOf(output.file))
-                        if (!shared) {
-                            toast.show(FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_share_failed), style = FeedbackStyle.Error))
-                        }
-                    },
-                    onSave = { output ->
-                        if (actionBusy) return@ScreenshotBannerOverlay
-                        actionBusy = true
-                        scope.launch {
-                            try {
-                                val bytes = withContext(Dispatchers.IO) { output.file.readBytes() }
-                                val saved = onSaveBytes?.invoke(bytes) ?: MediaShare.saveImage(context, bytes)
-                                toast.show(
-                                    if (saved) FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_saved), style = FeedbackStyle.Success)
-                                    else FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_save_failed), style = FeedbackStyle.Error),
-                                )
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                toast.show(FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_save_failed), style = FeedbackStyle.Error))
-                            } finally {
-                                actionBusy = false
+            Column(
+                modifier = Modifier.align(Alignment.TopCenter),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+            ) {
+                if (state != ScreenshotOverlayState.Hidden) {
+                    ScreenshotBannerOverlay(
+                        state = state,
+                        busy = actionBusy,
+                        onShare = { output ->
+                            if (actionBusy) return@ScreenshotBannerOverlay
+                            val shared = onShareFiles?.invoke(listOf(output.file))
+                                ?: MediaShare.shareImageFiles(context, listOf(output.file))
+                            if (!shared) {
+                                toast.show(FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_share_failed), style = FeedbackStyle.Error))
                             }
-                        }
-                    },
-                    onDismiss = ::dismissOverlay,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
+                        },
+                        onSave = { output ->
+                            if (actionBusy) return@ScreenshotBannerOverlay
+                            actionBusy = true
+                            saveJob?.cancel()
+                            saveJob = scope.launch {
+                                try {
+                                    val bytes = withContext(Dispatchers.IO) { output.file.readBytes() }
+                                    val saved = onSaveBytes?.invoke(bytes) ?: MediaShare.saveImage(context, bytes)
+                                    toast.show(
+                                        if (saved) FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_saved), style = FeedbackStyle.Success)
+                                        else FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_save_failed), style = FeedbackStyle.Error),
+                                    )
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    toast.show(FeedbackNotice(resources.getString(R.string.chat_screenshot_banner_save_failed), style = FeedbackStyle.Error))
+                                } finally {
+                                    actionBusy = false
+                                }
+                            }
+                        },
+                        onDismiss = ::dismissOverlay,
+                    )
+                }
+                JToastHost(toast)
             }
-            JToastHost(toast, Modifier.align(Alignment.TopCenter))
         }
     }
 }
@@ -570,16 +617,21 @@ private fun ScreenshotBannerOverlay(
                     ScreenshotOverlayState.Preparing -> JSpinner(Modifier.size(Tokens.Size.iconXS))
                     is ScreenshotOverlayState.Ready -> {
                         val thumb = state.thumbnail
-                        if (thumb != null && !thumb.isRecycled) {
+                        if (thumb != null) {
                             Image(
-                                bitmap = thumb.asImageBitmap(),
+                                bitmap = thumb,
                                 contentDescription = stringResource(R.string.chat_screenshot_banner_preview_desc),
                                 alignment = Alignment.TopCenter,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            JSpinner(Modifier.size(Tokens.Size.iconXS))
+                            JIcon(
+                                icon = PersonaIcons.photo,
+                                contentDescription = null,
+                                size = Tokens.Size.iconXS,
+                                tint = palette.ink2,
+                            )
                         }
                     }
                     ScreenshotOverlayState.Hidden -> Unit

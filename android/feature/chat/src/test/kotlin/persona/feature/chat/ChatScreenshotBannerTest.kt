@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -365,10 +366,179 @@ class ChatScreenshotBannerTest {
         awaitScreenshotReady()
         rule.onNodeWithTag("chat-screenshot-banner-overlay").assertIsDisplayed()
 
-        // Covering the chat (e.g. Files/Terminal/Export) unregisters immediately.
+        // Covering the chat (e.g. Files/Terminal/Export) unregisters and dismisses the overlay immediately.
         blocked = true
         rule.waitForIdle()
         assertEquals(0, observer.activeCount)
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertDoesNotExist()
+
+        // Uncovering re-registers cleanly without replaying the previous screenshot.
+        blocked = false
+        rule.waitForIdle()
+        assertEquals(1, observer.activeCount)
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertDoesNotExist()
+    }
+
+    @Test fun switchingSessionsDismissesOverlayAndCancelsInFlightCapture() {
+        val store = AppStyleStore(context)
+        val observer = FakeScreenCaptureObserver()
+        val sessionB = assistantSession.copy(sessionId = "assistant-second", title = "第二段对话")
+        var currentSession by mutableStateOf(assistantSession)
+        val slowGate = CompletableDeferred<String>()
+        var slowStarted = false
+        var slowCancelled = false
+        val cutItem = Item("m-cut", 10, "2026-12-15T09:10:00Z", "assistant", "text", "截断文本", fullSize = 4096)
+        var currentTimeline by mutableStateOf(sampleItems)
+        val switchRepo = object : ChatRepository {
+            private val flow = MutableStateFlow(ChatSnapshot(items = sampleItems, loading = false))
+            override fun observe(session: SessionKey) = flow
+            override suspend fun loadOlder(session: SessionKey) = Unit
+            override suspend fun expandFold(session: SessionKey, fromSeq: Int, toSeq: Int) = emptyList<Item>()
+            override suspend fun fullText(session: SessionKey, itemId: String): String {
+                if (itemId == cutItem.id) {
+                    slowStarted = true
+                    try {
+                        return slowGate.await()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        slowCancelled = true
+                        throw e
+                    }
+                }
+                return sampleItems.firstOrNull { it.id == itemId }?.text.orEmpty()
+            }
+        }
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalAppStyleStore provides store,
+                LocalPersonaName provides "Mochi",
+                LocalScreenCaptureObserver provides observer,
+            ) {
+                PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                    Box(Modifier.fillMaxSize()) {
+                        val chatList = rememberChatListState(readingKey = null, store = null)
+                        ChatScreenshotBannerHost(
+                            key = currentSession.key,
+                            session = currentSession,
+                            machine = null,
+                            renderStyle = ChatRenderStyle.Assistant,
+                            repository = switchRepo,
+                            chatListState = chatList,
+                            lines = emptyList(),
+                            timeline = currentTimeline,
+                            textUpdates = emptyMap(),
+                            canonicalIds = emptyMap(),
+                            blocked = false,
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // 1. Ready overlay in Session A disappears immediately when switching to Session B and never replays.
+        rule.runOnIdle { observer.fireCapture() }
+        awaitScreenshotReady()
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertIsDisplayed()
+
+        rule.runOnIdle { currentSession = sessionB }
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertDoesNotExist()
+        // Forcing a draw pass right after dismissal must never hit a recycled thumbnail bitmap.
+        rule.onRoot().captureToImage()
+
+        // 2. An in-flight Preparing capture in Session B is cancelled when switching back to Session A.
+        rule.runOnIdle { currentTimeline = listOf(cutItem) }
+        rule.waitForIdle()
+        rule.runOnIdle { observer.fireCapture() }
+        rule.mainClock.advanceTimeBy(100)
+        rule.waitForIdle()
+        assertTrue("Expected slow fullText fetch to start for Session B", slowStarted)
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertIsDisplayed()
+
+        rule.runOnIdle {
+            currentTimeline = sampleItems
+            currentSession = assistantSession
+        }
+        rule.waitForIdle()
+        assertTrue("In-flight fullText fetch must be cancelled on session switch", slowCancelled)
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertDoesNotExist()
+
+        // Completing the old deferred later must never resurface the old session's overlay.
+        slowGate.complete("来自旧会话的延迟文本")
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertDoesNotExist()
+    }
+
+    @Test fun dismissingDuringPreparingCancelsInFlightCaptureAndNeverResurfaces() {
+        val store = AppStyleStore(context)
+        val observer = FakeScreenCaptureObserver()
+        val slowGate = CompletableDeferred<String>()
+        var slowStarted = false
+        var slowCancelled = false
+        val cutItem = Item("m-prep", 11, "2026-12-15T09:11:00Z", "assistant", "text", "准备中文本", fullSize = 4096)
+        val slowRepo = object : ChatRepository {
+            private val flow = MutableStateFlow(ChatSnapshot(items = listOf(cutItem), loading = false))
+            override fun observe(session: SessionKey) = flow
+            override suspend fun loadOlder(session: SessionKey) = Unit
+            override suspend fun expandFold(session: SessionKey, fromSeq: Int, toSeq: Int) = emptyList<Item>()
+            override suspend fun fullText(session: SessionKey, itemId: String): String {
+                slowStarted = true
+                try {
+                    return slowGate.await()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    slowCancelled = true
+                    throw e
+                }
+            }
+        }
+
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalAppStyleStore provides store,
+                LocalPersonaName provides "Mochi",
+                LocalScreenCaptureObserver provides observer,
+            ) {
+                PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                    Box(Modifier.fillMaxSize()) {
+                        val chatList = rememberChatListState(readingKey = null, store = null)
+                        ChatScreenshotBannerHost(
+                            key = assistantSession.key,
+                            session = assistantSession,
+                            machine = null,
+                            renderStyle = ChatRenderStyle.Assistant,
+                            repository = slowRepo,
+                            chatListState = chatList,
+                            lines = emptyList(),
+                            timeline = listOf(cutItem),
+                            textUpdates = emptyMap(),
+                            canonicalIds = emptyMap(),
+                            blocked = false,
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(1, observer.activeCount)
+
+        rule.runOnIdle { observer.fireCapture() }
+        rule.mainClock.advanceTimeBy(100)
+        rule.waitForIdle()
+        assertTrue("Expected slow fullText fetch to start during Preparing", slowStarted)
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertIsDisplayed()
+
+        // Tap Dismiss while Preparing: cancels in-flight fetch immediately and never pops back up.
+        rule.onNodeWithTag("chat-screenshot-banner-dismiss").performClick()
+        rule.waitForIdle()
+        assertTrue("Dismissing during Preparing must cancel the in-flight job", slowCancelled)
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertDoesNotExist()
+
+        slowGate.complete("已取消任务不应弹回")
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertDoesNotExist()
     }
 
     @Test fun chatExportBrandFooterSignatureRemainsUnchanged() {
