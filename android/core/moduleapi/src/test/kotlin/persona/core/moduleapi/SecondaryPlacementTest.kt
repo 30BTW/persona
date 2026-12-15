@@ -29,11 +29,11 @@ class SecondaryPlacementTest {
         "inbox.list-toolbar" to "filters search source-scopes selection-actions || collaboration-groups",
         "inbox.detail-toolbar" to "hand-off detail-status reply-quote",
         "messages.workspace-toolbar" to "|| new-collaboration collaboration-mentions",
-        "tasks.board-toolbar" to "board-find open-detail",
+        "tasks.board-toolbar" to "board-find open-detail || open-workspace",
         "tasks.detail-toolbar" to "done-check | quiet delete",
         "agents.directory-actions" to """
             directory-filters directory-grouping directory-new-agent directory-new-in-group |
-            directory-search directory-sort directory-style directory-terminal-history directory-group-actions
+            directory-search directory-sort directory-style directory-terminal-history directory-group-actions | directory-include-hidden
         """,
         "agents.row-menu" to """
             | row-seen row-attach row-pin row-rename row-mute row-hand-off row-link-todo row-unlink-todo
@@ -48,6 +48,9 @@ class SecondaryPlacementTest {
         "files.workspace-tabs" to "workspace-browser workspace-git git-refresh git-history || workspace-review git-branches git-stashes git-push git-stage-all",
         "web-and-document-preview.toolbar" to "| copy-link open-tab",
         "message.footer" to "|| select-messages export-image",
+        "todos.calendar-options" to "|| device-events",
+        "published.card-actions" to "|| manage-data permanent-delete",
+        "conversation.delivery-actions" to "|| stop-background-and-send",
     )
 
     private val host = UIPlacementBinding(hosts = listOf("web", "android"))
@@ -87,7 +90,7 @@ class SecondaryPlacementTest {
     }
 
     @Test fun everyRegionFiltersAndReordersOnlyItsNativeActionsAndOnlyInTheEditedWindow() {
-        for (surface in SecondaryPlacementRegion.entries) {
+        for (surface in SecondaryPlacementRegion.entries.filter { it.actions.size >= 2 }) {
             val (first, second) = surface.actions
             val native = listOf(first to "first", null to "back or retry", second to "second", second to "another contextual choice")
             val override = UIPlacementBucket(UIPlacementFormFactor.Compact.clientScope, surface.region.id,
@@ -114,6 +117,8 @@ class SecondaryPlacementTest {
         val actions = listOf(
             SecondaryAction.InboxCollaboration, SecondaryAction.NewCollaboration, SecondaryAction.CollaborationMentions,
             SecondaryAction.WorkspaceReview, SecondaryAction.SelectMessages, SecondaryAction.ExportImage,
+            SecondaryAction.TaskWorkspace, SecondaryAction.DirectoryIncludeHidden, SecondaryAction.CalendarDeviceEvents,
+            SecondaryAction.PageData, SecondaryAction.PageDelete, SecondaryAction.StopBackgroundAndSend,
         )
         for (action in actions) {
             val region = action.surface.region

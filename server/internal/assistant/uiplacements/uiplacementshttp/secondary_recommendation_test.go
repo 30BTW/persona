@@ -160,7 +160,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		},
 		{
 			region:  "core/tasks.board-toolbar",
-			android: "board-find=pinned open-detail=pinned",
+			android: "board-find=pinned open-detail=pinned open-workspace=hidden",
 			harmony: "board-find=pinned open-detail=pinned",
 			ios:     "board-find=pinned open-detail=pinned",
 		},
@@ -175,7 +175,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 			android: `
 				directory-search=more directory-filters=pinned directory-grouping=pinned directory-sort=more
 				directory-style=more directory-new-agent=pinned directory-terminal-history=more
-				directory-new-in-group=pinned directory-group-actions=more`,
+				directory-new-in-group=pinned directory-group-actions=more directory-include-hidden=hidden`,
 			harmony: `
 				directory-search=more directory-filters=pinned directory-grouping=pinned directory-style=more
 				directory-new-agent=pinned directory-new-in-group=more directory-group-actions=more`,
@@ -275,6 +275,9 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		{region: "core/devices.actions"},
 		{region: "core/projects.spaces-actions"},
 		{region: "core/messages.workspace-toolbar", android: "new-collaboration=hidden collaboration-mentions=hidden"},
+		{region: "core/todos.calendar-options", android: "device-events=hidden"},
+		{region: "core/published.card-actions", android: "manage-data=hidden permanent-delete=hidden"},
+		{region: "core/conversation.delivery-actions", android: "stop-background-and-send=hidden"},
 	} {
 		t.Run(tc.region.String(), func(t *testing.T) {
 			harmonyRegular := tc.harmony

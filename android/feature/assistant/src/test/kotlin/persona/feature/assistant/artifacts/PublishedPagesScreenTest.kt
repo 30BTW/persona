@@ -53,6 +53,19 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlinx.serialization.json.Json
+import persona.core.contracts.UIPlacementAccess
+import persona.core.contracts.UIPlacementEditorState
+import persona.core.contracts.UIPlacementSnapshot
+import persona.core.contracts.generated.UIPlacementBinding
+import persona.core.contracts.generated.UIPlacementBucket
+import persona.core.contracts.generated.UIPlacementEntry
+import persona.core.contracts.generated.UIPlacementLayout
+import persona.core.contracts.generated.UIPlacementRecommendation
+import persona.core.contracts.generated.UIPlacementScope
+import persona.core.contracts.generated.UIPlacementVisibility
+import persona.core.moduleapi.LocalUIPlacementState
+import persona.core.moduleapi.SecondaryAction
+import kotlinx.coroutines.flow.MutableStateFlow
 import persona.core.contracts.Artifact
 import persona.core.contracts.ArtifactConfig
 import persona.core.contracts.ArtifactDraft
@@ -922,6 +935,20 @@ class PublishedPagesScreenTest {
         assertEquals(1, fakeApi.revokeAllCalls)
     }
 
+    private fun pagePlacement(action: SecondaryAction, visibility: UIPlacementVisibility = UIPlacementVisibility.Pinned): UIPlacementEditorState {
+        val region = action.surface.region.id
+        val baseline = listOf(UIPlacementBucket(UIPlacementScope("global"), region, entries = listOf(
+            UIPlacementEntry(action.id, UIPlacementBinding(hosts = listOf("android")), action.defaultVisibility),
+        )))
+        val choice = UIPlacementBucket(UIPlacementScope("android:compact"), region,
+            entries = listOf(UIPlacementEntry(action.id, visibility = visibility)))
+        return UIPlacementEditorState(
+            UIPlacementSnapshot(UIPlacementLayout(baseline = baseline, overrides = listOf(choice)),
+                UIPlacementRecommendation("layout", baseline)),
+            UIPlacementAccess.Ready,
+        )
+    }
+
     @Test
     fun pageDataSheetWorksForActiveExpiredAndRevokedWithQuotasScopesPagingJsonDeleteLockClearExport() {
         val activeArt = Artifact(
@@ -988,19 +1015,27 @@ class PublishedPagesScreenTest {
         )
         val exportedFiles = mutableListOf<ArtifactStateExportResult>()
 
+        val placement = MutableStateFlow(UIPlacementEditorState())
         rule.setContent {
-            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
-                PublishedPagesScreen(
-                    api = fakeApi,
-                    hubOrigin = "https://hub.example.com",
-                    onExportJsonFile = { result ->
-                        exportedFiles += result
-                        true
-                    },
-                )
+            CompositionLocalProvider(LocalUIPlacementState provides placement) {
+                PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                    PublishedPagesScreen(
+                        api = fakeApi,
+                        hubOrigin = "https://hub.example.com",
+                        onExportJsonFile = { result ->
+                            exportedFiles += result
+                            true
+                        },
+                    )
+                }
             }
         }
         rule.waitForIdle()
+
+        rule.onNodeWithTag("artifact-preview-art_active").assertExists()
+        rule.onNodeWithTag("artifact-data-art_active").assertDoesNotExist()
+        rule.onNodeWithTag("artifact-more-art_active").assertDoesNotExist()
+        rule.runOnIdle { placement.value = pagePlacement(SecondaryAction.PageData) }
 
         // Data action is available for active, expired, and revoked pages.
         rule.onNodeWithTag("published-filter-expired").performClick()
@@ -1010,6 +1045,7 @@ class PublishedPagesScreenTest {
         rule.onNodeWithTag("published-filter-revoked").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("artifact-data-art_revoked").assertIsDisplayed()
+        rule.onNodeWithTag("artifact-permanent-delete-art_revoked").assertDoesNotExist()
 
         rule.onNodeWithTag("published-filter-active").performClick()
         rule.waitForIdle()
@@ -1083,20 +1119,34 @@ class PublishedPagesScreenTest {
         )
         val exportedFiles = mutableListOf<ArtifactStateExportResult>()
 
+        val placement = MutableStateFlow(UIPlacementEditorState())
         rule.setContent {
-            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
-                PublishedPagesScreen(
-                    api = fakeApi,
-                    hubOrigin = "https://hub.example.com",
-                    onExportJsonFile = { result ->
-                        exportedFiles += result
-                        true
-                    },
-                )
+            CompositionLocalProvider(LocalUIPlacementState provides placement) {
+                PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                    PublishedPagesScreen(
+                        api = fakeApi,
+                        hubOrigin = "https://hub.example.com",
+                        onExportJsonFile = { result ->
+                            exportedFiles += result
+                            true
+                        },
+                    )
+                }
             }
         }
         rule.waitForIdle()
 
+        rule.onNodeWithTag("artifact-permanent-delete-art_rev_data").assertDoesNotExist()
+        rule.onNodeWithTag("artifact-more-art_rev_data").assertDoesNotExist()
+        rule.runOnIdle { placement.value = pagePlacement(SecondaryAction.PageDelete, UIPlacementVisibility.More) }
+        rule.onNodeWithTag("artifact-permanent-delete-art_rev_data").assertDoesNotExist()
+        rule.onNodeWithTag("artifact-more-art_rev_data").performScrollTo().assertIsDisplayed().performClick()
+        rule.onNodeWithTag("artifact-permanent-delete-art_rev_data").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("permanent-delete-data-warning").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithTag("permanent-delete-data-warning").assertDoesNotExist()
+        rule.runOnIdle { placement.value = pagePlacement(SecondaryAction.PageDelete) }
+        rule.onNodeWithTag("artifact-data-art_rev_data").assertDoesNotExist()
         rule.onNodeWithTag("artifact-permanent-delete-art_rev_data").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("permanent-delete-data-warning").assertIsDisplayed()

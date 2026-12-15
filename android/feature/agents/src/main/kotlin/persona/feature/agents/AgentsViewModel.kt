@@ -158,8 +158,10 @@ internal class AgentsViewModel(
     private val seenVisit = MutableStateFlow(SeenVisit())
 
     /** Temporarily includes or excludes directory-hidden sessions in this Agents list (#26541). */
-    fun toggleIncludeHidden() {
-        includeHidden.update { !it }
+    fun toggleIncludeHidden() = setIncludeHidden(!includeHidden.value)
+
+    fun setIncludeHidden(include: Boolean) {
+        includeHidden.value = include
         tapWake.update { it + 1 }
     }
     private val workspaceCatalog = AgentsWorkspaceCatalog()

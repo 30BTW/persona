@@ -235,7 +235,7 @@ internal fun AgentsScreen(
     var menu by overlays.menu
     val searchVisibleState = rememberSaveable { mutableStateOf(false) }
     var searchVisible by searchVisibleState
-    val directory = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentsDirectory)
+    val directory = rememberDirectoryPlacement(model, page.includeHidden, sidebar != null)
     val worktreePlacement = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentWorktree)
     val homeChrome = sidebar != null || LocalHomeChrome.current != null
     val isGlass = PersonaTheme.style == AppStyle.Glass
@@ -721,7 +721,7 @@ internal fun AgentsScreen(
             if (starPrompt != null && starState != null && page.loaded && page.list.groups.isEmpty() && firstRun && showsStarPill(starState)) {
                 item("star-pill") { StarPill(onStar = { starPrompt.star(context) }, onHide = starPrompt::hidePill) }
             }
-            agentsDirectoryBarItem(sidebar != null, page, model::toggleIncludeHidden)
+            agentsDirectoryBarItem(sidebar != null, page, directory, model::toggleIncludeHidden)
             if (page.pagination.hasPrevious) item("sessions-previous", contentType = "pagination") {
                 JTextButton(stringResource(R.string.agents_page_previous), model::loadPrevious)
             }

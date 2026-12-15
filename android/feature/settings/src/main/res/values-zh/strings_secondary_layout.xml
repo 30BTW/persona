@@ -100,4 +100,13 @@
     <string name="settings_layout_restore_page">恢复%1$s默认设置</string>
     <string name="settings_layout_action_select_messages">多选消息</string>
     <string name="settings_layout_action_export_image">将所选消息导出为图片</string>
+    <string name="settings_layout_page_calendar">待办日历菜单</string>
+    <string name="settings_layout_page_published">已发布页面卡片</string>
+    <string name="settings_layout_page_delivery">消息发送快捷操作</string>
+    <string name="settings_layout_action_task_workspace">打开任务工作区</string>
+    <string name="settings_layout_action_include_hidden">显示隐藏会话</string>
+    <string name="settings_layout_action_device_events">显示手机日历日程</string>
+    <string name="settings_layout_action_page_data">管理页面数据</string>
+    <string name="settings_layout_action_page_delete">永久删除页面</string>
+    <string name="settings_layout_action_stop_background">停止后台任务并发送</string>
 </resources>

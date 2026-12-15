@@ -2,6 +2,7 @@ package persona.feature.agents
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -22,6 +23,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import persona.core.contracts.generated.UIPlacementVisibility
+import persona.core.moduleapi.LocalUIPlacementState
+import persona.core.moduleapi.SecondaryAction
+import persona.core.contracts.UIPlacementEditorState
 import persona.core.contracts.Interaction
 import persona.core.contracts.Machine
 import persona.core.contracts.Resolution
@@ -146,11 +151,13 @@ class NewAgentDefaultsAndDirectoryTest {
             override suspend fun refresh() = Unit
             override suspend fun resolve(id: String, resolution: Resolution) = Unit
         }
+        val placement = MutableStateFlow(UIPlacementEditorState())
+        val sidebar = mutableStateOf<AgentsSidebarLayout?>(null)
         val model = AgentsViewModel(deps.sessions(), center, deps.connection(), deps.sender(), deps.preferences())
         rule.setContent {
             PersonaTheme(reduceMotion = true) {
-                CompositionLocalProvider(LocalHomeChrome provides HomeChrome(emptyList(), "Agents", onSelect = {}, leading = {})) {
-                    AgentsScreen(model, NoNavigation, AgentsMetadata())
+                CompositionLocalProvider(LocalUIPlacementState provides placement, LocalHomeChrome provides HomeChrome(emptyList(), "Agents", onSelect = {}, leading = {})) {
+                    AgentsScreen(model, NoNavigation, AgentsMetadata(), sidebar = sidebar.value)
                 }
             }
         }
@@ -168,6 +175,8 @@ class NewAgentDefaultsAndDirectoryTest {
         rule.onAllNodesWithText("Secret folder run").assertCountEquals(0)
         assertFalse(model.page.value.includeHidden)
 
+        rule.onNodeWithTag("agents-include-hidden").assertDoesNotExist()
+        rule.runOnIdle { placement.value = agentPlacement(SecondaryAction.DirectoryIncludeHidden) }
         // Toggle "Include hidden sessions" secondary button -> reveals hidden session and updates plural count to 3 sessions.
         rule.onNodeWithTag("agents-include-hidden").assertIsDisplayed().performClick()
         rule.waitUntil(5_000) { model.page.value.includeHidden }
@@ -176,6 +185,36 @@ class NewAgentDefaultsAndDirectoryTest {
         rule.onNodeWithText("3 sessions").assertIsDisplayed()
         rule.onNodeWithText("Secret folder run").assertIsDisplayed()
         rule.onNodeWithTag("agents-hidden-note").assertIsDisplayed()
+
+        // The merged sidebar must clear the shared filter even while the toggle remains pinned.
+        rule.runOnIdle {
+            sidebar.value = AgentsSidebarLayout(
+                prefix = {}, footer = {}, waiting = emptyList(), onSearch = {}, searchPick = null, onSearchPicked = {},
+            )
+        }
+        rule.waitUntil(5_000) { !model.page.value.includeHidden }
+        rule.onNodeWithTag("agents-include-hidden").assertDoesNotExist()
+        rule.onAllNodesWithText("Secret folder run").assertCountEquals(0)
+        rule.runOnIdle { sidebar.value = null }
+        rule.onNodeWithText("2 sessions").assertIsDisplayed()
+        rule.onNodeWithTag("agents-include-hidden").assertIsDisplayed().performClick()
+        rule.waitUntil(5_000) { model.page.value.includeHidden }
+
+        // A new window layout must not strand the list in its temporary mode.
+        rule.runOnIdle { placement.value = UIPlacementEditorState() }
+        rule.waitUntil(5_000) { !model.page.value.includeHidden }
+        rule.onNodeWithTag("agents-include-hidden").assertDoesNotExist()
+        rule.onAllNodesWithText("Secret folder run").assertCountEquals(0)
+
+        rule.runOnIdle {
+            placement.value = agentPlacement(SecondaryAction.DirectoryIncludeHidden, UIPlacementVisibility.More)
+        }
+        rule.onNodeWithTag("agents-include-hidden").assertDoesNotExist()
+        rule.onNodeWithTag("agents-directory-more").performClick()
+        rule.onNodeWithTag("agents-include-hidden").assertIsDisplayed().performClick()
+        rule.waitUntil(5_000) { model.page.value.includeHidden }
+        rule.onNodeWithTag("agents-include-hidden").assertDoesNotExist()
+        rule.onNodeWithText("Secret folder run").assertIsDisplayed()
 
         // Verify singular pluralization ("1 session").
         val res = rule.activity.resources

@@ -164,12 +164,17 @@
       "containers": ["CoreTaskDetailScreen.trailingHeaderActions"]
     },
     "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt": {
+      "bindings": ["CoreTasksScreen"],
       "containers": ["JListPage.actions"]
     },
     "android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt": {
       "containers": ["JPage.topBar"],
       "builders": ["AssistantTopBar", "assistantHeaderActions"],
       "bindings": ["JTopBar.actions"]
+    },
+    "android/feature/assistant/src/main/kotlin/persona/feature/assistant/SidebarPageSections.kt": {
+      "builders": ["buildSidebarPageEntries"],
+      "bindings": ["sidebarPageSections"]
     },
     "android/feature/assistant/src/main/kotlin/persona/feature/assistant/SidebarDrawerHeader.kt": {
       "containers": ["SidebarDrawerTopBar"],
@@ -190,6 +195,31 @@
     },
     "android/feature/chat/src/main/kotlin/persona/feature/chat/ConversationHeaderPlacement.kt": {
       "bindings": ["headerPlacements"]
+    },
+    "android/feature/agents/src/main/kotlin/persona/feature/agents/TodosScreen.kt": {
+      "builders": ["TodosScreen"]
+    },
+    "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoCalendar.kt": {
+      "bindings": ["CalendarOptionsButton"]
+    },
+    "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsDirectoryBar.kt": {
+      "builders": ["agentsDirectoryBarItem"],
+      "bindings": ["AgentsDirectoryBar"]
+    },
+    "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsScreen.kt": {
+      "builders": ["AgentsListSettingsMenu"]
+    },
+    "android/feature/assistant/src/main/kotlin/persona/feature/assistant/artifacts/PublishedPageCard.kt": {
+      "bindings": ["PublishedPageCard"]
+    },
+    "android/core/moduleapi/src/main/kotlin/persona/core/moduleapi/SecondaryPlacementActions.kt": {
+      "bindings": ["SecondaryPlacementActions"]
+    },
+    "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatDeliveryBanner.kt": {
+      "bindings": ["DeliveryBannerBackgroundBlockedSection"]
+    },
+    "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatUndeliveredBubble.kt": {
+      "bindings": ["UndeliveredBubble", "UndeliveredMarkButton"]
     }
   },
   "harmony": {

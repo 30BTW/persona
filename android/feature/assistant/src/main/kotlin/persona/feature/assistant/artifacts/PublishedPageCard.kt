@@ -18,6 +18,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import persona.core.moduleapi.SecondaryPlacementActions
+import persona.core.moduleapi.SecondaryAction.PageData
+import persona.core.moduleapi.SecondaryAction.PageDelete
+import persona.core.moduleapi.SecondaryPlacementRegion
+import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.contracts.Artifact
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
@@ -207,21 +212,6 @@ internal fun PublishedPageCard(
                     enabled = !busy,
                 )
 
-                val dataButtonLabel = if (artifact.stateKeyCount > 0) {
-                    stringResource(DesignR.string.designsystem_web_publishing_data_action_count, artifact.stateKeyCount)
-                } else {
-                    stringResource(DesignR.string.designsystem_web_publishing_data_action)
-                }
-                JButton(
-                    text = dataButtonLabel,
-                    onClick = { actions.onOpenData(artifact) },
-                    modifier = Modifier.testTag("artifact-data-${artifact.artifactId}"),
-                    kind = JButtonKind.Secondary,
-                    size = JButtonSize.Small,
-                    icon = PersonaIcons.space,
-                    enabled = !busy,
-                )
-
                 if (isActive) {
                     JButton(
                         text = stringResource(DesignR.string.designsystem_web_publishing_upload_new_version_action),
@@ -282,16 +272,47 @@ internal fun PublishedPageCard(
                         icon = PersonaIcons.retry,
                         enabled = !busy,
                     )
-                    if (isRevoked) {
-                        JButton(
-                            text = stringResource(DesignR.string.designsystem_web_publishing_permanent_delete_action),
-                            onClick = { actions.onPermanentDelete(artifact) },
-                            modifier = Modifier.testTag("artifact-permanent-delete-${artifact.artifactId}"),
-                            kind = JButtonKind.Destructive,
-                            size = JButtonSize.Small,
-                            icon = PersonaIcons.delete,
-                            enabled = !busy,
-                        )
+                }
+                val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.PublishedCard)
+                val shortcuts = if (isRevoked) listOf(PageData, PageDelete) else listOf(PageData)
+                SecondaryPlacementActions(placement, shortcuts, Modifier.testTag("artifact-more-${artifact.artifactId}"), enabled = !busy) { key, dismiss ->
+                    when (key) {
+                        PageData -> {
+                            val onOpenData = {
+                                dismiss()
+                                actions.onOpenData(artifact)
+                            }
+                            val label = if (artifact.stateKeyCount > 0) {
+                                stringResource(DesignR.string.designsystem_web_publishing_data_action_count, artifact.stateKeyCount)
+                            } else {
+                                stringResource(DesignR.string.designsystem_web_publishing_data_action)
+                            }
+                            JButton(
+                                text = label,
+                                onClick = onOpenData,
+                                modifier = Modifier.testTag("artifact-data-${artifact.artifactId}"),
+                                kind = JButtonKind.Secondary,
+                                size = JButtonSize.Small,
+                                icon = PersonaIcons.space,
+                                enabled = !busy,
+                            )
+                        }
+                        PageDelete -> {
+                            val onPermanentDelete = {
+                                dismiss()
+                                actions.onPermanentDelete(artifact)
+                            }
+                            JButton(
+                                text = stringResource(DesignR.string.designsystem_web_publishing_permanent_delete_action),
+                                onClick = onPermanentDelete,
+                                modifier = Modifier.testTag("artifact-permanent-delete-${artifact.artifactId}"),
+                                kind = JButtonKind.Destructive,
+                                size = JButtonSize.Small,
+                                icon = PersonaIcons.delete,
+                                enabled = !busy,
+                            )
+                        }
+                        else -> Unit
                     }
                 }
             }

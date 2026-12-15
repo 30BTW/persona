@@ -14,6 +14,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.LaunchedEffect
+import persona.core.moduleapi.SecondaryPlacementActions
+import persona.core.moduleapi.SecondaryAction.DirectoryIncludeHidden
+import persona.core.moduleapi.SecondaryPlacement
+import persona.core.moduleapi.SecondaryPlacementRegion
+import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
@@ -23,9 +29,24 @@ import persona.core.designsystem.icons.PersonaIcons
 import persona.core.domain.sort.AgentQuickFilter
 import persona.core.domain.sort.isNestedSubtask
 
+@Composable
+internal fun rememberDirectoryPlacement(
+    model: AgentsViewModel,
+    includeHidden: Boolean,
+    sidebar: Boolean,
+): SecondaryPlacement {
+    val directory = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentsDirectory)
+    // The merged sidebar shares the list model but never offers the toggle.
+    if (includeHidden && (sidebar || !directory.shown(DirectoryIncludeHidden))) {
+        LaunchedEffect(model) { model.setIncludeHidden(false) }
+    }
+    return directory
+}
+
 internal fun LazyListScope.agentsDirectoryBarItem(
     sidebar: Boolean,
     page: AgentsPageState,
+    placement: SecondaryPlacement,
     onToggleIncludeHidden: () -> Unit,
 ) {
     if (sidebar || !page.loaded) return
@@ -40,7 +61,8 @@ internal fun LazyListScope.agentsDirectoryBarItem(
         AgentsDirectoryBar(
             sessionCount = count,
             includeHidden = page.includeHidden,
-            onToggleIncludeHidden = onToggleIncludeHidden,
+            placement = placement,
+            toggleIncludeHidden = onToggleIncludeHidden,
         )
     }
 }
@@ -55,7 +77,8 @@ internal fun LazyListScope.agentsDirectoryBarItem(
 internal fun AgentsDirectoryBar(
     sessionCount: Int,
     includeHidden: Boolean,
-    onToggleIncludeHidden: () -> Unit,
+    placement: SecondaryPlacement,
+    toggleIncludeHidden: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = PersonaTheme.palette
@@ -78,17 +101,23 @@ internal fun AgentsDirectoryBar(
                 style = PersonaTheme.type.caption,
                 color = palette.ink2,
             )
-            JButton(
-                text = stringResource(
-                    if (includeHidden) R.string.agents_showing_hidden_sessions
-                    else R.string.agents_include_hidden_sessions,
-                ),
-                onClick = onToggleIncludeHidden,
-                modifier = Modifier.testTag("agents-include-hidden"),
-                kind = if (includeHidden) JButtonKind.Primary else JButtonKind.Secondary,
-                size = JButtonSize.Small,
-                icon = PersonaIcons.folder,
-            )
+            SecondaryPlacementActions(placement, listOf(DirectoryIncludeHidden), Modifier.testTag("agents-directory-more")) { _, dismiss ->
+                val onToggleIncludeHidden = {
+                    dismiss()
+                    toggleIncludeHidden()
+                }
+                JButton(
+                    text = stringResource(
+                        if (includeHidden) R.string.agents_showing_hidden_sessions
+                        else R.string.agents_include_hidden_sessions,
+                    ),
+                    onClick = onToggleIncludeHidden,
+                    modifier = Modifier.testTag("agents-include-hidden"),
+                    kind = if (includeHidden) JButtonKind.Primary else JButtonKind.Secondary,
+                    size = JButtonSize.Small,
+                    icon = PersonaIcons.folder,
+                )
+            }
         }
         if (includeHidden) {
             Text(

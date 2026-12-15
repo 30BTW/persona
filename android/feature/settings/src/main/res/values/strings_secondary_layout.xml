@@ -100,4 +100,13 @@
     <string name="settings_layout_restore_page">Restore %1$s defaults</string>
     <string name="settings_layout_action_select_messages">Select messages</string>
     <string name="settings_layout_action_export_image">Export selected messages as images</string>
+    <string name="settings_layout_page_calendar">To-do calendar menu</string>
+    <string name="settings_layout_page_published">Published page cards</string>
+    <string name="settings_layout_page_delivery">Message delivery shortcuts</string>
+    <string name="settings_layout_action_task_workspace">Open task workspace</string>
+    <string name="settings_layout_action_include_hidden">Include hidden sessions</string>
+    <string name="settings_layout_action_device_events">Show phone calendar events</string>
+    <string name="settings_layout_action_page_data">Manage page data</string>
+    <string name="settings_layout_action_page_delete">Delete page permanently</string>
+    <string name="settings_layout_action_stop_background">Stop background tasks and send</string>
 </resources>

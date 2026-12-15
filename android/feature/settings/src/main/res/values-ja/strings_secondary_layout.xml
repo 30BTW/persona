@@ -100,4 +100,13 @@
     <string name="settings_layout_restore_page">%1$s を既定に戻す</string>
     <string name="settings_layout_action_select_messages">メッセージを複数選択</string>
     <string name="settings_layout_action_export_image">選択したメッセージを画像として書き出す</string>
+    <string name="settings_layout_page_calendar">ToDo カレンダーのメニュー</string>
+    <string name="settings_layout_page_published">公開ページのカード</string>
+    <string name="settings_layout_page_delivery">メッセージ送信のショートカット</string>
+    <string name="settings_layout_action_task_workspace">タスクのワークスペースを開く</string>
+    <string name="settings_layout_action_include_hidden">非表示のセッションを含める</string>
+    <string name="settings_layout_action_device_events">スマートフォンの予定を表示</string>
+    <string name="settings_layout_action_page_data">ページデータを管理</string>
+    <string name="settings_layout_action_page_delete">ページを完全に削除</string>
+    <string name="settings_layout_action_stop_background">バックグラウンドタスクを停止して送信</string>
 </resources>

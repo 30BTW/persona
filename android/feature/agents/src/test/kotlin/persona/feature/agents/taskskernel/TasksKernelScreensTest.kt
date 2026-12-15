@@ -37,6 +37,7 @@ import org.robolectric.annotation.GraphicsMode
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.onNodeWithContentDescription
 import kotlinx.coroutines.flow.MutableStateFlow
+import persona.feature.agents.agentPlacement
 import persona.core.contracts.UIPlacementAccess
 import persona.core.contracts.UIPlacementEditorState
 import persona.core.contracts.UIPlacementSnapshot
@@ -503,6 +504,37 @@ class TasksKernelScreensTest {
         rule.waitForIdle()
         assertEquals("main-session", openedSession)
         assertEquals(1, api.handoffInputs.size)
+    }
+
+    @Test
+    fun workspaceNeedsBothARouteAndAnExplicitPlacement() {
+        val api = FakeCoreTasksApi(emptyMap(), sampleCoreDetail(), sampleTimeline())
+        val controller = CoreTasksController(managerId, api)
+        var available by mutableStateOf(true)
+        var opened = 0
+        val placement = MutableStateFlow(UIPlacementEditorState())
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                CompositionLocalProvider(LocalUIPlacementState provides placement) {
+                    CoreTasksScreen(controller, CoreTasksAccess.ReadWrite, canSearchRemote = false,
+                        onOpenTask = {}, onBack = {}, onOpenTaskWorkspace = if (available) ({ opened++ }) else null)
+                }
+            }
+        }
+        rule.onNodeWithTag("core-tasks-open-workspace").assertDoesNotExist()
+        rule.onNodeWithTag("core-tasks-search").assertExists()
+        rule.runOnIdle { placement.value = agentPlacement(TaskWorkspace) }
+        rule.onNodeWithTag("core-tasks-open-workspace").performClick()
+        assertEquals(1, opened)
+        rule.runOnIdle { available = false }
+        rule.onNodeWithTag("core-tasks-open-workspace").assertDoesNotExist()
+        rule.runOnIdle {
+            available = true
+            placement.value = agentPlacement(TaskWorkspace, UIPlacementVisibility.More)
+        }
+        // Both visible choices share the single host row.
+        rule.onNodeWithTag("core-tasks-open-workspace").performClick()
+        assertEquals(2, opened)
     }
 
     @Test

@@ -67,6 +67,8 @@ import org.robolectric.Shadows
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import persona.core.moduleapi.LocalUIPlacementState
+import persona.core.moduleapi.SecondaryAction
 import persona.core.contracts.FeedItem
 import persona.core.contracts.FeedResponse
 import persona.core.contracts.Hello
@@ -236,6 +238,7 @@ class TodoCalendarDeviceEventsTest {
         todos: List<Todo>,
         events: List<DeviceCalendarEvent> = sampleDeviceEvents(),
         showDeviceEvents: Boolean = true,
+        showDeviceMenu: Boolean = false,
         level: CalendarLevel = CalendarLevel.Month,
         monthStyle: CalendarMonthStyle = CalendarMonthStyle.Stacked,
         width: Dp = 360.dp,
@@ -258,9 +261,11 @@ class TodoCalendarDeviceEventsTest {
             val windowEnd = until.atStartOfDay(zone).toInstant()
             events.filter { it.start.isBefore(windowEnd) && it.end.isAfter(windowStart) }
         }
+        val placements = if (showDeviceMenu) MutableStateFlow(agentPlacement(SecondaryAction.CalendarDeviceEvents)) else null
         rule.setContent {
             PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
                 CompositionLocalProvider(
+                    LocalUIPlacementState provides placements,
                     LocalAppFeedback provides feedback,
                     LocalDeviceCalendarEventSource provides source,
                 ) {
@@ -533,9 +538,16 @@ class TodoCalendarDeviceEventsTest {
 
     // --- Compose UI tests: overlay toggle, multi-view rendering, read-only detail sheet ---
 
+    @Test fun readableCalendarDoesNotExposeTheShortcutOrChangeTheOverlay() {
+        mount(emptyList(), showDeviceEvents = true, level = CalendarLevel.Day)
+        rule.onNodeWithTag("todo-calendar-options").performClick()
+        rule.onNodeWithText("显示手机日历日程").assertDoesNotExist()
+        assertTrue(TodoCalendarPrefs(ApplicationProvider.getApplicationContext()).showDeviceEvents)
+    }
+
     @Test fun optionsMenuTogglesDeviceEventsAndRefreshesOverlayImmediately() {
         val todos = listOf(Todo("t1", title = "整理文档", dueAt = at("2026-11-05T14:00")))
-        mount(todos, showDeviceEvents = false, level = CalendarLevel.Day)
+        mount(todos, showDeviceEvents = false, showDeviceMenu = true, level = CalendarLevel.Day)
 
         // Default off: local event is hidden.
         assertTrue(rule.onAllNodesWithText("客户产品评审", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())

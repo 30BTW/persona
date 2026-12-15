@@ -2,6 +2,9 @@ package persona.feature.agents
 
 import persona.feature.chat.SessionModes
 import persona.feature.chat.TodoRestores
+import persona.core.moduleapi.SecondaryAction.CalendarDeviceEvents
+import persona.core.moduleapi.SecondaryPlacementRegion
+import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.domain.tasks.orphanedLine
 import persona.core.domain.tasks.HoldStep
 import persona.core.domain.tasks.HoldUnblock
@@ -252,7 +255,8 @@ fun TodosScreen(
     val filtered = remember(searched, listFilter, now, firstDay) { searched.filter { it.matches(listFilter, now, zone, firstDay) } }
     // what each filter would show, under it in the menu
     val counts = remember(searched, now, firstDay) { filterCounts(searched, now, zone, firstDay) }
-    val toggleDeviceEvents = rememberDeviceEventsToggle(calendarState)
+    val calendarOptions = rememberSecondaryPlacement(SecondaryPlacementRegion.TodoCalendar)
+    val toggleDeviceEvents = if (calendarOptions.shown(CalendarDeviceEvents)) rememberDeviceEventsToggle(calendarState) else null
     val viewBar: @Composable (Modifier) -> Unit = { modifier ->
         TodosViewBar(
             view = view,

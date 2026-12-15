@@ -41,6 +41,21 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import persona.core.contracts.UIPlacementAccess
+import persona.core.contracts.UIPlacementEditorState
+import persona.core.contracts.UIPlacementSnapshot
+import persona.core.contracts.generated.UIPlacementBinding
+import persona.core.contracts.generated.UIPlacementBucket
+import persona.core.contracts.generated.UIPlacementEntry
+import persona.core.contracts.generated.UIPlacementLayout
+import persona.core.contracts.generated.UIPlacementRecommendation
+import persona.core.contracts.generated.UIPlacementScope
+import persona.core.contracts.generated.UIPlacementVisibility
+import persona.core.moduleapi.LocalUIPlacementState
+import persona.core.moduleapi.SecondaryAction
+import androidx.compose.runtime.CompositionLocalProvider
+import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.compose.ui.test.onNodeWithContentDescription
 import persona.core.contracts.BlockingBackgroundTask
 import persona.core.contracts.Session
 import persona.core.contracts.UndeliveredBlocker
@@ -59,6 +74,20 @@ import java.io.File
 class ChatUndeliveredBlockerTest {
     @get:Rule val rule = createComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
+
+    private fun deliveryPlacement(action: SecondaryAction, visibility: UIPlacementVisibility = UIPlacementVisibility.Pinned): UIPlacementEditorState {
+        val region = action.surface.region.id
+        val baseline = listOf(UIPlacementBucket(UIPlacementScope("global"), region, entries = listOf(
+            UIPlacementEntry(action.id, UIPlacementBinding(hosts = listOf("android")), action.defaultVisibility),
+        )))
+        val choice = UIPlacementBucket(UIPlacementScope("android:compact"), region,
+            entries = listOf(UIPlacementEntry(action.id, visibility = visibility)))
+        return UIPlacementEditorState(
+            UIPlacementSnapshot(UIPlacementLayout(baseline = baseline, overrides = listOf(choice)),
+                UIPlacementRecommendation("layout", baseline)),
+            UIPlacementAccess.Ready,
+        )
+    }
 
     private val blockedMessage = UndeliveredMessage(
         id = "msg-bg-1",
@@ -88,18 +117,23 @@ class ChatUndeliveredBlockerTest {
         var busyIds by mutableStateOf(emptySet<String>())
         var canSend by mutableStateOf(true)
         var current by mutableStateOf(listOf(blockedMessage))
+        val placement = MutableStateFlow(UIPlacementEditorState())
         rule.setContent {
-            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
-                ChatDeliveryBanner(
-                    messages = current,
-                    busyIds = busyIds,
-                    canSend = canSend,
-                    onAction = { msg, action -> clicks += msg.id to action },
-                )
+            CompositionLocalProvider(LocalUIPlacementState provides placement) {
+                PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                    ChatDeliveryBanner(
+                        messages = current,
+                        busyIds = busyIds,
+                        canSend = canSend,
+                        onAction = { msg, action -> clicks += msg.id to action },
+                    )
+                }
             }
         }
         rule.onNodeWithTag("chat-delivery-banner-background-blocked").assertExists()
         rule.onNodeWithText(blockedMessage.error!!).assertExists()
+        rule.onNodeWithTag("chat-delivery-stop-background-msg-bg-1").assertDoesNotExist()
+        rule.runOnIdle { placement.value = deliveryPlacement(SecondaryAction.StopBackgroundAndSend) }
         rule.onNodeWithTag("chat-delivery-stop-background-msg-bg-1").assertIsEnabled().performClick()
         assertEquals(listOf("msg-bg-1" to DeliveryAction.StopBackgroundAndSend), clicks)
 
@@ -122,6 +156,26 @@ class ChatUndeliveredBlockerTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    @Config(sdk = [35], qualifiers = "en-w360dp-h800dp-xhdpi")
+    @Test fun blockedMessageAlwaysHasInlineRecoveryAndOnlyAddsTheMenuShortcutOnRequest() {
+        val placement = MutableStateFlow(UIPlacementEditorState())
+        val clicks = mutableListOf<DeliveryAction>()
+        rule.setContent {
+            CompositionLocalProvider(LocalUIPlacementState provides placement) {
+                PersonaTheme(reduceMotion = true, style = AppStyle.Glass) {
+                    UndeliveredBubble(blockedMessage, glass = true, busy = false, canSend = true, onAction = { clicks += it })
+                }
+            }
+        }
+        assertFalse(blockedMessage.canRetry)
+        rule.onNodeWithTag("undelivered-stop-background-msg-bg-1").performClick()
+        assertEquals(listOf(DeliveryAction.StopBackgroundAndSend), clicks)
+        rule.onNodeWithContentDescription(blockedMessage.error!!).performClick()
+        rule.onAllNodesWithText("Stop background tasks and send").assertCountEquals(1)
+        rule.runOnIdle { placement.value = deliveryPlacement(SecondaryAction.StopBackgroundAndSend, UIPlacementVisibility.More) }
+        rule.onAllNodesWithText("Stop background tasks and send").assertCountEquals(2)
+    }
+
     @Config(sdk = [35], qualifiers = "en-w360dp-h800dp-xhdpi")
     @Test fun runUndeliveredActionStopsBackgroundTasksGuardsReentryAppliesOptimisticEditAndRefreshes() = runTest {
         val secondBlocked = blockedMessage.copy(id = "msg-bg-2", text = "Second queued follow-up")
@@ -287,29 +341,32 @@ class ChatUndeliveredBlockerTest {
 
     private fun renderBlockerSnapshots(localeTag: String, message: UndeliveredMessage) {
         var dark by mutableStateOf(false)
+        val placement = MutableStateFlow(deliveryPlacement(SecondaryAction.StopBackgroundAndSend))
         rule.setContent {
-            PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("shot")
-                        .background(PersonaTheme.palette.background)
-                        .padding(Tokens.Space.m),
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),
-                ) {
-                    UndeliveredBubble(
-                        message = message,
-                        glass = true,
-                        busy = false,
-                        canSend = true,
-                        onAction = {},
-                    )
-                    ChatDeliveryBanner(
-                        messages = listOf(message),
-                        busyIds = emptySet(),
-                        canSend = true,
-                        onAction = { _, _ -> },
-                    )
+            CompositionLocalProvider(LocalUIPlacementState provides placement) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("shot")
+                            .background(PersonaTheme.palette.background)
+                            .padding(Tokens.Space.m),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),
+                    ) {
+                        UndeliveredBubble(
+                            message = message,
+                            glass = true,
+                            busy = false,
+                            canSend = true,
+                            onAction = {},
+                        )
+                        ChatDeliveryBanner(
+                            messages = listOf(message),
+                            busyIds = emptySet(),
+                            canSend = true,
+                            onAction = { _, _ -> },
+                        )
+                    }
                 }
             }
         }

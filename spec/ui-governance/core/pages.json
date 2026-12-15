@@ -213,6 +213,13 @@
     {"id": "protected/inbox.cleanup", "classification": "required", "owner": "page", "hosts": ["web", "ios", "android", "harmony"], "region": "core/inbox.list-toolbar"},
     {"id": "protected/inbox.reply-delivery", "classification": "required", "owner": "page", "hosts": ["web", "ios", "android", "harmony"], "region": "core/inbox.detail-toolbar"},
     {"id": "protected/tasks.toggle-done", "classification": "required", "owner": "page", "hosts": ["web", "ios", "android", "harmony"], "region": "core/tasks.detail-toolbar"},
-    {"id": "protected/agents.row-stop", "classification": "required", "owner": "page", "hosts": ["web"], "region": "core/agents.row-menu"}
+    {"id": "protected/agents.row-stop", "classification": "required", "owner": "page", "hosts": ["web"], "region": "core/agents.row-menu"},
+    {"id": "core/tasks.open-workspace", "classification": "optional", "owner": "ui_placements", "hosts": ["android"], "region": "core/tasks.board-toolbar", "policy": {"android:compact": "hidden", "android:regular": "hidden"}},
+    {"id": "core/agents.directory-include-hidden", "classification": "optional", "owner": "ui_placements", "hosts": ["android"], "region": "core/agents.directory-actions", "policy": {"android:compact": "hidden", "android:regular": "hidden"}},
+    {"id": "core/todos.device-events", "classification": "optional", "owner": "ui_placements", "hosts": ["android"], "region": "core/todos.calendar-options", "policy": {"android:compact": "hidden", "android:regular": "hidden"}},
+    {"id": "core/published.manage-data", "classification": "optional", "owner": "ui_placements", "hosts": ["android"], "region": "core/published.card-actions", "policy": {"android:compact": "hidden", "android:regular": "hidden"}},
+    {"id": "core/published.permanent-delete", "classification": "optional", "owner": "ui_placements", "hosts": ["android"], "region": "core/published.card-actions", "policy": {"android:compact": "hidden", "android:regular": "hidden"}},
+    {"id": "core/conversation.stop-background-and-send", "classification": "optional", "owner": "ui_placements", "hosts": ["android"], "region": "core/conversation.delivery-actions", "policy": {"android:compact": "hidden", "android:regular": "hidden"}},
+    {"id": "protected/conversation.unblock-delivery", "classification": "required", "owner": "page", "hosts": ["android"], "region": "core/conversation.delivery-actions"}
   ]
 }

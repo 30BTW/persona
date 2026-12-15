@@ -35,6 +35,7 @@ import persona.core.designsystem.JAction
 import persona.core.designsystem.JMenu
 import persona.core.moduleapi.SecondaryAction.TaskFind
 import persona.core.moduleapi.SecondaryAction.TaskOpen
+import persona.core.moduleapi.SecondaryAction.TaskWorkspace
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.contracts.api.CoreTaskFilter
@@ -235,7 +236,7 @@ fun CoreTasksScreen(
             }
         },
     ) {
-        if (onOpenTaskWorkspace != null) {
+        if (onOpenTaskWorkspace != null && placement.shown(TaskWorkspace)) {
             item(key = "core-tasks-workspace-entry") {
                 JGroupItem(GroupPosition.Single) {
                     JRow(

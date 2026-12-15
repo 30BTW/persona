@@ -68,7 +68,7 @@
     {"id": "nav:routines", "classification": "optional", "owner": "navprefs", "hosts": ["web"], "region": "core/navigation.sidebar-pages", "default": "more"},
     {"id": "nav:kb", "classification": "optional", "owner": "navprefs", "hosts": ["web"], "region": "core/navigation.sidebar-pages", "default": "more"},
     {"id": "nav:machines", "classification": "optional", "owner": "navprefs", "hosts": ["web"], "region": "core/navigation.sidebar-pages", "default": "more"},
-    {"id": "nav:published", "classification": "optional", "owner": "navprefs", "hosts": ["web"], "region": "core/navigation.sidebar-pages", "default": "more"},
+    {"id": "nav:published", "classification": "optional", "owner": "navprefs", "hosts": ["web", "android"], "region": "core/navigation.sidebar-pages", "policy": {"web:compact": "more", "web:regular": "more", "android:compact": "hidden", "android:regular": "hidden"}},
     {"id": "nav:terminal", "classification": "optional", "owner": "navprefs", "hosts": ["web"], "region": "core/navigation.sidebar-pages", "default": "unavailable"},
     {"id": "nav:settings", "classification": "required", "owner": "page", "hosts": ["web"]},
     {"id": "navprefs:start", "classification": "optional", "owner": "navprefs", "hosts": ["web"]},
