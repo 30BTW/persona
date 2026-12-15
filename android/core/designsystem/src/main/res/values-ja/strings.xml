@@ -191,6 +191,7 @@
     <string name="designsystem_attachment_remove">これを削除</string>
     <string name="designsystem_attachment_edit">編集</string>
     <string name="designsystem_brand_lark">Lark</string>
+    <string name="designsystem_brand_github">GitHub</string>
     <!-- An agent's mark (#6390): the agent, and the client it runs in. -->
     <string name="designsystem_agent_mark_cli">%1$s（コマンドライン版）</string>
     <string name="designsystem_agent_mark_desktop">%1$s（デスクトップ版）</string>

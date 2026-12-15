@@ -191,6 +191,7 @@
     <string name="designsystem_attachment_remove">移除这张</string>
     <string name="designsystem_attachment_edit">编辑</string>
     <string name="designsystem_brand_lark">飞书</string>
+    <string name="designsystem_brand_github">GitHub</string>
     <!-- An agent's mark (#6390): the agent, and the client it runs in. -->
     <string name="designsystem_agent_mark_cli">%1$s（命令行版）</string>
     <string name="designsystem_agent_mark_desktop">%1$s（桌面版）</string>

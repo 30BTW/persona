@@ -2218,6 +2218,8 @@ private fun ChatPageOverlaysHost(ctx: ChatPageContext) {
         turns = ctx.projection.turns,
         textUpdates = inputs.textUpdates,
         canonicalIds = ctx.viewSnapshot.canonicalItemIds,
+        lines = ctx.lines,
+        covered = chrome.covered,
     )
 }
 

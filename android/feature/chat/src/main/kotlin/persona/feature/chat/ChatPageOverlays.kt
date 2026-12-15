@@ -88,6 +88,8 @@ internal fun ChatPageOverlays(
     turns: List<persona.core.domain.lines.ChatTurn> = emptyList(),
     textUpdates: Map<String, ChatTextUpdate> = emptyMap(),
     canonicalIds: Map<String, String> = emptyMap(),
+    lines: List<ChatLine> = emptyList(),
+    covered: Boolean = false,
 ) {
     pushedDetail?.let { open ->
         val host = taskHost ?: return@let
@@ -146,6 +148,24 @@ internal fun ChatPageOverlays(
             photoLimitReached = !composerCanAddPhoto(composer.attachments, imageLimits, canSpill = canSpill),
             imageLimits = imageLimits)
     }
+    ChatScreenshotBannerHost(
+        key = key,
+        session = session,
+        machine = machine,
+        renderStyle = renderStyle,
+        repository = repository,
+        chatListState = chatListState,
+        lines = lines,
+        timeline = timeline,
+        textUpdates = textUpdates,
+        canonicalIds = canonicalIds,
+        blocked = covered ||
+            pushedDetail != null ||
+            search.visible ||
+            viewer.value != null ||
+            messageMenu.forwardPick.exportOpen ||
+            fullText.value != null,
+    )
 }
 
 @Composable

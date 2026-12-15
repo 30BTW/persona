@@ -171,5 +171,28 @@ class AppStyleStoreTest {
         assertEquals(true, third.putInTerminalEnabled.value)
     }
 
+    @Test fun screenshotBannerDefaultsOnAndPersistsAcrossRestarts() {
+        val first = reopen()
+        assertEquals(true, first.screenshotBannerEnabled.value)
+
+        first.setScreenshotBannerEnabled(false)
+        assertEquals(false, first.screenshotBannerEnabled.value)
+
+        val second = reopen()
+        assertEquals(false, second.screenshotBannerEnabled.value)
+
+        second.setScreenshotBannerEnabled(true)
+        assertEquals(true, second.screenshotBannerEnabled.value)
+
+        val third = reopen()
+        assertEquals(true, third.screenshotBannerEnabled.value)
+    }
+
+    @Test fun screenshotBannerSupportRequiresApi34() {
+        assertEquals(false, isScreenshotBannerSupported(Build.VERSION_CODES.TIRAMISU))
+        assertEquals(true, isScreenshotBannerSupported(Build.VERSION_CODES.UPSIDE_DOWN_CAKE))
+        assertEquals(true, isScreenshotBannerSupported(Build.VERSION_CODES.VANILLA_ICE_CREAM))
+    }
+
     private fun reopen() = AppStyleStore(context).apply { restoreGlassThrottle() }
 }

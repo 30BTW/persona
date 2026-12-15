@@ -100,6 +100,8 @@ fun AppearanceSettings(modifier: Modifier = Modifier, agentsDisplay: AgentListDi
         ReturnKeySendsOption(store)
         Spacer(Modifier.height(Tokens.Space.m))
         AssistantTokenSpeedOption(store)
+        Spacer(Modifier.height(Tokens.Space.m))
+        ScreenshotBannerOption(store)
         if (agentsDisplay != null) SeenAgentsOptions(agentsDisplay)
     }
 }
@@ -239,6 +241,30 @@ private fun AssistantTokenSpeedOption(store: AppStyleStore) {
             onCheckedChange = store::setAssistantTokenSpeed,
             modifier = Modifier.testTag("settings-assistant-token-speed"),
             subtitle = stringResource(R.string.settings_assistant_token_speed_hint),
+            subtitleLines = Int.MAX_VALUE,
+            titleLines = 3,
+        )
+    }
+}
+
+@Composable
+internal fun ScreenshotBannerOption(
+    store: AppStyleStore,
+    supported: Boolean = isScreenshotBannerSupported(),
+) {
+    val enabled by store.screenshotBannerEnabled.collectAsState()
+    JGroupItem(GroupPosition.Single) {
+        JSwitchRow(
+            title = stringResource(R.string.settings_screenshot_banner),
+            checked = enabled && supported,
+            onCheckedChange = store::setScreenshotBannerEnabled,
+            modifier = Modifier.testTag("settings-screenshot-banner"),
+            subtitle = if (supported) {
+                stringResource(R.string.settings_screenshot_banner_hint, PersonaBrandLockup.REPOSITORY)
+            } else {
+                stringResource(R.string.settings_screenshot_banner_unsupported_hint)
+            },
+            enabled = supported,
             subtitleLines = Int.MAX_VALUE,
             titleLines = 3,
         )

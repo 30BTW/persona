@@ -301,6 +301,23 @@ class AppStyleStore(context: Context) {
         true
     }
 
+    /** Settings › Appearance: Persona banner in chat screenshots (#9578); on by default on this device. */
+    private val currentScreenshotBannerEnabled = MutableStateFlow(readScreenshotBannerEnabled())
+    val screenshotBannerEnabled: StateFlow<Boolean> = currentScreenshotBannerEnabled.asStateFlow()
+
+    fun setScreenshotBannerEnabled(enabled: Boolean) {
+        preferences.edit().apply {
+            if (enabled) remove(KEY_SCREENSHOT_BANNER) else putBoolean(KEY_SCREENSHOT_BANNER, false)
+        }.apply()
+        currentScreenshotBannerEnabled.value = enabled
+    }
+
+    private fun readScreenshotBannerEnabled(): Boolean = try {
+        preferences.getBoolean(KEY_SCREENSHOT_BANNER, true)
+    } catch (_: ClassCastException) {
+        true
+    }
+
     /** Settings › Agents: offer "Put in terminal" on shell code blocks in chats; on by default on this device. */
     private val currentPutInTerminal = MutableStateFlow(readPutInTerminalEnabled())
     val putInTerminalEnabled: StateFlow<Boolean> = currentPutInTerminal.asStateFlow()
@@ -419,9 +436,17 @@ class AppStyleStore(context: Context) {
         const val KEY_SIDEBAR_CONVERSATION_TREE = "sidebar_conversation_tree"
         const val KEY_SIDEBAR_DIRECTIONS_MAX_VISIBLE = "sidebar_directions_max_visible"
         const val KEY_ASSISTANT_TOKEN_SPEED = "assistant_token_speed"
+        const val KEY_SCREENSHOT_BANNER = "screenshot_banner"
         const val KEY_PUT_IN_TERMINAL = "chat_put_in_terminal"
     }
 }
+
+/** Minimum Android API level supporting `Activity.ScreenCaptureCallback` for chat screenshot banners (#9578). */
+const val SCREENSHOT_BANNER_MIN_API = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+/** Whether the current Android version supports `Activity.ScreenCaptureCallback` (#9578). */
+fun isScreenshotBannerSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+    sdkInt >= SCREENSHOT_BANNER_MIN_API
 
 /** Default maximum visible Directions in the sidebar (`0` = no limit, no automatic overflow folding). */
 const val DIRECTIONS_MAX_VISIBLE_DEFAULT = 0

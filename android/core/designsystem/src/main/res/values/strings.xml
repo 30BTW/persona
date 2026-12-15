@@ -220,6 +220,7 @@
     <string name="designsystem_attachment_edit">Edit</string>
     <string name="designsystem_brand_persona">Persona</string>
     <string name="designsystem_brand_lark">Lark</string>
+    <string name="designsystem_brand_github">GitHub</string>
     <!-- An agent's mark (#6390): the agent, and the client it runs in. -->
     <string name="designsystem_agent_mark_cli">%1$s, command line</string>
     <string name="designsystem_agent_mark_desktop">%1$s, desktop app</string>
