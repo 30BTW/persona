@@ -742,6 +742,7 @@ internal fun KnowledgeDetailScreen(
                 showMoveProject = false
                 model.moveProject(targetId, targetName)
             },
+            onRetryLoad = model::loadProjectMoveTargets,
             onDismiss = { showMoveProject = false },
         )
     }

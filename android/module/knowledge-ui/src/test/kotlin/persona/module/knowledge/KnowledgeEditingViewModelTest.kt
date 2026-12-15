@@ -363,7 +363,110 @@ class KnowledgeEditingViewModelTest {
         assertEquals(2, vm.page.value.inbox.size)
         collectJob.cancel()
     }
+
+    @Test fun refreshAfterWriteReadBackShowsLoadingAndFailureAndDropsClearedInbox() = runTest(mainDispatcher) {
+        val repo = EditingFakeRepo()
+        val conn = object : KnowledgeConnection { override val current = MutableStateFlow<KnowledgeRepository?>(repo) }
+        val vm = KnowledgeDetailViewModel(KnowledgeKind.Chats, "team-chat", conn, DummySender)
+        val collectJob = launch { vm.page.collect {} }
+        advanceUntilIdle()
+        assertEquals(2, vm.page.value.inbox.size)
+
+        // The last In Inbox item goes away; the write's read-back omits `inbox` entirely.
+        repo.chatInbox = null
+        vm.startEditConfirmedFacts()
+        vm.updateConfirmedFactsDraft("Release owner: Alex")
+        vm.saveConfirmedFacts()
+        advanceUntilIdle()
+        assertFalse(vm.confirmedFacts.value.editing)
+        assertTrue(vm.page.value.inbox.isEmpty())
+
+        // A pull-to-refresh that fails still says so instead of being masked by the read-back snapshot.
+        repo.entryGate = kotlinx.coroutines.CompletableDeferred()
+        repo.failNextEntry = IOException("offline")
+        vm.refresh()
+        advanceUntilIdle()
+        assertTrue(vm.page.value.loading)
+        assertNotNull(vm.page.value.detail)
+        repo.entryGate!!.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm.page.value.loading)
+        assertEquals(R.string.knowledge_ui_unreachable, vm.page.value.message)
+        assertNotNull(vm.page.value.detail)
+        assertTrue(vm.page.value.inbox.isEmpty())
+        collectJob.cancel()
+    }
+
+    @Test fun moveTargetsLoadFailureKeepsErrorAndRetryRestoresList() = runTest(mainDispatcher) {
+        val repo = EditingFakeRepo()
+        val conn = object : KnowledgeConnection { override val current = MutableStateFlow<KnowledgeRepository?>(repo) }
+        val vm = KnowledgeDetailViewModel(KnowledgeKind.Projects, "weather", conn, DummySender)
+        val collectJob = launch { vm.page.collect {} }
+        advanceUntilIdle()
+
+        repo.failNextList = IOException("offline")
+        vm.loadProjectMoveTargets()
+        advanceUntilIdle()
+        assertFalse(vm.projectTreeWork.value.loadingTargets)
+        assertNotNull(vm.projectTreeWork.value.error)
+        assertEquals(persona.core.designsystem.UiText.Res(R.string.knowledge_ui_unreachable), vm.projectTreeWork.value.error)
+        assertTrue(vm.projectTreeWork.value.projects.isEmpty())
+
+        vm.loadProjectMoveTargets()
+        advanceUntilIdle()
+        assertNull(vm.projectTreeWork.value.error)
+        assertEquals(2, vm.projectTreeWork.value.projects.size)
+        collectJob.cancel()
+    }
+
+    @Test fun projectLessonsKeepListOnPassingFailureAndHideOnNotFoundOrForbidden() = runTest(mainDispatcher) {
+        val repo = EditingFakeRepo()
+        val conn = object : KnowledgeConnection { override val current = MutableStateFlow<KnowledgeRepository?>(repo) }
+        val vm = KnowledgeDetailViewModel(KnowledgeKind.Projects, "weather", conn, DummySender)
+        val collectJob = launch { vm.page.collect {} }
+        advanceUntilIdle()
+        assertEquals(1, vm.projectLessons.value.list?.lessons?.size)
+
+        // Network outage, timeout or a 500 keep what is shown.
+        for (failure in listOf(IOException("offline"), EditingHubFailure(500), EditingHubFailure(504))) {
+            repo.failNextLessons = failure
+            vm.refresh()
+            advanceUntilIdle()
+            assertEquals(1, vm.projectLessons.value.list?.lessons?.size)
+            assertTrue(vm.projectLessons.value.loaded)
+        }
+
+        // A hub without the route (404) or without access (403) hides the section.
+        for (status in listOf(404, 403)) {
+            vm.refreshProjectLessons()
+            advanceUntilIdle()
+            assertNotNull(vm.projectLessons.value.list)
+            repo.failNextLessons = EditingHubFailure(status)
+            vm.refreshProjectLessons()
+            advanceUntilIdle()
+            assertNull(vm.projectLessons.value.list)
+            assertTrue(vm.projectLessons.value.loaded)
+        }
+
+        // Nothing loaded yet and a passing failure: nothing to keep, the section stays hidden.
+        val fresh = EditingFakeRepo().apply { failNextLessons = IOException("offline") }
+        val freshVm = KnowledgeDetailViewModel(
+            KnowledgeKind.Projects,
+            "weather",
+            object : KnowledgeConnection { override val current = MutableStateFlow<KnowledgeRepository?>(fresh) },
+            DummySender,
+        )
+        val freshJob = launch { freshVm.page.collect {} }
+        advanceUntilIdle()
+        assertNull(freshVm.projectLessons.value.list)
+        assertTrue(freshVm.projectLessons.value.loaded)
+        freshJob.cancel()
+        collectJob.cancel()
+    }
 }
+
+private class EditingHubFailure(override val status: Int?, override val code: String? = null) :
+    Exception("hub answered $status"), HubCodedFailure
 
 private object DummySender : MainConversationSender {
     override val outbox = MutableStateFlow(emptyList<OutboxMessage>())
@@ -384,6 +487,13 @@ private class EditingFakeRepo : KnowledgeRepository {
     var failNextEntry: Exception? = null
     var lastQuery: String? = null
     var nextLessonConflict: ProjectLessonsList? = null
+    var failNextList: Exception? = null
+    var failNextLessons: Exception? = null
+    var entryGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    var chatInbox: List<KnowledgeChatInboxItem>? = listOf(
+        KnowledgeChatInboxItem("in-1", "Approve release", KnowledgeChatInboxTier.Action, KnowledgeChatInboxStatus.Action, updatedAt = "2026-12-14T10:16:00Z"),
+        KnowledgeChatInboxItem("in-2", "Older note", KnowledgeChatInboxTier.Fyi, updatedAt = "2026-12-12T08:00:00Z", doneAt = "2026-12-12T09:00:00Z"),
+    )
     var lessons = ProjectLessonsList(
         enabled = true,
         lessons = listOf(
@@ -398,7 +508,12 @@ private class EditingFakeRepo : KnowledgeRepository {
         ),
     )
 
-    override suspend fun list(kind: KnowledgeKind, tag: String?): KnowledgeList = KnowledgeList(
+    override suspend fun list(kind: KnowledgeKind, tag: String?): KnowledgeList {
+        failNextList?.let { err -> failNextList = null; throw err }
+        return projectList()
+    }
+
+    private fun projectList() = KnowledgeList(
         items = listOf(
             KnowledgeEntry("projects", "weather", name, extra = "short · active", parent = parentId),
             KnowledgeEntry("projects", "mobile", "Mobile", extra = "long · active"),
@@ -410,6 +525,7 @@ private class EditingFakeRepo : KnowledgeRepository {
     override suspend fun entry(kind: KnowledgeKind, id: String): KnowledgeDetailResponse = entryWithQuery(kind, id, null)
 
     override suspend fun entryWithQuery(kind: KnowledgeKind, id: String, query: String?): KnowledgeDetailResponse {
+        entryGate?.let { gate -> gate.await(); entryGate = null }
         failNextEntry?.let { err -> failNextEntry = null; throw err }
         lastQuery = query
         if (kind == KnowledgeKind.People && id == "alex") {
@@ -434,16 +550,13 @@ private class EditingFakeRepo : KnowledgeRepository {
                     kind = "chats",
                     id = id,
                     path = "data/chats/$id",
-                    meta = buildJsonObject { put("id", id); put("name", "Release Team") },
+                    meta = buildJsonObject { put("id", id); put("name", "Release Team"); put("pinned", pinned) },
                     recent = "## 2026-12-14\n- 10:15 Alex: Ship the release",
                 ),
                 matches = if (!query.isNullOrBlank()) listOf(
                     KnowledgeMatch("chats/$id/messages/2026-12-14.md", 2, "10:15 Alex: Ship the release", day = "2026-12-14"),
                 ) else null,
-                inbox = listOf(
-                    KnowledgeChatInboxItem("in-1", "Approve release", KnowledgeChatInboxTier.Action, KnowledgeChatInboxStatus.Action, updatedAt = "2026-12-14T10:16:00Z"),
-                    KnowledgeChatInboxItem("in-2", "Older note", KnowledgeChatInboxTier.Fyi, updatedAt = "2026-12-12T08:00:00Z", doneAt = "2026-12-12T09:00:00Z"),
-                ),
+                inbox = chatInbox,
             )
         }
         val alexEntry = KnowledgeEntry("people", "alex", "Alex", "Designer")
@@ -513,7 +626,10 @@ private class EditingFakeRepo : KnowledgeRepository {
         )
     }
 
-    override suspend fun projectLessons(projectId: String): ProjectLessonsList = lessons
+    override suspend fun projectLessons(projectId: String): ProjectLessonsList {
+        failNextLessons?.let { err -> failNextLessons = null; throw err }
+        return lessons
+    }
 
     override suspend fun editProjectLesson(projectId: String, lessonId: String, text: String): ProjectLessonMutationResult {
         nextLessonConflict?.let { conflict ->

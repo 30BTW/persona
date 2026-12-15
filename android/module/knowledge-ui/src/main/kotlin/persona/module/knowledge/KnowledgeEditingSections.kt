@@ -1425,6 +1425,7 @@ internal fun MoveProjectSheet(
     projectId: String,
     work: ProjectTreeWorkState,
     onPickTarget: (String?, String) -> Unit,
+    onRetryLoad: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val topLevel = stringResource(R.string.knowledge_ui_tree_top_level)
@@ -1443,9 +1444,22 @@ internal fun MoveProjectSheet(
                 .testTag("knowledge-tree-move-sheet"),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
         ) {
+            // The sheet clears the error when it opens and closes before a move runs, so an error here is the
+            // project list failing to load: say so in the sheet (the page's banner sits under it) and offer a retry.
+            val loadError = work.error.takeIf { !work.loadingTargets }
+            if (loadError != null) {
+                JNotice(
+                    loadError.text(),
+                    modifier = Modifier.testTag("knowledge-tree-move-load-error"),
+                    status = Status.NeedsYou,
+                    actionLabel = stringResource(R.string.knowledge_ui_retry),
+                    onAction = onRetryLoad,
+                )
+            }
             if (work.loadingTargets) {
                 JLoading()
-            } else {
+            } else if (loadError == null || work.projects.isNotEmpty()) {
+                // Without the list only "top level" would remain, which reads as if there were nowhere else to go.
                 targets.forEachIndexed { index, target ->
                     val detail = when {
                         target.verdict.why == TreeMoveRefusal.Self -> stringResource(R.string.knowledge_ui_tree_why_self)

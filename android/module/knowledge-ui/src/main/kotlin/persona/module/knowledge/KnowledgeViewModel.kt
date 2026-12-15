@@ -326,6 +326,9 @@ internal class KnowledgeDetailViewModel(
                 matches = shown?.matches,
                 inbox = shown?.inbox.orEmpty(),
             ))
+            // A new reload supersedes a write's read-back: `last` already holds that snapshot, so the page stays on
+            // screen while this reload's loading state and any failure message show through instead of being masked.
+            authoritativeOverride.value = null
             if (repository != null) try {
                 val response = withContext(pins) {
                     if (activeQuery != null) repository.entryWithQuery(kind, id, activeQuery)
@@ -362,9 +365,10 @@ internal class KnowledgeDetailViewModel(
                 loading = false,
                 detail = override.second.detail,
                 agents = projectAgents(override.second.agents, hierarchy()),
-                tree = override.second.tree ?: base.tree,
-                matches = override.second.matches ?: base.matches,
-                inbox = override.second.inbox ?: base.inbox,
+                // The read-back is a full authoritative answer: an omitted tree, match list or inbox means empty now.
+                tree = override.second.tree,
+                matches = override.second.matches,
+                inbox = override.second.inbox.orEmpty(),
                 message = null,
             ).also { last = it }
         } else base
@@ -1009,10 +1013,15 @@ internal class KnowledgeDetailViewModel(
                 if (connection.current.value === repository) {
                     _projectLessons.value = ProjectLessonsState(supported = false, loaded = true)
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 if (connection.current.value === repository) {
-                    // Older hubs or 404 hide the section cleanly, matching Web ProjectLessons.tsx.
-                    _projectLessons.update { it.copy(loaded = true, list = null) }
+                    // Older hubs (404) or no access (403) hide the section cleanly, matching Web ProjectLessons.tsx;
+                    // a passing outage on a refresh keeps the lessons already shown.
+                    val status = hubCodedFailure(error)?.status
+                    val hides = status == 404 || status == 403
+                    _projectLessons.update {
+                        if (hides || it.list == null) it.copy(loaded = true, list = null) else it.copy(loaded = true)
+                    }
                 }
             }
         }
@@ -1153,7 +1162,8 @@ internal class KnowledgeDetailViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 if (connection.current.value === repository) {
-                    _projectTreeWork.update { it.copy(loadingTargets = false, error = operationFeedback(error).text) }
+                    // A read failed, so say why it could not load (offline, timed out…), not a write's "unconfirmed".
+                    _projectTreeWork.update { it.copy(loadingTargets = false, error = UiText.Res(loadMessage(error))) }
                 }
             }
         }

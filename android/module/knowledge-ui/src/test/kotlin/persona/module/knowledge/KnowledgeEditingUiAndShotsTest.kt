@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -186,6 +187,55 @@ class KnowledgeEditingUiAndShotsTest {
         rule.waitForIdle()
         assertTrue(nav.opened.contains(InboxItemRoute("in-open-1", manager = "m-work")))
     }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h800dp-xhdpi")
+    @Test fun moveProjectSheetShowsLoadErrorWithRetryAndRecoversTargets360dp() {
+        var dark by mutableStateOf(false)
+        val repo = RichDemoRepository().apply { failNextList = java.io.IOException("offline") }
+        val conn = object : KnowledgeConnection { override val current = MutableStateFlow<KnowledgeRepository?>(repo) }
+        val model = KnowledgeDetailViewModel(
+            kind = KnowledgeKind.Projects,
+            id = "weather",
+            connection = conn,
+            sender = EmptyMainSender,
+        )
+        rule.setContent {
+            val work by model.projectTreeWork.collectAsState()
+            PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
+                MoveProjectSheet(
+                    projectId = "weather",
+                    work = work,
+                    onPickTarget = { _, _ -> },
+                    onRetryLoad = model::loadProjectMoveTargets,
+                    onDismiss = {},
+                )
+            }
+        }
+        model.loadProjectMoveTargets()
+        rule.waitForIdle()
+
+        // The failure shows inside the sheet with a retry; no lone "top level" row pretends to be the whole list.
+        rule.onNodeWithTag("knowledge-tree-move-load-error", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("knowledge-tree-move-target-top", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("knowledge-tree-move-target-mobile", useUnmergedTree = true).assertDoesNotExist()
+        saveSheetShot("kb-move-sheet-error-light")
+        dark = true
+        rule.waitForIdle()
+        saveSheetShot("kb-move-sheet-error-dark")
+
+        rule.onNodeWithText("Retry", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("knowledge-tree-move-load-error", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("knowledge-tree-move-target-top", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("knowledge-tree-move-target-mobile", useUnmergedTree = true).assertExists()
+        assertEquals(3, model.projectTreeWork.value.projects.size)
+        saveSheetShot("kb-move-sheet-recovered-dark")
+    }
+
+    private fun saveSheetShot(name: String) {
+        val bitmap = rule.onNodeWithTag("knowledge-tree-move-sheet", useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        File(outDir(), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
 }
 
 private class RecordingNavigator : Navigator {
@@ -203,8 +253,14 @@ private object EmptyMainSender : MainConversationSender {
 private class RichDemoRepository : KnowledgeRepository {
     override val scope = HubScope("demo", "ui-shots")
     var pinned = "Release candidate cuts every Thursday at 18:00."
+    var failNextList: Exception? = null
 
-    override suspend fun list(kind: KnowledgeKind, tag: String?): KnowledgeList = KnowledgeList(
+    override suspend fun list(kind: KnowledgeKind, tag: String?): KnowledgeList {
+        failNextList?.let { err -> failNextList = null; throw err }
+        return demoProjects()
+    }
+
+    private fun demoProjects() = KnowledgeList(
         items = listOf(
             KnowledgeEntry("projects", "mobile", "Mobile Suite", extra = "long · active"),
             KnowledgeEntry("projects", "weather", "Weather Release", extra = "short · active", parent = "mobile"),
