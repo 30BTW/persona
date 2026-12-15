@@ -14,7 +14,7 @@ import { composing } from "../../lib/send-history";
 import { useStore } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { ONE_PANE, useMedia } from "../../lib/viewport";
-import { Button, cx, IconButton, Loading, Spinner, toast } from "../../ui/atoms";
+import { Button, cx, IconButton, Loading, PageLoading, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
 import { onSegmentKey, SegmentedTrack } from "../../ui/Segmented";
@@ -183,13 +183,13 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
 
   const hasWorkspaceSlot = useHasTasksSlot("tasks.page");
   const workspaceActive = hasWorkspaceSlot && viewMode === "workspace" && !kernelUnavailable;
-  const { fillers: activeWorkspaceFillers } = useTasksSlot("tasks.page", workspaceActive);
-  const workspaceMounted = workspaceActive && activeWorkspaceFillers.length > 0;
+  const { fillers: activeWorkspaceFillers, pending: workspacePending } = useTasksSlot("tasks.page", workspaceActive);
+  const showBasic = !workspacePending && activeWorkspaceFillers.length === 0;
   const rail = useTasksRailCollapsed({ narrow });
   const isRailCollapsed = rail.collapsed;
   const splitPane = useTasksSplitWidth({
     containerRef: bodyRef,
-    observeKey: !narrow && !workspaceMounted && !isRailCollapsed,
+    observeKey: !narrow && showBasic && !isRailCollapsed,
   });
 
   // the detail and the session pane right of the tree (#30043), from the room the detail's host has
@@ -450,6 +450,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
     return () => io.disconnect();
   }, [
     canLoadMore,
+    showBasic,
     continueEmptyPaging,
     isInitialLoading,
     loadingMore,
@@ -970,7 +971,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   return (
     <div
       className="tasks-core-shell @container"
-      data-testid={workspaceMounted ? undefined : "tasks-basic-page"}
+      data-testid={showBasic ? "tasks-basic-page" : undefined}
     >
       <div ref={bodyRef} className="tasks-core-body">
         <TasksPageSlot
@@ -989,6 +990,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
           onToggleSidebar={onToggleSidebar}
           composerSlot={composerElement}
           detailPane={selectedId ? null : detailPlaceholderElement}
+          loadingFallback={showListPane ? <PageLoading className="flex-1" /> : null}
           fallback={basicFallback}
         />
 
