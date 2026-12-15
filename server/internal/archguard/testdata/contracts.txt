@@ -41,6 +41,7 @@ internal/recordingwire
 internal/relayproto
 internal/repositorywire
 internal/rpc
+internal/sessionhistory/historywire
 internal/sessionhost
 internal/wireids
 github.com/nwverse/persona/sdk/go/history

@@ -18,7 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/sessionhistory"
+	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 )
 
 func TestCodexIndexListsHealthyHomeWhileAnotherScanIsBlocked(t *testing.T) {
@@ -1005,7 +1005,7 @@ func TestCodexBlockedHomeDoesNotStallOldTranscriptAndHistory(t *testing.T) {
 			t.Fatalf("oldCodexTranscript(slow while blocked) = %q, want empty", got)
 		}
 
-		var query sessionhistory.Query
+		var query historywire.Query
 		query.Since = time.Now().Add(-time.Hour)
 		query.Until = time.Now().Add(time.Hour)
 		if rows := n.codexHistory(query, false); len(rows) == 0 {

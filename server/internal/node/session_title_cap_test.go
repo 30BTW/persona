@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/sessionhistory"
+	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 )
 
 // longTitle is a synthetic opening prompt stored as a title: thousands of multibyte runes, so a cut by bytes would split
@@ -94,7 +94,7 @@ func TestSessionsHistoryRowsCarryBoundedTitles(t *testing.T) {
 		"last_text": longReply, "updated_at": now.Format(time.RFC3339Nano)}})
 	host.mu.Unlock()
 	waitFor(t, "runtime ready", func() bool { return len(n.runtimes.ready()) == 1 })
-	ans := historyCall(t, n, map[string]any{"since": now.Add(-time.Hour).Format(time.RFC3339Nano), "source": sessionhistory.SourceRuntime})
+	ans := historyCall(t, n, map[string]any{"since": now.Add(-time.Hour).Format(time.RFC3339Nano), "source": historywire.SourceRuntime})
 	if len(ans.Rows) != 1 {
 		t.Fatalf("%d rows, want the one", len(ans.Rows))
 	}

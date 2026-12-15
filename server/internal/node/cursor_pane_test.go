@@ -12,7 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/sessionhistory"
+	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 )
 
 const (
@@ -129,7 +129,7 @@ func TestCursorPaneReadsTheHookedConversation(t *testing.T) {
 			t.Fatal("the pane's conversation is listed twice")
 		}
 	}
-	q, _ := sessionhistory.Parse(time.Now().Add(-24*time.Hour).Format(time.RFC3339Nano), "", "", 0, time.Now())
+	q, _ := historywire.Parse(time.Now().Add(-24*time.Hour).Format(time.RFC3339Nano), "", "", 0, time.Now())
 	for _, it := range n.cursorHistory(q, false, nil) {
 		if it.V.Session.SessionID == cursorIDPrefix+cursorPaneConv {
 			t.Fatal("the pane's conversation is in the history twice")

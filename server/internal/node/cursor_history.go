@@ -34,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionhistory"
+	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -631,18 +632,18 @@ func (n *Node) cursorOfflineRows(seen map[string]bool) []proto.Session {
 
 // cursorHistory lists every conversation updated in the window, whatever its age. runtimeIDs are the ids a runtime
 // (the companion) already answered for. Persona starts none of them, so a node listing only Persona's own lists none.
-func (n *Node) cursorHistory(q sessionhistory.Query, ownedOnly bool, runtimeIDs map[string]bool) []sessionhistory.Item[sessionhistory.Row] {
+func (n *Node) cursorHistory(q historywire.Query, ownedOnly bool, runtimeIDs map[string]bool) []sessionhistory.Item[historywire.Row] {
 	if ownedOnly {
 		return nil
 	}
 	keep := n.keptSessions()
 	linked := n.cursorPanes.linkedIDs()
-	var out []sessionhistory.Item[sessionhistory.Row]
+	var out []sessionhistory.Item[historywire.Row]
 	for _, ch := range n.cursorChats() {
 		if runtimeIDs[ch.ID] || linked[ch.ID] || !q.In(ch.Modified) || !n.sessionScopeAllows(ch.Cwd) || n.restBlocked(ch.ID, ch.Cwd, keep) {
 			continue
 		}
-		var r sessionhistory.Row
+		var r historywire.Row
 		r.Session = cursorRow(ch)
 		r.Source = historySourceCursor
 		r.ActiveAt = ch.Modified

@@ -32,8 +32,8 @@ var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/clientop"
 // one of the two lists on purpose, never one of the manager's.
 // sessionsearch is a pure projection of immutable runtime DTOs for sessionlist;
 // it owns no store, route, process, model call or transcript reader. tokenuse is the parsers of token usage that
-// transcript uses: pure functions of a record's lines. sessionhistory is the window, order, cursor and merge of
-// sessions.history pages (docs/protocol/protocol.md "Session history"): pure functions over wire rows, no store or route.
+// transcript uses: pure functions of a record's lines. sessionhistory orders and merges pages. Its historywire
+// contract and historyread reader share sessions.history paging over caller-supplied sources, with no store or route.
 // modelretry is the classification of a model failure's text (temporary, permanent, an upstream 5xx, an exhausted
 // account) and the retry delays: pure functions, no store, route, process or model call. transcript uses the
 // classification to mark a turn's upstream errors (#13465).
@@ -66,7 +66,8 @@ var Shared = []string{"internal/acceptloop", "internal/agentviewwire", "internal
 	"internal/devicewire", "internal/dialogwire", "internal/errreport", "internal/extwire", "internal/i18n",
 	"internal/identity", "internal/kbwire", "internal/larksyncwire", "internal/lazyre", "internal/link", "internal/linkwire", "internal/mailwire", "internal/managerconf", "internal/memtrim", "internal/modapi", "internal/modelretry", "internal/netaddr",
 	"internal/netproxy", "internal/nodegraphwire", "internal/nodeproto", "internal/operations/backup", "internal/osproc", "internal/pgdocker", "internal/preview", "internal/procinfo", "internal/procs", "internal/prompts",
-	"internal/proto", "internal/recordingwire", "internal/repositorywire", "internal/rpc", "internal/screen", "internal/secretkey", "internal/sessionhistory", "internal/sessionhost", "internal/sessionlist", "internal/sessionorigin", "internal/sessionsearch", "internal/streams",
+	"internal/proto", "internal/recordingwire", "internal/repositorywire", "internal/rpc", "internal/screen", "internal/secretkey", "internal/sessionhistory",
+	"internal/sessionhistory/historyread", "internal/sessionhistory/historywire", "internal/sessionhost", "internal/sessionlist", "internal/sessionorigin", "internal/sessionsearch", "internal/streams",
 	"internal/textfmt", "internal/tokenuse", "internal/toolfold", "internal/toolschema", "internal/transcript", "internal/update", "internal/upgrade", "internal/wireids", "internal/workspaceboard"}
 
 // HubExceptions are manager-side packages the hub still links, and may only shrink: internal/extension (and what it

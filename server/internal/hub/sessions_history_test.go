@@ -16,7 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/sessionhistory"
+	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 )
 
 // historyNode is a machine of h whose node answers over real rpc lines with answer; asked records the methods.
@@ -64,7 +64,7 @@ func historyNode(t *testing.T, h *Hub, id string, answer func(method string, par
 
 // historyRows reads sessions as a node's history rows from source, through the JSON a node sends: each session's own
 // JSON plus history_source.
-func historyRows(t *testing.T, source string, sessions ...proto.Session) []sessionhistory.Row {
+func historyRows(t *testing.T, source string, sessions ...proto.Session) []historywire.Row {
 	t.Helper()
 	raw := make([]map[string]any, 0, len(sessions))
 	for _, s := range sessions {
@@ -83,15 +83,14 @@ func historyRows(t *testing.T, source string, sessions ...proto.Session) []sessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rows []sessionhistory.Row
+	var rows []historywire.Row
 	if err := json.Unmarshal(b, &rows); err != nil {
 		t.Fatal(err)
 	}
 	return rows
 }
 
-// nodeHistory answers sessions.history from rows as a node does (window and order by the row's time, an offset cursor).
-func nodeHistory(rows []sessionhistory.Row) func(string, json.RawMessage) (any, error) {
+func sortHistoryRows(rows []historywire.Row) {
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i].At().UnixMilli(), rows[j].At().UnixMilli()
 		if a != b {
@@ -99,6 +98,11 @@ func nodeHistory(rows []sessionhistory.Row) func(string, json.RawMessage) (any, 
 		}
 		return rows[i].NodeKey() < rows[j].NodeKey()
 	})
+}
+
+// nodeHistory answers sessions.history from rows as a node does (window and order by the row's time, an offset cursor).
+func nodeHistory(rows []historywire.Row) func(string, json.RawMessage) (any, error) {
+	sortHistoryRows(rows)
 	return func(method string, params json.RawMessage) (any, error) {
 		if method != "sessions.history" {
 			return nil, fmt.Errorf("unknown method %s", method)
@@ -110,7 +114,7 @@ func nodeHistory(rows []sessionhistory.Row) func(string, json.RawMessage) (any, 
 		_ = json.Unmarshal(params, &p)
 		since, _ := time.Parse(time.RFC3339Nano, p.Since)
 		until, _ := time.Parse(time.RFC3339Nano, p.Until)
-		var in []sessionhistory.Row
+		var in []historywire.Row
 		for _, r := range rows {
 			if t := r.At().UnixMilli(); t >= since.UnixMilli() && t < until.UnixMilli() {
 				in = append(in, r)
@@ -118,9 +122,9 @@ func nodeHistory(rows []sessionhistory.Row) func(string, json.RawMessage) (any, 
 		}
 		from, _ := strconv.Atoi(p.Cursor)
 		to := min(len(in), from+p.Limit)
-		ans := sessionhistory.Answer{Rows: in[from:to], Complete: true, Sources: []sessionhistory.SourceState{
-			{Source: sessionhistory.SourceClaude, Honored: true, Complete: true},
-			{Source: sessionhistory.SourceRuntime, Runtime: "toy", Reason: sessionhistory.ReasonUnsupported},
+		ans := historywire.Answer{Rows: in[from:to], Complete: true, Sources: []historywire.SourceState{
+			{Source: historywire.SourceClaude, Honored: true, Complete: true},
+			{Source: historywire.SourceRuntime, Runtime: "toy", Reason: historywire.ReasonUnsupported},
 		}}
 		if to < len(in) {
 			ans.NextCursor = strconv.Itoa(to)
@@ -147,11 +151,11 @@ func historyGet(t *testing.T, srv *httptest.Server, token, path string) (int, []
 func TestSessionsHistoryMergesMachinesPageByPage(t *testing.T) {
 	h := newTestHub(t)
 	now := time.Now().UTC().Add(-time.Minute) // the newest row before the window's end (until: now)
-	rowsOf := func(prefix string, n int, every time.Duration) []sessionhistory.Row {
-		var out []sessionhistory.Row
+	rowsOf := func(prefix string, n int, every time.Duration) []historywire.Row {
+		var out []historywire.Row
 		for i := 0; i < n; i++ {
-			r := sessionhistory.Row{Session: proto.Session{SessionID: fmt.Sprintf("%s.ext.ses_retired_%03d", prefix, i), Status: proto.StatusOffline, State: proto.StateUnread,
-				UpdatedAt: now.Add(-time.Duration(i) * every)}, Source: sessionhistory.SourceClaude}
+			r := historywire.Row{Session: proto.Session{SessionID: fmt.Sprintf("%s.ext.ses_retired_%03d", prefix, i), Status: proto.StatusOffline, State: proto.StateUnread,
+				UpdatedAt: now.Add(-time.Duration(i) * every)}, Source: historywire.SourceClaude}
 			if i%10 == 0 { // archived just now, last active where it was
 				r.ActiveAt, r.Session.UpdatedAt, r.Session.Archived = r.Session.UpdatedAt, now.Add(-time.Second), true
 			}
@@ -170,7 +174,7 @@ func TestSessionsHistoryMergesMachinesPageByPage(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	since := now.Add(-90 * 24 * time.Hour).Format(time.RFC3339Nano)
-	var got []sessionhistory.Row
+	var got []historywire.Row
 	cursor, pages := "", 0
 	for {
 		path := "/api/v1/sessions?include_inactive=1&limit=150&since=" + since
@@ -181,15 +185,7 @@ func TestSessionsHistoryMergesMachinesPageByPage(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("%s: %d %s", path, code, body)
 		}
-		var resp struct {
-			Sessions []sessionhistory.Row `json:"sessions"`
-			History  struct {
-				Complete   bool                         `json:"complete"`
-				NextCursor string                       `json:"next_cursor"`
-				Since      string                       `json:"since"`
-				Sources    []sessionhistory.SourceState `json:"sources"`
-			} `json:"history"`
-		}
+		var resp historyResponse
 		if err := json.Unmarshal(body, &resp); err != nil {
 			t.Fatal(err)
 		}
@@ -277,35 +273,36 @@ func TestSessionsWithoutIncludeInactiveAreUnchanged(t *testing.T) {
 
 // blockedNode answers sessions.history as a node does when its newest rows are left out (a blocked folder): it pages
 // past them with its own key cursor, sending only the visible ones.
-func blockedNode(rows []sessionhistory.Row, hidden func(sessionhistory.Row) bool) func(string, json.RawMessage) (any, error) {
-	keyOf := func(r sessionhistory.Row) sessionhistory.Key { return sessionhistory.KeyOf(r.At(), r.NodeKey()) }
-	sort.SliceStable(rows, func(i, j int) bool { return keyOf(rows[i]).Before(keyOf(rows[j])) })
-	return func(method string, params json.RawMessage) (any, error) {
+func blockedNode(rows []historywire.Row, hidden func(historywire.Row) bool) func(string, json.RawMessage) (any, error) {
+	sortHistoryRows(rows)
+	return func(_ string, params json.RawMessage) (any, error) {
 		var p struct {
 			Since, Until, Cursor string
 			Limit                int
 		}
-		_ = json.Unmarshal(params, &p)
-		since, _ := time.Parse(time.RFC3339Nano, p.Since)
-		until, _ := time.Parse(time.RFC3339Nano, p.Until)
-		after, _ := sessionhistory.DecodeCursor(p.Cursor)
-		ans := sessionhistory.Answer{Rows: []sessionhistory.Row{}, Complete: true}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		q, err := historywire.Parse(p.Since, p.Until, p.Cursor, p.Limit, time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		ans := historywire.Answer{Rows: []historywire.Row{}, Complete: true}
 		read := 0
 		for _, r := range rows {
-			k := keyOf(r)
-			if t := r.At().UnixMilli(); t < since.UnixMilli() || t >= until.UnixMilli() || after != nil && !after.Before(k) {
+			k := historywire.Cursor{T: r.At().UnixMilli(), K: r.NodeKey()}
+			if !q.In(r.At()) || q.After != nil && (k.T > q.After.T || k.T == q.After.T && k.K <= q.After.K) {
 				continue
 			}
-			if read == p.Limit {
+			if read == q.Limit {
 				return ans, nil
 			}
 			read++
 			if !hidden(r) {
 				ans.Rows = append(ans.Rows, r)
 			}
-			ans.NextCursor = ""
-			if read == p.Limit {
-				ans.NextCursor = sessionhistory.EncodeCursor(k)
+			if read == q.Limit {
+				ans.NextCursor = historywire.EncodeCursor(k)
 			}
 		}
 		ans.NextCursor = ""
@@ -318,18 +315,18 @@ func blockedNode(rows []sessionhistory.Row, hidden func(sessionhistory.Row) bool
 func TestSessionsHistoryPagesPastAMachinesRowsLeftOut(t *testing.T) {
 	h := newTestHub(t)
 	now := time.Now().UTC()
-	row := func(id string, at time.Time) sessionhistory.Row {
-		return sessionhistory.Row{Session: proto.Session{SessionID: id, Status: proto.StatusOffline, UpdatedAt: at}, Source: sessionhistory.SourceRuntime, Runtime: "dsh"}
+	row := func(id string, at time.Time) historywire.Row {
+		return historywire.Row{Session: proto.Session{SessionID: id, Status: proto.StatusOffline, UpdatedAt: at}, Source: historywire.SourceRuntime, Runtime: "dsh"}
 	}
-	var rows []sessionhistory.Row
+	var rows []historywire.Row
 	at := now.Add(-time.Minute)
 	for i := 0; i < 1100; i++ {
 		rows = append(rows, row(fmt.Sprintf("auto%04d", i), at))
 		at = at.Add(-10 * time.Second)
 	}
 	rows = append(rows, row("a0", at.Add(-time.Minute)), row("a1", at.Add(-2*time.Minute)))
-	historyNode(t, h, "ma", blockedNode(rows, func(r sessionhistory.Row) bool { return strings.HasPrefix(r.Session.SessionID, "auto") }))
-	historyNode(t, h, "mb", nodeHistory([]sessionhistory.Row{row("b0", now.Add(-20*time.Hour)), row("b1", now.Add(-21*time.Hour))}))
+	historyNode(t, h, "ma", blockedNode(rows, func(r historywire.Row) bool { return strings.HasPrefix(r.Session.SessionID, "auto") }))
+	historyNode(t, h, "mb", nodeHistory([]historywire.Row{row("b0", now.Add(-20*time.Hour)), row("b1", now.Add(-21*time.Hour))}))
 	srv := httptest.NewServer(h.routes())
 	t.Cleanup(srv.Close)
 
@@ -347,12 +344,7 @@ func TestSessionsHistoryPagesPastAMachinesRowsLeftOut(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("%s: %d %s", path, code, body)
 		}
-		var resp struct {
-			Sessions []sessionhistory.Row `json:"sessions"`
-			History  struct {
-				NextCursor string `json:"next_cursor"`
-			} `json:"history"`
-		}
+		var resp historyResponse
 		if err := json.Unmarshal(body, &resp); err != nil {
 			t.Fatal(err)
 		}
@@ -382,7 +374,7 @@ func nodeHistoryAnswer(t *testing.T, sessions []proto.Session, next string, comp
 		if err := json.Unmarshal(b, &row); err != nil {
 			t.Fatal(err)
 		}
-		row["history_source"] = sessionhistory.SourceClaude
+		row["history_source"] = historywire.SourceClaude
 		rows = append(rows, row)
 	}
 	out, err := json.Marshal(map[string]any{"rows": rows, "next_cursor": next, "complete": complete, "sources": sources})
@@ -408,11 +400,11 @@ func TestSessionsHistoryMergesLaterPageSourceFailures(t *testing.T) {
 			UpdatedAt: now,
 			Hierarchy: &proto.SessionHierarchy{Deleted: true},
 		}}, "page-2", true,
-			historySource(sessionhistory.SourceClaude, "", true, true, ""),
-			historySource(sessionhistory.SourceRuntime, "r1", true, true, ""))
+			historySource(historywire.SourceClaude, "", true, true, ""),
+			historySource(historywire.SourceRuntime, "r1", true, true, ""))
 		page2 := nodeHistoryAnswer(t, []proto.Session{{SessionID: "vis-1", Status: proto.StatusOffline, UpdatedAt: now.Add(-time.Minute)}}, "", false,
-			historySource(sessionhistory.SourceClaude, "", true, true, ""),
-			historySource(sessionhistory.SourceRuntime, "r1", false, false, sessionhistory.ReasonFailed))
+			historySource(historywire.SourceClaude, "", true, true, ""),
+			historySource(historywire.SourceRuntime, "r1", false, false, historywire.ReasonFailed))
 		historyNode(t, h, "ma", func(method string, params json.RawMessage) (any, error) {
 			if method != "sessions.history" {
 				return nil, fmt.Errorf("unknown method %s", method)
@@ -442,15 +434,15 @@ func TestSessionsHistoryMergesLaterPageSourceFailures(t *testing.T) {
 		if resp.History.Complete {
 			t.Fatalf("history.complete = true, want false after page 2 runtime source failed (sources=%+v)", resp.History.Sources)
 		}
-		var foundRuntime *sessionhistory.SourceState
+		var foundRuntime *historywire.SourceState
 		for i := range resp.History.Sources {
 			s := &resp.History.Sources[i]
-			if s.Source == sessionhistory.SourceRuntime && s.Runtime == "r1" {
+			if s.Source == historywire.SourceRuntime && s.Runtime == "r1" {
 				foundRuntime = s
 			}
 		}
-		if foundRuntime == nil || foundRuntime.Honored || foundRuntime.Complete || foundRuntime.Reason != sessionhistory.ReasonFailed {
-			t.Fatalf("runtime r1 source state = %+v, want honored=false complete=false reason=%q", foundRuntime, sessionhistory.ReasonFailed)
+		if foundRuntime == nil || foundRuntime.Honored || foundRuntime.Complete || foundRuntime.Reason != historywire.ReasonFailed {
+			t.Fatalf("runtime r1 source state = %+v, want honored=false complete=false reason=%q", foundRuntime, historywire.ReasonFailed)
 		}
 	})
 
@@ -462,9 +454,9 @@ func TestSessionsHistoryMergesLaterPageSourceFailures(t *testing.T) {
 			Status:    proto.StatusOffline,
 			UpdatedAt: now,
 			Hierarchy: &proto.SessionHierarchy{Deleted: true},
-		}}, "page-2", true, historySource(sessionhistory.SourceClaude, "", true, true, ""))
+		}}, "page-2", true, historySource(historywire.SourceClaude, "", true, true, ""))
 		page2 := nodeHistoryAnswer(t, []proto.Session{{SessionID: "vis-2", Status: proto.StatusOffline, UpdatedAt: now.Add(-time.Minute)}}, "", false,
-			historySource(sessionhistory.SourceClaude, "", true, true, ""))
+			historySource(historywire.SourceClaude, "", true, true, ""))
 		historyNode(t, h, "ma", func(method string, params json.RawMessage) (any, error) {
 			var p struct{ Cursor string }
 			_ = json.Unmarshal(params, &p)

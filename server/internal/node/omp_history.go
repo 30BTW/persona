@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhistory"
+	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 )
 
 // ompFullEvery bounds how often the uncapped catalog is rescanned. History pages and old-session item reads share
@@ -124,10 +125,10 @@ func (n *Node) ompDiskAny(id string) (ompDiskSession, bool) {
 // counterpart of ompOfflineRows. runtimeIDs names session ids a connected omp-family runtime already serves through
 // its own listHistory (the omp extension runs as runtime omp-<pid>); those rows are not duplicated here. A session
 // a live omp pane may still be writing is left to the live row, exactly as the live list does.
-func (n *Node) ompHistory(q sessionhistory.Query, ownedOnly bool, runtimeIDs map[string]bool) []sessionhistory.Item[sessionhistory.Row] {
+func (n *Node) ompHistory(q historywire.Query, ownedOnly bool, runtimeIDs map[string]bool) []sessionhistory.Item[historywire.Row] {
 	dir := filepath.Join(ompAgentDir(n.home), "sessions")
 	keep := n.keptSessions()
-	var out []sessionhistory.Item[sessionhistory.Row]
+	var out []sessionhistory.Item[historywire.Row]
 	for _, d := range n.ompFull().sessions(dir) {
 		if d.ID == "" || runtimeIDs[d.ID] || n.ompDiskWrittenByLivePane(d) {
 			continue
@@ -147,7 +148,7 @@ func (n *Node) ompHistory(q sessionhistory.Query, ownedOnly bool, runtimeIDs map
 			Title: d.Title, Cwd: d.Cwd, UpdatedAt: updated, Rev: updated.UnixMilli(),
 			Capabilities: &proto.SessionCapabilities{Read: true},
 		}
-		var r sessionhistory.Row
+		var r historywire.Row
 		r.Session = s
 		r.Source = historySourceOmp
 		r.ActiveAt = updated

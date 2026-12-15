@@ -28,13 +28,5 @@ internal/conversationlog imports internal/proto
 internal/db (test) imports internal/conversationlog
 internal/db imports internal/conversationlog
 internal/hub (test) imports internal/conversationlog
-internal/hub (test) imports internal/sessionhistory
-internal/hub imports internal/sessionhistory
-internal/sessionhistory imports context
-internal/sessionhistory imports encoding/base64
-internal/sessionhistory imports encoding/json
-internal/sessionhistory imports errors
-internal/sessionhistory imports internal/proto
-internal/sessionhistory imports time
 internal/tokenuse imports encoding/json
 internal/tokenuse imports time

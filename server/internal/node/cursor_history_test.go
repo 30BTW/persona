@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/sessionhistory"
+	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 )
 
 const (
@@ -96,7 +96,7 @@ func TestCursorHistoryOffListsNothing(t *testing.T) {
 	if n.cursorStored("session.items", cursorIDPrefix+cursorTestCLI) {
 		t.Fatal("off: the reader answers no call")
 	}
-	q, err := sessionhistory.Parse(time.Now().Add(-90*24*time.Hour).Format(time.RFC3339Nano), "", "", 0, time.Now())
+	q, err := historywire.Parse(time.Now().Add(-90*24*time.Hour).Format(time.RFC3339Nano), "", "", 0, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestCursorHistoryListsCLIConversations(t *testing.T) {
 		t.Fatal("a row the live list has already (a running companion's) is not listed again")
 	}
 
-	q, err := sessionhistory.Parse(time.Now().Add(-90*24*time.Hour).Format(time.RFC3339Nano), "", "", 0, time.Now())
+	q, err := historywire.Parse(time.Now().Add(-90*24*time.Hour).Format(time.RFC3339Nano), "", "", 0, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestCursorHistoryDefersToTheCompanion(t *testing.T) {
 	for _, r := range ans.Rows {
 		if r.Session.SessionID == id {
 			count++
-			if r.Source != sessionhistory.SourceRuntime {
+			if r.Source != historywire.SourceRuntime {
 				t.Fatalf("the companion's row is kept: %+v", r)
 			}
 		}
