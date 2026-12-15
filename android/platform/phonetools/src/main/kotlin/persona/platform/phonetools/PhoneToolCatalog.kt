@@ -16,6 +16,7 @@ enum class PhoneSource(@StringRes val title: Int, @StringRes val detail: Int, in
     Device(R.string.phonetools_source_device, R.string.phonetools_source_device_detail, "device", "设备信息"),  // i18n-ignore: named so in tool results for the model
     Notifications(R.string.phonetools_source_notifications, R.string.phonetools_source_notifications_detail, "notifications", "通知"),  // i18n-ignore: named so in tool results for the model
     Calls(R.string.phonetools_source_calls, R.string.phonetools_source_calls_detail, "calls", "电话"),  // i18n-ignore: named so in tool results for the model
+    Messages(R.string.phonetools_source_messages, R.string.phonetools_source_messages_detail, "messages", "短信"),  // i18n-ignore: named so in tool results for the model
 }
 
 /** A confirmation's text, written out with the resources of the language the phone shows. */
@@ -358,6 +359,17 @@ internal object PhoneToolCatalog {
                 "kind" to string("phone (default), facetime or facetime_audio.", listOf("phone", "facetime", "facetime_audio")),
                 "name" to string("Who is being called, shown on the approval card."),
             ), listOf("number"), foreground = true, confirmation = { args -> CallTool.confirmation(args) }),
+        // No Persona card, as on iOS: the user sends (or not) in the messages app, which is the decision (MessagesTool.kt).
+        tool("phone_messages_compose",
+            "Open the iPhone's message compose sheet (SMS / iMessage) with the recipients and text filled in. The user " +
+                "reviews it and taps Send themselves, or cancels: the result is sent, cancelled or failed, and nothing is " +
+                "sent without them. Resolve the recipient's number with phone_contacts_search first, and ask when a " +
+                "contact has several numbers. Persona must be open on the iPhone. It cannot read messages or message history.",
+            PhoneSource.Messages, mapOf(
+                "recipients" to array("Phone numbers or iMessage email addresses, at least one.",
+                    string("A phone number or email address.")),
+                "body" to string("The message text."),
+            ), listOf("recipients", "body"), foreground = true),
         tool("phone_notify",
             "Post a notification on the phone. Use it to tell the user about something that happened while they were not " +
                 "looking (a long task finished, a build failed). delay_seconds schedules it a few seconds or minutes later; " +

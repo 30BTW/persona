@@ -62,8 +62,8 @@ import java.io.File
 import java.lang.reflect.Proxy
 
 /**
- * Settings › Phone data and call / calendar confirmations in each language (docs/protocol/i18n.md), Glass light, dark
- * and large text. PNGs go to `build/i18n-shots/` (or `-Dpersona.shots=<dir>`).
+ * Settings › Phone data (with the Calls and Messages switches) and call / calendar confirmations in each language
+ * (docs/protocol/i18n.md), Glass light, dark and large text. PNGs go to `build/i18n-shots/` (or `-Dpersona.shots=<dir>`).
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -76,13 +76,13 @@ class PhoneToolsShotsTest {
     private fun out(): File = File(System.getProperty("persona.shots") ?: "build/i18n-shots").also { it.mkdirs() }
 
     @Config(sdk = [35], qualifiers = "zh-w400dp-h1800dp-xhdpi")
-    @Test fun simplifiedChinese() = shots("zh", "手机数据", "已授权", "确认手机操作", "允许", "电话")
+    @Test fun simplifiedChinese() = shots("zh", "手机数据", "已授权", "确认手机操作", "允许", "电话", "短信")
 
     @Config(sdk = [35], qualifiers = "en-w400dp-h1800dp-xhdpi")
-    @Test fun english() = shots("en", "Phone data", "Allowed", "Confirm phone action", "Allow", "Phone calls")
+    @Test fun english() = shots("en", "Phone data", "Allowed", "Confirm phone action", "Allow", "Phone calls", "Messages")
 
     @Config(sdk = [35], qualifiers = "ja-w400dp-h1800dp-xhdpi")
-    @Test fun japanese() = shots("ja", "スマートフォンのデータ", "許可済み", "スマートフォンの操作を確認", "許可", "電話")
+    @Test fun japanese() = shots("ja", "スマートフォンのデータ", "許可済み", "スマートフォンの操作を確認", "許可", "電話", "メッセージ")
 
     @Config(sdk = [35], qualifiers = "zh-w400dp-h1800dp-xhdpi")
     @Test fun simplifiedChineseLargeCall() = largeCall("zh", "手机数据", "已授权", "确认手机操作", "允许", "电话")
@@ -96,11 +96,11 @@ class PhoneToolsShotsTest {
     private fun largeCall(language: String, title: String, granted: String, confirmTitle: String, allow: String, calls: String) {
         // A dialog has its own window: set the configuration before mounting, not only the composition's density.
         RuntimeEnvironment.setFontScale(2f)
-        shots(language, title, granted, confirmTitle, allow, calls, largeCallOnly = true)
+        shots(language, title, granted, confirmTitle, allow, calls, messages = null, largeCallOnly = true)
     }
 
     private fun shots(language: String, title: String, granted: String, confirmTitle: String, allow: String, calls: String,
-        largeCallOnly: Boolean = false) {
+        messages: String?, largeCallOnly: Boolean = false) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         // A mix of states: contacts allowed, location only approximate, calendar read only, the rest not asked yet.
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS, Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -150,6 +150,12 @@ class PhoneToolsShotsTest {
                 rule.onNode(hasScrollAction()).performScrollToNode(hasText(calls))
                 rule.onNodeWithText(calls).assertExists()
                 capture(rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap(), "phone-tools-calls-$language-$suffix")
+                if (messages != null) {
+                    // The Messages switch (#4050), off by default, below Calls.
+                    rule.onNode(hasScrollAction()).performScrollToNode(hasText(messages))
+                    rule.onNodeWithText(messages).assertExists()
+                    capture(rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap(), "phone-tools-messages-$language-$suffix")
+                }
             }
             val event = CalendarArguments.parse(kotlinx.serialization.json.buildJsonObject {
                 put("title", kotlinx.serialization.json.JsonPrimitive("Weekly sync"))

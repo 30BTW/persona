@@ -18,6 +18,8 @@
     <string name="phonetools_source_notifications_detail">ローカル通知を送信し、Personaの現在の通知を確認</string>
     <string name="phonetools_source_calls">電話</string>
     <string name="phonetools_source_calls_detail">確認後にダイヤラーを開きます。自動では発信しません</string>
+    <string name="phonetools_source_messages">メッセージ</string>
+    <string name="phonetools_source_messages_detail">本文を入れてメッセージアプリを開きます。送信はご自身で行います</string>
     <string name="phonetools_status_unavailable">利用不可</string>
     <string name="phonetools_status_granted">許可済み</string>
     <string name="phonetools_status_partial">一部許可</string>

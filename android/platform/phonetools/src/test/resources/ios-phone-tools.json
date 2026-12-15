@@ -579,6 +579,28 @@
   ],
   "source": "location"
  },
+ "phone_messages_compose": {
+  "description": "Open the iPhone's message compose sheet (SMS / iMessage) with the recipients and text filled in. The user reviews it and taps Send themselves, or cancels: the result is sent, cancelled or failed, and nothing is sent without them. Resolve the recipient's number with phone_contacts_search first, and ask when a contact has several numbers. Persona must be open on the iPhone. It cannot read messages or message history.",
+  "properties": {
+   "body": {
+    "description": "The message text.",
+    "type": "string"
+   },
+   "recipients": {
+    "description": "Phone numbers or iMessage email addresses, at least one.",
+    "items": {
+     "description": "A phone number or email address.",
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "required": [
+   "recipients",
+   "body"
+  ],
+  "source": "messages"
+ },
  "phone_notify": {
   "description": "Post a notification on the phone. Use it to tell the user about something that happened while they were not looking (a long task finished, a build failed). delay_seconds schedules it a few seconds or minutes later; omit it to notify immediately. The first call asks for notification permission. Returns whether the notification was scheduled.",
   "properties": {

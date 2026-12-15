@@ -18,6 +18,8 @@
     <string name="phonetools_source_notifications_detail">发送本地通知，查看 Persona 当前通知</string>
     <string name="phonetools_source_calls">电话</string>
     <string name="phonetools_source_calls_detail">确认后打开拨号器，不会自动拨打电话</string>
+    <string name="phonetools_source_messages">短信</string>
+    <string name="phonetools_source_messages_detail">打开短信 App 并填好内容，由你自己发送</string>
     <string name="phonetools_status_unavailable">不可用</string>
     <string name="phonetools_status_granted">已授权</string>
     <string name="phonetools_status_partial">部分授权</string>

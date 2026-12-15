@@ -58,6 +58,11 @@
         <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>
+        <!-- phone_messages_compose: report a missing messages app before handoff. SENDTO needs no SMS permission. -->
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
         <!-- phone_maps_navigate: directions in Google Maps when it is installed, else any app that opens a geo: link. -->
         <package android:name="com.google.android.apps.maps" />
         <intent>

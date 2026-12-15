@@ -9,7 +9,7 @@ PhoneToolCatalogTest compares against.
     python3 scripts/assets/export_ios_phone_tools.py           # rewrite the fixture
     python3 scripts/assets/export_ios_phone_tools.py --check   # exit 1 if the fixture is out of date
 
-Tools of iOS-only sources (reminders and the iPhone system integrations: alarms, messages, shortcuts, media, home),
+Tools of iOS-only sources (reminders and the iPhone system integrations: alarms, shortcuts, media, home),
 write-only health tools (phone_health_write_sample), the locked-iPhone health snapshot (phone_health_watch), and the iPhone-only route tool (phone_maps_route)
 are left out. Descriptions are exported verbatim: any sentence an iPhone declares that Android does not yet is listed by name
 in PhoneToolCatalogTest, never trimmed here.
@@ -24,7 +24,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SOURCES = os.path.join(ROOT, "apple", "Persona", "PhoneTools")
 FIXTURE = os.path.join(ROOT, "android", "platform", "phonetools", "src", "test", "resources", "ios-phone-tools.json")
-IOS_ONLY = {"reminders", "alarms", "messages", "shortcuts", "media", "home"}
+IOS_ONLY = {"reminders", "alarms", "shortcuts", "media", "home"}
 IOS_ONLY_TOOLS = {
     "phone_health_write_sample",
     # The on-device snapshot of watched types (#13740): the hub never wakes an Android phone, so it has nothing to keep.

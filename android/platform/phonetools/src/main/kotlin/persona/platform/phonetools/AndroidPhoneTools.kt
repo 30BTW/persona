@@ -72,6 +72,7 @@ class AndroidPhoneTools(context: Context, private val foreground: () -> Boolean)
                 }
             }
             "phone_call_start" -> if (foreground()) CallTool.start(context, args) else PhoneToolText.needsForeground()
+            "phone_messages_compose" -> if (foreground()) MessagesTool.compose(context, args) else PhoneToolText.needsForeground()
             "phone_notify" -> PhoneNotifications(context).schedule(args)
             "phone_notifications_list" -> PhoneNotifications(context).list(args.int("limit", 50, 1, 100))
             else -> PhoneToolText.unknownTool(name, emptyList())

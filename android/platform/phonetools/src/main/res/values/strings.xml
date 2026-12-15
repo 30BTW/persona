@@ -18,6 +18,8 @@
     <string name="phonetools_source_notifications_detail">Send local notifications and see Persona\'s current ones</string>
     <string name="phonetools_source_calls">Phone calls</string>
     <string name="phonetools_source_calls_detail">Open the dialer with your chosen number. Each call needs your OK</string>
+    <string name="phonetools_source_messages">Messages</string>
+    <string name="phonetools_source_messages_detail">Open your messages app with a text filled in. You send it yourself</string>
     <string name="phonetools_status_unavailable">Unavailable</string>
     <string name="phonetools_status_granted">Allowed</string>
     <string name="phonetools_status_partial">Partly allowed</string>

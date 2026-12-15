@@ -127,7 +127,7 @@ class PhoneToolCatalogTest {
             PhoneToolCatalog.all.filter { it.confirmationNeedsPreparation }.map { it.spec.name }.toSet())
         assertTrue(PhoneToolCatalog.all.filter { it.confirmationNeedsPreparation }.all { it.confirmation == null })
         assertEquals(setOf("phone_location_current", "phone_clipboard_get", "phone_clipboard_set", "phone_call_start",
-            "phone_maps_navigate"), PhoneToolCatalog.all.filter { it.foregroundOnly }.map { it.spec.name }.toSet())
+            "phone_maps_navigate", "phone_messages_compose"), PhoneToolCatalog.all.filter { it.foregroundOnly }.map { it.spec.name }.toSet())
         // The maps tools ride on the Location switch and permission, as on iOS, and none of them asks first.
         assertEquals(listOf("phone_location_current", "phone_location_search", "phone_maps_search_nearby", "phone_maps_navigate"),
             PhoneToolCatalog.all.filter { it.source == PhoneSource.Location }.map { it.spec.name })
@@ -135,6 +135,9 @@ class PhoneToolCatalogTest {
             PhoneToolCatalog.all.filter { it.source == PhoneSource.Photos }.map { it.spec.name })
         assertEquals(listOf("phone_call_start"),
             PhoneToolCatalog.all.filter { it.source.key == "calls" }.map { it.spec.name })
+        // The messages app is the user's decision, as iOS's sheet is: no Persona card first.
+        assertEquals(listOf("phone_messages_compose"),
+            PhoneToolCatalog.all.filter { it.source.key == "messages" }.map { it.spec.name })
     }
 
     @Test fun argumentsAreReadLikeTheIosApp() {
