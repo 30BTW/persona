@@ -423,7 +423,11 @@ _prepareMcp(params, child, probe) {
     if (this.launchDirLost(child) && !ownsLaunchDir(paths) && !this._restoreLaunchDir(paths, child)) {
       throw this._mcpUnavailable("mcp.setup", "receipt_unavailable");
     }
-    this.invalidateMcp(id);
+    const previous = this.loadedSessions.get(id);
+    removeMcpReceipt(previous?.mcpReceipt);
+    // A history read can finish before this resume is recorded. Its cleanup
+    // must no longer own the path when we create the replacement receipt.
+    if (previous?.inspectOnly) previous.mcpReceipt = undefined;
     if (!createReceipt(receipt)) {
       throw this._mcpUnavailable("mcp.setup", "receipt_unavailable");
     }

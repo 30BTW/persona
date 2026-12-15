@@ -228,6 +228,23 @@ describe('required Persona MCP discovery', () => {
     assert.equal(preloadLogs(logs).at(-1)?.reason, 'google_unreachable')
   })
 
+  it('protects a normal resume from late history inspection cleanup', TIMEOUT, async (t) => {
+    const { dir, client } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
+    const servers = proxiedMcp(dir, [{ name: 'task_get', inputSchema: { type: 'object' } }])
+    await client.ensureSessionLoaded('s', dir, servers, [], { inspectOnly: true })
+    const child = client.proc
+    const call = client._rawCall.bind(client)
+    client._rawCall = async (method, ...args) => {
+      const result = await call(method, ...args)
+      // History finishes after discovery but before the normal resume records ownership.
+      if (method === 'session/resume') assert.equal(client.evictInspectOnlySession('s', child), true)
+      return result
+    }
+    await client.ensureSessionLoaded('s', dir, servers)
+    assert.equal(client.isSessionLoaded('s'), true)
+    assert.equal(client.mcpPromptIssue('s'), undefined)
+  })
+
   it('keeps the server entry stable across reloads and reconnects but requires fresh discovery', TIMEOUT, async (t) => {
     const { dir, client, calls, setCfg } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
     const servers = proxiedMcp(dir, [{ name: 'task_get', inputSchema: { type: 'object' } }])
