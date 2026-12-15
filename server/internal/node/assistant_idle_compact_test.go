@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 var idleCompactPolicy = assistantwire.IdleCompaction{Enabled: true, IdleMinutes: 30, ContextTokens: 300000}
@@ -554,5 +555,209 @@ func TestIdleCompactionContextReductionRestartsClock(t *testing.T) {
 	st, _ := n.state.get(p.id)
 	if st.IdleCompaction.Since.Before(before) || !st.IdleCompaction.Attempted {
 		t.Fatalf("a reduction should restart the clock but not rearm above the threshold: %+v", st.IdleCompaction)
+	}
+}
+
+// The explicit compact_if_full ask on a managed assistant (#32367). Unlike idle compaction, this is a caller that
+// requires the compaction before its text goes in, so a failure or a still-running compaction must withhold the
+// message and answer with a delivered:"none" refusal the scheduler can retry idempotently.
+const (
+	explicitFullWindow = 200000
+	explicitFullTokens = 190000 // 95% of the window: over proto.ContextNearlyFullShare (0.85)
+)
+
+func explicitFullFixture(t *testing.T) (*Node, *assistantProc, *idleCompactSink) {
+	t.Helper()
+	n, p, sink := idleCompactFixture(t)
+	p.declaredWindow = explicitFullWindow
+	p.context = explicitFullTokens
+	return n, p, sink
+}
+
+func explicitCompactParams(id, text, msgID string) map[string]any {
+	return map[string]any{
+		"session_id": id, "text": text, "is_main": true,
+		"compact_if_full": true, "client_msg_id": msgID, "origin_known": true,
+	}
+}
+
+func callExplicitAsync(ctx context.Context, n *Node, method string, params map[string]any) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		raw, _ := json.Marshal(params)
+		_, err := n.handle(ctx, method, raw)
+		done <- err
+	}()
+	return done
+}
+
+func awaitExplicit(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("explicit compact send did not finish")
+		return nil
+	}
+}
+
+func assertRPCRefusal(t *testing.T, err error, code string) map[string]any {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected %q refusal, got nil", code)
+	}
+	if got := rpcCode(err); got != code {
+		t.Fatalf("code = %q, want %q (err=%v)", got, code, err)
+	}
+	var re *rpc.Error
+	if !errors.As(err, &re) {
+		t.Fatalf("error is not *rpc.Error: %T %v", err, err)
+	}
+	var data map[string]any
+	if len(re.Data) > 0 {
+		_ = json.Unmarshal(re.Data, &data)
+	}
+	if data["delivered"] != "none" {
+		t.Fatalf("%q refusal must carry delivered:\"none\", got %v", code, data)
+	}
+	return data
+}
+
+func TestExplicitCompactIfFullCompactsBeforeAssistantSend(t *testing.T) {
+	n, p, sink := explicitFullFixture(t)
+	const marker = "explicit follow-up marker 7f3a91"
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	done := callExplicitAsync(ctx, n, "assistant.send", explicitCompactParams(p.id, marker, "ec-ok-assistant-1"))
+	select {
+	case <-sink.compact:
+	case <-time.After(3 * time.Second):
+		t.Fatal("near-full assistant.send did not start /compact")
+	}
+	if strings.Contains(sink.String(), marker) {
+		t.Fatal("user message was written before compaction finished")
+	}
+	idleCompactStream(n, p,
+		`{"type":"system","subtype":"compact_boundary","compact_metadata":{"post_tokens":90000}}`,
+		`{"type":"result","subtype":"success"}`)
+	if err := awaitExplicit(t, done); err != nil {
+		t.Fatalf("assistant.send after compaction: %v", err)
+	}
+	got := sink.String()
+	ci, mi := strings.Index(got, `"/compact"`), strings.Index(got, marker)
+	if ci < 0 || mi < 0 || ci > mi {
+		t.Fatalf("want exactly one /compact before the user text: %s", got)
+	}
+	if c := strings.Count(got, `"/compact"`); c != 1 {
+		t.Fatalf("/compact count = %d, want 1: %s", c, got)
+	}
+}
+
+func TestExplicitCompactIfFullSessionSendAssistantRoute(t *testing.T) {
+	n, p, sink := explicitFullFixture(t)
+	const marker = "session route marker 2b84d0"
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	done := callExplicitAsync(ctx, n, "session.send", explicitCompactParams(p.id, marker, "ec-ok-session-1"))
+	select {
+	case <-sink.compact:
+	case <-time.After(3 * time.Second):
+		t.Fatal("near-full session.send to an assistant did not start /compact")
+	}
+	idleCompactStream(n, p,
+		`{"type":"system","subtype":"compact_boundary","compact_metadata":{"post_tokens":90000}}`,
+		`{"type":"result","subtype":"success"}`)
+	if err := awaitExplicit(t, done); err != nil {
+		t.Fatalf("session.send after compaction: %v", err)
+	}
+	got := sink.String()
+	if ci, mi := strings.Index(got, `"/compact"`), strings.Index(got, marker); ci < 0 || mi < 0 || ci > mi {
+		t.Fatalf("session.send must compact before the assistant text: %s", got)
+	}
+}
+
+func TestExplicitCompactIfFullSkipsWithHeadroom(t *testing.T) {
+	n, p, sink := explicitFullFixture(t)
+	p.context = 100000 // 50% of the window
+	const marker = "headroom marker 9c21e7"
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := callExplicitAsync(ctx, n, "assistant.send", explicitCompactParams(p.id, marker, "ec-headroom-1"))
+	if err := awaitExplicit(t, done); err != nil {
+		t.Fatal(err)
+	}
+	got := sink.String()
+	if strings.Contains(got, `"/compact"`) {
+		t.Fatalf("must not compact when there is headroom: %s", got)
+	}
+	if !strings.Contains(got, marker) {
+		t.Fatalf("message was not sent: %s", got)
+	}
+}
+
+func TestExplicitCompactIfFullRefusesWhileCompacting(t *testing.T) {
+	n, p, sink := explicitFullFixture(t)
+	p.compacting = true
+	const marker = "compacting marker 1a6f"
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := n.handle(ctx, "assistant.send", mustJSON(explicitCompactParams(p.id, marker, "ec-busy-compact-1")))
+	assertRPCRefusal(t, err, assistantwire.CodeConversationCompacting)
+	got := sink.String()
+	if strings.Contains(got, marker) || strings.Contains(got, `"/compact"`) {
+		t.Fatalf("a concurrent compaction must not be joined or duplicated: %s", got)
+	}
+}
+
+func TestExplicitCompactIfFullRefusesWhileBusy(t *testing.T) {
+	n, p, sink := explicitFullFixture(t)
+	p.busy = true
+	const marker = "busy marker 5d3b"
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := n.handle(ctx, "assistant.send", mustJSON(explicitCompactParams(p.id, marker, "ec-busy-turn-1")))
+	assertRPCRefusal(t, err, assistantwire.CodeConversationBusy)
+	got := sink.String()
+	if strings.Contains(got, marker) || strings.Contains(got, `"/compact"`) {
+		t.Fatalf("a busy turn must not receive /compact or the user text: %s", got)
+	}
+}
+
+func TestExplicitCompactIfFullFailureWithholdsMessage(t *testing.T) {
+	n, p, sink := explicitFullFixture(t)
+	const marker = "failed compact marker 88c2"
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	done := callExplicitAsync(ctx, n, "assistant.send", explicitCompactParams(p.id, marker, "ec-fail-1"))
+	select {
+	case <-sink.compact:
+	case <-time.After(3 * time.Second):
+		t.Fatal("compaction did not start")
+	}
+	idleCompactStream(n, p, emptyCompactionResult)
+	err := awaitExplicit(t, done)
+	assertRPCRefusal(t, err, proto.CodeCompactFailed)
+	if strings.Contains(sink.String(), marker) {
+		t.Fatal("the user message was sent after compaction failed")
+	}
+}
+
+func TestExplicitCompactIfFullCancelWhileRunningDefers(t *testing.T) {
+	n, p, sink := explicitFullFixture(t)
+	const marker = "cancel compact marker 0e77"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := callExplicitAsync(ctx, n, "assistant.send", explicitCompactParams(p.id, marker, "ec-cancel-1"))
+	select {
+	case <-sink.compact:
+	case <-time.After(3 * time.Second):
+		t.Fatal("compaction did not start")
+	}
+	cancel()
+	err := awaitExplicit(t, done)
+	assertRPCRefusal(t, err, assistantwire.CodeConversationCompacting)
+	if strings.Contains(sink.String(), marker) {
+		t.Fatal("the user message was sent while compaction was still running")
 	}
 }

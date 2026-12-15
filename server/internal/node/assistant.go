@@ -1759,8 +1759,15 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			return "", err
 		}
 	}
-	if err := n.idleCompactBeforeInput(ctx, p); err != nil {
+	explicitCompacted, err := n.explicitCompactBeforeInput(ctx, p, text, images)
+	if err != nil {
 		return "", err
+	}
+	// A compaction this request just ran already settled the context; do not start a second one in the idle pass.
+	if !explicitCompacted {
+		if err := n.idleCompactBeforeInput(ctx, p); err != nil {
+			return "", err
+		}
 	}
 	// Idle compaction can trip the proxy while this send is waiting for its result. Only /compact reached the old CLI.
 	if p.cacheWarmTripped() {

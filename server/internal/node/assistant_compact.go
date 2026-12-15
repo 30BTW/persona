@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -363,6 +364,164 @@ func (n *Node) compactAssistantProc(ctx context.Context, p *assistantProc, start
 	}
 	n.logger.Printf("assistant %s: compacting in place", short(id))
 	return nil
+}
+
+// explicitCompactBeforeSendKey carries sendOpts.CompactIfFull from the assistant.send/session.send entry point down
+// to assistantSend without changing its signature. The terminal session.send route handles the same flag in
+// sendCompacting before reaching assistantSend; only the managed-assistant route previously dropped it (#32367).
+type explicitCompactBeforeSendKey struct{}
+
+func withExplicitCompactBeforeSend(ctx context.Context, on bool) context.Context {
+	return context.WithValue(ctx, explicitCompactBeforeSendKey{}, on)
+}
+
+func explicitCompactBeforeSendFrom(ctx context.Context) bool {
+	on, _ := ctx.Value(explicitCompactBeforeSendKey{}).(bool)
+	return on
+}
+
+// explicitCompactPollInterval paces the completion wait. It is short enough that a settled compaction releases the
+// message promptly and long enough not to spin on the state and process locks.
+const explicitCompactPollInterval = 25 * time.Millisecond
+
+// explicitCompactBeforeInput honors compact_if_full on the managed-assistant send route: when the conversation is
+// demonstrably nearly full it starts the runtime's own compaction and waits for that generation to settle before the
+// caller writes its text. It returns compacted=true only when this call started and completed a compaction, so the
+// caller skips the ordinary idle pass for the same request and never issues two /compact commands.
+//
+// Every refusal is a delivered:"none" rpc refusal: the user text has not reached the process, and the scheduler may
+// retry the same deterministic dispatch idempotently (scheduledrun busyDeferCodes). A busy or already-running
+// compaction is deferred rather than joined or interrupted; an unknown window means "not known full" and the message
+// goes through the ordinary path instead of inventing a threshold.
+//
+// Called with the typing and assistantLife locks held, exactly like idleCompactBeforeInput; it must not take either
+// lock again.
+func (n *Node) explicitCompactBeforeInput(ctx context.Context, p *assistantProc, text string, images []proto.Image) (compacted bool, err error) {
+	if !explicitCompactBeforeSendFrom(ctx) {
+		return false, nil
+	}
+	// A2A deliveries keep their short-deadline, no-new-compaction semantics in idleCompactBeforeInput.
+	if _, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a {
+		return false, nil
+	}
+	if strings.TrimSpace(text) == "" && len(images) == 0 {
+		return false, nil
+	}
+
+	tokens, window, full := n.explicitCompactContextUse(p)
+	if !full {
+		return false, nil
+	}
+
+	p.mu.Lock()
+	agent := p.agent
+	compacting := p.compacting || p.manual || p.releaseCompaction
+	foregroundBusy := p.busy || slices.ContainsFunc(p.written, p.holdsLocked)
+	if p.cx != nil {
+		p.cx.mu.Lock()
+		foregroundBusy = foregroundBusy || p.cx.turnID != "" || len(p.cx.asks) > 0
+		p.cx.mu.Unlock()
+	}
+	p.mu.Unlock()
+
+	// Only the in-process Claude Code and Codex app-server paths can run the assistant compaction primitive here.
+	// Other managed runtimes (agy, cursor, dsh, …) keep sending verbatim, as the first-message contract requires.
+	if agent != "claude" && agent != "codex" {
+		return false, nil
+	}
+	lang := i18n.From(ctx)
+	if compacting {
+		return false, refusal(assistantwire.CodeConversationCompacting, i18n.T(lang, "assistant-start.compacting"), nil)
+	}
+	if foregroundBusy {
+		// A turn is active: typing /compact now would interleave with its work. Defer the whole message; the
+		// scheduler retries once the turn settles and the near-full check then starts the compaction.
+		return false, refusal(assistantwire.CodeConversationBusy, i18n.T(lang, "assistant-start.compact_if_full_busy"), map[string]any{
+			"reason": assistantwire.BusyReasonTurn,
+		})
+	}
+
+	startedAt := time.Now().UTC()
+	n.logf("assistant %s: context %d of %d tokens: compacting before the compact_if_full message goes in", short(p.id), tokens, window)
+	if err := n.compactAssistantProc(ctx, p, startedAt); err != nil {
+		n.logf("assistant %s: compact_if_full compaction failed to start: %v", short(p.id), err)
+		return false, refusal(proto.CodeCompactFailed, i18n.T(lang, "assistant-start.compact_if_full_failed", i18n.Args{
+			"detail": err.Error(),
+		}), map[string]any{"detail": err.Error()})
+	}
+	if err := n.waitExplicitCompact(ctx, p, startedAt); err != nil {
+		return false, err
+	}
+	n.logf("assistant %s: compact_if_full compaction settled; the message goes in now", short(p.id))
+	return true, nil
+}
+
+// explicitCompactContextUse resolves the best-known context tokens and window for a managed assistant. The
+// transcript metadata is authoritative when present (the same source the terminal route and the session projection
+// use); a live process's own last-request count and launcher-declared window fill the gaps, as after a compaction
+// until the next reply. It never fabricates a window: full is false when either side is unknown.
+func (n *Node) explicitCompactContextUse(p *assistantProc) (tokens, window int, full bool) {
+	tokens, window = n.contextUse(p.id)
+	p.mu.Lock()
+	if tokens <= 0 {
+		tokens = p.context
+	}
+	if window <= 0 {
+		window = p.declaredWindow
+	}
+	p.mu.Unlock()
+	return tokens, window, proto.ContextNearlyFull(tokens, window)
+}
+
+// waitExplicitCompact waits for the compaction generation started at startedAt to settle. Completion requires both
+// the process flag cleared and a terminal session record for the same generation, covering the two ordering windows
+// where compact_boundary finalizes the record before the result clears the flag, or the result clears the flag before
+// compactionEnded finalizes the record (#21590). A cancelled request or a bounded wait returns a structured
+// compacting refusal (the message stays undelivered) rather than a raw context error.
+func (n *Node) waitExplicitCompact(ctx context.Context, p *assistantProc, startedAt time.Time) error {
+	lang := i18n.From(ctx)
+	ticker := time.NewTicker(explicitCompactPollInterval)
+	defer ticker.Stop()
+	timeout := time.NewTimer(assistantCompactTimeout)
+	defer timeout.Stop()
+
+	failed := func(detail string) error {
+		if detail == "" {
+			detail = "compaction did not finish"
+		}
+		return refusal(proto.CodeCompactFailed, i18n.T(lang, "assistant-start.compact_if_full_failed", i18n.Args{
+			"detail": detail,
+		}), map[string]any{"detail": detail})
+	}
+	deferring := func() error {
+		return refusal(assistantwire.CodeConversationCompacting, i18n.T(lang, "assistant-start.compacting"), nil)
+	}
+
+	for {
+		p.mu.Lock()
+		stillCompacting := p.compacting
+		p.mu.Unlock()
+		st, _ := n.state.get(p.id)
+		if c := st.Compaction; !stillCompacting && c != nil && !c.StartedAt.IsZero() && c.StartedAt.Equal(startedAt) {
+			switch c.State {
+			case proto.CompactionDone:
+				return nil
+			case proto.CompactionFailed:
+				return failed(c.Error)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			// The caller gave up waiting, but the runtime compaction may still finish on its own. Stop waiting and
+			// withhold the text; a retry observes the settled generation instead of starting a second compaction.
+			return deferring()
+		case <-p.exited:
+			return failed("the assistant process exited during compaction")
+		case <-timeout.C:
+			return deferring()
+		case <-ticker.C:
+		}
+	}
 }
 
 // setCompaction records where the user's compaction is at and pushes the session list.
