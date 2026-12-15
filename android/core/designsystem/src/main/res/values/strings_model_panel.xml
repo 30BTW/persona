@@ -55,4 +55,6 @@
     <string name="designsystem_modelpanel_desc_efforts">Thinking effort: %1$s to %2$s</string>
     <string name="designsystem_modelpanel_desc_effort">Thinking effort: %1$s</string>
     <string name="designsystem_modelpanel_desc_no_efforts">No thinking effort setting</string>
+    <string name="designsystem_modelpanel_direct_api">Direct API</string>
+    <string name="designsystem_modelpanel_direct_api_badge">API</string>
 </resources>

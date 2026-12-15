@@ -267,6 +267,71 @@ class ModelPillTest {
         assertEquals(AgentMarkSpec(AgentMarkKind.Trae, "TRAE", null), engineMark("trae"))
     }
 
+    @Test fun directApiEngineUsesNeutralMarkAndLocalizedWordsInAllThreeLocales() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val expected = listOf(
+            java.util.Locale.ENGLISH to ("Direct API" to "API"),
+            java.util.Locale.SIMPLIFIED_CHINESE to ("直接 API" to "API"),
+            java.util.Locale.JAPANESE to ("直接 API" to "API"),
+        )
+        for ((locale, pair) in expected) {
+            val (expectedName, expectedBadge) = pair
+            val config = android.content.res.Configuration(context.resources.configuration).apply { setLocale(locale) }
+            val localizedRes = context.createConfigurationContext(config).resources
+            val words = panelWords(localizedRes)
+            val mark = words.mark("api")
+            assertEquals(AgentMarkSpec(kind = null, name = expectedName, surface = null, directApi = true), mark)
+            assertEquals(expectedName, words.engine("api"))
+            assertEquals(expectedBadge, localizedRes.getString(persona.core.designsystem.R.string.designsystem_modelpanel_direct_api_badge))
+            val (content, _) = pillContent(
+                persona.core.domain.models.PillView(persona.core.domain.models.PillSetup("api", "opencode", "GPT-5", null)),
+                null,
+                ultracode = false,
+                localizedRes,
+                runtime = true,
+            )
+            assertEquals(AgentMarkSpec(kind = null, name = expectedName, surface = null, directApi = true), content.engine)
+            assertTrue(content.engine?.kind == null && content.engine?.directApi == true)
+        }
+    }
+
+    @Test fun personaModelPanelDistinguishesDirectApiFromSameNamedOpenCodeRuntime() {
+        val hub = object : Hub() {
+            override suspend fun assistantLauncherList(machineId: String): AssistantLaunchers = AssistantLaunchers(
+                launchers = listOf(
+                    AgentLauncher("claude", source = "builtin"),
+                    AgentLauncher("opencode-rt", displayName = "OpenCode", agentType = "opencode", source = "opencode", assistant = true),
+                ),
+                default = LauncherDefault("claude", "opus", "high"),
+                unavailable = listOf(
+                    UnavailableLauncher(
+                        name = "opencode",
+                        displayName = "opencode",
+                        kind = "api",
+                        agent = "",
+                        api = "chat",
+                        code = "api_protocol",
+                        reason = "Chat Completions cannot run main chat",
+                    ),
+                ),
+            )
+
+            override suspend fun launcherModels(machineId: String, launcher: String) = when (launcher) {
+                "opencode-rt" -> LauncherModels("opencode", listOf(AgentModel("opencode/model-a", "Model A")))
+                else -> super.launcherModels(machineId, launcher)
+            }
+        }
+        showAssistantPill(hub)
+        rule.onNodeWithTag("model-pill").performClick()
+        waitForDialogText("Model A")
+        rule.onNodeWithTag("model-panel-list").performScrollToNode(androidx.compose.ui.test.hasTestTag("model-panel-group-opencode"))
+        rule.onNodeWithTag("model-panel-direct-api-icon-opencode", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("model-panel-direct-api-badge-opencode", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("model-panel-provider-mark-opencode-rt", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("model-panel-direct-api-badge-opencode-rt", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNode(hasDialogText("Direct API · Chat Completions cannot run main chat"), useUnmergedTree = true).assertExists()
+    }
+
     /** Records what the pill asks the hub. */
     private open class Hub : AssistantManagement {
         val asked = mutableListOf<String>()

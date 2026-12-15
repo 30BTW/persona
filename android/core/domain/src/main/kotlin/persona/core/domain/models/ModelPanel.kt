@@ -71,7 +71,7 @@ data class PanelProvider(
     val id: String,
     /** What the rail, the group header and the rows call it. */
     val name: String,
-    /** The engine it runs (claude, codex…). */
+    /** The engine it runs (claude, codex, api…). */
     val engine: String,
     /** null: not read yet. */
     val models: List<PanelModel>? = null,
@@ -84,7 +84,12 @@ data class PanelProvider(
     val unavailable: PanelReason? = null,
     /** It takes a model id typed into the search ("Use “…”"). */
     val typable: Boolean = false,
-)
+    /** True when this provider represents a direct API endpoint (`kind == "api"`) rather than an Agent runtime launcher. */
+    val direct: Boolean = false,
+) {
+    /** Whether this provider represents a direct API endpoint rather than an Agent runtime launcher. */
+    val isDirectApi: Boolean get() = AgentModelPanel.isDirectApiEngine(engine, direct)
+}
 
 /** A setup: what a pick applies, what a favorite or a recent entry keeps. */
 data class PanelConfig(

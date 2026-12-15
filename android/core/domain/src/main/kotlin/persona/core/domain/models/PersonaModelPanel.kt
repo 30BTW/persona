@@ -369,11 +369,20 @@ object PersonaModelPanel {
             }
             PanelProvider(l.name, l.title, kind, models, loading = !e.read && (e.loading || e.error == null),
                 error = e.error?.takeIf { !e.read && !e.loading },
-                unavailable = unavailable, typable = unavailable == null && typed && AgentModelPanel.typedModelOffered(kind, e.list))
+                unavailable = unavailable, typable = unavailable == null && typed && AgentModelPanel.typedModelOffered(kind, e.list),
+                direct = AgentModelPanel.isDirectApiEngine(kind))
         }.toMutableList()
         for (u in info?.unavailable.orEmpty()) {
             if (providers.any { it.id == u.name }) continue
-            providers += PanelProvider(u.name, u.title, AgentModelPanel.engineId(u.agent), null, unavailable = PanelReason.Hub(u.reason))
+            val direct = u.kind.equals(AgentModelPanel.DIRECT_API_ENGINE, ignoreCase = true)
+            providers += PanelProvider(
+                id = u.name,
+                name = u.title,
+                engine = AgentModelPanel.unavailableEngine(u.name, u.kind, u.agent),
+                models = null,
+                unavailable = PanelReason.Hub(u.reason),
+                direct = direct,
+            )
         }
         // If neither hub list mentions the current provider, keep the legacy Claude fallback or show the missing pick.
         if (info != null && providers.none { it.id == setup.provider }) {
@@ -386,7 +395,8 @@ object PersonaModelPanel {
             }
             providers.add(0, PanelProvider(setup.provider, setup.provider, runs, models,
                 loading = claude && !e.read && (e.loading || e.error == null),
-                error = e.error?.takeIf { claude && !e.read && !e.loading }, unavailable = if (claude) null else PanelReason.ProviderGone))
+                error = e.error?.takeIf { claude && !e.read && !e.loading }, unavailable = if (claude) null else PanelReason.ProviderGone,
+                direct = AgentModelPanel.isDirectApiEngine(runs)))
         }
         val ownIndex = providers.indexOfFirst { it.id == setup.provider }
         val own = providers.getOrNull(ownIndex)
@@ -461,12 +471,15 @@ object PersonaModelPanel {
      */
     fun pill(chat: Chat, setup: Setup, info: AssistantLaunchers?, own: ModelList): PillView {
         val launcher = info?.launchers?.firstOrNull { it.name == setup.provider }
+        val unavailable = if (launcher == null) info?.unavailable?.firstOrNull { it.name == setup.provider } else null
         val activeModel = setup.model ?: (if (setup.source == Source.Pick) followedModel(info?.default, setup.provider) else null)
         val id = activeModel ?: launcher?.let(::launcherExplicitModel)
         val models = own.list?.models.orEmpty()
         val row = AgentModelPanel.currentModelRow(models, activeModel)
             ?: if (id != activeModel) AgentModelPanel.currentModelRow(models, id) else null
-        val engine = launcher?.let(::engineOf) ?: own.list?.agent?.takeIf(String::isNotEmpty)?.let(::canonicalEngine)
+        val engine = launcher?.let(::engineOf)
+            ?: unavailable?.let { AgentModelPanel.unavailableEngine(it.name, it.kind, it.agent) }
+            ?: own.list?.agent?.takeIf(String::isNotEmpty)?.let(::canonicalEngine)
             ?: chat.session?.let(AgentModelPanel::engine) ?: "claude"
         val runs = if (activeModel == null && row?.id == AgentModelPanel.LAUNCHER_DEFAULT_MODEL_ID) {
             AgentModelPanel.defaultRunsName(own.list, fixed = id).takeIf(String::isNotEmpty)
@@ -497,7 +510,7 @@ object PersonaModelPanel {
             else -> null
         }
         return PillView(
-            PillSetup(engine, launcher?.title ?: setup.provider, model, effort, speed = speed),
+            PillSetup(engine, launcher?.title ?: unavailable?.title ?: setup.provider, model, effort, speed = speed),
             loading = !own.read && own.loading && model == null,
             failed = !own.read && own.error != null && model == null,
         )

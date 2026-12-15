@@ -208,17 +208,22 @@ internal fun rememberPanelPrefs(scope: PanelScope): MutableState<PanelPrefs> {
 }
 
 /**
- * An engine's mark (claude, codex…) as the pill and the rows draw it: the design system's own mark where it has one
- * ([knownAgentMark]), else the letter of [name], the name the chat knows the engine by (a Paseo provider's,
- * [AgentModelPanel.engineNames]), or of the engine's id.
+ * An engine's mark (claude, codex, api…) as the pill and the rows draw it: direct API providers receive the neutral
+ * direct API icon instead of an Agent brand mark; known engines draw their design-system mark; others draw the letter
+ * of [name] (a Paseo provider's, [AgentModelPanel.engineNames]), or of the engine's id.
  */
-internal fun engineMark(engine: String, name: String? = null): AgentMarkSpec {
+internal fun engineMark(engine: String, name: String? = null, directApiLabel: String? = null): AgentMarkSpec {
+    if (AgentModelPanel.isDirectApiEngine(engine)) {
+        val title = directApiLabel?.takeIf(String::isNotBlank) ?: name?.takeIf(String::isNotBlank) ?: "Direct API"
+        return AgentMarkSpec(kind = null, name = title, surface = null, directApi = true)
+    }
     val kind = knownAgentMark(engine)
     val title = when {
         isTraeCliId(engine) -> unknownAgentName(PaseoAgent, name, engine)
         kind == AgentMarkKind.Claude -> "Claude Code"
         kind == AgentMarkKind.Codex -> "Codex"
         kind == AgentMarkKind.Trae -> "TRAE"
+        kind == AgentMarkKind.OpenCode -> name?.takeIf(String::isNotBlank) ?: "OpenCode"
         else -> name?.takeIf(String::isNotBlank) ?: engine
     }
     return AgentMarkSpec(kind, title, null)
@@ -250,7 +255,8 @@ internal fun speedNote(engine: String, option: SpeedOption, res: Resources): Str
  * what the chat calls the engines that are a provider of their own ([AgentModelPanel.engineNames]).
  */
 internal fun panelWords(res: Resources, names: Map<String, String> = emptyMap()): ModelPanelWords {
-    fun mark(engine: String) = engineMark(engine, names[engine])
+    val directApiName = res.getString(DesignR.string.designsystem_modelpanel_direct_api)
+    fun mark(engine: String) = engineMark(engine, names[engine], directApiName)
     return ModelPanelWords(
         reason = { reason ->
             when (reason) {
@@ -290,7 +296,7 @@ internal fun pillContent(view: PillView, pending: PillSetup?, ultracode: Boolean
     val runtimeName = shown.provider.takeIf { runtime && it.isNotBlank() }
     val normalizedEffort = persona.core.domain.models.ModelPanel.normalizeEffort(shown.effort)
     val model = ModelVariantGroups.pillDisplayName(shown.model, normalizedEffort, shown.engine)
-    val mark = engineMark(shown.engine, names[shown.engine])
+    val mark = engineMark(shown.engine, names[shown.engine], res.getString(DesignR.string.designsystem_modelpanel_direct_api))
     val handoff = pending != null && pending.engine != view.setup.engine
     val provider = if (handoff) mark.name else shown.provider
     val activeSpeed = shown.speed?.takeIf { pending == null }

@@ -34,6 +34,7 @@ import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.PickerTier
 import persona.core.contracts.isTraeCliId
 import persona.core.designsystem.*
+import persona.core.designsystem.R as DesignR
 import persona.core.designsystem.dense
 import persona.feature.chat.UltracodeQuotaLines
 import persona.feature.chat.rememberUltracodeQuota
@@ -561,10 +562,26 @@ private fun LazyListScope.newAgentItems(
             // Nothing of it to pick here: its radio is off and the hub's words say why, in full (they say what to change).
             // How to fix, under them so they keep the row's width at every text size, opens its page in Settings, where
             // "Computers" has the switch (the web's New Agent panel, #8122).
-            JRow(u.title, Modifier.testTag("newAgent.leftOut"),
-                subtitle = listOfNotNull(u.reason.trim().takeIf(String::isNotEmpty), AgentModelPanel.engineId(u.agent).takeUnless { it == PaseoAgent }?.agentLabel())
+            val engine = AgentModelPanel.unavailableEngine(u.name, u.kind, u.agent)
+            val isDirectApi = u.kind.equals(AgentModelPanel.DIRECT_API_ENGINE, ignoreCase = true) ||
+                AgentModelPanel.isDirectApiEngine(engine)
+            val engineLabel = when {
+                isDirectApi -> stringResource(DesignR.string.designsystem_modelpanel_direct_api)
+                engine == PaseoAgent -> null
+                else -> engine.agentLabel()
+            }
+            JRow(
+                u.title,
+                Modifier.testTag("newAgent.leftOut"),
+                subtitle = listOfNotNull(u.reason.trim().takeIf(String::isNotEmpty), engineLabel)
                     .joinToString("\n"),
-                subtitleLines = Int.MAX_VALUE, leading = { JRadio(false, null, enabled = false) }, chevron = false)
+                subtitleLines = Int.MAX_VALUE,
+                titleAccessory = if (isDirectApi) ({
+                    JDirectApiTag()
+                }) else null,
+                leading = { JRadio(false, null, enabled = false) },
+                chevron = false,
+            )
             fix?.let { open ->
                 JTextButton(stringResource(R.string.agents_launcher_help_how), { open(u.name) },
                     Modifier.align(Alignment.End).padding(end = rowPadding), enabled = launcherEditable)

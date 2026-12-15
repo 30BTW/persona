@@ -90,6 +90,26 @@ object AgentModelPanel {
         else -> launcherEngine(s.launcher.orEmpty(), s.agent)
     }
 
+    /** Engine identifier used for direct API providers (`kind == "api"`) that have no Agent runtime. */
+    const val DIRECT_API_ENGINE = "api"
+
+    /** Whether [engine] or [direct] represents a direct API provider rather than an Agent runtime launcher. */
+    fun isDirectApiEngine(engine: String?, direct: Boolean = false): Boolean =
+        direct || engine?.trim()?.equals(DIRECT_API_ENGINE, ignoreCase = true) == true
+
+    /**
+     * Resolves the engine ID for an unavailable provider: direct API providers (`kind == "api"`) stay on
+     * [DIRECT_API_ENGINE] instead of falling back to `"claude"` when [agent] is blank; explicit runtime
+     * agents still route through [launcherEngine] so gateway and Paseo providers keep their own identity.
+     */
+    fun unavailableEngine(name: String, kind: String?, agent: String?): String =
+        if (kind?.trim().equals(DIRECT_API_ENGINE, ignoreCase = true)) {
+            val explicit = agent?.trim()?.takeIf(String::isNotEmpty)
+            if (explicit != null) launcherEngine(name, explicit) else DIRECT_API_ENGINE
+        } else {
+            launcherEngine(name, agent)
+        }
+
     /** An agent name as an engine id: "" (an older hub) is Claude Code. */
     fun engineId(agent: String?): String = agent?.trim()?.lowercase()?.takeIf(String::isNotEmpty) ?: "claude"
 
@@ -322,7 +342,8 @@ object AgentModelPanel {
             }
             PanelProvider(id = name, name = launcherEntry?.title ?: name, engine = kind, models = models, loading = loading, error = error,
                 locked = mine && modelSwitch && e.list?.locked != null, unavailable = unavailable,
-                typable = (other || (mine && modelSwitch)) && typedModelOffered(kind, e.list))
+                typable = (other || (mine && modelSwitch)) && typedModelOffered(kind, e.list),
+                direct = isDirectApiEngine(kind))
         }
         val model = row?.id ?: fallbackModel
         val currentEffort = if (engine == "agy" && ModelVariantGroups.splitAgyEffortVariant(model) != null) {
