@@ -356,9 +356,12 @@ type SideBySidePair struct {
 // so long read passes over large states stay bounded in memory.
 const (
 	DefaultClaimsReadCacheMaxEntries      = 1024
-	DefaultClaimsReadCacheMaxBytes        = 8 << 20 // 8 MiB combined cap for container-mode LRU
-	defaultClaimsReadCacheMaxReadingBytes = 6 << 20
-	defaultClaimsReadCacheMaxFoldBytes    = 2 << 20
+	defaultClaimsReadCacheMaxReadingBytes = 4 << 20
+	defaultClaimsReadCacheMaxFoldBytes    = 1 << 20
+	defaultClaimsReadCacheMaxMemberBytes  = 3 << 19 // 1.5 MiB
+	// DefaultClaimsReadCacheMaxBytes is the combined cap for container-mode
+	// reading LRU (4 MiB) + fold LRU (1 MiB) + member leaf cache (1.5 MiB).
+	DefaultClaimsReadCacheMaxBytes = defaultClaimsReadCacheMaxReadingBytes + defaultClaimsReadCacheMaxFoldBytes + defaultClaimsReadCacheMaxMemberBytes
 )
 
 type claimsLRUNode[K comparable, V any] struct {
@@ -674,8 +677,11 @@ type ClaimsReadCache struct {
 	mu             sync.Mutex
 	maxEntries     int
 	containersOnly bool
+	leases         int
+	clearPending   bool
 	readings       claimsLRU[[32]byte, cachedResolvedReading]
 	folds          claimsLRU[[32]byte, settle.WireApplicability]
+	members        *settle.MemberReadCache
 
 	digestMu           sync.RWMutex
 	lastSrcValid       bool
@@ -690,6 +696,7 @@ type ClaimsReadCache struct {
 }
 
 // NewClaimsReadCache constructs a bounded pass-scoped LRU ClaimsReadCache.
+// Non-hot callers using NewClaimsReadCache leave the member leaf cache disabled.
 // maxEntries <= 0 uses DefaultClaimsReadCacheMaxEntries.
 func NewClaimsReadCache(maxEntries int) *ClaimsReadCache {
 	if maxEntries <= 0 {
@@ -707,7 +714,9 @@ func NewClaimsReadCache(maxEntries int) *ClaimsReadCache {
 // containers (len(entries) > 1 or EntryIsMemberContainer, and multi-group wire
 // folds), capped by both entry count (<= DefaultClaimsReadCacheMaxEntries) and
 // estimated heap bytes (<= DefaultClaimsReadCacheMaxBytes) so large multi-group
-// containers cannot spike transient live heap. maxEntries <= 0 uses
+// containers cannot spike transient live heap. Its resident-only member leaf
+// cache scales proportionally with maxEntries (e.g. 128 -> <= 256 entries /
+// 512 KiB; 1024 -> <= 2048 entries / 1.5 MiB). maxEntries <= 0 uses
 // DefaultClaimsReadCacheMaxEntries.
 func NewContainerClaimsReadCache(maxEntries int) *ClaimsReadCache {
 	if maxEntries <= 0 {
@@ -724,7 +733,84 @@ func newClaimsReadCacheWithBudget(maxEntries, maxReadingBytes, maxFoldBytes int,
 	c.containersOnly = containersOnly
 	c.readings.maxBytes = maxReadingBytes
 	c.folds.maxBytes = maxFoldBytes
+	if containersOnly {
+		memberEntries := min(settle.DefaultMemberReadCacheMaxEntries, maxEntries*2)
+		memberBytes := min(defaultClaimsReadCacheMaxMemberBytes, memberEntries*2048)
+		c.members = settle.NewMemberReadCache(memberEntries, memberBytes)
+	}
 	return c
+}
+
+// Retain increments the external lease count on c so a detached background
+// builder can safely share c even if the initiating caller cancels and invokes
+// Clear early. Callers must invoke the returned release function (safe to call
+// multiple times); when the final lease releases after Clear was requested, c
+// clears immediately so no transient state is retained across requests.
+func (c *ClaimsReadCache) Retain() func() {
+	if c == nil {
+		return func() {}
+	}
+	c.mu.Lock()
+	c.leases++
+	c.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.mu.Lock()
+			if c.leases > 0 {
+				c.leases--
+			}
+			shouldClear := c.leases == 0 && c.clearPending
+			if shouldClear {
+				c.clearPending = false
+				c.clearDataLocked()
+			}
+			c.mu.Unlock()
+			if shouldClear {
+				c.clearDigests()
+			}
+		})
+	}
+}
+
+func (c *ClaimsReadCache) clearDataLocked() {
+	c.readings.clear()
+	c.folds.clear()
+	if c.members != nil {
+		c.members.Clear()
+	}
+}
+
+func (c *ClaimsReadCache) clearDigests() {
+	c.digestMu.Lock()
+	c.lastSrcValid = false
+	c.lastSrcKey = sourceContextDigestKey{}
+	c.lastSrcVal = [32]byte{}
+	c.srcDigests = nil
+	c.sliceDigests = nil
+	c.aliasDigests = nil
+	c.todoDigests = nil
+	c.readingFoldDigests = nil
+	c.corrFoldDigests = nil
+	c.digestMu.Unlock()
+}
+
+// MemberStats reports the current entry count and estimated bytes held in c's
+// bounded sub-member reading cache.
+func (c *ClaimsReadCache) MemberStats() (entries, bytes int) {
+	if c == nil || c.members == nil {
+		return 0, 0
+	}
+	return c.members.Len(), c.members.Bytes()
+}
+
+// MemberLimits reports the configured entry-count and byte caps of c's bounded
+// sub-member reading cache (0, 0 when disabled).
+func (c *ClaimsReadCache) MemberLimits() (maxEntries, maxBytes int) {
+	if c == nil || c.members == nil {
+		return 0, 0
+	}
+	return c.members.Limits()
 }
 
 // Bytes reports the current estimated heap bytes held by cached readings and
@@ -741,27 +827,22 @@ func (c *ClaimsReadCache) Bytes() (readingsBytes, foldsBytes int) {
 }
 
 // Clear drops all cached readings and folds so callers can reclaim transient
-// memory or invalidate after a mutation.
+// memory or invalidate after a mutation. If active Retain leases exist, the
+// clear is deferred until the final lease is released.
 func (c *ClaimsReadCache) Clear() {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
-	c.readings.clear()
-	c.folds.clear()
+	if c.leases > 0 {
+		c.clearPending = true
+		c.mu.Unlock()
+		return
+	}
+	c.clearPending = false
+	c.clearDataLocked()
 	c.mu.Unlock()
-
-	c.digestMu.Lock()
-	c.lastSrcValid = false
-	c.lastSrcKey = sourceContextDigestKey{}
-	c.lastSrcVal = [32]byte{}
-	c.srcDigests = nil
-	c.sliceDigests = nil
-	c.aliasDigests = nil
-	c.todoDigests = nil
-	c.readingFoldDigests = nil
-	c.corrFoldDigests = nil
-	c.digestMu.Unlock()
+	c.clearDigests()
 }
 
 // Len reports the number of cached readings and folded wire blocks held by c.
@@ -1098,6 +1179,17 @@ func (c *ClaimsReadCache) todoClosedDigest(todoClosed map[string]string) [32]byt
 	c.todoDigests[k] = cachedTodoMapDigest{digest: d, ref: todoClosed}
 	c.digestMu.Unlock()
 	return d
+}
+
+func memberCacheCtxDigest(rc *ClaimsReadCache, knownProjects, mainSpaceNames []string, todoClosed map[string]string) [32]byte {
+	kp := rc.trimmedStringsDigest(knownProjects)
+	ms := rc.trimmedStringsDigest(mainSpaceNames)
+	td := rc.todoClosedDigest(todoClosed)
+	var buf [96]byte
+	copy(buf[0:32], kp[:])
+	copy(buf[32:64], ms[:])
+	copy(buf[64:96], td[:])
+	return sha256.Sum256(buf[:])
 }
 
 func (c *ClaimsReadCache) sourceContextDigest(src *ClaimsSource) cachedSourceContextDigest {
@@ -1502,21 +1594,13 @@ func claimsReadingCacheKey(src *ClaimsSource, id string, entries []*entry.Entry,
 	}
 	srcCtx := rc.sourceContextDigest(src)
 
-	baseKPDigest := emptyCacheCollectionDigest
-	if len(base.KnownProjects) > 0 {
-		if src != nil && sameStringSliceHeader(base.KnownProjects, src.KnownProjects) {
-			baseKPDigest = srcCtx.kpDigest
-		} else {
-			baseKPDigest = rc.trimmedStringsDigest(base.KnownProjects)
-		}
+	baseKPDigest := srcCtx.kpDigest
+	if len(base.KnownProjects) > 0 && (src == nil || !sameStringSliceHeader(base.KnownProjects, src.KnownProjects)) {
+		baseKPDigest = rc.trimmedStringsDigest(base.KnownProjects)
 	}
-	baseMSDigest := emptyCacheCollectionDigest
-	if len(base.MainSpaceNames) > 0 {
-		if src != nil && sameStringSliceHeader(base.MainSpaceNames, src.MainSpaceNames) {
-			baseMSDigest = srcCtx.msDigest
-		} else {
-			baseMSDigest = rc.trimmedStringsDigest(base.MainSpaceNames)
-		}
+	baseMSDigest := srcCtx.msDigest
+	if len(base.MainSpaceNames) > 0 && (src == nil || !sameStringSliceHeader(base.MainSpaceNames, src.MainSpaceNames)) {
+		baseMSDigest = rc.trimmedStringsDigest(base.MainSpaceNames)
 	}
 	effTodoDigest := srcCtx.todoDigest
 	if len(base.TodoClosed) > 0 {
@@ -1528,11 +1612,17 @@ func claimsReadingCacheKey(src *ClaimsSource, id string, entries []*entry.Entry,
 		}
 	}
 
+	trimmedID := strings.TrimSpace(id)
+	effBaseID := ""
+	if trimmedID == "" {
+		effBaseID = strings.TrimSpace(base.ID)
+	}
+
 	var stackBuf [512]byte
 	b := stackBuf[:0]
 	b = append(b, srcCtx.sourceDigest[:]...)
-	b = appendCacheKeyStr(b, strings.TrimSpace(id))
-	b = appendCacheKeyStr(b, strings.TrimSpace(base.ID))
+	b = appendCacheKeyStr(b, trimmedID)
+	b = appendCacheKeyStr(b, effBaseID)
 	b = appendCacheKeyBool(b, base.PersonFact)
 	b = append(b, baseKPDigest[:]...)
 	b = append(b, baseMSDigest[:]...)
@@ -2009,17 +2099,30 @@ func readingFromEntriesInternal(src *ClaimsSource, id string, entries []*entry.E
 	if src != nil && len(src.TodoClosed) > 0 && len(ctx.TodoClosed) == 0 {
 		ctx.TodoClosed = src.TodoClosed
 	}
+	if src != nil && src.ReadCache != nil && src.ReadCache.members != nil && src.HotLookup != nil {
+		hotLookup := src.HotLookup
+		ctx.MemberCache = src.ReadCache.members
+		ctx.MemberCacheCtxDigest = memberCacheCtxDigest(src.ReadCache, ctx.KnownProjects, ctx.MainSpaceNames, ctx.TodoClosed)
+		ctx.MemberCacheResident = func(e *entry.Entry) bool {
+			if e == nil {
+				return false
+			}
+			eid := strings.TrimSpace(e.ID)
+			return eid != "" && hotLookup(eid) == e
+		}
+	}
 
 	perEntryCorr := src != nil && src.CorrectionsLoaded
+	hasAnyCorr := perEntryCorr && (len(src.Corrections) > 0 || src.CorrectionIndex != nil)
 	groupOf := settle.DefaultCorrectionGroupID
 	if src != nil && src.GroupOf != nil {
 		groupOf = src.GroupOf
 	}
-	selectCorr := func(entryID string) []settle.ClaimsCorrection {
-		if !perEntryCorr {
-			return nil
+	var selectCorr func(string) []settle.ClaimsCorrection
+	if hasAnyCorr {
+		selectCorr = func(entryID string) []settle.ClaimsCorrection {
+			return settle.SelectClaimsCorrectionsWithAliases(src.Corrections, src.CorrectionIndex, entryID, groupOf, src.CarrierAliases)
 		}
-		return settle.SelectClaimsCorrectionsWithAliases(src.Corrections, src.CorrectionIndex, entryID, groupOf, src.CarrierAliases)
 	}
 	var rawLookup func(string) *entry.Entry
 	if src != nil && src.Lookup != nil {
@@ -2036,30 +2139,39 @@ func readingFromEntriesInternal(src *ClaimsSource, id string, entries []*entry.E
 
 	var live []*entry.Entry
 	var deadMembers []settle.ClaimsMember
-	seenLive := map[string]bool{}
+	var seenLive map[string]bool
+	if len(entries) > 1 {
+		seenLive = make(map[string]bool, len(entries))
+	}
 	for _, e := range entries {
 		if e == nil {
 			continue
 		}
 		if e.Live() {
-			eid := strings.TrimSpace(e.ID)
-			if eid == "" || !seenLive[eid] {
+			if seenLive != nil {
+				eid := strings.TrimSpace(e.ID)
 				if eid != "" {
+					if seenLive[eid] {
+						continue
+					}
 					seenLive[eid] = true
 				}
-				live = append(live, e)
 			}
+			live = append(live, e)
 			continue
 		}
 		resolved, ok := settle.ResolveEntryMergeChain(e, rawLookup)
 		if ok && resolved != nil && resolved.Live() {
-			rid := strings.TrimSpace(resolved.ID)
-			if rid == "" || !seenLive[rid] {
+			if seenLive != nil {
+				rid := strings.TrimSpace(resolved.ID)
 				if rid != "" {
+					if seenLive[rid] {
+						continue
+					}
 					seenLive[rid] = true
 				}
-				live = append(live, resolved)
 			}
+			live = append(live, resolved)
 			continue
 		}
 		cause := ""
@@ -2077,7 +2189,7 @@ func readingFromEntriesInternal(src *ClaimsSource, id string, entries []*entry.E
 			return ResolvedReading{Reading: settle.ClaimsReading{ID: id}}
 		}
 		var ownCorr []settle.ClaimsCorrection
-		if perEntryCorr {
+		if selectCorr != nil {
 			ownCorr = selectCorr(id)
 			ctx.Corrections = ownCorr
 		}
@@ -2092,7 +2204,9 @@ func readingFromEntriesInternal(src *ClaimsSource, id string, entries []*entry.E
 	// Contract flattened class/abstract + member lists so a member covered by a
 	// container present in live is evaluated only under its container (inheriting
 	// container exclusions) and never a second time bare.
-	live = settle.ContractTopEntriesWithHotLookup(live, rawLookup, rawHotLookup)
+	if len(live) > 1 {
+		live = settle.ContractTopEntriesWithHotLookup(live, rawLookup, rawHotLookup)
+	}
 
 	if len(live) == 1 && len(deadMembers) == 0 && (strings.TrimSpace(id) == "" || strings.TrimSpace(id) == strings.TrimSpace(live[0].ID)) {
 		e := live[0]
@@ -2101,7 +2215,7 @@ func readingFromEntriesInternal(src *ClaimsSource, id string, entries []*entry.E
 			corrTarget = strings.TrimSpace(id)
 		}
 		var ownCorr []settle.ClaimsCorrection
-		if perEntryCorr {
+		if selectCorr != nil {
 			ownCorr = selectCorr(corrTarget)
 			ctx.Corrections = ownCorr
 		}
@@ -2110,12 +2224,15 @@ func readingFromEntriesInternal(src *ClaimsSource, id string, entries []*entry.E
 			entryCtx.ID = id
 		}
 		if settle.EntryIsMemberContainer(e) && (rawLookup != nil || rawHotLookup != nil || e.MemberSummary.ColdClaimsReady()) {
-			rootID := strings.TrimSpace(e.ID)
-			childCorr := func(entryID string) []settle.ClaimsCorrection {
-				if rootID != "" && strings.TrimSpace(entryID) == rootID {
-					return nil
+			var childCorr func(string) []settle.ClaimsCorrection
+			if selectCorr != nil {
+				rootID := strings.TrimSpace(e.ID)
+				childCorr = func(entryID string) []settle.ClaimsCorrection {
+					if rootID != "" && strings.TrimSpace(entryID) == rootID {
+						return nil
+					}
+					return selectCorr(entryID)
 				}
-				return selectCorr(entryID)
 			}
 			// A class/abstract container is read exclusively from its members
 			// (never from its own entry-level fields), using the same depth and
@@ -2127,6 +2244,10 @@ func readingFromEntriesInternal(src *ClaimsSource, id string, entries []*entry.E
 				PerEntryCorrections: perEntryCorr,
 			}
 		}
+		// Top-level single non-container entries bypass MemberCache so
+		// one-shot leaf reads never crowd out shared container sub-members.
+		entryCtx.MemberCache = nil
+		entryCtx.MemberCacheResident = nil
 		return ResolvedReading{
 			Reading:             settle.ReadEntryClaims(e, e.Claims, entry.ClaimBirthChannel(e), entryCtx),
 			Corrections:         ownCorr,
@@ -2135,7 +2256,7 @@ func readingFromEntriesInternal(src *ClaimsSource, id string, entries []*entry.E
 	}
 
 	var ownCorr []settle.ClaimsCorrection
-	if perEntryCorr {
+	if selectCorr != nil {
 		ownCorr = selectCorr(id)
 		ctx.Corrections = ownCorr
 	}
@@ -2235,7 +2356,9 @@ func BodyKey(body string) string {
 // without allocating multi-item grouping maps or bucket slices.
 func FormatLine(item Item, opts Options) LineResult {
 	lane := strings.TrimSpace(item.Lane)
-	key := BodyKey(item.Body)
+	cleaned := cleanText(item.Body)
+	stripped := StripLeadingTag(cleaned)
+	key := norm.Q(stripped)
 	if key == "" {
 		var merged []string
 		if id := strings.TrimSpace(item.ID); id != "" {
@@ -2252,7 +2375,7 @@ func FormatLine(item Item, opts Options) LineResult {
 	}
 	var single [1]Item
 	single[0] = item
-	r, _ := formatBucket(lane, key, single[:], opts)
+	r, _ := formatBucketWithPrecleaned(lane, key, single[:], opts, cleaned, cleaned == stripped)
 	return r
 }
 
@@ -2419,6 +2542,10 @@ type conditionVariant struct {
 }
 
 func formatBucket(lane, bodyKey string, items []Item, opts Options) (LineResult, string) {
+	return formatBucketWithPrecleaned(lane, bodyKey, items, opts, "", false)
+}
+
+func formatBucketWithPrecleaned(lane, bodyKey string, items []Item, opts Options, precleanedSingle string, precleanedMatchesKey bool) (LineResult, string) {
 	lang := normalizeLang(opts.Lang)
 	var evalsBuf [1]evaluatedItem
 	var activeBuf [1]evaluatedItem
@@ -2481,16 +2608,25 @@ func formatBucket(lane, bodyKey string, items []Item, opts Options) (LineResult,
 
 	// Pick display prefix (strongest identity / highest prefix priority) and body.
 	prefix := active[bestIdx].item.Prefix
-	body := cleanText(active[bestIdx].item.Body)
+	var body string
+	bodyMatchesKey := false
+	if len(items) == 1 && precleanedSingle != "" {
+		body = precleanedSingle
+		bodyMatchesKey = precleanedMatchesKey
+	} else {
+		body = cleanText(active[bestIdx].item.Body)
+	}
 	for _, ev := range active {
 		prefix = preferredPrefix(prefix, ev.item.Prefix)
 		if body == "" {
 			body = cleanText(ev.item.Body)
+			bodyMatchesKey = false
 		}
 	}
 	// Avoid duplicating a leading tag if Prefix already provides one and Body begins with it.
 	if prefix != "" && strings.HasPrefix(body, strings.TrimSpace(prefix)) {
 		body = strings.TrimSpace(strings.TrimPrefix(body, strings.TrimSpace(prefix)))
+		bodyMatchesKey = false
 	}
 	if body == "" {
 		res.Dropped = true
@@ -2551,41 +2687,39 @@ func formatBucket(lane, bodyKey string, items []Item, opts Options) (LineResult,
 			}
 		}
 		if sn := cleanText(ev.item.SideBySideNote); sn != "" {
-			k := norm.Q(sn)
-			if k != "" {
-				if singleActive {
+			if singleActive {
+				if norm.HasCanonicalContent(sn) {
 					sideNotes = append(sideNotes, sn)
-				} else {
-					if seenSideNotes == nil {
-						seenSideNotes = map[string]bool{}
-					}
-					if !seenSideNotes[k] {
-						seenSideNotes[k] = true
-						sideNotes = append(sideNotes, sn)
-					}
+				}
+			} else if k := norm.Q(sn); k != "" {
+				if seenSideNotes == nil {
+					seenSideNotes = map[string]bool{}
+				}
+				if !seenSideNotes[k] {
+					seenSideNotes[k] = true
+					sideNotes = append(sideNotes, sn)
 				}
 			}
 		}
 		if ev.carrierSit != "" {
-			k := norm.Q(ev.carrierSit)
-			if k != "" {
-				if singleActive {
+			if singleActive {
+				if norm.HasCanonicalContent(ev.carrierSit) {
 					carrierSits = append(carrierSits, ev.carrierSit)
-				} else {
-					if seenCarrierSits == nil {
-						seenCarrierSits = map[string]bool{}
-					}
-					if !seenCarrierSits[k] {
-						seenCarrierSits[k] = true
-						carrierSits = append(carrierSits, ev.carrierSit)
-					}
+				}
+			} else if k := norm.Q(ev.carrierSit); k != "" {
+				if seenCarrierSits == nil {
+					seenCarrierSits = map[string]bool{}
+				}
+				if !seenCarrierSits[k] {
+					seenCarrierSits[k] = true
+					carrierSits = append(carrierSits, ev.carrierSit)
 				}
 			}
 		}
 		if len(ev.itemPoles) > 0 {
 			if singleActive && len(ev.itemPoles) == 1 {
 				p := ev.itemPoles[0]
-				if norm.Q(p.Context) != "" || norm.Q(p.Choice) != "" {
+				if norm.HasCanonicalContent(p.Context) || norm.HasCanonicalContent(p.Choice) {
 					carrierPoles = ev.itemPoles
 				}
 			} else {
@@ -2602,28 +2736,27 @@ func formatBucket(lane, bodyKey string, items []Item, opts Options) (LineResult,
 			}
 		}
 		if ev.itemExc != "" {
-			k := norm.Q(ev.itemExc)
-			if k != "" {
-				if singleActive {
+			if singleActive {
+				if norm.HasCanonicalContent(ev.itemExc) {
 					carrierExcs = append(carrierExcs, carrierException{
 						text:   ev.itemExc,
 						origin: ev.itemExcOrigin,
 					})
+				}
+			} else if k := norm.Q(ev.itemExc); k != "" {
+				if seenCarrierExcs == nil {
+					seenCarrierExcs = map[string]int{}
+				}
+				if idx, ok := seenCarrierExcs[k]; ok {
+					if carrierExcs[idx].origin == "" && ev.itemExcOrigin != "" {
+						carrierExcs[idx].origin = ev.itemExcOrigin
+					}
 				} else {
-					if seenCarrierExcs == nil {
-						seenCarrierExcs = map[string]int{}
-					}
-					if idx, ok := seenCarrierExcs[k]; ok {
-						if carrierExcs[idx].origin == "" && ev.itemExcOrigin != "" {
-							carrierExcs[idx].origin = ev.itemExcOrigin
-						}
-					} else {
-						seenCarrierExcs[k] = len(carrierExcs)
-						carrierExcs = append(carrierExcs, carrierException{
-							text:   ev.itemExc,
-							origin: ev.itemExcOrigin,
-						})
-					}
+					seenCarrierExcs[k] = len(carrierExcs)
+					carrierExcs = append(carrierExcs, carrierException{
+						text:   ev.itemExc,
+						origin: ev.itemExcOrigin,
+					})
 				}
 			}
 		}
@@ -2645,7 +2778,11 @@ func formatBucket(lane, bodyKey string, items []Item, opts Options) (LineResult,
 		}
 	}
 
-	protected := renderProtectedBlock(body, allVariants, carrierSits, carrierPoles, carrierExcs, sideNotes, res.PlaceUnverified, res.ActorUnverified, lang)
+	knownQBody := ""
+	if bodyMatchesKey {
+		knownQBody = bodyKey
+	}
+	protected := renderProtectedBlock(body, knownQBody, allVariants, carrierSits, carrierPoles, carrierExcs, sideNotes, res.PlaceUnverified, res.ActorUnverified, lang)
 	core := prefix + body + protected
 
 	var citeParts []string
@@ -3144,6 +3281,7 @@ func carrierExcCovers(excs []carrierException, text string) bool {
 
 func renderProtectedBlock(
 	body string,
+	knownQBody string,
 	rawVariants []conditionVariant,
 	carrierSits []string,
 	carrierPoles []Pole,
@@ -3153,37 +3291,48 @@ func renderProtectedBlock(
 	actorUnverified bool,
 	lang string,
 ) string {
+	excMatcher := bodyExcMatcher{
+		body:       body,
+		bodyClean:  true,
+		qBody:      knownQBody,
+		qBodyReady: knownQBody != "",
+	}
 	var keptCarrierExcs []carrierException
 	for _, ex := range carrierExcs {
-		if ex.text != "" && !bodyAlreadyContainsException(body, ex.text) {
+		if ex.text != "" && !excMatcher.contains(ex.text) {
 			keptCarrierExcs = append(keptCarrierExcs, ex)
 		}
 	}
 
 	var conditional []conditionVariant
-	seenVar := map[string]bool{}
+	var seenVar map[string]bool
 	hasUnconditional := false
+	dedupVariants := len(rawVariants) > 1
 
 	for _, v := range rawVariants {
 		// Suppress exact exception duplicate only when body already embeds an explicit
 		// exception cue + text or when carrier-level exception already covers it.
-		if v.exception != "" && (bodyAlreadyContainsException(body, v.exception) || carrierExcCovers(keptCarrierExcs, v.exception)) {
+		if v.exception != "" && (excMatcher.contains(v.exception) || carrierExcCovers(keptCarrierExcs, v.exception)) {
 			v.exception = ""
 		}
 		if variantIsEmpty(v) {
 			hasUnconditional = true
 			continue
 		}
-		k := variantKey(v)
-		if seenVar[k] {
-			continue
+		if dedupVariants {
+			k := variantKey(v)
+			if seenVar == nil {
+				seenVar = make(map[string]bool, len(rawVariants))
+			} else if seenVar[k] {
+				continue
+			}
+			seenVar[k] = true
 		}
-		seenVar[k] = true
 		conditional = append(conditional, v)
 	}
 
 	addCarrierExc := func(text string) {
-		if text == "" || bodyAlreadyContainsException(body, text) || carrierExcCovers(keptCarrierExcs, text) {
+		if text == "" || excMatcher.contains(text) || carrierExcCovers(keptCarrierExcs, text) {
 			return
 		}
 		keptCarrierExcs = append(keptCarrierExcs, carrierException{text: text})
@@ -3741,29 +3890,97 @@ func variantKey(v conditionVariant) string {
 	return b.String()
 }
 
-func bodyAlreadyContainsException(body, exc string) bool {
-	qBody, qExc := norm.Q(body), norm.Q(exc)
+// toLowerASCIIFast returns strings.ToLower(s) with zero allocations when s
+// contains only already-lowercase ASCII, CJK Unified Ideographs (U+4E00..U+9FFF),
+// and caseless CJK/fullwidth punctuation, or performs single-pass ASCII folding
+// without unicode.ToLower table lookups when no non-ASCII cased rune appears.
+func toLowerASCIIFast(s string) string {
+	n := len(s)
+	hasUpperASCII := false
+	for i := 0; i < n; {
+		b := s[i]
+		if b < 0x80 {
+			if b >= 'A' && b <= 'Z' {
+				hasUpperASCII = true
+			}
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && sz == 1 {
+			return strings.ToLower(s)
+		}
+		if (r >= 0x4E00 && r <= 0x9FFF) ||
+			(r >= 0x3000 && r <= 0x303F) ||
+			(r >= 0xFF00 && r <= 0xFF20) ||
+			(r >= 0xFF3B && r <= 0xFF65) {
+			i += sz
+			continue
+		}
+		return strings.ToLower(s)
+	}
+	if !hasUpperASCII {
+		return s
+	}
+	buf := make([]byte, n)
+	for i := 0; i < n; i++ {
+		b := s[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		buf[i] = b
+	}
+	return string(buf)
+}
+
+type bodyExcMatcher struct {
+	body           string
+	bodyClean      bool
+	qBody          string
+	qBodyReady     bool
+	lowerBody      string
+	lowerBodyReady bool
+}
+
+func (m *bodyExcMatcher) contains(exc string) bool {
+	qExc := norm.Q(exc)
 	if qExc == "" {
 		return false
 	}
-	if qBody == qExc {
+	if !m.qBodyReady {
+		m.qBody = norm.Q(m.body)
+		m.qBodyReady = true
+	}
+	if m.qBody == qExc {
 		return true
 	}
 	// Only suppress when the exception text directly follows a cue word (or
 	// directly precedes "除外") and ends on a clause boundary. If ambiguous,
 	// keep the exception intact so no genuine exception is ever dropped.
-	lowerBody := strings.ToLower(cleanText(body))
-	lowerExc := strings.ToLower(cleanText(exc))
+	if !m.lowerBodyReady {
+		if m.bodyClean {
+			m.lowerBody = toLowerASCIIFast(m.body)
+		} else {
+			m.lowerBody = toLowerASCIIFast(cleanText(m.body))
+		}
+		m.lowerBodyReady = true
+	}
+	lowerExc := toLowerASCIIFast(cleanText(exc))
 	if lowerExc == "" {
 		return false
 	}
-	if excMatchesAfterCue(lowerBody, lowerExc) {
+	if excMatchesAfterCue(m.lowerBody, lowerExc) {
 		return true
 	}
-	if !strings.HasSuffix(lowerExc, "除外") && excMatchesBeforeSuffix(lowerBody, lowerExc, "除外") {
+	if !strings.HasSuffix(lowerExc, "除外") && excMatchesBeforeSuffix(m.lowerBody, lowerExc, "除外") {
 		return true
 	}
 	return false
+}
+
+func bodyAlreadyContainsException(body, exc string) bool {
+	m := bodyExcMatcher{body: body}
+	return m.contains(exc)
 }
 
 func isClauseBoundary(r rune) bool {

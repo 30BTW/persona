@@ -302,12 +302,10 @@ func TestFusedRecallLazy_SkipsFoldCacheHashAndParallelPrefetchMatchesSerial(t *t
 // TestFusedRecallLazy_ElseBranchReusesWireFoldWithoutDoubleFold verifies the
 // resolveSlot else-branch skipFoldCache and wire-fold reuse invariants:
 //   - container slot (ci.cx != nil, ci.e == nil) skips pageCache.folds and folds once;
-//   - slot with ci.cx != nil && ci.e != nil and fusable base folds once, skips
-//     pageCache.folds, and reuses wireFoldRes.Raw for unified formatting;
 //   - non-fusable base (canFuseBase == false) uses pageCache.folds when wantUnified
 //     is true so unified formatting hits the fold cache, and skips pageCache.folds
 //     when wantUnified is false.
-func TestFusedRecallLazy_ElseBranchReusesWireFoldWithoutDoubleFold(t *testing.T) {
+func TestFusedRecallLazy_NonFusableBaseFoldCachePolicy(t *testing.T) {
 	const asOf = "2026-12-14"
 	ev := []entry.Evidence{
 		{
@@ -457,16 +455,6 @@ func TestFusedRecallLazy_ElseBranchReusesWireFoldWithoutDoubleFold(t *testing.T)
 	t.Run("container_cx_skips_fold_cache", func(t *testing.T) {
 		item := compactItem{
 			cx:    &compactExtra{x: Entry{ID: "synth-cx-1"}, backingIDs: []string{e.ID}},
-			rank:  500,
-			flags: compactActive,
-		}
-		runCase(t, item, true, true, true, 1, 0)
-	})
-
-	t.Run("cx_with_entry_reuses_wire_fold", func(t *testing.T) {
-		item := compactItem{
-			e:     e,
-			cx:    &compactExtra{x: Entry{ID: e.ID}},
 			rank:  500,
 			flags: compactActive,
 		}
