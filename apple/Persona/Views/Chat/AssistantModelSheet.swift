@@ -62,13 +62,7 @@ nonisolated enum AssistantModelChoice {
     static func effective(session: Session?, response: APIClient.LaunchersResponse?,
                           rule: DefaultRule = .main, superviseResponse: APIClient.LaunchersResponse? = nil) -> Effective {
         if let session, !(session.modelPick?.hasSelection ?? false), rule != .own {
-            let def: LauncherDefault?
-            switch rule {
-            case .main, .assistant: def = response?.default
-            case .supervise:
-                def = superviseResponse.map(\.default) ?? (superviseResponse == nil ? response?.default : nil)
-            case .own: def = nil
-            }
+            let def = configuredDefault(rule: rule, response: response, superviseResponse: superviseResponse)
             if let defLauncher = def?.launcher?.emptyAsNil,
                defaultConflictsWithRunningSession(session: session, defaultLauncher: defLauncher, response: response) {
                 return Effective(
@@ -127,15 +121,7 @@ nonisolated enum AssistantModelChoice {
             return Effective(launcher: launcher?.emptyAsNil ?? "claude", model: model?.emptyAsNil,
                              effort: effort?.emptyAsNil, source: .own)
         }
-        let def: LauncherDefault?
-        switch rule {
-        case .main, .assistant: def = response?.default
-        case .supervise:
-            // Nil means the separate purpose has not answered yet, so the shared assistant default remains the temporary
-            // inherited value. An answered purpose with no default falls back to the session, never to an unrelated model.
-            def = superviseResponse.map(\.default) ?? (superviseResponse == nil ? response?.default : nil)
-        case .own: def = nil // returned above
-        }
+        let def = configuredDefault(rule: rule, response: response, superviseResponse: superviseResponse)
         let provider = def?.launcher?.emptyAsNil
             ?? launcher?.emptyAsNil
             ?? "claude"
@@ -233,6 +219,28 @@ nonisolated enum AssistantModelChoice {
         providerAgent(target.runtimeAgent, provider: target.name)
     }
 
+    private static func configuredDefault(
+        rule: DefaultRule,
+        response: APIClient.LaunchersResponse?,
+        superviseResponse: APIClient.LaunchersResponse?
+    ) -> LauncherDefault? {
+        switch rule {
+        case .main, .assistant: response?.default
+        case .supervise:
+            // Nil means the separate purpose has not answered yet, so the shared assistant default remains the temporary
+            // inherited value. An answered purpose with no default falls back to the session, never to an unrelated model.
+            superviseResponse.map(\.default) ?? (superviseResponse == nil ? response?.default : nil)
+        case .own: nil
+        }
+    }
+
+    /// Whether a launcher is a runtime-sourced connection (neither a native machine launcher nor a Persona-managed
+    /// provider), matching Web's `isRuntimeLauncher` and server `RuntimeSource`.
+    static func isRuntimeLauncher(_ target: Launcher) -> Bool {
+        !["persona", LegacyNames.product].contains(target.source ?? "")
+            && !["", "zshrc", "path", "builtin"].contains(target.source ?? "")
+    }
+
     /// Matches Web's explicit-switch rule: another runtime, another runtime instance, or a different connection
     /// identity needs staging even when both sides happen to run the same engine kind.
     static func switchNeeded(session: Session, target: Launcher) -> Bool {
@@ -240,8 +248,7 @@ nonisolated enum AssistantModelChoice {
         if agentID(sessionEngine(session)) != agentID(launcherEngine(target)) { return true }
         let extensionPrefix = "persona_ext_"
         if session.launcher?.hasPrefix(extensionPrefix) == true || target.name.hasPrefix(extensionPrefix) { return true }
-        let runtimeTarget = !["persona", LegacyNames.product].contains(target.source ?? "")
-            && !["", "zshrc", "path", "builtin"].contains(target.source ?? "")
+        let runtimeTarget = isRuntimeLauncher(target)
         if session.sourceKind == "runtime" {
             if !runtimeTarget || session.sourceInstanceID != target.source { return true }
             if session.sourceInstanceID == "agy",
@@ -252,6 +259,51 @@ nonisolated enum AssistantModelChoice {
             return false
         }
         return runtimeTarget
+    }
+
+    /// Whether a launcher section shows a synthesized Default row: always for the current effective setup when the
+    /// catalog has no Default entry and no configured model, and for a runtime launcher whose loaded catalog is empty
+    /// with no configured model so users can still select or switch to it (#31512).
+    static func showsDefaultRow(
+        _ launcher: Launcher,
+        models: [AgentModel],
+        configured: ConfiguredFallback?,
+        listLoaded: Bool,
+        selected: String?
+    ) -> Bool {
+        guard configured == nil, !models.contains(where: { $0.isDefault }) else { return false }
+        if selected != nil { return true }
+        return listLoaded && models.isEmpty && isRuntimeLauncher(launcher)
+    }
+
+    /// The reachable default launcher a conversation can switch to when it has no saved pick and its current setup is
+    /// not already following that default (for example, from the missing-launcher card when a runtime or cross-engine
+    /// default keeps the running session as `.own`).
+    static func reachableDefaultLauncher(
+        session: Session?,
+        effective: Effective,
+        response: APIClient.LaunchersResponse?,
+        rule: DefaultRule,
+        superviseResponse: APIClient.LaunchersResponse? = nil,
+        canSwitch: Bool,
+        supervisionRequired: Bool
+    ) -> Launcher? {
+        guard !effective.picked, rule != .own,
+              let defLauncher = configuredDefault(rule: rule, response: response, superviseResponse: superviseResponse)?
+                  .launcher?.emptyAsNil,
+              defLauncher != effective.launcher,
+              let target = response?.launchers.first(where: { $0.name == defLauncher }) else {
+            return nil
+        }
+        if !canSwitch,
+           session?.launcher != target.name,
+           isOtherEngine(sessionAgent: sessionEngine(session), launcherAgent: launcherEngine(target)) {
+            return nil
+        }
+        if supervisionIneligible(supervisionRequired: supervisionRequired, launcher: target, effective: effective) {
+            return nil
+        }
+        return target
     }
 
     /// Web's descriptive picker eligibility; the hub re-attests it before executing the switch. Native Claude Code and
@@ -1187,6 +1239,30 @@ final class AssistantModelPanelModel {
         return await deps.pin(key, pinned)
     }
 
+    /// The reachable default launcher this conversation can follow directly when no saved pick exists.
+    func reachableDefaultLauncher(session: Session?, effective: AssistantModelChoice.Effective) -> Launcher? {
+        AssistantModelChoice.reachableDefaultLauncher(
+            session: session,
+            effective: effective,
+            response: response,
+            rule: defaultRule,
+            superviseResponse: superviseResponse,
+            canSwitch: canSwitch,
+            supervisionRequired: supervisionRequired
+        )
+    }
+
+    /// Follows the configured default launcher directly (via switch confirmation or pick) when no saved pick exists.
+    func followDefault(session: Session?) async -> Bool {
+        guard isCurrent, busyLauncher == nil, !pinBusy, !switchUncertain else { return false }
+        let current = AssistantModelChoice.effective(session: session, response: response, rule: defaultRule,
+                                                     superviseResponse: superviseResponse)
+        if current.picked { return await followDefault() }
+        canSwitch = deps.canSwitch(key)
+        guard let target = reachableDefaultLauncher(session: session, effective: current) else { return false }
+        return await choose(launcher: target.name, model: nil, session: session)
+    }
+
     /// The conversation follows its default model rule again.
     func followDefault() async -> Bool {
         guard isCurrent, busyLauncher == nil, !pinBusy, !switchUncertain else { return false }
@@ -1339,6 +1415,14 @@ struct AssistantModelSheet: View {
                                 .font(Theme.Font.label).foregroundStyle(.secondary)
                         }
                         .accessibilityIdentifier("assistantModel.missing.\(effective.providerID)")
+                        if panel.reachableDefaultLauncher(session: session, effective: effective) != nil {
+                            Button(action: recover) {
+                                Label(backTitle, systemImage: Theme.Icon.clearContext)
+                                    .lineLimit(1)
+                            }
+                            .disabled(panel.busyLauncher != nil || panel.pinBusy || panel.switchUncertain)
+                            .accessibilityIdentifier("assistantModel.missing.followDefault")
+                        }
                     }
                 }
                 ForEach(panel.response?.launchers ?? []) { launcher in
@@ -1435,6 +1519,13 @@ struct AssistantModelSheet: View {
         }
     }
 
+    private func recover() {
+        Haptics.tap()
+        Task {
+            if await panel.followDefault(session: session) { dismiss() }
+        }
+    }
+
     private func confirmSwitch() {
         guard let operation = panel.confirmSwitch(session: session) else { return }
         Task {
@@ -1484,8 +1575,15 @@ struct AssistantModelSheet: View {
                     .font(Theme.Font.secondary).foregroundStyle(.secondary)
                     .accessibilityIdentifier("assistantModel.supervisionUnavailable.\(launcher.name)")
             } else {
-                // A real Default row comes from the catalog. Add one only when the current setup has no such row.
-                if selected != nil, configured == nil, !models.contains(where: { $0.isDefault }) {
+                // A real Default row comes from the catalog. Synthesize one for the active setup or for a runtime
+                // launcher whose loaded catalog is empty with no configured model (#31512).
+                if AssistantModelChoice.showsDefaultRow(
+                    launcher,
+                    models: models,
+                    configured: configured,
+                    listLoaded: list != nil,
+                    selected: selected
+                ) {
                     row(launcher: launcher.name, modelID: "", title: String(localized: "Default [Prompt Composer 844b8c]"),
                         detail: launcher.model == "默认" ? nil : launcher.model, ticked: selected == "", locked: nil) // i18n-ignore: legacy wire value, never displayed
                 }

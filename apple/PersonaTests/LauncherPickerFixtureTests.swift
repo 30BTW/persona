@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 import Testing
 @testable import Persona
 
@@ -46,6 +47,40 @@ struct LauncherPickerFixtureTests {
         let shown = AssistantModelChoice.displayName(effective, response: response)
         #expect(shown == "runtime")
         #expect(shown?.contains("默认") == false)
+
+        // With Main chat running on native Claude behind the fixture's runtime default, runtime exposes a selectable
+        // Default row and is directly reachable from the missing-launcher recovery card (#31512).
+        let runtime = try #require(shared.candidates.first { $0.name == "runtime" })
+        let teamAPI = try #require(shared.candidates.first { $0.name == "team-api" })
+        let codex = try #require(shared.candidates.first { $0.name == "codex-gw" })
+        let claudeMain = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"main","launcher":"claude","agent":"claude","model":"opus","effort":"high"}"#.utf8))
+        let withRuntimeDefault = APIClient.LaunchersResponse(
+            launchers: shared.candidates,
+            default: LauncherDefault(provider: "launcher.runtime", model: nil, effort: nil, runtime: nil),
+            unavailable: nil
+        )
+        let own = AssistantModelChoice.effective(session: claudeMain, response: withRuntimeDefault, rule: .main)
+        #expect(own.launcher == "claude" && own.source == .own && !own.picked)
+        #expect(AssistantModelChoice.showsDefaultRow(
+            runtime, models: [],
+            configured: AssistantModelChoice.configuredFallback(runtime, models: [], locked: nil),
+            listLoaded: true, selected: nil
+        ))
+        #expect(!AssistantModelChoice.showsDefaultRow(
+            teamAPI, models: [],
+            configured: AssistantModelChoice.configuredFallback(teamAPI, models: [], locked: nil),
+            listLoaded: true, selected: nil
+        ))
+        #expect(!AssistantModelChoice.showsDefaultRow(
+            codex, models: [],
+            configured: AssistantModelChoice.configuredFallback(codex, models: [], locked: nil),
+            listLoaded: true, selected: nil
+        ))
+        #expect(AssistantModelChoice.reachableDefaultLauncher(
+            session: claudeMain, effective: own, response: withRuntimeDefault, rule: .main,
+            canSwitch: true, supervisionRequired: false
+        ) == runtime)
     }
 
     @Test func mainAndStarterAskForAssistantWhileNewAgentKeepsTheGenericRequest() async throws {
