@@ -91,6 +91,8 @@ test('QuickCommandPalette respects workspace visibility and workbench/LiveView f
     'action:liveview_preview'
   ]);
 
+  assert.ok(!buildQuickCommandGroups('', [], {}).flatMap(group => group.entries)
+    .some(entry => entry.id === 'action:liveview_preview'));
   const hidden = buildQuickCommandGroups('', [], {
     inboxVisible: false,
     todosVisible: false,
@@ -323,4 +325,20 @@ test('All 4 locales include stage-2 strings with zero duplicate keys', () => {
       assert.ok(item && item.value.trim().length > 0, `${locale} key ${key} has empty value`);
     }
   }
+});
+
+test('the shell binds Live View to the preference and only the workbench toggle opens the floating pulse', () => {
+  const source = name => readFileSync(new URL('../entry/src/main/ets/' + name + '.ets', import.meta.url), 'utf8');
+  const index = source('pages/Index');
+  assert.match(index, /showLiveView: this\.liveView\.enabled/);
+  assert.match(index, /if \(!this\.liveView\.enabled\) return;\s*this\.liveView\.publishSample/);
+  assert.match(index, /canFloatPulse: this\.canFloatPulseNow\(\)/);
+  assert.deepEqual(index.match(/this\.toggleFloatPulseWindow\(\)/g), ['this.toggleFloatPulseWindow()']);
+  assert.match(index, /onToggleFloatPulse: \(\) => \{ void this\.toggleFloatPulseWindow\(\)/);
+  assert.match(source('components/FoldInspectorPanel'), /if \(this\.canFloatPulse && !this\.isCompactPane\)[\s\S]*?\.onClick\([\s\S]*?this\.onToggleFloatPulse\(\)/);
+  const tools = source('components/SessionTools');
+  assert.doesNotMatch(tools, /\b(?:openFloatPulse|toggleFloatPulse|openSubWindow|publishSample|startLiveView|setShortcutVisibleForSelf)\(/);
+  assert.match(tools, /secondaryActions\(this\.browserPlacement, position, items\)/);
+  assert.match(tools, /secondaryActions\(this\.workspacePlacement, position, items\)/);
+  assert.match(tools, /this\.previewPlacement\.visibility\.get\('core\/files\.preview-port'\)/);
 });

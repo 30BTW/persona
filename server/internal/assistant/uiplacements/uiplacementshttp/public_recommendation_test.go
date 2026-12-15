@@ -275,7 +275,10 @@ func TestPublicRecommendationPreservesNativeFooterComposerAndTabDefaults(t *test
 		{"harmony", []assistantwire.UIPlacementScope{"harmony:compact", "harmony:regular"}, `
 			core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned
 			core/message.forward=more core/message.star=more core/message.edit=more core/message.select-text=more core/message.use-as-context=more
-			core/message.rewind-conversation=more core/message.rewind-code=more`, composer},
+			core/message.rewind-conversation=more core/message.rewind-code=more
+            core/message.ask-on-side=hidden core/message.send-to-main=hidden`, composer + `
+            core/composer.reference-knowledge=hidden core/composer.reference-todo=hidden core/composer.reference-inbox=hidden
+            core/composer.ask-on-side=hidden core/composer.mention=hidden`},
 		{"ios", []assistantwire.UIPlacementScope{"ios:compact", "ios:regular"}, `
 			core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned
 			core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=more core/message.select-text=more

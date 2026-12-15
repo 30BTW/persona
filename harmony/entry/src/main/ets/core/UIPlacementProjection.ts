@@ -120,7 +120,10 @@ export interface UIPlacementOption {
   id: UIPlacementID;
   label: string;
   defaultVisibility: UIPlacementVisibility;
+  // An existing native menu can predate its first accepted Hub binding.
+  unboundVisibility?: UIPlacementVisibility;
   fixedOrder?: boolean;
+  menuOnly?: boolean;
 }
 
 export interface UIPlacementRow {
@@ -130,6 +133,7 @@ export interface UIPlacementRow {
   visibility: UIPlacementVisibility;
   canEdit: boolean;
   canRestore: boolean;
+  menuOnly?: boolean;
   moveUp?: UIPlacementID;
   moveDown?: UIPlacementID;
 }
@@ -145,7 +149,7 @@ export interface NativePlacementActions {
 export function nativePlacementActions(read: UIPlacementRead | undefined, region: UIPlacementRegion,
   formFactor: UIPlacementFormFactor, options: readonly UIPlacementOption[], pinOnlyOnEdit: boolean): NativePlacementActions {
   const visibility = new Map<UIPlacementID, UIPlacementVisibility>();
-  for (const option of options) visibility.set(option.id, option.defaultVisibility);
+  for (const option of options) visibility.set(option.id, option.unboundVisibility ?? option.defaultVisibility);
   const edited = new Set<UIPlacementID>();
   const orders: UIPlacementID[][] = [];
   if (!read) return { visibility, edited, orders };
@@ -211,6 +215,7 @@ export function harmonyPlacementRows(read: UIPlacementRead | undefined, region: 
     const row: UIPlacementRow = {
       region, id, label: option.label, visibility, canEdit, canRestore: canEdit && hasVisibilityOverride(override, id),
     };
+    if (option.menuOnly) row.menuOnly = true;
     if (!option.fixedOrder && (visibility === 'pinned' || (native && visibility === 'more')) &&
       hasHarmonyBinding(entryIn(recommended, id))) {
       const previous = last.get(visibility);

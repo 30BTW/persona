@@ -1,4 +1,4 @@
-import { composerModelEditor, conversationPlacementReset, conversationPlacementRows, modelID } from '../core/ConversationPlacements';
+import { composerModelEditor, deviceChatToolRows, conversationPlacementReset, conversationPlacementRows, modelID } from '../core/ConversationPlacements';
 import type { ComposerModelChoice, ComposerModelEditor, ComposerModelVariant, ConversationHeaderAction, ConversationPlacementSection } from '../core/ConversationPlacements';
 import { savedPromptPlacementReset, savedPromptPlacementRows } from '../core/SavedPromptPlacements';
 import { secondaryPlacementReset, secondaryPlacementRows, secondaryPlacementSections, secondarySectionLabel } from '../core/SecondaryPlacements';
@@ -11,6 +11,7 @@ import { ButtonStyles, SelectStyles } from '../design/Controls';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
+import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import { ClientModel } from '../models/ClientModel';
 import { savedPromptsFor, SavedPromptsStore } from '../models/SavedPromptsStore';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
@@ -19,7 +20,7 @@ import { ComposerModelLabel } from './ComposerModelLabel';
 import { SidebarLayoutSettings } from './SidebarLayoutSettings';
 import { LayoutMoveButtons } from './LayoutMoveButtons';
 
-type LayoutSection = ConversationPlacementSection | SecondaryPlacementSection | 'prompts';
+type LayoutSection = ConversationPlacementSection | SecondaryPlacementSection | 'prompts' | 'device';
 const secondaryGroups: SecondaryPlacementGroup[] = ['inbox', 'tasks', 'agents', 'terminal', 'files'];
 function groupLabel(group: SecondaryPlacementGroup): string {
   return group === 'tasks' ? 'conversation_layout_tasks' : group;
@@ -30,6 +31,7 @@ export struct ConversationLayoutSettings {
   @Require @Param model: ClientModel;
   @Require @Param formFactor: UIPlacementFormFactor;
   @Require @Param active: boolean;
+  @Local private look: DeviceLook = deviceLook;
   @Local private environment: NativeEnvironment = nativeEnvironment;
   @Local private expandedGroup: SecondaryPlacementGroup | undefined = undefined;
   @Local private styleOpen: boolean = false;
@@ -39,6 +41,7 @@ export struct ConversationLayoutSettings {
   private get promptStore(): SavedPromptsStore { return savedPromptsFor(this.model); }
 
   private rows(section: LayoutSection): UIPlacementRow[] {
+    if (section === 'device') return deviceChatToolRows(this.formFactor, this.look.hiddenChatTools, this.look.ready);
     if (section === 'prompts') return this.promptRows;
     const read = this.model.publicPlacementRead, status = this.model.publicPlacementEditorStatus;
     if (section === 'header' || section === 'messages' || section === 'composer') {
@@ -73,6 +76,7 @@ export struct ConversationLayoutSettings {
   }
 
   private choices(row: UIPlacementRow): UIPlacementChoice[] {
+    if (row.menuOnly) return row.canRestore ? ['more', 'hidden', 'restore'] : ['more', 'hidden'];
     return row.canRestore ? ['pinned', 'more', 'hidden', 'restore'] : ['pinned', 'more', 'hidden'];
   }
 
@@ -143,7 +147,8 @@ export struct ConversationLayoutSettings {
     if (!this.active || key !== this.editorKey() || !choice || choice === row.visibility) return;
     const current = this.rows(section).find((entry: UIPlacementRow) => entry.id === row.id);
     if (current?.canEdit && current.visibility === row.visibility && (choice !== 'restore' || current.canRestore)) {
-      if (section === 'prompts') void this.model.editSavedPromptPlacement(this.formFactor, row.id, choice);
+      if (section === 'device') void this.look.setChatToolVisible(row.id, choice === 'more');
+      else if (section === 'prompts') void this.model.editSavedPromptPlacement(this.formFactor, row.id, choice);
       else if (section === 'header') void this.model.editConversationHeader(this.formFactor, row.id as ConversationHeaderAction, choice);
       else if (section === 'messages' || section === 'composer') void this.model.editConversationActions(this.formFactor, section, row.id, choice);
       else void this.model.editSecondaryPlacement(this.formFactor, section, row.id, choice);
@@ -425,6 +430,9 @@ export struct ConversationLayoutSettings {
         this.publicSection('header', 'conversation_layout_header')
         this.publicSection('messages', 'conversation_layout_messages')
         this.promptSection()
+        this.sectionHeading('meeting_this_device')
+        this.placementRows('device')
+        if (this.look.error === 'device_look_storage_failed') this.detail(this.look.error)
         this.areaHeading('conversation_layout_other')
         ForEach(secondaryGroups, (group: SecondaryPlacementGroup) => {
           this.secondaryGroup(group, this.editorKey())

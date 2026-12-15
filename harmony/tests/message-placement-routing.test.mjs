@@ -31,7 +31,8 @@ function fixture() {
   const owned = { id: 'reply', itemId: 'reply', ownerTarget: 'active-chat', role: 'assistant', text: 'A reply' };
   const host = Object.assign(new Host(), {
     active: true,
-    model: { target: () => owned.ownerTarget },
+    model: { target: () => owned.ownerTarget, canAskOnTheSide: () => false, sideParentRow: () => undefined },
+    readAloud: { active: false },
     revisions: { canFork: () => true, canRewind: () => true, canRewindCode: () => true },
     messagePlacements: conversationActionLayout(undefined, 'compact', 'messages'),
     messageEligibility: () => ({}),
@@ -91,4 +92,46 @@ test('a live translation toggle follows its selected placement', () => {
   host.messagePlacements.visibility.set(translate, 'hidden');
   assert.ok(!host.messageFooterIDs(owned).includes(translate));
   assert.ok(!host.messageMenuIds(owned, false).includes(translate));
+});
+
+test('side chat and device speech use the same More, pin and click eligibility as other message actions', () => {
+  const { host, owned, events } = fixture();
+  const ask = 'core/message.ask-on-side', send = 'core/message.send-to-main', read = 'read-aloud';
+  host.model.selected = { title: 'Example' };
+  host.model.canAskOnTheSide = () => true;
+  host.model.sideParentRow = () => ({});
+  host.copyTextForMessage = message => message.text;
+  host.openSelectionSideQuestion = text => events.push(text);
+  host.sendSideReplyToMain = () => events.push(send);
+  host.readMessageAloud = () => events.push(read);
+  for (const lifted of [false, true]) {
+    assert.deepEqual(host.messageMenuIds(owned, lifted).slice(0, 6), [
+      'core/message.copy', 'core/message.use-as-context', ask, send, 'core/message.translate', read
+    ]);
+    for (const id of [ask, send, read]) {
+      assert.ok(!host.messageMenuIds({ ...owned, text: ' ' }, lifted).includes(id));
+    }
+    assert.deepEqual(host.messageMenuIds({ ...owned, role: 'user' }, lifted).filter(id => [ask, send, read].includes(id)), [ask]);
+  }
+  for (const id of [ask, send, read]) {
+    host.runMessageAction(owned, id);
+    host.messagePlacements.visibility.set(id, 'hidden');
+    assert.ok(!host.messageMenuIds(owned, true).includes(id));
+    assert.ok(!host.messageFooterIDs(owned).includes(id));
+    host.runMessageAction(owned, id);
+    host.messagePlacements.visibility.delete(id);
+    assert.ok(!host.messageMenuIds(owned, false).includes(id));
+    host.runMessageAction(owned, id);
+  }
+  assert.deepEqual(events, [owned.text, send, read]);
+  host.messagePlacements.visibility.set(send, 'pinned');
+  assert.ok(host.messageFooterIDs(owned).includes(send));
+  assert.ok(!host.messageMenuIds(owned, false).includes(send));
+  host.runMessageAction(owned, send);
+  host.runMessageAction(owned, send, undefined, true);
+  host.model.sideParentRow = () => undefined;
+  host.runMessageAction(owned, send, undefined, true);
+  assert.deepEqual(events, [owned.text, send, read, send]);
+  host.messagePlacements.visibility.clear();
+  for (const lifted of [true, false]) assert.deepEqual(host.messageMenuIds(owned, lifted), []);
 });

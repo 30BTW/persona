@@ -1757,7 +1757,7 @@ export struct Conversation {
   }
   private preserveInput(event: ClickEvent): boolean { return this.fieldFocused && event.source === SourceType.TouchScreen; }
   @Computed get composerPlacements(): NativePlacementActions {
-    return conversationActionLayout(this.model.publicPlacementRead, this.placementFormFactor, 'composer');
+    return conversationActionLayout(this.model.publicPlacementRead, this.placementFormFactor, 'composer', this.look.hiddenChatTools);
   }
   private composerPinned(id: string): boolean { return this.composerPlacements.visibility.get(id) === 'pinned'; }
   private composerMore(id: string): boolean { return this.composerPlacements.visibility.get(id) === 'more'; }
@@ -1786,6 +1786,7 @@ export struct Conversation {
     if (session.kind === 'attachments' && surface === 'tools' && this.showContextMenu) {
       this.chooserItems = this.chooserItems.concat([new ComposerChoice(session, 'actions', tr('more'), Symbols.apps)]);
     }
+    if (!this.chooserItems.length && session.kind === 'attachments') this.chooser.retire();
     this.chooserHeights = this.chooserItems.map(() => Tokens.input * Math.max(1, this.environment.fontScale));
   }
   private openAttachmentChooser(event: ClickEvent, surface: ComposerAttachmentSurface = 'tools'): void {
@@ -1876,9 +1877,10 @@ export struct Conversation {
     else if (choice.key === 'open-attachments') return;
     else if (choice.key === 'ocr') { void this.runComposerOcr(); }
     else if (choice.key === 'doc_scan') { this.openDocScanner(); }
-    else { this.contextKind = choice.key; this.attachmentSheet = true; }
+    else if (['knowledge', 'todo', 'inbox'].includes(choice.key)) { this.contextKind = choice.key; this.attachmentSheet = true; }
   }
   private itemEnabled(choice: ComposerChoice): boolean {
+    if (choice.session.kind === 'attachments' && choice.key !== 'actions' && !choice.placed(this.composerPlacements)) return false;
     if (choice.key === 'module/voice/dictation' && !this.canShowDictation()) return false;
     const local = ['photos', 'files', 'ocr', 'doc_scan', 'mention', 'demo_annotate', 'ask_side', 'open-attachments',
       'core/composer.model', 'core/composer.expand', 'module/voice/dictation'].includes(choice.key);
@@ -2813,7 +2815,7 @@ export struct Conversation {
     await this.starred.add(this.model, draft);
   }
   @Computed get messagePlacements(): NativePlacementActions {
-    return conversationActionLayout(this.model.publicPlacementRead, this.placementFormFactor, 'messages');
+    return conversationActionLayout(this.model.publicPlacementRead, this.placementFormFactor, 'messages', this.look.hiddenChatTools);
   }
   private messageMore(id: string): boolean { return this.messagePlacements.visibility.get(id) === 'more'; }
   private messagePinned(id: string): boolean { return this.messagePlacements.visibility.get(id) === 'pinned'; }
@@ -2834,6 +2836,17 @@ export struct Conversation {
         return message.text ? { id, label: tr('copy'), enabled: true } : undefined;
       case 'core/message.use-as-context':
         return message.text ? { id, label: tr('use_as_context'), enabled: true } : undefined;
+      case 'core/message.ask-on-side':
+        return message.text.trim() && this.model.canAskOnTheSide(this.model.selected) ?
+          { id, label: tr('side_question_action'), symbol: Symbols.persona, enabled: true } : undefined;
+      case 'core/message.send-to-main':
+        return message.role === 'assistant' && message.text.trim() && this.model.sideParentRow() ?
+          { id, label: tr('side_send_to_main'), symbol: $r('sys.symbol.arrowshape_turn_up_left'), enabled: true } : undefined;
+      case 'read-aloud':
+        return message.role === 'assistant' && message.text.trim() ? {
+          id, label: tr(this.readAloud.active && this.readAloud.activeArticleId === (message.itemId || message.id) ? 'read_aloud_stop' : 'read_aloud'),
+          symbol: $r('sys.symbol.speaker_wave_2'), enabled: true,
+        } : undefined;
       case 'core/message.translate':
         return this.isTranslationCandidate(message) ? {
           id, label: translationActionLabel(this.translationEntry(message)), symbol: $r('sys.symbol.translate'), enabled: true,
@@ -2876,12 +2889,19 @@ export struct Conversation {
     }
   }
   private runMessageAction(message: ChatMessage, id: string, entry?: RepeatItem<ConversationLine>, pinned: boolean = false): void {
-    if (!this.active || message.ownerTarget !== this.model.target() ||
-      !this.messageAction(message, id)?.enabled || this.messagePlacements.visibility.get(id) === 'hidden') return;
+    if (!this.active || message.ownerTarget !== this.model.target()) return;
+    const offered = pinned ? this.messagePlacements.visibility.get(id) === 'pinned' :
+      id === 'core/message.translate' ? this.showMenuTranslation(message) : this.messageMore(id);
+    if (!offered || !this.messageAction(message, id)?.enabled) return;
     if (pinned && (id === 'core/message.fork' || id.startsWith('core/message.rewind-'))) this.captureRevisionMenuLease(message);
     switch (id) {
       case 'core/message.copy': void this.copyMessage(message); break;
       case 'core/message.use-as-context': void this.model.useMessageContext(message); break;
+      case 'core/message.ask-on-side':
+        this.openSelectionSideQuestion(this.copyTextForMessage(message), message.role === 'user' ? tr('chat_lift_me') :
+          (this.model.selected.title || this.composerAgentName()), message.itemId || message.id); break;
+      case 'core/message.send-to-main': this.sendSideReplyToMain(message); break;
+      case 'read-aloud': this.readMessageAloud(message); break;
       case 'core/message.translate': this.toggleMessageTranslation(message); break;
       case 'core/message.turn-usage': this.openReplyCost(message); break;
       case 'core/message.edit': this.startInPlaceEdit(message); break;
@@ -2902,7 +2922,7 @@ export struct Conversation {
       (!this.messagePlacements.edited.has(id) || !this.offersInlineTranslateButton(message));
   }
   private messageMenuIds(message: ChatMessage, lifted: boolean): string[] {
-    const ids = ['core/message.copy', 'core/message.use-as-context', 'ask-side', 'send-to-main', 'core/message.translate',
+    const ids = ['core/message.copy', 'core/message.use-as-context', 'core/message.ask-on-side', 'core/message.send-to-main', 'core/message.translate',
       'read-aloud', 'core/message.edit', 'core/message.star', 'core/message.fork', 'core/message.rewind-conversation',
       'core/message.rewind-code', 'core/message.turn-usage'];
     if (!lifted) {
@@ -2911,13 +2931,15 @@ export struct Conversation {
       }
     }
     return nativeActionOrder(ids, this.messagePlacements).filter((id: string) => {
-      if (id === 'ask-side' || id === 'send-to-main' || id === 'read-aloud') return true;
       if (id === 'core/message.translate' ? !this.showMenuTranslation(message) : !this.messageMore(id)) return false;
       return this.messageAction(message, id) !== undefined;
     });
   }
   private messageMenuItemID(action: MessageActionChoice): string {
     switch (action.id) {
+      case 'core/message.ask-on-side': return 'chat.message.ask_side';
+      case 'core/message.send-to-main': return 'chat.message.send_to_main';
+      case 'read-aloud': return 'chat.message.read_aloud';
       case 'core/message.rewind-conversation': return action.enabled ? 'chat.message.rewind' : 'chat.message.rewind_disabled';
       case 'core/message.rewind-code': return 'chat.message.rewind_code';
       default: return 'chat.message.' + action.id.slice('core/message.'.length);
@@ -2944,25 +2966,7 @@ export struct Conversation {
   @Builder messageMenu(message: ChatMessage, entry?: RepeatItem<ConversationLine>) {
     Menu() {
       ForEach(this.messageMenuIds(message, entry === undefined), (id: string) => {
-        if (id === 'ask-side') {
-          if (message.text.trim() && this.model.canAskOnTheSide(this.model.selected)) {
-            MenuItem({ content: tr('side_question_action'), symbolStartIcon: new SymbolGlyphModifier(Symbols.persona) })
-              .onClick(() => this.openSelectionSideQuestion(this.copyTextForMessage(message), message.role === 'user' ? tr('chat_lift_me') : (this.model.selected.title || this.composerAgentName()), message.itemId || message.id))
-              .id('chat.message.ask_side')
-          }
-        } else if (id === 'send-to-main') {
-          if (message.role === 'assistant' && message.text.trim() && this.model.sideParentRow()) {
-            MenuItem({ content: tr('side_send_to_main'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.arrowshape_turn_up_left')) })
-              .onClick(() => this.sendSideReplyToMain(message)).id('chat.message.send_to_main')
-          }
-        } else if (id === 'read-aloud') {
-          if (message.role === 'assistant' && message.text.trim()) {
-            MenuItem({
-              content: tr(this.readAloud.active && this.readAloud.activeArticleId === (message.itemId || message.id) ? 'read_aloud_stop' : 'read_aloud'),
-              symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.speaker_wave_2'))
-            }).onClick(() => this.readMessageAloud(message)).id('chat.message.read_aloud')
-          }
-        } else if (this.messageAction(message, id)) {
+        if (this.messageAction(message, id)) {
           this.messageMenuAction(message, this.messageAction(message, id)!, entry)
           if (id === 'core/message.translate' && this.translationEntry(message)?.shown) {
             ReplyTranslationMenuOptions(this.translationEntry(message)!, this.isReadingTranslation(message),
@@ -3659,10 +3663,7 @@ export struct Conversation {
       this.messageMore(id) && this.messageAction(message, id) !== undefined);
   }
   private liftHasMore(message: ChatMessage): boolean {
-    return ['core/message.translate', 'core/message.turn-usage', 'core/message.star', 'core/message.fork',
-      'core/message.rewind-conversation', 'core/message.rewind-code'].some((id: string) =>
-      (id === 'core/message.translate' ? this.showMenuTranslation(message) : this.messageMore(id)) &&
-      this.messageAction(message, id) !== undefined);
+    return this.messageMenuIds(message, true).some((id: string) => !['core/message.copy', 'core/message.edit'].includes(id));
   }
   @Builder liftedContent() {
     if (this.liftMessage && this.liftFrame) {

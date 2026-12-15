@@ -195,7 +195,7 @@ import type { InboxWorkspaceTab } from '../core/InboxHistoryTab';
 import { parseInboxHistoryRoute } from '../core/InboxHistoryTab';
 import { OwnerApprovalSheet } from '../components/OwnerApprovalSheet';
 import { StorageUsageSheet } from '../components/StorageUsageSheet';
-import { nativeLiveView } from '../platform/NativeLiveView';
+import { NativeLiveView, nativeLiveView } from '../platform/NativeLiveView';
 import { NativeDesktopStatusBar, nativeDesktopStatusBar } from '../platform/NativeDesktopStatusBar';
 import { NativeFloatWindow, nativeFloatWindow } from '../platform/NativeFloatWindow';
 import { canShowPopOutControls } from '../core/MultiWindowState';
@@ -502,6 +502,7 @@ struct Index {
   private launcherRevision: number = 0;
   @Local agentWorkspace: AgentWorkspace = new AgentWorkspace(undefined,'repo');
   @Local environment: NativeEnvironment = nativeEnvironment;
+  @Local liveView: NativeLiveView = nativeLiveView;
   @Local floatWindow: NativeFloatWindow = nativeFloatWindow;
   @Local desktopStatusBar: NativeDesktopStatusBar = nativeDesktopStatusBar;
   @Local spacesShown: boolean = false;
@@ -1830,16 +1831,14 @@ struct Index {
       const nextMode = this.environment.dark ? 1 : 2;
       try {
         const saved = await this.model.setAppearance(nextMode);
-        if (saved && this.model.appearance === nextMode) {
-          this.environment.dark = nextMode === 2;
-        }
+        if (saved && this.model.appearance === nextMode) this.environment.dark = nextMode === 2;
       } catch (_) {}
     } else if (id === 'action:liveview_preview') {
-      nativeLiveView.publishSample('needsYou').then((ok: boolean) => {
-        if (ok) {
-          Haptics.success();
-          toastCenter.success(tr('live_view_published_toast'));
-        }
+      if (!this.liveView.enabled) return;
+      this.liveView.publishSample('needsYou').then((ok: boolean) => {
+        if (!ok) return;
+        Haptics.success();
+        toastCenter.success(tr('live_view_published_toast'));
       }).catch(() => {});
       this.openSettings('notifications');
     } else if (id === 'action:open_starred') {
@@ -1913,7 +1912,7 @@ struct Index {
           promptDraftVisible: this.detailModel === this.model &&
             (this.shownName === 'conversation' || this.shownName === 'session') && this.targetReady(this.shownName, this.shownParam),
           showWorkbench: this.wide() && this.foldLayout.supportsInspector,
-          showLiveView: true,
+          showLiveView: this.liveView.enabled,
           showExportChat: this.detailModel.isChat() && this.detailModel.messages.length > 0,
           showShortcuts: this.wide(),
           autoFocus: this.wide(),

@@ -118,7 +118,7 @@ function summarizeSession(model: ClientModel, row: ResourceRow): FleetSessionSum
  */
 @ObservedV2
 export class NativeLiveView {
-  @Trace enabled: boolean = true;
+  @Trace enabled: boolean = false;
   @Trace lockDetails: boolean = false;
   @Trace systemEnabled: boolean = false;
   @Trace active: boolean = false;
@@ -165,7 +165,7 @@ export class NativeLiveView {
       const raw = await this.storage.get(LIVE_VIEW_PREFS_KEY);
       if (!raw) return;
       const parsed = Wire.parse(raw);
-      if (Wire.has(parsed, 'enabled')) this.enabled = Wire.bool(parsed, 'enabled', true);
+      this.enabled = Wire.bool(parsed, 'enabled', false);
       if (Wire.has(parsed, 'lockDetails')) this.lockDetails = Wire.bool(parsed, 'lockDetails', false);
     } catch (_) {
       // Keep defaults when local preference storage is unavailable.
@@ -201,10 +201,10 @@ export class NativeLiveView {
     this.statusCode = '';
     try {
       this.enabled = value;
-      await this.savePrefs();
       if (!value) {
-        await this.stopNow();
+        await Promise.all([this.stopNow(), this.stopRecording(), this.savePrefs()]);
       } else {
+        await this.savePrefs();
         await this.refreshSystemState();
         if (this.currentState.phase !== 'none') await this.applyState(this.currentState, Date.now());
       }
@@ -361,6 +361,7 @@ export class NativeLiveView {
 
   /** Matches iOS `LiveActivityController.showSample`: triggers a live preview directly on the device/emulator. */
   async publishSample(phase: string, nowMs: number = Date.now()): Promise<boolean> {
+    if (!this.enabled && phase !== 'none') return false;
     this.statusCode = '';
     const sample = sampleFleetState(phase, this.lockDetails, nowMs);
     this.currentState = sample;

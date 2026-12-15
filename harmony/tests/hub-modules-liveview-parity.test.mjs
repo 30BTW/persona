@@ -305,6 +305,7 @@ test('NativeLiveView.setForeground ends active non-demo LiveView on background w
   liveState.started = 0;
   liveState.stopped = 0;
   const lv = new NativeLiveView();
+  await lv.setEnabled(true);
   t.after(() => lv.stopNow());
   const ok = await lv.publishSample('working', 1_700_000_000_000);
   assert.equal(ok, true);

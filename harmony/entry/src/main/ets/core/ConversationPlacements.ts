@@ -101,6 +101,8 @@ const messageActions: readonly UIPlacementOption[] = [
   { id: 'core/message.quote', label: 'chat_lift_quote', defaultVisibility: 'more' },
   { id: 'core/message.forward', label: 'chat_forward_action', defaultVisibility: 'more' },
   { id: 'core/message.select-text', label: 'chat_lift_select', defaultVisibility: 'more' },
+  { id: 'core/message.ask-on-side', label: 'side_question_action', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true },
+  { id: 'core/message.send-to-main', label: 'side_send_to_main', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true },
 ];
 
 export const modelID = 'core/composer.model';
@@ -112,6 +114,11 @@ const composerActions: readonly UIPlacementOption[] = [
   { id: 'core/composer.attach-local', label: 'conversation_layout_attach_local', defaultVisibility: 'more' },
   { id: 'core/composer.reference-file', label: 'conversation_layout_reference_file', defaultVisibility: 'more' },
   { id: 'core/composer.reference-session', label: 'conversation_layout_reference_session', defaultVisibility: 'more' },
+  { id: 'core/composer.reference-knowledge', label: 'knowledge', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true, menuOnly: true },
+  { id: 'core/composer.reference-todo', label: 'todos', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true, menuOnly: true },
+  { id: 'core/composer.reference-inbox', label: 'inbox', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true, menuOnly: true },
+  { id: 'core/composer.ask-on-side', label: 'ask_on_side', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true, menuOnly: true },
+  { id: 'core/composer.mention', label: 'mention_menu_action', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true, menuOnly: true },
 ];
 
 function actionOptions(section: 'messages' | 'composer'): readonly UIPlacementOption[] {
@@ -127,9 +134,33 @@ function placementRegion(section: ConversationPlacementSection, formFactor: UIPl
   };
 }
 
+// These shipped actions run on this device and have no public Hub binding.
+interface DeviceChatTool {
+  id: string;
+  label: string;
+  section: 'messages' | 'composer';
+}
+
+const deviceChatTools: readonly DeviceChatTool[] = [
+  { id: 'read-aloud', label: 'read_aloud', section: 'messages' },
+  { id: 'ocr', label: 'vision_ocr_extract', section: 'composer' },
+  { id: 'doc_scan', label: 'vision_scan_document', section: 'composer' },
+];
+
+export function deviceChatToolRows(formFactor: UIPlacementFormFactor, hidden: readonly string[], ready: boolean): UIPlacementRow[] {
+  return deviceChatTools.map((tool: DeviceChatTool): UIPlacementRow => ({
+    region: placementRegion(tool.section, formFactor), id: tool.id, label: tool.label, menuOnly: true,
+    visibility: hidden.includes(tool.id) ? 'hidden' : 'more', canEdit: ready, canRestore: false,
+  }));
+}
+
 export function conversationActionLayout(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor,
-  section: 'messages' | 'composer'): NativePlacementActions {
-  return nativePlacementActions(read, placementRegion(section, formFactor), formFactor, actionOptions(section), section === 'messages');
+  section: 'messages' | 'composer', hiddenDeviceTools: readonly string[] = []): NativePlacementActions {
+  const layout = nativePlacementActions(read, placementRegion(section, formFactor), formFactor, actionOptions(section), section === 'messages');
+  for (const tool of deviceChatTools) {
+    if (tool.section === section) layout.visibility.set(tool.id, hiddenDeviceTools.includes(tool.id) ? 'hidden' : 'more');
+  }
+  return layout;
 }
 
 export type ComposerModelVariant = 'full' | 'compact';
