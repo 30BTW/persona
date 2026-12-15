@@ -444,8 +444,8 @@ body {
 /* The Unread / Just finished dot is the documented state color (DESIGN_SYSTEM.md "Agent state colors", StatusPalette
    .unread.dot, #27865): light --green is a text green, too dark to tell from the idle dot at mark size. Dark keeps
    --green, which already reads clearly against --ink-3. */
-[data-terminal-scheme="light"], :root { --status-working: var(--orange); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-arc: #bf600e; --status-unread: #218653; --status-idle: color-mix(in srgb, var(--ink-3) 78%, var(--canvas)); --neutral-bubble: #e8e8ed; --term-magenta: #a347ba; --term-cyan: #0f8a9c; --term-bg: #1b1c1f; --term-fg: #e6e7e9; }
-[data-terminal-scheme="dark"], .dark { --status-arc: var(--status-working); --status-unread: var(--green); --status-idle: var(--ink-3); --neutral-bubble: #222226; --term-magenta: #c678dd; --term-cyan: #4fb6c4; --term-bg: #141517; --term-fg: #e6e7e9; }
+[data-terminal-scheme="light"], :root { --status-working: var(--orange); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-arc: #bf600e; --status-unread: #218653; --status-idle: color-mix(in srgb, var(--ink-3) 78%, var(--canvas)); --neutral-bubble: #e8e8ed; --term-magenta: #8b31a3; --term-cyan: #0a6877; --term-bg: #1b1c1f; --term-fg: #e6e7e9; }
+[data-terminal-scheme="dark"], .dark { --status-arc: var(--status-working); --status-unread: var(--green); --status-idle: var(--ink-3); --neutral-bubble: #222226; --term-magenta: #d896ec; --term-cyan: #5ac3d1; --term-bg: #141517; --term-fg: #e6e7e9; }
 
 /* Tones (#19395, src/ui/tone.ts): each scheme's neutral palette, chosen separately for light and dark. They apply to the
    page; terminals with their own scheme keep the base palettes above. --tone-canvas / --tone-page are what frosted glass
@@ -863,8 +863,8 @@ body {
 ::highlight(persona-comment-flash) { background-color: var(--accent-ink); color: var(--page); }
 /* The chat's trace (aligned with cindy's defaults, #1963): tool rows and their chevrons, the work group's rail, thought
    text, diff counts and the running status bar's accent. */
-[data-terminal-scheme="light"], :root { --tool-ink: #525252; --tool-rail: #ddd6cb; --thinking-ink: #a3a3a3; --diff-add-fg: #22863a; --diff-del-fg: #b31d28; --diff-add-bg: #e6ffec; --diff-del-bg: #ffebe9; --diff-add-word: #abf2bc; --diff-del-word: #ffcecb; --tool-hover: #ececec; }
-[data-terminal-scheme="dark"], .dark { --tool-ink: #a3a3a3; --tool-rail: #404040; --thinking-ink: #737373; --diff-add-fg: #7ee787; --diff-del-fg: #ff7b72; --diff-add-bg: #2ea04326; --diff-del-bg: #f8514926; --diff-add-word: #2ea04366; --diff-del-word: #f8514966; --tool-hover: #333436; }
+[data-terminal-scheme="light"], :root { --tool-ink: var(--ink-2); --tool-rail: #ddd6cb; --thinking-ink: var(--ink-3); --diff-add-fg: #146c2e; --diff-del-fg: #b31d28; --diff-add-bg: #e6ffec; --diff-del-bg: #ffebe9; --diff-add-word: #abf2bc; --diff-del-word: #ffcecb; --tool-hover: var(--hover); }
+[data-terminal-scheme="dark"], .dark { --tool-ink: var(--ink-2); --tool-rail: #404040; --thinking-ink: var(--ink-3); --diff-add-fg: #7ee787; --diff-del-fg: #ff8a82; --diff-add-bg: #2ea04326; --diff-del-bg: #f8514926; --diff-add-word: #2ea04366; --diff-del-word: #f8514966; --tool-hover: var(--hover); }
 :root, .dark { --work-step-ink: color-mix(in srgb, var(--ink) 74%, var(--ink-2)); }
 @theme inline { --color-tool-ink: var(--tool-ink); --color-work-step-ink: var(--work-step-ink); --color-tool-rail: var(--tool-rail); --color-thinking-ink: var(--thinking-ink); --color-diff-add-fg: var(--diff-add-fg); --color-diff-del-fg: var(--diff-del-fg); --color-diff-add-bg: var(--diff-add-bg); --color-diff-del-bg: var(--diff-del-bg); --color-diff-add-word: var(--diff-add-word); --color-diff-del-word: var(--diff-del-word); --color-tool-hover: var(--tool-hover); }
 /* The least a sidebar agent row's title keeps behind a tab's or an agent's name (Sidebar ROW_TITLE_MIN): about 4.5
@@ -1107,7 +1107,7 @@ button:disabled { cursor: default; }
 }
 
 /* Assistant prose (react-markdown): reading first, no bubble. */
-.prose-j { font-size: 14px; line-height: 1.7; color: var(--ink); overflow-wrap: anywhere; }
+.prose-j { min-width: 0; max-width: 100%; font-size: 14px; line-height: 1.7; color: var(--ink); overflow-wrap: anywhere; }
 [data-work-detail] [data-answer] .prose-j { color: var(--ink-3); }
 [data-work-detail] [data-answer] .prose-j code { color: var(--ink-2); }
 [data-work-detail] [data-answer] .prose-j :is(a, pre) code { color: inherit; }
@@ -1138,7 +1138,8 @@ a.path-link { text-decoration-color: transparent; }
   .prose-j [data-reply-quote] { padding-right: max(2em, --spacing(11)); }
 }
 [data-export-sheet] .prose-j [data-reply-quote] { padding-right: 2em; }
-[data-export-sheet] .prose-j .md-table th:last-child { padding-right: 10px; }
+[data-export-sheet] .prose-j .md-table th:last-child,
+[data-export-sheet] .prose-j .md-table:has([data-table-share]) th:last-child { padding-right: 10px; }
 .share-ellipsis { color: var(--ink-3); user-select: none; }
 .share-list-shell { list-style: none; }
 .share-selection-body > :first-child { margin-top: 0; }
@@ -1152,9 +1153,9 @@ a.path-link { text-decoration-color: transparent; }
 .prose-j pre { margin: .7em 0; background: var(--inset); border-radius: 10px; box-shadow: var(--shadow-hairline); padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.6; }
 .prose-j pre code { font-family: var(--font-mono); font-size: inherit; }
 /* A code block with its title bar (#2984, CodeBar): the box is the wrap's, the pre sits in it. */
-.prose-j .code-block { margin: .7em 0; background: var(--inset); border-radius: 10px; box-shadow: var(--shadow-hairline); overflow: clip; }
+.prose-j .code-block { margin: .7em 0; max-width: 100%; background: var(--inset); border-radius: 10px; box-shadow: var(--shadow-hairline); overflow: clip; }
 :where(.dark) .prose-j :is(pre, .code-block) {
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   box-shadow: none;
 }
 .prose-j .code-block > pre { margin: 0; border: 0; background: none; border-radius: 0; box-shadow: none; }
@@ -1206,6 +1207,10 @@ a.path-link { text-decoration-color: transparent; }
 .prose-j th { font-weight: 600; color: var(--ink-2); background: var(--inset); white-space: nowrap; }
 /* The copy button's room in the header row (Markdown.tsx TableBlock): its 24px, its inset and a gap. */
 .prose-j .md-table th:last-child { padding-right: 2.25rem; }
+.prose-j .md-table:has([data-table-share]) th:last-child { padding-right: 4.25rem; }
+:where(.dark) .prose-j table { border: 1px solid var(--line-strong); box-shadow: none; }
+:where(.dark) .prose-j th { background: var(--hover); color: var(--ink); border-bottom-color: var(--line-strong); }
+:where(.dark) .prose-j td { border-bottom-color: var(--line-strong); }
 .prose-j tr:last-child td { border-bottom: 0; }
 .prose-j input[type=checkbox] { margin-right: .4em; accent-color: var(--ink); }
 .prose-j img { max-width: 100%; border-radius: 8px; }

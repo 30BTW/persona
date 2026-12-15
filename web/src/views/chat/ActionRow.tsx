@@ -680,19 +680,31 @@ function borrowSpaceName(space: string): string {
   return space === "health" ? t("sidebar.nav_health") : space;
 }
 
+const ANSI_DIM_VAR: Record<string, string> = {
+  "text-red": "var(--red)",
+  "text-green": "var(--green)",
+  "text-orange": "var(--orange)",
+  "text-accent-ink": "var(--accent-ink)",
+  "text-[var(--term-magenta)]": "var(--term-magenta)",
+  "text-[var(--term-cyan)]": "var(--term-cyan)",
+};
+
 function AnsiOutput({ text }: { text: string }) {
   const runs = useMemo(() => parseAnsi(text), [text]);
   if (!runs) return <>{text}</>;
   return (
     <>
-      {runs.map((run, i) =>
-        run.fg || run.bold || run.dim || run.italic || run.underline ? (
+      {runs.map((run, i) => {
+        const dimVar = run.dim && run.fg ? ANSI_DIM_VAR[run.fg] : undefined;
+        const fg = run.dim && !dimVar ? "text-ink-3" : run.fg;
+        const style = dimVar ? { color: `color-mix(in srgb, ${dimVar} 72%, var(--ink-3))` } : undefined;
+        return fg || style || run.bold || run.italic || run.underline ? (
           <span
             key={i}
+            style={style}
             className={cx(
-              run.fg,
+              !style && fg,
               run.bold && "font-semibold",
-              run.dim && "opacity-65",
               run.italic && "italic",
               run.underline && "underline",
             )}
@@ -701,8 +713,8 @@ function AnsiOutput({ text }: { text: string }) {
           </span>
         ) : (
           <span key={i}>{run.text}</span>
-        ),
-      )}
+        );
+      })}
     </>
   );
 }
@@ -935,17 +947,17 @@ export function DiffBlocks({ diffs, mode = "unified", wrap = false, omitted = 0 
   const split = useMemo(() => (mode === "split" ? toSplitDiffRows(rows) : null), [mode, rows]);
   if (split) {
     return (
-      <div className="min-w-fit overflow-hidden rounded-[8px] py-1 font-mono text-xs leading-[1.6] shadow-hairline" data-diff-mode="split">
+      <div className="min-w-fit overflow-hidden rounded-[8px] py-1 font-mono text-xs leading-[1.6] shadow-hairline dark:border dark:border-line-strong dark:shadow-none" data-diff-mode="split">
         {split.map((row, i) =>
           row.kind === "gap" ? (
             <div key={i} className="flex min-w-fit items-center bg-inset/80 py-0.5 text-submeta text-ink-3 select-none" data-diff-gap>
-              <span className="w-9 shrink-0 border-r border-line/60 pr-1.5 text-right tabular-nums">⋯</span>
+              <span className="w-9 shrink-0 border-r border-line pr-1.5 text-right tabular-nums">⋯</span>
               <span className="px-3 text-submeta text-ink-3">{row.skipped ? t("chat-actionrow.diff_skipped", { count: row.skipped }) : "⋯"}</span>
             </div>
           ) : (
             <div key={i} className="grid min-w-full grid-cols-2" data-diff-split-row>
-              <div className={cx("flex min-w-0 border-r border-line/60 pr-2", row.left?.kind === "del" && "bg-diff-del-bg", !row.left && "bg-inset/40")} data-diff-line={row.left?.kind}>
-                <span className={cx("w-9 shrink-0 border-r border-line/60 pr-1.5 text-right text-submeta tabular-nums select-none", row.left?.kind === "del" ? "text-diff-del-fg/75" : "text-ink-3/70")}>
+              <div className={cx("flex min-w-0 border-r border-line pr-2", row.left?.kind === "del" && "bg-diff-del-bg", !row.left && "bg-inset/40")} data-diff-line={row.left?.kind}>
+                <span className={cx("w-9 shrink-0 border-r border-line pr-1.5 text-right text-submeta tabular-nums select-none", row.left?.kind === "del" ? "text-diff-del-fg" : "text-ink-3")}>
                   {row.left?.oldLine ?? ""}
                 </span>
                 <span className={cx("w-5 shrink-0 text-center select-none", row.left?.kind === "del" ? "text-diff-del-fg" : "text-ink-3")}>
@@ -956,7 +968,7 @@ export function DiffBlocks({ diffs, mode = "unified", wrap = false, omitted = 0 
                 </span>
               </div>
               <div className={cx("flex min-w-0 pr-2", row.right?.kind === "add" && "bg-diff-add-bg", !row.right && "bg-inset/40")} data-diff-line={row.right?.kind}>
-                <span className={cx("w-9 shrink-0 border-r border-line/60 pr-1.5 text-right text-submeta tabular-nums select-none", row.right?.kind === "add" ? "text-diff-add-fg/75" : "text-ink-3/70")}>
+                <span className={cx("w-9 shrink-0 border-r border-line pr-1.5 text-right text-submeta tabular-nums select-none", row.right?.kind === "add" ? "text-diff-add-fg" : "text-ink-3")}>
                   {row.right?.newLine ?? ""}
                 </span>
                 <span className={cx("w-5 shrink-0 text-center select-none", row.right?.kind === "add" ? "text-diff-add-fg" : "text-ink-3")}>
@@ -975,21 +987,21 @@ export function DiffBlocks({ diffs, mode = "unified", wrap = false, omitted = 0 
   const numCol = wrap ? "w-7" : "w-9";
   const signCol = wrap ? "w-5" : "w-6";
   return (
-    <div className={cx(wrap ? "w-full" : "min-w-fit", "overflow-hidden rounded-[8px] py-1 font-mono text-xs leading-[1.6] shadow-hairline")} data-diff-mode="unified" data-diff-wrap={wrap ? "true" : undefined}>
+    <div className={cx(wrap ? "w-full" : "min-w-fit", "overflow-hidden rounded-[8px] py-1 font-mono text-xs leading-[1.6] shadow-hairline dark:border dark:border-line-strong dark:shadow-none")} data-diff-mode="unified" data-diff-wrap={wrap ? "true" : undefined}>
       {rows.map((r, i) =>
         r.kind === "gap" ? (
           <div key={i} className={cx("flex items-center bg-inset/80 py-0.5 text-submeta text-ink-3 select-none", wrap ? "min-w-0" : "min-w-fit")} data-diff-gap>
             <span className={cx(numCol, "shrink-0 pr-1.5 text-right tabular-nums")}>⋯</span>
-            <span className={cx(numCol, "shrink-0 border-r border-line/60 pr-1.5 text-right tabular-nums")}>⋯</span>
+            <span className={cx(numCol, "shrink-0 border-r border-line pr-1.5 text-right tabular-nums")}>⋯</span>
             <span className={cx(signCol, "shrink-0 text-center")}>⋯</span>
             {r.skipped ? <span className="pr-3 text-submeta text-ink-3">{t("chat-actionrow.diff_skipped", { count: r.skipped })}</span> : null}
           </div>
         ) : (
           <div key={i} className={cx("flex pr-3", wrap ? "min-w-0" : "min-w-fit", r.kind === "add" && "bg-diff-add-bg", r.kind === "del" && "bg-diff-del-bg")} data-diff-line={r.kind}>
-            <span className={cx(numCol, "shrink-0 pr-1.5 text-right text-submeta tabular-nums select-none", r.kind === "add" ? "text-diff-add-fg/75" : r.kind === "del" ? "text-diff-del-fg/75" : "text-ink-3/70")}>
+            <span className={cx(numCol, "shrink-0 pr-1.5 text-right text-submeta tabular-nums select-none", r.kind === "add" ? "text-diff-add-fg" : r.kind === "del" ? "text-diff-del-fg" : "text-ink-3")}>
               {r.oldLine ?? ""}
             </span>
-            <span className={cx(numCol, "shrink-0 border-r border-line/60 pr-1.5 text-right text-submeta tabular-nums select-none", r.kind === "add" ? "text-diff-add-fg/75" : r.kind === "del" ? "text-diff-del-fg/75" : "text-ink-3/70")}>
+            <span className={cx(numCol, "shrink-0 border-r border-line pr-1.5 text-right text-submeta tabular-nums select-none", r.kind === "add" ? "text-diff-add-fg" : r.kind === "del" ? "text-diff-del-fg" : "text-ink-3")}>
               {r.newLine ?? ""}
             </span>
             <span className={cx(signCol, "shrink-0 text-center select-none", r.kind === "add" ? "text-diff-add-fg" : r.kind === "del" ? "text-diff-del-fg" : "text-ink-3")}>

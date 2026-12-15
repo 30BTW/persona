@@ -47,11 +47,13 @@ it("marks quotes with a square accent rule on the page background", () => {
   expect(quote).not.toMatch(/border-radius|background/);
 });
 
-it("scopes stronger dividers, code borders and tree thumbs to dark surfaces", () => {
+it("scopes stronger dividers, code and table borders and tree thumbs to dark surfaces", () => {
   expect(css).toMatch(/\.dark \[data-sidebar-column\]\s*\{[^}]*border-right-color: var\(--line-strong\)/);
   expect(css).toMatch(/\.dark \[data-app-shell\][^{]*> main\s*\{[^}]*border-left-color: var\(--line-strong\)/);
   expect(css).toContain("--tree-thumb: color-mix(in srgb, var(--ink-3) 78%, var(--canvas))");
-  expect(css).toMatch(/:where\(\.dark\) \.prose-j :is\(pre, \.code-block\)\s*\{[^}]*border: 1px solid var\(--line\)/);
+  expect(css).toMatch(/:where\(\.dark\) \.prose-j :is\(pre, \.code-block\)\s*\{[^}]*border: 1px solid var\(--line-strong\)/);
+  expect(css).toMatch(/:where\(\.dark\) \.prose-j table\s*\{[^}]*border: 1px solid var\(--line-strong\)/);
+  expect(css).toMatch(/:where\(\.dark\) \.prose-j th\s*\{[^}]*background: var\(--hover\);[^}]*color: var\(--ink\);/);
   expect(css).toMatch(/\.code-block > pre\s*\{[^}]*border: 0;/);
 });
 
@@ -440,6 +442,35 @@ describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
   it("keeps semantic text readable on its own composited tint", () => {
     for (const role of ["green", "orange", "ai"]) {
       expect(contrast(t[role], over(t[`${role}-tint`], t.surface)), `--${role} on --${role}-tint`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    }
+  });
+
+  it("keeps ANSI, syntax highlight, thinking and diff foregrounds at AA on every neutral fill", () => {
+    const schemeBlock = (needle: string) =>
+      css.split(`[data-terminal-scheme="${scheme}"],`).map((block) => block.split("}")[0]).find((block) => block.includes(needle)) ?? "";
+    const termBlock = schemeBlock("--term-magenta:");
+    const traceBlock = schemeBlock("--thinking-ink:");
+    const hexOf = (block: string, name: string) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})\\b`, "i").exec(block)?.[1] ?? "";
+    const termMagenta = hexOf(termBlock, "term-magenta");
+    const termCyan = hexOf(termBlock, "term-cyan");
+    const diffAdd = hexOf(traceBlock, "diff-add-fg");
+    const diffDel = hexOf(traceBlock, "diff-del-fg");
+    expect(traceBlock).toContain("--thinking-ink: var(--ink-3);");
+    expect(traceBlock).toContain("--tool-ink: var(--ink-2);");
+    expect(traceBlock).toContain("--tool-hover: var(--hover);");
+    for (const bg of backgrounds) {
+      expect(contrast(termMagenta, t[bg]), `--term-magenta on --${bg}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      expect(contrast(termCyan, t[bg]), `--term-cyan on --${bg}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      expect(contrast(diffAdd, t[bg]), `--diff-add-fg on --${bg}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      expect(contrast(diffDel, t[bg]), `--diff-del-fg on --${bg}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      // Chromatic ANSI dim mixes 72% foreground with 28% --ink-3 so dimmed output stays >= 4.5:1.
+      for (const fg of [t.red, t.green, t.orange, t["accent-ink"], termMagenta, termCyan]) {
+        expect(contrast(mix(fg, t["ink-3"], 0.28), t[bg]), `dim ${fg} on --${bg}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      }
+    }
+    if (scheme === "dark") {
+      expect(contrast(t.ink, t.hover), "dark table header ink on --hover").toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      expect(contrast(t.hover, t.page), "dark table header separates from --page").toBeGreaterThan(contrast(t.inset, t.page));
     }
   });
 

@@ -38,7 +38,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
           onKeyDown={(e) => onSegmentKey(e, i, options.length, (j) => onChange(options[j]!.v))}
           className={cx(
             "relative z-[1] whitespace-nowrap rounded-[6px] text-[12.5px] transition-colors duration-150 disabled:cursor-default",
-            o.swatch ? "inline-flex min-h-11 min-w-11 flex-auto items-center justify-center gap-1.5" : "h-7 flex-1",
+            o.swatch ? "inline-flex min-h-11 min-w-11 flex-auto items-center justify-center gap-1.5" : "min-h-7 flex-1 py-1",
             compact ? "px-2.5" : "px-3",
             value === o.v ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
           )}

@@ -420,7 +420,7 @@ describe("summarizeWorkSteps", () => {
 });
 
 describe("DiffBlocks & formatUnifiedDiff", () => {
-  it("renders dual line-number gutters and ⋯ hunk gap separators", () => {
+  it("renders dual line-number gutters at full contrast and ⋯ hunk gap separators", () => {
     const same = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
     const oldText = ["old-top", ...same, "old-bot"].join("\n");
     const newText = ["new-top", ...same, "new-bot"].join("\n");
@@ -429,8 +429,26 @@ describe("DiffBlocks & formatUnifiedDiff", () => {
     expect(html).toContain("tabular-nums");
     expect(html).toContain("bg-diff-add-bg");
     expect(html).toContain("bg-diff-del-bg");
+    expect(html).toContain("dark:border-line-strong");
+    expect(html).not.toContain("text-ink-3/70");
+    expect(html).not.toContain("text-diff-add-fg/75");
+    expect(html).not.toContain("text-diff-del-fg/75");
     expect(html).toContain("data-diff-gap");
     expect(html).toContain("⋯");
+  });
+
+  it("renders dim ANSI output without low-opacity contrast loss", () => {
+    const step: ToolStep = {
+      kind: "tool",
+      id: "ansi-dim#0",
+      use: use("ansi-dim", "Bash", { command: "test" }),
+      result: res("ansi-dim", "\u001b[2mdim default\u001b[0m \u001b[2;30mdim dark\u001b[0m \u001b[2;34mdim blue\u001b[0m"),
+      images: [],
+    };
+    const html = renderToStaticMarkup(<ActionRow step={step} mid="m" sid="s" scope="ansi:" expanded />);
+    expect(html).not.toContain("opacity-65");
+    expect(html).toContain("text-ink-3");
+    expect(html).toContain("color-mix(in srgb, var(--accent-ink) 72%, var(--ink-3))");
   });
 
   it("separates multi-edit blocks with a ⋯ gap and formats unified diff text", () => {

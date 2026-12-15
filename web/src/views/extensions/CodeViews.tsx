@@ -526,7 +526,7 @@ export function CodeView({ item, act, busy, local }: { item: UIItem } & CodeHand
       </div>
       <div
         className={cx("code-hl bg-inset font-mono text-label outline-none", !wrap && "overflow-x-auto")}
-        style={{ lineHeight: `${LH}px` }}
+        style={{ lineHeight: `calc(${LH}px * var(--text-scale, 1))` }}
         tabIndex={nav ? -1 : undefined}
         title={nav ? t("extensions-codeviews.navigate_hint", { mod: modName(platform), alt: mac ? "⌥" : "Alt", back: mac ? "⌘[" : "Ctrl+Alt+←" }) : undefined}
         onClick={(e) => {

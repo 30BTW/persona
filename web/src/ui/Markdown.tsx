@@ -953,16 +953,16 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
       data-wrap={wrapped ? "true" : undefined}
     >
       <div data-code-head="">
-        <div className="flex h-8 items-center gap-2 bg-ink/[0.05] pr-1.5 pl-3 text-xs text-ink-3 select-none" data-code-bar>
+        <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 bg-ink/[0.05] py-1 pr-1.5 pl-3 text-xs text-ink-3 select-none dark:border-b dark:border-line-strong" data-code-bar>
           {label && <span className="min-w-0 truncate font-mono font-medium">{label}</span>}
-          <div className="ml-auto flex shrink-0 flex-row-reverse items-center gap-1">
+          <div className="ml-auto flex shrink-0 flex-row-reverse flex-wrap items-center gap-1">
             <button
               type="button"
               aria-label={t("ui-markdown.copy_code")}
               title={t("ui-markdown.copy_code")}
               data-code-copy
               onClick={handleCopy}
-              className={`touch-hit inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 transition-colors duration-150 ${
+              className={`touch-hit inline-flex min-h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 py-0.5 transition-colors duration-150 ${
                 copied ? "text-green" : "text-ink-3 hover:bg-hover-2 hover:text-ink focus-visible:text-ink"
               }`}
             >
@@ -976,7 +976,7 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
               aria-pressed={wrapped}
               data-code-wrap
               onClick={() => setWrapped((w) => !w)}
-              className={`touch-hit inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 transition-colors duration-150 ${
+              className={`touch-hit inline-flex min-h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 py-0.5 transition-colors duration-150 ${
                 wrapped ? "bg-hover-2 text-ink" : "text-ink-3 hover:bg-hover-2 hover:text-ink focus-visible:text-ink"
               }`}
             >
@@ -1059,7 +1059,7 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
   }, []);
   const tableTool = "flex size-6 shrink-0 items-center justify-center rounded-chip bg-surface text-ink-3 shadow-btn pointer-events-none group-hover/table:pointer-events-auto hover:text-ink focus-visible:pointer-events-auto [@media(hover:none)]:pointer-events-auto";
   return (
-    <div ref={wrapRef} className="md-table group/table relative">
+    <div ref={wrapRef} className="md-table group/table relative min-w-0 max-w-full">
       <table {...rest} ref={tableRef}>
         {children}
       </table>
@@ -1068,8 +1068,8 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
         data-table-copy
         className={
           canShare
-            ? "pointer-events-none absolute top-0 right-0 flex h-9 items-center justify-end gap-1 rounded-tr-card bg-linear-to-r from-transparent to-inset to-30% pl-3 pr-1.5 opacity-0 transition-opacity duration-150 group-hover/table:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100"
-            : "pointer-events-none absolute top-0 right-0 flex h-9 w-9 items-center justify-end rounded-tr-card bg-linear-to-r from-transparent to-inset to-40% pr-1.5 opacity-0 transition-opacity duration-150 group-hover/table:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100"
+            ? "pointer-events-none absolute top-0 right-0 flex h-9 items-center justify-end gap-1 rounded-tr-card bg-linear-to-r from-transparent to-inset to-30% pl-3 pr-1.5 opacity-0 transition-opacity duration-150 group-hover/table:opacity-100 has-[:focus-visible]:opacity-100 dark:to-hover [@media(hover:none)]:opacity-100"
+            : "pointer-events-none absolute top-0 right-0 flex h-9 w-9 items-center justify-end rounded-tr-card bg-linear-to-r from-transparent to-inset to-40% pr-1.5 opacity-0 transition-opacity duration-150 group-hover/table:opacity-100 has-[:focus-visible]:opacity-100 dark:to-hover [@media(hover:none)]:opacity-100"
         }
       >
         {canShare && (

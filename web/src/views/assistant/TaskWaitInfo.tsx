@@ -115,14 +115,14 @@ function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo
       {isExpanded ? (
         <>
           <span className={cx("min-w-0 break-words", info.overdue ? "text-red" : "text-ink-2")}>{targetLine}</span>
-          <span data-wait-age className={cx("min-w-0 shrink-0 break-words tabular-nums", info.overdue ? "text-red/85" : "text-ink-3")} title={info.since ? new Date(info.since).toISOString() : undefined}>{age}</span>
+          <span data-wait-age className={cx("min-w-0 shrink-0 break-words tabular-nums", info.overdue ? "text-red" : "text-ink-3")} title={info.since ? new Date(info.since).toISOString() : undefined}>{age}</span>
           {info.overdue && <span data-wait-due className="font-medium text-red">{t("task-wait.follow_up_due")}</span>}
         </>
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-x-1.5">
           <span className={cx(route ? "inline-flex min-w-0 items-center whitespace-pre" : "min-w-0 truncate", info.overdue ? "text-red" : "text-ink-2")}>{targetLine}</span>
           <span aria-hidden="true" className={cx("shrink-0", info.overdue ? "text-red/60" : "text-ink-3/70")}>·</span>
-          <span data-wait-age className={cx("shrink-0 whitespace-nowrap tabular-nums", info.overdue ? "text-red/85" : "text-ink-3")} title={info.since ? new Date(info.since).toISOString() : undefined}>{age}</span>
+          <span data-wait-age className={cx("shrink-0 whitespace-nowrap tabular-nums", info.overdue ? "text-red" : "text-ink-3")} title={info.since ? new Date(info.since).toISOString() : undefined}>{age}</span>
           {info.overdue && <>
             <span aria-hidden="true" className="shrink-0 text-red/60">·</span>
             <span data-wait-due className="shrink-0 whitespace-nowrap font-medium text-red">{t("task-wait.follow_up_due")}</span>

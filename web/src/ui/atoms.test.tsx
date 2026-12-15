@@ -3,7 +3,7 @@ import { useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { stateColor } from "../lib/format";
 import type { AgentState } from "../lib/types";
-import { Button, Collapse, copyText, Dialog, IconButton, Loading, Menu, StatePill, useMenu, type MenuItem } from "./atoms";
+import { Button, Collapse, copyText, Dialog, IconButton, Loading, Menu, Pill, StatePill, useMenu, type MenuItem } from "./atoms";
 import { markOf } from "./StatusMark";
 import { STATE_LABEL } from "../lib/state-labels";
 
@@ -336,5 +336,20 @@ describe("Button dark-mode disabled tones", () => {
     expect(html).toContain("dark:disabled:bg-hover-2");
     expect(html).toContain("dark:disabled:text-ink-3");
     expect(html).toContain("dark:disabled:shadow-hairline");
+  });
+
+  it("lets buttons, pills and state pills grow vertically under large text scales", () => {
+    const btn = renderToStaticMarkup(<Button>Save</Button>);
+    const smBtn = renderToStaticMarkup(<Button size="sm">Retry</Button>);
+    const pill = renderToStaticMarkup(<Pill tone="accent">Draft</Pill>);
+    const state = renderToStaticMarkup(<StatePill state="needs_you" />);
+    expect(btn).toContain("min-h-8");
+    expect(btn).not.toMatch(/(?:^|["\s])h-8(?:["\s]|$)/);
+    expect(smBtn).toContain("min-h-7");
+    expect(smBtn).not.toMatch(/(?:^|["\s])h-7(?:["\s]|$)/);
+    expect(pill).toContain("min-h-5");
+    expect(pill).not.toMatch(/(?:^|["\s])h-5(?:["\s]|$)/);
+    expect(state).toContain("min-h-5");
+    expect(state).not.toMatch(/(?:^|["\s])h-5(?:["\s]|$)/);
   });
 });

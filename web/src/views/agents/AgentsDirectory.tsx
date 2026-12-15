@@ -196,7 +196,7 @@ export function AgentsDirectory({
                     aria-pressed={selected}
                     onClick={() => setFilter(chip.id)}
                     className={cx(
-                      "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-label font-medium whitespace-nowrap transition-colors",
+                      "inline-flex min-h-7 items-center gap-1.5 rounded-full px-2.5 py-1 text-label font-medium whitespace-nowrap transition-colors",
                       selected
                         ? "bg-surface text-ink shadow-btn"
                         : "text-ink-2 hover:bg-hover hover:text-ink",
@@ -329,7 +329,6 @@ export function AgentsDirectory({
             const preview = rawPreview && !rawPreview.lead && fallbackPreview && rawPreview.text === stateName(st)
               ? undefined
               : rawPreview;
-            const hasPreview = Boolean(preview?.lead || preview?.text || fallbackPreview);
             const isActive = activeSessionKey === key;
             const sessionHref = href({ name: "session", mid: s.machine_id, sid: s.session_id });
 
@@ -370,7 +369,7 @@ export function AgentsDirectory({
                       </span>
                     )}
                     {s.todo?.title && (
-                      <span className="inline-flex max-w-48 items-center truncate rounded-full bg-field px-2 py-0.5 text-submeta text-ink-2">
+                      <span className="inline-block max-w-full sm:max-w-48 truncate align-middle rounded-full bg-field px-2 py-0.5 text-submeta text-ink-2">
                         {s.todo.title}
                       </span>
                     )}
@@ -392,7 +391,7 @@ export function AgentsDirectory({
                     )}
                   </div>
 
-                  <p className={cx("mt-1.5 truncate text-meta", hasPreview ? "text-ink-3" : "text-ink-3/70")}>
+                  <p className="mt-1.5 truncate text-meta text-ink-3">
                     {preview ? (
                       <>
                         {preview.lead && (

@@ -12,13 +12,13 @@ export const ReplyStreaming = createContext(false);
  *  none), Copy on the right, which takes the whole block. Copy is 24 px drawn, 44 px to the finger (`touch-hit`). */
 export function CodeBar({ lang, onCopy }: { lang: string; onCopy: () => void }) {
   return (
-    <div className="flex h-8 items-center gap-2 bg-ink/[0.05] pr-1.5 pl-3 text-[12px] text-ink-3" data-code-bar>
+    <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 bg-ink/[0.05] py-1 pr-1.5 pl-3 text-[12px] text-ink-3 dark:border-b dark:border-line-strong" data-code-bar>
       {lang && <span className="min-w-0 truncate font-medium">{lang}</span>}
       <button
         type="button"
         aria-label={t("ui-markdown.copy_code")}
         onClick={onCopy}
-        className="ml-auto flex h-6 touch-hit items-center gap-1 rounded-[6px] px-1.5 whitespace-nowrap transition-colors hover:bg-hover-2 hover:text-ink focus-visible:text-ink"
+        className="ml-auto flex min-h-6 touch-hit items-center gap-1 rounded-[6px] px-1.5 py-0.5 whitespace-nowrap transition-colors hover:bg-hover-2 hover:text-ink focus-visible:text-ink"
       >
         <Icon name="copy" size={13} />
         {t("ui-markdown.copy")}

@@ -54,7 +54,7 @@ export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayou
   return (
     <>
       <Group title={t("settings.appearance")} anchor="appearance">
-        <div className="flex gap-2 p-3" data-settings-row="theme">
+        <div className="flex flex-wrap gap-2 p-3" data-settings-row="theme">
           {themes.map((th) => (
             <button
               key={th.k}

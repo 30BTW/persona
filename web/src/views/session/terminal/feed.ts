@@ -455,6 +455,7 @@ export class TerminalFeed {
       disableStdin: !this.view.typing,
       allowProposedApi: true, // the search addon marks its matches with decorations
       macOptionIsMeta: true,
+      minimumContrastRatio: 4.5,
       theme: this.view.palette ?? undefined,
       linkHandler: {
         activate: (_e, uri) => {

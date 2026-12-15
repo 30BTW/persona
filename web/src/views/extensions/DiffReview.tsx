@@ -570,7 +570,7 @@ function SplitLine({ old, nw, tokOld, tokNew, spanOld, spanNew, width, picker, p
 /** A suggestion in a comment: the lines it is on, and what it would make them. */
 function Suggestion({ from, to }: { from: string[]; to: string[] }) {
   return (
-    <div className="mx-4 my-2 overflow-hidden rounded-control font-mono text-label shadow-hairline" style={{ lineHeight: `${LH}px` }}>
+    <div className="mx-4 my-2 overflow-hidden rounded-control font-mono text-label shadow-hairline" style={{ lineHeight: `calc(${LH}px * var(--text-scale, 1))` }}>
       <div className="flex items-center gap-1.5 border-b border-line bg-surface px-3 py-1 font-sans text-submeta text-ink-3">
         <Icon name="pencil" size={11} />
         {t("extensions-review.suggested_change")}
@@ -1159,7 +1159,7 @@ export function DiffView({ item, act, busy, local, stateStore, fetch, canFetch, 
     }
     if (allWhitespace) return <p className="px-4 py-4 text-center text-tree-row text-ink-3">{t("extensions-review.whitespace_only")}</p>;
     return (
-      <div className="code-hl overflow-x-auto font-mono text-label" style={{ lineHeight: `${LH}px` }}>
+      <div className="code-hl overflow-x-auto font-mono text-label" style={{ lineHeight: `calc(${LH}px * var(--text-scale, 1))` }}>
         <div className={cx(split ? "min-w-full" : "min-w-max")}>
           {raw.map((h, hi) => (
             <Fragment key={hi}>

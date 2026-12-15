@@ -393,7 +393,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
             ) : (
               <p className="break-words">{m.error || t("machines-machinedetail.unreachable")}</p>
             )}
-            <p className="mt-0.5 text-red/80">{[m.last_seen && ago(m.last_seen) && t("machines-machinedetail.last_seen", { when: ago(m.last_seen) }), connectionText(m)].filter(Boolean).join(" · ")}</p>
+            <p className="mt-0.5 text-red">{[m.last_seen && ago(m.last_seen) && t("machines-machinedetail.last_seen", { when: ago(m.last_seen) }), connectionText(m)].filter(Boolean).join(" · ")}</p>
             {(coded || connFailure) && m.error && <p className="mt-1 break-words font-mono text-[11px] text-ink-3" data-raw-error>{m.error}</p>}
           </div>
         )}

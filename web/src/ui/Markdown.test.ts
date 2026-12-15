@@ -419,6 +419,9 @@ describe("Markdown table widths and the copy button (audit item 77)", () => {
     expect(rule(/\.prose-j td\[data-fit\]/)).toMatch(/min-width:\s*0;\s*white-space:\s*nowrap/);
     expect(rule(/\.prose-j th(?!,)/)).not.toContain("min-width");
     expect(rule(/\.prose-j \.md-table th:last-child/)).toMatch(/padding-right:\s*2\.25rem/);
+    expect(rule(/\.prose-j \.md-table:has\(\[data-table-share\]\) th:last-child/)).toMatch(/padding-right:\s*4\.25rem/);
+    expect(rule(/\.prose-j/)).toMatch(/min-width:\s*0/);
+    expect(rule(/\.prose-j/)).toMatch(/max-width:\s*100%/);
   });
 
   it("puts the copy button on a cap the header row's color, shown with it", async () => {
@@ -429,9 +432,20 @@ describe("Markdown table widths and the copy button (audit item 77)", () => {
     const cap = /<span data-table-copy="[^"]*" class="([^"]*)"><button[^>]*aria-label="复制表格"/.exec(html);
     expect(cap).not.toBeNull();
     expect(cap![1]).toContain("to-inset");
+    expect(cap![1]).toContain("dark:to-hover");
     expect(cap![1]).toContain("rounded-tr-card");
     expect(cap![1]).toContain("opacity-0");
     expect(cap![1]).toContain("[@media(hover:none)]:opacity-100");
+  });
+
+  it("lets code block bars wrap and grow under large text sizes without clipping buttons", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { createElement } = await import("react");
+    const { Markdown } = await import("./Markdown");
+    const html = renderToStaticMarkup(createElement(Markdown, { text: "```swift\nlet x = 1\n```" }));
+    expect(html).toContain("min-h-8 flex-wrap");
+    expect(html).toContain("min-h-6");
+    expect(html).not.toMatch(/class="[^"]*(?:^|\s)h-8(?:\s|")[^"]*"[^>]*data-code-bar/);
   });
 });
 

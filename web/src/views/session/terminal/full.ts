@@ -249,6 +249,7 @@ export class FullFeed {
       allowProposedApi: true, // the search addon marks its matches with decorations
       macOptionIsMeta: true,
       rightClickSelectsWord: false, // xterm's default on a Mac: a right click would select a word of herdr's screen under herdr's own menu
+      minimumContrastRatio: 4.5,
       theme: palette,
       linkHandler: { activate: (e, uri) => this.openWebLink(e, uri) }, // OSC 8 links
     });
