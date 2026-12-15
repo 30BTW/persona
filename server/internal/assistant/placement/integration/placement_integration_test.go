@@ -30,12 +30,15 @@ import (
 const testGiB = int64(1) << 30
 
 type intTestHub struct {
-	mu        sync.Mutex
-	devices   []assistant.Device
-	sessions  map[string][]proto.Session
-	launchers map[string][]proto.Launcher
-	starts    chan string
-	lastStart json.RawMessage
+	mu           sync.Mutex
+	devices      []assistant.Device
+	sessions     map[string][]proto.Session
+	launchers    map[string][]proto.Launcher
+	starts       chan string
+	lastStart    json.RawMessage
+	statHook     func(context.Context, json.RawMessage) (json.RawMessage, error)
+	statCalls    int
+	statDuration time.Duration
 }
 
 func newIntTestHub() *intTestHub {
@@ -68,7 +71,7 @@ func (*intTestHub) Hello(context.Context) (assistant.Hello, error) {
 	return assistant.Hello{Owner: "owner", Locale: "en", Assistant: assistant.Placement{MachineID: "hub-box"}}, nil
 }
 
-func (h *intTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
+func (h *intTestHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	switch call.Method {
@@ -94,6 +97,13 @@ func (h *intTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) (j
 		h.starts <- call.Device
 		return json.RawMessage(`{"session_id":"worker-1","ok":true}`), nil
 	case "fs.stat":
+		h.statCalls++
+		if h.statHook != nil {
+			started := time.Now()
+			out, err := h.statHook(ctx, call.Params)
+			h.statDuration = time.Since(started)
+			return out, err
+		}
 		var req struct {
 			Paths []string `json:"paths"`
 		}
