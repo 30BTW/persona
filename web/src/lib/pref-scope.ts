@@ -73,7 +73,7 @@ export interface PrefScopeDriftResponse {
 export interface PrefScopeConfig {
   enabled: boolean;
   policies: Record<PrefScopeKey, PrefScopePolicy>;
-  accountValues: Partial<Record<PrefScopeKey, PrefScopeValue>>;
+  accountValues: Partial<Record<PrefScopeKey, PrefScopeValue | null>>;
 }
 
 export type PrefScopeDeviceSnapshot = Record<PrefScopeKey, PrefScopeValue>;
@@ -130,9 +130,12 @@ export function readPrefScopeConfig(manager: string): PrefScopeConfig {
     if (isRecord(parsed.policies)) {
       for (const key of PREF_SCOPE_KEYS) if (isPrefScopePolicy(parsed.policies[key])) policies[key] = parsed.policies[key];
     }
-    const accountValues: Partial<Record<PrefScopeKey, PrefScopeValue>> = {};
+    const accountValues: Partial<Record<PrefScopeKey, PrefScopeValue | null>> = {};
     if (isRecord(parsed.accountValues)) {
-      for (const key of PREF_SCOPE_KEYS) if (isAllowedPrefScopeValue(key, parsed.accountValues[key])) accountValues[key] = parsed.accountValues[key];
+      for (const key of PREF_SCOPE_KEYS) {
+        const value = parsed.accountValues[key];
+        if (value === null || isAllowedPrefScopeValue(key, value)) accountValues[key] = value;
+      }
     }
     return { enabled: parsed.enabled === true, policies, accountValues };
   } catch {
@@ -162,9 +165,11 @@ export function buildPrefScopeRequest(
   accountLanguage?: string,
 ): PrefScopeRequest {
   const preferences: PrefScopePreference[] = PREF_SCOPE_KEYS.map((key) => {
-    const seededAccount =
-      config.accountValues[key] ??
-      (key === "device.language" && accountLanguage && isAllowedPrefScopeValue(key, accountLanguage) ? accountLanguage : undefined);
+    const accountOverride = config.accountValues[key];
+    const seededAccount = accountOverride === null
+      ? undefined
+      : accountOverride ??
+        (key === "device.language" && accountLanguage && isAllowedPrefScopeValue(key, accountLanguage) ? accountLanguage : undefined);
     const entry: PrefScopePreference = {
       key,
       policy: config.policies[key],

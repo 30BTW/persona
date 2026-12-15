@@ -131,8 +131,8 @@ export function PreferenceScopeControls({ manager: managerProp, readOnly = false
     };
   }, [activeManager, managerProp, owner]);
 
-  const readAccountLanguageOnce = useCallback(async (request: ReturnType<typeof makeScope>): Promise<string | undefined> => {
-    if (accountLangLoadedRef.current) return accountLanguageRef.current;
+  const readAccountLanguageOnce = useCallback(async (request: ReturnType<typeof makeScope>, refresh = false): Promise<string | undefined> => {
+    if (!refresh && accountLangLoadedRef.current) return accountLanguageRef.current;
     try {
       const res = await api<unknown>(ACCOUNT_LANGUAGE_PATH, {
         signal: request.signal, token: request.token, tokenOwner: request.tokenOwner,
@@ -140,22 +140,26 @@ export function PreferenceScopeControls({ manager: managerProp, readOnly = false
       });
       if (!request.isAuthContextCurrent()) return undefined;
       accountLangLoadedRef.current = true;
-      if (res && typeof res === "object" && "configured" in res && (res as { configured?: unknown }).configured === true
-        && "locale" in res && isAllowedPrefScopeValue("device.language", (res as { locale?: unknown }).locale)) {
-        const locale = (res as { locale: PrefScopeValue }).locale;
-        accountLanguageRef.current = locale;
-        setAccountLanguage(locale);
-        return locale;
-      }
+      const locale = res && typeof res === "object" && "configured" in res && (res as { configured?: unknown }).configured === true
+        && "locale" in res && isAllowedPrefScopeValue("device.language", (res as { locale?: unknown }).locale)
+        ? (res as { locale: PrefScopeValue }).locale
+        : undefined;
+      accountLanguageRef.current = locale;
+      setAccountLanguage(locale);
+      return locale;
     } catch (cause) {
-      if (cause instanceof ApiError && (cause.status === 404 || cause.status === 403)) accountLangLoadedRef.current = true;
-      else throw cause;
+      if (!request.isAuthContextCurrent()) return undefined;
+      if (cause instanceof ApiError && (cause.status === 404 || cause.status === 403)) {
+        accountLangLoadedRef.current = true;
+        accountLanguageRef.current = undefined;
+        setAccountLanguage(undefined);
+      } else throw cause;
     }
     return accountLanguageRef.current;
   }, []);
 
-  const runEvaluation = useCallback(async (nextConfig: PrefScopeConfig, request: ReturnType<typeof makeScope>) => {
-    const seededLang = await readAccountLanguageOnce(request);
+  const runEvaluation = useCallback(async (nextConfig: PrefScopeConfig, request: ReturnType<typeof makeScope>, refreshAccountLanguage = false) => {
+    const seededLang = await readAccountLanguageOnce(request, refreshAccountLanguage);
     if (!request.isAuthContextCurrent()) return null;
     const evaluatedKey = deviceKeyRef.current;
     const body = buildPrefScopeRequest(nextConfig, deviceSnapshotRef.current, seededLang);
@@ -239,7 +243,7 @@ export function PreferenceScopeControls({ manager: managerProp, readOnly = false
     };
   }, [activeManager, owner, probe]);
 
-  const applyConfig = useCallback(async (nextConfig: PrefScopeConfig) => {
+  const applyConfig = useCallback(async (nextConfig: PrefScopeConfig, refreshAccountLanguage = false) => {
     if (busyRef.current || readOnly || writeForbidden) return;
     const previous = config;
     if (!nextConfig.enabled) {
@@ -263,7 +267,7 @@ export function PreferenceScopeControls({ manager: managerProp, readOnly = false
     setBusy(true);
     setConfig(nextConfig);
     try {
-      const result = await runEvaluation(nextConfig, request);
+      const result = await runEvaluation(nextConfig, request, refreshAccountLanguage);
       if (!result || !request.isAuthContextCurrent()) return;
       writePrefScopeConfig(activeManager, nextConfig);
       setConfig(nextConfig);
@@ -356,13 +360,16 @@ export function PreferenceScopeControls({ manager: managerProp, readOnly = false
   };
   const changeAccountValue = (key: PrefScopeKey, raw: string) => {
     const nextValues = { ...config.accountValues };
-    if (!raw) delete nextValues[key];
+    if (!raw) nextValues[key] = null;
     else if (isAllowedPrefScopeValue(key, raw)) nextValues[key] = raw;
     else return;
     void applyConfig({ ...config, accountValues: nextValues });
   };
-  const selectedAccountValue = (key: PrefScopeKey): string =>
-    config.accountValues[key] ?? (key === "device.language" && accountLanguage ? accountLanguage : "");
+  const selectedAccountValue = (key: PrefScopeKey): string => {
+    const override = config.accountValues[key];
+    if (override === null) return "";
+    return override ?? (key === "device.language" && accountLanguage ? accountLanguage : "");
+  };
 
   return (
     <CompactRowHints.Provider value={false}>
@@ -457,7 +464,7 @@ export function PreferenceScopeControls({ manager: managerProp, readOnly = false
 
             {!effectiveReadOnly && (
               <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-2.5">
-                <Button tone="quiet" size="sm" icon="retry" busy={busy} disabled={busy} testId="pref-scope-refresh" onClick={() => void applyConfig(config)}>
+                <Button tone="quiet" size="sm" icon="retry" busy={busy} disabled={busy} testId="pref-scope-refresh" onClick={() => void applyConfig(config, true)}>
                   {t("settings-pref-scope.check_again")}
                 </Button>
                 <Button tone="quiet" size="sm" disabled={busy} testId="pref-scope-restore" onClick={() => void applyConfig(defaultPrefScopeConfig())}>

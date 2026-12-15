@@ -141,6 +141,68 @@ describe("PreferenceScopeControls", () => {
     expect(readPrefScopeConfig("assistant-a").enabled).toBe(false);
   });
 
+  it("keeps an explicitly cleared account language unset", async () => {
+    const requests: PrefScopePreference[][] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === ACCOUNT_LANG_URL) return json({ locale: "ja", configured: true });
+      if (url === RESOLVE_URL || url === DRIFT_URL) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { preferences: PrefScopePreference[] };
+        if (url === RESOLVE_URL && body.preferences.length > 0) requests.push(body.preferences);
+        return json({ items: url === RESOLVE_URL ? body.preferences.map(resolveSnapshot) : driftSnapshot(body.preferences) });
+      }
+      return json({}, 404);
+    }));
+
+    await act(async () => root.render(<PreferenceScopeControls />));
+    await flush();
+    await act(async () => toggleSwitch().click());
+    await flush();
+
+    const accountSelect = host.querySelector('[data-settings-row="pref-scope-device-language"]')!.querySelectorAll<HTMLSelectElement>("select")[1];
+    expect(accountSelect.value).toBe("ja");
+    await act(async () => { accountSelect.value = ""; accountSelect.dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+
+    expect(accountSelect.value).toBe("");
+    expect(requests.at(-1)?.find((p) => p.key === "device.language")).not.toHaveProperty("account_value");
+    expect(readPrefScopeConfig("assistant-a").accountValues["device.language"]).toBeNull();
+  });
+
+  it("refreshes the account language on Check again", async () => {
+    let locale = "en";
+    let reads = 0;
+    const requests: PrefScopePreference[][] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === ACCOUNT_LANG_URL) {
+        reads += 1;
+        return json({ locale, configured: true });
+      }
+      if (url === RESOLVE_URL || url === DRIFT_URL) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { preferences: PrefScopePreference[] };
+        if (url === RESOLVE_URL && body.preferences.length > 0) requests.push(body.preferences);
+        return json({ items: url === RESOLVE_URL ? body.preferences.map(resolveSnapshot) : driftSnapshot(body.preferences) });
+      }
+      return json({}, 404);
+    }));
+
+    await act(async () => root.render(<PreferenceScopeControls />));
+    await flush();
+    await act(async () => toggleSwitch().click());
+    await flush();
+    expect(reads).toBe(1);
+
+    locale = "ja";
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="pref-scope-refresh"]')!.click());
+    await flush();
+
+    expect(reads).toBe(2);
+    const accountSelect = host.querySelector('[data-settings-row="pref-scope-device-language"]')!.querySelectorAll<HTMLSelectElement>("select")[1];
+    expect(accountSelect.value).toBe("ja");
+    expect(requests.at(-1)?.find((p) => p.key === "device.language")?.account_value).toBe("ja");
+  });
+
   it("quietly hides on 404 and shows honest read-only state on 403", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
     await act(async () => root.render(<PreferenceScopeControls />));

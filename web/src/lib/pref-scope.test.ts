@@ -74,4 +74,21 @@ describe("pref-scope wire validation and storage", () => {
       { key: "device.settings_scroll_mode", policy: "device-only", device_value: "on", default_value: "off" },
     ]);
   });
+
+  it("preserves an explicitly cleared account language without seeding it again", () => {
+    const config = {
+      ...defaultPrefScopeConfig(),
+      enabled: true,
+      accountValues: { "device.language": null },
+    };
+    writePrefScopeConfig("a", config);
+    expect(readPrefScopeConfig("a")).toEqual(config);
+
+    const deviceValues = { "device.theme": "light", "device.language": "en", "device.text_size": "large", "device.settings_scroll_mode": "on" } as const;
+    const cleared = buildPrefScopeRequest(config, deviceValues, "ja");
+    expect(cleared.preferences.find((p) => p.key === "device.language")).not.toHaveProperty("account_value");
+
+    const untouched = buildPrefScopeRequest(defaultPrefScopeConfig(), deviceValues, "ja");
+    expect(untouched.preferences.find((p) => p.key === "device.language")?.account_value).toBe("ja");
+  });
 });
