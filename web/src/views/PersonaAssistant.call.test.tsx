@@ -28,7 +28,7 @@ vi.mock("../core/ChatSlots", async (load) => ({
   useComposerAction: (page: StarterPageProps, from: string) => {
     seen.page = page;
     seen.from = from;
-    const action: ComposerAction = { icon: "call", name: "Call", label: "Call Persona", primary: true, onClick: () => {}, attributes: { "data-testid": "composer-voice" } };
+    const action: ComposerAction = { placementId: "module/voice/call", icon: "call", name: "Call", label: "Call Persona", primary: true, onClick: () => {}, attributes: { "data-testid": "composer-voice" } };
     return { action, slot: <div data-testid="starter-slot" /> };
   },
 }));

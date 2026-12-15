@@ -22,7 +22,7 @@ const card = { id: "c1", machine_id: "m", session_id: "s", kind: "garden-card" }
 let barTaken = false;
 const chat: ChatSlotComponents = {
   "composer.trailingAction": ({ offer, label }) => {
-    useLayoutEffect(() => offer({ icon: "heart", name: "Water", label: `Water ${label}`, primary: true, onClick: () => {} }), [offer, label]);
+    useLayoutEffect(() => offer({ placementId: "module/garden/water", icon: "heart", name: "Water", label: `Water ${label}`, primary: true, onClick: () => {} }), [offer, label]);
     return <span data-garden-dialog />;
   },
   "chat.tail": ({ sid }) => <span data-garden-tail>{sid}</span>,

@@ -14,6 +14,7 @@ export const COMPOSER_ACTIONS_ENTRY_IDS = [
   "core/composer.reference-session",
   "core/composer.reference-skill",
   "core/composer.permission-mode",
+  "core/composer.follow-up-mode",
 ] as const satisfies readonly WebUIPlacementEntryID[];
 
 export type ComposerActionEntryID = (typeof COMPOSER_ACTIONS_ENTRY_IDS)[number];
@@ -36,6 +37,7 @@ export const COMPOSER_ACTIONS_DEFAULTS: Readonly<Record<ComposerActionEntryID, U
   "core/composer.reference-session": "more",
   "core/composer.reference-skill": "more",
   "core/composer.permission-mode": "pinned",
+  "core/composer.follow-up-mode": "hidden",
 };
 
 export const composerActionsPlacementBinding = {

@@ -21,6 +21,7 @@ import { Button, Dialog, EASE, IconButton, Loading, Menu, toast, useMenu, type M
 import { Icon, type IconName } from "../../ui/icons";
 import { NARROW, useMedia } from "../../ui/media-query";
 import { Markdown } from "../../ui/Markdown";
+import { ChatHeaderContribution } from "../chat/ChatHeaderActions";
 import { ChatView } from "../chat/ChatView";
 import { ReadOnlyChatView } from "../chat/ReadOnlyChatView";
 import { Composer, type Outgoing } from "../chat/Composer";
@@ -212,7 +213,7 @@ function SpaceConversation({ slug, sid, track, readOnly, at, onToggleSidebar }: 
     <SpaceChatActions slug={slug} sid={sid} list={list} readOnly={readOnly} />
   </>;
   if (readOnly) return <ReadOnlyChatView key={sid} mid={mid} sid={sid} landAt={at} onToggleSidebar={onToggleSidebar} headerActions={history} />;
-  return <ChatView key={sid} mid={mid} sid={sid} assistant placeholder={t("spaces.ask_placeholder", { name: track?.title || slug })} landAt={at} onToggleSidebar={onToggleSidebar} headerActions={history} />;
+  return <ChatView key={sid} mid={mid} sid={sid} assistant placeholder={t("spaces.ask_placeholder", { name: track?.title || slug })} landAt={at} onToggleSidebar={onToggleSidebar} headerActions={<ChatHeaderContribution source="space-actions">{history}</ChatHeaderContribution>} />;
 }
 
 function SpaceHome({ track, readOnly, onToggleSidebar }: { track: Track; readOnly: boolean; onToggleSidebar: () => void }) {

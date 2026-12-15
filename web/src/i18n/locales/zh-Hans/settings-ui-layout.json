@@ -274,6 +274,8 @@
   "item_composer_model_desc": "查看与切换当前对话使用的模型。",
   "item_composer_permission_mode": "权限模式",
   "item_composer_permission_mode_desc": "在输入框工具栏左侧显示权限模式选择器。",
+  "item_composer_follow_up_mode": "追发消息",
+  "item_composer_follow_up_mode_desc": "回复过程中，可选择让下一条消息排队或立即发送。",
   "item_composer_plan_mode": "计划模式",
   "item_composer_plan_mode_desc": "先制定并确认执行方案再开始改动。",
   "item_composer_send": "发送 / 停止",

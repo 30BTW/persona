@@ -67,8 +67,8 @@ class WebHostTests(unittest.TestCase):
 
     def test_real_public_header_and_final_menu(self):
         source = (ROOT / HOST).read_text(encoding="utf-8")
-        for marker in ('headerSlot(Boolean(topCenter), "start")}>', '<EyebrowStack eyebrow={chrome?.eyebrow}>',
-                       ANCHOR, '{chrome?.openPage}', '</header>'):
+        for marker in ('headerSlot(Boolean(topCenter), "start")}>', '<EyebrowStack eyebrow={paneEyebrow}>',
+                       ANCHOR, '{fixed.controls.has("panel-open-page") && chrome?.openPage}', '</header>'):
             with self.subTest(marker=marker):
                 self.assertEqual(source.count(marker), 1)
                 self.check({HOST: source}, {HOST: source.replace(marker, '<button id="extra" />' + marker)
@@ -80,6 +80,30 @@ class WebHostTests(unittest.TestCase):
         for edit in (source.replace('items={items}', 'items={items.concat([' + row + '])}'),
                      source.replace('const showMore =', 'items.push(' + row + '); const showMore =')):
             self.check({HOST: source}, {HOST: edit}, 'new-row')
+
+    def test_web_chat_builders_reject_new_actions_and_ignore_copy_edits(self):
+        for path, marker in [
+            ("web/src/views/assistant/AssistantChat.tsx", "const items: MenuItem[] = ["),
+            ("web/src/views/agent-menu-layout.ts", "const places = ["),
+            ("web/src/views/agent-menu-layout.ts", "const top = ["),
+            (CHAT + "SessionReviewMenuItem.tsx", "const items: ReviewItem[] = ["),
+            (CHAT + "TimelineHighlightsMenuItem.tsx", "const items: HighlightsItem[] = ["),
+            (CHAT + "ComposerPanel.tsx", 'const actions: Extract<Entry, { kind: "action" }>[] = ['),
+        ]:
+            with self.subTest(path=path, marker=marker):
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertEqual(source.count(marker), 1)
+                added = source.replace(marker, marker + '{ key: "future-tool", label: "Old", onSelect: go },')
+                self.check({HOST: header(), path: source}, {path: added}, "future-tool")
+                self.check({HOST: header(), path: added}, {path: added.replace('label: "Old"', 'label: "New"')})
+
+    def test_real_composer_toolbar_rejects_an_extra_control(self):
+        path = CHAT + "Composer.tsx"
+        source = (ROOT / path).read_text(encoding="utf-8")
+        marker = "{composerPlacements.leadingPermission && leading}"
+        self.assertEqual(source.count(marker), 1)
+        added = source.replace(marker, marker + '<button id="future-tool" />')
+        self.check({HOST: header(), path: source}, {path: added}, "future-tool")
 
     def test_real_header_copy_identifiers_and_local_controls(self):
         source = (ROOT / HOST).read_text(encoding="utf-8")
@@ -118,6 +142,7 @@ class WebHostTests(unittest.TestCase):
         guard.snapshot(read, self.parse)
         self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
                          WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
+                         WEB["builders"]["arrays"].keys() |
                          (WEB["container"]["shellHeaders"].keys() - set(WEB["builders"]["callers"])))
 
     def test_fragments_conditions_and_duplicate_mounts(self):

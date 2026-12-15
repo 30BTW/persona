@@ -119,6 +119,7 @@ export interface ChatPageProps {
 /** What a module offers at the composer's trailing end (`composer.trailingAction`): drawn by the composer in its own
  *  style (a tool button; with an empty box and nothing to stop, a `primary` one takes the Send button's place, round). */
 export interface ComposerAction {
+  placementId: `module/${string}/${string}`;
   icon: IconName;
   /** Its accessible name. */
   name: string;

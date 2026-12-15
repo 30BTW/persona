@@ -4,6 +4,7 @@ import { agentRowMenuPlacementBinding } from "../views/agents/agent-row-menu-pla
 import { agentsDirectoryPlacementBinding } from "../views/agents/agents-directory-placements";
 import { agentsHistoryPlacementBinding } from "../views/agents/agents-history-placements";
 import { schedulesAutomationToolbarPlacementBinding } from "../views/assistant/schedules-automation-placements";
+import { attachmentsMenuPlacementBinding, composerTrailingPlacementBinding, headerActionsPlacementBinding, headerOverflowPlacementBinding } from "../views/chat/fixed-chat-placements";
 import { composerActionsPlacementBinding } from "../views/chat/composer-actions-placements";
 import { composerStatusBarPlacementBinding } from "../views/chat/composer-status-bar-placements";
 import { conversationChromePlacementBinding } from "../views/chat/conversation-chrome-placements";
@@ -240,6 +241,10 @@ describe("Web placement composition root", () => {
       conversationChromePlacementBinding,
       conversationTaskTrayPlacementBinding,
       composerStatusBarPlacementBinding,
+      headerActionsPlacementBinding,
+      headerOverflowPlacementBinding,
+      attachmentsMenuPlacementBinding,
+      composerTrailingPlacementBinding,
       messageProcessBlocksPlacementBinding,
     ]) {
       const region = regions.find((r) => r.id === binding.region);

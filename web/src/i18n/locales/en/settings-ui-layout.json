@@ -277,6 +277,8 @@
   "item_composer_model_desc": "View and switch the active model.",
   "item_composer_permission_mode": "Permission Mode",
   "item_composer_permission_mode_desc": "Show the permission mode picker on the composer bar.",
+  "item_composer_follow_up_mode": "Follow-up messages",
+  "item_composer_follow_up_mode_desc": "While a reply is in progress, choose whether to queue the next message or send it immediately.",
   "item_composer_plan_mode": "Plan Mode",
   "item_composer_plan_mode_desc": "Draft and review a plan before making edits.",
   "item_composer_send": "Send / Stop",

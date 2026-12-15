@@ -91,7 +91,7 @@ const noItems = () => [];
 /** Tells the composer the entry's button (the same on both pages). */
 function useOffer(e: VoiceOffer | undefined, offer: (action: ComposerAction | undefined) => void) {
   useLayoutEffect(() => {
-    offer(e && { icon: e.mode === "start" ? "call" : "voice", name: t("voice.call"), label: e.label, primary: e.mode === "start", onClick: e.onClick, attributes: { "data-testid": "composer-voice", "data-voice-mode": e.mode } });
+    offer(e && { placementId: "module/voice/call", icon: e.mode === "start" ? "call" : "voice", name: t("voice.call"), label: e.label, primary: e.mode === "start", onClick: e.onClick, attributes: { "data-testid": "composer-voice", "data-voice-mode": e.mode } });
   }, [e, offer]);
   useLayoutEffect(() => () => offer(undefined), [offer]);
 }

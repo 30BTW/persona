@@ -403,7 +403,7 @@ describe("the round button (#5324)", () => {
 
   it("places Voice before Stop and Queue when the agent is working", () => {
     localStorage.setItem(`draft:${KEY}`, "and also this");
-    render({ working: true, deliveryMode: "queue", onStop: () => {}, action: { icon: "voice", name: "Voice", label: "voice", primary: true, onClick: () => {}, attributes: { "data-testid": "composer-voice" } } });
+    render({ working: true, deliveryMode: "queue", onStop: () => {}, action: { placementId: "module/voice/call", icon: "voice", name: "Voice", label: "voice", primary: true, onClick: () => {}, attributes: { "data-testid": "composer-voice" } } });
     expect(send()!.getAttribute("aria-label")).toBe(t("chat-composer.queue"));
     expect(send()!.title).toBe(t("chat-composer.queue_hint"));
     expect(stops()).toHaveLength(1);

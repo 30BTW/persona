@@ -40,9 +40,9 @@ it("keeps a panel's own Delete separate from deleting the Agent chat", () => {
 
 it("lays a Persona conversation's menu out with Share first and the developer items in one submenu, every item once", () => {
   // the order the chat builds them in (ChatView `own`, AssistantChat useAssistantMenu)
-  const built = ["profile", "kb", "main", "archive", "compact", "copyinfo", "stop", "search", "export", "info", "rename", "sid", "cwd", "resume", "extension-thing", "share"];
+  const built = ["profile", "kb", "main", "archive", "compact", "copyinfo", "stop", "search", "export", "info", "rename", "sid", "cwd", "resume", "conversation-project", "extension-thing", "share"];
   const items = groupAssistantMenu(built.map(action));
-  expect(keys(items)).toEqual(["share", "kb", "profile", "search", "extension-thing", "main", "rename", "export", "stop", "developer", "archive"]);
+  expect(keys(items)).toEqual(["share", "kb", "profile", "search", "conversation-project", "main", "rename", "export", "stop", "developer", "archive"]);
   expect(items.filter((item) => item.divider).map((item) => item.key)).toEqual(["rename", "developer", "archive"]);
   const developer = items.find((item) => item.key === "developer")!.children as MenuItem[];
   expect(keys(developer)).toEqual(["info", "compact", "cwd", "copyinfo", "sid", "resume"]);
@@ -110,4 +110,15 @@ it("keeps pinned sidebar controls outside the trial submenus and preserves the f
   expect(keys(items)).toEqual(["clear", "context", "developer", "end"]);
   expect(rows(items[1].children as MenuItem[])).toEqual(["compact", "prior"]);
   expect(rows(items[2].children as MenuItem[])).toEqual(["copy"]);
+});
+
+it("rejects unregistered fixed actions in each menu while keeping data-driven children", () => {
+  const unknown = [action("new-tool"), action("node-copy-new"), action("core/conversation.future")];
+  expect(groupAgentMenu(unknown, unknown)).toEqual([]);
+  expect(listAgentMenu(unknown, unknown)).toEqual([]);
+  expect(groupAssistantMenu(unknown)).toEqual([]);
+  const picker = { ...action("session-review-with"), children: [action("runtime-reviewer")] };
+  const menu = listAgentMenu([picker, ...unknown]);
+  expect(rows(menu)).toEqual([picker.key]);
+  expect(menu.find((item) => item.key === picker.key)?.children).toEqual(picker.children);
 });

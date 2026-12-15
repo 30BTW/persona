@@ -5,12 +5,13 @@ import { closeAgentAction } from "../lib/close-agent-menu";
 import type { Session } from "../lib/types";
 import type { ArchiveCloseActions, NoticeTone } from "./AgentMenus";
 import type { MenuItem } from "../ui/menu-model";
-import { CONVERSATION_TASKS } from "./chat/conversation-header-placements";
+import { isPanelMenuItem } from "./chat/fixed-chat-placements";
+import { CONVERSATION_TASKS, isHeaderPlacementID } from "./chat/conversation-header-placements";
 
 // DESIGN_SYSTEM §3.4: an Agent's menu is one inventory in sections (#13396; the user's 2026-12-11 "sectioned, every
 // item listed, in a tidy order"). The frequent actions come first; then this conversation (Share… first, #26515), what
-// it opens, the terminal, organizing it, the developer's copies; the ways out last, Close… at the very end. An item the
-// inventory does not know joins what the conversation opens, so every item offered is drawn once.
+// it opens, the terminal, organizing it, the developer's copies; the ways out last, Close… at the very end. Only named
+// menu entries and projected toolbar actions can join these sections.
 const AGENT_PRIMARY = ["open-tab", "back-to-chat", "stop", "seen", "rename", "pin"];
 const AGENT_SECTIONS: { heading: string; keys: string[] }[] = [
   { heading: "agentmenus.section_conversation", keys: ["share", "search", "side-chat", "export", "clear", "important-turns", "session-review", "session-review-with", "review-shares"] },
@@ -19,6 +20,11 @@ const AGENT_SECTIONS: { heading: string; keys: string[] }[] = [
   { heading: "agentmenus.section_organize", keys: ["todo-detail", "relink-todo", "link-todo", "unlink-todo", "move-to-direction", "persona", "space", "mute", "mark-read"] },
   { heading: "agentmenus.developer", keys: ["info", "sid", "cwd", "resume"] },
 ];
+const NODE_KEYS = new Set([
+  "node-fold", "node-new-agent", "node-shell", "node-refresh", "node-rename", "node-close-pane", "node-worktree",
+  "node-split", "node-agent", "node-git", "node-copy-path", "node-copy-session", "node-copy-id", "node-copy-branch",
+  "node-copy-machine", "node-close-tab", "git", "delete",
+]);
 const AGENT_END = ["archive", "restore", "delete", "close"];
 
 interface AgentSections {
@@ -39,9 +45,9 @@ function agentSections(items: MenuItem[], paneItems: MenuItem[]): AgentSections 
   const primary = take(AGENT_PRIMARY);
   const end = take(AGENT_END);
   const [conversation, view, terminal, organize, developer] = AGENT_SECTIONS.map((section) => ({ heading: section.heading, items: take(section.keys) }));
-  view.items.push(...remaining.values());
+  view.items.push(...take([...remaining.keys()].filter(isHeaderPlacementID)));
   // Node actions own their keys and their groups. Their copies join the chat's; the rest are the terminal pane's.
-  const pane = paneItems.map((item) => ({ ...item, key: `pane:${item.key}` }));
+  const pane = paneItems.filter(({ key }) => NODE_KEYS.has(key)).map((item) => ({ ...item, key: `pane:${item.key}` }));
   const nodeCopies = pane.filter((item) => item.key.startsWith("pane:node-copy-")).map((item) => ({ ...item, divider: false }));
   const nodeActions = pane.filter((item) => !item.key.startsWith("pane:node-copy-"));
   terminal.items.push(...nodeActions.map((item, index) => ({ ...item, divider: index === 0 ? terminal.items.length > 0 : item.divider })));
@@ -74,7 +80,7 @@ export function groupAgentMenu(items: MenuItem[], paneItems: MenuItem[] = []): M
  *  the ways out last, the panel's Remove task… among them before Close…. */
 export function listAgentMenu(items: MenuItem[], panelItems: MenuItem[] = []): MenuItem[] {
   const { primary, sections, end } = agentSections(items, []);
-  const panel = panelItems.map((item) => ({ ...item, key: `panel:${item.key}`, divider: false }));
+  const panel = panelItems.filter(isPanelMenuItem).map((item) => ({ ...item, key: `panel:${item.key}`, divider: false }));
   const opens = panel.filter((item) => !item.danger);
   const removes = panel.filter((item) => item.danger);
   const close = end.filter((item) => item.key === "close");
@@ -174,12 +180,17 @@ export interface AssistantMenuLayoutOptions {
   priorMainsLoading?: boolean;
 }
 
+const ASSISTANT_PLACES = new Set([
+  "mark-read", "space-agents", "conversation-project", "review-shares", "resume-terminal", "takeover",
+  "takeover-continue", "terminal", "session-review", "session-review-with", "compare", "pin", "mute",
+]);
+
 // A Persona conversation's ⋯ (#26515, after the owner's 2026-12-02 "grouped, the same items in the same order" as the
 // phone): Share… first; the conversation's places (Knowledge, Details, Background activity; the web's own panes and
 // pages; Back to Main Chat last); its context (Ask on the side, Clear, New Main Chat…); the conversation itself
 // (Rename…, Export, Interrupt); then one **Developer** submenu with what only someone looking under the hood needs
 // (Session Info, Compact, Copy Folder Path, Copy Info, Copy Session ID, the resume command); Archive and any other way
-// out last. Every item offered is drawn once: one this list does not know closes the places.
+// out last. Preserve the order of the trailing places and projected toolbar overflow.
 export function groupAssistantMenu(items: MenuItem[], options?: AssistantMenuLayoutOptions): MenuItem[] {
   const remaining = new Map(items.map((item) => [item.key, item]));
   const take = (...keys: string[]) => keys.flatMap((key) => {
@@ -208,7 +219,7 @@ export function groupAssistantMenu(items: MenuItem[], options?: AssistantMenuLay
     ...share,
     ...take("kb", "profile", "background-activity", "search", "important-turns", CONVERSATION_TASKS, "sides",
       "files", "git", "review", "preview", "todo-detail", "relink-todo", "unlink-todo", "link-todo", "move-to-direction", "attach", "feishu"),
-    ...remaining.values(),
+    ...take(...[...remaining.keys()].filter((key) => isHeaderPlacementID(key) || ASSISTANT_PLACES.has(key))),
     ...back,
   ];
   const developerItem = developerMenuItem(developer);

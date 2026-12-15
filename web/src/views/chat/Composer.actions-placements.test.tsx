@@ -647,6 +647,30 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
     expect(openGit).toHaveBeenCalledWith(expect.objectContaining({ kind: "git", cwd: "/repo" }));
   });
 
+  it.each(["hidden", "more", "pinned"] as const)("projects the busy-turn switch exactly once when enabled (%s)", async (visibility) => {
+    const id = uIPlacementID("core/composer.follow-up-mode");
+    installMockHub({ getPublic: () => makePublicSnapshot({ overrides: [{
+      scope: uIPlacementScope("web:regular"), region_id: COMPOSER_ACTIONS_REGION, entries: [{ id, visibility }],
+    }] }) });
+    await connectHub(true);
+    const onToggle = vi.fn();
+    await act(async () => root.render(
+      <Composer draftKey="m1/s1" placeholder="Message…" onSend={async () => true} working deliveryMode="queue"
+        followUpMode={{ steer: false, onToggle }} />,
+    ));
+    await flush();
+    const selector = `[data-ui-placement="${id}"]`;
+    expect(host.querySelectorAll(selector)).toHaveLength(visibility === "pinned" ? 1 : 0);
+    act(() => host.querySelector<HTMLButtonElement>("[data-composer-plus]")!.click());
+    await flush();
+    expect(host.querySelectorAll(selector)).toHaveLength(visibility === "hidden" ? 0 : 1);
+    expect(host.querySelectorAll(`[data-composer-overflow] ${selector}`)).toHaveLength(visibility === "more" ? 1 : 0);
+    if (visibility === "more") {
+      act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
+      expect(onToggle).toHaveBeenCalledOnce();
+    }
+  });
+
   it("opens the model picker through + when every other action is hidden", async () => {
     installMockHub({ getPublic: () => makePublicSnapshot({ overrides: [{
       scope: uIPlacementScope("web:regular"), region_id: COMPOSER_ACTIONS_REGION,

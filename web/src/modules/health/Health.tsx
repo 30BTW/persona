@@ -20,6 +20,7 @@ import { HEALTH_TRACK, loadTracks, useTrack } from "../../lib/tracks";
 import type { Session } from "../../lib/types";
 import { Button, Dialog, EASE, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { ChatHeaderContribution } from "../../views/chat/ChatHeaderActions";
 import { ChatView } from "../../views/chat/ChatView";
 import { Composer, type Outgoing } from "../../views/chat/Composer";
 import { AssistantModelPill } from "../../views/chat/ModelPill";
@@ -167,7 +168,7 @@ function HealthConversation({ sid, at, onToggleSidebar }: { sid: string; at?: st
     );
   }
   if (!mid) return <div className="flex h-full items-center justify-center"><Loading /></div>;
-  return <ChatView key={sid} mid={mid} sid={sid} assistant placeholder={t("health.ask_placeholder")} onToggleSidebar={onToggleSidebar} headerActions={<HealthChatActions sid={sid} list={list} />} landAt={at} />;
+  return <ChatView key={sid} mid={mid} sid={sid} assistant placeholder={t("health.ask_placeholder")} onToggleSidebar={onToggleSidebar} headerActions={<ChatHeaderContribution source="module-actions"><HealthChatActions sid={sid} list={list} /></ChatHeaderContribution>} landAt={at} />;
 }
 
 function HealthHome({ onToggleSidebar, draftKey }: { onToggleSidebar: () => void; draftKey: string }) {

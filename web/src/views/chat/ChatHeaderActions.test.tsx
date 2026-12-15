@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { IconButton, Menu, useMenu } from "../../ui/atoms";
 import { uIPlacementEntryVariantID, uIPlacementID, uIPlacementRegionID, uIPlacementScope } from "../../lib/ui-placements-wire";
+import { fixedChatKeys } from "./fixed-chat-placements";
 import { ChatHeaderActions } from "./ChatHeaderActions";
 import {
   CONVERSATION_FILES,
@@ -203,4 +204,28 @@ it("renders icon-label variants for the 6 high-frequency header actions, falls b
   await act(async () => root.render(<ChatHeaderActions actions={fallback.toolbar} />));
   expect(host.querySelector("[data-header-action-label]")).toBeNull();
   expect(host.querySelector("[data-ui-variant]")).toBeNull();
+});
+
+it("rejects unregistered offers before projection and at the toolbar", () => {
+  const id = "core/conversation.future" as PlacementID;
+  const onSelect = vi.fn();
+  const result = resolveConversationHeaderPlacements(860, [{ id, onSelect }]);
+  expect(result.toolbar).toEqual([]);
+  expect(result.overflow).toEqual([]);
+  act(() => root.render(<ChatHeaderActions action={{ key: id, label: "Future", icon: "more", onSelect }} />));
+  expect(host.querySelector("button")).toBeNull();
+});
+
+it("keeps a fixed registration without a shipped position hidden until explicitly adopted on Web", () => {
+  const binding = {
+    region: "core/conversation.header-actions",
+    entries: { "core/conversation.team": { key: "team", defaultVisibility: "hidden" } },
+  } as const;
+  expect(fixedChatKeys([], binding).size).toBe(0);
+  const sheet = (host: "web" | "ios") => [{
+    scope: uIPlacementScope("web:compact"), region_id: uIPlacementRegionID(binding.region),
+    entries: [{ id: uIPlacementID("core/conversation.team"), visibility: "pinned" as const, binding: { hosts: [host] } }],
+  }];
+  expect(fixedChatKeys(sheet("ios"), binding).size).toBe(0);
+  expect(fixedChatKeys(sheet("web"), binding)).toEqual(new Set(["team"]));
 });

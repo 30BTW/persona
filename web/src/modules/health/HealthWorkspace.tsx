@@ -15,6 +15,7 @@ import { Button, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../..
 import { Icon } from "../../ui/icons";
 import { useEscapeClose, useModalFocus } from "../../ui/overlay";
 import { conversationTitle, newestFirst } from "../../views/assistant/conversations";
+import { ChatHeaderContribution } from "../../views/chat/ChatHeaderActions";
 import { ChatView } from "../../views/chat/ChatView";
 import { EXPAND_COMPOSER_EVENT, type ExpandComposerEventDetail } from "../../views/chat/CollapsibleComposer";
 import { Composer, type Outgoing } from "../../views/chat/Composer";
@@ -313,7 +314,7 @@ export function HealthWorkspace({ sid, fresh, at, onToggleSidebar, starterDraftK
           <HealthSummary intake={intake} items={items} strength={enhanced ? strengthSummary : null} open={dashboardOpen} onOpen={() => setDashboardOpen(true)} />
           <div className="health-chat-content">
             {showChat ? (
-              <ChatView key={JSON.stringify([mid, sid])} mid={mid} sid={sid} assistant placeholder={t("health.ask_placeholder")} onToggleSidebar={onToggleSidebar} headerActions={actions} landAt={at} />
+              <ChatView key={JSON.stringify([mid, sid])} mid={mid} sid={sid} assistant placeholder={t("health.ask_placeholder")} onToggleSidebar={onToggleSidebar} headerActions={<ChatHeaderContribution source="module-actions">{actions}</ChatHeaderContribution>} landAt={at} />
             ) : (
               <div className="flex h-full flex-col" key={scope}>
                 <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">

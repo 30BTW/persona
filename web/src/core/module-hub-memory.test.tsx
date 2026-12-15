@@ -175,7 +175,7 @@ async function reload(): Promise<BootedPage> {
   const voiceChat: ChatSlotComponents = {
     "composer.trailingAction": ({ offer, label }) => {
       useLayoutEffect(() => {
-        offer({ icon: "heart", name: "Voice", label: `Voice ${label}`, primary: true, onClick: () => {} });
+        offer({ placementId: "module/voice/call", icon: "heart", name: "Voice", label: `Voice ${label}`, primary: true, onClick: () => {} });
         return () => offer(undefined);
       }, [offer, label]);
       return <span data-voice-action />;

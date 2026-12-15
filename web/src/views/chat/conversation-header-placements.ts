@@ -4,6 +4,7 @@ import { bundledConversationTasks } from "../../lib/ui-placements-legacy-compat"
 import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import type { UIPlacementBucket, UIPlacementLayout, UIPlacementRecommendation, UIPlacementVisibility } from "../../lib/ui-placements-wire";
+import { fixedChatKeys, headerActionsPlacementBinding, headerOverflowPlacementBinding } from "./fixed-chat-placements";
 import type { IconName } from "../../ui/icons";
 
 export const CONVERSATION_HEADER_REGION = "core/conversation.header" satisfies WebUIPlacementRegionID;
@@ -248,17 +249,26 @@ export function projectHeaderBucket(bucket: UIPlacementBucket | undefined): Proj
   return { entries, limit: bucket?.limit };
 }
 
+function fixedHeader(sheet: readonly UIPlacementBucket[]) {
+  return {
+    controls: fixedChatKeys(sheet, headerActionsPlacementBinding),
+    menu: fixedChatKeys(sheet, headerOverflowPlacementBinding),
+  };
+}
+
+export const bundledFixedHeader = fixedHeader([]);
+
 export function projectConversationHeaderPlacements(
   layout: UIPlacementLayout,
   recommendation: UIPlacementRecommendation,
   effective?: readonly UIPlacementBucket[],
-): ProjectedConversationHeader {
-  const forFormFactor = (formFactor: UIPlacementFormFactor): ProjectedHeaderFormFactor => {
+) {
+  const forFormFactor = (formFactor: UIPlacementFormFactor) => {
     const scope = webUIPlacementScope(formFactor);
     const sheet = effective
       ? effective.filter((item) => item.scope === scope)
       : projectUIPlacements(layout, recommendation, scope);
-    return projectHeaderBucket(sheet.find((item) => item.region_id === region));
+    return { ...projectHeaderBucket(sheet.find((item) => item.region_id === region)), fixed: fixedHeader(sheet) };
   };
   return { compact: forFormFactor("compact"), regular: forFormFactor("regular") };
 }
@@ -305,6 +315,7 @@ export function resolveConversationHeaderPlacements(
   const formFactor: UIPlacementFormFactor = compact ? "compact" : "regular";
   const offeredById = new Map<PlacementID, ChatHeaderAction>();
   for (const item of offered) {
+    if (!isHeaderPlacementID(item.id)) continue;
     if (compact && item.id === CONVERSATION_CHAT_WIDTH) continue;
     offeredById.set(item.id, toHeaderAction(item));
   }

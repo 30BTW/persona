@@ -5,6 +5,7 @@
 // workflow / subagent / wait / working command). Agent chats keep the full dock bar (#6230, rework after live verification).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { pinFollowUpMode } from "../../test/follow-up-placement";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantInfo, Item, Session } from "../../lib/types";
 import { initI18n, t } from "../../i18n";
@@ -381,6 +382,7 @@ describe("follow-up delivery while a reply is running", () => {
   });
 
   it("hides the composer follow-up toggle when idle or guarded, and syncs PUT /assistant when flipped during a busy turn", async () => {
+    pinFollowUpMode();
     const toggle = () => host.querySelector<HTMLButtonElement>('[data-testid="composer-follow-up-mode"]');
     const puts: Record<string, unknown>[] = [];
     let putResult: () => Response = () => new Response(JSON.stringify({ manager: "assistant", interject_background: true }), { status: 200 });
@@ -441,6 +443,7 @@ describe("follow-up delivery while a reply is running", () => {
   });
 
   it("sends immediately on direct Codex peers and queues on Codex peers with a queue", async () => {
+    pinFollowUpMode();
     setPreference(false);
     captured.session = { ...working, assistant: false, agent: "codex", source_kind: "codex_app_server", capabilities: { send: true } };
     await draw();

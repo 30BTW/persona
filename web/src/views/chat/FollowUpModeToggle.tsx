@@ -20,6 +20,7 @@ export function FollowUpModeToggle({ steer, busy, onToggle }: FollowUpModeToggle
   return (
     <button
       type="button"
+      data-ui-placement="core/composer.follow-up-mode"
       data-testid="composer-follow-up-mode"
       data-follow-up-mode={steer ? "immediate" : "queue"}
       aria-pressed={steer}

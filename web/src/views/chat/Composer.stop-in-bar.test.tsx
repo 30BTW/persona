@@ -74,10 +74,16 @@ describe("Composer Stop and Send", () => {
     expect(send()?.disabled).toBe(true);
   });
 
+  it.each([true, false])("rejects an unknown module action in either position (primary %s)", (primary) => {
+    draw({ working: false, action: { placementId: "module/example/new", icon: "heart", name: "New", label: "New", primary, onClick() {} } });
+    expect(host.querySelector('[data-testid="composer-action"]')).toBeNull();
+    expect(host.querySelector('[data-testid="composer-send"]')).toBeTruthy();
+  });
+
   it.each(["send", "queue"] as const)("puts the secondary action and dictation before Stop and %s", (deliveryMode) => {
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("SpeechRecognition", class {});
-    draw({ deliveryMode, action: { icon: "voice", name: "Voice chat", label: "Voice chat", primary: false, onClick() {} } });
+    draw({ deliveryMode, action: { placementId: "module/voice/call", icon: "voice", name: "Voice chat", label: "Voice chat", primary: false, onClick() {} } });
     type("one more thing");
 
     const action = host.querySelector('[data-testid="composer-action"]');

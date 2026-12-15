@@ -16,6 +16,7 @@ import { executionMachineId } from "../../lib/mesh";
 import { navigate } from "../../lib/router";
 import { hubHas, useStore } from "../../lib/store";
 import type { Item, Session } from "../../lib/types";
+import type { HeaderMenuItem } from "../chat/fixed-chat-placements";
 import { copyText, Spinner, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { assistantContextItems, conversationArchiveItem } from "../ConversationMenu";
@@ -78,12 +79,12 @@ export function useAssistantMenu(session: Session | undefined): { items: MenuIte
   const cwd = session.cwd || assistant?.cwd || "~/.persona/assistant";
   const title = !isMain && session.title && session.title !== "Claude Code" ? session.title : undefined;
   const items: MenuItem[] = [
-    { key: "profile", label: t("assistant-assistantchat.details"), icon: "person", onSelect: () => navigate({ name: "profile" }) },
+    { key: "profile", label: t("assistant-assistantchat.details"), icon: "person", onSelect: () => navigate({ name: "profile" }) } satisfies HeaderMenuItem<"profile">,
     { key: "kb", label: t("assistant-assistantchat.knowledge"), icon: "book", onSelect: () => navigate({ name: "kb" }) },
-    ...(assistant?.main && !isMain ? [{ key: "main", label: t("assistant-assistantchat.back_to_main"), icon: "home" as const, onSelect: () => navigate(conversationPage(assistant.main!, assistant.machine_id, shownManager())) }] : []),
+    ...(assistant?.main && !isMain ? [{ key: "main", label: t("assistant-assistantchat.back_to_main"), icon: "home" as const, onSelect: () => navigate(conversationPage(assistant.main!, assistant.machine_id, shownManager())) } satisfies HeaderMenuItem<"main">] : []),
     ...(!isMain && !isBackgroundSupervisor(assistant, session.session_id) ? [conversationArchiveItem(session)] : []),
     // The knowledge-base project its new tasks go into (#31854); the main chat hands out every kind of work, so it has none.
-    ...(!isMain && !isBackgroundSupervisor(assistant, session.session_id) ? [{ key: "conversation-project", label: t("assistant-conversation-project.menu"), icon: "folder" as const, onSelect: () => setProjectOpen(true) }] : []),
+    ...(!isMain && !isBackgroundSupervisor(assistant, session.session_id) ? [{ key: "conversation-project", label: t("assistant-conversation-project.menu"), icon: "folder" as const, onSelect: () => setProjectOpen(true) } satisfies HeaderMenuItem<"conversation-project">] : []),
     ...assistantContextItems(session, {
       canCompact, canClearMain: isMain && canClear, canNewMain: isMain && canNewMain,
       clearingMain: clearing, onNewMain: () => setNewMain(true),
@@ -93,7 +94,7 @@ export function useAssistantMenu(session: Session | undefined): { items: MenuIte
       label: t("assistant-assistantchat.copy_info"),
       icon: "copy",
       onSelect: () => void copyText(assistantInfoText({ title, isMain, sessionId: session.session_id, machine, machineId: runningMachineId, cwd, launcher, model: shortModel(session.model) || undefined })),
-    },
+    } satisfies HeaderMenuItem<"copyinfo">,
   ];
   const dialogs = (
     <>

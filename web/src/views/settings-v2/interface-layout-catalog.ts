@@ -1265,6 +1265,13 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         management: { labelKey: "settings-ui-layout.link_permissions", route: { category: "safety" } },
       },
       {
+        id: "core/composer.follow-up-mode",
+        titleKey: "settings-ui-layout.item_composer_follow_up_mode",
+        descKey: "settings-ui-layout.item_composer_follow_up_mode_desc",
+        icon: "clock",
+        defaultVisibility: "hidden",
+      },
+      {
         id: "protected/composer.send",
         hostProtected: true,
         protectedReasonKey: "settings-ui-layout.protected_send_reason",

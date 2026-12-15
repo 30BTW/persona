@@ -211,7 +211,7 @@ function ComposerBody({
   planMode,
   onFocusChange,
   blocked,
-  action,
+  action: offeredAction,
   top,
 }: {
   draftKey: string;
@@ -758,6 +758,10 @@ function ComposerBody({
   const quickPrompts = useQuickPrompts(draft.startsWith("/"));
   const activeManager = useShownManager();
   const composerPlacements = useContext(ComposerLayout)!;
+  const followUpControl = followUpMode && !editor && !blocked && !disabled
+    ? <FollowUpModeToggle key="core/composer.follow-up-mode" {...followUpMode} />
+    : null;
+  const action = offeredAction && composerPlacements.trailingActions.has(offeredAction.placementId) ? offeredAction : undefined;
   const privatePlacements = usePrivateUIPlacements();
   const privateGeneration = usePrivateUIPlacementsGeneration();
   const phoneViewport = useMedia(PHONE);
@@ -1353,7 +1357,7 @@ function ComposerBody({
             attach={editor ? undefined : machineId ? "files" : "images"}
             plan={planMode}
             menuPlacements={composerPlacements}
-            overflowControls={composerPlacements.overflow.filter(({ id }) => !isMenuAction(id)).map((entry) => {
+            renderOverflowControl={(entry) => {
               const { id } = entry;
               if (id === "module/voice/dictation") return !compact && !editor && !disabled && !blocked && !loadingDraft && (
                 <OverflowDictationButton key={id} onStart={() => {
@@ -1362,9 +1366,11 @@ function ComposerBody({
                 }} />
               );
               if (isStatusControl(id)) return <StatusControl key={id} entry={entry} />;
-              const control = id === "core/composer.model" ? trailing : leading;
-              return <Fragment key={id}>{control}</Fragment>;
-            })}
+              if (id === "core/composer.follow-up-mode") return followUpControl;
+              if (id === "core/composer.model") return <Fragment key={id}>{trailing}</Fragment>;
+              if (id === "core/composer.permission-mode") return <Fragment key={id}>{leading}</Fragment>;
+              return null;
+            }}
             onPick={(p) => pickPanel(p, null)}
             onClose={closePlus}
           />
@@ -1764,6 +1770,7 @@ function ComposerBody({
                 {toolbar.map((entry) => {
                   const { id } = entry;
                   if (isStatusControl(id)) return <StatusControl key={id} entry={entry} />;
+                  if (id === "core/composer.follow-up-mode") return followUpControl;
                   if (id === "core/composer.permission-mode") return !composerPlacements.leadingPermission && <Fragment key={id}>{leading}</Fragment>;
                   if (id === "core/composer.model") {
                     return (
@@ -1807,7 +1814,6 @@ function ComposerBody({
               </>
             );
           })()}
-          {followUpMode && !editor && !blocked && !disabled && <FollowUpModeToggle {...followUpMode} />}
           {showStop && <StopButton stopping={stopping} onStop={onStop!} />}
           {editor || (showStop && !typed) ? null : roundAction ? (
             // ui-placement-ok: module action occupying the delivery slot

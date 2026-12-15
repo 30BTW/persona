@@ -2,6 +2,7 @@
 // Keyboard sending must not depend on a browser's sometimes-wrong precise-pointer media query (#8249).
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { pinFollowUpMode } from "../../test/follow-up-placement";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPages } from "../../lib/lazy-page";
 import { onModelPicker } from "../../lib/model-switch";
@@ -301,7 +302,14 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     expect(onSendNow).not.toHaveBeenCalled();
   });
 
-  it("renders a quiet follow-up mode toggle only when followUpMode is passed and toggles without stealing focus", async () => {
+  it("keeps a newly offered follow-up control out of the old hub toolbar", () => {
+    mount({ working: true, deliveryMode: "queue", canSteer: true, followUpMode: { steer: false, onToggle: vi.fn() } });
+    expect(host.querySelector('[data-testid="composer-follow-up-mode"]')).toBeNull();
+    expect(sendButton()).toBeTruthy();
+  });
+
+  it("renders an adopted follow-up toggle only when offered and toggles without stealing focus", async () => {
+    pinFollowUpMode();
     const onToggle = vi.fn();
     mount({ working: false, deliveryMode: "send" });
     expect(host.querySelector('[data-testid="composer-follow-up-mode"]')).toBeNull();

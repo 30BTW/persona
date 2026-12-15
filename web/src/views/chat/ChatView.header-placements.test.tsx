@@ -6,6 +6,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatHeaderContribution } from "./ChatHeaderActions";
 import { openAgentMore } from "../../test/agent-menu";
 import { AGENT_ARCHIVES_FEATURE } from "../../lib/agent-archives";
 import { COMPACT_FEATURE, NEW_MAIN_FEATURE } from "../../lib/compaction";
@@ -267,6 +268,59 @@ afterEach(() => {
 });
 
 describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)", () => {
+  it("keeps shipped Assistant places on old and frozen hubs, then applies the fixed slot projection", async () => {
+    applyCompleteSessions([assistantSession], []);
+    const project = t("assistant-conversation-project.menu");
+    const team = t("chat-chatview.team");
+    const render = (actions: React.ComponentProps<typeof Header>["actions"]) => act(() => root.render(
+      <Header session={assistantSession} machineName="Computer" assistant title="Planning" siblings={[]} onInterrupt={() => {}}
+        team={{ open: false, needs: false, onToggle: vi.fn() }} actions={actions} />,
+    ));
+    const supplied = <ChatHeaderContribution source="space-actions"><button>History</button></ChatHeaderContribution>;
+    render(supplied);
+    await flush();
+    expect(toolbarButtonByLabel(team)).toBeTruthy();
+    expect(headerEl().textContent).toContain("History");
+    await openMoreMenu();
+    expect(allMenuLabels().filter((label) => label === project)).toHaveLength(1);
+    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+
+    const snapshot = makeSnapshot();
+    const fixed = (region: string, ...ids: string[]): UIPlacementBucket => ({
+      scope: uIPlacementScope("web:regular"), region_id: uIPlacementRegionID("core/conversation." + region),
+      entries: ids.map((id) => ({ id: uIPlacementID("core/conversation." + id), visibility: "hidden", binding: { hosts: ["web"] } })),
+    });
+    const additions = [fixed("header-actions", "team", "space-actions"), fixed("header-overflow", "project", "assistant-profile")];
+    snapshot.recommendation.baseline.push(...additions);
+    act(() => { managed.value = snapshot; });
+    await openMoreMenu();
+    expect(allMenuLabels()).toContain(project);
+    expect(toolbarButtonByLabel(team)).toBeTruthy();
+
+    act(() => { managed.value = { ...snapshot, effective: additions }; });
+    expect(allMenuLabels()).not.toContain(project);
+    expect(allMenuLabels()).not.toContain(t("assistant-assistantchat.details"));
+    expect(allMenuLabels()).toContain(t("chat-chatview.share"));
+    expect(toolbarButtonByLabel(team)).toBeUndefined();
+    expect(headerEl().textContent).not.toContain("History");
+    render(<button>Unregistered</button>);
+    expect(headerEl().textContent).not.toContain("Unregistered");
+  });
+
+  it("rejects unknown panel commands and preserves the callbacks of projected commands", async () => {
+    const select = vi.fn();
+    const items = ["open-window", "unregistered"].map((key) => ({ key, label: key, onSelect: select }));
+    act(() => root.render(<Header session={agentSession} machineName="Computer" title="Task" siblings={[]} onInterrupt={() => {}}
+      panel={{ kind: "task", items, onClose: vi.fn() }} />));
+    await flush();
+    await openMoreMenu();
+    expect(allMenuLabels()).not.toContain("unregistered");
+    const open = menuRows().find((row) => row.textContent === "open-window");
+    expect(open).toBeTruthy();
+    act(() => open!.click());
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+
   it("copies the bound AGY conversation from the header menu", async () => {
     const uuid = "aaaaaaaa-0000-4000-8000-000000000001";
     const writeText = vi.fn();

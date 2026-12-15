@@ -14,6 +14,12 @@
     {"id": "core/composer.status-quota", "classification": "optional", "owner": "ui_placements", "hosts": ["web"], "region": "core/composer.status-bar", "policy": {"web:compact": "pinned", "web:regular": "pinned"}},
     {"id": "core/composer.status-source", "classification": "optional", "owner": "ui_placements", "hosts": ["web"], "region": "core/composer.status-bar", "policy": {"web:compact": "pinned", "web:regular": "pinned"}},
     {"id": "core/composer.status-workspace", "classification": "optional", "owner": "ui_placements", "hosts": ["web"], "region": "core/composer.status-bar", "policy": {"web:compact": "pinned", "web:regular": "pinned"}},
+    {"id": "core/composer.reference-direction", "classification": "optional", "owner": "ui_placements", "hosts": ["web"], "region": "core/composer.attachments-menu", "policy": {"web:compact": "hidden", "web:regular": "hidden"}},
+    {"id": "core/composer.reference-repository", "classification": "optional", "owner": "ui_placements", "hosts": ["web"], "region": "core/composer.attachments-menu", "policy": {"web:compact": "hidden", "web:regular": "hidden"}},
+    {"id": "core/composer.reference-role", "classification": "optional", "owner": "ui_placements", "hosts": ["web"], "region": "core/composer.attachments-menu", "policy": {"web:compact": "hidden", "web:regular": "hidden"}},
+    {"id": "core/composer.reference-workspace", "classification": "optional", "owner": "ui_placements", "hosts": ["web"], "region": "core/composer.attachments-menu", "policy": {"web:compact": "hidden", "web:regular": "hidden"}},
+    {"id": "core/composer.follow-up-mode", "classification": "optional", "owner": "ui_placements", "hosts": ["web"], "region": "core/composer.actions", "policy": {"web:compact": "hidden", "web:regular": "hidden"}},
+    {"id": "module/voice/call", "classification": "optional", "owner": "ui_placements", "hosts": ["web"], "region": "core/composer.trailing-actions", "policy": {"web:compact": "hidden", "web:regular": "hidden"}},
     {"id": "protected/composer.send", "classification": "required", "owner": "page", "hosts": ["web", "ios", "android", "harmony", "macos"], "region": "core/composer.actions"}
   ]
 }

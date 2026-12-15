@@ -154,7 +154,8 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   ],
   "conversation.attachments-menu": [
     items("core/composer.attachments-menu", "core/composer.reference-workspace",
-      "core/composer.reference-repository", "core/composer.reference-role"),
+      "core/composer.reference-repository", "core/composer.reference-role",
+      "core/composer.reference-direction"),
     surface("core/composer.attachment-tray"),
     items("core/composer.attachment-preview-tools", "core/composer.attachment-annotate-box",
       "core/composer.attachment-annotate-pen", "core/composer.attachment-crop", "core/composer.attachment-undo",
@@ -168,7 +169,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
           { category: "integrations", integrationSub: "builtin_module:voice", anchor: "voice-dictation" }, "source_manager"),
         "core/composer.context-meter", "core/composer.attach-local", "core/composer.attach-plan",
         "core/composer.reference-file", "core/composer.reference-session", "core/composer.reference-skill",
-        "core/composer.permission-mode"),
+        "core/composer.permission-mode", "core/composer.follow-up-mode"),
       migratedHosts: [
         "web/src/views/chat/Composer.tsx",
         "web/src/views/chat/ComposerPanel.tsx",
@@ -176,11 +177,15 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "web/src/views/chat/ContextMeter.tsx",
       ],
     },
+    items("core/composer.trailing-actions", "module/voice/call"),
     protectedSurface("core/composer.input-and-delivery"),
   ],
   "conversation.header-actions": [
-    // Remaining host-owned header controls; the 24 core/conversation.header entries live in the migrated region below.
-    items("core/conversation.header-actions", "core/conversation.team", "core/conversation.screen", "core/conversation.open-spatial"),
+    // Fixed header controls are separate from the movable toolbar.
+    items("core/conversation.header-actions", "core/conversation.team", "core/conversation.screen", "core/conversation.open-spatial",
+      "core/conversation.terminal-switch", "core/conversation.takeover-button", "core/conversation.space-actions",
+      "core/conversation.module-actions", "core/conversation.panel-open-page", "core/conversation.panel-beside",
+      "core/conversation.panel-lead"),
     surface("core/conversation.header-title"),
   ],
   "conversation.header-overflow": [
@@ -198,7 +203,8 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       "core/conversation.important-turns", "core/conversation.session-info",
       "core/conversation.rename-space",
       "core/conversation.copy-folder", "core/conversation.copy-resume-command",
-      "core/conversation.restore", "core/conversation.close"),
+      "core/conversation.restore", "core/conversation.close",
+      "core/conversation.project", "core/conversation.back-to-main", "core/conversation.mark-seen"),
   ],
   "conversation.header-tasks-placement": [
     {
