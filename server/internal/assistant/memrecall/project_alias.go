@@ -5,10 +5,9 @@ import (
 	"strings"
 )
 
-const (
-	envMemoryLab             = "PERSONA_MEMORYLAB"
-	envMemoryLabProjectAlias = "PERSONA_MEMORYLAB_PROJECT_ALIAS"
-)
+// envMemoryLab is declared once in cache_policy.go and shared by the
+// memory-lab gates.
+const envMemoryLabProjectAlias = "PERSONA_MEMORYLAB_PROJECT_ALIAS"
 
 // projectAliasResolutionEnabled keeps exact alias resolution behind two explicit
 // opt-ins. Every other value preserves the original project resolution path.
