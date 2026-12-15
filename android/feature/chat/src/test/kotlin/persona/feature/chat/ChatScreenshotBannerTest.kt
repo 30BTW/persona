@@ -282,6 +282,11 @@ class ChatScreenshotBannerTest {
             }
         }
         rule.waitForIdle()
+        assertEquals(0, observer.registerCount)
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertDoesNotExist()
+
+        rule.runOnIdle { store.setScreenshotBannerEnabled(true) }
+        rule.waitForIdle()
         assertEquals(1, observer.activeCount)
 
         // Trigger simulated system screenshot.
@@ -329,8 +334,8 @@ class ChatScreenshotBannerTest {
         assertEquals(0, observer.activeCount)
     }
 
-    @Test fun agentChatRegistersAndUnregistersWhenCovered() {
-        val store = AppStyleStore(context)
+    @Test fun agentChatRequiresStoreAndUnregistersWhenCovered() {
+        var store by mutableStateOf<AppStyleStore?>(null)
         val observer = FakeScreenCaptureObserver()
         var blocked by mutableStateOf(false)
 
@@ -359,6 +364,11 @@ class ChatScreenshotBannerTest {
             }
         }
         rule.waitForIdle()
+        assertEquals(0, observer.registerCount)
+        rule.onNodeWithTag("chat-screenshot-banner-overlay").assertDoesNotExist()
+
+        store = AppStyleStore(context).apply { setScreenshotBannerEnabled(true) }
+        rule.waitForIdle()
         assertEquals(1, observer.activeCount)
 
         // Trigger capture in Agent chat.
@@ -380,7 +390,7 @@ class ChatScreenshotBannerTest {
     }
 
     @Test fun switchingSessionsDismissesOverlayAndCancelsInFlightCapture() {
-        val store = AppStyleStore(context)
+        val store = AppStyleStore(context).apply { setScreenshotBannerEnabled(true) }
         val observer = FakeScreenCaptureObserver()
         val sessionB = assistantSession.copy(sessionId = "assistant-second", title = "第二段对话")
         var currentSession by mutableStateOf(assistantSession)
@@ -472,7 +482,7 @@ class ChatScreenshotBannerTest {
     }
 
     @Test fun dismissingDuringPreparingCancelsInFlightCaptureAndNeverResurfaces() {
-        val store = AppStyleStore(context)
+        val store = AppStyleStore(context).apply { setScreenshotBannerEnabled(true) }
         val observer = FakeScreenCaptureObserver()
         val slowGate = CompletableDeferred<String>()
         var slowStarted = false
@@ -670,7 +680,7 @@ class ChatScreenshotBannerTest {
             ?: File("build/screenshot-banner-shots")
         shotsDir.mkdirs()
 
-        val store = AppStyleStore(context)
+        val store = AppStyleStore(context).apply { setScreenshotBannerEnabled(true) }
         val observer = FakeScreenCaptureObserver()
         rule.setContent {
             CompositionLocalProvider(

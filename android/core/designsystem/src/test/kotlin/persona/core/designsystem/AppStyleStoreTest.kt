@@ -171,21 +171,27 @@ class AppStyleStoreTest {
         assertEquals(true, third.putInTerminalEnabled.value)
     }
 
-    @Test fun screenshotBannerDefaultsOnAndPersistsAcrossRestarts() {
-        val first = reopen()
-        assertEquals(true, first.screenshotBannerEnabled.value)
+    @Test fun screenshotBannerDefaultsOff() {
+        assertEquals(false, reopen().screenshotBannerEnabled.value)
+    }
 
-        first.setScreenshotBannerEnabled(false)
-        assertEquals(false, first.screenshotBannerEnabled.value)
+    @Test fun screenshotBannerIgnoresNonBooleanPreference() {
+        preferences.edit().putString("screenshot_banner", "true").commit()
+        assertEquals(false, reopen().screenshotBannerEnabled.value)
+    }
 
-        val second = reopen()
-        assertEquals(false, second.screenshotBannerEnabled.value)
+    @Test fun screenshotBannerPersistsBothChoicesAcrossRestarts() {
+        val store = reopen()
+        store.setScreenshotBannerEnabled(true)
+        assertEquals(true, store.screenshotBannerEnabled.value)
+        assertEquals(true, preferences.all["screenshot_banner"])
 
-        second.setScreenshotBannerEnabled(true)
-        assertEquals(true, second.screenshotBannerEnabled.value)
-
-        val third = reopen()
-        assertEquals(true, third.screenshotBannerEnabled.value)
+        val restored = reopen()
+        assertEquals(true, restored.screenshotBannerEnabled.value)
+        restored.setScreenshotBannerEnabled(false)
+        assertEquals(false, restored.screenshotBannerEnabled.value)
+        assertEquals(false, preferences.all["screenshot_banner"])
+        assertEquals(false, reopen().screenshotBannerEnabled.value)
     }
 
     @Test fun screenshotBannerSupportRequiresApi34() {

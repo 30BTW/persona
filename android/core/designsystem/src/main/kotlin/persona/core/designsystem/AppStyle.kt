@@ -301,21 +301,19 @@ class AppStyleStore(context: Context) {
         true
     }
 
-    /** Settings › Appearance: Persona banner in chat screenshots (#9578); on by default on this device. */
+    /** Settings › Appearance: Persona banner in chat screenshots (#9578); off by default on this device. */
     private val currentScreenshotBannerEnabled = MutableStateFlow(readScreenshotBannerEnabled())
     val screenshotBannerEnabled: StateFlow<Boolean> = currentScreenshotBannerEnabled.asStateFlow()
 
     fun setScreenshotBannerEnabled(enabled: Boolean) {
-        preferences.edit().apply {
-            if (enabled) remove(KEY_SCREENSHOT_BANNER) else putBoolean(KEY_SCREENSHOT_BANNER, false)
-        }.apply()
+        preferences.edit().putBoolean(KEY_SCREENSHOT_BANNER, enabled).apply()
         currentScreenshotBannerEnabled.value = enabled
     }
 
     private fun readScreenshotBannerEnabled(): Boolean = try {
-        preferences.getBoolean(KEY_SCREENSHOT_BANNER, true)
+        preferences.getBoolean(KEY_SCREENSHOT_BANNER, false)
     } catch (_: ClassCastException) {
-        true
+        false
     }
 
     /** Settings › Agents: offer "Put in terminal" on shell code blocks in chats; on by default on this device. */

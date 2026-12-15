@@ -264,7 +264,7 @@ internal fun ChatScreenshotBannerHost(
     val toast = rememberToastState()
 
     val styleStore = LocalAppStyleStore.current
-    val enabled = styleStore?.screenshotBannerEnabled?.collectAsState()?.value ?: true
+    val enabled = styleStore?.screenshotBannerEnabled?.collectAsState()?.value == true
     val roster = LocalManagerRoster.current
     val assistantChoice = currentAssistant()
     val personaName = LocalPersonaName.current

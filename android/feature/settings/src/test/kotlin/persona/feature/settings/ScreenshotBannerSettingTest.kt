@@ -37,9 +37,9 @@ class ScreenshotBannerSettingTest {
         context.getSharedPreferences("persona-appearance", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    @Test fun toggleDefaultsOnAndPersistsOffInAppearanceSettings() {
+    @Test fun toggleDefaultsOffAndPersistsBothChoicesInAppearanceSettings() {
         val store = AppStyleStore(context)
-        assertTrue(store.screenshotBannerEnabled.value)
+        assertFalse(store.screenshotBannerEnabled.value)
 
         rule.setContent {
             CompositionLocalProvider(LocalAppStyleStore provides store) {
@@ -52,14 +52,15 @@ class ScreenshotBannerSettingTest {
         rule.onNodeWithTag("settings-screenshot-banner")
             .assertIsDisplayed()
             .assertIsEnabled()
-            .assertIsOn()
+            .assertIsOff()
         rule.onNodeWithText(PersonaBrandLockup.REPOSITORY, substring = true).assertIsDisplayed()
 
-        rule.onNodeWithTag("settings-screenshot-banner").performClick()
-        rule.waitForIdle()
+        rule.onNodeWithTag("settings-screenshot-banner").performClick().assertIsOn()
+        assertTrue(store.screenshotBannerEnabled.value)
+        assertTrue(AppStyleStore(context).screenshotBannerEnabled.value)
 
+        rule.onNodeWithTag("settings-screenshot-banner").performClick().assertIsOff()
         assertFalse(store.screenshotBannerEnabled.value)
-        rule.onNodeWithTag("settings-screenshot-banner").assertIsOff()
         assertFalse(AppStyleStore(context).screenshotBannerEnabled.value)
     }
 
