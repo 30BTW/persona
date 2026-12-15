@@ -56,6 +56,39 @@ class NativeHosts(unittest.TestCase):
         self.assertEqual(guard.compare(sources, dict(sources)), [])
         self.assertLess(time.perf_counter() - started, 2)
 
+    def test_swift_tool_views_with_extended_regex(self):
+        path = guard.VIEWS + 'Chat/ToolViews.swift'
+        sources = {path: read(path)}
+        self.assertEqual(guard.compare(sources, sources), [])
+
+    def test_all_apple_swift_files_parse(self):
+        sources = sorted((ROOT / 'apple').rglob('*.swift'))
+        self.assertIn(ROOT / 'apple/Shared/ChatStore.swift', sources)
+        for path in sources:
+            with self.subTest(path=path.relative_to(ROOT)):
+                guard.Source(path.read_text(encoding='utf-8'), 'swift')
+
+    def test_swift_bare_regex_and_division(self):
+        regex = r'/<a href="([^"]*)">\(x<\/a>/'
+        for prefix in ('', 'return ', 'let m = /* pattern */ ', 'case ', 'value ?? '):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(guard.Source(prefix + regex, 'swift').words[-1], regex)
+        for expr in ('a/b/c', '12 / 3 / 2', 'values[0]/n/2', 'f()/n/2', 'a /* comment */ /b/c',
+                     'values.reduce(1, /) / 2', 'return /x\n/y', '/ x /'):
+            with self.subTest(expr=expr):
+                self.assertEqual(guard.Source(expr, 'swift').words.count('/'), 2)
+
+    def test_swift_directives_and_raw_quotes(self):
+        for directive in ('#if DEBUG', '#selector(open)', '#available(iOS 17, *)'):
+            self.assertEqual(guard.Source(directive, 'swift').words, guard.TOKEN.findall(directive))
+        self.assertEqual(guard.Source('#""""# + #"x"#', 'swift').words, ['#""""#', '+', '#"x"#'])
+
+    def test_swift_pinned_argument_is_not_a_placement_member(self):
+        before = 'actions(placement: placement, pinned: true)'
+        after = 'actions(placement: placement, memoScope: scope, pinned: true)'
+        self.assertEqual(guard.compare({CHAT: before}, {CHAT: after}), [])
+        self.blocked(CHAT, 'show(placement.pinned)', 'show(all)', 'pinned')
+
     def test_all_production_loom_screens(self):
         screens = sorted((ROOT / LOOM).glob('*.loom'))
         self.assertIn(ROOT / LOOM / 'settings.loom', screens)
@@ -352,17 +385,26 @@ class NativeHosts(unittest.TestCase):
     def test_lexical_noise_and_nested_delimiters(self):
         for path, wrap, noise in [
             (CHAT, toolbar, '/* a /* } */ Button {} */ let name = #"ToolbarItem { Button() }"#'),
+            (CHAT, toolbar, 'let title = #"""\n#/ Button() }\n"""#'),
+            (CHAT, toolbar, """let regex = #/['"`({]Button()/#"""),
+            (CHAT, toolbar, 'let name = #""""#'),
+            (CHAT, toolbar, r'let regex = line.wholeMatch(of: /["`}]Button()\(x\/y/)'),
+            (CHAT, toolbar, r'let name = "\(line.contains(/["}]/))"'),
+            (CHAT, toolbar, 'let regex = ##/prefix/#Button()[}]/##'),
+            (CHAT, toolbar, 'let regex = #/\nButton()\n[")]\n/#'),
             (SCREEN, app_bar, 'val title = """ }\nIconButton(onClick = {}) { } """ // }\n'),
             (INDEX, collection, "let title = `} \n Button().onClick(f)`; /* sheets.push({ action: f }) */"),
             (CHAT, toolbar, r'let title = "\(localized("Button { action() }") )"'),
             (SCREEN, app_bar, 'val title = "${localized("IconButton(onClick = run)")}"'),
             (INDEX, collection, 'const copy = `text ${format(`Button().onClick(run)`)}`;'),
         ]:
-            with self.subTest(path=path):
+            with self.subTest(path=path, noise=noise):
                 self.assertEqual(guard.compare({path: wrap('')}, {path: wrap(noise)}), [])
                 self.blocked(path, wrap(''), wrap(noise + '\nButton() {}'), 'Button')
         with self.assertRaisesRegex(ValueError, 'ChatScreen'):
             guard.compare({}, {SCREEN: 'TopAppBar(actions = { IconButton() }) {'})
+        with self.assertRaisesRegex(ValueError, 'unterminated regex'):
+            guard.Source('let regex = ##/missing/#', 'swift')
 
     def test_conditional_content_controls_31079_and_31324(self):
         form = ETS + 'components/InteractionDecisionForm.ets'
