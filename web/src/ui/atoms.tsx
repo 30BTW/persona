@@ -829,11 +829,12 @@ function MenuPanel({
   const [more, setMore] = useState({ up: false, down: false });
   const narrow = useMedia(NARROW_QUERY);
   report(els.current);
-  // The focus enters the menu (and moves to a submenu as it opens, back to its parent as it closes) when its trigger is
-  // not a field that keeps the typing; a re-render keeps the focus where a pointer or a key put it.
+  // The focus enters only once placement has made the panel visible: Chromium ignores focus on visibility:hidden.
+  // It moves to a submenu as that opens and back to its parent as that closes; a re-render keeps the focus where a
+  // pointer or a key put it. No delayed focus can land after the menu has closed.
   useLayoutEffect(() => {
-    if (takeFocus) ref.current?.focus({ preventScroll: true });
-  }, [takeFocus]);
+    if (takeFocus && pos.visibility !== "hidden") ref.current?.focus({ preventScroll: true });
+  }, [takeFocus, pos.visibility]);
   // only lines to read (#4054): a popover that explains something, not a menu to choose from
   const reading = items.length > 0 && items.every((it) => it.note);
   const root = place.rect === undefined;
