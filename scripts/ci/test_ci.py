@@ -302,10 +302,15 @@ class PullRequestBaseTests(unittest.TestCase):
         # setUp's merge: the PR changed a doc while main gained a Web change; neither is an Android input.
         self.assertEqual(selected(), ["android=false"])
         self.assertEqual(selected("workflow_dispatch"), ["android=true"])
+        # A file the lane sources runs before Gradle in every lane, so a break in it alone must not skip the compile.
+        lane = (root / "scripts/ci/android.sh").read_text(encoding="utf-8")
+        sourced = re.findall(r'^\s*(?:source|\.)\s+"\$ROOT/([^"]+)"', lane, re.M)
+        self.assertIn("scripts/ci/common.sh", sourced)
         for path, expected in (
             ("android/feature/assistant/src/main/kotlin/Settings.kt", "true"),
             ("android/gradle.properties", "true"),
             ("scripts/ci/android.sh", "true"),
+            *((path, "true") for path in sourced),
             (".github/workflows/android-release-compile.yml", "true"),
             # The Rust side of the core builds native libraries only; the Kotlin binding lives under android/.
             ("native/app-core/crates/persona-core/src/lib.rs", "false"),

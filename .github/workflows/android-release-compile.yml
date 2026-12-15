@@ -53,9 +53,11 @@ jobs:
           fi
           # Every Kotlin source and build input of the release compile is under android/, the Rust core's Kotlin
           # binding and its generated codecs included; native/app-core only builds the native libraries. The lane's
-          # entry point and this workflow decide how the compile runs.
+          # entry point, the shell library it sources before Gradle in every lane, and this workflow decide how the
+          # compile runs.
           git diff --no-renames --name-only -z HEAD^1 HEAD -- \
-            android/ scripts/ci/android.sh .github/workflows/android-release-compile.yml > "$RUNNER_TEMP/android-paths"
+            android/ scripts/ci/android.sh scripts/ci/common.sh .github/workflows/android-release-compile.yml \
+            > "$RUNNER_TEMP/android-paths"
           if [[ -s "$RUNNER_TEMP/android-paths" ]]; then
             echo 'android=true' >> "$GITHUB_OUTPUT"
           else

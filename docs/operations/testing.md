@@ -69,8 +69,9 @@ conflicts, restore missing tools or inputs, or fix invalid host syntax and retry
 **Android release compile** (`.github/workflows/android-release-compile.yml`, #27133) runs the release APK's Kotlin
 compile on PRs that change Android. Before it, that compile first ran in the release workflow's signed build: #26488
 merged a break that `android-release.yml` hit about two hours later. A selection job reads the synthetic merge's diff
-against its first parent, as Git objects only. When `android/`, `scripts/ci/android.sh` or the workflow changed, the compile job runs
-`scripts/ci/android.sh --lane compile-release`: `:app:compileReleaseKotlin`, the Kotlin `:app:assembleRelease` compiles,
+against its first parent, as Git objects only. When `android/`, `scripts/ci/android.sh`, the `scripts/ci/common.sh` it
+sources or the workflow changed, the compile job runs `scripts/ci/android.sh --lane compile-release`:
+`:app:compileReleaseKotlin`, the Kotlin `:app:assembleRelease` compiles,
 with the CI lanes' placeholder application id. It installs no NDK or Rust targets and runs no native build, lint, tests or
 signing, and it only restores Gradle caches. `native/app-core` is not an input: the Rust core's Kotlin binding and its
 generated codecs live under `android/`. The workflow runs on every PR so that `Android release Kotlin compile` can be a
