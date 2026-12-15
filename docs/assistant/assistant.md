@@ -833,6 +833,11 @@ merges such a message into the turn with `turn/steer` ("Codex" below); a Claude 
 - **Waiting for a decision** takes precedence. A follow-up stays on the normal queue path while a question,
   approval, switch or compaction is pending. **Send now** on an already queued item (`session.queue.send_now`)
   remains a separate action.
+- **Background work holding Antigravity's request** (#32474): when agy's turn is over but a background command keeps
+  its request open, a message with other options cannot join it. The refusal says `reason: background_tasks` and the
+  node lists the tasks. A Persona message is then kept by the hub and offers **Stop background tasks and send**; a
+  queued one's Send now asks first, and `stop_background: true` ends the held request and sends the queue's head as a
+  new turn.
 - **A round the owner did not start is always preempted** (#4926, `assistant/owner_preempt.go`). The default in one sentence:
   Persona answers you first when you write into a round you did not start. On a round of the background supervisor
   ([unified-entry.md](unified-entry.md) "Each round starts clean"), your message first waits for the round's turn to end, up to

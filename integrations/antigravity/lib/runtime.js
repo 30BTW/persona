@@ -4235,14 +4235,13 @@ function startQueue(rawId, pid, entry) {
 function promiseForEntry(entry) {
   return new Promise((resolve, reject) => Object.assign(entry, { resolve, reject }));
 }
-function queuedPromptBusy() {
-  return new RpcError("Antigravity session is busy", "busy", { delivered: "none", reason: "agy_prompt_busy", retryable: true });
+function queuedPromptBusy(reason = "background_tasks") { // #32474: background work holds the request open, no room
+  return new RpcError("Antigravity session is busy", "busy", { delivered: "none", reason, retryable: true });
 }
-function markUndeliveredHead(rawId, entry) {
-  const error = queuedPromptBusy();
-  entry.reject?.(error);
+function markUndeliveredHead(pid, entry) { // Not a failed turn. The hub keeps a refused Persona message (as for Claude)
+  if (entry.isAsst && entry.reject) shiftQueue(pid, entry);
+  entry.reject?.(queuedPromptBusy());
   entry.resolve = entry.reject = undefined;
-  promptFailures.set(rawId, { input: inputKey(rawId), fields: { turn_error: error.message, turn_error_kind: "transient", turn_error_after_work: false } });
   rt.sessionsChanged(0);
 }
 // Compaction invalidation is deferred while the native PromptSession stays open so a live continuation can still
@@ -4295,7 +4294,7 @@ async function runQueue(rawId, pid, runner, entry) {
         ready: () => !runner.finishPending || released(done) || done.cancelled || !runner.acp.proc,
         compatible: head => handoffEligible(rawId, runner, head),
         timeoutMs: interruptSettleMs,
-        expired: head => markUndeliveredHead(rawId, head),
+        expired: head => markUndeliveredHead(pid, head),
       };
       for (;;) {
         runner.waiting = !!native?.open;
@@ -4521,7 +4520,7 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
   if (continuation && !turn.written) {
     turn.failed = true;
     entry.steerFailed = true;
-    if (entry.fromQueue && queueHead(pid) === entry && !turn.cancelled) markUndeliveredHead(rawId, entry);
+    if (entry.fromQueue && queueHead(pid) === entry && !turn.cancelled) markUndeliveredHead(pid, entry);
     return;
   }
   if (recovery && !replaySent && (recoveryBlocked() || recoveryOptionsChanged(recovery.options))) throw recovery.error;
@@ -4595,11 +4594,13 @@ function editQueue({ session_id, keep, expected_queue, expected_unconfirmed }) {
   rt.sessionsChanged(0);
   return { queue, ...(images.some(Boolean) ? { images } : {}) };
 }
-async function sendNow({ session_id }) {
-  const rawId = ownedId(session_id), pid = toPersonaId(rawId), queue = getQueue(pid), head = queue.find(sendable), runner = activeTurns.get(pid);
+async function sendNow({ session_id, stop_background }) {
+  const rawId = ownedId(session_id), pid = toPersonaId(rawId), runner = activeTurns.get(pid);
+  if (stop_background) return runner?.waiting && cancelPrompt(rawId, runner.turn); // Stop them and send: head goes next
+  const queue = getQueue(pid), head = queue.find(sendable);
   if (!head) throw unconfirmedQueue();
   if (!runner) {
-    if (hasLiveWork(pid) || nativeWorking(nativeStateOf(rawId))) throw queuedPromptBusy();
+    if (hasLiveWork(pid) || nativeWorking(nativeStateOf(rawId))) throw queuedPromptBusy("agy_prompt_busy");
     // A restart only restores visibility. Explicit Send Now is the recovery decision.
     const resumed = queue.map(entry => {
       if (!entry.recovered || !sendable(entry)) return entry;

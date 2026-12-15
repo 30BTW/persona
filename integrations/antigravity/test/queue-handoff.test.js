@@ -16,6 +16,7 @@ const FAKE_REWIND = fileURLToPath(new URL('./fake-acp-rewind.mjs', import.meta.u
 
 const SESSION = '22222222-3333-4444-8555-666666666666'
 const SLOW = 15_000
+const BACKGROUND_BUSY = { code: 'busy', data: { delivered: 'none', reason: 'background_tasks', retryable: true } }
 
 const FAKE_ACP_SOURCE = `
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
@@ -778,7 +779,10 @@ test('a late reply to the held first ACP prompt cannot settle or displace the ha
   assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
 })
 
-test('incompatible queue heads get a retryable undelivered receipt while the native prompt stays open', async (t) => {
+// #32474: background work holds the native request open and the message cannot join it. The refusal says so
+// (reason background_tasks, which the node words with the session's background tasks) and is not a failed turn, and
+// the Persona message leaves the queue: the hub keeps it and sends it again once the work ends.
+test('incompatible queue heads are refused for background work and left to the hub while the native prompt stays open', async (t) => {
   for (const [boundary, change, rpc] of [
     ['model', { model: 'other-model' }, 'session/set_model'],
     ['permission mode', { mode: 'plan' }, 'session/set_mode'],
@@ -799,20 +803,18 @@ test('incompatible queue heads get a retryable undelivered receipt while the nat
       const writes = fx.calls().filter(call => call.method === rpc).length
       const text = 'Keep this message for safe delivery.'
       const params = { session_id: fx.pid, assistant: true, text, client_msg_id: 'queued-example', ...change }
-      const busy = {
-        code: 'busy', data: { delivered: 'none', reason: 'agy_prompt_busy', retryable: true },
-      }
-      await assert.rejects(fx.n.peer.call('session.send', params), busy)
-      await until('the queue retains the undelivered message', () => fx.row()?.queued?.[0] === text)
-      assert.equal(fx.row().status, 'done')
+      await assert.rejects(fx.n.peer.call('session.send', params), BACKGROUND_BUSY)
+      await until('the refused message leaves the queue', () => fx.row()?.status === 'done' && !fx.row().queued)
+      assert.equal(fx.row().turn_error, undefined, 'waiting for background work is not a failed model request')
       assert.equal(fx.calls().filter(call => call.method === rpc).length, writes)
       assert.deepEqual(history.prompts(), ['Hold the native request'])
-      await assert.rejects(fx.n.peer.call('session.queue.send_now', { session_id: fx.pid }), busy)
       assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
 
-      assert.equal((await fx.n.peer.call('session.send', params)).queued, true, 'same message id still names the retained head')
       history.respond(0)
-      await until('the retained head enters after the native request ends', () => history.prompts().length === 2, SLOW)
+      await until('the native request ends', () => fx.runtime.idle(), SLOW)
+      const sent = fx.n.peer.call('session.send', params)
+      await until('the kept message enters as a new turn', () => history.prompts().length === 2, SLOW)
+      await sent
       assert.deepEqual(history.prompts(), ['Hold the native request', text])
       assert.ok(fx.calls().filter(call => call.method === rpc).length > writes, 'the new configuration is applied before delivery')
       history.input(text)
@@ -820,8 +822,72 @@ test('incompatible queue heads get a retryable undelivered receipt while the nat
       await until('retained message settles', () => fx.row()?.status === 'done' && history.marker() && history.marker() !== original)
       const items = (await fx.n.peer.call('session.items', { session_id: fx.pid, limit: 20 })).items
       assert.deepEqual(items.filter(item => item.text === text).map(item => item.client_msg_id), ['queued-example'])
+      assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
     })
   }
+})
+
+// A message already answered queued stays queued behind the background work. Send now says why and changes nothing
+// (the owner may decline); Stop background tasks and send ends the held request, and the head goes in as a new turn.
+test('Send now behind background work is refused with its reason; stop_background ends the held request and sends the head', async (t) => {
+  for (const stop of [false, true]) {
+    await t.test(stop ? 'stop and send' : 'decline and wait', async (t) => {
+      const fx = await startFixture(t, {}, {
+        promptInactivityMs: 0, quietSettleMs: 70, exportPollMs: 20, interruptSettleMs: 120,
+      })
+      const history = heldPromptExport(fx)
+      await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: true, prompt: 'Start background work' })
+      await until('initial prompt written', () => history.prompts().length === 1)
+      const text = 'Use the other model next.'
+      const queued = await fx.n.peer.call('session.send', { session_id: fx.pid, assistant: true, text, client_msg_id: 'q-other', model: 'other-model' })
+      assert.equal(queued.queued, true)
+      history.input('Start background work')
+      history.reply('Started; it keeps running in the background.')
+      await until('foreground releases with the head waiting', () => fx.row()?.status === 'done' && fx.row().queued?.[0] === text && history.marker())
+      await new Promise(resolve => setTimeout(resolve, 200)) // past the settle window: the head cannot join
+      assert.equal(fx.row().turn_error, undefined)
+      await assert.rejects(fx.n.peer.call('session.queue.send_now', { session_id: fx.pid }), BACKGROUND_BUSY)
+      assert.equal(fx.row().queued?.[0], text, 'a refused Send now keeps the message queued')
+      assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
+
+      if (stop) await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid, stop_background: true })
+      else history.respond(0)
+      await until('the head enters as a new turn', () => history.prompts().length === 2, SLOW)
+      assert.deepEqual(history.prompts(), ['Start background work', text])
+      assert.equal(fx.calls().filter(call => call.method === 'session/cancel').length, stop ? 1 : 0)
+      assert.ok(fx.calls().some(call => call.method === 'session/set_model'), 'the head runs on its own model')
+      history.input(text, 'q-other')
+      history.reply('Now on the other model.')
+      await until('the new turn settles', () => fx.row()?.status === 'done' && !fx.row().queued && !fx.row().turn_error, SLOW)
+    })
+  }
+})
+
+// The hub keeps a refused Persona message, so the runtime's queue can be empty when the owner stops the background
+// work: stop_background still ends the held request, and the message the hub sends again starts a new turn.
+test('stop_background with nothing queued ends the held request so the kept message goes in next', async (t) => {
+  const fx = await startFixture(t, {}, {
+    promptInactivityMs: 0, quietSettleMs: 70, exportPollMs: 20, interruptSettleMs: 120,
+  })
+  const history = heldPromptExport(fx)
+  await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: true, prompt: 'Hold the native request' })
+  await until('initial prompt written', () => history.prompts().length === 1)
+  history.input('Hold the native request')
+  history.reply('Done in the foreground.')
+  await until('foreground releases', () => fx.row()?.status === 'done' && history.marker())
+  const params = { session_id: fx.pid, assistant: true, text: 'Kept by the hub', client_msg_id: 'kept-1', mode: 'plan' }
+  await assert.rejects(fx.n.peer.call('session.send', params), BACKGROUND_BUSY)
+  await until('nothing stays queued', () => !fx.row()?.queued)
+
+  await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid, stop_background: true })
+  await until('the held request ends', () => fx.runtime.idle(), SLOW)
+  assert.equal(fx.calls().filter(call => call.method === 'session/cancel').length, 1)
+  const sent = fx.n.peer.call('session.send', params)
+  await until('the kept message starts a new turn', () => history.prompts().length === 2, SLOW)
+  await sent
+  assert.deepEqual(history.prompts(), ['Hold the native request', 'Kept by the hub'])
+  await fx.n.peer.call('session.queue.send_now', { session_id: fx.pid, stop_background: true })
+  assert.equal(fx.calls().filter(call => call.method === 'session/cancel').length, 1, 'a turn that runs is not stopped this way')
 })
 
 test('compaction checkpoint with an open native prompt keeps the queued continuation on the live MCP receipt and resumes only on the first independent turn', async (t) => {
@@ -930,23 +996,24 @@ test('a dead MCP receipt while the native prompt is open returns retryable busy 
   for (const path of receiptPaths(fx)) writeFileSync(path, 'proxy_exited')
 
   const params = { session_id: fx.pid, assistant: true, text: 'Deliver despite the proxy', client_msg_id: 'dead-receipt' }
-  const busy = { code: 'busy', data: { delivered: 'none', reason: 'agy_prompt_busy', retryable: true } }
   const busyStarted = Date.now()
-  await assert.rejects(fx.n.peer.call('session.send', params), busy)
+  await assert.rejects(fx.n.peer.call('session.send', params), BACKGROUND_BUSY)
   const busyElapsed = Date.now() - busyStarted
   // The eligibility gate must hold the head for the settle window and only then return the retryable busy,
   // rather than wrongly dispatching a continuation that fails verifyMcp and poisons steerFailed.
   assert.ok(busyElapsed >= 90, `expected the scheduler settle delay (~120ms), got ${busyElapsed}ms`)
-  await until('the head stays queued after the busy receipt', () => fx.row()?.queued?.[0] === 'Deliver despite the proxy', SLOW)
+  await until('the refused message is left to the hub that keeps it (#32474)', () => !fx.row()?.queued, SLOW)
   assert.equal(history.prompts().length, 1, 'the head must never be sent as a doomed continuation')
   assert.equal(fx.calls().some(call => call.method === 'session/cancel'), false)
 
   // Restore a healthy proxy for the resume that follows the native prompt closing.
   fx.setControl({ confirmMcp: true })
-  assert.equal((await fx.n.peer.call('session.send', params)).queued, true)
   const resumesBeforeClose = fx.calls().filter(call => call.method === 'session/resume').length
   history.respond(0)
-  await until('the retained head is delivered as an independent turn', () => history.prompts().length === 2, SLOW)
+  await until('the native prompt closes', () => fx.runtime.idle(), SLOW)
+  const sent = fx.n.peer.call('session.send', params)
+  await until('the kept message is delivered as an independent turn', () => history.prompts().length === 2, SLOW)
+  await sent
   assert.ok(
     fx.calls().filter(call => call.method === 'session/resume').length > resumesBeforeClose,
     'closing the native prompt must resume and reconfirm MCP',

@@ -992,6 +992,18 @@ after it (`inDoubt` in `web/src/lib/outbox.ts`; `isEcho` in `web/src/lib/echo.ts
 `CLOCK_SLACK_MS`); one whose copy arrived before the answer did was already settled while it went (`flight.echoed()`
 in ChatView). A refusal never settles by words.
 
+## A refusal that says "not delivered" must not leave the message queued (#32474)
+
+An Antigravity conversation whose request stays open for background work refused a message that could not join it
+with `delivered: "none"`, yet kept it at the head of its own queue. The hub kept the same message, and only because
+it sent it again at once (the row no longer said working) did the runtime's same-`client_msg_id` answer `queued` stop
+a second copy. Once the refusal named background tasks, the hub waited for them to end, the runtime sent its copy
+first, and the hub's resend went in again. A refused Persona message now leaves the runtime's queue: the hub is its
+only owner, as for Claude. The node words the refusal with the row's background tasks
+(`runtimeBackgroundRefusal`, `subagentlife.Blocking`), and Stop background tasks and send ends the held request
+through `session.queue.send_now` with `stop_background` (agy stops its background commands with it); the runtime's
+queue stays. A message already answered `queued` stays queued, and Send now asks before stopping anything.
+
 ## A failed input can leave an idle recipient waiting (#30212)
 
 A prepared segment needs the public conversation's role and launch settings before its first input.

@@ -32,6 +32,7 @@ import { t } from "../../i18n";
 import { AmbientBackgroundWaitBar, CompactBackgroundWaitLabel, QueueWaitCausePill, QueueWaitInspector, ResolveOffline } from "./QueueBackgroundWait";
 import { useQueueEntries, type QueueCandidate, type QueueEntry, type QueueSnapshot } from "./queue-entries";
 import { restoreQueued, type QueuedImage } from "./queue-restore";
+import { sendQueuedNow } from "./queue-send-now";
 import { previewExcerpt, QuotePreview } from "./QuotePreview";
 import "./QueuePanel.css";
 
@@ -481,8 +482,13 @@ function QueuePanelBody({
     const targetAgent = agent;
     const mine = { order: runtimeSource ? identity.filter((i) => i !== nextInput) : [], queue: queueKey };
     void run(row.id, async (ctx) => {
-      if (targetSendNow) await targetSendNow();
-      else await api(`${sessionPath(targetMid, targetSid)}/queue/send-now`, { method: "POST", json: {} });
+      try {
+        if (targetSendNow) await targetSendNow();
+        else if (!await sendQueuedNow(targetMid, targetSid)) return false; // kept queued behind the background work
+      } catch (e) {
+        ctx.notifyIfSameSession(t("chat-queuepanel.send_now_failed", { error: errorText(e) }), "error");
+        return false;
+      }
       if (ctx.isMountedRun()) {
         setHeld(mine);
         holdFor(mine);
@@ -548,9 +554,10 @@ function QueuePanelBody({
   const activeWaitTasks = waitTasks ?? [];
   const hasWait = activeWaitTasks.length > 0;
   // A runtime that keeps its queue while nothing runs and sends it on Send now (T3 Code holds it after Stop, #31310):
-  // nothing takes the queue until the user does, so the header says it is paused rather than only queued.
+  // nothing takes the queue until the user does, so the header says it is paused rather than only queued. Not while
+  // background tasks run: the queue waits for them (an Antigravity request they hold open, #32474).
   const paused = runtimeSource && session.capabilities?.queue_send_now === true && queued.length > 0 && !hasWait &&
-    session.state !== "working" && session.state !== "needs_you" && session.state !== "offline";
+    !session.background?.length && session.state !== "working" && session.state !== "needs_you" && session.state !== "offline";
   useEffect(() => {
     if (!hasWait) setWaitOpen(false);
   }, [hasWait]);

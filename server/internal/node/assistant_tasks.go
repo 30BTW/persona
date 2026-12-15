@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/subagentlife"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func init() {
@@ -36,10 +36,8 @@ func stoppedBackgroundTasksFrom(ctx context.Context) []string {
 }
 
 const (
-	codexTaskSyncTimeout      = 5 * time.Second
-	maxBlockingBackgroundList = 10
-	maxBlockingTaskDescRunes  = 80
-	maxRefusalSummaryTasks    = 3
+	codexTaskSyncTimeout     = 5 * time.Second
+	maxBlockingTaskDescRunes = subagentlife.BlockingDescRunes
 )
 
 // assistantBackgroundTask records live metadata for a running background task or monitor reported by the runtime.
@@ -300,10 +298,6 @@ func (p *assistantProc) backgroundTaskDetailsLocked() []assistantBackgroundTask 
 	return out
 }
 
-func truncateTaskDescription(s string, maxRunes int) string {
-	return subagentlife.TruncateDescription(s, maxRunes)
-}
-
 // busyRefusal builds a CodeConversationBusy refusal carrying a structured reason distinguishing
 // background-task-only blocking from a running turn or compaction.
 func (p *assistantProc) busyRefusal(ctx context.Context, msgKey, bgKey string) error {
@@ -321,36 +315,7 @@ func (p *assistantProc) busyRefusal(ctx context.Context, msgKey, bgKey string) e
 	p.mu.Unlock()
 
 	if len(details) > 0 && !busy && !compacting {
-		limit := min(len(details), maxBlockingBackgroundList)
-		blocking := make([]proto.BlockingBackgroundTask, 0, limit)
-		summaryParts := make([]string, 0, min(len(details), maxRefusalSummaryTasks))
-		for i, d := range details {
-			desc := truncateTaskDescription(d.Description, maxBlockingTaskDescRunes)
-			if i < limit {
-				blocking = append(blocking, proto.BlockingBackgroundTask{
-					Description: desc,
-					StartedAt:   d.StartedAt,
-				})
-			}
-			if i < maxRefusalSummaryTasks {
-				if desc == "" {
-					desc = i18n.T(lang, "assistant-undelivered.background_task_unnamed")
-				}
-				summaryParts = append(summaryParts, desc)
-			}
-		}
-		if len(details) > maxRefusalSummaryTasks {
-			summaryParts = append(summaryParts, i18n.T(lang, "assistant-undelivered.background_tasks_more", i18n.Args{"count": len(details) - maxRefusalSummaryTasks}))
-		}
-		msg := i18n.T(lang, bgKey, i18n.Args{
-			"count": len(details),
-			"tasks": strings.Join(summaryParts, ", "),
-		})
-		return refusal(assistantwire.CodeConversationBusy, msg, map[string]any{
-			"reason":                 assistantwire.BusyReasonBackgroundTasks,
-			"background_tasks":       blocking,
-			"background_tasks_count": len(details),
-		})
+		return backgroundBusyRefusal(lang, bgKey, details)
 	}
 	reason := assistantwire.BusyReasonTurn
 	if compacting && !busy {
@@ -359,6 +324,30 @@ func (p *assistantProc) busyRefusal(ctx context.Context, msgKey, bgKey string) e
 	return refusal(assistantwire.CodeConversationBusy, i18n.T(lang, msgKey), map[string]any{
 		"reason": reason,
 	})
+}
+
+// backgroundBusyRefusal refuses a message that only running background tasks hold back, listing them (reason
+// background_tasks): the hub keeps the message, sends it once they end, and offers to stop them and send it.
+func backgroundBusyRefusal(lang i18n.Lang, key string, details []assistantBackgroundTask) error {
+	msg, blocking := subagentlife.Blocking(lang, key, details)
+	return refusal(assistantwire.CodeConversationBusy, msg, map[string]any{"reason": assistantwire.BusyReasonBackgroundTasks,
+		"background_tasks": blocking, "background_tasks_count": len(details)})
+}
+
+// runtimeBackgroundRefusal words a runtime's refusal of a message that cannot join the request its background work
+// holds open (an Antigravity conversation whose model, mode or rules differ, #32474) as busyRefusal does for Claude,
+// with the session's background tasks. Any other error is returned as it came.
+func (n *Node) runtimeBackgroundRefusal(ctx context.Context, id string, err error) error {
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != assistantwire.CodeConversationBusy || !subagentlife.HeldByBackground(re.Data) {
+		return err
+	}
+	row, _, _ := n.runtimes.rowOf(id)
+	key := "rpc-errors.runtime_background_work" // agy holds the request, its tasks are not listed yet
+	if len(row.Background) > 0 {
+		key = "rpc-errors.runtime_background_tasks"
+	}
+	return backgroundBusyRefusal(i18n.From(ctx), key, row.Background)
 }
 
 func (n *Node) assistantStopBackgroundTasksRPC(ctx context.Context, p assistantwire.StopBackgroundTasksParams) (assistantwire.StopBackgroundTasksResult, error) {
@@ -385,6 +374,9 @@ func (n *Node) assistantStopBackgroundTasks(ctx context.Context, id string) ([]s
 	p := n.procs[id]
 	n.mu.Unlock()
 	if p == nil || !p.alive() {
+		if row, h, ok := n.runtimes.rowOf(id); ok && h != nil && h.agent() == agyAgent {
+			return n.stopAgyBackground(ctx, h, id, row)
+		}
 		n.rememberTasks(id, nil)
 		n.notifySessionsSoon()
 		return nil, nil
@@ -398,7 +390,7 @@ func (n *Node) assistantStopBackgroundTasks(ctx context.Context, id string) ([]s
 	}
 	busy := p.busy || turnRunning || pendingAsks || slices.ContainsFunc(p.written, p.holdsLocked)
 	compacting := p.compacting || p.manual || p.releaseCompaction
-	stopped := slices.Clone(p.tasks)
+	stopped := p.backgroundTaskDetailsLocked()
 	isCodex := p.cx != nil
 	p.mu.Unlock()
 	if busy || compacting {
@@ -417,16 +409,21 @@ func (n *Node) assistantStopBackgroundTasks(ctx context.Context, id string) ([]s
 	n.stopAssistantProcessAndForgetTasks(id)
 	stopAndWait([]*assistantProc{p})
 	n.notifySessionsSoon()
-	lang := i18n.From(ctx)
-	out := make([]string, 0, len(stopped))
-	for _, desc := range stopped {
-		d := truncateTaskDescription(desc, maxBlockingTaskDescRunes)
-		if d == "" {
-			d = i18n.T(lang, "assistant-undelivered.background_task_unnamed")
-		}
-		out = append(out, d)
+	return subagentlife.Names(i18n.From(ctx), stopped), nil
+}
+
+// stopAgyBackground ends the request an Antigravity conversation's background work holds open (#32474): agy stops
+// those commands with it, and the runtime keeps its queue, whose head goes in as a new turn. A running turn or a
+// question waiting for the owner is never stopped this way.
+func (n *Node) stopAgyBackground(ctx context.Context, h *runtimeConn, id string, row proto.Session) ([]string, error) {
+	if row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked {
+		return nil, refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "rpc-errors.assistant_stop_background_busy"), map[string]any{"reason": assistantwire.BusyReasonTurn})
 	}
-	return out, nil
+	params, _ := json.Marshal(map[string]any{"session_id": id, "stop_background": true})
+	if _, err, _ := n.runtimeHandle(ctx, h, "session.queue.send_now", params); err != nil {
+		return nil, err
+	}
+	return subagentlife.Names(i18n.From(ctx), row.Background), nil
 }
 
 // mergeLiveBackgroundTasks adds running tasks reported by the live assistant process (e.g. background_tasks_changed

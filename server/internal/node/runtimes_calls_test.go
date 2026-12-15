@@ -8,73 +8,9 @@ import (
 	"io"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
-
-func legacyRuntimeItemsPipeline(n *Node, sessionID string, raw json.RawMessage, p runtimeCallParams) json.RawMessage {
-	out := n.echoedRaw(sessionID, raw, "items")
-	allowBind := p.BeforeSeq == 0 && p.ThroughSeq == 0
-	out = n.toolViews.attachRaw(sessionID, out, "items", allowBind)
-	out = n.ttft.annotateRaw(sessionID, out, "items", allowBind)
-	out = markTextLangRaw(out, "items") // the reply's language, as each batch to the hub carries it (text_lang.go)
-	if !p.FoldWork || p.AfterSeq != nil || p.ThroughSeq > 0 {
-		return out
-	}
-	var page map[string]json.RawMessage
-	if json.Unmarshal(out, &page) != nil {
-		return out
-	}
-	var items []proto.Item
-	if json.Unmarshal(page["items"], &items) != nil {
-		return out
-	}
-	if p.BeforeSeq == 0 {
-		items = transcript.FoldWorkLatest(items)
-	} else {
-		items = transcript.FoldWork(items)
-	}
-	folded, _ := json.Marshal(nonNil(items))
-	page["items"] = folded
-	encoded, err := json.Marshal(page)
-	if err != nil {
-		return out
-	}
-	return encoded
-}
-
-func newEquivalenceNode(sessionID string, t0 time.Time) *Node {
-	n := &Node{}
-	n.echoes.expect(echoRecord{
-		SessionID:   sessionID,
-		ClientMsgID: "cmsg-1",
-		Text:        "hello runtime",
-		SentAt:      t0,
-		AfterSeq:    0,
-		Source:      nil,
-	})
-	n.toolViews.record(sessionID, "maps_route", []wire.View{testMapView("v-1", "Route")})
-	n.ttft.arm(sessionID, t0, "p-1")
-	n.ttft.firstToken(sessionID, t0.Add(220*time.Millisecond), "p-1")
-	return n
-}
-
-func decodePayloadForCompare(t *testing.T, raw json.RawMessage) (map[string]json.RawMessage, []proto.Item) {
-	t.Helper()
-	var page map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &page); err != nil {
-		t.Fatalf("unmarshal page %s: %v", string(raw), err)
-	}
-	var items []proto.Item
-	if err := json.Unmarshal(page["items"], &items); err != nil {
-		t.Fatalf("unmarshal items %s: %v", string(page["items"]), err)
-	}
-	return page, items
-}
 
 func newPipeRuntimeConn(t *testing.T, handler func(ctx context.Context, method string, params json.RawMessage) (any, error)) *runtimeConn {
 	t.Helper()
