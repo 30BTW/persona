@@ -79,6 +79,10 @@ func PlacementHitText(lang i18n.Lang, h PlacementHitView) string {
 		return i18n.T(lang, "assistant-tasks.placement_hit_capability_mismatch", i18n.Args{
 			"capability": PlacementArg(h.args, "capability", "unknown"),
 		})
+	case DedicatedHitKey:
+		return i18n.T(lang, "assistant-tasks.placement_hit_dedicated_machine", i18n.Args{
+			"capabilities": PlacementArg(h.args, "capabilities", "unknown"),
+		})
 	case "assistant_workspace":
 		return i18n.T(lang, "assistant-tasks.placement_hit_assistant_workspace")
 	case "directory_missing":

@@ -1,8 +1,10 @@
 package placement
 
 import (
+	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -10,15 +12,22 @@ import (
 // ResourceSnapshot couples the public resource row with the device facts needed by dispatch filtering. The device and
 // machine stay private: callers receive recommendations, not a mutable copy of the assistant's inventory.
 type ResourceSnapshot struct {
-	facts   MachineFacts
-	summary assistantwire.MachineResourceSummary
-	device  assistantwire.Device
-	machine *proto.Machine
+	facts                 MachineFacts
+	summary               assistantwire.MachineResourceSummary
+	device                assistantwire.Device
+	machine               *proto.Machine
+	dedicatedCapabilities []string
 }
 
 // NewResourceSnapshot constructs one machine resource snapshot.
 func NewResourceSnapshot(facts MachineFacts, summary assistantwire.MachineResourceSummary, device assistantwire.Device, machine *proto.Machine) ResourceSnapshot {
 	return ResourceSnapshot{facts: facts, summary: summary, device: device, machine: machine}
+}
+
+// WithDedicatedCapabilities returns a copy of s annotated with normalized dedicated capability tags.
+func (s ResourceSnapshot) WithDedicatedCapabilities(caps []string) ResourceSnapshot {
+	s.dedicatedCapabilities = admissionline.NormalizeDedicatedCapabilities(caps)
+	return s
 }
 
 // Facts returns the machine's detailed facts for the machines_list tool.
@@ -158,4 +167,22 @@ func BuildRecommendationInputs(snaps []ResourceSnapshot, excludeSpaces bool, rev
 		inputs = append(inputs, NewRecommendationInput(id, facts.Name(), summary.IsHub, reviewed.headroom, reviewed.score, reviewed.exclusions))
 	}
 	return inputs
+}
+
+// ApplyGeneralDedicatedIsolation excludes online dedicated computers from general unconstrained machine recommendations
+// (where no task capabilities or explicit candidate_machines were provided).
+func ApplyGeneralDedicatedIsolation(snaps []ResourceSnapshot, inputs []RecommendationInput) []RecommendationInput {
+	out := make([]RecommendationInput, len(inputs))
+	for i, in := range inputs {
+		out[i] = in
+		out[i].exclusions = slices.Clone(in.exclusions)
+		if i >= len(snaps) || !recommendationOnline(in) {
+			continue
+		}
+		if key, args, err := admissionline.CheckDedicatedMachine(dispatchMachineLabel(snaps[i].device), snaps[i].dedicatedCapabilities, nil); err != nil {
+			out[i].exclusions = append(out[i].exclusions, NewHit(key, args))
+			out[i].score = nil
+		}
+	}
+	return out
 }

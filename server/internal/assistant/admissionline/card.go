@@ -83,9 +83,28 @@ func (v admissionLines) machine(id string) (memory, working, load, swap CardSide
 		CardSwapSide(over.MaxSwapPercent, v.swap.AsGeneral(v.lang))
 }
 
-// machineDisk is one computer's free-disk line: its own, or the line for every computer.
+// machineDisk is one computer's free-disk line: its own (including an explicit 0 opt-out), or the line for every computer.
 func (v admissionLines) machineDisk(id string) CardSide {
+	if disk := v.machines[id].MinFreeDiskBytes; disk != nil && *disk == 0 {
+		return CardOwnExact(i18n.T(v.lang, "assistant-settings_tool.admission_disk_exempt"), "0 B")
+	}
 	return CardBytesSide(v.machines[id].MinFreeDiskBytes, v.freeDisk.AsGeneral(v.lang))
+}
+
+// machineDedicated is one computer's dedicated capability list on the approval card.
+func (v admissionLines) machineDedicated(id string) CardSide {
+	tags := NormalizeDedicatedCapabilities(v.machines[id].DedicatedCapabilities)
+	if len(tags) == 0 {
+		return CardAbsent(i18n.T(v.lang, "assistant-settings_tool.admission_dedicated_none"))
+	}
+	shown, written := make([]string, 0, len(tags)), make([]string, 0, len(v.machines[id].DedicatedCapabilities))
+	for _, tag := range tags {
+		shown = append(shown, textfmt.OneLine(tag))
+	}
+	for _, raw := range v.machines[id].DedicatedCapabilities {
+		written = append(written, strconv.Quote(raw))
+	}
+	return CardOwnExact(strings.Join(shown, ", "), strings.Join(written, ", "))
 }
 
 // projectCap is one project's own cap. A project the setting does not name takes the cap for every direction.
@@ -179,6 +198,7 @@ func NamedChangeCard(l i18n.Lang, before, after assistantwire.AdmissionSettings,
 		line(i18n.T(l, "assistant-settings_tool.admission_machine_load", machine), wasLoad, nowLoad)
 		line(i18n.T(l, "assistant-settings_tool.admission_machine_swap", machine), wasSwap, nowSwap)
 		line(i18n.T(l, "assistant-settings_tool.admission_machine_disk", machine), was.machineDisk(id), now.machineDisk(id))
+		line(i18n.T(l, "assistant-settings_tool.admission_machine_dedicated", machine), was.machineDedicated(id), now.machineDedicated(id))
 	}
 	windowLines(l, before, after, computers, &lines)
 	line(i18n.T(l, "assistant-settings_tool.admission_direction"), was.direction, now.direction)

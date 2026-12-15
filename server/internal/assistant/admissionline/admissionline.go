@@ -150,21 +150,36 @@ func Swap(os string, available, memTotal, swapUsed, swapTotal int64, maxSwap flo
 	}
 }
 
-// FreeDiskKey is the i18n refusal key when a computer has a writable disk below min_free_disk_bytes.
-const FreeDiskKey = "assistant-tasks.admission_disk"
+const (
+	// FreeDiskKey is the i18n refusal key when a computer has a writable disk below min_free_disk_bytes.
+	FreeDiskKey = "assistant-tasks.admission_disk"
+	// FreeDiskUnknownKey is the i18n refusal key when min_free_disk_bytes is set but the computer reported no valid
+	// writable disk reading in sample.Disks.
+	FreeDiskUnknownKey = "assistant-tasks.admission_disk_unknown"
+)
 
 // FreeDisk evaluates the optional free-disk admission line (min_free_disk_bytes): a start is refused while any
-// writable disk the computer reported, whatever it holds, has less free space than limit; the disk with the least is
-// the one named. Without a line (limit <= 0), or from an older node that reports no disks, it returns "", nil.
+// writable disk the computer reported, whatever it holds, has less free space than limit (naming the disk with the
+// least free space), or when limit > 0 and no valid writable disk reading (Total > 0) was reported in disks.
+// Without a line (limit <= 0), it returns "", nil.
 func FreeDisk(disks []proto.DiskSpace, limit int64) (string, i18n.Args) {
 	if limit <= 0 {
 		return "", nil
 	}
+	hasValid := false
 	var low *proto.DiskSpace
 	for i := range disks {
-		if d := &disks[i]; d.Total > 0 && d.Free < limit && (low == nil || d.Free < low.Free) {
+		d := &disks[i]
+		if d.Total <= 0 {
+			continue
+		}
+		hasValid = true
+		if d.Free < limit && (low == nil || d.Free < low.Free) {
 			low = d
 		}
+	}
+	if !hasValid {
+		return FreeDiskUnknownKey, i18n.Args{"limit": HumanBytes(limit)}
 	}
 	if low == nil {
 		return "", nil

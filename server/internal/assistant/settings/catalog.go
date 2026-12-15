@@ -919,14 +919,15 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Title: "Execution Agent admission gate",
 			About: "the lines an execution Agent's start is checked against on every computer: enabled, load_per_core (hard gate skipped on macOS, where load per core stays a selection tie-breaker), min_memory_bytes (defaults to 4 GiB on macOS, 2.5 GiB on a non-macOS hub, 2 GiB elsewhere; explicit overrides always win), " +
 				"max_claude_procs, max_swap_percent (and the hub machine's own hub_* lines, per-machine overrides), and the per-direction cap. " +
-				"min_free_disk_bytes (no line by default; also per machine) refuses a computer while any writable disk it reports has less free space. " +
+				"min_free_disk_bytes (no line by default; nil or 0 disables globally, and 0 on machines.<id> opts that computer out of a global line; windows still require positive values) refuses a computer while any writable disk in its sample has less free space or when no valid writable disk reading is reported. " +
+				"machines.<id>.dedicated_capabilities (empty by default) isolates a dedicated computer from automatic placement, scheduler assignments, reroutes, health detours, recommendations, and channel auto-selection unless a task requests at least one matching capability or explicitly targets that computer (directly or via candidate_machines). " +
 				"direction_cap_by_direction keys are a supervisor conversation id or a direction's displayed name and win over " +
 				"direction_cap_by_project, which wins over direction_cap. The global direction_cap defaults to 0 (unlimited); " +
 				"only a positive value limits one direction. launcher_groups (none by default) caps " +
 				"running tasks across launchers that share one budget, on every computer: each {name, launchers (exact launcher names), " +
 				"cap}, a launcher in one group at most; a task held by a full group stays queued until it has room. " +
 				"Get first and send the whole object",
-			Value: "the full AdmissionSettings JSON object from get; a nil pointer keeps the code default, direction_cap accepts 0 (unlimited) or a positive cap, every other set line must be positive",
+			Value: "the full AdmissionSettings JSON object from get; a nil pointer keeps the code default, direction_cap and min_free_disk_bytes accept 0 (disabled / per-computer opt-out) or a positive value, every other set line and time-window line must be positive",
 		},
 		"assistant.dashboards": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_dashboards"),

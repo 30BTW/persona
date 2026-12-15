@@ -58,7 +58,8 @@ type LauncherGroup struct {
 }
 
 // AdmissionSettings is the assistant.admission setting. Pointer fields leave the code default in place when nil.
-// Non-positive lines are invalid except DirectionCap, where zero explicitly leaves direction concurrency unlimited.
+// Non-positive lines are invalid except DirectionCap (where zero explicitly leaves direction concurrency unlimited)
+// and MinFreeDiskBytes (where zero disables the free-disk line globally or opts one computer out of a global line).
 type AdmissionSettings struct {
 	// Revision is the document revision the settings API compares and writes; older settings have none.
 	Revision int64 `json:"revision,omitempty"`
@@ -87,8 +88,8 @@ type AdmissionSettings struct {
 	HubMinMemoryBytes *int64 `json:"hub_min_memory_bytes,omitempty"`
 	HubMaxClaudeProcs *int   `json:"hub_max_claude_procs,omitempty"`
 	// MinFreeDiskBytes refuses a start while any writable disk the computer's latest sample reports has less free
-	// space than this; nil means no line, and an older node that sends no disks skips the line rather than reading
-	// it as "no space". Machines.<id>.MinFreeDiskBytes overrides it for one computer.
+	// space than this or when no valid writable disk reading is present; nil or 0 disables the line.
+	// Machines.<id>.MinFreeDiskBytes overrides it for one computer, and 0 on a computer opts it out of a global line.
 	MinFreeDiskBytes *int64 `json:"min_free_disk_bytes,omitempty"`
 	// Windows are optional local-time overrides for every computer; empty (the default) keeps the static lines above
 	// in force around the clock. A window only overrides the limits it names.
@@ -112,6 +113,11 @@ type MachineAdmission struct {
 	LoadPerCore      *float64 `json:"load_per_core,omitempty"`
 	MaxSwapPercent   *float64 `json:"max_swap_percent,omitempty"`
 	MinFreeDiskBytes *int64   `json:"min_free_disk_bytes,omitempty"`
+	// DedicatedCapabilities marks this computer as dedicated to the listed capability tags (empty by default).
+	// Dedicated computers are skipped by automatic placement, scheduler assignments, reroutes, health detours,
+	// recommendations, and channel auto-selection unless a task requests a matching capability or explicitly
+	// targets this computer (directly or via candidate_machines).
+	DedicatedCapabilities []string `json:"dedicated_capabilities,omitempty"`
 	// Windows are this computer's optional local-time overrides; they win over its static lines and over the
 	// global windows for every line they name.
 	Windows []AdmissionWindow `json:"windows,omitempty"`
@@ -144,14 +150,15 @@ type AdmissionMachineID string
 
 // AdmissionMachineView is one computer's row of the settings API.
 type AdmissionMachineView struct {
-	ID             AdmissionMachineID `json:"id"`
-	Name           string             `json:"name,omitempty"`
-	OS             string             `json:"os,omitempty"`
-	IsHub          bool               `json:"is_hub"`
-	Effective      AdmissionEffective `json:"effective"`
-	ActiveWindow   string             `json:"active_window,omitempty"`
-	Timezone       string             `json:"timezone,omitempty"`
-	TimezoneSource string             `json:"timezone_source,omitempty"`
+	ID                    AdmissionMachineID `json:"id"`
+	Name                  string             `json:"name,omitempty"`
+	OS                    string             `json:"os,omitempty"`
+	IsHub                 bool               `json:"is_hub"`
+	Effective             AdmissionEffective `json:"effective"`
+	DedicatedCapabilities []string           `json:"dedicated_capabilities,omitempty"`
+	ActiveWindow          string             `json:"active_window,omitempty"`
+	Timezone              string             `json:"timezone,omitempty"`
+	TimezoneSource        string             `json:"timezone_source,omitempty"`
 }
 
 // AdmissionView is GET /api/v1/assistant/admission's answer and the write's answer after a successful save.

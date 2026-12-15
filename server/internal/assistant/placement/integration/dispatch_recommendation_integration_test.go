@@ -171,3 +171,76 @@ func TestDispatchRecommendationCwdTimeoutDegradesWithoutWrites(t *testing.T) {
 	}
 	assertRecommendationReadOnly(t, hub, st)
 }
+
+func TestDispatchRecommendationRoutesRespectDedicatedCapabilities(t *testing.T) {
+	svc, hub, _, st := newIntegrationService(t, map[string]any{
+		"enabled": true,
+		"machines": map[string]any{
+			"healthy-disk": map[string]any{
+				"dedicated_capabilities": []string{"GPU", "release-signing"},
+			},
+		},
+	})
+
+	// 1. General machine-resources marks dedicated host ineligible.
+	plain := httptest.NewRecorder()
+	svc.ServeHTTP(plain, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/machine-resources", nil))
+	if plain.Code != http.StatusOK {
+		t.Fatalf("plain status=%d body=%s", plain.Code, plain.Body)
+	}
+	var plainRes assistantwire.MachineResourcesResponse
+	if err := json.Unmarshal(plain.Body.Bytes(), &plainRes); err != nil {
+		t.Fatal(err)
+	}
+	dedicatedRec := dispatchRecommendation(t, plainRes.Recommendations, "healthy-disk")
+	if dedicatedRec.Eligible {
+		t.Fatalf("dedicated host must be ineligible in general machine-resources: %+v", dedicatedRec)
+	}
+	dispatchExclusion(t, dedicatedRec, "dedicated_machine")
+
+	// 2. for_dispatch=1 excludes dedicated host from auto_machine_id.
+	dispatch := httptest.NewRecorder()
+	svc.ServeHTTP(dispatch, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/machine-resources?for_dispatch=1", nil))
+	if dispatch.Code != http.StatusOK {
+		t.Fatalf("dispatch status=%d body=%s", dispatch.Code, dispatch.Body)
+	}
+	var dispatchRes assistantwire.DispatchMachineResourcesResponse
+	if err := json.Unmarshal(dispatch.Body.Bytes(), &dispatchRes); err != nil {
+		t.Fatal(err)
+	}
+	if dispatchRes.AutoMachineID == "healthy-disk" {
+		t.Fatalf("for_dispatch must not auto-select dedicated host: %+v", dispatchRes)
+	}
+	dispatchExclusion(t, dispatchRecommendation(t, dispatchRes.Recommendations, "healthy-disk"), "dedicated_machine")
+
+	// 3. POST /placement/recommend with matching capability unlocks dedicated host.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/placement/recommend", strings.NewReader(`{"capabilities":["gpu"]}`))
+	svc.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("recommend status=%d body=%s", rec.Code, rec.Body)
+	}
+	var matchedRes assistantwire.PlacementRecommendResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &matchedRes); err != nil {
+		t.Fatal(err)
+	}
+	if matchedRes.AutoMachineID != "healthy-disk" {
+		t.Fatalf("matching capability should recommend healthy-disk, got %+v", matchedRes)
+	}
+
+	// 4. POST /placement/recommend with explicit candidate_machines unlocks dedicated host without capabilities.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/assistant/placement/recommend", strings.NewReader(`{"candidate_machines":["healthy-disk"]}`))
+	svc.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("candidate recommend status=%d body=%s", rec.Code, rec.Body)
+	}
+	var candRes assistantwire.PlacementRecommendResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &candRes); err != nil {
+		t.Fatal(err)
+	}
+	if candRes.AutoMachineID != "healthy-disk" {
+		t.Fatalf("explicit candidate_machines should recommend healthy-disk, got %+v", candRes)
+	}
+	assertRecommendationReadOnly(t, hub, st)
+}

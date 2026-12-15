@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -55,6 +56,7 @@ func (s *Service) channelStartMachine(ctx context.Context, m channel.Message) st
 			return machine.ID
 		}
 	}
+	admCfg := s.admissionSettings(ctx)
 	candidates := make(map[string]bool, len(m.CandidateMachines))
 	var unmeasured string
 	for _, raw := range m.CandidateMachines {
@@ -63,7 +65,7 @@ func (s *Service) channelStartMachine(ctx context.Context, m channel.Message) st
 			continue
 		}
 		machine, found := machineNamed(devices, id)
-		if !found || !machine.Reachable {
+		if !found || !machine.Reachable || len(admissionline.DedicatedCapabilitiesFor(admCfg, machine.ID, s.canonical)) > 0 {
 			continue
 		}
 		candidates[machine.ID] = true

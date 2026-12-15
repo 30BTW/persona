@@ -211,3 +211,49 @@ func TestBuildDispatchRecommendationsRetainsScopedProcessRedaction(t *testing.T)
 		t.Fatalf("scoped exclusion leaked count: %+v summary %q", exclusion, rec.Summary)
 	}
 }
+
+func TestBuildDispatchRecommendationsDedicatedMachineIsolation(t *testing.T) {
+	snaps := []ResourceSnapshot{
+		dispatchSnapshot("gpu-box", false, "online", "linux", "amd64").WithDedicatedCapabilities([]string{"GPU", "release-signing"}),
+		dispatchSnapshot("shared", false, "online", "linux", "amd64"),
+		dispatchSnapshot("hub", true, "online", "linux", "amd64"),
+	}
+
+	// 1. General dispatch skips dedicated computer and selects shared.
+	general := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{}, i18n.En, false, dispatchReview, dispatchHooks())
+	if general.AutoMachineID != "shared" {
+		t.Fatalf("general auto = %q, want shared (%+v)", general.AutoMachineID, general)
+	}
+	gpuRec := dispatchRec(t, general, "gpu-box")
+	if gpuRec.Eligible {
+		t.Fatalf("gpu-box must be ineligible for general task: %+v", gpuRec)
+	}
+	ex := dispatchExclusion(t, gpuRec, "dedicated_machine")
+	if ex.Args == nil || ex.Args.Capabilities != "gpu, release-signing" || !strings.Contains(ex.Reason, "gpu, release-signing") {
+		t.Fatalf("unexpected dedicated exclusion: %+v", ex)
+	}
+
+	// 2. Requesting any matching capability (case-insensitive) alongside built-in tags unlocks gpu-box.
+	matched := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{Capabilities: []string{"linux", "GPU"}}, i18n.En, false, dispatchReview, dispatchHooks())
+	if !dispatchRec(t, matched, "gpu-box").Eligible {
+		t.Fatalf("gpu-box must be eligible when matching capability requested: %+v", matched)
+	}
+
+	// 3. Explicit candidate_machines unlocks gpu-box without capability tags.
+	explicit := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{CandidateMachines: []string{"gpu-box"}}, i18n.En, false, dispatchReview, dispatchHooks())
+	if explicit.AutoMachineID != "gpu-box" || !dispatchRec(t, explicit, "gpu-box").Eligible {
+		t.Fatalf("explicit candidate_machines must unlock gpu-box: %+v", explicit)
+	}
+
+	// 4. General unconstrained recommendations (ApplyGeneralDedicatedIsolation) also exclude online dedicated hosts.
+	baseInputs := BuildRecommendationInputs(snaps, false, dispatchReview)
+	generalRecs := BuildScopedRecommendations(ApplyGeneralDedicatedIsolation(snaps, baseInputs), i18n.En, false)
+	for _, rec := range generalRecs {
+		if rec.MachineID == "gpu-box" {
+			if rec.Eligible {
+				t.Fatalf("ApplyGeneralDedicatedIsolation left gpu-box eligible: %+v", rec)
+			}
+			dispatchExclusion(t, rec, "dedicated_machine")
+		}
+	}
+}

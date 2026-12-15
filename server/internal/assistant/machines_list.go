@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -67,6 +68,7 @@ func (s *Service) collectMachineSnapshots(ctx context.Context, excludeSpaceSessi
 	if s.devs == nil {
 		return nil, false, 0, fmt.Errorf("machine resource manager unavailable")
 	}
+	admCfg := s.admissionSettings(ctx)
 	snaps := make([]machineResourceSnapshot, 0, len(listed.Devices))
 	for _, d := range listed.Devices {
 		m, sample, outdated := s.devs.MachineResources(d.ID)
@@ -163,7 +165,7 @@ func (s *Service) collectMachineSnapshots(ctx context.Context, excludeSpaceSessi
 			row.SetFailingLaunchers(known(failed))
 			sum.FailingLaunchers = names
 		}
-		snaps = append(snaps, placementrank.NewResourceSnapshot(row, sum, d, m))
+		snaps = append(snaps, placementrank.NewResourceSnapshot(row, sum, d, m).WithDedicatedCapabilities(admissionline.DedicatedCapabilitiesFor(admCfg, d.ID, s.canonical)))
 	}
 	return snaps, listed.Complete, len(listed.Others), nil
 }
@@ -221,7 +223,7 @@ func (s *Service) machinePlacementReviewer(ctx context.Context) placementrank.Re
 }
 
 func (s *Service) machinePlacementRecommendations(ctx context.Context, snaps []machineResourceSnapshot, excludeSpaces bool) []assistantwire.MachinePlacementRecommendation {
-	inputs := placementrank.BuildRecommendationInputs(snaps, excludeSpaces, s.machinePlacementReviewer(ctx))
+	inputs := placementrank.ApplyGeneralDedicatedIsolation(snaps, placementrank.BuildRecommendationInputs(snaps, excludeSpaces, s.machinePlacementReviewer(ctx)))
 	return placementrank.BuildScopedRecommendations(inputs, s.lang(ctx), excludeSpaces)
 }
 

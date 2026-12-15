@@ -145,7 +145,7 @@ func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *
 func admissionResourceRefusal(key string) bool {
 	switch key {
 	case "assistant-tasks.admission_memory", "assistant-tasks.admission_swap", "assistant-tasks.admission_swap_memory", "assistant-tasks.admission_load",
-		admissionline.FreeDiskKey:
+		admissionline.FreeDiskKey, admissionline.FreeDiskUnknownKey:
 		return true
 	}
 	return false
@@ -490,7 +490,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 		"assistant-tasks.admission_memory",
 		"assistant-tasks.admission_swap",
 		"assistant-tasks.admission_swap_memory",
-		admissionline.FreeDiskKey,
+		admissionline.FreeDiskKey, admissionline.FreeDiskUnknownKey,
 		"assistant-tasks.admission_stale",
 		"assistant-tasks.admission_no_metrics",
 		"assistant-tasks.admission_no_cores",

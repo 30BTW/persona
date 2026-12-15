@@ -97,16 +97,33 @@ func StaticLimits(osName string, isHub bool, cfg assistantwire.AdmissionSettings
 	return lim
 }
 
+// DefaultAdmissionDefaults returns the built-in default admission limits exposed by the settings API.
+func DefaultAdmissionDefaults() assistantwire.AdmissionDefaults {
+	return assistantwire.AdmissionDefaults{
+		MinMemoryBytes:       DefaultMinMemoryBytes,
+		HubMinMemoryBytes:    DefaultHubMinMemoryBytes,
+		DarwinMinMemoryBytes: DefaultDarwinMinMemoryBytes,
+		MaxClaudeProcs:       DefaultMaxClaudeProcs,
+		HubMaxClaudeProcs:    DefaultHubMaxClaudeProcs,
+		LoadPerCore:          DefaultLoadPerCore,
+		MaxSwapPercent:       DefaultMaxSwapPercent,
+	}
+}
+
 // staticOverlay applies the computer's own static lines over lim, leaving the lines it does not set.
+// An explicit zero min_free_disk_bytes opts this computer out of any global free-disk line.
 func staticOverlay(lim Limits, m assistantwire.MachineAdmission) Limits {
 	w := assistantwire.AdmissionWindow{
-		MinMemoryBytes:   m.MinMemoryBytes,
-		MaxClaudeProcs:   m.MaxClaudeProcs,
-		LoadPerCore:      m.LoadPerCore,
-		MaxSwapPercent:   m.MaxSwapPercent,
-		MinFreeDiskBytes: m.MinFreeDiskBytes,
+		MinMemoryBytes: m.MinMemoryBytes,
+		MaxClaudeProcs: m.MaxClaudeProcs,
+		LoadPerCore:    m.LoadPerCore,
+		MaxSwapPercent: m.MaxSwapPercent,
 	}
-	return lim.WithWindow(&w)
+	lim = lim.WithWindow(&w)
+	if m.MinFreeDiskBytes != nil && *m.MinFreeDiskBytes >= 0 {
+		lim.minFreeDisk = *m.MinFreeDiskBytes
+	}
+	return lim
 }
 
 // Effective is one computer's resolved lines at an instant, with where the zone came from.
@@ -179,8 +196,8 @@ func ValidateSettings(cfg assistantwire.AdmissionSettings) error {
 	if cfg.MaxClaudeProcs != nil && *cfg.MaxClaudeProcs <= 0 {
 		return bad("max_claude_procs")
 	}
-	if cfg.MinFreeDiskBytes != nil && *cfg.MinFreeDiskBytes <= 0 {
-		return bad("min_free_disk_bytes")
+	if cfg.MinFreeDiskBytes != nil && *cfg.MinFreeDiskBytes < 0 {
+		return fmt.Errorf("min_free_disk_bytes must be a non-negative number when set")
 	}
 	if cfg.HubMinMemoryBytes != nil && *cfg.HubMinMemoryBytes <= 0 {
 		return bad("hub_min_memory_bytes")
@@ -244,8 +261,11 @@ func ValidateSettings(cfg assistantwire.AdmissionSettings) error {
 		if m.LoadPerCore != nil && *m.LoadPerCore <= 0 {
 			return bad("machines.load_per_core")
 		}
-		if m.MinFreeDiskBytes != nil && *m.MinFreeDiskBytes <= 0 {
-			return bad("machines.min_free_disk_bytes")
+		if m.MinFreeDiskBytes != nil && *m.MinFreeDiskBytes < 0 {
+			return fmt.Errorf("machines.min_free_disk_bytes must be a non-negative number when set")
+		}
+		if err := ValidateDedicatedCapabilities(m.DedicatedCapabilities, "machines."+id+".dedicated_capabilities"); err != nil {
+			return err
 		}
 		if err := ValidateTimezone(m.Timezone, "machines."+id+".timezone"); err != nil {
 			return err

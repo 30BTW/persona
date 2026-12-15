@@ -169,32 +169,16 @@ func (s *Service) normalizePlacementConstraints(ctx context.Context, t *PlanTask
 	if err != nil {
 		return err
 	}
-	out := &assistantwire.PlacementConstraints{
-		OS:           osName,
-		RequireHub:   c.RequireHub,
-		Workload:     workload,
-		Capabilities: caps,
-	}
-	if len(c.CandidateMachines) > placementMaxCandidates {
-		return fmt.Errorf("placement_constraints.candidate_machines accepts at most %d items", placementMaxCandidates)
-	}
-	if len(c.CandidateMachines) > 0 {
-		seen := make(map[string]bool, len(c.CandidateMachines))
-		for _, raw := range c.CandidateMachines {
-			v := strings.TrimSpace(raw)
-			if v == "" {
-				continue
-			}
-			if m, ok := s.machineByName(ctx, v); ok {
-				v = m.ID
-			}
-			if !seen[v] {
-				seen[v] = true
-				out.CandidateMachines = append(out.CandidateMachines, v)
-			}
+	candidates, err := admissionline.NormalizeCandidateMachines(c.CandidateMachines, placementMaxCandidates, func(v string) string {
+		if m, ok := s.machineByName(ctx, v); ok {
+			return m.ID
 		}
+		return v
+	})
+	if err != nil {
+		return err
 	}
-	t.PlacementConstraints = out
+	t.PlacementConstraints = &assistantwire.PlacementConstraints{OS: osName, RequireHub: c.RequireHub, Workload: workload, Capabilities: caps, CandidateMachines: candidates}
 	return nil
 }
 
@@ -227,18 +211,11 @@ func (s *Service) machineMatchesPlacementConstraintsWith(ctx context.Context, t 
 	if requireHub && !isHub {
 		return "hub_required", nil, errors.New("placement_constraints.require_hub requires the hub computer")
 	}
-	if c != nil && len(c.CandidateMachines) > 0 {
-		canon := s.canonical(d.ID)
-		matched := false
-		for _, cand := range c.CandidateMachines {
-			if cand == d.ID || cand == canon || cand == d.Name || s.canonical(cand) == canon {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return "not_candidate", nil, fmt.Errorf("computer %q is not in placement_constraints.candidate_machines", firstNonEmpty(d.Name, d.ID))
-		}
+	if c != nil && len(c.CandidateMachines) > 0 && !admissionline.MatchesCandidateMachine(c.CandidateMachines, d.ID, d.Name, s.canonical) {
+		return "not_candidate", nil, fmt.Errorf("computer %q is not in placement_constraints.candidate_machines", firstNonEmpty(d.Name, d.ID))
+	}
+	if key, args, err := admissionline.CheckTaskDedicatedMachine(firstNonEmpty(d.Name, d.ID), s.admissionSettings(ctx), d.ID, s.canonical, c); err != nil {
+		return key, args, err
 	}
 	if c != nil {
 		return admissionline.CheckPlatformConstraints(firstNonEmpty(d.Name, d.ID), machinePlatformOS(m), machinePlatformArch(m), isHub, c.OS, c.Capabilities)

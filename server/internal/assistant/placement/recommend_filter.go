@@ -130,6 +130,11 @@ func filterDispatchCandidate(ctx context.Context, req assistantwire.PlacementRec
 	if !dispatchCandidateMatch(req, d, hooks.canonical) {
 		return []Hit{NewHit("not_candidate", nil)}, false, false
 	}
+	if len(req.CandidateMachines) == 0 {
+		if key, args, err := admissionline.CheckDedicatedMachine(dispatchMachineLabel(d), snap.dedicatedCapabilities, req.Capabilities); err != nil {
+			return []Hit{NewHit(key, args)}, false, false
+		}
+	}
 	if key, args, err := admissionline.CheckPlatformConstraints(dispatchMachineLabel(d), PlatformOS(m), PlatformArch(m), in.isHub, req.OS, req.Capabilities); err != nil {
 		return []Hit{NewHit(key, args)}, false, false
 	}

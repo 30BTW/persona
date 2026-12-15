@@ -142,6 +142,7 @@ type MachinePlacementExclusionArgs struct {
 	Actual       string   `json:"actual,omitempty"`
 	Required     string   `json:"required,omitempty"`
 	Capability   string   `json:"capability,omitempty"`
+	Capabilities string   `json:"capabilities,omitempty"`
 }
 
 // MachinePlacementExclusion is one structured reason a computer is excluded from automatic placement.

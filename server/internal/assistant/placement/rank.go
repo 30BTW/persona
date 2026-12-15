@@ -274,6 +274,7 @@ func exclusionArgs(args i18n.Args) *assistantwire.MachinePlacementExclusionArgs 
 	setStr(&out.Actual, "actual")
 	setStr(&out.Required, "required")
 	setStr(&out.Capability, "capability")
+	setStr(&out.Capabilities, "capabilities")
 	if !set {
 		return nil
 	}
@@ -310,6 +311,10 @@ func HitText(lang i18n.Lang, key string, args i18n.Args) string {
 	case "capability_mismatch":
 		return i18n.T(lang, "assistant-tasks.placement_hit_capability_mismatch", i18n.Args{
 			"capability": argString(args, "capability", "unknown"),
+		})
+	case admissionline.DedicatedHitKey:
+		return i18n.T(lang, "assistant-tasks.placement_hit_dedicated_machine", i18n.Args{
+			"capabilities": argString(args, "capabilities", "unknown"),
 		})
 	case "assistant_workspace":
 		return i18n.T(lang, "assistant-tasks.placement_hit_assistant_workspace")
