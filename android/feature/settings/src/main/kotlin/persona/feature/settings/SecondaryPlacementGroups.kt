@@ -94,6 +94,9 @@ internal val SecondaryAction.layoutLabel: Int get() = when (this) {
     SecondaryAction.TerminalNew -> R.string.settings_layout_action_terminal_new
     SecondaryAction.TerminalSettings -> R.string.settings_layout_action_terminal_settings
     SecondaryAction.TerminalWrap -> R.string.settings_layout_action_terminal_wrap
+    SecondaryAction.TerminalFind -> R.string.settings_layout_action_terminal_find
+    SecondaryAction.TerminalLineInput -> R.string.settings_layout_action_terminal_line_input
+    SecondaryAction.TerminalShortcuts -> R.string.settings_layout_action_terminal_shortcuts
     SecondaryAction.FileViewMode -> R.string.settings_layout_action_file_view_mode
     SecondaryAction.FileReload -> R.string.settings_layout_action_file_reload
     SecondaryAction.FileHidden -> R.string.settings_layout_action_file_hidden

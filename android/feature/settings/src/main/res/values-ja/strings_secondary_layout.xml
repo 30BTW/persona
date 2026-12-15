@@ -73,6 +73,9 @@
     <string name="settings_layout_action_terminal_new">新規ターミナルまたはタブ</string>
     <string name="settings_layout_action_terminal_settings">表示設定</string>
     <string name="settings_layout_action_terminal_wrap">行を折り返す</string>
+    <string name="settings_layout_action_terminal_find">検索</string>
+    <string name="settings_layout_action_terminal_line_input">行入力</string>
+    <string name="settings_layout_action_terminal_shortcuts">よく使うコマンドのショートカット</string>
     <string name="settings_layout_action_file_view_mode">プレビューモードを切り替え</string>
     <string name="settings_layout_action_file_reload">プレビューを再読み込み</string>
     <string name="settings_layout_action_file_hidden">隠しファイルを表示</string>

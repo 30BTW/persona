@@ -224,7 +224,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		},
 		{
 			region:  "core/terminal.history-and-pane-actions",
-			android: "new=pinned wrap=more settings=pinned",
+			android: "new=pinned shortcuts=hidden wrap=more settings=pinned find=hidden line-input=hidden",
 			harmony: "new=pinned history=pinned rename-tab=pinned close-tab=pinned shortcuts=pinned",
 			ios: `
 				new=pinned history=pinned rename-tab=more close-tab=more shortcuts=pinned wrap=pinned
@@ -298,6 +298,34 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTerminalShortcutsKeepExistingPinsOffAndroidUntilChosen(t *testing.T) {
+	const region assistantwire.UIPlacementRegionID = "core/terminal.history-and-pane-actions"
+	const shortcuts = "core/terminal.shortcuts"
+	legacy := assistantwire.UIPlacementLayout{Baseline: []assistantwire.UIPlacementBucket{{
+		Scope: "global", RegionID: region, Entries: []assistantwire.UIPlacementEntry{
+			hostedPlacement(shortcuts, pinned, "web", "harmony", "ios"),
+		},
+	}}}
+	selected := assistantwire.UIPlacementLayout{
+		Baseline: publicRecommendation().Baseline,
+		Overrides: []assistantwire.UIPlacementBucket{{
+			Scope: "android:compact", RegionID: region, Entries: []assistantwire.UIPlacementEntry{{ID: shortcuts, Visibility: more}},
+		}},
+	}
+	for _, scope := range []assistantwire.UIPlacementScope{"android:compact", "android:regular"} {
+		if got := placementsOn(projectPublic(t, legacy, scope), scope, region, "android"); len(got) != 0 {
+			t.Fatalf("%s inherited other clients' shortcuts: %v", scope, got)
+		}
+		want := shortcuts + "=hidden"
+		if scope == "android:compact" {
+			want = shortcuts + "=more"
+		}
+		if got := placementsOn(projectPublic(t, selected, scope), scope, region, "android"); !slices.Contains(got, want) {
+			t.Errorf("%s: got %v, want %s", scope, got, want)
+		}
 	}
 }
 

@@ -73,6 +73,9 @@
     <string name="settings_layout_action_terminal_new">New terminal or tab</string>
     <string name="settings_layout_action_terminal_settings">Display settings</string>
     <string name="settings_layout_action_terminal_wrap">Wrap lines</string>
+    <string name="settings_layout_action_terminal_find">Find</string>
+    <string name="settings_layout_action_terminal_line_input">Line input</string>
+    <string name="settings_layout_action_terminal_shortcuts">Saved command shortcuts</string>
     <string name="settings_layout_action_file_view_mode">Change preview mode</string>
     <string name="settings_layout_action_file_reload">Reload preview</string>
     <string name="settings_layout_action_file_hidden">Show hidden files</string>

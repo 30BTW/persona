@@ -1,8 +1,8 @@
-recommendation 91014a026eb532e223a84976712d368851b4ed96c187026b45acf3de44043404
-global c92c997fe6c2f3fb21ee1e4eeb9a112a145fe2d48e14cea2e24c7f238ca58e36
-compact c5c384285ed80e978b6f49ca547eced70d0ae9d86c44039560eb2f51d48528d1
-regular cef30bbccfc82c8941897fb39da7cdc98152eb52be268010895afd493f77b2fd
-web:compact 7675d60aaf4aea5f094e160c11c85fac5843f667977fc682dff6d67283df0ea9
+recommendation dd457e262fdef1b6c94f8dbe836a3215831adc29a7d752c40243be8cac8be9de
+global bb703209f4d80a4add15c1ad6d61705187779318abac239fdf807cd9d50ef423
+compact 6b85ce59382e8cfcc2aa5172868beb2270544228553e98674207578b05708664
+regular 76cb44c8841f9d19292a23253405adadf35e67f71839b74a81c2d6a25ef3f4d4
+web:compact 2b2370eb4b08f7d295058417b5ea5c21cea64844f2f2515aed1e129bb711075c
 web:compact core/conversation.header core/conversation.tasks=more core/conversation.locate-in-sidebar=more core/conversation.session-overview=more core/conversation.files=more core/conversation.new-chat=more core/conversation.share=more core/conversation.find=more core/conversation.knowledge=more core/conversation.ask-on-side=more core/conversation.rename=more core/conversation.export=more core/conversation.archive=more core/conversation.terminal=more core/conversation.compact=more core/conversation.clear=more core/conversation.new-main=more core/conversation.pin=more core/conversation.mute=more core/conversation.git=more core/conversation.review-changes=more core/conversation.copy-session-id=more core/conversation.delete=more core/conversation.move-direction=more core/conversation.background-activity=more
 web:compact core/conversation.chrome core/conversation.nav-rail=pinned core/conversation.relation-bar=pinned core/conversation.topics-bar=pinned core/conversation.pinned-anchor-bar=pinned core/conversation.goal-bar=pinned core/conversation.running-status-bar=pinned core/conversation.queue-strip=pinned
 web:compact core/conversation.task-tray core/conversation.task-tray-bar=pinned core/conversation.task-tray-needs=pinned core/conversation.task-tray-running=pinned core/conversation.task-tray-verify=pinned core/conversation.task-tray-parked=pinned core/conversation.task-tray-review=pinned core/conversation.task-tray-finished=pinned core/conversation.task-tray-wrapup=pinned core/conversation.task-tray-summary=pinned
@@ -38,7 +38,7 @@ web:compact core/devices.actions core/devices.view-mode=pinned core/devices.load
 web:compact core/projects.spaces-actions core/projects.space-history=pinned core/projects.space-new-chat=pinned core/projects.space-refresh=pinned core/projects.space-pin=more core/projects.space-mute=more core/projects.space-edit-readme=more core/projects.space-archive=more core/projects.space-link-todo=pinned core/projects.space-unlink-todo=more
 web:compact core/messages.workspace-toolbar core/messages.pin=pinned core/messages.refresh=pinned core/messages.new-collaboration=pinned core/messages.settings=pinned core/messages.collaboration-mentions=pinned core/messages.collaboration-quarantine=pinned
 web:compact core/web-and-document-preview.toolbar core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=pinned
-web:regular 25d9bcb0d84cee0890f9f08b08eaa976f92693b1e7b9562594364ea1e689fada
+web:regular 79dfd5c2d4e90bc784e88b6b1d0ab9670047189e3d098cc2bb40f271f804d544
 web:regular core/conversation.header core/conversation.tasks=pinned core/conversation.locate-in-sidebar=pinned core/conversation.session-overview=pinned core/conversation.files=pinned core/conversation.new-chat=pinned core/conversation.share=more core/conversation.find=more core/conversation.knowledge=more core/conversation.ask-on-side=more core/conversation.rename=more core/conversation.export=more core/conversation.archive=more core/conversation.terminal=more core/conversation.compact=more core/conversation.clear=more core/conversation.new-main=more core/conversation.pin=more core/conversation.mute=more core/conversation.git=more core/conversation.review-changes=more core/conversation.copy-session-id=more core/conversation.delete=more core/conversation.move-direction=more core/conversation.background-activity=more core/conversation.chat-width=hidden
 web:regular core/conversation.chrome core/conversation.nav-rail=pinned core/conversation.relation-bar=pinned core/conversation.topics-bar=pinned core/conversation.pinned-anchor-bar=pinned core/conversation.goal-bar=pinned core/conversation.running-status-bar=pinned core/conversation.queue-strip=pinned
 web:regular core/conversation.task-tray core/conversation.task-tray-bar=pinned core/conversation.task-tray-needs=pinned core/conversation.task-tray-running=pinned core/conversation.task-tray-verify=pinned core/conversation.task-tray-parked=pinned core/conversation.task-tray-review=pinned core/conversation.task-tray-finished=pinned core/conversation.task-tray-wrapup=pinned core/conversation.task-tray-summary=pinned
@@ -74,7 +74,7 @@ web:regular core/devices.actions core/devices.view-mode=pinned core/devices.load
 web:regular core/projects.spaces-actions core/projects.space-history=pinned core/projects.space-new-chat=pinned core/projects.space-refresh=pinned core/projects.space-pin=more core/projects.space-mute=more core/projects.space-edit-readme=more core/projects.space-archive=more core/projects.space-link-todo=pinned core/projects.space-unlink-todo=more
 web:regular core/messages.workspace-toolbar core/messages.pin=pinned core/messages.refresh=pinned core/messages.new-collaboration=pinned core/messages.settings=pinned core/messages.collaboration-mentions=pinned core/messages.collaboration-quarantine=pinned
 web:regular core/web-and-document-preview.toolbar core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=pinned
-ios:compact 1618fc3c88e6ec4266da092deb9d9e0ea4c372d5346d11c7cbb634b99ddde928
+ios:compact 4abdb2f273e795938933b100f542113200dfa4b216db2a5ad2520b34b1fbc924
 ios:compact core/conversation.header core/conversation.session-overview=pinned core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more
 ios:compact core/message.footer core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=more core/message.select-text=more core/message.rewind-conversation=more core/message.rewind-code=more core/message.delete=more
 ios:compact core/message.process-blocks core/message.thinking-block=pinned core/message.work-steps=pinned core/message.answer-body=pinned core/message.turn-changes=pinned
@@ -93,7 +93,7 @@ ios:compact core/inbox.detail-toolbar core/inbox.create-todo=more core/inbox.ope
 ios:compact core/tasks.board-toolbar core/tasks.board-find=pinned core/tasks.open-detail=pinned
 ios:compact core/tasks.detail-toolbar core/tasks.quiet=more core/tasks.delete=more core/tasks.handoff=pinned
 ios:compact core/web-and-document-preview.toolbar core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=more
-ios:regular dd0c4465ac75f2abc59af0276e76ca3405b1be64f0a99cd1c5cc295db833c68a
+ios:regular ef71cab4b0402ba9aa3754add2700dd1aa46fca126345e8a0be824f988bd9571
 ios:regular core/conversation.header core/conversation.session-overview=pinned core/conversation.files=more core/conversation.share=more core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more
 ios:regular core/message.footer core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=more core/message.select-text=more core/message.rewind-conversation=more core/message.rewind-code=more core/message.delete=more
 ios:regular core/message.process-blocks core/message.thinking-block=pinned core/message.work-steps=pinned core/message.answer-body=pinned core/message.turn-changes=pinned
@@ -111,12 +111,12 @@ ios:regular core/inbox.detail-toolbar core/inbox.create-todo=more core/inbox.ope
 ios:regular core/tasks.board-toolbar core/tasks.board-find=pinned core/tasks.open-detail=pinned
 ios:regular core/tasks.detail-toolbar core/tasks.quiet=more core/tasks.delete=more core/tasks.handoff=pinned
 ios:regular core/web-and-document-preview.toolbar core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=more
-macos:regular a8afb55fa5651d5099c354d56860be6f70209aeebc372a9156e343ea587fd825
+macos:regular 5285b1ed1c9cbb68e91b5b3b3cd3c7e918ea11514a7e32e270fd6e027464160c
 macos:regular core/conversation.header core/conversation.terminal=pinned
 macos:regular core/message.process-blocks core/message.answer-body=pinned
 macos:regular core/inbox.list-toolbar core/inbox.history=pinned
 macos:regular core/agents.directory-actions core/agents.directory-search=pinned core/agents.directory-filters=pinned
-android:compact 55c7ffab57933906ca60def8061c3ffc59e2d6562e0222f1e8bcfac85174438f
+android:compact d812e97934ae4f16bf92c27d7d01af5deb3a1386138bb0d7805f12204846a4f1
 android:compact core/conversation.header core/conversation.session-overview=more core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.find=more core/conversation.knowledge=more core/conversation.rename=more core/conversation.topics=pinned core/conversation.terminal=more
 android:compact core/message.footer core/message.copy=pinned core/message.fork=pinned core/message.quote=pinned core/message.translate=hidden core/message.turn-usage=pinned core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=pinned core/message.select-text=more core/message.use-as-context=more core/message.rewind-conversation=more core/message.rewind-code=more core/message.delete=more
 android:compact core/composer.actions core/composer.open-attachments=pinned core/composer.model=pinned module/voice/dictation=pinned core/composer.expand=pinned core/composer.attach-local=more core/composer.reference-file=more core/composer.reference-session=more
@@ -129,13 +129,13 @@ android:compact core/agents.history-actions core/agents.history-filter=pinned co
 android:compact core/agents.workspace-board-toolbar core/agents.board-select=pinned core/agents.board-move=more core/agents.board-pin=more core/agents.board-rename=more core/agents.board-reorder=more
 android:compact core/files.browser-toolbar core/files.hidden-files=more core/files.download=more core/files.rename=more core/files.move=more core/files.copy-path=more core/files.delete=more
 android:compact core/files.workspace-tabs core/files.workspace-browser=pinned core/files.workspace-git=pinned core/files.workspace-review=hidden core/files.git-refresh=pinned core/files.git-history=pinned core/files.git-branches=hidden core/files.git-stashes=hidden core/files.git-push=hidden core/files.git-stage-all=hidden
-android:compact core/terminal.history-and-pane-actions core/terminal.new=pinned core/terminal.wrap=more core/terminal.settings=pinned
+android:compact core/terminal.history-and-pane-actions core/terminal.new=pinned core/terminal.shortcuts=hidden core/terminal.wrap=more core/terminal.settings=pinned core/terminal.find=hidden core/terminal.line-input=hidden
 android:compact core/inbox.detail-toolbar core/inbox.hand-off=pinned core/inbox.detail-status=pinned core/inbox.reply-quote=pinned
 android:compact core/tasks.board-toolbar core/tasks.board-find=pinned core/tasks.open-detail=pinned
 android:compact core/tasks.detail-toolbar core/tasks.done-check=pinned core/tasks.quiet=more core/tasks.delete=more
 android:compact core/messages.workspace-toolbar core/messages.new-collaboration=hidden core/messages.collaboration-mentions=hidden
 android:compact core/web-and-document-preview.toolbar core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=more
-android:regular 647f03e5e6c41daf947286c320fe15bc974f6c396f2a227ac5d8d1be35f7252e
+android:regular 51817e3b64852bf0345d907b1a6e4a13b306fb8aea3988a92c71f9691bc6859d
 android:regular core/conversation.header core/conversation.session-overview=more core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.find=more core/conversation.knowledge=more core/conversation.rename=more core/conversation.topics=pinned core/conversation.terminal=more
 android:regular core/message.footer core/message.copy=pinned core/message.fork=pinned core/message.quote=pinned core/message.translate=hidden core/message.turn-usage=pinned core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=pinned core/message.select-text=more core/message.use-as-context=more core/message.rewind-conversation=more core/message.rewind-code=more core/message.delete=more
 android:regular core/composer.actions core/composer.open-attachments=pinned core/composer.model=pinned module/voice/dictation=pinned core/composer.expand=pinned core/composer.attach-local=more core/composer.reference-file=more core/composer.reference-session=more
@@ -148,13 +148,13 @@ android:regular core/agents.history-actions core/agents.history-filter=pinned co
 android:regular core/agents.workspace-board-toolbar core/agents.board-select=pinned core/agents.board-move=more core/agents.board-pin=more core/agents.board-rename=more core/agents.board-reorder=more
 android:regular core/files.browser-toolbar core/files.hidden-files=more core/files.download=more core/files.rename=more core/files.move=more core/files.copy-path=more core/files.delete=more
 android:regular core/files.workspace-tabs core/files.workspace-browser=pinned core/files.workspace-git=pinned core/files.workspace-review=hidden core/files.git-refresh=pinned core/files.git-history=pinned core/files.git-branches=hidden core/files.git-stashes=hidden core/files.git-push=hidden core/files.git-stage-all=hidden
-android:regular core/terminal.history-and-pane-actions core/terminal.new=pinned core/terminal.wrap=more core/terminal.settings=pinned
+android:regular core/terminal.history-and-pane-actions core/terminal.new=pinned core/terminal.shortcuts=hidden core/terminal.wrap=more core/terminal.settings=pinned core/terminal.find=hidden core/terminal.line-input=hidden
 android:regular core/inbox.detail-toolbar core/inbox.hand-off=pinned core/inbox.detail-status=pinned core/inbox.reply-quote=pinned
 android:regular core/tasks.board-toolbar core/tasks.board-find=pinned core/tasks.open-detail=pinned
 android:regular core/tasks.detail-toolbar core/tasks.done-check=pinned core/tasks.quiet=more core/tasks.delete=more
 android:regular core/messages.workspace-toolbar core/messages.new-collaboration=hidden core/messages.collaboration-mentions=hidden
 android:regular core/web-and-document-preview.toolbar core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=more
-harmony:compact 575a5e3b84d40d71ca3a4ede2581d3e5b355fe4897a2c838fb00c077ba020b91
+harmony:compact 9baf51cb76c321a644816f778ab765675a35d4ef3f23b4a1507dcc0d5b85a39d
 harmony:compact core/conversation.header core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.ask-on-side=more core/conversation.export=more core/conversation.topics=more core/conversation.terminal=more
 harmony:compact core/message.footer core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned core/message.forward=more core/message.star=more core/message.edit=more core/message.select-text=more core/message.use-as-context=more core/message.rewind-conversation=more core/message.rewind-code=more
 harmony:compact core/composer.actions core/composer.open-attachments=pinned core/composer.model=pinned module/voice/dictation=pinned core/composer.expand=pinned core/composer.attach-local=more core/composer.reference-file=more core/composer.reference-session=more
@@ -170,7 +170,7 @@ harmony:compact core/terminal.history-and-pane-actions core/terminal.new=pinned 
 harmony:compact core/inbox.detail-toolbar core/inbox.create-todo=pinned core/inbox.hand-off=pinned core/inbox.detail-status=pinned core/inbox.reply-quote=pinned
 harmony:compact core/tasks.board-toolbar core/tasks.board-find=pinned core/tasks.open-detail=pinned
 harmony:compact core/tasks.detail-toolbar core/tasks.done-check=pinned core/tasks.quiet=pinned core/tasks.delete=pinned core/tasks.open-deliverables=pinned core/tasks.handoff=pinned
-harmony:regular 376cc86a8d75c0ebfe5d7fc435bd855202230cdb39c19c33648a6358d839b33b
+harmony:regular 1d9b1a63bb4284e54acd77a6534d51f3cbd57e73f6658e51662d446fc5a80252
 harmony:regular core/conversation.header core/conversation.new-chat=pinned core/conversation.share=more core/conversation.ask-on-side=more core/conversation.export=more core/conversation.topics=more
 harmony:regular core/message.footer core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned core/message.forward=more core/message.star=more core/message.edit=more core/message.select-text=more core/message.use-as-context=more core/message.rewind-conversation=more core/message.rewind-code=more
 harmony:regular core/composer.actions core/composer.open-attachments=pinned core/composer.model=pinned module/voice/dictation=pinned core/composer.expand=pinned core/composer.attach-local=more core/composer.reference-file=more core/composer.reference-session=more

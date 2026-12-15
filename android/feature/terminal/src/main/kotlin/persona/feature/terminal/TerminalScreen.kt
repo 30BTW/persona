@@ -48,7 +48,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryAction.TerminalFind
+import persona.core.moduleapi.SecondaryAction.TerminalLineInput
 import persona.core.moduleapi.SecondaryAction.TerminalSettings
+import persona.core.moduleapi.SecondaryAction.TerminalShortcuts
 import persona.core.moduleapi.SecondaryAction.TerminalWrap
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.rememberSecondaryPlacement
@@ -130,7 +134,8 @@ internal fun TerminalPage(
     var canvas by remember { mutableStateOf<TerminalCanvasView?>(null) }
     var paste by remember { mutableStateOf<TerminalClipboardPaste?>(null) }
     var selecting by remember { mutableStateOf<String?>(null) }
-    var display by remember { mutableStateOf(false) }
+    val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.Terminal)
+    var display by remember(placement.shown(TerminalSettings)) { mutableStateOf(false) }
     var showSavedCommands by remember { mutableStateOf(false) }
     var findState by remember(initialFindOpen, initialFindQuery) {
         mutableStateOf(
@@ -221,9 +226,20 @@ internal fun TerminalPage(
             }
         }
     }
+    fun setLineInput(open: Boolean) {
+        showLineBox = open
+        if (open) keyboard = false
+    }
+    val quickTools = placement.order(listOf(TerminalFind, TerminalLineInput, TerminalShortcuts))
+    val moreTools = terminalMoreTools(
+        quickTools.filter(placement::more),
+        canFind = state.loaded,
+        onFind = { findState = findState.opened(state.lines) },
+        onLineInput = { setLineInput(true) },
+        onSavedCommands = { showSavedCommands = true },
+    )
     // A terminal redraws all the time (every frame of the program, every wheel line): glass over it re-blurred its
     // bars and edges on each of those frames, on top of a slow link (2026-11-01). Its page is opaque in every style.
-    val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.Terminal)
     CompositionLocalProvider(LocalGlassLevel provides GlassLevel.Solid) {
     val control: @Composable () -> Unit = {
         // Fitted to the phone (Orca's terminals, read by screen): controlling as when driving its stream.
@@ -256,8 +272,11 @@ internal fun TerminalPage(
         val activePaneActions = paneActions?.takeIf { it.hasAny && state.online }
         val actions = buildList {
             if (placement.more(TerminalSettings)) add(JAction(displayLabel, PersonaIcons.options) { display = true })
-            if (!placement.shown(TerminalSettings) && placement.more(TerminalWrap)) {
-                add(JAction(wrapLabel, PersonaIcons.fixedOrder, enabled = !active, checked = wrap) { wrap = !wrap })
+            if (!placement.shown(TerminalSettings)) {
+                if (placement.more(TerminalWrap)) {
+                    add(JAction(wrapLabel, PersonaIcons.fixedOrder, enabled = !active, checked = wrap) { wrap = !wrap })
+                }
+                moreTools.forEach { (_, tool) -> add(tool) }
             }
             if (activePaneActions != null) {
                 val hadDisplayActions = isNotEmpty()
@@ -319,17 +338,16 @@ internal fun TerminalPage(
                     }
                 },
                 paste = { pasteClipboard() },
+                pinnedTools = quickTools.filter(placement::pinned),
                 findOpen = findState.open,
                 canFind = state.loaded,
                 onToggleFind = {
                     findState = if (findState.open) findState.closed() else findState.opened(state.lines)
                 },
                 lineBoxOpen = showLineBox,
-                onToggleLineBox = {
-                    val next = !showLineBox
-                    showLineBox = next
-                    if (next) keyboard = false
-                },
+                onToggleLineBox = { setLineInput(!showLineBox) },
+                // Home already supplied its own saved commands button before the other terminals gained it.
+                hasHomeCommands = savedCommands != null,
                 onSavedCommands = { showSavedCommands = true },
             )
         }
@@ -453,15 +471,7 @@ internal fun TerminalPage(
             onCursorBlink = model::setCursorBlink,
             mouseReporting = state.mouseReporting,
             onMouseReporting = model::setMouseReporting,
-            canFind = state.loaded,
-            onOpenFind = {
-                display = false
-                findState = findState.opened(state.lines)
-            },
-            onOpenSavedCommands = {
-                display = false
-                showSavedCommands = true
-            },
+            moreTools = moreTools,
             onDismiss = { display = false },
         )
     }
@@ -675,6 +685,29 @@ private fun terminalSubtitle(state: TerminalUiState): String? = when {
     else -> null
 }
 
+/** More uses the Display sheet, or the pane menu when Display itself is hidden. */
+@Composable
+private fun terminalMoreTools(
+    actions: List<SecondaryAction>,
+    canFind: Boolean,
+    onFind: () -> Unit,
+    onLineInput: () -> Unit,
+    onSavedCommands: () -> Unit,
+): List<Pair<String, JAction>> = actions.mapNotNull { action ->
+    when (action) {
+        TerminalFind -> "terminal-option-find" to JAction(
+            stringResource(R.string.terminal_find), PersonaIcons.search, enabled = canFind, onClick = onFind,
+        )
+        TerminalLineInput -> "terminal-option-line-box" to JAction(
+            stringResource(R.string.terminal_line_box_toggle), PersonaIcons.compose, onClick = onLineInput,
+        )
+        TerminalShortcuts -> "terminal-option-saved-commands" to JAction(
+            stringResource(R.string.terminal_saved_commands_title), PersonaIcons.backgroundTasks, onClick = onSavedCommands,
+        )
+        else -> null
+    }
+}
+
 /** "Display": device-local terminal appearance, cursor, mouse reporting, and quick tools. */
 @Composable
 private fun TerminalDisplaySheet(
@@ -692,9 +725,7 @@ private fun TerminalDisplaySheet(
     onCursorBlink: (Boolean) -> Unit,
     mouseReporting: Boolean,
     onMouseReporting: (Boolean) -> Unit,
-    canFind: Boolean,
-    onOpenFind: () -> Unit,
-    onOpenSavedCommands: () -> Unit,
+    moreTools: List<Pair<String, JAction>>,
     onDismiss: () -> Unit,
 ) {
     val palette = PersonaTheme.palette
@@ -780,20 +811,19 @@ private fun TerminalDisplaySheet(
             ),
             modifier = Modifier.testTag("terminal-option-mouse-reporting"),
         )
-        JDivider()
-        JRow(
-            title = stringResource(R.string.terminal_find),
-            leadingIcon = PersonaIcons.search,
-            enabled = canFind,
-            onClick = onOpenFind,
-            modifier = Modifier.testTag("terminal-option-find"),
-        )
-        JRow(
-            title = stringResource(R.string.terminal_saved_commands_title),
-            leadingIcon = PersonaIcons.backgroundTasks,
-            onClick = onOpenSavedCommands,
-            modifier = Modifier.testTag("terminal-option-saved-commands"),
-        )
+        if (moreTools.isNotEmpty()) JDivider()
+        for ((tag, tool) in moreTools) {
+            JRow(
+                title = tool.label,
+                leadingIcon = tool.icon,
+                enabled = tool.enabled,
+                onClick = {
+                    onDismiss()
+                    tool.onClick()
+                },
+                modifier = Modifier.testTag(tag),
+            )
+        }
     }
 }
 
@@ -801,12 +831,14 @@ private fun TerminalDisplaySheet(
 private fun TerminalKeyBar(
     modifiers: Map<TerminalModifiers.Key, ModifierState>, enabled: Boolean, modifierAction: (TerminalModifiers.Key, String, Boolean) -> Unit,
     press: (String) -> Unit, keyboard: Boolean, toggleKeyboard: () -> Unit, paste: () -> Unit,
-    findOpen: Boolean = false,
-    canFind: Boolean = false,
-    onToggleFind: () -> Unit = {},
-    lineBoxOpen: Boolean = false,
-    onToggleLineBox: () -> Unit = {},
-    onSavedCommands: (() -> Unit)? = null,
+    pinnedTools: List<SecondaryAction>,
+    findOpen: Boolean,
+    canFind: Boolean,
+    onToggleFind: () -> Unit,
+    lineBoxOpen: Boolean,
+    onToggleLineBox: () -> Unit,
+    hasHomeCommands: Boolean,
+    onSavedCommands: () -> Unit,
 ) {
     val currentModifierAction by rememberUpdatedState(modifierAction)
     val currentToggle by rememberUpdatedState(toggleKeyboard)
@@ -819,7 +851,7 @@ private fun TerminalKeyBar(
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (onSavedCommands != null) {
+            if (hasHomeCommands || TerminalShortcuts in pinnedTools) {
                 JIconButton(
                     icon = PersonaIcons.backgroundTasks,
                     contentDescription = stringResource(R.string.terminal_saved_commands_title),
@@ -835,24 +867,29 @@ private fun TerminalKeyBar(
     }, field = {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs), verticalAlignment = Alignment.CenterVertically) {
-            JKeyCap(
-                label = "",
-                icon = PersonaIcons.search,
-                state = if (findOpen) KeyCapState.Once else KeyCapState.Off,
-                onClick = onToggleFind,
-                enabled = canFind,
-                contentDescription = stringResource(R.string.terminal_find),
-                modifier = Modifier.testTag("terminal-keybar-find"),
-            )
-            JKeyCap(
-                label = "",
-                icon = PersonaIcons.compose,
-                state = if (lineBoxOpen) KeyCapState.Once else KeyCapState.Off,
-                onClick = onToggleLineBox,
-                enabled = true,
-                contentDescription = stringResource(R.string.terminal_line_box_toggle),
-                modifier = Modifier.testTag("terminal-keybar-line-box"),
-            )
+            for (action in pinnedTools) {
+                when (action) {
+                    TerminalFind -> JKeyCap(
+                        label = "",
+                        icon = PersonaIcons.search,
+                        state = if (findOpen) KeyCapState.Once else KeyCapState.Off,
+                        onClick = onToggleFind,
+                        enabled = canFind,
+                        contentDescription = stringResource(R.string.terminal_find),
+                        modifier = Modifier.testTag("terminal-keybar-find"),
+                    )
+                    TerminalLineInput -> JKeyCap(
+                        label = "",
+                        icon = PersonaIcons.compose,
+                        state = if (lineBoxOpen) KeyCapState.Once else KeyCapState.Off,
+                        onClick = onToggleLineBox,
+                        enabled = true,
+                        contentDescription = stringResource(R.string.terminal_line_box_toggle),
+                        modifier = Modifier.testTag("terminal-keybar-line-box"),
+                    )
+                    else -> Unit
+                }
+            }
             TerminalModifiers.Key.entries.forEach { key ->
                 val value = modifiers[key] ?: ModifierState.OFF
                 val label = when (key) { TerminalModifiers.Key.CTRL -> "Ctrl"; TerminalModifiers.Key.ALT -> "Alt"; TerminalModifiers.Key.SHIFT -> "⇧" }

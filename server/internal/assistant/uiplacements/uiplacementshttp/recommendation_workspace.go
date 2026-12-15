@@ -66,12 +66,14 @@ func globalWorkspaceBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement("core/terminal.history", pinned, "web", "harmony", "ios"),
 				hostedPlacement("core/terminal.rename-tab", more, "web", "harmony", "ios"),
 				hostedPlacement("core/terminal.close-tab", more, "web", "harmony", "ios"),
-				hostedPlacement("core/terminal.shortcuts", pinned, "web", "harmony", "ios"),
+				hostedPlacement("core/terminal.shortcuts", pinned, "web", "android", "harmony", "ios"),
 				hostedPlacement("core/terminal.wrap", more, "web", "android", "ios"),
 				web("core/terminal.files", more),
 				hostedPlacement("core/terminal.settings", more, "web", "android", "ios"),
 				hostedPlacement("core/terminal.reconnect", more, "web", "ios"),
 				web("core/terminal.pane-actions", more),
+				hostedPlacement("core/terminal.find", hidden, "android"),
+				hostedPlacement("core/terminal.line-input", hidden, "android"),
 			},
 		},
 	}
@@ -132,6 +134,7 @@ func nativeWorkspaceDefaults() []assistantwire.UIPlacementBucket {
 	}
 	androidTerminalDefaults := []assistantwire.UIPlacementEntry{
 		{ID: "core/terminal.settings", Visibility: pinned},
+		{ID: "core/terminal.shortcuts", Visibility: hidden},
 	}
 	return []assistantwire.UIPlacementBucket{
 		{Scope: "harmony:compact", RegionID: "core/files.browser-toolbar", Entries: fileBrowserMenuDefaults},

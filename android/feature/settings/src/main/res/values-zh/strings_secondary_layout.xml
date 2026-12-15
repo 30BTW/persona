@@ -73,6 +73,9 @@
     <string name="settings_layout_action_terminal_new">新建终端或标签页</string>
     <string name="settings_layout_action_terminal_settings">显示设置</string>
     <string name="settings_layout_action_terminal_wrap">自动换行</string>
+    <string name="settings_layout_action_terminal_find">查找</string>
+    <string name="settings_layout_action_terminal_line_input">行输入</string>
+    <string name="settings_layout_action_terminal_shortcuts">常用命令快捷入口</string>
     <string name="settings_layout_action_file_view_mode">切换预览模式</string>
     <string name="settings_layout_action_file_reload">重新加载预览</string>
     <string name="settings_layout_action_file_hidden">显示隐藏文件</string>

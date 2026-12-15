@@ -1,5 +1,7 @@
 package persona.feature.terminal
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -10,17 +12,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,6 +35,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
@@ -43,18 +50,39 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.SessionKey
 import persona.core.contracts.TerminalControlEvent
 import persona.core.contracts.TerminalEvent
+import persona.core.contracts.UIPlacementAccess
+import persona.core.contracts.UIPlacementEditorState
+import persona.core.contracts.UIPlacementSnapshot
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.TerminalCellPosition
 import persona.core.contracts.api.TerminalScreen
 import persona.core.contracts.api.TerminalSize
 import persona.core.contracts.api.TerminalTransport
+import persona.core.contracts.generated.UIPlacementBinding
+import persona.core.contracts.generated.UIPlacementBucket
+import persona.core.contracts.generated.UIPlacementEntry
+import persona.core.contracts.generated.UIPlacementLayout
+import persona.core.contracts.generated.UIPlacementRecommendation
+import persona.core.contracts.generated.UIPlacementScope
+import persona.core.contracts.generated.UIPlacementVisibility
+import persona.core.contracts.generated.UIPlacementVisibility.Hidden
+import persona.core.contracts.generated.UIPlacementVisibility.More
+import persona.core.contracts.generated.UIPlacementVisibility.Pinned
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
+import persona.core.moduleapi.LocalUIPlacementState
+import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryAction.TerminalFind
+import persona.core.moduleapi.SecondaryAction.TerminalLineInput
+import persona.core.moduleapi.SecondaryAction.TerminalSettings
+import persona.core.moduleapi.SecondaryAction.TerminalShortcuts
+import persona.core.moduleapi.SecondaryPlacementRegion
 import java.io.File
 import java.util.Base64
 
@@ -182,6 +210,142 @@ class TerminalEnhancementsEnglish360dpTest {
         rule.mainClock.advanceTimeByFrame()
     }
 
+    private fun terminalLayout(vararg choices: Pair<SecondaryAction, UIPlacementVisibility>): UIPlacementEditorState {
+        val surface = SecondaryPlacementRegion.Terminal
+        val binding = UIPlacementBinding(hosts = listOf("android"))
+        val baseline = listOf(UIPlacementBucket(UIPlacementScope("global"), surface.region.id,
+            entries = surface.actions.map { UIPlacementEntry(it.id, binding, it.defaultVisibility) }))
+        val overrides = listOf(UIPlacementBucket(UIPlacementScope("android:compact"), surface.region.id,
+            entries = choices.map { (action, visibility) -> UIPlacementEntry(action.id, visibility = visibility) }))
+        return UIPlacementEditorState(UIPlacementSnapshot(UIPlacementLayout(baseline = baseline, overrides = overrides),
+            UIPlacementRecommendation("example", baseline)), UIPlacementAccess.Ready)
+    }
+
+    @Test
+    fun terminalLaunchersFollowOneChoiceAcrossKeyBarSheetAndOverflow() = checkTerminalLayout("default")
+
+    @Test
+    @Config(qualifiers = "en-w360dp-h780dp-xhdpi", fontScale = 2f)
+    fun terminalLaunchersAtLargeText() = checkTerminalLayout("large")
+
+    private fun checkTerminalLayout(size: String) {
+        val source = MutableStateFlow(UIPlacementEditorState())
+        val transport = FakeEnhancementsTransport()
+        val model = TerminalViewModel(SessionKey("mac", "s1"), transport, preferences = MemoryTerminalPreferences(drive = true))
+        var dark by mutableStateOf(false)
+        var style by mutableStateOf(AppStyle.Glass)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CompositionLocalProvider(LocalUIPlacementState provides source) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
+                    Box(Modifier.testTag("shot").background(PersonaTheme.palette.background)) {
+                        TerminalPage(model, onBack = {}, sessionTitle = "Terminal", grab = null)
+                    }
+                }
+            }
+        }
+        settle()
+        val settings = rule.activity.getString(R.string.terminal_display_settings)
+        val commands = rule.activity.getString(R.string.terminal_saved_commands_title)
+        fun openOptions() {
+            rule.onNodeWithContentDescription(settings).performClick()
+            settle()
+        }
+        fun closeOptions() {
+            ShadowDialog.getLatestDialog().onBackPressed()
+            settle()
+            rule.onNode(isDialog()).assertDoesNotExist()
+        }
+        fun noKeyBarTools() {
+            rule.onNodeWithTag("terminal-keybar-find").assertDoesNotExist()
+            rule.onNodeWithTag("terminal-keybar-line-box").assertDoesNotExist()
+            rule.onNodeWithContentDescription(commands).assertDoesNotExist()
+        }
+        fun noSheetTools() {
+            rule.onNodeWithTag("terminal-option-mouse-reporting").assertExists()
+            rule.onNodeWithTag("terminal-option-find").assertDoesNotExist()
+            rule.onNodeWithTag("terminal-option-line-box").assertDoesNotExist()
+            rule.onNodeWithTag("terminal-option-saved-commands").assertDoesNotExist()
+        }
+        noKeyBarTools()
+        for (appStyle in AppStyle.entries) for (night in listOf(false, true)) {
+            style = appStyle
+            dark = night
+            settle()
+            val name = "$size-${style.name.lowercase()}-${if (dark) "dark" else "light"}"
+            val base = rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap()
+            writeShot("terminal-keybar-$name.png", base)
+            openOptions()
+            noSheetTools()
+            writeShot("terminal-display-$name.png", mergeDialogShot(base, rule.onNode(isDialog()).captureToImage().asAndroidBitmap()))
+            closeOptions()
+        }
+
+        source.value = terminalLayout(TerminalFind to Pinned, TerminalLineInput to Pinned, TerminalShortcuts to Pinned)
+        settle()
+        rule.onNodeWithTag("terminal-keybar-find").assertExists()
+        rule.onNodeWithTag("terminal-keybar-line-box").assertExists()
+        rule.onNodeWithContentDescription(commands).assertExists()
+        openOptions()
+        noSheetTools()
+        source.value = terminalLayout(TerminalFind to More, TerminalLineInput to More, TerminalShortcuts to More)
+        settle()
+        rule.onNodeWithTag("terminal-option-line-box").assertExists()
+        rule.onNodeWithTag("terminal-option-saved-commands").assertExists()
+        rule.onNodeWithTag("terminal-option-find").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        rule.onNodeWithTag("terminal-find-close").performClick()
+        settle()
+        noKeyBarTools()
+
+        source.value = terminalLayout()
+        settle()
+        noKeyBarTools()
+        openOptions()
+        noSheetTools()
+
+        // Hiding Display while it is open moves More to the pane menu without leaving a second launcher.
+        source.value = terminalLayout(TerminalSettings to Hidden, TerminalLineInput to More)
+        settle()
+        rule.onNode(isDialog()).assertDoesNotExist()
+        openOptions()
+        rule.onNodeWithText("Find").assertDoesNotExist()
+        rule.onNodeWithText(commands).assertDoesNotExist()
+        rule.onNodeWithText("Line input").performClick()
+        settle()
+        rule.onNodeWithTag("terminal-line-box").assertExists()
+        assertTrue(transport.inputs.isEmpty())
+    }
+
+    @Test
+    fun defaultKeyBarStillSendsKeysAndConfirmsMultilinePasteWithoutEnter() {
+        val transport = FakeEnhancementsTransport()
+        val model = TerminalViewModel(SessionKey("mac", "s1"), transport, preferences = MemoryTerminalPreferences(drive = true))
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                TerminalPage(model, onBack = {}, sessionTitle = "Terminal", grab = null)
+            }
+        }
+        settle()
+        rule.onNodeWithContentDescription("Ctrl").assertIsEnabled()
+        rule.onNodeWithContentDescription(rule.activity.getString(R.string.terminal_keyboard_show_description)).assertExists()
+        rule.onNodeWithText("Esc").performClick()
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("text", "pwd\n"))
+        rule.onNodeWithText("Paste").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(listOf("\u001b", "pwd"), transport.inputs)
+        clipboard.setPrimaryClip(ClipData.newPlainText("text", "pwd\nls\n"))
+        rule.onNodeWithText("Paste").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        rule.onNodeWithText("Paste several lines?").assertExists()
+        assertEquals(listOf("\u001b", "pwd"), transport.inputs)
+        rule.onNode(hasText("Paste") and hasAnyAncestor(isDialog())).performClick()
+        settle()
+        assertEquals(listOf("\u001b", "pwd", "\u001b[200~pwd\rls\u001b[201~"), transport.inputs)
+    }
+
     @Test
     fun findBarLineBoxPasswordReadOnlyShortcutsAndOptionsEn360dp() {
         val transport = FakeEnhancementsTransport()
@@ -191,15 +355,13 @@ class TerminalEnhancementsEnglish360dpTest {
         var style by mutableStateOf(AppStyle.Glass)
         rule.mainClock.autoAdvance = false
 
+        val source = MutableStateFlow(terminalLayout(TerminalFind to Pinned, TerminalLineInput to Pinned, TerminalShortcuts to More))
         rule.setContent {
-            PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
-                Box(Modifier.testTag("shot").width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
-                    TerminalPage(
-                        model = model,
-                        onBack = {},
-                        sessionTitle = "Terminal",
-                        grab = null,
-                    )
+            CompositionLocalProvider(LocalUIPlacementState provides source) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
+                    Box(Modifier.testTag("shot").width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                        TerminalPage(model, onBack = {}, sessionTitle = "Terminal", grab = null)
+                    }
                 }
             }
         }
@@ -365,15 +527,13 @@ class TerminalEnhancementsEnglish360dpTest {
         var style by mutableStateOf(AppStyle.Glass)
         rule.mainClock.autoAdvance = false
 
+        val source = MutableStateFlow(terminalLayout(TerminalLineInput to Pinned))
         rule.setContent {
-            PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
-                Box(Modifier.testTag("shot").width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
-                    TerminalPage(
-                        model = model,
-                        onBack = {},
-                        sessionTitle = "Terminal",
-                        grab = null,
-                    )
+            CompositionLocalProvider(LocalUIPlacementState provides source) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
+                    Box(Modifier.testTag("shot").width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                        TerminalPage(model, onBack = {}, sessionTitle = "Terminal", grab = null)
+                    }
                 }
             }
         }
@@ -433,15 +593,13 @@ class TerminalEnhancementsEnglish360dpTest {
         var dark by mutableStateOf(false)
         rule.mainClock.autoAdvance = false
 
+        val source = MutableStateFlow(terminalLayout(TerminalLineInput to Pinned))
         rule.setContent {
-            PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
-                Box(Modifier.testTag("shot").width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
-                    TerminalPage(
-                        model = model,
-                        onBack = {},
-                        sessionTitle = "Terminal",
-                        grab = null,
-                    )
+            CompositionLocalProvider(LocalUIPlacementState provides source) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
+                    Box(Modifier.testTag("shot").width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                        TerminalPage(model, onBack = {}, sessionTitle = "Terminal", grab = null)
+                    }
                 }
             }
         }

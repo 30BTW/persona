@@ -405,6 +405,15 @@ class SidebarPagesSettingsPageTest {
         rule.onNodeWithContentDescription("Restore Inbox to its previous location").performClick()
         rule.onNodeWithText("No entries are hidden.").assertExists()
         assertEquals(listOf("inbox" to false), store.visibilityEdits)
+        rule.mainClock.advanceTimeBy(5000)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Terminal"))
+        rule.onNodeWithText("Terminal").performClick()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Saved command shortcuts"))
+        for (label in listOf("Find", "Line input", "Saved command shortcuts")) {
+            rule.onNode(hasText(label) and hasText("Hide")).assertExists()
+        }
+        capture("terminal")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Organize sidebar"))
         rule.onNodeWithText("Organize sidebar").performClick()
         rule.onNodeWithContentDescription("Hide Inbox from the sidebar and More").performClick()
         rule.onNodeWithContentDescription("Restore Inbox to its previous location").assertExists()
