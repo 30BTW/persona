@@ -7,7 +7,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"maps"
 	"net/http"
 	"time"
@@ -19,9 +18,9 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordinghost"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcribejob"
 )
@@ -147,12 +146,18 @@ func (h recordingHost) RoomWorkTools() []recordinghost.RoomWorkTool {
 	return meetingtools.RoomWorkTools()
 }
 
-func (h recordingHost) KB(ctx context.Context) (*kb.Engine, error) { return h.s.knowledge.Get(ctx) }
-func (h recordingHost) KBOff(err error) bool                       { return errors.Is(err, knowledge.ErrKBOff) }
-func (h recordingHost) KBWake()                                    { h.s.knowledge.Wake() }
-func (h recordingHost) KBReadOnly(ctx context.Context) bool        { return h.s.knowledge.ReadOnly(ctx) }
-func (h recordingHost) KBConnected() bool                          { return h.s.knowledge.Connected() }
-func (h recordingHost) SpeakerTurnsImport() bool                   { return h.s.speakerTurnsImport.Load() }
+func (h recordingHost) MeetingStore(ctx context.Context) (recordingwire.MeetingStore, error) {
+	e, err := h.s.knowledge.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+func (h recordingHost) KBOff(err error) bool                { return errors.Is(err, knowledge.ErrKBOff) }
+func (h recordingHost) KBWake()                             { h.s.knowledge.Wake() }
+func (h recordingHost) KBReadOnly(ctx context.Context) bool { return h.s.knowledge.ReadOnly(ctx) }
+func (h recordingHost) KBConnected() bool                   { return h.s.knowledge.Connected() }
+func (h recordingHost) SpeakerTurnsImport() bool            { return h.s.speakerTurnsImport.Load() }
 
 // Setting and PutSetting read and write the manager's settings rows; without a store none is read or written.
 func (h recordingHost) Setting(ctx context.Context, key string, out any) (bool, error) {

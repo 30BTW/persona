@@ -37,7 +37,7 @@ type followupStore struct {
 	writers     *writers.Writers
 	readMinutes func(recordingwire.ID) (*recordingwire.Minutes, error)
 	photoTexts  func(string) []recordingwire.PhotoText
-	segments    func(string) []kbwire.RecordingSegment
+	segments    func(recordingwire.ID) []kbwire.RecordingSegment
 }
 
 // followupRoute is POST /api/v1/recordings/{id}/followup.
@@ -250,7 +250,7 @@ func (s *Recordings) followupSeed(ctx context.Context, store followupStore, rec 
 		}
 	}
 	var lines []string
-	for _, sg := range recordingwire.MeetingLines(store.segments(string(rec.ID))) { // Persona's echo is not the meeting's (#5905)
+	for _, sg := range recordingwire.MeetingLines(store.segments(rec.ID)) { // Persona's echo is not the meeting's (#5905)
 		lines = append(lines, "["+meetingClock(sg.Start)+"] "+oneLine(sg.Text))
 	}
 	d.Transcript, d.Cut = cutMiddle(strings.Join(lines, "\n"), followupTranscriptRunes)

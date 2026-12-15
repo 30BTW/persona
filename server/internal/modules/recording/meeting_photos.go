@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/kbwire"
 	"image"
 	_ "image/jpeg" // image.DecodeConfig and image.Decode read the photos
 	_ "image/png"
@@ -23,7 +22,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -370,7 +370,7 @@ func (r *roomState) photoSent(msgID string) {
 // photoNoteTool is the room's meeting_photo_note {photo, text} for recording, its own meeting: the room's note on a
 // photo that went into it, 1 to recordingwire.MaxPhotoNote characters. Refused with what is wrong: a number that is no photo of
 // this meeting, one that never went in or was withdrawn, a text out of bounds.
-func photoNoteTool(e *kb.Engine, recording string, args json.RawMessage) proto.ToolResult {
+func photoNoteTool(w *writers.Writers, recording string, args json.RawMessage) proto.ToolResult {
 	var a struct {
 		Photo json.RawMessage `json:"photo"`
 		Text  *string         `json:"text"`
@@ -389,7 +389,7 @@ func photoNoteTool(e *kb.Engine, recording string, args json.RawMessage) proto.T
 	if c := utf8.RuneCountInString(text); c > recordingwire.MaxPhotoNote {
 		return proto.TextResult(fmt.Sprintf("text is %d characters, over the %d a note may have: make it shorter", c, recordingwire.MaxPhotoNote), true)
 	}
-	switch err := writersOf(e).PhotoNote(recording, int(n), text); {
+	switch err := w.PhotoNote(recording, int(n), text); {
 	case err == nil:
 		return proto.TextResult("Noted. Write nothing in reply.", false)
 	case errors.Is(err, recordingwire.ErrPhotoNotFound):

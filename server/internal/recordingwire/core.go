@@ -21,6 +21,35 @@ type Core interface {
 	Writer
 }
 
+// UploadStore binds an upload and its transcription to the same open store.
+// RecordingCore supplies the existing writers' storage port, including for read-only requests.
+type UploadStore interface {
+	RecordingCore() Core
+	RecordingProvider() Provider
+	HubTranscript(rawID string) (HubTranscript, error)
+}
+
+// SyncStore adds retention, deletion and day recaps for authorized recording sync requests.
+// The host owns deletion, including tombstones for uploads that arrive late.
+type SyncStore interface {
+	UploadStore
+	AudioDays() int
+	RecordingDays() int
+	DeleteRecording(rawID string, now time.Time) (bool, error)
+	ReadDayRecap(rawID string) (*DayRecap, error)
+}
+
+// MeetingStore supplies the material for a meeting, including when the store is read-only.
+type MeetingStore interface {
+	UploadStore
+	RecordingSegments(id ID) []kbwire.RecordingSegment
+	PhotoTexts(rawID string) []PhotoText
+	PhotoImage(rawID string, n int) (string, []byte, error)
+	ArtifactImage(rawID string, n int) (string, []byte, error)
+	SpeakerDetail(rawID string) (*DetailSpeakers, error)
+	FilterMeetingDocument(content string, urls ...string) (filtered string, sensitive bool)
+}
+
 // RecordingLookup reads one committed recording and its deletion marker, even without a provider.
 type RecordingLookup interface {
 	Recording(id ID) (*Recording, bool)

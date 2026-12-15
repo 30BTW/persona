@@ -193,7 +193,7 @@ func (s *Recordings) attendLook(ctx context.Context, id string) time.Time {
 		return time.Time{}
 	case err != nil:
 		return now.Add(feedRetry)
-	case e.Store.ReadOnly():
+	case e.RecordingCore().ReadOnly():
 		return time.Time{} // nothing could be noted as fed: the phone's lines are refused there anyway
 	}
 	w := writersOf(e)

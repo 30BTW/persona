@@ -693,7 +693,7 @@ func answerSources(m recordingwire.MeetingMaterial, named []json.RawMessage) []r
 			ref = cmp.Or(obj.ID, obj.Slug)
 		}
 		ref = strings.TrimSpace(ref)
-		ref = strings.TrimPrefix(strings.TrimPrefix(ref, recordingwire.KindRecording+"/"), askProjectKind+"/")
+		ref = strings.TrimPrefix(strings.TrimPrefix(ref, recordingwire.KindRecording+"/"), recordingwire.KindProject+"/")
 		if ref == "" {
 			continue
 		}
@@ -703,7 +703,7 @@ func answerSources(m recordingwire.MeetingMaterial, named []json.RawMessage) []r
 			}
 			for _, p := range em.Projects {
 				if p.Slug == ref {
-					add(recordingwire.AskSource{Kind: askProjectKind, ID: p.Slug, Name: p.Name})
+					add(recordingwire.AskSource{Kind: recordingwire.KindProject, ID: p.Slug, Name: p.Name})
 				}
 			}
 		}

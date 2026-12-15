@@ -2,22 +2,21 @@ package recording
 
 import (
 	"context"
-	"github.com/nwverse/persona/server/internal/modules/recording/writers"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/transcribejob"
 )
 
 // Host is what the module needs of the core: the assistant's Service, through internal/recordinghost.Host, which has
 // the same methods (internal/modules/all checks it). Each takes and gives only what both sides can name: the standard
-// library's, the knowledge base's (kb), and the contract packages'.
+// library's and the contract packages'.
 type Host interface {
 	// Logging, routes, the service's life.
 	Logf(format string, args ...any)
@@ -48,7 +47,7 @@ type Host interface {
 	RoomWorkTools() []recordingwire.RoomWorkTool
 
 	// The knowledge base the manager has open.
-	KB(ctx context.Context) (*kb.Engine, error)
+	MeetingStore(ctx context.Context) (recordingwire.MeetingStore, error)
 	KBOff(err error) bool
 	KBWake()
 	KBReadOnly(ctx context.Context) bool
@@ -154,13 +153,15 @@ func (s *Recordings) settings(ctx context.Context) mainRef {
 	return mainRef{MachineID: m, Main: sess}
 }
 
-func (s *Recordings) kbGet(ctx context.Context) (*kb.Engine, error) { return s.h.KB(ctx) }
-func (s *Recordings) kbWake()                                       { s.h.KBWake() }
-func (s *Recordings) kbReadOnly(ctx context.Context) bool           { return s.h.KBReadOnly(ctx) }
-func (s *Recordings) kbConnected() bool                             { return s.h.KBConnected() }
-func (s *Recordings) speakerTurnsImport() bool                      { return s.h.SpeakerTurnsImport() }
-func (s *Recordings) meetingRoomWebRead(ctx context.Context) bool   { return s.h.MeetingRoomWebRead(ctx) }
-func (s *Recordings) roomWorkTools() []recordingwire.RoomWorkTool   { return s.h.RoomWorkTools() }
+func (s *Recordings) kbGet(ctx context.Context) (recordingwire.MeetingStore, error) {
+	return s.h.MeetingStore(ctx)
+}
+func (s *Recordings) kbWake()                                     { s.h.KBWake() }
+func (s *Recordings) kbReadOnly(ctx context.Context) bool         { return s.h.KBReadOnly(ctx) }
+func (s *Recordings) kbConnected() bool                           { return s.h.KBConnected() }
+func (s *Recordings) speakerTurnsImport() bool                    { return s.h.SpeakerTurnsImport() }
+func (s *Recordings) meetingRoomWebRead(ctx context.Context) bool { return s.h.MeetingRoomWebRead(ctx) }
+func (s *Recordings) roomWorkTools() []recordingwire.RoomWorkTool { return s.h.RoomWorkTools() }
 
 // settingStore is the manager's settings rows.
 type settingStore interface {

@@ -1,6 +1,6 @@
 // Package recordinghost is the seam between the core and the meeting recording module (internal/modules/recording,
 // docs/architecture/core-and-modules.md "Recording"): what the core asks of the module (Layer) and what the module
-// asks of the core (Host), each in terms both sides name (the standard library, the knowledge base, the contracts).
+// asks of the core (Host), each in terms both sides name (the standard library and the contracts).
 // The composition root (internal/modules/all) provides the module in the init of its file, under the module's build
 // constraint; without it nothing is provided and the core runs with no recording layer: no recording routes, no
 // meeting tools, feature flags or jobs.
@@ -12,17 +12,15 @@ package recordinghost
 import (
 	"context"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/transcribejob"
 )
 
@@ -31,8 +29,8 @@ const ModuleID = "recording"
 
 // Layer is what the core asks of the recording module.
 type Layer interface {
-	// Routes registers the module's HTTP routes (through Host.Handle); engine is the knowledge base for a route.
-	Routes(engine func(http.ResponseWriter, *http.Request) *kb.Engine)
+	// Routes registers the module's HTTP routes through Host.Handle. A nil store means the host answered.
+	Routes(access func(http.ResponseWriter, *http.Request) recordingwire.SyncStore)
 	// AudioSocket serves GET /api/v1/recordings/{id}/audio, the phone's audio socket.
 	AudioSocket(w http.ResponseWriter, r *http.Request)
 	// Capture returns the server-internal meeting capture port implemented by the recording module.
@@ -129,7 +127,7 @@ type Host interface {
 	MeetingRoomWebRead(ctx context.Context) bool
 	RoomWorkTools() []RoomWorkTool
 
-	KB(ctx context.Context) (*kb.Engine, error)
+	MeetingStore(ctx context.Context) (recordingwire.MeetingStore, error)
 	KBOff(err error) bool
 	KBWake()
 	KBReadOnly(ctx context.Context) bool

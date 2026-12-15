@@ -40,7 +40,7 @@ func TestMeetingPhotoSendInDoubt(t *testing.T) {
 	if queued, _ := writersOf(e).PhotosForRoom(meetingRec); len(queued) != 2 {
 		t.Fatalf("queued %+v", queued)
 	}
-	if out := photoNoteTool(e, meetingRec, json.RawMessage(`{"photo":1,"text":"The Q3 budget"}`)); out.IsError {
+	if out := photoNoteTool(writersOf(e), meetingRec, json.RawMessage(`{"photo":1,"text":"The Q3 budget"}`)); out.IsError {
 		t.Fatalf("a note on a photo in doubt: %+v", out)
 	}
 	r.photoNode(taken)

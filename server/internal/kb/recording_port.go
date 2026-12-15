@@ -1,8 +1,11 @@
 package kb
 
 import (
+	"net/url"
+	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -20,6 +23,72 @@ func (e *Engine) RecordingProvider() recordingwire.Provider {
 		return recordingwire.NoProvider{}
 	}
 	return e.recordings
+}
+
+// RecordingCore binds request-local writers and reads to this engine's storage port.
+func (e *Engine) RecordingCore() recordingwire.Core { return RecordingCore(e) }
+
+// RecordingSegments returns the transcript of record for a handoff or follow-up.
+func (e *Engine) RecordingSegments(id recordingwire.ID) []RecordingSegment {
+	return e.Store.RecordingSegments(string(id))
+}
+
+// FilterMeetingDocument checks both the shared and resolved links of an owner-authorized
+// read. A sensitive document is refused altogether. Other documents lose private profile lines.
+func (e *Engine) FilterMeetingDocument(content string, urls ...string) (filtered string, sensitive bool) {
+	if e.sensitiveMeetingDocument(urls) {
+		return "", true
+	}
+	return WithoutPrivateProfile(content), false
+}
+
+func (e *Engine) sensitiveMeetingDocument(urls []string) bool {
+	var cleanURLs, tokens []string
+	for _, raw := range urls {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		cleanURLs = append(cleanURLs, raw)
+		if tok := urlDocToken(raw); tok != "" {
+			tokens = append(tokens, tok)
+		}
+	}
+	if len(cleanURLs) == 0 || e == nil || e.Store == nil {
+		return false
+	}
+	for _, entry := range e.List(KindDoc, "") {
+		it, ok := e.Store.Item(KindDoc, entry.ID)
+		if !ok || (!it.Sensitive && !kbwire.IsSensitiveCategory(it.Category)) {
+			continue
+		}
+		id, docURL := it.ID, it.URL
+		for _, u := range cleanURLs {
+			if docURL != "" && recordingwire.SameArtifactURL(docURL, u) {
+				return true
+			}
+		}
+		for _, tok := range tokens {
+			if strings.EqualFold(id, tok) || strings.HasSuffix(strings.ToLower(id), ":"+strings.ToLower(tok)) ||
+				strings.HasSuffix(strings.ToLower(id), "/"+strings.ToLower(tok)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func urlDocToken(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+	last := strings.TrimSpace(segs[len(segs)-1])
+	if len(last) < 4 {
+		return ""
+	}
+	return last
 }
 
 // HookRecording wires a writable engine before it is published. The writers need the store's previous

@@ -283,19 +283,23 @@ func TestRoomMeetingArtifactsAndReadDocTools(t *testing.T) {
 	// Captured non-sensitive chat link posted by the owner (OwnerShared=true) through the real writers store:
 	// preserves OwnerShared=true across a subsequent OwnerShared=false upsert of the same URL.
 	ownerArt, _, err := capPort.UpsertArtifact(ctx, meetingRec, recordingwire.ArtifactUpsert{
-		ID:          "url:owner_chat",
-		Kind:        recordingwire.ArtifactDoc,
-		Source:      recordingwire.ArtifactSourceChat,
-		At:          58,
-		SharedAt:    time.Now().UTC(),
-		Sharer:      "Owner",
-		Title:       "Owner Posted Spec",
-		URL:         "https://docs.example.com/docx/PRIVATE_OWNER_CHAT",
-		Content:     "Initial owner-posted summary.",
-		OwnerShared: true,
+		ID:             "url:owner_chat",
+		Kind:           recordingwire.ArtifactDoc,
+		Source:         recordingwire.ArtifactSourceChat,
+		At:             58,
+		SharedAt:       time.Now().UTC(),
+		Sharer:         "Owner",
+		Title:          "Owner Posted Spec",
+		URL:            "https://docs.example.com/docx/PRIVATE_OWNER_CHAT",
+		Content:        "Initial owner-posted summary.\n[用户原话] private remark", // i18n-ignore: stored profile marker
+		UsedOwnerToken: true,
+		OwnerShared:    true,
 	})
 	if err != nil || !ownerArt.OwnerShared || ownerArt.N != 4 {
 		t.Fatalf("owner chat link upsert = %+v err=%v, want N=4 OwnerShared=true", ownerArt, err)
+	}
+	if ownerArt.Content != "Initial owner-posted summary." {
+		t.Fatalf("owner-authorized capture kept private text or lost the summary: %q", ownerArt.Content)
 	}
 	ownerArtAfterGuest, _, err := capPort.UpsertArtifact(ctx, meetingRec, recordingwire.ArtifactUpsert{
 		ID:          "url:owner_chat",

@@ -150,8 +150,9 @@ func (s *Service) corePhotoList(w http.ResponseWriter, r *http.Request) {
 	if !meetingCaller(w, r) {
 		return
 	}
-	e := s.meetingEngine(w, r)
-	if e == nil {
+	e, err := s.KB(r.Context())
+	if err != nil {
+		s.writeMeetingOpenError(w, err)
 		return
 	}
 	photos, _, err := e.PhotosRead(r.PathValue("id"))
@@ -173,7 +174,7 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 // engineFor is the knowledge base for a route: 503 while it is off or cannot open.
-func (s *Service) engineFor(w http.ResponseWriter, r *http.Request) *kb.Engine {
+func (s *Service) engineFor(w http.ResponseWriter, r *http.Request) recordingwire.SyncStore {
 	e, err := s.KB(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
@@ -332,6 +333,14 @@ func TestRecordingHooksFollowWritableReopens(t *testing.T) {
 			t.Fatal("writable engine and store did not receive the recording hooks")
 		}
 	}
+}
+
+func (s *Service) MeetingStore(ctx context.Context) (recordingwire.MeetingStore, error) {
+	e, err := s.KB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return e, nil
 }
 
 // KB opens the knowledge base once, with the module's callbacks (Hook), as the core's kbOpenLocked does.

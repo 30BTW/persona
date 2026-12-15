@@ -129,7 +129,7 @@ func (s *Recordings) roomToolCall(ctx context.Context, recording, name string, a
 		for _, em := range earlier {
 			srcs = append(srcs, recordingwire.AskSource{Kind: recordingwire.KindRecording, ID: em.ID, Name: em.Name, When: em.When})
 			for _, p := range em.Projects {
-				srcs = append(srcs, recordingwire.AskSource{Kind: askProjectKind, ID: p.Slug, Name: p.Name})
+				srcs = append(srcs, recordingwire.AskSource{Kind: recordingwire.KindProject, ID: p.Slug, Name: p.Name})
 			}
 		}
 		s.room.noteSources(recording, srcs)
@@ -140,7 +140,7 @@ func (s *Recordings) roomToolCall(ctx context.Context, recording, name string, a
 		}
 		return proto.TextResult(string(out), false)
 	case "meeting_photo_note":
-		return photoNoteTool(e, recording, args) // meeting_photos.go
+		return photoNoteTool(writersOf(e), recording, args) // meeting_photos.go
 	case toolTopicsSet:
 		return topicsSetTool(writersOf(e), recording, args, s.attendNow())
 	case toolHighlightsSet:
@@ -148,7 +148,7 @@ func (s *Recordings) roomToolCall(ctx context.Context, recording, name string, a
 	case toolMeetingArtifacts:
 		return artifactsTool(writersOf(e), recording, args, string(s.lang(ctx))) // meeting_artifacts.go
 	case toolMeetingReadDoc:
-		return s.readDocTool(ctx, writersOf(e), meetingDocsOf(e), recording, args) // meeting_artifacts.go
+		return s.readDocTool(ctx, writersOf(e), e.FilterMeetingDocument, recording, args) // meeting_artifacts.go
 	}
 	return proto.TextResult("unknown tool "+name, true)
 }

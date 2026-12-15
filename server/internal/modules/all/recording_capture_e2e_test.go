@@ -121,8 +121,10 @@ func (h *captureE2EHost) MeetingGlossary(context.Context) []string             {
 func (h *captureE2EHost) MeetingGuard(context.Context) (time.Duration, time.Duration, bool) {
 	return 0, 0, false
 }
-func (h *captureE2EHost) KB(context.Context) (*kb.Engine, error) { return h.eng, nil }
-func (h *captureE2EHost) KBOff(error) bool                       { return false }
+func (h *captureE2EHost) MeetingStore(context.Context) (recordingwire.MeetingStore, error) {
+	return h.eng, nil
+}
+func (h *captureE2EHost) KBOff(error) bool { return false }
 func (h *captureE2EHost) KBWake() {
 	select {
 	case h.wakeCh <- struct{}{}:

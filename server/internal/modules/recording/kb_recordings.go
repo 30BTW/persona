@@ -49,24 +49,14 @@ func (s *Recordings) backgroundFromRequest(request context.Context, fn func(cont
 	}()
 }
 
-// The host owns retention and deletion, including tombstones for uploads that arrive late.
-type recordingSync interface {
-	AudioDays() int
-	RecordingDays() int
-	DeleteRecording(rawID string, now time.Time) (bool, error)
-	RecordingProvider() recordingwire.Provider
-}
-
 // recordingAccess binds each request to one knowledge base after the host checks access.
 // A nil result means the host already answered the request.
 type recordingAccess func(http.ResponseWriter, *http.Request) *recordingRequest
 
 type recordingRequest struct {
-	sync         recordingSync
-	read         minutesReader
-	readDayRecap func(rawID string) (*recordingwire.DayRecap, error)
-	writers      *writers.Writers
-	put          func(id string, u recordingwire.RecordingUpload) (recordingwire.RecordingPut, error)
+	sync    recordingwire.SyncStore
+	read    minutesReader
+	writers *writers.Writers
 }
 
 func (s *Recordings) recordingRoutes(access recordingAccess) {
@@ -88,7 +78,7 @@ func (s *Recordings) recordingRoutes(access recordingAccess) {
 		if e == nil {
 			return
 		}
-		put, err := e.put(r.PathValue("id"), u)
+		put, err := s.putKBRecording(transcriptionOf(e.sync), r.PathValue("id"), u)
 		status := put.Status
 		var full recordingwire.DayFullError
 		switch {

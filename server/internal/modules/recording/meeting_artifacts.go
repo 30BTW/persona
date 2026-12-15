@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"iter"
 	"net/url"
 	"slices"
 	"strings"
@@ -220,59 +219,6 @@ func formatArtifactFull(art recordingwire.Artifact, lang string) string {
 
 const sensitiveMeetingDocReason = "document is marked sensitive and cannot be opened in a meeting"
 
-// Only the IDs and URLs of sensitive documents are needed to check an owner-authorized read.
-type meetingDocs struct {
-	sensitiveDocs         iter.Seq2[string, string]
-	withoutPrivateProfile func(string) string
-}
-
-func (docs meetingDocs) sensitive(urls ...string) bool {
-	var cleanURLs, tokens []string
-	for _, raw := range urls {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			continue
-		}
-		cleanURLs = append(cleanURLs, raw)
-		if tok := urlDocToken(raw); tok != "" {
-			tokens = append(tokens, tok)
-		}
-	}
-	if len(cleanURLs) == 0 {
-		return false
-	}
-	for id, docURL := range docs.sensitiveDocs {
-		for _, u := range cleanURLs {
-			if docURL != "" && recordingwire.SameArtifactURL(docURL, u) {
-				return true
-			}
-		}
-		for _, tok := range tokens {
-			if strings.EqualFold(id, tok) || strings.HasSuffix(strings.ToLower(id), ":"+strings.ToLower(tok)) ||
-				strings.HasSuffix(strings.ToLower(id), "/"+strings.ToLower(tok)) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func urlDocToken(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(segs) == 0 {
-		return ""
-	}
-	last := strings.TrimSpace(segs[len(segs)-1])
-	if len(last) < 4 {
-		return ""
-	}
-	return last
-}
-
 func readDocShortError(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -291,11 +237,13 @@ func artifactAllowsOwnerFallback(art recordingwire.Artifact) bool {
 	return art.Source == recordingwire.ArtifactSourceMagicShare || art.OwnerShared
 }
 
+type meetingDocFilter func(content string, urls ...string) (filtered string, sensitive bool)
+
 // readDocTool serves the room's meeting_read_doc tool: reads a recognized cloud document or wiki URL
 // in read-only mode via the capture module's registered CaptureDocReader. Owner user-token fallback is
 // permitted only when the requested document matches a screen-shared artifact or an owner-posted chat link
 // captured in this meeting; links posted by other participants and arbitrary URLs use only the bot's identity.
-func (s *Recordings) readDocTool(ctx context.Context, w *writers.Writers, docs meetingDocs, recording string, args json.RawMessage) proto.ToolResult {
+func (s *Recordings) readDocTool(ctx context.Context, w *writers.Writers, filter meetingDocFilter, recording string, args json.RawMessage) proto.ToolResult {
 	var a struct {
 		URL      string `json:"url"`
 		Artifact *int   `json:"artifact"`
@@ -348,10 +296,11 @@ func (s *Recordings) readDocTool(ctx context.Context, w *writers.Writers, docs m
 		return proto.TextResult("this URL is not a supported cloud document or wiki link", true)
 	}
 	if doc.UsedOwnerToken {
-		if docs.sensitive(rawURL, doc.URL) {
+		var sensitive bool
+		doc.Content, sensitive = filter(doc.Content, rawURL, doc.URL)
+		if sensitive {
 			return proto.TextResult(sensitiveMeetingDocReason, true)
 		}
-		doc.Content = docs.withoutPrivateProfile(doc.Content)
 	}
 	content := strings.TrimSpace(doc.Content)
 	if content != "" {

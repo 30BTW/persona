@@ -46,6 +46,7 @@ const (
 	PhotoLabel = "photo:"
 	// The kinds of knowledge-base entry the recordings' writers name.
 	KindRecording = "recordings"
+	KindProject   = "projects"
 	KindMeeting   = "meetings"
 	KindEvent     = "events"
 	// DirAudio is the subdirectory under DirAttachments holding temporary

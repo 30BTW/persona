@@ -31,7 +31,7 @@ import (
 const (
 	KindChat    = "chats"
 	KindPerson  = "people"
-	KindProject = "projects"
+	KindProject = recordingwire.KindProject
 	KindDoc     = "docs"
 	KindMeeting = recordingwire.KindMeeting
 	KindEvent   = recordingwire.KindEvent

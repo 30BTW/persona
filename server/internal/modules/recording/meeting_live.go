@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/kbwire"
-	"github.com/nwverse/persona/server/internal/modules/recording/writers"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"io"
 	"math"
 	"net/http"
@@ -18,7 +15,9 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // Attending a recorded meeting (docs/assistant/meeting-minutes.md "Attending a meeting", writers/live.go): the phone's
@@ -160,20 +159,26 @@ func meetingCaller(w http.ResponseWriter, r *http.Request) bool {
 // meetingEngine is the knowledge base for an attending route: 503 kb_disabled or kb_unavailable when it is not there,
 // as the other knowledge-base routes answer. Unlike theirs it lets a read-only one through: the contract refuses
 // changes there only after the body and the recording are checked (meetingWritable).
-func (s *Recordings) meetingEngine(w http.ResponseWriter, r *http.Request) *kb.Engine {
+func (s *Recordings) meetingEngine(w http.ResponseWriter, r *http.Request) recordingwire.MeetingStore {
 	e, err := s.kbGet(r.Context())
-	switch {
-	case s.h.KBOff(err):
-		apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeKBDisabled, errKBRouteOff)
-	case err != nil:
-		apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeKBUnavailable, errKBRouteNotOpen)
+	if err != nil {
+		s.writeMeetingOpenError(w, err)
+		return nil
 	}
 	return e
 }
 
+func (s *Recordings) writeMeetingOpenError(w http.ResponseWriter, err error) {
+	if s.h.KBOff(err) {
+		apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeKBDisabled, errKBRouteOff)
+	} else {
+		apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeKBUnavailable, errKBRouteNotOpen)
+	}
+}
+
 // meetingWritable: the knowledge base takes changes now (not read-only, in the settings or as opened).
-func (s *Recordings) meetingWritable(ctx context.Context, e *kb.Engine) bool {
-	return !s.kbReadOnly(ctx) && !e.Store.ReadOnly()
+func (s *Recordings) meetingWritable(ctx context.Context, e recordingwire.UploadStore) bool {
+	return !s.kbReadOnly(ctx) && !e.RecordingCore().ReadOnly()
 }
 
 // meetingBody is the request's body, at most most bytes; over it has been answered 413 too_large (said as size).
@@ -192,7 +197,7 @@ func meetingBody(w http.ResponseWriter, r *http.Request, most int64, size string
 
 // meetingRecording is recording id with its live log; else 410 recording_deleted or 404 recording_not_found has been
 // answered.
-func meetingRecording(w http.ResponseWriter, e *kb.Engine, id string) (recordingwire.Live, recordingwire.Recording, bool) {
+func meetingRecording(w http.ResponseWriter, e recordingwire.UploadStore, id string) (recordingwire.Live, recordingwire.Recording, bool) {
 	l, rec, err := writersOf(e).LiveRead(id)
 	if err != nil {
 		writeMeetingError(w, err)

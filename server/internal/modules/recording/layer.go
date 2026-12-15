@@ -7,31 +7,20 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/modules/recording/writers"
-	"github.com/nwverse/persona/server/internal/recordingwire"
-
-	"github.com/nwverse/persona/server/internal/kb"
-	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // What the core asks of the module (internal/recordinghost.Layer).
 
-// Routes registers the module's HTTP routes; engine is the knowledge base for a route.
-func (s *Recordings) Routes(engine func(http.ResponseWriter, *http.Request) *kb.Engine) {
+// Routes registers the module's HTTP routes; the host checks access for each request.
+func (s *Recordings) Routes(access func(http.ResponseWriter, *http.Request) recordingwire.SyncStore) {
 	s.recordingRoutes(func(w http.ResponseWriter, r *http.Request) *recordingRequest {
-		e := engine(w, r)
+		e := access(w, r)
 		if e == nil {
 			return nil
 		}
-		return &recordingRequest{
-			sync:         e,
-			read:         kb.RecordingCore(e),
-			readDayRecap: e.ReadDayRecap,
-			writers:      writersOf(e),
-			put: func(id string, u recordingwire.RecordingUpload) (recordingwire.RecordingPut, error) {
-				return s.putKBRecording(e, id, u)
-			},
-		}
+		return &recordingRequest{sync: e, read: e.RecordingCore(), writers: writersOf(e)}
 	})
 }
 
@@ -55,46 +44,24 @@ func (s *Recordings) Hook(core recordingwire.Core, summaries recordingwire.Write
 
 // writersOf uses the installed writers. A read-only knowledge base gets request-local writers
 // over its storage port so reads work and writes return the store's read-only error.
-func writersOf(e *kb.Engine) *writers.Writers {
+func writersOf(e recordingwire.UploadStore) *writers.Writers {
 	if w := writers.Of(e.RecordingProvider()); w != nil {
 		return w
 	}
-	return writers.New(kb.RecordingCore(e), nil)
+	return writers.New(e.RecordingCore(), nil)
 }
 
 // Bind the transcript read and writes to the same knowledge base for a live or final pass.
-func transcriptionOf(e *kb.Engine) transcriptionStore {
-	return transcriptionStore{read: kb.RecordingCore(e), writers: writersOf(e), hubTranscript: e.HubTranscript}
+func transcriptionOf(e recordingwire.UploadStore) transcriptionStore {
+	return transcriptionStore{read: e.RecordingCore(), writers: writersOf(e), hubTranscript: e.HubTranscript}
 }
 
-const askProjectKind = kb.KindProject
-
-func followupOf(e *kb.Engine) followupStore {
+func followupOf(e recordingwire.MeetingStore) followupStore {
 	return followupStore{
 		writers:     writersOf(e),
-		readMinutes: kb.RecordingCore(e).ReadMinutes,
+		readMinutes: e.RecordingCore().ReadMinutes,
 		photoTexts:  e.PhotoTexts,
-		segments:    e.Store.RecordingSegments,
-	}
-}
-
-func meetingDocsOf(e *kb.Engine) meetingDocs {
-	return meetingDocs{
-		withoutPrivateProfile: kb.WithoutPrivateProfile,
-		sensitiveDocs: func(yield func(id, url string) bool) {
-			if e == nil || e.Store == nil {
-				return
-			}
-			for _, entry := range e.List(kb.KindDoc, "") {
-				it, ok := e.Store.Item(kb.KindDoc, entry.ID)
-				if !ok || (!it.Sensitive && !kbwire.IsSensitiveCategory(it.Category)) {
-					continue
-				}
-				if !yield(it.ID, it.URL) {
-					return
-				}
-			}
-		},
+		segments:    e.RecordingSegments,
 	}
 }
 
