@@ -326852,6 +326852,94 @@
           }
         }
       }
+    },
+    "A hub group is too old for this app. Update the Persona server to reconnect.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A hub group is too old for this app. Update the Persona server to reconnect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアプリに対して古すぎるサーバーグループがあります。再接続するには Persona サーバーを更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个服务器分组版本过旧，请更新 Persona 服务器后再重连。"
+          }
+        }
+      }
+    },
+    "A hub group needs a newer Persona app. Update the app to reconnect.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A hub group needs a newer Persona app. Update the app to reconnect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい Persona アプリが必要なサーバーグループがあります。再接続するにはアプリを更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个服务器分组需要更新的 Persona App，请更新 App 后再重连。"
+          }
+        }
+      }
+    },
+    "“%@” is too old for this app. Update the Persona server to reconnect.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is too old for this app. Update the Persona server to reconnect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」のサーバーが古すぎます。再接続するには Persona サーバーを更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”的服务器版本过旧，请更新 Persona 服务器后再重连。"
+          }
+        }
+      }
+    },
+    "“%@” needs a newer Persona app. Update the app to reconnect.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” needs a newer Persona app. Update the app to reconnect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」には新しい Persona アプリが必要です。再接続するにはアプリを更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”需要更新的 Persona App，请更新 App 后再重连。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
