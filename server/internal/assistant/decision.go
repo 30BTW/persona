@@ -1167,11 +1167,16 @@ func ownerDecisionReturned(v *Supervision) bool {
 	return r.Verdict == reviewNeedsUser && (!r.RecheckAt.IsZero() || !r.RestateAt.IsZero() && r.OwnerResponse == "")
 }
 
+// agedTaskDecision is shared by the read-only digest and the recheck sweep.
+// Only the sweep requires a recommendation and excludes park extensions.
+func agedTaskDecision(a *acceptAsk, now time.Time) bool {
+	return a != nil && a.OutsideID == "" && decideAsk(a) && a.AgentReply == nil && now.Sub(a.AskedAt) >= decisionRecheckAfter
+}
+
 // decisionRecheckDue says a complete decision is old enough that it must not be pushed again before its supervisor
 // confirms the facts. The sweep persists the hand-back; owner projections also honor an already-persisted marker.
 func decisionRecheckDue(a *acceptAsk, now time.Time) bool {
-	return a != nil && a.OutsideID == "" && decideAsk(a) && a.AgentReply == nil && a.Recommend != "" &&
-		a.Check != parkDelayCheck && now.Sub(a.AskedAt) >= decisionRecheckAfter
+	return agedTaskDecision(a, now) && a.Recommend != "" && a.Check != parkDelayCheck
 }
 
 // ---- old and unanswerable decisions ----

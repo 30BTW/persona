@@ -793,3 +793,59 @@ func (r *Runner) Push(session, lang string, report bool) string {
 	text, _, _ := r.ClaimPush(session, lang, report)
 	return text
 }
+
+func TestDirectionIDsKeepMainAndFirstOccurrence(t *testing.T) {
+	ids, index := DirectionIDs("main", []string{"z", "", "main", "a", "z"})
+	if !slices.Equal(ids, []string{"main", "z", "a"}) || !maps.Equal(index, map[string]int{"main": 0, "z": 1, "a": 2}) {
+		t.Fatalf("direction order %q, index %v", ids, index)
+	}
+	ids, index = DirectionIDs("", []string{"lead"})
+	if !slices.Equal(ids, []string{"lead"}) || !maps.Equal(index, map[string]int{"lead": 0}) {
+		t.Fatalf("unexpected owner without a main chat: %q, %v", ids, index)
+	}
+}
+
+func TestDisabledRoutinesSortByDirectionThenID(t *testing.T) {
+	at := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	rows := []modapi.BriefDisabledRoutine{
+		{Direction: "Beta", ID: "a", Title: "Daily"},
+		{Direction: "Alpha", ID: "c", Title: "Patrol", DisabledAt: &at},
+		{Direction: "Alpha", ID: "b", Title: "Report"},
+	}
+	FormatDisabledRoutines("en", rows, func(since time.Time) string {
+		if !since.Equal(at) {
+			t.Fatalf("unexpected disable time %v", since)
+		}
+		return "2 hours"
+	})
+	if rows[0].ID != "b" || rows[1].ID != "c" || rows[2].ID != "a" ||
+		!strings.Contains(rows[1].Line, "2 hours") || strings.Contains(rows[0].Line, "2 hours") {
+		t.Fatalf("disabled routines lost their order or disable time: %+v", rows)
+	}
+}
+
+func TestFeedRowsKeepChatAndAcceptanceTargetsSeparate(t *testing.T) {
+	asked := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	row := modapi.BriefBoardRow{ID: "task", Summary: "Summary", Machine: "machine", Session: "chat", Asked: asked}
+	f := &modapi.BriefSnapshot{
+		Waiting: []modapi.BriefBoardRow{row}, Later: []modapi.BriefBoardRow{row},
+		Accept: []modapi.BriefBoardRow{row}, Changed: map[string]string{"task": "Current title"},
+	}
+	r := Runner{todos: &fakeTodos{
+		titles:    map[string]string{"task": "Current title"},
+		followups: []modapi.BriefPRFollowup{{TodoID: "task"}, {TodoID: "unknown"}, {TodoID: "task", Title: "Recorded"}},
+	}}
+	body := r.Body(f, "Brief")
+	for _, chat := range []modapi.BriefBodyRow{body.Waiting[0], body.Later[0]} {
+		if chat.MachineID != row.Machine || chat.SessionID != row.Session || !chat.AskedAt.IsZero() {
+			t.Fatalf("chat row lost its target or inherited an acceptance round: %+v", chat)
+		}
+	}
+	a := body.Accept[0]
+	if a.MachineID != "" || a.SessionID != "" || !a.AskedAt.Equal(asked) || a.Title != "Current title" || a.Detail != "" {
+		t.Fatalf("acceptance row: %+v", a)
+	}
+	if p := body.PRFollowups; len(p) != 3 || p[0].Title != a.Title || p[1].Title != "unknown" || p[2].Title != "Recorded" {
+		t.Fatalf("follow-up titles: %+v", p)
+	}
+}
