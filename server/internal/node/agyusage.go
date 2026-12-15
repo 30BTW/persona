@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agyplan"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -259,9 +260,11 @@ func (u *agyTranscriptUsage) observePlanner(step agyStep) (proto.TokenUsage, boo
 // keeps the first message the user typed (plus leading workspace context / subagent metadata for Desktop rows).
 func extractAgyUsage(steps []agyStep) agyTranscriptUsage {
 	var u agyTranscriptUsage
+	var pairing agyplan.StepPairing
 	explicitCompact := false
 	for _, step := range steps {
 		u.observeContextStep(step)
+		pairing.ObserveType(step.Type)
 		switch step.Type {
 		case "USER_INPUT":
 			if step.Source == "" || step.Source == "USER_EXPLICIT" {
@@ -295,8 +298,21 @@ func extractAgyUsage(steps []agyStep) agyTranscriptUsage {
 			explicitCompact = false
 		case "PLANNER_RESPONSE":
 			u.observePlanner(step)
+			if len(step.ToolCalls) > 0 {
+				at, _ := time.Parse(time.RFC3339Nano, step.CreatedAt)
+				pairing.StartPlanner(step.seq, step.Index, len(step.ToolCalls))
+				for k, call := range step.ToolCalls {
+					if call != nil {
+						pairing.Record(k, "c", call.Name, call.Args, at)
+					}
+				}
+			}
+		case "GENERIC":
+			at, _ := time.Parse(time.RFC3339Nano, step.CreatedAt)
+			pairing.Resolve(step.seq, step.Index, "", step.Error, step.Status, firstNonEmpty(step.Error, agyToolOutput(step.Content)), at)
 		}
 	}
+	u.plan = pairing.Plan()
 	return u
 }
 
@@ -744,6 +760,9 @@ func (n *Node) mergeAgyTranscriptIn(s *proto.Session, conversation string, pass 
 		}
 		if s.Rev == 0 && u.size > 0 {
 			s.Rev = u.size
+		}
+		if s.Plan == nil && u.plan != nil {
+			s.Plan = u.plan.Clone()
 		}
 		n.setAgyTranscriptContext(s, u.agyTranscriptUsage)
 		return

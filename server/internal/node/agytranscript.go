@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/agyplan"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -111,8 +112,9 @@ type agyTranscriptUsage struct {
 	parentID      string // parent conversation UUID from a subagent's opening SYSTEM_MESSAGE envelope (agydesktop.go)
 	systemPrompt  string // task prompt from a subagent's opening SYSTEM_MESSAGE envelope (agydesktop.go)
 	turn          agyTurnEvidence
-	modTime       time.Time // transcript file mtime in UTC, used as fallback UpdatedAt for herdr agy panes
-	size          int64     // transcript file size in bytes: a herdr agy pane row's Rev (proto.Session.Rev)
+	modTime       time.Time       // transcript file mtime in UTC, used as fallback UpdatedAt for herdr agy panes
+	size          int64           // transcript file size in bytes: a herdr agy pane row's Rev (proto.Session.Rev)
+	plan          *proto.PlanInfo // latest confirmed update_steps checklist (agyplan)
 }
 
 type agyHistory struct {
@@ -1001,10 +1003,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 	if len(steps) > 0 {
 		history.stepHashes = make(map[int][32]byte, len(steps))
 	}
-	var plannerCalls []string
-	var plannerSeq int
-	var plannerHasIndex bool
-	var sawOtherBetween bool
+	var pairing agyplan.StepPairing
 	if fallback.IsZero() {
 		fallback = time.Now()
 	}
@@ -1070,16 +1069,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 		}
 		// A call's result follows its planner step. One that never came (interrupted, dropped) must not stay queued
 		// to take the next result, which would shift every later result onto the wrong call.
-		switch step.Type {
-		case "PLANNER_RESPONSE", "USER_INPUT", "ERROR_MESSAGE":
-			plannerCalls = plannerCalls[:0]
-			plannerSeq = 0
-			plannerHasIndex = false
-			sawOtherBetween = false
-		case "GENERIC":
-		default:
-			sawOtherBetween = true
-		}
+		pairing.ObserveType(step.Type)
 		switch step.Type {
 		case "SYSTEM_MESSAGE":
 			notified = delivered != ""
@@ -1131,11 +1121,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 				}
 			}
 			truncatedCalls := slices.Contains(step.TruncatedFields, "tool_calls")
-			if len(step.ToolCalls) > 0 {
-				plannerCalls = make([]string, len(step.ToolCalls))
-				plannerSeq = step.seq
-				plannerHasIndex = step.Index != nil && *step.Index >= 0
-			}
+			pairing.StartPlanner(step.seq, step.Index, len(step.ToolCalls))
 			for k, call := range step.ToolCalls {
 				if call == nil {
 					continue
@@ -1145,36 +1131,19 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 				it := add("tool"+strconv.Itoa(k), "assistant", proto.KindToolUse, "")
 				it.Model = stepModel
 				it.ToolName, it.ToolInput, it.ToolUseID = name, input, callID
-				plannerCalls[k] = callID
+				pairing.Record(k, callID, call.Name, call.Args, at)
 			}
 			if hasUsage && len(history.items) > firstIdx {
 				history.items[firstIdx].Usage = []proto.TokenUsage{stepUsage}
 			}
 		case "GENERIC":
-			callID := "call_" + step.key + "_0"
-			if len(plannerCalls) > 0 {
-				idx := step.seq - plannerSeq - 1
-				if !sawOtherBetween && plannerHasIndex && step.Index != nil && *step.Index >= 0 && idx >= 0 && idx < len(plannerCalls) {
-					if plannerCalls[idx] != "" {
-						callID = plannerCalls[idx]
-						plannerCalls[idx] = ""
-					}
-				} else {
-					for i, id := range plannerCalls {
-						if id != "" {
-							callID = id
-							plannerCalls[i] = ""
-							break
-						}
-					}
-				}
-			}
 			text := agyToolOutput(step.Content)
 			if step.Error != "" {
 				text = step.Error
 			}
+			callID, planSnap := pairing.Resolve(step.seq, step.Index, "call_"+step.key+"_0", step.Error, step.Status, text, at)
 			it := add("0", "user", proto.KindToolResult, text)
-			it.ToolUseID, it.IsError = callID, step.Error != "" || step.Status == "ERROR"
+			it.ToolUseID, it.IsError, it.PlanSnapshot = callID, step.Error != "" || step.Status == "ERROR", planSnap
 			if step.Error == "" && (slices.Contains(step.TruncatedFields, "content") || transcript.IsAntigravityExternalOutputNotice(text)) {
 				if history.outputs == nil {
 					history.outputs = make(map[string]int)
@@ -1199,6 +1168,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 			add("0", "assistant", proto.KindText, text)
 		}
 	}
+	history.usage.plan = pairing.Plan()
 	if len(matchedWakes) > 0 {
 		history.observedWakeRevision = agyDigest(strings.Join(matchedWakes, "\n"))
 	}
@@ -1359,6 +1329,10 @@ func agyToolInput(name string, raw json.RawMessage, truncated bool) (string, jso
 	} else if truncated {
 		preview, _ := agyNormalizeArgValue(args, true, false)
 		args = preview.(map[string]any)
+	}
+	if mappedName, mappedArgs, ok := agyplan.MapTool(name, args); ok {
+		encoded, _ := json.Marshal(mappedArgs)
+		return mappedName, transcript.ClipToolInput(encoded)
 	}
 	// Keep the arguments outside the alias mapping, including the model-authored toolSummary.
 	// The canonical keys and legacy description keep their existing precedence for older clients.
