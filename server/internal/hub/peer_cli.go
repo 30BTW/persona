@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/clitext"
+	"github.com/nwverse/persona/server/internal/hub/peercount"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 )
@@ -120,14 +121,14 @@ func PeerCommand(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		// line per hub.
 		for _, p := range res.Peers {
 			role := p.Role
-			switch p.Role {
-			case "center":
+			if p.Role == "center" {
 				role = i18n.T(l, "hub-cli.role_center")
-			case "member":
+			} else if p.Role == "member" {
 				role = i18n.T(l, "hub-cli.role_member")
 			}
 			fmt.Fprintln(out, i18n.T(l, "hub-cli.peer_line", i18n.Args{"id": clitext.Inert(p.HubID), "name": clitext.Inert(p.Name),
-				"role": clitext.Inert(role), "state": peerStateText(l, p), "count": p.Machines}))
+				"role": clitext.Inert(role), "state": peerStateText(l, p),
+				"machines": peercount.FormatMachines(l, p.Machines, p.MachinesRelayed, p.MachinesDirect)}))
 		}
 		for _, d := range res.Discovered {
 			fmt.Fprintln(out, i18n.T(l, "hub-cli.discovered", i18n.Args{"id": clitext.Inert(d.HubID), "name": clitext.Inert(d.Name),

@@ -243,7 +243,7 @@ Admin UI ([admin.md](../operations/admin.md)):
 | API | Purpose |
 | --- | --- |
 | `GET /api/v1/admin/mesh` | `{"role":"center"\|"member","center":{"hub_id","name","online"},"term":3,"hubs":[{"hub_id","name","role","online","self","paired"}]}`: `hubs` contains every hub in the group, including self |
-| `GET /api/v1/admin/peers` | Paired hubs (each with `role`, `state`, `rtt_ms`, `machines`…) and LAN discoveries |
+| `GET /api/v1/admin/peers` | Paired hubs (each with `role`, `state`, `rtt_ms`, `machines`, `machines_relayed`, `machines_direct`…) and LAN discoveries |
 | `POST /api/v1/admin/peers/{hub_id}/center` | Set as primary (hub_id may be self); `{"confirm":true}` when the former primary is unreachable; 409 `confirm_required` / `unreachable`, 404 `not_in_group` |
 | `POST /api/v1/admin/peers/code`, `POST /api/v1/admin/peers`, `POST …/probe`, `DELETE …/{hub_id}` | Generate a linking code, join using a peer's code, probe an address, disconnect |
 | `GET /api/v1/admin/routes` | Debug: route to every hub and every path to every computer |
