@@ -762,7 +762,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	if s.settings(ctx).NotesEnabled() && !facts.Guest {
 		if todo, ok := s.todoNow(t.TodoID); ok && todo.Origin != "" && todo.DoneAt == nil {
-			prompt = s.withAgentNotes(ctx, m, t.Cwd, t.AgentNotes, prompt)
+			prompt = s.withAgentNotes(ctx, m, t.Cwd, t.TodoID, t.AgentNotes, prompt)
 		}
 	}
 	prompt, err = s.withStandingAuthorizations(ctx, m.ID, t.Cwd, prompt, repoPaths...)

@@ -1442,7 +1442,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		if s.settings(sctx).NotesEnabled() && self != "" {
 			if _, guest, err := s.guestOf(sctx, machine, self); err == nil && !guest {
-				params["prompt"] = s.withAgentNotes(sctx, am, a.Cwd, a.AgentNotes, params["prompt"].(string))
+				params["prompt"] = s.withAgentNotes(sctx, am, a.Cwd, a.TodoID, a.AgentNotes, params["prompt"].(string))
 			}
 		}
 		// The user's attachments, after any detour: to the machine the agent starts on (#2437).

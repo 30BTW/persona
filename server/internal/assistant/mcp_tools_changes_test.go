@@ -128,20 +128,20 @@ func TestLeaderContinuationUsesNewPlanRole(t *testing.T) {
 }
 
 func TestLeaderWatchRegisteredBeforeLink(t *testing.T) {
-	s, _ := newQuietService(t)
+	s := newKBService(t, newFakeHub()) // the owner's working-rule tools follow the same late link
 	ctx := context.Background()
 	todo, err := s.createTaskTodo(ctx, "Leader", "", "conv1", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, cursor := discoveryTools(t, s.sessionMCPToolsSince(ctx, "box", "leader", false, false, ""))
+	before, cursor := discoveryTools(t, s.sessionMCPToolsSince(ctx, "box", "leader", false, false, ""))
 	result := make(chan map[string]any, 1)
 	go func() { result <- s.sessionMCPToolsSince(t.Context(), "box", "leader", false, false, cursor) }()
 	if err := s.linkPlanAgent(ctx, PlanTask{TodoID: todo.ID, Role: roleLeader}, "box", "leader", false); err != nil {
 		t.Fatal(err)
 	}
-	got := <-result
-	if !slices.Contains(leaderToolNames(got["tools"].([]proto.Tool)), "task_review") {
+	got := leaderToolNames((<-result)["tools"].([]proto.Tool))
+	if !slices.Contains(got, "task_review") || !slices.Contains(got, "kb_agent_read") || slices.Contains(leaderToolNames(before), "kb_agent_read") {
 		t.Fatalf("watch result: %+v", got)
 	}
 }
