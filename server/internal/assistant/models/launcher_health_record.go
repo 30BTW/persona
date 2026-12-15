@@ -827,6 +827,11 @@ func (c *Component) RecordLauncherSessionLimit(ctx context.Context, machine stri
 		if !agy && !reset.After(now) {
 			return // the limit it met is over
 		}
+		if !agy && strings.TrimSpace(sess.Model) != "" && assistantwire.GatewayQuotaText(lim.TurnError) {
+			sess.TurnError, sess.TurnErrorKind, sess.TurnErrorResetsAt = lim.TurnError, lim.TurnErrorKind, &reset
+			c.recordAccountQuota(ctx, machine, []proto.Session{sess}, now)
+			return
+		}
 		res.ResetsAt = &reset
 	} else {
 		// No reset known, or one too far off to be read right (limitResetOf): the turn's families are limited with an

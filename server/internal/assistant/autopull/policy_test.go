@@ -191,6 +191,9 @@ func TestQuotaClockSkewAGYAndThroughputBounds(t *testing.T) {
 	}
 
 	future := now.Add(time.Hour)
+	if SessionUsageLimited(proto.Session{Model: "opus", TurnErrorKind: proto.TurnErrorUsageLimit, TurnError: "Request rejected (429) · upstream account quota usage limit has been reached; an account becomes available again at 13:00 UTC (in 1h)", TurnErrorResetsAt: &future}, now) {
+		t.Fatal("one gateway model locked all directions")
+	}
 	delSess := proto.Session{SessionID: "del", Status: proto.StatusIdle, Launcher: "claude", TurnErrorKind: proto.TurnErrorUsageLimit, UpdatedAt: now}
 	delSess.SetDeleted(true)
 	if SessionUsageLimited(delSess, now) ||

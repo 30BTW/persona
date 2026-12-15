@@ -551,7 +551,7 @@ func SessionUsageLimited(sess proto.Session, now time.Time) bool {
 			return false
 		}
 		if reset.Sub(now) <= HealthLimitMax {
-			return true
+			return strings.TrimSpace(sess.Model) == "" || !assistantwire.GatewayQuotaText(sess.TurnError)
 		}
 		return WithinRecentWindow(sess.UpdatedAt, now, UsageLimitWindow)
 	}

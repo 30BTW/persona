@@ -42,7 +42,7 @@ func (r LauncherHealth) AgyModelQuota(model string) (*time.Time, bool) {
 
 func (c *Component) FallbackRestoreBlocked(ctx context.Context, machine, launcher, model string) (LauncherHealth, bool) {
 	h, found := c.LauncherHealth(ctx, machine, launcher)
-	if h.AgyQuota() && model != "" {
+	if model != "" && (h.AgyQuota() || !found || !h.Unusable()) {
 		return c.ModelQuotaUnavailable(ctx, machine, launcher, model)
 	}
 	return h, found && h.Unusable()
@@ -54,6 +54,61 @@ func (c *Component) ModelQuotaUnavailable(ctx context.Context, machine, launcher
 
 func (c *Component) modelQuotaUnavailable(ctx context.Context, machine, launcher, model string, allowFetch bool) (LauncherHealth, bool) {
 	h, _ := c.LauncherHealth(ctx, machine, launcher)
+	if h.AgyQuota() {
+		return c.agyModelQuotaUnavailableWithFetch(ctx, machine, launcher, model, h, allowFetch)
+	}
+	model = strings.ToLower(strings.TrimSpace(model))
+	if model == "" {
+		return h, false
+	}
+	// Explicit starts have no candidate inventory. Resolve the current account
+	// only when a live limit could apply to the requested model.
+	now := time.Now()
+	if h.Kind == ErrKindUsageLimit && h.QuotaScope == "" && h.Unusable() {
+		return h, true
+	}
+	book := &c.health
+	book.Mu.Lock()
+	possible := false
+	for key, limit := range book.QuotaLimits {
+		if key.Machine == machine && (key.Model == "" || key.Model == model) && limit.active(h, now) {
+			possible = true
+			break
+		}
+	}
+	book.Mu.Unlock()
+	if !possible {
+		sessions, _ := c.host.NodeSessionsWhere(machine, func(sess *proto.Session) bool {
+			if sess.TurnErrorKind != proto.TurnErrorUsageLimit || sess.TurnErrorResetsAt == nil || !sess.TurnErrorResetsAt.After(now) {
+				return false
+			}
+			if sess.QuotaScope() == "" && sess.Launcher != launcher {
+				return false
+			}
+			m := gatewayQuotaModel(sess)
+			return m == "" || m == model
+		})
+		if len(sessions) == 0 {
+			return h, false
+		}
+	}
+	list, _ := c.LaunchersHere(ctx, machine)
+	var scope string
+	for _, l := range list {
+		if l.Name == launcher {
+			scope = l.QuotaScope
+			break
+		}
+	}
+	health, blocked := c.candidateHealth(ctx, machine, launcher, scope, model)
+	return health, blocked && health.Kind == ErrKindUsageLimit
+}
+
+func (c *Component) agyModelQuotaUnavailable(ctx context.Context, machine, launcher, model string, h LauncherHealth) (LauncherHealth, bool) {
+	return c.agyModelQuotaUnavailableWithFetch(ctx, machine, launcher, model, h, true)
+}
+
+func (c *Component) agyModelQuotaUnavailableWithFetch(ctx context.Context, machine, launcher, model string, h LauncherHealth, allowFetch bool) (LauncherHealth, bool) {
 	if _, blocked := h.AgyModelQuota(model); blocked {
 		return h, true
 	}

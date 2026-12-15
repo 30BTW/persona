@@ -218,7 +218,10 @@ func (s *Component) ModelProfileCandidates(ctx context.Context, id string, machi
 			agent := cmp.Or(target.Agent, s.LauncherProvider(ctx, machine, c.Launcher))
 			health, known := s.LauncherHealth(ctx, machine, c.Launcher)
 			bad := known && health.Unusable() && !health.AgyQuota()
-			_, limited := s.ModelQuotaUnavailable(ctx, machine, c.Launcher, c.Model)
+			limited := !s.cachedQuota(ctx, machine, c.Launcher, target.QuotaScope, c.Model, health, avail.now).Reset.IsZero()
+			if health.AgyQuota() {
+				_, limited = s.agyModelQuotaUnavailable(ctx, machine, c.Launcher, c.Model, health)
+			}
 			_, cooling := s.ModelCapacityCooldown(ctx, machine, c.Launcher, target.QuotaScope, c.Model, avail.now)
 			checks[i] = TierCandidateCheck{
 				Available: !bad && !limited && !cooling && s.LauncherScopeErr(ctx, machine, c.Launcher) == nil,

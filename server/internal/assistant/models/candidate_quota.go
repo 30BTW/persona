@@ -18,6 +18,11 @@ import (
 // A launcher is an address, while the node's scope is the profile or runtime instance
 // behind it. Match the instance on the same computer, including other aliases to it.
 func (c *Component) CandidateLauncherHealth(ctx context.Context, machine, launcher, scope string) (LauncherHealth, bool) {
+	return c.candidateHealth(ctx, machine, launcher, scope, "")
+}
+
+func (c *Component) candidateHealth(ctx context.Context, machine, launcher, scope, model string) (LauncherHealth, bool) {
+	model = strings.ToLower(strings.TrimSpace(model))
 	var health LauncherHealth
 	var bad bool
 	if scope == "" {
@@ -42,31 +47,58 @@ func (c *Component) CandidateLauncherHealth(ctx context.Context, machine, launch
 		}
 		return sess.Launcher == launcher
 	})
-	if scope != "" {
-		if len(limited) != 0 {
-			c.recordAccountQuota(ctx, machine, limited, now)
+	observed := health
+	if scope != "" && len(limited) > 0 {
+		c.recordAccountQuota(ctx, machine, limited, now)
+	}
+	if scope == "" {
+		for _, sess := range limited {
+			key := sessionQuotaKey(machine, &sess)
+			if key.Model != "" && key.Model != model {
+				continue
+			}
+			if !quotaRecovered(observed, key, sess.Launcher, sess.UpdatedAt) {
+				health, bad = mergeQuotaHealth(health, bad, machine, launcher, now, *sess.TurnErrorResetsAt, sess.TurnError)
+			}
 		}
-		book := &c.health
-		book.Mu.Lock()
-		c.HealthLoadLocked(ctx)
-		limit := book.QuotaLimits[AccountQuotaKey{Machine: machine, Scope: scope}]
-		book.Mu.Unlock()
-		if limit.Reset.After(now) && !QuotaCheckedSince(health, limit.Launcher, scope, limit.At) {
-			health, bad = mergeQuotaHealth(health, bad, machine, launcher, now, limit.Reset, limit.Error)
-		}
+	}
+	if scope == "" && model == "" {
 		return health, bad
 	}
-	for _, sess := range limited {
-		if !QuotaCheckedSince(health, sess.Launcher, sess.QuotaScope(), sess.UpdatedAt) {
-			health, bad = mergeQuotaHealth(health, bad, machine, launcher, now, *sess.TurnErrorResetsAt, sess.TurnError)
-		}
+	if limit := c.cachedQuota(ctx, machine, launcher, scope, model, observed, now); !limit.Reset.IsZero() {
+		return mergeQuotaHealth(health, bad, machine, launcher, now, limit.Reset, limit.Error)
 	}
 	return health, bad
 }
 
+// A candidate must wait for both the shared and model-specific limits to expire.
+func (c *Component) cachedQuota(ctx context.Context, machine, launcher, scope, model string, observed LauncherHealth, now time.Time) AccountQuotaLimit {
+	model = strings.ToLower(strings.TrimSpace(model))
+	book := &c.health
+	book.Mu.Lock()
+	c.HealthLoadLocked(ctx)
+	var shared, specific AccountQuotaLimit
+	if scope != "" {
+		shared = book.QuotaLimits[AccountQuotaKey{Machine: machine, Scope: scope}]
+	}
+	if model != "" {
+		specific = book.QuotaLimits[quotaKey(machine, scope, launcher, model)]
+	}
+	book.Mu.Unlock()
+	if shared.active(observed, now) && (!specific.active(observed, now) || !specific.Reset.After(shared.Reset)) {
+		return shared
+	}
+	if specific.active(observed, now) {
+		return specific
+	}
+	return AccountQuotaLimit{}
+}
+
 type AccountQuotaKey struct {
-	Machine string `json:"machine"`
-	Scope   string `json:"scope"`
+	Machine          string `json:"machine"`
+	Scope            string `json:"scope"`
+	Model            string `json:"model,omitempty"`
+	FallbackLauncher string `json:"fallback_launcher,omitempty"`
 }
 
 type AccountQuotaLimit struct {
@@ -77,9 +109,39 @@ type AccountQuotaLimit struct {
 	Error    string    `json:"error"`
 }
 
+// Gateway routes can draw on different upstream accounts. Keep shared limits
+// independent, and use the launcher only when the node supplied no scope.
+func quotaKey(machine, scope, launcher, model string) AccountQuotaKey {
+	key := AccountQuotaKey{Machine: machine, Scope: scope, Model: model}
+	if scope == "" {
+		key.FallbackLauncher = launcher
+	}
+	return key
+}
+
+func gatewayQuotaModel(s *proto.Session) string {
+	if assistantwire.GatewayQuotaText(s.TurnError) {
+		return strings.ToLower(strings.TrimSpace(s.Model))
+	}
+	return ""
+}
+
+func sessionQuotaKey(machine string, s *proto.Session) AccountQuotaKey {
+	return quotaKey(machine, s.QuotaScope(), s.Launcher, gatewayQuotaModel(s))
+}
+
+func (l AccountQuotaLimit) active(h LauncherHealth, now time.Time) bool {
+	return l.Reset.After(now) && !quotaRecovered(h, l.AccountQuotaKey, l.Launcher, l.At)
+}
+
+func quotaRecovered(h LauncherHealth, key AccountQuotaKey, launcher string, at time.Time) bool {
+	return (key.Model == "" || strings.EqualFold(h.Model, key.Model)) && QuotaCheckedSince(h, launcher, key.Scope, at)
+}
+
 func accountQuotaEvidence(s *proto.Session, now time.Time) bool {
-	return s.Agent != "agy" && !proto.IsAgyAccountLauncher(s.Launcher) && s.QuotaScope() != "" && s.TurnErrorKind == proto.TurnErrorUsageLimit && s.TurnError != "" &&
-		s.TurnErrorResetsAt != nil && s.TurnErrorResetsAt.After(now) && s.TurnErrorResetsAt.Sub(now) <= HealthLimitMax
+	return s.Agent != "agy" && !proto.IsAgyAccountLauncher(s.Launcher) && s.TurnErrorKind == proto.TurnErrorUsageLimit && s.TurnError != "" &&
+		s.TurnErrorResetsAt != nil && s.TurnErrorResetsAt.After(now) && s.TurnErrorResetsAt.Sub(now) <= HealthLimitMax &&
+		(s.QuotaScope() != "" || gatewayQuotaModel(s) != "")
 }
 
 func QuotaCheckedSince(h LauncherHealth, launcher, scope string, at time.Time) bool {
@@ -113,8 +175,8 @@ func (c *Component) recordAccountQuota(ctx context.Context, machine string, sess
 		if !accountQuotaEvidence(&sess, now) {
 			continue
 		}
-		key := AccountQuotaKey{Machine: machine, Scope: sess.QuotaScope()}
-		if current, _ := book.RecordFor(machine, sess.Launcher, targets[sess.Launcher]); current != nil && QuotaCheckedSince(*current, sess.Launcher, sess.QuotaScope(), sess.UpdatedAt) {
+		key := sessionQuotaKey(machine, &sess)
+		if current, _ := book.RecordFor(machine, sess.Launcher, targets[sess.Launcher]); current != nil && quotaRecovered(*current, key, sess.Launcher, sess.UpdatedAt) {
 			continue
 		}
 		previous := book.QuotaLimits[key]
@@ -439,10 +501,14 @@ func (a *launcherAvailability) CheckQuota(ctx context.Context, launcher string, 
 		result.label = target.DisplayName
 	}
 	result.target = target
-	r, bad := a.s.CandidateLauncherHealth(ctx, a.machine, launcher, target.QuotaScope)
+	var m string
+	if len(model) > 0 {
+		m = strings.TrimSpace(model[0])
+	}
+	r, bad := a.s.candidateHealth(ctx, a.machine, launcher, target.QuotaScope, m)
 	if !bad && len(model) > 0 {
-		if m := strings.TrimSpace(model[0]); m != "" {
-			r, bad = a.s.ModelQuotaUnavailable(ctx, a.machine, launcher, m)
+		if m != "" {
+			r, bad = a.s.agyModelQuotaUnavailable(ctx, a.machine, launcher, m, r)
 			if !bad {
 				now := a.now
 				if now.IsZero() {

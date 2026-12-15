@@ -686,6 +686,8 @@ func sanitizeAccountQuotaLimit(limit AccountQuotaLimit) (AccountQuotaLimit, bool
 	}
 	limit.Machine = clean(limit.Machine)
 	limit.Scope = clean(limit.Scope)
+	limit.Model = clean(limit.Model)
+	limit.FallbackLauncher = clean(limit.FallbackLauncher)
 	limit.Launcher = clean(limit.Launcher)
 	limit.Error = clean(limit.Error)
 	return limit, changed
@@ -858,7 +860,10 @@ func (c *Component) healthSaveLocked(ctx context.Context) {
 	}
 	sort.Slice(out.QuotaLimits, func(i, j int) bool {
 		a, b := out.QuotaLimits[i], out.QuotaLimits[j]
-		return HealthKey(a.Machine, a.Scope) < HealthKey(b.Machine, b.Scope)
+		return cmp.Or(
+			cmp.Compare(a.Machine, b.Machine), cmp.Compare(a.Scope, b.Scope),
+			cmp.Compare(a.FallbackLauncher, b.FallbackLauncher), cmp.Compare(a.Model, b.Model),
+		) < 0
 	})
 	for _, r := range b.Repairs {
 		cleanRep, _ := sanitizeMachineRepair(*r)
@@ -1200,7 +1205,9 @@ func (c *Component) LauncherHealthSnapshot(ctx context.Context) ([]LauncherHealt
 	}
 	limits := make([]AccountQuotaLimit, 0, len(b.QuotaLimits))
 	for _, limit := range b.QuotaLimits {
-		limits = append(limits, limit)
+		if limit.Model == "" {
+			limits = append(limits, limit)
+		}
 	}
 	b.Mu.Unlock()
 	return recs, limits
@@ -1379,7 +1386,8 @@ func (c *Component) launcherHealthWithSessionLimits(ctx context.Context, machine
 		agy := sess.Agent == "agy" || proto.IsAgyAccountLauncher(launcher)
 		return sess.Launcher == launcher && sess.TurnErrorKind == proto.TurnErrorUsageLimit && sess.TurnError != "" &&
 			(agy || sess.QuotaScope() == "" && sess.TurnErrorResetsAt != nil && sess.TurnErrorResetsAt.After(time.Now())) &&
-			(agy || !ok || r.State != HealthOK || sess.UpdatedAt.After(r.CheckedAt))
+			(agy || !ok || r.State != HealthOK || sess.UpdatedAt.After(r.CheckedAt) ||
+				gatewayQuotaModel(sess) != "" && !strings.EqualFold(sess.Model, r.Model))
 	})
 	for _, sess := range limited {
 		c.RecordLauncherSessionLimit(ctx, machine, sess)
