@@ -498,7 +498,7 @@ describe("tap areas", () => {
     expect(hit(html, "关闭错误提示")).toBe(true);
     // 28 px tall, as cindy's: a height in className would not win over the button's own 32 px
     const retry = html.match(/<button[^>]*class="([^"]*)"[^>]*>(?:(?!<\/button>).)*重试<\/button>/)![1].split(" ");
-    expect(retry).toEqual(expect.arrayContaining(["touch-hit", "h-7"]));
+    expect(retry).toEqual(expect.arrayContaining(["touch-hit", "min-h-7"]));
     expect(retry).not.toContain("h-8");
   });
 });
