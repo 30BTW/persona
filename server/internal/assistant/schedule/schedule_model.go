@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // errTaskModelNeedsOwnConversation: a task that runs into the conversation it came from keeps that conversation's
@@ -18,6 +19,35 @@ var errTaskModelNeedsOwnConversation = errors.New("launcher / model / effort nee
 // hasTaskModel says whether a schedule tool set any of the task's own launcher, model or effort.
 func hasTaskModel(launcher, model, effort *string) bool {
 	return launcher != nil || model != nil || effort != nil
+}
+
+// HasOwnModel reports whether a task starts its own conversation with a dedicated model choice.
+func (c *Component) HasOwnModel(ctx context.Context, t Task) (bool, error) {
+	if t.Tier != "" {
+		return true, nil
+	}
+	record, err := c.host.Models().ModelRecord(ctx, "task."+t.ID)
+	return record.Binding != (assistantwire.ModelBinding{}), err
+}
+
+// FollowupKeepsModel covers task conversations created before pick seeding. The task identifies
+// the exception to following defaults. The session supplies what actually ran, even after a task edit.
+func (c *Component) FollowupKeepsModel(ctx context.Context, machine, sid string, msg *proto.MessageSource) (bool, error) {
+	if msg == nil || msg.Kind != proto.SourceFollowup || c.host.Models().FollowsDefaults(ctx, machine, sid) {
+		return false, nil
+	}
+	sc, err := c.LockedSchedule(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, task := range sc.Tasks {
+		if task.RunMachineID == machine && task.RunSessionID == sid {
+			sc.Mu.Unlock()
+			return c.HasOwnModel(ctx, task)
+		}
+	}
+	sc.Mu.Unlock()
+	return false, nil
 }
 
 // taskModel is a scheduled task's own launcher / model / effort from the schedule tools (schedule_routine,

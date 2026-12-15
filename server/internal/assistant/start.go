@@ -1986,6 +1986,14 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 	if usePick {
 		return s.sendOnPick(ctx, machine, sid, p, pick, lang)
 	}
+	if followsSetting && !asked && !picked && !supervisor && p["is_main"] != true {
+		source, _ := p["message_source"].(*proto.MessageSource)
+		keep, err := s.schedule().FollowupKeepsModel(ctx, machine, sid, source)
+		if err != nil {
+			return err
+		}
+		followsSetting = !keep
+	}
 	handedOff := false
 	if l == "" && !picked && followsSetting && !hasLeadPin && s.followHandoff(ctx, machine, sid, p) {
 		// Handed off to the defaults' other kind of agent (follow_handoff.go): the message waits in the switch's queue.

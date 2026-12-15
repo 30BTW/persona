@@ -517,24 +517,16 @@ func (s *Service) startTaskConversation(ctx context.Context, t schedule.Task, te
 	return s.seedTaskConversationPick(ctx, sess, t, ex), nil
 }
 
-// seedTaskConversationPick gives a new task conversation the task's own model as its initial model pick when the task
-// pins launcher / model / effort (a saved task model record) or runs a tier. The composer on every client reads the
-// conversation pick first, so it shows the model the task actually runs; a manual reply typed in the chat keeps it
-// through the normal pick path. The scheduled run itself still sends its explicit task binding on every round and is
-// unaffected by this pick. A task without its own binding keeps the #9296 rule (origin "task" follows Main chat),
-// and an existing pick is never overwritten (e.g. a reconciled start or an owner choice).
+// Seed a new task chat from what actually ran so the composer and manual replies agree.
+// The task's scheduled rounds keep their explicit binding. Never overwrite an existing pick.
 func (s *Service) seedTaskConversationPick(ctx context.Context, sess proto.Session, t schedule.Task, ex schedule.TaskExecution) proto.Session {
 	if sess.SessionID == "" || sess.MachineID == "" || sess.Launcher == "" || ex.Launcher == "" {
 		return sess
 	}
-	explicit := t.Tier != ""
-	if !explicit {
-		record, err := s.models().ModelRecord(ctx, "task."+t.ID)
-		if err != nil {
-			s.logf("task %s: read its model record before seeding the conversation pick: %v", t.ID, err)
-			return sess
-		}
-		explicit = record.Binding != (ModelBinding{})
+	explicit, err := s.schedule().HasOwnModel(ctx, t)
+	if err != nil {
+		s.logf("task %s: read its model record before seeding the conversation pick: %v", t.ID, err)
+		return sess
 	}
 	if !explicit {
 		return sess

@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestTaskExecutionOriginEdits(t *testing.T) {
@@ -71,4 +73,34 @@ func TestTaskExecutionOriginClearsHistoricalOverrides(t *testing.T) {
 	if err != nil || task.SessionID != "origin" || task.Cwd != "" || task.ExecutionMachineID != "" || record.Binding != (assistantwire.ModelBinding{}) {
 		t.Fatalf("did not restore inheritance: %+v %+v %v", task, record, err)
 	}
+}
+
+// An inherited task still follows the defaults. A tier counts as a choice, but only
+// for the task's own current conversation and only until an explicit defaults reset.
+func TestFollowupKeepsModelScope(t *testing.T) {
+	ctx := t.Context()
+	c := newTestServiceST(t, readyHubST())
+	parent := Task{ID: "routine", RunMachineID: "server", RunSessionID: "chat"}
+	setTasks(c, parent)
+	follow := TaskMessageSource(Task{Repeat: RepeatOnce, SessionID: "chat"})
+	check := func(machine, sid string, source *proto.MessageSource, want bool) {
+		t.Helper()
+		if keep, err := c.FollowupKeepsModel(ctx, machine, sid, source); err != nil || keep != want {
+			t.Fatalf("%s/%s source=%+v: keep=%t, want %t, err=%v", machine, sid, source, keep, want, err)
+		}
+	}
+	check("server", "chat", follow, false)
+	parent.Tier = "deep"
+	setTasks(c, parent)
+	check("server", "chat", follow, true)
+	check("other", "chat", follow, false)
+	check("server", "chat", nil, false)
+	check("server", "chat", TaskMessageSource(Task{Repeat: RepeatDaily}), false)
+	check("server", "old", follow, false)
+	if err := c.store().PutSetting(ctx, models.FollowDefaultsKey, map[string]any{"chat": map[string]string{"machine_id": "server"}}); err != nil {
+		t.Fatal(err)
+	}
+	c = newServiceOnST(t, readyHubST(), c.store())
+	setTasks(c, parent)
+	check("server", "chat", follow, false)
 }
