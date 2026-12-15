@@ -14,9 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
-
-	// The built-in modules, as the manager links them: the mail module provides itself to mailport.
-	_ "github.com/nwverse/persona/server/internal/modules/all"
 )
 
 // needsMailModule skips a test of the mail module's behaviour when the build leaves it out (persona_without_mail,

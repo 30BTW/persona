@@ -15,7 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
-	_ "github.com/nwverse/persona/server/internal/modules/all"
 )
 
 // End-to-end integration across extmgr -> modules/lark/larksync -> outbox -> larkSyncConnector -> kb.Engine +

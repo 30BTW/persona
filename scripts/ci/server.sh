@@ -110,7 +110,7 @@ if [ "$lane" = all ] || [ "$lane" = core-node ]; then
     GOFLAGS="$TEST_GOFLAGS" ci_run 'Builds without the Lark module' 900 bash -c 'cd server && for t in persona_without_lark; do go test -tags "$t" -count=1 -timeout=6m ./internal/botport/... ./internal/botcard/... ./internal/larkhost/... ./internal/cliport/... ./internal/cliwire/... ./internal/assistant/kblark/... ./cmd/personad/... ./cmd/persona-manager/... && go test -tags "$t" -count=1 -timeout=8m -run "Lark|Feishu|Bot|Card|Connector|Inbox|Builtin|SelfSettings|Golden" ./internal/extmgr/ && go test -tags "$t" -count=1 -timeout=6m -run "Feishu|Bot|Card|Golden|KBLark" ./internal/assistant/ ./internal/assistant/convattention/ ./internal/assistant/secrets/ || exit 1; done'
   fi
 fi
-if [ "$lane" = all ] || [ "$lane" = core-node ]; then
+if [ "$lane" = all ] || [ "$lane" = managers ]; then
   if [ -d server/extensions/github ] || [ -d server/extensions/imessage ]; then
     # A trimmed Manager registers no built-in Messages program. The node still
     # accepts an official handoff, but neither command graph links the reader. One line, like every step here:
