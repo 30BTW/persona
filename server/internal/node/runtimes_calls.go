@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -558,16 +559,9 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if !caps.Interrupt {
 			return nil, errRuntimeUnsupported(label, "中断"), true
 		}
-		// A runtime that waited for the turn to end says so (settled); one that only asked it to stop does not, and a
-		// person's Stop may have been acknowledged while the turn unwinds (state "cancelling") so the app can unlock.
+		// A runtime that waited for the turn to end says so (settled); one that only asked it to stop does not.
 		settled, err := n.interruptRuntimeTurn(ctx, h, p.SessionID, p.Interactive)
-		if err != nil {
-			return okResult(err), err, true
-		}
-		if settled {
-			return map[string]any{"ok": true, "settled": true}, nil, true
-		}
-		return map[string]any{"ok": true, "state": "cancelling"}, nil, true
+		return nodekit.InterruptAnswer(err, settled), err, true
 	case "session.close":
 		if !caps.Close {
 			return nil, errRuntimeUnsupported(label, "从手机关闭"), true
