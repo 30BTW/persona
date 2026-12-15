@@ -1,5 +1,20 @@
 # Lessons: hub / node and networking
 
+## A git command that reports a failure may already have done its work (2026-12-15, #32447)
+
+The node's turn checkpoint published its snapshot pack, ran `git update-ref` under the capture's 2-second deadline and
+removed the pack when the command failed. On Windows the deadline often ran out inside `update-ref`: git was killed
+after its transaction had committed, or it exited successfully just as `exec` called `Cancel`, and Go then returns the
+context error. The ref stayed, its commit was gone, and every `git fetch` (`bad object refs/persona/checkpoints/...`,
+`did not send all necessary objects`) and `git gc` in that repository failed, with nothing pointing at Persona.
+
+- After a canceled or failed write, read the result back before undoing anything it may need. Undo only what is known
+  to be unused, and leave anything uncertain to `git gc`.
+- Once the prerequisites are in place, give the commit step its own deadline, as the prune already had: a budget meant
+  to keep the caller fast should stop work before the commit point, not in the middle of it.
+- A `reference-transaction` hook that waits in `prepared` (lock held) or `committed` (ref written) puts a test exactly
+  at either point without sleeping.
+
 ## Test what a rollback writer leaves behind (#31852)
 
 A successful reopen misses writes made by the previous release. Exercise its update and delete paths against

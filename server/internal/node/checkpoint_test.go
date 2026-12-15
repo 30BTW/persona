@@ -729,41 +729,41 @@ func TestCheckpointCleansCrashedTempFiles(t *testing.T) {
 	}
 }
 
-func TestCheckpointRefFailureRemovesThePublishedPack(t *testing.T) {
+// #32447: a locked ref fails the capture and takes its pack away; an update-ref stopped by its deadline after it wrote
+// the ref (a hook holds it there) keeps the pack and the turn. Refs to missing commits go, so every ref reads again.
+func TestCheckpointPackStaysWhileItsRefNeedsIt(t *testing.T) {
 	r := newReviewRepo(t, map[string]string{"a.txt": "one\n"})
-	r.write("a.txt", "changed\n")
-	gitDir := strings.TrimSpace(r.git("rev-parse", "--absolute-git-dir"))
-	common := strings.TrimSpace(r.git("rev-parse", "--git-common-dir"))
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(r.dir, common)
+	packs, marks := filepath.Join(r.dir, ".git", "objects", "pack"), filepath.ToSlash(t.TempDir())
+	r.write(".git/refs/persona/checkpoints/session-1/1.lock", "")
+	before, _ := os.ReadDir(packs)
+	_, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 1)
+	if after, _ := os.ReadDir(packs); err == nil || len(after) != len(before) || len(checkpointRefsNow(t, r, "session-1")) != 0 {
+		t.Fatalf("capture onto a locked ref = %v; it left packs (%d, then %d) or refs", err, len(before), len(after))
 	}
-	packDir := filepath.Join(common, "objects", "pack")
-	if err := os.MkdirAll(packDir, 0o755); err != nil {
+	r.write(".git/refs/persona/checkpoints/old/9", "0e4ad7347448970d5631bc6287ac76c8f7572454\n")
+	hook := fmt.Sprintf(`#!/bin/sh
+[ "$1" = committed ] && [ ! -f '%[1]s/held' ] && grep -q ' refs/persona/checkpoints/' || exit 0
+: > '%[1]s/held'; while [ ! -f '%[1]s/go' ]; do sleep 0.05; done; : > '%[1]s/left'
+`, marks)
+	if err := os.WriteFile(filepath.Join(r.dir, ".git", "hooks", "reference-transaction"), []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadDir(packDir)
+	defer func(d time.Duration) { checkpointRefTimeout = d }(checkpointRefTimeout)
+	checkpointRefTimeout, r.node.checkpoints.limits = 3*time.Second, checkpointLimits{timeout: time.Minute}
+	res, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-2", 1)
+	if err := os.WriteFile(filepath.Join(marks, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the held update-ref's hook to leave", func() bool {
+		_, err := os.Stat(filepath.Join(marks, "left"))
+		return err == nil
+	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("capture whose ref update-ref wrote before it was stopped: %v", err)
 	}
-	lock := filepath.Join(gitDir, "refs", "persona", "checkpoints", "session-1", "1.lock")
-	if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(lock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.node.captureCheckpoint(context.Background(), r.dir, "session-1", 1); err == nil {
-		t.Fatal("capture succeeded despite a locked ref")
-	}
-	if refs := checkpointRefsNow(t, r, "session-1"); len(refs) != 0 {
-		t.Fatalf("failed ref write left refs: %+v", refs)
-	}
-	after, err := os.ReadDir(packDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(after) != len(before) {
-		t.Fatalf("failed ref write left packs: before=%d after=%d", len(before), len(after))
+	r.git("rev-list", "--all") // fails, as fetch and gc do, on a ref to a missing commit
+	if got := r.git("for-each-ref", "--format=%(refname)", "refs/persona/"); got != res.Ref {
+		t.Fatalf("refs after the capture: %q, want only %s", got, res.Ref)
 	}
 }
 

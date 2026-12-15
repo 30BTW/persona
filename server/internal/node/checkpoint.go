@@ -41,8 +41,8 @@ var checkpointDefaults = checkpointLimits{
 	keep:             20,
 }
 
-// checkpointPruneTimeout bounds deleting a session's old refs, a single git process.
-const checkpointPruneTimeout = 10 * time.Second
+// checkpointRefTimeout bounds each git step once the snapshot is published: the ref write, the prune, the repair.
+var checkpointRefTimeout = 10 * time.Second
 
 type checkpointTracker struct {
 	mu      sync.Mutex
@@ -509,8 +509,7 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 			}
 		}()
 	}
-	// Objects are in the repository before the ref exists: a reader can never resolve the ref to a missing blob. If
-	// update-ref fails, the deferred cleanup removes the pack we published.
+	// Objects are in the repository before the ref exists; the pack goes again only if the ref needs none (#32447).
 	if err := ctx.Err(); err != nil {
 		return fail("timed out")
 	}
@@ -518,19 +517,20 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 	if ref == "" {
 		ref = checkpointRefName(session, turn)
 	}
-	zero := strings.Repeat("0", len(commit))
-	if _, err := gitWithEnv(ctx, root, nil, "update-ref", ref, commit, zero); err != nil {
+	keep, err := checkpointrewind.CreateRef(ctx, gitWithEnv, root, ref, commit, checkpointRefTimeout)
+	published = published && !keep
+	if err != nil {
 		return fail(checkpointErrReason(ctx, err))
 	}
-	published = false
 	if explicitRef == "" {
 		// The prune has its own deadline, not what the capture left of its own.
-		pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointPruneTimeout)
+		pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointRefTimeout)
 		defer pcancel()
 		if err := n.pruneCheckpointRefs(pctx, root, session, cfg.keep); err != nil {
 			n.logf("checkpoint %s: prune: %v", checkpointSessionLabel(session), err)
 		}
 	}
+	checkpointrewind.DropBrokenOnce(ctx, gitWithEnv, gitWithEnvInput, root, commonDir, n.logf)
 	return checkpointResult{Ref: ref, Hash: commit, Turn: turn}, nil
 }
 
