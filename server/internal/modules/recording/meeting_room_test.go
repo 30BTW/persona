@@ -266,7 +266,11 @@ func TestMeetingRoomDeleted(t *testing.T) {
 	if rec, _ := e.Store.Recording(meetingRec); rec == nil || !rec.Trimmed() {
 		t.Fatal("not trimmed")
 	}
-	r.s.meetingRoomsSweep(context.Background(), e)
+	r.s.RoomsSweep(t.Context(), recordingwire.NoProvider{})
+	if len(deletes) != 0 {
+		t.Fatalf("sweep without a writable provider deleted rooms: %v", deletes)
+	}
+	r.s.RoomsSweep(context.Background(), e.RecordingProvider())
 	if len(deletes) != 1 || deletes[0]["session_id"] != sid || deletes[0]["dir"] != meetingRoomDir+"/"+meetingRec {
 		t.Fatalf("deletes %v", deletes)
 	}
@@ -274,7 +278,7 @@ func TestMeetingRoomDeleted(t *testing.T) {
 		t.Fatalf("a node too old: %+v", m.Room)
 	}
 	fail = nil
-	r.s.meetingRoomsSweep(context.Background(), e)
+	r.s.RoomsSweep(context.Background(), e.RecordingProvider())
 	if m := r.meeting(meetingRec); m.Room.State != recordingwire.RoomDeleted || m.Room.SessionID != "" {
 		t.Fatalf("deleted: %+v", m.Room)
 	}
@@ -500,7 +504,7 @@ func TestMeetingRoomAskResumesForTheFeeder(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r.s.attendResume(r.engine())
+	r.s.AttendResume(r.engine().RecordingProvider())
 	r.do("POST", livePath(meetingRec), "", `{"from":0,"segments":[{"start":10,"end":14,"text":"Ada: we keep the cap."}]}`, http.StatusOK)
 	sends := len(r.sends())
 	r.look(meetingRec)
@@ -611,9 +615,9 @@ func TestMeetingRoomAdoptsGuestRuntimeSessionID(t *testing.T) {
 			return map[string]any{"deleted": true}, nil
 		}
 		r.f.mu.Unlock()
-		r.s.meetingRoomsSweep(context.Background(), r.engine())
+		r.s.RoomsSweep(context.Background(), r.engine().RecordingProvider())
 		if len(deleted) != 0 {
-			t.Fatalf("meetingRoomsSweep deleted live guest-runtime room sessions: %v", deleted)
+			t.Fatalf("RoomsSweep deleted live guest-runtime room sessions: %v", deleted)
 		}
 		if origins := r.s.originsOf(context.Background(), OriginMeeting); len(origins) != 1 || origins[0].session != runtimeSID {
 			t.Fatalf("originsOf(OriginMeeting) = %+v, want only %s", origins, runtimeSID)
@@ -623,7 +627,7 @@ func TestMeetingRoomAdoptsGuestRuntimeSessionID(t *testing.T) {
 		}
 
 		// Deleting the room cleans up both the adopted runtime session and the deterministic placeholder guest mapping.
-		if !r.s.roomDelete(context.Background(), r.engine(), meetingRec, "server", runtimeSID) {
+		if !r.s.roomDelete(context.Background(), writersOf(r.engine()), meetingRec, "server", runtimeSID) {
 			t.Fatal("roomDelete returned false")
 		}
 		if !slices.Equal(deleted, []string{runtimeSID}) {

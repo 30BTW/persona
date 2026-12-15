@@ -30,15 +30,6 @@ import (
 // is not answering was being answered by one that is gone: it reads as failed, interrupted (settleAsksLocked), and
 // asking it again tries it again.
 
-const purposeMeetingAnswer = recordingwire.PurposeMeetingAnswer
-
-// purposeMeetingMinutes is the model purpose a meeting's minutes are written on (#7980): Information processing's
-// until it is set apart. meeting.answer stays a use of Information processing: it answers when the room cannot.
-const purposeMeetingMinutes = recordingwire.PurposeMeetingMinutes
-
-// purposeMeetingTitle names a recording while it records (#8873).
-const purposeMeetingTitle = recordingwire.PurposeMeetingTitle
-
 // A question's states, how it was asked, and why it failed (the contract's; the errors are an open set).
 const (
 	askPending  = "pending"
@@ -495,11 +486,6 @@ func (s *Recordings) answerAsk(e *kb.Engine, id string, a recordingwire.LiveAsk,
 	}
 }
 
-// meetingAnswerModel is the model answers are asked of: meeting.answer's (tests give their own).
-func (s *Recordings) meetingAnswerModel() kb.Model {
-	return s.h.Model(purposeMeetingAnswer)
-}
-
 // meetingReply is what the answering model returns.
 type meetingReply struct {
 	Question string            `json:"question"`
@@ -540,7 +526,7 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, e *kb.Engine, id stri
 		Today: time.Now().In(s.location(ctx)).Format("2006-01-02 (Monday)"), Language: a.Lang, EarlierAvailable: m.EarlierAvailable,
 		Captions: a.Captions})
 	var out meetingReply
-	err = s.meetingAnswerModel().JSONMax(ctx, system, prompts.RenderMeetingAnswerInput(s.answerInput(ctx, m, a, heard)), 1024, &out)
+	err = s.h.MeetingAnswerModel().JSONMax(ctx, system, prompts.RenderMeetingAnswerInput(s.answerInput(ctx, m, a, heard)), 1024, &out)
 	switch {
 	case err == nil:
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):

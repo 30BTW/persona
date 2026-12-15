@@ -389,8 +389,10 @@ func (m *meetingFixture) photosOf(id string) []map[string]any {
 func (m *meetingFixture) minutesFor(id, reply string) {
 	m.t.Helper()
 	e := m.engine()
-	model := minutesModel{reply: reply}
-	e.Model, e.ModelFor = model, func(string) kb.Model { return model }
+	// Live event readers already use this engine. Change the fake's reply under its lock.
+	m.s.mu.Lock()
+	m.s.minutesModel = minutesModel{reply: reply}
+	m.s.mu.Unlock()
 	if n := e.RecordingProvider().WriteMinutes(context.Background(), 5); n < 1 {
 		m.t.Fatalf("no minutes written for %s", id)
 	}

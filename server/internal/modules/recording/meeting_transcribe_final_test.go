@@ -214,7 +214,11 @@ func TestHubRunStoppedByDeleteAndRetention(t *testing.T) {
 	other.audio(1)
 	e := h.engine()
 	e.PruneRecordings(time.Now().AddDate(0, 0, 40))
-	h.s.hubSweep(e)
+	// The store can reopen read-only between retention and the sweep, with no provider installed.
+	h.f.mu.Lock()
+	h.f.hello.KB = &KBSettings{ReadOnly: true}
+	h.f.mu.Unlock()
+	h.s.HubSweep(h.s.recordingLookup())
 	if f := other.wait("error", 1); f["code"] != codeRecordingDeleted {
 		t.Fatalf("gone with the retention: %v", f)
 	}
@@ -244,7 +248,7 @@ func TestFinalPassEndsWithTheRecording(t *testing.T) {
 	waitFor(t, "the replay waiting for its acks", func() bool { return len(h.tr.jobsOf(extwire.TranscriptionReplay)) == 2 })
 	e := h.engine()
 	e.PruneRecordings(time.Now().AddDate(0, 0, 40))
-	h.s.hubSweep(e)
+	h.s.HubSweep(h.s.recordingLookup())
 	waitFor(t, "the replay job closed", func() bool { return h.tr.jobsOf(extwire.TranscriptionReplay)[1].over() })
 }
 

@@ -294,7 +294,7 @@ func TestRoomCompactionInDoubt(t *testing.T) {
 		if _, err := writersOf(lr.engine()).MeetingUpdate(meetingRec, func(m *recordingwire.Meeting, _ recordingwire.Recording) error { m.Room = nil; return nil }); err != nil {
 			t.Fatal(err)
 		}
-		if _, held, _ := lr.s.roomCompaction(context.Background(), lr.engine(), meetingRec, l, r, lr.now(), true, false, lr.s.roomRowRead(context.Background(), r.Conv.Room)); held ||
+		if _, held, _ := lr.s.roomCompaction(context.Background(), writersOf(lr.engine()), meetingRec, l, r, lr.now(), true, false, lr.s.roomRowRead(context.Background(), r.Conv.Room)); held ||
 			len(lr.compactCalls()) != 0 || !lr.s.room.free(meetingRec) {
 			t.Fatalf("asked without the mark: held %v, %d calls", held, len(lr.compactCalls()))
 		}

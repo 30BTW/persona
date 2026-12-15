@@ -86,7 +86,8 @@ type Service struct {
 	inSpace            map[string]bool
 
 	trans        transcribers
-	meetingModel kb.Model
+	meetingModel recordingwire.Model
+	minutesModel recordingwire.Model
 	kbDir        string
 	kbOff        bool
 	eng          *kb.Engine
@@ -212,6 +213,10 @@ func (s *Service) engine() *kb.Engine {
 		s.t.Fatalf("the knowledge base did not open: %v", err)
 	}
 	return e
+}
+
+func (s *Service) recordingLookup() recordingwire.RecordingLookup {
+	return kb.RecordingCore(s.engine())
 }
 
 // ---- the Host ----
@@ -357,7 +362,14 @@ func (s *Service) KB(context.Context) (*kb.Engine, error) {
 		return nil, err
 	}
 	e := &kb.Engine{Store: st, Logf: func(string, ...any) {}, TranscriptionReady: s.transcriptionReady,
-		ModelFor: func(string) kb.Model { return s.Model(recordingwire.PurposeMeetingMinutes) }}
+		ModelFor: func(string) kb.Model {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.minutesModel != nil {
+				return s.minutesModel
+			}
+			return s.meetingModel
+		}}
 	e.HookRecording(s.Recordings.Hook)
 	e.ObserveChanges()
 	s.eng = e
@@ -457,7 +469,7 @@ func (s *Service) ActionTodo(_ context.Context, todoID string) string {
 	return ""
 }
 
-func (s *Service) Model(purpose string) kb.Model {
+func (s *Service) MeetingAnswerModel() recordingwire.Model {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.meetingModel

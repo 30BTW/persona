@@ -107,7 +107,7 @@ func (s *Recordings) finalRound(ctx context.Context) {
 	if err != nil || e.Store.ReadOnly() || s.kbReadOnly(ctx) {
 		return
 	}
-	s.hubSweep(e)
+	s.HubSweep(kb.RecordingCore(e))
 	ids, err := writersOf(e).HubRecordings()
 	if err != nil {
 		return

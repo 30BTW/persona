@@ -856,9 +856,9 @@ func (s *Recordings) hubStop(id, code string) {
 	}
 }
 
-// hubSweep ends the runs of recordings deleted, trimmed or past their live pass, and the final passes of recordings
+// HubSweep ends the runs of recordings deleted, trimmed or past their live pass, and the final passes of recordings
 // deleted or trimmed (each retention pass, each final round).
-func (s *Recordings) hubSweep(e *kb.Engine) {
+func (s *Recordings) HubSweep(store recordingwire.RecordingLookup) {
 	s.hubTr.mu.Lock()
 	runs := make([]*hubRun, 0, len(s.hubTr.by))
 	for _, r := range s.hubTr.by {
@@ -872,12 +872,12 @@ func (s *Recordings) hubSweep(e *kb.Engine) {
 	}
 	s.hubTr.mu.Unlock()
 	for _, id := range passes {
-		if _, rec, err := writersOf(e).MeetingRead(id); errors.Is(err, recordingwire.ErrRecordingDeleted) || errors.Is(err, kbwire.ErrNotFound) || err == nil && rec.Trimmed() {
+		if rec, err := writers.LookupRecording(store, id); errors.Is(err, recordingwire.ErrRecordingDeleted) || errors.Is(err, kbwire.ErrNotFound) || err == nil && rec.Trimmed() {
 			s.finalCancel(id)
 		}
 	}
 	for _, r := range runs {
-		_, rec, err := writersOf(e).MeetingRead(r.id)
+		rec, err := writers.LookupRecording(store, r.id)
 		switch {
 		case errors.Is(err, recordingwire.ErrRecordingDeleted), errors.Is(err, kbwire.ErrNotFound):
 			r.stop(codeRecordingDeleted)

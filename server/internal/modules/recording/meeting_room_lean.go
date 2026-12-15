@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -71,11 +71,11 @@ func roomListsDue(ln recordingwire.MeetingRoomLean, now time.Time) bool {
 
 // roomBatchNote notes in recording id's room record that batch b, showing the lists, went to the lean room at sent;
 // ln is the record before it. The bookkeeping after it. (What the batch's lines add to the span is the live log's.)
-func (s *Recordings) roomBatchNote(e *kb.Engine, id string, b feedBatch, sent time.Time, ln recordingwire.MeetingRoomLean) recordingwire.MeetingRoomLean {
+func (s *Recordings) roomBatchNote(w *writers.Writers, id string, b feedBatch, sent time.Time, ln recordingwire.MeetingRoomLean) recordingwire.MeetingRoomLean {
 	if !b.lean || !b.lists {
 		return ln
 	}
-	if rm, ok := s.roomSet(e, id, func(rm *recordingwire.MeetingRoom) { rm.Lean.ListsAt, rm.Lean.ListsDue = sent, false }); ok {
+	if rm, ok := s.roomSet(w, id, func(rm *recordingwire.MeetingRoom) { rm.Lean.ListsAt, rm.Lean.ListsDue = sent, false }); ok {
 		return rm.Lean
 	}
 	return ln
@@ -119,11 +119,11 @@ func roomCompactedAt(ln *recordingwire.MeetingRoomLean, fed int) {
 // compacting the room on its own, and with start (the role on, the meeting's end not due) starts one that is due at an
 // idle moment (photos: a photo or withdrawal is still to go in). held: nothing goes into the room now, one runs or may;
 // at: when to look again for it (zero: nothing to do before the next batch); the room's bookkeeping after it.
-func (s *Recordings) roomCompaction(ctx context.Context, e *kb.Engine, id string, l recordingwire.Live, r recordingwire.Recording, now time.Time, start, photos bool, rd roomRead) (at time.Time, held bool, ln recordingwire.MeetingRoomLean) {
+func (s *Recordings) roomCompaction(ctx context.Context, w *writers.Writers, id string, l recordingwire.Live, r recordingwire.Recording, now time.Time, start, photos bool, rd roomRead) (at time.Time, held bool, ln recordingwire.MeetingRoomLean) {
 	room := r.Conv.Room
 	ln = room.Lean
 	set := func(fn func(ln *recordingwire.MeetingRoomLean)) bool {
-		rm, ok := s.roomSet(e, id, func(rm *recordingwire.MeetingRoom) { fn(&rm.Lean) })
+		rm, ok := s.roomSet(w, id, func(rm *recordingwire.MeetingRoom) { fn(&rm.Lean) })
 		if ok {
 			ln = rm.Lean
 		}

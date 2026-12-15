@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/recordinghost"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/secretkey"
 )
 
@@ -84,7 +85,7 @@ func (h *joinE2ERecordingHost) ChannelsPushed(string, string, string, string)   
 func (h *joinE2ERecordingHost) FeishuPushKeyed(context.Context, string, string, string, string, string) error {
 	return nil
 }
-func (h *joinE2ERecordingHost) Model(string) kb.Model                     { return nil }
+func (h *joinE2ERecordingHost) MeetingAnswerModel() recordingwire.Model   { return nil }
 func (h *joinE2ERecordingHost) ModelUnavailable(error) bool               { return false }
 func (h *joinE2ERecordingHost) ActionTodo(context.Context, string) string { return "" }
 func (h *joinE2ERecordingHost) TranscriptionReadyAwait() bool             { return false }

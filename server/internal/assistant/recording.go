@@ -84,10 +84,10 @@ func (s *Service) recordingOn() bool { return s.rec != nil }
 
 // Model purposes of meetings (models.go lists them).
 const (
-	purposeMeetingAnswer  = kb.PurposeMeetingAnswer
-	purposeMeetingMinutes = kb.PurposeMeetingMinutes
+	purposeMeetingAnswer  = recordingwire.PurposeMeetingAnswer
+	purposeMeetingMinutes = recordingwire.PurposeMeetingMinutes
 	purposeMeetingTitle   = recordingwire.PurposeMeetingTitle
-	purposeMeetingRoom    = kb.PurposeMeetingRoom
+	purposeMeetingRoom    = recordingwire.PurposeMeetingRoom
 )
 
 // Origins of a meeting's conversations (proto.Session.Origin): the room, and the follow-up made after the meeting.
@@ -146,8 +146,8 @@ func (s *Service) recordingHook(e *kb.Engine) {
 }
 
 func (s *Service) attendResume(e *kb.Engine) {
-	if s.rec != nil {
-		s.rec.AttendResume(e)
+	if s.rec != nil && e != nil && !e.Store.ReadOnly() {
+		s.rec.AttendResume(e.RecordingProvider())
 	}
 }
 
@@ -158,14 +158,14 @@ func (s *Service) finalPasses(ctx context.Context) {
 }
 
 func (s *Service) meetingRoomsSweep(ctx context.Context, e *kb.Engine) {
-	if s.rec != nil {
-		s.rec.RoomsSweep(ctx, e)
+	if s.rec != nil && e != nil && !e.Store.ReadOnly() {
+		s.rec.RoomsSweep(ctx, e.RecordingProvider())
 	}
 }
 
 func (s *Service) hubSweep(e *kb.Engine) {
 	if s.rec != nil {
-		s.rec.HubSweep(e)
+		s.rec.HubSweep(kb.RecordingCore(e))
 	}
 }
 

@@ -64,7 +64,7 @@ func TestMeetingFeedSchedules(t *testing.T) {
 	ft.s.attend.feed.mu.Lock()
 	ft.s.attend.feed.timers = nil
 	ft.s.attend.feed.mu.Unlock()
-	ft.s.attendResume(ft.e)
+	ft.s.AttendResume(ft.e.RecordingProvider())
 	if len(ft.timed) != 1 || ft.timed[0] != feedKickDelay {
 		t.Fatalf("timers %v", ft.timed)
 	}

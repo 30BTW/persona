@@ -236,7 +236,7 @@ func roomTurnError(row proto.Session, found bool, sentAt time.Time, answer strin
 // is started again after roomRetry.
 func (s *Recordings) roomCannotAnswer(e *kb.Engine, id string) {
 	now := time.Now().UTC()
-	s.roomSet(e, id, func(rm *recordingwire.MeetingRoom) {
+	s.roomSet(writersOf(e), id, func(rm *recordingwire.MeetingRoom) {
 		if rm.State == recordingwire.RoomReady {
 			rm.State, rm.Problem, rm.RetryAt = recordingwire.RoomUnavailable, recordingwire.RoomStartFailed, now.Add(roomRetry)
 		}

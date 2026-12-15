@@ -21,15 +21,21 @@ type Core interface {
 	Writer
 }
 
+// RecordingLookup reads one committed recording and its deletion marker, even without a provider.
+type RecordingLookup interface {
+	Recording(id ID) (*Recording, bool)
+	Tombstoned(id ID) bool
+}
+
 // Reader is the read group: what the writers read of the knowledge base. Every method is a reader the knowledge base
 // has with or without the module; none of them writes.
 type Reader interface {
+	RecordingLookup
 	// ReadOnly: the knowledge base was opened read-only; nothing is written.
 	ReadOnly() bool
 	// Zone is the knowledge base's zone (the user's).
 	Zone() *time.Location
-	// Recording is recording id as committed; Recordings every recording.
-	Recording(id ID) (*Recording, bool)
+	// Recordings lists every recording.
 	Recordings() []*Recording
 	// RecordingName is r's name in lists as it stands now (a day recording's from the day).
 	RecordingName(r *Recording) string
@@ -46,9 +52,7 @@ type Reader interface {
 	PhotoBook(id ID) (PhotoBook, error)
 	ArtifactWords(a ArtifactText, clipped bool) string
 	ArtifactBook(id ID) (ArtifactBook, error)
-	// Tombstoned: recording id was deleted (its tombstone is there). Deleted is every recording deleted on purpose
-	// (the phone is told of them and drops its copies).
-	Tombstoned(id ID) bool
+	// Deleted lists recordings deleted on purpose so the phone can drop its copies.
 	Deleted() []ID
 	// RecordingFile is file f of recording id as committed (read through a pending undo journal, like every read);
 	// nil when it has none. A day's append reads the stored segments with it, not the whole snapshot.

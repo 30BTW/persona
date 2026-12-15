@@ -195,8 +195,8 @@ func (h recordingHost) ChannelPushTo(ctx context.Context, machine, session, titl
 }
 
 // ActionTodos makes the to-dos of actions of list (kind: the minutes' or a day recap's, which names their ids).
-func (h recordingHost) ActionTodos(ctx context.Context, list []kb.MinutesAction, actions []string, kind, recording string, version int,
-	note func(kb.MinutesAction) string) ([]any, map[string]string, map[string]string, error) {
+func (h recordingHost) ActionTodos(ctx context.Context, list []recordingwire.MinutesAction, actions []string, kind, recording string, version int,
+	note func(recordingwire.MinutesAction) string) ([]any, map[string]string, map[string]string, error) {
 	todoID := func(aid string) string { return minutesTodoID(recording, version, aid) }
 	if kind == todosOfRecap {
 		todoID = func(aid string) string { return dayRecapTodoID(recording, version, aid) }
@@ -215,12 +215,12 @@ func (h recordingHost) ActionTodo(ctx context.Context, todoID string) string {
 	return h.s.actionTodo(ctx, todoID)
 }
 
-// Model is purpose's model (meeting.answer's: the one tests give, else the configured one).
-func (h recordingHost) Model(purpose string) kb.Model {
-	if purpose == purposeMeetingAnswer && h.s.meetingModel != nil {
+// MeetingAnswerModel uses the configured meeting.answer model unless a test supplied one.
+func (h recordingHost) MeetingAnswerModel() recordingwire.Model {
+	if h.s.meetingModel != nil {
 		return h.s.meetingModel
 	}
-	return h.s.models().PurposeModel(purpose)
+	return h.s.models().PurposeModel(purposeMeetingAnswer)
 }
 func (h recordingHost) ModelUnavailable(err error) bool {
 	return ai.IsNotConfigured(err) || ai.IsPaused(err)

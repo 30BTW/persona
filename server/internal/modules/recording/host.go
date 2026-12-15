@@ -74,7 +74,7 @@ type Host interface {
 	ActionTodo(ctx context.Context, todoID string) string
 
 	// Models.
-	Model(purpose string) kb.Model
+	MeetingAnswerModel() recordingwire.Model
 	ModelUnavailable(err error) bool
 	ApplyModel(ctx context.Context, purpose string, params map[string]any) error
 

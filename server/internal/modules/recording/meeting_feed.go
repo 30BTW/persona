@@ -11,7 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -102,16 +101,17 @@ func (s *Recordings) meetingKick(id string) {
 	s.attendLookAt(id, at)
 }
 
-// attendResume picks up the meetings attended when the knowledge base opened (after a restart): their live logs say
+// AttendResume picks up the meetings attended when the knowledge base opened (after a restart): their live logs say
 // how far each was fed.
-func (s *Recordings) attendResume(e *kb.Engine) {
-	if e == nil || e.Store.ReadOnly() {
+func (s *Recordings) AttendResume(p recordingwire.Provider) {
+	w := writers.Of(p)
+	if w == nil {
 		return
 	}
-	for _, r := range writersOf(e).AttendingRecordings() {
+	for _, r := range w.AttendingRecordings() {
 		s.meetingKick(string(r.ID))
 	}
-	for _, r := range writersOf(e).RoomMeetings() { // a room to start, settle, end or feed (meeting_room.go)
+	for _, r := range w.RoomMeetings() { // a room to start, settle, end or feed (meeting_room.go)
 		switch r.Conv.Room.State {
 		case recordingwire.RoomStarting, recordingwire.RoomReady, recordingwire.RoomUnavailable:
 			s.meetingKick(string(r.ID))
@@ -196,7 +196,8 @@ func (s *Recordings) attendLook(ctx context.Context, id string) time.Time {
 	case e.Store.ReadOnly():
 		return time.Time{} // nothing could be noted as fed: the phone's lines are refused there anyway
 	}
-	l, r, err := writersOf(e).LiveRead(id)
+	w := writersOf(e)
+	l, r, err := w.LiveRead(id)
 	switch {
 	case errors.Is(err, kbwire.ErrNotFound), errors.Is(err, recordingwire.ErrRecordingDeleted):
 		return time.Time{}
@@ -210,7 +211,7 @@ func (s *Recordings) attendLook(ctx context.Context, id string) time.Time {
 	}
 	if !r.Attending() {
 		// Off: nothing is fed while it is, and turned on again the session gets the meeting so far.
-		s.attendNote(e, id, func(l *recordingwire.Live) { l.FedTo, l.Problem = nil, "" })
+		s.attendNote(w, id, func(l *recordingwire.Live) { l.FedTo, l.Problem = nil, "" })
 		return time.Time{}
 	}
 	if last := feedLatest(r.Updated, l.EndedAt); !last.IsZero() && now.Sub(last) > feedStale {
@@ -226,20 +227,20 @@ func (s *Recordings) attendLook(ctx context.Context, id string) time.Time {
 	}
 	ref, ok := s.attendeeRef(ctx, r)
 	if !ok { // no main chat
-		s.attendNote(e, id, func(l *recordingwire.Live) { l.Problem = attendeeUnavailable })
+		s.attendNote(w, id, func(l *recordingwire.Live) { l.Problem = attendeeUnavailable })
 		return now.Add(feedRetry)
 	}
 	fresh := l.FedTo == nil || !s.sameMachine(l.FedTo.MachineID, ref.MachineID) || l.FedTo.SessionID != ref.SessionID
 	b := feedBatchOf(l, fresh, end)
 	if b.empty() {
 		if end && l.FedTo == nil { // nothing was ever said to anyone: no end to tell
-			s.attendNote(e, id, func(l *recordingwire.Live) { l.EndFed = true })
+			s.attendNote(w, id, func(l *recordingwire.Live) { l.EndFed = true })
 			return time.Time{}
 		}
 		if !end {
 			// Only empty positions came: they count as given, so the phone does not show it catching up.
 			if !fresh && b.upto > l.Fed {
-				s.attendNote(e, id, func(l *recordingwire.Live) { l.Fed = max(l.Fed, b.upto) })
+				s.attendNote(w, id, func(l *recordingwire.Live) { l.Fed = max(l.Fed, b.upto) })
 			}
 			return deadline
 		}
@@ -247,24 +248,24 @@ func (s *Recordings) attendLook(ctx context.Context, id string) time.Time {
 	target, verdict := s.attendeeCheck(ctx, ref, now)
 	switch verdict {
 	case attendeeBusy:
-		s.attendNote(e, id, func(l *recordingwire.Live) { l.Problem = "" })
+		s.attendNote(w, id, func(l *recordingwire.Live) { l.Problem = "" })
 		return feedEarliest(now.Add(feedBusyPoll), deadline)
 	case attendeeUnavailable, attendeeNotAllowed:
-		s.attendNote(e, id, func(l *recordingwire.Live) { l.Problem = verdict })
+		s.attendNote(w, id, func(l *recordingwire.Live) { l.Problem = verdict })
 		return feedEarliest(now.Add(feedRetry), deadline)
 	}
 	sent, err := s.feedSend(ctx, target, r, b)
 	switch {
 	case feedRefused(err): // a dialog or a draft at the computer: nothing pressed or cleared, the batch waits
-		s.attendNote(e, id, func(l *recordingwire.Live) { l.Problem = "" })
+		s.attendNote(w, id, func(l *recordingwire.Live) { l.Problem = "" })
 		return feedEarliest(now.Add(feedBusyPoll), deadline)
 	case err != nil:
 		s.logf("meeting %s: batch to %s: %v", short(id), short(ref.SessionID), err)
-		s.attendNote(e, id, func(l *recordingwire.Live) { l.Problem = attendeeUnavailable })
+		s.attendNote(w, id, func(l *recordingwire.Live) { l.Problem = attendeeUnavailable })
 		return feedEarliest(now.Add(feedRetry), deadline)
 	}
 	fedTo := target.ref
-	s.attendNote(e, id, func(l *recordingwire.Live) {
+	s.attendNote(w, id, func(l *recordingwire.Live) {
 		if fresh {
 			l.Fed = b.upto
 		} else {
@@ -287,8 +288,8 @@ func (s *Recordings) attendLook(ctx context.Context, id string) time.Time {
 }
 
 // attendNote changes recording id's live log with fn (live.go LiveUpdate: written only when it changed).
-func (s *Recordings) attendNote(e *kb.Engine, id string, fn func(l *recordingwire.Live)) {
-	if _, err := writersOf(e).LiveUpdate(id, func(l *recordingwire.Live, _ recordingwire.Recording) error { fn(l); return nil }); err != nil &&
+func (s *Recordings) attendNote(w *writers.Writers, id string, fn func(l *recordingwire.Live)) {
+	if _, err := w.LiveUpdate(id, func(l *recordingwire.Live, _ recordingwire.Recording) error { fn(l); return nil }); err != nil &&
 		!errors.Is(err, kbwire.ErrNotFound) {
 		s.logf("meeting %s: live log: %v", short(id), err)
 	}

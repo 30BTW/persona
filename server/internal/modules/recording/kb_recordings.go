@@ -144,7 +144,7 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 			return
 		}
 		if deleted { // its room goes with it (meeting_room.go); the retention pass asks again if the node is away
-			s.backgroundFromRequest(r.Context(), func(ctx context.Context) { s.meetingRoomsSweep(ctx, e) })
+			s.backgroundFromRequest(r.Context(), func(ctx context.Context) { s.RoomsSweep(ctx, e.RecordingProvider()) })
 			s.hubStop(r.PathValue("id"), codeRecordingDeleted) // its audio socket and job (meeting_transcribe.go)
 		}
 		apierr.WriteJSON(w, map[string]any{"deleted": deleted})
