@@ -76,4 +76,4 @@
   - `needs_user_todo_id`: a child to-do whose `needs_user` headline or reason is the exact next action.
   - `wait_target`: matches one park evidence target.
   - `done_evidence`: proof of resolution (a `done_when` or a completed bound follow-up); it becomes a supervisor check.
-  - `owner_drop_decision_id`: the owner's manual "Drop investigation finding <id>?" decision with its reason.
+  - `owner_drop_decision_id`: the owner's manual "Drop investigation finding <id>?" decision with its reason. One owner card "Drop investigation findings <id>, <id>?" can drop several findings; give each listed finding the same decision ID. A finding it does not list stays open.

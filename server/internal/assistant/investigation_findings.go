@@ -18,8 +18,7 @@ import (
 
 const (
 	maxInvestigationFindings   = 30
-	findingDropQuestionPrefix  = "Drop investigation finding "
-	findingOwnerDecisionPrefix = "owner-finding-drop:"
+	findingOwnerDecisionPrefix = taskapp.FindingOwnerDecisionPrefix
 )
 
 type investigationFinding struct {
@@ -91,7 +90,7 @@ func cleanInvestigationFindings(in []investigationFinding) ([]investigationFindi
 	return out, nil
 }
 
-func findingDropID(question string) (string, bool) { return taskapp.FindingDropID(question) }
+func findingDropID(question string) (string, bool) { return taskapp.FindingDropNames(question) }
 
 func (d findingDisposition) followUpIDs() []string {
 	if len(d.FollowUps) > 0 {
@@ -575,10 +574,7 @@ func (s *Service) investigationDropRecorded(ctx context.Context, id string, f re
 		return false
 	}
 	return slices.ContainsFunc(decisions, func(d db.TodoDecisionRow) bool {
-		return d.ID == f.Disposition.Drop && d.Source == db.DecisionManual &&
-			d.SourceMessage == findingOwnerDecisionPrefix+d.ID && d.SourceMachine == "" && d.SourceSession == "" &&
-			d.Question == findingDropQuestionPrefix+f.ID+"?" && d.Choice == "Drop" &&
-			strings.TrimSpace(d.Reason) != "" && !d.CreatedAt.Before(f.ReportedAt.Truncate(time.Microsecond))
+		return taskapp.OwnerFindingDrop(d, f.Disposition.Drop, f.ID, f.ReportedAt)
 	})
 }
 

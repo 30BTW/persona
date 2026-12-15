@@ -292,7 +292,7 @@
                   },
                   "owner_drop_decision_id": {
                     "type": "string",
-                    "description": "Owner's manual 'Drop investigation finding \u003cid\u003e?' decision with reason."
+                    "description": "Owner's manual 'Drop investigation finding \u003cid\u003e?' or 'Drop investigation findings \u003cid\u003e, \u003cid\u003e?' decision with reason."
                   }
                 }
               }

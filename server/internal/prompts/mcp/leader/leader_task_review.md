@@ -57,7 +57,7 @@ Review only your direct task_plan workers. accepted closes after evidence checks
               "needs_user_todo_id":{"type":"string","description":"Child to-do whose needs_user card reason is the exact next action."},
               "wait_target":{"type":"string","description":"May match one park evidence target."},
               "done_evidence":{"type":"string","description":"Resolution evidence; the exact next action must be in done_when or a completed bound follow-up. Becomes the supervisor check."},
-              "owner_drop_decision_id":{"type":"string","description":"Owner's manual 'Drop investigation finding <id>?' decision with reason."}
+              "owner_drop_decision_id":{"type":"string","description":"Owner's manual 'Drop investigation finding <id>?' or 'Drop investigation findings <id>, <id>?' decision with reason."}
             }
           }
         }

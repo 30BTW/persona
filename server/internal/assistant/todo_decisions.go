@@ -107,8 +107,8 @@ func (s *Service) todoDecisionRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		if ownerFindingDropRequest(r) && row.Source == db.DecisionManual && row.SourceMachine == "" &&
-			strings.HasPrefix(row.Question, findingDropQuestionPrefix) && row.Choice == "Drop" {
+		if _, findingDrop := findingDropID(row.Question); findingDrop && ownerFindingDropRequest(r) &&
+			row.Source == db.DecisionManual && row.SourceMachine == "" && row.Choice == "Drop" {
 			// A model can relay an answer and write a manual decision, but this
 			// provenance is minted only for a direct owner-app decision.
 			row.SourceMessage = findingOwnerDecisionPrefix + row.ID
