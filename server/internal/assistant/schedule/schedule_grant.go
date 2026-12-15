@@ -623,9 +623,10 @@ func (c *Component) ScheduledTask(ctx context.Context, id string) (Task, bool) {
 // (a round under way there) or as the conversation says (its latest turn began with a scheduled prompt: after a hub
 // restart too). A conversation its own machine cannot read back to it is taken as the ordinary turn it almost always is.
 func (c *Component) InScheduledTurn(ctx context.Context, machine, session string) bool {
-	if c.roundUnderWay(machine, session) {
-		return true
-	}
+	return c.roundUnderWay(machine, session) || c.lastTurnScheduled(ctx, machine, session)
+}
+
+func (c *Component) lastTurnScheduled(ctx context.Context, machine, session string) bool {
 	items, ok := c.host.LastTurnItems(ctx, machine, session)
 	return ok && scheduledTurn(items)
 }

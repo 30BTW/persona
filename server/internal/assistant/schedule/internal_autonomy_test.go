@@ -19,6 +19,7 @@ type autonomyTestHost struct {
 	Host
 	base   *platformtest.FakeBase
 	models *models.Component
+	items  []proto.Item
 }
 
 func (h *autonomyTestHost) Hello(ctx context.Context) assistantwire.Hello { return h.base.Hello(ctx) }
@@ -35,6 +36,9 @@ func (h *autonomyTestHost) IsInboxModelCall(context.Context, string, string, str
 	return false
 }
 func (h *autonomyTestHost) IsGuest(context.Context, string, string) bool { return false }
+func (h *autonomyTestHost) LastTurnItems(context.Context, string, string) ([]proto.Item, bool) {
+	return h.items, true
+}
 
 // modelsTestHost is the models component's Host here: the platform's base (its store is what the launcher list is
 // read from). Nothing else of it is reached by the code under test.
@@ -50,6 +54,26 @@ func newAutonomyHost(t *testing.T, internalFleetAutonomy bool) *autonomyTestHost
 	b := platformtest.NewBase(t)
 	b.SetHello(assistantwire.Hello{Assistant: assistantwire.Placement{InternalFleetAutonomy: internalFleetAutonomy}})
 	return &autonomyTestHost{base: b, models: models.New(&modelsTestHost{base: b})}
+}
+
+func TestIsUnattendedAfterRestart(t *testing.T) {
+	for _, kind := range []string{proto.SourcePatrol, proto.SourceFollowup} {
+		t.Run(kind, func(t *testing.T) {
+			h := newAutonomyHost(t, true)
+			h.items = []proto.Item{
+				{Role: "user", Kind: proto.KindText, Text: "Update dependencies", Source: &proto.MessageSource{Kind: kind}},
+				{Role: "assistant", Kind: proto.KindToolUse, ToolName: "mcp__persona__task_plan"},
+			}
+			c := New(h) // Only the conversation survived the restart.
+			if !c.IsUnattended(t.Context(), "box", "chat-1") {
+				t.Fatal("a scheduled turn became attended when the hub forgot the round")
+			}
+			h.items = append(h.items, proto.Item{Role: "user", Kind: proto.KindText, Text: "Also update the linter", ClientMsgID: "m-1"})
+			if c.IsUnattended(t.Context(), "box", "chat-1") {
+				t.Fatal("the owner's next turn inherited the scheduled turn's restrictions")
+			}
+		})
+	}
 }
 
 func interview() Task {

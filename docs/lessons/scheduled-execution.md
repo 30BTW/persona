@@ -4,6 +4,10 @@ Task-specific scheduling, runtime-directory and editor pitfalls, plus verificati
 Keep Task dispatch helpers in Task-owned modules and leave shared scheduler and Node entry points as orchestration.
 
 ## Assistant scheduling and delivery
+- After a restart, a scheduled turn can outlive the hub's in-memory round (#32639). Check the latest prompt's
+  source when deciding whether a caller is unattended. Clearing `user_requested` alone left audited dispatch
+  open to the same turn. The owner's next message starts a new turn in the same conversation.
+
 - For briefing delivery (#31852), correlate the manager's `briefing key=` logs with the timestamp in
   `assistant.brief_fallbacks`. A refused admission (`receipt=not_submitted`) leaves this attempt unsent.
   A lost database reply (`receipt=unknown`) withholds the send even if the timestamp committed. A committed
