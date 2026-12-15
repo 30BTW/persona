@@ -841,7 +841,9 @@ func sortNewestFirst(list []proto.Session) {
 	for i := range order {
 		order[i] = int32(i)
 	}
-	slices.SortStableFunc(order, func(a, b int32) int { return list[b].UpdatedAt.Compare(list[a].UpdatedAt) })
+	slices.SortStableFunc(order, func(a, b int32) int {
+		return cmp.Or(list[b].UpdatedAt.Compare(list[a].UpdatedAt), cmp.Compare(list[a].SessionID, list[b].SessionID))
+	})
 	// Row i takes the row at order[i]: each cycle of the permutation is followed once, its first row held aside.
 	for i := range order {
 		if order[i] < 0 || int(order[i]) == i {
