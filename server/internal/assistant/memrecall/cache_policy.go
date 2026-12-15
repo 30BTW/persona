@@ -1,6 +1,21 @@
 package memrecall
 
-import "time"
+import (
+	"os"
+	"time"
+)
+
+const (
+	envMemoryLab           = "PERSONA_MEMORYLAB"
+	envMemoryLabCacheGuard = "PERSONA_MEMORYLAB_CACHE_GUARD"
+)
+
+// cacheCommitGuardEnabled opts into rejecting reads whose generation or
+// invalidation token changed before commit. Both gates are required; unset or
+// non-"1" values preserve the original BatchCache behavior.
+func cacheCommitGuardEnabled() bool {
+	return os.Getenv(envMemoryLab) == "1" && os.Getenv(envMemoryLabCacheGuard) == "1"
+}
 
 const (
 	// CacheFresh is how long a healthy memory-extension batch is reused before a
