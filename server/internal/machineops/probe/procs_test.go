@@ -1,9 +1,7 @@
-package node
+package probe
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"net"
 	"os"
 	"runtime"
@@ -12,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestRedactCmdline(t *testing.T) {
@@ -185,13 +182,8 @@ func TestParseDarwinLsofAndPS(t *testing.T) {
 	}
 }
 
-func TestMachineProcsRPCsAndGuardrails(t *testing.T) {
+func TestMachinePortsAndProcesses(t *testing.T) {
 	fixedNow := time.Unix(1_760_000_000, 0)
-	var killed []struct {
-		pid int
-		sig string
-	}
-
 	sampleProcs := []rawProcess{
 		{PID: 1, PPID: 0, UID: 0, User: "root", Name: "systemd", Args: []string{"/sbin/init"}, CPUPercent: 0.1, RSSBytes: 10 << 20, UptimeSeconds: 100000, State: "S"},
 		{PID: 100, PPID: 1, UID: 1000, User: "dev", Name: "systemd-user", Args: []string{"/lib/systemd/systemd", "--user"}, CPUPercent: 0.2, RSSBytes: 20 << 20, UptimeSeconds: 90000, State: "S"},
@@ -203,39 +195,29 @@ func TestMachineProcsRPCsAndGuardrails(t *testing.T) {
 		{PID: 400, PPID: 1, UID: 0, User: "root", Name: "nginx", Args: []string{"nginx: master process"}, CPUPercent: 0.5, RSSBytes: 30 << 20, UptimeSeconds: 80000, State: "S"},
 	}
 
-	n := &Node{
-		machineProcs: &machineProcsOps{
-			now:         func() time.Time { return fixedNow },
-			currentUID:  func() int { return 1000 },
-			currentPID:  func() int { return 200 },
-			currentUser: func() string { return "dev" },
-			listPorts: func(_ context.Context, protocol string) ([]proto.ListeningPort, bool, string, error) {
-				return []proto.ListeningPort{
-					{Protocol: "tcp", BindAddr: "0.0.0.0", Port: 8080, PID: 302, User: "dev", Process: "python3", Cmdline: "python3 app.py"},
-					{Protocol: "tcp", BindAddr: "0.0.0.0", Port: 8080, PID: 302, User: "dev", Process: "python3", Cmdline: "python3 app.py"}, // duplicate
-					{Protocol: "tcp", BindAddr: "127.0.0.1", Port: 3000, PID: 301, User: "dev", Process: "node", Cmdline: "node vitest"},
-					{Protocol: "udp", BindAddr: "127.0.0.1", Port: 5353, PID: 400, User: "root", Process: "nginx"},
-				}, true, "", nil
-			},
-			listProcesses: func(context.Context) ([]rawProcess, int64, bool, string, error) {
-				return sampleProcs, 16 << 30, true, "", nil
-			},
-			sendSignal: func(pid int, sig string) error {
-				killed = append(killed, struct {
-					pid int
-					sig string
-				}{pid: pid, sig: sig})
-				return nil
-			},
+	ops := machineProcsOps{
+		now:         func() time.Time { return fixedNow },
+		currentUID:  func() int { return 1000 },
+		currentPID:  func() int { return 200 },
+		currentUser: func() string { return "dev" },
+		listPorts: func(_ context.Context, protocol string) ([]proto.ListeningPort, bool, string, error) {
+			return []proto.ListeningPort{
+				{Protocol: "tcp", BindAddr: "0.0.0.0", Port: 8080, PID: 302, User: "dev", Process: "python3", Cmdline: "python3 app.py"},
+				{Protocol: "tcp", BindAddr: "0.0.0.0", Port: 8080, PID: 302, User: "dev", Process: "python3", Cmdline: "python3 app.py"}, // duplicate
+				{Protocol: "tcp", BindAddr: "127.0.0.1", Port: 3000, PID: 301, User: "dev", Process: "node", Cmdline: "node vitest"},
+				{Protocol: "udp", BindAddr: "127.0.0.1", Port: 5353, PID: 400, User: "root", Process: "nginx"},
+			}, true, "", nil
+		},
+		listProcesses: func(context.Context) ([]rawProcess, int64, bool, string, error) {
+			return sampleProcs, 16 << 30, true, "", nil
 		},
 	}
 
 	// 1. machine.ports: deduplication, sorting, scope classification, and protocol filter.
-	out, err := n.handle(context.Background(), proto.MethodMachinePorts, json.RawMessage(`{"protocol":"tcp"}`))
+	portsRes, err := ops.ports(t.Context(), proto.MachinePortsParams{Protocol: "tcp"})
 	if err != nil {
 		t.Fatalf("machine.ports failed: %v", err)
 	}
-	portsRes := out.(proto.MachinePortsResult)
 	if !portsRes.Supported || len(portsRes.Ports) != 2 {
 		t.Fatalf("unexpected ports result: %+v", portsRes)
 	}
@@ -245,16 +227,15 @@ func TestMachineProcsRPCsAndGuardrails(t *testing.T) {
 	if portsRes.Ports[1].Port != 8080 || portsRes.Ports[1].Scope != proto.PortScopeAll {
 		t.Errorf("unexpected ports[1]: %+v", portsRes.Ports[1])
 	}
-	if _, err := n.handle(context.Background(), proto.MethodMachinePorts, json.RawMessage(`{"protocol":"icmp"}`)); err == nil {
+	if _, err := ops.ports(t.Context(), proto.MachinePortsParams{Protocol: "icmp"}); err == nil {
 		t.Fatal("expected error for invalid protocol")
 	}
 
 	// 2. machine.processes: sorting, redaction, protection flags, and orphan detection.
-	out, err = n.handle(context.Background(), proto.MethodMachineProcesses, json.RawMessage(`{"sort":"memory"}`))
+	procRes, err := ops.processes(t.Context(), proto.MachineProcessesParams{Sort: "memory"})
 	if err != nil {
 		t.Fatalf("machine.processes failed: %v", err)
 	}
-	procRes := out.(proto.MachineProcessesResult)
 	if !procRes.Supported || procRes.TotalCount != len(sampleProcs) || procRes.OrphanCount != 2 {
 		t.Fatalf("unexpected processes summary: total=%d orphans=%d", procRes.TotalCount, procRes.OrphanCount)
 	}
@@ -285,92 +266,54 @@ func TestMachineProcsRPCsAndGuardrails(t *testing.T) {
 	}
 
 	// Orphan-only filter.
-	out, err = n.handle(context.Background(), proto.MethodMachineProcesses, json.RawMessage(`{"orphan_only":true,"sort":"cpu"}`))
+	orphanRes, err := ops.processes(t.Context(), proto.MachineProcessesParams{OrphanOnly: true, Sort: "cpu"})
 	if err != nil {
 		t.Fatalf("machine.processes orphan_only failed: %v", err)
 	}
-	orphanRes := out.(proto.MachineProcessesResult)
 	if len(orphanRes.Processes) != 2 || orphanRes.Processes[0].PID != 300 {
 		t.Fatalf("unexpected orphan_only result: %+v", orphanRes.Processes)
 	}
 
-	// 3. machine.process.kill guardrails.
-	expectRefusal := func(params, wantCode string) {
-		t.Helper()
-		_, err := n.handle(context.Background(), proto.MethodMachineProcessKill, json.RawMessage(params))
-		var re *rpc.Error
-		if !errors.As(err, &re) || re.Code != wantCode {
-			t.Fatalf("kill(%s): got err=%v, want rpc code %q", params, err, wantCode)
+	for _, rp := range sampleProcs {
+		got, supported, _, err := ops.inspectProcess(t.Context(), rp.PID)
+		want := byPID[rp.PID]
+		if err != nil || !supported || got.PID != rp.PID || got.Owned != want.Owned || got.ProtectedReason != want.ProtectedReason || got.Protected != want.Protected {
+			t.Errorf("single process inspection for %d disagrees with list: %+v, %v", rp.PID, got, err)
 		}
-	}
-	expectRefusal(`{"pid":302,"signal":"SIGHUP"}`, proto.CodeInvalidSignal)
-	expectRefusal(`{"pid":1,"signal":"SIGTERM"}`, proto.CodeProcessProtected)
-	expectRefusal(`{"pid":99999,"signal":"SIGTERM"}`, proto.CodeProcessNotFound)
-	expectRefusal(`{"pid":400,"signal":"SIGTERM"}`, proto.CodeProcessNotOwned)
-	expectRefusal(`{"pid":200,"signal":"SIGTERM"}`, proto.CodeProcessProtected)
-	expectRefusal(`{"pid":100,"signal":"SIGTERM"}`, proto.CodeProcessProtected)
-	expectRefusal(`{"pid":201,"signal":"SIGKILL"}`, proto.CodeProcessProtected)
-	if len(killed) != 0 {
-		t.Fatalf("refused kills still sent signals: %+v", killed)
-	}
-
-	// Allowed SIGTERM & SIGKILL on owned non-protected process.
-	out, err = n.handle(context.Background(), proto.MethodMachineProcessKill, json.RawMessage(`{"pid":300,"signal":"SIGTERM"}`))
-	if err != nil {
-		t.Fatalf("allowed SIGTERM failed: %v", err)
-	}
-	if res := out.(proto.MachineProcessKillResult); !res.Sent || res.PID != 300 || res.Signal != "SIGTERM" {
-		t.Fatalf("unexpected kill result: %+v", res)
-	}
-	out, err = n.handle(context.Background(), proto.MethodMachineProcessKill, json.RawMessage(`{"pid":301,"signal":"SIGKILL"}`))
-	if err != nil {
-		t.Fatalf("allowed SIGKILL failed: %v", err)
-	}
-	if res := out.(proto.MachineProcessKillResult); !res.Sent || res.PID != 301 || res.Signal != "SIGKILL" {
-		t.Fatalf("unexpected kill result: %+v", res)
-	}
-	if len(killed) != 2 || killed[0].pid != 300 || killed[0].sig != "SIGTERM" || killed[1].pid != 301 || killed[1].sig != "SIGKILL" {
-		t.Fatalf("unexpected sent signals: %+v", killed)
 	}
 }
 
 func TestMachineProcsUnsupportedFallback(t *testing.T) {
-	n := &Node{
-		machineProcs: &machineProcsOps{
-			now:         time.Now,
-			currentUID:  func() int { return -1 },
-			currentPID:  func() int { return 10 },
-			currentUser: func() string { return "winuser" },
-			listPorts: func(context.Context, string) ([]proto.ListeningPort, bool, string, error) {
-				return nil, false, "unsupported os", nil
-			},
-			listProcesses: func(context.Context) ([]rawProcess, int64, bool, string, error) {
-				return nil, 0, false, "unsupported os", nil
-			},
-			sendSignal: func(int, string) error { return errors.New("unsupported") },
+	ops := machineProcsOps{
+		now:         time.Now,
+		currentUID:  func() int { return -1 },
+		currentPID:  func() int { return 10 },
+		currentUser: func() string { return "winuser" },
+		listPorts: func(context.Context, string) ([]proto.ListeningPort, bool, string, error) {
+			return nil, false, "unsupported os", nil
+		},
+		listProcesses: func(context.Context) ([]rawProcess, int64, bool, string, error) {
+			return nil, 0, false, "unsupported os", nil
 		},
 	}
 
-	portsOut, err := n.handle(context.Background(), proto.MethodMachinePorts, nil)
+	portsOut, err := ops.ports(t.Context(), proto.MachinePortsParams{})
 	if err != nil {
 		t.Fatalf("unsupported machine.ports returned error: %v", err)
 	}
-	if res := portsOut.(proto.MachinePortsResult); res.Supported || res.Unsupported == "" || res.Ports == nil {
-		t.Fatalf("unexpected unsupported ports result: %+v", res)
+	if portsOut.Supported || portsOut.Unsupported == "" || portsOut.Ports == nil {
+		t.Fatalf("unexpected unsupported ports result: %+v", portsOut)
 	}
 
-	procsOut, err := n.handle(context.Background(), proto.MethodMachineProcesses, nil)
+	procsOut, err := ops.processes(t.Context(), proto.MachineProcessesParams{})
 	if err != nil {
 		t.Fatalf("unsupported machine.processes returned error: %v", err)
 	}
-	if res := procsOut.(proto.MachineProcessesResult); res.Supported || res.Unsupported == "" || res.Processes == nil {
-		t.Fatalf("unexpected unsupported processes result: %+v", res)
+	if procsOut.Supported || procsOut.Unsupported == "" || procsOut.Processes == nil {
+		t.Fatalf("unexpected unsupported processes result: %+v", procsOut)
 	}
-
-	_, err = n.handle(context.Background(), proto.MethodMachineProcessKill, json.RawMessage(`{"pid":500,"signal":"SIGTERM"}`))
-	var re *rpc.Error
-	if !errors.As(err, &re) || re.Code != proto.CodeProcessUnsupported {
-		t.Fatalf("expected process_unsupported refusal, got %v", err)
+	if _, supported, why, err := ops.inspectProcess(t.Context(), 500); err != nil || supported || why != "unsupported os" {
+		t.Fatalf("unexpected unsupported process inspection: %t %q %v", supported, why, err)
 	}
 }
 
@@ -385,12 +328,11 @@ func TestMachineProcsLiveLinuxSmoke(t *testing.T) {
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 
-	n := &Node{}
-	portsOut, err := n.handle(context.Background(), proto.MethodMachinePorts, json.RawMessage(`{"protocol":"tcp"}`))
+	n := NewLocal(t.TempDir(), "", nil)
+	portsRes, err := n.Ports(t.Context(), proto.MachinePortsParams{Protocol: "tcp"})
 	if err != nil {
 		t.Fatalf("live machine.ports failed: %v", err)
 	}
-	portsRes := portsOut.(proto.MachinePortsResult)
 	if !portsRes.Supported {
 		t.Fatalf("expected Supported=true on linux")
 	}
@@ -405,11 +347,10 @@ func TestMachineProcsLiveLinuxSmoke(t *testing.T) {
 		t.Fatalf("did not find live test listener on 127.0.0.1:%d (pid %d)", port, os.Getpid())
 	}
 
-	procsOut, err := n.handle(context.Background(), proto.MethodMachineProcesses, json.RawMessage(`{"sort":"cpu","limit":50}`))
+	procsRes, err := n.Processes(t.Context(), proto.MachineProcessesParams{Sort: "cpu", Limit: 50})
 	if err != nil {
 		t.Fatalf("live machine.processes failed: %v", err)
 	}
-	procsRes := procsOut.(proto.MachineProcessesResult)
 	if !procsRes.Supported || procsRes.TotalCount == 0 || len(procsRes.Processes) == 0 {
 		t.Fatalf("unexpected live processes result: supported=%v total=%d", procsRes.Supported, procsRes.TotalCount)
 	}

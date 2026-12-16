@@ -32,6 +32,7 @@ import (
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/localpath"
+	machineprobe "github.com/nwverse/persona/server/internal/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
@@ -136,12 +137,10 @@ type Node struct {
 
 	// doctorAt replaces the places node.doctor looks at (tests; doctor_rpc.go).
 	doctorAt func() DoctorOptions
-	// machineProcs replaces OS process/port hooks in tests (machine_procs.go).
+	// machineProcs replaces process inspection and signaling in tests (machine_procs.go).
 	machineProcs *machineProcsOps
-	// serviceRunner replaces OS command execution for machine.services* RPCs in tests.
+	// serviceRunner replaces service action commands in tests.
 	serviceRunner *machineServiceRunner
-	// networkDiagAt replaces machine.network dependencies in tests (machine_network.go).
-	networkDiagAt func() machineNetworkOptions
 	// fileReadDeps replaces file.read's filesystem operations in tests.
 	fileReadDeps *fileReadDependencies
 	// repoMirrors coordinates managed bare mirrors under ~/.persona/repos/ (repo_mirror.go).
@@ -644,8 +643,9 @@ type Node struct {
 	// phones: Phone Screen (#9314, phonescreen.go): on a Mac, the one live screen whose phone shows a window on a virtual
 	// display, through Persona Input. nil elsewhere: screen.phone answers unavailable.
 	phones *phoneScreens
-	// toolchain caches on-demand read-only development toolchain probes (machine_toolchain.go).
-	toolchain toolchainState
+	// The local provider shares its on-demand toolchain cache across RPCs.
+	probeOnce sync.Once
+	probe     *machineprobe.Local
 }
 
 func New(version string) (*Node, error) {
@@ -1272,14 +1272,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return machdiag.Diagnose(ctx, params)
 	case proto.MethodMachineCleanup:
 		return machdiag.Cleanup(ctx, params)
-	case proto.MethodMachineStorage:
-		return n.machineStorage(ctx, params)
-	case proto.MethodMachineStorageHotspots:
-		return n.machineStorageHotspots(ctx, params)
 	case proto.MethodMachineStorageCleanup:
 		return n.machineStorageCleanup(ctx, params)
-	case proto.MethodMachineToolchain:
-		return n.machineToolchain(ctx, params)
 	}
 	if method == codexTakeoverPrepare || method == codexTakeoverCommit {
 		return n.codexTakeoverCall(ctx, method, params)

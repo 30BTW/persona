@@ -697,6 +697,7 @@ go server/internal/linktray core
 go server/internal/linkwire core
 go server/internal/localpath core
 go server/internal/machineops core
+go server/internal/machineops/probe core
 go server/internal/mailwire core
 go server/internal/manager core
 go server/internal/managercli core

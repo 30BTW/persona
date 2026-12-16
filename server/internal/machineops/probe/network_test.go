@@ -1,4 +1,4 @@
-package node
+package probe
 
 import (
 	"context"
@@ -90,44 +90,7 @@ func TestRedactProxyValue(t *testing.T) {
 	}
 }
 
-func TestMachineNetworkRPCRejectsCustomTargets(t *testing.T) {
-	n := &Node{
-		networkDiagAt: func() machineNetworkOptions {
-			return machineNetworkOptions{
-				getenv:     func(string) string { return "" },
-				interfaces: func() ([]proto.MachineNetInterface, error) { return []proto.MachineNetInterface{}, nil },
-				targets:    []networkProbeTarget{},
-			}
-		},
-	}
-
-	for _, bad := range []string{
-		`{"target":"https://custom.example.com/meta-data"}`,
-		`{"targets":["https://internal.example"]}`,
-		`not-json`,
-		`{}{}`,
-	} {
-		if _, err := n.handle(context.Background(), proto.MethodMachineNetwork, json.RawMessage(bad)); err == nil {
-			t.Errorf("expected error for params %s, got nil", bad)
-		}
-	}
-
-	for _, good := range []json.RawMessage{nil, json.RawMessage(`null`), json.RawMessage(`{}`)} {
-		out, err := n.handle(context.Background(), proto.MethodMachineNetwork, good)
-		if err != nil {
-			t.Fatalf("handle(%s) error = %v", string(good), err)
-		}
-		rep, ok := out.(proto.MachineNetworkReport)
-		if !ok {
-			t.Fatalf("unexpected report type %T", out)
-		}
-		if rep.Interfaces == nil || rep.Probes == nil {
-			t.Fatalf("expected non-nil slices, got %+v", rep)
-		}
-	}
-}
-
-func TestMachineNetworkRPCProbesTimeoutsAndRedactsCredentials(t *testing.T) {
+func TestMachineNetworkProbesTimeoutsAndRedactsCredentials(t *testing.T) {
 	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodHead {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -202,43 +165,32 @@ func TestMachineNetworkRPCProbesTimeoutsAndRedactsCredentials(t *testing.T) {
 	}
 
 	fixedTime := time.Date(2026, 11, 21, 7, 0, 0, 0, time.UTC)
-	n := &Node{
-		networkDiagAt: func() machineNetworkOptions {
-			return machineNetworkOptions{
-				getenv: func(k string) string { return env[k] },
-				interfaces: func() ([]proto.MachineNetInterface, error) {
-					return []proto.MachineNetInterface{
-						{Name: "eth0", Up: true, Addresses: []string{"192.0.2.10"}},
-					}, nil
-				},
-				targets: []networkProbeTarget{
-					{ID: "direct_ok", Name: "Direct OK", Target: okSrv.URL, Protocol: "https"},
-					{ID: "direct_502", Name: "Direct 502", Target: badGatewaySrv.URL, Protocol: "https"},
-					{ID: "direct_timeout", Name: "Direct Timeout", Target: slowSrv.URL, Protocol: "https"},
-					{ID: "proxied_fail", Name: "Proxied Target", Target: "http://proxied.example.com", Protocol: "https"},
-					{ID: "tcp_ok", Name: "TCP OK", Target: tcpLn.Addr().String(), Protocol: "tcp"},
-				},
-				probeTimeout: 150 * time.Millisecond,
-				totalTimeout: 2 * time.Second,
-				now:          func() time.Time { return fixedTime },
-			}
+	opts := machineNetworkOptions{
+		getenv: func(k string) string { return env[k] },
+		interfaces: func() ([]proto.MachineNetInterface, error) {
+			return []proto.MachineNetInterface{
+				{Name: "eth0", Up: true, Addresses: []string{"192.0.2.10"}},
+			}, nil
 		},
+		targets: []networkProbeTarget{
+			{ID: "direct_ok", Name: "Direct OK", Target: okSrv.URL, Protocol: "https"},
+			{ID: "direct_502", Name: "Direct 502", Target: badGatewaySrv.URL, Protocol: "https"},
+			{ID: "direct_timeout", Name: "Direct Timeout", Target: slowSrv.URL, Protocol: "https"},
+			{ID: "proxied_fail", Name: "Proxied Target", Target: "http://proxied.example.com", Protocol: "https"},
+			{ID: "tcp_ok", Name: "TCP OK", Target: tcpLn.Addr().String(), Protocol: "tcp"},
+		},
+		probeTimeout: 150 * time.Millisecond,
+		totalTimeout: 2 * time.Second,
+		now:          func() time.Time { return fixedTime },
 	}
 
 	start := time.Now()
-	out, err := n.handle(context.Background(), proto.MethodMachineNetwork, json.RawMessage(`{}`))
+	rep := runMachineNetworkDiagnostics(context.Background(), opts)
 	elapsed := time.Since(start)
-	if err != nil {
-		t.Fatalf("machine.network failed: %v", err)
-	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("probes did not honor bounded timeout: took %v", elapsed)
 	}
 
-	rep, ok := out.(proto.MachineNetworkReport)
-	if !ok {
-		t.Fatalf("unexpected result type %T", out)
-	}
 	if rep.CheckedAt != fixedTime.Unix() {
 		t.Errorf("CheckedAt = %d, want %d", rep.CheckedAt, fixedTime.Unix())
 	}

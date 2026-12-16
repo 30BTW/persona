@@ -1,10 +1,9 @@
 //go:build !linux && !darwin
 
-package node
+package probe
 
 import (
 	"context"
-	"errors"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -15,8 +14,4 @@ func osListListeningPorts(context.Context, string) ([]proto.ListeningPort, bool,
 
 func osListProcesses(context.Context) ([]rawProcess, int64, bool, string, error) {
 	return nil, 0, false, "process inspection is supported on Linux and macOS", nil
-}
-
-func osSendProcessSignal(int, string) error {
-	return errors.New("process termination is supported on Linux and macOS")
 }

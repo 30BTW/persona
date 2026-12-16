@@ -1,13 +1,12 @@
 //go:build darwin
 
-package node
+package probe
 
 import (
 	"context"
 	"os/exec"
 	"os/user"
 	"strconv"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -104,15 +103,4 @@ func osListProcesses(ctx context.Context) ([]rawProcess, int64, bool, string, er
 		memTotal = int64(v)
 	}
 	return parseDarwinPS(out, lookupUID), memTotal, true, "", nil
-}
-
-func osSendProcessSignal(pid int, sig string) error {
-	switch sig {
-	case "SIGTERM":
-		return syscall.Kill(pid, syscall.SIGTERM)
-	case "SIGKILL":
-		return syscall.Kill(pid, syscall.SIGKILL)
-	default:
-		return syscall.EINVAL
-	}
 }

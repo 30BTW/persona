@@ -1,11 +1,8 @@
-package node
+package probe
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -57,38 +54,9 @@ type machineNetworkOptions struct {
 	tcpDial      func(ctx context.Context, addr string) (net.Conn, error)
 }
 
-func (n *Node) machineNetworkOptions() machineNetworkOptions {
-	if n != nil && n.networkDiagAt != nil {
-		return n.networkDiagAt()
-	}
-	return machineNetworkOptions{}
-}
-
-func init() { nodeRPC(proto.MethodMachineNetwork, (*Node).machineNetwork) }
-
-// machineNetwork handles the read-only on-demand machine.network RPC.
-func (n *Node) machineNetwork(ctx context.Context, params json.RawMessage) (any, error) {
-	if err := validateMachineNetworkParams(params); err != nil {
-		return nil, err
-	}
-	return runMachineNetworkDiagnostics(ctx, n.machineNetworkOptions()), nil
-}
-
-func validateMachineNetworkParams(params json.RawMessage) error {
-	trimmed := bytes.TrimSpace(params)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
-	}
-	var p proto.MachineNetworkParams
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
-		return errors.New("bad machine.network params")
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("bad machine.network params")
-	}
-	return nil
+// Network inspects interfaces, redacts proxy credentials and probes only fixed targets.
+func (*Local) Network(ctx context.Context) (proto.MachineNetworkReport, error) {
+	return runMachineNetworkDiagnostics(ctx, machineNetworkOptions{}), nil
 }
 
 type rawProxyEnv struct {

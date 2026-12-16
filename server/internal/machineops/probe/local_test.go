@@ -1,4 +1,4 @@
-package node
+package probe
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 )
 
 func TestMachineOpsSurfaceIsStrictlyReadOnly(t *testing.T) {
-	typ := reflect.TypeFor[*MachineOps]()
+	typ := reflect.TypeFor[*Local]()
 	got := make([]string, 0, typ.NumMethod())
 	for i := range typ.NumMethod() {
 		got = append(got, typ.Method(i).Name)
@@ -27,13 +27,13 @@ func TestMachineOpsSurfaceIsStrictlyReadOnly(t *testing.T) {
 		"Toolchain",
 	}
 	if !slices.Equal(got, want) {
-		t.Fatalf("MachineOps exported methods = %v, want strictly read-only %v", got, want)
+		t.Fatalf("Local exported methods = %v, want strictly read-only %v", got, want)
 	}
 }
 
 func TestMachineOpsReadOnlyCallsAndValidation(t *testing.T) {
 	ctx := context.Background()
-	ops := NewMachineOps()
+	ops := NewLocal(t.TempDir(), "", nil)
 
 	storageRep, err := ops.Storage(ctx)
 	if err != nil {

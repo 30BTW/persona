@@ -1,4 +1,4 @@
-package node
+package probe
 
 import (
 	"context"
@@ -96,7 +96,7 @@ func TestMachineToolchainProbeCoreAgentsDockerGHHardwareAndRedaction(t *testing.
 	}
 
 	now := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
-	n := &Node{home: home}
+	n := &Local{home: home}
 	n.toolchain.deps = &toolchainDeps{
 		goos:   "linux",
 		goarch: "amd64",
@@ -200,15 +200,10 @@ func TestMachineToolchainProbeCoreAgentsDockerGHHardwareAndRedaction(t *testing.
 		},
 	}
 
-	raw, err := n.handle(context.Background(), proto.MethodMachineToolchain, json.RawMessage(`{}`))
+	rep, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
-		t.Fatalf("handle(%s): %v", proto.MethodMachineToolchain, err)
+		t.Fatalf("Toolchain: %v", err)
 	}
-	rep, ok := raw.(proto.MachineToolchainReport)
-	if !ok {
-		t.Fatalf("unexpected result type %T", raw)
-	}
-
 	// Verify core tools and agent CLIs.
 	if rep.Cached {
 		t.Error("first call should not be cached")
@@ -321,7 +316,7 @@ func TestMachineToolchainCacheRefreshAndSingleFlight(t *testing.T) {
 	base := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	currentTime.Store(base.UnixNano())
 
-	n := &Node{home: "/home/dev"}
+	n := &Local{home: "/home/dev"}
 	n.toolchain.deps = &toolchainDeps{
 		goos:   "linux",
 		goarch: "amd64",
@@ -363,22 +358,22 @@ func TestMachineToolchainCacheRefreshAndSingleFlight(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		out, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+		out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 		if err != nil {
 			t.Errorf("call 1: %v", err)
 			return
 		}
-		rep1 = out.(proto.MachineToolchainReport)
+		rep1 = out
 	}()
 	<-started
 	go func() {
 		defer wg.Done()
-		out, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+		out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 		if err != nil {
 			t.Errorf("call 2: %v", err)
 			return
 		}
-		rep2 = out.(proto.MachineToolchainReport)
+		rep2 = out
 	}()
 	close(gate)
 	wg.Wait()
@@ -395,39 +390,39 @@ func TestMachineToolchainCacheRefreshAndSingleFlight(t *testing.T) {
 
 	// Subsequent call within TTL uses cache.
 	currentTime.Store(base.Add(30 * time.Second).UnixNano())
-	out, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+	out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep3 := out.(proto.MachineToolchainReport)
+	rep3 := out
 	if !rep3.Cached || runs.Load() != 1 {
 		t.Fatalf("within TTL: cached=%v runs=%d, want true and 1", rep3.Cached, runs.Load())
 	}
 
 	// Manual refresh bypasses cache.
-	out, err = n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`))
+	out, err = n.Toolchain(context.Background(), proto.MachineToolchainParams{Refresh: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep4 := out.(proto.MachineToolchainReport)
+	rep4 := out
 	if rep4.Cached || runs.Load() != 2 {
 		t.Fatalf("manual refresh: cached=%v runs=%d, want false and 2", rep4.Cached, runs.Load())
 	}
 
 	// After TTL expires, next call probes again.
 	currentTime.Store(base.Add(30*time.Second + toolchainCacheTTL + time.Second).UnixNano())
-	out, err = n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+	out, err = n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep5 := out.(proto.MachineToolchainReport)
+	rep5 := out
 	if rep5.Cached || runs.Load() != 3 {
 		t.Fatalf("after TTL: cached=%v runs=%d, want false and 3", rep5.Cached, runs.Load())
 	}
 }
 
 func TestMachineToolchainDockerPermissionDeniedAndGHUnauthenticated(t *testing.T) {
-	n := &Node{home: "/home/dev"}
+	n := &Local{home: "/home/dev"}
 	n.toolchain.deps = &toolchainDeps{
 		goos:   "linux",
 		goarch: "arm64",
@@ -471,11 +466,11 @@ func TestMachineToolchainDockerPermissionDeniedAndGHUnauthenticated(t *testing.T
 		},
 	}
 
-	out, err := n.machineToolchain(context.Background(), nil)
+	out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep := out.(proto.MachineToolchainReport)
+	rep := out
 
 	if rep.Docker == nil || rep.Docker.SocketAccessible || rep.Docker.Status != "permission_denied" {
 		t.Fatalf("docker = %+v, want permission_denied", rep.Docker)
@@ -492,7 +487,7 @@ func TestMachineToolchainDockerPermissionDeniedAndGHUnauthenticated(t *testing.T
 }
 
 func TestMachineToolchainDarwinAppleSiliconPowerAndRedactionHelper(t *testing.T) {
-	n := &Node{home: "/Users/dev"}
+	n := &Local{home: "/Users/dev"}
 	n.toolchain.deps = &toolchainDeps{
 		goos:   "darwin",
 		goarch: "arm64",
@@ -522,11 +517,11 @@ func TestMachineToolchainDarwinAppleSiliconPowerAndRedactionHelper(t *testing.T)
 		},
 	}
 
-	out, err := n.machineToolchain(context.Background(), nil)
+	out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep := out.(proto.MachineToolchainReport)
+	rep := out
 
 	if rep.Hardware == nil || rep.Hardware.Chip != "Apple M3 Max" {
 		t.Fatalf("hardware = %+v", rep.Hardware)
@@ -550,13 +545,6 @@ func TestMachineToolchainDarwinAppleSiliconPowerAndRedactionHelper(t *testing.T)
 	}
 }
 
-func TestMachineToolchainRejectsMalformedParams(t *testing.T) {
-	n := &Node{home: "/home/dev"}
-	if _, err := n.handle(context.Background(), proto.MethodMachineToolchain, json.RawMessage(`{"refresh":"yes"}`)); err == nil {
-		t.Fatal("expected error for malformed machine.toolchain params")
-	}
-}
-
 func TestMachineToolchainDetachedSingleFlightAndNoIncompleteCache(t *testing.T) {
 	var (
 		runs       atomic.Int32
@@ -566,7 +554,7 @@ func TestMachineToolchainDetachedSingleFlightAndNoIncompleteCache(t *testing.T) 
 		now        = time.Date(2026, 11, 21, 17, 0, 0, 0, time.UTC)
 	)
 
-	n := &Node{home: "/home/dev"}
+	n := &Local{home: "/home/dev"}
 	n.toolchain.deps = &toolchainDeps{
 		goos:           "linux",
 		goarch:         "amd64",
@@ -608,11 +596,11 @@ func TestMachineToolchainDetachedSingleFlightAndNoIncompleteCache(t *testing.T) 
 
 	// 1. An incomplete probe (overall timeout exceeded) must NOT populate the cache.
 	blockProbe.Store(true)
-	out, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+	out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatalf("incomplete probe returned error: %v", err)
 	}
-	degraded := out.(proto.MachineToolchainReport)
+	degraded := out
 	if degraded.Cached {
 		t.Error("incomplete probe should not be marked cached")
 	}
@@ -640,15 +628,15 @@ func TestMachineToolchainDetachedSingleFlightAndNoIncompleteCache(t *testing.T) 
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, err1 = n.machineToolchain(ctx1, json.RawMessage(`{}`))
+		_, err1 = n.Toolchain(ctx1, proto.MachineToolchainParams{})
 	}()
 	<-started
 	go func() {
 		defer wg.Done()
-		res, e := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+		res, e := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 		err2 = e
 		if e == nil {
-			rep2 = res.(proto.MachineToolchainReport)
+			rep2 = res
 		}
 	}()
 	// Cancel caller 1 while the probe is still gated, then release the gate.
@@ -672,21 +660,21 @@ func TestMachineToolchainDetachedSingleFlightAndNoIncompleteCache(t *testing.T) 
 	n.toolchain.deps.overallTimeout = 20 * time.Millisecond
 	n.toolchain.mu.Unlock()
 
-	out, err = n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`))
+	out, err = n.Toolchain(context.Background(), proto.MachineToolchainParams{Refresh: true})
 	if err != nil {
 		t.Fatalf("timed-out refresh returned err: %v", err)
 	}
-	if out.(proto.MachineToolchainReport).Cached {
+	if out.Cached {
 		t.Error("timed-out refresh should not be marked cached")
 	}
 
 	// Next regular read must still serve the intact cached 2.47.1 report without re-probing.
 	runsBefore := runs.Load()
-	out, err = n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+	out, err = n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatalf("post-refresh cached read: %v", err)
 	}
-	cachedRep := out.(proto.MachineToolchainReport)
+	cachedRep := out
 	if !cachedRep.Cached {
 		t.Fatal("expected previous valid cache to remain intact")
 	}
@@ -699,7 +687,7 @@ func TestMachineToolchainDetachedSingleFlightAndNoIncompleteCache(t *testing.T) 
 }
 
 func TestMachineToolchainTimedOutLimiterSlotsArePopulated(t *testing.T) {
-	n := &Node{home: "/home/dev"}
+	n := &Local{home: "/home/dev"}
 	n.toolchain.deps = &toolchainDeps{
 		goos:           "linux",
 		goarch:         "amd64",
@@ -725,11 +713,11 @@ func TestMachineToolchainTimedOutLimiterSlotsArePopulated(t *testing.T) {
 		},
 	}
 
-	out, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+	out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatalf("machineToolchain: %v", err)
 	}
-	rep := out.(proto.MachineToolchainReport)
+	rep := out
 
 	if len(rep.Tools) != len(coreToolchainSpecs) {
 		t.Fatalf("len(Tools) = %d, want %d", len(rep.Tools), len(coreToolchainSpecs))
@@ -760,7 +748,7 @@ func TestMachineToolchainTimedOutLimiterSlotsArePopulated(t *testing.T) {
 func TestMachineToolchainDockerWindowsNonUnixHostAndContextFallback(t *testing.T) {
 	t.Run("windows_daemon_ready", func(t *testing.T) {
 		var dialedUnix atomic.Bool
-		n := &Node{home: `C:\Users\dev`}
+		n := &Local{home: `C:\Users\dev`}
 		n.toolchain.deps = &toolchainDeps{
 			goos:   "windows",
 			goarch: "amd64",
@@ -796,11 +784,11 @@ func TestMachineToolchainDockerWindowsNonUnixHostAndContextFallback(t *testing.T
 			},
 		}
 
-		out, err := n.machineToolchain(context.Background(), nil)
+		out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rep := out.(proto.MachineToolchainReport)
+		rep := out
 		if dialedUnix.Load() {
 			t.Error("Windows Docker probe should not dial Unix sockets")
 		}
@@ -814,7 +802,7 @@ func TestMachineToolchainDockerWindowsNonUnixHostAndContextFallback(t *testing.T
 	})
 
 	t.Run("windows_daemon_unreachable", func(t *testing.T) {
-		n := &Node{home: `C:\Users\dev`}
+		n := &Local{home: `C:\Users\dev`}
 		n.toolchain.deps = &toolchainDeps{
 			goos:   "windows",
 			goarch: "amd64",
@@ -846,11 +834,11 @@ func TestMachineToolchainDockerWindowsNonUnixHostAndContextFallback(t *testing.T
 			},
 		}
 
-		out, err := n.machineToolchain(context.Background(), nil)
+		out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rep := out.(proto.MachineToolchainReport)
+		rep := out
 		if rep.Docker == nil || rep.Docker.SocketAccessible || rep.Docker.Status != "daemon_unreachable" {
 			t.Fatalf("windows unreachable docker = %+v", rep.Docker)
 		}
@@ -862,7 +850,7 @@ func TestMachineToolchainDockerWindowsNonUnixHostAndContextFallback(t *testing.T
 	t.Run("unix_non_unix_docker_host_uses_cli", func(t *testing.T) {
 		var dialedUnix atomic.Bool
 		var sawDockerHost atomic.Bool
-		n := &Node{home: "/home/dev"}
+		n := &Local{home: "/home/dev"}
 		n.toolchain.deps = &toolchainDeps{
 			goos:   "linux",
 			goarch: "amd64",
@@ -910,11 +898,11 @@ func TestMachineToolchainDockerWindowsNonUnixHostAndContextFallback(t *testing.T
 			},
 		}
 
-		out, err := n.machineToolchain(context.Background(), nil)
+		out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rep := out.(proto.MachineToolchainReport)
+		rep := out
 		if dialedUnix.Load() {
 			t.Error("non-unix DOCKER_HOST must not dial local Unix sockets")
 		}
@@ -928,7 +916,7 @@ func TestMachineToolchainDockerWindowsNonUnixHostAndContextFallback(t *testing.T
 
 	t.Run("unix_non_default_docker_context_fallback", func(t *testing.T) {
 		var sawDockerContext atomic.Bool
-		n := &Node{home: "/home/dev"}
+		n := &Local{home: "/home/dev"}
 		n.toolchain.deps = &toolchainDeps{
 			goos:   "linux",
 			goarch: "amd64",
@@ -967,11 +955,11 @@ func TestMachineToolchainDockerWindowsNonUnixHostAndContextFallback(t *testing.T
 			},
 		}
 
-		out, err := n.machineToolchain(context.Background(), nil)
+		out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rep := out.(proto.MachineToolchainReport)
+		rep := out
 		if !sawDockerContext.Load() {
 			t.Error("docker CLI fallback did not receive DOCKER_CONTEXT")
 		}
@@ -997,7 +985,7 @@ func TestMachineToolchainGHAuthReceivesTokenEnvWithoutLeaking(t *testing.T) {
 		otherCommandEnv map[string][]string = map[string][]string{}
 	)
 
-	n := &Node{home: "/home/dev"}
+	n := &Local{home: "/home/dev"}
 	n.toolchain.deps = &toolchainDeps{
 		goos:     "linux",
 		goarch:   "amd64",
@@ -1038,11 +1026,11 @@ func TestMachineToolchainGHAuthReceivesTokenEnvWithoutLeaking(t *testing.T) {
 		},
 	}
 
-	out, err := n.machineToolchain(context.Background(), nil)
+	out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep := out.(proto.MachineToolchainReport)
+	rep := out
 
 	if rep.GitHubCLI == nil || !rep.GitHubCLI.Authenticated || rep.GitHubCLI.Status != "authenticated" {
 		t.Fatalf("gh auth = %+v, want authenticated", rep.GitHubCLI)
@@ -1098,10 +1086,10 @@ func gitVersionFromReport(t *testing.T, rep proto.MachineToolchainReport) string
 	return ""
 }
 
-func newSequencedToolchainNode(t *testing.T, runGit func(ctx context.Context, call int32) ([]byte, error), nowFn func() time.Time) *Node {
+func newSequencedToolchain(t *testing.T, runGit func(ctx context.Context, call int32) ([]byte, error), nowFn func() time.Time) *Local {
 	t.Helper()
 	var runs atomic.Int32
-	n := &Node{home: "/home/dev"}
+	n := &Local{home: "/home/dev"}
 	n.toolchain.deps = &toolchainDeps{
 		goos:   "linux",
 		goarch: "amd64",
@@ -1143,7 +1131,7 @@ func TestMachineToolchainStaleInFlightDoesNotOverwriteFresherRefresh(t *testing.
 	base := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	currentTime.Store(base.UnixNano())
 
-	n := newSequencedToolchainNode(t, func(_ context.Context, call int32) ([]byte, error) {
+	n := newSequencedToolchain(t, func(_ context.Context, call int32) ([]byte, error) {
 		if call == 1 {
 			started1 <- struct{}{}
 			<-gate1
@@ -1154,18 +1142,18 @@ func TestMachineToolchainStaleInFlightDoesNotOverwriteFresherRefresh(t *testing.
 
 	done1 := make(chan error, 1)
 	go func() {
-		_, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+		_, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 		done1 <- err
 	}()
 	<-started1
 
 	// Newer manual refresh completes while older in-flight probe #1 is still running.
 	currentTime.Store(base.Add(5 * time.Second).UnixNano())
-	out, err := n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`))
+	out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{Refresh: true})
 	if err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
-	if got := gitVersionFromReport(t, out.(proto.MachineToolchainReport)); got != "2.46.0" {
+	if got := gitVersionFromReport(t, out); got != "2.46.0" {
 		t.Fatalf("refresh git version = %q, want 2.46.0", got)
 	}
 
@@ -1176,11 +1164,11 @@ func TestMachineToolchainStaleInFlightDoesNotOverwriteFresherRefresh(t *testing.
 		t.Fatalf("probe 1: %v", err)
 	}
 
-	out, err = n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+	out, err = n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatalf("cached read: %v", err)
 	}
-	cachedRep := out.(proto.MachineToolchainReport)
+	cachedRep := out
 	if !cachedRep.Cached {
 		t.Fatal("expected cached report within TTL")
 	}
@@ -1200,7 +1188,7 @@ func TestMachineToolchainExpiredCacheSkipsSupersededInFlight(t *testing.T) {
 	base := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	currentTime.Store(base.UnixNano())
 
-	n := newSequencedToolchainNode(t, func(_ context.Context, call int32) ([]byte, error) {
+	n := newSequencedToolchain(t, func(_ context.Context, call int32) ([]byte, error) {
 		switch call {
 		case 1:
 			started1 <- struct{}{}
@@ -1215,14 +1203,14 @@ func TestMachineToolchainExpiredCacheSkipsSupersededInFlight(t *testing.T) {
 
 	done1 := make(chan error, 1)
 	go func() {
-		_, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+		_, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 		done1 <- err
 	}()
 	<-started1
 
 	// Manual refresh supersedes probe #1 and populates the cache.
 	currentTime.Store(base.Add(5 * time.Second).UnixNano())
-	if _, err := n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`)); err != nil {
+	if _, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{Refresh: true}); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 
@@ -1230,11 +1218,11 @@ func TestMachineToolchainExpiredCacheSkipsSupersededInFlight(t *testing.T) {
 	currentTime.Store(base.Add(5*time.Second + toolchainCacheTTL + time.Second).UnixNano())
 	ctx3, cancel3 := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel3()
-	out3, err := n.machineToolchain(ctx3, json.RawMessage(`{}`))
+	out3, err := n.Toolchain(ctx3, proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatalf("post-TTL probe blocked on superseded inFlight: %v", err)
 	}
-	if got := gitVersionFromReport(t, out3.(proto.MachineToolchainReport)); got != "2.48.0" {
+	if got := gitVersionFromReport(t, out3); got != "2.48.0" {
 		t.Fatalf("post-TTL git version = %q, want 2.48.0", got)
 	}
 
@@ -1255,7 +1243,7 @@ func TestMachineToolchainOutOfOrderRefreshesKeepFresherCache(t *testing.T) {
 	base := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	currentTime.Store(base.UnixNano())
 
-	n := newSequencedToolchainNode(t, func(_ context.Context, call int32) ([]byte, error) {
+	n := newSequencedToolchain(t, func(_ context.Context, call int32) ([]byte, error) {
 		if call == 1 {
 			started1 <- struct{}{}
 			<-gate1
@@ -1266,14 +1254,14 @@ func TestMachineToolchainOutOfOrderRefreshesKeepFresherCache(t *testing.T) {
 
 	done1 := make(chan error, 1)
 	go func() {
-		_, err := n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`))
+		_, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{Refresh: true})
 		done1 <- err
 	}()
 	<-started1
 
 	// Second manual refresh starts later and finishes first.
 	currentTime.Store(base.Add(5 * time.Second).UnixNano())
-	if _, err := n.machineToolchain(context.Background(), json.RawMessage(`{"refresh":true}`)); err != nil {
+	if _, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{Refresh: true}); err != nil {
 		t.Fatalf("refresh 2: %v", err)
 	}
 
@@ -1284,11 +1272,11 @@ func TestMachineToolchainOutOfOrderRefreshesKeepFresherCache(t *testing.T) {
 		t.Fatalf("refresh 1: %v", err)
 	}
 
-	out, err := n.machineToolchain(context.Background(), json.RawMessage(`{}`))
+	out, err := n.Toolchain(context.Background(), proto.MachineToolchainParams{})
 	if err != nil {
 		t.Fatalf("cached read: %v", err)
 	}
-	if got := gitVersionFromReport(t, out.(proto.MachineToolchainReport)); got != "2.46.0" {
+	if got := gitVersionFromReport(t, out); got != "2.46.0" {
 		t.Fatalf("cached git version = %q, want 2.46.0 (older refresh overwrote newer refresh)", got)
 	}
 }

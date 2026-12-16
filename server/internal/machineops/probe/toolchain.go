@@ -1,8 +1,7 @@
-package node
+package probe
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -101,8 +100,7 @@ type toolchainDeps struct {
 	dialUnix       func(ctx context.Context, sock string) error
 }
 
-// toolchainState holds the node's on-demand toolchain cache and single-flight
-// state. Zero-value safe so Node instances constructed without New still work.
+// toolchainState holds one provider's on-demand cache and in-flight probes.
 type toolchainState struct {
 	mu        sync.Mutex
 	cached    *proto.MachineToolchainReport
@@ -132,18 +130,13 @@ func (s *toolchainState) storeCachedLocked(seq uint64, cachedCopy proto.MachineT
 	}
 }
 
-func (n *Node) machineToolchain(ctx context.Context, params json.RawMessage) (any, error) {
-	var p proto.MachineToolchainParams
-	if len(params) > 0 {
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, errors.New("bad machine.toolchain params")
-		}
-	}
+// Toolchain inspects local development tools and returns a redacted report.
+func (n *Local) Toolchain(ctx context.Context, p proto.MachineToolchainParams) (proto.MachineToolchainReport, error) {
 	deps := n.toolchainDeps()
 	return n.toolchain.get(ctx, deps, p.Refresh)
 }
 
-func (n *Node) toolchainDeps() toolchainDeps {
+func (n *Local) toolchainDeps() toolchainDeps {
 	n.toolchain.mu.Lock()
 	custom := n.toolchain.deps
 	n.toolchain.mu.Unlock()
@@ -184,14 +177,10 @@ func (n *Node) toolchainDeps() toolchainDeps {
 		}
 		return d
 	}
-	home := n.home
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
 	return toolchainDeps{
 		goos:         runtime.GOOS,
 		goarch:       runtime.GOARCH,
-		home:         home,
+		home:         n.home,
 		getenv:       os.Getenv,
 		now:          time.Now,
 		stat:         os.Stat,
@@ -1207,7 +1196,7 @@ func newestPrefixedSubdirBin(deps toolchainDeps, parent, prefix string) string {
 		return ""
 	}
 	sort.Slice(names, func(i, j int) bool {
-		return compareVersionNames(strings.TrimPrefix(names[i], prefix), strings.TrimPrefix(names[j], prefix)) > 0
+		return CompareVersionNames(strings.TrimPrefix(names[i], prefix), strings.TrimPrefix(names[j], prefix)) > 0
 	})
 	for _, name := range names {
 		cand := filepath.Join(parent, name, "bin")
@@ -1233,7 +1222,7 @@ func newestSubdirBin(deps toolchainDeps, parent string) string {
 		return ""
 	}
 	sort.Slice(names, func(i, j int) bool {
-		return compareVersionNames(names[i], names[j]) > 0
+		return CompareVersionNames(names[i], names[j]) > 0
 	})
 	for _, name := range names {
 		cand := filepath.Join(parent, name, "bin")
@@ -1244,7 +1233,8 @@ func newestSubdirBin(deps toolchainDeps, parent string) string {
 	return ""
 }
 
-func compareVersionNames(a, b string) int {
+// CompareVersionNames orders installed tool versions by their numeric components.
+func CompareVersionNames(a, b string) int {
 	pa := strings.Split(strings.TrimPrefix(a, "v"), ".")
 	pb := strings.Split(strings.TrimPrefix(b, "v"), ".")
 	n := max(len(pa), len(pb))
