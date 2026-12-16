@@ -1091,45 +1091,18 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", waitErr
 		}
 		var a struct {
-			Machine           string             `json:"machine"`
-			Cwd               string             `json:"cwd"`
-			Workspace         *TaskWorkspace     `json:"workspace"`
-			Prompt            string             `json:"prompt"`
-			TodoID            string             `json:"todo_id"`
-			AgentNotes        []string           `json:"agent_notes"`
-			DistinctFrom      []TaskDistinctFrom `json:"distinct_from"`
-			SkipProjectMemory bool               `json:"skip_project_memory"`
-			ModelAliases      proto.ModelAliases `json:"model_aliases"`
-			Launcher          string             `json:"launcher"`
-			Runtime           string             `json:"runtime"`
-			Channel           string             `json:"channel"`
-			Model             string             `json:"model"`
-			Effort            string             `json:"effort"`
-			Speed             string             `json:"speed"`
-			Capability        string             `json:"capability"`
-			PermissionMode    string             `json:"permission_mode"`
-			Tier              string             `json:"tier"`
-			Pool              string             `json:"pool"`
-			Host              string             `json:"host"` // agy (the Antigravity companion) or an engine host; "": the hub's choice (start_host.go)
-			Worktree          struct {
-				Branch string `json:"branch"`
-			} `json:"worktree"`
-			Ultracode bool   `json:"ultracode"`
-			AgyMode   string `json:"agy_mode"`
-			// Attachments: the user's pictures and files, by their paths on this conversation's computer (#2437).
-			Attachments []string `json:"attachments"`
-			// SecretEnv: environment variables the Agent gets from secret providers, by reference, after the user
-			// approves on the phone (secret_handoff.go).
-			SecretEnv map[string]string `json:"secret_env"`
-			// RolePipeline: start this Agent as the first stage of a collaboration-role pipeline. The Agent's first
-			// prompt is that stage's prompt; the durable document is written once the Agent is linked.
-			RolePipeline *assistantwire.RolePipelinePlanSpec `json:"role_pipeline"`
+			assistantwire.AgentStartInput
+			DistinctFrom []TaskDistinctFrom `json:"distinct_from"`
 		}
 		if err := checkSecretEnvArg(args); err != nil {
 			return "", fmt.Errorf("%w; no agent was started", err)
 		}
 		if err := json.Unmarshal(args, &a); err != nil {
 			return "", errors.New("invalid agent_start arguments; no agent was started")
+		}
+		grant, err := readAccess(s).Grant(ctx, s.canonical(machine), self, true, a.ReadScopes)
+		if err != nil {
+			return "", err
 		}
 		if err := a.ModelAliases.Validate(); err != nil {
 			return "", err
@@ -1169,11 +1142,10 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if err := s.ensureTodosLoaded(ctx); err != nil {
 			return "", err
 		}
-		targetTodo, err := s.resolveAgentStartTodo(ctx, self, a.TodoID, a.Prompt)
+		targetTodo, err := s.resolveAgentStartTodo(ctx, self, string(a.TodoID), a.Prompt)
 		if err != nil {
 			return "", err
 		}
-		a.TodoID = targetTodo.ID
 		intent.TodoID = targetTodo.ID
 		if _, err := s.checkPlanRepositoryDuplicatesForPolicy(ctx, []PlanTask{intent}, s.modelLedOrchestration(ctx)); err != nil {
 			return "", err
@@ -1290,6 +1262,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			}
 			return "", fmt.Errorf("%w; no agent was started", err)
 		}
+		resolved.DelegatedReadScopes = grant
 		tier := resolved.Preset
 		if err := checkAliasAgent(a.ModelAliases, fit); err != nil {
 			return "", err
@@ -1446,7 +1419,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		if s.settings(sctx).NotesEnabled() && self != "" {
 			if _, guest, err := s.guestOf(sctx, machine, self); err == nil && !guest {
-				params["prompt"] = s.withAgentNotes(sctx, am, a.Cwd, a.TodoID, a.AgentNotes, params["prompt"].(string))
+				params["prompt"] = s.withAgentNotes(sctx, am, a.Cwd, targetTodo.ID, a.AgentNotes, params["prompt"].(string))
 			}
 		}
 		// The user's attachments, after any detour: to the machine the agent starts on (#2437).

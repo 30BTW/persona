@@ -532,3 +532,7 @@ func TestTaskReviewSchemaContract(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPDelegatedReadGoldens(t *testing.T) {
+	checkMCPLanguageGolden(t, "testdata/mcp_delegated_reads.json", "agent_start", "task_plan", "leader_task_plan", "a2a_send", "task_spawn")
+}

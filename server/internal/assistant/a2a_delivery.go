@@ -815,6 +815,7 @@ func a2aNotStarted(why string) string { return relaypriority.NotStarted(why) }
 // a2aLaunched records how t's launch ended: session started, or the launch failed. why is what a definite failure
 // gives as its reason (a2aNotStarted), "" for a start whose outcome is unknown.
 func (s *Service) a2aLaunched(ctx context.Context, st a2aStore, t *a2aTask, session proto.Session, failed bool, why string) error {
+	previous := t.TargetSession
 	t.Launch.Pending = false
 	if failed {
 		if len(t.Events) > 0 {
@@ -839,6 +840,9 @@ func (s *Service) a2aLaunched(ctx context.Context, st a2aStore, t *a2aTask, sess
 		s.forgetA2ASubagent(t.ID)
 	} else if t.TargetSession != "" {
 		s.recordA2ASubagent(t)
+		if r := t.Launch.Resolved; previous != t.TargetSession && r != nil && r.DelegatedReadScopes != nil {
+			s.mcpChanges.Notify()
+		}
 		if s.fleetOn() {
 			go s.publishSessions(t.TargetMachine)
 		}

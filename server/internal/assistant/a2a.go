@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
+	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -128,6 +129,7 @@ type a2aBody struct {
 }
 
 type a2aLaunch struct {
+	ReadRequest    json.RawMessage                   `json:"read_scopes,omitempty"`
 	CWD            string                            `json:"cwd"`
 	Worktree       string                            `json:"worktree,omitempty"`
 	Launcher       string                            `json:"launcher,omitempty"`
@@ -596,7 +598,7 @@ func a2aCheckRetry(t *a2aTask, err error, to a2aRef, contextID, text string, wak
 			t.Launch.Runtime == launch.Runtime && t.Launch.Channel == launch.Channel && t.Launch.Model == launch.Model &&
 			t.Launch.Effort == launch.Effort && t.Launch.Speed == launch.Speed && t.Launch.Capability == launch.Capability &&
 			t.Launch.PermissionMode == launch.PermissionMode && t.Launch.Dispatch == launch.Dispatch && t.Launch.Branch == launch.Branch
-		targetMatches = targetMatches && t.Launch.Tier == launch.Tier // the tier as named, not what it resolved to
+		targetMatches = targetMatches && toolscope.SameRequest(t.Launch.ReadRequest, launch.ReadRequest) && t.Launch.Tier == launch.Tier // the tier as named, not what it resolved to
 		if t.Launch.Dispatch {
 			textMatches = t.Launch.PromptHash == launch.PromptHash
 		}

@@ -1,6 +1,7 @@
 package assistantwire
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -497,3 +498,40 @@ var agentRoutes = []string{
 }
 
 func init() { Routes = append(Routes, agentRoutes...) }
+
+// AgentStartInput holds the launch arguments shared across runtime choices.
+type AgentStartInput struct {
+	ReadScopes        json.RawMessage    `json:"read_scopes"`
+	Machine           string             `json:"machine"`
+	Cwd               string             `json:"cwd"`
+	Workspace         *TaskWorkspace     `json:"workspace"`
+	Prompt            string             `json:"prompt"`
+	TodoID            wireids.TodoID     `json:"todo_id"`
+	AgentNotes        []string           `json:"agent_notes"`
+	SkipProjectMemory bool               `json:"skip_project_memory"`
+	ModelAliases      proto.ModelAliases `json:"model_aliases"`
+	Launcher          string             `json:"launcher"`
+	Runtime           string             `json:"runtime"`
+	Channel           string             `json:"channel"`
+	Model             string             `json:"model"`
+	Effort            string             `json:"effort"`
+	Speed             string             `json:"speed"`
+	Capability        string             `json:"capability"`
+	PermissionMode    string             `json:"permission_mode"`
+	Tier              string             `json:"tier"`
+	Pool              string             `json:"pool"`
+	Host              string             `json:"host"` // agy (the Antigravity companion) or an engine host; "": the hub's choice (start_host.go)
+	Worktree          struct {
+		Branch string `json:"branch"`
+	} `json:"worktree"`
+	Ultracode bool   `json:"ultracode"`
+	AgyMode   string `json:"agy_mode"`
+	// Attachments: the user's pictures and files, by their paths on this conversation's computer (#2437).
+	Attachments []string `json:"attachments"`
+	// SecretEnv: environment variables the Agent gets from secret providers, by reference, after the user
+	// approves on the phone (secret_handoff.go).
+	SecretEnv map[string]string `json:"secret_env"`
+	// RolePipeline: start this Agent as the first stage of a collaboration-role pipeline. The Agent's first
+	// prompt is that stage's prompt; the durable document is written once the Agent is linked.
+	RolePipeline *RolePipelinePlanSpec `json:"role_pipeline"`
+}

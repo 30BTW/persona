@@ -1038,6 +1038,9 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 			result, handled = proto.TextResult(errAssistantOffline.Error(), true), true
 		}
 	}()
+	if source, chat, _, ok := connector.DelegatedReadOf(ctx, name); ok {
+		return h.callDelegated(ctx, asker{machine, session}, name, args, source, chat), true
+	}
 	if operation := connector.WorkspaceOperation(name); operation != "" {
 		main, guest, known := connector.ToolCallScopeOf(ctx)
 		if !assistant || !known || !main || guest {

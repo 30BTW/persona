@@ -53,6 +53,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"github.com/nwverse/persona/server/internal/assistant/phonetools"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck/promisecheckadapt"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
@@ -402,7 +403,7 @@ type Service struct {
 
 	titles           titleBook                     // titles.go
 	extEvents        extEventBook                  // extension_event.go
-	phoneKept        keptPhoneTools                // fleet_tools.go: the phone's tools as the hub last listed them
+	phoneKept        phonetools.Cache              // fleet_tools.go: the phone's tools as the hub last listed them
 	agentNames       agentNamingRef                // agentnaming_wire.go: the naming component, made at its first use
 	taskActivity     taskActivityBook              // task_close_activity.go: owner input/view activity, not read receipts
 	taskCloseStops   taskCloseStopBook             // tasks_close_stops.go: stopped Agents of completed tasks

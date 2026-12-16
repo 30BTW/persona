@@ -143,6 +143,7 @@ type MCPToolsQuery struct {
 }
 
 type MCPToolsReply struct {
+	ReadHints     []string     `json:"read_hints,omitempty"`
 	CatalogDigest string       `json:"catalog_digest,omitempty"`
 	Tools         []proto.Tool `json:"tools,omitzero"`
 	Revision      string       `json:"revision,omitempty"`

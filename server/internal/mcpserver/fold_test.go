@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
@@ -1366,5 +1367,24 @@ func TestFoldingMainFixtureByteReduction(t *testing.T) {
 	const minReduction = 0.8818
 	if cut < minReduction {
 		t.Fatalf("Main fixture byte reduction %.2f%% is below the required %.2f%% (OFF=%d ON=%d)", cut*100, minReduction*100, offBytes, onBytes)
+	}
+}
+
+func TestFoldUngrantableReadHint(t *testing.T) {
+	body := foldReplyBody(t, "r", true, foldMainLikeTools())
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil {
+		t.Fatal(err)
+	}
+	obj["read_hints"] = []string{assistantwire.ReadHint("docs_find")}
+	body, _ = json.Marshal(obj)
+	rec := installFoldRecorder(t, body, nil)
+	res, rerr := handle(t.Context(), "test", foldCallRequest(t, foldCallTool, map[string]any{"name": "docs_find"}))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	text, failed := foldResultText(t, res)
+	if !failed || !strings.Contains(text, "read_scopes") || len(rec.callRequests()) != 0 {
+		t.Fatalf("hint: %s", text)
 	}
 }
