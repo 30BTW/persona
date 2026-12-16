@@ -395,18 +395,11 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 		}
 		row, known = s.session(ctx, machine, id)
 	}
-	offlineSource := p.AllowOfflineSource && s.machinePhysicallyOffline(ctx, machine)
-	if !known {
-		if !offlineSource || !s.isFailoverEligibleOffline(ctx, machine, id) {
-			return nil, logicalRefusal(ctx, "unavailable")
-		}
-	} else {
-		if !row.Assistant || row.PaneID != "" {
-			return nil, logicalRefusal(ctx, "unavailable")
-		}
-		if !offlineSource && s.conversationSwitchBusy(machine, id, row) {
-			return nil, logicalRefusal(ctx, "busy")
-		}
+	if !known && !p.AllowOfflineSource || known && (!row.Assistant || row.PaneID != "") {
+		return nil, logicalRefusal(ctx, "unavailable")
+	}
+	if !p.AllowOfflineSource && s.conversationSwitchBusy(machine, id, row) {
+		return nil, logicalRefusal(ctx, "busy")
 	}
 	target, err := s.logicalTarget(ctx, p.MachineID, p.Launcher)
 	if err != nil {
@@ -427,14 +420,17 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 	if err != nil {
 		return nil, err
 	}
-	if role && !target.SupervisionPolicy {
+	if (role || p.AllowOfflineSource) && !target.SupervisionPolicy {
 		return nil, s.supervisionRuntimeRefusal(ctx, p.MachineID)
+	}
+	if p.AllowOfflineSource && !s.machineFallbackValid(ctx, machine, id, c, p) {
+		return nil, logicalRefusal(ctx, "unavailable")
 	}
 	if c == nil {
 		if p.ExpectedEpoch != 1 {
 			return nil, logicalRefusal(ctx, "unknown_engine")
 		}
-		c, err = s.adoptLogicalSwitchSource(ctx, st, machine, id, row, known, offlineSource)
+		c, err = s.adoptLogicalSwitchSource(ctx, st, machine, id, row, known, p.AllowOfflineSource)
 		if err != nil {
 			return nil, err
 		}
@@ -479,22 +475,17 @@ func (s *Service) adoptLogicalSwitchSource(ctx context.Context, st logicalConver
 		}
 		historyGen = page.History
 	} else {
-		// Source machine is offline: read persisted ConversationHistory from Postgres.
-		var page historyPage
-		if err = s.logicalHistory().PhysicalCall(ctx, machine, DeviceSessionItems, map[string]any{"session_id": id, "limit": 1, "lazy_images": true}, &page); err == nil && page.History != "" {
-			historyGen = page.History
-		} else if hs, ok := s.store().(conversationHistoryStore); ok {
-			if h, herr := hs.ConversationHistory(ctx, machine, id); herr == nil && h != nil && h.History != "" {
+		if hs, ok := s.store().(conversationHistoryStore); ok {
+			if h, err := hs.ConversationHistory(ctx, machine, id); err == nil && h != nil {
 				historyGen = h.History
 			}
 		}
-		if sourceEngine == "" {
-			cfg := s.settings(ctx)
-			agent := s.models().LauncherAgent(ctx, machine, cfg.Launcher)
-			if models.AssistantKind(agent) == "" {
-				agent = "claude"
+		if !known {
+			launcher := s.settings(ctx).Launcher
+			agent := s.models().LauncherAgent(ctx, machine, launcher)
+			if models.AssistantKind(agent) != "" {
+				sourceEngine = proto.AssistantExecutionIdentity(agent, "", "", launcher)
 			}
-			sourceEngine = proto.AssistantExecutionIdentity(agent, "", "", cfg.Launcher)
 		}
 	}
 	if historyGen == "" {
@@ -886,13 +877,15 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 		}
 	}
 	op := c.Switch
-	if op != nil && (op.Phase == "preparing" || op.Phase == "in_doubt" && c.Epoch == op.ExpectedEpoch) {
-		var p logicalSwitchRequest
+	var p logicalSwitchRequest
+	if op != nil && c.Epoch == op.ExpectedEpoch {
 		if clear != nil {
 			p = clear.Target
 		} else if err := json.Unmarshal(op.Request, &p); err != nil {
 			return err
 		}
+	}
+	if op != nil && (op.Phase == "preparing" || op.Phase == "in_doubt" && c.Epoch == op.ExpectedEpoch) {
 		if p.PermissionMode == "" {
 			source, _ := s.session(ctx, c.MachineID, c.SessionID)
 			p.PermissionMode = source.PermissionMode
@@ -1017,6 +1010,9 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			return err
 		}
 		if targetSession == "" {
+			if p.AllowOfflineSource && method == "assistant.segment.prepare" && !s.machineFallbackReady(ctx, c, p) {
+				return s.cancelMachineFallback(ctx, st, c)
+			}
 			raw, err := s.logicalPhysical(switchProtocolPhysical(ctx, c.Epoch), p.MachineID, method, params)
 			// A failed receipt lookup leaves the earlier prepare unconfirmed. Only
 			// a definite failure of the initial prepare can reject it here.
@@ -1054,12 +1050,17 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			return logicalRefusal(ctx, "unavailable")
 		}
 		target, err := s.logicalTarget(ctx, p.MachineID, p.Launcher)
+		if p.AllowOfflineSource && (err != nil || !target.SupervisionPolicy || !s.machineFallbackValid(ctx, c.MachineID, c.SessionID, c, p)) {
+			return s.cancelMachineFallback(ctx, st, c)
+		}
 		if err != nil {
 			return err
 		}
 		// Record a provisional bound for preparation. A clear measures the final end after retirement.
-		tailSeq, err := s.logicalSwitchTail(ctx, c, source, p.AllowOfflineSource)
-		if err != nil {
+		var tailSeq int
+		if p.AllowOfflineSource {
+			tailSeq = p.MachineFallback.TailSeq
+		} else if tailSeq, err = s.logicalSwitchTail(ctx, c, source); err != nil {
 			return err
 		}
 		var prepared logwire.Segment
@@ -1078,7 +1079,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			return err
 		}
 		c, err = st.LogicalConversation(ctx, c.MachineID, c.SessionID)
-		if err != nil || c == nil {
+		if err != nil || c == nil || c.Switch == nil || c.Switch.OperationID != op.OperationID {
 			return err
 		}
 		op = c.Switch
@@ -1107,6 +1108,9 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 				s.restoreAfterCancelledRetire(ctx, st, c.MachineID, c.SessionID, op.OperationID)
 				return err
 			}
+		}
+		if p.AllowOfflineSource && !s.machineFallbackReady(ctx, c, p) {
+			return s.cancelMachineFallback(ctx, st, c)
 		}
 		var activationErr error
 		if clear == nil {
@@ -1159,37 +1163,26 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 }
 
 // logicalSwitchTail asks for a proven physical end. A reserved empty session can lack a transcript.
-func (s *Service) logicalSwitchTail(ctx context.Context, c *db.LogicalConversation, source logwire.Segment, allowOffline bool) (int, error) {
+func (s *Service) logicalSwitchTail(ctx context.Context, c *db.LogicalConversation, source logwire.Segment) (int, error) {
 	var tail historyPage
 	var tailSeq int
 	err := s.logicalHistory().PhysicalCall(ctx, source.MachineID, DeviceSessionItems, map[string]any{"session_id": source.SessionID, "limit": 1, "lazy_images": true}, &tail)
 	if err == nil && tail.ToSeq != nil && !tail.MoreAfter {
 		tailSeq = *tail.ToSeq
-	} else if s.isZeroTurnEmptyTail(ctx, c, source, tail, err, allowOffline) {
+	} else if s.isZeroTurnEmptyTail(ctx, c, source, tail, err) {
 		tailSeq = 0
-	} else if allowOffline && (errors.Is(busError(err), apierr.ErrOffline) || errors.Is(busError(err), rpc.ErrClosed) || s.machinePhysicallyOffline(ctx, source.MachineID)) {
-		seq, okTail := s.offlineHistoryTailSeq(ctx, source.MachineID, source.SessionID)
-		if !okTail {
-			if err != nil {
-				return 0, err
-			}
-			return 0, logicalRefusal(ctx, "missing_generation")
-		}
-		tailSeq = seq
+	} else if err != nil {
+		return 0, err
 	} else {
-		if err != nil {
-			return 0, err
-		}
 		return 0, logicalRefusal(ctx, "missing_generation")
 	}
 	return tailSeq, nil
 }
 
-func (s *Service) isZeroTurnEmptyTail(ctx context.Context, c *db.LogicalConversation, source logwire.Segment, tail historyPage, err error, allowOfflineSource bool) bool {
+func (s *Service) isZeroTurnEmptyTail(ctx context.Context, c *db.LogicalConversation, source logwire.Segment, tail historyPage, err error) bool {
 	emptyPage := err == nil && (tail.ToSeq == nil || *tail.ToSeq == 0) && len(tail.Items) == 0
 	missingTranscript := err != nil && isMissingTranscriptErr(err)
-	offlineAllowed := allowOfflineSource && err != nil && (errors.Is(busError(err), apierr.ErrOffline) || errors.Is(busError(err), rpc.ErrClosed) || s.machinePhysicallyOffline(ctx, source.MachineID))
-	return (emptyPage || missingTranscript || offlineAllowed) && s.isZeroTurnPreparedSegment(ctx, c, source)
+	return (emptyPage || missingTranscript) && s.isZeroTurnPreparedSegment(ctx, c, source)
 }
 
 // conversationSwitchConfigDir preserves an explicit per-switch profile. When none is

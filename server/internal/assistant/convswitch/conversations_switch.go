@@ -224,6 +224,8 @@ type LogicalSwitchRequest struct {
 	AllowOfflineSource bool   `json:"allow_offline_source,omitempty"`
 	FreshSegment       bool   `json:"fresh_segment,omitempty"`
 	AutoFreshSegment   bool   `json:"auto_fresh_segment,omitempty"` // manager-owned receipt metadata
+	// Manager-owned evidence for rechecking an offline handoff after a restart.
+	MachineFallback *ConversationSwitchMachineFallback `json:"machine_fallback,omitempty"`
 	// FollowsDefault: a handoff of a conversation that follows the defaults onto their other kind of agent
 	// (follow_handoff.go). Manager-owned: the target segment then gets no model of its own.
 	FollowsDefault bool `json:"follows_default,omitempty"`
@@ -660,14 +662,14 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, switches Conv
 		return true
 	}
 	automaticRestore := batch.RestoreOf != "" && batch.FirstTurn
-	machineFallback := batch.MachineFallback != nil
+	mf := batch.MachineFallback
 	row, known := s.host.Session(ctx, item.Machine, item.ConversationID)
 	if !known || !row.Assistant || row.PaneID != "" || row.IsDeleted() {
 		// Disconnected nodes can lose their cached row before their next snapshot. An explicit deletion is final.
 		if automaticRestore && !row.IsDeleted() && s.host.LimitRestoreNodeOffline(ctx, item.Machine) {
 			return false
 		}
-		if machineFallback && !row.IsDeleted() && s.host.MachinePhysicallyOffline(ctx, item.Machine) && s.host.FailoverEligibleOffline(ctx, item.Machine, item.ConversationID) {
+		if mf != nil && !known && !row.IsDeleted() {
 			row = offlineRow(key.ref, item.Before)
 		} else {
 			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the conversation is no longer available"

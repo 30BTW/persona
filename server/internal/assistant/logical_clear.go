@@ -521,7 +521,7 @@ func (s *Service) activateDirectionClear(ctx context.Context, st logicalSwitchSt
 	if !ok || !active {
 		return db.ErrConversationEpoch
 	}
-	end, err := s.logicalSwitchTail(withLiveHistoryRead(ctx), c, a, false)
+	end, err := s.logicalSwitchTail(withLiveHistoryRead(ctx), c, a)
 	if err != nil {
 		return err
 	}

@@ -35,7 +35,7 @@ func (c *Component) LogicalRoutes(begin func(context.Context, string, string, Lo
 				i18n.Args{"field": "auto_fresh_segment"}))
 			return
 		}
-		p.AllowOfflineSource, p.FollowsDefault = false, false
+		p.AllowOfflineSource, p.MachineFallback, p.FollowsDefault = false, nil, false
 		op, err := begin(r.Context(), p.SourceMachine, r.PathValue("id"), p.LogicalSwitchRequest)
 		if err != nil {
 			apierr.Call(w, err)

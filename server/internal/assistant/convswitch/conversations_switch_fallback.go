@@ -15,7 +15,7 @@ import (
 
 // Intent authorizes one automatic switch from a specific route. Only the
 // selected candidate is journaled, so a queued operation cannot retarget.
-// The fallback carries the reset or failed turn, expiry and return policy.
+// Each policy supplies its own trigger evidence and recovery conditions.
 type Intent struct {
 	scope                   assistantwire.SessionRef
 	expected                models.ConversationExecution
@@ -23,6 +23,7 @@ type Intent struct {
 	candidates              []models.ConversationExecution
 	createdAt               time.Time
 	fallback                *ConversationSwitchFallback
+	machine                 *ConversationSwitchMachineFallback
 	firstTurn, freshSegment bool
 }
 
@@ -44,16 +45,28 @@ func LimitIntent(source ConversationSwitchItem, names []string, now time.Time, f
 	return q
 }
 
+// MachineIntent authorizes a handoff only to a listed backup. A candidate's
+// launcher is resolved on its own computer, in the owner's preference order.
+func MachineIntent(source ConversationSwitchItem, backups []string, now time.Time, outage ConversationSwitchMachineFallback) Intent {
+	q := Intent{scope: source.operation().ref, expected: source.Before, epoch: source.ExpectedEpoch, createdAt: now.UTC(), machine: &outage}
+	for _, name := range backups {
+		if name != source.Before.Machine {
+			q.candidates = append(q.candidates, models.ConversationExecution{Machine: name, PermissionMode: cmp.Or(source.Before.PermissionMode, "default")})
+		}
+	}
+	return q
+}
+
 // SubmitIntent checks candidates in policy order outside the book transaction.
 // Admission pins the operation and its before-image before any session mutation.
-func (c *Component) SubmitIntent(ctx context.Context, state *ConversationSwitchState, q Intent, check func(models.ConversationExecution) error) error {
+func (c *Component) SubmitIntent(ctx context.Context, state *ConversationSwitchState, q Intent, resolve func(*models.ConversationExecution) error) error {
 	if Pending(*state, q.scope.MachineID, q.scope.SessionID) {
 		return db.ErrConversationSwitchBusy
 	}
 	var skipped []string
 	for _, target := range q.candidates {
-		if err := check(target); err != nil {
-			skipped = append(skipped, target.Launcher+": "+err.Error())
+		if err := resolve(&target); err != nil {
+			skipped = append(skipped, cmp.Or(target.Launcher, target.Machine)+": "+err.Error())
 			continue
 		}
 		item := ConversationSwitchItem{Machine: q.scope.MachineID, ConversationID: q.scope.SessionID,
@@ -63,6 +76,11 @@ func (c *Component) SubmitIntent(ctx context.Context, state *ConversationSwitchS
 			fb := *q.fallback
 			fb.ContinueID = "limit-fallback:" + b.ID
 			b.Fallback = &fb
+		}
+		if q.machine != nil {
+			mf := *q.machine
+			mf.TargetMachine = target.Machine
+			b.MachineFallback = &mf
 		}
 		if err := c.Submit(ctx, state, b); err != nil {
 			return err
@@ -149,9 +167,12 @@ type ConversationSwitchFallback struct {
 
 // ConversationSwitchMachineFallback marks a batch opened by automatic cross-machine failover.
 type ConversationSwitchMachineFallback struct {
-	SourceMachine string `json:"source_machine"`
-	TargetMachine string `json:"target_machine"`
-	Drained       bool   `json:"drained,omitempty"`
+	SourceMachine string    `json:"source_machine"`
+	OfflineSince  time.Time `json:"offline_since,omitzero"`
+	History       string    `json:"history,omitempty"`
+	TailSeq       int       `json:"tail_seq,omitempty"`
+	TargetMachine string    `json:"target_machine"`
+	Drained       bool      `json:"drained,omitempty"`
 }
 
 // ConversationSwitchAutoFresh marks a rotation initiated by idle policy or a failed compaction.

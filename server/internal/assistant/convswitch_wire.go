@@ -61,10 +61,6 @@ func (h convswitchHost) DirectionMachine(ctx context.Context, id string) string 
 	return h.s.directionMachineNow(ctx, id)
 }
 
-func (h convswitchHost) FailoverEligibleOffline(ctx context.Context, machine string, sid string) bool {
-	return h.s.isFailoverEligibleOffline(ctx, machine, sid)
-}
-
 func (h convswitchHost) LimitFallbackStatus(ctx context.Context, item convswitch.ConversationSwitchItem, row proto.Session, fb convswitch.ConversationSwitchFallback) (valid, held bool) {
 	machine, id := item.Machine, item.ConversationID
 	valid = h.s.limitFallbackStillStopped(ctx, machine, id, row, fb) &&
@@ -91,10 +87,6 @@ func (h convswitchHost) LinkDown(err error) bool {
 func (h convswitchHost) LogicalChanged() { h.s.logicalChanged() }
 
 func (h convswitchHost) MachineID(ctx context.Context) string { return h.s.settings(ctx).MachineID }
-
-func (h convswitchHost) MachinePhysicallyOffline(ctx context.Context, machine string) bool {
-	return h.s.machinePhysicallyOffline(ctx, machine)
-}
 
 func (h convswitchHost) Models() convswitch.SwitchModels { return h.s.models() }
 
