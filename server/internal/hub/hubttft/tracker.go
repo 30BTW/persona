@@ -1,4 +1,9 @@
-package hub
+// Package hubttft is the hub's bounded, zero-background-polling streaming TTFT observer. It acts as a fallback
+// when a node or runtime does not attach ttft_ms natively, and preserves any node-provided ttft_ms untouched.
+// Historical replays without an observed live turn stay nil.
+//
+//persona:layer library
+package hubttft
 
 import (
 	"sync"
@@ -8,20 +13,18 @@ import (
 )
 
 const (
-	hubTTFTMaxSessions        = 256
-	hubTTFTMaxItemsPerSession = 64
-	hubTTFTTimestampSlack     = 5 * time.Second
+	MaxSessions        = 256
+	MaxItemsPerSession = 64
+	timestampSlack     = 5 * time.Second
 )
 
-// hubTTFTTracker is a bounded, zero-background-polling streaming TTFT observer on the Hub.
-// It acts as a fallback when a node or runtime does not attach ttft_ms natively, and preserves
-// any node-provided ttft_ms untouched. Historical replays without an observed live turn stay nil.
-type hubTTFTTracker struct {
+// Tracker is the bounded TTFT observer. Its zero value is ready to use.
+type Tracker struct {
 	mu       sync.Mutex
-	sessions map[[2]string]*hubTTFTSession
+	sessions map[[2]string]*session
 }
 
-type hubTTFTSession struct {
+type session struct {
 	armed          bool
 	startedAt      time.Time
 	awaitingItemID string
@@ -33,13 +36,13 @@ type hubTTFTSession struct {
 	boundOrder     []string
 }
 
-func (t *hubTTFTTracker) entryLocked(key [2]string, now time.Time) *hubTTFTSession {
+func (t *Tracker) entryLocked(key [2]string, now time.Time) *session {
 	if t.sessions == nil {
-		t.sessions = map[[2]string]*hubTTFTSession{}
+		t.sessions = map[[2]string]*session{}
 	}
 	st := t.sessions[key]
 	if st == nil {
-		if len(t.sessions) >= hubTTFTMaxSessions {
+		if len(t.sessions) >= MaxSessions {
 			var oldestKey [2]string
 			var oldestTime time.Time
 			hasOldest := false
@@ -52,14 +55,15 @@ func (t *hubTTFTTracker) entryLocked(key [2]string, now time.Time) *hubTTFTSessi
 				delete(t.sessions, oldestKey)
 			}
 		}
-		st = &hubTTFTSession{}
+		st = &session{}
 		t.sessions[key] = st
 	}
 	st.touchedAt = now
 	return st
 }
 
-func (t *hubTTFTTracker) arm(machineID, sessionID string, startedAt time.Time) {
+// Arm starts measuring a turn dispatched at startedAt.
+func (t *Tracker) Arm(machineID, sessionID string, startedAt time.Time) {
 	if t == nil || machineID == "" || sessionID == "" || startedAt.IsZero() {
 		return
 	}
@@ -72,9 +76,9 @@ func (t *hubTTFTTracker) arm(machineID, sessionID string, startedAt time.Time) {
 	st.pendingReady = false
 }
 
-// disarm cancels an armed turn (and any pending measurement captured for that exact dispatch timestamp)
+// Disarm cancels an armed turn (and any pending measurement captured for that exact dispatch timestamp)
 // when session.send definitively failed before typing or was queued behind another turn.
-func (t *hubTTFTTracker) disarm(machineID, sessionID string, startedAt time.Time) {
+func (t *Tracker) Disarm(machineID, sessionID string, startedAt time.Time) {
 	if t == nil || machineID == "" || sessionID == "" || startedAt.IsZero() {
 		return
 	}
@@ -96,7 +100,8 @@ func (t *hubTTFTTracker) disarm(machineID, sessionID string, startedAt time.Time
 	}
 }
 
-func (t *hubTTFTTracker) firstToken(machineID, sessionID string, now time.Time) (int64, bool) {
+// FirstToken records the first streaming token seen at now and returns the measured milliseconds.
+func (t *Tracker) FirstToken(machineID, sessionID string, now time.Time) (int64, bool) {
 	if t == nil || machineID == "" || sessionID == "" || now.IsZero() {
 		return 0, false
 	}
@@ -127,7 +132,7 @@ func (t *hubTTFTTracker) firstToken(machineID, sessionID string, now time.Time) 
 	return ms, true
 }
 
-func (st *hubTTFTSession) bindLocked(itemID string, ms int64) {
+func (st *session) bindLocked(itemID string, ms int64) {
 	if itemID == "" || ms < 0 {
 		return
 	}
@@ -137,7 +142,7 @@ func (st *hubTTFTSession) bindLocked(itemID string, ms int64) {
 	if _, exists := st.bound[itemID]; exists {
 		return
 	}
-	if len(st.boundOrder) >= hubTTFTMaxItemsPerSession {
+	if len(st.boundOrder) >= MaxItemsPerSession {
 		evict := st.boundOrder[0]
 		st.boundOrder = st.boundOrder[1:]
 		delete(st.bound, evict)
@@ -146,7 +151,7 @@ func (st *hubTTFTSession) bindLocked(itemID string, ms int64) {
 	st.boundOrder = append(st.boundOrder, itemID)
 }
 
-func isHubTTFTAssistantItem(it proto.Item) bool {
+func isAssistantItem(it proto.Item) bool {
 	if it.Role != "assistant" {
 		return false
 	}
@@ -157,12 +162,12 @@ func isHubTTFTAssistantItem(it proto.Item) bool {
 	return false
 }
 
-// annotate preserves node-provided Item.TTFTMS values and attaches Hub-observed streaming TTFT
+// Annotate preserves node-provided Item.TTFTMS values and attaches Hub-observed streaming TTFT
 // when absent. When allowBind is true (live pushes and latest-page reads), pending measurements bind
 // to the first eligible assistant item of the active turn, and an assistant item arriving before its
 // delta is recorded so a following delta still binds it. When allowBind is false (historical pages),
 // only previously bound item IDs are re-annotated so historical replays never receive fabricated timings.
-func (t *hubTTFTTracker) annotate(machineID, sessionID string, items []proto.Item, allowBind bool) bool {
+func (t *Tracker) Annotate(machineID, sessionID string, items []proto.Item, allowBind bool) bool {
 	if t == nil || machineID == "" || sessionID == "" || len(items) == 0 {
 		return false
 	}
@@ -178,11 +183,11 @@ func (t *hubTTFTTracker) annotate(machineID, sessionID string, items []proto.Ite
 		if it.TTFTMS != nil {
 			if *it.TTFTMS >= 0 {
 				st.bindLocked(it.ID, *it.TTFTMS)
-				if allowBind && isHubTTFTAssistantItem(*it) {
-					if st.pendingReady && (it.TS.IsZero() || st.pendingStart.IsZero() || !it.TS.Before(st.pendingStart.Add(-hubTTFTTimestampSlack))) {
+				if allowBind && isAssistantItem(*it) {
+					if st.pendingReady && (it.TS.IsZero() || st.pendingStart.IsZero() || !it.TS.Before(st.pendingStart.Add(-timestampSlack))) {
 						st.pendingReady = false
 					}
-					if st.armed && (it.TS.IsZero() || st.startedAt.IsZero() || !it.TS.Before(st.startedAt.Add(-hubTTFTTimestampSlack))) {
+					if st.armed && (it.TS.IsZero() || st.startedAt.IsZero() || !it.TS.Before(st.startedAt.Add(-timestampSlack))) {
 						st.armed = false
 						st.awaitingItemID = ""
 					}
@@ -195,8 +200,8 @@ func (t *hubTTFTTracker) annotate(machineID, sessionID string, items []proto.Ite
 			changed = true
 			continue
 		}
-		if allowBind && st.pendingReady && isHubTTFTAssistantItem(*it) {
-			if !it.TS.IsZero() && !st.pendingStart.IsZero() && it.TS.Before(st.pendingStart.Add(-hubTTFTTimestampSlack)) {
+		if allowBind && st.pendingReady && isAssistantItem(*it) {
+			if !it.TS.IsZero() && !st.pendingStart.IsZero() && it.TS.Before(st.pendingStart.Add(-timestampSlack)) {
 				continue
 			}
 			it.TTFTMS = proto.Int64(st.pendingTTFT)
@@ -205,8 +210,8 @@ func (t *hubTTFTTracker) annotate(machineID, sessionID string, items []proto.Ite
 			changed = true
 			continue
 		}
-		if allowBind && st.armed && st.awaitingItemID == "" && it.ID != "" && isHubTTFTAssistantItem(*it) {
-			if !it.TS.IsZero() && !st.startedAt.IsZero() && it.TS.Before(st.startedAt.Add(-hubTTFTTimestampSlack)) {
+		if allowBind && st.armed && st.awaitingItemID == "" && it.ID != "" && isAssistantItem(*it) {
+			if !it.TS.IsZero() && !st.startedAt.IsZero() && it.TS.Before(st.startedAt.Add(-timestampSlack)) {
 				continue
 			}
 			st.awaitingItemID = it.ID
