@@ -4,10 +4,10 @@
 import { api, ApiError, errorText } from "../../lib/api";
 import { startConversation } from "../../lib/assistant-start";
 import { enqueueInboxTurn } from "../../lib/assistant-turn";
-import { baseName, sessionTitle, uuid } from "../../lib/format";
-import { handOffSourceKey, recallHandOff, rememberHandOff, storedConversationPath } from "../../lib/handoff-memory";
+import { baseName, uuid } from "../../lib/format";
+import { handOffSourceKey, recallHandOff, rememberHandOff, storedAgentPath, storedConversationPath } from "../../lib/handoff-memory";
 import { handOffToMain, itemKey, itemPath, itemRequest, setDone, type InboxItem } from "../../lib/inbox";
-import { HandOffQueue, sessionTargetPath, setTypedAsk, startTarget, storedHandOffTarget, typedAsk, type AgentChoice, type HandOffJob, type HandOffPreset, type HandOffTarget } from "../../lib/inbox-handoff";
+import { HandOffQueue, setTypedAsk, startTarget, storedHandOffTarget, typedAsk, type HandOffJob, type HandOffPreset, type HandOffTarget } from "../../lib/inbox-handoff";
 import { handOffContext, handOffMessage, recordHandOff } from "../../lib/inbox-page";
 import { otherManager, ownerHeaders } from "../../lib/manager-choice";
 import { machineWithHub } from "../../lib/mesh";
@@ -20,12 +20,12 @@ import { navigate } from "../../lib/router";
 import { getState, refreshAssistant } from "../../lib/store";
 import { t } from "../../i18n";
 import { toast } from "../../ui/atoms";
-import { handOffAgents } from "./HandOffTargets";
-import { readHandoffConversations } from "./handoff-conversations";
+import { readHandoffConversations, unavailableReason } from "./handoff-conversations";
+import { validateAgent } from "./handoff-agents";
 import { handoffContent } from "./handoff-content";
 
 type Place = { machine_id: string; session_id: string };
-type HandoffAttempt = { text: string; id: string; version?: string; detail: InboxItem; uncertain?: boolean };
+type HandoffAttempt = { text: string; id: string; version?: string; uncertain?: boolean };
 
 /** Per hand-off: the main chat's text and client id kept while a try may have gone (the same hand-off again, never a
  *  second one), an existing session's outbox entry to retry, and where it went (View). */
@@ -39,13 +39,21 @@ const places = new Map<number, Place>();
 /** Keep the attempt when the hub may have taken it without a reply. */
 const mayHaveGone = (e: unknown) => isTransient(e) || (e instanceof ApiError && (e.code === "assistant_in_doubt" || e.code === "assistant_offline"));
 
+async function validateConversation(item: InboxItem, target: Place) {
+  const { choices, unavailable } = await readHandoffConversations(item, "send");
+  const same = (c: Place) => c.machine_id === target.machine_id && c.session_id === target.session_id;
+  const blocked = unavailable.find(same);
+  if (blocked) throw new Error(unavailableReason(blocked.reason));
+  if (!choices.some(same)) throw new Error(t("inbox-quick.conversation_unavailable"));
+}
+
 /** Keep exactly the same context and client ID if an admission reply went missing. */
 async function attemptFor(job: HandOffJob<InboxItem>): Promise<HandoffAttempt> {
   const kept = attempts.get(job.id);
   if (kept) return kept;
   const full = await handoffContent(job.item, reread.has(job.id) ? undefined : job.page);
   const ask = (job.preset && full.handoff?.presets?.find((p) => p.id === job.preset)?.ask) || job.ask;
-  const attempt = { text: handOffMessage(full, ask), id: uuid(), version: full.version, detail: full };
+  const attempt = { text: handOffMessage(full, ask), id: uuid(), version: full.version };
   attempts.set(job.id, attempt);
   return attempt;
 }
@@ -83,8 +91,17 @@ async function deliver(job: HandOffJob<InboxItem>): Promise<void> {
       places.set(job.id, session);
       opened = handOffs.openAccepted(job.id);
     }, attempt.uncertain);
+    let checked = !session || attempt.uncertain;
     try {
-      const started = session ? await inSendOrder(outboxKey(session.machine_id, session.session_id), send) : await send();
+      const started = session ? await inSendOrder(outboxKey(session.machine_id, session.session_id), async () => {
+        // A previous message may have held this turn while the destination changed.
+        // After a lost reply, resolve the original operation even if the row is now gone.
+        if (!checked) {
+          await validateConversation(item, session);
+          checked = true;
+        }
+        return send();
+      }) : await send();
       if (started) {
         attempts.delete(job.id);
         const to = started.session;
@@ -100,7 +117,7 @@ async function deliver(job: HandOffJob<InboxItem>): Promise<void> {
     } catch (e) {
       pending?.(false);
       if (opened) toast(errorText(e), "error", { label: t("inbox-quick.retry"), run: () => handOffs.retry(job.id) });
-      if (mayHaveGone(e)) attempt.uncertain = true;
+      if (checked && mayHaveGone(e)) attempt.uncertain = true;
       else {
         attempts.delete(job.id);
         reread.add(job.id);
@@ -114,16 +131,14 @@ async function deliver(job: HandOffJob<InboxItem>): Promise<void> {
     if (!prior || outboxEntry(target.machine_id, target.session_id, prior)?.state !== "sent") {
       let entry;
       if (prior) {
+        if (target.kind === "conversation") await validateConversation(item, target);
+        else await validateAgent(item, target);
         entry = retryOutboxEntry(target.machine_id, target.session_id, prior);
       } else {
-        const { text, detail } = await attemptFor(job);
+        const { text } = await attemptFor(job);
         if (target.kind === "conversation") {
-          const offered = await readHandoffConversations(item, detail);
-          if (!offered.some((c) => sessionTargetPath(c) === sessionTargetPath(target))) {
-            throw new Error(t("inbox-quick.conversation_unavailable"));
-          }
           adoptConversation(item.manager, target.session_id, target.machine_id);
-        }
+        } else await validateAgent(item, target);
         entry = queueToSession(target.machine_id, target.session_id, { text });
       }
       outboxIds.set(job.id, entry.id);
@@ -220,13 +235,6 @@ export function targetName(target: HandOffTarget): string {
   return target.title || t(target.kind === "conversation" ? "inbox-quick.untitled_conversation" : "inbox-quick.agent");
 }
 
-/** The Agents this client lists as able to take a hand-off, newest first (HandOffTargets' rule), read when asked rather
- *  than watched: the bar is always on screen, and every push about any Agent would draw it again. */
-export function ownAgents(): AgentChoice[] {
-  const { sessions, machines } = getState();
-  return handOffAgents(Object.values(sessions).flat(), machines).map((s) => ({ machine_id: s.machine_id, session_id: s.session_id, title: sessionTitle(s), machine: machineWithHub(s.machine_id, machines) }));
-}
-
 /** Holds `ask` for the Undo window, then hands `item` to `target`. A chip's ask names its preset, so it goes in the
  *  manager's words; a typed one is put back into the field by Undo. */
 export function queueHandOff(item: InboxItem, target: HandOffTarget, ask: { preset: HandOffPreset } | { text: string }, options?: { sendNow?: boolean; markDone?: boolean; page?: InboxItem }): number {
@@ -249,8 +257,17 @@ export function queueHandOff(item: InboxItem, target: HandOffTarget, ask: { pres
 /** A row's one tap (Look into it in the list): where this item's source went last time, else the main chat. */
 export async function queueRowHandOff(item: InboxItem, preset: HandOffPreset): Promise<void> {
   const stored = recallInboxHandOff(item);
-  const conversations = storedConversationPath(stored) ? await readHandoffConversations(item) : [];
-  queueHandOff(item, startTarget(stored, ownAgents(), conversations).target, { preset });
+  const path = storedAgentPath(stored);
+  if (path) {
+    const slash = path.indexOf("/");
+    const agent = await validateAgent(item, { machine_id: path.slice(0, slash), session_id: path.slice(slash + 1) });
+    queueHandOff(item, { ...agent, kind: "agent" }, { preset });
+    return;
+  }
+  const conversations = storedConversationPath(stored) ? (await readHandoffConversations(item)).choices : [];
+  const start = startTarget(stored, [], conversations);
+  if (stored !== null && (!start.resolved || start.resolved.gone)) throw new Error(t("inbox-quick.conversation_unavailable"));
+  queueHandOff(item, start.target, { preset });
 }
 
 /** New Agent… (#5933): New agent with the item as the card over the first message and `ask` as the message; nothing is

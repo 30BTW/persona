@@ -12,6 +12,7 @@ import { handOffSourceKey, rememberHandOff } from "../../lib/handoff-memory";
 import type { InboxItem } from "../../lib/inbox";
 import { resetTypedAsksForTests } from "../../lib/inbox-handoff";
 import { resetManagerChoice, settleRosterDefault } from "../../lib/manager-choice";
+import { getState } from "../../lib/store";
 import { InboxDetail } from "./InboxDetail";
 import { handOffs } from "./handoff-send";
 import { HandOffToasts } from "./InboxHandOff";
@@ -68,6 +69,7 @@ beforeEach(async () => {
   resetKBChatsForTests();
   resetTypedAsksForTests();
   handOffs.reset();
+  Object.assign(getState(), { assistant: undefined });
   localStorage.clear();
   setToken("synthetic-owner-a");
   page = { ...item, context: "Can you check the dates?", handoff };
@@ -104,6 +106,8 @@ afterEach(async () => {
   resetManagerChoice();
   history.replaceState(null, "", "/");
 });
+
+const moreChats = () => act(() => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes(t("inbox-quick.more_conversations")))!.click());
 
 const draw = async () => {
   await act(async () => root.render(<><InboxDetail item={item} loaded /><HandOffToasts /></>));
@@ -200,6 +204,97 @@ describe("the item's hand-off bar", () => {
     expect(String(handOffPosts()[0]?.body.text).trim().endsWith(t("lib-inbox-page.handoff_research"))).toBe(true);
   });
 
+  it("disables unavailable pins and history matches for both click and keyboard", async () => {
+    const reasons = ["archived", "stopped", "read_only"];
+    const unavailable = reasons.map((reason, i) => ({ machine_id: "studio", session_id: reason, title: "Notes " + i, reason }));
+    overflowPage = { ...item, handoff, handoff_unavailable: unavailable };
+    Object.assign(getState(), { assistant: { leaders: ["stopped", "archived"] } });
+    await draw();
+    typeAsk("Keep this");
+    const trigger = host.querySelector<HTMLButtonElement>("[data-handoff-target]")!;
+    await act(async () => trigger.click());
+    await flush();
+    const blocked = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:disabled')];
+    expect(blocked().map((b) => b.textContent)).toEqual(["Notes 1Stopped", "Notes 0Archived"]);
+    moreChats();
+    const input = document.querySelector<HTMLInputElement>("[data-menu-search] input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Notes");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(blocked().map((b) => b.textContent)).toEqual(["Notes 1Stopped", "Notes 0Archived", "Notes 2Read-only"]);
+    act(() => blocked().forEach((b) => b.click()));
+    press("ArrowDown", input);
+    press("Enter", input);
+    expect(trigger.textContent).toContain("Main chat");
+    expect(field().value).toBe("Keep this");
+    expect(handOffs.snapshot()).toHaveLength(0);
+    expect(posts).toHaveLength(0);
+  });
+
+  it("finds resting chats beyond a single live offer, without sending or losing the draft", async () => {
+    const chat = (id: string) => ({ machine_id: "studio", session_id: id, title: id, active_at: "2026-12-01T00:00:00Z" });
+    const conversations = ["Live", "Recent", "Older", "Pin A", "Pin B", "Lead", "Quiet"].map(chat);
+    page = { ...item, handoff: { ...handoff, conversations: [conversations[0]], more_conversations: 0 } };
+    overflowPage = { ...item, handoff: { ...handoff, conversations, more_conversations: 0 } };
+    const world = getState();
+    const previous = { assistant: world.assistant, features: world.features, machines: world.machines, sessions: world.sessions };
+    Object.assign(world, { assistant: { machine_id: "studio", leaders: ["Lead"], pinned_conversations: ["Pin B", "Lead", "Missing", "Pin A"].map((conversation_id) => ({ conversation_id, machine_id: "studio" })) }, features: ["assistant_search"],
+      machines: [{ id: "m1", online: true, name: "Laptop" }], sessions: { m1: [{ ...handoff.targets[0], status: "idle" }] } });
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    const search = vi.fn();
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(String(input), location.origin);
+      if (url.pathname.endsWith("/assistant/search")) {
+        search(url.searchParams.get("q"));
+        const hits = [{ snippet: "Meet on Tuesday", ranges: [[8, 15]] }];
+        return Response.json({ results: [
+          { ...chat("Quiet"), hits }, { ...chat("Missing"), hits },
+          { ...chat("Older"), machine_id: "elsewhere", hits }, { ...chat("Recent"), archived: true, hits },
+        ] });
+      }
+      return original(input, init);
+    });
+    try {
+      await draw();
+      typeAsk("Keep my instructions");
+      const trigger = host.querySelector<HTMLButtonElement>("[data-handoff-target]")!;
+      const radios = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+      const labels = () => radios().map((el) => el.textContent);
+      const path = location.href;
+      await act(async () => trigger.click());
+      await flush();
+      expect(labels().slice(0, 7)).toEqual(["Main chat", "New chat", "Lead", "Pin B", "Pin A", "Live", "Recent"]);
+      expect(labels().join(" ")).toContain("Weather app");
+      moreChats();
+      const input = document.querySelector<HTMLInputElement>("[data-menu-search] input")!;
+      const type = (value: string) => act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      type("olDer");
+      expect(labels()).toEqual(["Older"]);
+      type("Tuesday");
+      await act(async () => { await vi.advanceTimersByTimeAsync(220); });
+      expect(search).toHaveBeenCalledExactlyOnceWith("Tuesday");
+      expect(labels()).toEqual(["RecentMeet on TuesdayArchived", "QuietMeet on Tuesday"]);
+      expect(radios()[0].disabled).toBe(true);
+      act(() => radios()[1].click());
+      expect(trigger.textContent).toContain("Quiet");
+      expect(location.href).toBe(path);
+      expect(field().value).toBe("Keep my instructions");
+      expect(handOffs.snapshot()).toHaveLength(0);
+      expect(posts).toHaveLength(0);
+      press("Enter", field(), { ctrlKey: true });
+      expect(handOffs.snapshot()[0]?.target).toMatchObject({ kind: "conversation", machine_id: "studio", session_id: "Quiet" });
+      act(() => toastButton("Undo").click());
+      expect(field().value).toBe("Keep my instructions");
+      expect(posts).toHaveLength(0);
+    } finally {
+      Object.assign(world, previous);
+    }
+  });
+
   it("preselects the last conversation even when it is outside the manager's preview", async () => {
     const remembered = { machine_id: "studio", session_id: "notes", title: "Project notes", active_at: "2026-11-30T00:00:00Z" };
     const conversations = [3, 2, 1].map((n) => ({ ...remembered, session_id: `project-${n}`, title: `Project ${n}` }));
@@ -214,11 +309,12 @@ describe("the item's hand-off bar", () => {
     expect(host.querySelector('[data-testid="handoff-last-gone"]')).toBeNull();
   });
 
-  it("explains the Main chat fallback when the manager omits a remembered conversation", async () => {
+  it("requires a new choice when the manager omits a remembered conversation", async () => {
     rememberHandOff(handOffSourceKey(item.source, item.mutes)!, "conversation:studio/gone");
     await draw();
-    expect(host.querySelector("[data-handoff-target]")?.getAttribute("aria-label")).toBe("Hand to: Main chat");
-    expect(host.querySelector('[data-testid="handoff-last-gone"]')?.textContent).toBe(t("inbox-inboxdialogs.last_conversation_gone"));
+    expect(host.querySelector("[data-handoff-target]")?.getAttribute("aria-label")).toBe("Hand to: Choose a destination");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(t("inbox-quick.conversation_unavailable"));
+    expect(chip("background")?.disabled).toBe(true);
   });
 
   it("offers Draft reply as the manager says", async () => {

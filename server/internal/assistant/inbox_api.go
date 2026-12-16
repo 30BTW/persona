@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -121,19 +122,21 @@ func (s *Service) inboxRoutes() {
 		// apps: an extension reading the item learns nothing of the user's Agents.
 		var chat *inboxKBChat
 		var handoff *assistantwire.InboxHandoffOffers
+		var unavailable inboxreconcile.UnavailableChats
 		if !s.projectInboxItems(w, r, nil, &c) {
 			return
 		}
 		if fullRole(r) {
 			chat = s.itemKBChat(r.Context(), &c)
-			handoff = s.inboxHandoffOffers(r.Context(), &c, inboxResponseLang(w, r), r.URL.Query().Get("handoff_conversations") == "all")
+			handoff, unavailable = s.inboxHandoffOffers(r.Context(), &c, inboxResponseLang(w, r), r.URL.Query())
 		}
 		apierr.WriteJSON(w, struct {
 			InboxItem
 			ReplyTarget *inboxMailTarget                  `json:"reply_target,omitempty"`
 			KBChat      *inboxKBChat                      `json:"kb_chat,omitempty"`
 			Handoff     *assistantwire.InboxHandoffOffers `json:"handoff,omitempty"`
-		}{c, mailTarget(c), chat, handoff})
+			Unavailable inboxreconcile.UnavailableChats   `json:"handoff_unavailable,omitempty"`
+		}{c, mailTarget(c), chat, handoff, unavailable})
 	})
 	s.handle("POST /api/v1/inbox/{id}/done", func(w http.ResponseWriter, r *http.Request) {
 		if !s.inboxUp(w, r) {

@@ -4159,7 +4159,7 @@ Current gaps against this contract are listed in `docs/design/HIG_AUDIT.md`. No 
 | Main chat idle auto-rotation | Manager policy applies | Settings and archive link (#20711) | Manager policy applies | Web controls |
 | Automatic sections within a chat | Manager policy applies | Settings and chat history cue (#27190) | Manager policy applies | Web controls |
 | Direction chat clearing | Tracked in #20862 | Clear context with turn confirmation and earlier history on demand | Outside scope of #20862 | Existing chat controls |
-| Inbox hand-off to an existing Persona conversation | Main chat and existing hand-off controls | Two conversation choices and overflow in the bar menu and dialog (#20431) | Main chat and existing hand-off controls | Web first |
+| Inbox hand-off to an existing Persona conversation | Main chat and existing hand-off controls | Five pins or recent rows per group, then More and search (#20431, #33406) | Main chat and existing hand-off controls | Web first |
 | Orca terminal at the phone's size | Follow-up in #17056 | Read at the computer's size | Fitted while the phone controls it: "Controlling", the phone's grid under the title (#19324) | Android first |
 | Tokens source | hand-written | hand-written | generated from `spec/tokens` | Apple and Android drift fails a test; the web is unchecked |
 
@@ -4382,6 +4382,19 @@ readable. Settings › Hub keeps the switch and the manual entry beside the runn
 Reviewed local preferences use a shared Button to turn on and undo. Settings that affect autonomy, permissions or
 external actions open the existing Settings anchor and its normal controls. The modal footer offers one-click
 opt-out with the usual toast and a Got it button.
+
+### Web Inbox hand-off destinations (#33406)
+
+People handing an item to an existing chat need to find it without losing the message they are composing.
+On phones the bar and dialog open the same half-height sheet. A segmented control switches between Chats and
+Agents. Main chat, New chat and New Agent remain separate from the five rows in each group. More opens a full
+sheet with a search field above a scrolling list. Back returns to the group and Close returns to the draft.
+The keyboard and safe areas bound both sheets. Desktop keeps the bar menu and the dialog's inline radio list.
+
+Use the owning assistant's sidebar order, including manual reordering. With independent pins, a direction only
+ranks as pinned if explicitly pinned. Older managers show directions first. Disabled pins keep their place and
+show why they are unavailable. Other disabled rows appear only in search. The remembered destination is named
+on the trigger or above the list even when it falls outside the first five.
 
 ## UI change self-check
 

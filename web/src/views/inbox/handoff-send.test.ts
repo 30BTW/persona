@@ -4,9 +4,10 @@ import { initI18n, t } from "../../i18n";
 import type { InboxItem } from "../../lib/inbox";
 import { machineID, sessionID } from "../../lib/ids-wire";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
-import { adoptConversation, outboxEntry, queueToSession, retryOutboxEntry } from "../../lib/outbox";
+import { adoptConversation, inSendOrder, outboxEntry, outboxKey, queueToSession, retryOutboxEntry } from "../../lib/outbox";
 import { navigate } from "../../lib/router";
 import { refreshAssistant } from "../../lib/store";
+import { readItemPage } from "./item-page";
 import { handOffs, queueHandOff, queueRowHandOff, recallInboxHandOff, rememberInboxHandOff } from "./handoff-send";
 
 vi.mock("../../lib/router", () => ({ navigate: vi.fn() }));
@@ -68,7 +69,7 @@ describe("Hand off to an existing Persona conversation", () => {
     await vi.waitFor(() => expect(handOffs.snapshot()[0]?.phase).toBe("sent"));
     expect(queueToSession).toHaveBeenCalledTimes(1);
     expect(retryOutboxEntry).toHaveBeenCalledWith("studio", "planning", "queued-message");
-    expect(requests.filter((r) => r.method === "GET")).toHaveLength(2);
+    expect(requests.filter((r) => r.method === "GET")).toHaveLength(3);
     expect(requests.every((r) => r.manager === "team-two")).toBe(true);
     const writes = legacyWrites();
     expect(writes).toHaveLength(1);
@@ -82,20 +83,114 @@ describe("Hand off to an existing Persona conversation", () => {
     expect(navigate).toHaveBeenCalledWith({ name: "persona", mid: "studio", sid: "planning", manager: "team-two" });
   });
 
+  it.each([["archived", "Archived"], ["stopped", "Stopped"], ["read_only", "Read-only"]])(
+    "reports %s if eligibility changed after selection and sends nothing", async (reason, label) => {
+      const post = vi.fn();
+      vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") post();
+        return Response.json({ ...item, handoff: { conversations: [] }, handoff_unavailable: [{ ...target, reason }] });
+      }));
+      queueHandOff(item, target, { text: "Check" }, { sendNow: true, page: { ...item, context: "Original" } });
+      await vi.waitFor(() => expect(handOffs.snapshot()[0]?.error).toBe(label));
+      expect(post).not.toHaveBeenCalled();
+      expect(queueToSession).not.toHaveBeenCalled();
+      expect(recallInboxHandOff(item)).toBeNull();
+    },
+  );
+
   it("stops if a selected conversation is no longer offered and leaves a retryable hand-off", async () => {
     hub(false);
     queueHandOff(item, target, { text: "Check the dates" }, { sendNow: true, markDone: false });
     await vi.waitFor(() => expect(handOffs.snapshot()[0]?.phase).toBe("failed"));
     expect(handOffs.snapshot()[0]?.error).toBe(t("inbox-quick.conversation_unavailable"));
     expect(queueToSession).not.toHaveBeenCalled();
+    expect(requests.some((r) => r.method === "POST")).toBe(false);
     expect(legacyWrites()).toHaveLength(0);
+  });
+
+  it.each([
+    ["another item", { id: "github:other" }, target],
+    ["another owner", { manager: "team-one" }, target],
+    ["another machine", {}, { ...target, machine_id: "laptop" }],
+  ] as const)("rejects offers from %s before queue admission", async (_, change, offered) => {
+    const post = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") post();
+      return Response.json({ ...item, ...change, handoff: { conversations: [offered] } });
+    }));
+    queueHandOff(item, target, { text: "Check" }, { sendNow: true, page: { ...item, context: "Original" } });
+    await vi.waitFor(() => expect(handOffs.snapshot()[0]?.error).toBe(t("inbox-quick.conversation_unavailable")));
+    expect(post).not.toHaveBeenCalled();
+    expect(queueToSession).not.toHaveBeenCalled();
+    expect(recallInboxHandOff(item)).toBeNull();
+  });
+
+  it("never shares an older picker read with a delivery check", async () => {
+    let release!: (r: Response) => void;
+    const stale = new Promise<Response>((resolve) => { release = resolve; });
+    const fetcher = vi.fn().mockReturnValueOnce(stale).mockResolvedValueOnce(Response.json({ ...item, handoff: { conversations: [] } }));
+    vi.stubGlobal("fetch", fetcher);
+    const picker = readItemPage(item, "picker");
+    queueHandOff(item, target, { text: "Check" }, { sendNow: true, page: { ...item, context: "Original" } });
+    try {
+      await vi.waitFor(() => expect(handOffs.snapshot()[0]?.phase).toBe("failed"));
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(queueToSession).not.toHaveBeenCalled();
+    } finally {
+      release(Response.json({ ...item, handoff: { conversations: [target] } }));
+      await picker;
+    }
+  });
+
+  it("checks the destination after earlier sends have cleared", async () => {
+    let release!: () => void;
+    const gate = inSendOrder(outboxKey("studio", "planning"), () => new Promise<void>((done) => { release = done; }));
+    queueHandOff(item, target, { text: "Check" }, { sendNow: true });
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThan(0));
+    hub(false);
+    release();
+    await gate;
+    await vi.waitFor(() => expect(handOffs.snapshot()[0]?.phase).toBe("failed"));
+    expect(requests.some((r) => r.method === "POST")).toBe(false);
+    expect(queueToSession).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original destination, text and operation after an unknown receipt", async () => {
+    const posts: Record<string, unknown>[] = [];
+    const reads = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") {
+        reads();
+        return Response.json({ ...item, handoff: { conversations: [target] } });
+      }
+      expect(url).toContain("/handoff/queue");
+      const body = JSON.parse(String(init.body));
+      posts.push(body);
+      return Response.json({ operation_id: body.client_id, state: "unknown" });
+    }));
+    const id = queueHandOff(item, target, { text: "Check" }, { sendNow: true, page: { ...item, context: "Original" } });
+    await vi.waitFor(() => expect(handOffs.snapshot()[0]?.phase).toBe("failed"));
+    handOffs.retry(id);
+    await vi.waitFor(() => expect(posts).toHaveLength(2));
+    expect(reads).toHaveBeenCalledOnce();
+    expect(posts[0]).toMatchObject({ session: { machine_id: "studio", session_id: "planning" }, client_id: expect.any(String), text: expect.stringContaining("Original") });
+    expect(posts[1]).toEqual(posts[0]);
+    expect(queueToSession).not.toHaveBeenCalled();
+    expect(recallInboxHandOff(item)).toBeNull();
+  });
+
+  it("refuses an incomplete remembered address instead of queuing main chat", async () => {
+    rememberInboxHandOff(item, "agent:studio/");
+    await expect(queueRowHandOff(item, ask)).rejects.toThrow();
+    expect(handOffs.snapshot()).toHaveLength(0);
   });
 
   it("uses a remembered overflow conversation for a row action", async () => {
     rememberInboxHandOff(item, "conversation:studio/planning");
     await queueRowHandOff(item, ask);
     expect(handOffs.snapshot()[0]?.target).toEqual(target);
-    expect(requests.map((r) => r.url.searchParams.get("handoff_conversations"))).toEqual([null, "all"]);
+    expect(requests.map((r) => r.url.searchParams.get("handoff_conversations"))).toEqual(["all"]);
+    expect(requests[0].url.searchParams.get("handoff_resume")).toBe("1");
     expect(requests.every((r) => r.manager === "team-two")).toBe(true);
     expect(outboxEntry).not.toHaveBeenCalled();
   });

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxoffer/inboxoffertest"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -313,5 +314,86 @@ func TestInteractiveTurnReceiptIsScopedToSubmittingDevice(t *testing.T) {
 	h.Service.ServeHTTP(w, r)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"queued"`) {
 		t.Fatalf("owner receipt status %d: %s", w.Code, w.Body)
+	}
+}
+
+func TestInteractiveInboxRestingConversation(t *testing.T) {
+	for _, test := range inboxoffertest.QueuedChanges() {
+		t.Run(test.Name, func(t *testing.T) {
+			h, _, it := handoffHub(t)
+			st := useInteractiveLatencyStore(h)
+			to := SessionRef{MachineID: "server", SessionID: "resting"}
+			row := proto.Session{MachineID: to.MachineID, SessionID: to.SessionID, Assistant: true, Agent: "codex",
+				Cwd: "/example/.persona/assistant", State: proto.StateOffline, Status: proto.StatusOffline}
+			h.f.setSessions("server", row)
+			body := rawJSON(map[string]any{"text": "Check the dates", "client_id": handoffClient,
+				"version": inboxVersion(it), "session": to})
+			status, _ := inboxCall(t, h.Service, "POST", "/api/v1/inbox/"+it.ID+"/handoff/queue", string(body))
+			if status != http.StatusAccepted || len(sendOnces(h.f)) != 0 {
+				t.Fatalf("admission status %d, sends %d", status, len(sendOnces(h.f)))
+			}
+			if test.Change != nil {
+				test.Change(&row)
+				h.f.setSessions("server", row)
+			}
+			run := func() string {
+				t.Helper()
+				turn, err := st.ClaimAssistantTurn(t.Context())
+				if err != nil || turn == nil {
+					t.Fatalf("claim %v: %v", turn, err)
+				}
+				h.Service.runInteractiveTurn(t.Context(), st, *turn)
+				settled, err := st.AssistantTurn(t.Context(), turn.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return settled.State
+			}
+			state := run()
+			if test.Change != nil {
+				if n, _ := recordedHandoffCounts(h, it); state != "failed" || len(sendOnces(h.f)) != 0 || n != 0 {
+					t.Fatalf("invalid target: state %s, sends %d, records %d", state, len(sendOnces(h.f)), n)
+				}
+				return
+			}
+			if state != "recording" || run() != "done" {
+				t.Fatalf("handoff state %s", state)
+			}
+			sends := sendOnces(h.f)
+			if n, _ := recordedHandoffCounts(h, it); len(sends) != 1 || sends[0]["session_id"] != to.SessionID ||
+				sends[0]["client_msg_id"] != handoffClient || n != 1 {
+				t.Fatalf("sends %v, records %d", sends, n)
+			}
+		})
+	}
+}
+
+// Check the decorated row and the node row together, including marks cleared from
+// the usual fleet presentation. A missing device must fail before a write.
+func TestInteractiveInboxFleetRechecksConversation(t *testing.T) {
+	for _, test := range inboxoffertest.FleetChanges() {
+		t.Run(test.Name, func(t *testing.T) {
+			h, _, it := handoffHub(t)
+			d := newFleetDevs()
+			n := d.add("server", "Studio")
+			h.Service.devs = d
+			m, _ := h.Service.fleetMachine("server")
+			row := proto.Session{MachineID: m.ID, SessionID: "project", Cwd: m.assistantCwd(), Agent: "codex", Status: proto.StatusOffline}
+			if test.Change != nil {
+				test.Change(&row)
+			}
+			d.setSessions(m.ID, []proto.Session{row})
+			h.f.setSessions(m.ID, row)
+			n.away = test.Name == "disconnected"
+			in := queuedInboxHandoff{Item: it.ID, Text: "Review", Session: &SessionRef{MachineID: m.ID, SessionID: row.SessionID}}
+			_, err := h.Service.deliverQueuedInboxHandoff(t.Context(), in, handoffClient, "")
+			want := test.Name == "resting" || test.Name == "interrupted" || test.Name == "automatic retirement"
+			if (err == nil) != want {
+				t.Fatalf("send wanted %t, error %v", want, err)
+			}
+			if !want && len(sendOnces(h.f)) > 0 {
+				t.Fatal("blocked conversation received a message")
+			}
+		})
 	}
 }

@@ -102,14 +102,12 @@ func (s *Service) deliverQueuedInboxHandoff(ctx context.Context, in queuedInboxH
 	}
 	to := *in.Session
 	sess, ok := s.session(ctx, to.MachineID, to.SessionID)
-	cfg := s.settings(ctx)
-	archived, archiveKnown := s.archivedSet()
-	_, filed := archived[to.SessionID]
-	background := s.backgroundMatcher(ctx, to.MachineID)
-	if !ok || !s.isAssistantRow(sess) || sess.IsDeleted() || !archiveKnown || filed ||
-		to.SessionID == cfg.Main || to.SessionID == cfg.BackgroundSupervisor || background.matches(&sess) || spaceOf(sess) != "" ||
-		s.isGuest(ctx, to.MachineID, to.SessionID) || s.isInboxModelCall(ctx, to.MachineID, to.SessionID, sess.Origin) {
+	if !ok {
 		return interactiveTurnResult{}, badRequest(i18n.Err("http-status.not_found"))
+	}
+	sess, err = s.handoffView(ctx, s.settings(ctx)).Destination(ctx, to, sess, s.decoratedSession, s.isAssistantRow)
+	if err != nil {
+		return interactiveTurnResult{}, badRequest(err)
 	}
 	ctx = context.WithValue(ctx, appStartTimingKey{}, true)
 	err = s.sendHandoffTo(ctx, to, in.Text, id)

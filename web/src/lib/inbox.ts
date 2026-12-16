@@ -31,7 +31,7 @@ import type { MailAccount } from "./agent-settings";
 import type { ExternalRef } from "../features/external-sources/api";
 import type { CoreTaskPhase, TaskID, TaskTitle } from "./task-core-wire";
 import type { InboxStoredSources } from "./inbox-sources-wire";
-import type { InboxHandoffOffers, InboxItemOffers } from "./inbox-offers-wire";
+import type { InboxHandoffConversation, InboxHandoffOffers, InboxItemOffers } from "./inbox-offers-wire";
 
 // Not the Inbox's: re-exported from their own modules until their importers import them from there (#11538).
 export { withToken } from "./media-url";
@@ -208,6 +208,8 @@ export interface InboxItem extends InboxItemOffers {
   /** Only in GET /inbox/{id}, for the user's own devices: the one-tap hand-off asks in this page's language and the
    *  Agents it can go to now (#19151); absent from an older hub. */
   handoff?: InboxHandoffOffers;
+  /** Explanations on the owner's full picker read only. Never destinations. */
+  handoff_unavailable?: (Omit<InboxHandoffConversation, "active_at"> & { reason: "archived" | "stopped" | "read_only" })[];
   agent?: InboxAgent;
   /** Deterministic PR/Issue auto-forward status and linked to-do metadata (#12492). */
   todo_forward?: InboxTodoForward;
