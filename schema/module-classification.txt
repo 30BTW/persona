@@ -358,6 +358,7 @@ go server/internal/assistant/notifylog core
 go server/internal/assistant/onboardpreset core
 go server/internal/assistant/organization core
 go server/internal/assistant/onboarding core
+go server/internal/assistant/organization core
 go server/internal/assistant/outboundonce core
 go server/internal/assistant/outboundreceipt core
 go server/internal/assistant/overviewdigest core
@@ -396,6 +397,8 @@ go server/internal/assistant/ports core
 go server/internal/assistant/prefscope core
 go server/internal/assistant/prfacts core
 go server/internal/assistant/privacy core
+go server/internal/assistant/matter/contract core
+go server/internal/assistant/matter/gate core
 go server/internal/assistant/matter/truth core
 go server/internal/assistant/promisecheck core
 go server/internal/assistant/promisecheck/promisecheckadapt core
@@ -639,6 +642,7 @@ go server/internal/extwire core
 go server/internal/githubwire core
 go server/internal/guestworkspace core
 go server/internal/imessagewire core
+go server/internal/guestworkspace core
 go server/internal/healthhost core
 go server/internal/herdr core
 go server/internal/herdrcore core

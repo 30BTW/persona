@@ -115,7 +115,7 @@ Review tasks. Use evidence.wake_on for replies. Rules: persona-work references/t
     },
     "until": {
       "type": "string",
-      "description": "duration/RFC3339"
+      "description": "Up to 14 days. For a later date use waiting_on=date and evidence.target with the owner decision ID matching the RFC3339 date."
     },
     "recheck_url_if_approval_required": {
       "type": "string",

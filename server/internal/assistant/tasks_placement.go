@@ -640,7 +640,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	slim := t.Role != roleLeader && s.promptWorkerSlimOn(ctx)
 	current, ok := s.todoNow(t.TodoID)
-	investigation := t.MultiIssueReport || ok && current.Supervision != nil && current.Supervision.Investigation != nil
+	investigation := t.Readonly || t.MultiIssueReport || ok && current.Supervision != nil && current.Supervision.Investigation != nil
 	var rules []string
 	if investigation && !slim {
 		rules = append(rules, prompts.RenderTaskInvestigation())
