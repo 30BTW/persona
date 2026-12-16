@@ -625,7 +625,12 @@ func TestDistBudget(t *testing.T) {
 	// Distinguishing aborted SQLite chain reads and non-ENOENT DB open failures from genuine session absence on
 	// uncached OpenCode cold reads (`integrations/opencode/lib/companion.js`, #33315) adds 296 B packed
 	// (500,267 B -> 500,563 B, exact measured size).
-	const budget = 500_563
+	// Persisting Antigravity stale-working step marks and crashed-turn owner PIDs, marking lagging non-idle native
+	// summaries when a turn settles, and recovering abandoned quiet native-working rows across companion restarts
+	// while keeping live owner/child turns protected (`integrations/antigravity/src/work-progress.ts`,
+	// `integrations/antigravity/lib/{work-progress,runtime}.js`) add 1,039 B packed over origin/main
+	// (500,563 B -> 501,602 B, exact measured size).
+	const budget = 501_602
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
