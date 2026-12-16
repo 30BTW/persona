@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
 import { createDesktopRuntime } from '../lib/desktop.js'
 import { completedReply, readTranscript, rememberObservedWake, stepsToItems, transcriptStatus } from '../lib/map.js'
+import { completionDue, createTurnCompletions, scanLiveWakes, turnCompletionEvidence } from '../lib/turn-lifecycle.js'
+import { createWorkProgress } from '../lib/work-progress.js'
 
 const AT0 = '2026-11-24T08:00:00Z'
 const AT1 = '2026-11-24T08:00:01Z'
@@ -103,8 +105,142 @@ test('stepsToItems handles CORTEX_STEP_STATUS_DONE plan updates, CORTEX_STEP_STA
   // rememberObservedWake must not write a wake receipt when a CORTEX_STEP_TYPE_SYSTEM_MESSAGE already bridges the wake.
   const brainDir = mkdtempSync(join(tmpdir(), 'agy-cortex-wake-'))
   t.after(() => rmSync(brainDir, { recursive: true, force: true }))
-  rememberObservedWake(brainDir, steps, 4)
-  assert.equal(existsSync(join(brainDir, '.persona-wakes.txt')), false, 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE already accounts for wake')
+  rememberObservedWake(brainDir, steps, 5)
+  assert.equal(existsSync(join(brainDir, '.persona-observed-wakes')), false, 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE already accounts for wake')
+
+  // Positive control: without the bridging system message, rememberObservedWake writes .persona-observed-wakes.
+  const controlDir = mkdtempSync(join(tmpdir(), 'agy-cortex-wake-control-'))
+  t.after(() => rmSync(controlDir, { recursive: true, force: true }))
+  rememberObservedWake(controlDir, [...steps.slice(0, 5), steps[6]], 5)
+  assert.equal(existsSync(join(controlDir, '.persona-observed-wakes')), true, 'positive control must write .persona-observed-wakes without system message')
+})
+
+test('work-progress foreground recognizes default_api:swarm_wait and CORTEX_STEP_STATUS_RUNNING/PENDING GENERIC steps', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-cortex-swarm-wait-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const swarmDir = join(dir, 'brain', PARENT, '.system_generated', 'swarm')
+  mkdirSync(swarmDir, { recursive: true })
+  writeFileSync(join(swarmDir, 'members.json'), JSON.stringify({
+    title: 'swarm',
+    members: {
+      lead: { conversation_id: PARENT, role: 'coordinator' },
+      worker: { conversation_id: CHILD, role: 'worker', killed: false },
+    },
+  }))
+  const childLogs = join(dir, 'brain', CHILD, '.system_generated', 'logs')
+  mkdirSync(childLogs, { recursive: true })
+  writeFileSync(join(childLogs, 'transcript.jsonl'), '{}\n')
+
+  const wp = createWorkProgress(dir, (s) => s?.status === 'CASCADE_RUN_STATUS_RUNNING', {
+    grace: 5_000, quiet: 10_000, probe: 5_000, limit: 10_000, epoch: Date.now() - 20_000,
+  }, () => {})
+  const worker = { proc: {}, startedAt: Date.now() - 10_000, loadedSessions: new Map(), isSessionLoaded: () => true }
+  const states = () => new Map([[CHILD, { status: 'CASCADE_RUN_STATUS_RUNNING' }]])
+  const tasks = () => ({ runningAll: [] })
+
+  for (const status of ['CORTEX_STEP_STATUS_RUNNING', 'CORTEX_STEP_STATUS_PENDING']) {
+    const exported = {
+      history: 'h1',
+      branch: 'b1',
+      steps: [
+        { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'CORTEX_STEP_STATUS_DONE', created_at: AT0, content: 'go' },
+        { step_index: 1, type: 'PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', created_at: AT0, tool_calls: [{ name: 'default_api:swarm_wait', args: {} }] },
+        { step_index: 2, type: 'GENERIC', status, created_at: AT1, content: 'waiting' },
+      ],
+    }
+    const turn = {
+      baseMaxIndex: -1,
+      exportedBaseMax: -1,
+      exportBranch: 'b1',
+      inputCount: 1,
+      foregroundAt: 0,
+      wakeCheckedMax: -1,
+      streamingText: '',
+      activeThoughtStep: null,
+      pendingThought: '',
+      liveSteps: [],
+      wakeScan: { exportedInputs: 1 },
+    }
+    const decision = wp.foreground(worker, PARENT, turn, exported, 10_000, states, tasks)
+    assert.deepEqual(decision, { kind: 'background' }, `default_api:swarm_wait + ${status} should yield background`)
+  }
+})
+
+test('turn-lifecycle handles CORTEX_STEP_TYPE_SYSTEM_MESSAGE wakes and CORTEX_STEP_STATUS_* tool/done statuses', () => {
+  // 1) liveWakes recognizes CORTEX_STEP_TYPE_SYSTEM_MESSAGE after a completed reply.
+  const wakeSteps = [
+    { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'CORTEX_STEP_STATUS_DONE', created_at: AT0, content: 'start' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', created_at: AT0, content: 'Waiting on background job.' },
+    { step_index: 2, type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', source: 'SYSTEM', status: 'CORTEX_STEP_STATUS_DONE', created_at: AT1, content: systemNotice('system', 'done') },
+    { step_index: 3, type: 'PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', created_at: AT2, content: 'Resumed reply.' },
+  ]
+  const wakeTurn = {
+    exportedBaseMax: -1,
+    wakeCheckedMax: -1,
+    inputCount: 1,
+    exportBaseInputs: 0,
+    priorPending: [],
+  }
+  const wakes = scanLiveWakes(wakeTurn, wakeSteps, true)
+  assert.equal(wakes.length, 1, 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE must be detected as a live wake')
+  assert.equal(wakes[0].idx, 2)
+  assert.equal(wakes[0].hasWork, true)
+
+  // 2) completionDue must not settle while a live tool step is CORTEX_STEP_STATUS_RUNNING.
+  assert.equal(
+    completionDue({
+      foregroundAt: 0,
+      streamingText: 'Working...',
+      activeThoughtStep: null,
+      pendingThought: '',
+      liveSteps: [{ step_index: 1, type: 'PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_RUNNING', tool_calls: [{ name: 'run_command' }] }],
+    }, 10_000, 5_000, 10_000),
+    false,
+    'CORTEX_STEP_STATUS_RUNNING tool call must block premature completionDue',
+  )
+
+  // 3) turnCompletionEvidence and settlement store accept CORTEX_STEP_STATUS_DONE GENERIC steps.
+  const genStep = { step_index: 2, type: 'GENERIC', status: 'CORTEX_STEP_STATUS_DONE', created_at: AT1, content: 'tool done' }
+  const ev = turnCompletionEvidence('h1', genStep)
+  assert.ok(ev?.idle, 'turnCompletionEvidence should emit idle hash for GENERIC with CORTEX_STEP_STATUS_DONE')
+
+  const written = new Map()
+  const store = createTurnCompletions({
+    read: (id) => written.get(id) ?? '',
+    write: (id, value) => written.set(id, value),
+  })
+  const base = { history: 'h0', branch: 'b1', steps: [] }
+  const exported = {
+    history: 'h1',
+    branch: 'b1',
+    steps: [
+      { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'CORTEX_STEP_STATUS_DONE', created_at: AT0, content: 'run tool' },
+      { step_index: 1, type: 'PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', created_at: AT0, tool_calls: [{ name: 'run_command' }] },
+      genStep,
+    ],
+  }
+  store.rememberSettledTurn(PARENT, {
+    base,
+    exportBranch: 'b1',
+    exportedBaseMax: -1,
+    inputCount: 1,
+    foregroundAt: 0,
+    streamingText: '',
+    activeThoughtStep: null,
+    pendingThought: '',
+    liveSteps: [genStep],
+    toolActivity: true,
+    liveToolsById: new Map([['t1', {}]]),
+  }, exported)
+  assert.equal(store.matchesSettledTurn(PARENT, exported), 'idle')
+  assert.equal(store.matchesSettledMeta(PARENT, {
+    history: 'h1',
+    branch: 'b1',
+    lastRelevant: genStep,
+    explicitInputCount: 1,
+    genericAfterBase: () => 1,
+  }), 'idle')
+  assert.ok(written.get(PARENT)?.startsWith('idle:'), 'settlement marker should persist idle hash for CORTEX_STEP_STATUS_DONE GENERIC')
 })
 
 test('desktop runtime status reports done for CORTEX_STEP_STATUS_DONE and idle for errored DONE planner reply', async (t) => {

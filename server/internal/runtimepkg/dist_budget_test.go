@@ -675,7 +675,10 @@ func TestDistBudget(t *testing.T) {
 	// Handling `CORTEX_STEP_STATUS_*` and `CORTEX_STEP_TYPE_SYSTEM_MESSAGE` in
 	// `integrations/antigravity/lib/{map,desktop}.js` (#33890) adds 49 B packed
 	// (516,844 B -> 516,893 B, exact measured size).
-	const budget = 516_893
+	// Recognizing `default_api:swarm_wait`, `CORTEX_STEP_STATUS_*`, and `CORTEX_STEP_TYPE_SYSTEM_MESSAGE`
+	// in `integrations/antigravity/src/{work-progress,turn-lifecycle}.ts` (#33898) adds 77 B packed
+	// (516,893 B -> 516,970 B, exact measured size).
+	const budget = 516_970
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
