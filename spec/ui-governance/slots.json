@@ -208,7 +208,8 @@
       "surface": "row-actions",
       "adapter": "react",
       "binding": {
-        "web/src/views/SidebarRows.tsx": {"bindings": ["AgentRow", "PersonaRow", "NavRow"]},
+        "web/src/views/SidebarRows.tsx": {"bindings": ["AgentRow", "PersonaRow", "NavRow", "link"]},
+        "web/src/views/assistant/AllChatsPopover.tsx": {"bindings": ["AllChatsPopover"]},
         "web/src/views/SidebarTree.tsx": {"bindings": ["ConversationAgentRow", "RepoWorktreeRows", "TreeTodoRows"]},
         "web/src/views/SidebarSpaces.tsx": {"bindings": ["SidebarSpaceItem"]},
         "web/src/views/SidebarRowHoverCard.tsx": {"builders": ["items"]},

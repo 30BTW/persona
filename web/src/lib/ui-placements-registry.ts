@@ -478,6 +478,8 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "web/src/views/SidebarDerived.tsx",
         "web/src/views/SidebarDisplayControls.tsx",
         "web/src/views/SidebarRail.tsx",
+        "web/src/views/SidebarRows.tsx",
+        "web/src/views/assistant/AllChatsPopover.tsx",
       ],
     },
     items(
