@@ -305,8 +305,17 @@ func (h *Hub) newPairCodeAt(ctx context.Context, machine, primary string) (*pair
 			return nil, errors.New("public.link_advertise has no valid HTTPS endpoints")
 		}
 		p.URL, p.TLSPort = endpoints[0].URL, endpoints[0].Port
-		for _, e := range endpoints[1:min(len(endpoints), 3)] {
-			p.Alt = append(p.Alt, e.URL)
+		hasLAN := endpoints[0].Kind == "lan"
+		for _, e := range endpoints[1:] {
+			if len(p.Alt) < 2 {
+				p.Alt = append(p.Alt, e.URL)
+				hasLAN = hasLAN || e.Kind == "lan"
+				continue
+			}
+			if !hasLAN && e.Kind == "lan" {
+				p.Alt = append(p.Alt, e.URL)
+				break
+			}
 		}
 	default:
 		p.Alt = append(p.Alt, h.pairCandidates()...)
