@@ -3,6 +3,7 @@ package shellread
 import (
 	"net/url"
 	"strings"
+	"time"
 )
 
 func ghShortValueFlags(cmd, sub string) string {
@@ -271,7 +272,7 @@ func apiRead(args []string) bool {
 				return false
 			}
 			continue
-		case "-X", "--method", "--jq", "-q", "--preview", "-p":
+		case "-X", "--method", "--jq", "-q", "--preview", "-p", "--cache":
 		default:
 			return false
 		}
@@ -287,7 +288,12 @@ func apiRead(args []string) bool {
 		}
 		switch key {
 		case "-X", "--method":
-			if v != "GET" && v != "HEAD" {
+			if !strings.EqualFold(v, "GET") && !strings.EqualFold(v, "HEAD") {
+				return false
+			}
+		case "--cache":
+			d, err := time.ParseDuration(v)
+			if err != nil || d < 0 {
 				return false
 			}
 		case "--jq", "-q":

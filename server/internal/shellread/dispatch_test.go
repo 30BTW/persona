@@ -1100,3 +1100,117 @@ func TestStreamFilterAndFdJqSedGrepRgFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerComposeKubeAndGHApiReadOnlyFalsePositives(t *testing.T) {
+	allowedDocker := []string{
+		`docker ps --format "table {{.ID}}\t{{.Names}}\t{{.Status}}"`,
+		`docker ps --format 'table {{.ID}}\t{{.Names}}'`,
+		`docker ps --format json`,
+		`docker ps --format table`,
+		`docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}"`,
+		`docker images --format json`,
+		`docker network ls --format json`,
+		`docker volume ls --format "table {{.Name}}\t{{.Driver}}"`,
+		`docker stats --no-stream --format json`,
+		`docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}"`,
+		`docker version --format json`,
+		`docker compose ps web`,
+		`docker compose ps -q web api`,
+		`docker compose ps --no-trunc --orphans=false --filter status=running web`,
+		`docker compose ps --format json`,
+		`docker compose ps --format "table {{.Name}}\t{{.Status}}"`,
+		`docker compose logs --tail 50 web`,
+		`docker compose logs --tail=all -t --no-color --no-log-prefix --since 10m --until 5m web api`,
+		`docker compose logs -n20`,
+	}
+	for _, line := range allowedDocker {
+		w, ok := SplitStatic(line)
+		if !ok {
+			t.Fatalf("SplitStatic(%q) = false", line)
+		}
+		if !ContainerQuery(w[0]) {
+			t.Errorf("ContainerQuery(%q) = false, want true", line)
+		}
+	}
+
+	refusedDocker := []string{
+		`docker inspect --format json app`,
+		`docker inspect --format table app`,
+		`docker inspect --format "table {{.Name}}" app`,
+		`docker ps --format "table {{.Config.Env}}"`,
+		`docker ps --format "table {{.Mounts}}"`,
+		`docker compose ps --format "{{json .}}"`,
+		`docker compose ps --format "{{.Name}}" --format "{{.Status}}"`,
+		`docker compose ps --format "{{.Config.Env}}"`,
+		`docker compose ps -f compose.yml`,
+		`docker compose ps ../bad`,
+		`docker compose logs -f web`,
+		`docker compose logs --follow web`,
+		`docker compose logs --tail bad web`,
+		`docker compose logs --since bad web`,
+		`docker compose logs ../bad`,
+	}
+	for _, line := range refusedDocker {
+		w, ok := SplitStatic(line)
+		if !ok {
+			t.Fatalf("SplitStatic(%q) = false", line)
+		}
+		if ContainerQuery(w[0]) {
+			t.Errorf("ContainerQuery(%q) = true, want false", line)
+		}
+	}
+
+	allowedKube := [][]string{
+		{"kubectl", "get", "pods", "-L", "app,tier"},
+		{"kubectl", "get", "nodes", "--label-columns=topology.kubernetes.io/zone"},
+		{"kubectl", "explain", "deployment.spec", "--api-version=apps/v1"},
+		{"kubectl", "explain", "pods", "--api-version", "v1"},
+		{"kubectl", "top", "pods", "--containers", "--sum"},
+		{"kubectl", "top", "pods", "--sum=true"},
+	}
+	for _, w := range allowedKube {
+		if !KubeQuery(w) {
+			t.Errorf("KubeQuery(%q) = false, want true", w)
+		}
+	}
+
+	refusedKube := [][]string{
+		{"kubectl", "logs", "pod-1", "-L", "app"},
+		{"kubectl", "get", "pods", "-L", ""},
+		{"kubectl", "get", "pods", "-L", "app,secret"},
+		{"kubectl", "get", "pods", "--api-version=v1"},
+		{"kubectl", "explain", "pods", "--api-version=bad/v1/extra"},
+		{"kubectl", "get", "pods", "--sum"},
+		{"kubectl", "top", "pods", "--sum=maybe"},
+	}
+	for _, w := range refusedKube {
+		if KubeQuery(w) {
+			t.Errorf("KubeQuery(%q) = true, want false", w)
+		}
+	}
+
+	allowedGH := [][]string{
+		{"api", "-X", "get", "repos/nwverse/persona"},
+		{"api", "--method=head", "repos/nwverse/persona"},
+		{"api", "--cache", "5m", "repos/nwverse/persona"},
+		{"api", "--cache=1h", "--jq", ".name", "repos/nwverse/persona"},
+	}
+	for _, args := range allowedGH {
+		if !GitHubQuery(args) {
+			t.Errorf("GitHubQuery(%q) = false, want true", args)
+		}
+	}
+
+	refusedGH := [][]string{
+		{"api", "-X", "post", "repos/nwverse/persona"},
+		{"api", "--method=delete", "repos/nwverse/persona"},
+		{"api", "--cache", "bad", "repos/nwverse/persona"},
+		{"api", "--cache=-5m", "repos/nwverse/persona"},
+		{"api", "--cache", "repos/nwverse/persona"},
+	}
+	for _, args := range refusedGH {
+		if GitHubQuery(args) {
+			t.Errorf("GitHubQuery(%q) = true, want false", args)
+		}
+	}
+}

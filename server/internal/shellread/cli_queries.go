@@ -592,9 +592,12 @@ func dockerFilter(v string) bool {
 	return ok && BareName(k) && val != ""
 }
 
-var dockerProjection = lazyre.New("^[{][{][.][A-Za-z0-9_.]+[}][}]([\\t :|-]+[{][{][.][A-Za-z0-9_.]+[}][}])*$")
+var dockerProjection = lazyre.New("^(?:table )?[{][{][.][A-Za-z0-9_.]+[}][}]((?:[\\t :|-]|\\\\t)+[{][{][.][A-Za-z0-9_.]+[}][}])*$")
 
 func validDockerProjection(v string) bool {
+	if v == "json" || v == "table" {
+		return true
+	}
 	lower := strings.ToLower(v)
 	return dockerProjection.MatchString(v) && !strings.Contains(lower, "env") && !strings.Contains(lower, "config") && !strings.Contains(lower, "mounts")
 }
@@ -652,23 +655,86 @@ func ContainerQuery(w []string) bool {
 		}
 		return true
 	case "compose":
-		if len(w) < 3 || w[2] != "ps" {
+		if len(w) < 3 {
 			return false
 		}
-		for i := 3; i < len(w); i++ {
-			switch w[i] {
-			case "-a", "--all", "-q", "--quiet", "-aq", "-qa", "--services":
-				continue
+		switch w[2] {
+		case "ps":
+			formatted := false
+			for i := 3; i < len(w); i++ {
+				switch w[i] {
+				case "-a", "--all", "-q", "--quiet", "-aq", "-qa", "--services", "--no-trunc",
+					"--orphans", "--orphans=true", "--orphans=false":
+					continue
+				}
+				if !strings.HasPrefix(w[i], "-") {
+					if !BareName(w[i]) {
+						return false
+					}
+					continue
+				}
+				k, v, ok := optionValue(w, &i)
+				if !ok {
+					return false
+				}
+				switch k {
+				case "--status":
+					if !validDockerComposeStatus(v) {
+						return false
+					}
+				case "--filter":
+					if !dockerFilter(v) {
+						return false
+					}
+				case "--format":
+					if formatted || !validDockerProjection(v) {
+						return false
+					}
+					formatted = true
+				default:
+					return false
+				}
 			}
-			if !strings.HasPrefix(w[i], "-") {
-				return false
+			return true
+		case "logs":
+			for i := 3; i < len(w); i++ {
+				switch w[i] {
+				case "-t", "--timestamps", "--no-color", "--no-log-prefix":
+					continue
+				}
+				if !strings.HasPrefix(w[i], "-") {
+					if !BareName(w[i]) {
+						return false
+					}
+					continue
+				}
+				if v, ok := strings.CutPrefix(w[i], "-n"); ok && v != "" && !strings.HasPrefix(v, "=") {
+					if !digits(v) && v != "all" {
+						return false
+					}
+					continue
+				}
+				k, v, ok := optionValue(w, &i)
+				if !ok {
+					return false
+				}
+				switch k {
+				case "--tail", "-n":
+					if !digits(v) && v != "all" {
+						return false
+					}
+				case "--since", "--until":
+					if !safeSince(v) {
+						return false
+					}
+				default:
+					return false
+				}
 			}
-			k, v, ok := optionValue(w, &i)
-			if !ok || k != "--status" || !validDockerComposeStatus(v) {
-				return false
-			}
+			return true
+		default:
+			return false
 		}
-		return true
 	case "ps", "images", "logs", "inspect", "version", "info", "stats":
 	default:
 		return false
@@ -781,10 +847,26 @@ func ContainerQuery(w []string) bool {
 	return true
 }
 
-var kubeSortPathRe = lazyre.New(`^\.[A-Za-z0-9_.\[\]-]+$`)
+var (
+	kubeSortPathRe   = lazyre.New(`^\.[A-Za-z0-9_.\[\]-]+$`)
+	kubeLabelKeyRe   = lazyre.New(`^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,251}[A-Za-z0-9])?(?:/[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?)?$`)
+	kubeAPIVersionRe = lazyre.New(`^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?:/[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)?$`)
+)
 
 func isKubeBoolFlag(arg, flag string) bool {
 	return arg == flag || arg == flag+"=true" || arg == flag+"=false"
+}
+
+func validKubeLabelColumns(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, part := range strings.Split(v, ",") {
+		if !kubeLabelKeyRe.MatchString(part) {
+			return false
+		}
+	}
+	return true
 }
 
 func validKubeVerbs(v string) bool {
@@ -863,6 +945,7 @@ func KubeQuery(w []string) bool {
 			sub == "get" && isKubeBoolFlag(w[i], "--show-kind") ||
 			sub == "explain" && isKubeBoolFlag(w[i], "--recursive") ||
 			sub == "version" && isKubeBoolFlag(w[i], "--short") ||
+			sub == "top" && isKubeBoolFlag(w[i], "--sum") ||
 			sub == "api-resources" && (isKubeBoolFlag(w[i], "--namespaced") || w[i] == "--api-group=") {
 			continue
 		}
@@ -893,6 +976,14 @@ func KubeQuery(w []string) bool {
 			}
 		case "--api-group":
 			if sub != "api-resources" || !BareName(v) {
+				return false
+			}
+		case "-L", "--label-columns":
+			if sub != "get" || !validKubeLabelColumns(v) {
+				return false
+			}
+		case "--api-version":
+			if sub != "explain" || !kubeAPIVersionRe.MatchString(v) {
 				return false
 			}
 		case "--since":
