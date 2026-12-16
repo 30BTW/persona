@@ -609,7 +609,7 @@ func TestAfterSeqCompleteReadClearsCommittedWatermark(t *testing.T) {
 	var c Cache
 	k := keyOf("m", "s")
 	s := Session{listed: true, rev: 1}
-	committed := 9
+	committed := 2
 	first := latestPage("h", false, userItem(1, "q"), assistantItem(2, "a"))
 	first.committedToSeq = &committed
 	c.Store(k, s, Query{turns: 2}, first)
@@ -624,13 +624,13 @@ func TestAfterSeqCompleteReadClearsCommittedWatermark(t *testing.T) {
 	// The absorb branch clears it too, while a capped partial response keeps the previous watermark.
 	var c2 Cache
 	k2 := keyOf("m", "s2")
-	committed2 := 11
+	committed2 := 4
 	second := Page{items: []proto.Item{userItem(5, "q5"), assistantItem(6, "a6")}, hasMore: true, span: Span{history: "h", toSeq: ptr(6)}, committedToSeq: &committed2}
 	c2.Store(k2, s, Query{turns: 2}, second)
 	c2.Store(k2, s, Query{after: true, afterSeq: 0}, Page{
 		items: []proto.Item{userItem(1, "q1"), assistantItem(2, "a2")}, moreAfter: true, span: Span{history: "h", fromSeq: ptr(0), toSeq: ptr(8)},
 	})
-	if e := c2.entries[k2]; e == nil || e.committedToSeq == nil || *e.committedToSeq != 11 {
+	if e := c2.entries[k2]; e == nil || e.committedToSeq == nil || *e.committedToSeq != 4 {
 		t.Fatalf("capped after_seq cleared watermark: %+v", e)
 	}
 	c2.Store(k2, s, Query{after: true, afterSeq: 0}, Page{
@@ -824,6 +824,167 @@ func TestAfterSeqWatermarkRereadCursorsMissToAuthoritativeStore(t *testing.T) {
 		if strings.HasPrefix(it.ID, "proj") {
 			t.Fatalf("continued authoritative reread kept superseded projection %s", it.ID)
 		}
+	}
+}
+
+func TestShortFinalContinuationKeepsRereadGuard(t *testing.T) {
+	var c Cache
+	k := keyOf("m", "s")
+	s := Session{listed: true, rev: 1}
+	projected := func(seq int) proto.Item {
+		return proto.Item{ID: fmt.Sprintf("proj%d#0", seq), Seq: seq, Role: "assistant", Kind: proto.KindText, Text: fmt.Sprintf("optimistic %d", seq)}
+	}
+	persisted := func(seq int) proto.Item {
+		return proto.Item{ID: fmt.Sprintf("persisted%d#0", seq), Seq: seq, Role: "assistant", Kind: proto.KindText, Text: fmt.Sprintf("persisted %d", seq)}
+	}
+	items := []proto.Item{userItem(1, "q1"), assistantItem(2, "a1"), userItem(3, "q2"), projected(4), projected(5), projected(6), projected(7)}
+	page := latestPage("h", false, items...)
+	page.committedToSeq = ptr(3)
+	c.Store(k, s, Query{turns: 2}, page)
+	c.Store(k, s, Query{after: true, afterSeq: 0}, Page{
+		items:     []proto.Item{userItem(1, "q1"), assistantItem(2, "a1"), userItem(3, "q2"), persisted(4), persisted(5)},
+		moreAfter: true, span: Span{history: "h", fromSeq: ptr(0), toSeq: ptr(5)},
+	})
+	// A final continuation that stops below the cached tip must keep the guard and continuation cursor intact.
+	c.Store(k, s, Query{after: true, afterSeq: 5}, Page{
+		items: []proto.Item{persisted(6)}, span: Span{history: "h", fromSeq: ptr(5), toSeq: ptr(6)},
+	})
+	e := c.entries[k]
+	if e == nil || e.committedToSeq == nil || *e.committedToSeq != 3 || e.rereadThrough == nil || *e.rereadThrough != 5 || e.coveredTo != 7 {
+		t.Fatalf("short final continuation changed reread state: %+v", e)
+	}
+	if _, ok := c.Lookup(k, s, Query{after: true, afterSeq: 5}); ok {
+		t.Fatal("short final continuation let after_seq=5 hit the cache")
+	}
+	if _, ok := c.Stale(k, s, Query{after: true, afterSeq: 5}); ok {
+		t.Fatal("short final continuation let stale after_seq=5 hit the cache")
+	}
+	// A full continuation still settles the reread and clears both the watermark and the guard.
+	c.Store(k, s, Query{after: true, afterSeq: 5}, Page{
+		items: []proto.Item{persisted(6), persisted(7)}, span: Span{history: "h", fromSeq: ptr(5), toSeq: ptr(7)},
+	})
+	e = c.entries[k]
+	if e == nil || e.committedToSeq != nil || e.rereadThrough != nil || len(e.items) != 7 {
+		t.Fatalf("full continuation state = %+v", e)
+	}
+	for _, it := range e.items {
+		if strings.HasPrefix(it.ID, "proj") {
+			t.Fatalf("full continuation kept superseded projection %s", it.ID)
+		}
+	}
+}
+
+func TestNonOverlapCappedRereadTracksContinuation(t *testing.T) {
+	var c Cache
+	k := keyOf("m", "s")
+	s := Session{listed: true, rev: 1}
+	proj := func(seq int) proto.Item {
+		return proto.Item{ID: fmt.Sprintf("proj%d#0", seq), Seq: seq, Role: "assistant", Kind: proto.KindText, Text: fmt.Sprintf("optimistic %d", seq)}
+	}
+	persisted := func(seq int) proto.Item {
+		return proto.Item{ID: fmt.Sprintf("persisted%d#0", seq), Seq: seq, Role: "assistant", Kind: proto.KindText, Text: fmt.Sprintf("persisted %d", seq)}
+	}
+	page := latestPage("h", true, userItem(5, "q5"), proj(6), proj(7), proj(8))
+	page.committedToSeq = ptr(3)
+	c.Store(k, s, Query{turns: 2}, page)
+	// A capped reread page ending before the cached window must still record the continuation cursor.
+	c.Store(k, s, Query{after: true, afterSeq: 0}, Page{
+		items:     []proto.Item{userItem(1, "q1"), assistantItem(2, "a1"), persisted(3), persisted(4)},
+		moreAfter: true, span: Span{history: "h", fromSeq: ptr(0), toSeq: ptr(4)},
+	})
+	e := c.entries[k]
+	if e == nil || e.rereadThrough == nil || *e.rereadThrough != 4 || e.committedToSeq == nil || *e.committedToSeq != 3 {
+		t.Fatalf("non-overlap capped reread state = %+v", e)
+	}
+	if _, ok := c.Lookup(k, s, Query{after: true, afterSeq: 4}); ok {
+		t.Fatal("non-overlap continuation cursor hit the cache")
+	}
+	// The continuation that reaches the cached tip prunes the old projections and settles the watermark.
+	c.Store(k, s, Query{after: true, afterSeq: 4}, Page{
+		items: []proto.Item{persisted(5), persisted(6), persisted(7), persisted(8)},
+		span:  Span{history: "h", fromSeq: ptr(4), toSeq: ptr(8)},
+	})
+	e = c.entries[k]
+	if e == nil || e.committedToSeq != nil || e.rereadThrough != nil || e.coveredTo != 8 {
+		t.Fatalf("non-overlap settled state = %+v", e)
+	}
+	seen := map[int]string{}
+	for _, it := range e.items {
+		if strings.HasPrefix(it.ID, "proj") {
+			t.Fatalf("non-overlap continuation kept superseded projection %s", it.ID)
+		}
+		if old, dup := seen[it.Seq]; dup && old != it.ID {
+			t.Fatalf("duplicate copies at seq %d: %s and %s", it.Seq, old, it.ID)
+		}
+		seen[it.Seq] = it.ID
+	}
+}
+
+func TestCappedCommittedWatermarkDoesNotRaiseRereadFloorEarly(t *testing.T) {
+	var c Cache
+	k := keyOf("m", "s")
+	s := Session{listed: true, rev: 1}
+	proj := func(seq int) proto.Item {
+		return proto.Item{ID: fmt.Sprintf("proj%d#0", seq), Seq: seq, Role: "assistant", Kind: proto.KindText, Text: fmt.Sprintf("optimistic %d", seq)}
+	}
+	persisted := func(seq int) proto.Item {
+		return proto.Item{ID: fmt.Sprintf("persisted%d#0", seq), Seq: seq, Role: "assistant", Kind: proto.KindText, Text: fmt.Sprintf("persisted %d", seq)}
+	}
+	items := []proto.Item{userItem(1, "q1"), assistantItem(2, "a1"), userItem(3, "q2"), proj(4), proj(5), proj(6), proj(7), proj(8), proj(9), proj(10)}
+	page := latestPage("h", false, items...)
+	page.committedToSeq = ptr(3)
+	c.Store(k, s, Query{turns: 2}, page)
+
+	// The capped page reports a newer committed watermark (8) above this page's to_seq (5).
+	c.Store(k, s, Query{after: true, afterSeq: 0}, Page{
+		items:     []proto.Item{userItem(1, "q1"), assistantItem(2, "a1"), userItem(3, "q2"), persisted(4), persisted(5)},
+		moreAfter: true, committedToSeq: ptr(8), span: Span{history: "h", fromSeq: ptr(0), toSeq: ptr(5)},
+	})
+	e := c.entries[k]
+	if e == nil || e.committedToSeq == nil || *e.committedToSeq != 8 || e.rereadThrough == nil || *e.rereadThrough != 5 || e.rereadFloor != 3 {
+		t.Fatalf("raised-watermark capped reread state = %+v", e)
+	}
+	for _, it := range e.items {
+		if it.ID == "proj4#0" || it.ID == "proj5#0" {
+			t.Fatalf("first capped page kept superseded projection %s", it.ID)
+		}
+	}
+
+	// The continuation has not covered the raised watermark yet: it must still prune (5,7] and keep the
+	// original reread floor rather than jumping to 8.
+	c.Store(k, s, Query{after: true, afterSeq: 5}, Page{
+		items:     []proto.Item{persisted(6), persisted(7)},
+		moreAfter: true, span: Span{history: "h", fromSeq: ptr(5), toSeq: ptr(7)},
+	})
+	e = c.entries[k]
+	if e == nil || e.committedToSeq == nil || *e.committedToSeq != 8 || e.rereadThrough == nil || *e.rereadThrough != 7 || e.rereadFloor != 3 {
+		t.Fatalf("continuation state before watermark coverage = %+v", e)
+	}
+	for _, it := range e.items {
+		if it.ID == "proj6#0" || it.ID == "proj7#0" {
+			t.Fatalf("continuation before watermark coverage kept superseded projection %s", it.ID)
+		}
+	}
+
+	// Once the continuation covers the old cached tip and the raised watermark, the watermark settles and all
+	// superseded projected rows are gone.
+	c.Store(k, s, Query{after: true, afterSeq: 7}, Page{
+		items: []proto.Item{persisted(8), persisted(9), persisted(10)},
+		span:  Span{history: "h", fromSeq: ptr(7), toSeq: ptr(10)},
+	})
+	e = c.entries[k]
+	if e == nil || e.committedToSeq != nil || e.rereadThrough != nil || len(e.items) != 10 {
+		t.Fatalf("raised-watermark settled state = %+v", e)
+	}
+	seen := map[int]string{}
+	for _, it := range e.items {
+		if strings.HasPrefix(it.ID, "proj") {
+			t.Fatalf("settled raised-watermark reread kept superseded projection %s", it.ID)
+		}
+		if old, dup := seen[it.Seq]; dup && old != it.ID {
+			t.Fatalf("duplicate copies at seq %d: %s and %s", it.Seq, old, it.ID)
+		}
+		seen[it.Seq] = it.ID
 	}
 }
 

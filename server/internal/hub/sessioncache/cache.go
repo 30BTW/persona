@@ -279,6 +279,7 @@ type entry struct {
 	foldTurns      int  // the folded request's turn count (0 for a limit page)
 	foldLimit      int  // the folded request's normalized limit
 	rereadThrough  *int // end of the last capped page of a safe projected-tail reread
+	rereadFloor    int  // original watermark lower bound of the capped reread in progress
 	tailBranches   []proto.BranchSummary
 	committedToSeq *int
 	bytes          int
@@ -678,44 +679,55 @@ func (c *Cache) storeLatestLocked(key Key, session Session, q Query, p Page, ite
 
 // startAfterReread decides whether a nonempty after_seq response safely rereads the projected tail from the
 // previous committed watermark (or continues such a capped reread). It returns the floor above which superseded
-// projected items must be dropped; stop reports a complete answer that ends below the cached tip, which cannot
-// settle the watermark. An empty answer or a read starting above the watermark changes nothing.
-func startAfterReread(e *entry, p Page, from, to int) (reread bool, floor int, stop bool) {
+// projected items must be dropped and the original reread base retained across capped pages. stop reports a
+// complete answer that ends below the cached tip, which cannot settle the watermark. An empty answer or a read
+// starting above the watermark changes nothing.
+func startAfterReread(e *entry, p Page, from, to int) (reread bool, floor, base int, stop bool) {
 	if e.committedToSeq == nil {
-		return false, 0, false
+		return false, 0, 0, false
 	}
 	committed := *e.committedToSeq
-	if from <= committed && !p.moreAfter && to < e.coveredTo {
-		return false, 0, true
+	continuation := e.rereadThrough != nil && *e.rereadThrough == from
+	tip := max(e.coveredTo, committed)
+	if (from <= committed || continuation) && !p.moreAfter && to < tip {
+		return false, 0, 0, true
 	}
 	if len(p.items) == 0 {
-		return false, 0, false
+		return false, 0, 0, false
 	}
-	if from <= committed || e.rereadThrough != nil && *e.rereadThrough == from {
-		return true, max(committed, from), false
+	switch {
+	case continuation:
+		base = e.rereadFloor
+	case from <= committed:
+		base = committed
+	default:
+		return false, 0, 0, false
 	}
-	return false, 0, false
+	return true, max(base, from), base, false
 }
 
 func dropProjectedTail(items []proto.Item, floor, through int) []proto.Item {
 	return slices.DeleteFunc(items, func(it proto.Item) bool { return it.Seq > floor && it.Seq <= through })
 }
 
-func finishAfterReread(e *entry, p Page, reread bool, to, oldCoveredTo int) {
+func finishAfterReread(e *entry, p Page, reread bool, to, oldCoveredTo, base int) {
 	if reread {
 		if p.moreAfter {
 			e.rereadThrough = &to
+			e.rereadFloor = base
 		} else {
 			e.rereadThrough = nil
+			e.rereadFloor = 0
 		}
 	}
 	if p.committedToSeq != nil {
 		e.committedToSeq = cloneInt(p.committedToSeq)
-	} else if reread && !p.moreAfter && to >= oldCoveredTo {
+	} else if reread && !p.moreAfter && to >= oldCoveredTo && (e.committedToSeq == nil || to >= *e.committedToSeq) {
 		e.committedToSeq = nil
 	}
 	if e.committedToSeq == nil {
 		e.rereadThrough = nil
+		e.rereadFloor = 0
 	}
 }
 
@@ -734,7 +746,7 @@ func (c *Cache) storeAfterLocked(key Key, session Session, q Query, p Page, item
 			c.deleteLocked(key)
 		} else if from >= e.coveredFrom && from <= e.coveredTo {
 			oldCoveredTo := e.coveredTo
-			reread, floor, stop := startAfterReread(e, p, from, to)
+			reread, floor, base, stop := startAfterReread(e, p, from, to)
 			if stop {
 				return
 			}
@@ -753,7 +765,7 @@ func (c *Cache) storeAfterLocked(key Key, session Session, q Query, p Page, item
 			if p.tailBranches != nil {
 				e.tailBranches = cloneBranches(p.tailBranches)
 			}
-			finishAfterReread(e, p, reread, to, oldCoveredTo)
+			finishAfterReread(e, p, reread, to, oldCoveredTo, base)
 			sortItems(e.items)
 			trimLocked(e)
 			c.replaceLocked(e)
@@ -761,11 +773,21 @@ func (c *Cache) storeAfterLocked(key Key, session Session, q Query, p Page, item
 		} else if from > e.coveredTo {
 			c.deleteLocked(key)
 		} else if to < e.coveredFrom {
+			// A capped reread page before the cached window still advances the continuation cursor so the page
+			// that later reaches the cached tail can prune superseded projections and settle the watermark.
+			oldCoveredTo := e.coveredTo
+			reread, _, base, stop := startAfterReread(e, p, from, to)
+			if stop {
+				return
+			}
+			if reread {
+				finishAfterReread(e, p, true, to, oldCoveredTo, base)
+			}
 			return
 		} else {
 			// The read starts before the cached window and reaches into it: absorb the newer tail.
 			oldCoveredTo := e.coveredTo
-			reread, floor, stop := startAfterReread(e, p, from, to)
+			reread, floor, base, stop := startAfterReread(e, p, from, to)
 			if stop {
 				return
 			}
@@ -782,7 +804,7 @@ func (c *Cache) storeAfterLocked(key Key, session Session, q Query, p Page, item
 			if p.tailBranches != nil {
 				e.tailBranches = cloneBranches(p.tailBranches)
 			}
-			finishAfterReread(e, p, reread, to, oldCoveredTo)
+			finishAfterReread(e, p, reread, to, oldCoveredTo, base)
 			sortItems(e.items)
 			trimLocked(e)
 			c.replaceLocked(e)
