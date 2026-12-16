@@ -17,7 +17,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -52,9 +51,8 @@ type Host interface {
 	IsBackgroundSession(ctx context.Context, id string) bool
 	// IsGuest says whether machine's session is a guest's (Service.isGuest).
 	IsGuest(ctx context.Context, machine string, session string) bool
-	// Launcher is the launcher the settings name, which a conversation with no engine of its own is adopted under
-	// (Service.conversationTopicLauncher).
-	Launcher(ctx context.Context) string
+	// KnowledgeModel provides the configured knowledge model for automatic organization.
+	KnowledgeModel() JSONModel
 	// LogicalChanged tells the logical conversations' readers that one changed (Service.logicalChanged).
 	LogicalChanged()
 	// LogicalConversationSpace is the space logical conversation c runs in; false when it is not known
@@ -65,8 +63,6 @@ type Host interface {
 	// LogicalHistoryPage is a page of logical conversation c's history, read through st
 	// (Service.logicalHistoryPage).
 	LogicalHistoryPage(ctx context.Context, st LogicalStore, c *db.LogicalConversation, p durablehistory.Params) (durablehistory.Page, error)
-	// Models is the models component, for the launchers' agents and the topics' model (Service.models).
-	Models() *models.Component
 	// NoteSpace notes the space machine's conversation id runs in, from its listed row or as the main
 	// conversation's; false when it is neither (Service.conversationTopicNoteSpace).
 	NoteSpace(ctx context.Context, machine string, id string, row proto.Session, listed bool) bool
@@ -87,6 +83,9 @@ type Host interface {
 	RecoverySpace(ctx context.Context, p assistantwire.ContextParams) (string, bool)
 	// RequestMachine is the machine a request's conversation id runs on (Service.conversationTopicRequestMachine).
 	RequestMachine(ctx context.Context, id string) string
+	// SourceExecutionIdentity identifies the session's original engine for adoption, falling back to the
+	// configured launcher when the listed session has no usable identity.
+	SourceExecutionIdentity(ctx context.Context, machine string, row proto.Session, listed bool) string
 	// SpaceConversationOnMachine is conversation id on machine, within the space in names
 	// (Service.spaceConversationOnMachine).
 	SpaceConversationOnMachine(ctx context.Context, machine string, id string, in *string) (proto.Session, error)

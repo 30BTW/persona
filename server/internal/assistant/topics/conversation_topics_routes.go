@@ -12,7 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/conversationtopicsadapt"
 	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -59,18 +58,7 @@ func (s *Component) ensureConversationTopicsLogical(ctx context.Context, st conv
 		return nil, errConversationTopicsNotFound
 	}
 	row, known := s.host.HistorySession(ctx, machine, id)
-	var sourceEngine string
-	if known && models.AssistantKind(sessionEngineAgent(row)) != "" {
-		sourceEngine = proto.AssistantExecutionIdentity(sessionEngineAgent(row), row.SourceKind, row.SourceInstanceID, row.Launcher)
-	}
-	if sourceEngine == "" {
-		launcher := s.host.Launcher(ctx)
-		agent := s.host.Models().LauncherAgent(ctx, machine, launcher)
-		if models.AssistantKind(agent) == "" {
-			agent = "claude"
-		}
-		sourceEngine = proto.AssistantExecutionIdentity(agent, "", "", launcher)
-	}
+	sourceEngine := s.host.SourceExecutionIdentity(ctx, machine, row, known)
 	var historyGen string
 	if hs, ok := s.host.Store().(durablehistory.PageStore); ok {
 		if h, err := hs.ConversationHistory(ctx, machine, id); err == nil && h != nil && h.History != "" {
