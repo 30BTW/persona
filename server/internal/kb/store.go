@@ -247,6 +247,7 @@ type Item struct {
 
 // Store reads and writes the data dir. Writes of one entity are serialized; files are replaced atomically.
 type Store struct {
+	prompt   atomic.Pointer[promptSnapshot]
 	readOnly bool
 	Dir      string
 	meta     metaCache // decoded chats' and projects' meta.json (meta_cache.go)

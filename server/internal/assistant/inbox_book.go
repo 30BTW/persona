@@ -105,9 +105,10 @@ type inboxBook struct {
 	mailBaselines      map[string]uint32
 	mailBaselinesDirty bool
 
-	cfgMu sync.Mutex
-	cfg   assistantwire.InboxConfig // the hub's (InboxConfigMethod), as last read
-	cfgAt time.Time
+	cfgMu    sync.Mutex
+	cfg      assistantwire.InboxConfig // the hub's (InboxConfigMethod), as last read
+	cfgAt    time.Time
+	cfgEpoch uint64 // Only a settings notification fences an outstanding fresh read.
 
 	purgedAt time.Time // the last purge of the done items past inboxKeepHistory (purgeInboxHistory), under mu
 

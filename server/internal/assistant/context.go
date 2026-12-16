@@ -450,12 +450,12 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 	if st, ok := s.store().(livesnapshot.HealthReader); ok && s.autoSupervisionOn(ctx) {
 		snap.MatterHealth = livesnapshot.ReadHealth(ctx, st, now)
 	}
-	if e, err := s.knowledge.Get(ctx); err == nil {
-		snap.KB = e.Prompt(6, 8)
-	}
 	snap.FollowingEnabled = s.inboxConfig(ctx).Agent.Enabled && s.inboxReady(ctx) == nil
 	if snap.FollowingEnabled {
 		snap.Following, snap.FollowingTotal = s.snapshotFollowing(ctx, loc)
+	}
+	if e, err := s.knowledge.Get(ctx); err == nil {
+		snap.KB = e.PromptContext(ctx, 6, 8)
 	}
 	s.schedule().LoadSchedule(ctx) // warm the schedule off the message path; its rows are scoped as they are read
 	wg.Wait()

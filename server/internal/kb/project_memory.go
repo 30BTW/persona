@@ -88,6 +88,7 @@ func (e *Engine) AppendProjectMemoryBatch(slug string, records []ProjectMemoryRe
 	if s.readOnly {
 		return ErrReadOnly
 	}
+	defer s.invalidatePrompt()
 	raw := make([][]byte, len(records))
 	ids := map[string]bool{}
 	for i, record := range records {
@@ -417,6 +418,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 	}
 	recordedAt := recorded.UTC().Format(time.RFC3339Nano)
 
+	defer s.invalidatePrompt()
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
 	if err := s.checkProjectDetailWrite(slug, "project memory"); err != nil {
