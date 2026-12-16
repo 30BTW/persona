@@ -1290,3 +1290,70 @@ func TestReadonlyCmdGitSubmoduleRemoteCountObjectsBranchTagFalsePositives(t *tes
 		}
 	}
 }
+
+func TestReadonlyCmdCLIQueriesFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`docker logs --tail all app`,
+		`docker logs --details -n all app`,
+		`docker images --digests`,
+		`docker network ls -q -f driver=bridge`,
+		`docker volume ls --quiet --format '{{.Name}}'`,
+		`docker compose ps --services`,
+		`docker compose ps --status running -q`,
+		`docker inspect -f '{{.State.Running}}' app`,
+		`kubectl logs pod-1 --limit-bytes=4096 --ignore-errors`,
+		`kubectl get pods --show-kind`,
+		`kubectl explain pods.spec --recursive`,
+		`kubectl version --short --client`,
+		`kubectl api-resources --namespaced=false --verbs=list,get --api-group=apps`,
+		`kubectl api-resources --api-group ""`,
+		`lsof -wnPl -i TCP@127.0.0.1:8080,8443 -s TCP:LISTEN,ESTABLISHED`,
+		`lsof -nP -i '6TCP@[::1]:8080'`,
+		`ps -u root -o pid,comm`,
+		`ps -efH --forest`,
+		`ps -eo pid,%cpu,comm --sort=-%cpu`,
+		`ps auxf`,
+		`yq -o=json '.name' config.yaml`,
+		`yq -r -M '.items[0]' config.yaml`,
+		`cat config.yaml | yq -o json -P '.name'`,
+		`tree --inodes --device --nolinks -L 2 src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`docker network ls --format '{{.Config.Env}}'`,
+		`docker inspect -f '{{.Config.Env}}' app`,
+		`kubectl get secrets --show-kind`,
+		`kubectl api-resources --api-group=secrets.example.io`,
+		`lsof -nP -i @example.com:8080`,
+		`ps -u -E`,
+		`ps -auxe`,
+		`ps -ue`,
+		`ps -ux -e`,
+		`ps --sort -E`,
+		`ps auxef`,
+		`yq -i '.name' config.yaml`,
+		`yq -o=shell '.name' config.yaml`,
+		`yq -o=json '.name' .env`,
+		`yq -o=json '.name' ../.env`,
+		`yq -p=props -o=json .env`,
+		`yq -o=json .claude.json`,
+		`cat config.yaml | yq -p=props -o=json .env`,
+		`yq -p=props .env config.yaml`,
+		`tree --inodes ../.env`,
+		`tree -Ifoo src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}

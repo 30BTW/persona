@@ -706,3 +706,316 @@ func TestStreamFilterAndKubeReadOnlyFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIQueryReadOnlyFalsePositives(t *testing.T) {
+	allowedDocker := []string{
+		"docker logs --tail all app",
+		"docker logs --tail=all app",
+		"docker logs -n all app",
+		"docker logs -n=all app",
+		"docker logs -nall app",
+		"docker logs --details --tail 50 app",
+		"docker images --digests",
+		"docker images -a --digests --no-trunc",
+		"docker network ls -q",
+		"docker network ls --quiet --no-trunc",
+		"docker network ls -f driver=bridge",
+		"docker network ls --filter=name=app --format '{{.ID}} | {{.Name}}'",
+		"docker volume ls -q",
+		"docker volume ls --quiet -f dangling=true",
+		"docker volume ls --filter=driver=local --format '{{.Name}}'",
+		"docker compose ps --services",
+		"docker compose ps --status running",
+		"docker compose ps --status=exited --status=running -q",
+		"docker inspect -f '{{.State.Running}}' app",
+		"docker inspect --format '{{.State.ExitCode}}' app",
+		"docker inspect --format='{{.State.StartedAt}}' app",
+		"docker inspect --format='{{.State.FinishedAt}}' app",
+		"docker inspect --format='{{.State.OOMKilled}}' app",
+		"docker inspect --format='{{.State.Pid}}' app",
+		"docker inspect --format='{{.RestartCount}}' app",
+		"docker inspect --format='{{.Id}}' app",
+		"docker inspect --format='{{.Created}}' app",
+	}
+	for _, line := range allowedDocker {
+		w, ok := SplitStatic(line)
+		if !ok {
+			t.Fatalf("SplitStatic(%q) = false", line)
+		}
+		if !ContainerQuery(w[0]) {
+			t.Errorf("ContainerQuery(%q) = false, want true", line)
+		}
+	}
+
+	refusedDocker := []string{
+		"docker ps -n all",
+		"docker ps -nall",
+		"docker ps --last all",
+		"docker logs --tail all --follow app",
+		"docker ps --details",
+		"docker ps --digests",
+		"docker network ls --format '{{.Config.Env}}'",
+		"docker network ls --format '{{.Name}}' --format '{{.ID}}'",
+		"docker network ls -f",
+		"docker network ls extra",
+		"docker network rm net1",
+		"docker volume ls --no-trunc",
+		"docker volume ls --format '{{.Mounts}}'",
+		"docker volume rm vol1",
+		"docker compose ps --status invalid",
+		"docker compose ps --status",
+		"docker compose ps --services=true",
+		"docker inspect -f '{{.Config.Env}}' app",
+		"docker inspect -f '{{.Config.Cmd}}' app",
+	}
+	for _, line := range refusedDocker {
+		w, ok := SplitStatic(line)
+		if !ok {
+			t.Fatalf("SplitStatic(%q) = false", line)
+		}
+		if ContainerQuery(w[0]) {
+			t.Errorf("ContainerQuery(%q) = true, want false", line)
+		}
+	}
+
+	allowedKube := [][]string{
+		{"kubectl", "logs", "pod-1", "--limit-bytes", "4096"},
+		{"kubectl", "logs", "pod-1", "--limit-bytes=4096"},
+		{"kubectl", "logs", "-l", "app=web", "--max-log-requests", "10"},
+		{"kubectl", "logs", "-l", "app=web", "--max-log-requests=10"},
+		{"kubectl", "logs", "pod-1", "--ignore-errors"},
+		{"kubectl", "logs", "pod-1", "--ignore-errors=true"},
+		{"kubectl", "logs", "pod-1", "--ignore-errors=false"},
+		{"kubectl", "get", "pods", "--show-kind"},
+		{"kubectl", "get", "pods", "--show-kind=true"},
+		{"kubectl", "explain", "pods.spec", "--recursive"},
+		{"kubectl", "explain", "pods.spec", "--recursive=true"},
+		{"kubectl", "version", "--short"},
+		{"kubectl", "version", "--short=true", "--client"},
+		{"kubectl", "api-resources", "--namespaced"},
+		{"kubectl", "api-resources", "--namespaced=false"},
+		{"kubectl", "api-resources", "--verbs=list,get"},
+		{"kubectl", "api-resources", "--verbs", "list"},
+		{"kubectl", "api-resources", "--api-group=apps"},
+		{"kubectl", "api-resources", "--api-group=rbac.authorization.k8s.io"},
+		{"kubectl", "api-resources", "--api-group="},
+		{"kubectl", "api-resources", "--api-group", ""},
+	}
+	for _, w := range allowedKube {
+		if !KubeQuery(w) {
+			t.Errorf("KubeQuery(%q) = false, want true", w)
+		}
+	}
+
+	refusedKube := [][]string{
+		{"kubectl", "get", "pods", "--limit-bytes=1024"},
+		{"kubectl", "logs", "pod-1", "--limit-bytes=abc"},
+		{"kubectl", "logs", "pod-1", "--max-log-requests=abc"},
+		{"kubectl", "logs", "pod-1", "--ignore-errors=yes"},
+		{"kubectl", "logs", "pod-1", "--show-kind"},
+		{"kubectl", "get", "pods", "--recursive"},
+		{"kubectl", "get", "pods", "--short"},
+		{"kubectl", "get", "pods", "--namespaced=false"},
+		{"kubectl", "api-resources", "--namespaced=maybe"},
+		{"kubectl", "api-resources", "--verbs="},
+		{"kubectl", "api-resources", "--verbs=list,"},
+		{"kubectl", "api-resources", "--api-group", "-o"},
+		{"kubectl", "api-resources", "--api-group=secrets.example.io"},
+	}
+	for _, w := range refusedKube {
+		if KubeQuery(w) {
+			t.Errorf("KubeQuery(%q) = true, want false", w)
+		}
+	}
+
+	allowedLsof := [][]string{
+		{"lsof", "-w", "-nP", "-i", ":8080"},
+		{"lsof", "-wnPl", "-i", ":80,443,8000-8010"},
+		{"lsof", "-nP", "-i", "@127.0.0.1:8080"},
+		{"lsof", "-nP", "-i", "TCP@127.0.0.1:8080"},
+		{"lsof", "-nP", "-i", "4TCP@127.0.0.1:8080,8443"},
+		{"lsof", "-nP", "-i", "TCP@localhost:8080"},
+		{"lsof", "-nP", "-i", "@localhost"},
+		{"lsof", "-nP", "-i", "6TCP@[::1]:8080"},
+		{"lsof", "-nP", "-i", "@[::1]:8080"},
+		{"lsof", "-nP", "-i", "@127.0.0.1"},
+		{"lsof", "-nP", "-i", "TCP:8080", "-s", "TCP:LISTEN,ESTABLISHED"},
+		{"lsof", "-nP", "-iTCP:8080", "-sTCP:LISTEN,CLOSE_WAIT"},
+	}
+	for _, w := range allowedLsof {
+		if !LsofQuery(w) {
+			t.Errorf("LsofQuery(%q) = false, want true", w)
+		}
+	}
+
+	refusedLsof := [][]string{
+		{"lsof", "-i", ":80,"},
+		{"lsof", "-i", ":,80"},
+		{"lsof", "-i", "@"},
+		{"lsof", "-i", "@127.0.0.1:"},
+		{"lsof", "-i", "@[::1]:"},
+		{"lsof", "-i", "@::1:8080"},
+		{"lsof", "-i", "4TCP@[::1]:8080"},
+		{"lsof", "-i", "6TCP@127.0.0.1:8080"},
+		{"lsof", "-i", "@[fe80::1%eth0]:8080"},
+		{"lsof", "-i", "@example.com:8080"},
+		{"lsof", "-s", "TCP:LISTEN,"},
+		{"lsof", "-s", "TCP:,LISTEN"},
+		{"lsof", "-s", "TCP:BOGUS"},
+	}
+	for _, w := range refusedLsof {
+		if LsofQuery(w) {
+			t.Errorf("LsofQuery(%q) = true, want false", w)
+		}
+	}
+
+	allowedPs := [][]string{
+		{"ps", "-u", "root"},
+		{"ps", "-u", "root,www-data", "-o", "pid,comm"},
+		{"ps", "-U", "1000"},
+		{"ps", "-U", "1000,1001"},
+		{"ps", "-G", "staff,wheel"},
+		{"ps", "-efH"},
+		{"ps", "-eLf"},
+		{"ps", "-ef", "--forest"},
+		{"ps", "-eo", "pid,ppid,%cpu,comm", "--sort=-%cpu"},
+		{"ps", "-eo", "pid,rss,comm", "--sort", "pid,-rss"},
+		{"ps", "auxf"},
+		{"ps", "auxfw"},
+		{"ps", "auxfww"},
+		{"ps", "axf"},
+		{"ps", "axfw"},
+		{"ps", "axfww"},
+	}
+	for _, w := range allowedPs {
+		if !ProcessQuery(w) {
+			t.Errorf("ProcessQuery(%q) = false, want true", w)
+		}
+	}
+
+	refusedPs := [][]string{
+		{"ps", "-u"},
+		{"ps", "-u", "-E"},
+		{"ps", "-u", "root,"},
+		{"ps", "-uroot"},
+		{"ps", "-auxe"},
+		{"ps", "-auxeww"},
+		{"ps", "-ue"},
+		{"ps", "-ux", "-e"},
+		{"ps", "-U"},
+		{"ps", "-U", "-E"},
+		{"ps", "-U1000"},
+		{"ps", "-G"},
+		{"ps", "-G", "-E"},
+		{"ps", "-G0"},
+		{"ps", "--forest=true"},
+		{"ps", "--sort"},
+		{"ps", "--sort="},
+		{"ps", "--sort", "-E"},
+		{"ps", "--sort=-E"},
+		{"ps", "--sort=pid,"},
+		{"ps", "auxef"},
+		{"ps", "axfe"},
+	}
+	for _, w := range refusedPs {
+		if ProcessQuery(w) {
+			t.Errorf("ProcessQuery(%q) = true, want false", w)
+		}
+	}
+
+	allowedYqQuery := [][]string{
+		{"yq", "-r", ".name"},
+		{"yq", "--unwrapScalar", ".name"},
+		{"yq", "-o=json", ".items[0]"},
+		{"yq", "-o", "json", ".items[0]"},
+		{"yq", "-ojson", ".items[0]"},
+		{"yq", "-Poy", "."},
+		{"yq", "-p", "json", "-o", "yaml", "-P", "-I", "2", "."},
+		{"yq", "--input-format=toml", "--output-format=json", "--indent=4", "."},
+		{"yq", "eval", "-o=json", "-M", "-N", ".metadata.name"},
+		{"yq", "e", "-r", "-e", ".version"},
+		{"yq", "-c", "-C", ".name"},
+		{"yq", "-r", "--", ".name"},
+	}
+	for _, w := range allowedYqQuery {
+		if !YqQuery(w) {
+			t.Errorf("YqQuery(%q) = false, want true", w)
+		}
+	}
+
+	refusedYqQuery := [][]string{
+		{"yq", "-i", ".name"},
+		{"yq", "--inplace", ".name"},
+		{"yq", "--in-place", ".name"},
+		{"yq", "-Pi", ".name"},
+		{"yq", "-o=shell", ".name"},
+		{"yq", "-o", "shell", ".name"},
+		{"yq", "--output-format=shell", ".name"},
+		{"yq", "--output-format", "unknown", ".name"},
+		{"yq", "-o="},
+		{"yq", "-o=", ".name"},
+		{"yq", "-p", "unknown", ".name"},
+		{"yq", "-I", "abc", ".name"},
+		{"yq", "--from-file", "q.yq"},
+		{"yq", "--eval-all", "."},
+		{"yq", "-r", ".name", "config.yaml"},
+		{"yq", "-r", "env(SECRET)"},
+		{"yq", "--unwrapScalar=true", ".name"},
+		{"yq", "-p=props", "-o=json", ".env"},
+		{"yq", "-p=props", ".env.local"},
+		{"yq", "-p=ini", ".pypirc"},
+		{"yq", "-o=json", ".claude.json"},
+		{"yq", "-o", "json", ".env"},
+	}
+	for _, w := range refusedYqQuery {
+		if YqQuery(w) {
+			t.Errorf("YqQuery(%q) = true, want false", w)
+		}
+	}
+
+	allowedYqReads := [][]string{
+		{"-r", ".name", "config.yaml"},
+		{"-o=json", ".items[0]", "config.yaml"},
+		{"-o", "json", "-P", "-I", "2", ".", "a.yaml", "b.yaml"},
+		{"eval", "-o=json", ".version", "--", "config.yaml"},
+		{"-p=json", "-o=yaml", ".", "-"},
+	}
+	for _, args := range allowedYqReads {
+		if !YqReads(args) {
+			t.Errorf("YqReads(%q) = false, want true", args)
+		}
+	}
+
+	refusedYqReads := [][]string{
+		{"-i", ".name", "config.yaml"},
+		{"--inplace", ".name", "config.yaml"},
+		{"-o=shell", ".name", "config.yaml"},
+		{"-r", ".name", "-i"},
+		{"--front-matter=extract", ".name", "doc.md"},
+		{"-p=props", ".env", "config.yaml"},
+		{"-o=json", ".claude.json", "config.yaml"},
+	}
+	for _, args := range refusedYqReads {
+		if YqReads(args) {
+			t.Errorf("YqReads(%q) = true, want false", args)
+		}
+	}
+
+	for _, w := range [][]string{
+		{"tree", "--inodes", "src"},
+		{"tree", "--device", "--nolinks", "-L", "2", "src"},
+	} {
+		if !TreeReads(w) {
+			t.Errorf("TreeReads(%q) = false, want true", w)
+		}
+	}
+	for _, w := range [][]string{
+		{"tree", "--inodes=true", "src"},
+		{"tree", "-Ifoo", "src"},
+		{"tree", "-Pfoo", "src"},
+	} {
+		if TreeReads(w) {
+			t.Errorf("TreeReads(%q) = true, want false", w)
+		}
+	}
+}

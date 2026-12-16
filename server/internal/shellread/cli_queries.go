@@ -1,6 +1,7 @@
 package shellread
 
 import (
+	"net/netip"
 	"strings"
 	"time"
 
@@ -8,9 +9,11 @@ import (
 )
 
 var (
-	gwCmdNameRe = lazyre.New(`^[A-Za-z0-9._-]+$`)
-	gwPsColsRe  = lazyre.New(`^[A-Za-z0-9_,=%: -]+$`)
-	gwPsPIDsRe  = lazyre.New(`^[0-9]+(?:,[0-9]+)*$`)
+	gwCmdNameRe    = lazyre.New(`^[A-Za-z0-9._-]+$`)
+	gwPsColsRe     = lazyre.New(`^[A-Za-z0-9_,=%: -]+$`)
+	gwPsPIDsRe     = lazyre.New(`^[0-9]+(?:,[0-9]+)*$`)
+	gwPsNameListRe = lazyre.New(`^[A-Za-z0-9_][A-Za-z0-9._-]*(?:,[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
+	gwPsSortKeyRe  = lazyre.New(`^[+-]?%?[a-z][a-z0-9_]*$`)
 )
 
 func isCommandLookupFlag(word string) (lookup, valid bool) {
@@ -85,6 +88,18 @@ func validPsCols(v string) bool {
 	return trimmed != "" && !strings.HasPrefix(trimmed, "-") && gwPsColsRe.MatchString(v)
 }
 
+func validPsSort(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, part := range strings.Split(v, ",") {
+		if !gwPsSortKeyRe.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
+
 func provePsArgs(args []string) bool {
 	if len(args) == 0 {
 		return true
@@ -94,7 +109,7 @@ func provePsArgs(args []string) bool {
 		if strings.HasPrefix(a, "--") {
 			flag, val, inline := strings.Cut(a, "=")
 			switch flag {
-			case "--no-headers":
+			case "--no-headers", "--forest":
 				if inline {
 					return false
 				}
@@ -120,16 +135,36 @@ func provePsArgs(args []string) bool {
 				if !gwPsPIDsRe.MatchString(val) {
 					return false
 				}
+			case "--sort":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if !validPsSort(val) {
+					return false
+				}
 			default:
 				return false
 			}
+			continue
+		}
+		if a == "-u" || a == "-U" || a == "-G" {
+			// Accept -u/-U/-G only as standalone flags with a separate user/group list;
+			// bundled/attached forms like -auxe or -ue fall back to BSD `e` (env dump) in procps-ng/FreeBSD.
+			if i+1 >= len(args) || !gwPsNameListRe.MatchString(args[i+1]) {
+				return false
+			}
+			i++
 			continue
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
 			// POSIX dashed flags only: reject macOS/BSD -E (environment dump) and unknown flags.
 			for j := 1; j < len(a); j++ {
 				switch a[j] {
-				case 'e', 'f', 'A', 'a', 'x', 'w':
+				case 'e', 'f', 'A', 'a', 'x', 'w', 'H', 'L':
 				case 'o':
 					val := a[j+1:]
 					if val == "" {
@@ -163,7 +198,7 @@ func provePsArgs(args []string) bool {
 			continue
 		}
 		switch a {
-		case "aux", "auxw", "auxww", "ax", "axw", "axww":
+		case "aux", "auxw", "auxww", "auxf", "auxfw", "auxfww", "ax", "axw", "axww", "axf", "axfw", "axfww":
 		case "axo", "axwo", "axwwo":
 			if i+1 >= len(args) || !validPsCols(args[i+1]) {
 				return false
@@ -342,30 +377,162 @@ func CommandLookup(w []string) bool {
 func ProcessQuery(w []string) bool {
 	return len(w) > 0 && (w[0] == "ps" && provePsArgs(w[1:]) || w[0] == "docker" && len(w) > 1 && w[1] == "ps" && ContainerQuery(w))
 }
+func validYqOutputFormat(v string) bool {
+	switch v {
+	case "yaml", "y", "json", "j", "props", "p", "csv", "c", "tsv", "t", "xml", "x", "toml":
+		return true
+	default:
+		return false
+	}
+}
+
+func validYqInputFormat(v string) bool {
+	switch v {
+	case "auto", "yaml", "y", "json", "j", "props", "p", "csv", "c", "tsv", "t", "xml", "x", "toml", "ini":
+		return true
+	default:
+		return false
+	}
+}
+
+func isGuardedYqDotfile(expr string) bool {
+	n := strings.ToLower(strings.TrimSpace(expr))
+	switch {
+	case n == ".env", strings.HasPrefix(n, ".env."), strings.HasSuffix(n, ".env"),
+		strings.HasSuffix(n, ".cred"), strings.HasSuffix(n, ".creds"),
+		strings.HasSuffix(n, ".pem"), strings.HasSuffix(n, ".key"),
+		strings.HasSuffix(n, ".p12"), strings.HasSuffix(n, ".pfx"),
+		strings.HasSuffix(n, ".keychain"),
+		n == ".netrc", n == ".npmrc", n == ".pypirc", n == ".claude.json",
+		n == ".ssh", n == ".aws", n == ".gnupg", n == ".docker", n == ".kube",
+		n == ".persona", n == ".claude", n == ".codex":
+		return true
+	}
+	return false
+}
+
+func parseYqFilter(args []string) ([]string, bool) {
+	i := 0
+	seenSub := false
+	for i < len(args) {
+		a := args[i]
+		if a == "--" {
+			i++
+			break
+		}
+		if !seenSub && (a == "eval" || a == "e") {
+			seenSub = true
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--") {
+			flag, val, inline := strings.Cut(a, "=")
+			switch flag {
+			case "--unwrapScalar", "--prettyPrint", "--no-colors", "--colors", "--no-doc",
+				"--exit-status", "--compact-output", "--raw-output", "--sort-keys", "--monochrome-output":
+				if inline {
+					return nil, false
+				}
+			case "--output-format":
+				if !inline {
+					if i+1 >= len(args) {
+						return nil, false
+					}
+					i++
+					val = args[i]
+				}
+				if !validYqOutputFormat(val) {
+					return nil, false
+				}
+			case "--input-format":
+				if !inline {
+					if i+1 >= len(args) {
+						return nil, false
+					}
+					i++
+					val = args[i]
+				}
+				if !validYqInputFormat(val) {
+					return nil, false
+				}
+			case "--indent":
+				if !inline {
+					if i+1 >= len(args) {
+						return nil, false
+					}
+					i++
+					val = args[i]
+				}
+				if !digits(val) {
+					return nil, false
+				}
+			default:
+				return nil, false
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'r', 'P', 'M', 'C', 'N', 'e', 'c':
+				case 'o', 'p', 'I':
+					val := a[j+1:]
+					if val == "" {
+						if i+1 >= len(args) {
+							return nil, false
+						}
+						i++
+						val = args[i]
+					} else if strings.HasPrefix(val, "=") {
+						val = val[1:]
+					}
+					switch a[j] {
+					case 'o':
+						if !validYqOutputFormat(val) {
+							return nil, false
+						}
+					case 'p':
+						if !validYqInputFormat(val) {
+							return nil, false
+						}
+					case 'I':
+						if !digits(val) {
+							return nil, false
+						}
+					}
+					j = len(a)
+				default:
+					return nil, false
+				}
+			}
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(args) || !strings.HasPrefix(args[i], ".") || isGuardedYqDotfile(args[i]) || !isSafeJqFilterExpr(args[i]) {
+		return nil, false
+	}
+	return args[i+1:], true
+}
+
 func YqQuery(w []string) bool {
 	if len(w) < 2 || w[0] != "yq" {
 		return false
 	}
-	a := w[1:]
-	if a[0] == "eval" || a[0] == "e" {
-		a = a[1:]
-	}
-	return len(a) == 1 && strings.HasPrefix(a[0], ".") && isSafeJqFilterExpr(a[0])
+	rest, ok := parseYqFilter(w[1:])
+	return ok && len(rest) == 0
 }
 
 // YqReads reports whether yq args run a safe read-only projection over stdin or file operands.
 func YqReads(args []string) bool {
-	if len(args) == 0 {
-		return false
-	}
-	if args[0] == "eval" || args[0] == "e" {
-		args = args[1:]
-	}
-	if len(args) == 0 || !strings.HasPrefix(args[0], ".") || !isSafeJqFilterExpr(args[0]) {
+	rest, ok := parseYqFilter(args)
+	if !ok {
 		return false
 	}
 	afterEnd := false
-	for _, f := range args[1:] {
+	for _, f := range rest {
 		if !afterEnd && f == "--" {
 			afterEnd = true
 			continue
@@ -412,6 +579,20 @@ func dockerFilter(v string) bool {
 
 var dockerProjection = lazyre.New("^[{][{][.][A-Za-z0-9_.]+[}][}]([\\t :|-]+[{][{][.][A-Za-z0-9_.]+[}][}])*$")
 
+func validDockerProjection(v string) bool {
+	lower := strings.ToLower(v)
+	return dockerProjection.MatchString(v) && !strings.Contains(lower, "env") && !strings.Contains(lower, "config") && !strings.Contains(lower, "mounts")
+}
+
+func validDockerComposeStatus(v string) bool {
+	switch v {
+	case "paused", "restarting", "removing", "running", "dead", "created", "exited":
+		return true
+	default:
+		return false
+	}
+}
+
 func ContainerQuery(w []string) bool {
 	if len(w) < 2 || w[0] != "docker" {
 		return false
@@ -419,15 +600,56 @@ func ContainerQuery(w []string) bool {
 	cmd := w[1]
 	switch cmd {
 	case "network", "volume":
-		return len(w) == 3 && w[2] == "ls"
+		if len(w) < 3 || w[2] != "ls" {
+			return false
+		}
+		formatted := false
+		for i := 3; i < len(w); i++ {
+			switch w[i] {
+			case "-q", "--quiet":
+				continue
+			case "--no-trunc":
+				if cmd != "network" {
+					return false
+				}
+				continue
+			}
+			if !strings.HasPrefix(w[i], "-") {
+				return false
+			}
+			k, v, ok := optionValue(w, &i)
+			if !ok {
+				return false
+			}
+			switch k {
+			case "-f", "--filter":
+				if !dockerFilter(v) {
+					return false
+				}
+			case "--format":
+				if formatted || !validDockerProjection(v) {
+					return false
+				}
+				formatted = true
+			default:
+				return false
+			}
+		}
+		return true
 	case "compose":
 		if len(w) < 3 || w[2] != "ps" {
 			return false
 		}
-		for _, arg := range w[3:] {
-			switch arg {
-			case "-a", "--all", "-q", "--quiet", "-aq", "-qa":
-			default:
+		for i := 3; i < len(w); i++ {
+			switch w[i] {
+			case "-a", "--all", "-q", "--quiet", "-aq", "-qa", "--services":
+				continue
+			}
+			if !strings.HasPrefix(w[i], "-") {
+				return false
+			}
+			k, v, ok := optionValue(w, &i)
+			if !ok || k != "--status" || !validDockerComposeStatus(v) {
 				return false
 			}
 		}
@@ -453,8 +675,12 @@ func ContainerQuery(w []string) bool {
 			if cmd != "ps" {
 				return false
 			}
-		case "-t", "--timestamps":
+		case "-t", "--timestamps", "--details":
 			if cmd != "logs" {
+				return false
+			}
+		case "--digests":
+			if cmd != "images" {
 				return false
 			}
 		default:
@@ -467,7 +693,7 @@ func ContainerQuery(w []string) bool {
 			}
 			if cmd == "logs" || cmd == "ps" {
 				if v, ok := strings.CutPrefix(w[i], "-n"); ok && v != "" && !strings.HasPrefix(v, "=") {
-					if !digits(v) {
+					if !digits(v) && !(cmd == "logs" && v == "all") {
 						return false
 					}
 					continue
@@ -479,7 +705,7 @@ func ContainerQuery(w []string) bool {
 			}
 			switch k {
 			case "--tail":
-				if cmd != "logs" || !digits(v) {
+				if cmd != "logs" || (!digits(v) && v != "all") {
 					return false
 				}
 			case "--last":
@@ -487,7 +713,7 @@ func ContainerQuery(w []string) bool {
 					return false
 				}
 			case "-n":
-				if (cmd != "logs" && cmd != "ps") || !digits(v) {
+				if (cmd != "logs" && cmd != "ps") || (!digits(v) && !(cmd == "logs" && v == "all")) {
 					return false
 				}
 			case "--since", "--until":
@@ -514,15 +740,15 @@ func ContainerQuery(w []string) bool {
 				formatted = true
 				if cmd == "inspect" {
 					switch v {
-					case "{{.State.Status}}", "{{.State.Health.Status}}", "{{.Name}}", "{{.Image}}":
+					case "{{.State.Status}}", "{{.State.Health.Status}}", "{{.State.Running}}",
+						"{{.State.ExitCode}}", "{{.State.StartedAt}}", "{{.State.FinishedAt}}",
+						"{{.State.OOMKilled}}", "{{.State.Pid}}", "{{.RestartCount}}",
+						"{{.Name}}", "{{.Image}}", "{{.Id}}", "{{.Created}}":
 					default:
 						return false
 					}
-				} else {
-					lower := strings.ToLower(v)
-					if !dockerProjection.MatchString(v) || strings.Contains(lower, "env") || strings.Contains(lower, "config") || strings.Contains(lower, "mounts") {
-						return false
-					}
+				} else if !validDockerProjection(v) {
+					return false
 				}
 			default:
 				return false
@@ -541,6 +767,22 @@ func ContainerQuery(w []string) bool {
 }
 
 var kubeSortPathRe = lazyre.New(`^\.[A-Za-z0-9_.\[\]-]+$`)
+
+func isKubeBoolFlag(arg, flag string) bool {
+	return arg == flag || arg == flag+"=true" || arg == flag+"=false"
+}
+
+func validKubeVerbs(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, part := range strings.Split(v, ",") {
+		if !BareName(part) {
+			return false
+		}
+	}
+	return true
+}
 
 func KubeQuery(w []string) bool {
 	if len(w) < 2 || w[0] != "kubectl" {
@@ -602,6 +844,17 @@ func KubeQuery(w []string) bool {
 			}
 			continue
 		}
+		if sub == "logs" && isKubeBoolFlag(w[i], "--ignore-errors") ||
+			sub == "get" && isKubeBoolFlag(w[i], "--show-kind") ||
+			sub == "explain" && isKubeBoolFlag(w[i], "--recursive") ||
+			sub == "version" && isKubeBoolFlag(w[i], "--short") ||
+			sub == "api-resources" && (isKubeBoolFlag(w[i], "--namespaced") || w[i] == "--api-group=") {
+			continue
+		}
+		if sub == "api-resources" && w[i] == "--api-group" && i+1 < len(w) && w[i+1] == "" {
+			i++
+			continue
+		}
 		k, v, ok := optionValue(w, &i)
 		if !ok {
 			return false
@@ -613,6 +866,18 @@ func KubeQuery(w []string) bool {
 			}
 		case "--tail":
 			if !digits(v) {
+				return false
+			}
+		case "--limit-bytes", "--max-log-requests":
+			if sub != "logs" || !digits(v) {
+				return false
+			}
+		case "--verbs":
+			if sub != "api-resources" || !validKubeVerbs(v) {
+				return false
+			}
+		case "--api-group":
+			if sub != "api-resources" || !BareName(v) {
 				return false
 			}
 		case "--since":
@@ -670,11 +935,46 @@ func validLsofPortRange(s string) bool {
 	return digits(lo) && digits(hi)
 }
 
+func validLsofPortSpec(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, part := range strings.Split(s, ",") {
+		if !validLsofPortRange(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func validLsofHost(host string, ipVer byte) bool {
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		if ipVer == '4' {
+			return false
+		}
+		addr, err := netip.ParseAddr(host[1 : len(host)-1])
+		return err == nil && addr.Is6() && addr.Zone() == ""
+	}
+	if ipVer == '6' {
+		return false
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Is4()
+}
+
 func validLsofInternetSpec(s string) bool {
 	if s == "" {
 		return false
 	}
+	var ipVer byte
 	if s[0] == '4' || s[0] == '6' {
+		ipVer = s[0]
 		s = s[1:]
 	}
 	if len(s) >= 3 && (strings.EqualFold(s[:3], "TCP") || strings.EqualFold(s[:3], "UDP")) {
@@ -683,25 +983,51 @@ func validLsofInternetSpec(s string) bool {
 	if s == "" {
 		return true
 	}
+	if s[0] == '@' {
+		rest := s[1:]
+		var host string
+		if strings.HasPrefix(rest, "[") {
+			end := strings.IndexByte(rest, ']')
+			if end < 0 {
+				return false
+			}
+			host = rest[:end+1]
+			s = rest[end+1:]
+		} else if idx := strings.IndexByte(rest, ':'); idx >= 0 {
+			host = rest[:idx]
+			s = rest[idx:]
+		} else {
+			host = rest
+			s = ""
+		}
+		if !validLsofHost(host, ipVer) {
+			return false
+		}
+		if s == "" {
+			return true
+		}
+	}
 	if s[0] != ':' {
 		return false
 	}
-	return validLsofPortRange(s[1:])
+	return validLsofPortSpec(s[1:])
 }
 
 func validLsofStateSpec(s string) bool {
-	proto, state, ok := strings.Cut(s, ":")
-	if !ok || !strings.EqualFold(proto, "TCP") {
+	proto, states, ok := strings.Cut(s, ":")
+	if !ok || !strings.EqualFold(proto, "TCP") || states == "" {
 		return false
 	}
-	switch strings.ToUpper(state) {
-	case "LISTEN", "ESTABLISHED", "SYN_SENT", "SYN_RECV",
-		"FIN_WAIT_1", "FIN_WAIT_2", "TIME_WAIT", "CLOSE",
-		"CLOSE_WAIT", "LAST_ACK", "CLOSING", "CLOSED", "BOUND", "IDLE":
-		return true
-	default:
-		return false
+	for _, state := range strings.Split(states, ",") {
+		switch strings.ToUpper(state) {
+		case "LISTEN", "ESTABLISHED", "SYN_SENT", "SYN_RECV",
+			"FIN_WAIT_1", "FIN_WAIT_2", "TIME_WAIT", "CLOSE",
+			"CLOSE_WAIT", "LAST_ACK", "CLOSING", "CLOSED", "BOUND", "IDLE":
+		default:
+			return false
+		}
 	}
+	return true
 }
 
 func validLsofPIDList(s string) bool {
@@ -728,7 +1054,7 @@ func LsofQuery(w []string) bool {
 		flags := arg[1:]
 		for j := 0; j < len(flags); j++ {
 			switch flags[j] {
-			case 'n', 'P', 'U', 't', 'a':
+			case 'n', 'P', 'U', 't', 'a', 'w', 'l':
 				continue
 			case 'i':
 				rest := flags[j+1:]
@@ -838,7 +1164,7 @@ func TreeReads(w []string) bool {
 		if strings.HasPrefix(w[i], "--") {
 			switch w[i] {
 			case "--dirsfirst", "--filesfirst", "--noreport", "--gitignore", "--prune",
-				"--si", "--du", "--ignore-case", "--matchdirs":
+				"--si", "--du", "--ignore-case", "--matchdirs", "--inodes", "--device", "--nolinks":
 				continue
 			default:
 				return false

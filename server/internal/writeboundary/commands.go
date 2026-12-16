@@ -881,7 +881,7 @@ func readOnlyUtility(command string, args []shellWord) bool {
 	case "tree":
 		_, ok := fileOperandsWithShortArgs(args, "aAcCdDfFhiJlnNpqQrstuUvx", "LIP", []string{
 			"--dirsfirst", "--filesfirst", "--noreport", "--gitignore", "--prune", "--si", "--du",
-			"--ignore-case", "--matchdirs",
+			"--ignore-case", "--matchdirs", "--inodes", "--device", "--nolinks",
 		})
 		return ok
 	case "awk":

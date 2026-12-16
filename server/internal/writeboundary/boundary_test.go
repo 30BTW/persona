@@ -1194,3 +1194,34 @@ func TestCheckCommandGitSubmoduleReflogTagRgSortFalsePositives(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckCommandTreeYqLsofFalsePositives(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	for _, cmd := range []string{
+		"tree --inodes --device --nolinks -L 2 .",
+		"yq -o=json '.name' README.md",
+		"yq eval -r -P '.version' README.md",
+		"lsof -wnPl -i TCP@127.0.0.1:8080,8443 -s TCP:LISTEN,ESTABLISHED",
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	for _, cmd := range []string{
+		"tree --inodes -o " + f.repo + "/out.txt .",
+		"yq -i '.name' README.md",
+		"yq -o=shell '.name' README.md",
+		"lsof -i @example.com:80",
+	} {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}
