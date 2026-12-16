@@ -248,6 +248,53 @@ class GuardTests(unittest.TestCase):
         self.assertIn("harmony: no server binding for core/conversation.header: core/conversation.files", "\n".join(failures))
         self.assertIn("macos: missing registration for core/conversation.header: core/conversation.tasks", "\n".join(failures))
 
+    def test_mac_secondary_defaults(self):
+        sources = {path: (self.root / path).read_text(encoding="utf-8") for path in ratchet.parity_paths(self.root)}
+        legacy = "isHostedOnMac ? .pinned : defaultVisibility"
+        per_action = "isHostedOnMac ? macDefaultVisibility : defaultVisibility"
+        swift = sources[parity.APPLE_SECONDARY]
+        override = "var macDefaultVisibility: UIPlacementVisibility { .pinned }"
+
+        def problems(source):
+            return ratchet.parity_failures({**sources, parity.APPLE_SECONDARY: source})
+
+        self.assertEqual(problems(swift), [])
+        old = swift.replace(per_action, legacy)
+        drift = problems(old.replace(legacy, "isHostedOnMac ? .hidden : defaultVisibility"))
+        self.assertIn("macos:regular core/agents.directory-actions: core/agents.directory-search "
+                      "recommends pinned but the client defaults to hidden", drift)
+        with self.assertRaisesRegex(parity.PlacementError, "isHostedOnMac"):
+            problems(old.replace(legacy, "defaultVisibility"))
+
+        # Supply the incoming Apple and catalog declarations until they land together.
+        if legacy in swift:
+            agents = "var isHostedOnMac: Bool { self == .search || self == .filters }"
+            swift = swift.replace(legacy, per_action).replace(agents, agents + "\n    public " + override)
+            fallback = "var macDefaultVisibility: UIPlacementVisibility { defaultVisibility }"
+            swift = swift.replace("var id:", fallback + "\n    var id:", 1)
+            swift = swift.replace("case inboxList =", 'case sidebar = "core/navigation.sidebar-conversations"\n'
+                                                     '    case inboxList =')
+            swift = swift.replace("case .inboxList:", "case .sidebar: SidebarPlacement.allCases\n        case .inboxList:")
+            swift += '''
+                enum SidebarPlacement: String, SecondaryPlacementAction {
+                    case badge = "core/navigation.conversation-row-direction-badge"
+                    var defaultVisibility: UIPlacementVisibility { .hidden }
+                    var isHostedOnMac: Bool { true }
+                }'''
+            catalog = CATALOG + "recommendation_navigation.go"
+            sources[catalog] = sources[catalog].replace(
+                'web("core/navigation.conversation-row-direction-badge", hidden)',
+                'hostedPlacement("core/navigation.conversation-row-direction-badge", hidden, "web", "ios", "macos")')
+        self.assertEqual(problems(swift), [])
+        for declaration, before, after, entry in (
+            (override, "pinned", "hidden", "agents.directory-search"),
+            ("var defaultVisibility: UIPlacementVisibility { .hidden }", "hidden", "pinned", "conversation-row-direction-badge"),
+        ):
+            with self.subTest(entry=entry):
+                drift = problems(swift.replace(declaration, declaration.replace(before, after), 1))
+                message = f"{entry} recommends {before} but the client defaults to {after}"
+                self.assertTrue(any("macos:regular" in p and message in p for p in drift), drift)
+
     def test_native_secondary_registry_and_web_runtime_bindings_are_checked(self):
         self.replace(parity.APPLE_SECONDARY, 'self == .search || self == .filters', 'self == .search')
         self.replace(parity.ANDROID_SECONDARY, 'SecondaryPlacementRegion.InboxList, "filters"',
