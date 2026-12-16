@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 )
 
 // startRequest posts a new conversation's start (its first message), with op as X-Persona-Op-Id when set.
@@ -198,10 +199,7 @@ func TestAssistantStartCutOffStaysUnknown(t *testing.T) {
 	check()
 }
 
-// #13360: the manager there but the assistant's computer not (its node restarting): the manager answers that the node
-// got nothing (503 node_unreachable, delivered "none", retryable), so nothing started and no receipt is kept. The same
-// op id reaches the manager again once the computer is back and gets the new answer, which is kept from then on. A
-// refusal that is not retryable keeps its receipt: asked again, the stored answer comes back without the manager.
+// #13360: retry when the node received nothing, but keep non-retryable refusals.
 func TestAssistantStartNodeUnreachableKeepsNoReceipt(t *testing.T) {
 	h := newTestHub(t)
 	store := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]db.ClientOp{}}}
@@ -289,11 +287,11 @@ func TestAssistantStartCutOffReconcilesWhenManagerSupportsOpID(t *testing.T) {
 			store := &startReceiptStore{receiptSentStore: newReceiptSentStore()}
 			h.store, h.bus.idents = store, newMemManagerStore()
 			other := connectFakeManager(t, h, serveTestBusHub(t, h), team, assistantwire.CapabilityAssistantStartOpID)
-			start := h.startConversationOnce()
+			start, requestID := h.startConversationOnce(), op
 			post := func(p principal, manager, payload string, want int) {
 				t.Helper()
 				r := httptest.NewRequest("POST", "/api/v1/assistant/conversations", strings.NewReader(payload))
-				r.Header.Set("X-Persona-Op-Id", op)
+				r.Header.Set("X-Persona-Op-Id", requestID)
 				r.Header.Set(ManagerHeader, manager)
 				w := httptest.NewRecorder()
 				start(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
@@ -365,6 +363,24 @@ func TestAssistantStartCutOffReconcilesWhenManagerSupportsOpID(t *testing.T) {
 			for range 2 {
 				post(caller, owner, body, 200)
 			}
+			// Before manager binding, header and default selection both left the target query empty.
+			store.beforeReopen = func() { t.Fatal("reopened an unbound start receipt") }
+			target := devicewire.ClientOpTarget("/api/v1/assistant/conversations", "")
+			digest := devicewire.ClientOpDigest("assistant_start", target, true, json.RawMessage(body))
+			for state, res := range map[string]clientOpResult{
+				"done":    {Status: 200, Body: startedSession("s-reconciled").Body},
+				"unknown": {Status: 502, Body: []byte(`{"code":"assistant_in_doubt","delivered":"unknown"}`)},
+			} {
+				requestID = fmt.Sprintf("00000000-0000-4000-8000-%012d", res.Status)
+				result, _ := json.Marshal(res)
+				store.ops.ops[requestID] = db.ClientOp{ID: requestID, Kind: "assistant_start", DeviceID: caller.ID,
+					Target: target, Digest: digest, State: state, Result: result}
+				post(caller, owner, body, res.Status)
+				post(caller, "", body, res.Status)
+				post(caller, owner, `{"prompt":"Changed"}`, 409)
+				post(principal{ID: "dev_other", Role: roleFull}, owner, body, 409)
+				post(principal{Role: roleFull}, owner, body, 409)
+			}
 			final, _ := store.ClientOp(t.Context(), op)
 			if final == nil || final.State != "done" || calls.Load() != 2 || len(other.got) != 0 {
 				t.Fatalf("receipt %+v, owner calls %d (start + reconciliation), other calls %d", final, calls.Load(), len(other.got))
@@ -380,9 +396,7 @@ func enableStartOps(t *testing.T, link *rawBus) {
 	}, nil))
 }
 
-// #23538 end-to-end: a real manager's POST /api/v1/assistant/conversations with X-Persona-Op-Id detaches from a
-// mid-flight hub-manager bus drop, forwards op_id to assistant.send, persists the started session, and reconciles a
-// client's same-op retry without launching a second conversation.
+// #23538: the real manager must recover the same session after a mid-start disconnect.
 func TestAssistantStartCutOffReconcilesEndToEndWithRealManager(t *testing.T) {
 	h := newTestHub(t)
 	store := newReceiptSentStore()
@@ -468,9 +482,7 @@ func TestAssistantStartCutOffReconcilesEndToEndWithRealManager(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.startConversationOnce()(w, r)
 		var out map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatalf("response %d: %s", w.Code, w.Body.String())
-		}
+		requireNoError(t, json.Unmarshal(w.Body.Bytes(), &out))
 		return w.Code, out
 	}
 
@@ -483,13 +495,7 @@ func TestAssistantStartCutOffReconcilesEndToEndWithRealManager(t *testing.T) {
 		code, out := postExt(payload)
 		firstDone <- response{code, out}
 	}()
-
-	// Wait until assistant.send is in flight on the node, then sever the hub-manager bus connection.
-	select {
-	case <-inNodeSend:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for assistant.send to reach node")
-	}
+	receiveWithin(t, inNodeSend, 5*time.Second, "waiting for assistant.send to reach node")
 	firstConn := h.busConnOf(assistantwire.AssistantID)
 	if firstConn == nil {
 		t.Fatal("expected connected manager before drop")
@@ -513,12 +519,9 @@ func TestAssistantStartCutOffReconcilesEndToEndWithRealManager(t *testing.T) {
 
 	// Retry with the same X-Persona-Op-Id: reconciles to sess-real-1 without starting a second conversation.
 	code, out := postExt(payload)
-	if code != http.StatusOK {
-		t.Fatalf("reconciled retry = %d %v, want 200", code, out)
-	}
 	sess, _ := out["session"].(map[string]any)
-	if sess["session_id"] != "sess-real-1" || sess["machine_id"] != "server" {
-		t.Fatalf("reconciled session = %v, want server/sess-real-1", out)
+	if code != http.StatusOK || sess["session_id"] != "sess-real-1" || sess["machine_id"] != "server" {
+		t.Fatalf("reconciled retry = %d %v, want server/sess-real-1", code, out)
 	}
 	if got, _ := store.ClientOp(t.Context(), op); got == nil || got.State != "done" {
 		t.Fatalf("hub receipt after reconciliation = %v, want done", got)
@@ -527,11 +530,8 @@ func TestAssistantStartCutOffReconcilesEndToEndWithRealManager(t *testing.T) {
 	nodeMu.Lock()
 	gotCalls, gotOp := sendCalls, capturedOpID
 	nodeMu.Unlock()
-	if gotCalls != 1 {
-		t.Fatalf("node assistant.send called %d times, want 1", gotCalls)
-	}
-	if gotOp != op {
-		t.Fatalf("node assistant.send op_id = %q, want %q", gotOp, op)
+	if gotCalls != 1 || gotOp != op {
+		t.Fatalf("node saw %d sends with op_id %q, want one with %q", gotCalls, gotOp, op)
 	}
 
 	// Reusing the same op id with a different payload must still be rejected with 409 op_id_reused.

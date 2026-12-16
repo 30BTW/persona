@@ -37,8 +37,7 @@ type clientOpResult struct {
 func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
-		// Only clients that send X-Persona-Op-Id use receipts. Messages without it (today's iOS) are deduplicated by
-		// client_msg_id in sendMessage (sent_messages), so a non-UUID client_msg_id must still go through.
+		// Without an operation ID, sendMessage still deduplicates messages by client_msg_id.
 		id := r.Header.Get("X-Persona-Op-Id")
 		if id == "" {
 			next(w, r)
@@ -73,12 +72,13 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			// Header, query and default selection all bind to the same effective manager.
 			query.Set(ManagerQuery, managerOfContext(r))
 		}
-		target := devicewire.ClientOpTarget(r.URL.Path, query.Encode())
-		if occurrence := r.Header.Get(assistantwire.InteractionCreatedAtHeader); occurrence != "" {
-			// A mirror retry must keep the occurrence normalized on its first try,
-			// even if the origin has since been replaced under the same ID.
-			target = devicewire.ClientOpTargetWithOccurrence(r.URL.Path, query.Encode(), occurrence)
+		targetFor := func(q string) json.RawMessage {
+			if occurrence := r.Header.Get(assistantwire.InteractionCreatedAtHeader); occurrence != "" {
+				return devicewire.ClientOpTargetWithOccurrence(r.URL.Path, q, occurrence)
+			}
+			return devicewire.ClientOpTarget(r.URL.Path, q)
 		}
+		target := targetFor(query.Encode())
 		valid := len(bytes.TrimSpace(raw)) == 0 || json.Valid(raw)
 		digest := devicewire.ClientOpDigest(kind, target, valid, params)
 		var timing *sendTiming
@@ -94,6 +94,16 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 		if err != nil || op == nil {
 			writeErr(w, http.StatusServiceUnavailable, errors.New("operation receipt unavailable"))
 			return
+		}
+		// Before manager binding, only the client's query entered the digest. Replay these receipts locally.
+		if !claimed && kind == "assistant_start" && op.DeviceID == caller && op.Digest != digest {
+			legacy := r.URL.Query()
+			var saved struct{ Query *string }
+			if !legacy.Has(ManagerQuery) && json.Unmarshal(op.Target, &saved) == nil && saved.Query != nil && *saved.Query == legacy.Encode() &&
+				op.Digest == devicewire.ClientOpDigest(kind, targetFor(*saved.Query), valid, params) {
+				h.waitClientOp(w, r, op)
+				return
+			}
 		}
 		if op.Digest != digest || (kind == "assistant_start" || caller != "") && op.DeviceID != caller {
 			writeErrorBody(w, http.StatusConflict, map[string]any{"code": "op_id_reused"})
@@ -111,8 +121,7 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 	}
 }
 
-// conversationGroupWrite resolves ownership before entering withClientOp. This preserves the route's existing manager
-// admission and role checks, and lets the receipt digest bind to the effective manager rather than an untrusted header.
+// Check access and bind the receipt to the resolved manager before accepting a group write.
 func (h *Hub) conversationGroupWrite(kind string, by ownerOf) http.HandlerFunc {
 	receipt := h.withClientOp(kind, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Persona-Op-Id") != "" {
@@ -158,8 +167,7 @@ type clientOpForgetter interface {
 	ForgetClientOp(ctx context.Context, id string) error
 }
 
-// Forget only operations safe to run as new claims. An uncertain assistant start keeps its owner even
-// when the manager deduplicates it. A message that typed nothing keeps its refusal until the next POST.
+// Forget only safe retries. Keep uncertain starts bound and message refusals available until the next POST.
 func clientOpRetry(kind string, body []byte) bool {
 	var res struct {
 		Code      string `json:"code"`
@@ -186,12 +194,7 @@ func clientOpRetry(kind string, body []byte) bool {
 	return false
 }
 
-// messageTypedNothing: a message's answer says nothing reached the session: a refusal, the session's computer, Agent
-// or runtime failing before anything was typed (the Agent's sign-in expired, say). It is sendMessage's own failed
-// state (messageSendState): the node (sentLog.once), the hub's flight (sends.forget) and sent_messages (SettleSend "")
-// all let the same client_msg_id go again then, so its receipt must not answer the user's retry of the failed message
-// with that failure for 30 days. A send whose outcome is unknown, that says it was delivered, or that was kept for
-// later (2xx) is answered from its receipt.
+// Match messageSendState. Only failures that reached no session let the same client_msg_id run again.
 func messageTypedNothing(status int, body []byte) bool {
 	if status >= 200 && status < 300 {
 		return false
@@ -352,10 +355,7 @@ func (h *Hub) waitClientOp(w http.ResponseWriter, r *http.Request, op *db.Client
 			if clientop.MayStillFinish(op, time.Now()) {
 				break // the slot switched away from may still write its outcome: wait for it like a pending one
 			}
-			// Start, checkout and reply retries must not repeat side effects or replace a recorded HTTP outcome.
-			// A recovered pending operation has no result and remains explicitly unknown. A meeting's Just me or
-			// follow-up call, and an answer or a message to a to-do, replay what they answered, a definite failure
-			// too (meeting_receipts.go, todo_receipts.go).
+			// Replay recorded outcomes, including refusals. A recovered pending operation has no result.
 			if op.Kind == "start" || op.Kind == "assistant_start" || op.Kind == "worktree_create" || op.Kind == "lark_send" || op.Kind == "inbox_reply" || op.Kind == "inbox_handoff" || op.Kind == "lark_thread_reply" ||
 				op.Kind == meetingJustMeOp || op.Kind == meetingFollowupOp || op.Kind == todoAnswerOp || op.Kind == todoRouteOp || op.Kind == todoCreateOp || clientop.IsGroup(op.Kind) {
 				var result clientOpResult
