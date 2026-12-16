@@ -15,6 +15,7 @@ import { markModelChanges, markReplyModels, type ModelChange, type ReplyModel } 
 import { backgroundFoldCategory, backgroundNewsNotice, foldsLeaderChatBackground, foldsMainChatBackground, ownerVisibleBackgroundRound, receiptOf, type BackgroundFoldCategory, type LeaderTimelineMode } from "./main-chat-fold";
 import { sourceKey, sourceOf, userSourceSentinel } from "./message-source";
 import { canonicalMcpToolName, isPersonaMcpServer, readPersonaToolCall } from "./persona-tool-call";
+import { isNoopReviewReceipt, parseInternalCardReview, REVIEW_CLOSURE_TOOL_BARE_NAMES } from "./internal-card-review";
 import { attachedAgentNotices, taskCalls } from "./task-association";
 import { addUsage, countUsage, itemUsage, markFirstUsage, type TurnUsage } from "./turn-usage";
 import type { Botmux, Injected, Item, MessageSource, ModelRefusal, Session, TokenUsage } from "./types";
@@ -1361,11 +1362,19 @@ function turnLines(t: Turn, live: boolean, results?: ReadonlyMap<string, Item>, 
   if (end && user && !live && !waiting && !stale && !end.answer && !t.trailing.length && isOwnMessage(user) && !user.queued && !isLoopTick(user) &&
       !isLocalCommandTurn(user, end.steps) &&
       !end.steps.some((step) => {
-        if (step.kind === "tool" && !step.result) {
-          const { bareName, input } = readPersonaToolCall(step.use);
-          return bareName === "supervision_finish" && input?.visibility === "silent";
+        if (step.kind !== "tool") {
+          return step.kind === "visualization" || step.kind === "image" && step.item.role === "assistant";
         }
-        return step.kind === "visualization" || step.kind === "image" && step.item.role === "assistant";
+        const { bareName, input } = readPersonaToolCall(step.use);
+        // An in-flight silent supervision finish still owns the turn (no empty-response fallback yet). This is the
+        // origin/main behavior for every turn.
+        if (!step.result) return bareName === "supervision_finish" && input?.visibility === "silent";
+        // The successful silent review-tool completion exemption is limited to routed internal card-review turns so a
+        // normal user question that only calls a review tool keeps its original No-response/Retry outcome. An explicit
+        // no-op supervision_finish receipt records no disposition, so it must not take the exemption either.
+        if (step.result.is_error === true) return false;
+        if (isNoopReviewReceipt(step.result)) return false;
+        return Boolean(bareName && REVIEW_CLOSURE_TOOL_BARE_NAMES.has(bareName) && parseInternalCardReview(user));
       }) &&
       !(supervisionDisposition(ordered, results, false) === "silent" && !hasBackgroundReply(ordered, true))) {
     end.emptyResponse = true;
@@ -1687,8 +1696,11 @@ export function withSessionTurnError(
   const ts = session.state_since ?? session.updated_at;
   const item: Item = { id, seq, role: "assistant", kind: "text", text: raw, is_error: true, ...(ts ? { ts } : {}) };
   const errLine: ChatLine = { kind: "apiError", id, item, info: { ...parsed, reason, transient }, count: 1 };
+  // Only the trailing segment that actually carried `emptyResponse` is the failed/unanswered turn: preserve a durable
+  // `cut` marker while clearing it so aggregation never counts it as clean. A normal completed answer followed by a
+  // `no_output` session error must NOT gain `cut` (the adjacent synthetic apiError already blocks review aggregation).
   const head = last.kind === "segment" && last.seg.emptyResponse
-    ? [...lines.slice(0, -1), { ...last, seg: { ...last.seg, emptyResponse: undefined } }]
+    ? [...lines.slice(0, -1), { ...last, seg: { ...last.seg, emptyResponse: undefined, cut: true } }]
     : lines;
   return [...head, errLine];
 }
