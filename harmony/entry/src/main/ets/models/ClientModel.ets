@@ -4022,7 +4022,7 @@ export class ClientModel {
     const conversations = Wire.rows(assistant, 'conversations')
       .filter((data: Record<string, Object>) => !Wire.bool(data, 'deleted'))
       .map((data: Record<string, Object>) => {
-        const row = ResourceRow.from(data, 'conversation'); row.manager = this.profile.manager;
+        const row = ResourceRow.from(data, 'conversation'); row.group = this.profile.id; row.manager = this.profile.manager;
         if (!row.machine) row.machine = Wire.text(assistant, 'machine_id');
         if (!row.session) row.session = row.id;
         return membership.apply(this.profile.id, this.profile.manager || this.rosterDefaultId, row);
@@ -4911,6 +4911,7 @@ export class ClientModel {
     if (!row) {
       row = await this.repo().newConversation(true, util.generateRandomUUID());
       if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
+      row.group = this.profile.id;
       await this.refresh();
     }
     if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
