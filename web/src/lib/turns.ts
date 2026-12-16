@@ -1412,20 +1412,27 @@ function absorbedOwnerSegment(out: ChatLine[]): Segment | undefined {
   return undefined;
 }
 
-/** The chat as lines (iOS ChatLines.lines): exchanges, the notices that opened or closed them, recaps, API errors as cards. */
-export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[] {
-  const attached = attachedAgentNotices(items);
-  const feed = withoutReplayedInputs(items).filter((i) => !attached.has(i.id));
+function projectTurnDisplay(opts: ChatLinesOptions) {
   const background = opts.background === true;
-  const leaderMode: LeaderTimelineMode = !opts.main && (opts.leaderTimelineMode === "focused" || opts.leaderTimelineMode === "full")
-    ? opts.leaderTimelineMode
-    : "legacy";
-  const leaderFullLog = leaderMode === "full";
+  const leaderMode = opts.main ? "legacy" : opts.leaderTimelineMode ?? "legacy";
   // Full-caliber background folding (lib/main-chat-fold.ts, #7711): the main chat with both switches on, or a
   // direction leader conversation in Focused view, folds every category that module names.
   const mainFullFold = foldsMainChatBackground({ isMain: opts.main, foldBackground: background, pushGrading: opts.pushGrading });
   const leaderFold = foldsLeaderChatBackground({ mode: leaderMode, foldBackground: background });
-  const fullFold = mainFullFold || leaderFold;
+  return { background, leaderMode, leaderFold, fullFold: mainFullFold || leaderFold };
+}
+
+/** The chat as lines (iOS ChatLines.lines): exchanges, the notices that opened or closed them, recaps, API errors as cards. */
+export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[] {
+  return projectChatLines(items, opts).lines;
+}
+
+// Inline groups and the rounds they contain must use the same folding decision.
+export function projectChatLines(items: Item[], opts: ChatLinesOptions) {
+  const attached = attachedAgentNotices(items);
+  const feed = withoutReplayedInputs(items).filter((i) => !attached.has(i.id));
+  const { background, leaderMode, leaderFold, fullFold } = projectTurnDisplay(opts);
+  const leaderFullLog = leaderMode === "full";
   const blocks = buildBlocks(foldCompactions(feed), background, fullFold || leaderFullLog);
   const source = feed.at(-1);
   // The latest reply the session needs attended (a failed turn, a blocked session): never folded away by either path.
@@ -1547,7 +1554,7 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
       ? continueSourceLabel(line.seg, previous)
       : undefined;
   }
-  return lines;
+  return { lines, inlineBackgroundFold: fullFold };
 }
 
 const KINDS = ["in", "out", "cache_read", "cache_write", "cache_write_1h"] as const;

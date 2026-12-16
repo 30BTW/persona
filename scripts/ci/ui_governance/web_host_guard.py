@@ -136,7 +136,8 @@ def locked_parser(change, config):
 
 def host_config(config, catalog):
     return {**config, "rowHosts": catalog.row_hosts, "bannerHosts": catalog.banner_hosts,
-            "messageHosts": catalog.message_hosts, "actionHosts": catalog.action_hosts}
+            "messageHosts": catalog.message_hosts, "actionHosts": catalog.action_hosts,
+            "displayHosts": catalog.display_hosts}
 
 
 @contextmanager
@@ -433,7 +434,9 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
         filters.update((path, value) for value in module["filters"])
         for item in module["entries"]:
             kind, local, target = item["kind"], item["local"], item["target"]
-            if discovery.atomic(target or kind):
+            # Expand and collapse on a mode switch change the timeline itself.
+            switch = catalog.display_hosts.get(path, {}).get(item["owner"]) == "containers"
+            if discovery.atomic(target or kind) and not switch:
                 continue
             if (banner := item.get("banner")) and not any(ref is item for _, ref in frames.values()):
                 # Keep looking for ordinary controls below. Passive banners also count, even

@@ -1,20 +1,12 @@
-import { Fragment, Suspense, useMemo, type ComponentProps, type ReactNode } from "react";
+import { Fragment, Suspense, type ComponentProps, type ReactNode } from "react";
 import type { ShellHost } from "../../core/ui-contracts";
 import { lazyPage } from "../../lib/lazy-page";
-import { usePublicUIPlacements } from "../../lib/ui-placements-client";
-import { PHONE, useMedia } from "../../lib/viewport";
 import {
   MESSAGE_ANSWER_BODY, MESSAGE_PROCESS_BLOCKS_REGION, MESSAGE_THINKING_BLOCK, MESSAGE_WORK_STEPS,
-  projectMessageProcessBlocks, type MessageProcessBlockID, type ProjectedMessageProcessBlocks,
+  type MessageProcessBlockID, type ProjectedMessageProcessBlocks,
 } from "./message-process-blocks-placements";
 
 type StreamRegion = Extract<ShellHost, { role: "message-stream" }>["region"];
-
-export function useMessageProcessBlocks() {
-  const placements = usePublicUIPlacements();
-  const phone = useMedia(PHONE);
-  return useMemo(() => projectMessageProcessBlocks(placements, phone ? "compact" : "regular"), [placements, phone]);
-}
 
 // Keep pictures and tool views before the words that describe them, even when work is hidden.
 function renderProcessBlocks(

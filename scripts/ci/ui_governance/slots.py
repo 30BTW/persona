@@ -94,6 +94,7 @@ class Catalog:
         self.banner_hosts = {}
         self.message_hosts = {}
         self.action_hosts = {}
+        self.display_hosts = {}
         self.placements = {}
         self.locations = {}
         data = json.loads(text, object_pairs_hook=unique)
@@ -132,6 +133,8 @@ class Catalog:
                             self.banner_hosts.setdefault(path, {})[name] = role
                         if client == "web" and surface in ("message-stream", "message-body"):
                             self.message_hosts.setdefault(path, []).append(name)
+                        if client == "web" and surface == "message-display-mode":
+                            self.display_hosts.setdefault(path, {})[name] = role
                         if client == "web" and surface == "message-actions":
                             self.action_hosts.setdefault(path, []).append(name)
         if self.roles.keys() & set(self.placements.values()):

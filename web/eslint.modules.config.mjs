@@ -104,7 +104,7 @@ const HOSTS = new Set([
   "views/ConversationRowDecorations", "views/assistant/AllChatsPopover",
   "views/PersonaAssistant", "views/PhoneTabBar", "views/SplitStage", "views/SidePanel", "views/Palette",
   "views/chat/ChatView", "views/chat/ConversationFrame", "views/chat/ChatHeaderActions", "views/chat/LeaderTimelineBar", "views/chat/Messages",
-  "views/chat/MessageStream", "views/chat/message-action-model", "views/chat/SelectionMenu", "views/chat/Picking",
+  "views/chat/MessageStream", "views/chat/message-action-model", "views/chat/message-display-mode", "views/chat/SelectionMenu", "views/chat/Picking",
   "views/chat/share-image", "views/chat/ExportDialog", "views/chat/ExportImage",
   "views/chat/MessageActions", "views/chat/ReplyBar", "views/chat/Composer", "views/chat/ComposerPanel",
   "views/chat/AgentStatusLine", "views/chat/RunningStatusBar",

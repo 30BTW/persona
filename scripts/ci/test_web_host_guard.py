@@ -99,6 +99,22 @@ class WebHostTests(unittest.TestCase):
         new, kept = guard.page_entries(after, self.parse, owners, catalog)
         return guard.violations(old, new) or filters - kept
 
+    def test_display_projection_cannot_be_replaced_with_an_unconditional_mode(self):
+        for path, old, new in (
+            (CHAT + "message-display-mode.ts", "chrome.showLeaderTimeline", "true"),
+            (CHAT + "message-display-mode.ts", 'placements.visibility[id] === "pinned"', "true"),
+            (CHAT + "ChatView.tsx", "main: isMain, leaderTimelineMode,", 'main: isMain, leaderTimelineMode: "full",'),
+            (CHAT + "SegmentView.tsx", "useMessageProcessBlocks()", "DEFAULT_MESSAGE_PROCESS_BLOCKS"),
+            (CHAT + "MessageActions.tsx", "showsTurnUsage(footerPlacements)", "true"),
+            (CHAT + "ReplyBar.tsx", "showsTurnUsage(placements)", "override || showsTurnUsage(placements)"),
+            (CHAT + "LeaderTimelineBar.tsx", "</Button>", "</Button><Button onClick={expand}>Extra</Button>"),
+            ("web/src/lib/turns.ts", "mainFullFold || leaderFold", "true"),
+        ):
+            with self.subTest(path=path, old=old):
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
+
     def test_message_hosts_reject_extra_buttons_even_with_a_borrowed_id(self):
         button = '<button data-ui-placement="core/message.share-image" onClick={share} />'
         for file, component in (("MessageActions", "MessageActions"), ("SelectionMenu", "SelectionMenu"),
@@ -230,7 +246,7 @@ class WebHostTests(unittest.TestCase):
                 for name in set.union(*roles.values()):
                     if name in catalog.message_hosts.get(path, ()):
                         self.assertIn(name, mounts)
-                    elif path == CHAT + "message-action-model.ts":
+                    elif path in (CHAT + "message-action-model.ts", CHAT + "message-display-mode.ts", "web/src/lib/turns.ts"):
                         # A projection can own an authorization check without rendering a control.
                         self.assertTrue(any(value.startswith(name + ":") for _, value in filters), name)
                     else:

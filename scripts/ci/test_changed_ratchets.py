@@ -963,6 +963,35 @@ class CoreUIGovernanceTests(CommandCase):
         self.write(web.LOCK, (ROOT / web.LOCK).read_text(encoding="utf-8"))
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_message_display_mode_requires_projected_switches_and_history(self):
+        chat = "web/src/views/chat/"
+        model, bar, reader = (chat + name for name in (
+            "message-display-mode.ts", "LeaderTimelineBar.tsx", "ReadOnlyChatView.tsx"))
+
+        def seed():
+            self.seed_header()
+            for path in (model, bar, reader):
+                self.write(path, (ROOT / path).read_text(encoding="utf-8"))
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.edit(bar, "shrink-0 border-b", "shrink-0 border-t")
+        self.edit(bar, "title={status}", 'title="Activity summary"')
+        self.edit(model, "enabled: chrome", "enabled:  chrome")
+        self.commit("Keep the projected modes and adjust the bar style and copy")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+        self.edit(bar, "</Button>", "</Button><button onClick={forceMode}>Compact</button>")
+        self.edit(reader, "chatLines(tr.items, { collaborationRoles }",
+                  'chatLines(tr.items, { collaborationRoles, leaderTimelineMode: "focused" }')
+        self.edit(model, "chrome.showLeaderTimeline", "true")
+        self.commit("Try an extra switch, forced archive folding and a bypassed opt-in")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        for path in (model, bar, reader):
+            self.assertTrue(any(line.startswith(path + ":") for line in error.splitlines()), error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_message_actions_keep_projection_and_reject_bare_entries(self):
         chat = "web/src/views/chat/"
         edits = {

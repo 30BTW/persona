@@ -24,6 +24,7 @@ import { getPanel, openPanel } from "../../lib/panel";
 import type { ForwardPick } from "../../lib/forward";
 import type { Action } from "./MessageActions";
 import { indexFooterActions } from "./message-action-model";
+import { showsTurnUsage } from "./message-display-mode";
 import { messageMoreVisibility, type MessageFooterEntryID, type ResolvedMessageFooterPlacements } from "./message-footer-placements";
 import { TurnUsage } from "./TurnUsage";
 import type { ReplyTranslation } from "../../lib/reply-translation";
@@ -889,7 +890,7 @@ export function TouchReplyBar({ text = "", copy, menuOpen, onMore, ts, itemId, i
   const forwardAction = actions.find((a) => a.key === "forward");
   const contextAction = actions.find((a) => a.key === "context");
   const editAction = actions.find((a) => a.key === "edit");
-  const showTurnUsage = placements.visibility["core/message.turn-usage"] === "pinned";
+  const showTurnUsage = showsTurnUsage(placements);
   const renderPinnedTouch = (id: MessageFooterEntryID) => {
     switch (id) {
       case "core/message.copy":
@@ -1104,7 +1105,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
 
   const time = relativeTime(ts, now);
   const fade = visible || menu || card ? "opacity-100" : "pointer-events-none opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100";
-  const showTurnUsage = !placements?.live || placements.visibility["core/message.turn-usage"] === "pinned";
+  const showTurnUsage = showsTurnUsage(placements);
 
   const renderManagedInline = (id: MessageFooterEntryID) => {
     switch (id) {

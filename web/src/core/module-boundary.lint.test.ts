@@ -104,6 +104,7 @@ describe("the Web shell boundary", () => {
         'import("/src/views/SidebarRows.tsx?raw");',
         'import "../../views/chat/MessageStream";',
         'import "../../views/chat/message-action-model";',
+        'import "../../views/chat/message-display-mode";',
         'export * from "../../views/chat/SelectionMenu";',
         'import "../../views/chat/Picking";',
         'import("../../views/chat/share-image");',
@@ -125,7 +126,7 @@ describe("the Web shell boundary", () => {
       "ui/stream/Chunk.tsx", "ui/PathTextOnDemand.tsx", "lib/assistant-card-text.ts", "views/chat/message-body/Detail.tsx"]) {
       for (const target of [
         "views/chat/MessageStream", "views/chat/SegmentView", "views/chat/MessageActions", "views/chat/ReplyBar",
-        "views/chat/Interactions", "views/chat/WorkGroup", "views/chat/message-process-blocks-placements",
+        "views/chat/Interactions", "views/chat/WorkGroup", "views/chat/message-process-blocks-placements", "views/chat/message-display-mode",
         "views/chat/chat-actions", "lib/ui-placements-client", "lib/ui-placements-projection", "core/ui-contracts",
         "ui/AssistantCardBody", "lib/assistant-blocks", "ui/context-menu",
       ]) expect(await problems("src/" + file, `import "/src/${target}";`), file + " -> " + target).toBe(1);

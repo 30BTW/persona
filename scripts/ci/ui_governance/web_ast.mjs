@@ -298,6 +298,7 @@ function discover(source, imports, line, offers, config) {
   const rows = config.rowHosts?.[source.fileName], banners = config.bannerHosts?.[source.fileName];
   const messages = config.messageHosts?.[source.fileName];
   const actions = config.actionHosts?.[source.fileName];
+  const displays = config.displayHosts?.[source.fileName];
   const entries = [], filters = [];
   const claimedPlacements = new Set();
   const lists = /(?:actions?|tools?|buttons?|filters?|options?|tabs?|shortcuts?|menus?|menuItems|commands?|categories|badges?|features?|toolbar|overflow)$/i;
@@ -377,7 +378,30 @@ function discover(source, imports, line, offers, config) {
       }
     }
   }
+  // A mode can bypass its placement without mounting a control. Compare only display inputs,
+  // leaving transcript data, the body, styles and labels out of the signature.
+  function displayMode(node) {
+    const name = ts.isCallExpression(node) ? ref(node.expression) : "";
+    const owner = ts.findAncestor(node, p => functionNode(p) && Object.hasOwn(displays, ref(p.name)));
+    if (!owner) return;
+    const host = ref(owner.name);
+    if (name === "chatLines" || name === "projectChatLines") {
+      const options = unwrap(node.arguments[1]);
+      const inputs = options && ts.isObjectLiteralExpression(options)
+        ? options.properties.filter(p => ts.isSpreadAssignment(p) ||
+            /^(background|main|leaderTimelineMode|foldRoutineRelayReplies|pushGrading)$/.test(ref(p.name))).map(compact)
+        : options ? [compact(options)] : [];
+      add(node, "display mode", {}, inputs.join(",") || "legacy", "", host);
+    } else if (/^(projectMessageDisplayMode|useMessageDisplayMode|projectMessageProcessBlocks|useMessageProcessBlocks|showsTurnUsage)$/.test(name)) {
+      // Include the consuming expression so adding an override beside a retained call also fails.
+      filters.push(host + ":" + compact(ts.isBinaryExpression(node.parent) ? node.parent : node));
+    } else if (/^(projectMessageDisplayMode|projectTurnDisplay|showsTurnUsage)$/.test(host) &&
+               (ts.isVariableDeclaration(node) || ts.isReturnStatement(node))) {
+      filters.push(host + ":" + compact(node));
+    }
+  }
   function visit(node) {
+    if (displays && (ts.isCallExpression(node) || ts.isVariableDeclaration(node) || ts.isReturnStatement(node))) displayMode(node);
     if (actions && (ts.isCallExpression(node) || jsx(node) ||
         ts.isPropertyAccessExpression(node) && ref(node) === "batch.select" ||
         ts.isElementAccessExpression(node) && ref(node.expression) === "bindings" ||

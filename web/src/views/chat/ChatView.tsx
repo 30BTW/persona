@@ -9,7 +9,7 @@ import { decisionLaterKey } from "../../lib/assistant-entries";
 import { usePromptCacheExpired } from "../../lib/prompt-cache";
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
-import { api, ApiError, credentialOwner, errorText, sessionPath, subscribeCredentialOwner } from "../../lib/api";
+import { api, ApiError, errorText, sessionPath } from "../../lib/api";
 import type { TextAnchor } from "../../lib/comments";
 import { attentionReason, copyableSessionId, externalLink, failureReason, isStoppedAgent, resumeCommand, sessionCan, sessionCanRename, sessionDisplayTab, sessionHasRenameTitle, sessionMenuActions, sourceSubtitle, sessionTitle, sessionTitleDetail, shortPath, activityOf, stateOf, tabLabel, uuid, viewOf } from "../../lib/format";
 import { useHerdrTabName } from "../../lib/agents-display";
@@ -56,9 +56,9 @@ import { conversationKey, pickedLauncher, pickedModel, usePickedLauncher, usePic
 import { splitSkillDraft } from "../../lib/skill-mentions";
 import { openAsk, unlinkAgentFromTodo, waitsForOwner } from "../../lib/todos";
 import { sendDraft, type CommentImagePicker } from "../../lib/drafts";
-import { backgroundSource, chatLines, emptyResponseKey, exchangeSteps, freshWords, isUserInput, openRecap, parseUserText, segments, unconfirmedEmptyResponses, withoutEmptyResponses, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../lib/turns";
+import { backgroundSource, projectChatLines, emptyResponseKey, exchangeSteps, freshWords, isUserInput, openRecap, parseUserText, segments, unconfirmedEmptyResponses, withoutEmptyResponses, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../lib/turns";
 import { collectBlockedReviewIds } from "../../lib/internal-card-review";
-import { foldsBackgroundRounds, relayNeedsAttention } from "../../lib/background-fold";
+import { relayNeedsAttention } from "../../lib/background-fold";
 import type { BackgroundTask, BranchRef, Interaction, Item, Session, Subagent } from "../../lib/types";
 import { REVIEW_FEATURE, SESSION_REVIEW_FEATURE } from "../../lib/types";
 import { orcaChatRenamesSpace } from "../../lib/host-abilities";
@@ -176,7 +176,7 @@ import { backgroundTurn, waitingOnSubagents } from "../../lib/background-work";
 import { doneOverviewSubagentsAsk, doneSubagentLink, doneSubagentPanelAsk, splitSubagentLink, useOverviewSubagentsAsk, useSubagentLink, useSubagentPanelAsk } from "../../lib/subagent-link";
 import { childCall, childCardKey, childOfCall, childPlaces, childRefOfCall, exchangeStarts, placeChildren, type ChildPlace } from "../../lib/child-cards";
 import { useChildRow, useChildSessions } from "../../lib/use-child-sessions";
-import { openExpanded, useExpanded } from "./expanded";
+import { openExpanded } from "./expanded";
 import { containsInput } from "../../lib/user-input-index";
 import type { IndexedJump } from "./ChatNavRail";
 import { useChatScrollbar } from "./useChatScrollbar";
@@ -244,8 +244,7 @@ import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../lib/model-fallbac
 import { BASE } from "../../lib/base";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { displayLines, feedClearFloorAt, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, onFeedClearFloor, preloadRoutedAnswer, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
-import { foldsLeaderChatBackground, foldsMainChatBackground, resolveLeaderTimelineMode } from "../../lib/main-chat-fold";
-import { leaderTimelineFullLog, leaderTimelineModeKey, setLeaderTimelineBarHidden, useLeaderTimelineBarHidden } from "../../lib/leader-timeline-bar";
+import { useMessageDisplayMode } from "./message-display-mode";
 import { onDemand } from "../../lib/on-demand";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { CardConversation } from "../../ui/AssistantCard";
@@ -2832,43 +2831,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // a line that comes out the same as last time keeps its object, so a push re-renders only the lines it changed
   // (lib/stable-lines.ts); the task index likewise, or every row reading the context would render again
   const lastLines = useRef<ChatLine[] | undefined>(undefined);
-  // the main conversation and the leader conversations fold rounds their user did not start: another conversation's
-  // relay, a scheduled patrol, a follow-up (docs/assistant/assistant.md "Background rounds", #6595). On a cold load the
-  // AssistantInfo has not arrived but the cached main id has: keep the main chat folded (the absent switch means on).
-  const foldBackground = useStore((s) =>
-    foldsBackgroundRounds(sid, s.assistant ?? (mainCache ? { main: sid } : undefined)));
-  const foldRoutineRelayReplies = useStore((s) => assistant && sid === s.assistant?.main && s.assistant.fold_routine_relay_replies);
-  // The hub's push grading switch (same standard the phone grades pushes by, #7711): with background folding on, the
-  // main chat folds every category lib/main-chat-fold.ts names. Off, only supervision and relayed rounds fold.
   const pushGrading = useStore((s) => s.pushGrading);
-  const credOwner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "");
-  const barHidden = useLeaderTimelineBarHidden();
-  const leaderModeKey = leaderTimelineModeKey(sessionKey);
-  const [leaderPreferredFullLog, setLeaderPreferredFullLog] = useExpanded(`${credOwner}:${sessionKey}:leader-view`, leaderTimelineFullLog(sessionKey));
-  // Hiding the switcher keeps an opted-in timeline focused without changing the saved view (#33228).
-  const hideLeaderViewBar = assistantInfo?.hide_leader_view_bar === true;
-  const leaderTimelineMode = resolveLeaderTimelineMode({
-    enabled: chromePlacements.showLeaderTimeline,
-    isDirectionLeader,
-    preferredFullLog: leaderPreferredFullLog && !hideLeaderViewBar,
+  const { foldBackground, foldRoutineRelayReplies, leaderTimelineMode, leaderView } = useMessageDisplayMode(sessionKey, {
+    chrome: chromePlacements, assistantInfo, sid, isMain, isDirectionLeader, notFound,
   });
-  const leaderView = useMemo(() => {
-    if (leaderTimelineMode === "legacy" || !foldBackground || notFound || hideLeaderViewBar) return;
-    const setLeaderTimeline = (full: boolean) => {
-      setLeaderPreferredFullLog(full);
-      try { localStorage.setItem(leaderModeKey, full ? "full" : "focused"); } catch { /* ignore storage errors */ }
-    };
-    return {
-      expanded: leaderTimelineMode === "full",
-      barHidden,
-      collapse: () => setLeaderTimeline(false),
-      expand: () => setLeaderTimeline(true),
-      dismiss: () => setLeaderTimelineBarHidden(true),
-      restore: () => setLeaderTimelineBarHidden(false),
-    };
-  }, [leaderTimelineMode, foldBackground, notFound, hideLeaderViewBar, barHidden, leaderModeKey, setLeaderPreferredFullLog]);
-  const leaderFold = foldsLeaderChatBackground({ mode: leaderTimelineMode, foldBackground });
-  const inlineBackgroundFold = foldsMainChatBackground({ isMain, foldBackground, pushGrading }) || leaderFold;
   const latestReplyNeedsAttention = Boolean(turnFailure || relayNeedsAttention(session));
   // A reload shows the cached page before the hub's newest page comes (a stalled hub held that read across several
   // reloads, #16214), keeps it when the read failed, shows a degraded durable fallback (`live.partial`), or holds the
@@ -2887,10 +2853,17 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const askedModel = liveModelState ? effectiveRequestedModel(session) : undefined;
   const replyModelAgent = liveModelState ? session?.agent : undefined;
   const activeModelFallback = liveModelState ? session?.model_fallback : undefined;
-  const allLines = useMemo(
-    () => stabilizeLines(lastLines.current, chatLines(displayItems, { live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, leaderTimelineMode, collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail, asked: askedModel, replyModelAgent, activeModelFallback })),
-    [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, leaderTimelineMode, collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown, compactingTail, askedModel, replyModelAgent, activeModelFallback],
-  );
+  const { allLines, inlineBackgroundFold } = useMemo(() => {
+    const { lines, inlineBackgroundFold } = projectChatLines(displayItems, {
+      live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, leaderTimelineMode,
+      collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale,
+      needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail,
+      asked: askedModel, replyModelAgent, activeModelFallback,
+    });
+    return { allLines: stabilizeLines(lastLines.current, lines), inlineBackgroundFold };
+  }, [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, leaderTimelineMode, collaborationRoles,
+    foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown,
+    compactingTail, askedModel, replyModelAgent, activeModelFallback]);
   lastLines.current = allLines;
   // The timeline split and the assistant display use the same history boundary: one feed walk per items change.
   const oldestLoadedTime = useMemo(() => loadedFrom(displayItems), [displayItems]);

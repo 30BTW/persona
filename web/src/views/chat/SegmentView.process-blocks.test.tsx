@@ -177,6 +177,23 @@ describe("core/message.process-blocks placements (#28869 Phase 8-2)", () => {
     expect(stream(withoutWork)).toEqual(["media", MESSAGE_ANSWER_BODY]);
   });
 
+  it("reorders only adopted Web slots and combines work only when thinking directly precedes it", () => {
+    const snapshot = makeProcessBlocksSnapshot();
+    snapshot.layout.baseline[0]!.entries = [
+      webEntry(MESSAGE_WORK_STEPS, "pinned"),
+      webEntry("core/message.future-block", "pinned"),
+      { ...webEntry(MESSAGE_TURN_SOURCES, "hidden"), binding: { hosts: ["ios"] } },
+      webEntry(MESSAGE_THINKING_BLOCK, "pinned"),
+    ];
+    snapshot.recommendation.baseline = snapshot.layout.baseline;
+    const blocks = projectMessageProcessBlocks(snapshot, "regular");
+    expect(blocks.order).toEqual([
+      MESSAGE_WORK_STEPS, MESSAGE_THINKING_BLOCK, MESSAGE_ANSWER_BODY, MESSAGE_TURN_SOURCES, MESSAGE_TURN_CHANGES,
+    ]);
+    expect(blocks.combineThinkingAndWork).toBe(false);
+    expect(blocks.showTurnSources).toBe(true);
+  });
+
   it("enforces host-protected answer-body even when a crafted placement marks it hidden", () => {
     expect(projectMessageProcessBlocks(undefined, "regular")).toEqual(DEFAULT_MESSAGE_PROCESS_BLOCKS);
 
