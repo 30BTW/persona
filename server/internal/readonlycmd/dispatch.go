@@ -90,7 +90,7 @@ func (policy scope) safeFind(args []string, cwd string) bool {
 			if depth < 0 {
 				return false
 			}
-		case "-print", "-print0", "-empty", "-a", "-o", "!":
+		case "-print", "-print0", "-empty", "-a", "-o", "!", "-not", "-prune":
 		case "-name", "-iname", "-path", "-ipath", "-type", "-mindepth", "-maxdepth":
 			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
 				return false

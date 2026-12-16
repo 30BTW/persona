@@ -228,3 +228,77 @@ func TestLinkedTreeAndGitDirectoryBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyStreamFiltersFindTreeDuDf(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "work")
+	secretDir := filepath.Join(base, "secret")
+	for _, d := range []string{root, secretDir} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "source.go"), []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(secretDir, ".env"), []byte("KEY=1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	allowed := []string{
+		"git status | tail -n +2 | awk '{print $NF}'",
+		"git log --oneline | grep -o 'fix' | wc -l -w",
+		"git diff | grep -C 2 'func' | head -c 200",
+		"git diff | sed 's/foo/bar/g'",
+		"cat source.go | sed -n '/package/p'",
+		"cat source.go | awk -F: '{print $1}'",
+		"sed 's/foo/bar/g' source.go",
+		"sed -n '/package/p' source.go",
+		"awk -F: '{print $1}' source.go",
+		"find . -path '*/node_modules' -prune -o -name '*.go' -print",
+		"find . -not -name '*.bak' -type f",
+		"tree -L 2 -I node_modules --dirsfirst --noreport .",
+		"tree -P '*.go' --gitignore --prune .",
+		"du -hs .",
+		"du -d 1 -h .",
+		"du --max-depth=1 -h .",
+		"du -shc .",
+		"df -hT",
+		"df -P",
+	}
+	for _, line := range allowed {
+		raw, _ := json.Marshal(map[string]string{"command": line})
+		if v := EvaluateForDispatch(raw, root, nil); !v.Allowed {
+			t.Errorf("dispatch %q = %+v, want allowed", line, v)
+		}
+		if !Safe(raw, root) {
+			t.Errorf("card %q = false, want true", line)
+		}
+	}
+
+	refused := []string{
+		"cat source.go | sed -n '/package/p' .env",
+		"cat source.go | awk -F: '{print $1}' .env",
+		"sed 's/foo/bar/g' .env",
+		"sed -i 's/foo/bar/g' source.go",
+		"awk -F: '{print $1}' .env",
+		"tree -I node_modules ../secret",
+		"tree -o out.txt .",
+		"du -L -h .",
+		"du --dereference .",
+		"du -d -1 .",
+		"du -hs ../secret",
+		"find . -not -name '*.bak' -delete",
+	}
+	for _, line := range refused {
+		raw, _ := json.Marshal(map[string]string{"command": line})
+		if v := EvaluateForDispatch(raw, root, nil); v.Allowed {
+			t.Errorf("dispatch %q = allowed, want denied", line)
+		}
+	}
+	for _, line := range []string{"tree -I node_modules ..", "du -hs .."} {
+		raw, _ := json.Marshal(map[string]string{"command": line})
+		if Safe(raw, root) {
+			t.Errorf("card %q = true, want false", line)
+		}
+	}
+}
