@@ -21,6 +21,10 @@ func (b *BusHub) agentRequest(ctx context.Context, s *Service, method string, de
 		if err != nil {
 			return nil, err
 		}
+		if p.Plan != nil {
+			p.Params = params
+			return models.StartPlan(p, *note), nil
+		}
 		if *note != "" {
 			return map[string]any{"params": params, "launcher_note": *note}, nil
 		}

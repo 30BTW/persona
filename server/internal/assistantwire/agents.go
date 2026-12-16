@@ -286,10 +286,10 @@ var AgentToolNames = []string{"report_to_supervisor", "todo_decisions", "todo_de
 	"todo_repositories_get", "todo_repositories_set", "todo_repository_links_set", "todo_repository_links_add", WaitUntilTool}
 
 const (
-	// MethodAgentStartParams: AgentStartParams → {params}: an Agent the app starts (POST /api/v1/sessions), with what
-	// it runs on filled in and its tab named. An error with CodeBadRequest is the app's to see (400); while the manager
-	// is not connected the hub starts it as the app asked.
-	MethodAgentStartParams = "agents.start_params"
+	// Only a hub that sees this capability on the serving connection sends Plan.
+	// Without it the same method still returns the legacy params and launcher_note.
+	CapabilityAgentStartPlan = "agent_start_plan"
+	MethodAgentStartParams   = "agents.start_params"
 	// MethodAgentResumeParams: AgentResumeParams → {params}: a message that resumes an Agent nothing says the launcher
 	// of (started outside Persona), with the launcher and model it is to run on.
 	MethodAgentResumeParams = "agents.resume_params"
@@ -350,14 +350,103 @@ type AgentTabNameResult struct {
 	Name string `json:"name"`
 }
 
-// AgentStartParams is agents.start_params's params: Params are POST /api/v1/sessions's (the node's session.start);
-// NameFrom is what the tab is named from now ("": not now: it has a name, resumes a session, or is named later). Lang
-// is the app's language, the one a refusal is said in ("": the user's; an older hub sends none).
+// AgentStartParams carries either a typed Plan request or legacy Params.
+// NameFrom supplies the local tab placeholder and Lang localizes refusals.
 type AgentStartParams struct {
-	MachineID string         `json:"machine_id"`
-	Params    map[string]any `json:"params"`
-	NameFrom  string         `json:"name_from,omitempty"`
-	Lang      string         `json:"lang,omitempty"`
+	MachineID string            `json:"machine_id"`
+	Params    map[string]any    `json:"params,omitempty"`
+	Plan      *AgentStartIntent `json:"plan,omitempty"`
+	NameFrom  string            `json:"name_from,omitempty"`
+	Lang      string            `json:"lang,omitempty"`
+}
+
+// AgentRuntime names an extensible launcher runtime, including one configured on the hub.
+type AgentRuntime string
+
+// AgentStartSelection contains only execution fields the manager may choose.
+// Input, identity, provenance, strict flags and the node method stay with the hub.
+type AgentStartSelection struct {
+	Launcher       string       `json:"launcher"`
+	AgentType      AgentRuntime `json:"agent_type,omitempty"`
+	Host           string       `json:"host,omitempty"`
+	Model          string       `json:"model,omitempty"`
+	Effort         string       `json:"effort,omitempty"`
+	Speed          string       `json:"speed,omitempty"`
+	PermissionMode string       `json:"permission_mode,omitempty"`
+	TabName        string       `json:"tab_name,omitempty"`
+	Async          bool         `json:"async,omitempty"`
+}
+
+// AgentStartIntent opts in to a plan on the current agents.start_params call.
+// ConfiguredAgents contains only launcher names and their hub-configured runtime hints.
+type AgentStartIntent struct {
+	AgentStartSelection
+	ConfiguredAgents      map[string]string         `json:"configured_agents,omitempty"`
+	Cwd                   string                    `json:"cwd"`
+	Runtime               string                    `json:"runtime,omitempty"`
+	Channel               string                    `json:"channel,omitempty"`
+	Tier                  string                    `json:"tier,omitempty"`
+	Capability            string                    `json:"capability,omitempty"`
+	ResumeSessionID       wireids.SessionID         `json:"resume_session_id,omitempty"`
+	RequireLauncher       bool                      `json:"require_launcher,omitempty"`
+	LauncherDefaultEffort bool                      `json:"launcher_default_effort,omitempty"`
+	WorkSession           bool                      `json:"work_session,omitempty"`
+	ModelAliases          proto.ModelAliases        `json:"model_aliases,omitempty"`
+	Orchestrator          *proto.OrchestratorConfig `json:"orchestrator,omitempty"`
+	ServiceTier           string                    `json:"service_tier,omitempty"`
+	Ultracode             bool                      `json:"ultracode,omitempty"`
+	Goal                  string                    `json:"goal,omitempty"`
+}
+
+// AgentStartPlan is the entire negotiated reply. A legacy params reply has no
+// machine binding and cannot be mistaken for a successful negotiation.
+type AgentStartPlan struct {
+	AgentStartSelection
+	MachineID        wireids.MachineID `json:"machine_id"`
+	Exec             *proto.ExecTurn   `json:"exec,omitempty"`
+	ExplicitModel    string            `json:"explicit_model,omitempty"`
+	ModelFingerprint string            `json:"model_fingerprint,omitempty"`
+	ProcFingerprint  string            `json:"proc_fingerprint,omitempty"`
+	EnforceReadonly  bool              `json:"enforce_readonly,omitempty"`
+	PlanThen         string            `json:"plan_then,omitempty"`
+	LauncherNote     string            `json:"launcher_note,omitempty"`
+}
+
+// ApplySelection projects the allowlisted fields into the existing model or node
+// adapter. Empty selections clear a draft value dropped during resolution.
+func (p AgentStartParams) ApplySelection(s AgentStartSelection) {
+	p.Params["launcher"], p.Params["async"] = s.Launcher, s.Async
+	p.SetOption("agent_type", string(s.AgentType))
+	p.SetOption("host", s.Host)
+	p.SetOption("model", s.Model)
+	p.SetOption("effort", s.Effort)
+	p.SetOption("speed", s.Speed)
+	p.SetOption("permission_mode", s.PermissionMode)
+	p.SetOption("tab_name", s.TabName)
+}
+
+func (p AgentStartParams) SetOption(key, value string) {
+	if value == "" {
+		delete(p.Params, key)
+	} else {
+		p.Params[key] = value
+	}
+}
+
+// CanStartAsync is shared by the manager and the hub's transport budget.
+// Unrecognized launchers retain the legacy Claude default.
+func CanStartAsync(asked bool, resume, launcher, agent string) bool {
+	if !asked || resume != "" || launcher == "claude-desktop" || launcher == "codex-app" {
+		return false
+	}
+	if agent != "" {
+		return agent == "claude"
+	}
+	switch launcher {
+	case "codex", "traex", "omp", "agy", "pi", "cursor":
+		return false
+	}
+	return true
 }
 
 // AgentTabNameStart is agents.tab_name_started's params: the started session and the placeholder its tab still has to

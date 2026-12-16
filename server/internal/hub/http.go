@@ -1268,12 +1268,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	requirePoolLauncher := false
 	var poolOwner string
 	var poolReservation assistantwire.ExecutionPoolReservationID
-	releasePoolNow := true
-	defer func() {
-		if releasePoolNow && poolReservation != "" {
-			h.releaseExecutionPoolSlot(poolOwner, poolReservation)
-		}
-	}()
+	defer func() { h.releaseExecutionPoolSlot(poolOwner, poolReservation) }()
 	// Resolve an optional Execution Pool before machine lookup so callers can omit machine_id and let Core route.
 	if poolName := strings.TrimSpace(p.Pool); poolName != "" && p.ResumeSessionID == "" {
 		explicitMachine := strings.TrimSpace(p.MachineID)
@@ -1338,8 +1333,8 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 			writeErr(w, http.StatusBadRequest, errors.New(msg))
 			return
 		}
-		if explicitMachine != "" && resolved.Machine != explicitMachine {
-			writeErr(w, http.StatusBadRequest, fmt.Errorf("execution pool resolved to %q, which conflicts with machine_id %q", resolved.Machine, explicitMachine))
+		if len(allowed) > 0 && !slices.Contains(allowed, resolved.Machine) {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("execution pool resolved to %q outside the allowed machines", resolved.Machine))
 			return
 		}
 		p.MachineID = resolved.Machine
@@ -1359,14 +1354,16 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		p.PermissionMode = cmp.Or(strings.TrimSpace(p.PermissionMode), resolved.PermissionMode)
 	}
 	// An extension's token starts (or resumes) agents on its own manager's machines only (ownership.go).
-	if _, err := h.extensionsOwn(r, h.sessionOwner(p.MachineID, p.ResumeSessionID)); err != nil {
+	owner := h.sessionOwner(p.MachineID, p.ResumeSessionID)
+	if _, err := h.extensionsOwn(r, owner); err != nil {
 		writeErrCode(w, http.StatusForbidden, codeOtherManager, err)
 		return
 	}
 	// Resuming with a permission mode changes that session's mode: an extension's token, only of a conversation its
 	// extension opened (extension_modes.go).
 	pr := principalOf(r.Context())
-	if pr.Role == roleScoped && (p.PermissionMode != "" || p.ResumeSessionID != "") && !slices.Contains(pr.Scopes, extwire.ScopeAgentsPermissionMode) {
+	modeRestricted := pr.Role == roleScoped && !slices.Contains(pr.Scopes, extwire.ScopeAgentsPermissionMode)
+	if modeRestricted && (p.PermissionMode != "" || p.ResumeSessionID != "") {
 		scopedPermissionDenied(w, extwire.ScopeAgentsPermissionMode)
 		return
 	}
@@ -1409,7 +1406,6 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		writeErrCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.Err("hub-machine.node_no_model_aliases"))
 		return
 	}
-	owner := h.machineOwner(m.cfg.ID)
 	if poolOwner != "" && owner != poolOwner && !h.requireStartCapability(w, r.Context(), owner, assistantwire.CapabilityExecutionPools) {
 		return
 	}
@@ -1425,25 +1421,13 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	if canHold && !m.isConnected() && h.tryHoldStart(r.Context(), w, r, m, orig, opID, true) {
 		return
 	}
-	inferredAgentType := p.AgentType == ""
-	if p.AgentType == "" {
-		for _, launcher := range m.cfg.Launchers {
-			if launcher.Name == p.Launcher {
-				p.AgentType = launcher.AgentType
-				break
-			}
-		}
-	}
-	if p.AgentType != "" && !agentTypeRe.MatchString(p.AgentType) {
-		writeErr(w, http.StatusBadRequest, errors.New("unsupported agent type"))
-		return
-	}
+	requestedAgent := cmp.Or(p.AgentType, configuredAgent(m, p.Launcher))
 	p.TabName = strings.TrimSpace(p.TabName)
 	nameFrom := p.Prompt
 	if strings.TrimSpace(p.NameHint) != "" {
 		nameFrom = p.NameHint
 	}
-	async := startsAsync(p.Async, p.ResumeSessionID, p.Launcher, p.AgentType) && !desktopStartLauncher(p.Launcher)
+	async := assistantwire.CanStartAsync(p.Async, p.ResumeSessionID, p.Launcher, requestedAgent)
 	parent := r.Context()
 	detached := r.Header.Get("X-Persona-Op-Id") != ""
 	if detached {
@@ -1486,7 +1470,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	if requirePoolLauncher {
 		params["require_launcher"] = true
 	}
-	note, err := h.agentStartParams(ctx, m, params, name)
+	note, err := h.agentStartParams(ctx, owner, m, p, params, name)
 	delete(params, "tier")
 	delete(params, "capability")
 	cancel()
@@ -1506,18 +1490,13 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		return
 	}
 	resolvedAgent, _ := params["agent_type"].(string)
-	if inferredAgentType && resolvedLauncher != p.Launcher && resolvedAgent == p.AgentType {
-		resolvedAgent = "" // a fallback must not inherit the originally requested launcher's inferred type
-		delete(params, "agent_type")
+	if resolvedAgent != "" && !agentTypeRe.MatchString(resolvedAgent) {
+		writeErr(w, http.StatusBadRequest, errors.New("unsupported agent type"))
+		return
 	}
-	if resolvedAgent == "" {
-		for _, configured := range m.cfg.Launchers {
-			if configured.Name == resolvedLauncher && configured.AgentType != "" {
-				resolvedAgent = configured.AgentType
-				params["agent_type"] = resolvedAgent
-				break
-			}
-		}
+	if mode, _ := params["permission_mode"].(string); modeRestricted && mode != "" {
+		scopedPermissionDenied(w, extwire.ScopeAgentsPermissionMode)
+		return
 	}
 	if resolvedAgent == "" && p.ResumeSessionID != "" {
 		if c, ok := m.session(p.ResumeSessionID); ok {
@@ -1548,9 +1527,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		}
 		params["require_launcher"] = true
 	}
-	askedAsync, _ := params["async"].(bool)
-	async = startsAsync(askedAsync, p.ResumeSessionID, resolvedLauncher, resolvedAgent) && !desktopStartLauncher(resolvedLauncher)
-	params["async"] = async
+	async, _ = params["async"].(bool)
 	ctx, cancel = context.WithDeadline(parent, startedAt.Add(startBudgetForLauncher(async && !p.WorkSession, resolvedLauncher)))
 	defer cancel()
 	method := "session.start"
@@ -1584,6 +1561,10 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	}
 	if p.ResumeSessionID == "" && opID != "" {
 		params["op_id"] = opID // nodeproto.StartOpID: recorded by the node for reconnect reconciliation (#10674)
+	}
+	if h.machineOwner(m.cfg.ID) != owner {
+		startErr(errManagerOffline)
+		return
 	}
 	err = m.call(ctx, method, params, &res)
 	if replay != nil {
@@ -1725,12 +1706,11 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	}
 	if poolReservation != "" {
 		if async && res.Session.SessionID != "" && res.Session.Starting && (!listed || namingSession.Starting) {
-			releasePoolNow = false
 			go h.releasePoolSlotOnceSettled(poolOwner, m.cfg.ID, res.Session.SessionID, poolReservation)
 		} else {
 			h.releaseExecutionPoolSlot(poolOwner, poolReservation)
-			releasePoolNow = false
 		}
+		poolReservation = ""
 	}
 	m.mu.Lock()
 	engine := proto.EngineNames[cmp.Or(p.Host, startEngine(m.info))]
@@ -1778,20 +1758,13 @@ func startEngine(info proto.NodeInfo) string {
 	return info.Engine
 }
 
-func startsAsync(asked bool, resume, launcher, agentType string) bool {
-	if !asked || resume != "" {
-		return false
+func configuredAgent(m *Machine, launcher string) string {
+	for _, l := range m.cfg.Launchers {
+		if l.Name == launcher {
+			return l.AgentType
+		}
 	}
-	if agentType != "" {
-		return agentType == "claude"
-	}
-	// Preserve legacy Claude inference unless another runtime owns the launcher.
-	switch launcher {
-	case "codex", "traex", "omp", "agy", "pi", "cursor":
-		return false
-	default:
-		return true
-	}
+	return ""
 }
 
 func startBudget(async bool) time.Duration {
