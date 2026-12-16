@@ -170,7 +170,7 @@ func (s *Store) GetRecord(kind, key string) ([]byte, Meta, bool) {
 	meta, payload, err := decodeRecord(raw, kind, key)
 	if err != nil {
 		_ = os.Remove(path)
-		s.adjustLocked(-int64(len(raw)))
+		s.counted = false
 		return nil, Meta{}, false
 	}
 	s.touchLocked(path)

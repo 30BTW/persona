@@ -66,7 +66,7 @@ func (s *Store) PutBlob(data []byte) (BlobRef, error) {
 		s.touchLocked(path)
 		return ref, nil
 	}
-	old, _ := fileSize(path)
+	_, statErr := os.Lstat(path)
 	buf := make([]byte, blobHeader+len(data))
 	copy(buf[:4], blobMagic)
 	buf[4] = 1
@@ -78,7 +78,13 @@ func (s *Store) PutBlob(data []byte) (BlobRef, error) {
 	}
 	at := s.nextWriteTimeLocked()
 	_ = os.Chtimes(path, at, at)
-	s.adjustLocked(int64(len(buf)) - old)
+	if !os.IsNotExist(statErr) {
+		// Replacing a corrupt file whose on-disk size may have diverged from s.total:
+		// force the next eviction check to resynchronize from disk.
+		s.counted = false
+	} else {
+		s.adjustLocked(int64(len(buf)))
+	}
 	if err := s.evictLocked(path); err != nil {
 		return BlobRef{}, err
 	}
@@ -170,11 +176,8 @@ func (s *Store) ReadBlob(ref BlobRef) ([]byte, error) {
 }
 
 func (s *Store) removeBlobLocked(path string) {
-	if n, err := fileSize(path); err == nil {
-		if os.Remove(path) == nil {
-			s.adjustLocked(-n)
-		}
-	}
+	_ = os.Remove(path)
+	s.counted = false
 }
 
 func blobRefString(r BlobRef) string {

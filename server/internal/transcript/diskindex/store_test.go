@@ -419,12 +419,21 @@ func TestReadBlobRejectsTrailingBytesAndUpdatesTotal(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("corrupt header blob left behind: %v", err)
 		}
+		s.mu.Lock()
+		counted := s.counted
+		s.mu.Unlock()
+		if counted {
+			t.Fatal("s.counted stayed true after corrupt blob removal; want lazy resync on next write")
+		}
+		if _, err := s.PutBlob([]byte("resync")); err != nil {
+			t.Fatal(err)
+		}
 		want := walkBytes(s.Dir())
 		s.mu.Lock()
-		got := s.total
+		got, resynced := s.total, s.counted
 		s.mu.Unlock()
-		if got != want {
-			t.Fatalf("s.total = %d after corrupt blob removal, want %d", got, want)
+		if !resynced || got != want {
+			t.Fatalf("after resync write: counted=%v s.total=%d, want true and %d", resynced, got, want)
 		}
 	})
 }
@@ -486,6 +495,117 @@ func TestSameTickPutDoesNotSelfEvict(t *testing.T) {
 		}
 		if total := walkBytes(s.Dir()); total > s.maxBytes {
 			t.Fatalf("disk usage %d over cap %d", total, s.maxBytes)
+		}
+	})
+}
+
+func TestCorruptRemovalAndOverwritePreserveMaxBytesEviction(t *testing.T) {
+	t.Run("ReadBlob removes externally enlarged corrupt blob", func(t *testing.T) {
+		s := testStore(t, 1500)
+		if _, err := s.PutBlob(bytes.Repeat([]byte("a"), 600)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.PutBlob(bytes.Repeat([]byte("b"), 500)); err != nil {
+			t.Fatal(err)
+		}
+		badData := bytes.Repeat([]byte("c"), 200)
+		badRef, err := s.PutBlob(badData)
+		if err != nil {
+			t.Fatal(err)
+		}
+		badPath := s.blobPath(sha256Of(badData))
+		f, err := os.OpenFile(badPath, os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(bytes.Repeat([]byte("X"), 2000)); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := s.ReadBlob(badRef); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("ReadBlob(enlarged corrupt) = %v, want ErrCorrupt", err)
+		}
+		if _, err := s.PutBlob(bytes.Repeat([]byte("d"), 500)); err != nil {
+			t.Fatal(err)
+		}
+		if total := walkBytes(s.Dir()); total > s.maxBytes {
+			t.Fatalf("disk usage %d exceeded cap %d after ReadBlob removed enlarged corrupt blob", total, s.maxBytes)
+		}
+	})
+
+	t.Run("PutBlob repairs externally enlarged corrupt blob", func(t *testing.T) {
+		s := testStore(t, 1500)
+		if _, err := s.PutBlob(bytes.Repeat([]byte("a"), 600)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.PutBlob(bytes.Repeat([]byte("b"), 500)); err != nil {
+			t.Fatal(err)
+		}
+		badData := bytes.Repeat([]byte("c"), 200)
+		if _, err := s.PutBlob(badData); err != nil {
+			t.Fatal(err)
+		}
+		badPath := s.blobPath(sha256Of(badData))
+		f, err := os.OpenFile(badPath, os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(bytes.Repeat([]byte("X"), 2000)); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := s.PutBlob(badData); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.PutBlob(bytes.Repeat([]byte("d"), 500)); err != nil {
+			t.Fatal(err)
+		}
+		if total := walkBytes(s.Dir()); total > s.maxBytes {
+			t.Fatalf("disk usage %d exceeded cap %d after PutBlob repaired enlarged corrupt blob", total, s.maxBytes)
+		}
+	})
+
+	t.Run("GetRecord removes externally enlarged corrupt record", func(t *testing.T) {
+		s := testStore(t, 1500)
+		now := time.Unix(1700000000, 0).UTC()
+		if err := s.PutRecord("items", "a", testMeta(1, 1, now, 1, ""), bytes.Repeat([]byte("a"), 550)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutRecord("items", "b", testMeta(2, 2, now, 2, ""), bytes.Repeat([]byte("b"), 450)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutRecord("items", "bad", testMeta(3, 3, now, 3, ""), bytes.Repeat([]byte("c"), 150)); err != nil {
+			t.Fatal(err)
+		}
+		badPath := s.recordPath("items", "bad")
+		f, err := os.OpenFile(badPath, os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(bytes.Repeat([]byte("X"), 2000)); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, _, ok := s.GetRecord("items", "bad"); ok {
+			t.Fatal("GetRecord accepted externally enlarged corrupt record")
+		}
+		if err := s.PutRecord("items", "d", testMeta(4, 4, now, 4, ""), bytes.Repeat([]byte("d"), 500)); err != nil {
+			t.Fatal(err)
+		}
+		if total := walkBytes(s.Dir()); total > s.maxBytes {
+			t.Fatalf("disk usage %d exceeded cap %d after GetRecord removed enlarged corrupt record", total, s.maxBytes)
 		}
 	})
 }
