@@ -110,18 +110,30 @@ func searchItemRowChecksum(r SearchItemRow) string {
 	return SearchRowChecksum(r.Seq, r.ItemID, r.Role, r.Body, r.Folded)
 }
 
-// SearchCursors returns every conversation's cursor.
+// SearchConversationKey identifies one indexed conversation in SwapSearchStage's caught-up set.
+type SearchConversationKey struct {
+	MachineID string
+	SessionID string
+}
+
+// SearchCursors returns every conversation's cursor. The prefix hash it reports is computed through the last indexed
+// row with seq <= after_seq (Go-side self-heal for cursors rewound by 0514 while later rows stayed stored), so a stale
+// stored prefix_hash never becomes the chain base of new incremental rows.
 func (d *DB) SearchCursors(ctx context.Context) ([]SearchCursorRow, error) {
-	return d.searchCursors(ctx, "assistant_search_cursors")
+	return d.searchCursors(ctx, "assistant_search_cursors", "assistant_search_items")
 }
 
-// SearchStageCursors returns every conversation's staged-generation cursor.
+// SearchStageCursors returns every conversation's staged-generation cursor, with the same prefix self-heal.
 func (d *DB) SearchStageCursors(ctx context.Context) ([]SearchCursorRow, error) {
-	return d.searchCursors(ctx, "assistant_search_stage_cursors")
+	return d.searchCursors(ctx, "assistant_search_stage_cursors", "assistant_search_stage_items")
 }
 
-func (d *DB) searchCursors(ctx context.Context, table string) ([]SearchCursorRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT machine_id, session_id, history, after_seq, indexed_at, prefix_hash FROM `+table)
+func (d *DB) searchCursors(ctx context.Context, cursorsTable, itemsTable string) ([]SearchCursorRow, error) {
+	rows, err := d.pool.Query(ctx, `SELECT c.machine_id, c.session_id, c.history, c.after_seq, c.indexed_at,
+		COALESCE((SELECT i.prefix_hash FROM `+itemsTable+` i
+			WHERE i.machine_id = c.machine_id AND i.session_id = c.session_id AND i.seq <= c.after_seq
+			ORDER BY i.seq DESC, i.item_id DESC LIMIT 1), '')
+		FROM `+cursorsTable+` c`)
 	if err != nil {
 		return nil, err
 	}
@@ -345,10 +357,11 @@ func (d *DB) BeginSearchRebuild(ctx context.Context, generation string, targetRe
 // SwapSearchStage atomically replaces the live generation with the staged one and removes the rebuild record. The
 // swap is fenced against the rebuild record: it fails with ErrSearchRebuildStale unless the current record names the
 // expected generation and reset count, so a sweep from before a newer reset cannot publish a stale stage or clear the
-// new generation's record. Staged conversations deleted in the ledger are dropped; live conversations that the staged
-// rebuild did not cover (temporarily absent from the inventory, such as an offline machine's chats) are carried over
-// from the live generation unless they are deleted.
-func (d *DB) SwapSearchStage(ctx context.Context, generation string, targetReset int64) error {
+// new generation's record. Only conversations in caughtUp (those the caller proved caught up in this staged rebuild)
+// are covered: partial stage rows/cursors of any other conversation, and of deleted conversations, are discarded, and
+// live conversations not covered (temporarily absent from the inventory, such as an offline machine's chats) are
+// carried over whole from the live generation unless they are deleted.
+func (d *DB) SwapSearchStage(ctx context.Context, generation string, targetReset int64, caughtUp []SearchConversationKey) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if err := lockSearchRebuild(ctx, tx); err != nil {
 			return err
@@ -372,36 +385,47 @@ func (d *DB) SwapSearchStage(ctx context.Context, generation string, targetReset
 			return err
 		}
 		covered := map[searchConvKey]bool{}
-		var drop []searchConvKey
+		for _, k := range caughtUp {
+			covered[searchConvKey{k.MachineID, k.SessionID}] = true
+		}
+		all := map[searchConvKey]bool{}
 		for _, k := range staged {
+			all[k] = true
+		}
+		for _, k := range live {
+			all[k] = true
+		}
+		for k := range covered {
+			all[k] = true
+		}
+		deleted := map[searchConvKey]bool{}
+		for k := range all {
 			err := conversationAvailableTx(ctx, tx, k.machine, k.session)
 			if err == nil {
-				covered[k] = true
 				continue
 			}
 			if errors.Is(err, ErrConversationDeleted) {
-				drop = append(drop, k)
+				deleted[k] = true
 				continue
 			}
 			return err
 		}
-		for _, k := range drop {
-			if _, err := tx.Exec(ctx, `DELETE FROM assistant_search_stage_items WHERE machine_id = $1 AND session_id = $2`, k.machine, k.session); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM assistant_search_stage_cursors WHERE machine_id = $1 AND session_id = $2`, k.machine, k.session); err != nil {
-				return err
+		// Only conversations explicitly caught up in this staged rebuild are covered. A partial staged read of a
+		// conversation that left the inventory (or was deleted) is discarded, and a live conversation not covered is
+		// carried over whole from the live generation.
+		for _, k := range staged {
+			if deleted[k] || !covered[k] {
+				if _, err := tx.Exec(ctx, `DELETE FROM assistant_search_stage_items WHERE machine_id = $1 AND session_id = $2`, k.machine, k.session); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `DELETE FROM assistant_search_stage_cursors WHERE machine_id = $1 AND session_id = $2`, k.machine, k.session); err != nil {
+					return err
+				}
 			}
 		}
 		for _, k := range live {
-			if covered[k] {
+			if deleted[k] || covered[k] {
 				continue
-			}
-			if err := conversationAvailableTx(ctx, tx, k.machine, k.session); err != nil {
-				if errors.Is(err, ErrConversationDeleted) {
-					continue
-				}
-				return err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO assistant_search_stage_items (machine_id, session_id, seq, item_id, role, ts, body, folded, checksum, prefix_hash)
 				SELECT machine_id, session_id, seq, item_id, role, ts, body, folded, checksum, prefix_hash

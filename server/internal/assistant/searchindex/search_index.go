@@ -505,8 +505,8 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 		next = 0
 	}
 	if staging && !yielded && !budgetStopped && !hadError && ctx.Err() == nil && !s.paused(ctx) {
-		if s.stageCaughtUp(list) {
-			if err := s.swapStaged(ctx, st); err != nil {
+		if caughtUp, ok := s.caughtUpKeys(list); ok {
+			if err := s.swapStaged(ctx, st, caughtUp); err != nil {
 				s.host.Logf("assistant: search index: swap staged rebuild: %v", err)
 				if errors.Is(err, db.ErrSearchRebuildStale) {
 					next = 0 // reload the newer generation now
