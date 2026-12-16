@@ -480,6 +480,8 @@
   "change_memory_dreaming": "「自动整理偏好记忆」：{before} → {after}",
   "title_outbound_voice_gate": "对外消息发送前检查",
   "change_outbound_voice_gate": "「对外消息发送前检查」：{before} → {after}",
+  "title_outbound_compose_mode": "对外消息润色模式",
+  "change_outbound_compose_mode": "「对外消息润色模式」：{before} → {after}",
   "title_memory_entity_non_main": "其他对话的实体提及记忆",
   "change_memory_entity_non_main": "「其他对话的实体提及记忆」：{before} → {after}。从下一条消息起生效；主对话的行为保持不变。",
   "title_memory_applicability": "记忆适用条件核对与下发记录",

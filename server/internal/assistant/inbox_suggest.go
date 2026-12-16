@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
@@ -153,6 +154,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 	if policyAuthorization {
 		policy = compileReplyPolicy(replyPolicy)
 	}
+	owner := s.hello(ctx).Owner
 	b.mu.Lock()
 	var it *InboxItem
 	var from *SessionRef
@@ -575,6 +577,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			b.setHandling(it, back, "", now)
 		}
 	}
+	var shadowSnap outboundcomposeadapt.InboxShadowSnapshot
 	if in.Kind != "" && it.open() {
 		if from != nil {
 			for i := range it.Handoffs {
@@ -639,6 +642,9 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		}
 		it.SuggestSeq++
 		it.Suggestion = g
+		if in.Kind == SuggestReply && !in.Handback {
+			shadowSnap = s.snapshotInboxShadowLocked(it, owner, from, g.Version, g.Text, "")
+		}
 		autoStartNow = g.AutoStartAt != nil && !g.AutoStartAt.After(now)
 		autoStartFuture = g.AutoStartAt != nil && g.AutoStartAt.After(now)
 		if from == nil && it.Agent != nil && it.Agent.AutoAgentNotify != nil && it.Agent.AutoAgentNotify.AgentStopped {
@@ -711,6 +717,9 @@ suggestionKept:
 	// something else moved meanwhile stays (that move's save writes the row) and goes on as kept.
 	if s.saveWrites(ctx, []*inboxWrite{w}, "its suggestion"); w.undone {
 		return id, nil, from, titleIgnored, cwdFallback, linkRes, errInboxNotPersisted
+	}
+	if shadowSnap.Valid() {
+		s.shadowComposeInboxReply(ctx, shadowSnap)
 	}
 	if sent, err := s.autoSendSuggestion(ctx, id, version); sent || err != nil {
 		return id, nil, from, titleIgnored, cwdFallback, linkRes, err

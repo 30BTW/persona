@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -266,9 +267,10 @@ func (s *Service) allOwnSettings() []ownSetting {
 			get: s.outboundIdentity, set: s.setOutboundIdentity},
 		{Setting: settings.ManagerEntry(outboundVoiceGateKey, getSet),
 			get: func(ctx context.Context) (string, error) { return string(outboundVoiceGateMode(s, ctx)), nil },
-			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-				return setOutboundVoiceGate(s, ctx, raw)
-			}},
+			set: s.setOutboundVoiceGate},
+		{Setting: settings.ManagerEntry(outboundComposeModeKey, getSet),
+			get: func(ctx context.Context) (string, error) { return outboundComposeMode(s, ctx).String(), nil },
+			set: s.setOutboundComposeMode},
 		s.hiddenDirSetting(),
 		s.blockedHerdrSessionsSetting(),
 		{Setting: settings.ManagerEntry(modulesKey, getSet),
@@ -2069,35 +2071,48 @@ func (s *Service) setMemoryDreaming(ctx context.Context, v json.RawMessage) (*ow
 		"assistant.memory_dreaming is %v from the next idle main-chat check on (existing memory notes stay).")
 }
 
-func setOutboundVoiceGate(s *Service, ctx context.Context, v json.RawMessage) (*ownChange, error) {
+func (s *Service) setOutboundChoice(ctx context.Context, v json.RawMessage, key, msgKey, errMsg, before string, parse func(string) (string, bool), save func(*Settings, string), invalidateLark bool) (*ownChange, error) {
 	var raw string
-	if err := json.Unmarshal(v, &raw); err != nil {
-		return nil, errors.New("value must be off, advisory or strict")
+	if json.Unmarshal(v, &raw) != nil {
+		return nil, errors.New(errMsg)
 	}
-	mode, ok := outboundvoice.ParseGateMode(raw)
+	after, ok := parse(raw)
 	if !ok {
-		return nil, errors.New("value must be off, advisory or strict")
+		return nil, errors.New(errMsg)
 	}
-	before := outboundVoiceGateMode(s, ctx)
-	if mode == before {
-		return &ownChange{summary: outboundVoiceGateKey + " is unchanged"}, nil
+	if after == before {
+		return &ownChange{summary: key + " is unchanged"}, nil
 	}
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
 	return &ownChange{
-		cardText: func(l i18n.Lang) string {
-			return i18n.T(l, "assistant-settings_tool.change_outbound_voice_gate", i18n.Args{"before": string(before), "after": string(mode)})
-		},
+		cardText: func(l i18n.Lang) string { return i18n.T(l, msgKey, i18n.Args{"before": before, "after": after}) },
 		apply: func(ctx context.Context) (string, error) {
-			if _, err := s.updateSettings(ctx, func(st *Settings) error { st.OutboundVoiceGate = &mode; return nil }); err != nil {
+			if _, err := s.updateSettings(ctx, func(st *Settings) error { save(st, after); return nil }); err != nil {
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			_, _ = s.invalidateAssistantLark(ctx)
-			return fmt.Sprintf("%s is %s from the next outbound message on.", outboundVoiceGateKey, mode), nil
+			if invalidateLark {
+				_, _ = s.invalidateAssistantLark(ctx)
+			}
+			return fmt.Sprintf("%s is %s from the next outbound message on.", key, after), nil
 		},
 	}, nil
+}
+
+func (s *Service) setOutboundVoiceGate(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	return s.setOutboundChoice(ctx, v, outboundVoiceGateKey, "assistant-settings_tool.change_outbound_voice_gate",
+		"value must be off, advisory or strict", string(outboundVoiceGateMode(s, ctx)),
+		func(r string) (string, bool) { m, ok := outboundvoice.ParseGateMode(r); return string(m), ok },
+		func(st *Settings, val string) { m := proto.OutboundVoiceGateMode(val); st.OutboundVoiceGate = &m }, true)
+}
+
+func (s *Service) setOutboundComposeMode(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	return s.setOutboundChoice(ctx, v, outboundComposeModeKey, "assistant-settings_tool.change_outbound_compose_mode",
+		"value must be off, shadow or enforce", outboundComposeMode(s, ctx).String(),
+		func(r string) (string, bool) { m, ok := outboundcompose.ParseMode(r); return m.String(), ok },
+		func(st *Settings, val string) { st.OutboundComposeMode = &val }, false)
 }
 
 // setMemoryEntityNonMain opens entity-mentioned memory outside the main chat.

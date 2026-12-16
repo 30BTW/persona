@@ -89,6 +89,10 @@ const PurposeOwnerWordsProgress = "owner_words.progress"
 // Information processing (kb), a mid-tier model, following it until it is given its own.
 const PurposeOwnerWordsProgressRead = "owner_words.progress_read"
 
+// PurposeOutboundCompose rewrites outbound engineering drafts into clear human-facing messages using a stateless,
+// tool-free API call: an API purpose under Processing (kb), following it until it is given its own.
+const PurposeOutboundCompose = "outbound.compose"
+
 // PurposeComplete is a model call the manager makes itself, on a built-in purpose.
 type PurposeComplete struct {
 	Purpose string              `json:"purpose"`

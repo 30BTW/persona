@@ -230,6 +230,8 @@ const (
 	PurposeReviewCode = "review.code"
 	// PurposeReviewPlan is the opt-in direct-API model purpose for second opinions on plans and decisions.
 	PurposeReviewPlan = "review.plan"
+	// PurposeOutboundCompose is the stateless, tool-free API model purpose for outbound message composition.
+	PurposeOutboundCompose = assistantwire.PurposeOutboundCompose
 )
 
 // inheritedModelPurpose gives a purpose its own record and the legacy grouping used for this model parent.
@@ -303,6 +305,8 @@ var ModelPurposes = []ModelPurpose{
 	inheritedModelPurpose(ModelPurpose{ID: kb.PurposeMeetingMinutes, Group: "group_processing", Kind: "api"}, "kb"),
 	// The next-message suggestion over an empty composer (suggest_next.go, #4644): one short call with no tools after a turn.
 	sharedModelPurpose(ModelPurpose{ID: PurposeSuggestNext, Group: "group_processing", Kind: "api"}, "kb"),
+	// Stateless outbound message composer: Processing's model until it is given its own provider, model, or effort.
+	inheritedModelPurpose(ModelPurpose{ID: PurposeOutboundCompose, Group: "group_processing", Kind: "api"}, "kb"),
 	// Scheduled tasks (the morning briefing…) run in the assistant's directory with its instructions, memory and tools: they are the
 	// assistant's conversations, on the main chat's model, not new Agents (#1544; #697 had them under Agents, plain Claude Code
 	// by default, which is not logged in on every hub machine).

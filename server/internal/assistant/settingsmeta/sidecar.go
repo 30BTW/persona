@@ -94,6 +94,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(advanced, high, "choice:rules_and_model", "outbound_privacy")
 	assistant(advanced, high, "choice:bot", "outbound_identity")
 	assistant(advanced, high, "choice:off", "outbound_voice_gate")
+	assistant(advanced, high, "choice:off", "outbound_compose_mode")
 	add(account, advanced, medium, "policy:compiled_non_opt_in_modules", "modules")
 	assistant(advanced, high, "empty:list", "standing_authorizations", "factbooks", "machine_fallbacks")
 	assistant(basic, medium, "empty:text", "notes", "todos_v2_quiet_hours")

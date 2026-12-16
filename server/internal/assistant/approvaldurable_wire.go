@@ -335,13 +335,13 @@ func (s *Service) applyPreparedMessageSend(
 		fail(err)
 		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, err)
 	}
-	excludedNow := outboundAnyAliasExcludedByChats(freshCfg.Visibility, in.Channel, in.Target, meta.PrepCanonicalTargets, meta.PrepOptions) ||
-		outboundAnyOptionReportsDM(freshCfg.Visibility, in.Channel, meta.PrepOptions)
+	excludedNow := outboundvoice.AnyAliasExcludedByChats(freshCfg.Visibility, in.Channel, in.Target, meta.PrepCanonicalTargets, meta.PrepOptions) ||
+		outboundvoice.AnyOptionReportsDM(freshCfg.Visibility, in.Channel, meta.PrepOptions)
 	if !excludedNow {
 		if chosen != nil {
-			excludedNow = outboundTargetExcludedByVisibility(freshCfg.Visibility, in.Channel, chosen.Connector, in.Target, chosen.DispatchTarget, chosen.ResolvedTarget, chosen.ChatScope)
+			excludedNow = outboundvoice.TargetExcludedByVisibility(freshCfg.Visibility, in.Channel, chosen.Connector, in.Target, chosen.DispatchTarget, chosen.ResolvedTarget, chosen.ChatScope)
 		} else {
-			excludedNow = outboundTargetExcludedByVisibility(freshCfg.Visibility, in.Channel, in.Channel, in.Target, in.Target, "", connectorwire.OutboundChatScopeUnknown)
+			excludedNow = outboundvoice.TargetExcludedByVisibility(freshCfg.Visibility, in.Channel, in.Channel, in.Target, in.Target, "", connectorwire.OutboundChatScopeUnknown)
 		}
 	}
 	if excludedNow {

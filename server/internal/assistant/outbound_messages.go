@@ -1,36 +1,146 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 const (
-	outboundIdentityKey  = "assistant.outbound_identity"
-	outboundVoiceGateKey = "assistant.outbound_voice_gate"
+	outboundIdentityKey    = "assistant.outbound_identity"
+	outboundVoiceGateKey   = "assistant.outbound_voice_gate"
+	outboundComposeModeKey = "assistant.outbound_compose_mode"
 )
 
 func outboundVoiceGateMode(s *Service, ctx context.Context) proto.OutboundVoiceGateMode {
 	return outboundvoice.ResolveGateMode(s.settings(ctx).OutboundVoiceGate, s.hello(ctx).Assistant.OutboundVoiceGate)
+}
+
+func outboundComposeMode(s *Service, ctx context.Context) outboundcompose.Mode {
+	return outboundcompose.ResolveMode(s.settings(ctx).OutboundComposeMode, s.hello(ctx).Assistant.OutboundComposeMode)
+}
+
+type outboundComposeHost struct {
+	platform.Base
+	s *Service
+}
+
+var _ outboundcomposeadapt.Host = outboundComposeHost{}
+
+func (h outboundComposeHost) ComposeModel(ctx context.Context) *ai.Client {
+	c, _, _ := h.s.models().ResolveDirectPurposeClientFailFast(ctx, models.PurposeOutboundCompose, "outbound_compose")
+	return c
+}
+func (h outboundComposeHost) ComposeMode(ctx context.Context) outboundcompose.Mode {
+	return outboundComposeMode(h.s, ctx)
+}
+func (h outboundComposeHost) Knowledge() (*kb.Engine, string) {
+	if h.s.knowledge == nil {
+		return nil, ""
+	}
+	return h.s.knowledge.Current(), h.s.knowledge.Dir()
+}
+func (h outboundComposeHost) ActiveTodoContext(ctx context.Context, machine, session, explicitTodoID string) (outboundcomposeadapt.TodoContext, bool) {
+	t, ok := h.s.openTodoOfAgent(machine, session)
+	if !ok && explicitTodoID != "" {
+		t, ok = h.s.todoNow(explicitTodoID)
+	}
+	if !ok {
+		return outboundcomposeadapt.TodoContext{}, false
+	}
+	return outboundcomposeadapt.NewTodoContext(t.ID, t.Title, t.Notes, t.Project, h.s.todoRestrictedForOutbound(ctx, machine, t)), true
+}
+
+func (s *Service) todoRestrictedForOutbound(ctx context.Context, machine string, t Todo) bool {
+	if s.ownerStyleTodoBlocked(ctx, t) || s.todoPolicyBlocked(ctx, machine, t) || s.todoPolicy(ctx, t).strictness() > 0 || (t.Origin != "" && s.selfPolicy(ctx, t.Origin).strictness() > 0) {
+		return true
+	}
+	for _, sp := range t.Spaces {
+		if s.trackPolicy(ctx, sp.Space).strictness() > 0 || (identity.SpaceAt(sp.Space) != "" && s.trackPolicy(ctx, identity.SpaceAt(sp.Space)).strictness() > 0) {
+			return true
+		}
+	}
+	for _, ag := range t.Agents {
+		if (ag.Cwd != "" && identity.SpaceAt(ag.Cwd) != "" && s.trackPolicy(ctx, identity.SpaceAt(ag.Cwd)).strictness() > 0) || (ag.SessionID != "" && s.selfPolicy(ctx, ag.SessionID).strictness() > 0) || (ag.MachineID != "" && ag.SessionID != "" && s.justMeNow(ag.MachineID, ag.SessionID)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) outboundComposers() *outboundcomposeadapt.Component {
+	if c := s.backgroundComponents.outboundCompose.Load(); c != nil {
+		return c
+	}
+	c := outboundcomposeadapt.New(outboundComposeHost{Base: s, s: s})
+	if s.backgroundComponents.outboundCompose.CompareAndSwap(nil, c) {
+		return c
+	}
+	return s.backgroundComponents.outboundCompose.Load()
+}
+
+func (s *Service) outboundShadowPrivacyBlocked(ctx context.Context, text string) bool {
+	privMode, err := s.outboundPrivacyMode(ctx)
+	return err != nil || privMode == privacyModel || outboundtext.PrivacySignal(text)
+}
+
+func (s *Service) snapshotInboxShadowLocked(it *InboxItem, owner string, from *SessionRef, version int, draft, ask string) outboundcomposeadapt.InboxShadowSnapshot {
+	if it == nil || strings.TrimSpace(draft) == "" ||
+		it.Kind == KindBot || it.Source == inboxPostSource || it.VisibilityExcluded || isSelfAuthoredInboxItem(it, owner, nil) {
+		return outboundcomposeadapt.InboxShadowSnapshot{}
+	}
+	var machine, session, todoID, feedID, connThread, mailThread, mailFrom, fromMachine, fromSession string
+	var larkGroup bool
+	if it.Agent != nil {
+		machine, session, todoID = it.Agent.MachineID, it.Agent.SessionID, it.Agent.TodoID
+	}
+	if it.Lark != nil {
+		feedID, larkGroup = it.Lark.FeedID, it.Lark.IsGroup
+	}
+	if it.Connector != nil {
+		connThread = it.Connector.Thread
+	}
+	if it.Mail != nil {
+		mailThread, mailFrom = it.Mail.Thread, it.Mail.From.Email
+	}
+	if from != nil {
+		fromMachine, fromSession = from.MachineID, from.SessionID
+	}
+	return outboundcomposeadapt.NewInboxShadowSnapshot(it.ID, it.Source, it.Account, it.Title, it.Context, machine, session, todoID, feedID, larkGroup, connThread, mailThread, mailFrom, fromMachine, fromSession, version, draft, ask)
+}
+
+func (s *Service) shadowComposeInboxReply(ctx context.Context, snap outboundcomposeadapt.InboxShadowSnapshot) {
+	mode := outboundComposeMode(s, ctx)
+	if !snap.Valid() || mode == outboundcompose.ModeOff ||
+		(snap.Session() != "" && s.outboundSendBlocked(ctx, snap.Machine(), snap.Session())) ||
+		(snap.FromSession() != "" && s.outboundSendBlocked(ctx, snap.FromMachine(), snap.FromSession())) ||
+		s.outboundShadowPrivacyBlocked(ctx, snap.Draft()) {
+		return
+	}
+	s.outboundComposers().RunShadowInboxReply(ctx, mode, snap)
 }
 
 // outboundChatTitleTimeout bounds the best-effort read-only chat title lookup
@@ -93,13 +203,8 @@ func checkMessageAuthorization(g StandingAuthorization) error {
 	return nil
 }
 
-func validMessageChat(target string) bool      { return outboundvoice.ValidMessageChat(target) }
-func validOutboundChannel(channel string) bool { return outboundvoice.ValidOutboundChannel(channel) }
-func validOutboundToken(raw string, maxBytes int) bool {
-	return outboundvoice.ValidOutboundToken(raw, maxBytes)
-}
-func validOutboundTarget(target string) bool { return outboundvoice.ValidOutboundTarget(target) }
-func messageTarget(thread string) string     { return outboundvoice.MessageTarget(thread) }
+func validMessageChat(target string) bool { return outboundvoice.ValidMessageChat(target) }
+func messageTarget(thread string) string  { return outboundvoice.MessageTarget(thread) }
 
 // larkChatFeed is the chat a Lark thread names: "chat:<feed>", "chat:<account>:<feed>" (migratedThread).
 func larkChatFeed(thread string) (string, bool) { return outboundvoice.LarkChatFeed(thread) }
@@ -468,22 +573,6 @@ func (s *Service) outboundSendBlocked(ctx context.Context, machine, session stri
 	return false
 }
 
-func outboundVisibilityApplies(cfg *assistantwire.InboxVisibilityConfig, channel, connectorID string) bool {
-	return outboundvoice.VisibilityApplies(cfg, channel, connectorID)
-}
-func outboundAnyAliasExcludedByChats(cfg *assistantwire.InboxVisibilityConfig, channel, rawTarget string, canonicalTargets []string, options []assistantwire.InboxOutboundOption) bool {
-	return outboundvoice.AnyAliasExcludedByChats(cfg, channel, rawTarget, canonicalTargets, options)
-}
-func outboundAnyOptionReportsDM(cfg *assistantwire.InboxVisibilityConfig, channel string, options []assistantwire.InboxOutboundOption) bool {
-	return outboundvoice.AnyOptionReportsDM(cfg, channel, options)
-}
-func outboundTargetExcludedByVisibility(cfg *assistantwire.InboxVisibilityConfig, channel, connectorID, rawTarget, dispatchTarget, resolvedTarget string, scope connectorwire.OutboundChatScope) bool {
-	return outboundvoice.TargetExcludedByVisibility(cfg, channel, connectorID, rawTarget, dispatchTarget, resolvedTarget, scope)
-}
-func hasEnabledOutboundOption(options []assistantwire.InboxOutboundOption) bool {
-	return outboundvoice.HasEnabledOption(options)
-}
-
 func isOutboundScopeChanged(err error) bool {
 	var msg *i18n.Message
 	return errors.As(err, &msg) && msg.Key == "assistant-outbound.scope_changed"
@@ -574,13 +663,8 @@ func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwir
 
 func (s *Service) toolMessageSend(ctx context.Context, machine, session string, raw json.RawMessage) (string, error) {
 	var in messageSendInput
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&in); err != nil {
+	if err := outboundvoice.DecodeStrictJSON(raw, &in, "message_send arguments must contain a single JSON object"); err != nil {
 		return "", err
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return "", errors.New("message_send arguments must contain a single JSON object")
 	}
 	if err := outboundvoice.ValidateMessageSendBasics(in.Channel, in.Target, in.Text, in.Key, in.ReplyTo, in.ReplyInThread, in.SourceAccount); err != nil {
 		return "", err
@@ -649,7 +733,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		if vErr != nil {
 			return "", i18n.Err("assistant-outbound.prepare_failed")
 		}
-		if outboundTargetExcludedByVisibility(visCfg, in.Channel, "larkcli", in.Target, in.Target, "", connectorwire.OutboundChatScopeGroup) {
+		if outboundvoice.TargetExcludedByVisibility(visCfg, in.Channel, "larkcli", in.Target, in.Target, "", connectorwire.OutboundChatScopeGroup) {
 			return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 		}
 		// Probe only larkcli (never external plugins) so CapOutboundSend-capable
@@ -695,9 +779,9 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 			return `{"sent":true}`, nil
 		case len(botPrep.Options) > 0:
 			if chosenBot, scopeOK := compositeBotOption(botPrep.Options, in.Target); chosenBot != nil && scopeOK {
-				if outboundAnyAliasExcludedByChats(visCfg, in.Channel, in.Target, botPrep.CanonicalTargets, botPrep.Options) ||
-					outboundAnyOptionReportsDM(visCfg, in.Channel, botPrep.Options) ||
-					outboundTargetExcludedByVisibility(visCfg, in.Channel, chosenBot.Connector, in.Target, chosenBot.DispatchTarget, chosenBot.ResolvedTarget, chosenBot.ChatScope) {
+				if outboundvoice.AnyAliasExcludedByChats(visCfg, in.Channel, in.Target, botPrep.CanonicalTargets, botPrep.Options) ||
+					outboundvoice.AnyOptionReportsDM(visCfg, in.Channel, botPrep.Options) ||
+					outboundvoice.TargetExcludedByVisibility(visCfg, in.Channel, chosenBot.Connector, in.Target, chosenBot.DispatchTarget, chosenBot.ResolvedTarget, chosenBot.ChatScope) {
 					return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 				}
 				if in.ReplyTo != "" {
@@ -789,9 +873,9 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 				if vErr != nil {
 					return "", i18n.Err("assistant-outbound.prepare_failed")
 				}
-				if outboundAnyAliasExcludedByChats(visCfg, in.Channel, in.Target, prepCanonicalTargets, prepOptions) ||
-					outboundAnyOptionReportsDM(visCfg, in.Channel, prepOptions) ||
-					outboundTargetExcludedByVisibility(visCfg, in.Channel, chosenBot.Connector, in.Target, chosenBot.DispatchTarget, chosenBot.ResolvedTarget, chosenBot.ChatScope) {
+				if outboundvoice.AnyAliasExcludedByChats(visCfg, in.Channel, in.Target, prepCanonicalTargets, prepOptions) ||
+					outboundvoice.AnyOptionReportsDM(visCfg, in.Channel, prepOptions) ||
+					outboundvoice.TargetExcludedByVisibility(visCfg, in.Channel, chosenBot.Connector, in.Target, chosenBot.DispatchTarget, chosenBot.ResolvedTarget, chosenBot.ChatScope) {
 					return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 				}
 				needsPrivacyReview = s.outboundPrivacyNeedsOwner(ctx, prepared.WireText)
@@ -860,11 +944,11 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		return "", i18n.Err("assistant-outbound.prepare_failed")
 	}
 	lang := s.lang(ctx)
-	if outboundAnyAliasExcludedByChats(visCfg, in.Channel, in.Target, prepCanonicalTargets, prepOptions) {
+	if outboundvoice.AnyAliasExcludedByChats(visCfg, in.Channel, in.Target, prepCanonicalTargets, prepOptions) {
 		return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 	}
 	if len(prepOptions) == 0 {
-		if outboundTargetExcludedByVisibility(visCfg, in.Channel, in.Channel, in.Target, in.Target, "", connectorwire.OutboundChatScopeUnknown) {
+		if outboundvoice.TargetExcludedByVisibility(visCfg, in.Channel, in.Channel, in.Target, in.Target, "", connectorwire.OutboundChatScopeUnknown) {
 			return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 		}
 	}
@@ -879,7 +963,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	if !plainBotGroupRequest && len(prepOptions) == 0 {
 		return "", i18n.Err("assistant-outbound.no_sender_available")
 	}
-	if len(prepOptions) > 0 && !hasEnabledOutboundOption(prepOptions) {
+	if len(prepOptions) > 0 && !outboundvoice.HasEnabledOption(prepOptions) {
 		if reason := outboundvoice.FirstDisabledReason(prepOptions, in.Channel, outboundtext.SanitizeDisplay); reason != "" {
 			return "", errors.New(reason)
 		}
@@ -928,6 +1012,10 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		applyMu.Unlock()
 	}
 	envPrep := outboundvoice.PrepareMessageSendEnvelope(in.Channel, in.Target, in.ReplyTo, in.ReplyInThread, string(defaultSender), in.SourceAccount, prepared.EditableText, outboundtext.PreparedMentions(prepared.Bindings), nil, nil)
+	if composeMode := outboundComposeMode(s, ctx); composeMode != outboundcompose.ModeOff && strings.TrimSpace(prepared.EditableText) != "" {
+		shadowPrivacyBlocked := needsPrivacyReview || s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText)
+		s.outboundComposers().RunShadowMessageSend(ctx, composeMode, machine, session, a.ID, in.Channel, in.Target, in.SourceAccount, chatTitle, prepared.EditableText, in.SingleAsk, identity, protoOpts, prepOptions, defaultSender, shadowPrivacyBlocked, outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread)
+	}
 	durableMeta := messageSendDurableMeta{
 		SendID:                sendID,
 		Identity:              identity,

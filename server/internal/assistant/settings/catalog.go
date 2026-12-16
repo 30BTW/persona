@@ -153,6 +153,13 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"strict: enforces blocking acknowledgement on remaining high-precision fact/polarity/commitment hard blocks while keeping calibrated heuristics non-blocking",
 			Value: `"off", "advisory" or "strict" (default "off")`,
 		},
+		"assistant.outbound_compose_mode": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_outbound_compose_mode"),
+			About: "off (the default, or follows manager.json's assistant.outbound_compose_mode until changed here): disables stateless outbound message composition. " +
+				"shadow: runs the stateless outbound composer and dialect/integrity guards asynchronously in the background and logs anonymous telemetry with zero visible card changes. " +
+				"enforce: enables composed outbound drafts subject to deterministic integrity guards and automatic fallback to baseline",
+			Value: `"off", "shadow" or "enforce" (default "off")`,
+		},
 		"modules": {
 			Title: "Built-in modules",
 			About: "built-in feature modules switched off, and the opt-in ones switched on; a change applies when the manager next starts, not to the running process",
@@ -1220,6 +1227,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.handoff_requires_structure":          "title_handoff_requires_structure",
 	"assistant.memory_dreaming":                     "title_memory_dreaming",
 	"assistant.outbound_voice_gate":                 "title_outbound_voice_gate",
+	"assistant.outbound_compose_mode":               "title_outbound_compose_mode",
 	"assistant.memory_entity_non_main":              "title_memory_entity_non_main",
 	"assistant.memory_applicability":                "title_memory_applicability",
 	"assistant.memory_handoff_standing":             "title_memory_handoff_standing",

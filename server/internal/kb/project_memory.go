@@ -28,6 +28,9 @@ const (
 	// Verification of a lesson: learned when the supervisor accepted its task, or written by the owner.
 	ProjectMemoryAccepted = "accepted"
 	ProjectMemoryOwner    = "owner"
+	// Origin tags whether a KB record or summary was authored by an automated agent or manually by a human.
+	OriginAgent = "agent"
+	OriginHuman = "human"
 )
 
 // ProjectMemoryRecord is one worker outcome, decision or pitfall in a project's memory.jsonl. Turn is the transcript
@@ -49,6 +52,7 @@ type ProjectMemoryRecord struct {
 	Decision     string   `json:"decision"`
 	Reason       string   `json:"reason"`
 	Verification string   `json:"verification,omitempty"`
+	Origin       string   `json:"origin,omitempty"`
 	RecordedAt   string   `json:"recorded_at,omitempty"`
 	SupersedesID string   `json:"supersedes_id,omitempty"`
 	Kind         string   `json:"kind,omitempty"`
@@ -495,6 +499,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 			Decision:     orig.Decision,
 			Reason:       orig.Reason,
 			Verification: ProjectMemoryAccepted,
+			Origin:       cmp.Or(orig.Origin, OriginAgent),
 			RecordedAt:   recordedAt,
 			SupersedesID: orig.ID,
 		})
@@ -513,6 +518,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 				Decision:     strings.TrimSpace(d.choice),
 				Reason:       strings.TrimSpace(d.reason),
 				Verification: ProjectMemoryAccepted,
+				Origin:       OriginAgent,
 				RecordedAt:   recordedAt,
 			})
 		}
@@ -527,6 +533,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 			Type:         ProjectMemoryPitfall,
 			Conclusion:   orig.Conclusion,
 			Verification: ProjectMemoryAccepted,
+			Origin:       cmp.Or(orig.Origin, OriginAgent),
 			RecordedAt:   recordedAt,
 			SupersedesID: orig.ID,
 		})
@@ -544,6 +551,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 				Type:         ProjectMemoryPitfall,
 				Conclusion:   p,
 				Verification: ProjectMemoryAccepted,
+				Origin:       OriginAgent,
 				RecordedAt:   recordedAt,
 			})
 		}
@@ -558,6 +566,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 		Conclusion:   outcomeText,
 		Links:        mergeUniqueMemoryLinks(in.links, nil),
 		Verification: ProjectMemoryAccepted,
+		Origin:       OriginAgent,
 		RecordedAt:   recordedAt,
 	}
 	if n := len(promoteOutcomes); n > 0 {
@@ -573,6 +582,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 				Conclusion:   orig.Conclusion,
 				Links:        slices.Clone(orig.Links),
 				Verification: ProjectMemoryAccepted,
+				Origin:       cmp.Or(orig.Origin, OriginAgent),
 				RecordedAt:   recordedAt,
 				SupersedesID: orig.ID,
 			})
@@ -583,6 +593,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 		seal.ItemIndex = last.ItemIndex
 		seal.Conclusion = cmp.Or(outcomeText, last.Conclusion)
 		seal.Links = mergeUniqueMemoryLinks(in.links, last.Links)
+		seal.Origin = cmp.Or(last.Origin, OriginAgent)
 		seal.SupersedesID = last.ID
 	}
 	batch = append(batch, seal)

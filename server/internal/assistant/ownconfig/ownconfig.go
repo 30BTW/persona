@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/managerconf"
+	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
@@ -67,6 +68,7 @@ type Config struct {
 		Launcher                      *string                     `json:"launcher"`
 		MemoryDreaming                bool                        `json:"memory_dreaming"`
 		OutboundVoiceGate             proto.OutboundVoiceGateMode `json:"outbound_voice_gate"`
+		OutboundComposeMode           string                      `json:"outbound_compose_mode"`
 		CompleteAgentlessTodos        bool                        `json:"complete_agentless_todos"`
 		AutoApproveReversibleSettings bool                        `json:"auto_approve_reversible_settings"`
 		InternalFleetAutonomy         bool                        `json:"internal_fleet_autonomy"`
@@ -184,6 +186,12 @@ func Read(file string, maxSupervisionBatchMinutes int) (Config, error) {
 		if a.OutboundVoiceGate != "" && !a.OutboundVoiceGate.Valid() {
 			return c, fmt.Errorf("assistant.outbound_voice_gate must be off, advisory or strict")
 		}
+		a.OutboundComposeMode = strings.TrimSpace(a.OutboundComposeMode)
+		if a.OutboundComposeMode != "" {
+			if _, ok := outboundcompose.ParseMode(a.OutboundComposeMode); !ok {
+				return c, fmt.Errorf("assistant.outbound_compose_mode must be off, shadow or enforce")
+			}
+		}
 		if a.SupervisionBatchMinutes != nil {
 			if minutes := *a.SupervisionBatchMinutes; minutes < 0 || minutes > maxSupervisionBatchMinutes {
 				return c, fmt.Errorf("assistant.supervision_batch_minutes must be between 0 and %d", maxSupervisionBatchMinutes)
@@ -222,6 +230,7 @@ func (c Config) Over(h assistantwire.Hello) assistantwire.Hello {
 	if a := c.Assistant; a != nil {
 		h.Assistant.MemoryDreaming = a.MemoryDreaming
 		h.Assistant.OutboundVoiceGate = a.OutboundVoiceGate
+		h.Assistant.OutboundComposeMode = a.OutboundComposeMode
 		h.Assistant.CompleteAgentlessTodos = a.CompleteAgentlessTodos
 		if a.SupervisionBatchMinutes != nil {
 			h.Assistant.SupervisionBatchMinutes = a.SupervisionBatchMinutes
