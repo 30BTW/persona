@@ -245,7 +245,7 @@ import { codedFailure, knownAction, refreshReadiness, type CodedFailure } from "
 import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../lib/model-fallback";
 import { BASE } from "../../lib/base";
 import { usageLimitLabel } from "../../lib/usage-limit";
-import { displayLines, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, preloadRoutedAnswer, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
+import { displayLines, feedClearFloorAt, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, onFeedClearFloor, preloadRoutedAnswer, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
 import { foldsLeaderChatBackground, foldsMainChatBackground, resolveLeaderTimelineMode } from "../../lib/main-chat-fold";
 import { leaderTimelineFullLog, leaderTimelineModeKey, setLeaderTimelineBarHidden, useLeaderTimelineBarHidden } from "../../lib/leader-timeline-bar";
 import { onDemand } from "../../lib/on-demand";
@@ -833,7 +833,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const directionClear = useDirectionClear(mid, sid, directionClearEligible, live.history, (receipt) => {
     setFeedClearFloor(sid, receipt.clear_floor_at);
     applyConversationClear(mid, sid, receipt.history, receipt.clear_floor_seq);
-    pruneOutboxBefore(mid, sid, receipt.clear_floor_at);
     void loadFeed(sid);
   }, () => {
     live.reload();
@@ -2635,6 +2634,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     });
     return () => ctl.abort();
   }, [assistant, sid, live.beforeClear, live.history]);
+  useEffect(() => onFeedClearFloor((conversation, floorAt) => {
+    if (conversation === sid) pruneOutboxBefore(mid, sid, floorAt);
+  }), [mid, sid]);
   const feedHistory = live.clearFloorSeq !== undefined ? live.history : undefined;
   useEffect(() => {
     if (!assistant) return;
@@ -2642,7 +2644,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     void loadFeed(sid, { main: isMain });
     if (sid === mainConversation) void loadToday(sid);
     return release;
-  }, [assistant, sid, isMain, mainConversation, feedHistory]);
+  }, [assistant, sid, isMain, mainConversation, feedHistory, live.clearFloorSeq]);
+  // A clear from another tab or device changes the transcript's clear floor without a receipt here: refresh the feed
+  // for the authoritative clear_floor_at and prune abandoned failed outbox entries before it. A floor already known
+  // when the transcript anchors is applied immediately too.
+  useEffect(() => {
+    if (!assistant || live.clearFloorSeq === undefined || !live.firstRead) return;
+    const floorAt = feedClearFloorAt(sid);
+    if (floorAt !== undefined) pruneOutboxBefore(mid, sid, floorAt);
+  }, [assistant, mid, sid, live.clearFloorSeq, live.firstRead]);
   // Its urgent calls (docs/assistant/urgent-call.md), each a row at its time among the feed: read by a module of their own.
   const [calls, setCalls] = useState<FeedItem[]>(NO_FEED);
   useEffect(() => {
@@ -2895,9 +2905,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // Background coverage waits during startup. A reader scrolling back or navigating needs the cards immediately.
   const openingFeed = isMain && !away && feedNavigation !== sessionKey;
   useEarlierFeed(assistant && live.firstRead && !live.beforeClear ? sid : undefined, oldestLoadedTime, openingFeed);
-  // While an Assistant transcript is still loading its first page, tr.items is empty and historyFrom is undefined:
-  // hold unanchored timelineFeed cards until items arrive or the first read settles so they do not push the centered <Loading /> out of view.
-  const holdUnanchoredFeed = Boolean(assistant && tr.loading && !tr.firstRead && !displayItems.length);
+  // While a transcript is still loading its first page, tr.items is empty and historyFrom is undefined: hold
+  // unanchored timelineFeed cards for Assistant chats, and keep the same unanchored state for outbox placement in both
+  // chat modes (a send's feedback must not make restored failures look anchored).
+  const unanchoredTranscript = tr.loading && !tr.firstRead && !displayItems.length;
+  const holdUnanchoredFeed = Boolean(assistant && unanchoredTranscript);
   // Unpromoted supervision goes straight to Background activity, including its feed cards and live trace.
   const quiet = useMemo(() => {
     const through = detached && Date.parse(displayItems.at(-1)?.ts ?? "");
@@ -4011,8 +4023,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // While the first transcript page is not anchored, restored failed bubbles wait for the transcript; in-flight sends
   // and failures from this page stay visible for immediate feedback.
   const outboxInWindow = useMemo(
-    () => (loadingChat || holdUnanchoredFeed ? outboxWhileLoading(visibleOutbox) : visibleOutbox),
-    [loadingChat, holdUnanchoredFeed, visibleOutbox],
+    () => (loadingChat || holdUnanchoredFeed || unanchoredTranscript ? outboxWhileLoading(visibleOutbox) : visibleOutbox),
+    [loadingChat, holdUnanchoredFeed, unanchoredTranscript, visibleOutbox],
   );
   // failed messages where they were sent: before the first message written after them, scoped to the loaded history
   // window (lib/outbox.ts placeFailed)
