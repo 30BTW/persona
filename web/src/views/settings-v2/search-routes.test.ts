@@ -84,6 +84,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "configuration-terminal-renderer",
     "configuration-terminal-local-output-local_output",
     "configuration-sidebar-derived-nav-derived_nav",
+    "health-main-chat-lab",
   ]],
   ["devices", { category: "devices" }, ["devices", "browser-extension"]],
   ["integrations", { category: "integrations" }, [
