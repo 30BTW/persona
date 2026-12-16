@@ -364,10 +364,11 @@ private fun LazyListScope.switchAllOptions(state: ModelSwitchAllState, model: Mo
     val choice = state.choice
     item("options-header") { JSectionHeader(stringResource(R.string.settings_switch_all_options)) }
     val rows = buildList {
-        add(SwitchOptionRow("background", "switch-all-include-background", R.string.settings_switch_all_include_background,
-            choice.includeBackground, subtitleRes = R.string.settings_switch_all_include_background_hint) { on ->
-            model.choose { it.copy(includeBackground = on) }
-        })
+        if (state.backgroundOptInSupported) {
+            add(SwitchOptionRow("background", "switch-all-include-background", R.string.settings_switch_all_include_background,
+                choice.includeBackground, subtitleRes = R.string.settings_switch_all_include_background_hint,
+                onToggle = model::setIncludeBackground))
+        }
         add(SwitchOptionRow("overrides", "switch-all-option-0", R.string.settings_switch_all_include_overrides,
             choice.includeOverrides) { on -> model.choose { it.copy(includeOverrides = on) } })
         add(SwitchOptionRow("tiers", "switch-all-option-1", R.string.settings_switch_all_include_tiers,

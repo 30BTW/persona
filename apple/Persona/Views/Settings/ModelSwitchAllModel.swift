@@ -256,6 +256,7 @@ nonisolated enum ModelSwitchAllLogic {
     private(set) var groupedSources: [SourceGroupSection] = []
     private(set) var pinSources: [ModelSwitchSource] = []
     private(set) var balancedSupported = false
+    private(set) var backgroundOptInSupported = false
     /// True when the Hub/Manager answers 404 for switch-sources so the entry hides cleanly.
     private(set) var unavailable = false
     private(set) var loadingSources = false
@@ -420,12 +421,19 @@ nonisolated enum ModelSwitchAllLogic {
             if !balancedSupported && mode == .balanced {
                 mode = .single
             }
+            backgroundOptInSupported = reply.backgroundOptIn == true
+            if !backgroundOptInSupported && includeBackground {
+                includeBackground = false
+            }
             error = nil
             rebuildSourceGroups()
             rebuildPinState()
         } catch let apiError as APIError where apiError.status == 404 {
             unavailable = true
             sources = nil
+            balancedSupported = false
+            backgroundOptInSupported = false
+            includeBackground = false
             groupedSources = []
             pinSources = []
             error = nil
@@ -504,6 +512,7 @@ nonisolated enum ModelSwitchAllLogic {
     }
 
     func setIncludeBackground(_ on: Bool) {
+        guard !on || backgroundOptInSupported else { return }
         guard includeBackground != on else { return }
         includeBackground = on
         invalidatePreview()
@@ -640,11 +649,14 @@ nonisolated enum ModelSwitchAllLogic {
     // MARK: Request builder, Preview, Apply, Undo
 
     func buildRequest(dryRun: Bool, revision: String) -> ModelSwitchAllRequest {
+        // Omit include_background (nil) unless the selected Manager advertised background_opt_in and the user opted in,
+        // so older Managers decoding strictly (RejectUnknownMembers) accept requests during rolling upgrades.
+        let includeBackgroundParam: Bool? = (backgroundOptInSupported && includeBackground) ? true : nil
         if isBalanced, !balancedPicks.isEmpty {
             return ModelSwitchAllRequest(
                 provider: balancedPicks[0].provider,
                 sources: balancedPicks.map { ModelSwitchSourceTarget(provider: $0.provider, model: $0.model.isEmpty ? nil : $0.model) },
-                includeBackground: includeBackground,
+                includeBackground: includeBackgroundParam,
                 includeOverrides: includeOverrides,
                 includeTiers: true,
                 tiersMode: nil,
@@ -658,7 +670,7 @@ nonisolated enum ModelSwitchAllLogic {
             provider: provider,
             model: model.isEmpty ? nil : model,
             effort: effort.isEmpty ? nil : effort,
-            includeBackground: includeBackground,
+            includeBackground: includeBackgroundParam,
             includeOverrides: includeOverrides,
             includeTiers: includeTiers,
             tiersMode: includeTiers ? (replaceBalancedTiers ? .allValue : .keepBalanced) : nil,

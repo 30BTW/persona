@@ -416,11 +416,15 @@ never written by the switch itself. The shared types and samples live in `schema
 
 - `GET /api/v1/model-config/switch-sources` lists the sources the switch can name, grouped as `launcher` (a launcher
   on your computers), `managed` (a launcher or channel added in Persona) and `api` (a direct API or extension
-  connection), with each source's models and thinking levels, and sets `balanced: true` when the Manager accepts
-  balanced-pool switches (`sources`). `health` comes from the provider's saved status only; nothing is probed.
+  connection), with each source's models and thinking levels, sets `balanced: true` when the Manager accepts
+  balanced-pool switches (`sources`), and sets `background_opt_in: true` when the Manager keeps background processing
+  (`kb`) unchanged by default and accepts `include_background` to opt in. `health` comes from the provider's saved status
+  only; nothing is probed.
 - `POST /api/v1/model-config/switch-all` takes `provider`, an optional `model` and `effort`, optional `sources`
   (2–3 distinct `{provider, model?, effort?}` entries with at least two launcher or managed sources for a balanced
-  pool), `include_background` (off by default; older clients omitting it leave `kb` and `kb`-rooted overrides untouched),
+  pool), `include_background` (off by default; clients omit it unless the Manager advertises `background_opt_in: true`
+  and the user opts in, so older Managers decoding strictly with `RejectUnknownMembers` continue to work during rolling
+  upgrades, and older clients omitting it leave `kb` and `kb`-rooted overrides untouched),
   `include_overrides`, `include_tiers`, `tiers_mode`, `follow_defaults`, `clear_routine_overrides`, `dry_run`
   and `expected_revision` from the inheritance catalog. It uses the same full device credential and `X-Persona-Manager`
   header as the override commands. Each target is checked the way a single edit is (the model ID, the final screening
@@ -474,7 +478,9 @@ never written by the switch itself. The shared types and samples live in `schema
   Both also say each source's health (`health_note`) and remaining quota (`quota_left_percent`) where it is chosen,
   offer a Single source / Balanced pool mode switch when `switch-sources` advertises `balanced: true` (picking 2–3
   sources with at least two launchers or managed sources, showing the auto-created profile notice and balanced pool
-  candidates in the preview), offer an off-by-default "Also replace balanced pools" sub-option (`tiers_mode: "all"`,
+  candidates in the preview), show the off-by-default "Also switch background processing models" option only when
+  `switch-sources` advertises `background_opt_in: true` and omit `include_background` from the request JSON whenever it
+  is not supported or not opted in, offer an off-by-default "Also replace balanced pools" sub-option (`tiers_mode: "all"`,
   otherwise `keep_balanced`) under "Also switch the active profile's Agent presets" in single-source mode (enabled
   only when Agent presets are checked, omitted in Balanced pool mode, and noted in the preview when preset changes
   will replace balanced pools), fold out the preview's `conversations` with their role, model, pick `source` and

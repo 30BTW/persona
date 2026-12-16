@@ -297,6 +297,21 @@ abstract class ModelSwitchAllShotsBase(private val lang: String) {
         rule.onNodeWithTag("switch-all-replace-balanced-tiers").assertDoesNotExist()
     }
 
+    @Test fun olderManagerHidesBackgroundOptInSwitch() {
+        val hub = SwitchAllFakeHub().apply { backgroundOptInSupported = null }
+        val model = ModelSwitchAllModel(hub, { hub.revision }, {})
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                Box(Modifier.testTag("shot").fillMaxSize().background(PersonaTheme.palette.background)) { ModelSwitchAllPage(model) {} }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNode(hasScrollToKeyAction()).performScrollToKey("options-header")
+        rule.waitForIdle()
+        rule.onNodeWithTag("switch-all-include-background").assertDoesNotExist()
+        rule.onNodeWithTag("switch-all-option-0").assertExists()
+    }
+
     private fun balancedModeLabel() = when (lang) { "ja" -> "バランス使用"; "zh" -> "平衡使用"; else -> "Balanced pool" } // i18n-ignore: the shown label
 
     private fun appSourceLabel() = when (lang) { "ja" -> "会話で選択"; "zh" -> "在对话里选的"; else -> "Chosen in the conversation" } // i18n-ignore: the shown label

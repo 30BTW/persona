@@ -43,7 +43,20 @@ internal class ModelSwitchAllModel(
         if (state.value.sources != null) return
         try {
             val response = api.switchSources()
-            mutable.update { it.copy(sources = response.sources, balancedSupported = response.balanced == true, error = null) }
+            val balanced = response.balanced == true
+            val backgroundOptIn = response.backgroundOptIn == true
+            mutable.update {
+                it.copy(
+                    sources = response.sources,
+                    balancedSupported = balanced,
+                    backgroundOptInSupported = backgroundOptIn,
+                    choice = it.choice.copy(
+                        mode = if (!balanced && it.choice.mode == ModelSwitchAllMode.Balanced) ModelSwitchAllMode.Single else it.choice.mode,
+                        includeBackground = if (backgroundOptIn) it.choice.includeBackground else false,
+                    ),
+                    error = null,
+                )
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { mutable.update { it.copy(error = ResText.of(R.string.settings_src_read_failed, failureReasonText(error))) } }
     }
@@ -157,6 +170,9 @@ internal class ModelSwitchAllModel(
         }
     }
     fun pickMode(mode: ModelSwitchAllMode) = choose { it.copy(mode = mode) }
+    fun setIncludeBackground(on: Boolean) = choose {
+        if (on && !state.value.backgroundOptInSupported) it else it.copy(includeBackground = on)
+    }
     fun setIncludeTiers(on: Boolean) = choose {
         it.copy(includeTiers = on, replaceBalancedTiers = if (on) it.replaceBalancedTiers else false)
     }
@@ -186,7 +202,7 @@ internal class ModelSwitchAllModel(
         val rev = revision()
         if (now.busy != null || !now.canPreview || rev.isNullOrBlank() || (!dryRun && now.preview == null)) return false
         mutable.update { it.copy(busy = if (dryRun) ModelSwitchAllBusy.Preview else ModelSwitchAllBusy.Apply, error = null, undoError = null) }
-        val req = now.choice.request(dryRun, rev)
+        val req = now.choice.request(dryRun, rev, backgroundOptInSupported = now.backgroundOptInSupported)
         return try {
             when (val outcome = api.switchAll(req)) {
                 is ModelSwitchAllOutcome.Done ->
@@ -272,25 +288,33 @@ internal data class ModelSwitchAllChoice(
     val clearRoutines: Boolean = false,
     val followDefaults: Boolean = false,
 ) {
-    fun request(dryRun: Boolean, revision: String) = if (mode == ModelSwitchAllMode.Balanced && balancedSources.isNotEmpty()) {
-        ModelSwitchAllRequest(
-            provider = balancedSources.first().provider,
-            sources = balancedSources.map { ModelSwitchSourceTarget(provider = it.provider, model = it.model.ifBlank { null }) },
-            includeBackground = includeBackground,
-            includeOverrides = includeOverrides, includeTiers = true, followDefaults = followDefaults,
-            clearRoutineOverrides = clearRoutines, dryRun = dryRun, expectedRevision = revision,
-        )
-    } else {
-        ModelSwitchAllRequest(
-            provider = provider, model = model.ifBlank { null }, effort = effort.ifBlank { null },
-            includeBackground = includeBackground,
-            includeOverrides = includeOverrides, includeTiers = includeTiers,
-            tiersMode = if (includeTiers) {
-                if (replaceBalancedTiers) ModelSwitchTiersMode.All else ModelSwitchTiersMode.KeepBalanced
-            } else null,
-            followDefaults = followDefaults,
-            clearRoutineOverrides = clearRoutines, dryRun = dryRun, expectedRevision = revision,
-        )
+    /**
+     * Builds the wire request. Omits [ModelSwitchAllRequest.includeBackground] (null) unless the selected Manager
+     * advertised `background_opt_in: true` and the user opted in, so older Managers with strict JSON decoding
+     * (`RejectUnknownMembers`) accept requests during rolling upgrades.
+     */
+    fun request(dryRun: Boolean, revision: String, backgroundOptInSupported: Boolean = false): ModelSwitchAllRequest {
+        val includeBackgroundParam = if (backgroundOptInSupported && includeBackground) true else null
+        return if (mode == ModelSwitchAllMode.Balanced && balancedSources.isNotEmpty()) {
+            ModelSwitchAllRequest(
+                provider = balancedSources.first().provider,
+                sources = balancedSources.map { ModelSwitchSourceTarget(provider = it.provider, model = it.model.ifBlank { null }) },
+                includeBackground = includeBackgroundParam,
+                includeOverrides = includeOverrides, includeTiers = true, followDefaults = followDefaults,
+                clearRoutineOverrides = clearRoutines, dryRun = dryRun, expectedRevision = revision,
+            )
+        } else {
+            ModelSwitchAllRequest(
+                provider = provider, model = model.ifBlank { null }, effort = effort.ifBlank { null },
+                includeBackground = includeBackgroundParam,
+                includeOverrides = includeOverrides, includeTiers = includeTiers,
+                tiersMode = if (includeTiers) {
+                    if (replaceBalancedTiers) ModelSwitchTiersMode.All else ModelSwitchTiersMode.KeepBalanced
+                } else null,
+                followDefaults = followDefaults,
+                clearRoutineOverrides = clearRoutines, dryRun = dryRun, expectedRevision = revision,
+            )
+        }
     }
 }
 
@@ -340,6 +364,8 @@ internal data class ModelSwitchAllState(
     val sources: List<ModelSwitchSource>? = null,
     /** True when the server advertises balanced-pool support on switch-sources. */
     val balancedSupported: Boolean = false,
+    /** True when the server advertises background-processing opt-in support on switch-sources. */
+    val backgroundOptInSupported: Boolean = false,
     val choice: ModelSwitchAllChoice = ModelSwitchAllChoice(),
     val preview: ModelSwitchAllResult? = null,
     /** True when [preview] came from a single-source request with tiers_mode=all. */

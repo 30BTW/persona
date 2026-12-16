@@ -94,6 +94,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const [open, setOpen] = useState(false);
   const [sources, setSources] = useState<ModelSwitchSource[] | null>(null);
   const [balancedSupported, setBalancedSupported] = useState(false);
+  const [backgroundOptInSupported, setBackgroundOptInSupported] = useState(false);
   const [mode, setMode] = useState<"single" | "balanced">("single");
   const [balancedPicks, setBalancedPicks] = useState<BalancedPick[]>([]);
   const [provider, setProvider] = useState("");
@@ -149,13 +150,37 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   }
 
   useEffect(() => {
+    // Switching Assistant Managers invalidates cached sources, advertised capabilities, options, and results.
+    setSources(null);
+    setBalancedSupported(false);
+    setBackgroundOptInSupported(false);
+    setMode("single");
+    setBalancedPicks([]);
+    setProvider("");
+    setModel("");
+    setEffort("");
+    setOptions(NO_OPTIONS);
+    setPreview(null);
+    setPreviewReplacesBalanced(false);
+    setApplied(null);
+    setError("");
+    setUndoError("");
+    setPinDraft(null);
+  }, [manager]);
+
+  useEffect(() => {
     if (!open || sources) return;
     let live = true;
     modelSwitchSources(manager).then(
       (body) => {
         if (!live) return;
+        const balanced = body.balanced === true;
+        const backgroundOptIn = body.background_opt_in === true;
         setSources(body.sources ?? []);
-        setBalancedSupported(body.balanced === true);
+        setBalancedSupported(balanced);
+        setBackgroundOptInSupported(backgroundOptIn);
+        if (!balanced) setMode("single");
+        if (!backgroundOptIn) setOptions((o) => (o.includeBackground ? { ...o, includeBackground: false } : o));
       },
       (e) => live && setError(errorText(e)),
     );
@@ -182,11 +207,14 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const setBalancedModel = (prov: string, nextModel: string) => choose(() =>
     setBalancedPicks((prev) => prev.map((p) => (p.provider === prov ? { ...p, model: nextModel } : p))));
 
+  // Omit include_background unless the selected Manager advertises background_opt_in and the user explicitly opted in.
+  // Older Managers decode ModelSwitchAllRequest strictly (RejectUnknownMembers) and reject unknown keys with HTTP 400.
+  const includeBackground = backgroundOptInSupported && options.includeBackground ? true : undefined;
   const request = (dry: boolean, rev: string): ModelSwitchAllRequest => (isBalanced
     ? {
       provider: balancedPicks[0]?.provider ?? "",
       sources: balancedPicks.map((p) => ({ provider: p.provider, model: p.model || undefined })),
-      include_background: options.includeBackground,
+      include_background: includeBackground,
       include_overrides: options.includeOverrides,
       include_tiers: true,
       clear_routine_overrides: options.clearRoutines,
@@ -196,7 +224,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     }
     : {
       provider, model: model || undefined, effort: effort || undefined,
-      include_background: options.includeBackground, include_overrides: options.includeOverrides,
+      include_background: includeBackground, include_overrides: options.includeOverrides,
       include_tiers: options.includeTiers,
       tiers_mode: options.includeTiers ? (options.replaceBalancedTiers ? "all" : "keep_balanced") : undefined,
       clear_routine_overrides: options.clearRoutines, follow_defaults: options.followDefaults,
@@ -224,6 +252,22 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
       setPreviewReplacesBalanced(!isBalanced && req.tiers_mode === "all");
     } catch (e) { await fail(e); } finally { setBusy(""); }
   }
+
+  useEffect(() => {
+    if (open) return;
+    setSources(null);
+    setBalancedSupported(false);
+    setBackgroundOptInSupported(false);
+    setMode("single");
+    setBalancedPicks([]);
+    setProvider("");
+    setModel("");
+    setEffort("");
+    setOptions(NO_OPTIONS);
+    setPreview(null);
+    setPreviewReplacesBalanced(false);
+    setError("");
+  }, [open]);
 
   async function runApply() {
     setBusy("apply"); setError(""); setUndoError("");
@@ -423,7 +467,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
         </p>
       )}
       <div className="mt-2">
-        {check("includeBackground", t("settings-modelconfiguration.switch_all_include_background"), t("settings-modelconfiguration.switch_all_include_background_hint"))}
+        {sources && backgroundOptInSupported && check("includeBackground", t("settings-modelconfiguration.switch_all_include_background"), t("settings-modelconfiguration.switch_all_include_background_hint"))}
         {check("includeOverrides", t("settings-modelconfiguration.switch_all_include_overrides"))}
         {isBalanced ? (
           <label className="flex items-start gap-2 py-1 text-meta text-ink-3">

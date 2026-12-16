@@ -256,13 +256,15 @@ struct ModelSwitchAllView: View {
 
     private var optionsSection: some View {
         Section(String(localized: "Options [Switch All]")) {
-            optionRow(
-                String(localized: "Also switch background processing models [Switch All]"),
-                subtitle: String(localized: "Off by default: background processing calls run frequently, and switching them to a sign-in subscription launcher can trigger rate limits or risk controls. [Switch All]"),
-                get: { model.includeBackground },
-                set: { model.setIncludeBackground($0) },
-                id: "switch-all-includeBackground"
-            )
+            if model.backgroundOptInSupported {
+                optionRow(
+                    String(localized: "Also switch background processing models [Switch All]"),
+                    subtitle: String(localized: "Off by default: background processing calls run frequently, and switching them to a sign-in subscription launcher can trigger rate limits or risk controls. [Switch All]"),
+                    get: { model.includeBackground },
+                    set: { model.setIncludeBackground($0) },
+                    id: "switch-all-includeBackground"
+                )
+            }
 
             optionRow(
                 String(localized: "Also switch uses that set their own model [Switch All]"),

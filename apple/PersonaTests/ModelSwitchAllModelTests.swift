@@ -8,6 +8,7 @@ struct ModelSwitchAllModelTests {
     private static let sourcesJSON = """
     {
       "balanced": true,
+      "background_opt_in": true,
       "sources": [
         {
           "provider": "launcher.claude",
@@ -157,6 +158,7 @@ struct ModelSwitchAllModelTests {
         #expect(model.replaceBalancedTiers == false)
         #expect(model.clearRoutines == false)
         #expect(model.balancedSupported == true)
+        #expect(model.backgroundOptInSupported == true)
         #expect(model.groupedSources.count == 3)
         #expect(model.pinSources.map(\.provider) == ["launcher.claude", "launcher.codex", "launcher.managed"])
 
@@ -169,13 +171,24 @@ struct ModelSwitchAllModelTests {
         model.pickModel("gpt-5.5-codex")
         model.pickEffort("high")
 
-        // includeBackground defaults off and sends true once opted in.
-        #expect(model.buildRequest(dryRun: true, revision: "rev-1").includeBackground == false)
+        // includeBackground defaults off, omits include_background in JSON, and sends true only once opted in.
+        let defaultReq = model.buildRequest(dryRun: true, revision: "rev-1")
+        #expect(defaultReq.includeBackground == nil)
+        let defaultDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(defaultReq)) as? [String: Any])
+        #expect(defaultDict["include_background"] == nil)
+
         model.setIncludeBackground(true)
         #expect(model.includeBackground == true)
-        #expect(model.buildRequest(dryRun: true, revision: "rev-1").includeBackground == true)
+        let optedInReq = model.buildRequest(dryRun: true, revision: "rev-1")
+        #expect(optedInReq.includeBackground == true)
+        let optedInDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(optedInReq)) as? [String: Any])
+        #expect(optedInDict["include_background"] as? Bool == true)
+
         model.setIncludeBackground(false)
-        #expect(model.buildRequest(dryRun: true, revision: "rev-1").includeBackground == false)
+        let optedOutReq = model.buildRequest(dryRun: true, revision: "rev-1")
+        #expect(optedOutReq.includeBackground == nil)
+        let optedOutDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(optedOutReq)) as? [String: Any])
+        #expect(optedOutDict["include_background"] == nil)
 
         // replaceBalancedTiers cannot turn on while includeTiers is off.
         model.setReplaceBalancedTiers(true)
@@ -194,7 +207,7 @@ struct ModelSwitchAllModelTests {
         #expect(model.buildRequest(dryRun: true, revision: "rev-1").tiersMode == nil)
     }
 
-    @Test func balancedPoolModeRequiresTwoLauncherOrManagedSourcesAndOmitsTiersMode() async {
+    @Test func balancedPoolModeRequiresTwoLauncherOrManagedSourcesAndOmitsTiersMode() async throws {
         let hub = FakeHub()
         hub.on("GET", "/api/v1/model-config/switch-sources", json: Self.sourcesJSON)
         let model = ModelSwitchAllModel(deps: .init(api: { hub.client }))
@@ -215,12 +228,67 @@ struct ModelSwitchAllModelTests {
         #expect(req.provider == "launcher.claude")
         #expect(req.sources?.count == 2)
         #expect(req.sources?[0].model == "claude-sonnet-5-5")
-        #expect(req.includeBackground == false)
+        #expect(req.includeBackground == nil)
+        let defaultDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(req)) as? [String: Any])
+        #expect(defaultDict["include_background"] == nil)
         #expect(req.includeTiers == true)
         #expect(req.tiersMode == nil)
 
         model.setIncludeBackground(true)
-        #expect(model.buildRequest(dryRun: true, revision: "rev-9").includeBackground == true)
+        let optedInReq = model.buildRequest(dryRun: true, revision: "rev-9")
+        #expect(optedInReq.includeBackground == true)
+        let optedInDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(optedInReq)) as? [String: Any])
+        #expect(optedInDict["include_background"] as? Bool == true)
+    }
+
+    @Test func olderManagerWithoutBackgroundOptInHidesAndOmitsIncludeBackground() async throws {
+        let legacySourcesJSON = Self.sourcesJSON.replacingOccurrences(of: "\"background_opt_in\": true,\n", with: "")
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/model-config/switch-sources", json: legacySourcesJSON)
+        hub.on("POST", "/api/v1/model-config/switch-all") { req in
+            let dict = try JSONSerialization.jsonObject(with: req.body ?? Data()) as? [String: Any]
+            // Simulate an older Manager's strict RejectUnknownMembers(true) decoder.
+            if dict?["include_background"] != nil {
+                throw APIError(status: 400, message: "unknown field include_background")
+            }
+            return Data("""
+            {
+              "dry_run": true,
+              "applied": false,
+              "revision": "rev-1",
+              "target": {"provider": "launcher.codex", "provider_name": "Codex", "model": "gpt-5.5-codex"},
+              "changes": [],
+              "skipped": [],
+              "conversations": []
+            }
+            """.utf8)
+        }
+
+        let model = ModelSwitchAllModel(deps: .init(api: { hub.client }, revision: { "rev-1" }))
+        await model.loadSources()
+        #expect(model.backgroundOptInSupported == false)
+
+        // Attempting to opt in is ignored when the Manager does not advertise background_opt_in.
+        model.setIncludeBackground(true)
+        #expect(model.includeBackground == false)
+
+        // Single-source request omits include_background in wire JSON and succeeds against strict older Manager.
+        model.pickSource("launcher.codex")
+        let singleReq = model.buildRequest(dryRun: true, revision: "rev-1")
+        #expect(singleReq.includeBackground == nil)
+        let singleDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(singleReq)) as? [String: Any])
+        #expect(singleDict["include_background"] == nil)
+        #expect(await model.runPreview() == true)
+
+        // Balanced-pool request also omits include_background in wire JSON.
+        model.pickMode(.balanced)
+        model.toggleBalancedSource("launcher.claude")
+        model.toggleBalancedSource("launcher.codex")
+        let balancedReq = model.buildRequest(dryRun: true, revision: "rev-1")
+        #expect(balancedReq.includeBackground == nil)
+        let balancedDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(balancedReq)) as? [String: Any])
+        #expect(balancedDict["include_background"] == nil)
+        #expect(await model.runPreview() == true)
     }
 
     @Test func previewPartitionsPinnedSkipsAndFormatsFriendlyConversationRows() async throws {
