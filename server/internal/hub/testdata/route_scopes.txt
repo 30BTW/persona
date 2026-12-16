@@ -693,6 +693,7 @@ todos.read           GET /api/v1/todos/{id}/decisions
 -                    GET /api/v1/todos/{id}/journey
 -                    GET /api/v1/todos/{id}/pipeline
 tasks.plan           GET /api/v1/todos/{id}/plans/{plan_id}
+-                    GET /api/v1/todos/{id}/reports/{report}
 todos.read           GET /api/v1/todos/{id}/repositories
 todos.read           GET /api/v1/todos/{id}/timeline
 -                    GET /api/v1/todos/{id}/trace

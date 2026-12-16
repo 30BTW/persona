@@ -19,7 +19,8 @@ Review criteria/findings/scope; evidence.wake_on for replies. Park external wait
             "type": "string"
           },
           "url": {
-            "type": "string"
+            "type": "string",
+            "description": "A public http(s) URL, or an absolute .md/.markdown/.txt report path (or file:// URL) strictly inside the manager scratch directory, the configured artifact root or the owner .scratch directory. The hub copies such a report into task-private storage and turns it into a rendered report page; out-of-root, missing or unsupported paths are rejected instead of dropped."
           }
         }
       }

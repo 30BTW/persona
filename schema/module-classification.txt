@@ -183,6 +183,7 @@ go server/internal/assistant/cardburst core
 go server/internal/assistant/cardburst/integration core
 go server/internal/assistant/cardpolicy core
 go server/internal/assistant/cardreceipt core
+go server/internal/assistant/cardreport core
 go server/internal/assistant/channelimages core
 go server/internal/assistant/channelpace core
 go server/internal/assistant/channelroute core
@@ -313,6 +314,7 @@ go server/internal/assistant/linkroles core
 go server/internal/assistant/livecalls core
 go server/internal/assistant/livesnapshot core
 go server/internal/assistant/localimage core
+go server/internal/assistant/localreport core
 go server/internal/assistant/logicalhistory core
 go server/internal/assistant/logicalrow core
 go server/internal/assistant/machinehandoff core

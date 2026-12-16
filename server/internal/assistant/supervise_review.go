@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/agentpick"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/cardreport"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
@@ -22,6 +23,8 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -188,7 +191,14 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 		return taskReviewCall{}, fmt.Errorf("arguments: %v", err)
 	}
 	if len(a.Links) > 0 {
-		a.Links = normalizedCardLinks(a.Link, a.Links)
+		strictLinks, linkErr := cardreport.Strict(a.Links)
+		if linkErr != nil {
+			return taskReviewCall{}, linkErr
+		}
+		a.Links = strictLinks
+	}
+	if linkErr := cardreport.ValidateLegacy(a.Link); linkErr != nil {
+		return taskReviewCall{}, linkErr
 	}
 	if a.Link == "" && len(a.Links) > 0 {
 		a.Link = a.Links[0].URL
@@ -378,6 +388,22 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 		if takeoverSup, ok = s.findingsTakeoverSupervisor(ctx, self, t); !ok {
 			return "", fmt.Errorf("task %s was not handed out from this conversation", t.ID)
+		}
+	}
+	if len(a.Links) > 0 || strings.TrimSpace(a.Link) != "" {
+		st, _ := s.store().(cardreport.Store)
+		roots := []string{strings.TrimSpace(s.visualEvidenceRoot), strings.TrimSpace(s.decisionScratchRoot)}
+		if h, herr := os.UserHomeDir(); herr == nil && h != "" {
+			roots = append(roots, filepath.Join(h, ".scratch"))
+		}
+		base := strings.TrimSpace(s.webBase(ctx))
+		if base == "" {
+			if b, ok := s.hub.(*BusHub); ok {
+				base = strings.TrimSpace(b.opts.Hub)
+			}
+		}
+		if err := cardreport.Materialize(ctx, st, base, roots, t.ID, &a.Links, &a.Link); err != nil {
+			return "", err
 		}
 	}
 	rechecking := a.Verdict == reviewAccepted && a.Outcome != outcomeCannot && pendingDeliveryRecheck(t.Supervision) != nil
