@@ -9,7 +9,7 @@ import { decisionLaterKey } from "../../lib/assistant-entries";
 import { usePromptCacheExpired } from "../../lib/prompt-cache";
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
-import { api, ApiError, errorText, sessionPath } from "../../lib/api";
+import { api, ApiError, credentialOwner, errorText, sessionPath, subscribeCredentialOwner } from "../../lib/api";
 import type { TextAnchor } from "../../lib/comments";
 import { attentionReason, copyableSessionId, externalLink, failureReason, isStoppedAgent, resumeCommand, sessionCan, sessionCanRename, sessionDisplayTab, sessionHasRenameTitle, sessionMenuActions, sourceSubtitle, sessionTitle, sessionTitleDetail, shortPath, activityOf, stateOf, tabLabel, uuid, viewOf } from "../../lib/format";
 import { useHerdrTabName } from "../../lib/agents-display";
@@ -247,6 +247,8 @@ import { BASE } from "../../lib/base";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { displayLines, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, preloadRoutedAnswer, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
 import { foldsLeaderChatBackground, foldsMainChatBackground, resolveLeaderTimelineMode } from "../../lib/main-chat-fold";
+import { leaderTimelineFullLog, leaderTimelineModeKey, setLeaderTimelineBarHidden, useLeaderTimelineBarHidden } from "../../lib/leader-timeline-bar";
+import { onDemand } from "../../lib/on-demand";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { CardConversation } from "../../ui/AssistantCard";
 import { CardReplyPlaces, cardReplyPlaces } from "../../lib/card-reply-place";
@@ -328,6 +330,7 @@ const BackgroundActivity = lazyDialog(() => import("./BackgroundActivity").then(
 // In-place editing and read-only history branch viewer load lazily off the first screen (#18238).
 const RewindEditController = lazy(() => import("./RewindEditController"));
 const LeaderTimelineBar = lazy(() => import("./LeaderTimelineBar"));
+const leaderTimelineModule = onDemand(() => import("./LeaderTimelineBar"));
 // Candidate checkpoint fork bar loads lazily only while the workspace_checkpoint_rewind Labs switch is on.
 const CheckpointForkBar = lazy(() => import("./CheckpointForkBar").then((m) => ({ default: m.CheckpointForkBar })));
 
@@ -2829,14 +2832,18 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // The hub's push grading switch (same standard the phone grades pushes by, #7711): with background folding on, the
   // main chat folds every category lib/main-chat-fold.ts names. Off, only supervision and relayed rounds fold.
   const pushGrading = useStore((s) => s.pushGrading);
-  const leaderModeKey = `persona.leaderTimelineMode:${sessionKey}`;
-  const [leaderPreferredFullLog, setLeaderPreferredFullLog] = useExpanded(`${sessionKey}:leader-view`, (() => {
-    try { return localStorage.getItem(leaderModeKey) === "full"; } catch { return false; }
-  })());
+  const credOwner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "");
+  const leaderBarHidden = useLeaderTimelineBarHidden();
+  const leaderModeKey = leaderTimelineModeKey(sessionKey);
+  const [leaderPreferredFullLog, setLeaderPreferredFullLog] = useExpanded(`${credOwner}:${sessionKey}:leader-view`, leaderTimelineFullLog(sessionKey));
   const setLeaderTimeline = useCallback((full: boolean) => {
     setLeaderPreferredFullLog(full);
     try { localStorage.setItem(leaderModeKey, full ? "full" : "focused"); } catch { /* ignore storage errors */ }
   }, [leaderModeKey, setLeaderPreferredFullLog]);
+  const collapseLeaderTimeline = useCallback(() => setLeaderTimeline(false), [setLeaderTimeline]);
+  const expandLeaderTimeline = useCallback(() => setLeaderTimeline(true), [setLeaderTimeline]);
+  const dismissLeaderBar = useCallback(() => setLeaderTimelineBarHidden(true), []);
+  const restoreLeaderBar = useCallback(() => setLeaderTimelineBarHidden(false), []);
   // Hiding the switcher keeps an opted-in timeline focused without changing the saved view (#33228).
   const hideLeaderViewBar = assistantInfo?.hide_leader_view_bar === true;
   const leaderTimelineMode = resolveLeaderTimelineMode({
@@ -2844,6 +2851,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     isDirectionLeader,
     preferredFullLog: leaderPreferredFullLog && !hideLeaderViewBar,
   });
+  const leaderView = useMemo(
+    () => leaderTimelineMode !== "legacy" && foldBackground && !notFound && !embedded && !hideLeaderViewBar
+      ? {
+          expanded: leaderTimelineMode === "full",
+          barHidden: leaderBarHidden,
+          collapse: collapseLeaderTimeline,
+          expand: expandLeaderTimeline,
+          dismiss: dismissLeaderBar,
+          restore: restoreLeaderBar,
+        }
+      : undefined,
+    [leaderTimelineMode, foldBackground, notFound, embedded, hideLeaderViewBar, leaderBarHidden, collapseLeaderTimeline, expandLeaderTimeline, dismissLeaderBar, restoreLeaderBar],
+  );
   const leaderFold = foldsLeaderChatBackground({ mode: leaderTimelineMode, foldBackground });
   const inlineBackgroundFold = foldsMainChatBackground({ isMain, foldBackground, pushGrading }) || leaderFold;
   const latestReplyNeedsAttention = Boolean(turnFailure || relayNeedsAttention(session));
@@ -4628,6 +4648,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         onTakeOver={footerTakeover && !footerTakeoverVisible && (claudeTakeover ?? session?.capabilities?.takeover)?.can_resume ? triggerTakeOver : undefined}
         onContinueTakeover={footerTakeover && (!claudeTakeover || session?.can_fork) ? triggerContinueTakeover : undefined}
         takeoverBusy={takeoverPending}
+        leaderView={leaderView}
       />}
       {chromePlacements.showRelationBar && derivedNav && !embedded && !isMain && !notFound && session && (
         <Suspense fallback={null}>
@@ -4654,13 +4675,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           onOpenTodo={openTask}
         />
       )}
-      {leaderTimelineMode !== "legacy" && foldBackground && !hideLeaderViewBar && !notFound && displayItems.some((it) => !it.withdrawn) && (
+      {leaderTimelineMode !== "legacy" && foldBackground && !hideLeaderViewBar && !notFound && (embedded || !leaderBarHidden) && displayItems.some((it) => !it.withdrawn) && (
         <Suspense fallback={null}>
           <LeaderTimelineBar
             lines={allLines}
             expanded={leaderTimelineMode === "full"}
-            collapse={() => setLeaderTimeline(false)}
-            expand={() => setLeaderTimeline(true)}
+            collapse={collapseLeaderTimeline}
+            expand={expandLeaderTimeline}
+            onDismiss={embedded ? undefined : dismissLeaderBar}
           />
         </Suspense>
       )}
@@ -5455,6 +5477,7 @@ export const Header = memo(function Header({
   onTakeOver,
   onContinueTakeover,
   takeoverBusy = false,
+  leaderView,
 }: {
   session?: Session;
   locateTarget?: SidebarLocateTarget;
@@ -5510,6 +5533,8 @@ export const Header = memo(function Header({
   onContinueTakeover?: () => void;
   /** Disables top-bar ⋯ takeover items while a takeover request or confirmation dialog is active. */
   takeoverBusy?: boolean;
+  /** Existing direction view controls, available only after the leader-timeline placement is explicitly enabled. */
+  leaderView?: { expanded: boolean; barHidden: boolean; collapse: () => void; expand: () => void; dismiss: () => void; restore: () => void };
 }) {
   const preferTab = useHerdrTabName();
   const rpgIcons = useRpgRoleIcons();
@@ -6037,6 +6062,7 @@ export const Header = memo(function Header({
   });
 
   const menuLayout = agentMenuLayout.useModule(Boolean(session && menu.anchor));
+  const leaderLabels = leaderTimelineModule.useModule(Boolean(menu.anchor && leaderView))?.leaderTimelineLabels();
   const archiveMenuItems = session && menuLayout
     ? menuLayout.chatArchiveItems(session, features, archived, () => setDialog("delete"))
         .filter(({ key }) => key === "archive" ? overflowIds.has(CONVERSATION_ARCHIVE)
@@ -6167,10 +6193,20 @@ export const Header = memo(function Header({
     : panelItems.length && sessionItems.length
       ? [...panelItems, { ...sessionItems[0], divider: true }, ...sessionItems.slice(1)]
       : [...panelItems, ...sessionItems];
+  if (leaderView && leaderLabels) {
+    if (items.length) items[0] = { ...items[0], divider: true };
+    items.unshift(
+      { key: "leader-view-focused", label: leaderLabels.focused, icon: "list-filter", radio: true, checked: !leaderView.expanded, onSelect: leaderView.collapse },
+      { key: "leader-view-full", label: leaderLabels.fullLog, icon: "list", radio: true, checked: leaderView.expanded, onSelect: leaderView.expand },
+      leaderView.barHidden
+        ? { key: "leader-bar-visibility", label: leaderLabels.showBar, icon: "eye", onSelect: leaderView.restore }
+        : { key: "leader-bar-visibility", label: leaderLabels.hideBar, icon: "eye-off", onSelect: leaderView.dismiss },
+    );
+  }
   // ⋯ sits at the right end of the header toolbar; on the main assistant page desktop uses the title pill on the left,
   // so ⋯ only appears on narrow screens when the shell switch hides the title.
   const assistantTitleMenu = Boolean(assistant && main);
-  const showMore = items.length > 0 && (!assistantTitleMenu || Boolean(topCenter));
+  const showMore = (items.length > 0 || Boolean(leaderView)) && (!assistantTitleMenu || Boolean(topCenter));
   const moreHiddenOnWide = assistantTitleMenu && Boolean(topCenter);
   const showTakeoverButton = Boolean(
     fixed.controls.has("takeover-button") && !assistant && !hideTakeoverButtons && session &&
