@@ -219,6 +219,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         managed("core/conversation.knowledge", "settings-v2.cat_knowledge", { category: "knowledge" }, "source_manager"),
         "core/conversation.ask-on-side",
         "core/conversation.rename",
+        "core/conversation.auto-rename",
         "core/conversation.export",
         "core/conversation.archive",
         "core/conversation.terminal",

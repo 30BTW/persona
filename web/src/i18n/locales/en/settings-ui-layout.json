@@ -407,6 +407,8 @@
   "item_header_pin_desc": "Keep this agent pinned near the top of your list.",
   "item_header_rename": "Rename",
   "item_header_rename_desc": "Edit the title of this conversation.",
+  "item_header_auto_rename": "Auto Rename",
+  "item_header_auto_rename_desc": "Let Persona name this conversation’s agent from what was said.",
   "item_header_review_changes": "Review Changes",
   "item_header_review_changes_desc": "Open the workspace changes panel to inspect and review diffs.",
   "item_header_search": "Search in Chat",

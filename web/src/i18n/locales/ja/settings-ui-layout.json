@@ -404,6 +404,8 @@
   "item_header_pin_desc": "このエージェントを一覧の上部に固定します。",
   "item_header_rename": "名前を変更",
   "item_header_rename_desc": "この会話のタイトルを編集。",
+  "item_header_auto_rename": "自動命名",
+  "item_header_auto_rename_desc": "会話の内容からPersonaがこのAgentに名前を付けます。",
   "item_header_review_changes": "変更をレビュー",
   "item_header_review_changes_desc": "変更レビューパネルを開いて差分を確認します。",
   "item_header_search": "会話内検索",

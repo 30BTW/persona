@@ -878,6 +878,13 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         defaultVisibility: "more",
       },
       {
+        id: "core/conversation.auto-rename",
+        titleKey: "settings-ui-layout.item_header_auto_rename",
+        descKey: "settings-ui-layout.item_header_auto_rename_desc",
+        icon: "sparkles",
+        defaultVisibility: "hidden",
+      },
+      {
         id: "core/conversation.export",
         titleKey: "settings-ui-layout.item_header_export",
         descKey: "settings-ui-layout.item_header_export_desc",

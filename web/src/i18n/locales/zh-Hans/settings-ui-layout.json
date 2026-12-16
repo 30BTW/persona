@@ -404,6 +404,8 @@
   "item_header_pin_desc": "将该会话固定在列表顶部以便随时返回。",
   "item_header_rename": "重命名",
   "item_header_rename_desc": "修改当前对话的标题。",
+  "item_header_auto_rename": "自动命名",
+  "item_header_auto_rename_desc": "让 Persona 按对话内容给当前 Agent 起个名字。",
   "item_header_review_changes": "评审改动",
   "item_header_review_changes_desc": "打开变更评审面板查看并审阅代码改动。",
   "item_header_search": "会话内搜索",
