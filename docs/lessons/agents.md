@@ -5,6 +5,8 @@
 A confirmation can outlive a connection, and reading a request body can outlive a policy update.
 Capture the generation before asking. At consumption, check it against the live store together with the route, account and confirmed body.
 Exercise both a changed target and an invalidation followed by identical rules. An ordinary refresh of unchanged rules keeps the generation.
+Normalize the configured route prefix before issuing a grant, then compare the full path the proxy will forward.
+When an approval is edited, check the relay's socket selector too. Remote nodes can receive an empty environment for two different relays.
 
 ## Keep follow-ups behind a pending decision (#32511)
 
