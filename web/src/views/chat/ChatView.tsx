@@ -90,6 +90,7 @@ const ClosedTaskNotice = lazy(() => import("./ClosedTaskNotice"));
 const PutInTerminal = lazy(() => import("./PutInTerminal").then((m) => ({ default: m.PutInTerminal })));
 import { scrollBehavior } from "../../ui/stream/motion";
 import { segmentChanges, shiftAbove, type SizeChange } from "./offscreen";
+import { workHeadCover } from "./work-head";
 import type { GlideOptions } from "./glide";
 import { AGENT_COMMANDS, Composer, StopButton, type Outgoing } from "./Composer";
 import { CollapsibleComposer } from "./CollapsibleComposer";
@@ -3226,6 +3227,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       follow(false);
       clearTimeout(jumping.current);
       jumping.current = window.setTimeout(() => (jumping.current = 0), 1200);
+      // a row inside an opened work summary lands below its header stuck at the top (work-head.ts)
+      const at = row instanceof Range ? row.startContainer.parentElement : row;
+      if (at) topOffset -= workHeadCover(at);
       land(row, -topOffset);
       glideTo(() => sc.scrollTop + row.getBoundingClientRect().top - sc.getBoundingClientRect().top + topOffset);
     },
@@ -3548,6 +3552,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       clearTimeout(jumping.current);
       jumping.current = window.setTimeout(() => (jumping.current = 0), 1200);
       el.scrollIntoView({ block: tall ? "start" : "center", behavior: "auto" });
+      const cover = tall ? workHeadCover(el) : 0; // a tall row in an opened summary starts below its stuck header
+      if (cover) sc.scrollTop -= cover;
       scrollWriter.current.lastTop = sc.scrollTop;
       land(el, el.getBoundingClientRect().top - sc.getBoundingClientRect().top);
       lightRow(el);
