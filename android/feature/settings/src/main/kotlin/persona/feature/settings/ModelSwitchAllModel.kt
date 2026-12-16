@@ -38,11 +38,22 @@ internal class ModelSwitchAllModel(
 ) {
     private val mutable = MutableStateFlow(ModelSwitchAllState())
     val state = mutable.asStateFlow()
+    private var requestGeneration = 0L
 
-    suspend fun loadSources() {
-        if (state.value.sources != null) return
+    suspend fun loadSources(force: Boolean = false) {
+        if (!force && state.value.sources != null) return
+        val generation = ++requestGeneration
+        mutable.update {
+            it.copy(
+                legacyBackgroundConfirmed = false,
+                preview = null,
+                previewReplacesBalanced = false,
+                busy = null,
+            )
+        }
         try {
             val response = api.switchSources()
+            if (requestGeneration != generation) return
             val balanced = response.balanced == true
             val backgroundOptIn = response.backgroundOptIn == true
             mutable.update {
@@ -58,7 +69,11 @@ internal class ModelSwitchAllModel(
                 )
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { mutable.update { it.copy(error = ResText.of(R.string.settings_src_read_failed, failureReasonText(error))) } }
+        catch (error: Exception) {
+            if (requestGeneration == generation) {
+                mutable.update { it.copy(error = ResText.of(R.string.settings_src_read_failed, failureReasonText(error))) }
+            }
+        }
     }
 
     /**
@@ -133,8 +148,47 @@ internal class ModelSwitchAllModel(
     }
 
     /** A change to the choice: the preview no longer answers it. */
-    fun choose(change: (ModelSwitchAllChoice) -> ModelSwitchAllChoice) =
-        mutable.update { it.copy(choice = change(it.choice), preview = null, previewReplacesBalanced = false, error = null) }
+    fun choose(change: (ModelSwitchAllChoice) -> ModelSwitchAllChoice) {
+        requestGeneration++
+        mutable.update {
+            it.copy(
+                choice = change(it.choice),
+                preview = null,
+                previewReplacesBalanced = false,
+                busy = null,
+                error = null,
+            )
+        }
+    }
+
+    fun confirmLegacyBackgroundSwitch(confirmed: Boolean) {
+        val now = state.value
+        if (now.sources == null || now.backgroundOptInSupported) return
+        requestGeneration++
+        mutable.update {
+            it.copy(
+                legacyBackgroundConfirmed = confirmed,
+                preview = null,
+                previewReplacesBalanced = false,
+                busy = null,
+                error = null,
+            )
+        }
+    }
+
+    /** A dismissed page invalidates any request still in flight and requires fresh legacy-risk confirmation. */
+    fun close() {
+        requestGeneration++
+        mutable.update {
+            it.copy(
+                legacyBackgroundConfirmed = false,
+                preview = null,
+                previewReplacesBalanced = false,
+                busy = null,
+                error = null,
+            )
+        }
+    }
 
     fun pickSource(provider: String) = choose { it.copy(provider = provider, model = "", effort = "") }
     fun pickModel(model: String) {
@@ -200,13 +254,17 @@ internal class ModelSwitchAllModel(
     private suspend fun send(dryRun: Boolean): Boolean {
         val now = state.value
         val rev = revision()
-        if (now.busy != null || !now.canPreview || rev.isNullOrBlank() || (!dryRun && now.preview == null)) return false
+        if (now.busy != null || !now.canPreview || rev.isNullOrBlank() ||
+            (!dryRun && (!now.canApply || now.needsLegacyBackgroundConfirmation && !now.legacyBackgroundConfirmed))
+        ) return false
+        val generation = ++requestGeneration
         mutable.update { it.copy(busy = if (dryRun) ModelSwitchAllBusy.Preview else ModelSwitchAllBusy.Apply, error = null, undoError = null) }
         val req = now.choice.request(dryRun, rev, backgroundOptInSupported = now.backgroundOptInSupported)
         return try {
             when (val outcome = api.switchAll(req)) {
                 is ModelSwitchAllOutcome.Done ->
                     if (dryRun) {
+                        if (requestGeneration != generation) return false
                         mutable.update {
                             it.copy(
                                 preview = outcome.result,
@@ -215,6 +273,7 @@ internal class ModelSwitchAllModel(
                         }
                         false
                     } else {
+                        if (requestGeneration != generation) return false
                         mutable.update {
                             it.copy(preview = null, previewReplacesBalanced = false, applied = outcome.result, undone = false, busy = null)
                         }
@@ -222,14 +281,21 @@ internal class ModelSwitchAllModel(
                         true
                     }
                 ModelSwitchAllOutcome.Conflict -> {
+                    if (requestGeneration != generation) return false
                     mutable.update { it.copy(preview = null, previewReplacesBalanced = false, error = ResText.of(R.string.settings_switch_all_conflict)) }
                     reload()
                     false
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { mutable.update { it.copy(error = ResText.of(R.string.settings_src_read_failed, failureReasonText(error))) }; false }
-        finally { mutable.update { it.copy(busy = null) } }
+        catch (error: Exception) {
+            if (requestGeneration == generation) {
+                mutable.update { it.copy(error = ResText.of(R.string.settings_src_read_failed, failureReasonText(error))) }
+            }
+            false
+        } finally {
+            if (requestGeneration == generation) mutable.update { it.copy(busy = null) }
+        }
     }
 
     /** Undo with the switch's receipt. A failure is said where Undo is; an expired or outdated receipt takes Undo away. */
@@ -366,6 +432,8 @@ internal data class ModelSwitchAllState(
     val balancedSupported: Boolean = false,
     /** True when the server advertises background-processing opt-in support on switch-sources. */
     val backgroundOptInSupported: Boolean = false,
+    /** Explicit acknowledgment required when an older Manager cannot preserve background models. */
+    val legacyBackgroundConfirmed: Boolean = false,
     val choice: ModelSwitchAllChoice = ModelSwitchAllChoice(),
     val preview: ModelSwitchAllResult? = null,
     /** True when [preview] came from a single-source request with tiers_mode=all. */
@@ -415,6 +483,7 @@ internal data class ModelSwitchAllState(
     } else {
         choice.provider.isNotBlank()
     }
+    val needsLegacyBackgroundConfirmation: Boolean get() = sources != null && !backgroundOptInSupported
     val source: ModelSwitchSource? get() = sources?.firstOrNull { it.provider == choice.provider }
     val foldedModels: List<FoldedSwitchModel> get() = foldSwitchSourceModels(source?.models.orEmpty())
     val selectedFoldedModel: FoldedSwitchModel? get() = foldedModels.firstOrNull { it.matchesModel(choice.model) }
@@ -429,7 +498,8 @@ internal data class ModelSwitchAllState(
     }
     val efforts: List<String> get() = selectedFoldedModel?.efforts
         ?: source?.models?.firstOrNull { it.id.raw == choice.model }?.efforts.orEmpty()
-    val canApply: Boolean get() = busy == null && preview != null &&
+    val canApply: Boolean get() = busy == null && canPreview &&
+        (!needsLegacyBackgroundConfirmation || legacyBackgroundConfirmed) && preview != null &&
         (preview.changes.isNotEmpty() || preview.conversations.isNotEmpty() || preview.willCreateProfile == true)
     val showsReplaceBalancedPreview: Boolean get() = previewReplacesBalanced &&
         preview?.changes.orEmpty().any { it.kind == ModelSwitchTargetKind.Preset && it.balanced != true }

@@ -404,14 +404,15 @@ and undo. Settings clients use a full device credential and name the Manager in 
 ### Switch all models
 
 Settings › Models offers one **Switch all models** action when the inheritance catalog includes `switch_all: true`
-(both the Hub and the selected Manager support it). It changes the **defaults only**: the conversation and Agent
-defaults (`assistant`, `agent.new`), plus background processing (`kb`) only when opted in (`include_background`), and on
-request the explicit overrides under the defaults being switched, the scheduled tasks' own model fields and the active
-profile's Agent presets. Background processing (`kb` and any explicit overrides rooted under it such as `inbox.triage`,
-`agent.delegate`, `translate`, `meeting.minutes`, `owner_words.triage` and extension API purposes) stays unchanged by
-default because its high-frequency calls can trigger rate limits or risk controls on sign-in subscription launchers.
-Uses that inherit follow without a write. Voice plugins, the independent review models and per-conversation picks are
-never written by the switch itself. The shared types and samples live in `schema/wire/model-switch-all.schema.json` and
+(both the Hub and the selected Manager support it). On Managers that advertise `background_opt_in: true`, it changes
+the **defaults only**: the conversation and Agent defaults (`assistant`, `agent.new`), plus background processing
+(`kb`) only when opted in (`include_background`), and on request the explicit overrides under the defaults being
+switched, the scheduled tasks' own model fields and the active profile's Agent presets. Background processing (`kb`
+and any explicit overrides rooted under it such as `inbox.triage`, `agent.delegate`, `translate`, `meeting.minutes`,
+`owner_words.triage` and extension API purposes) stays unchanged by default because its high-frequency calls can trigger
+rate limits or risk controls on sign-in subscription launchers. Uses that inherit follow without a write. Voice plugins,
+the independent review models and per-conversation picks are never written by the switch itself. The shared types and
+samples live in `schema/wire/model-switch-all.schema.json` and
 `spec/fixtures/model-switch-all/commands.json`.
 
 - `GET /api/v1/model-config/switch-sources` lists the sources the switch can name, grouped as `launcher` (a launcher
@@ -419,12 +420,17 @@ never written by the switch itself. The shared types and samples live in `schema
   connection), with each source's models and thinking levels, sets `balanced: true` when the Manager accepts
   balanced-pool switches (`sources`), and sets `background_opt_in: true` when the Manager keeps background processing
   (`kb`) unchanged by default and accepts `include_background` to opt in. `health` comes from the provider's saved status
-  only; nothing is probed.
+  only; nothing is probed. A Manager that omits `background_opt_in` is an older Manager: it may switch `kb` and its
+  overrides along with the other defaults even when `include_background` is omitted. All clients disclose this legacy
+  behavior and require an explicit confirmation before Apply; they still omit `include_background` so strict older
+  Managers accept the request. Confirmation resets when the Manager or page changes or sources are reloaded.
 - `POST /api/v1/model-config/switch-all` takes `provider`, an optional `model` and `effort`, optional `sources`
   (2–3 distinct `{provider, model?, effort?}` entries with at least two launcher or managed sources for a balanced
   pool), `include_background` (off by default; clients omit it unless the Manager advertises `background_opt_in: true`
   and the user opts in, so older Managers decoding strictly with `RejectUnknownMembers` continue to work during rolling
-  upgrades, and older clients omitting it leave `kb` and `kb`-rooted overrides untouched),
+  upgrades. If that capability is absent, clients warn that the older Manager may switch `kb` and its overrides, and
+  require explicit confirmation before applying. Older clients omitting the field on a Manager that supports the
+  capability leave `kb` and `kb`-rooted overrides untouched),
   `include_overrides`, `include_tiers`, `tiers_mode`, `follow_defaults`, `clear_routine_overrides`, `dry_run`
   and `expected_revision` from the inheritance catalog. It uses the same full device credential and `X-Persona-Manager`
   header as the override commands. Each target is checked the way a single edit is (the model ID, the final screening
@@ -472,15 +478,18 @@ never written by the switch itself. The shared types and samples live in `schema
   switch.
 - **Clients.** The web offers it on the Everyday models card (`web/e2e/switch-all-models.mjs`). Android offers it in
   Settings › Model configuration under what runs now (`ModelSwitchAllPage.kt`, shots in `ModelSwitchAllShotsTest`).
-  Both show the hub's changes and skipped rows before applying, keep every option off by default, read the catalog again
+  All three clients show the hub's changes and skipped rows before applying, keep every option off by default, read the catalog again
   after a `409` so the next preview carries the new revision, and say a failed Undo where Undo was, taking Undo away
   when the receipt expired (`410`) or the rows changed since (`409`). An older Hub or Manager hides the entry.
-  Both also say each source's health (`health_note`) and remaining quota (`quota_left_percent`) where it is chosen,
+  They also say each source's health (`health_note`) and remaining quota (`quota_left_percent`) where it is chosen,
   offer a Single source / Balanced pool mode switch when `switch-sources` advertises `balanced: true` (picking 2–3
   sources with at least two launchers or managed sources, showing the auto-created profile notice and balanced pool
   candidates in the preview), show the off-by-default "Also switch background processing models" option only when
-  `switch-sources` advertises `background_opt_in: true` and omit `include_background` from the request JSON whenever it
-  is not supported or not opted in, offer an off-by-default "Also replace balanced pools" sub-option (`tiers_mode: "all"`,
+  `switch-sources` advertises `background_opt_in: true` and omit `include_background` from request JSON whenever it
+  is unsupported or not opted in. When the flag is absent, show the legacy-behavior warning and a default-off
+  confirmation required before Apply. Reset that confirmation on Manager changes, page close and source reload. The
+  web also discards preview/apply responses from an earlier request generation after closing, changing Manager or
+  changing the selection, and requires a valid current source and preview before Apply. Offer an off-by-default "Also replace balanced pools" sub-option (`tiers_mode: "all"`,
   otherwise `keep_balanced`) under "Also switch the active profile's Agent presets" in single-source mode (enabled
   only when Agent presets are checked, omitted in Balanced pool mode, and noted in the preview when preset changes
   will replace balanced pools), fold out the preview's `conversations` with their role, model, pick `source` and

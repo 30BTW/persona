@@ -1,5 +1,6 @@
 package persona.feature.settings
 
+import kotlinx.coroutines.CompletableDeferred
 import persona.core.contracts.api.*
 import persona.core.contracts.generated.*
 
@@ -12,6 +13,8 @@ internal class SwitchAllFakeHub(var revision: String = "rev-1") : ModelConfigura
         if (request.expectedRevision != revision) ModelSwitchAllOutcome.Conflict
         else ModelSwitchAllOutcome.Done(switchResult(request.dryRun))
     }
+    var switchStarted: CompletableDeferred<Unit>? = null
+    var switchGate: CompletableDeferred<Unit>? = null
     var restoreAnswer: ModelRestoreOutcome = ModelRestoreOutcome.Restored
     /** Null: an older hub without direction pins or conversation picks (Unsupported). */
     var pins: MutableList<ModelDirectionPin>? = null
@@ -74,6 +77,8 @@ internal class SwitchAllFakeHub(var revision: String = "rev-1") : ModelConfigura
     )
     override suspend fun switchAll(request: ModelSwitchAllRequest): ModelSwitchAllOutcome {
         requests += request
+        switchStarted?.complete(Unit)
+        switchGate?.await()
         return switchAnswer(request)
     }
     override suspend fun restoreOverrides(receipt: ModelOverrideUndoReceipt): ModelRestoreOutcome {

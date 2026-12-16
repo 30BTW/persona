@@ -110475,6 +110475,28 @@
       },
       "extractionState": "manual"
     },
+    "I understand and want to switch background processing models too. [Switch All]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I understand and want to switch background processing models too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内容を理解したうえで、バックグラウンド処理モデルも切り替えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我已了解，并同意同时切换后台处理模型。"
+          }
+        }
+      }
+    },
     "I understand the HTTP transport risk and want to create or update this link. [Agent Sharing]": {
       "extractionState": "manual",
       "localizations": {
@@ -250319,6 +250341,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "本月"
+          }
+        }
+      }
+    },
+    "This older version cannot keep background processing models unchanged. Applying will switch them too. [Switch All]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This older version cannot keep background processing models unchanged. Applying will switch them too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この旧バージョンではバックグラウンド処理モデルを維持できません。適用すると、これらのモデルも切り替わります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此旧版无法保持后台处理模型不变。应用后也会切换这些模型。"
           }
         }
       }

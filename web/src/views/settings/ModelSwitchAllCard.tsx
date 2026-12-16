@@ -1,7 +1,7 @@
 // Switch all models (docs/assistant/model-config.md "Switch all models"): one action on the Everyday models card that
 // moves the defaults to another model source after a preview, with one Undo. The hub plans and writes everything; the
 // card only gathers the choice, shows the hub's preview and sends it back with the revision it previewed.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatNumber, t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
 import { restoreModelOverrides } from "../../lib/model-config-execution";
@@ -29,6 +29,7 @@ import { pickerInputClass } from "./ModelBindingPickers";
 
 interface Options {
   includeBackground: boolean;
+  legacyBackgroundConfirmed: boolean;
   includeOverrides: boolean;
   includeTiers: boolean;
   replaceBalancedTiers: boolean;
@@ -36,7 +37,7 @@ interface Options {
   followDefaults: boolean;
 }
 
-const NO_OPTIONS: Options = { includeBackground: false, includeOverrides: false, includeTiers: false, replaceBalancedTiers: false, clearRoutines: false, followDefaults: false };
+const NO_OPTIONS: Options = { includeBackground: false, legacyBackgroundConfirmed: false, includeOverrides: false, includeTiers: false, replaceBalancedTiers: false, clearRoutines: false, followDefaults: false };
 
 /** A pinned skip: a direction lead's own pin, or a conversation whose own model is pinned. */
 const isPinnedSkip = (s: ModelSwitchSkipped) => s.code === "pinned_direction" || s.code === "pinned_conversation";
@@ -117,6 +118,9 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   // assistant.follow_defaults_across_agents: a setting of its own, saved at once, not part of the switch's request.
   const [across, setAcross] = useState<FollowAcrossAgents | null>(null);
   const [acrossBusy, setAcrossBusy] = useState(false);
+  const legacyBackgroundConfirmed = options.legacyBackgroundConfirmed;
+  const requestGeneration = useRef(0);
+  const invalidateRequests = useCallback(() => { requestGeneration.current += 1; }, []);
 
   useEffect(() => {
     let live = true;
@@ -149,8 +153,9 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     } finally { setAcrossBusy(false); }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Switching Assistant Managers invalidates cached sources, advertised capabilities, options, and results.
+    invalidateRequests();
     setSources(null);
     setBalancedSupported(false);
     setBackgroundOptInSupported(false);
@@ -163,13 +168,18 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     setPreview(null);
     setPreviewReplacesBalanced(false);
     setApplied(null);
+    setBusy("");
     setError("");
     setUndoError("");
     setPinDraft(null);
-  }, [manager]);
+  }, [manager, invalidateRequests]);
 
   useEffect(() => {
     if (!open || sources) return;
+    invalidateRequests();
+    setOptions((current) => current.legacyBackgroundConfirmed
+      ? { ...current, legacyBackgroundConfirmed: false }
+      : current);
     let live = true;
     modelSwitchSources(manager).then(
       (body) => {
@@ -185,11 +195,18 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
       (e) => live && setError(errorText(e)),
     );
     return () => { live = false; };
-  }, [open, sources, manager]);
+  }, [open, sources, manager, invalidateRequests]);
 
   const source = sources?.find((s) => s.provider === provider);
   const efforts = useMemo(() => source?.models.find((m) => m.id === model)?.efforts ?? [], [source, model]);
-  const choose = (next: () => void) => { next(); setPreview(null); setPreviewReplacesBalanced(false); setError(""); };
+  const choose = (next: () => void) => {
+    invalidateRequests();
+    next();
+    setPreview(null);
+    setPreviewReplacesBalanced(false);
+    setBusy("");
+    setError("");
+  };
   const isBalanced = balancedSupported && mode === "balanced";
   const balancedLauncherCount = balancedPicks.filter((p) => {
     const s = sources?.find((x) => x.provider === p.provider);
@@ -198,6 +215,12 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   const canPreview = isBalanced
     ? balancedPicks.length >= 2 && balancedPicks.length <= 3 && balancedLauncherCount >= 2
     : Boolean(provider);
+  const needsLegacyBackgroundConfirmation = sources !== null && !backgroundOptInSupported;
+  const canApply = canPreview
+    && (!needsLegacyBackgroundConfirmation || legacyBackgroundConfirmed)
+    && busy === ""
+    && Boolean(preview)
+    && Boolean(preview && (preview.changes.length > 0 || preview.conversations.length > 0 || preview.will_create_profile));
 
   const toggleBalanced = (prov: string) => choose(() => setBalancedPicks((prev) => {
     if (prev.some((p) => p.provider === prov)) return prev.filter((p) => p.provider !== prov);
@@ -232,10 +255,10 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     });
 
   // A 409 means the models changed since the catalog was read: reload it for the new revision, then preview again.
-  const fail = async (e: unknown) => {
+  const fail = async (e: unknown, generation: number) => {
+    if (requestGeneration.current !== generation) return;
     if (e instanceof ApiError && e.status === 409) {
       setPreview(null);
-      setPreviewReplacesBalanced(false);
       setPreviewReplacesBalanced(false);
       setError(t("settings-modelconfiguration.switch_all_conflict"));
       await onChanged();
@@ -245,16 +268,25 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
   };
 
   async function runPreview() {
+    if (!canPreview) return;
+    const generation = ++requestGeneration.current;
     setBusy("preview"); setError(""); setApplied(null);
     const req = request(true, revision);
     try {
-      setPreview(await switchAllModels(req, manager));
+      const result = await switchAllModels(req, manager);
+      if (requestGeneration.current !== generation) return;
+      setPreview(result);
       setPreviewReplacesBalanced(!isBalanced && req.tiers_mode === "all");
-    } catch (e) { await fail(e); } finally { setBusy(""); }
+    } catch (e) {
+      if (requestGeneration.current === generation) await fail(e, generation);
+    } finally {
+      if (requestGeneration.current === generation) setBusy("");
+    }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) return;
+    invalidateRequests();
     setSources(null);
     setBalancedSupported(false);
     setBackgroundOptInSupported(false);
@@ -266,15 +298,23 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     setOptions(NO_OPTIONS);
     setPreview(null);
     setPreviewReplacesBalanced(false);
+    setBusy("");
     setError("");
-  }, [open]);
+  }, [open, invalidateRequests]);
 
   async function runApply() {
+    if (!canApply || !preview || (needsLegacyBackgroundConfirmation && !legacyBackgroundConfirmed)) return;
+    const generation = ++requestGeneration.current;
     setBusy("apply"); setError(""); setUndoError("");
     try {
       const result = await switchAllModels(request(false, revision), manager);
-      setApplied(result); setPreview(null); setPreviewReplacesBalanced(false); setOpen(false); void onChanged();
-    } catch (e) { await fail(e); } finally { setBusy(""); }
+      if (requestGeneration.current !== generation) return;
+      setApplied(result); setPreview(null); setPreviewReplacesBalanced(false); setBusy(""); setOpen(false); void onChanged();
+    } catch (e) {
+      if (requestGeneration.current === generation) await fail(e, generation);
+    } finally {
+      if (requestGeneration.current === generation) setBusy("");
+    }
   }
 
   async function runUndo() {
@@ -345,9 +385,9 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     );
   }
 
-  const check = (key: keyof Options, label: string, hint?: string) => (
+  const check = (key: keyof Options, label: string, hint?: string, testId: string = key) => (
     <label className="flex items-start gap-2 py-1 text-meta text-ink">
-      <input type="checkbox" className="mt-1" checked={options[key]} data-testid={`switch-all-${key}`}
+      <input type="checkbox" className="mt-1" checked={options[key]} data-testid={`switch-all-${testId}`}
         onChange={(e) => choose(() => setOptions((o) => ({ ...o, [key]: e.target.checked })))} />
       <span className="min-w-0">
         {label}
@@ -468,6 +508,14 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
       )}
       <div className="mt-2">
         {sources && backgroundOptInSupported && check("includeBackground", t("settings-modelconfiguration.switch_all_include_background"), t("settings-modelconfiguration.switch_all_include_background_hint"))}
+        {needsLegacyBackgroundConfirmation && (
+          <>
+            <p data-testid="switch-all-legacy-background-warning" role="note" className="mb-1 text-submeta leading-relaxed text-orange">
+              {t("settings-modelconfiguration.switch_all_legacy_background_warning")}
+            </p>
+            {check("legacyBackgroundConfirmed", t("settings-modelconfiguration.switch_all_legacy_background_confirm"), undefined, "legacy-background-confirm")}
+          </>
+        )}
         {check("includeOverrides", t("settings-modelconfiguration.switch_all_include_overrides"))}
         {isBalanced ? (
           <label className="flex items-start gap-2 py-1 text-meta text-ink-3">
@@ -516,7 +564,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
         <Button tone="secondary" size="sm" testId="switch-all-preview" disabled={!canPreview || busy !== ""} busy={busy === "preview"} onClick={() => void runPreview()}>
           {t("settings-modelconfiguration.switch_all_preview")}
         </Button>
-        <Button tone="primary" size="sm" testId="switch-all-apply" disabled={!preview || preview.changes.length === 0 && preview.conversations.length === 0 && !preview.will_create_profile || busy !== ""}
+        <Button tone="primary" size="sm" testId="switch-all-apply" disabled={!canApply || busy !== ""}
           busy={busy === "apply"} onClick={() => void runApply()}>
           {preview && preview.changes.length > 0
             ? t("settings-modelconfiguration.switch_all_apply", { count: formatNumber(preview.changes.length) })

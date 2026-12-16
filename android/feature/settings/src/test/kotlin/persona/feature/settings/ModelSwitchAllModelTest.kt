@@ -1,5 +1,7 @@
 package persona.feature.settings
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -374,6 +376,29 @@ class ModelSwitchAllModelTest {
         val singleReq = hub.requests.last()
         assertNull(singleReq.includeBackground)
         assertFalse(JsonCodec.encodeToString(ModelSwitchAllRequest.serializer(), singleReq).contains("include_background"))
+        assertFalse(m.state.value.canApply)
+        assertFalse(m.apply())
+        assertEquals(1, hub.requests.size)
+        m.confirmLegacyBackgroundSwitch(true)
+        assertTrue(m.state.value.legacyBackgroundConfirmed)
+        assertFalse(m.state.value.canApply) // Confirmation invalidates the earlier preview.
+        m.preview()
+        assertTrue(m.state.value.canApply)
+        assertTrue(m.apply())
+        val applied = hub.requests.last()
+        assertFalse(applied.dryRun)
+        assertNull(applied.includeBackground)
+        assertFalse(JsonCodec.encodeToString(ModelSwitchAllRequest.serializer(), applied).contains("include_background"))
+
+        m.confirmLegacyBackgroundSwitch(true)
+        m.close()
+        assertFalse(m.state.value.legacyBackgroundConfirmed)
+        assertNull(m.state.value.preview)
+        assertFalse(m.state.value.canApply)
+        m.confirmLegacyBackgroundSwitch(true)
+        m.loadSources(force = true)
+        assertFalse(m.state.value.legacyBackgroundConfirmed)
+        assertNull(m.state.value.preview)
 
         m.pickMode(ModelSwitchAllMode.Balanced)
         m.toggleBalancedSource("launcher.claude")
@@ -382,5 +407,28 @@ class ModelSwitchAllModelTest {
         val balancedReq = hub.requests.last()
         assertNull(balancedReq.includeBackground)
         assertFalse(JsonCodec.encodeToString(ModelSwitchAllRequest.serializer(), balancedReq).contains("include_background"))
+    }
+
+    @Test fun closingWhilePreviewIsInFlightDiscardsItsResponse() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val hub = SwitchAllFakeHub().apply {
+            switchStarted = started
+            switchGate = gate
+        }
+        val m = model(hub)
+        m.loadSources()
+        m.pickSource("launcher.claude")
+
+        val pending = async { m.preview() }
+        started.await()
+        m.close()
+        gate.complete(Unit)
+        pending.await()
+
+        assertNull(m.state.value.preview)
+        assertNull(m.state.value.busy)
+        assertNull(m.state.value.error)
+        assertFalse(m.state.value.legacyBackgroundConfirmed)
     }
 }
