@@ -1265,9 +1265,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	} else if executionOption(options).ConfigDir != "" {
 		return "", errors.New(assistantwire.ConfigDirClaudeOnly)
 	}
-	if proto.IsExternalLauncher(launcher) {
-		execution.StartupContext = ctx
-	}
+	execution.StartupContext = ctx
 	// Validate the file scope before taking a spare or persisting a conversation.
 	fileCwd := cwd
 	if guest != nil {
@@ -1771,6 +1769,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		id = codexspare.BeforeColdStart(codexSparePort{n}, resume, agent, id)
 		wantResume := resume && !forceFreshRewind && (agent == "codex" || agent == traexAgent || n.transcriptPath(id) != "")
 		if p, err = n.spawnAssistantWith(id, cwd, launcher, wantResume, false, round, execution); err != nil {
+			if perr := preDeliveryErr(); perr != nil {
+				return "", perr
+			}
 			if errors.Is(err, errCodexAssistantThreadUnresolved) && st.SegmentOperation != "" && st.AwaitingFirstMessage {
 				return "", missingSegmentGeneration(ctx)
 			}
