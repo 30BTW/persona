@@ -522,11 +522,17 @@ func briefServiceOn(t testing.TB, st Store, said string) (*Service, *fakeHub, ti
 // tool is a model's call of an assistant tool from conv1, as the hub passes it on.
 func tool(t testing.TB, s *Service, name string, args any) (string, bool) {
 	t.Helper()
+	return toolFrom(t, s, "conv1", name, args)
+}
+
+// toolFrom runs tool name as conversation session.
+func toolFrom(t testing.TB, s *Service, session, name string, args any) (string, bool) {
+	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := s.Tool(context.Background(), ToolCall{Name: name, Arguments: raw, MachineID: "server", SessionID: "conv1"})
+	r := s.Tool(context.Background(), ToolCall{Name: name, Arguments: raw, MachineID: "server", SessionID: session})
 	if len(r.Content) == 0 {
 		t.Fatalf("%s: no answer", name)
 	}
