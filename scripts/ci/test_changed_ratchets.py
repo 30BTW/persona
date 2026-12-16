@@ -965,6 +965,7 @@ class CoreUIGovernanceTests(CommandCase):
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_conversation_row_marks_in_the_merge_tree(self):
         hosts = {
+            "web/src/views/ConversationRowDecorations.tsx": 'function renderConversationRowDecorations() { return <>%s</> }',
             "web/src/views/SidebarRows.tsx": 'function SessionRow() { const link = <RowTag>{title}%s</RowTag>; return link }',
             "web/src/views/assistant/AllChatsPopover.tsx":
                 'function AllChatsPopover() { return <a role="option">{title}%s</a> }',
@@ -1062,10 +1063,11 @@ class CoreUIGovernanceTests(CommandCase):
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_live_conversation_rows_accept_style_edits_but_reject_visibility_bypasses(self):
         swift = native.VIEWS + "Assistant/"
-        web_gate = ("rowDisplay.directionBadge && ", "")
+        call = "{renderConversationRowDecorations("
         cases = {
-            "web/src/views/SidebarRows.tsx": web_gate,
-            "web/src/views/assistant/AllChatsPopover.tsx": web_gate,
+            "web/src/views/ConversationRowDecorations.tsx": ("rowDisplay.directionBadge && ", ""),
+            "web/src/views/SidebarRows.tsx": (call, "<PrioritySignal />" + call),
+            "web/src/views/assistant/AllChatsPopover.tsx": (call, "<PrioritySignal />" + call),
             swift + "AssistantSidebar.swift": ("if directionMarkVisible {", "if isDirection {"),
             swift + "AutoConversationsView.swift":
                 ("DirectionRowIndicator.isVisible(in: model, isDirection: isDirection)", "isDirection"),

@@ -100,7 +100,8 @@ function verdict(place, target) {
 // Keep this boundary at the host level so ordinary view helpers and message body renderers remain reusable.
 const HOSTS = new Set([
   "main", "App", "views/MacChrome", "views/side-panel-chunks",
-  "views/Sidebar", "views/SidebarDerived", "views/SidebarRail", "views/SidebarRows", "views/assistant/AllChatsPopover",
+  "views/Sidebar", "views/SidebarDerived", "views/SidebarRail", "views/SidebarRows",
+  "views/ConversationRowDecorations", "views/assistant/AllChatsPopover",
   "views/PersonaAssistant", "views/PhoneTabBar", "views/SplitStage", "views/SidePanel", "views/Palette",
   "views/chat/ChatView", "views/chat/ChatHeaderActions", "views/chat/LeaderTimelineBar", "views/chat/Messages",
   "views/chat/MessageActions", "views/chat/ReplyBar", "views/chat/Composer", "views/chat/ComposerPanel",
