@@ -228,7 +228,8 @@ func (s *Service) appTool(ctx context.Context, app string, call ToolCall, args j
 	return res
 }
 
-func (s *Service) runTool(ctx context.Context, machine, self, name string, args json.RawMessage) (string, error) {
+func (s *Service) runTool(ctx context.Context, machine, self, name string, args json.RawMessage) (res string, err error) {
+	defer func() { s.tasks.sendFailures.ObserveToolCall(self, name, args, res, err, time.Now()) }()
 	if slices.Contains(healthToolNames, name) && s.agentCallerSpace(ctx, machine, self) != SpaceHealth {
 		return "", errors.New(name + " is only available in a known Health conversation")
 	}
@@ -722,7 +723,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				if strings.TrimSpace(a.ResumeTodoID) != "" {
 					return "", errors.New("todo_id on agent_send only works with resume: send again with resume true and resume_why")
 				}
-				return "", stoppedRefusal(c)
+				return "", taskapp.StoppedRefusal(agentLabel(c))
 			}
 			resume = cleanWhy(a.ResumeWhy)
 			if resume == "" && s.modelLedOrchestration(ctx) {

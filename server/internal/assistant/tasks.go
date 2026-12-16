@@ -527,6 +527,7 @@ type tasksState struct {
 	// sessions do not spam repeated "left closed" / "ended a turn: dropped" lines on every unrelated turn (#16421);
 	// keyed by (task, DoneAt, agent, start/end), guarded by mu, and capped in size.
 	closedTurnLogged map[closedTurnLogKey]struct{}
+	sendFailures     *taskapp.SendFailureWatch
 	// retrying: the tasks whose agent is starting (again), one start at a time: a Retry after a failed start (#1396), a
 	// Continue, a new agent after all of the task's stopped (startTaskSuccessor), or a plan taking the to-do over
 	// (todo_id, takeTodoForTask: taking). A message on the card that would start another waits for that one and goes
@@ -587,7 +588,7 @@ type tasksState struct {
 }
 
 func newTasksState() tasksState {
-	return tasksState{recoverBefore: time.Now(), plans: map[string]*TaskPlan{}, feed: map[string][]FeedItem{},
+	return tasksState{recoverBefore: time.Now(), plans: map[string]*TaskPlan{}, feed: map[string][]FeedItem{}, sendFailures: taskapp.NewSendFailureWatch(),
 		working: map[string]time.Time{}, receipted: map[string]time.Time{}, retrying: map[string]*taskStart{},
 		outcomes: map[string]time.Time{}, reusing: map[string]bool{}, taking: map[string]*taskStart{}, sendsOut: map[[2]string]*sendsOut{},
 		workspaceDispatching: map[string]bool{},
