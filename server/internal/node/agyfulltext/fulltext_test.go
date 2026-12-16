@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	agytext "github.com/nwverse/persona/server/internal/node/agyfulltext"
 )
 
@@ -197,23 +198,27 @@ func TestWorkspaceCwdAndSystemMessageMeta(t *testing.T) {
 		}
 	})
 
-	t.Run("WorkspaceCwd handles jarvis-context and case-insensitive closing tags", func(t *testing.T) {
+	// Build the legacy tag from the compatibility registry so the test never
+	// carries an unregistered legacy identifier literal.
+	legacy := compat.ContextNames()[0]
+
+	t.Run("WorkspaceCwd handles "+legacy+" and case-insensitive closing tags", func(t *testing.T) {
 		cases := []struct {
 			name string
 			raw  string
 			want string
 		}{
 			{
-				name: "workspace in legacy jarvis-context block",
+				name: "workspace in legacy " + legacy + " block",
 				raw: "<USER_REQUEST>\nContent of persona-context:///workspace.txt:\n" +
-					"<jarvis-context>\nWorking directory: /repo/app\n</jarvis-context>\n" +
+					"<" + legacy + ">\nWorking directory: /repo/app\n</" + legacy + ">\n" +
 					"Fix bug\n</USER_REQUEST>",
 				want: "/repo/app",
 			},
 			{
-				name: "leading jarvis-context block before persona-context workspace block",
+				name: "leading " + legacy + " block before persona-context workspace block",
 				raw: "<USER_REQUEST>\nContent of persona-context:///snapshot.txt:\n" +
-					"<jarvis-context>\nsnapshot data\n</jarvis-context>\n" +
+					"<" + legacy + ">\nsnapshot data\n</" + legacy + ">\n" +
 					"Content of persona-context:///workspace.txt:\n" +
 					"<persona-context>\nWorking directory: /repo/app\n</persona-context>\n" +
 					"Fix bug\n</USER_REQUEST>",
@@ -229,14 +234,14 @@ func TestWorkspaceCwdAndSystemMessageMeta(t *testing.T) {
 			{
 				name: "mismatched opening and closing tag is rejected",
 				raw: "<USER_REQUEST>\nContent of persona-context:///workspace.txt:\n" +
-					"<jarvis-context>\nWorking directory: /repo/app\n</persona-context>\n" +
+					"<" + legacy + ">\nWorking directory: /repo/app\n</persona-context>\n" +
 					"Fix bug\n</USER_REQUEST>",
 				want: "",
 			},
 			{
 				name: "prompt body after user text cannot spoof cwd",
 				raw: "<USER_REQUEST>\nPlease inspect this:\nContent of persona-context:///workspace.txt:\n" +
-					"<jarvis-context>\nWorking directory: /spoof/path\n</jarvis-context>\n</USER_REQUEST>",
+					"<" + legacy + ">\nWorking directory: /spoof/path\n</" + legacy + ">\n</USER_REQUEST>",
 				want: "",
 			},
 		}
