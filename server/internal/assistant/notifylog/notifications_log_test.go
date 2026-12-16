@@ -535,7 +535,7 @@ func TestClaimOnceCoversMemoryAndDurableRecord(t *testing.T) {
 		t.Fatal("same process claimed a receipt twice")
 	}
 	l.Record(ctx, assistantwire.NotificationRecord{ID: "ntf_receipt", Kind: assistantwire.NotificationKindNotifyUser,
-		Source: "notify_user", Title: "Message sent", At: time.Now()}, false)
+		Source: "external_receipt", Title: "Message sent", At: time.Now()}, false)
 	l.claims = nil // a new process has no in-memory claim, but the durable record remains
 	if l.ClaimOnce(ctx, "ntf_receipt") {
 		t.Fatal("durable notification record did not suppress a duplicate receipt")
