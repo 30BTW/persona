@@ -66,22 +66,10 @@ func (p *reviewDelivery) checkCompletion(row db.TaskBriefRow, raw json.RawMessag
 }
 
 func observedDeliveryPRHeads(t Todo, prs []string) map[string]string {
-	var heads map[string]string
-	for _, pr := range prs {
-		key := normalizePRKey(pr)
-		if key == "" {
-			continue
-		}
-		if f, ok := todoObservedPRState(t, pr); ok {
-			if head := strings.TrimSpace(f.HeadOID); head != "" {
-				if heads == nil {
-					heads = map[string]string{}
-				}
-				heads[key] = head
-			}
-		}
-	}
-	return heads
+	return taskapp.ObservedDeliveryPRHeads(prs, normalizePRKey, func(pr string) string {
+		f, _ := todoObservedPRState(t, pr)
+		return f.HeadOID
+	})
 }
 
 func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.CompletionMode, revision *int64, prs, issues []string) (*reviewDelivery, error) {
@@ -117,7 +105,15 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 	if gate == deliveryGateOff && !taskapp.RequiresDeliveryPR(mode) {
 		return proof, nil
 	}
-	legacy := !t.hasStructuredDelivery(brief) && len(issues) == 0 && !slices.ContainsFunc(links, func(link repository.TaskLink) bool {
+	readonly, err := s.readonlyStage(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	// Read-only tasks without declared work/completion modes keep legacy PR-reference cleanup:
+	// #33204 requires report_to_supervisor(kind=done, findings=[]) before acceptance, which stamps
+	// Phase and makes hasTaskRuntime() true even on legacy research tasks.
+	legacy := (!t.hasStructuredDelivery(brief) || (readonly && !brief.workModeDeclared() && !brief.CompletionModeNow.Valid() && t.WaitState == nil)) &&
+		len(issues) == 0 && !slices.ContainsFunc(links, func(link repository.TaskLink) bool {
 		return !stageMirrorsLink(t.PRURL, t.PRs, link)
 	})
 	if legacy {

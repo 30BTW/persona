@@ -72,14 +72,11 @@ func newFastSettleFixture(t *testing.T, delay time.Duration) *fastSettleFixture 
 		"prompt":         "Fix the crash and report done",
 		"machine":        "box",
 		"cwd":            "/code/app",
-		"readonly":       true,
 		"why":            "repo lives on box",
 		"done_when":      []string{"PR merged"},
 		"expect_minutes": 30,
 	}}})
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", raw); err != nil {
-		t.Fatalf("toolTaskPlan: %v", err)
-	}
+	planAndStart(t, s, "conv1", raw)
 	synctest.Wait()
 	todo := onlyTodo(s)
 	if len(todo.Agents) != 1 || todo.Supervision == nil {
