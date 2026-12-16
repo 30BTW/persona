@@ -1144,6 +1144,7 @@ func (p *Proc) runOnce(ctx context.Context, onReset func()) (wasUp bool, _ error
 	}
 	if p.spec.RPC {
 		peer := rpc.New("h", writerOf(ch))
+		peer.Cancels = cancelableMethods(false)
 		peer.Limits = p.spec.RPCBounds
 		if p.spec.Handle != nil {
 			peer.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
@@ -1435,10 +1436,25 @@ func (p *Proc) initialize(ctx context.Context, s *session) error {
 	}
 	s.result = res
 	if res.UIPageCancellation == 1 {
-		// Negotiate before readiness; older installed SDKs never receive rpc.cancel.
-		s.peer.Cancels = map[string]bool{"ui.page.mount": true, "ui.page.event": true, "ui.page.resume": true}
+		s.peer.Cancels = cancelableMethods(true)
 	}
 	return nil
+}
+
+// Keep archive reads enabled when a program also negotiates page cancellation.
+// A timed-out archive mutation may already have taken effect.
+func cancelableMethods(pages bool) map[string]bool {
+	methods := map[string]bool{
+		"connector.archive.changes": true,
+		"connector.archive.history": true,
+		"connector.archive.media":   true,
+	}
+	if pages {
+		methods["ui.page.mount"] = true
+		methods["ui.page.event"] = true
+		methods["ui.page.resume"] = true
+	}
+	return methods
 }
 
 // sameProgram asks an attached plugin which program it is (manifest) before initialize hands it anything: one that
