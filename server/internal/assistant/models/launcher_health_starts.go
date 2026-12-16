@@ -101,26 +101,26 @@ func (c *Component) claimStartReport(ctx context.Context, r assistantwire.StartE
 	return true
 }
 
-// Only an explicit app pick enters the custom list. Instead.Model is what
-// the runtime rejected, so a replacement needs positive session evidence.
+// Keep the accepted ID the app sent. A gateway can rewrite the transcript
+// model even when the launcher honored the pick. Only Instead.Model signals
+// a rejected pick, in which case the session must identify its replacement.
 func (c *Component) startModelUsed(ctx context.Context, machine, launcher string, r *assistantwire.AgentStartResult) {
-	if strings.TrimSpace(r.PickedModel) == "" {
+	model := strings.TrimSpace(r.PickedModel)
+	if model == "" {
 		return
 	}
-	model := strings.TrimSpace(r.Model)
 	if r.Instead != nil && r.Instead.Model != "" {
+		model = strings.TrimSpace(r.Model)
 		if model == "" || model == strings.TrimSpace(r.Instead.Model) {
 			return
 		}
-	} else if model == "" && r.PlannedModel == strings.TrimSpace(r.PickedModel) {
-		model = r.PlannedModel
+	} else if model != r.PlannedModel {
+		return
 	}
 	// Looking up the launcher's own list must not block session publication.
-	if model != "" {
-		c.host.StartEventWrite(func() {
-			c.ModelUsed(context.WithoutCancel(ctx), assistantwire.ModelUsed{MachineID: machine, Launcher: launcher, Model: model})
-		})
-	}
+	c.host.StartEventWrite(func() {
+		c.ModelUsed(context.WithoutCancel(ctx), assistantwire.ModelUsed{MachineID: machine, Launcher: launcher, Model: model})
+	})
 }
 
 // FollowStarts follows d's starts answered at once: one that was starting and is listed now without an error worked,

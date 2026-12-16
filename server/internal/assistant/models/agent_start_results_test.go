@@ -15,6 +15,8 @@ func TestAgentStartResultModel(t *testing.T) {
 		name, pick, plan, actual, rejected, resume, want string
 	}{
 		{"explicit", "chosen", "chosen", "", "", "", "chosen"},
+		{"gateway rewrite", "chosen", "chosen", "route/chosen", "", "", "chosen"},
+		{"different plan", "chosen", "configured", "route/configured", "", "", ""},
 		{"replacement", "chosen", "chosen", "actual", "chosen", "", "actual"},
 		{"no replacement evidence", "chosen", "chosen", "", "chosen", "", ""},
 		{"rejected echo", "chosen", "chosen", "chosen", "chosen", "", ""},
@@ -47,22 +49,33 @@ func TestAgentStartResultModel(t *testing.T) {
 }
 
 func TestAgentStartResultAsyncModel(t *testing.T) {
-	for _, order := range []string{"ack first", "row first"} {
-		t.Run(order, func(t *testing.T) {
+	rejected := &proto.StartInstead{Model: "pick"}
+	for _, tc := range []struct {
+		name     string
+		rowFirst bool
+		instead  *proto.StartInstead
+		want     string
+	}{
+		{"accepted ack first", false, nil, "pick"},
+		{"accepted row first", true, nil, "pick"},
+		{"replacement ack first", false, rejected, "route/pick"},
+		{"replacement row first", true, rejected, "route/pick"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			s, f, store := modelService(t)
 			synctest.Test(t, func(t *testing.T) {
 				ctx := t.Context()
 				r := assistantwire.StartEnded{MachineID: "server", Launcher: "requested", OK: true,
-					Result: &assistantwire.AgentStartResult{ID: "async", Starting: true, SessionID: "s", PickedModel: "pick", PlannedModel: "pick"}}
-				row := proto.Session{SessionID: "s", Launcher: "work", Model: "actual"}
+					Result: &assistantwire.AgentStartResult{ID: "async", Starting: true, SessionID: "s", PickedModel: "pick", PlannedModel: "pick", Instead: tc.instead}}
+				row := proto.Session{SessionID: "s", Launcher: "work", Model: "route/pick"}
 				d := assistantwire.DeviceSessions{MachineID: "server", Sessions: []proto.Session{row}}
-				if order == "row first" {
+				if tc.rowFirst {
 					f.setSessions("server", row)
 					s.FollowStarts(ctx, d)
 				}
 				before := store.Puts()
 				s.StartEnded(ctx, r)
-				if order == "ack first" {
+				if !tc.rowFirst {
 					s.FollowStarts(ctx, assistantwire.DeviceSessions{MachineID: "server", Sessions: []proto.Session{{SessionID: "s", Starting: true}}})
 					s.FollowStarts(ctx, assistantwire.DeviceSessions{MachineID: "other", Sessions: d.Sessions})
 					synctest.Wait()
@@ -75,7 +88,7 @@ func TestAgentStartResultAsyncModel(t *testing.T) {
 					go s.StartEnded(ctx, r)
 				}
 				synctest.Wait()
-				if got := s.CustomModels(ctx, "server", "work"); !slices.Equal(got, []string{"actual"}) || store.Puts()-before != 1 {
+				if got := s.CustomModels(ctx, "server", "work"); !slices.Equal(got, []string{tc.want}) || store.Puts()-before != 1 {
 					t.Fatalf("models %v, writes %d", got, store.Puts()-before)
 				}
 			})

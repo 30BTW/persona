@@ -28,7 +28,7 @@ func TestTypedModelRememberedAfterItRan(t *testing.T) {
 			if p["model"] == "gw/fails" {
 				return nil, errors.New("invalid model")
 			}
-			return map[string]any{"session": proto.Session{SessionID: "s1"}}, nil
+			return map[string]proto.Session{"session": {SessionID: "s1", Model: "route/reported"}}, nil
 		}
 		return map[string]any{}, nil
 	})
@@ -159,7 +159,7 @@ func TestTypedModelOfAnAsyncStartRememberedOnceItStarted(t *testing.T) {
 	if got := remembered(); len(got) != 0 {
 		t.Fatalf("remembered before it started: %v", got)
 	}
-	m.setSessions([]proto.Session{failed, {SessionID: "a2", Status: proto.StatusIdle}})
+	m.setSessions([]proto.Session{failed, {SessionID: "a2", Status: proto.StatusIdle, Model: "route/async-ok"}})
 	eventually(t, 5*time.Second, "the started one's model remembered", func() bool { return slices.Equal(remembered(), []string{"gw/async-ok"}) })
 	time.Sleep(4 * startSettlePoll)
 	if got := remembered(); !slices.Equal(got, []string{"gw/async-ok"}) {
