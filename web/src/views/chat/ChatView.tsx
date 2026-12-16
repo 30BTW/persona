@@ -46,7 +46,7 @@ import { spawnedChild, workLineStyle } from "../../lib/work-groups";
 import { echoed, taggedSeen, type Sent } from "../../lib/echo";
 import { AGENT_MESSAGE_HOLD_FEATURE, assertDelivered, isKept, keptBubble, showKept, shownUndelivered, type KeptReply } from "../../lib/undelivered";
 import { lazyPage } from "../../lib/lazy-page";
-import { acceptOutgoing, discardOutbox, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxSent, placeFailed, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, type DeliveryReply } from "../../lib/outbox";
+import { acceptOutgoing, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, type DeliveryReply } from "../../lib/outbox";
 import { effectiveRequestedModel } from "../../lib/model-change";
 import { apiOp } from "../../lib/ops";
 import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, useMessageFeedback } from "../../lib/message-send";
@@ -828,6 +828,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const directionClear = useDirectionClear(mid, sid, directionClearEligible, live.history, (receipt) => {
     setFeedClearFloor(sid, receipt.clear_floor_at);
     applyConversationClear(mid, sid, receipt.history, receipt.clear_floor_seq);
+    pruneOutboxBefore(mid, sid, receipt.clear_floor_at);
     void loadFeed(sid);
   }, () => {
     live.reload();
@@ -1380,7 +1381,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // Expire sends even when the transcript is quiet. QueuePanel reconciles authoritative rows in a layout
   // effect before this timer, so a queue projection can claim a send at the deadline.
   useEffect(() => {
-    const deadlines = [...expiringPending, ...outbox.filter((e) => e.state === "sent")].map((e) => (e.acceptedAt ?? e.at) + SENT_GRACE_MS);
+    const deadlines = [
+      ...expiringPending.map((e) => (e.acceptedAt ?? e.at) + SENT_GRACE_MS),
+      ...outbox.filter((e) => e.state === "sent").map((e) => (e.acceptedAt ?? e.at) + SENT_GRACE_MS),
+      ...outbox.filter((e) => e.state === "failed").map((e) => e.at + FAILED_RETENTION_MS),
+    ];
     if (!deadlines.length) return;
     const timer = setTimeout(() => {
       settleOutbox(mid, sid, []);
@@ -3206,12 +3211,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const linesNow = useRef(lines);
   linesNow.current = lines;
   const limitOn = limitLine ? lines.reduce((id, line) => (line.kind === "apiError" ? line.id : id), "") : "";
-  // failed messages where they were sent: before the first message written after them (lib/outbox.ts placeFailed)
-  const placed = useMemo(() => placeFailed(lines, visibleOutbox), [lines, visibleOutbox]);
-  const failedBefore = (id: string) => {
-    const list = placed.before.get(id);
-    return list ? [<OutboxBubbles key={`failed:${id}`} mid={mid} sid={sid} entries={list} canRetry={!refusedNoRow} hasCurrentTerminal={hasCurrentTerminal} online={online} />] : [];
-  };
   const lastTasks = useRef<TaskIndex | undefined>(undefined);
   const tasks = useMemo(() => stableValue(lastTasks.current, buildTaskIndex(tr.items)), [tr.items]);
   lastTasks.current = tasks;
@@ -3987,6 +3986,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   };
   // Keep empty-transcript "Loading chat" and inline "Processing…" mutually exclusive so at most one loader shows.
   const loadingChat = tr.loading && !tr.items.length && !opening && !hasFeedback && !showItemsLoadError;
+  // While the first transcript page is not anchored, restored failed bubbles wait for the transcript; in-flight sends
+  // and failures from this page stay visible for immediate feedback.
+  const outboxInWindow = useMemo(
+    () => (loadingChat || holdUnanchoredFeed ? outboxWhileLoading(visibleOutbox) : visibleOutbox),
+    [loadingChat, holdUnanchoredFeed, visibleOutbox],
+  );
+  // failed messages where they were sent: before the first message written after them, scoped to the loaded history
+  // window (lib/outbox.ts placeFailed)
+  const placed = useMemo(() => placeFailed(lines, outboxInWindow, historyFrom), [lines, outboxInWindow, historyFrom]);
+  const failedBefore = (id: string) => {
+    const list = placed.before.get(id);
+    return list ? [<OutboxBubbles key={`failed:${id}`} mid={mid} sid={sid} entries={list} canRetry={!refusedNoRow} hasCurrentTerminal={hasCurrentTerminal} online={online} />] : [];
+  };
   const processing = !hasFeedback && !loadingChat && isAssistantMode && state === "working" && !backgroundOnly && !compactingOnly &&
     !liveSeg && (tr.loading || (opening && !tr.streaming) || outgoing > 0);
   const feedbackProcessing = sendFeedbackShown === "processing" || processing || ((sendFeedback === undefined || prePromoteHandoff) && acceptedPending);
