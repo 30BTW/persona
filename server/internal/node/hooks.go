@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/hooks/hookwire"
@@ -91,6 +92,16 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, attach
 	}
 	if !req.ReportOnly {
 		switch in.HookEventName {
+		case "PreCompact":
+			if !req.Resume && in.AgentID == "" && validID(sid) && n.isAssistantSession(sid) {
+				st, ok := n.state.get(sid)
+				if guest, _, _, _, _ := n.guestSessionInfo(sid, in.Cwd); ok && !guest {
+					if !compaction.Capture(ctx, n.dir, sid, n.claudeTranscript(sid, true), st.CompactProfile) {
+						n.logger.Printf("pre-compaction checkpoint unavailable")
+					}
+				}
+			}
+			return nil, nil
 		case "Stop", "SessionStart":
 			n.receipts.Boundary(in.HookEventName, sid, string(in.AgentID), req.Resume)
 		case "PostToolUse", "PostToolUseFailure":
