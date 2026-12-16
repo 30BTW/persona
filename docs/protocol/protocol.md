@@ -1319,8 +1319,11 @@ within the existing permissions. Dispatched tasks and Agent answers use the sour
 - **Authority.** `server/internal/assistant/aside_policy.go` resolves the manager-recorded source for tool discovery
   and execution, including the source's tool visibility restrictions. Its origin is re-attested on sends. Discovery's
   `tool_set: aside` identifies a side whose new id may not yet be registered; it no longer selects a read-only tool
-  catalog. A runtime picks its side's id, so its first discovery arrives while `assistant.send` still runs, before the
-  origin book holds that id: the manager's own in-flight start names the source until then, never the caller's claim.
+  catalog. The side's list is folded with its source's scene, loading pins and marks, so its `tools/list` is the
+  source's byte for byte and its first request reads the prompt cache the source already wrote (#33555); the side's
+  own calls keep the Aside scene for the call checks, and the compact tool surface stays off for sides. A runtime
+  picks its side's id, so its first discovery arrives while `assistant.send` still runs, before the origin book holds
+  that id: the manager's own in-flight start names the source until then, never the caller's claim.
   Missing source registration or an unreadable origin book refuses the call until recovery. Exact live permission
   proofs remain bound to their tool name and arguments when attributed to the source.
 - **Node execution.** Claude sides use ordinary assistant built-ins and configured MCP servers. Codex sides inherit
@@ -3536,9 +3539,10 @@ it to `personad mcp` so the watcher can distinguish a language change from incid
 With an older peer that omits it, the watcher still compares descriptions when deciding whether to announce an update.
 It is absent (false) when `assistant.tool_folding` is explicitly off (the byte-identical rollback to the legacy
 marks and full advertisement; an unset stored value reads as on), when `assistant.load_all_tools` is on,
-when the scene's permitted list fits its core byte budget and no tool needs folding, or for the Background/Aside/Guest
-scenes. When the scene policy engages, the manager uses the scene core and the owner's loading overrides to mark
-permitted tools `defer_loading` and sets `folding: true`. Older nodes and older MCP servers ignore
+when the scene's permitted list fits its core byte budget and no tool needs folding, or for the Background/Guest
+scenes. A side chat's reply is folded with its source conversation's scene (#33555). When the scene policy engages,
+the manager uses the scene core and the owner's loading overrides to mark permitted tools `defer_loading` and sets
+`folding: true`. Older nodes and older MCP servers ignore
 the unknown field; the legacy `defer_loading` marks on Agent replies are likewise ignored by older MCP servers that
 only read the flag for assistant callers. The switch and the orthogonal `assistant.tool_folding_sensitive`
 (`exclude` default / `fold`) are saved through `persona_settings` and wake the tool watch via the same

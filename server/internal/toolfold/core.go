@@ -102,7 +102,8 @@ var sceneCores = map[Scene][]string{
 }
 
 // Core returns the fixed direct-connect core set for a folding scene, sorted by name. It returns nil for scenes
-// without a new core (Background, Aside, Guest), whose existing narrow semantics are unchanged.
+// without a new core (Background, Aside, Guest), whose existing narrow semantics are unchanged (a side chat's listing
+// uses its source's scene, #33555).
 func Core(scene Scene) []string {
 	raw, ok := sceneCores[scene]
 	if !ok {
@@ -260,7 +261,8 @@ func Decide(in Input) Plan {
 		return p
 	}
 	if !foldingScene(in.scene) {
-		// Background/Aside/Guest keep their existing narrow/guest semantics: the legacy marks with the derived facts.
+		// Background/Guest keep their existing narrow/guest semantics: the legacy marks with the derived facts. A side
+		// chat's listing arrives with its source's scene (#33555).
 		for i, name := range in.names {
 			eager := legacyBaseEager(name, in)
 			eager = applySpecialCases(name, eager, in, in.deferring)
