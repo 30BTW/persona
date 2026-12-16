@@ -1027,3 +1027,69 @@ func TestReadOnlyRejectsAmbiguousInput(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyCmdReadlinkRealpathFlags(t *testing.T) {
+	cwd := "/code/app"
+	allowed := []struct {
+		name string
+		cmd  string
+	}{
+		{"readlink -f", `readlink -f src/main.go`},
+		{"readlink -e", `readlink -e src/main.go`},
+		{"readlink -m", `readlink -m src/missing.go`},
+		{"readlink -fn bundled", `readlink -fn src/main.go`},
+		{"readlink -qsvz bundled", `readlink -qsvz src/main.go`},
+		{"readlink long canonicalize", `readlink --canonicalize --no-newline src/main.go`},
+		{"readlink long canonicalize-existing", `readlink --canonicalize-existing --verbose src/main.go`},
+		{"readlink end-of-options hyphenated path", `readlink -f -- -weird-link`},
+		{"readlink GNU trailing flag", `readlink src/main.go -f`},
+		{"realpath -m", `realpath -m src/missing.go`},
+		{"realpath -e", `realpath -e src/main.go`},
+		{"realpath -s", `realpath -s src/main.go`},
+		{"realpath -qLP bundled", `realpath -qLP src/main.go`},
+		{"realpath long no-symlinks", `realpath --no-symlinks --zero src/main.go`},
+		{"realpath --relative-to inline", `realpath --relative-to=. src/main.go`},
+		{"realpath --relative-to space", `realpath --relative-to src src/main.go`},
+		{"realpath --relative-base inline", `realpath --relative-base=. src/main.go`},
+		{"realpath --relative-base space", `realpath --relative-base src src/main.go`},
+		{"realpath end-of-options hyphenated path", `realpath -m -- -weird-file`},
+		{"realpath -q implicit cwd", `realpath -q`},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if !Safe(raw, cwd) {
+				t.Fatalf("expected safe readonly command to be allowed: %q", tc.cmd)
+			}
+		})
+	}
+
+	blocked := []struct {
+		name string
+		cmd  string
+	}{
+		{"readlink -f secret path", `readlink -f .env`},
+		{"readlink -f ssh path", `readlink -f ~/.ssh/id_rsa`},
+		{"readlink -- secret path", `readlink -f -- .env`},
+		{"readlink unknown short flag", `readlink -X src/main.go`},
+		{"readlink realpath-only --relative-to", `readlink --relative-to=. src/main.go`},
+		{"readlink inline value on bool flag", `readlink --canonicalize=yes src/main.go`},
+		{"realpath -m secret path", `realpath -m .env`},
+		{"realpath --relative-to secret inline", `realpath --relative-to=.env src/main.go`},
+		{"realpath --relative-to secret space", `realpath --relative-to ~/.ssh src/main.go`},
+		{"realpath --relative-base secret space", `realpath --relative-base ../.env src/main.go`},
+		{"realpath --relative-to missing value", `realpath --relative-to`},
+		{"realpath --relative-to empty inline", `realpath --relative-to= src/main.go`},
+		{"realpath inline value on bool flag", `realpath --quiet=1 src/main.go`},
+		{"realpath unknown short flag", `realpath -X src/main.go`},
+		{"realpath unknown long flag", `realpath --bogus src/main.go`},
+	}
+	for _, tc := range blocked {
+		t.Run("block/"+tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
+			if Safe(raw, cwd) {
+				t.Fatalf("expected unsafe command to be blocked: %q", tc.cmd)
+			}
+		})
+	}
+}
