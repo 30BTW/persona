@@ -423,11 +423,14 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
     frames = {child: ref for child, ref in extracted.items()
               if child in catalog.banner_hosts and ref[1].get("banner")}
     for path, module in summaries.items():
+        root = catalog.root_hosts.get(path, {})
         for mount in module["overlays"]:
             condition = mount["condition"]
-            surface = catalog.location(path, mount["owner"]) or "root-overlays in " + path
-            registered = mount["owner"] == "Shell" and mount["name"] in catalog.root_hosts[path].get("bindings", ())
-            entries.append(Entry(surface, mount["name"], bool(condition), path, mount["line"], registered=registered,
+            name, owner = mount["name"], mount["owner"]
+            registered = owner in root.get("containers", ()) and name in root.get("bindings", ())
+            # All declared containers in the file share one mount per binding.
+            surface = catalog.location(path, name if registered else owner) or "root-overlays in " + path
+            entries.append(Entry(surface, name, bool(condition), path, mount["line"], registered=registered,
                                  target=mount["source"], condition=condition))
         if path in owners.pages:
             continue

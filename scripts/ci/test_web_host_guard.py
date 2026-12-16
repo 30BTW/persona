@@ -319,7 +319,8 @@ class WebHostTests(unittest.TestCase):
                     if name in root.get("builders", ()):
                         self.assertTrue(any(value.startswith(name + ":root ") for _, value in filters), name)
                     elif name in root.get("bindings", ()):
-                        self.assertTrue(any(e.identity == name and "root-overlays" in e.surface for e in entries), name)
+                        self.assertTrue(any(e.identity == name and e.registered and "root-overlays" in e.surface
+                                            for e in entries), name)
                     elif name in catalog.essential_controls.get(path, {}):
                         self.assertTrue(any(value.startswith(name + ":essential ") for _, value in filters), name)
                     elif name in catalog.composer_hosts.get(path, ()) and len(catalog.locations[path, name]) == 1:

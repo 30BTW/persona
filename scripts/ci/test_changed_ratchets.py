@@ -977,14 +977,15 @@ class CoreUIGovernanceTests(CommandCase):
 
         self.on_main(seed)
         self.git("merge", "-q", "main")
-        self.write(app, 'function Shell() { return <div className="new"><SidePanelHost /></div> }')
+        self.write(app, 'function App() { return <Toasts lift={PhoneToasts} /> }\n'
+                        'function Shell() { return <div className="new"><SidePanelHost /></div> }')
         self.edit(host, "Waiting", "Incoming call")
         self.write(exempt, 'const body = <button onClick={sort}>Sort</button>')
         self.commit("Keep local controls and add a registered panel")
         code, _, error = self.ui()
         self.assertEqual(code, 0, error)
 
-        self.edit(app, "<SidePanelHost />", "<SidePanelHost /><BareWidget />")
+        self.edit(app, "<SidePanelHost />", "<SidePanelHost /><BareWidget /><Toasts lift={PhoneToasts} />")
         self.edit(host, "Incoming call", "Incoming call{ready && <Unregistered />}")
         self.write(page, 'export * from "../../views/shell/root-overlays";')
         self.write(exempt, 'registerContextCommands(commands); createPortal(<Inbox />, document.body);')
@@ -993,7 +994,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertEqual(code, 1, error)
         for path in (app, host, page, exempt):
             self.assertTrue(any(line.startswith(path + ":") and "root-overlays" in line for line in error.splitlines()), error)
-        for name in ("BareWidget", "Unregistered", "registerContextCommands", "createPortal", "root overlay registry"):
+        for name in ("BareWidget", "Toasts", "Unregistered", "registerContextCommands", "createPortal", "root overlay registry"):
             self.assertIn(name, error)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
