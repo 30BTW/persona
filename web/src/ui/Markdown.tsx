@@ -27,7 +27,7 @@ import { outwardPlace } from "./outward-place";
 import { ReplyPicturesContext } from "./reply-pictures-context";
 import { LocalImageRun, ReplyImagesRun, useReplyImages } from "./reply-images-lazy";
 import { AssistantCard, CARD_LANGUAGES, CardItem } from "./AssistantCard";
-import { assistantBlocks, cardTooLarge, type AssistantBlock } from "../lib/assistant-blocks";
+import { assistantBlocks, cardTooLarge, type AssistantBlock } from "../lib/assistant-card-text";
 import { MachinePathLink, openPathRef, pathHref, prefixGlyph, textPaths, writtenText } from "./PathLinks";
 import { linkify, normalizeMath, hasMath } from "./markdown-syntax";
 import { usePathLinks } from "../lib/path-presence";

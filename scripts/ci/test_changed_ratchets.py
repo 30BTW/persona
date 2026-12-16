@@ -963,6 +963,38 @@ class CoreUIGovernanceTests(CommandCase):
         self.write(web.LOCK, (ROOT / web.LOCK).read_text(encoding="utf-8"))
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_message_stream_and_body_keep_features_out_of_markdown_edits(self):
+        stream = "web/src/views/chat/MessageStream.tsx"
+        body = "web/src/ui/MessageBody.tsx"
+        markdown = "web/src/ui/Markdown.tsx"
+        anchors = {
+            stream: ("{render(id)}", '<PriorityBadge />'),
+            body: ("<MarkdownOnDemand ", '<span data-ui-placement="core/message.answer-body">New</span>'),
+            markdown: ("{chunks ? (", '<button onClick={openReport}>Report</button>'),
+        }
+
+        def seed():
+            self.seed_header()
+            for path in anchors:
+                self.write(path, (ROOT / path).read_text(encoding="utf-8"))
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.edit(body, "leading-[1.6]", "leading-relaxed")
+        self.edit(markdown, "{chunks ? (", '<p className="prose-sm"><strong>Updated text</strong></p>{chunks ? (')
+        self.commit("Adjust prose layout and copy")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+        for path, (anchor, extra) in anchors.items():
+            self.edit(path, anchor, extra + anchor)
+        self.commit("Try a bare badge, a borrowed placement and an action in the prose")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        for path in anchors:
+            surface = "message-stream" if path == stream else "message-body"
+            self.assertTrue(any(line.startswith(path + ":") and surface in line for line in error.splitlines()), error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_conversation_banners_require_a_hidden_projected_entry(self):
         frame = "web/src/views/chat/ConversationFrame.tsx"
         host = 'export function ConversationFrame({chromePlacements}) { return <>%s</> }'

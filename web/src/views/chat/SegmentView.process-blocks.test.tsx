@@ -56,6 +56,7 @@ import {
   MESSAGE_WORK_STEPS,
   projectMessageProcessBlocks,
 } from "./message-process-blocks-placements";
+import { messageStream } from "./MessageStream";
 import { SegmentView } from "./SegmentView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -158,6 +159,22 @@ describe("core/message.process-blocks placements (#28869 Phase 8-2)", () => {
     host.remove();
     resetTurnChangesSettingForTest();
     vi.restoreAllMocks();
+  });
+
+  it("keeps tool media with work or before the protected reply when work is hidden", () => {
+    const stream = (snapshot: PublicPlacements) => {
+      const projection = projectMessageProcessBlocks(snapshot, "regular");
+      act(() => root.render(messageStream[MESSAGE_PROCESS_BLOCKS_REGION](projection, <span>media</span>, (id) => <span>{id}</span>)));
+      return Array.from(host.children, (el) => el.textContent);
+    };
+    const hidden = (id: string) => webEntry(id, "hidden");
+    const snapshot = makeProcessBlocksSnapshot({
+      entries: [hidden(MESSAGE_TURN_CHANGES), hidden(MESSAGE_TURN_SOURCES)],
+      order: [MESSAGE_ANSWER_BODY, MESSAGE_THINKING_BLOCK, MESSAGE_WORK_STEPS],
+    });
+    expect(stream(snapshot)).toEqual([MESSAGE_ANSWER_BODY, MESSAGE_WORK_STEPS, "media"]);
+    const withoutWork = makeProcessBlocksSnapshot({ entries: DEFAULT_PROCESS_BLOCK_ORDER.map(hidden) });
+    expect(stream(withoutWork)).toEqual(["media", MESSAGE_ANSWER_BODY]);
   });
 
   it("enforces host-protected answer-body even when a crafted placement marks it hidden", () => {

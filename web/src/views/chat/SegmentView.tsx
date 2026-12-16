@@ -23,10 +23,11 @@ import { splitQuotes } from "../../lib/drafts";
 import { cx, EASE } from "../../ui/atoms";
 import { ChannelMark, OriginMark } from "../../ui/ChannelMark";
 import { openerFrom, type ExternalOrigin } from "../../lib/conversation-origins";
-import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
+import { MessageBody } from "../../ui/MessageBody";
+import { messageStream, useMessageProcessBlocks } from "./MessageStream";
 import { BlockShareContext, type BlockShareHandler } from "../../ui/block-share";
 import { CardConversation, CardItem } from "../../ui/AssistantCard";
-import { cardReply } from "../../lib/assistant-blocks";
+import { cardReply } from "../../lib/assistant-card-actions";
 import { CardReplyPlaces } from "../../lib/card-reply-place";
 import { CardReplyNote } from "./CardReplyNote";
 import { InjectedHint, LoopTick, MergedBubble, PeerMessage } from "./Messages";
@@ -68,15 +69,13 @@ import { useMessageFeedback } from "../../lib/message-send";
 import { segmentItemIds } from "../../lib/chat-search";
 import { useReveal } from "./search-reveal";
 import { inOpenedFold, useExpanded, useWorkGroupExpansion } from "./expanded";
-import { usePublicUIPlacements } from "../../lib/ui-placements-client";
-import { PHONE, useMedia } from "../../lib/viewport";
 import {
   MESSAGE_ANSWER_BODY,
+  MESSAGE_PROCESS_BLOCKS_REGION,
   MESSAGE_THINKING_BLOCK,
   MESSAGE_TURN_CHANGES,
   MESSAGE_TURN_SOURCES,
   MESSAGE_WORK_STEPS,
-  projectMessageProcessBlocks,
 } from "./message-process-blocks-placements";
 
 // a finished reply's Sources row (#9132): its chunk loads only for a turn that looked something up on the web
@@ -434,10 +433,6 @@ function ChannelSource({ clientMsgId, openedBy }: { clientMsgId?: string; opened
   );
 }
 
-/** An answer's prose at the chat's body size, 1.6 lines. Important: styles.css's `.prose-j` (14 / 1.7) is outside
- *  Tailwind's layers, so it would win over a plain utility. */
-const ANSWER = "[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]!";
-
 /** What the agent said, without a bubble, the chat's body size (15, 16 on a phone) / 1.6. `fade`: it just came in, its
  *  words fade in once. Still streaming, it has the same right-click / long-press menu (copy what is there so far, quote
  *  it); only a finished turn's last reply has the bar under it (`bar`, #5314).
@@ -497,14 +492,11 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
         },
       } : undefined}>
       {cut && <p className="mb-1 text-[13px] leading-[1.384615] text-ink-2" data-cut-short>{t("chat-messageactions.cut_short")}</p>}
-      <div ref={answerRef} className={ANSWER} data-answer={live ? "streaming" : true} data-source-fingerprint={item?.source_fingerprint} data-items={item?.id}>
-        {/* the cards in it are this item's blocks (ui/AssistantCard.tsx): `<item id>/<n>` */}
-        <BlockShareContext.Provider value={shareBlock}>
-          <CardItem.Provider value={item?.id ? { id: item.id, text } : null}>
-            <MarkdownOnDemand text={text} mid={mid} cwd={cwd} replyItem={item?.id} streaming={live || undefined} fade={fade || undefined} lineBreaks />
-          </CardItem.Provider>
-        </BlockShareContext.Provider>
-      </div>
+      <BlockShareContext.Provider value={shareBlock}>
+        <CardItem.Provider value={item?.id ? { id: item.id, text } : null}>
+          <MessageBody ref={answerRef} text={text} mid={mid} cwd={cwd} itemId={item?.id} fingerprint={item?.source_fingerprint} live={live} fade={fade} />
+        </CardItem.Provider>
+      </BlockShareContext.Provider>
       {full.more}
       {!live && mid && sid && <LazyReplyFiles text={text} mid={mid} cwd={cwd} />}
       {!live && mid && sid && <LazyReplyPorts text={text} mid={mid} sid={sid} cwd={cwd} />}
@@ -591,12 +583,7 @@ export const SegmentView = memo(function SegmentView({
   liveLabel?: string;
 }) {
   const { subagents, tasks, scope, workflowCalls = NO_WORKFLOW_CALLS, lineStyle, collaborationRoles: rolesOn, manager, closeoutSegment, children, windowHistory, windowDrawn, suppressWindowMount, registerJumpSettled } = useChatContext();
-  const publicPlacements = usePublicUIPlacements();
-  const phoneViewport = useMedia(PHONE);
-  const processBlocks = useMemo(
-    () => projectMessageProcessBlocks(publicPlacements, phoneViewport ? "compact" : "regular"),
-    [publicPlacements, phoneViewport],
-  );
+  const processBlocks = useMessageProcessBlocks();
   const turnDone = !live && !seg.turnContinues;
   const showFinishedDetails = turnDone && !trace;
   const collaborationRoles = rolesOn === true && !trace;
@@ -790,6 +777,12 @@ export const SegmentView = memo(function SegmentView({
     setReviewOpen(true);
     return () => setReviewOpen(false);
   });
+  const extras = (imageStrip || toolViewCount > 0) && (
+    <>
+      {imageStrip}
+      {toolViewCount > 0 && <Suspense key="tool-views" fallback={null}><ToolViews steps={own} mid={mid} sid={sid} onContentChange={live ? setToolViewsPresent : undefined} /></Suspense>}
+    </>
+  );
   const segmentBody = (
     <Fragment>
       {/* the first message the conversation's new engine got (#5054): the switch divider above it, the user's words below */}
@@ -814,37 +807,28 @@ export const SegmentView = memo(function SegmentView({
       {/* a Persona conversation's upstream refusal says why on this line, its notice drawing nothing (#23233) */}
       {seg.modelChange?.refusal && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={seg.modelChange.refusal} />}
       {live && <Fragment key="before-words">{beforeWords}</Fragment>}
-      {processBlocks.order.map((blockId) => {
+      {messageStream[MESSAGE_PROCESS_BLOCKS_REGION](processBlocks, extras, (blockId) => {
         if (blockId === MESSAGE_THINKING_BLOCK) {
-          if (processBlocks.combineThinkingAndWork || thinkingNodes.length === 0) return null;
-          return <WorkNodes key={blockId} nodes={thinkingNodes} p={thinkingProps} live={live} />;
+          if (thinkingNodes.length === 0) return null;
+          return <WorkNodes nodes={thinkingNodes} p={thinkingProps} live={live} />;
         }
         if (blockId === MESSAGE_WORK_STEPS) {
           const workProps = processBlocks.combineThinkingAndWork ? p : workOnlyProps;
-          if (!activeWorkNodes.length && !liveRow && !imageStrip && toolViewCount === 0) return null;
+          if (!activeWorkNodes.length && !liveRow) return null;
           return (
-            <Fragment key={blockId}>
+            <>
               {activeWorkNodes.length > 0 && (
                 <WorkNodes nodes={activeWorkNodes} p={workProps} live={live} fade liveAnswerTarget={moveAnswer && narrationInWork ? workAnswer : undefined} />
               )}
               {liveRow}
-              {imageStrip}
-              {toolViewCount > 0 && <Suspense key="tool-views" fallback={null}><ToolViews steps={own} mid={mid} sid={sid} onContentChange={live ? setToolViewsPresent : undefined} /></Suspense>}
-            </Fragment>
+            </>
           );
         }
         if (blockId === MESSAGE_ANSWER_BODY) {
-          const fallbackExtras = !processBlocks.showWorkSteps && (imageStrip || toolViewCount > 0);
-          const hasAnswerContent = Boolean(latestAnswer || (replyModel && !latestAnswer) || own.some(botmuxStep) || (!live && beforeWords) || fallbackExtras);
+          const hasAnswerContent = Boolean(latestAnswer || (replyModel && !latestAnswer) || own.some(botmuxStep) || (!live && beforeWords));
           if (!hasAnswerContent) return null;
           return (
-            <Fragment key={blockId}>
-              {fallbackExtras && (
-                <>
-                  {imageStrip}
-                  {toolViewCount > 0 && <Suspense key="tool-views" fallback={null}><ToolViews steps={own} mid={mid} sid={sid} onContentChange={live ? setToolViewsPresent : undefined} /></Suspense>}
-                </>
-              )}
+            <>
               {!live && <Fragment key="before-words">{beforeWords}</Fragment>}
               {moveAnswer ? (
                 <>
@@ -855,7 +839,7 @@ export const SegmentView = memo(function SegmentView({
               {/* the model that wrote the reply, under its words (Answer) or, with no words, under its work (#26534) */}
               {replyModel && !latestAnswer && <ReplyModelLabel model={replyModel} />}
               {own.some(botmuxStep) && <Suspense key="botmux-replies" fallback={null}><BotmuxPart steps={own} mid={mid} /></Suspense>}
-            </Fragment>
+            </>
           );
         }
         if (blockId === MESSAGE_TURN_SOURCES) {

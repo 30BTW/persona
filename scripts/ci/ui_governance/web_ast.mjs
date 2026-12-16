@@ -294,7 +294,9 @@ function bannerOwner(node, banners) {
   }
 }
 
-function discover(source, imports, line, offers, rows, banners) {
+function discover(source, imports, line, offers, config) {
+  const rows = config.rowHosts?.[source.fileName], banners = config.bannerHosts?.[source.fileName];
+  const messages = config.messageHosts?.[source.fileName];
   const entries = [], filters = [];
   const claimedPlacements = new Set();
   const lists = /(?:actions?|tools?|buttons?|filters?|options?|tabs?|shortcuts?|menus?|menuItems|commands?|categories|badges?|features?|toolbar|overflow)$/i;
@@ -352,7 +354,10 @@ function discover(source, imports, line, offers, rows, banners) {
       const imported = imports[local]?.[1];
       const name = imported && imported !== "default" ? imported : local;
       const input = name === "input" && /^(checkbox|radio|button|submit)$/.test(ref(fields.type));
-      const control = controls.has(name) || component.test(name) || input || name === "a" || name === "option" ||
+      // A bare status or a claimed placement in message content is a feature even without a click handler.
+      const messageMark = messages && (fields["data-badge"] || fields["data-ui-placement"] || fields.placementId ||
+        ref(fields.role) === "status");
+      const control = messageMark || controls.has(name) || component.test(name) || input || name === "a" || name === "option" ||
         fields.onClick || fields.onPress || fields.onSelect || /^(button|switch|link|menuitem)$/.test(ref(fields.role));
       const banner = banners && !control && !/^(React\.)?(Suspense|Fragment)$/.test(name) &&
         (/^[A-Z]/.test(local) || /^(aside|output)$/.test(name) || /^(alert|status|banner)$/.test(ref(fields.role)) ||
@@ -613,7 +618,7 @@ function analyze(path, text, config, optional) {
     registered = placementBinding(source, "sidebarConversationsPlacementBinding", "core/navigation.sidebar-conversations");
   if (path === config.chromePlacements) registered = bannerSwitches(source, functions);
   return { imports, exports, stars, components, slot, supplied, registered,
-    ...discover(source, imports, line, offers, config.rowHosts?.[path], config.bannerHosts?.[path]) };
+    ...discover(source, imports, line, offers, config) };
 }
 
 for await (const line of createInterface({ input: process.stdin })) {

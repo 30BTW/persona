@@ -188,10 +188,24 @@ class WebHostTests(unittest.TestCase):
             if slots.native_source(path) or not path.endswith(guard.discovery.SCRIPTS):
                 continue
             with self.subTest(path=path):
-                entries, _ = guard.page_entries({path: (ROOT / path).read_text(encoding="utf-8")}, self.parse, owners, catalog)
+                source = (ROOT / path).read_text(encoding="utf-8")
+                entries, _ = guard.page_entries({path: source}, self.parse, owners, catalog)
                 surfaces = {entry.surface for entry in entries}
+                # Message renderers can compose content without owning an action. Require a real JSX mount.
+                mounts = {e["owner"] for e in self.parse(path, source)["entries"] if e["kind"] == "mount"}
                 for name in set.union(*roles.values()):
-                    self.assertIn(catalog.location(path, name), surfaces)
+                    if name in catalog.message_hosts.get(path, ()):
+                        self.assertIn(name, mounts)
+                    else:
+                        self.assertIn(catalog.location(path, name), surfaces)
+
+    def test_message_marks_cannot_borrow_a_placement_or_disguise_a_badge_as_prose(self):
+        for path in ("web/src/ui/MessageBody.tsx", "web/src/views/chat/MessageStream.tsx"):
+            before = {path: 'const Note = () => <span>Example</span>'}
+            for attr in ('data-badge="new"', 'role="status"', 'placementId={MESSAGE_ANSWER_BODY}'):
+                with self.subTest(path=path, attr=attr):
+                    self.assertTrue(self.page_diff(before, {path: before[path].replace("<span>", f"<span {attr}>")}))
+            self.assertFalse(self.page_diff(before, {path: 'const Note = () => <em className="prose">New text</em>'}))
 
     def test_conversation_marks_keep_their_projection_and_multiplicity(self):
         path = "web/src/views/ConversationRowDecorations.tsx"

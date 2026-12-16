@@ -193,6 +193,25 @@
     },
     {
       "client": "web",
+      "surface": "message-stream",
+      "adapter": "react",
+      "binding": {
+        "web/src/views/chat/MessageStream.tsx": {"bindings": ["renderProcessBlocks", "renderInteractiveCards"]},
+        "web/src/views/chat/SegmentView.tsx": {"containers": ["SegmentView"], "bindings": ["Answer", "BubbleText"]},
+        "web/src/views/chat/Messages.tsx": {"bindings": ["MergedBubble", "PeerMessage", "InjectedHint"]}
+      }
+    },
+    {
+      "client": "web",
+      "surface": "message-body",
+      "adapter": "react",
+      "binding": {
+        "web/src/ui/MessageBody.tsx": {"bindings": ["MessageBody"]},
+        "web/src/ui/Markdown.tsx": {"bindings": ["Markdown", "RichMarkdown", "LongMarkdown", "FinishedMarkdown"]}
+      }
+    },
+    {
+      "client": "web",
       "surface": "conversation-tools",
       "adapter": "react",
       "binding": {

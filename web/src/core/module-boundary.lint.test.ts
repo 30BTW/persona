@@ -102,6 +102,7 @@ describe("the Web shell boundary", () => {
         'type View = import("../../views/chat/ChatView").View;',
         'export { Composer } from "../../views/chat/Composer";',
         'import("/src/views/SidebarRows.tsx?raw");',
+        'import "../../views/chat/MessageStream";',
         'import { ConversationFrame } from "../../views/chat/ConversationFrame";',
         'import { renderConversationRowDecorations } from "../../views/ConversationRowDecorations";',
         'import(`../../views/chat/${name}`);',
@@ -111,6 +112,35 @@ describe("the Web shell boundary", () => {
         'import slot = require("../../core/ChatSlots");',
       ]) expect(await problems(file, code), file + " " + code).toBeGreaterThan(0);
     }
+  });
+
+  it("keeps stream assembly, actions and placement decisions out of message content", async () => {
+    for (const file of ["ui/MessageBody.tsx", "ui/Markdown.tsx", "ui/MarkdownOnDemand.tsx", "ui/markdown-text.tsx",
+      "ui/stream/Chunk.tsx", "ui/PathTextOnDemand.tsx", "lib/assistant-card-text.ts", "views/chat/message-body/Detail.tsx"]) {
+      for (const target of [
+        "views/chat/MessageStream", "views/chat/SegmentView", "views/chat/MessageActions", "views/chat/ReplyBar",
+        "views/chat/Interactions", "views/chat/WorkGroup", "views/chat/message-process-blocks-placements",
+        "views/chat/chat-actions", "lib/ui-placements-client", "lib/ui-placements-projection", "core/ui-contracts",
+        "ui/AssistantCardBody", "lib/assistant-blocks", "ui/context-menu",
+      ]) expect(await problems("src/" + file, `import "/src/${target}";`), file + " -> " + target).toBe(1);
+    }
+    for (const code of [
+      'export * from "../views/chat/./MessageStream.tsx";',
+      'import("../views/chat/Interactions?raw");',
+      'import(`../lib/ui-placements-${part}`);',
+      'const menu = require("../views/chat/SelectionMenu");',
+    ]) expect(await problems("src/ui/Markdown.tsx", code), code).toBe(1);
+  });
+
+  it("allows ordinary Markdown layout, lazy loading and rich content", async () => {
+    expect(await problems("src/ui/MessageBody.tsx", `
+      import { MarkdownOnDemand } from "./MarkdownOnDemand";
+      import "./markdown-links.css";
+      export const Body = () => <section className="prose-j"><MarkdownOnDemand text="**Example**" /></section>;
+    `)).toBe(0);
+    expect(await problems("src/ui/MarkdownOnDemand.tsx", 'const load = () => import("./Markdown");')).toBe(0);
+    expect(await problems("src/ui/Markdown.tsx", 'import "./stream/Chunk"; import "./reply-images-lazy";')).toBe(0);
+    expect(await problems("src/views/chat/SegmentView.tsx", 'import "./MessageStream"; import "../../ui/MessageBody";')).toBe(0);
   });
 
   it("retires deleted edges from the baseline so they cannot come back", async () => {

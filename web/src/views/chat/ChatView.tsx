@@ -109,9 +109,7 @@ import { LazyCloseoutCard } from "./closeout-chunks";
 import { shownCloseout } from "../../lib/closeout";
 import { AWAIT_MS, awaitingTurn, cardLine, dockMaxHeight, isTaskNoticeStep, pickupStateForWait, RETRY_IDLE_GRACE_MS, turnStart } from "./dock";
 const ChatEmptyState = lazyPage(() => import("./ChatEmptyState").then((m) => m.ChatEmptyState));
-// The cards waiting on the user (a question, a plan, an approval) and what was just answered: most chats have none, so
-// they load with a chat's first card, drawn the moment their chunk is in.
-const PendingCards = lazyPage(() => import("./Interactions").then((m) => m.PendingCards));
+import { messageStream, preloadInteractiveCards } from "./MessageStream";
 import { FoldRow } from "./FoldRow";
 import { ChatHeaderActions, ChatHeaderContribution, type HeaderContribution } from "./ChatHeaderActions";
 import {
@@ -687,7 +685,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // a card waiting anywhere: its chunk comes now, so the chat it is in draws it at once
   const anyCard = useStore((s) => s.interactions.length > 0);
   useEffect(() => {
-    if (anyCard) void PendingCards.preload().catch(() => {});
+    if (anyCard) void preloadInteractiveCards().catch(() => {});
   }, [anyCard]);
   const mainConversation = assistantInfo?.main;
   const isMain = Boolean(assistant && (mainCache || sid === mainConversation));
@@ -4302,20 +4300,18 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const answeredHere = teamShown || sideShown || subagentShown ? answered.filter((a) => !elsewhere(a.ix)) : answered;
   const delegatedHere = teamShown || sideShown || subagentShown ? delegated.filter((d) => !elsewhere(d.ix)) : delegated;
   const [pendingCardOpen, setPendingCardOpen] = useState(false);
-  const pendingCards = (stacked.length > 0 || answeredHere.length > 0 || delegatedHere.length > 0) && (
-    <Suspense fallback={null}><PendingCards
-      interactions={focusedFirst(stacked, commandInSlot ? commandReveal?.id : routeCardId)}
-      answered={answeredHere}
-      delegated={delegatedHere}
-      offerNext={inPage && !assistant ? { mid, sid } : undefined}
-      narrow={compactDock}
-      short={short && !cardField}
-      keyboard={keyboard}
-      reveal={commandInSlot && commandReveal?.pending === true}
-      onDismissKeyboard={() => composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT)?.blur()}
-      onOpenChange={setPendingCardOpen}
-    /></Suspense>
-  );
+  const pendingCards = messageStream["core/conversation.interactive-cards"]({
+    interactions: focusedFirst(stacked, commandInSlot ? commandReveal?.id : routeCardId),
+    answered: answeredHere,
+    delegated: delegatedHere,
+    offerNext: inPage && !assistant ? { mid, sid } : undefined,
+    narrow: compactDock,
+    short: short && !cardField,
+    keyboard,
+    reveal: commandInSlot && commandReveal?.pending === true,
+    onDismissKeyboard: () => composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT)?.blur(),
+    onOpenChange: setPendingCardOpen,
+  });
 
   // One card slot (#23417): the Agent's own cards block it from going on, so they lead; the task decision its linked
   // task waits on opens from a row under them that says what it is. With only one of the two, no row and no extra press.

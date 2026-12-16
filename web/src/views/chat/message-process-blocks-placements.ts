@@ -1,18 +1,20 @@
 // Pure runtime projection for `core/message.process-blocks` (#28869 Phase 8-2).
 // Projects vertical top-to-bottom rendering order across the 5 turn blocks and visibility for the
 // 4 non-protected blocks. `core/message.answer-body` is HOST-PROTECTED / NON-HIDEABLE (reorderable only).
+import type { ShellContribution } from "../../core/ui-contracts";
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
-import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
-export const MESSAGE_PROCESS_BLOCKS_REGION = "core/message.process-blocks" satisfies WebUIPlacementRegionID;
+type ProcessBlock = Extract<ShellContribution, { role: "message-stream"; region: "core/message.process-blocks" }>;
 
-export const MESSAGE_THINKING_BLOCK = "core/message.thinking-block" satisfies WebUIPlacementEntryID;
-export const MESSAGE_WORK_STEPS = "core/message.work-steps" satisfies WebUIPlacementEntryID;
-export const MESSAGE_ANSWER_BODY = "core/message.answer-body" satisfies WebUIPlacementEntryID;
-export const MESSAGE_TURN_SOURCES = "core/message.turn-sources" satisfies WebUIPlacementEntryID;
-export const MESSAGE_TURN_CHANGES = "core/message.turn-changes" satisfies WebUIPlacementEntryID;
+export const MESSAGE_PROCESS_BLOCKS_REGION = "core/message.process-blocks" satisfies ProcessBlock["region"];
+
+export const MESSAGE_THINKING_BLOCK = "core/message.thinking-block" satisfies ProcessBlock["id"];
+export const MESSAGE_WORK_STEPS = "core/message.work-steps" satisfies ProcessBlock["id"];
+export const MESSAGE_ANSWER_BODY = "core/message.answer-body" satisfies ProcessBlock["id"];
+export const MESSAGE_TURN_SOURCES = "core/message.turn-sources" satisfies ProcessBlock["id"];
+export const MESSAGE_TURN_CHANGES = "core/message.turn-changes" satisfies ProcessBlock["id"];
 
 export const messageProcessBlocksPlacementBinding = {
   region: MESSAGE_PROCESS_BLOCKS_REGION,

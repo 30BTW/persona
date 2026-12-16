@@ -134,12 +134,17 @@ def locked_parser(change, config):
             yield parse
 
 
+def host_config(config, catalog):
+    return {**config, "rowHosts": catalog.row_hosts, "bannerHosts": catalog.banner_hosts,
+            "messageHosts": catalog.message_hosts}
+
+
 @contextmanager
 def parser(compiler=TYPESCRIPT, version="", config=None):
     """One trusted TypeScript process for both trees; never execute code from either tree."""
     if config is None:
         catalog = slots.local()
-        config = {**catalog.web, "rowHosts": catalog.row_hosts, "bannerHosts": catalog.banner_hosts}
+        config = host_config(catalog.web, catalog)
     config = {**config, "sidebarPlacements": SIDEBAR, "chromePlacements": CHROME}
     with subprocess.Popen(["node", str(PARSER), str(compiler), version], cwd=PARSER.parent,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -568,7 +573,7 @@ def check(change, config, discover=(), owners=None, catalog=None, *, exact=True,
 
     prior_locate, locate = resolver(False), resolver(True)
     if catalog:
-        config = {**config, "rowHosts": catalog.row_hosts, "bannerHosts": catalog.banner_hosts}
+        config = host_config(config, catalog)
     with locked_parser(change, config) as parse:
         failures = []
         if exact:
