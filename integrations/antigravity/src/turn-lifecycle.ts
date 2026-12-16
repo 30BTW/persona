@@ -413,5 +413,40 @@ export function createTurnCompletions(markers: MarkerAccess) {
     return readTurnCompletion(rawId, () => turnCompletionEvidence(transcript.history, last));
   }
 
-  return { settledTurns, readTurnCompletion, rememberSettledTurn, rememberForeground, rememberCancelledTurn, matchesSettledTurn };
+  function matchesSettledMeta(rawId: string, meta: {
+    history: string;
+    branch: string;
+    lastRelevant: TurnStep | undefined;
+    explicitInputCount: number;
+    genericAfterBase?: (baseMaxIndex: number) => number | undefined;
+  }): CompletionStatus {
+    const settled = settledTurns.get(rawId);
+    const last = meta.lastRelevant;
+    if (settled && last?.step_index !== undefined && Number.isInteger(last.step_index) &&
+        last.step_index > settled.baseMaxIndex && meta.branch === settled.branch &&
+        meta.explicitInputCount === settled.inputCount) {
+      const key = `${meta.history}|${last.step_index}`;
+      if (settled.kind === "cancelled") return "idle";
+      if (settled.kind === "done" && (settled.index === undefined || settled.index === last.step_index) &&
+          completedReply(last) && replyMatchesStep(last, settled.replyText)) {
+        if (settled.persistedKey !== key) {
+          writeSettledMarker(rawId, meta.history, last.step_index, settled.replyText);
+          settled.persistedKey = key;
+        }
+        return "done";
+      }
+      if (settled.kind === "idle" && last.type === "GENERIC" && last.status === "DONE" &&
+          meta.genericAfterBase?.(settled.baseMaxIndex) === settled.toolResults &&
+          (!settled.persistedKey || settled.persistedKey === key)) {
+        if (!settled.persistedKey) {
+          markers.write(rawId, `idle:${idleHash(meta.history, last)}`);
+          settled.persistedKey = key;
+        }
+        return "idle";
+      }
+    }
+    return readTurnCompletion(rawId, () => turnCompletionEvidence(meta.history, last));
+  }
+
+  return { settledTurns, readTurnCompletion, rememberSettledTurn, rememberForeground, rememberCancelledTurn, matchesSettledTurn, matchesSettledMeta };
 }

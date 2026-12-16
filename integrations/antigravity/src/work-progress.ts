@@ -257,9 +257,11 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
 
   return {
     protectsWorker, foreground, phase, activityAt,
-    quiet(id: string) {
+    quiet(id: string, knownFileMtimeMs = 0) {
+      const now = Date.now();
+      if (knownFileMtimeMs > 0 && now - knownFileMtimeMs < 60_000) return false;
       const at = writtenAt(id, false);
-      return at > 0 && Date.now() - at >= 60_000;
+      return at > 0 && now - at >= 60_000;
     },
   };
 }
