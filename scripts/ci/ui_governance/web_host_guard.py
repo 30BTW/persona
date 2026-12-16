@@ -34,6 +34,7 @@ SIDEBAR = "web/src/views/sidebar-placements.ts"
 TYPESCRIPT = PARSER.resolve().parents[3] / "web/node_modules/typescript/lib/typescript.js"
 EXTENSIONS = (".tsx", ".ts", ".jsx", ".js")
 MAX_DEPTH = 6
+CHAT_PREVIEW = "web/src/views/settings-v2/layout-workbench/preview/scenes/ChatScene.tsx"
 
 
 @dataclass(frozen=True)
@@ -198,11 +199,11 @@ def relevant(before, changed, config):
     host = config["container"]["path"]
     for files in (before, changed):
         for path, data in files.items():
-            if not data or not caller_path(path) or b"ChatView" not in data:
+            if not data or not caller_path(path):
                 continue
             source = source_without_comments(data.decode("utf-8"))
             if re.search(r"\b(?:headerActions|panel|actions)\s*=", source):
-                imports = re.findall(r'''["'](\.[^"'\n]*ChatView(?:\.[jt]sx?)?)["']''', source)
+                imports = re.findall(r'''["'](\.[^"'\n]*)["']''', source)
                 if any(host in candidates(path, specifier) for specifier in imports):
                     return True
     return False
@@ -267,7 +268,7 @@ def snapshot(read, parse, touched=(), config=None, optional=False, *, locate=can
             row = mount.get("surface")
             primitive = mount.get("primitive")
             component = not row and name[0].isupper() and not primitive
-            boundaries = ("Dialog", "Modal", "Form") if mount.get("bucket") == "panel launcher" else ("Dialog", "Modal", "Form", "Page")
+            boundaries = ("Dialog", "Modal", "Form")
             child = None
             if component and not name.endswith(boundaries) and len(seen) < MAX_DEPTH:
                 child = resolve(path, module, mount["local"])
@@ -324,12 +325,14 @@ def snapshot(read, parse, touched=(), config=None, optional=False, *, locate=can
                 visit(*renderer, components[name], owner=name)
     for path in sorted(callers | {host}):
         text = modules[path]
-        if not text or (path != host and "ChatView" not in text):
+        # Resolve each supplied JSX binding in its own tree. Neither the filename
+        # nor the local import alias has to survive a host move.
+        if not text:
             continue
         module = parse(path, text)
         for supplied in module["supplied"]:
             binding = module["imports"].get(supplied["local"])
-            if path == host or (binding and host in locate(path, binding[0])):
+            if (path == host and not binding) or (binding and host in locate(path, binding[0])):
                 visit(path, module, supplied["mounts"], caller=path, via=(host,))
     return entries
 
@@ -386,17 +389,24 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                 specifier, _ = module["imports"][local]
                 paths = locate(path, specifier)
                 child = next((p for p in paths if p in summaries), None)
-                if child and child != path:
+                if child and child != path and not owners.internal(child):
                     mounts.setdefault(child, []).append((path, item))
 
     extracted = {child: refs[0] for child, refs in mounts.items()
                  if len(refs) == 1 and summaries[child]["entries"]}
     for path, module in summaries.items():
         existing = Counter()
+        previews = set()
         if previous and path in previous:
             prior = parse(path, previous[path])
             existing.update((item["local"], binding(path, prior, item["local"], prior_locate), item["condition"])
                             for item in prior["entries"] if item["kind"] == "mount")
+            if path == CHAT_PREVIEW and read:
+                regions = {item["preview"][0] for item in module["entries"] if item.get("preview")}
+                registry = read([parity.WEB]).get(parity.WEB) if regions else None
+                if registry:
+                    previews = set(parity.web_registry(source_without_comments(registry), regions))
+                    previews.difference_update(tuple(e["preview"]) for e in prior["entries"] if e.get("preview"))
         filters.update((path, value) for value in module["filters"])
         for item in module["entries"]:
             kind, local, target = item["kind"], item["local"], item["target"]
@@ -422,7 +432,7 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                 if any(p in extracted and extracted[p][1] is item for p in paths):
                     continue
                 if kind == "mount":
-                    if any(owners.internal(p) for p in paths):
+                    if any(p in owners.pages or owners.internal(p) for p in paths):
                         kind = "external " + local
                     elif any(p in catalog.roles for p in paths):
                         kind = "slot " + local
@@ -449,6 +459,10 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                 if not any(e["owner"] == local and e["kind"] != "mount" for e in module["entries"]):
                     continue
                 kind = "control " + local
+            registered = kind == "opt-in preference"
+            if path == CHAT_PREVIEW and item.get("preview"):
+                kind = "preview choice"
+                registered = tuple(item["preview"]) in previews
             owner, mount = extracted.get(path, (path, {}))
             condition = " && ".join(filter(None, [mount.get("condition"), item["condition"]]))
             position = item["position"] or mount.get("position")
@@ -456,7 +470,7 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
             surface = (catalog.location(path, item["owner"]) or catalog.location(owner, mount.get("owner"))
                        or "Core UI in " + owner)
             entries.append(Entry(surface, label, bool(condition), path, item["line"],
-                                 registered=kind == "opt-in preference", condition=condition, via=(owner,)))
+                                 registered=registered, condition=condition, via=(owner,)))
     return entries, filters
 
 

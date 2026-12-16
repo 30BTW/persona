@@ -245,6 +245,31 @@ class MigrationTests(CommandCase):
             self.assertIn(message, self.ui()[2])
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_renamed_host_preserves_supplied_actions_and_checks_later_callers(self):
+        caller = "web/src/views/tasks/TaskSessionPane.tsx"
+        source = ('import Panel, {Header as Bar} from "../chat/ChatView";'
+                  'function TaskPane() { return <><Bar actions={<button onClick={share} />} />'
+                  '<Panel headerActions={<button onClick={save} />} /></> }')
+        new = "web/src/views/chat/AssistantShell.tsx"
+        updated = source.replace("chat/ChatView", "chat/AssistantShell")
+        self.on_main(lambda: self.write(caller, source))
+        self.seed(HEADER_PATH, HEADER)
+        self.write(caller, updated)
+        self.move_host(HEADER_PATH, new, HEADER)
+        renamed = self.git("rev-parse", "HEAD")
+        for action in ("share", "save"):
+            self.write(caller, updated.replace("<button onClick={" + action + "} />", "null"))
+            self.commit("Drop a supplied action during the rename")
+            self.assertIn("migration loses", self.ui()[2])
+
+        # A later edit outside the registered callers still reaches the renamed host.
+        self.git("branch", "-f", "main", renamed)
+        self.write(caller, updated)
+        self.write("web/src/views/Another.tsx", updated.replace("../chat", "./chat"))
+        self.commit("Expose the existing action on a new caller")
+        self.assertIn("toolbar from web/src/views/Another.tsx", self.ui()[2])
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_callers_follow_a_moved_header_only_through_the_new_import(self):
         caller = "web/src/views/tasks/TaskSessionPane.tsx"
         source = ('import {Header} from "../chat/ChatView";'

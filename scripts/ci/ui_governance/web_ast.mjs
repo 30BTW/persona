@@ -7,7 +7,7 @@ const ts = createRequire(import.meta.url)(compiler);
 const functionNode = node => ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
 const jsx = node => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
 const opening = node => node.openingElement ?? node;
-const independent = name => /(?:Dialog|Modal|Form|Page)$|^(form|dialog)$/.test(name);
+const independent = name => /(?:Dialog|Modal|Form)$|^(form|dialog)$/.test(name);
 const controls = new Set(["Button", "IconButton", "button", "MenuItem", "DropdownMenu.Item", "DropdownMenuItem"]);
 const branch = node => ts.isBinaryExpression(node) &&
   [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(node.operatorToken.kind);
@@ -258,6 +258,30 @@ function discover(source, imports, line, offers, rows) {
       ? rowMark(node, rows, condition) : undefined;
     entries.push({ kind, id: id || value, owner: supplier || ref(owner?.name), position, condition, mark,
       target: operation(fields), local, line: line(node) });
+    if (kind === "button" && fields["data-ui-placement"]) entries.at(-1).preview = previewChoice(node, fields);
+  }
+  // The workbench renders a selectable sample of the registered entry.
+  // Keep the button in the comparison and distinguish direct selection from execution.
+  function previewChoice(node, fields) {
+    const click = fields.onClick, id = fields["data-ui-placement"];
+    if (!ts.isStringLiteralLike(id) || !click || !ts.isCallExpression(click) ||
+        ref(click.expression) !== "pickItem" || click.arguments.length !== 2 ||
+        !click.arguments.every(ts.isStringLiteralLike) || click.arguments[1].text !== id.text ||
+        ref(fields.type) !== "button" ||
+        opening(node).attributes.properties.some(p => !p.name?.text || (p.name.text.startsWith("on") && p.name.text !== "onClick"))) return;
+    const scene = ts.findAncestor(node, functionNode);
+    if (ref(scene?.name) !== "ChatScene" || imports.createPickItem?.[0] !== "../previewShared" ||
+        imports.createPickItem[1] !== "createPickItem") return;
+    const gate = ts.findAncestor(node, branch);
+    if (gate?.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken ||
+        !ts.isCallExpression(gate.left) || ref(gate.left.expression) !== "shown") return;
+    const { values } = scope(scene.body);
+    const picker = values.get("pickItem"), entry = values.get(ref(gate.left.arguments[0]));
+    if (!picker || compact(picker) !== "createPickItem(onSelectItem)" || !entry ||
+        !ts.isCallExpression(entry) || ref(entry.expression) !== "entryOf" || ref(entry.arguments[1]) !== id.text) return;
+    const region = unwrap(values.get(ref(entry.arguments[0])));
+    if (region && ts.isCallExpression(region) && ref(region.expression) === "regionsById.get" &&
+        ref(region.arguments[0]) === click.arguments[0].text) return [click.arguments[0].text, id.text];
   }
   function collection(node) {
     for (let p = node.parent; p; p = p.parent) {
@@ -421,17 +445,21 @@ function analyze(path, text, config, optional) {
       } else if (jsx(node)) {
         const name = tag(node), fields = props(node);
         const local = ref(opening(node).tagName);
-        if (!slots && (name === "ChatView" || name === "Header") && (imports[local] || host)) {
-          const embedded = fields.embedded;
-          if (name === "ChatView" && embedded && (ts.isJsxAttribute(embedded.parent) || embedded.kind === ts.SyntaxKind.TrueKeyword)) return;
+        const knownHost = name === "ChatView" || name === container.component;
+        const suppliedProps = fields.headerActions || fields.actions || fields.panel;
+        const embedded = fields.embedded;
+        const hidden = (name === "ChatView" || fields.headerActions) && embedded &&
+          (ts.isJsxAttribute(embedded.parent) || embedded.kind === ts.SyntaxKind.TrueKeyword);
+        if (!slots && !hidden && (knownHost ? imports[local] || host : imports[local] && suppliedProps)) {
           const start = entries.length;
           if (!fields.panel || !ts.isObjectLiteralExpression(fields.panel)) {
-            walk(name === "ChatView" ? fields.headerActions : fields.actions);
+            walk(fields.headerActions ?? fields.actions);
           }
           walk(fields.panel, false, "panel");
           if (entries.length > start) supplied.push({ local, mounts: entries.splice(start) });
-          return;
         }
+        // The host guard resolves supplied props by import path. Keep unrelated components as mounts.
+        if (!slots && knownHost && (imports[local] || host)) return;
         if (independent(name) && surface !== "panel launcher") return;
         const interactive = controls.has(name) || /^(a|input|select|textarea)$/.test(name) || !!fields.onClick;
         const children = node.children ?? [];

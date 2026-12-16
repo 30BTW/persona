@@ -10,11 +10,11 @@ PATH = "spec/ui-governance/slots.json"
 ROLES = {"containers", "builders", "bindings"}
 
 
-def unique(pairs):
+def unique(pairs, path=PATH):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"{PATH}: duplicate key {key}")
+            raise ValueError(f"{path}: duplicate key {key}")
         result[key] = value
     return result
 

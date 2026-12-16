@@ -32,11 +32,12 @@ def production(path):
 
 
 class Ownership:
-    def __init__(self, text):
+    def __init__(self, text, pages=()):
+        self.pages = pages
         self.modules, self.rules = classification.parse(text)
 
     def internal(self, path):
-        """Nearest explicit unit wins, including Core islands inside a module."""
+        """Identify cross-owner mounts and moves. Never skip a source based on ownership."""
         if SETTINGS.match(path) and not CATEGORY.match(path.rsplit("/", 1)[-1]):
             return True
         kind = path.partition("/")[0]
