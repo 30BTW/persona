@@ -99,10 +99,6 @@ func (h topicsHost) PhysicalHistoryCall(ctx context.Context, machine string, met
 	return h.s.physicalHistoryCall(ctx, machine, method, p, out)
 }
 
-func (h topicsHost) PhysicalLogicalConversation(ctx context.Context, st topics.LogicalStore, machine string, session string) (*db.LogicalConversation, error) {
-	return h.s.physicalLogicalConversation(ctx, st, machine, session)
-}
-
 func (h topicsHost) PhysicalSameMachine(a string, b string) bool {
 	return h.s.physicalSameMachine(a, b)
 }

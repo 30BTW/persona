@@ -53,9 +53,9 @@ func (c *Component) resolveConversationTopicsEnsuringLogical(ctx context.Context
 	return c.resolveConversationTopicsMode(ctx, machine, id, true)
 }
 
-func (s *Component) ensureConversationTopicsLogical(ctx context.Context, st conversationTopicStore, machine, id string) (*db.LogicalConversation, error) {
+func (s *Component) adoptConversationTopicsLogical(ctx context.Context, st conversationTopicStore, machine, id string) error {
 	if !s.host.HistoryEligible(ctx, machine, id) {
-		return nil, errConversationTopicsNotFound
+		return errConversationTopicsNotFound
 	}
 	row, known := s.host.HistorySession(ctx, machine, id)
 	sourceEngine := s.host.SourceExecutionIdentity(ctx, machine, row, known)
@@ -68,34 +68,24 @@ func (s *Component) ensureConversationTopicsLogical(ctx context.Context, st conv
 	if historyGen == "" {
 		var page durablehistory.Page
 		if err := s.host.PhysicalHistoryCall(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": id, "limit": 1, "lazy_images": true}, &page); err != nil {
-			return nil, errors.Join(ErrUnavailable, err)
+			return errors.Join(ErrUnavailable, err)
 		}
 		historyGen = page.History
 	}
 	if historyGen == "" {
-		return nil, errors.Join(ErrUnavailable, durablehistory.ErrGenerationUnavailable)
+		return errors.Join(ErrUnavailable, durablehistory.ErrGenerationUnavailable)
 	}
 	s.host.NoteSpace(ctx, machine, id, row, known)
 	if err := st.AdoptConversationAliases(ctx, machine, id, randomHex(16), sourceEngine, historyGen, s.host.PhysicalAliases(machine)); err != nil {
 		if errors.Is(err, db.ErrConversationDeleted) {
-			return nil, errConversationTopicsNotFound
+			return errConversationTopicsNotFound
 		}
 		if !errors.Is(err, db.ErrConversationEpoch) {
-			return nil, errors.Join(ErrUnavailable, err)
+			return errors.Join(ErrUnavailable, err)
 		}
 	}
 	s.host.LogicalChanged()
-	c, err := s.host.PhysicalLogicalConversation(ctx, st, machine, id)
-	if errors.Is(err, db.ErrConversationDeleted) {
-		return nil, errConversationTopicsNotFound
-	}
-	if err != nil {
-		return nil, errors.Join(ErrUnavailable, err)
-	}
-	if c == nil || c.Deleted {
-		return nil, errConversationTopicsNotFound
-	}
-	return c, nil
+	return nil
 }
 
 func (s *Component) resolveConversationTopicsMode(ctx context.Context, machine, id string, ensureLogical bool) (ConversationTopicResolved, error) {
@@ -103,20 +93,21 @@ func (s *Component) resolveConversationTopicsMode(ctx context.Context, machine, 
 	if !ok || !validSessionID(id) {
 		return ConversationTopicResolved{}, ErrUnavailable
 	}
-	c, err := s.host.PhysicalLogicalConversation(ctx, st, machine, id)
+	c, err := s.ReadPhysicalLogicalConversation(ctx, st, machine, id)
+	if err == nil && c == nil && ensureLogical {
+		if err := s.adoptConversationTopicsLogical(ctx, st, machine, id); err != nil {
+			return ConversationTopicResolved{}, err
+		}
+		// Recheck every alias, including after a concurrent adoption won the epoch.
+		c, err = s.ReadPhysicalLogicalConversation(ctx, st, machine, id)
+	}
 	if errors.Is(err, db.ErrConversationDeleted) {
 		return ConversationTopicResolved{}, errConversationTopicsNotFound
 	}
 	if err != nil {
 		return ConversationTopicResolved{}, errors.Join(ErrUnavailable, err)
 	}
-	if c == nil && ensureLogical {
-		c, err = s.ensureConversationTopicsLogical(ctx, st, machine, id)
-		if err != nil {
-			return ConversationTopicResolved{}, err
-		}
-	}
-	if c == nil || c.Deleted {
+	if c == nil {
 		return ConversationTopicResolved{}, errConversationTopicsNotFound
 	}
 	space, known := s.host.LogicalConversationSpace(ctx, c)

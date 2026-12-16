@@ -69,13 +69,10 @@ type Host interface {
 	// Persistent says whether the board of machine's conversation id outlives the conversation
 	// (Service.conversationTopicBoardPersistent).
 	Persistent(ctx context.Context, machine string, id string) bool
-	// PhysicalAliases are the ids machine's conversations are kept under, its own first (Service.physicalAliases).
+	// PhysicalAliases lists all ids for the physical machine (Service.physicalAliases).
 	PhysicalAliases(machine string) []string
 	// PhysicalHistoryCall is a history call to machine (Service.physicalHistoryCall).
 	PhysicalHistoryCall(ctx context.Context, machine string, method string, p any, out any) error
-	// PhysicalLogicalConversation is the logical conversation machine's session belongs to, read through st; nil
-	// without one (Service.physicalLogicalConversation).
-	PhysicalLogicalConversation(ctx context.Context, st LogicalStore, machine string, session string) (*db.LogicalConversation, error)
 	// PhysicalSameMachine says whether two machine ids name one physical machine (Service.physicalSameMachine).
 	PhysicalSameMachine(a string, b string) bool
 	// RecoverySpace is the space a compaction recovery hook belongs to; false when the topics stay out of it
