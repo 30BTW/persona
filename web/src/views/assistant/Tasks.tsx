@@ -83,6 +83,7 @@ import { conversationWrapUps } from "../../lib/handoff-card";
 import { useScope } from "../../lib/current-assistant";
 import { answeredLookup, answeredSessions } from "./answered-lookup";
 import { lazyPage } from "../../lib/lazy-page";
+import type { RootOverlay } from "../shell/root-overlays";
 const AssistantPlanCard = lazyPage(() => import("./AssistantPlanCard").then((m) => m.PlanCardView));
 const PlanHandoffs = lazyPage(() => import("./HandoffGroup").then((m) => m.PlanHandoffs));
 const LoadedTodayCard = lazyPage(() => import("./TodayCard").then((m) => m.TodayCardView));
@@ -614,7 +615,8 @@ const EMPTY_CARDS: TaskCardMetadata[] = [];
 const NO_ASKS: Interaction[] = [];
 const NO_DECISIONS: readonly DecisionCard[] = [];
 const LazyDecisionDock = lazyPage(() => import("./DecisionPager").then((module) => module.DecisionDock));
-const LazyAssistantTray = lazyPage(() => import("./AssistantTrayContents").then((module) => module.AssistantTrayContents));
+const LazyAssistantTray: RootOverlay<"core/shell.assistant-tray"> =
+  lazyPage(() => import("./AssistantTrayContents").then((module) => module.AssistantTrayContents));
 
 export const AssistantActionBar = memo(function AssistantActionBar({ conversation, ownAsks = NO_ASKS, turnAsks = NO_ASKS,
   taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump, replying, onDecisionCardShownChange }: {

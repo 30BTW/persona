@@ -99,6 +99,49 @@ class WebHostTests(unittest.TestCase):
         new, kept = guard.page_entries(after, self.parse, owners, catalog)
         return guard.violations(old, new) or filters - kept
 
+    def test_root_overlays_count_passive_siblings_and_keep_open_conditions(self):
+        path = "web/src/App.tsx"
+        shell = "function Shell() { return <div>%s</div> }"
+        panel = "<SidePanelHost />"
+        registered = {path: shell % panel}
+        self.assertFalse(self.page_diff({path: shell % ""}, registered))
+        for sibling in ("<Unlisted />", "{open && <Unlisted />}", panel, '<aside role="dialog" />',
+                        "{createPortal(<Extra />, document.body)}", "{React.createElement(Extra)}"):
+            with self.subTest(sibling=sibling):
+                self.assertIn("root-overlays", str(self.page_diff(registered, {path: shell % (panel + sibling)})))
+        gated = {path: shell % "{open && <Palette />}"}
+        self.assertTrue(self.page_diff(gated, {path: shell % "<Palette />"}))
+        self.assertFalse(self.page_diff(gated, {path: shell % '{open && <Palette title="Search" className="wide" />}'}))
+
+    def test_root_loaders_and_live_strip_cannot_be_lost(self):
+        for path, old, new in (
+            ("App.tsx", 'narrow && <ShellLive place="top" />', "false"),
+            ("App.tsx", "{ idle: true }", "{ idle: false }"),
+            ("views/side-panel-chunks.ts", 'import("./SidePanel")', 'import("./OtherPanel")'),
+            ("views/UsageBars.tsx", "lazyDialog<", "eagerDialog<"),
+            ("views/assistant/Tasks.tsx", "activeTray && (", "true && ("),
+        ):
+            path = "web/src/" + path
+            source = (ROOT / path).read_text(encoding="utf-8")
+            with self.subTest(path=path, old=old):
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new)}))
+
+    def test_page_cannot_register_or_borrow_a_global_mount(self):
+        page = "web/src/pages/mail/Report.tsx"
+        for code in (
+            'import type { RootOverlay } from "../../views/shell/root-overlays";',
+            'export * from "/src/views/./shell/root-overlays.ts";',
+            'const load = () => import("../../views/shell/root-overlays");',
+            'import { registerContextCommands as add } from "../../lib/palette"; add(commands);',
+            'import { IncomingCallHost as Call } from "../../views/assistant/IncomingCallHost"; const view = <Call />;',
+            'const entry = { role: "root-overlay", region: "core/shell.side-panel" };',
+            'ReactDOM.createPortal(<Reminder />, document.body)',
+            'createRoot(document.body).render(<Reminder />)',
+        ):
+            with self.subTest(code=code):
+                self.assertIn("root-overlays", str(self.page_diff({}, {page: code})))
+        self.assertFalse(self.page_diff({}, {page: 'const local = <Dialog title="Mail" />; openPalette("jump");'}))
+
     def test_composer_requires_the_live_projection_and_preserves_control_paths(self):
         for file, old, new in (
             ("composer-layout/resolve.ts", "shellPlacements(snapshot, factor)", "[]"),
@@ -272,7 +315,12 @@ class WebHostTests(unittest.TestCase):
                 # Message renderers can compose content without owning an action. Require a real JSX mount.
                 mounts = {e["owner"] for e in self.parse(path, source)["entries"] if e["kind"] == "mount"}
                 for name in set.union(*roles.values()):
-                    if name in catalog.essential_controls.get(path, {}):
+                    root = catalog.root_hosts.get(path, {})
+                    if name in root.get("builders", ()):
+                        self.assertTrue(any(value.startswith(name + ":root ") for _, value in filters), name)
+                    elif name in root.get("bindings", ()):
+                        self.assertTrue(any(e.identity == name and "root-overlays" in e.surface for e in entries), name)
+                    elif name in catalog.essential_controls.get(path, {}):
                         self.assertTrue(any(value.startswith(name + ":essential ") for _, value in filters), name)
                     elif name in catalog.composer_hosts.get(path, ()) and len(catalog.locations[path, name]) == 1:
                         self.assertTrue(catalog.location(path, name) in surfaces or name in mounts or

@@ -963,6 +963,40 @@ class CoreUIGovernanceTests(CommandCase):
         self.write(web.LOCK, (ROOT / web.LOCK).read_text(encoding="utf-8"))
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_global_entries_stay_in_the_shell_even_for_exempt_pages(self):
+        app = "web/src/App.tsx"
+        host = "web/src/views/assistant/IncomingCallHost.tsx"
+        page = "web/src/pages/mail/Report.tsx"
+        exempt = "web/src/views/reports/Detail.tsx"
+
+        def seed():
+            self.write(app, 'function Shell() { return <div className="old" /> }')
+            self.write(host, 'function IncomingCallHost() { return <section>Waiting</section> }')
+            self.write(exempt, 'const body = <p>Detail</p>')
+            self.write(pages.PATH, json.dumps({"pages": [{"client": "web", "path": exempt, "rationale": "Report details"}]}))
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.write(app, 'function Shell() { return <div className="new"><SidePanelHost /></div> }')
+        self.edit(host, "Waiting", "Incoming call")
+        self.write(exempt, 'const body = <button onClick={sort}>Sort</button>')
+        self.commit("Keep local controls and add a registered panel")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+
+        self.edit(app, "<SidePanelHost />", "<SidePanelHost /><BareWidget />")
+        self.edit(host, "Incoming call", "Incoming call{ready && <Unregistered />}")
+        self.write(page, 'export * from "../../views/shell/root-overlays";')
+        self.write(exempt, 'registerContextCommands(commands); createPortal(<Inbox />, document.body);')
+        self.commit("Bypass the root in the shell, a global host and both kinds of pages")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        for path in (app, host, page, exempt):
+            self.assertTrue(any(line.startswith(path + ":") and "root-overlays" in line for line in error.splitlines()), error)
+        for name in ("BareWidget", "Unregistered", "registerContextCommands", "createPortal", "root overlay registry"):
+            self.assertIn(name, error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_composer_hosts_reject_unplaced_tools_and_lost_essential_paths(self):
         chat = "web/src/views/chat/"
         edits = {

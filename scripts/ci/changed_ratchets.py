@@ -523,6 +523,9 @@ def ui_governance_failures(change):
             scripts = {p for p in targets if p.endswith(discovery.SCRIPTS) and not slots.native_source(p) and
                        p not in (registry.COMPAT, registry.SETTINGS) and
                        (p in covered or web_host_guard.signals(p, before.get(p)) or web_host_guard.signals(p, changed.get(p)))}
+            # A page exemption covers its body only. Global mounts still belong to the shell.
+            if i == len(catalogs) - 1:
+                scripts.update(p for p in exempt & web if p in clients)
             exact = catalog.web and web_host_guard.relevant(before, changed, catalog.web)
             if scripts or exact:
                 failures.extend(web_host_guard.check(change, catalog.web or {}, scripts, owners, catalog,

@@ -100,6 +100,9 @@ function verdict(place, target) {
 // Keep this boundary at the host level so ordinary view helpers and message body renderers remain reusable.
 const HOSTS = new Set([
   "main", "App", "views/MacChrome", "views/side-panel-chunks",
+  "views/assistant/AssistantTrayContents", "views/assistant/IncomingCallHost",
+  "views/NewWorktreeHost", "views/CloseAgentLauncher", "views/CloseSpaceHost", "views/chat/ForwardHost",
+  "views/NodePrompt", "text-lookup/host", "views/ShortcutHelp", "views/SidebarPeek",
   "views/Sidebar", "views/SidebarDerived", "views/SidebarRail", "views/SidebarRows",
   "views/ConversationRowDecorations", "views/assistant/AllChatsPopover",
   "views/PersonaAssistant", "views/PhoneTabBar", "views/SplitStage", "views/SidePanel", "views/Palette",
@@ -149,6 +152,11 @@ function shellVerdict(file, abs, partial, audit) {
     return "The public shell contracts may only depend on placement readers and other contracts.";
   }
   const page = pageBodies.has("web/src/" + from);
+  if (!page && from === "views/assistant/Tasks.tsx" && target === "views/assistant/AssistantTrayContents") return null;
+  if (target === "views/shell/root-overlays") {
+    if (!page && ["App.tsx", "views/side-panel-chunks.ts", "views/UsageBars.tsx", "views/assistant/Tasks.tsx"].includes(from)) return null;
+    return "Only the root overlay hosts may use the registry. Use core/ui-contracts for placement reads.";
+  }
   if (!page) {
     if (from.startsWith("core/") || shellHost(stem(from))) return null;
     // The existing conversation and sidebar implementations are split across sibling files.
@@ -176,6 +184,8 @@ const boundary = {
   create(context) {
     const file = context.filename ?? context.getFilename();
     const place = placeOf(file);
+    const from = srcPath(file);
+    const standalone = !TEST.test(file) && (under(from, "pages") || pageBodies.has("web/src/" + from));
     const check = (node, source) => {
       if (!source) return;
       let spec = "", partial = false;
@@ -192,6 +202,17 @@ const boundary = {
       if (!spec.startsWith(".") && !spec.startsWith("/src/")) return;
       const abs = spec.startsWith("/") ? resolve(SRC, "..", spec.slice(1)) : resolve(dirname(file), spec);
       const incomplete = partial && !spec.endsWith("/") && !spec.endsWith(".");
+      const entry = stem(srcPath(abs));
+      if (standalone && ["views/NewAgent", "views/UsagePopover"].includes(entry)) {
+        context.report({ node: source, message: "Use the shell opener instead of mounting a global overlay." });
+        return;
+      }
+      if (!TEST.test(file) && (entry === "lib/palette" || entry === "lib/panel") &&
+          node.specifiers?.some(s => ["registerContextCommands", "registerSidePanelPreloader", "useSidePanelHost"].includes((s.imported ?? s.local)?.name)) &&
+          !["App.tsx", "lib/node-palette.ts"].includes(from)) {
+        context.report({ node: source, message: "Global registrations belong to the shell." });
+        return;
+      }
       const message = verdict(place, landing(abs, partial, incomplete)) ??
         shellVerdict(file, abs, partial, context.options[0] === "audit");
       if (message) context.report({ node: source, message });
@@ -203,7 +224,15 @@ const boundary = {
       TSImportType: (n) => check(n, n.source ?? n.argument?.literal),
       ImportExpression: (n) => check(n, n.source),
       TSExternalModuleReference: (n) => check(n, n.expression),
-      CallExpression: (n) => { if (n.callee.name === "require") check(n, n.arguments[0]); },
+      CallExpression(n) {
+        if (n.callee.name === "require") check(n, n.arguments[0]);
+        if (!standalone) return;
+        const name = n.callee.name ?? n.callee.property?.name;
+        if (["registerContextCommands", "registerSidePanelPreloader", "useSidePanelHost", "createRoot", "hydrateRoot"].includes(name) ||
+            name === "createPortal" && n.arguments[1]?.object?.name === "document") {
+          context.report({ node: n, message: "Standalone pages cannot register global entries or mount another root." });
+        }
+      },
     };
   },
 };

@@ -100,6 +100,33 @@
     },
     {
       "client": "web",
+      "surface": "root-overlays",
+      "adapter": "react",
+      "binding": {
+        "web/src/main.tsx": {"containers": ["root"]},
+        "web/src/App.tsx": {
+          "containers": ["App", "Shell", "SidePanelHost", "PhoneToasts", "ShortcutHelp"],
+          "builders": ["SidebarPeek", "SplitStage", "Palette", "ToastLift", "NewAgent", "ShortcutHelpDialog"],
+          "bindings": ["Toasts", "SidebarRowHoverHost", "SidePanelHost", "IncomingCallHost", "ShortcutHelp", "NewWorktreeHost", "CloseAgentLauncher", "CloseSpaceHost", "ForwardHost", "WorktreeActionsHost", "TextLookupHost", "NodePrompt", "ShellLive", "SingleChatSplitDropDock"]
+        },
+        "web/src/views/shell/root-overlays.ts": {"builders": ["Views", "Globals"]},
+        "web/src/core/ShellSlots.tsx": {"containers": ["ShellLive"]},
+        "web/src/views/side-panel-chunks.ts": {"builders": ["SidePanel"]},
+        "web/src/views/UsageBars.tsx": {"containers": ["UsageBars"], "builders": ["UsagePopover"]},
+        "web/src/views/assistant/Tasks.tsx": {"containers": ["AssistantActionBar"], "builders": ["LazyAssistantTray"]},
+        "web/src/views/assistant/IncomingCallHost.tsx": {"containers": ["IncomingCallHost"]},
+        "web/src/views/SidebarRowHover.tsx": {"containers": ["SidebarRowHoverHost"]},
+        "web/src/views/NewWorktreeHost.tsx": {"containers": ["NewWorktreeHost"]},
+        "web/src/views/CloseAgentLauncher.tsx": {"containers": ["CloseAgentLauncher"]},
+        "web/src/views/CloseSpaceHost.tsx": {"containers": ["CloseSpaceHost"]},
+        "web/src/views/chat/ForwardHost.tsx": {"containers": ["ForwardHost"]},
+        "web/src/views/WorktreeActions.tsx": {"containers": ["WorktreeActionsHost"]},
+        "web/src/text-lookup/host.tsx": {"containers": ["TextLookupHost"]},
+        "web/src/views/NodePrompt.tsx": {"containers": ["NodePrompt"]}
+      }
+    },
+    {
+      "client": "web",
       "surface": "navigation",
       "adapter": "react",
       "binding": {

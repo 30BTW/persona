@@ -129,6 +129,28 @@ describe("the Web shell boundary", () => {
     }
   });
 
+  it("reserves global mounts and registration for the shell, including from standalone pages", async () => {
+    for (const file of ["src/pages/mail/Body.tsx", "src/views/inbox/Report.tsx", "src/views/settings/Example.tsx"]) {
+      for (const code of [
+        'import type { RootOverlay } from "../../views/shell/root-overlays";',
+        'export * from "/src/views/shell/./root-overlays.ts";',
+        'import("../../views/shell/root-overlays");',
+        'import "../../views/assistant/AssistantTrayContents";',
+        'import "../../views/assistant/IncomingCallHost";',
+        'import { registerContextCommands as add } from "../../lib/palette";',
+        'import { useSidePanelHost } from "../../lib/panel";',
+      ]) expect(await problems(file, code), code).toBe(1);
+      expect(await problems(file, 'import { openPanel } from "../../lib/panel"; import { openPalette } from "../../lib/palette";')).toBe(0);
+    }
+    for (const code of [
+      'import { UsagePopover } from "../../views/UsagePopover";',
+      'import * as palette from "../../lib/palette"; palette.registerContextCommands(commands);',
+      'createPortal(<Widget />, document.body);',
+      'createRoot(container).render(<Widget />);',
+    ]) expect(await problems("src/pages/mail/Body.tsx", code), code).toBe(1);
+    expect(await problems("src/views/UsageBars.tsx", 'import type { RootOverlayProps } from "./shell/root-overlays";')).toBe(0);
+  });
+
   it("keeps stream assembly, actions and placement decisions out of message content", async () => {
     for (const file of ["ui/MessageBody.tsx", "ui/Markdown.tsx", "ui/MarkdownOnDemand.tsx", "ui/markdown-text.tsx",
       "ui/stream/Chunk.tsx", "ui/PathTextOnDemand.tsx", "lib/assistant-card-text.ts", "views/chat/message-body/Detail.tsx"]) {

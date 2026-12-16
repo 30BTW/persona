@@ -138,7 +138,7 @@ def host_config(config, catalog):
     return {**config, "rowHosts": catalog.row_hosts, "bannerHosts": catalog.banner_hosts,
             "messageHosts": catalog.message_hosts, "actionHosts": catalog.action_hosts,
             "displayHosts": catalog.display_hosts, "composerHosts": catalog.composer_hosts,
-            "essentialControls": catalog.essential_controls}
+            "essentialControls": catalog.essential_controls, "rootHosts": catalog.root_hosts}
 
 
 @contextmanager
@@ -348,7 +348,8 @@ def snapshot(read, parse, touched=(), config=None, optional=False, *, locate=can
 # Avoid starting Node for copy, model-only files and plain layout changes. The
 # parser decides whether a signal is real and compares both complete blobs.
 JSX = re.compile(rb"<(?:[A-Z]|button\b|option\b|a\b|input\b)")
-SIGNAL = re.compile(rb"on(?:Click|Select|Press)|\b(?:click|role|action|run|command)\s*[:(]|"
+SIGNAL = re.compile(rb"root-overlay|register(?:ContextCommands|SidePanel|Global|Root|Shell)|"
+                    rb"createPortal|createRoot|hydrateRoot|useSidePanelHost|on(?:Click|Select|Press)|\b(?:click|role|action|run|command)\s*[:(]|"
                     rb"contextMenus|addEventListener|createElement|\.concat\(|\.visibility\s*[!=]=|"
                     rb"\b(?:clients|hosts|surfaces|positions|formFactors|platforms)\s*:\s*\[|"
                     rb"\.\.\.(?:ordered|sorted)|\.(?:push|unshift)\(|"
@@ -406,13 +407,15 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
     # across a file boundary cannot pay for a second mount or a different target.
     mounts = {}
     for path, module in summaries.items():
+        if path in owners.pages:
+            continue
         for item in module["entries"]:
             local = item["local"]
             if local in module["imports"]:
                 specifier, _ = module["imports"][local]
                 paths = locate(path, specifier)
                 child = next((p for p in paths if p in summaries), None)
-                if child and child != path and not owners.internal(child):
+                if child and child != path and child not in owners.pages and not owners.internal(child):
                     mounts.setdefault(child, []).append((path, item))
 
     extracted = {child: refs[0] for child, refs in mounts.items()
@@ -420,6 +423,14 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
     frames = {child: ref for child, ref in extracted.items()
               if child in catalog.banner_hosts and ref[1].get("banner")}
     for path, module in summaries.items():
+        for mount in module["overlays"]:
+            condition = mount["condition"]
+            surface = catalog.location(path, mount["owner"]) or "root-overlays in " + path
+            registered = mount["owner"] == "Shell" and mount["name"] in catalog.root_hosts[path].get("bindings", ())
+            entries.append(Entry(surface, mount["name"], bool(condition), path, mount["line"], registered=registered,
+                                 target=mount["source"], condition=condition))
+        if path in owners.pages:
+            continue
         existing = Counter()
         previews = set()
         if previous and path in previous:
@@ -578,6 +589,8 @@ def check(change, config, discover=(), owners=None, catalog=None, *, exact=True,
     prior_locate, locate = resolver(False), resolver(True)
     if catalog:
         config = host_config(config, catalog)
+        if owners:
+            config["pageBodies"] = sorted(owners.pages)
     with locked_parser(change, config) as parse:
         failures = []
         if exact:
