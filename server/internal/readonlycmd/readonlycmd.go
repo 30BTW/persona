@@ -2015,17 +2015,25 @@ func (policy scope) safeReadonlyDf(args []string, cwd string) bool {
 func (policy scope) safeReadonlyRealpathReadlink(cmd string, args []string, cwd string) bool {
 	shortFlags := "femnqsvz"
 	if cmd == "realpath" {
-		shortFlags = "emqszLP"
+		// Omit -L/--logical because it resolves ".." before expanding symlinks,
+		// which diverges from policy.readPath's physical-path validation.
+		shortFlags = "emqszP"
 	}
 	afterEnd := false
 	found := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !afterEnd && a == "--" {
+			if found {
+				return false
+			}
 			afterEnd = true
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(a, "--") {
+			if found {
+				return false
+			}
 			key, val, inline := strings.Cut(a, "=")
 			switch key {
 			case "--canonicalize-existing", "--canonicalize-missing", "--quiet", "--zero":
@@ -2036,7 +2044,7 @@ func (policy scope) safeReadonlyRealpathReadlink(cmd string, args []string, cwd 
 				if cmd != "readlink" || inline {
 					return false
 				}
-			case "--strip", "--no-symlinks", "--logical", "--physical":
+			case "--strip", "--no-symlinks", "--physical":
 				if cmd != "realpath" || inline {
 					return false
 				}
@@ -2060,6 +2068,9 @@ func (policy scope) safeReadonlyRealpathReadlink(cmd string, args []string, cwd 
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(a, "-") && len(a) > 1 {
+			if found {
+				return false
+			}
 			for j := 1; j < len(a); j++ {
 				if strings.IndexByte(shortFlags, a[j]) < 0 {
 					return false
