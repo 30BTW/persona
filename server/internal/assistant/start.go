@@ -641,8 +641,8 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 		}
 	} else {
 		err = startops.Dispatch(ctx, params, implicit, send)
-		if err == nil && res.SessionID == "" {
-			err = io.ErrUnexpectedEOF
+		if err == nil && res.SessionID == "" && p.GuestTools == nil {
+			err = errors.New("assistant.send returned no session_id")
 		}
 	}
 	s.tonecards().Started(toneStart, res.SessionID) // "" when it failed
