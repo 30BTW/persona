@@ -934,7 +934,7 @@ var rgLongBool = map[string]bool{
 }
 
 // rgArgUnconsumed reports whether args[i] cannot have been consumed as the value of args[i-1].
-func rgArgUnconsumed(args []string, i int, shortBool string) bool {
+func rgArgUnconsumed(args []string, i int, shortBool, shortValue string) bool {
 	if i == 0 {
 		return true
 	}
@@ -945,15 +945,28 @@ func rgArgUnconsumed(args []string, i int, shortBool string) bool {
 	if strings.HasPrefix(prev, "--") {
 		return strings.Contains(prev, "=") || rgLongBool[prev]
 	}
-	return len(prev) > 1 && allShortFlagsIn(prev, shortBool)
+	if len(prev) <= 1 {
+		return false
+	}
+	for j := 1; j < len(prev); j++ {
+		if strings.IndexByte(shortBool, prev[j]) >= 0 {
+			continue
+		}
+		if strings.IndexByte(shortValue, prev[j]) >= 0 {
+			return j+1 < len(prev)
+		}
+		return false
+	}
+	return true
 }
 
 func readOnlyGrepArgs(args []string) bool {
 	const rgShortBool = "nNHIisSFvwxcloqUPua0bp.Lhz"
+	const rgShortValue = "ABCdeEfgjmMrtT"
 	prevConsumed := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		canParse := prevConsumed || rgArgUnconsumed(args, i, rgShortBool)
+		canParse := prevConsumed || rgArgUnconsumed(args, i, rgShortBool, rgShortValue)
 		prevConsumed = false
 		if arg == "--" && canParse {
 			return true

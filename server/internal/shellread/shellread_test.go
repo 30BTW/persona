@@ -436,3 +436,42 @@ func TestCommandReadOnlyFileQueriesAndFd(t *testing.T) {
 		t.Error("YqQuery with file operand = true, want stdin-only false")
 	}
 }
+
+func TestAttachedShortOptionValuesAndSedQuitStatus(t *testing.T) {
+	for _, line := range []string{
+		"rg -g'*.go' -ne --pre notes.txt",
+		"rg -ng'*.go' -- --pre notes.txt",
+		"rg -tgo -e --pre notes.txt",
+		"rg -A2 -- --pre notes.txt",
+		"rg -e--pre -- --pre=cat notes.txt",
+		"sort -t: -- --output",
+		"tree -L2 -- --output",
+		"file -F: -- --compile",
+		"sed -n '1Q2' README.md",
+		"sed -n '1Q 2' README.md",
+		"sed -n '1q2' README.md",
+		"sed -n '1q 2;p' README.md",
+		"cat README.md | sed -n '1Q2'",
+	} {
+		if !Command(line) {
+			t.Errorf("Command(%q) = false, want read-only", line)
+		}
+	}
+
+	for _, line := range []string{
+		"rg -ng -ne --pre=cat pattern notes.txt",
+		"rg -g -ne --pre=cat pattern notes.txt",
+		"rg -g -- --pre=cat pattern notes.txt",
+		"rg -Z -e --pre=cat notes.txt",
+		"sort -t -- --output=x file.txt",
+		"tree -L -- --output=x .",
+		"file -F -- --compile a.txt",
+		"sed -n '1q2w out.txt' README.md",
+		"sed -n '1Q -1' README.md",
+		"cat README.md | sed -n '1q2w out.txt'",
+	} {
+		if Command(line) {
+			t.Errorf("Command(%q) = true, want refused", line)
+		}
+	}
+}
