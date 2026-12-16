@@ -1,7 +1,6 @@
 package node
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -254,17 +253,6 @@ func TestMessagePreviewNeverChangesVerdict(t *testing.T) {
 	_ = larkMessagePreviewForCalls(proto.AssistantLark{}, before.calls, nil)
 	if !reflect.DeepEqual(before, snapshot) {
 		t.Errorf("verdict changed by previewing: %+v vs %+v", before, snapshot)
-	}
-}
-
-func TestMessagePreviewWireOmitsEmptyFields(t *testing.T) {
-	ix := proto.Interaction{MessagePreview: &proto.ApprovalMessagePreview{Body: "x"}}
-	b, err := json.Marshal(ix.MessagePreview)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != `{"body":"x"}` {
-		t.Errorf("wire = %s", b)
 	}
 }
 

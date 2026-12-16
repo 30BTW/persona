@@ -100,6 +100,7 @@ go server/cmd/volc volc
 go server/cmd/web-publishing web-publishing
 go server/cmd/weekly-review weekly-review
 go server/internal/acceptloop core
+go server/internal/actionbatch core
 go server/internal/agentexec core
 go server/internal/agentprompt core
 go server/internal/agentref core
@@ -121,6 +122,7 @@ go server/internal/assistant/a2adirectory core
 go server/internal/assistant/a2ahop core
 go server/internal/assistant/acceptgap core
 go server/internal/assistant/acceptlanding core
+go server/internal/assistant/actionbatchhost core
 go server/internal/assistant/activityread core
 go server/internal/assistant/admissionapi core
 go server/internal/assistant/acceptexpiry core
@@ -733,6 +735,7 @@ go server/internal/netaddr core
 go server/internal/netproxy core
 go server/internal/netshape core
 go server/internal/node core
+go server/internal/node/actionbatchgate core
 go server/internal/node/agycompactiontest core
 go server/internal/node/agyfilelinks core
 go server/internal/node/agyfulltext core

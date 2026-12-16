@@ -78,7 +78,9 @@ type LarkSent struct {
 
 // LarkLetThrough is how the gate let a write through.
 type LarkLetThrough struct {
-	Kind string `json:"kind"`
+	// BatchItem is the one-based position on the owner's exact approval card.
+	BatchItem int    `json:"batch_item,omitempty"`
+	Kind      string `json:"kind"`
 	// Rule is the rule that allowed it (LarkThroughRule).
 	Rule *LarkRule `json:"rule,omitempty"`
 	// InteractionID is the card the user was asked on and AnsweredBy who answered it (LarkThroughCard): AnsweredBy

@@ -404,6 +404,14 @@ When a hub is a **member** of a linked-hub group ([mesh.md](../server/mesh.md)),
 
 The authenticated WS `hello.features` lists server capabilities. Trusted `/health` returns the shared capabilities from `features()` (`server/internal/hub/extensions_link.go`): `proto.Features` (`server/internal/proto/proto.go`), then the flags the hub adds from its own state, then those the manager reports for the extensions. A full app socket also receives `device_prefs_v1` in its authenticated hello (see "Live device preferences").
 
+`external_action_batch_v1` lets the Assistant offer one owner review for up to eight exact personal Lark text sends or replies.
+The selected computer must independently announce this capability. The manager asks it to inspect the exact requests,
+waits for the owner's one-time app decision, and delivers the same list over that authenticated connection.
+The node checks delivery with the manager before arming an item and consumes it at the HTTP proxy, even if the upstream
+subsequently fails. Each successful send reports the original interaction and a one-based `batch_item` in its audit record.
+The ten-minute window starts at proposal time. Restart, connection loss or a policy change invalidates the in-memory
+approval. Older nodes keep their ordinary per-command confirmations. No approval credential goes to the model.
+
 - `ws_snapshot_pages_v1`: clients request this feature in the WebSocket upgrade URL. The hub caps each outgoing text frame at 4 MiB of UTF-8 and directs clients to HTTP pages for oversized item and session snapshots.
 
 - Message receipt transport (`proto.Features`): `message_send_state` (hub-received message feedback, "Message feedback (#5258)") and `todo_send_state` (the same for a to-do's message or answer sent with an op id, #10465, its "To-do writes"). Their feature strings are informational; the dedicated current-socket hello versions establish receipt authority.

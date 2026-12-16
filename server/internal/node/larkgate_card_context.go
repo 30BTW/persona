@@ -92,12 +92,12 @@ var larkContextFromGate = func(ctx context.Context, n *Node, cfg proto.Assistant
 		if action, ok := matchLark(g.Rules, call); !ok || action != "allow" {
 			return nil, false
 		}
-		return gateContextRead(ctx, n, g, resource, id)
+		return gateContextRead(ctx, n, g, resource, id, c.Account)
 	}
 	return resolveGateCardContext(kind, chatID, messageID, read)
 }
 
-func gateContextRead(ctx context.Context, n *Node, g proto.CommandGate, resource, id string) ([]byte, bool) {
+func gateContextRead(ctx context.Context, n *Node, g proto.CommandGate, resource, id, account string) ([]byte, bool) {
 	prefix := execpolicy.GatePathPrefix(g.PathPrefix)
 	escapedSeg := "/" + resource + "/" + url.PathEscape(id)
 	if g.Relay {
@@ -143,6 +143,9 @@ func gateContextRead(ctx context.Context, n *Node, g proto.CommandGate, resource
 	up.Path = basePath + "/" + resource + "/" + id
 	up.RawPath = escapedBase + escapedSeg
 	up.RawQuery = ""
+	if account != "" {
+		up.RawQuery = url.Values{"ol_account": {account}}.Encode()
+	}
 	up.Fragment = ""
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, up.String(), nil)
