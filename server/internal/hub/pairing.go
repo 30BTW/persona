@@ -41,8 +41,8 @@ type pairCode struct {
 	FP        string    `json:"fp"`
 	TLSPort   int       `json:"tls_port"`
 	Alt       []string  `json:"alt"`
-	// Via: public HTTPS endpoints of online mesh members that forward pairing and app traffic to the center.
-	// Omitted when empty (single hub, no qualifying members, or computer pairing).
+	// Via: public HTTPS endpoints of online mesh members that forward pairing and app traffic to the center, or carry a
+	// computer's Persona Link to it (its tunnel address in alt). Omitted when empty (single hub, no qualifying members).
 	Via []string `json:"via,omitempty"`
 	// ViaFP: per-member SPKI SHA-256 pins aligned 1:1 with Via for direct-TLS member endpoints;
 	// empty string slots mark public-CA reverse-proxied member hostnames. Omitted when no Via carries a pin.
@@ -321,8 +321,12 @@ func (h *Hub) newPairCodeAt(ctx context.Context, machine, primary string) (*pair
 		p.Alt = append(p.Alt, h.pairCandidates()...)
 	}
 	if machine != "" && p.FP != "" && h.hasMeshMembers() {
-		if tunnelURL := h.linkTunnelURL(); tunnelURL != "" && tunnelURL != p.URL && !slices.Contains(p.Alt, tunnelURL) {
-			p.Alt = append(p.Alt, tunnelURL)
+		if tunnelURL := h.linkTunnelURL(); tunnelURL != "" {
+			if tunnelURL != p.URL && !slices.Contains(p.Alt, tunnelURL) {
+				p.Alt = append(p.Alt, tunnelURL)
+			}
+			// The same online public members as an app's code: persona-link tunnels to tunnelURL through them.
+			p.Via, p.ViaFP = h.pairViaCandidates()
 		}
 	}
 	if err := h.store.CreatePairToken(ctx, hashToken(p.Token), p.ExpiresAt, p.Machine); err != nil {

@@ -825,17 +825,15 @@ func TestNewPairCodeViaSelectionAndCaps(t *testing.T) {
 		if err := json.Unmarshal(raw, &decoded); err != nil || !slices.Equal(decoded.Via, wantVia) || !slices.Equal(decoded.ViaFP, wantViaFP) {
 			t.Fatalf("JSON via=%v via_fp=%v (%v)", decoded.Via, decoded.ViaFP, err)
 		}
-		// Computer pairing codes never include via or via_fp, even when online public members exist.
+		// A computer's code names the same entry hubs, for its Persona Link to tunnel to the center's tunnel address.
 		linkCode, err := h.newPairCode(context.Background(), "laptop")
-		if err != nil || linkCode.Via != nil || linkCode.ViaFP != nil {
-			t.Fatalf("computer pair code err=%v via=%v via_fp=%v", err, linkCode.Via, linkCode.ViaFP)
+		if err != nil || !slices.Equal(linkCode.Via, wantVia) || !slices.Equal(linkCode.ViaFP, wantViaFP) ||
+			!slices.Contains(linkCode.Alt, "https://"+centerID+".persona.invalid:19443") {
+			t.Fatalf("computer pair code err=%v via=%v via_fp=%v alt=%v", err, linkCode.Via, linkCode.ViaFP, linkCode.Alt)
 		}
 		lu, err := url.Parse(linkCode.PairURL)
-		if err != nil || lu.Host != "link" || lu.Query().Has("via") || lu.Query().Has("via_fp") {
-			t.Fatalf("computer pair URL leaked via/via_fp: %s (%v)", linkCode.PairURL, err)
-		}
-		if linkJSON, _ := json.Marshal(linkCode); bytes.Contains(linkJSON, []byte(`"via"`)) || bytes.Contains(linkJSON, []byte(`"via_fp"`)) {
-			t.Fatalf("computer pair JSON leaked via/via_fp: %s", linkJSON)
+		if err != nil || lu.Host != "link" || !slices.Equal(lu.Query()["via"], wantVia) || !slices.Equal(lu.Query()["via_fp"], wantViaFP) {
+			t.Fatalf("computer pair URL: %s (%v)", linkCode.PairURL, err)
 		}
 	})
 
