@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -146,6 +147,20 @@ func TestBusSnapshotWaitsForTheConnection(t *testing.T) {
 	write(`{"assistant":{"launcher":"first","notes":"masked"}}`)
 	update()
 	check("masked notes", false)
+	write(`{"assistant":{"launcher":"first","memory_dreaming":true}}`)
+	update()
+	check("memory", true)
+	write(`{"assistant":{"launcher":"first","memory_dreaming":true,"supervision_batch_minutes":30}}`)
+	update()
+	check("pin", true)
+	update()
+	check("repeat pin", false)
+	write(`{"assistant":{"launcher":"first","memory_dreaming":true}}`)
+	update()
+	check("unpin", true)
+	write(`{"assistant":{"launcher":"first"}}`)
+	update()
+	check("memory fallback", true)
 	write(`{"assistant":{"launcher":"next"}}`)
 	update()
 	receive("a", "next")
@@ -177,6 +192,41 @@ func TestBusSnapshotWaitsForTheConnection(t *testing.T) {
 	if raw, ok := st.Raw(settings.ProfileKey); !ok || string(raw) != saved || st.Puts() != puts {
 		t.Fatalf("source changes wrote storage: %s, puts %d -> %d", raw, puts, st.Puts())
 	}
+}
+
+func TestOwnConfigIgnoresLegacyWorkMachines(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "manager.json")
+	h := assistantwire.Hello{Assistant: assistantwire.Placement{MachineID: "personal", Machines: []string{"personal", "work"}, WorkMachines: []string{"work"}}}
+	raw, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := assistant.BusOptions{ConfigFile: file, Logf: t.Logf}
+	b := assistant.NewBusHub(opts)
+	check := func(b *assistant.BusHub, machine string) {
+		t.Helper()
+		_, hello := b.Client().OnConnecting()
+		if err := hello(raw); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := b.Hello(t.Context()); err != nil || got.Assistant.MachineID != machine || len(got.Assistant.WorkMachines) != 0 {
+			t.Fatalf("hello placement: %+v, %v", got.Assistant, err)
+		}
+	}
+	for _, machine := range []string{"personal", "work"} {
+		if err := os.WriteFile(file, []byte(`{"assistant":{"machine":"`+machine+`"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		check(b, machine)
+	}
+	c, err := ownconfig.Read(file, 1440)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Over(h); got.Assistant.MachineID != "work" || len(got.Assistant.WorkMachines) != 0 {
+		t.Fatalf("legacy work override: %+v", got.Assistant)
+	}
+	check(assistant.NewBusHub(opts), "work")
 }
 
 type sourceModule struct{}

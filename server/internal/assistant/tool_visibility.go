@@ -229,31 +229,28 @@ func (s *Service) saveToolVisibility(ctx context.Context, policy *assistantwire.
 
 // Read the independent policy under its writer lock. A reconnect always
 // fences discovery. An update with the same policy needs no node fanout.
-func (s *Service) refreshToolVisibility(ctx context.Context, reconnect bool, apply func()) {
+func (s *Service) refreshToolVisibility(ctx context.Context, reconnect, placementChanged bool, apply func()) {
 	book := &s.toolVisibility
 	book.change.Lock()
 	defer book.change.Unlock()
 	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	fresh, err := s.readToolVisibility(readCtx)
 	cancel()
-	if err != nil {
-		s.logf("mcp visibility: refresh: %v", err)
-	}
 	refresh := reconnect || err == nil && !reflect.DeepEqual(book.current.Load(), fresh)
 	if refresh {
 		before := book.current.Swap(transitioningToolVisibility)
-		if invalidateErr := s.invalidateNodeToolVisibility(ctx); invalidateErr != nil {
-			s.logf("mcp visibility: refresh: %v", invalidateErr)
-			fresh = before
-		} else if err != nil {
+		if err = errors.Join(err, s.invalidateNodeToolVisibility(ctx)); err != nil {
 			fresh = before
 		}
+	}
+	if err != nil {
+		s.logf("mcp visibility: refresh: %v", err)
 	}
 	apply()
 	if refresh {
 		book.current.Store(fresh)
 	}
-	if s.updateToolLanguage(ctx) || refresh {
+	if s.updateToolLanguage(ctx) || refresh || placementChanged {
 		s.mcpChanges.Notify()
 	}
 }

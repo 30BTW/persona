@@ -148,7 +148,7 @@ func (b *ProfileCache[P]) RefreshSources(ctx context.Context, oldInputs, newInpu
 	saved := project(*current)
 	changes := Compare(oldInputs, newInputs, saved)
 	if previous != nil && previous != current {
-		changes = changes.withPriorSave(oldInputs, newInputs, project(*previous), saved)
+		changes = changes.withProfiles(oldInputs, newInputs, project(*previous), saved)
 	}
 	return changes
 }

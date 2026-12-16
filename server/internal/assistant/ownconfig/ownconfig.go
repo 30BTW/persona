@@ -66,7 +66,7 @@ type Config struct {
 		Notes                         *string                     `json:"notes"`
 		Machine                       *string                     `json:"machine"`
 		Launcher                      *string                     `json:"launcher"`
-		MemoryDreaming                bool                        `json:"memory_dreaming"`
+		MemoryDreaming                *bool                       `json:"memory_dreaming"`
 		OutboundVoiceGate             proto.OutboundVoiceGateMode `json:"outbound_voice_gate"`
 		OutboundComposeMode           string                      `json:"outbound_compose_mode"`
 		CompleteAgentlessTodos        bool                        `json:"complete_agentless_todos"`
@@ -228,7 +228,7 @@ func (c Config) Over(h assistantwire.Hello) assistantwire.Hello {
 	h.Assistant.AutoApproveReversibleSettings = c.Assistant != nil && c.Assistant.AutoApproveReversibleSettings
 	h.Assistant.InternalFleetAutonomy = c.Assistant != nil && c.Assistant.InternalFleetAutonomy
 	if a := c.Assistant; a != nil {
-		h.Assistant.MemoryDreaming = a.MemoryDreaming
+		h.Assistant.MemoryDreaming = a.MemoryDreaming != nil && *a.MemoryDreaming
 		h.Assistant.OutboundVoiceGate = a.OutboundVoiceGate
 		h.Assistant.OutboundComposeMode = a.OutboundComposeMode
 		h.Assistant.CompleteAgentlessTodos = a.CompleteAgentlessTodos

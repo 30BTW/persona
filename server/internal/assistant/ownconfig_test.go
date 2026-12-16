@@ -2,13 +2,10 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // manager.json's supervision_batch_minutes is read with supervise_batch.go's bound, which managerjson_wire.go hands
@@ -65,43 +62,6 @@ func (b *BusHub) setHello(h Hello) Hello {
 	h, _ = b.mergeHello(context.Background(), nil, h, false)
 	b.markHelloed()
 	return h
-}
-
-func TestOwnConfigIgnoresLegacyWorkMachines(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "manager.json")
-	write := func(machine string) {
-		t.Helper()
-		if err := os.WriteFile(file, []byte(`{"assistant":{"machine":"`+machine+`"}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h := Hello{Assistant: assistantwire.Placement{MachineID: "personal", Machines: []string{"personal", "work"}, WorkMachines: []string{"work"}}}
-	write("personal")
-	b := NewBusHub(BusOptions{ConfigFile: file, Logf: t.Logf})
-	if got := b.setHello(h); got.Assistant.MachineID != "personal" || len(got.Assistant.WorkMachines) != 0 {
-		t.Fatalf("personal placement: %+v", got.Assistant)
-	}
-	write("work")
-	c, err := readOwnConfig(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := c.Over(h); got.Assistant.MachineID != "work" || len(got.Assistant.WorkMachines) != 0 {
-		t.Fatalf("legacy work override: %+v", got.Assistant)
-	}
-	if got := b.setHello(h); got.Assistant.MachineID != "work" {
-		t.Fatalf("live edit placement: %+v", got.Assistant)
-	}
-	// Even when an older hub sends WorkMachines in hello, the manager ignores it and accepts placement.
-	fresh := NewBusHub(BusOptions{ConfigFile: file, Logf: t.Logf})
-	raw, _ := json.Marshal(h)
-	_, hello := fresh.client.OnConnecting()
-	if err := hello(raw); err != nil {
-		t.Fatalf("handshake rejected legacy work assistant.machine: %v", err)
-	}
-	if got, err := fresh.Hello(context.Background()); err != nil || got.Assistant.MachineID != "work" || len(got.Assistant.WorkMachines) != 0 {
-		t.Fatalf("fresh hello placement: %+v, %v", got.Assistant, err)
-	}
 }
 
 // kb.speaker_turns_import defaults to false, is read once when the manager starts, and does not change if

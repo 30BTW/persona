@@ -198,7 +198,7 @@ func TestToolVisibilityColdStartFailsClosedAndRecovers(t *testing.T) {
 	}
 	putVisibility(t, s, `{"tool_visibility":{"roles":{"ordinary":{"denylist":["resource_status"]}}}}`, http.StatusOK)
 	failRead.Store(true)
-	s.refreshToolVisibility(ctx, true, func() {})
+	s.refreshToolVisibility(ctx, true, false, func() {})
 	if res := visibilityDiscovery(t, s, ctx, query); toolListed(res.Tools, "resource_status") || res.ToolVisibility.Mode != assistantwire.ToolVisibilityCheck {
 		t.Fatalf("failed refresh discarded the last good policy: %+v", res)
 	}

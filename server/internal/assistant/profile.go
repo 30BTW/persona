@@ -923,10 +923,6 @@ func (s *Service) prEventsRouteToAgentOn(ctx context.Context) bool {
 	return autonomy.BoolSetting(v.OrchestrationPolicy, "assistant.pr_events_route_to_agent", v.PREventsRouteToAgent)
 }
 
-func (v Settings) sourceDefaults() settings.SavedDefaults {
-	return settings.Saved(v.MachineID, v.Launcher, v.Notes, v.OutboundVoiceGate).WithMain(v.Main, v.MainMachineID, v.Timezone)
-}
-
 // settings are the settings in effect, what the rest of the package reads (the main conversation, the machine, the time
 // zone; isMain and mainTasksQuiet for short): the machine one the hub has (else the hub's default), the launcher the
 // assistant's own (else hub.json's, else claude; Model configuration › Main chat goes over it: launcherNow). A read that fails once

@@ -511,9 +511,7 @@ func (b *BusHub) Wait(ctx context.Context) error { return b.client.Wait(ctx) }
 // Client is the bus connection (for the devices: their calls and events to the hub).
 func (b *BusHub) Client() *bus.Client { return b.client }
 
-func (b *BusHub) markHelloed() {
-	b.helloOnce.Do(func() { close(b.helloed) })
-}
+func (b *BusHub) markHelloed() { b.helloOnce.Do(func() { close(b.helloed) }) }
 
 // sourceMu orders the merge and its consumers. Keep the old inputs before
 // reading the new file, even when the merged hello would look identical.
@@ -533,10 +531,13 @@ func (b *BusHub) mergeHello(ctx context.Context, s *Service, h Hello, reconnect 
 	if reconnect && b.keptConn == 0 {
 		s.prefs.profile.Invalidate(nil)
 	} else {
-		changes = s.prefs.profile.RefreshSources(ctx, oldInputs, newInputs, s.store, withProfileDigest, s.logf,
-			func(record storedSettings) settings.SavedDefaults { return record.Value().sourceDefaults() })
+		changes = s.prefs.profile.RefreshSources(ctx, oldInputs, newInputs, s.store, withProfileDigest, s.logf, func(record storedSettings) settings.SavedDefaults {
+			v := record.Value()
+			return settings.Saved(v.MachineID, v.Launcher, v.Notes, v.OutboundVoiceGate).
+				WithMain(v.Main, v.MainMachineID, v.Timezone).WithPreferences(v.MemoryDreaming, v.SupervisionBatchMinutes)
+		})
 	}
-	s.refreshToolVisibility(ctx, reconnect, keep)
+	s.refreshToolVisibility(ctx, reconnect, changes.MCP(), keep)
 	if reconnect || changes.Inventory() {
 		s.invalidateDevicesList()
 	}
@@ -1395,6 +1396,12 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		if changes.Inventory() {
 			s.ownershipMayHaveChanged()
 			s.trustChanged(ctx, before, h.Assistant.Machines)
+		}
+		if changes.SetupRelays() {
+			s.resumeSetupRelays(ctx, "", "", false)
+		}
+		if changes.SupervisionPin() {
+			s.rescheduleSupervision()
 		}
 		if changes.View() {
 			broadcastSettingsChanged(ctx, s)

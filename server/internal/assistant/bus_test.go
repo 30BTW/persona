@@ -323,3 +323,43 @@ func TestBusCancelsALinkSwitchBeginGivenUp(t *testing.T) {
 		t.Fatal("the hub's begin was not told the manager gave it up")
 	}
 }
+
+func TestBusUpdatedSourceConsumers(t *testing.T) {
+	ctx, b, st := t.Context(), NewBusHub(BusOptions{}), newFleetMem()
+	s := New(Options{Hub: b, Store: func() Store { return st }, Modules: []modapi.Module{}})
+	b.svc, b.ctx = s, ctx
+	t.Cleanup(s.stopSuperviseTimers)
+	h := Hello{Assistant: assistantwire.Placement{MachineID: "a", Machines: []string{"a", "b"}}}
+	update := func() {
+		t.Helper()
+		if err := b.event(ctx, busEvent{name: assistantwire.EventUpdated, params: mustJSON(h)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update()
+	s.supervise.mu.Lock()
+	s.supervise.pending = map[string]superviseSignal{"held": {Kind: sigStalled, NotBefore: time.Now().Add(time.Hour)}}
+	s.supervise.mu.Unlock()
+	check := func(watch, resume, schedule bool) {
+		t.Helper()
+		before, _ := s.mcpChanges.Snapshot()
+		s.relays.mu.Lock()
+		s.relays.setup.Record("held", "a", "no_launcher", time.Minute, time.Hour, time.Now())
+		s.relays.mu.Unlock()
+		update()
+		after, _ := s.mcpChanges.Snapshot()
+		s.relays.mu.Lock()
+		resumed := s.relays.setup.Len() == 0
+		s.relays.mu.Unlock()
+		s.supervise.mu.Lock()
+		defer s.supervise.mu.Unlock()
+		if (before != after) != watch || resumed != resume || (s.supervise.timer != nil) != schedule {
+			t.Errorf("watch=%t resume=%t schedule=%t", before != after, resumed, s.supervise.timer != nil)
+		}
+	}
+	check(false, false, false)
+	h.Assistant.MachineID = "b"
+	check(true, true, false)
+	h.Assistant.SupervisionBatchMinutes = ptr(30)
+	check(false, false, true)
+}

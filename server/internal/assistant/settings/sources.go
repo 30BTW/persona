@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"reflect"
 	"slices"
 	"strings"
@@ -23,12 +24,13 @@ var (
 )
 
 type explanation struct {
-	machine, launcher, notes, voice, owner, knowledge origin
+	machine, launcher, notes, voice, owner, knowledge, dreaming, batch origin
 }
 
 // DomainInputs is the immutable part of one merge used by non-task settings.
 // The bus owns the decoded launcher lists. No input points back into the file.
 type DomainInputs struct {
+	pin                                            batchPin
 	machines                                       []string
 	defaults                                       defaults
 	why                                            explanation
@@ -39,7 +41,16 @@ type DomainInputs struct {
 	launchers                                      map[string][]assistantwire.ConfiguredLauncher
 }
 
+// A zero-minute pin is distinct from leaving the saved interval in control.
+type batchPin struct {
+	minutes int
+	set     bool
+	source  origin
+}
+
 type defaults struct {
+	dreaming        bool
+	batchMinutes    int
 	machine         wireids.MachineID
 	launcher, notes string
 	voice           proto.OutboundVoiceGateMode
@@ -49,11 +60,17 @@ func domainInputs(h assistantwire.Hello, own ownconfig.Config) DomainInputs {
 	p := h.Assistant
 	in := DomainInputs{
 		machines: slices.Clone(p.Machines), launchers: h.Models.Launchers,
-		defaults: defaults{wireids.MachineID(p.MachineID), p.Launcher, strings.TrimSpace(h.OwnerNotes), p.OutboundVoiceGate},
+		defaults: defaults{
+			machine: wireids.MachineID(p.MachineID), launcher: p.Launcher,
+			notes: strings.TrimSpace(h.OwnerNotes), voice: p.OutboundVoiceGate, dreaming: p.MemoryDreaming,
+		},
 		language: i18n.Lang(h.Locale).Or(i18n.Default), owner: strings.TrimSpace(h.Owner), name: h.AssistantName,
 		standby: p.Standby, occurrences: h.NotifyOccurrences,
 		autonomy: p.InternalFleetAutonomy, reversible: p.AutoApproveReversibleSettings,
 		rewindOff: p.AssistantRewindOff, autoMemoryOff: p.AutoMemoryOff,
+	}
+	if p.SupervisionBatchMinutes != nil {
+		in.pin = batchPin{set: true, minutes: *p.SupervisionBatchMinutes}
 	}
 	if h.KB != nil {
 		in.kbOff, in.kbReadOnly = h.KB.Off, !h.KB.Off && h.KB.ReadOnly
@@ -74,6 +91,12 @@ func domainInputs(h assistantwire.Hello, own ownconfig.Config) DomainInputs {
 		if a.Owner != nil {
 			in.why.owner = manager
 		}
+		if a.MemoryDreaming != nil {
+			in.why.dreaming = manager
+		}
+		if a.SupervisionBatchMinutes != nil {
+			in.pin.source = manager
+		}
 		in.why.voice = manager
 	}
 	return in
@@ -88,10 +111,19 @@ type SavedDefaults struct {
 	launcher string
 	notes    *string
 	voice    *proto.OutboundVoiceGateMode
+
+	dreaming     *bool
+	batchMinutes *int
 }
 
 func Saved(machine, launcher string, notes *string, voice *proto.OutboundVoiceGateMode) SavedDefaults {
 	return SavedDefaults{machine: wireids.MachineID(machine), launcher: launcher, notes: notes, voice: voice}
+}
+
+// WithPreferences preserves explicit false and zero as saved choices.
+func (s SavedDefaults) WithPreferences(dreaming *bool, batchMinutes *int) SavedDefaults {
+	s.dreaming, s.batchMinutes = dreaming, batchMinutes
+	return s
 }
 
 // WithMain records the remaining non-task profile fields that the hub reads.
@@ -116,6 +148,17 @@ func (s SavedDefaults) placement(in DomainInputs) (defaults, explanation) {
 
 func (s SavedDefaults) resolve(in DomainInputs) (defaults, explanation) {
 	v, why := s.placement(in)
+	if s.dreaming != nil {
+		v.dreaming, why.dreaming = *s.dreaming, explicit
+	}
+	switch {
+	case in.pin.set:
+		v.batchMinutes, why.batch = in.pin.minutes, in.pin.source
+	case s.batchMinutes != nil:
+		v.batchMinutes, why.batch = *s.batchMinutes, explicit
+	default:
+		why.batch = builtin
+	}
 	if s.notes != nil {
 		v.notes, why.notes = strings.TrimSpace(*s.notes), explicit
 	}
@@ -139,10 +182,14 @@ func Placement(machine, launcher string, p assistantwire.Placement) (string, str
 // SourceChanges names the consumers of the changed projections. The zero
 // value has no effects. A view change alone never requests a snapshot.
 type SourceChanges struct {
+	mcp, placement, pin                                             bool
 	view, profile, inventory, language, knowledge, extensions, zone bool
 	launchers                                                       []wireids.MachineID
 }
 
+func (c SourceChanges) MCP() bool                      { return c.mcp }
+func (c SourceChanges) SetupRelays() bool              { return c.placement || len(c.launchers) != 0 }
+func (c SourceChanges) SupervisionPin() bool           { return c.pin }
 func (c SourceChanges) View() bool                     { return c.view }
 func (c SourceChanges) Profile() bool                  { return c.profile }
 func (c SourceChanges) Inventory() bool                { return c.inventory }
@@ -152,11 +199,11 @@ func (c SourceChanges) Extensions() bool               { return c.extensions }
 func (c SourceChanges) Launchers() []wireids.MachineID { return c.launchers }
 
 func externalChanges(a, b DomainInputs) SourceChanges {
-	c := SourceChanges{inventory: !slices.Equal(a.machines, b.machines), language: a.language != b.language,
+	c := SourceChanges{pin: a.pin != b.pin, inventory: !slices.Equal(a.machines, b.machines), language: a.language != b.language,
 		knowledge: a.kbOff != b.kbOff || a.kbReadOnly != b.kbReadOnly}
 	c.extensions = c.inventory || c.knowledge || c.language || a.owner != b.owner ||
 		a.standby != b.standby || a.occurrences != b.occurrences
-	c.view = c.inventory || c.knowledge || c.language || a.owner != b.owner || a.name != b.name ||
+	c.view = c.pin || c.inventory || c.knowledge || c.language || a.owner != b.owner || a.name != b.name ||
 		a.autonomy != b.autonomy || a.reversible != b.reversible || a.rewindOff != b.rewindOff || a.autoMemoryOff != b.autoMemoryOff
 	for id, list := range a.launchers {
 		if id != "" && !reflect.DeepEqual(list, b.launchers[id]) {
@@ -177,23 +224,22 @@ func externalChanges(a, b DomainInputs) SourceChanges {
 func Compare(oldInputs, newInputs DomainInputs, saved SavedDefaults) SourceChanges {
 	a, b := oldInputs, newInputs
 	c := externalChanges(a, b)
-	if c.inventory || a.defaults != b.defaults || a.why != b.why {
-		before, was := saved.resolve(a)
-		after, now := saved.resolve(b)
-		c.profile = before.machine != after.machine || before.launcher != after.launcher
-		c.view = c.view || before != after || was != now
+	if c.inventory || c.pin || a.defaults != b.defaults || a.why != b.why {
+		return c.withProfiles(a, b, saved, saved)
 	}
 	return c
 }
 
-// withPriorSave accounts separately for a concurrent durable edit. Compare
-// the actual endpoints so opposing changes cannot publish a transient value.
-func (c SourceChanges) withPriorSave(a, b DomainInputs, previous, saved SavedDefaults) SourceChanges {
+// Compare actual endpoints even when an independent profile edit raced the
+// source change. A launcher change alone does not change MCP discovery.
+func (c SourceChanges) withProfiles(a, b DomainInputs, previous, saved SavedDefaults) SourceChanges {
 	old, was := previous.resolve(a)
 	next, now := saved.resolve(b)
 	c.zone = previous.zone != saved.zone
-	c.profile = c.zone || previous.main != saved.main || previous.route != saved.route ||
-		old.machine != next.machine || old.launcher != next.launcher
+	c.placement = old.machine != next.machine || old.launcher != next.launcher
+	c.mcp = old.machine != next.machine || previous.main != saved.main ||
+		saved.main != "" && cmp.Or(previous.route, old.machine) != cmp.Or(saved.route, next.machine)
+	c.profile = c.placement || c.zone || previous.main != saved.main || previous.route != saved.route
 	c.view = c.view || c.profile || old != next || was != now
 	return c
 }
