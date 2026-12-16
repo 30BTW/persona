@@ -16,6 +16,12 @@ func genericTemplateTitle(templateID string) string {
 		return "银行卡"
 	case "document":
 		return "证件"
+	case "vehicle":
+		return "车辆信息"
+	case "insurance":
+		return "保险保单"
+	case "membership":
+		return "会员与常旅客"
 	case "utility_account":
 		return "生活缴费"
 	case "key_contact":
@@ -29,21 +35,32 @@ func genericTemplateTitle(templateID string) string {
 	}
 }
 
-func (record Record) ownerTitle(reveal bool) string {
+func (record Record) ownerTitle(types map[string]CustomType, reveal bool) string {
 	if record.AutoTitle {
-		return record.derivedTitle(!reveal)
+		return record.derivedTitle(types, !reveal)
 	}
 	if !reveal && record.Title == genericTemplateTitle(record.TemplateID) {
-		return record.derivedTitle(true)
+		return record.derivedTitle(types, true)
 	}
 	return record.Title
 }
 
-func (record Record) derivedTitle(masked bool) string {
+func (record Record) derivedTitle(types map[string]CustomType, masked bool) string {
+	if ct, ok := types[record.TemplateID]; ok {
+		for _, spec := range ct.Template().Fields {
+			if spec.Widget != WidgetText && spec.Widget != WidgetSelect {
+				continue
+			}
+			if v := record.Fields[spec.Key]; v != "" && (!masked || record.effective(spec) == L1) {
+				return v
+			}
+		}
+		return ct.Name
+	}
 	values := record.Fields
 	if masked {
 		values = make(map[string]string)
-		template, _ := lookupTemplate(record.TemplateID)
+		template, _ := lookupTemplate(record.TemplateID, types)
 		for _, spec := range template.Fields {
 			if record.effective(spec) == L1 || spec.Mask != Hidden {
 				values[spec.Key] = record.Fields[spec.Key]
@@ -68,11 +85,14 @@ func (record Record) derivedTitle(masked bool) string {
 		return cmp.Or(values["bank"], detail, maskedNumber(values["card_number"], LastFour), "银行卡")
 	case "document":
 		return cmp.Or(values["doc_type"], "证件")
+	case "vehicle":
+		return pairedTitle(values["plate_number"], values["model"], "车辆信息")
+	case "insurance":
+		return pairedTitle(values["insurer"], values["policy_type"], "保险保单")
+	case "membership":
+		return pairedTitle(values["program"], values["tier"], "会员与常旅客")
 	case "utility_account":
-		if values["service_type"] != "" && values["provider"] != "" {
-			return values["service_type"] + " · " + values["provider"]
-		}
-		return cmp.Or(values["service_type"], values["provider"], "生活缴费")
+		return pairedTitle(values["service_type"], values["provider"], "生活缴费")
 	case "key_contact":
 		return cmp.Or(values["name"], values["relation"], "重要联系人")
 	case "emergency_health":
@@ -87,6 +107,13 @@ func (record Record) derivedTitle(masked bool) string {
 		return cmp.Or(values["label_1"], values["label_2"], values["label_3"], "自定义")
 	}
 	return ""
+}
+
+func pairedTitle(first, second, fallback string) string {
+	if first != "" && second != "" {
+		return first + " · " + second
+	}
+	return cmp.Or(first, second, fallback)
 }
 
 func maskedNumber(value string, mask Mask) string {
