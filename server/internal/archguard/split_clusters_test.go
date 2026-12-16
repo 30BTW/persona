@@ -740,6 +740,14 @@ var movedClusters = []struct {
 	// forwarders; the Host adapter). It lists the set's own top-level name that left, extensionTrustView; the rest were
 	// Service methods, which the check does not read.
 	{"assistant", "assistant/infoaccess", []string{"extension_trust_routes.go"}, []string{"extensionTrustView"}},
+	// The information-use rules (#7891, docs/assistant/health.md "Using information by scene"): the scenes, the
+	// rules, what the rules know of a piece of information and the assistant's own rule for each scene, with a
+	// track's rules on top, a library with no Host. usage.go moved whole and the root keeps no file of that name (its
+	// side is sceneuse_wire.go), so the prefix is the file's full name; the root's usage_test.go keeps its name (the
+	// check does not read tests). The row lists the root's top-level name that left, tightened: the root keeps the
+	// others under their names, as aliases (scene, usageRule, infoUse, the scenes and the rules), the list scenes and
+	// the forwarders usage and baseUsage, and extensionGrant and policyOf stay.
+	{"assistant", "assistant/sceneuse", []string{"usage.go"}, []string{"tightened"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

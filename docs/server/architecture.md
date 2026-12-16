@@ -2807,7 +2807,7 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `EntriesEvent` (which the rulebook writes' notice uses too) and `EntriesReadAccess` (an ask of the hub's extension
   registry) with their interfaces. Its `Host` embeds nothing: it names the `platform.Base` methods it uses (`Store`,
   `Logf`), the route, the owner's machine, the hub, the reading extension's context and one filter per listing,
-  `ExtensionHidesEntry`, so the extension trust's rules and `infoUse` stay in `extension_trust.go` and `usage.go`; no
+  `ExtensionHidesEntry`, so the extension trust's rules stay in `extension_trust.go` (and `InfoUse` in `sceneuse`); no
   root type is in it. The card decisions and the `entries` tool are `assistant/entrysources` (below), which lists the
   ledger through this component. The root's ledger tests run it through a whole `Service` and answer the proof's node
   ping through the hook `SetNodeDialForTest`; the routes' answers and refusals, the paging past hidden entries, the
@@ -2881,6 +2881,20 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   the spaces' writer rule; no root type is in it. The root's trust tests run it through a whole `Service`; who may
   list or change trust, the refusals, the stale revision's conflict, the owners kept and emptied, the forget and a
   conversation's categories behind the gate are the component's own tests, on a fake `Host`.
+- **The information-use rules** are `assistant/sceneuse` (#7891, `docs/assistant/health.md` "Using information by
+  scene"), a library with no `Host`: the seven scenes, the six rules from the loosest to the strictest, what the rules
+  know of a piece of information (`InfoUse`: its categories, whether they are all known, its track and that track's
+  rules) and the assistant's own rule for each scene (`BaseUsage`), with the track's rules on top, which only ever
+  make it stricter (`Tables.Usage`). `usage.go` moved with the codemod (`server/scripts/assistant_extract/sceneuse.map`
+  has the replay command and the hand edits). A track's rules name their scenes and rules by wire names that stay in
+  the root's `track_kinds.go`, which checks each rule against them when a kind or a track is saved: the library reads
+  them from the `Tables` the root builds from those maps (`usageTables`), never from a copy. An extension's grant
+  stays the root's `extensionGrant` (its `Hides` is the knowledge base's `DocGrant` and reads the root's categories),
+  which the library takes as a `Grant`; `policyOf`, which returns the root's `TrackPolicy`, stays too. The root's
+  side is `sceneuse_wire.go`: the library's types and constants under the root's names, as aliases, and the
+  forwarders `usage` and `baseUsage`, so the files that use them (among them `track_kinds.go`, `track_registry.go`
+  and `track_settings_test.go`) compile unchanged. The root's usage tests stay in the root (they read its categories,
+  spaces and `TrackPolicy`); the base table, the track rules, the grants and the tables are the library's own tests.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
