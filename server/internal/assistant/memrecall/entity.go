@@ -21,7 +21,7 @@ import (
 // subjects, not displayed copy, which is why the CJK entries carry i18n-ignore.
 var EntityStopwords = func() map[string]bool {
 	words := maps.Clone(queryStopwords)
-	for _, term := range []string{"profile", "persona", "people", "个人", "用户侧写"} { // i18n-ignore
+	for _, term := range []string{"profile", "persona", "people", "个人", "用户侧写", "这个", "怎么", "可以", "处理", "一个", "需要", "什么", "如何", "一下", "帮我", "那个", "是否", "进行", "请问", "我们"} { // i18n-ignore
 		words[term] = true
 	}
 	return words

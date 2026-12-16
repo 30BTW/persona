@@ -24,11 +24,20 @@ var (
 func (c channel) personal() bool { return c == routePortrait || c == routeLife || c == routePeople }
 
 type Query struct {
+	domain   string
+	layers   []string
 	tag      string
 	channel  channel
 	personal bool
 	inferred channel
 }
+
+func (q Query) WithFilters(domain string, layers []string) Query {
+	q.domain, q.layers = domain, slices.Clone(layers)
+	return q
+}
+func (q Query) Domain() string   { return q.domain }
+func (q Query) Layers() []string { return slices.Clone(q.layers) }
 
 func Automatic(tag string) Query { return Query{tag: tag} }
 

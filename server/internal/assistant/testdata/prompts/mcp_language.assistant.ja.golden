@@ -5673,6 +5673,28 @@
         },
         "scope": {
           "type": "object"
+        },
+        "domain": {
+          "type": "string",
+          "enum": [
+            "work",
+            "life",
+            "health",
+            "general"
+          ]
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "interaction_rule",
+              "domain_principle",
+              "stance",
+              "portrait",
+              "fact"
+            ]
+          }
         }
       },
       "additionalProperties": false

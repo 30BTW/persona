@@ -69,7 +69,10 @@ func (s *Service) agentTaskSupervisor(ctx context.Context, conversation string) 
 	if !s.agentTasks(ctx) {
 		return "", false
 	}
-	if s.supervises(ctx, conversation) || s.liveSideSupervisor(ctx, conversation) {
+	if s.liveSideSupervisor(ctx, conversation) {
+		return s.spacePlanOwner(ctx, conversation), true
+	}
+	if s.supervises(ctx, conversation) {
 		return conversation, true
 	}
 	main := s.settings(ctx).Main

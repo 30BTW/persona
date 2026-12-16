@@ -87,7 +87,12 @@ func ScoreEntryDetail(text, facet string, tags, categories, terms []string) (mat
 }
 
 func (e RecallEntry) score(terms []string) (int, int, int, bool) {
-	return scoreWithOrigin(e.MatchText(), e.facet, e.tags, e.categories, terms, e.origin)
+	hits, subjects, exact, strong := scoreWithOrigin(e.MatchText(), e.facet, e.tags, e.categories, terms, e.origin)
+	if e.sceneMatched && hits == 0 && len(terms) > 0 {
+		// A semantic hit contributes relevance, never a fabricated subject.
+		return 1, 0, 0, true
+	}
+	return hits, subjects, exact, strong
 }
 
 func scoreWithOrigin(text, facet string, tags, categories, terms []string, origin string) (matched, subjectHits, exactSubjectHits int, discriminativeHit bool) {

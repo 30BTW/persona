@@ -49,6 +49,11 @@ func ParseKindConfig(raw []byte, normalKindConfig func(assistantwire.TrackKindCo
 // NormalKindConfig checks every field of c against its options, and gives it in a normal form (schema set, categories
 // sorted, no nil lists). A usage rule looser than the assistant's own rules is an error.
 func NormalKindConfig(c assistantwire.TrackKindConfig, trackTemplates []string, validTrackIcon func(string) bool, normalCategories func([]string) ([]string, bool), tightensUsage func(assistantwire.TrackUsageRule) error, errKindSchema error) (assistantwire.TrackKindConfig, error) {
+	profile, err := spaceprofileadapt.Context(spaceprofileadapt.Record{Domain: c.Domain, Projects: c.Projects}, "")
+	if err != nil {
+		return c, err
+	}
+	c.Projects = profile.Projects
 	if c.Schema == 0 {
 		c.Schema = assistantwire.TrackKindSchema
 	}

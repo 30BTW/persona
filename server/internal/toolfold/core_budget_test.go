@@ -29,7 +29,7 @@ func TestSceneCoreListsPinned(t *testing.T) {
 			"schedule_followup", "task_plan", "task_review", "todo_get", "todo_list",
 		},
 		SceneSpace: {
-			"ask_user", "conversation_read", "conversation_send", "kb_get", "kb_search", "notify_user",
+			"ask_user", "conversation_read", "conversation_send", "decisions_query", "kb_get", "kb_search", "notify_user",
 			"schedule_followup", "space_state_update", "task_plan", "task_review", "todo_get", "todo_list",
 		},
 		SceneAgent: {

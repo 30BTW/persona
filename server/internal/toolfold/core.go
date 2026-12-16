@@ -86,6 +86,7 @@ var sceneCores = map[Scene][]string{
 		"conversation_read", "conversation_send", "schedule_followup", "task_plan", "task_review",
 	},
 	SceneSpace: {
+		"decisions_query",
 		"ask_user", "notify_user", "kb_search", "kb_get", "todo_list", "todo_get",
 		"conversation_read", "conversation_send", "schedule_followup", "space_state_update", "task_plan", "task_review",
 	},

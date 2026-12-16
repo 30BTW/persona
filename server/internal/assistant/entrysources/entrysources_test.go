@@ -822,3 +822,19 @@ func TestQueryChannels(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionsQuerySceneFilters(t *testing.T) {
+	r := newRig()
+	call := func(raw string) error {
+		_, err := r.c.Tool(t.Context(), "box", "session", "decisions_query", json.RawMessage(raw))
+		return err
+	}
+	if err := call(`{"domain":"work","project":"demo","layers":["stance","domain_principle"]}`); err != nil || r.host.query.Domain() != "work" || r.host.project != "demo" || !slices.Equal(r.host.query.Layers(), []string{"stance", "domain_principle"}) {
+		t.Fatal(err, r.host.query)
+	}
+	for _, raw := range []string{`{"domain":"unknown"}`, `{"layers":["unknown"]}`, `{"space":"another"}`} {
+		if call(raw) == nil {
+			t.Fatal(raw)
+		}
+	}
+}

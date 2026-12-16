@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	assistantsettings "github.com/nwverse/persona/server/internal/assistant/settings"
@@ -42,6 +43,11 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 		return ContextResult{}
 	}
 	firstAfterClear, _ := ctx.Value(directionClearFirstTurnKey{}).(bool)
+	if firstAfterClear || p.RecoveryOnly && p.RecoveryID == "" {
+		s.live.standing.Reset(p.MachineID, p.SessionID)
+	} else if p.RecoveryID != "" && s.canReadPersonalMemory(ctx, p.MachineID, p.SessionID) {
+		s.live.standing.Open(p.MachineID, p.SessionID, p.RecoveryID)
+	}
 	if p.RecoveryOnly {
 		if firstAfterClear {
 			return ContextResult{}
@@ -64,6 +70,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 		snapshot = s.directionClearSnapshotWith(ctx, p.MachineID, p.SessionID, dedup)
 	} else if !cleanRound { // a granted schedule's round reads nothing from outside (schedule_grant.go)
 		track, suppressMain, mainKnown := s.contextSpace(ctx, p, background)
+		ctx = memoryapp.WithTurn(ctx, track, p.Query)
 		if track != "" || suppressMain {
 			// a conversation in a track other than the main space: its own short context, not the snapshot (space_context.go)
 			text := ""
@@ -188,6 +195,7 @@ type contextState struct {
 	snapping            chan struct{} // closed when the snapshot being taken is in
 	rev                 contextRevisions
 	turnRecall          memrecall.TurnRecallLedger
+	standing            memoryapp.Pins
 	phone               livesnapshot.PhoneActivity
 	profiles            sync.Map // session id → the prompt profile notePromptProfile last logged for it
 }

@@ -42,17 +42,18 @@ const memoryExtensionIDPrefix = "memory-extension:"
 // candidate supplied to SelectRecall or SelectRecallLegacy. All fields are unexported
 // to satisfy library domain rules; callers construct it via NewRecallEntry.
 type RecallEntry struct {
-	id         string
-	rawID      string
-	origin     string
-	text       string
-	matchText  string
-	facet      string
-	tags       []string
-	categories []string
-	extension  string
-	rank       int
-	order      int
+	id           string
+	rawID        string
+	origin       string
+	text         string
+	matchText    string
+	sceneMatched bool
+	facet        string
+	tags         []string
+	categories   []string
+	extension    string
+	rank         int
+	order        int
 }
 
 // NewRecallEntry constructs a recall candidate. id is the per-turn dedup identity
@@ -77,6 +78,13 @@ func NewRecallEntry(id, rawID, text, facet string, tags, categories []string, ex
 // When matchText is empty, MatchText() falls back to Text().
 func (e RecallEntry) WithMatchText(matchText string) RecallEntry {
 	e.matchText = matchText
+	return e
+}
+
+// WithSceneMatch keeps a provider's semantic query hit through local ranking.
+// It grants no access to a channel, project or space.
+func (e RecallEntry) WithSceneMatch(matched bool) RecallEntry {
+	e.sceneMatched = matched
 	return e
 }
 

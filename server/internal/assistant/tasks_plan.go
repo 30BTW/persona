@@ -373,7 +373,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}
 			t.Attachments, t.Mentioned, t.AttachFrom = atts, s.mentionedAttachments(ctx, machine, sessionID, t.Prompt+"\n\n"+t.Context, atts), ""
-			t.Project = s.archived.projects.Inherited(ctx, convProjectHost{s}, sessionID, t.Project) // #31854
+			t.Project = s.inheritedProject(ctx, sessionID, t.Project) // #31854
 			if t.Project, err = s.todoProject(ctx, t.Project); err != nil {
 				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}

@@ -65,7 +65,10 @@ func (s *Service) trackSpaceNode(machine string) bool {
 func (s *Service) spaceClaudeMD(ctx context.Context, here string, e trackEntry, workGuide bool) string {
 	hello := s.hello(ctx)
 	d := prompts.AssistantSpaceClaudeMD{AutoCompact: s.automaticCompactPolicy(ctx, answerLanguage(hello.Locale)), Owner: strings.TrimSpace(hello.Owner), Assistant: hello.AssistantName, Title: oneLine(e.Title), DirName: e.DirName,
-		Notes: s.notes(ctx), Language: answerLanguage(hello.Locale), WorkGuide: workGuide, CollaborationRoles: s.collaborationRolesEnabled(ctx)}
+		Language: answerLanguage(hello.Locale), WorkGuide: workGuide, CollaborationRoles: s.collaborationRolesEnabled(ctx)}
+	if e.Config.Domain == "general" && e.contextProfile("").Domain == "general" {
+		d.Notes = s.notes(ctx)
+	}
 	if d.Title == "" {
 		d.Title = e.Slug
 	}

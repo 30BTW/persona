@@ -240,3 +240,16 @@ func TestChannelTurnDedup(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSceneMatchRetainsProjectAndSpaceChecks(t *testing.T) {
+	hit := makeRecallEntry("sample", "verify assumptions", "world", []string{"scope:project:alpha"}, 800, 0).WithSceneMatch(true).WithOrigin("team")
+	q := Query{tag: "milestone", channel: routeAll}
+	for _, snr := range []bool{true, false} {
+		selectFor := func(q Query, project string, entry RecallEntry) int {
+			return len(q.Select(snr, []RecallEntry{entry}, project, "", nil, "", 3072, nil))
+		}
+		if selectFor(q, "alpha", hit) != 1 || selectFor(q, "beta", hit) != 0 || selectFor(q, "alpha", hit.WithSceneMatch(false)) != 0 || selectFor(Query{tag: "space:other milestone", channel: routeAll}, "alpha", hit) != 0 {
+			t.Fatal("semantic hit lost or scope widened")
+		}
+	}
+}

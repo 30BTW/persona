@@ -134,20 +134,18 @@ func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, s
 	}
 	checkDedup := dedup
 	if checkDedup == nil {
-		checkDedup = s.standingTurnDedup(ctx, session, b)
+		checkDedup = s.standingTurnDedup(ctx, machine, session, b)
 	}
 	visible := s.nonSensitiveExtensionEntries(ctx, session, b, f)
-	hits := memrecall.SelectProjectEntries(visible, slug, name, checkDedup, func(e memoryExtensionEntry) (string, string, []string, int) {
-		return memoryExtensionIDPrefix + e.ID, normalizeMemoryLine(e.Text), e.Tags, e.Rank
-	})
-	for _, entry := range hits {
-		text := entry.Text
+	for _, entry := range memoryapp.ProjectHits(visible, slug, name, checkDedup, normalizeMemoryLine) {
+		e := entry.Assistant(f.MemoryLang)
+		text := e.Text
 		if f.MemoryCheck {
-			text += memoryapp.ProvenanceTail(entry.Where, f.MemoryPlace, f.MemoryMain, f.MemoryLang)
+			text += entry.Provenance(f.MemoryPlace, f.MemoryMain, f.MemoryLang)
 		}
-		if addLine("project/"+slug+"/memory/"+entry.ID, text, f.MemoryCheck) {
-			dedup.Add(memoryExtensionIDPrefix+entry.ID, normalizeMemoryLine(entry.Text))
-			delivered = append(delivered, proto.AssistantEntry{ID: proto.AssistantEntryID(memoryExtensionIDPrefix + entry.ID), MemoryExtension: entry.Source})
+		if addLine("project/"+slug+"/memory/"+entry.ID(), text, f.MemoryCheck) {
+			dedup.Add(string(e.ID), normalizeMemoryLine(e.Text))
+			delivered = append(delivered, proto.AssistantEntry{ID: e.ID, MemoryExtension: e.MemoryExtension})
 		}
 		if left == 0 {
 			break

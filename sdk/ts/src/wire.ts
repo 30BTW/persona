@@ -12830,6 +12830,11 @@ export interface MemoryEntriesParams {
    * has_more and after, so the answer stays within 1 MB.
    */
   limit: number;
+  space?: string;
+  domain?: string;
+  query?: string;
+  projects?: string[];
+  layers?: string[];
   /** The previous page's after, to read on; empty for the first page. */
   after?: string;
 }
@@ -12852,10 +12857,9 @@ export interface MemoryEntriesResult {
   after?: string;
   /**
    * The bytes of standing entries' text the program wants a standing channel to carry (its own setting, say). The hub
-   * keeps this budget apart from its own memory ledger's and takes the largest any page states; it caps it at 8192,
-   * or at the owner's choice of 8192, 16384 or 32768 bytes when larger (assistant.memory_extension_standing_bytes:
-   * 4096 by default, 8192, 16384 or 32768); left out or 0: that choice, 4096 by default. Entries past it are left
-   * out, the most important kept.
+   * keeps this budget apart from its own memory ledger's and takes the largest any page states; the rendered standing
+   * section is limited to 4096 bytes, including when this field is omitted or zero. Entries past it are left out, the
+   * most important kept.
    */
   standing_bytes?: number;
 }
@@ -12905,6 +12909,13 @@ export interface MemoryEntry {
    * are matched with, besides its text.
    */
   subjects?: string[];
+  layer?: string;
+  domain?: string;
+  source_ref?: string;
+  /** RFC 3339 timestamp. */
+  updated_at?: string;
+  speaker_verified?: boolean;
+  topic?: string;
   /**
    * Optional applicability location (where the entry's rule or fact holds): the wide-to-narrow line of system, space,
    * project/workspace and task places, with the three-way mode limited / any / unstated. Left out: the extension

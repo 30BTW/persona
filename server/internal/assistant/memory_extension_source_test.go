@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -77,7 +78,7 @@ func TestMemoryExtensionMerge(t *testing.T) {
 	if !failed || !b.Tagged || len(b.Entries) != 2 || strings.Join(b.Names, ",") != "QA Memory,QA Old" {
 		t.Fatalf("%+v failed %v", b, failed)
 	}
-	if b.Entries[0].ID != "qa-a" || b.Entries[0].OriginSpace != "qa-plain" || b.Entries[1].ID != "qa-b" || b.Entries[1].OriginSpace != entryTrackUnknown {
+	if got := b.assistantEntries(); got[0].ID != memoryExtensionIDPrefix+"qa-a" || got[0].OriginSpace != "qa-plain" || got[1].ID != memoryExtensionIDPrefix+"qa-b" || got[1].OriginSpace != entryTrackUnknown {
 		t.Fatalf("%+v", b.Entries)
 	}
 	s, _ := memoryExtensionService(t, true)
@@ -101,7 +102,7 @@ func TestMemoryExtensionCache(t *testing.T) {
 	advance := func(d time.Duration) { r.mu.Lock(); now = now.Add(d); r.mu.Unlock() }
 	c := &memoryExtensionCache{r: r, now: func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return now }}
 	for range 3 {
-		if b, err := c.MemoryExtensionEntries(ctx, true); err != nil || len(b.Entries) != 1 || !b.Entries[0].Standing {
+		if b, err := c.MemoryExtensionEntries(ctx, true); err != nil || len(b.Entries) != 1 || !b.Entries[0].IsStanding() {
 			t.Fatalf("%+v %v", b, err)
 		}
 	}
@@ -306,7 +307,7 @@ func TestMemoryExtensionStandingOnlyStanding(t *testing.T) {
 	s, src := memoryExtensionService(t, true)
 	named := extQAPlain
 	named.Standing = false
-	src.batch.Entries = []memoryExtensionEntry{named, extQAMain}
+	src.batch.Entries = qaSourceEntries(named, extQAMain)
 	a, err := s.standingMemory(ctx, "qa-main")
 	if err != nil || !slices.Equal(entryIDList(a.Entries), []string{extID(extQAMain)}) {
 		t.Errorf("standing = %s (%v), want only the standing entry", entryIDList(a.Entries), err)
@@ -785,5 +786,83 @@ func TestDecisionsQuerySensitivePortraits(t *testing.T) {
 	}
 	if got := s.standingMemorySection(t.Context(), "qa-machine", "qa-main"); strings.Contains(got, "restricted") {
 		t.Fatal("sensitive portrait entered standing memory")
+	}
+}
+
+type sceneMemoryReader struct {
+	fakeMemoryReader
+	asked []wire.MemoryEntriesParams
+	scene []extmgr.MemorySourceRead
+}
+
+func (r *sceneMemoryReader) MemorySceneReads(_ context.Context, _ extmgr.MemoryReadBounds, p wire.MemoryEntriesParams) []extmgr.MemorySourceRead {
+	r.asked = append(r.asked, p)
+	if r.scene != nil {
+		return r.scene
+	}
+	no := false
+	return []extmgr.MemorySourceRead{{Extension: "qa", SceneMatched: true, Pages: qaMemoryPage(
+		wire.MemoryEntry{ID: "answer", Layer: "stance", Domain: "work", Text: "verify assumptions", Topic: "milestone", Status: "active", SpeakerVerified: &no},
+		wire.MemoryEntry{ID: "unrelated", Layer: "fact", Domain: "health", Text: "private example", Topic: "milestone", Status: "active"},
+		wire.MemoryEntry{ID: "elsewhere", Layer: "stance", Domain: "work", Text: "outside project", Topic: "milestone", Status: "active", Where: &wire.MemoryWhere{Mode: "limited", Places: []wire.MemoryPlaceRef{{Kind: "project", ID: "other"}}}},
+	)}}
+}
+
+func TestMemorySceneProviderAndTool(t *testing.T) {
+	s, _, st, _ := memoryAssembleService(t)
+	s.setStore(func() Store { return &entriesMemStore{infoCategoryMemStore: st} })
+	r := &sceneMemoryReader{}
+	s.setMemorySources(r)
+	p := ContextParams{MachineID: "qa-machine", SessionID: "qa-plain-1", Query: "checkpoint"}
+	text := s.Context(t.Context(), p).Text
+	if !strings.Contains(text, "verify assumptions") || strings.Contains(text, "private example") || strings.Contains(text, "outside project") {
+		t.Fatal(text)
+	}
+	if len(r.asked) != 1 || r.asked[0].Space != "qa-plain" || r.asked[0].Domain != "work" || r.asked[0].Query != "checkpoint" || !slices.Contains(r.asked[0].Layers, "stance") {
+		t.Fatal(r.asked)
+	}
+	// Start a new turn without the topic. A tool can now retrieve the same item.
+	p.Query = ""
+	s.Context(t.Context(), p)
+	got, err := s.toolEntries(t.Context(), p.MachineID, p.SessionID, "decisions_query", json.RawMessage(`{"domain":"work","layers":["stance"],"project":"demo","tag":"checkpoint"}`))
+	if err != nil || !strings.Contains(got, "verify assumptions") || strings.Contains(got, "outside project") || strings.Contains(got, "private example") {
+		t.Fatal(err, got)
+	}
+	if len(r.asked) != 2 || !slices.Equal(r.asked[1].Projects, []string{"demo"}) || !slices.Equal(r.asked[1].Layers, []string{"stance"}) {
+		t.Fatal(r.asked)
+	}
+}
+
+func TestMemoryScenePreservesPoolMetadata(t *testing.T) {
+	s, src := memoryExtensionService(t, false)
+	pool := src.batch
+	pool.Names, pool.StandingBytes, pool.Drops = []string{"pool"}, 4096, map[string]int{"old": 2}
+	r := &sceneMemoryReader{scene: []extmgr.MemorySourceRead{{Err: context.DeadlineExceeded}}}
+	s.setMemorySources(r)
+	read := func() memoryExtensionBatch { return s.sceneBatch(t.Context(), memoryapp.Scene{}, true, pool) }
+	if b := read(); b.Tagged || b.StandingBytes != 4096 || !slices.Equal(b.Names, pool.Names) || b.Drops["old"] != 2 || len(b.Entries) != len(pool.Entries) {
+		t.Fatal(b)
+	}
+	r.scene = append(r.scene, extmgr.MemorySourceRead{Name: "new", Extension: "sample", Pages: qaMemoryPage(wire.MemoryEntry{ID: "added", Text: "sample", Status: "active"}), Drops: map[string]int{"where": 1}})
+	if b := read(); b.Tagged || b.StandingBytes != 4096 || !slices.Equal(b.Names, []string{"new", "pool"}) || b.Drops["old"] != 2 || b.Drops["sample/where"] != 1 || len(pool.Drops) != 1 {
+		t.Fatal(b)
+	}
+}
+
+func TestMemoryMainWorkStandingIgnoresEmptyWhere(t *testing.T) {
+	s, src := memoryExtensionService(t, true)
+	for _, w := range []*wire.MemoryWhere{nil, {Mode: "any"}, {Mode: "unstated"}} {
+		src.batch.Entries = qaSourceEntries(wire.MemoryEntry{ID: "example", Text: "work-only", Domain: "work", OriginSpace: "qa-plain", Standing: true, Where: w})
+		a, err := s.standingMemory(t.Context(), "qa-main")
+		if err != nil || len(a.Entries) != 0 {
+			t.Fatal(w, a, err)
+		}
+	}
+}
+
+func TestMemoryStandingOutwardSkipsSource(t *testing.T) {
+	s, src := memoryExtensionService(t, true)
+	if got := s.standingMemorySection(withOutwardReader(t.Context()), "qa-machine", "qa-main"); got != "" || len(src.asked) != 0 {
+		t.Fatal(got, src.asked)
 	}
 }

@@ -9,7 +9,7 @@ import (
 // the memory line: not to write memory, and to propose the user's own collaboration rules for lasting preferences.
 func TestAssistantClaudeMDAutoMemoryOffSwapsOnlyTheMemoryLine(t *testing.T) {
 	const (
-		on  = "- 记住用户的偏好和长期有用的事实（auto memory）：用户纠正你、告诉你习惯、你踩坑找到正确做法时，写进记忆；用户能在 App 里看到和修改。\n"
+		on  = "- auto memory：记下用户偏好、习惯、纠正、长期有用的事实和避坑做法，用户可在 App 查看修改。\n"
 		off = "- Do not write memory: auto memory is off. When the user states a lasting preference or corrects how you work, propose adding it to the user's own collaboration rules instead (the user says where those live in Settings › Assistant › About me, or in their configuration).\n"
 	)
 	for _, d := range []AssistantClaudeMD{

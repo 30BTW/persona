@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/behaviorevents"
 	"github.com/nwverse/persona/server/internal/assistant/entries"
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -192,7 +193,9 @@ func (c *Component) Tool(ctx context.Context, machine, session, name string, arg
 	if name == "decisions_query" {
 		var p struct {
 			proto.AssistantEntriesParams
-			Channel string `json:"channel"`
+			Channel string   `json:"channel"`
+			Domain  string   `json:"domain"`
+			Layers  []string `json:"layers"`
 		}
 		if err := strictParams(name, args, &p); err != nil {
 			return "", err
@@ -211,6 +214,10 @@ func (c *Component) Tool(ctx context.Context, machine, session, name string, arg
 		if !valid {
 			return "", conversationsInvalid(name, "invalid channel or incompatible project")
 		}
+		if !memoryapp.ValidDomain(p.Domain) || slices.ContainsFunc(p.Layers, func(l string) bool { return !memoryapp.ValidLayer(l) }) {
+			return "", conversationsInvalid(name, "invalid memory domain or layer")
+		}
+		q = q.WithFilters(p.Domain, p.Layers)
 		p.Type = "decision"
 		personal := machine != "" && machine == c.host.OwnerMachine(ctx)
 		out, err := c.host.ListEntries(ctx, p.AssistantEntriesParams, personal)

@@ -555,10 +555,11 @@ func TestSnapshotRowIDs(t *testing.T) {
 	scoped.Scoped = true
 	wantScoped := map[string][]string{"- Agents": want["- Agents"], "- 这个对话派出或督办的任务": want["- 优先显示的开放任务详情"], "- 飞书未读会话": want["- 飞书未读会话"], knowledgeSection: want[knowledgeSection]}
 	seenKeys := map[string]bool{}
-	cases := map[string]struct {
+	type rowCase struct {
 		text string
 		want map[string][]string
-	}{"main": {prompts.RenderSnapshot(s), want}, "scoped": {prompts.RenderSnapshot(scoped), wantScoped}}
+	}
+	cases := map[string]rowCase{"main": {prompts.RenderSnapshot(s), want}, "scoped": {prompts.RenderSnapshot(scoped), wantScoped}}
 	for _, tc := range []struct{ language, key, row string }{
 		{"zh-Hans", chineseTopicsSection, "[待处理] Confirm trip dates"},
 		{"English", englishTopicsSection, "[Needs action] Confirm trip dates"},
@@ -569,10 +570,7 @@ func TestSnapshotRowIDs(t *testing.T) {
 			Entries:  []prompts.ConversationTopicEntry{{Status: "needs_action", Title: "Confirm trip dates"}},
 			Omitted:  2,
 		})
-		cases[tc.language] = struct {
-			text string
-			want map[string][]string
-		}{topics, map[string][]string{tc.key: {tc.row, topicTrailerID}}}
+		cases[tc.language] = rowCase{topics, map[string][]string{tc.key: {tc.row, topicTrailerID}}}
 	}
 	for _, tc := range []struct{ name, language, key string }{
 		{"decisions_zh", "", chineseLeaderDecisionsSection},
@@ -583,10 +581,18 @@ func TestSnapshotRowIDs(t *testing.T) {
 			Language: tc.language,
 			Entries:  []prompts.MemoryEntry{{Text: "Use staged rollout"}, {Text: "Keep beta channel separate"}},
 		})
-		cases[tc.name] = struct {
-			text string
-			want map[string][]string
-		}{decisions, map[string][]string{tc.key: {"Use staged rollout", "Keep beta channel separate"}}}
+		cases[tc.name] = rowCase{decisions, map[string][]string{tc.key: {"Use staged rollout", "Keep beta channel separate"}}}
+	}
+	for lang, key := range map[string]string{"": "- 记忆", "English": "- Memory", "日本語": "- 記憶"} {
+		text := prompts.RenderStandingMemory(prompts.StandingMemory{Language: lang, Entries: []prompts.MemoryEntry{{Text: "[a] " + strings.Repeat("stable ", 50)}, {Text: "[b] revised"}}})
+		cases[key] = rowCase{text, map[string][]string{key: {"a", "b"}}}
+		delta, skip := changedSection(snapshotSections(text)[0], strings.Replace(text, "revised", "old", 1))
+		if skip || !delta.Partial || !slices.Equal(delta.Rows, []string{"  - [b] revised"}) {
+			t.Fatal(delta)
+		}
+		if full, skip := changedSection(snapshotSections(text)[0], strings.ReplaceAll(text, "[a]", "["+strings.Repeat("z", 300)+"]")); skip || full.Partial || full.Text != text {
+			t.Fatal(full)
+		}
 	}
 	for name, c := range cases {
 		for _, sec := range snapshotSections(c.text) {
@@ -614,22 +620,16 @@ func TestSnapshotRowIDs(t *testing.T) {
 }
 
 func TestSnapshotLeaderDecisionsRowDelta(t *testing.T) {
-	first := "- 现在：10:00\n" + prompts.RenderLeaderDecisions(prompts.StandingMemory{
-		Entries: []prompts.MemoryEntry{
-			{Text: "Use staged rollout for all hub upgrades"},
-			{Text: "Keep beta channel builds separate from stable"},
-			{Text: "Require targeted race tests before merge"},
-			{Text: "Hold migration PR until backup completes"},
-		},
-	})
-	second := "- 现在：10:05\n" + prompts.RenderLeaderDecisions(prompts.StandingMemory{
-		Entries: []prompts.MemoryEntry{
-			{Text: "Ship hotfix directly to canary"},
-			{Text: "Use staged rollout for all hub upgrades"},
-			{Text: "Keep beta channel builds separate from stable"},
-			{Text: "Require targeted race tests before merge"},
-		},
-	})
+	render := func(texts ...string) string {
+		d := prompts.StandingMemory{}
+		for _, text := range texts {
+			d.Entries = append(d.Entries, prompts.MemoryEntry{Text: text})
+		}
+		return prompts.RenderLeaderDecisions(d)
+	}
+	kept := []string{"Use staged rollout for all hub upgrades", "Keep beta channel builds separate from stable", "Require targeted race tests before merge"}
+	first := "- 现在：10:00\n" + render(append(kept, "Hold migration PR until backup completes")...)
+	second := "- 现在：10:05\n" + render(append([]string{"Ship hotfix directly to canary"}, kept...)...)
 	n := assistantNode(t)
 	block1, commit1 := n.turnContext("conv-lead", contextAnswer{Text: first})
 	commit1()
@@ -637,7 +637,7 @@ func TestSnapshotLeaderDecisionsRowDelta(t *testing.T) {
 
 	block2, commit2 := n.turnContext("conv-lead", contextAnswer{Text: second})
 	commit2()
-	for _, kept := range []string{"Use staged rollout", "Keep beta channel", "Require targeted race tests"} {
+	for _, kept := range kept {
 		if strings.Contains(block2, kept) {
 			t.Fatalf("unchanged decision row %q should not be resent in delta:\n%s", kept, block2)
 		}

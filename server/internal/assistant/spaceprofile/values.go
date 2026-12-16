@@ -170,9 +170,10 @@ func (n StateDirName) known(where string) {
 	}
 }
 
-// Profile holds the directory and work root of a registered space.
+// Profile holds the directory, work root and context of a registered space.
 // The zero Profile is invalid.
 type Profile struct {
+	context     Context
 	slug        Slug
 	dir         RelDir
 	workdirRoot WorkdirRoot
@@ -180,28 +181,32 @@ type Profile struct {
 
 // NewProfile requires a non-main slug and valid directory and work roots.
 func NewProfile(slug Slug, dir RelDir, workdirRoot WorkdirRoot) Profile {
+	return NewConfiguredProfile(slug, dir, workdirRoot, Context{})
+}
+
+// NewConfiguredProfile binds the effective context and directory policy.
+func NewConfiguredProfile(slug Slug, dir RelDir, workdirRoot WorkdirRoot, policy Context) Profile {
 	if slug.IsMain() {
 		defect.Raise("spaceprofile.NewProfile", "main slug cannot be a space Profile")
 	}
 	dir.known("spaceprofile.NewProfile")
 	workdirRoot.known("spaceprofile.NewProfile")
-	return Profile{slug: slug, dir: dir, workdirRoot: workdirRoot}
+	return Profile{slug: slug, dir: dir, workdirRoot: workdirRoot, context: policy}
 }
 
 // ProfileVisitor is told a Profile's slug, relative directory and working-directory root.
 type ProfileVisitor interface {
-	VisitProfile(Slug, RelDir, WorkdirRoot)
+	VisitProfile(Slug, RelDir, WorkdirRoot, Context)
 }
 
 // Accept visits a valid space profile.
 func (p Profile) Accept(v ProfileVisitor) {
 	p.known("spaceprofile.Profile.Accept")
-	v.VisitProfile(p.slug, p.dir, p.workdirRoot)
+	v.VisitProfile(p.slug, p.dir, p.workdirRoot, p.context)
 }
 
 func (p Profile) known(where string) {
-	var zero Profile
-	if p == zero {
+	if p.slug.IsMain() {
 		defect.Raise(where, "the zero Profile")
 	}
 }

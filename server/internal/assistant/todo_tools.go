@@ -527,7 +527,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		}
 		plan.ItemType = &it
 	}
-	a.Project = s.archived.projects.Inherited(ctx, convProjectHost{s}, self, a.Project) // #31854
+	a.Project = s.inheritedProject(ctx, self, a.Project) // #31854
 	if err := s.setTodoProject(ctx, &a.Project, &plan); err != nil {
 		return "", err
 	}

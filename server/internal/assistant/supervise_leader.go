@@ -57,6 +57,18 @@ func (s *Service) supervises(ctx context.Context, id string) bool {
 	return role.IsMain() || role.IsLeader()
 }
 
+// An appointed lead owns new plans for its own space. Without a seat,
+// routine and unsupervised spaces keep the conversation's existing ownership.
+func (s *Service) spacePlanOwner(ctx context.Context, conversation string) string {
+	if slug, known := s.conversationSpace(ctx, conversation); known && slug != "" {
+		p := s.spaceProfile(ctx, slug)
+		if p.SupervisionPolicy == "space_lead" {
+			return p.SupervisorID
+		}
+	}
+	return conversation
+}
+
 // defaultPlanSupervisor assigns a direction lead or live assistant side conversation its own plans, and otherwise uses
 // main. A task leader's workers and active reporting conversations retain their specialized topology.
 func (s *Service) defaultPlanSupervisor(ctx context.Context, conversation, parent string) (string, bool) {
@@ -70,7 +82,7 @@ func (s *Service) defaultPlanSupervisor(ctx context.Context, conversation, paren
 		return "", false
 	}
 	if s.liveSideSupervisor(ctx, conversation) {
-		return conversation, true
+		return s.spacePlanOwner(ctx, conversation), true
 	}
 	main := s.settings(ctx).Main
 	return main, main != ""

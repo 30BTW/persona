@@ -3,7 +3,9 @@ package memoryapp
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -68,15 +70,64 @@ var memoryStopwords = map[string]bool{
 	"should": true, "would": true, "could": true, "please": true,
 }
 
+// An exact, case-sensitive initialism is useful even when it is short.
+// Keep ordinary two-letter prose out of the index.
+func acronym(w []rune) bool {
+	return len(w) == 2 && w[0] >= 'A' && w[0] <= 'Z' && (w[1] >= 'A' && w[1] <= 'Z' || w[1] >= '0' && w[1] <= '9')
+}
+
+// Body matches need two distinct CJK bigrams. Named subjects and canonical
+// topics have stronger evidence and go through the entity matcher first.
+func bodyMatch(terms map[string]bool, e Entry) bool {
+	hits := 0
+	for t := range sceneTerms(e.record.Text) {
+		if !terms[t] || memrecall.EntityStopwords[t] {
+			continue
+		}
+		hits++
+		if utf8.RuneCountInString(t) != 2 || acronym([]rune(t)) || hits >= relevantTerms {
+			return true
+		}
+	}
+	for _, subject := range e.subjects() {
+		if acronym([]rune(subject)) && terms[subject] {
+			return true
+		}
+	}
+	return false
+}
+
+// Remove common phrases before slicing bigrams. This also suppresses
+// spurious matches spanning two adjacent stopwords.
+var sceneFiller = func() *strings.Replacer {
+	var pairs []string
+	for term := range memrecall.EntityStopwords {
+		if utf8.RuneCountInString(term) == 2 && len(term) > 2 {
+			pairs = append(pairs, term, " ")
+		}
+	}
+	return strings.NewReplacer(pairs...)
+}()
+
+func sceneTerms(text string) map[string]bool {
+	return splitTerms(sceneFiller.Replace(text), true)
+}
+
 // memoryTerms are text's terms: its words of three letters or digits or more,
 // lower-cased, but for memoryStopwords, and every two characters in a row of
 // Chinese or Japanese.
 func memoryTerms(text string) map[string]bool {
+	return splitTerms(text, false)
+}
+
+func splitTerms(text string, allowAcronyms bool) map[string]bool {
 	out := map[string]bool{}
 	var word, cjk []rune
 	flush := func() {
 		if w := strings.ToLower(string(word)); len(word) >= 3 && !memoryStopwords[w] {
 			out[w] = true
+		} else if allowAcronyms && acronym(word) {
+			out[string(word)] = true
 		}
 		for i := 0; i+1 < len(cjk); i++ {
 			out[string(cjk[i:i+2])] = true

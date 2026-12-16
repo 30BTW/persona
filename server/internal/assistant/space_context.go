@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -56,14 +58,37 @@ func (s *Service) contextSpace(ctx context.Context, p ContextParams, background 
 	return "", false, false
 }
 
+func (s *Service) spaceProfile(ctx context.Context, slug string) spaceprofileadapt.Record {
+	e, _ := s.trackEntryOf(ctx, slug)
+	e.Slug = slug
+	var seat string
+	if slug != "" {
+		if lead, ok := s.supervisors(ctx).SpaceSupervisorOf(ctx, slug); ok {
+			seat = lead.ID
+		}
+	}
+	return e.contextProfile(seat)
+}
+
+func (e trackEntry) contextProfile(seat string) spaceprofileadapt.Record {
+	slug := e.Slug
+	c := e.Config
+	p, err := spaceprofileadapt.Context(spaceprofileadapt.Record{Slug: slug, DirName: e.DirName, WorkDirRoot: c.WorkDirRoot, Domain: c.Domain, Projects: c.Projects, ContextMode: c.Context, SupervisionPolicy: c.Supervision, Assembly: c.Assembly}, seat)
+	if err != nil {
+		return spaceprofileadapt.Record{Slug: slug, DirName: e.DirName, WorkDirRoot: c.WorkDirRoot, Domain: "", ContextMode: "none", Assembly: "track"}
+	}
+	return p
+}
+
 // Unknown tracks still get an isolated context named by slug.
 func (s *Service) spaceContext(ctx context.Context, slug, sessionID string) string {
+	profile := s.spaceProfile(ctx, slug)
+	if profile.ContextMode == "none" {
+		return ""
+	}
 	title := slug
 	health := false
 	if e, ok := s.trackEntryOf(ctx, slug); ok {
-		if e.Config.Context == "none" {
-			return ""
-		}
 		title, health = cmp.Or(e.Title, slug), e.Title == "" && slug == SpaceHealth
 	}
 	hello := s.hello(ctx)
@@ -76,5 +101,11 @@ func (s *Service) spaceContext(ctx context.Context, slug, sessionID string) stri
 		titles, _ := s.conversationTitles()
 		c.SpaceSupervisorTitle = textfmt.Cut(cmp.Or(oneLine(titles[c.SpaceSupervisorID].title), oneLine(name)), spaceOwnerMax)
 	}
-	return textfmt.Cut(prompts.RenderSpaceContext(c), spaceContextMax)
+	s.live.mu.Lock()
+	snap, at := s.live.snap, s.live.at
+	s.live.mu.Unlock()
+	if time.Since(at) > snapshotStale {
+		snap = nil
+	}
+	return livesnapshot.Space(c, slug, sessionID, profile.ContextMode, profile.Projects, snap, spaceContextMax)
 }

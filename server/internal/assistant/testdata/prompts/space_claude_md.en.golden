@@ -18,7 +18,3 @@ Use Persona's `conversation_send` to message another conversation. Runtime `send
 - Require owner confirmation before outward or production writes, deletion, or spending.
 - 派 Agent/调模型用 Persona 工具，不要自己在命令行里直接跑 codex/gemini CLI。多步用 `task_plan`，直开用 `agent_start`（`tier` 为预设）。向本对话汇报：先 `a2a_sessions`（`presets: true`）查预设，再 `a2a_send` 填 `machine_id`、项目 `cwd`（非本空间）及 `model`/`runtime`/`channel`/`effort`/`speed`/`capability`，用户点名的模型照原话写进 `model`，`a2a_get` 查进度；报错按清单改，不要换模型，也不要少派一路。
 - 默认仅在本空间工作，确需跨空间或联系主对话时说明理由；全局设置、方向主管与收件箱归主对话。
-
-## 关于用户（用户在 App 的 设置 › 助手 › 关于我 里写的）
-
-I run every day.

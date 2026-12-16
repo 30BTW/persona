@@ -15,9 +15,15 @@ var errSupervisor = errors.New(`supervisor: a conversation id ("" for none), wit
 
 // Record is one space profile's configuration data as plain text fields.
 type Record struct {
-	Slug        string
-	DirName     string
-	WorkDirRoot string
+	Domain            string
+	Projects          []string
+	ContextMode       string
+	SupervisionPolicy string
+	SupervisorID      string
+	Assembly          string
+	Slug              string
+	DirName           string
+	WorkDirRoot       string
 }
 
 // Catalog accumulates state directory names, an optional custom data directory, and registered space profiles before
@@ -54,7 +60,9 @@ func (c *Catalog) Add(r Record) {
 	if sf != nil || df != nil || rf != nil || slug.IsMain() {
 		return
 	}
-	c.profiles = append(c.profiles, spaceprofile.NewProfile(slug, dir, root))
+	// An invalid policy must never remove directory protection.
+	policy, _ := parseContext(r, r.SupervisorID)
+	c.profiles = append(c.profiles, spaceprofile.NewConfiguredProfile(slug, dir, root, policy))
 }
 
 // JudgeWorkdir judges whether POSIX-normalized cwd may host an agent under the accumulated host layout.

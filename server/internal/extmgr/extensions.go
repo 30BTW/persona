@@ -159,16 +159,17 @@ var extensionIDPattern = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // hubExtension is one plugin as the hub runs it now.
 type hubExtension struct {
-	recordUpdatedAt  time.Time
-	settingsEpoch    *uint64
-	contributionsMu  sync.Mutex
-	contributions    map[string][]extension.ExportedContribution
-	invalid          invalidations
-	modelChannel     modelChannelDebouncer
-	memChangedWarned atomic.Bool
-	webBundleActions checkLimiter
-	webBundleQueries checkLimiter
-	reviewTickets    sync.Map
+	recordUpdatedAt        time.Time
+	settingsEpoch          *uint64
+	contributionsMu        sync.Mutex
+	contributions          map[string][]extension.ExportedContribution
+	invalid                invalidations
+	modelChannel           modelChannelDebouncer
+	memChangedWarned       atomic.Bool
+	legacyMemoryGeneration atomic.Pointer[uint64]
+	webBundleActions       checkLimiter
+	webBundleQueries       checkLimiter
+	reviewTickets          sync.Map
 
 	id     string
 	kind   string

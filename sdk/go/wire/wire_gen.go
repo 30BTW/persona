@@ -12448,7 +12448,12 @@ type MemoryEntriesParams struct {
 	Contribution string `json:"contribution"`
 	// At most this many entries on the page (the manager asks 200). Only a cap: the program ends a page early, with
 	// has_more and after, so the answer stays within 1 MB.
-	Limit int `json:"limit"`
+	Limit    int      `json:"limit"`
+	Space    string   `json:"space,omitempty"`
+	Domain   string   `json:"domain,omitempty"`
+	Query    string   `json:"query,omitempty"`
+	Projects []string `json:"projects,omitempty"`
+	Layers   []string `json:"layers,omitempty"`
 	// The previous page's after, to read on; empty for the first page.
 	After string `json:"after,omitempty"`
 }
@@ -12467,9 +12472,8 @@ type MemoryEntriesResult struct {
 	// Opaque: what to send as after for the next page; required in practice whenever has_more is true.
 	After string `json:"after,omitempty"`
 	// The bytes of standing entries' text the program wants a standing channel to carry (its own setting, say). The hub
-	// keeps this budget apart from its own memory ledger's and takes the largest any page states; it caps it at 8192, or
-	// at the owner's choice of 8192, 16384 or 32768 bytes when larger (assistant.memory_extension_standing_bytes: 4096
-	// by default, 8192, 16384 or 32768); left out or 0: that choice, 4096 by default. Entries past it are left out, the
+	// keeps this budget apart from its own memory ledger's and takes the largest any page states; the rendered standing
+	// section is limited to 4096 bytes, including when this field is omitted or zero. Entries past it are left out, the
 	// most important kept.
 	StandingBytes int `json:"standing_bytes,omitempty"`
 }
@@ -12504,7 +12508,14 @@ type MemoryEntry struct {
 	Rank int `json:"rank,omitempty"`
 	// The names whose mention brings the entry in (a person, a project, a place): what a task's or a message's words are
 	// matched with, besides its text.
-	Subjects []string `json:"subjects,omitempty"`
+	Subjects  []string `json:"subjects,omitempty"`
+	Layer     string   `json:"layer,omitempty"`
+	Domain    string   `json:"domain,omitempty"`
+	SourceRef string   `json:"source_ref,omitempty"`
+	// RFC 3339 timestamp.
+	UpdatedAt       string `json:"updated_at,omitempty"`
+	SpeakerVerified *bool  `json:"speaker_verified,omitempty"`
+	Topic           string `json:"topic,omitempty"`
 	// Optional applicability location (where the entry's rule or fact holds): the wide-to-narrow line of system, space,
 	// project/workspace and task places, with the three-way mode limited / any / unstated. Left out: the extension
 	// states no location condition and the hub's current behavior is unchanged. A malformed block or an unknown enum is

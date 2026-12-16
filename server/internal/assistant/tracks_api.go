@@ -121,7 +121,7 @@ func (h *trackAPIHost) EffectiveTrackConfig(kind assistantwire.TrackKindConfig, 
 func (h *trackAPIHost) NormalKindConfig(c assistantwire.TrackKindConfig) (assistantwire.TrackKindConfig, error) {
 	return normalKindConfig(c)
 }
-func (h *trackAPIHost) KindWarnings(c assistantwire.TrackKindConfig) []string { return kindWarnings(c) }
+func (h *trackAPIHost) KindWarnings(c assistantwire.TrackKindConfig) []string { return nil }
 func (h *trackAPIHost) ValidKindSlug(slug string) bool                        { return validKindSlug(slug) }
 func (h *trackAPIHost) ValidTrackIcon(icon string) bool                       { return validTrackIcon(icon) }
 func (h *trackAPIHost) NormalCategories(cats []string) ([]string, bool) {

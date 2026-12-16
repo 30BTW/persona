@@ -220,3 +220,21 @@ func (h convProjectHost) Conversation(ctx context.Context, id string) (string, [
 	machine := h.s.directionMachineNow(ctx, id)
 	return machine, words, h.s.conversationAvailable(ctx, machine, id)
 }
+
+// A space default applies only after an explicit or conversation project.
+// A stale default must not prevent an otherwise valid task from being created.
+func (s *Service) inheritedProject(ctx context.Context, id, given string) string {
+	h := convProjectHost{s}
+	if v := s.archived.projects.Inherited(ctx, h, id, given); v != "" {
+		return v
+	}
+	slug, known := s.conversationSpace(ctx, id)
+	if known && slug != "" {
+		for _, project := range s.spaceProfile(ctx, slug).Projects {
+			if v, err := convproject.Resolve(ctx, h, project); err == nil {
+				return v
+			}
+		}
+	}
+	return ""
+}

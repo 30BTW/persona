@@ -15,7 +15,7 @@ import (
 
 // The fields a track may set apart from its kind (config_override). Template and default categories are the track's
 // own columns, not part of its override.
-var trackOverridable = []string{"tag_focus", "rhythms", "attention", "usage", "capture_target", "sidebar", "supervisor", "workdir_root", "dispatch"}
+var trackOverridable = []string{"tag_focus", "rhythms", "attention", "usage", "capture_target", "sidebar", "supervisor", "workdir_root", "dispatch", "domain", "projects", "context", "supervision", "assembly"}
 
 // ApplyOverride is kind config c with what a track sets apart (override, a JSON object of trackOverridable
 // fields; the sidebar's icon only). The track's usage rules come on top of its kind's, so a track can only tighten.
@@ -37,6 +37,17 @@ func ApplyOverride(c assistantwire.TrackKindConfig, override []byte, normalKindC
 	for name, raw := range fields {
 		var err error
 		switch name {
+		case "domain":
+			err = strict(raw, &out.Domain)
+		case "projects":
+			out.Projects = nil
+			err = strict(raw, &out.Projects)
+		case "context":
+			err = strict(raw, &out.Context)
+		case "supervision":
+			err = strict(raw, &out.Supervision)
+		case "assembly":
+			err = strict(raw, &out.Assembly)
 		case "space_privacy":
 			err = strict(raw, &out.SpacePrivacy)
 		case "tag_focus":

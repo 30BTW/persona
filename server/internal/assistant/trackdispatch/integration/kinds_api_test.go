@@ -90,7 +90,7 @@ func TestTracksAPI(t *testing.T) {
 	w := serveReq(s, "full", http.MethodGet, "/api/v1/assistant/track-kinds", "")
 	kinds := decodeTrackJSON[assistantwire.TrackKinds](t, w.Body.Bytes())
 	if w.Code != http.StatusOK || len(kinds.Kinds) != 3 || kinds.Kinds[0].Slug != "orchestration" || kinds.Kinds[1].Slug != "health" || kinds.Kinds[2].Slug != "space" ||
-		!kinds.Kinds[0].Builtin || kinds.Kinds[2].Builtin || !slices.Equal(kinds.Kinds[0].Warnings, []string{"supervision_leaders"}) {
+		!kinds.Kinds[0].Builtin || kinds.Kinds[2].Builtin || len(kinds.Kinds[0].Warnings) != 0 {
 		t.Fatalf("built-in kinds: %d %s", w.Code, w.Body)
 	}
 	w = serveReq(s, "full", http.MethodGet, "/api/v1/assistant/tracks", "")
@@ -130,7 +130,7 @@ func TestTracksAPI(t *testing.T) {
 		`{"slug":"qa-x","kind":"space","title":""}`,
 		`{"slug":"qa-x","kind":"space","title":"x","icon":"heart.fill"}`,
 		`{"slug":"qa-x","kind":"space","title":"x","default_categories":["passwords"]}`,
-		`{"slug":"qa-x","kind":"space","title":"x","config_override":{"supervision":"leaders"}}`,
+		`{"slug":"qa-x","kind":"space","title":"x","config_override":{"supervision":"unknown"}}`,
 		`{"slug":"qa-x","kind":"space","title":"x","config_override":{"usage":[{"scene":"elsewhere","category":"*","rule":"allow"}]}}`,
 		`{"slug":"qa-x","kind":"space","title":"x","later":true}`,
 	} {
