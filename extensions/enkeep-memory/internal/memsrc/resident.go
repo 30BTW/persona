@@ -799,6 +799,8 @@ type Candidate struct {
 	L1 bool
 	// UserOwned marks a genuinely user-sovereign T0 entry (SelfReport, FromOnboarding, Pinned, or user-edited).
 	UserOwned bool
+	// UserEdited marks an entry, ledger rule, or portrait claim whose wording was explicitly edited/locked by the user.
+	UserEdited bool
 	// Pinned marks a user-pinned entry (ranks first inside the hot slot).
 	Pinned bool
 	// Hard marks a hard contract candidate (at most HardContractLimitFor(total) receive [硬] in Band 2).
@@ -853,9 +855,11 @@ type Candidate struct {
 	// verified, then moved to on-demand recall. Scope carries optional ledger
 	// scope metadata ("project:<slug>") for tier classification when no backing
 	// reading is present. Unused by legacy and core15.
-	BasicIdentity  bool
-	PersonalDetail bool
-	Scope          string
+	BasicIdentity      bool
+	PersonalDetail     bool
+	Scope              string
+	LedgerStatus       string // "hard" | "active" | "proposed" (projected from ResidentLedgerItem)
+	PortraitSourceKind string // "ledger_synced" | "self_statement" | ... (projected from PortraitExportClaim)
 }
 
 // polarityShareOf returns the anti-monopoly polarity cap within Band 2:
@@ -3385,6 +3389,7 @@ func curatedCandidateWithModeCached(st *store.State, e *entry.Entry, tpl map[str
 		Bucket:             bucket,
 		Facet:              string(e.Facet),
 		UserOwned:          entry.IsTrueUserOwned(e),
+		UserEdited:         e.User != nil && strings.TrimSpace(e.User.Text) != "",
 		Pinned:             e.Pinned,
 		Hard:               entry.Hard(e),
 		Score:              entry.Score(e),
@@ -3437,6 +3442,7 @@ func hotSlotCandidateCached(st *store.State, e *entry.Entry, tpl map[string]bool
 			Bucket:             BucketHot,
 			Facet:              string(e.Facet),
 			UserOwned:          true,
+			UserEdited:         e.User != nil && strings.TrimSpace(e.User.Text) != "",
 			Pinned:             true,
 			Score:              entry.Score(e),
 			Last:               e.Last,

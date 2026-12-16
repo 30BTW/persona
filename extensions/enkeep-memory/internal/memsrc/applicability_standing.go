@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/exitline"
@@ -37,25 +38,25 @@ const (
 	// primary allocation pass so neither lane can crowd out Band 0 hot slots,
 	// regular contracts, principles, or core profile. Unused budget after all
 	// other lanes still spills back to deferred primary items in priority order.
-	ApplicabilityGuardrailPrimaryShare    = 0.25
-	ApplicabilityGuardrailMaxBytes        = 6144
-	ApplicabilityGuardrailMaxCount16K     = 20
+	ApplicabilityGuardrailPrimaryShare    = 0.18
+	ApplicabilityGuardrailMaxBytes        = 5400
+	ApplicabilityGuardrailMaxCount16K     = 16
 	ApplicabilityGuardrailMaxCountMid     = 12
 	ApplicabilityGuardrailMaxCount4K      = 8
-	ApplicabilityBasicProfilePrimaryShare = 0.12
-	ApplicabilityBasicProfileMaxBytes     = 3600
-	ApplicabilityBasicProfileMaxCount16K  = 15
-	ApplicabilityBasicProfileMaxCountMid  = 10
-	ApplicabilityBasicProfileMaxCount4K   = 6
+	ApplicabilityBasicProfilePrimaryShare = 0.22
+	ApplicabilityBasicProfileMaxBytes     = 6600
+	ApplicabilityBasicProfileMaxCount16K  = 28
+	ApplicabilityBasicProfileMaxCountMid  = 16
+	ApplicabilityBasicProfileMaxCount4K   = 8
 
-	// Protected floors for evidence_here (tier 3) principles and basic identity
-	// core profile entries at >= 12 KB budgets so no single high-volume lane
-	// starves them out while non-basic profile and lower-tier items preserve
+	// Protected floors for evidence_here (tier 3) principles and core portrait
+	// profile entries at >= 12 KB budgets so no single high-volume lane
+	// starves them out while non-core profile and lower-tier items preserve
 	// standard importance/tier yield order.
 	ApplicabilityPrincipleFloorShare = 0.12
 	ApplicabilityPrincipleFloorMax   = 3600
-	ApplicabilityProfileFloorShare   = 0.06
-	ApplicabilityProfileFloorMax     = 1800
+	ApplicabilityProfileFloorShare   = 0.14
+	ApplicabilityProfileFloorMax     = 4200
 
 	// hotSlotSemanticDedupThreshold requires high bigram overlap alongside
 	// identical numeric signatures and compatible rule polarity before folding
@@ -250,6 +251,15 @@ func hotSlotRetentionLess(a, b applicabilityRanked) bool {
 	if a.subtier != b.subtier {
 		return a.subtier > b.subtier
 	}
+	if isCorePortraitProfile(a.cand) && isCorePortraitProfile(b.cand) {
+		if a.dimOrd != b.dimOrd {
+			return a.dimOrd < b.dimOrd
+		}
+		da, db := generalStandingPortraitDimOrder(a.cand.Dimension), generalStandingPortraitDimOrder(b.cand.Dimension)
+		if da != db {
+			return da < db
+		}
+	}
 	if a.cand.Score != b.cand.Score {
 		return a.cand.Score > b.cand.Score
 	}
@@ -360,8 +370,51 @@ type applicabilityRanked struct {
 	ck      candidateCoverageKey
 	tier    int    // 3=evidence_here (keep longest), 2=no_evidence_here, 1=primarily_elsewhere (evict first)
 	subtier int    // within tier 2: 1=same-system/unlocated (keep longer), 0=other-system (evict earlier)
+	dimOrd  int    // round-robin ordinal across the 5 general non-sensitive portrait dimensions
 	tierKey string // YieldTier*
 	size    int
+}
+
+func isGeneralStandingPortraitDim(dim string) bool {
+	switch strings.ToLower(strings.TrimSpace(dim)) {
+	case entry.PortraitDimIdentityStage,
+		entry.PortraitDimValuesBeliefs,
+		entry.PortraitDimThinkingDecision,
+		entry.PortraitDimCommunicationCognition,
+		entry.PortraitDimNonWorkInterests:
+		return true
+	}
+	return false
+}
+
+func generalStandingPortraitDimOrder(dim string) int {
+	switch strings.ToLower(strings.TrimSpace(dim)) {
+	case entry.PortraitDimIdentityStage:
+		return 0
+	case entry.PortraitDimValuesBeliefs:
+		return 1
+	case entry.PortraitDimThinkingDecision:
+		return 2
+	case entry.PortraitDimCommunicationCognition:
+		return 3
+	case entry.PortraitDimNonWorkInterests:
+		return 4
+	default:
+		return 5
+	}
+}
+
+// isCorePortraitProfile reports whether c belongs to the non-sensitive core
+// portrait primary band (basic identity or any of the 5 general portrait
+// dimensions). Sensitive 4 dimensions are strictly excluded.
+func isCorePortraitProfile(c Candidate) bool {
+	if c.Bucket != BucketProfile || c.Pinned {
+		return false
+	}
+	if entry.IsSensitivePortraitDim(c.Dimension) {
+		return false
+	}
+	return c.BasicIdentity || isGeneralStandingPortraitDim(c.Dimension)
 }
 
 func isConfirmedGuardrail(c Candidate) bool {
@@ -386,7 +439,7 @@ func standingImportanceClass(c Candidate) int {
 		return 5
 	case c.IsAutoHard() && (b != BucketHot || c.FromLedger):
 		return 4
-	case ((b == BucketContract || b == BucketHot) && (c.UserOwned || c.SeedConfirmed)) || c.BasicIdentity:
+	case ((b == BucketContract || b == BucketHot) && (c.UserOwned || c.SeedConfirmed)) || c.BasicIdentity || isCorePortraitProfile(c):
 		return 3
 	case b == BucketHot:
 		return 2
@@ -415,6 +468,15 @@ func applicabilityRetentionLess(a, b applicabilityRanked) bool {
 	if a.subtier != b.subtier {
 		return a.subtier > b.subtier
 	}
+	if isCorePortraitProfile(a.cand) && isCorePortraitProfile(b.cand) {
+		if a.dimOrd != b.dimOrd {
+			return a.dimOrd < b.dimOrd
+		}
+		da, db := generalStandingPortraitDimOrder(a.cand.Dimension), generalStandingPortraitDimOrder(b.cand.Dimension)
+		if da != db {
+			return da < db
+		}
+	}
 	if a.cand.Score != b.cand.Score {
 		return a.cand.Score > b.cand.Score
 	}
@@ -425,6 +487,431 @@ func applicabilityRetentionLess(a, b applicabilityRanked) bool {
 		return a.cand.Last > b.cand.Last
 	}
 	return a.cand.ID < b.cand.ID
+}
+
+// applicabilityGlobalDedup enforces the cross-band, cross-source standing
+// deduplication invariant across Step 0 / Step 1 / Step 2 / Step 3:
+//   - exact canonical text match;
+//   - strict standing identity / explicit LedgerRef / CoveredIDs lineage match
+//     (never collapsing unrelated guardrails or rules solely on a shared EvidenceID);
+//   - numeric-signature, polarity-compatible, and entity/scope-guarded semantic
+//     similarity for non-user-sovereign candidates only.
+//
+// Confirmed-hard ledger rules and pinned candidates are always registered into
+// the index and never dropped; UserOwned, SeedConfirmed, and UserEdited
+// candidates only fold on exact canonical text or strict lineage identity and
+// are never semantically (Jaccard/Overlap/substring) merged.
+type applicabilityGlobalDedup struct {
+	idx     *standingCoverageIndex
+	byCanon map[string]string
+	ids     []string
+	buckets []string
+	numSigs []string
+	cands   []Candidate
+}
+
+func newApplicabilityGlobalDedup(capHint int) *applicabilityGlobalDedup {
+	return &applicabilityGlobalDedup{
+		idx:     newStandingCoverageIndex(capHint),
+		byCanon: make(map[string]string, max(16, capHint)),
+		ids:     make([]string, 0, capHint),
+		buckets: make([]string, 0, capHint),
+		numSigs: make([]string, 0, capHint),
+		cands:   make([]Candidate, 0, capHint),
+	}
+}
+
+func (d *applicabilityGlobalDedup) add(c Candidate, ck *candidateCoverageKey) {
+	if d == nil {
+		return
+	}
+	if ck == nil {
+		k := newCandidateCoverageKey(c)
+		ck = &k
+	}
+	d.idx.addWithKey(c, ck)
+	if canon := norm.Q(StripStandingTag(c.Text)); canon != "" {
+		if _, exists := d.byCanon[canon]; !exists {
+			d.byCanon[canon] = c.ID
+		}
+	}
+	d.ids = append(d.ids, c.ID)
+	d.buckets = append(d.buckets, c.bucket())
+	d.numSigs = append(d.numSigs, numericSignature(c.Text))
+	d.cands = append(d.cands, c)
+}
+
+func isUserSovereignStanding(c Candidate) bool {
+	return c.UserOwned || c.SeedConfirmed || c.UserEdited || c.Pinned
+}
+
+// strictIdentityCoverID checks direct standing identity (exact ID, exact
+// LedgerRef, or direct CoveredIDs <-> baseID/baseLedgerRef linkage) without
+// matching unrelated guardrails or rules solely because they cite one common
+// EvidenceID.
+func (d *applicabilityGlobalDedup) strictIdentityCoverID(c Candidate, ck *candidateCoverageKey) (string, bool) {
+	if d == nil || d.idx == nil || d.idx.len() == 0 {
+		return "", false
+	}
+	if ck == nil {
+		k := newCandidateCoverageKey(c)
+		ck = &k
+	}
+	s := d.idx
+	n := len(s.items)
+	best := n
+	checkMap := func(m map[string]int, key string) {
+		if key == "" || len(m) == 0 {
+			return
+		}
+		if idx, ok := m[key]; ok && idx < best {
+			best = idx
+		}
+	}
+	checkMap(s.byRawIDOrLedgerRef, ck.id)
+	checkMap(s.byRawIDOrLedgerRef, ck.ledgerRef)
+	if len(ck.covIDs) > 0 && len(s.byBaseIDOrLedgerRef) > 0 {
+		for _, cid := range ck.covIDs {
+			checkMap(s.byBaseIDOrLedgerRef, cid)
+		}
+	}
+	checkMap(s.byCoveredBaseID, ck.baseID)
+	checkMap(s.byCoveredBaseID, ck.baseLedgerRef)
+	if best < n && s.items[best].id != "" {
+		return s.items[best].id, true
+	}
+	return "", false
+}
+
+func normalizeStandingScope(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" || s == "global" {
+		return ""
+	}
+	return s
+}
+
+func candidateProjectScopes(c Candidate) []string {
+	var out []string
+	add := func(raw string) {
+		if ps := ProjectScopeSubject(raw); ps != "" && !slices.Contains(out, ps) {
+			out = append(out, ps)
+		}
+	}
+	if sc := normalizeStandingScope(c.Scope); strings.HasPrefix(sc, "project:") {
+		add(strings.TrimPrefix(sc, "project:"))
+	}
+	for _, s := range c.Subjects {
+		if isProjectScopeSubject(s) {
+			add(s)
+		}
+	}
+	for _, s := range c.AnchorTerms {
+		if isProjectScopeSubject(s) {
+			add(s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func candidateExplicitEntityAnchors(c Candidate) []string {
+	var out []string
+	add := func(raw string) {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		if s == "" || len(s) < 2 {
+			return
+		}
+		if strings.HasPrefix(s, "track:") || strings.HasPrefix(s, "scope:") {
+			return
+		}
+		switch s {
+		case "我的画像", "画像", "我是谁", "关于我", "个人", "生活", "life", "portrait",
+			"identity", "identity_stage", "values_beliefs", "thinking_decision",
+			"communication_cognition", "non_work_interests", "guardrails",
+			"防误读", "护栏", "反例", "边界", "身份", "处境", "价值观", "信念",
+			"思维风格", "沟通模式", "认知模式", "表达风格", "兴趣", "爱好", "非工作",
+			"身份与转型处境", "价值观与信念", "思维与决策风格", "沟通与认知模式", "非工作兴趣与生活侧面", "防误读与沟通边界":
+			return
+		}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	for _, s := range c.AnchorTerms {
+		add(s)
+	}
+	if len(out) == 0 && !strings.HasPrefix(c.ID, "pt-") && c.TraceKind != TraceKindPortraitClaim {
+		for _, s := range c.Subjects {
+			add(s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+var semanticEntityStopWords = map[string]bool{
+	"the": true, "a": true, "an": true, "to": true, "of": true, "in": true, "on": true, "at": true,
+	"for": true, "by": true, "with": true, "from": true, "into": true, "before": true, "after": true,
+	"when": true, "during": true, "and": true, "or": true, "as": true, "is": true, "are": true,
+	"be": true, "not": true, "never": true, "always": true, "do": true, "does": true, "must": true,
+	"should": true, "can": true, "will": true, "all": true, "any": true, "every": true, "each": true,
+	"first": true, "only": true, "that": true, "this": true, "it": true, "its": true, "one": true,
+	"single": true, "brief": true, "more": true, "most": true, "very": true, "about": true, "over": true,
+	"than": true, "avoid": true, "keep": true, "check": true, "run": true, "use": true, "make": true,
+}
+
+type textEntitySignature struct {
+	brackets    []string
+	compounds   []string
+	cjkCount    int
+	asciiWords  []string
+	contentWord []string
+}
+
+func extractTextEntitySignature(raw string) textEntitySignature {
+	s := StripStandingTag(raw)
+	var sig textEntitySignature
+	for i := 0; i < len(s); i++ {
+		if s[i] == '[' {
+			if end := strings.IndexByte(s[i+1:], ']'); end > 0 && end <= 32 {
+				tok := strings.ToLower(strings.TrimSpace(s[i : i+1+end+1]))
+				if tok != "" && !slices.Contains(sig.brackets, tok) {
+					sig.brackets = append(sig.brackets, tok)
+				}
+				i += end + 1
+			}
+		}
+	}
+	sort.Strings(sig.brackets)
+
+	for _, r := range s {
+		if r >= 0x4e00 && r <= 0x9fff {
+			sig.cjkCount++
+		}
+	}
+
+	isWordChar := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+			b == '-' || b == '_' || b == '/' || b == '.'
+	}
+	for i := 0; i < len(s); {
+		if !isWordChar(s[i]) {
+			i++
+			continue
+		}
+		j := i
+		hasSep := false
+		hasAlpha := false
+		for j < len(s) && isWordChar(s[j]) {
+			ch := s[j]
+			if ch == '-' || ch == '_' || ch == '/' || ch == '.' {
+				hasSep = true
+			}
+			if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') {
+				hasAlpha = true
+			}
+			j++
+		}
+		tok := strings.ToLower(strings.Trim(s[i:j], "-_/."))
+		i = j
+		if !hasAlpha || len(tok) < 2 {
+			continue
+		}
+		if hasSep && strings.ContainsAny(tok, "-_/.") {
+			if !slices.Contains(sig.compounds, tok) {
+				sig.compounds = append(sig.compounds, tok)
+			}
+		}
+		if !slices.Contains(sig.asciiWords, tok) {
+			sig.asciiWords = append(sig.asciiWords, tok)
+		}
+		if !semanticEntityStopWords[tok] && !slices.Contains(sig.contentWord, tok) {
+			sig.contentWord = append(sig.contentWord, tok)
+		}
+	}
+	sort.Strings(sig.compounds)
+	sort.Strings(sig.asciiWords)
+	sort.Strings(sig.contentWord)
+	return sig
+}
+
+func stripCommonPrefixSuffixRunes(a, b []rune) (diffA, diffB []rune) {
+	p := 0
+	for p < len(a) && p < len(b) && a[p] == b[p] {
+		p++
+	}
+	a, b = a[p:], b[p:]
+	ia, ib := len(a)-1, len(b)-1
+	for ia >= 0 && ib >= 0 && a[ia] == b[ib] {
+		ia--
+		ib--
+	}
+	return a[:ia+1], b[:ib+1]
+}
+
+func hasCJKRune(rs []rune) bool {
+	for _, r := range rs {
+		if r >= 0x4e00 && r <= 0x9fff {
+			return true
+		}
+	}
+	return false
+}
+
+// standingSemanticEntityCompatible guards non-lineage semantic deduplication so
+// rules targeting different scopes, projects, objects, environments, hosts, or
+// concrete entities (in English, mixed CJK+ASCII, or pure Chinese) are never
+// silently merged.
+func standingSemanticEntityCompatible(a, b Candidate) bool {
+	if normalizeStandingScope(a.Scope) != normalizeStandingScope(b.Scope) {
+		return false
+	}
+	pa, pb := candidateProjectScopes(a), candidateProjectScopes(b)
+	if (len(pa) > 0 || len(pb) > 0) && !slices.Equal(pa, pb) {
+		return false
+	}
+	// When both sides carry explicit structured entity anchors, differing anchor
+	// sets immediately block merging; when only one side carries anchors (or
+	// anchors match), fall through to text-level entity guards rather than
+	// short-circuiting.
+	ea, eb := candidateExplicitEntityAnchors(a), candidateExplicitEntityAnchors(b)
+	if len(ea) > 0 && len(eb) > 0 && !slices.Equal(ea, eb) {
+		return false
+	}
+	sa, sb := extractTextEntitySignature(a.Text), extractTextEntitySignature(b.Text)
+	if !slices.Equal(sa.brackets, sb.brackets) {
+		return false
+	}
+	if !slices.Equal(sa.compounds, sb.compounds) {
+		return false
+	}
+	// Chinese and mixed CJK+ASCII text guards:
+	//   1) embedded ASCII identifiers (staging vs production, repo/host/tool names) must match;
+	//   2) after stripping common rune prefix and suffix, mutual non-empty CJK
+	//      substitutions (e.g. 果园 vs 葡萄园, 预发 vs 生产, 烤箱 vs 发酵箱, 家里 vs 公司)
+	//      denote distinct objects/targets and must not merge.
+	if sa.cjkCount >= 2 && sb.cjkCount >= 2 {
+		if (len(sa.asciiWords) > 0 || len(sb.asciiWords) > 0) && !slices.Equal(sa.asciiWords, sb.asciiWords) {
+			return false
+		}
+		qa := []rune(norm.Q(StripStandingTag(a.Text)))
+		qb := []rune(norm.Q(StripStandingTag(b.Text)))
+		diffA, diffB := stripCommonPrefixSuffixRunes(qa, qb)
+		if len(diffA) > 0 && len(diffB) > 0 && hasCJKRune(diffA) && hasCJKRune(diffB) {
+			return false
+		}
+	}
+	// Pure ASCII/English text: reject mutual concrete-word substitution (e.g.
+	// "orchard" vs "vineyard", "staging" vs "production") where both sides
+	// carry exclusive non-stopword tokens.
+	if sa.cjkCount < 2 && sb.cjkCount < 2 && len(sa.contentWord) > 0 && len(sb.contentWord) > 0 {
+		onlyA, onlyB := 0, 0
+		for _, w := range sa.contentWord {
+			if !slices.Contains(sb.contentWord, w) {
+				onlyA++
+			}
+		}
+		for _, w := range sb.contentWord {
+			if !slices.Contains(sa.contentWord, w) {
+				onlyB++
+			}
+		}
+		if onlyA > 0 && onlyB > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *applicabilityGlobalDedup) checkDuplicate(c Candidate, ck *candidateCoverageKey, hotOnly bool) (string, bool) {
+	if d == nil || d.idx.len() == 0 || c.IsConfirmedHard() || c.Pinned {
+		return "", false
+	}
+	if c.IsAutoHard() && (c.FromLedger || !c.L1) {
+		return d.strictIdentityCoverID(c, ck)
+	}
+	if canon := norm.Q(StripStandingTag(c.Text)); canon != "" {
+		if pid, ok := d.byCanon[canon]; ok {
+			return pid, true
+		}
+	}
+	if pid, ok := d.strictIdentityCoverID(c, ck); ok {
+		return pid, true
+	}
+	if hotOnly {
+		return "", false
+	}
+	// User-sovereign candidates (UserOwned / SeedConfirmed / UserEdited) only
+	// fold on exact canonical text or strict lineage identity — never via
+	// bigram Jaccard/Overlap/substring semantic similarity.
+	if isUserSovereignStanding(c) {
+		return "", false
+	}
+	if ck.ct == nil {
+		ck.ct = newCoverText(ck.text)
+	}
+	tc := ck.ct
+	if tc.stripped == "" {
+		return "", false
+	}
+	candNums := numericSignature(c.Text)
+	candBucket := c.bucket()
+	candCoreCanon := tc.coreSet.Canon()
+	candCoreRunes := utf8.RuneCountInString(candCoreCanon)
+	for j := 0; j < d.idx.len(); j++ {
+		prior := d.cands[j]
+		if candNums != d.numSigs[j] {
+			continue
+		}
+		if !hotSlotPolarityCompatible(c, prior) {
+			continue
+		}
+		if !standingSemanticEntityCompatible(c, prior) {
+			continue
+		}
+		tx := d.idx.items[j].text
+		if norm.JaccardSetsAtLeast(tx.strippedSet, tc.strippedSet, sameRule) {
+			return d.ids[j], true
+		}
+		if norm.JaccardSetsAtLeast(tx.coreSet, tc.coreSet, sameRule) {
+			return d.ids[j], true
+		}
+		if norm.SharedSets(tx.coreSet, tc.coreSet) >= sameCoverageShared &&
+			norm.OverlapSets(tx.coreSet, tc.coreSet) >= sameCoverageOverlap {
+			return d.ids[j], true
+		}
+		if candCoreRunes >= 8 || (candBucket == d.buckets[j] && candCoreRunes >= 4) {
+			if strings.Contains(tx.coreSet.Canon(), candCoreCanon) {
+				return d.ids[j], true
+			}
+		}
+	}
+	return "", false
+}
+
+// assignCorePortraitDimOrdinals computes round-robin per-dimension ordinals
+// within each (tier, subtier) group across the 5 general non-sensitive portrait
+// dimensions so all 5 dimensions receive equitable coverage in the [画] band.
+func assignCorePortraitDimOrdinals(ranked []applicabilityRanked) {
+	type dimGroupKey struct {
+		tier    int
+		subtier int
+		dim     string
+	}
+	counts := make(map[dimGroupKey]int, 8)
+	for i := range ranked {
+		if !isCorePortraitProfile(ranked[i].cand) {
+			continue
+		}
+		dim := strings.ToLower(strings.TrimSpace(ranked[i].cand.Dimension))
+		if dim == "" && ranked[i].cand.BasicIdentity {
+			dim = entry.PortraitDimIdentityStage
+		}
+		k := dimGroupKey{tier: ranked[i].tier, subtier: ranked[i].subtier, dim: dim}
+		ranked[i].dimOrd = counts[k]
+		counts[k]++
+	}
 }
 
 func isMainRootSpace(space string, mainNames []string) bool {
@@ -931,13 +1418,22 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 	// hardCoverIdx holds the confirmed-hard Step 0 rules and any auto-hard rule admitted
 	// in Step 1. ledgerHardCoverIdx contains only ledger-backed hard rules and is the
 	// semantic cover set for non-ledger legacy overview hard contracts.
+	// allChosenDedup enforces global cross-band, cross-source deduplication across
+	// Step 0, Step 1, Step 2, and Step 3 while never dropping confirmed-hard rules.
 	hardCoverIdx := newStandingCoverageIndex(len(chosen))
 	ledgerHardCoverIdx := newStandingCoverageIndex(len(chosen))
+	allChosenDedup := newApplicabilityGlobalDedup(len(chosen) + len(hotPool) + len(guardPool) + len(otherPool))
 	for _, h := range chosen {
 		hk := newCandidateCoverageKey(h)
 		hardCoverIdx.addWithKey(h, &hk)
 		if h.FromLedger {
 			ledgerHardCoverIdx.addWithKey(h, &hk)
+		}
+		allChosenDedup.add(h, &hk)
+	}
+	markGlobalDup := func(c Candidate, priorID string) {
+		if c.ID != "" {
+			hotDupCoveredBy[c.ID] = priorID
 		}
 	}
 	coveredByHardWithKey := func(c Candidate, ck *candidateCoverageKey) (string, bool) {
@@ -1035,6 +1531,10 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 			markCovered(r.cand, covID)
 			continue
 		}
+		if priorID, dup := allChosenDedup.checkDuplicate(r.cand, &r.ck, true); dup {
+			markGlobalDup(r.cand, priorID)
+			continue
+		}
 		if priorID, dup := applicabilityHotSlotDuplicate(r.cand, hotChosenCands); dup {
 			if r.cand.ID != "" {
 				hotDupCoveredBy[r.cand.ID] = priorID
@@ -1067,6 +1567,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 		hotChosenSets = append(hotChosenSets, candSet)
 		hotChosenNums = append(hotChosenNums, candNums)
 		hotUsedBytes += r.size
+		allChosenDedup.add(r.cand, &r.ck)
 		if r.cand.IsAutoHard() {
 			hardCoverIdx.addWithKey(r.cand, &r.ck)
 			if r.cand.FromLedger {
@@ -1097,6 +1598,10 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 	sort.SliceStable(ranked, func(i, j int) bool {
 		return applicabilityRetentionLess(ranked[i], ranked[j])
 	})
+	assignCorePortraitDimOrdinals(ranked)
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return applicabilityRetentionLess(ranked[i], ranked[j])
+	})
 
 	remBudget := max(0, budget-usedBytes-hotUsedBytes)
 	prinFloorIDs := map[string]bool{}
@@ -1104,12 +1609,19 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 	floorReserved := 0
 	if budget >= BudgetTier12K && remBudget > 0 {
 		prinFloorCap := min(min(int(float64(budget)*ApplicabilityPrincipleFloorShare), ApplicabilityPrincipleFloorMax), remBudget/4)
-		profFloorCap := min(min(int(float64(budget)*ApplicabilityProfileFloorShare), ApplicabilityProfileFloorMax), remBudget/4)
+		profFloorCap := min(min(int(float64(budget)*ApplicabilityProfileFloorShare), ApplicabilityProfileFloorMax), remBudget/3)
 		prinUsed, profUsed := 0, 0
 		prinStopped, profStopped := false, false
+		floorDedup := newApplicabilityGlobalDedup(16)
 		for i := range ranked {
 			r := ranked[i]
 			if r.tier < 3 || r.cand.ID == "" {
+				continue
+			}
+			if _, dup := allChosenDedup.checkDuplicate(r.cand, &r.ck, false); dup {
+				continue
+			}
+			if _, dup := floorDedup.checkDuplicate(r.cand, &r.ck, false); dup {
 				continue
 			}
 			switch r.cand.Bucket {
@@ -1123,8 +1635,9 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 				}
 				prinFloorIDs[r.cand.ID] = true
 				prinUsed += r.size
+				floorDedup.add(r.cand, &r.ck)
 			case BucketProfile:
-				if !r.cand.BasicIdentity || profStopped {
+				if !isCorePortraitProfile(r.cand) || profStopped {
 					continue
 				}
 				if profUsed+r.size > profFloorCap {
@@ -1133,6 +1646,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 				}
 				profFloorIDs[r.cand.ID] = true
 				profUsed += r.size
+				floorDedup.add(r.cand, &r.ck)
 			}
 		}
 		floorReserved = prinUsed + profUsed
@@ -1174,6 +1688,10 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 				markCovered(gr.cand, covID)
 				continue
 			}
+			if priorID, dup := allChosenDedup.checkDuplicate(gr.cand, &gr.ck, false); dup {
+				markGlobalDup(gr.cand, priorID)
+				continue
+			}
 			if priorOverflow || mainExhausted() {
 				recordYield(gr)
 				continue
@@ -1187,6 +1705,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 				continue
 			}
 			mainChosen = append(mainChosen, gr)
+			allChosenDedup.add(gr.cand, &gr.ck)
 			mainRem -= gr.size
 			mainSkips = 0
 		}
@@ -1197,7 +1716,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 		r := ranked[i]
 		curClass := standingImportanceClass(r.cand)
 		isFloor := r.cand.ID != "" && (prinFloorIDs[r.cand.ID] || profFloorIDs[r.cand.ID])
-		isBasicProf := r.cand.Bucket == BucketProfile && r.cand.BasicIdentity && !r.cand.Pinned
+		isBasicProf := isCorePortraitProfile(r.cand)
 		// Once all class >= 2 candidates have packed, spill deferred user-confirmed
 		// guardrails (class 5) into remaining spare budget before admitting
 		// non-floor class 0-1 entries.
@@ -1213,9 +1732,19 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 			}
 			continue
 		}
+		if priorID, dup := allChosenDedup.checkDuplicate(r.cand, &r.ck, false); dup {
+			markGlobalDup(r.cand, priorID)
+			if isFloor {
+				floorReserved -= r.size
+				mainRem += r.size
+				mainSkips = 0
+			}
+			continue
+		}
 		if isFloor {
 			floorReserved -= r.size
 			mainChosen = append(mainChosen, r)
+			allChosenDedup.add(r.cand, &r.ck)
 			if isBasicProf {
 				basicProfUsedBytes += r.size
 				basicProfUsedCount++
@@ -1250,6 +1779,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 				continue
 			}
 			mainChosen = append(mainChosen, r)
+			allChosenDedup.add(r.cand, &r.ck)
 			mainRem -= r.size
 			mainSkips = 0
 			guardUsedBytes += r.size
@@ -1274,6 +1804,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 				continue
 			}
 			mainChosen = append(mainChosen, r)
+			allChosenDedup.add(r.cand, &r.ck)
 			mainRem -= r.size
 			mainSkips = 0
 			basicProfUsedBytes += r.size
@@ -1293,6 +1824,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 			continue
 		}
 		mainChosen = append(mainChosen, r)
+		allChosenDedup.add(r.cand, &r.ck)
 		mainRem -= r.size
 		mainSkips = 0
 		if r.cand.IsAutoHard() {
@@ -1317,6 +1849,10 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 			markCovered(r.cand, covID)
 			continue
 		}
+		if priorID, dup := allChosenDedup.checkDuplicate(r.cand, &r.ck, false); dup {
+			markGlobalDup(r.cand, priorID)
+			continue
+		}
 		if priorSpillOverflow || mainExhaustedFor(standingImportanceClass(r.cand)) {
 			recordYield(r)
 			continue
@@ -1330,6 +1866,7 @@ func applicabilityResident(cands []Candidate, total int, asOfDay string, wantTra
 			continue
 		}
 		mainChosen = append(mainChosen, r)
+		allChosenDedup.add(r.cand, &r.ck)
 		mainRem -= r.size
 		mainSkips = 0
 	}
