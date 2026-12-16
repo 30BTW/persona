@@ -13,6 +13,7 @@ import { api, ApiError, errorText, sessionPath } from "../../lib/api";
 import type { TextAnchor } from "../../lib/comments";
 import { attentionReason, copyableSessionId, externalLink, failureReason, isStoppedAgent, resumeCommand, sessionCan, sessionCanRename, sessionDisplayTab, sessionHasRenameTitle, sessionMenuActions, sourceSubtitle, sessionTitle, sessionTitleDetail, shortPath, activityOf, stateOf, tabLabel, uuid, viewOf } from "../../lib/format";
 import { useHerdrTabName } from "../../lib/agents-display";
+import { canAutoRename, startAutoRename, useAgentNaming } from "../../lib/agent-naming";
 import { conversationPage } from "../../lib/conversation-page";
 import { formerMainMenuItems, useFormerMainChats } from "../../lib/former-main";
 import { navigate, subscribeRoute, syncRouteAfterReplace, type SessionView } from "../../lib/router";
@@ -137,6 +138,7 @@ import {
   CONVERSATION_PIN,
   CONVERSATION_REVIEW_CHANGES,
   CONVERSATION_RENAME,
+  CONVERSATION_AUTO_RENAME,
   CONVERSATION_SESSION_OVERVIEW,
   CONVERSATION_SHARE,
   CONVERSATION_TASKS,
@@ -5522,6 +5524,8 @@ export const Header = memo(function Header({
           : undefined;
   const primaryTab = session && !assistant && !direction ? sessionDisplayTab(session, preferTab) : "";
   const title = primaryTab || baseTitle;
+  // Auto Rename asked (#32843): "Renaming…" until the server's new name arrives, as the sidebar row says
+  const naming = useAgentNaming(session?.machine_id, session?.session_id);
   const titleDetail = primaryTab && session ? sessionTitleDetail(session, preferTab) : "";
   const identity = useAssistantIdentity();
   const layout = useLayout();
@@ -5835,6 +5839,14 @@ export const Header = memo(function Header({
       id: CONVERSATION_RENAME,
       menuKey: "rename",
       onSelect: () => setDialog("rename"),
+    });
+  }
+  if (session && !main && !builtIn && canAutoRename(session, features)) {
+    offeredHeaderActions.push({
+      id: CONVERSATION_AUTO_RENAME,
+      menuKey: "auto-rename",
+      disabled: naming,
+      onSelect: () => startAutoRename(session),
     });
   }
   if (session) {
@@ -6225,7 +6237,7 @@ export const Header = memo(function Header({
             data-chat-title
             className={cx(titleClass, "cursor-default truncate select-none")}
           >
-            {chrome?.title || title}
+            {chrome?.title || (naming ? t("chat-chatview.auto_renaming") : title)}
           </h1>
         )}
         {!editing && fixed.controls.has("panel-beside") && chrome?.beside}
