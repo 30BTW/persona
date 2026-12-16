@@ -242,6 +242,10 @@ reaches the entire cgroup, while Windows supervisor jobs need both explicit chil
 the enclosing job. A bounded replay journal must reject an expired cursor explicitly and subscribe to live output
 under the same lock used to read the replay tail (`docs/operations/node-update.md`, "Internal runner foundation").
 
+A resident assistant can report its first failure between disconnect and adoption. Publish the recovery table
+before handing off the processes, even when the table is empty. Allocating it on the first failure can leave
+the next connection holding an empty copy and lose the only recovery record (#33387).
+
 ## `IN (SELECT … LIMIT n)` over a range is quadratic once the statistics miss the rows (2026-12-01, #19453)
 
 `db.ConversationItems` picked a run of rows with an inlined `ORDER BY … LIMIT $6` CTE and returned
