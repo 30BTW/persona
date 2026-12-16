@@ -264,7 +264,7 @@ import { ConversationTopicsSlot } from "./ConversationTopicsSlot";
 import { BackgroundFoldGroup } from "./BackgroundFoldGroup";
 import { PinnedAnchorSlot } from "./PinnedAnchorSlot";
 import type { ReturnPosition } from "./PinnedAnchorBar";
-import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../lib/message-pins";
+import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../lib/message-pin-store";
 const PinnedSidePanelAction = lazy(() => import("./PinnedAnchorBar").then((m) => ({ default: m.PinnedSidePanelAction })));
 import { askChoice } from "../../lib/node-ask";
 import type { RewindEditIntent, RewindEditSnapshot } from "./RewindEditController";
