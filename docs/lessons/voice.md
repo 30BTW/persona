@@ -608,7 +608,7 @@ page, updated 2026-12-04, and its "must read" page), without a key: its tests re
   the socket (else error 55000001); 10 minutes without interaction ends the session (45000003); audio in 20 ms packets at real-time
   pace (faster or slower is an error); `input_audio_mute.commit` / `input_audio_unmute.commit` around a microphone that stops sending.
 - **Assumed, to check on a real key**:
-  1. A typed line (`conversation.item.create` alone) gets an answer; if not, the dialect adds `input_audio_buffer.commit` as `say` does.
+  1. A typed line (`conversation.item.create` alone) gets an answer; if not, the dialect adds `input_audio_buffer.commit` as `say` does. Checked 2026-12-16: no answer, with or without `input_audio_buffer.commit`.
   2. The up to 3 s of audio buffered before `ready` (voice.md 1.2, sent faster than real time) is taken; if the service refuses it,
      the dialect paces it.
   3. The four `*_jupiter_bigtts` voices are accepted for this model.
@@ -627,6 +627,18 @@ page, updated 2026-12-04, and its "must read" page), without a key: its tests re
   doubled. A backslash in a tool's `description` and in a mid-session `conversation.item.create` text is accepted unchanged. Text with
   `input_audio_buffer.commit` alone gets only `input_audio_buffer.committed` back and no reply; whether answering needs audio is still
   to check.
+- **Real-key check, 2026-12-16 (frames)**: the frames of a real call. A normal turn sends
+  `response.output_audio.started{response_id}`, text and audio deltas, `response.output_text.done{response_id}`,
+  `response.output_audio.done{response_id}`, then about 1.5 s later `response.done` with no response id (`response` holds
+  only `usage`). A turn the user interrupts goes from `started` and deltas straight to `response.done`, with no
+  `output_audio.done`, no `output_text.done` and never `response.canceled` / `response.cancelled`. A tool call comes as
+  `response.function_call_arguments.done{items:[{call_id,name,arguments}]}`, then the service waits; about 0.3 s after
+  Persona's tool item (`items:[{call_id,role:"tool",content:[input_text]}]`) it speaks the result, so that form works.
+  A typed line gets no answer: 7 `conversation.item.create` forms tried (Persona's `text()` among them), with or
+  without `input_audio_buffer.commit`; `commit` alone gets an empty `response.done`. User caption deltas are the whole
+  caption so far (a snapshot, punctuation changing), not increments. `response.create` fails with 45000000 "unknown
+  event" and disconnects (never send it). The Windows path in `session.instructions` failing with 55000000 is fixed in
+  #33702 (backslashes doubled).
 
 ## The official package lags the module (#28665, 2026-12-10)
 

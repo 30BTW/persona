@@ -108,7 +108,7 @@ func newWire(dialect string) wire {
 	case DialectFake:
 		return fakeWire{}
 	case DialectVolc:
-		return volcWire{}
+		return &volcWire{}
 	case DialectPipeline:
 		return pipelineWire{}
 	}
