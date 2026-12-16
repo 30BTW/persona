@@ -37,13 +37,13 @@ func fileCommandOptions(command string) (short, valuedShort string, long, valued
 	case "mkdir":
 		return "pv", "m", []string{"--parents", "--verbose"}, []string{"--mode"}
 	case "rm":
-		return "fdiIrRv", "", []string{"--force", "--recursive", "--interactive", "--verbose", "--one-file-system", "--preserve-root"}, nil
+		return "fdiIrRv", "", []string{"--force", "--recursive", "--interactive", "--verbose", "--one-file-system", "--preserve-root", "--dir"}, nil
 	case "rmdir":
 		return "v", "", []string{"--verbose", "--ignore-fail-on-non-empty"}, nil
 	case "cp":
-		return "aPfinprRv", "", []string{"--archive", "--force", "--interactive", "--no-clobber", "--recursive", "--verbose"}, nil
+		return "aPfinprRuv", "", []string{"--archive", "--force", "--interactive", "--no-clobber", "--recursive", "--verbose", "--update", "--no-dereference", "--remove-destination"}, nil
 	case "mv":
-		return "finv", "", []string{"--force", "--interactive", "--no-clobber", "--verbose"}, nil
+		return "finuv", "", []string{"--force", "--interactive", "--no-clobber", "--verbose", "--update"}, nil
 	default:
 		return "", "", nil, nil
 	}

@@ -410,6 +410,15 @@ func dateReads(args []string) bool {
 		switch {
 		case strings.HasPrefix(a, "+"), a == "-u", a == "-R", a == "--utc", a == "--universal", a == "--rfc-email", a == "--rfc-2822",
 			strings.HasPrefix(a, "-I"), strings.HasPrefix(a, "--iso-8601"), strings.HasPrefix(a, "--rfc-3339="):
+		case a == "--date":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return false
+			}
+			i++
+		case strings.HasPrefix(a, "--date="):
+			if strings.TrimPrefix(a, "--date=") == "" {
+				return false
+			}
 		case a == "--rfc-3339":
 			if i+1 >= len(args) {
 				return false

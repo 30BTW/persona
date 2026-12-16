@@ -1357,3 +1357,66 @@ func TestReadonlyCmdCLIQueriesFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyCmdDateDuDfFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`date --rfc-2822`,
+		`date -u --rfc-2822`,
+		`date --date=yesterday +%Y-%m-%d`,
+		`date --date "2026-12-11" -u +%s`,
+		`date --date "-1 hour" +%s`,
+		`du --apparent-size --si --inodes -s .`,
+		`du --separate-dirs --null -h src`,
+		`du -PS0 src`,
+		`du --exclude='*.log' --block-size=1M --threshold=+10K --time-style=iso .`,
+		`du --exclude '*.tmp' --block-size 1K --threshold -5M --time-style long-iso src`,
+		`df -H -a`,
+		`df --si --all --total`,
+		`df --output`,
+		`df --output .`,
+		`df --output=source,pcent,avail .`,
+		`df --type=apfs --exclude-type=tmpfs --block-size=1M .`,
+		`df --type ext4 --exclude-type devtmpfs --block-size 1G .`,
+		`df -t ext4 -x tmpfs -B 1M .`,
+		`df -text4 -xtmpfs -B1M .`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`date --date= +%s`,
+		`date --date`,
+		`date -d yesterday +%s`,
+		`date -s 2026-01-01`,
+		`du -L .`,
+		`du -H .`,
+		`du --exclude-from=list.txt .`,
+		`du --files0-from=list.txt`,
+		`du --apparent-size=true .`,
+		`du --exclude= .`,
+		`du --exclude`,
+		`du --block-size -1 .`,
+		`df --output= .`,
+		`df --output ../.env`,
+		`df --si=true`,
+		`df --type`,
+		`df --type=`,
+		`df --type -a`,
+		`df -t`,
+		`df -x`,
+		`df -B`,
+		`df -t ext4 ../.env`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}

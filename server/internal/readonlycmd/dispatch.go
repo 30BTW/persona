@@ -68,7 +68,7 @@ var (
 	findOptLevelRe  = lazyre.New(`^-O[0-3]$`)
 	findSignedNumRe = lazyre.New(`^[+-]?[0-9]+$`)
 	findSizeRe      = lazyre.New(`^[+-]?[0-9]+[bcwkMGTP]?$`)
-	findPermRe      = lazyre.New(`^[-/+]?(?:[0-7]{1,4}|[ugoa]*[=+-][rwxXstugo]+(?:,[ugoa]*[=+-][rwxXstugo]+)*)$`)
+	findPermRe      = lazyre.New(`^[-/+]?(?:[0-7]{1,4}|[ugoa]*(?:=[rwxXstugo]*|[+-][rwxXstugo]+)(?:,[ugoa]*(?:=[rwxXstugo]*|[+-][rwxXstugo]+))*)$`)
 )
 
 // Parse a small common BSD/GNU find grammar. Unknown actions, output files,
@@ -113,9 +113,13 @@ func (policy scope) safeFind(args []string, cwd string) bool {
 		case "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename",
 			"-lname", "-ilname", "-regex", "-iregex", "-regextype",
 			"-type", "-xtype", "-mindepth", "-maxdepth",
-			"-user", "-group", "-fstype",
-			"-newermt", "-newerat", "-newerct", "-newerBt", "-printf":
+			"-user", "-group", "-fstype", "-printf":
 			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+				return false
+			}
+			args = args[1:]
+		case "-newermt", "-newerat", "-newerct", "-newerBt":
+			if len(args) < 2 || args[1] == "" {
 				return false
 			}
 			args = args[1:]

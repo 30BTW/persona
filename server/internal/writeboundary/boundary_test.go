@@ -1225,3 +1225,36 @@ func TestCheckCommandTreeYqLsofFalsePositives(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckCommandFileFlagsFalsePositives(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	for _, cmd := range []string{
+		"rm --dir empty_dir",
+		"cp -u note.md note.copy",
+		"cp --update --no-dereference note.md note.copy",
+		"cp --remove-destination note.md note.copy",
+		"mv -u note.md note.moved",
+		"mv --update note.md note.moved",
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.assistant, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	for _, cmd := range []string{
+		"rm --dir " + f.repo + "/dir",
+		"cp -u note.md " + f.repo + "/out",
+		"cp --no-dereference note.md " + f.repo + "/out",
+		"mv -u note.md " + f.repo + "/out",
+	} {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.assistant, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}

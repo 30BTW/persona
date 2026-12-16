@@ -569,3 +569,24 @@ func TestRgPassthruBeforeEndOfOptions(t *testing.T) {
 		t.Fatal("rg --passthru --pre cat foo . must still be refused")
 	}
 }
+
+func TestDateLongFlagFalsePositives(t *testing.T) {
+	for _, cmd := range []string{
+		`date --date=yesterday +%Y-%m-%d`,
+		`date --date "2026-12-11" -u +%s`,
+		`date --date "-1 hour" +%s`,
+	} {
+		if !Command(cmd) {
+			t.Errorf("Command(%q) = false, want true", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`date --date= +%s`,
+		`date --date`,
+		`date --set=2026-01-01`,
+	} {
+		if Command(cmd) {
+			t.Errorf("Command(%q) = true, want false", cmd)
+		}
+	}
+}
