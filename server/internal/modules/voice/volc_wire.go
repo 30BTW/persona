@@ -51,7 +51,8 @@ func (volcWire) url(base, _ string) (string, error) { return base, nil }
 func (volcWire) header() http.Header                { return http.Header{} }
 
 // start is session.create: PCM16 in at 16 kHz (the only rate it takes), PCM16 out at 24 kHz (pcm_s16le: its pcm is
-// 32-bit), a voice of its own (another provider's voice name means nothing to it), the tools as flat function schemas.
+// 32-bit), a voice of its own (another provider's voice name means nothing to it), the tools as flat function schemas,
+// and the instructions with their backslashes escaped (volcInstructions).
 func (volcWire) start(s session) any {
 	voice := s.Voice
 	if !strings.HasSuffix(voice, "_bigtts") {
@@ -65,12 +66,21 @@ func (volcWire) start(s session) any {
 		},
 	}
 	if s.Instructions != "" {
-		sess["instructions"] = s.Instructions
+		sess["instructions"] = volcInstructions(s.Instructions)
 	}
 	if len(s.Tools) > 0 {
 		sess["tools"] = s.Tools
 	}
 	return map[string]any{"type": "session.create", "session": sess}
+}
+
+// volcInstructions doubles each backslash in the instructions. Seeduplex puts session.create's instructions into a
+// YAML double-quoted string and decodes its escapes: a single backslash, as in a Windows path (C:\Users\...), is read
+// as a hex escape and fails the session with 55000000 "yaml: line 44: did not find expected hexdecimal number".
+// Doubled, it decodes back to the text as written for the model. Tools' descriptions and typed lines are not parsed
+// that way, so they are sent as they are.
+func volcInstructions(s string) string {
+	return strings.ReplaceAll(s, `\`, `\\`)
 }
 
 func (volcWire) audio(pcm []byte) any {

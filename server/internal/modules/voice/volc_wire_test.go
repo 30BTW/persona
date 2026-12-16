@@ -129,6 +129,42 @@ func TestVolcWireFrames(t *testing.T) {
 	}
 }
 
+// Seeduplex reads session.create's instructions as a YAML double-quoted string: one backslash, as in a Windows path,
+// fails the session with 55000000 "yaml: line 44: did not find expected hexdecimal number". The dialect sends each
+// backslash in the instructions doubled so the model reads the text as written; tools' descriptions are not changed.
+func TestVolcWireInstructionsBackslashes(t *testing.T) {
+	w := volcWire{}
+	var start struct {
+		Session struct {
+			Instructions string     `json:"instructions"`
+			Tools        []toolDecl `json:"tools"`
+		} `json:"session"`
+	}
+	send := func(s session) {
+		t.Helper()
+		raw, err := json.Marshal(w.start(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &start); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(session{Instructions: "files in C:\\Users\\demo\\notes.md, a tab \\t stays"})
+	if want := `files in C:\\Users\\demo\\notes.md, a tab \\t stays`; start.Session.Instructions != want {
+		t.Fatalf("instructions = %q, want %q", start.Session.Instructions, want)
+	}
+	send(session{Instructions: "be brief"})
+	if start.Session.Instructions != "be brief" {
+		t.Fatalf("instructions = %q", start.Session.Instructions)
+	}
+	send(session{Instructions: "be brief", Tools: []toolDecl{{Type: "function", Name: "delegate_task",
+		Description: `read C:\Users\demo`, Parameters: json.RawMessage(`{"type":"object"}`)}}})
+	if len(start.Session.Tools) != 1 || start.Session.Tools[0].Description != `read C:\Users\demo` {
+		t.Fatalf("tools = %+v", start.Session.Tools)
+	}
+}
+
 // What the dialect makes of the recorded frames (testdata/volc): the session starts at 24 kHz, the user's words come as
 // a caption and then a final line, the model's reply begins, says its words and plays PCM16, and ends; a function call
 // comes as a delegation and its call; a reply cut off by the user drops what is not played; an error keeps its code.

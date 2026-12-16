@@ -622,6 +622,11 @@ page, updated 2026-12-04, and its "must read" page), without a key: its tests re
   4. On the hub machine, `journalctl --user -u personad -o cat | grep "plugin voice"` for the call's lines: the upstream `volc`, no
      `error` codes (note any with its code and the step), never the key.
   5. Record the outcome of each assumption above here, and replace `testdata/volc` with the frames the call logged if they differ.
+- **Real-key check, 2026-12-16 (partial)**: `session.create` opens a session. A single backslash in `session.instructions` (as in a
+  Windows path) fails it with 55000000 "yaml: line 44: did not find expected hexdecimal number"; the dialect now sends each backslash
+  doubled. A backslash in a tool's `description` and in a mid-session `conversation.item.create` text is accepted unchanged. Text with
+  `input_audio_buffer.commit` alone gets only `input_audio_buffer.committed` back and no reply; whether answering needs audio is still
+  to check.
 
 ## The official package lags the module (#28665, 2026-12-10)
 
