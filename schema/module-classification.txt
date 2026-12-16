@@ -241,6 +241,7 @@ go server/internal/assistant/donealert core
 go server/internal/assistant/duphints core
 go server/internal/assistant/durablehistory core
 go server/internal/assistant/entitylinks core
+go server/internal/assistant/entitylinks/entitylinkstest core
 go server/internal/assistant/entries core
 go server/internal/assistant/entrysources core
 go server/internal/assistant/externalbinding core

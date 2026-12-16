@@ -86,7 +86,7 @@ memoryread            5    # embeds nothing
 task/taskapp          5    # embeds platform.Base
 activityread          4    # embeds agentdays.Host
 commandgate           4    # embeds nothing
-entitylinks           4    # embeds platform.Base, platform.Routes
+entitylinks           3    # embeds platform.Base, platform.Routes
 inboxvisibility       4    # embeds platform.Base
 launcherlist          4    # embeds nothing
 ownerwords/source     4    # embeds platform.Base
