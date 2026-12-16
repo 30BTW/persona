@@ -8,7 +8,7 @@ import { api, credentialOwner, enc, getToken, onCredentialChange } from "./api";
 import { formatDate, t } from "../i18n";
 import { parseAPIError } from "./api-errors";
 import { getState, onHubEvent, todosPushed } from "./store";
-import { applySnapshot, clearConversationCardSnapshot } from "./assistant-views";
+import { applySnapshot, clearConversationCardSnapshot } from "./assistant-view-store";
 import type { AssistantView, ViewAction } from "./extension-wire";
 import { afterFirstMessages, isMainFirstScreenPending } from "./first-screen-gate";
 import { isResumed } from "./reconnect";
