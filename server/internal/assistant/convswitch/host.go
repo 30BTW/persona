@@ -25,7 +25,7 @@ import (
 // ConversationSwitch owns one conversation, including its execution, input queue and operation receipts.
 // The book journals an operation before Apply and observes that same operation after a restart.
 type ConversationSwitch interface {
-	Inspect(context.Context, OperationKey, proto.Session) (Snapshot, error)
+	Inspect(context.Context, OperationKey, proto.Session) (SwitchSnapshot, error)
 	Apply(context.Context, ConditionalSwitch) (Receipt, error)
 	Observe(context.Context, OperationKey) (Receipt, error)
 	CancelBeforeActivation(context.Context, OperationKey, string) (Receipt, error)

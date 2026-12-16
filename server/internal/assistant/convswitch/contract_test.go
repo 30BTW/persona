@@ -32,14 +32,15 @@ func TestConditionalSwitchRechecksSource(t *testing.T) {
 	if err := q.Check(t.Context(), chatModels{}, source); err != nil {
 		t.Fatal(err)
 	}
-	for name, change := range map[string]func(*Snapshot){
-		"logical session":  func(s *Snapshot) { s.logical.SessionID = "another" },
-		"physical machine": func(s *Snapshot) { s.physical.MachineID = "origin" },
-		"physical session": func(s *Snapshot) { s.physical.SessionID = "new" },
-		"active segment":   func(s *Snapshot) { s.segment = "later" },
-		"epoch":            func(s *Snapshot) { s.epoch++ },
-		"model":            func(s *Snapshot) { s.execution.Model = "manual" },
-		"permission":       func(s *Snapshot) { s.execution.PermissionMode = "default" },
+	for name, change := range map[string]func(*SwitchSnapshot){
+		"logical session":  func(s *SwitchSnapshot) { s.logical.SessionID = "another" },
+		"physical machine": func(s *SwitchSnapshot) { s.physical.MachineID = "origin" },
+		"physical session": func(s *SwitchSnapshot) { s.physical.SessionID = "new" },
+		"active segment":   func(s *SwitchSnapshot) { s.segment = "later" },
+		"epoch":            func(s *SwitchSnapshot) { s.epoch++ },
+		"revision":         func(s *SwitchSnapshot) { s.pick.Revision++ },
+		"model":            func(s *SwitchSnapshot) { s.execution.Model = "manual" },
+		"permission":       func(s *SwitchSnapshot) { s.execution.PermissionMode = "default" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			now := source

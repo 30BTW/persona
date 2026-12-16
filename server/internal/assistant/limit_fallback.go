@@ -364,6 +364,12 @@ func (s *Service) limitFallbackStart(ctx context.Context, machine, sid string, n
 	if proto.IsAgyAccountLauncher(current.Launcher) && proto.IsAgyAccountLauncher(launcher) {
 		target.Model = current.Model
 	}
+	version, err := s.models().PickVersion(ctx, machine, sid)
+	if err != nil {
+		s.logf("limit fallback %s/%s: pick version: %v", machine, short(sid), err)
+		return
+	}
+	fb.PickRevision = version.Revision + 1
 	item := s.convswitch().PlanItem(ctx, state, st, machine, sid, target, false, nil, resolve)
 	if item.Outcome == convswitch.Refused {
 		s.logf("limit fallback %s/%s: not switched to %s: %s", machine, short(sid), launcher, item.Reason)

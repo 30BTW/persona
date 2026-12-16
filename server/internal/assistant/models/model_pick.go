@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -38,7 +40,7 @@ import (
 // why (modelPickRefusal), and the user picks again.
 
 const (
-	ModelPicksKey = "assistant.model_picks"
+	ModelPicksKey = db.ModelPicksKey
 	// MaxModelPicks bounds the book (conversations come and go): the oldest picks go first.
 	MaxModelPicks = 512
 )
@@ -203,6 +205,44 @@ func (c *Component) SetModelPick(ctx context.Context, sid string, p *ModelPick) 
 	})
 }
 
+// The two persistence paths share one version per public conversation. Stores
+// without durable versions cannot supply evidence for an automatic return.
+type pickVersionStore interface {
+	ConversationPickVersion(context.Context, string, string) (db.PickVersion, error)
+	PutOriginalConversationPick(context.Context, string, string, json.RawMessage, *db.PickVersion) error
+}
+
+func (c *Component) PickVersion(ctx context.Context, machine, sid string) (db.PickVersion, error) {
+	if st, ok := c.host.Store().(pickVersionStore); ok {
+		return st.ConversationPickVersion(ctx, machine, sid)
+	}
+	return db.PickVersion{}, nil
+}
+
+type switchPickKey struct{}
+
+// WithSwitchPick carries the expected revision and the operation that will
+// own the next write through the same validation path as an app pick.
+func WithSwitchPick(ctx context.Context, v db.PickVersion) context.Context {
+	return context.WithValue(ctx, switchPickKey{}, &v)
+}
+
+func SwitchPick(ctx context.Context) *db.PickVersion {
+	v, _ := ctx.Value(switchPickKey{}).(*db.PickVersion)
+	return v
+}
+
+func savePicks(ctx context.Context, st platform.Store, sid, machine string, next map[string]ModelPick) error {
+	if writer, ok := st.(pickVersionStore); ok {
+		book, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		return writer.PutOriginalConversationPick(ctx, machine, sid, book, SwitchPick(ctx))
+	}
+	return st.PutSetting(ctx, ModelPicksKey, next)
+}
+
 // UpdateModelPick changes conversation sid's pick to what change makes of it (its pick, and whether it had one): the
 // next pick (nil: none) and whether anything changed. A change is saved, then the apps are told.
 func (c *Component) UpdateModelPick(ctx context.Context, sid string, change func(p ModelPick, had bool) (*ModelPick, bool)) error {
@@ -237,14 +277,19 @@ func (c *Component) UpdateModelPick(ctx context.Context, sid string, change func
 		}
 		p = &resolved
 	}
+	machine := old.MachineID
 	next := maps.Clone(cur)
 	if p == nil {
+		if !had {
+			machine = c.host.ConversationMachine(ctx, sid, "")
+		}
 		delete(next, sid)
 	} else {
+		machine = p.MachineID
 		next[sid] = *p
 		c.evictModelPicks(ctx, next, sid)
 	}
-	if err := st.PutSetting(ctx, ModelPicksKey, next); err != nil {
+	if err := savePicks(ctx, st, sid, machine, next); err != nil {
 		b.Write.Unlock()
 		return err
 	}
@@ -1439,7 +1484,7 @@ func (c *Component) ResetConversationPick(ctx context.Context, id string) error 
 	var had bool
 	if err := c.UpdateModelPick(ctx, id, func(p ModelPick, has bool) (*ModelPick, bool) {
 		dropped, had = p, has
-		return nil, has
+		return nil, true // an explicit reset is a choice even when already following defaults
 	}); err != nil {
 		return err
 	}

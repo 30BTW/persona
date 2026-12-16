@@ -45,15 +45,17 @@ func rowLockedOr(err error) error {
 }
 
 type ConversationSwitch struct {
-	OperationID   string          `json:"operation_id"`
-	ExpectedEpoch int64           `json:"expected_epoch"`
-	SourceSegment string          `json:"source_segment"`
-	TargetSegment string          `json:"target_segment,omitempty"`
-	Request       json.RawMessage `json:"request"`
-	Phase         string          `json:"phase"`
-	Error         string          `json:"error,omitempty"`
-	CreatedAt     time.Time       `json:"-"`
-	UpdatedAt     time.Time       `json:"-"`
+	// ExpectedPickRevision is set only on admission of a conditional return.
+	ExpectedPickRevision *int64          `json:"-"`
+	OperationID          string          `json:"operation_id"`
+	ExpectedEpoch        int64           `json:"expected_epoch"`
+	SourceSegment        string          `json:"source_segment"`
+	TargetSegment        string          `json:"target_segment,omitempty"`
+	Request              json.RawMessage `json:"request"`
+	Phase                string          `json:"phase"`
+	Error                string          `json:"error,omitempty"`
+	CreatedAt            time.Time       `json:"-"`
+	UpdatedAt            time.Time       `json:"-"`
 }
 
 type LogicalConversation struct {
@@ -498,7 +500,11 @@ func (d *DB) BeginConversationSwitch(ctx context.Context, machine, session strin
 		if active != op.SourceSegment {
 			return ErrConversationEpoch
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO conversation_switches(logical_machine,logical_session,operation_id,expected_epoch,source_segment,request,phase) VALUES($1,$2,$3,$4,$5,$6,'preparing')`, machine, session, op.OperationID, op.ExpectedEpoch, active, []byte(op.Request))
+		if err := checkPickRevision(ctx, tx, machine, session, op.ExpectedPickRevision); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO conversation_switches(logical_machine,logical_session,operation_id,expected_epoch,source_segment,request,phase,expected_pick_revision)
+		 VALUES($1,$2,$3,$4,$5,$6,'preparing',$7)`, machine, session, op.OperationID, op.ExpectedEpoch, active, []byte(op.Request), op.ExpectedPickRevision)
 		return err
 	})
 }
@@ -554,7 +560,8 @@ func (d *DB) ActivateClearedConversationSegment(ctx context.Context, machine, se
 }
 
 func (d *DB) activateConversationSegment(ctx context.Context, machine, session, operation string, expected int64, frozen *int) error {
-	return conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
+	var superseded bool
+	err := conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
 		var epoch int64
 		if err := tx.QueryRow(ctx, `SELECT epoch FROM logical_conversations WHERE machine_id=$1 AND session_id=$2 AND deleted_at IS NULL FOR UPDATE NOWAIT`, machine, session).Scan(&epoch); err != nil {
 			return err
@@ -568,9 +575,10 @@ func (d *DB) activateConversationSegment(ctx context.Context, machine, session, 
 		var source, target, phase string
 		var opEpoch int64
 		var clear bool
-		if err := tx.QueryRow(ctx, `SELECT source_segment,target_segment,phase,expected_epoch,
+		var pickRevision *int64
+		if err := tx.QueryRow(ctx, `SELECT source_segment,target_segment,phase,expected_epoch,expected_pick_revision,
 		 coalesce(jsonb_typeof(convert_from(request,'UTF8')::jsonb->'direction_clear')='object',false)
-		 FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&source, &target, &phase, &opEpoch, &clear); err != nil {
+		 FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&source, &target, &phase, &opEpoch, &pickRevision, &clear); err != nil {
 			return err
 		}
 		if phase != "prepared" || opEpoch != expected {
@@ -578,6 +586,15 @@ func (d *DB) activateConversationSegment(ctx context.Context, machine, session, 
 		}
 		if err := requireNoUnresolvedConversationInput(ctx, tx, machine, session); err != nil {
 			return err
+		}
+		// A pick may have won while the target was being prepared. Commit the
+		// rejection so recovery restores the retired source and never retries it.
+		if err := checkPickRevision(ctx, tx, machine, session, pickRevision); err != nil {
+			if !errors.Is(err, ErrConversationEpoch) {
+				return err
+			}
+			superseded = true
+			return resolveConversationSwitchTx(ctx, tx, machine, session, operation, "rejected", "the conversation's selection changed")
 		}
 		if frozen != nil {
 			if !clear {
@@ -617,6 +634,9 @@ func (d *DB) activateConversationSegment(ctx context.Context, machine, session, 
 		if tag.RowsAffected() != 1 {
 			return ErrConversationEpoch
 		}
+		if err := recordPick(ctx, tx, machine, session, PickVersion{OperationID: operation, Level: proto.SwitchHandoff, SegmentID: target, Epoch: epoch + 1}); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `UPDATE conversation_switches SET phase='active',updated_at=now() WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation)
 		if err != nil || !clear {
 			return err
@@ -628,6 +648,10 @@ func (d *DB) activateConversationSegment(ctx context.Context, machine, session, 
 		_, err = pauseConversationSharesTx(ctx, tx, machine, session, "conversation_cleared")
 		return err
 	})
+	if err == nil && superseded {
+		return ErrConversationEpoch
+	}
+	return err
 }
 
 // AcceptIdleConversationSwitch accepts an activated batch operation only while
@@ -1386,9 +1410,98 @@ func conversationTransaction(ctx context.Context, d *DB, fn func(context.Context
 	return rowLockedOr(d.pool.txFunc(ctx, pgx.TxOptions{}, fn))
 }
 
+// PickVersion identifies the last write, including a clear. Only a switch
+// carries an operation ID. Revision zero is an unversioned conversation.
+type PickVersion struct {
+	Revision    int64
+	OperationID string
+	Level       proto.SwitchLevel
+	SegmentID   string
+	Epoch       int64
+}
+
+func (d *DB) ConversationPickVersion(ctx context.Context, machine, session string) (PickVersion, error) {
+	var v PickVersion
+	err := d.pool.QueryRow(ctx, `SELECT revision,operation_id,switch_level,segment_id,epoch FROM conversation_pick_versions
+	 WHERE machine_id=$1 AND session_id=$2`, machine, session).Scan(&v.Revision, &v.OperationID, &v.Level, &v.SegmentID, &v.Epoch)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PickVersion{}, nil
+	}
+	return v, err
+}
+
+// A return always starts from a versioned pick. Lock it until admission or
+// activation commits, including when the source still uses the original book.
+func checkPickRevision(ctx context.Context, tx pgx.Tx, machine, session string, expected *int64) error {
+	if expected == nil {
+		return nil
+	}
+	var revision int64
+	err := tx.QueryRow(ctx, `SELECT revision FROM conversation_pick_versions WHERE machine_id=$1 AND session_id=$2 FOR UPDATE NOWAIT`, machine, session).Scan(&revision)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && revision != *expected {
+		return ErrConversationEpoch
+	}
+	return err
+}
+
+func recordInPlacePick(ctx context.Context, tx pgx.Tx, machine, session, segment string, epoch int64, sw *PickVersion) error {
+	v := PickVersion{SegmentID: segment, Epoch: epoch}
+	if sw != nil {
+		if sw.Epoch != epoch || sw.SegmentID != segment {
+			return ErrConversationEpoch
+		}
+		v = *sw
+	}
+	return recordPick(ctx, tx, machine, session, v)
+}
+
+func recordPick(ctx context.Context, tx pgx.Tx, machine, session string, v PickVersion) error {
+	var revision int64
+	err := tx.QueryRow(ctx, `INSERT INTO conversation_pick_versions(machine_id,session_id,revision,operation_id,switch_level,segment_id,epoch)
+	 VALUES($1,$2,1,$3,$4,$5,$6) ON CONFLICT (machine_id,session_id) DO UPDATE SET
+	 revision=conversation_pick_versions.revision+1, operation_id=$3,switch_level=$4,segment_id=$5,epoch=$6 RETURNING revision`,
+		machine, session, v.OperationID, v.Level, v.SegmentID, v.Epoch).Scan(&revision)
+	// The caller rolls back both writes if a newer choice got here first.
+	if err == nil && v.Level != proto.SwitchHandoff && v.OperationID != "" && revision != v.Revision+1 {
+		return ErrConversationEpoch
+	}
+	return err
+}
+
+const ModelPicksKey = "assistant.model_picks"
+
+// PutOriginalConversationPick keeps the existing settings format. A reset
+// removes the pick from the book and advances the same conversation's revision.
+func (d *DB) PutOriginalConversationPick(ctx context.Context, machine, session string, book json.RawMessage, sw *PickVersion) error {
+	return conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
+		if err := conversationAvailableTx(ctx, tx, machine, session); err != nil {
+			return err
+		}
+		if _, err := d.updateSettingTx(ctx, tx, ModelPicksKey, func(json.RawMessage) (json.RawMessage, error) { return book, nil }); err != nil {
+			return err
+		}
+		var segment string
+		var ordinal int
+		epoch := int64(1)
+		err := tx.QueryRow(ctx, `SELECT s.id, s.ordinal, c.epoch FROM logical_conversations c JOIN conversation_segments s ON
+		 s.logical_machine=c.machine_id AND s.logical_session=c.session_id AND s.state='active'
+		 WHERE c.machine_id=$1 AND c.session_id=$2 FOR UPDATE OF c NOWAIT`, machine, session).Scan(&segment, &ordinal, &epoch)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if ordinal > 1 {
+			return ErrConversationEpoch
+		}
+		return recordInPlacePick(ctx, tx, machine, session, segment, epoch, sw)
+	})
+}
+
 // ConversationPick is what a logical conversation's active segment is set to run on: the spec (runtime, channel, model,
 // effort) and the launcher alias that runs it.
-type ConversationPick struct{ Launcher, Runtime, Channel, Model, Effort string }
+type ConversationPick struct {
+	Launcher, Runtime, Channel, Model, Effort string
+	Switch                                    *PickVersion
+}
 
 func (d *DB) SetConversationPick(ctx context.Context, machine, session string, epoch int64, pick ConversationPick) error {
 	return conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
@@ -1399,9 +1512,12 @@ func (d *DB) SetConversationPick(ctx context.Context, machine, session string, e
 		if epoch != current {
 			return ErrConversationEpoch
 		}
-		_, err := tx.Exec(ctx, `UPDATE conversation_segments SET launcher=$3,model=$4,effort=$5,runtime=$6,channel=$7 WHERE logical_machine=$1 AND logical_session=$2 AND state='active'`,
-			machine, session, pick.Launcher, pick.Model, pick.Effort, pick.Runtime, pick.Channel)
-		return err
+		var segment string
+		if err := tx.QueryRow(ctx, `UPDATE conversation_segments SET launcher=$3,model=$4,effort=$5,runtime=$6,channel=$7 WHERE logical_machine=$1 AND logical_session=$2 AND state='active' RETURNING id`,
+			machine, session, pick.Launcher, pick.Model, pick.Effort, pick.Runtime, pick.Channel).Scan(&segment); err != nil {
+			return err
+		}
+		return recordInPlacePick(ctx, tx, machine, session, segment, epoch, pick.Switch)
 	})
 }
 
@@ -1437,12 +1553,20 @@ func (d *DB) ConversationPreparedCandidateDone(ctx context.Context, machine, ses
 // It never locks the root row or changes execution authority; activation remains
 // fenced by the lease and deletion wins.
 func (d *DB) SetConversationSegmentModes(ctx context.Context, machine, session string, epoch int64, id string, model, effort, mode *string) error {
-	tag, err := d.pool.Exec(ctx, `UPDATE conversation_segments s SET model=coalesce($5,model),effort=coalesce($6,effort),permission_mode=coalesce($7,permission_mode)
+	return conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE conversation_segments s SET model=coalesce($5,model),effort=coalesce($6,effort),permission_mode=coalesce($7,permission_mode)
  WHERE s.id=$4 AND s.logical_machine=$1 AND s.logical_session=$2 AND s.state='active' AND EXISTS(SELECT 1 FROM logical_conversations c WHERE c.machine_id=$1 AND c.session_id=$2 AND c.epoch=$3 AND c.deleted_at IS NULL)`, machine, session, epoch, id, model, effort, mode)
-	if err == nil && tag.RowsAffected() != 1 {
-		return ErrConversationEpoch
-	}
-	return err
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrConversationEpoch
+		}
+		if model == nil && effort == nil && mode == nil {
+			return nil
+		}
+		return recordPick(ctx, tx, machine, session, PickVersion{SegmentID: id, Epoch: epoch})
+	})
 }
 
 func (d *DB) ReserveConversationInteraction(ctx context.Context, ix proto.Interaction, machine, session, physicalMachine, physicalSession string, epoch int64) error {

@@ -102,6 +102,9 @@ func (d *DB) PutConversationDeletionPages(ctx context.Context, machine, session 
 
 // Remove each segment's derived data in the same commit as its deletion marker.
 func dropConversationContentTx(ctx context.Context, tx pgx.Tx, machine, session string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM conversation_pick_versions WHERE machine_id=$1 AND session_id=$2`, machine, session); err != nil {
+		return err
+	}
 	if err := dropSearchConversationTx(ctx, tx, machine, session); err != nil {
 		return err
 	}

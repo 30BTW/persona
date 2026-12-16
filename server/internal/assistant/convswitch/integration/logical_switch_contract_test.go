@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package integration_test
 
 import (
 	"bytes"
@@ -9,6 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // webSwitchBody is the body the web client's prepareConversationSwitch posts (web/src/lib/conversation-switch.ts),
@@ -18,7 +19,7 @@ const webSwitchBody = `{"operation_id":"op-contract","expected_epoch":3,"source_
 	`"runtime":"codex","channel":"example-channel","launcher":"codex","model":"example-model","effort":"high","permission_mode":"acceptEdits"}`
 
 func TestLogicalSwitchRouteTakesTheWebContract(t *testing.T) {
-	s := newTestService(t, newFakeHub().withMachine())
+	s, _, _ := newHandoffFixture(t, false, assistantwire.ModelBinding{})
 	post := func(body string) (int, string) {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -37,9 +38,14 @@ func TestLogicalSwitchRouteTakesTheWebContract(t *testing.T) {
 		t.Fatalf("an unknown key was not refused: %d %s", code, raw)
 	}
 
+	guard := strings.TrimSuffix(webSwitchBody, "}") + `,"expected_pick_revision":1}`
+	if code, _ := post(guard); code != http.StatusBadRequest {
+		t.Fatalf("a client supplied a manager-only pick guard: %d", code)
+	}
+
 	// And the four dimensions arrive in the request the switch runs with.
 	var p struct {
-		logicalSwitchRequest
+		convswitch.LogicalSwitchRequest
 		SourceMachine string `json:"source_machine_id"`
 	}
 	dec := json.NewDecoder(bytes.NewReader([]byte(webSwitchBody)))
@@ -47,9 +53,9 @@ func TestLogicalSwitchRouteTakesTheWebContract(t *testing.T) {
 	if err := dec.Decode(&p); err != nil {
 		t.Fatal(err)
 	}
-	want := logicalSwitchRequest{OperationID: "op-contract", ExpectedEpoch: 3, MachineID: "server", Runtime: "codex", Channel: "example-channel",
+	want := convswitch.LogicalSwitchRequest{OperationID: "op-contract", ExpectedEpoch: 3, MachineID: "server", Runtime: "codex", Channel: "example-channel",
 		Launcher: "codex", Model: "example-model", Effort: "high", PermissionMode: "acceptEdits"}
-	if p.logicalSwitchRequest != want || p.SourceMachine != "server" {
-		t.Fatalf("decoded %+v source %q, want %+v", p.logicalSwitchRequest, p.SourceMachine, want)
+	if p.LogicalSwitchRequest != want || p.SourceMachine != "server" {
+		t.Fatalf("decoded %+v source %q, want %+v", p.LogicalSwitchRequest, p.SourceMachine, want)
 	}
 }

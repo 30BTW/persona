@@ -55,6 +55,9 @@ func (state ConversationSwitchState) LimitFallbackBlocked(machine, sid string, n
 
 // ConversationSwitchFallback marks a backup launcher batch with one stopped conversation.
 type ConversationSwitchFallback struct {
+	// PickRevision is the one write this operation may make from its planned
+	// choice. Zero is a legacy batch without proof of ownership.
+	PickRevision int64 `json:"pick_revision,omitempty"`
 	// ResetsAt is the quota reset reported by the stopped turn, or zero for a gateway failure.
 	ResetsAt time.Time `json:"resets_at"`
 	// RestoreAt is when to recheck the original launcher for a return.
@@ -88,15 +91,22 @@ type ConversationSwitchAutoFresh struct {
 	CompactionAt *time.Time `json:"compaction_at,omitempty"`
 }
 
-// The forward operation activated the backup at its persisted expected epoch plus one. An explicit switch
-// away and back can select identical settings, but it cannot recreate that epoch. Check at dispatch, including
-// for a restore batch a previous manager version already queued.
-func limitFallbackOwnsEpoch(state *ConversationSwitchState, forwardID string, epoch int64) bool {
+// A return must still own the successful forward choice, including when a
+// later selection has exactly the same execution and epoch.
+func (s SwitchSnapshot) ownsFallback(ctx context.Context, m SwitchModels, state *ConversationSwitchState, forwardID string) bool {
 	for i := range state.Batches {
 		b := &state.Batches[i]
-		if b.ID == forwardID {
-			return b.Fallback != nil && len(b.Items) == 1 && b.Items[0].Outcome == Switched && epoch == b.Items[0].EpochAfter()
+		if b.ID != forwardID {
+			continue
 		}
+		if b.Fallback == nil || len(b.Items) != 1 || b.Fallback.PickRevision == 0 {
+			return false
+		}
+		item := b.Items[0]
+		return item.Outcome == Switched && item.Phase == "accepted" && item.operation().ref == s.logical &&
+			item.OperationID != "" && item.OperationID == s.pick.OperationID && item.Level == s.pick.Level &&
+			item.EpochAfter() == s.epoch && s.pick.Epoch == s.epoch && s.pick.SegmentID == s.segment &&
+			s.pick.Revision == b.Fallback.PickRevision && m.SameExecutionNow(ctx, s.execution, item.Target)
 	}
 	return false
 }

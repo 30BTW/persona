@@ -36,9 +36,9 @@ func (k OperationKey) NeedsSummary() bool { return k.needSummary }
 
 func (k OperationKey) Conversation() assistantwire.SessionRef { return k.ref }
 
-// Snapshot captures the public identity separately from the current physical destination.
+// SwitchSnapshot captures the public identity separately from the current physical destination.
 // Before adoption the public session itself is the source and has no segment ID.
-type Snapshot struct {
+type SwitchSnapshot struct {
 	logical, physical assistantwire.SessionRef
 	segment           string
 	epoch             int64
@@ -46,19 +46,20 @@ type Snapshot struct {
 	pending           Receipt
 	agent             string
 	pickedAt          time.Time
+	pick              db.PickVersion
 }
 
-func NewSnapshot(ref assistantwire.SessionRef, row proto.Session, c *db.LogicalConversation, current models.ConversationExecution, pickedAt time.Time) (Snapshot, error) {
-	s := Snapshot{logical: ref, physical: ref, epoch: 1, execution: current, agent: row.Agent, pickedAt: pickedAt}
+func NewSnapshot(ref assistantwire.SessionRef, row proto.Session, c *db.LogicalConversation, current models.ConversationExecution, pickedAt time.Time) (SwitchSnapshot, error) {
+	s := SwitchSnapshot{logical: ref, physical: ref, epoch: 1, execution: current, agent: row.Agent, pickedAt: pickedAt}
 	if c == nil {
 		return s, nil
 	}
 	if c.Deleted || c.MachineID != ref.MachineID || c.SessionID != ref.SessionID {
-		return Snapshot{}, errUnavailable
+		return SwitchSnapshot{}, errUnavailable
 	}
 	a, ok := c.Active()
 	if !ok {
-		return Snapshot{}, db.ErrConversationEpoch
+		return SwitchSnapshot{}, db.ErrConversationEpoch
 	}
 	s.physical = assistantwire.SessionRef{MachineID: a.MachineID, SessionID: a.SessionID}
 	s.segment, s.epoch = a.ID, c.Epoch
@@ -68,22 +69,60 @@ func NewSnapshot(ref assistantwire.SessionRef, row proto.Session, c *db.LogicalC
 	return s, nil
 }
 
-// An original pick carries its write time. Active segments and older picks have
-// only the execution value. Neither proves ownership across a later automatic return.
-type selectionVersion struct {
-	before   models.ConversationExecution
-	pickedAt time.Time
+type pickReader interface {
+	ReadModelPick(context.Context, string, string) (models.ModelPick, bool, error)
+	PickVersion(context.Context, string, string) (db.PickVersion, error)
+}
+
+// RecoverPick observes the in-place commit even after the fallback deadline
+// or a lost batch write. Handoffs have their own durable operation receipts.
+func (k OperationKey) RecoverPick(ctx context.Context, m pickReader) (Receipt, error) {
+	if k.public || k.id == "" {
+		return Receipt{}, nil
+	}
+	v, err := m.PickVersion(ctx, k.ref.MachineID, k.ref.SessionID)
+	if err == nil && v.OperationID == k.id && v.Epoch == k.epoch && (v.Level == models.SwitchLive || v.Level == models.SwitchResume) {
+		return k.Accepted(v.Level), nil
+	}
+	return Receipt{}, err
+}
+
+// InspectPick keeps the original timestamp check for legacy picks. A version
+// survives an explicit reset and also covers active segment writes.
+func (k OperationKey) InspectPick(ctx context.Context, m pickReader, row proto.Session, c *db.LogicalConversation, current models.ConversationExecution) (SwitchSnapshot, error) {
+	s, err := NewSnapshot(k.ref, row, c, current, time.Time{})
+	if err != nil || k.id == "" {
+		return s, err
+	}
+	s.pick, err = m.PickVersion(ctx, k.ref.MachineID, k.ref.SessionID)
+	if err != nil {
+		return SwitchSnapshot{}, err
+	}
+	if c == nil || c.Epoch == 1 && c.Switch == nil {
+		pick, ok, err := m.ReadModelPick(ctx, k.ref.MachineID, k.ref.SessionID)
+		if err != nil {
+			return SwitchSnapshot{}, err
+		}
+		if ok {
+			s.pickedAt = pick.At
+		}
+		if !ok || pick.Source != assistantwire.ModelPickSourceSwitch {
+			s.pick.OperationID = "" // evicted or replaced by an older writer
+		}
+	}
+	return s, nil
 }
 
 // ConditionalSwitch is derived from the saved approval and a fresh inspection. The only
 // candidate in scope is the approved execution on its named machine. A listed chat pick
 // authorizes an in-place change only on the same launcher. Only failover may use an offline source.
 type ConditionalSwitch struct {
-	key           OperationKey
-	source        Snapshot
-	selection     selectionVersion
-	candidate     models.ConversationExecution
-	authorization switchAuthorization
+	key             OperationKey
+	source          SwitchSnapshot
+	before          models.ConversationExecution
+	automaticReturn bool
+	candidate       models.ConversationExecution
+	authorization   switchAuthorization
 }
 
 type switchAuthorization struct {
@@ -91,14 +130,14 @@ type switchAuthorization struct {
 	listed, reset, fresh, autoFresh, offline bool
 }
 
-func (item ConversationSwitchItem) conditional(batch *ConversationSwitchBatch, source Snapshot, decl models.ExecDecl) ConditionalSwitch {
+func (item ConversationSwitchItem) conditional(batch *ConversationSwitchBatch, source SwitchSnapshot, decl models.ExecDecl) ConditionalSwitch {
 	target := item.Target
 	if batch.RestoreOf != "" && target.PermissionMode == "" {
 		target.PermissionMode = "default"
 	}
 	return ConditionalSwitch{
 		key: item.operation(), source: source,
-		selection: selectionVersion{before: item.Before, pickedAt: source.pickedAt},
+		before: item.Before, automaticReturn: batch.FirstTurn && batch.RestoreOf != "",
 		candidate: decl.NormalExecution(target),
 		authorization: switchAuthorization{target: target, listed: item.ListedPick, reset: item.ResetPick,
 			fresh: item.FreshSegment, autoFresh: batch.AutoFresh != nil, offline: batch.MachineFallback != nil},
@@ -128,17 +167,22 @@ func (q ConditionalSwitch) SourceRow(row proto.Session, known bool) (proto.Sessi
 }
 
 // Check compares the saved choice and epoch as well as the active segment seen when the queue woke.
-func (q ConditionalSwitch) Check(ctx context.Context, m SwitchModels, now Snapshot) error {
+func (q ConditionalSwitch) Check(ctx context.Context, m SwitchModels, now SwitchSnapshot) error {
 	if q.key.ref != now.logical || q.key.epoch != now.epoch || q.source.epoch != now.epoch ||
 		q.source.physical != now.physical || q.source.segment != now.segment ||
-		!q.selection.pickedAt.Equal(now.pickedAt) || !m.SameExecutionNow(ctx, q.source.execution, q.selection.before) ||
-		!m.SameExecutionNow(ctx, now.execution, q.selection.before) {
+		q.source.pick != now.pick || !q.source.pickedAt.Equal(now.pickedAt) ||
+		!m.SameExecutionNow(ctx, q.source.execution, q.before) || !m.SameExecutionNow(ctx, now.execution, q.before) {
 		return errChanged
 	}
 	if now.pending.id != "" {
 		return db.ErrConversationSwitchBusy
 	}
 	return nil
+}
+
+func (q ConditionalSwitch) PickContext(ctx context.Context, level proto.SwitchLevel) context.Context {
+	return models.WithSwitchPick(ctx, db.PickVersion{Revision: q.source.pick.Revision, OperationID: q.key.id,
+		Level: level, SegmentID: q.source.segment, Epoch: q.key.epoch})
 }
 
 func (q ConditionalSwitch) Reset() bool { return q.authorization.reset }
@@ -173,7 +217,11 @@ func (q ConditionalSwitch) NeedsHandoff(level proto.SwitchLevel, err error) bool
 func (q ConditionalSwitch) Handoff() LogicalSwitchRequest {
 	a := q.authorization
 	t := a.target
-	return LogicalSwitchRequest{OperationID: q.key.id, ExpectedEpoch: q.key.epoch, MachineID: t.Machine,
+	var revision *int64
+	if q.automaticReturn {
+		revision = &q.source.pick.Revision
+	}
+	return LogicalSwitchRequest{ExpectedPickRevision: revision, OperationID: q.key.id, ExpectedEpoch: q.key.epoch, MachineID: t.Machine,
 		Runtime: t.Runtime, Channel: t.Channel, Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, PermissionMode: t.PermissionMode,
 		AllowOfflineSource: a.offline, AutoFreshSegment: a.autoFresh}
 }
@@ -200,7 +248,7 @@ func HandoffReceipt(op *db.ConversationSwitch, blocked *db.ConversationInput, ha
 		summary: source, fallback: fallback, sourceSegment: op.SourceSegment, epoch: op.ExpectedEpoch}
 }
 
-func (s Snapshot) canCancel(k OperationKey) bool {
+func (s SwitchSnapshot) canCancel(k OperationKey) bool {
 	r := s.pending
 	return (r.phase == "preparing" || r.phase == "prepared" || r.phase == "in_doubt") && r.epoch == k.epoch &&
 		s.epoch == k.epoch && r.id == k.id && s.segment == r.sourceSegment

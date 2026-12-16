@@ -46,7 +46,7 @@ type chatSwitches struct {
 	resets []OperationKey
 }
 
-func (s *chatSwitches) Inspect(_ context.Context, k OperationKey, row proto.Session) (Snapshot, error) {
+func (s *chatSwitches) Inspect(_ context.Context, k OperationKey, row proto.Session) (SwitchSnapshot, error) {
 	return NewSnapshot(k.ref, row, nil, models.ConversationExecution{Machine: k.ref.MachineID, PermissionMode: s.mode}, time.Time{})
 }
 func (s *chatSwitches) Observe(context.Context, OperationKey) (Receipt, error) { return Receipt{}, nil }

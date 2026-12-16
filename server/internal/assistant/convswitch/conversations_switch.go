@@ -185,9 +185,10 @@ type conversationSwitchConfirm func(string) (bool, string, error)
 // the body of POST /api/v1/assistant/conversations/{id}/switch, what a batch item asks for, and the target a
 // direction clear records. The switch store keeps it, marshalled, as the operation's Request (db.ConversationSwitch).
 type LogicalSwitchRequest struct {
-	OperationID   string `json:"operation_id"`
-	ExpectedEpoch int64  `json:"expected_epoch"`
-	MachineID     string `json:"machine_id"`
+	ExpectedPickRevision *int64 `json:"-"`
+	OperationID          string `json:"operation_id"`
+	ExpectedEpoch        int64  `json:"expected_epoch"`
+	MachineID            string `json:"machine_id"`
 	// Runtime, Channel, Model and Effort are the spec the target segment runs (docs/assistant/execution-spec.md
 	// "Execution identity"); Launcher is the alias that runs it, filled from the spec, or, from a caller that names
 	// only a launcher, the one the spec is read from (specSwitchRequest).
@@ -709,7 +710,9 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, switches Conv
 		s.host.Logf("conversations_switch %s: inspect: %v", item.OperationID, err)
 		return false
 	}
-	if automaticRestore && !limitFallbackOwnsEpoch(state, batch.RestoreOf, source.epoch) {
+	fb := batch.Fallback
+	if fb != nil && fb.PickRevision != 0 && source.pick.Revision+1 != fb.PickRevision ||
+		automaticRestore && !source.ownsFallback(ctx, s.host.Models(), state, batch.RestoreOf) {
 		item.Outcome, item.Phase, item.Reason = Refused, "rejected", errChanged.Error()
 		return true
 	}

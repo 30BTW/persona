@@ -236,23 +236,13 @@ type logicalSwitches struct {
 	st logicalSwitchStore
 }
 
-func (l logicalSwitches) Inspect(ctx context.Context, k convswitch.OperationKey, row proto.Session) (convswitch.Snapshot, error) {
-	m, id, operation, _ := k.Address()
+func (l logicalSwitches) Inspect(ctx context.Context, k convswitch.OperationKey, row proto.Session) (convswitch.SwitchSnapshot, error) {
+	m, id, _, _ := k.Address()
 	c, err := l.st.LogicalConversation(ctx, m, id)
 	if err != nil {
-		return convswitch.Snapshot{}, err
+		return convswitch.SwitchSnapshot{}, err
 	}
-	var at time.Time
-	if operation != "" && (c == nil || c.Epoch == 1 && c.Switch == nil) {
-		pick, ok, err := l.s.models().ReadModelPick(ctx, m, id)
-		if err != nil {
-			return convswitch.Snapshot{}, err
-		}
-		if ok {
-			at = pick.At
-		}
-	}
-	return convswitch.NewSnapshot(k.Conversation(), row, c, conversationExecutionNow(m, row, c), at)
+	return k.InspectPick(ctx, l.s.models(), row, c, conversationExecutionNow(m, row, c))
 }
 
 func (l logicalSwitches) Apply(ctx context.Context, q convswitch.ConditionalSwitch) (convswitch.Receipt, error) {
@@ -270,14 +260,14 @@ func (l logicalSwitches) Apply(ctx context.Context, q convswitch.ConditionalSwit
 		return convswitch.Receipt{}, err
 	}
 	if q.Reset() {
-		if err := modelsNow.ResetConversationPick(ctx, id); err != nil {
+		if err := modelsNow.ResetConversationPick(q.PickContext(ctx, ""), id); err != nil {
 			return convswitch.Receipt{}, err
 		}
 		return q.Operation().Accepted(""), nil
 	}
 	level := q.Level(modelsNow.ExecDecl(ctx))
 	if level != models.SwitchHandoff {
-		_, err := modelsNow.PickModelWithSource(ctx, id, m, q.Pick(), l.s.lang(ctx), assistantwire.ModelPickSourceSwitch)
+		_, err := modelsNow.PickModelWithSource(q.PickContext(ctx, level), id, m, q.Pick(), l.s.lang(ctx), assistantwire.ModelPickSourceSwitch)
 		if err == nil {
 			l.s.logicalChanged()
 			l.s.historyWake()
@@ -297,8 +287,11 @@ func (l logicalSwitches) Apply(ctx context.Context, q convswitch.ConditionalSwit
 func (l logicalSwitches) Observe(ctx context.Context, k convswitch.OperationKey) (convswitch.Receipt, error) {
 	m, id, operation, _ := k.Address()
 	op, err := l.st.ConversationSwitch(ctx, m, id, operation)
-	if err != nil || op == nil {
+	if err != nil {
 		return convswitch.Receipt{}, err
+	}
+	if op == nil {
+		return k.RecoverPick(ctx, l.s.models())
 	}
 	var blocked *db.ConversationInput
 	if k.NeedsInput(op.Phase) {
@@ -458,7 +451,7 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 			return nil, err
 		}
 	}
-	if err = st.BeginConversationSwitch(ctx, machine, id, db.ConversationSwitch{OperationID: p.OperationID, ExpectedEpoch: p.ExpectedEpoch, SourceSegment: a.ID, Request: request}); err != nil {
+	if err = st.BeginConversationSwitch(ctx, machine, id, db.ConversationSwitch{OperationID: p.OperationID, ExpectedEpoch: p.ExpectedEpoch, SourceSegment: a.ID, Request: request, ExpectedPickRevision: p.ExpectedPickRevision}); err != nil {
 		if errors.Is(err, db.ErrConversationSwitchBusy) {
 			return nil, logicalRefusal(ctx, "busy")
 		}

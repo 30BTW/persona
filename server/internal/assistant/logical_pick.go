@@ -83,7 +83,7 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 				return true, logicalRefusal(ctx, "explicit_switch_required")
 			}
 		}
-		if err = st.SetConversationPick(ctx, c.MachineID, session, c.Epoch, db.ConversationPick{Launcher: next.Launcher, Runtime: next.Runtime, Channel: next.Channel, Model: next.Model, Effort: next.Effort}); err != nil {
+		if err = st.SetConversationPick(ctx, c.MachineID, session, c.Epoch, db.ConversationPick{Switch: models.SwitchPick(ctx), Launcher: next.Launcher, Runtime: next.Runtime, Channel: next.Channel, Model: next.Model, Effort: next.Effort}); err != nil {
 			return true, err
 		}
 		if picked {
