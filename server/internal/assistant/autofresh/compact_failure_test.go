@@ -115,13 +115,10 @@ type refusalHost struct {
 	h *recoveryHost
 }
 
-func (s refusalHost) Store() platform.Store     { return s.h.Store() }
-func (s refusalHost) Models() *models.Component { return s.h.Models() }
+func (s refusalHost) Store() platform.Store           { return s.h.Store() }
+func (s refusalHost) Models() convswitch.SwitchModels { return s.h.Models() }
 func (s refusalHost) Session(ctx context.Context, machine, sid string) (proto.Session, bool) {
 	return s.h.Session(ctx, machine, sid)
-}
-func (s refusalHost) ExecutionNow(machine string, row proto.Session, c *db.LogicalConversation) models.ConversationExecution {
-	return s.h.ExecutionNow(machine, row, c)
 }
 func (s refusalHost) ConversationSwitchBlocked(_, _ string, _ proto.Session, fresh bool) bool {
 	return s.h.busy || fresh && s.h.question
@@ -129,9 +126,25 @@ func (s refusalHost) ConversationSwitchBlocked(_, _ string, _ proto.Session, fre
 func (s refusalHost) FallbacksLocked(_ context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
 	return New(s.h).SettleLocked(state, now)
 }
-func (s refusalHost) BeginLogicalSwitch(_ context.Context, _, _ string, req convswitch.LogicalSwitchRequest) (any, error) {
-	s.h.attempts = append(s.h.attempts, req)
-	return nil, errors.New("handoff refused")
+func (s refusalHost) ConversationSwitch() convswitch.ConversationSwitch {
+	return refusedSwitch{h: s.h}
+}
+
+type refusedSwitch struct {
+	convswitch.ConversationSwitch
+	h *recoveryHost
+}
+
+func (s refusedSwitch) Inspect(_ context.Context, k convswitch.OperationKey, row proto.Session) (convswitch.SwitchSnapshot, error) {
+	machine, _, _, _ := k.Address()
+	return convswitch.NewSnapshot(k.Conversation(), row, s.h.store.conversation, s.h.ExecutionNow(machine, row, s.h.store.conversation), time.Time{})
+}
+func (refusedSwitch) Observe(context.Context, convswitch.OperationKey) (convswitch.Receipt, error) {
+	return convswitch.Receipt{}, nil
+}
+func (s refusedSwitch) Apply(_ context.Context, q convswitch.ConditionalSwitch) (convswitch.Receipt, error) {
+	s.h.attempts = append(s.h.attempts, q.Handoff())
+	return convswitch.Receipt{}, errors.New("handoff refused")
 }
 
 func recoveryFixture(t *testing.T) *recoveryHost {

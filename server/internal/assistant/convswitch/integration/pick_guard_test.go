@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -71,8 +72,16 @@ func testAutomaticReturn(t *testing.T, segmented bool, choice string) {
 		t.Helper()
 		must(d.PutSetting(ctx, convswitch.SwitchesKey, convswitch.ConversationSwitchState{Batches: b}))
 	}
+	// Snapshot timers can outlive the restarted manager and this subtest.
+	// Release the store with the test context and keep late logs off testing.T.
+	store := func() assistant.Store {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return d
+	}
 	restart := func() *assistant.Service {
-		return assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return d }, Modules: []modapi.Module{}, Logf: t.Logf})
+		return assistant.New(assistant.Options{Hub: hub, Store: store, Modules: []modapi.Module{}, Logf: log.Printf})
 	}
 	svc := restart()
 	call := func(method, path, body string) []byte {

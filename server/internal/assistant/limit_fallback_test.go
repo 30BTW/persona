@@ -132,7 +132,7 @@ func forceLimitRestoreDue(t *testing.T, s *Service, id string) {
 			state.Batches[i].Fallback.RestoreAt = time.Now().Add(-time.Minute)
 		}
 	}
-	mustDo(t, s.convswitch().Save(context.Background(), state))
+	mustDo(t, s.store().PutSetting(context.Background(), convswitch.SwitchesKey, state))
 }
 
 // limitFallbackBatches are the fallback batches, and the restores, in state.
@@ -736,7 +736,7 @@ func TestLimitFallbackQueuedPastItsResetIsCalledOff(t *testing.T) {
 	r.s.convswitch().Lock()
 	state := limitFallbackState(t, r.s)
 	state.Batches[len(state.Batches)-1].Fallback.ResetsAt = time.Now().Add(-time.Minute)
-	mustDo(t, r.s.convswitch().Save(ctx, state))
+	mustDo(t, r.d.PutSetting(ctx, convswitch.SwitchesKey, state))
 	r.s.convswitch().Unlock()
 	report := conversationSwitchTestStatus(t, r.s, fallbacks[0].ID)
 	if item := conversationSwitchTestItemFor(t, report, "main-chat"); item.Outcome != convswitch.Refused {

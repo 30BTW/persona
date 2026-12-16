@@ -158,18 +158,17 @@ func (c *Component) larkAgentStartSwitch(ctx context.Context, machine, sid strin
 	if !ok || !c.host.SegmentsEnabled(ctx) {
 		return errors.New("this hub cannot move an existing Lark /agent conversation to another runtime; update the manager")
 	}
-	c.host.Convswitch().Lock()
-	defer c.host.Convswitch().Unlock()
-	state, _, err := c.host.Convswitch().Load(ctx)
+	sw := c.host.Convswitch()
+	sw.Lock()
+	defer sw.Unlock()
+	state, _, err := sw.Load(ctx)
 	if err != nil {
 		return err
 	}
-	if c.host.Convswitch().RunLocked(ctx, &state) {
-		if err := c.host.Convswitch().Save(ctx, state); err != nil {
-			return err
-		}
+	if err := sw.AdvanceLocked(ctx, &state); err != nil {
+		return err
 	}
-	defer c.host.Convswitch().Settle(state)
+	defer func() { sw.Settle(state) }()
 	for _, batch := range state.Batches {
 		for _, item := range batch.Items {
 			if item.Machine == machine && item.ConversationID == sid &&
@@ -179,17 +178,16 @@ func (c *Component) larkAgentStartSwitch(ctx context.Context, machine, sid strin
 			}
 		}
 	}
-	item := c.host.Convswitch().PlanItem(ctx, state, st, machine, sid, target, false, nil, c.host.ConversationSwitchResolver(machine))
+	item := sw.PlanItem(ctx, state, st, machine, sid, target, false, nil, c.host.ConversationSwitchResolver(machine))
 	if item.Outcome == convswitch.Refused {
 		return fmt.Errorf("cannot move the existing Lark /agent conversation to %s: %s", target.Launcher, item.Reason)
 	}
 	item.OperationID, item.Outcome = larkAgentSwitchPrefix+randomHex(16), convswitch.Queued
-	state.Batches = append(state.Batches, convswitch.ConversationSwitchBatch{ID: randomHex(16), Items: []convswitch.ConversationSwitchItem{item}, FirstTurn: true})
-	if err := c.host.Convswitch().Save(ctx, state); err != nil {
+	batch := convswitch.ConversationSwitchBatch{ID: randomHex(16), Items: []convswitch.ConversationSwitchItem{item}, FirstTurn: true}
+	if err := sw.SubmitLocked(ctx, &state, batch); err != nil {
 		return err
 	}
-	c.host.Convswitch().RunLocked(ctx, &state)
-	if err := c.host.Convswitch().Save(ctx, state); err != nil {
+	if err := sw.AdvanceLocked(ctx, &state); err != nil {
 		return err
 	}
 	c.host.LogicalChanged()

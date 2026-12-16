@@ -329,11 +329,9 @@ func (s *Service) limitFallbackStart(ctx context.Context, machine, sid string, n
 		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
 		return
 	}
-	if s.convswitch().RunLocked(ctx, &state) {
-		if err := s.convswitch().Save(ctx, state); err != nil {
-			s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
-			return
-		}
+	if err := s.convswitch().AdvanceLocked(ctx, &state); err != nil {
+		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
+		return
 	}
 	defer func() { s.convswitch().Settle(state) }()
 	if why := state.LimitFallbackBlocked(machine, sid, now, fb.FailedTurnAt); why != "" {
@@ -389,18 +387,15 @@ func (s *Service) limitFallbackStart(ctx context.Context, machine, sid string, n
 	}
 	batch := convswitch.ConversationSwitchBatch{ID: randomHex(16), CreatedAt: now.UTC(), Items: []convswitch.ConversationSwitchItem{item}, FirstTurn: true, Fallback: &fb}
 	batch.Fallback.ContinueID = limitFallbackContinuePrefix + batch.ID
-	state.Batches = append(state.Batches, batch)
 	// The before-image and operation ID are durable before the switch starts (as convswitch's own batches are).
-	if err := s.convswitch().Save(ctx, state); err != nil {
+	if err := s.convswitch().SubmitLocked(ctx, &state, batch); err != nil {
 		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
 		return
 	}
 	s.logf("limit fallback %s/%s: %s: %s → %s, back about %s (batch %s)", machine, short(sid),
 		reason, current.Launcher, launcher, fb.RestoreAt.Format(time.RFC3339), batch.ID)
-	if s.convswitch().RunLocked(ctx, &state) {
-		if err := s.convswitch().Save(ctx, state); err != nil {
-			s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
-		}
+	if err := s.convswitch().AdvanceLocked(ctx, &state); err != nil {
+		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
 	}
 }
 

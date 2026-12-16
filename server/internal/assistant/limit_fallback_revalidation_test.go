@@ -34,7 +34,7 @@ func TestLimitFallbackExpiredOnFirstIdlePass(t *testing.T) {
 	state := limitFallbackState(t, r.s)
 	state.Batches[0].Fallback.ResetsAt = reset
 	state.Batches[0].Fallback.RestoreAt = reset.Add(time.Minute)
-	err := r.s.convswitch().Save(ctx, state)
+	err := r.d.PutSetting(ctx, convswitch.SwitchesKey, state)
 	limitRow(r, id, func(row *proto.Session) {
 		row.Background = nil
 		row.TurnErrorResetsAt = &reset
@@ -130,7 +130,7 @@ func TestLimitFallbackExpiredReplayKeepsBegunOperation(t *testing.T) {
 		item.Outcome = convswitch.Queued
 		batch.Fallback.ResetsAt = time.Now().Add(-time.Second)
 		batch.Fallback.RestoreAt = time.Now().Add(time.Minute)
-		err = r.s.convswitch().Save(ctx, state)
+		err = r.d.PutSetting(ctx, convswitch.SwitchesKey, state)
 	}
 	r.s.convswitch().Unlock()
 	if err != nil || op == nil {

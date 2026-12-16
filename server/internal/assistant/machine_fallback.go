@@ -319,11 +319,9 @@ func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStor
 		s.logf("machine fallback %s/%s: switch state: %v", logicalMachine, short(sid), err)
 		return
 	}
-	if s.convswitch().RunLocked(ctx, &state) {
-		if err := s.convswitch().Save(ctx, state); err != nil {
-			s.logf("machine fallback %s/%s: switch state: %v", logicalMachine, short(sid), err)
-			return
-		}
+	if err := s.convswitch().AdvanceLocked(ctx, &state); err != nil {
+		s.logf("machine fallback %s/%s: switch state: %v", logicalMachine, short(sid), err)
+		return
 	}
 	defer func() { s.convswitch().Settle(state) }()
 
@@ -365,17 +363,14 @@ func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStor
 			TargetMachine: targetMachine,
 		},
 	}
-	state.Batches = append(state.Batches, batch)
-	if err := s.convswitch().Save(ctx, state); err != nil {
+	if err := s.convswitch().SubmitLocked(ctx, &state, batch); err != nil {
 		s.logf("machine fallback %s/%s: save batch: %v", logicalMachine, short(sid), err)
 		return
 	}
 	s.logf("machine fallback %s/%s: %s offline past threshold → %s/%s (batch %s)",
 		logicalMachine, short(sid), current.Machine, targetMachine, targetLauncher, batch.ID)
-	if s.convswitch().RunLocked(ctx, &state) {
-		if err := s.convswitch().Save(ctx, state); err != nil {
-			s.logf("machine fallback %s/%s: save batch progress: %v", logicalMachine, short(sid), err)
-		}
+	if err := s.convswitch().AdvanceLocked(ctx, &state); err != nil {
+		s.logf("machine fallback %s/%s: save batch progress: %v", logicalMachine, short(sid), err)
 	}
 }
 

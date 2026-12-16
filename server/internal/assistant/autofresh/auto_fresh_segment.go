@@ -246,11 +246,9 @@ func (s *Component) startAutoFreshSegment(ctx context.Context, ref segmentrotate
 		s.host.Logf("assistant: auto fresh_segment %s/%s: switch state: %v", logicalMachine, textfmt.Short(sid), err)
 		return false
 	}
-	if sw.RunLocked(ctx, &state) {
-		if err := sw.Save(ctx, state); err != nil {
-			s.host.Logf("assistant: auto fresh_segment %s/%s: switch state save: %v", logicalMachine, textfmt.Short(sid), err)
-			return false
-		}
+	if err := sw.AdvanceLocked(ctx, &state); err != nil {
+		s.host.Logf("assistant: auto fresh_segment %s/%s: switch state save: %v", logicalMachine, textfmt.Short(sid), err)
+		return false
 	}
 	defer func() { sw.Settle(state) }()
 
@@ -285,20 +283,16 @@ func (s *Component) startAutoFreshSegment(ctx context.Context, ref segmentrotate
 		FirstTurn: false,
 		AutoFresh: auto,
 	}
-	state.Batches = append(state.Batches, batch)
-	if err := sw.Save(ctx, state); err != nil {
+	if err := sw.SubmitLocked(ctx, &state, batch); err != nil {
 		sw.Rotations().NoteFailure(ref, now, policy.FailureCooldown())
 		s.host.Logf("assistant: auto fresh_segment %s/%s: save batch (%s): %v", logicalMachine, textfmt.Short(sid), auto.Reason, err)
 		return false
 	}
-	sw.NoteBatch()
 	sw.Rotations().NoteAttempt(ref, now, policy.FailureCooldown())
 	s.host.Logf("assistant: auto fresh_segment started for %s/%s (epoch=%d, reason=%s, batch=%s)",
 		logicalMachine, textfmt.Short(sid), epoch, auto.Reason, batch.ID)
-	if sw.RunLocked(ctx, &state) {
-		if err := sw.Save(ctx, state); err != nil {
-			s.host.Logf("assistant: auto fresh_segment %s/%s: save progress: %v", logicalMachine, textfmt.Short(sid), err)
-		}
+	if err := sw.AdvanceLocked(ctx, &state); err != nil {
+		s.host.Logf("assistant: auto fresh_segment %s/%s: save progress: %v", logicalMachine, textfmt.Short(sid), err)
 	}
 	return true
 }

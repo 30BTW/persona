@@ -913,6 +913,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 				return err
 			}
 		} else if len(handoff) == 0 {
+			summaryTarget := s.convswitch().SummaryTarget(ctx, c.MachineID, c.SessionID, op.OperationID)
 			if source, ok := c.Active(); ok && s.isZeroTurnPreparedSegment(ctx, c, source) {
 				prev, err := st.ConversationPendingHandoff(ctx, c.MachineID, c.SessionID, source.ID)
 				if err != nil && c.ClearFloorSeq != nil {
@@ -943,7 +944,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 				return err
 			}
 			if source, fallback := convswitch.SummaryMeta(handoff); source != "" || fallback != "" {
-				s.convswitch().RecordSummary(ctx, c.MachineID, c.SessionID, op.OperationID, source, fallback)
+				s.convswitch().RecordSummary(ctx, summaryTarget, source, fallback)
 			}
 		}
 		method := "assistant.segment.receipt"
