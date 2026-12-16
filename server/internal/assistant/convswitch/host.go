@@ -67,10 +67,6 @@ type Host interface {
 	// FailoverEligibleOffline is Service.isFailoverEligibleOffline: an offline machine's conversation a failover may
 	// still move (1 uses).
 	FailoverEligibleOffline(ctx context.Context, machine string, sid string) bool
-	// FallbacksLocked moves the automatic batches on after the book ran their items, with the book held: the
-	// usage-limit fallbacks, the cross-machine failovers and the idle fresh_segment rotations. It says whether state
-	// changed (1 uses).
-	FallbacksLocked(ctx context.Context, state *ConversationSwitchState, now time.Time) bool
 	// GatewayFallbackStillStopped is Service.gatewayFallbackStillStopped: a gateway fallback's failed turn still
 	// stands (1 uses).
 	GatewayFallbackStillStopped(ctx context.Context, machine string, sid string, c proto.Session, failedAt time.Time) bool
@@ -97,12 +93,16 @@ type Host interface {
 	Refusal(ctx context.Context, code string) error
 }
 
-// Component is the switch book: its lock, its schedule and the idle fresh_segment rotation's cooldowns. A Service
-// gets it at its first use (the root's convswitch_wire.go).
+// Policy settles automatic batches on a private snapshot after the session steps.
+// It reports whether it changed the snapshot.
+type Policy func(context.Context, *ConversationSwitchState, time.Time) bool
+
+// Component coordinates batch progress and schedules background checks.
 type Component struct {
 	host                 Host
+	policies             []Policy
 	conversationSwitches conversationSwitchBook
 }
 
-// New is the switch book on h.
-func New(h Host) *Component { return &Component{host: h} }
+// New runs policies in order on each working copy.
+func New(h Host, policies ...Policy) *Component { return &Component{host: h, policies: policies} }

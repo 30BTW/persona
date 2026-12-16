@@ -40,10 +40,6 @@ func (fakeHost) DirectionMachine(context.Context, string) string { return "" }
 
 func (fakeHost) FailoverEligibleOffline(context.Context, string, string) bool { return false }
 
-func (fakeHost) FallbacksLocked(context.Context, *ConversationSwitchState, time.Time) bool {
-	return false
-}
-
 func (fakeHost) GatewayFallbackStillStopped(context.Context, string, string, proto.Session, time.Time) bool {
 	return false
 }

@@ -23,9 +23,7 @@ func queuedBatch(id string, sessions ...string) ConversationSwitchBatch {
 
 func submit(t *testing.T, c *Component, state *ConversationSwitchState, b ConversationSwitchBatch) {
 	t.Helper()
-	c.Lock()
-	defer c.Unlock()
-	if err := c.SubmitLocked(t.Context(), state, b); err != nil {
+	if err := c.Submit(t.Context(), state, b); err != nil {
 		t.Fatal(err)
 	}
 }

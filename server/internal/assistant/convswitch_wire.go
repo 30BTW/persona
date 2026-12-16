@@ -19,7 +19,8 @@ func (s *Service) convswitch() *convswitch.Component {
 	if c := s.convswitchComponent.Load(); c != nil {
 		return c
 	}
-	s.convswitchComponent.CompareAndSwap(nil, convswitch.New(convswitchHost{s, s, s}))
+	s.convswitchComponent.CompareAndSwap(nil, convswitch.New(convswitchHost{s, s, s},
+		s.settleLimitFallbacks, s.settleMachineFallbacks, s.autoFresh().Settle))
 	return s.convswitchComponent.Load()
 }
 
@@ -63,19 +64,6 @@ func (h convswitchHost) DirectionMachine(ctx context.Context, id string) string 
 
 func (h convswitchHost) FailoverEligibleOffline(ctx context.Context, machine string, sid string) bool {
 	return h.s.isFailoverEligibleOffline(ctx, machine, sid)
-}
-
-// FallbacksLocked moves the automatic batches on, each in turn: the usage-limit fallbacks, the cross-machine
-// failovers and the idle fresh_segment rotations (autofresh's SettleLocked).
-func (h convswitchHost) FallbacksLocked(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
-	changed := h.s.limitFallbacksLocked(ctx, state, now)
-	if h.s.machineFallbacksLocked(ctx, state, now) {
-		changed = true
-	}
-	if h.s.autoFresh().SettleLocked(state, now) {
-		changed = true
-	}
-	return changed
 }
 
 func (h convswitchHost) GatewayFallbackStillStopped(ctx context.Context, machine string, sid string, c proto.Session, failedAt time.Time) bool {

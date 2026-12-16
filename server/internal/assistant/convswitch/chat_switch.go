@@ -46,16 +46,10 @@ func (c *Component) ChatSwitch(ctx context.Context, q assistantwire.ChatModelSwi
 	}
 	ctx = models.WithLauncherPurpose(ctx, "assistant")
 	op := chatOperationID(string(q.MessageID))
-	c.Lock()
-	defer c.Unlock()
-	state, _, err := c.Load(ctx)
+	state, err := c.Refresh(ctx)
 	if err != nil {
 		return refused, err
 	}
-	if err = c.AdvanceLocked(ctx, &state); err != nil {
-		return refused, err
-	}
-	defer func() { c.Settle(state) }()
 	for _, batch := range state.Batches {
 		for _, item := range batch.Items {
 			if item.OperationID == op {
@@ -99,10 +93,10 @@ func (c *Component) ChatSwitch(ctx context.Context, q assistantwire.ChatModelSwi
 	}
 	item.OperationID, item.Outcome = op, Queued
 	batch := ConversationSwitchBatch{ID: randomHex(16), CreatedAt: time.Now().UTC(), Items: []ConversationSwitchItem{item}, FirstTurn: false}
-	if err = c.SubmitLocked(ctx, &state, batch); err != nil {
+	if err = c.Submit(ctx, &state, batch); err != nil {
 		return refused, err
 	}
-	if err = c.AdvanceLocked(ctx, &state); err != nil {
+	if err = c.Advance(ctx, &state); err != nil {
 		return refused, err
 	}
 	c.host.LogicalChanged()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -23,6 +24,9 @@ func (c *Component) update(ctx context.Context, state *ConversationSwitchState, 
 	if !ok {
 		return errors.New("conversation switches require atomic settings updates")
 	}
+	book := &c.conversationSwitches
+	start := book.revision()
+	var wrote bool
 	var current ConversationSwitchState
 	_, err := store.UpdateSetting(ctx, conversationSwitchesKey, func(raw json.RawMessage) (json.RawMessage, error) {
 		if len(raw) != 0 {
@@ -34,9 +38,13 @@ func (c *Component) update(ctx context.Context, state *ConversationSwitchState, 
 		if err != nil || !changed {
 			return nil, err
 		}
+		wrote = true
 		return json.Marshal(current)
 	})
 	if err == nil {
+		if wrote {
+			book.remember(start, current, true)
+		}
 		*state = current
 	}
 	return err
@@ -94,24 +102,20 @@ func admissionCheck(state ConversationSwitchState, batch ConversationSwitchBatch
 	}
 }
 
-// SubmitLocked commits a plan before its first operation. If a competing
+// Submit commits a plan before its first operation. If a competing
 // writer changed its scope, the caller must plan again from a fresh snapshot.
-func (c *Component) SubmitLocked(ctx context.Context, state *ConversationSwitchState, batch ConversationSwitchBatch) error {
+func (c *Component) Submit(ctx context.Context, state *ConversationSwitchState, batch ConversationSwitchBatch) error {
 	unchanged := admissionCheck(*state, batch)
-	err := c.update(ctx, state, func(current *ConversationSwitchState) (bool, error) {
+	return c.update(ctx, state, func(current *ConversationSwitchState) (bool, error) {
 		if !unchanged(*current) {
 			return false, db.ErrConversationSwitchBusy
 		}
 		current.Batches = append(current.Batches, batch)
 		return true, nil
 	})
-	if err == nil {
-		c.conversationSwitches.idle = false
-	}
-	return err
 }
 
-// RunLocked and the policy callbacks mutate their working copy, including
+// Session steps and policies mutate a private copy, including
 // pruning batches and updating the pointed-to policy records in place.
 func (s ConversationSwitchState) workingCopy() ConversationSwitchState {
 	s.Batches = slices.Clone(s.Batches)
@@ -136,14 +140,48 @@ func (s ConversationSwitchState) workingCopy() ConversationSwitchState {
 	return s
 }
 
-// AdvanceLocked keeps all session and policy work outside UpdateSetting.
+// Refresh loads a fresh snapshot and advances it. Read-only previews do not
+// change the wake schedule. A concurrent write publishes its own schedule.
+func (c *Component) Refresh(ctx context.Context) (ConversationSwitchState, error) {
+	book := &c.conversationSwitches
+	start := book.revision()
+	state, _, err := c.Load(ctx)
+	if err == nil {
+		err = c.Advance(ctx, &state)
+	}
+	if err == nil {
+		book.remember(start, state, false)
+	}
+	return state, err
+}
+
+// Advance keeps all session and policy work outside UpdateSetting.
 // Failed writes leave the durable queue available for receipt recovery.
-func (c *Component) AdvanceLocked(ctx context.Context, state *ConversationSwitchState) error {
+func (c *Component) Advance(ctx context.Context, state *ConversationSwitchState) error {
 	if len(state.Batches) == 0 {
 		return nil
 	}
+	switches := c.host.ConversationSwitch()
+	if switches == nil {
+		return nil
+	}
 	next := state.workingCopy()
-	if !c.RunLocked(ctx, &next) {
+	changed := false
+	for i := range next.Batches {
+		batch := &next.Batches[i]
+		for j := range batch.Items {
+			if c.runConversationSwitchItem(ctx, switches, &next, batch, &batch.Items[j]) {
+				changed = true
+			}
+		}
+	}
+	now := time.Now()
+	for _, settle := range c.policies {
+		if settle(ctx, &next, now) {
+			changed = true
+		}
+	}
+	if !changed {
 		return nil
 	}
 	changes := progressEdit(*state, next)
@@ -177,7 +215,7 @@ type progress struct {
 	policies map[string]policyChange
 }
 
-// RunLocked preserves item order within a batch. Only the private working
+// Advance preserves item order within a batch. Only the private working
 // copy uses positions. The merge looks up each change by its original step.
 func progressEdit(before, after ConversationSwitchState) progress {
 	next := make(map[string]*ConversationSwitchBatch, len(after.Batches))
@@ -287,8 +325,6 @@ func (c *Component) RecordSummary(ctx context.Context, target itemStep, source p
 	if target.operation == "" || source == "" && fallback == "" {
 		return
 	}
-	c.Lock()
-	defer c.Unlock()
 	var state ConversationSwitchState
 	err := c.update(ctx, &state, func(current *ConversationSwitchState) (bool, error) {
 		if b := current.batch(target.batch); b != nil {

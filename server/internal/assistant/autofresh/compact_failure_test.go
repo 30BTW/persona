@@ -123,9 +123,6 @@ func (s refusalHost) Session(ctx context.Context, machine, sid string) (proto.Se
 func (s refusalHost) ConversationSwitchBlocked(_, _ string, _ proto.Session, fresh bool) bool {
 	return s.h.busy || fresh && s.h.question
 }
-func (s refusalHost) FallbacksLocked(_ context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
-	return New(s.h).SettleLocked(state, now)
-}
 func (s refusalHost) ConversationSwitch() convswitch.ConversationSwitch {
 	return refusedSwitch{h: s.h}
 }
@@ -152,7 +149,7 @@ func recoveryFixture(t *testing.T) *recoveryHost {
 	store := &recoveryStore{MemStore: base.MemStore()}
 	base.SetStore(store)
 	h := &recoveryHost{fakeHost: fakeHost{FakeBase: base}, store: store, models: models.New(recoveryModels{store: store})}
-	h.switches = convswitch.New(refusalHost{h: h})
+	h.switches = convswitch.New(refusalHost{h: h}, New(h).Settle)
 	return h
 }
 
@@ -191,7 +188,7 @@ func TestCompactionRecoverySingleShot(t *testing.T) {
 		if len(h.attempts) != 1 {
 			t.Fatal("cooldown or delayed snapshot repeated the handoff")
 		}
-		h.switches = convswitch.New(refusalHost{h: h})
+		h.switches = convswitch.New(refusalHost{h: h}, New(h).Settle)
 		h.switches.Rotations().SetNow(func() time.Time { return later })
 		send(row)
 		synctest.Wait()

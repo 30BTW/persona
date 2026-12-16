@@ -315,25 +315,18 @@ func (s *Service) limitFallbackStartLauncher(ctx context.Context, machine, purpo
 }
 
 // limitFallbackStart moves a stopped conversation to a backup launcher in a durable FirstTurn batch. The continuation
-// is queued behind the switch in the same pass (limitFallbacksLocked).
+// is queued behind the switch in the same pass (settleLimitFallbacks).
 func (s *Service) limitFallbackStart(ctx context.Context, machine, sid string, now time.Time, fb convswitch.ConversationSwitchFallback) {
 	st, ok := s.store().(logicalSwitchStore)
 	if !ok {
 		return
 	}
 	resolve := s.conversationSwitchResolver(machine)
-	s.convswitch().Lock()
-	defer s.convswitch().Unlock()
-	state, _, err := s.convswitch().Load(ctx)
+	state, err := s.convswitch().Refresh(ctx)
 	if err != nil {
 		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
 		return
 	}
-	if err := s.convswitch().AdvanceLocked(ctx, &state); err != nil {
-		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
-		return
-	}
-	defer func() { s.convswitch().Settle(state) }()
 	if why := state.LimitFallbackBlocked(machine, sid, now, fb.FailedTurnAt); why != "" {
 		s.logf("limit fallback %s/%s: %s", machine, short(sid), why)
 		return
@@ -388,13 +381,13 @@ func (s *Service) limitFallbackStart(ctx context.Context, machine, sid string, n
 	batch := convswitch.ConversationSwitchBatch{ID: randomHex(16), CreatedAt: now.UTC(), Items: []convswitch.ConversationSwitchItem{item}, FirstTurn: true, Fallback: &fb}
 	batch.Fallback.ContinueID = limitFallbackContinuePrefix + batch.ID
 	// The before-image and operation ID are durable before the switch starts (as convswitch's own batches are).
-	if err := s.convswitch().SubmitLocked(ctx, &state, batch); err != nil {
+	if err := s.convswitch().Submit(ctx, &state, batch); err != nil {
 		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
 		return
 	}
 	s.logf("limit fallback %s/%s: %s: %s → %s, back about %s (batch %s)", machine, short(sid),
 		reason, current.Launcher, launcher, fb.RestoreAt.Format(time.RFC3339), batch.ID)
-	if err := s.convswitch().AdvanceLocked(ctx, &state); err != nil {
+	if err := s.convswitch().Advance(ctx, &state); err != nil {
 		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
 	}
 }
@@ -413,12 +406,8 @@ func (s *Service) conversationSwitchResolver(defaultMachine string) convswitch.R
 	}
 }
 
-// limitFallbacksLocked moves the fallback batches on, after convswitch's RunLocked ran their items (with
-// the book held; true when state changed): a continuation once its switch has started, a restore once its time came,
-// and finished ones forgotten after
-// limitFallbackKeep. A restore batch made here starts on a later pass, after state was saved: the durability
-// boundary of every batch.
-func (s *Service) limitFallbacksLocked(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
+// A restore added here can start only on a later pass, after its batch is durable.
+func (s *Service) settleLimitFallbacks(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
 	changed := false
 	for i := range state.Batches {
 		b := &state.Batches[i]

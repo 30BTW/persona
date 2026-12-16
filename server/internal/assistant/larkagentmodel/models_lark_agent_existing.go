@@ -159,16 +159,10 @@ func (c *Component) larkAgentStartSwitch(ctx context.Context, machine, sid strin
 		return errors.New("this hub cannot move an existing Lark /agent conversation to another runtime; update the manager")
 	}
 	sw := c.host.Convswitch()
-	sw.Lock()
-	defer sw.Unlock()
-	state, _, err := sw.Load(ctx)
+	state, err := sw.Refresh(ctx)
 	if err != nil {
 		return err
 	}
-	if err := sw.AdvanceLocked(ctx, &state); err != nil {
-		return err
-	}
-	defer func() { sw.Settle(state) }()
 	for _, batch := range state.Batches {
 		for _, item := range batch.Items {
 			if item.Machine == machine && item.ConversationID == sid &&
@@ -184,10 +178,10 @@ func (c *Component) larkAgentStartSwitch(ctx context.Context, machine, sid strin
 	}
 	item.OperationID, item.Outcome = larkAgentSwitchPrefix+randomHex(16), convswitch.Queued
 	batch := convswitch.ConversationSwitchBatch{ID: randomHex(16), Items: []convswitch.ConversationSwitchItem{item}, FirstTurn: true}
-	if err := sw.SubmitLocked(ctx, &state, batch); err != nil {
+	if err := sw.Submit(ctx, &state, batch); err != nil {
 		return err
 	}
-	if err := sw.AdvanceLocked(ctx, &state); err != nil {
+	if err := sw.Advance(ctx, &state); err != nil {
 		return err
 	}
 	c.host.LogicalChanged()

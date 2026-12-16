@@ -312,23 +312,16 @@ func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStor
 		return
 	}
 
-	s.convswitch().Lock()
-	defer s.convswitch().Unlock()
-	state, _, err := s.convswitch().Load(ctx)
+	state, err := s.convswitch().Refresh(ctx)
 	if err != nil {
 		s.logf("machine fallback %s/%s: switch state: %v", logicalMachine, short(sid), err)
 		return
 	}
-	if err := s.convswitch().AdvanceLocked(ctx, &state); err != nil {
-		s.logf("machine fallback %s/%s: switch state: %v", logicalMachine, short(sid), err)
-		return
-	}
-	defer func() { s.convswitch().Settle(state) }()
 
 	if convswitch.Pending(state, logicalMachine, sid) {
 		return
 	}
-	// Re-read the logical conversation with the book held so epoch fencing reflects the latest state.
+	// Re-read the active segment and epoch before admitting the failover.
 	c, err = st.LogicalConversation(ctx, logicalMachine, sid)
 	if err != nil || (c != nil && (c.Deleted || c.Switch != nil)) {
 		return
@@ -363,20 +356,20 @@ func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStor
 			TargetMachine: targetMachine,
 		},
 	}
-	if err := s.convswitch().SubmitLocked(ctx, &state, batch); err != nil {
+	if err := s.convswitch().Submit(ctx, &state, batch); err != nil {
 		s.logf("machine fallback %s/%s: save batch: %v", logicalMachine, short(sid), err)
 		return
 	}
 	s.logf("machine fallback %s/%s: %s offline past threshold → %s/%s (batch %s)",
 		logicalMachine, short(sid), current.Machine, targetMachine, targetLauncher, batch.ID)
-	if err := s.convswitch().AdvanceLocked(ctx, &state); err != nil {
+	if err := s.convswitch().Advance(ctx, &state); err != nil {
 		s.logf("machine fallback %s/%s: save batch progress: %v", logicalMachine, short(sid), err)
 	}
 }
 
-// machineFallbacksLocked wakes queued undelivered and relay messages once a failover batch
+// settleMachineFallbacks wakes queued undelivered and relay messages once a failover batch
 // finishes switching, and prunes old settled failover batches.
-func (s *Service) machineFallbacksLocked(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
+func (s *Service) settleMachineFallbacks(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
 	changed := false
 	for i := range state.Batches {
 		b := &state.Batches[i]

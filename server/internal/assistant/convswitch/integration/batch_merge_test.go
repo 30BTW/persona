@@ -18,12 +18,16 @@ type progressHost struct {
 	receipts progressReceipts
 }
 
-func (h progressHost) Store() platform.Store                             { return h.store }
-func (h progressHost) ConversationSwitch() convswitch.ConversationSwitch { return h.receipts }
-func (progressHost) HistoryWake()                                        {}
-func (progressHost) FallbacksLocked(context.Context, *convswitch.ConversationSwitchState, time.Time) bool {
-	return false
+func (h progressHost) Store() platform.Store { return h.store }
+func (h progressHost) ConversationSwitch() convswitch.ConversationSwitch {
+	select {
+	case <-h.receipts.observed:
+		return progressReceipts{}
+	default:
+		return h.receipts
+	}
 }
+func (progressHost) HistoryWake() {}
 
 type progressReceipts struct {
 	convswitch.ConversationSwitch
@@ -49,25 +53,31 @@ func (r progressReceipts) Observe(ctx context.Context, key convswitch.OperationK
 	return *convswitch.Started(id, phase, epoch), nil
 }
 
-// Manager A reads two old receipts. Manager B commits a terminal decision
-// for one item and another batch before A finishes observing the second item.
+// A second pass commits a terminal decision and a new batch while the
+// first pass is still observing old receipts. Exercise both sharing modes.
 func TestBatchProgressPostgres(t *testing.T) {
+	t.Run("one component", func(t *testing.T) { testBatchProgress(t, true) })
+	t.Run("two pools", func(t *testing.T) { testBatchProgress(t, false) })
+}
+
+func testBatchProgress(t *testing.T, shared bool) {
 	url := pooltest.Migrated(t, db.ManagerSet, true)
 	first, _, _ := pooltest.OpenObserved(t, url)
-	second, _, _ := pooltest.OpenObserved(t, url)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	gate := progressReceipts{observed: make(chan struct{}), resume: make(chan struct{})}
 	a := convswitch.New(progressHost{store: first, receipts: gate})
-	b := convswitch.New(progressHost{store: second})
+	b := a
+	if !shared {
+		second, _, _ := pooltest.OpenObserved(t, url)
+		b = convswitch.New(progressHost{store: second})
+	}
 	var state convswitch.ConversationSwitchState
 	initial := convswitch.ConversationSwitchBatch{ID: "original"}
 	for _, sid := range []string{"one", "two"} {
 		initial.Items = append(initial.Items, convswitch.ConversationSwitchItem{Machine: "server", ConversationID: sid, OperationID: sid, ExpectedEpoch: 1, Outcome: convswitch.Switching, Phase: "preparing", Level: proto.SwitchHandoff})
 	}
-	b.Lock()
-	defer b.Unlock()
-	if err := b.SubmitLocked(ctx, &state, initial); err != nil {
+	if err := b.Submit(ctx, &state, initial); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, _, err := a.Load(ctx)
@@ -76,9 +86,7 @@ func TestBatchProgressPostgres(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		a.Lock()
-		defer a.Unlock()
-		done <- a.AdvanceLocked(ctx, &snapshot)
+		done <- a.Advance(ctx, &snapshot)
 	}()
 	select {
 	case <-gate.observed:
@@ -87,11 +95,11 @@ func TestBatchProgressPostgres(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if err := b.AdvanceLocked(ctx, &state); err != nil {
+	if err := b.Advance(ctx, &state); err != nil {
 		t.Fatal(err)
 	}
 	parallel := convswitch.ConversationSwitchBatch{ID: "parallel", Items: []convswitch.ConversationSwitchItem{{Machine: "server", ConversationID: "other", OperationID: "new", Outcome: convswitch.Queued}}}
-	if err := b.SubmitLocked(ctx, &state, parallel); err != nil {
+	if err := b.Submit(ctx, &state, parallel); err != nil {
 		t.Fatal(err)
 	}
 	close(gate.resume)

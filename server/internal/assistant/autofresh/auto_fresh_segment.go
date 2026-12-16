@@ -239,18 +239,11 @@ func (s *Component) startAutoFreshSegment(ctx context.Context, ref segmentrotate
 	}
 	logicalMachine, sid := ref.Machine(), ref.Session()
 	sw := s.host.Convswitch()
-	sw.Lock()
-	defer sw.Unlock()
-	state, _, err := sw.Load(ctx)
+	state, err := sw.Refresh(ctx)
 	if err != nil {
 		s.host.Logf("assistant: auto fresh_segment %s/%s: switch state: %v", logicalMachine, textfmt.Short(sid), err)
 		return false
 	}
-	if err := sw.AdvanceLocked(ctx, &state); err != nil {
-		s.host.Logf("assistant: auto fresh_segment %s/%s: switch state save: %v", logicalMachine, textfmt.Short(sid), err)
-		return false
-	}
-	defer func() { sw.Settle(state) }()
 
 	if convswitch.Pending(state, logicalMachine, sid) || sw.Rotations().CoolingDown(ref, now) ||
 		autoFreshPersistedCoolingDown(state, logicalMachine, sid, now, policy, auto.CompactionAt) {
@@ -283,7 +276,7 @@ func (s *Component) startAutoFreshSegment(ctx context.Context, ref segmentrotate
 		FirstTurn: false,
 		AutoFresh: auto,
 	}
-	if err := sw.SubmitLocked(ctx, &state, batch); err != nil {
+	if err := sw.Submit(ctx, &state, batch); err != nil {
 		sw.Rotations().NoteFailure(ref, now, policy.FailureCooldown())
 		s.host.Logf("assistant: auto fresh_segment %s/%s: save batch (%s): %v", logicalMachine, textfmt.Short(sid), auto.Reason, err)
 		return false
@@ -291,15 +284,14 @@ func (s *Component) startAutoFreshSegment(ctx context.Context, ref segmentrotate
 	sw.Rotations().NoteAttempt(ref, now, policy.FailureCooldown())
 	s.host.Logf("assistant: auto fresh_segment started for %s/%s (epoch=%d, reason=%s, batch=%s)",
 		logicalMachine, textfmt.Short(sid), epoch, auto.Reason, batch.ID)
-	if err := sw.AdvanceLocked(ctx, &state); err != nil {
+	if err := sw.Advance(ctx, &state); err != nil {
 		s.host.Logf("assistant: auto fresh_segment %s/%s: save progress: %v", logicalMachine, textfmt.Short(sid), err)
 	}
 	return true
 }
 
-// SettleLocked records cooldown/backoff once an automatic fresh_segment batch settles,
-// and prunes old settled batches. Called with the book held (convswitch's Lock).
-func (s *Component) SettleLocked(state *convswitch.ConversationSwitchState, now time.Time) bool {
+// Settle records rotation cooldowns and prunes old settled batches on the working copy.
+func (s *Component) Settle(_ context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
 	afBook := s.host.Convswitch().Rotations()
 	if afBook.HasCustomClock() {
 		now = afBook.Now()

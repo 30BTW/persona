@@ -58,9 +58,7 @@ func TestConcurrentBatchWriters(t *testing.T) {
 		}}}
 	}
 	var state convswitch.ConversationSwitchState
-	prior.Lock()
-	err := prior.SubmitLocked(ctx, &state, plan("prior"))
-	prior.Unlock()
+	err := prior.Submit(ctx, &state, plan("prior"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,11 +85,9 @@ func TestConcurrentBatchWriters(t *testing.T) {
 		done <- New(h).larkAgentStartSwitch(ctx, "server", larkChat.SessionID, models.ConversationExecution{Machine: "server", Launcher: "codex"})
 	}()
 	go func() {
-		automatic.Lock()
-		defer automatic.Unlock()
 		b := plan("auto")
 		b.MachineFallback = &convswitch.ConversationSwitchMachineFallback{TargetMachine: "other"}
-		done <- automatic.SubmitLocked(ctx, &state, b)
+		done <- automatic.Submit(ctx, &state, b)
 	}()
 	for range 4 {
 		select {
