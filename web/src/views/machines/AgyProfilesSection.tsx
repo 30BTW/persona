@@ -12,13 +12,19 @@ export function AgyProfilesSection({ mid, heading, online = true, machineName = 
   mid: string; heading: ReactNode; online?: boolean; machineName?: string; onCount?: (count?: number) => void;
   launcherSummary?: ReactNode;
 }) {
-  const { data, error, loading, retry, mutate, setData } = useAgyProfiles(mid, online);
-  const [saving, setBusy] = useState(false);
+  const { data, error, loading, saving, retry, mutate, setData } = useAgyProfiles(mid, online);
   const busy = saving || !online || !data || Boolean(error || loading);
+  const [dialogMid, setDialogMid] = useState(mid);
   const [login, setLogin] = useState<AgyProfileView | true>();
   const [remove, setRemove] = useState<AgyProfileView>();
   const [confirm, setConfirm] = useState<AgyPoolMode>();
 
+  if (dialogMid !== mid) {
+    setDialogMid(mid);
+    setLogin(undefined);
+    setRemove(undefined);
+    setConfirm(undefined);
+  }
   useEffect(() => {
     if (!online) {
       setLogin(undefined);
@@ -39,14 +45,11 @@ export function AgyProfilesSection({ mid, heading, online = true, machineName = 
   );
 
   async function save(update: () => Promise<AgyProfilesResponse>) {
-    setBusy(true);
     try {
       return await mutate(update);
     } catch (error) {
       toast(errorText(error), "error");
       return false;
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -78,7 +81,7 @@ export function AgyProfilesSection({ mid, heading, online = true, machineName = 
           if (crossAccount(next)) setConfirm(next);
           else void setMode(next);
         }} />}
-      {online && login && <AgyProfileWizard mid={mid} machineName={machineName} initialProfile={login === true ? undefined : login} onChange={setData} onClose={() => setLogin(undefined)} />}
+      {online && login && <AgyProfileWizard key={mid} mid={mid} machineName={machineName} initialProfile={login === true ? undefined : login} onChange={setData} onClose={() => setLogin(undefined)} />}
       {online && confirm && (
         <Dialog open title={t("agy-profiles.cross_account_title")} onClose={() => { if (!busy) setConfirm(undefined); }}>
           <p className="text-meta text-orange">{t("agy-profiles.cross_account_warning")}</p>

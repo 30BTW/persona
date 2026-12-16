@@ -9,6 +9,9 @@ vi.hoisted(() => {
   g.localStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
 });
 
+vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
+
+import { toast } from "../../ui/atoms";
 import { AgyProfilesSection } from "./AgyProfilesSection";
 import type { AgyProfilesResponse } from "../../lib/agy-profiles";
 
@@ -125,6 +128,7 @@ beforeEach(() => {
   capturedPostBody = undefined;
   capturedPatchBody = undefined;
   capturedDeleteId = null;
+  vi.mocked(toast).mockClear();
   vi.stubGlobal("fetch", vi.fn(async (input, init) => { return hub(input, init); }));
   host = document.createElement("div");
   document.body.append(host);
@@ -339,5 +343,158 @@ describe("AgyProfilesSection", () => {
     act(() => confirmBtn!.click());
     await flush();
     expect(capturedDeleteId).toBe("work");
+  });
+
+  it("closes open remove, cross-account confirm, and login wizard dialogs when switching machines", async () => {
+    const renderMid = (mid: string) => act(() => root.render(<AgyProfilesSection mid={mid} heading={<h3>Agy</h3>} />));
+    renderMid("m1");
+    await flush();
+
+    act(() => removeBtn(host)!.click());
+    await flush();
+    expect(dialogEl()).not.toBeNull();
+    renderMid("m2");
+    await flush();
+    expect(dialogEl()).toBeNull();
+
+    act(() => poolBtn(host, "pooled")!.click());
+    await flush();
+    expect(dialogEl()).not.toBeNull();
+    renderMid("m1");
+    await flush();
+    expect(dialogEl()).toBeNull();
+
+    act(() => addBtn(host)!.click());
+    await flush();
+    expect(dialogEl()).not.toBeNull();
+    renderMid("m2");
+    await flush();
+    expect(dialogEl()).toBeNull();
+  });
+
+  it("fences pending mutation errors and busy state when switching machines or unmounting", async () => {
+    let settleM1Delete!: (response: Response) => void;
+    let settleM2Patch!: (response: Response) => void;
+    let settleUnmountPatch!: (response: Response) => void;
+    let m2Patches = 0;
+    const m2Profiles: AgyProfilesResponse = {
+      profiles: [
+        { launcher: "agy", enabled: true, signed_in: true, isolation_mode: "keychain" },
+        { id: "m2work", display_name: "M2 account", launcher: "agy@m2work", enabled: true, signed_in: true, isolation_mode: "file" },
+      ],
+      pool_mode: "pooled",
+    };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const verb = init?.method ?? "GET";
+      if (verb === "GET") return json(path.includes("/m2/") ? m2Profiles : defaultProfiles);
+      if (verb === "DELETE" && path.includes("/m1/")) return new Promise<Response>((resolve) => { settleM1Delete = resolve; });
+      if (verb === "PATCH" && path.includes("/m2/")) {
+        m2Patches++;
+        if (m2Patches === 1) return new Promise<Response>((resolve) => { settleM2Patch = resolve; });
+        return new Promise<Response>((resolve) => { settleUnmountPatch = resolve; });
+      }
+      return json({ error: "unexpected" }, 500);
+    });
+
+    const renderMid = (mid: string) => act(() => root.render(<AgyProfilesSection mid={mid} heading={<h3>Agy</h3>} />));
+    renderMid("m1");
+    await flush();
+    act(() => removeBtn(host)!.click());
+    await flush();
+    act(() => confirmInDialog("[data-remove-confirm]")!.click());
+    await flush();
+    expect(settleM1Delete).toBeTypeOf("function");
+
+    // Switching to m2 must immediately clear busy state for m2 once m2 loads.
+    renderMid("m2");
+    await flush();
+    expect(host.textContent).toContain("M2 account");
+    expect(addBtn(host)?.disabled).toBe(false);
+    expect(removeBtn(host)?.disabled).toBe(false);
+
+    // Start a pending mutation on m2, then fail m1's stale DELETE.
+    act(() => poolBtn(host, "explicit")!.click());
+    await flush();
+    expect(settleM2Patch).toBeTypeOf("function");
+    expect(addBtn(host)?.disabled).toBe(true);
+
+    await act(async () => settleM1Delete(json({ error: "m1 delete failed" }, 500)));
+    await flush();
+    expect(toast).not.toHaveBeenCalled();
+    expect(addBtn(host)?.disabled).toBe(true);
+
+    // Completing m2's mutation clears busy state cleanly.
+    const m2Updated: AgyProfilesResponse = { ...m2Profiles, pool_mode: "explicit" };
+    await act(async () => settleM2Patch(json(m2Updated)));
+    await flush();
+    expect(addBtn(host)?.disabled).toBe(false);
+
+    // Rejecting a pending mutation after unmount must not surface a stale error toast.
+    act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    await flush();
+    expect(settleUnmountPatch).toBeTypeOf("function");
+    act(() => root.unmount());
+    await act(async () => settleUnmountPatch(json({ error: "unmounted failure" }, 500)));
+    await flush();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("ignores late wizard POST resolution after switching machines", async () => {
+    let settleM1Post!: (response: Response) => void;
+    const m2Profiles: AgyProfilesResponse = {
+      profiles: [
+        { launcher: "agy", enabled: true, signed_in: true, isolation_mode: "keychain" },
+        { id: "m2only", display_name: "M2 only", launcher: "agy@m2only", enabled: true, signed_in: true, isolation_mode: "file" },
+      ],
+      pool_mode: "explicit",
+    };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const verb = init?.method ?? "GET";
+      if (verb === "GET") return json(path.includes("/m2/") ? m2Profiles : defaultProfiles);
+      if (verb === "POST" && path.includes("/m1/")) return new Promise<Response>((resolve) => { settleM1Post = resolve; });
+      return json({ error: "unexpected" }, 500);
+    });
+
+    const renderMid = (mid: string) => act(() => root.render(<AgyProfilesSection mid={mid} heading={<h3>Agy</h3>} />));
+    renderMid("m1");
+    await flush();
+    act(() => addBtn(host)!.click());
+    await flush();
+    const idInput = document.body.querySelector<HTMLInputElement>("input[data-add-id]")!;
+    const nameInput = document.body.querySelector<HTMLInputElement>("input[data-add-name]")!;
+    const setField = (el: HTMLInputElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    act(() => {
+      setField(idInput, "new");
+      setField(nameInput, "New account");
+    });
+    await flush();
+    const submit = Array.from(document.body.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.type === "submit")!;
+    submit.disabled = false;
+    act(() => submit.click());
+    await flush();
+    expect(settleM1Post).toBeTypeOf("function");
+
+    renderMid("m2");
+    await flush();
+    expect(dialogEl()).toBeNull();
+    expect(host.textContent).toContain("M2 only");
+
+    const m1Created: AgyProfilesResponse = {
+      ...defaultProfiles,
+      profiles: [
+        ...defaultProfiles.profiles,
+        { id: "new", display_name: "New account", launcher: "agy@new", enabled: true, signed_in: false, isolation_mode: "file" },
+      ],
+    };
+    await act(async () => settleM1Post(json(m1Created)));
+    await flush();
+    expect(host.textContent).toContain("M2 only");
+    expect(host.textContent).not.toContain("New account");
+    expect(host.textContent).not.toContain("agy@new");
   });
 });
