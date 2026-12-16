@@ -29,7 +29,6 @@ var (
 	inboxCountArgRe    = lazyre.New(`^[+-]?[0-9]+[bBkKmMgGtTpPeEzZyY]*$`)
 	inboxGitShortNumRe = lazyre.New(`^-[0-9]+$`)
 	inboxGitAtRevRe    = lazyre.New(`^@(?:(?:\{(?:[0-9]+|u|upstream|push)\})?(?:[~^][0-9]*)*)$`)
-	inboxPlainDigitsRe = lazyre.New(`^[0-9]+$`)
 )
 
 // inboxLocalReadOnlyBash proves that a Bash command run by an origin:inbox default-mode session is strictly
@@ -1572,13 +1571,30 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 			n.inboxReadOnlyContentSearchPathAllowed,
 		)
 	case "blame", "annotate":
-		return n.inboxCheckGitBlame(subArgs, gitCwd)
+		return readonlyguard.CheckGitBlame(
+			subArgs,
+			func(val string) bool {
+				return !inboxHasCredentialSegment(val) && n.inboxReadOnlyPathAllowed(val, gitCwd, false)
+			},
+			func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, false) },
+			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, false) },
+		)
 	case "cat-file":
-		return n.inboxCheckGitCatFile(subArgs, gitCwd)
+		return readonlyguard.CheckGitCatFile(
+			subArgs,
+			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, false) },
+		)
 	case "ls-tree":
-		return n.inboxCheckGitLsTree(subArgs, gitCwd)
+		return readonlyguard.CheckGitLsTree(
+			subArgs,
+			func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, true) },
+			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, true) },
+		)
 	case "ls-files":
-		return n.inboxCheckGitLsFiles(subArgs, gitCwd)
+		return readonlyguard.CheckGitLsFiles(
+			subArgs,
+			func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, true) },
+		)
 	case "count-objects":
 		return readonlyguard.CheckGitCountObjects(subArgs)
 	case "submodule":
@@ -1588,7 +1604,12 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, true) },
 		)
 	case "rev-parse", "rev-list", "describe", "merge-base", "name-rev", "for-each-ref", "show-ref", "cherry":
-		return n.inboxCheckGitReadOnlyPlumbing(sub, subArgs, gitCwd)
+		return readonlyguard.CheckGitReadOnlyPlumbing(
+			sub,
+			subArgs,
+			func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, false) },
+			func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, false) },
+		)
 	default:
 		return false
 	}
@@ -1870,387 +1891,6 @@ func inboxCheckGitSymbolicRef(args []string) bool {
 		posCount++
 	}
 	return posCount <= 1
-}
-
-func (n *Node) inboxCheckGitBlame(args []string, gitCwd string) bool {
-	afterEnd := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			key, val, inline := strings.Cut(arg, "=")
-			switch key {
-			case "--contents", "--ignore-revs-file":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				}
-				if inboxHasCredentialSegment(val) || !n.inboxReadOnlyPathAllowed(val, gitCwd, false) {
-					return false
-				}
-			case "--porcelain", "--line-porcelain", "--incremental", "--show-email", "--show-name",
-				"--show-number", "--show-stats", "--root", "--long", "--suppress", "--first-parent",
-				"--reverse", "--color-lines", "--color-by-age", "--score-debug", "--abbrev":
-			case "--ignore-rev", "--date":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'b', 'c', 'e', 'f', 'l', 'n', 'p', 's', 't', 'w', 'M', 'C':
-				case 'L':
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-					}
-					j = len(arg)
-				default:
-					return false
-				}
-			}
-			continue
-		}
-		if afterEnd {
-			if !n.inboxGitPathspecAllowed(arg, gitCwd, false) {
-				return false
-			}
-		} else {
-			if !n.inboxGitOperandAllowed(arg, gitCwd, false) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// inboxCheckGitCatFile strictly allowlists single-object read-only cat-file queries (-t, -s, -e, -p, or
-// "<type> <object>") and rejects batch/filter modes (--batch, --batch-check, --batch-all-objects,
-// --batch-command, --textconv, --filters, --follow-symlinks).
-func (n *Node) inboxCheckGitCatFile(args []string, gitCwd string) bool {
-	hasModeFlag := false
-	afterEnd := false
-	var positionals []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") {
-			switch arg {
-			case "-t", "-s", "-e", "-p":
-				if hasModeFlag {
-					return false
-				}
-				hasModeFlag = true
-			default:
-				return false
-			}
-			continue
-		}
-		positionals = append(positionals, arg)
-	}
-	if hasModeFlag {
-		if len(positionals) != 1 {
-			return false
-		}
-		return n.inboxGitOperandAllowed(positionals[0], gitCwd, false)
-	}
-	if len(positionals) != 2 {
-		return false
-	}
-	switch positionals[0] {
-	case "blob", "tree", "commit", "tag":
-	default:
-		return false
-	}
-	return n.inboxGitOperandAllowed(positionals[1], gitCwd, false)
-}
-
-func (n *Node) inboxCheckGitLsTree(args []string, gitCwd string) bool {
-	afterEnd := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			key, _, inline := strings.Cut(arg, "=")
-			switch key {
-			case "--long", "--name-only", "--name-status", "--object-only",
-				"--full-name", "--full-tree", "--abbrev":
-			case "--format":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'd', 'r', 't', 'l', 'z':
-				default:
-					return false
-				}
-			}
-			continue
-		}
-		if afterEnd {
-			if !n.inboxGitPathspecAllowed(arg, gitCwd, true) {
-				return false
-			}
-		} else {
-			if !n.inboxGitOperandAllowed(arg, gitCwd, true) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func (n *Node) inboxCheckGitLsFiles(args []string, gitCwd string) bool {
-	afterEnd := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			key, _, inline := strings.Cut(arg, "=")
-			switch key {
-			case "--cached", "--deleted", "--others", "--ignored", "--stage", "--unmerged",
-				"--killed", "--modified", "--full-name", "--directory", "--no-empty-directory",
-				"--exclude-standard", "--deduplicate", "--eol", "--abbrev":
-			case "--format", "--exclude":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'c', 'd', 'o', 'i', 's', 'u', 'k', 'm', 't', 'v', 'f', 'z':
-				case 'x':
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-					}
-					j = len(arg)
-				default:
-					return false
-				}
-			}
-			continue
-		}
-		if !n.inboxGitPathspecAllowed(arg, gitCwd, true) {
-			return false
-		}
-	}
-	return true
-}
-
-func (n *Node) inboxCheckGitReadOnlyPlumbing(sub string, args []string, gitCwd string) bool {
-	var (
-		longBool   map[string]bool // true = inline "=val" permitted (optional value), false = no inline value
-		longNum    map[string]bool // requires plain digits (inline or next arg)
-		longString map[string]bool // requires arbitrary string value (inline or next arg)
-		shortBool  string
-		shortNum   string // short flags taking plain digits (inline or next arg)
-		shortCount bool   // allow -<N> such as -5
-	)
-	switch sub {
-	case "rev-parse":
-		longBool = map[string]bool{
-			"--show-toplevel": false, "--show-superproject-working-tree": false,
-			"--show-prefix": false, "--show-cdup": false, "--show-object-format": true,
-			"--git-dir": false, "--absolute-git-dir": false, "--git-common-dir": false,
-			"--is-inside-git-dir": false, "--is-inside-work-tree": false,
-			"--is-bare-repository": false, "--is-shallow-repository": false,
-			"--abbrev-ref": true, "--short": true, "--symbolic": false,
-			"--symbolic-full-name": false, "--verify": false, "--quiet": false,
-			"--revs-only": false, "--no-revs": false, "--flags": false, "--no-flags": false,
-			"--all": false, "--branches": true, "--tags": true, "--remotes": true,
-			"--HEAD": false, "--not": false,
-		}
-		shortBool = "q"
-	case "rev-list":
-		longBool = map[string]bool{
-			"--count": false, "--all": false, "--branches": true, "--tags": true, "--remotes": true,
-			"--first-parent": false, "--merges": false, "--no-merges": false,
-			"--min-parents": true, "--max-parents": true, "--reverse": false,
-			"--left-right": false, "--left-only": false, "--right-only": false,
-			"--cherry-pick": false, "--cherry-mark": false, "--cherry": false, "--boundary": false,
-			"--topo-order": false, "--date-order": false, "--author-date-order": false,
-			"--ancestry-path": true, "--simplify-by-decoration": false, "--full-history": false,
-			"--dense": false, "--sparse": false, "--oneline": false,
-			"--abbrev-commit": false, "--no-abbrev-commit": false, "--abbrev": true,
-			"--pretty": true, "--header": false, "--parents": false, "--children": false,
-			"--timestamp": false, "--objects": false, "--objects-edge": false,
-			"--no-walk": true, "--quiet": false, "--not": false,
-		}
-		longNum = map[string]bool{"--max-count": true, "--skip": true}
-		longString = map[string]bool{
-			"--since": true, "--after": true, "--until": true, "--before": true,
-			"--author": true, "--committer": true, "--grep": true, "--format": true,
-		}
-		shortBool = "q"
-		shortNum = "n"
-		shortCount = true
-	case "describe":
-		longBool = map[string]bool{
-			"--dirty": true, "--broken": true, "--all": false, "--tags": false,
-			"--contains": false, "--exact-match": false, "--always": false,
-			"--first-parent": false, "--long": false, "--abbrev": true,
-			"--candidates": true, "--debug": false,
-		}
-		longString = map[string]bool{"--match": true, "--exclude": true}
-	case "merge-base":
-		longBool = map[string]bool{
-			"--all": false, "--octopus": false, "--is-ancestor": false,
-			"--independent": false, "--fork-point": false,
-		}
-		shortBool = "a"
-	case "name-rev":
-		longBool = map[string]bool{
-			"--tags": false, "--all": false, "--name-only": false,
-			"--no-undefined": false, "--always": false,
-		}
-		longString = map[string]bool{"--refs": true, "--exclude": true}
-	case "for-each-ref":
-		longBool = map[string]bool{
-			"--merged": true, "--no-merged": true, "--ignore-case": false,
-			"--omit-empty": false, "--color": true, "--no-color": false,
-		}
-		longNum = map[string]bool{"--count": true}
-		longString = map[string]bool{
-			"--format": true, "--sort": true, "--contains": true,
-			"--no-contains": true, "--points-at": true,
-		}
-	case "show-ref":
-		longBool = map[string]bool{
-			"--head": false, "--heads": false, "--branches": false, "--tags": false, "--dereference": false,
-			"--hash": true, "--verify": false, "--abbrev": true, "--quiet": false, "--exists": false,
-		}
-		shortBool = "hdsq"
-	case "cherry":
-		longBool = map[string]bool{
-			"--abbrev": true, "--no-abbrev": false, "--verbose": false,
-		}
-		shortBool = "v"
-	default:
-		return false
-	}
-
-	afterEnd := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			key, val, inline := strings.Cut(arg, "=")
-			switch {
-			case longNum[key]:
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				}
-				if !inboxPlainDigitsRe.MatchString(val) {
-					return false
-				}
-			case longString[key]:
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			default:
-				allowInline, ok := longBool[key]
-				if !ok || (inline && !allowInline) {
-					return false
-				}
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if shortCount && inboxGitShortNumRe.MatchString(arg) {
-				continue
-			}
-			for j := 1; j < len(arg); j++ {
-				ch := rune(arg[j])
-				switch {
-				case strings.ContainsRune(shortBool, ch):
-				case strings.ContainsRune(shortNum, ch):
-					var num string
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-						num = args[i]
-					} else {
-						num = arg[j+1:]
-					}
-					if !inboxPlainDigitsRe.MatchString(num) {
-						return false
-					}
-					j = len(arg)
-				default:
-					return false
-				}
-			}
-			continue
-		}
-		if afterEnd {
-			if !n.inboxGitPathspecAllowed(arg, gitCwd, false) {
-				return false
-			}
-		} else {
-			if !n.inboxGitOperandAllowed(arg, gitCwd, false) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (n *Node) inboxCheckGo(args []string, baseCwd string) bool {
