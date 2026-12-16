@@ -1976,6 +1976,10 @@ from attributable foreground progress. Log growth, transport activity, and a ste
 unconfirmed result needs reconciliation before replay. Classifying it as a transient error would send an automatic
 Continue through Assistant recovery (#25841).
 
+In compact replies, agy inserts one newline on each side of `<truncated N bytes>` (#33494). Counting them adds
+two bytes and prevents the five-second foreground check from matching the stream. Remove only that pair before
+comparing the retained text and UTF-8 byte count. The reply can have its own newlines at either cut.
+
 ## Active Antigravity turns can exhaust the transcript cache (#21350)
 
 An async prefix check is not a cache lease. If eviction wins while the check waits, return the validated snapshot to its
