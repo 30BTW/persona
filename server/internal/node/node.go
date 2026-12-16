@@ -37,6 +37,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
 	"github.com/nwverse/persona/server/internal/node/machdiag"
 	"github.com/nwverse/persona/server/internal/node/screenport"
+	"github.com/nwverse/persona/server/internal/node/tailcatnode"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -2049,7 +2050,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// nil (an older hub, a call that says nothing of it) leaves PATH as it is, [] takes them out.
 			ExtraPath *[]string `json:"extra_path"`
 			// PrivateNetwork: the hub is in office network mode (hub.json security.private_network_only), so this node's
-			// tailcat endpoint stops (tailcat.go stopTailcat); nil or false (an older hub) leaves it as it is.
+			// tailcat endpoint stops (tailcatnode.StopTailcat); nil or false (an older hub) leaves it as it is.
 			PrivateNetwork *bool `json:"private_network"`
 			// AgyIdleCompaction: proactive idle auto-compaction policy for Antigravity sessions (agy_idle_compact.go);
 			// nil leaves the current policy (or defaults) unchanged.
@@ -2098,7 +2099,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.recordHeldWriteBoundary()
 		}
 		if c.PrivateNetwork != nil && *c.PrivateNetwork {
-			stopTailcat()
+			tailcatnode.StopTailcat()
 		}
 		if c.ExtraPath != nil { // before herdr_autostart: a herdr server the node starts next has them too
 			n.setExtraPath(*c.ExtraPath)

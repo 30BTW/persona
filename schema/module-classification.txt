@@ -719,6 +719,7 @@ go server/internal/node/codexdesktop core
 go server/internal/node/codexrewrite core
 go server/internal/node/codexspare core
 go server/internal/node/diskmap core
+go server/internal/node/displays core
 go server/internal/node/engineport core
 go server/internal/node/githunk core
 go server/internal/node/hookreceipt core
@@ -746,6 +747,7 @@ go server/internal/node/subagentlife/integration core
 go server/internal/node/t3codestatus core
 go server/internal/node/t3codevisit core
 go server/internal/node/t3codevisit/t3codevisittest core
+go server/internal/node/tailcatnode core
 go server/internal/node/toolpath core
 go server/internal/node/transcripttail core
 go server/internal/node/tuisubmit core

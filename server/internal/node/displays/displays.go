@@ -1,8 +1,9 @@
-package node
-
-// A Mac's displays for the live screen (docs/extensions/computer-use.md "Displays"): macOS's Screen Sharing sends every
-// display in one picture, laid out as System Settings › Displays arranges them, and the app crops it to one display
-// with these frames.
+// Package displays reads a Mac's displays for the live screen (docs/extensions/computer-use.md "Displays"): macOS's
+// Screen Sharing sends every display in one picture, laid out as System Settings › Displays arranges them, and the app
+// crops it to one display with these frames.
+//
+//persona:layer library
+package displays
 
 import (
 	"bytes"
@@ -37,8 +38,8 @@ var readDisplays = func(ctx context.Context) []proto.Display {
 	return parseDisplays(out)
 }
 
-// screenDisplays: the displays, read only while Screen Sharing answers (nothing shows them otherwise).
-func screenDisplays(ctx context.Context, sharing bool) []proto.Display {
+// ScreenDisplays: the displays, read only while Screen Sharing answers (nothing shows them otherwise).
+func ScreenDisplays(ctx context.Context, sharing bool) []proto.Display {
 	if !sharing {
 		return nil
 	}

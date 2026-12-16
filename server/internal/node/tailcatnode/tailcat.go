@@ -1,4 +1,8 @@
-package node
+// Package tailcatnode is a resident node's tailcat endpoint: the hub's connections to this machine and uploads of a new
+// binary come in through it.
+//
+//persona:layer library
+package tailcatnode
 
 import (
 	"context"
@@ -40,7 +44,7 @@ func ServeTailcat(ctx context.Context, logger *log.Logger, upgraded func()) (con
 	return nil, done, err
 }
 
-// tailcatEndpoint is the endpoint ServeTailcat started in this process, for stopTailcat.
+// tailcatEndpoint is the endpoint ServeTailcat started in this process, for StopTailcat.
 type tailcatEndpoint struct {
 	cancel context.CancelFunc
 	logger *log.Logger
@@ -49,10 +53,10 @@ type tailcatEndpoint struct {
 // tailcatStop is this process's tailcat endpoint; nil when it serves none.
 var tailcatStop atomic.Pointer[tailcatEndpoint]
 
-// stopTailcat ends this process's tailcat endpoint for good, its relay connections and DERP map fetches included:
+// StopTailcat ends this process's tailcat endpoint for good, its relay connections and DERP map fetches included:
 // the hub is in office network mode (node.configure private_network). The endpoint stays down until the node restarts
 // and the hub says otherwise; a node that serves none does nothing.
-func stopTailcat() {
+func StopTailcat() {
 	if e := tailcatStop.Swap(nil); e != nil {
 		e.logger.Printf("tailcat: stopped, the hub is in office network mode (delete ~/.persona/tailcat.json to keep it from starting)")
 		e.cancel()

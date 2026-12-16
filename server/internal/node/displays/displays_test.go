@@ -1,4 +1,4 @@
-package node
+package displays
 
 import (
 	"context"
@@ -60,10 +60,10 @@ func TestScreenDisplaysOnlyWithScreenSharing(t *testing.T) {
 	old := readDisplays
 	readDisplays = func(context.Context) []proto.Display { asked++; return []proto.Display{{ID: 1, Width: 1, Height: 1}} }
 	t.Cleanup(func() { readDisplays = old })
-	if screenDisplays(context.Background(), false) != nil || asked != 0 {
+	if ScreenDisplays(context.Background(), false) != nil || asked != 0 {
 		t.Fatalf("read without Screen Sharing: %d", asked)
 	}
-	if len(screenDisplays(context.Background(), true)) != 1 || asked != 1 {
+	if len(ScreenDisplays(context.Background(), true)) != 1 || asked != 1 {
 		t.Fatalf("not read with Screen Sharing: %d", asked)
 	}
 }
