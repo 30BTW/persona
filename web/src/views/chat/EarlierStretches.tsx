@@ -14,7 +14,7 @@ import { sessionLoadError } from "../../lib/session-link";
 import { buildTaskIndex } from "../../lib/tasks";
 import { chatLines, insideFold, mergeItems, type ChatLine } from "../../lib/turns";
 import type { Item, ItemsPage } from "../../lib/types";
-import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
+import { NO_WORKFLOW_CALLS } from "../../lib/workflow-reads";
 import { Button } from "../../ui/atoms";
 import { t } from "../../i18n";
 import { DayLine } from "../assistant/Tasks";
