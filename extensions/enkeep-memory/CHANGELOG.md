@@ -1,5 +1,20 @@
 # enkeep-memory changelog
 
+## 0.7.56 (2026-12-16)
+
+- **Add the isolated judgement-and-stance memory layer (`internal/stance/`, `stance_layer` default `"off"`).**
+  - Persist `domain_principle` and `stance` records in a physically separate `<dataDir>/stances-state.json` sidecar (atomic temp+fsync+rename+parent-dir-fsync at mode `0600`, cross-process `stances-state.lock` flock serialization via `WithLock` / `ApplyUnitsLocked`, idempotent `Upsert` with dangling/cross-layer/topic/timestamp/verified-overwrite guards, cycle-checked `Supersedes` chains, deterministic ordering, and self-contained `last_run` telemetry), never mixing into `state.json`, `ledger-state.json`, or `interaction_rule`.
+  - Enforce three validation gates before persistence: (1) two-layer AI-instruction separation combining the extraction model's explicit `is_assistant_instruction` flag with a high-precision Go explicit-assistant guardrail (`IsAIOperationRule`), (2) strict schema-only candidate decoding with topic/domain anchoring, verbatim quote presence in the source unit body, reasoning principles, and counterexample boundaries (blocking vague personality traits and near-verbatim paraphrases), and (3) speaker verifiability so quotes explicitly attributed to other speakers are rejected (`other_speaker`), while unattributed recaps and secondhand reported speech are downgraded to `status="tentative_unverified"`, `confidence="tentative"`, and `speaker_verified=false` with explicit confirmation caveats and cannot supersede verified active stances.
+  - Enforce a fail-closed non-GPT model routing chain: `model.Request.StrictModels` disables all legacy/purpose fallbacks in `Route` and `Hub.once`, `ExtractUnit` post-asserts `resp.Model` against the allowed chain (permitting explicit offline `model.File` replay), `IsAllowedStanceModel` enforces a non-GPT prefix allowlist (`gemini-*`, `claude-*`) plus expanded OpenAI/GPT/o-series/Azure denylist, `resolveStanceRoute` fails closed with `ErrNoAllowedModel`, and CLI subcommands validate `-model`, `-provider`, and `-model-cmd`.
+  - Consume KB completeness envelopes (`kbsrc.Meta.IsMetadataOnly` skips empty shells without marking refs processed; `IsStale()` propagates `stale_fetched_at` onto source citations).
+- **Wire immutable snapshot serving, post-commit daily extraction, and dynamic recall.**
+  - Add `stance_layer` (`"off" | "shadow" | "on"`, default `"off"`, overrideable via `ENKEEP_STANCE_LAYER`) with hot-reload support.
+  - Feed daily stance extraction exclusively from triage-admitted decisions (`Include`/`Window`) strictly filtered by `d.Shown`, executing post-commit outside `St.Lock()` under `BackgroundPaused`, `MemoryGuard`, `ModelGate`, and a per-day cap (`64` units).
+  - Build immutable `entry.StanceExportView` projections inside `Curator.Publish()` only when `stance_layer="on"` (skipping disk I/O in both `"off"` and `"shadow"`), memoized by `stances-state.json` `(size, mtime, ino)` so serving requests read only the published `Live.Snapshot().Stances`.
+  - Expose active and `tentative_unverified` stances exclusively in the non-standing dynamic recall pool (`standing=false`, `status="active"`, rank `860..940`) when `stance_layer="on"`, with full `layers`, `domain`, `projects` (`scope:project:<slug>`), and `query` filtering, `WireApplicability`-gated `where`/`who`/`when`, explicit `speaker_verified` pointers, and `supersedes` wire metadata.
+  - Add `stance-backfill` (rate-limited via `history.ModelGate` and memory-guarded via `history.MemoryGuard`, supporting `-units`, `-kb`, and `-model-dir` replay), `stance-status`, and `stance-audit` CLI subcommands.
+- Existing `state.json` and ledger schemas, `internal/memsrc/wire_contract2.go`, global polarity/prefilter classifiers, `sdk/go/`, and the root marketplace catalog are unchanged.
+
 ## 0.7.55 (2026-12-16)
 
 - **Restrict standing hot-slot overflow and sovereign budget reservation to genuine user-sovereign entries.**
