@@ -256,9 +256,13 @@ func (h *transientTestHost) ObserveStoreWriteErr(error)                         
 func (h *transientTestHost) Muted(string, string) bool                               { return false }
 func (h *transientTestHost) ExitRedact(context.Context, string, string, string) bool { return false }
 func (h *transientTestHost) WaitKey(string, string, proto.Session) string            { return "wait-key" }
-func (h *transientTestHost) RunRetry() time.Duration                                 { return 0 }
-func (h *transientTestHost) LoadWork(context.Context) bool                           { return true }
-func (h *transientTestHost) ErrNotReady() error                                      { return nil }
+func (h *transientTestHost) WebBase(ctx context.Context) string                      { return h.base.WebBase(ctx) }
+func (h *transientTestHost) AppCall(ctx context.Context, app, method string, params, out any) error {
+	return h.base.AppCall(ctx, app, method, params, out)
+}
+func (h *transientTestHost) RunRetry() time.Duration       { return 0 }
+func (h *transientTestHost) LoadWork(context.Context) bool { return true }
+func (h *transientTestHost) ErrNotReady() error            { return nil }
 func (h *transientTestHost) ScheduleFailureTarget(context.Context, Task) (string, bool) {
 	return "", false
 }

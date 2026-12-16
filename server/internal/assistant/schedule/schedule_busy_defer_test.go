@@ -106,9 +106,13 @@ func (h *busyScheduleHost) Location(ctx context.Context) *time.Location {
 	return h.base.Location(ctx)
 }
 func (h *busyScheduleHost) Hello(ctx context.Context) assistantwire.Hello { return h.base.Hello(ctx) }
-func (h *busyScheduleHost) Logf(format string, args ...any)               { h.t.Logf(format, args...) }
-func (h *busyScheduleHost) Publish(ctx context.Context)                   { h.base.Publish(ctx) }
-func (h *busyScheduleHost) Event(ctx context.Context, ev map[string]any)  { h.base.Event(ctx, ev) }
+func (h *busyScheduleHost) WebBase(ctx context.Context) string            { return h.base.WebBase(ctx) }
+func (h *busyScheduleHost) AppCall(ctx context.Context, app, method string, params, out any) error {
+	return h.base.AppCall(ctx, app, method, params, out)
+}
+func (h *busyScheduleHost) Logf(format string, args ...any)              { h.t.Logf(format, args...) }
+func (h *busyScheduleHost) Publish(ctx context.Context)                  { h.base.Publish(ctx) }
+func (h *busyScheduleHost) Event(ctx context.Context, ev map[string]any) { h.base.Event(ctx, ev) }
 func (h *busyScheduleHost) Session(ctx context.Context, machine, id string) (proto.Session, bool) {
 	return h.base.Session(ctx, machine, id)
 }
