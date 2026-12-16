@@ -788,6 +788,7 @@ How #3505 does it (`suspend.go`; constants from lessons "Recommended constants",
 | `tts_after_ack.md` | New (#17843) | Included only when `TTS` is true on `instructions.md` and `meeting.md`: after a brief acknowledgement following an interruption, stop and wait for the user instead of adding an unprompted second line |
 | `avatar.md` | New (#29854) | Included only when `Avatar` is true on `instructions.md` (5.13, "What the model is told"): the user's screen shows its image, an animated face made from a portrait whose lips move with its voice while the video plays; it cannot see the screen or change the face, does not know the portrait, never says it is voice only, and brings it up only when asked or relevant |
 | `avatar_tags.md` | New (#31140) | Included from `avatar.md` only when `Tags` is set (5.13, "Expressions, which"): English in every language, as the tag is a parser-bound marker; to show an expression as a reply begins, open it with one of the declared names in square brackets; the tag is not spoken or shown; at most one, only at the very start; a neutral reply needs no tag |
+| `listen.md` | New (#33626) | The instructions of a hybrid-listening call's listen-only session (5.13, "Listening"), English in every language as it never speaks: it is a silent listening director that hears only the user; never speak, answer or write text; its only output is `avatar_motion`, at most two calls per thing the user says, none when nothing needs a reaction; a calm, attentive character with moderate motions, each action on its own channel |
 | `handoff.md` | Removed (#3501) | Nothing returned on delegation receipt (4.5 first "During the call" row) |
 | `delegated.md` | Changed (#3501) | Main-chat message: task first, then `<persona-context kind="context" title="语音对话">` (Voice chat) block (relayed speech, recognition errors possible, brief reply, recent original utterances) |
 | `agent_message.md` | New (#3502) | Agent message: "User speech relayed by voice assistant, possible recognition errors; ask for clarification if ambiguous" + originals |
@@ -1340,6 +1341,8 @@ for it, a call is exactly as before. The iPhone side is #29298; this section is 
 | `avatar_video` | Form | `<max side>@<fps>` or `<width>x<height>@<fps>` (such as `448x768@25`, portrait), default `720@25` (each side 128–1920, width and height multiples of 16, fps 1–60); sent to the service as a wish, not enforced ("Video size" below). A bad value warns (`avatar_video`) and the default is used. |
 | Secret `avatar_key` | Extension secret | Optional; sent only to `avatar_url` (`generic`: `Authorization: Bearer`). |
 | Secrets `avatar_room_api_key`, `avatar_room_api_secret` | Extension secrets | The LiveKit API key and secret. They only sign tokens on the extension's machine (HS256 JWTs) and never leave it. |
+| `avatar_listen` | Form | Hybrid listening ("Listening" below): `true` opens a second, listen-only session on avatar calls. Default `false`: it is billed by wall-clock time. |
+| `avatar_listen_models` | Form | The models verified to stay silent as listeners, `<model>` or `<provider>/<model>` (`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}$`, at most 16). Empty (the default): no model is, and `avatar_listen` alone opens nothing. |
 
 The avatar is on when `avatar_url`, `avatar_room_url` and both room secrets are set and valid. A bad or partial
 setting logs one warning when the extension starts (`config: avatar_…`, never a value) and leaves the avatar off; the
@@ -1539,6 +1542,9 @@ calls while the avatar is off.
   `^[a-z][a-z0-9_]{0,31}$` and variant ids outside `^[a-z0-9][a-z0-9_-]{0,31}$` are left out (at most 32 of each), and
   labels are not used. Each session is sent only what its own start answer declared; a dialect without that answer
   declares none.
+- **Extensions**: a version 1 declaration may also list `"extensions": [...]`, names such as `listen.v1`
+  (`^[a-z][a-z0-9_]{0,23}\.v[0-9]{1,3}$`, at most 8); `listen.v1` takes the listener's motions ("Listening" below). An
+  extension this extension does not know means nothing.
 - **How**: LiveKit RPC from the extension to the avatar participant, the same way as `lk.clear_buffer` (the SDK's
   `PerformRpc` on a goroutine of its own: nothing waits for the answer): `persona.avatar.expression` `{"name"}` and
   `persona.avatar.variant` `{"variant"}`, put on the session's sender in order with the replies' streams. The service
@@ -1665,6 +1671,68 @@ calls while the avatar is off.
   expressions and takes controls, saying where its expression came from: `avatar: reply N expression: tag <name>`,
   `rule <name>` or `none`, with ` (tag <name> not declared)` when the model's tag named one the session did not
   declare, or `none (an asked one shows)` within 3 s of an expression on request.
+
+**Listening** (`avatar_listen.go`, #33626; hybrid listening, off by default). The reply expressions start with the
+model's first audio. With `avatar_listen` on, a second session on the call's own upstream hears only the user and
+reacts once after each thing they say with one nonverbal motion (a nod, a soft smile, a glance down), before the
+call's own session begins to answer: measured on a live-dialect service, its call comes 0.6–1.0 s after the user stops,
+ahead of the talking session's first audio. Everything else in the call is as it was; with the setting off no second
+session is ever opened.
+
+- **When**: the setting is on and the call's model is in `avatar_listen_models`; the provider speaks the live dialect
+  and takes function tools (it declares them and its service has not refused them); the call negotiated the avatar,
+  the app's last `avatar_view` said `on`, and the avatar's current session is up and takes controls (`listen.v1` or at
+  least one expression); and the call is live: its own session is up, it is not paused, waking or on hold. It is opened
+  when the last of these becomes true (the call's session comes up, a wake's session is live once what was kept went to
+  it, the avatar session joins, `avatar_view{on: true}`, the breaker closes again) and closed at once when the call
+  pauses, when it goes on hold (whether it is live, waking or reconnecting then), when a wake is paused by a hold, when
+  the app says `avatar_view{on: false}`, when the avatar's session ends or answers that it takes no controls, and at
+  hang-up; it opens again with nothing to carry when they come back. A drop of the call's own session leaves an open
+  listener open while it reconnects. Same provider, credential and dialer (`dialTLS`, which tries the address the call's
+  own session last reached first).
+- **Closing**: a stop goes before any audio still queued for it (none of that is sent) and cuts a write its socket
+  holds; then `session.close` (1 s at most) and the close handshake, or the socket is dropped at once when the frame
+  does not go. Its context ends with its writer whatever ends it.
+- **Its session**: `session.start{model, audio{format{audio/pcm, the call's input rate}}, delegation{client},
+  output_modalities: ["text"], instructions: voice/listen, tools: [avatar_motion]}`: no voice and never a
+  `tool_choice` (the measured service refuses the whole frame for it). It gets the app's audio as the call's own
+  session does, frame for frame, but zeros while the model's speech may be in it (its play end plus `echoTail`), and
+  never anything else: no text, no commentary, and **no answer to its calls**, whose delegations stay open (an answered
+  call makes the measured model call again and again).
+- **Nothing it says goes anywhere**: its audio and text are counted, never sent to the app or the avatar; only its
+  `avatar_motion` calls are read. An empty text delta has no words and is no leak.
+- **Falling back** to the reply expressions alone (the call goes on as without it): for the rest of the call on any
+  audio from it, on its third piece of text, on an error frame from its service, on a refused start or one that does not
+  grant text-only output, and on its second drop (the first is reconnected at once); for now (the next opening tries
+  again) on a connect and `session.started` slower than 3 s; for 60 s on three utterances in a row (each with at least
+  600 ms of the user's own voice) without a motion within 1.5 s of their end (a call whose arguments are no motion is
+  none). Nothing waits for its calls. Its timers carry numbers: one that fires as it is replaced or stopped does nothing,
+  and the call's end stops them all.
+- **Priority**: a motion goes to the avatar only in the listening window: not within 3 s of an expression the user asked
+  for (`avatar_expression`), not once the model's reply has begun (a reply open, the avatar speaking, its speech
+  playing, or any of it sent since the user's last voice that this listener heard: the reply's own expression is the
+  tag's or the rule's), not while the user is still speaking (their voice in the last 200 ms), and at most two after
+  one utterance (a listener opened again counts its own). Nods while the user speaks are not its: it reacts after an
+  utterance, never inside one.
+- **Controls**: a service that declares `"extensions": ["listen.v1"]` in its controls (version 1) gets each motion as
+  `persona.avatar.motion` `{"channel", "action", "intensity", "duration_ms", "source": "listener"}`: channel `face`,
+  `head`, `gaze`, `blink` or `gesture`; an action of its vocabulary (mcp/voice/avatar_motion; the service corrects one on
+  the wrong channel); intensity 0.1–1; duration 300–5000 ms. It may answer `{"ok": true, "shown": false, "reason"}` for a
+  motion it chose not to show (a cooldown, a quiet character's gate). A service of version 1 alone gets the closest
+  expression it declared, as `persona.avatar.expression` `{"name", "intensity", "duration_ms"}` (and `direction` for a
+  tilt); a motion with none there (`center`, `neutral`) shows nothing. Either way the listener's messages have a quota
+  of their own, 3 a second, apart from the replies' 10, so a listener that calls without end never takes the replies'.
+- **Cost**: the listener is billed by its wall-clock time while it is open (on the measured material +69% for a call),
+  which is why it is off by default, open only while the avatar is on screen, and closed with the call's pause.
+- **Log** (numbers and names only): `listen: session N started in T (why)`, `listen: motion <channel>.<action>
+  <intensity> <ms>ms T after the user's voice: sent|dropped (why)`, `listen: session N closed after T (C calls): why`,
+  `listen: off for the rest of the call (why)`, and at the call's end `listen: S sessions, T of listening (billed by
+  wall-clock time), motions sent N, dropped N (by why), audio leaked B bytes, text leaked N times, slow starts N, drops N`.
+  Of what its service says the log keeps identifiers only (a tool's name, an error's code or field, an output modality:
+  `^[a-z][a-z0-9_.]{0,47}$`, else `-`; of a list the first 8 and a count of the rest), and a loss by its kind
+  (`closed by its service (code)`, `timed out`, `connection failed`), never a close reason's words.
+- **End to end**: `TestListenRealServiceE2E` (opt-in, `PERSONA_VOICE_LISTEN_E2E_URL` and the rest of its variables)
+  runs whole calls against a real service with an in-memory avatar and writes one event log per call.
 
 **The session** (`avatar_stage.go`, `avatar_link.go`, `avatar_dialects.go`):
 
