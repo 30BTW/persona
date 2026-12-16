@@ -8,11 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/devicewire"
-	"github.com/nwverse/persona/server/internal/dialogwire"
-	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/modelhttp"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"io"
 	"log"
 	"os"
@@ -27,17 +22,24 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/dialogwire"
+	"github.com/nwverse/persona/server/internal/execpolicy"
+	"github.com/nwverse/persona/server/internal/hooks"
+	"github.com/nwverse/persona/server/internal/hooks/hookreceipt"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
-	"github.com/nwverse/persona/server/internal/node/hookreceipt"
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
 	"github.com/nwverse/persona/server/internal/node/machdiag"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/node/tailcatnode"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -104,9 +106,9 @@ type Node struct {
 	dataDirList []string
 
 	// decided: calls another PermissionRequest hook answered (hookdecided.go).
-	decided decisions
+	decided hooks.Authorizer
 	// questions: AskUserQuestion calls shared by the terminal and the phone (questioncalls.go).
-	questions questionCalls
+	questions hooks.Questions
 	receipts  hookreceipt.Queue
 	// closeoutBriefs: what the manager said to tell each starting session of the closeout's form (closeout_start.go).
 	closeoutBriefs closeoutBriefs
@@ -344,9 +346,9 @@ type Node struct {
 	foldGrants nodekit.FoldGrantTable
 	// profileSeedMu orders a new/empty assistant profile's hook seed across concurrent starts of one launcher.
 	profileSeedMu  sync.Mutex
-	hooks          *hookTurns  // per-session turn counters from Persona's hooks (hookturn.go)
-	live           liveReplies // the replies Claude is showing, from its MessageDisplay hook (livereply.go)
-	bgWait         bgWatch     // whether background commands only wait (bgwait.go)
+	hooks          *hooks.Turns // per-session turn counters from Persona's hooks (hookturn.go)
+	live           liveReplies  // the replies Claude is showing, from its MessageDisplay hook (livereply.go)
+	bgWait         bgWatch      // whether background commands only wait (bgwait.go)
 	codices        *codexRegistry
 	codexQueues    codexQueueCache           // short-TTL app-server queue text projection (#21867)
 	codexHooks     map[string]codexHookState // session -> last observation, under mu
@@ -480,14 +482,14 @@ type Node struct {
 	// that asks for it (unread_carry.go); nil without one.
 	unread *unreadCarry
 	// hookOut sends a resident node's hook events without holding the hooks (hook_outbox.go).
-	hookOut hookOutbox
+	hookOut hooks.Observer
 	// replayed is closed once what standby took while no manager was connected went to this one (spool_replay.go): new
 	// hooks wait for it, so the manager hears them after the older ones. nil (tests' Nodes): nothing waits.
 	replayed chan struct{}
 	// ahead: the sessions and panes of live hooks that went before the replay (spool_replay.go).
-	ahead replayAhead
+	ahead hooks.ReplayAhead
 	// spool is the resident node's (Attach), nil elsewhere: a node that serves by itself neither keeps nor replays.
-	spool *spool
+	spool *hooks.Spool
 	// stateReady is closed once the session state came from the manager (loadState, or a later try, reloadState);
 	// stateMissed once the first try failed.
 	stateReady  chan struct{}
@@ -556,29 +558,8 @@ type Node struct {
 	fileUse map[string]uint64
 	useTick uint64
 
-	// The Feishu gate for the assistant (larkgate.go): the hub's config, cached, and the writes "Always allow in this session" lets through.
-	larkCfg      proto.AssistantLark
-	larkCfgAt    time.Time
-	larkCfgTryAt time.Time // the last attempt to refresh it, kept even when that failed
-
-	// writeLaunchKept: the write boundary a conversation's process was started with, kept for its replacement while
-	// the node has no policy to go by (keptWriteLaunchPolicy, launchWritePolicy).
-	writeLaunchKept map[string]proto.AssistantWriteBoundary
-
-	// writeSeed is the recorded boundary this Node took at start, until a fetch replaces it (write_boundary_seed.go).
-	writeSeed writeSeedState
-
-	// writeRecordSeq is writeRecordSequence's number for this Node's last committed fetch (recordWriteBoundary).
-	writeRecordSeq int64
-
-	// larkCfgFetched says what larkCfg holds came from a fetch, this connection's or one handed over to it: only then
-	// is there anything for an invalidation to make unusable.
-	larkCfgFetched bool
-
-	// Explicit invalidation and transport replacement discard old allow rules. A pull commits only at the generation it started at.
-	larkCfgGen           uint64
-	larkWriteGeneration  int64
-	larkCfgInvalid       bool
+	// Execution authority is published as one snapshot. Transport changes only invalidate it.
+	policy               execpolicy.PolicyStore
 	larkCfgTransport     uint64
 	larkCfgTransportLive bool
 	larkCfgTransportSeen bool
@@ -623,7 +604,7 @@ type Node struct {
 	assistantLife  typingLocks
 	restores       restoreMarks     // "back to the configured model" asked, until newer model evidence (model_restore.go)
 	hookFlights    hookFlights      // hook calls in progress by session: their process waits on them (model_restore.go)
-	activeAsks     activeAskTracker // blocking interaction.create RPCs in progress by session and question call (hooks.go)
+	activeAsks     hooks.ActiveAsks // blocking interaction.create RPCs in progress by session and question call (hooks.go)
 	outsideListed  map[string]bool  // sessions last listed by claudeSessions (guarded by mu; claudebg.go)
 	outsideListGen atomic.Uint64    // bumped when outside approval state changes so pollAgents drops stale snapshots
 
@@ -723,7 +704,7 @@ func New(version string, bindings ...func(*Methods, string, string, *log.Logger)
 		driving:  map[string]bool{},
 		events:   newHerdrEvents(),
 		cdirs:    newClaudeDirs(),
-		hooks:    &hookTurns{},
+		hooks:    newHookTurns(),
 		codices:  newCodexRegistry(),
 		runtimes: newRuntimeRegistry(),
 		screens:  newScreenLogins(),
@@ -960,7 +941,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.starts.close()
 	defer n.switches().leave(n) // the records of a switch still running go to the next connection's Node
 	// First once the connection ended: the hook events it never sent are in the spool before the next one replays it.
-	defer n.hookOut.wait(5 * time.Second)
+	defer n.hookOut.Wait(5 * time.Second)
 	defer n.termOutput.revokeAll()
 	err := n.peer.Serve(ctx, r)
 	cancel() // accepted local calls stay with this session as it ends
@@ -994,7 +975,7 @@ func (n *Node) startState(ctx context.Context, adopted []*assistantProc) {
 		n.replayed = make(chan struct{})
 		go func() {
 			if n.replaySpool(ctx, n.spool) { // notifications the manager did not take: again on this connection
-				n.retryNotifications(ctx, n.spool)
+				n.replay().RetryNotifications(ctx, n.spool)
 			}
 		}()
 	}
@@ -1034,13 +1015,13 @@ func (n *Node) loadState(ctx context.Context) bool {
 	return n.fetchState(ctx)
 }
 
-// reloadState tries state.load again after a first try failed, after each wait of replayRetryAfter (the last one
+// reloadState tries state.load again after a first try failed, after each wait of hooks.ReplayRetryAfter (the last one
 // repeating), until the state comes or the connection ends: a manager whose database failed once must not leave the
 // whole connection on an empty state (report-only events of Persona's own sessions taken for others) and the spool
 // held until the next one. It says whether the state came.
 func (n *Node) reloadState(ctx context.Context) bool {
 	for i := 0; ; i++ {
-		if !sleepCtx(ctx, retryWait(i)) {
+		if !sleepCtx(ctx, hooks.RetryWait(i)) {
 			return false
 		}
 		if n.fetchState(ctx) {
@@ -4567,3 +4548,5 @@ func (n *Node) herdrVersion(ctx context.Context) string {
 	}
 	return ""
 }
+
+var sleepCtx = hooks.SleepContext

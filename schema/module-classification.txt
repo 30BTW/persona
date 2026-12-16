@@ -620,6 +620,7 @@ go server/internal/domainkit/slot core
 go server/internal/entityref core
 go server/internal/errreport core
 go server/internal/exportfile core
+go server/internal/execpolicy core
 go server/internal/execpoolhost core
 go server/internal/extension core
 go server/internal/extension/conformance core
@@ -651,6 +652,9 @@ go server/internal/imessagewire core
 go server/internal/healthhost core
 go server/internal/herdr core
 go server/internal/herdrcore core
+go server/internal/hooks core
+go server/internal/hooks/hookreceipt core
+go server/internal/hooks/hookwire core
 go server/internal/host core
 go server/internal/hub core
 go server/internal/hub/clientop core
@@ -744,7 +748,6 @@ go server/internal/node/diskmap core
 go server/internal/node/displays core
 go server/internal/node/engineport core
 go server/internal/node/githunk core
-go server/internal/node/hookreceipt core
 go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
 go server/internal/node/iphoneport core
@@ -780,6 +783,7 @@ go server/internal/node/vizguard core
 go server/internal/nodeclient core
 go server/internal/nodecmd core
 go server/internal/nodecmd/commandport core
+go server/internal/nodecmd/localrpc core
 go server/internal/nodegraph core
 go server/internal/nodegraphwire core
 go server/internal/nodeproto core

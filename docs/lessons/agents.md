@@ -1,5 +1,11 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Check approval again at the proxy (#33387)
+
+A confirmation can outlive a connection, and reading a request body can outlive a policy update.
+Capture the generation before asking. At consumption, check it against the live store together with the route, account and confirmed body.
+Exercise both a changed target and an invalidation followed by identical rules. An ordinary refresh of unchanged rules keeps the generation.
+
 ## Keep follow-ups behind a pending decision (#32511)
 
 The manager may already show a card when the node still sees a running turn. A local approval can also arrive

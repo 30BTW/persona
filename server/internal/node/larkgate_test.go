@@ -25,13 +25,14 @@ func olCfg(user ...proto.LarkRule) proto.AssistantLark {
 
 func TestAssistantLarkAccountEnvironment(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
-	n := &Node{dir: t.TempDir(), larkCfgAt: time.Now(), logger: log.New(io.Discard, "", 0), larkCfg: proto.AssistantLark{
+	n := &Node{dir: t.TempDir(), logger: log.New(io.Discard, "", 0)}
+	n.setPolicy(proto.AssistantLark{
 		Gates: []proto.CommandGate{func() proto.CommandGate {
 			g := exampleGate("http://127.0.0.1:18000")
 			g.Env["EXAMPLE_ACCOUNT"] = "2"
 			return g
 		}()},
-	}}
+	}, time.Now())
 	cwd := t.TempDir()
 	skill := filepath.Join(cwd, ".claude", "skills", "example", "scripts")
 	_ = os.MkdirAll(skill, 0o755)
@@ -49,7 +50,9 @@ func TestGatedCommandOnlyWithTheSkill(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", user)
 	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
 	n, _ := testNode(t)
-	n.dir, n.larkCfgAt, n.logger, n.larkCfg = t.TempDir(), time.Now(), log.New(io.Discard, "", 0), olCfg()
+	n.dir = t.TempDir()
+	n.logger = log.New(io.Discard, "", 0)
+	n.setPolicy(olCfg(), time.Now())
 	cwd := prepareAssistantForTest(t, n, ".persona/assistant", nil, nil)
 	ex := filepath.Join(n.assistantBin(cwd), "ex")
 	n.assistantLarkEnv(cwd, "")
@@ -334,7 +337,8 @@ func TestIsAssignmentMatchesShellNames(t *testing.T) {
 // health space alone need not trust its working directory, which a `cd` changes (#6003).
 func TestAssistantProcessKnowsItsSpace(t *testing.T) {
 	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
-	n := &Node{dir: t.TempDir(), larkCfgAt: time.Now(), logger: log.New(io.Discard, "", 0), larkCfg: olCfg()}
+	n := &Node{dir: t.TempDir(), logger: log.New(io.Discard, "", 0)}
+	n.setPolicy(olCfg(), time.Now())
 	state := filepath.Join(t.TempDir(), ".persona")
 	for dir, want := range map[string]string{
 		filepath.Join(state, identity.SpaceHealth):                "health",
