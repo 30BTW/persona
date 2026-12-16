@@ -30,7 +30,6 @@ var (
 
 const rolePipelineBodyMost = 64 << 10
 
-// rolePipelineBook caches pipeline documents; a storeless manager (unit tests) keeps them here alone.
 type rolePipelineBook struct {
 	mu       sync.Mutex
 	byTodo   map[string]*assistantwire.RolePipeline
@@ -43,7 +42,6 @@ type rolePipelineStore interface {
 	DeleteTodoRolePipeline(ctx context.Context, todoID string) error
 }
 
-// collaborationRoles projects the live /model-roles catalog into the worker stage roles; @supervise is omitted.
 func (s *Service) collaborationRoles(ctx context.Context) []assistantwire.CollaborationRole {
 	if !s.collaborationRolesEnabled(ctx) {
 		return nil
@@ -73,8 +71,6 @@ func (s *Service) dispatchRolePipelineForTodo(ctx context.Context, todoID string
 	}
 }
 
-// ---- Service state ----
-
 func (s *Service) rolePipelineStore() rolePipelineStore {
 	st, _ := s.store().(rolePipelineStore)
 	return st
@@ -84,7 +80,6 @@ type rolePipelineBatchStore interface {
 	TodoRolePipelines(ctx context.Context, todoIDs []string) ([]*db.TodoRolePipelineRow, error)
 }
 
-// hydrateTodoRolePipelines puts the compact pipeline on listed to-dos in one batch read while the switch is on.
 func (s *Service) hydrateTodoRolePipelines(ctx context.Context, list []listedTodo) {
 	if !s.rolePipelineOn(ctx) {
 		for i := range list {
@@ -116,7 +111,7 @@ func (s *Service) hydrateTodoRolePipelines(ctx context.Context, list []listedTod
 	s.rolePipelines.mu.Unlock()
 	for id, p := range s.loadMissingRolePipelines(ctx, missing) {
 		summaries[id] = rolepipeline.SummaryOf(p)
-		s.scheduleSeatTimeout(id, p.Current, p)
+		s.scheduleSeatTimeoutFor(ctx, id, p.Current, p)
 	}
 	for i := range list {
 		list[i].RolePipeline = summaries[list[i].ID]
@@ -126,7 +121,7 @@ func (s *Service) hydrateTodoRolePipelines(ctx context.Context, list []listedTod
 // loadMissingRolePipelines reads and caches the persisted rows for ids, at most one batch query.
 func (s *Service) loadMissingRolePipelines(ctx context.Context, ids []string) map[string]*assistantwire.RolePipeline {
 	loaded := map[string]*assistantwire.RolePipeline{}
-	if len(ids) == 0 {
+	if !s.rolePipelineOn(ctx) || len(ids) == 0 {
 		return loaded
 	}
 	st := s.rolePipelineStore()
@@ -176,6 +171,9 @@ func (s *Service) loadMissingRolePipelines(ctx context.Context, ids []string) ma
 
 // loadRolePipeline reads the cached document, or the store row once; a missing document is (nil, nil).
 func (s *Service) loadRolePipeline(ctx context.Context, todoID string) (*assistantwire.RolePipeline, error) {
+	if !s.rolePipelineOn(ctx) {
+		return nil, nil
+	}
 	s.rolePipelines.mu.Lock()
 	if p := s.rolePipelines.byTodo[todoID]; p != nil {
 		out := rolepipeline.Clone(p)
@@ -205,7 +203,7 @@ func (s *Service) loadRolePipeline(ctx context.Context, todoID string) (*assista
 	}
 	s.rolePipelines.byTodo[todoID] = rolepipeline.Clone(&p)
 	s.rolePipelines.mu.Unlock()
-	s.scheduleSeatTimeout(todoID, p.Current, &p)
+	s.scheduleSeatTimeoutFor(ctx, todoID, p.Current, &p)
 	s.rolePipelines.mu.Lock()
 	fresh := rolepipeline.Clone(s.rolePipelines.byTodo[todoID])
 	s.rolePipelines.mu.Unlock()
@@ -217,6 +215,9 @@ func (s *Service) loadRolePipeline(ctx context.Context, todoID string) (*assista
 
 // rearmRolePipelineTimeouts restores persisted pending/running seat timers after a manager restart.
 func (s *Service) rearmRolePipelineTimeouts(ctx context.Context) {
+	if !s.rolePipelineOn(ctx) {
+		return
+	}
 	s.todos.mu.RLock()
 	ids := make([]string, 0, len(s.todos.todos))
 	for id := range s.todos.todos {
@@ -224,7 +225,7 @@ func (s *Service) rearmRolePipelineTimeouts(ctx context.Context) {
 	}
 	s.todos.mu.RUnlock()
 	for id, p := range s.loadMissingRolePipelines(ctx, ids) {
-		s.scheduleSeatTimeout(id, p.Current, p)
+		s.scheduleSeatTimeoutFor(ctx, id, p.Current, p)
 	}
 }
 
@@ -266,7 +267,6 @@ func (s *Service) saveRolePipeline(ctx context.Context, p *assistantwire.RolePip
 	}
 	s.rolePipelines.byTodo[string(p.TodoID)] = rolepipeline.Clone(p)
 	s.rolePipelines.mu.Unlock()
-	// A stage change is a to-do change, so every open list projection follows without a per-row request.
 	s.todosChanged(ctx)
 	return rolepipeline.Clone(p), nil
 }
@@ -309,7 +309,6 @@ func (s *Service) createRolePipelineDocument(ctx context.Context, todo Todo, in 
 	if prev != nil {
 		expected = prev.Revision
 	}
-	// The revision the write is based on; the row store answers with the database's next revision either way.
 	p.Revision = expected
 	saved, err := s.saveRolePipeline(ctx, p, expected, now)
 	if err != nil {
@@ -408,7 +407,6 @@ func (s *Service) recordRoleStageProgress(ctx context.Context, t Todo, machine, 
 	return nil
 }
 
-// bindRoleStageSession records the Agent a stage was started on. A second bind for the same stage/session is a no-op.
 func (s *Service) bindRoleStageSession(ctx context.Context, todoID string, session assistantwire.RolePipelineStageSession, now time.Time) {
 	if session.SessionID == "" {
 		return
@@ -439,7 +437,6 @@ func (s *Service) releaseRoleStageAgent(ctx context.Context, todoID, machine, se
 	}
 	if st := s.todoDB(); st != nil {
 		if err := st.UnlinkTodoAgent(ctx, todoID, machine, session); err != nil {
-			// The row may be gone; the in-memory link still has to clear or the Agent stays active.
 			s.logf("task %s: unlink finished stage agent: %v", todoID, err)
 		}
 	}
@@ -515,7 +512,6 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 	if launch.Orchestrator != (proto.OrchestratorConfig{}) {
 		params["orchestrator"] = launch.Orchestrator
 	}
-	// The node takes service_tier only from Codex; a fast-speed non-Codex role keeps its native speed.
 	if proto.FasterSpeed(launch.Speed) && s.models().LauncherAgent(ctx, string(prev.MachineID), launch.Launcher) == "codex" {
 		params["service_tier"] = proto.CodexServiceTier(launch.Speed)
 	}
@@ -628,7 +624,7 @@ func (s *Service) dispatchParallelVerify(ctx context.Context, todoID string, sta
 		}
 	}
 	if len(pending) == 0 {
-		s.scheduleSeatTimeout(todoID, stageIndex, p)
+		s.scheduleSeatTimeoutFor(ctx, todoID, stageIndex, p)
 		return
 	}
 	ref, ok := rolepipeline.PriorStageSession(p, stageIndex)
@@ -733,7 +729,7 @@ func (s *Service) dispatchParallelVerify(ctx context.Context, todoID string, sta
 		return
 	}
 	if reference != nil {
-		s.scheduleSeatTimeout(todoID, stageIndex, reference)
+		s.scheduleSeatTimeoutFor(ctx, todoID, stageIndex, reference)
 	}
 }
 
@@ -773,14 +769,19 @@ func (s *Service) startVerifySeat(ctx context.Context, t Todo, p *assistantwire.
 	return out
 }
 
-// scheduleSeatTimeout arms one bounded timer for the earliest outstanding seat of a parallel round.
 func (s *Service) scheduleSeatTimeout(todoID string, stageIndex int, p *assistantwire.RolePipeline) {
+	s.scheduleSeatTimeoutFor(context.Background(), todoID, stageIndex, p)
+}
+func (s *Service) scheduleSeatTimeoutFor(ctx context.Context, todoID string, stageIndex int, p *assistantwire.RolePipeline) {
+	if !s.rolePipelineOn(ctx) {
+		return
+	}
 	deadline, ok := rolepipeline.NextSeatDeadline(p, stageIndex, rolepipeline.SeatTimeout)
 	if !ok {
 		return
 	}
 	if time.Until(deadline) <= 0 {
-		s.expireVerifySeats(context.Background(), todoID, stageIndex)
+		s.expireVerifySeats(ctx, todoID, stageIndex)
 		return
 	}
 	time.AfterFunc(time.Until(deadline), func() { s.expireVerifySeats(context.Background(), todoID, stageIndex) })
@@ -788,7 +789,7 @@ func (s *Service) scheduleSeatTimeout(todoID string, stageIndex int, p *assistan
 
 func (s *Service) finishParallelRound(ctx context.Context, todoID string, saved *assistantwire.RolePipeline, stageIndex int, decision assistantwire.RolePipelineDecision, now time.Time) {
 	if decision.Waiting {
-		s.scheduleSeatTimeout(todoID, stageIndex, saved)
+		s.scheduleSeatTimeoutFor(ctx, todoID, stageIndex, saved)
 		return
 	}
 	s.releaseResolvedSeats(ctx, todoID, saved, stageIndex, decision)
@@ -799,6 +800,9 @@ func (s *Service) finishParallelRound(ctx context.Context, todoID string, saved 
 
 // expireVerifySeats degrades timed-out seats to failed so a stuck seat never blocks the pipeline forever.
 func (s *Service) expireVerifySeats(ctx context.Context, todoID string, stageIndex int) {
+	if !s.rolePipelineOn(ctx) {
+		return
+	}
 	now := time.Now()
 	saved, decision, err := s.updateRolePipeline(ctx, todoID, now, func(p *assistantwire.RolePipeline) (assistantwire.RolePipelineDecision, bool, error) {
 		if p.Current != stageIndex || (p.State != assistantwire.RolePipelineRunning && p.State != assistantwire.RolePipelineStateRework) {
@@ -958,8 +962,6 @@ func (s *Service) rolePipelineReport(ctx context.Context, t Todo, machine, sessi
 	return out
 }
 
-// ---- HTTP ----
-
 func (s *Service) rolePipelineRoutes() {
 	s.handle(assistantwire.RouteTodoRolePipeline, func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
@@ -1106,7 +1108,6 @@ func (s *Service) rolePipelineRoutes() {
 		ctx := r.Context()
 		apierr.WriteJSON(w, assistantwire.CollaborationRolesResponse{Roles: s.collaborationRoles(ctx)})
 	})
-	// Legacy N-1 catalog write route: accept its body and answer the live /model-roles projection.
 	s.handle(assistantwire.RouteTodoRolePipelineRoleConfig, func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change the role catalog"))
@@ -1169,7 +1170,6 @@ func (s *Service) hotSwapRole(ctx context.Context, todoID string, in assistantwi
 			live := rolepipeline.LiveStageSession(p, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID), agent.Agent, agent.Cwd)
 			swapNeedsNew := rolepipeline.StageNeedsNewAgent(live, launch)
 			if swapNeedsNew {
-				// Incompatible runtime/model/ceiling: start a fresh Agent from the saved stage.
 				swap.HandoffSent = true
 				p.HotSwaps = append(p.HotSwaps, swap)
 				if len(p.HotSwaps) > 20 {

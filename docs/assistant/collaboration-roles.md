@@ -151,11 +151,13 @@ The group reduces deterministically:
 On a later rework round, entering the stage resets its seats to `pending` and locks the new upstream commit on every
 seat. The persisted document is the state across Manager restarts: a seat that already has a session is not started
 again, startup re-arms the remaining bounded timeout for persisted `pending`/`running` seats (expiring overdue seats
-immediately), and a timeout degrades the seat to `failed`. Cancelling the pipeline or otherwise leaving the runnable
-state refuses in-flight seat starts, releases their already-started sessions, and never writes them into the terminal
-document. The stage composer offers the group only on `review`/`verify` stages as an optional addition (default
-single role); changing the primary role keeps a unique legal seat list of two to four roles. The full rail, compact
-rail and direction strip show compact seat state pills only when a stage carries several `verify_seats`, and disable
+immediately), and a timeout degrades the seat to `failed`. When the `collaboration_roles` Labs switch is off, startup
+recovery, list hydration and seat timer arming/expiry all return before reading or rewriting persisted pipelines, so no
+timer, session release or Agent dispatch runs while the feature is switched off. Cancelling the pipeline or otherwise
+leaving the runnable state refuses in-flight seat starts, releases their already-started sessions, and never writes
+them into the terminal document. The stage composer offers the group only on `review`/`verify` stages as an optional
+addition (default single role); changing the primary role keeps a unique legal seat list of two to four roles. The
+full rail, compact rail and direction strip show compact seat state pills only when a stage carries several `verify_seats`, and disable
 hot-swap while the current stage is a parallel group. Everything stays behind the `collaboration_roles` Labs switch.
 
 ### In-task role hot-swap

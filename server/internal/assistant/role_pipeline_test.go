@@ -173,44 +173,32 @@ func TestRolePipelineRoutesGatedAndDurableAcrossRestart(t *testing.T) {
 		`{"role":"@review","kind":"review","prompt":"check the exact commit"}]}`
 	// Off: no route answers; nothing is created.
 	w := pipelinePost(t, s, "/api/v1/todos/"+todo.ID+"/pipeline", body)
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"collaboration_roles_off"`) {
-		t.Fatalf("off: %d %s", w.Code, w.Body.String())
-	}
+	require(t, !(w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"collaboration_roles_off"`)), "off: %d %s", w.Code, w.Body.String())
 	enablePipeline(t, s, nil)
 	w = pipelinePost(t, s, "/api/v1/todos/"+todo.ID+"/pipeline", body)
-	if w.Code != http.StatusOK {
-		t.Fatalf("create: %d %s", w.Code, w.Body.String())
-	}
+	require(t, !(w.Code != http.StatusOK), "create: %d %s", w.Code, w.Body.String())
 	var created assistantwire.RolePipelineResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
-	if created.Pipeline == nil || created.Pipeline.State != assistantwire.RolePipelineRunning || len(created.Pipeline.Stages) != 3 {
-		t.Fatalf("created = %+v", created.Pipeline)
-	}
+	require(t, !(created.Pipeline == nil || created.Pipeline.State != assistantwire.RolePipelineRunning || len(created.Pipeline.Stages) != 3), "created = %+v", created.Pipeline)
 	if !created.Pipeline.Stages[0].ReadOnly || !created.Pipeline.Stages[0].Contract.Artifact ||
 		!created.Pipeline.Stages[1].Worktree || !created.Pipeline.Stages[1].Contract.Commit ||
 		!created.Pipeline.Stages[2].Contract.Verdict {
 		t.Fatalf("stage contracts = %+v", created.Pipeline.Stages)
 	}
 	for i, want := range []string{"claude", "isoline-claude", "claude"} {
-		if created.Pipeline.Stages[i].Launcher != want {
-			t.Fatalf("stage %d launcher = %q, want %q", i+1, created.Pipeline.Stages[i].Launcher, want)
-		}
+		require(t, !(created.Pipeline.Stages[i].Launcher != want), "stage %d launcher = %q, want %q", i+1, created.Pipeline.Stages[i].Launcher, want)
 	}
 	// A restart reads the same document from the store.
 	restarted := newServiceOn(t, f, st)
 	p, err := restarted.loadRolePipeline(ctx, todo.ID)
-	if err != nil || p == nil || p.Title != "Bug fix" || p.MaxReworkRounds != 2 || p.Revision != created.Pipeline.Revision {
-		t.Fatalf("after restart: %+v %v", p, err)
-	}
+	require(t, !(err != nil || p == nil || p.Title != "Bug fix" || p.MaxReworkRounds != 2 || p.Revision != created.Pipeline.Revision), "after restart: %+v %v", p, err)
 	// Hot-swap changes the role in place and records the handoff; the runtime follows the role catalog and the
 	// workspace and permission are untouched.
 	w = pipelinePost(t, restarted, "/api/v1/todos/"+todo.ID+"/pipeline/hot-swap",
 		`{"role":"@fast","reason":"smaller change"}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("hot-swap: %d %s", w.Code, w.Body.String())
-	}
+	require(t, !(w.Code != http.StatusOK), "hot-swap: %d %s", w.Code, w.Body.String())
 	var swapped assistantwire.RolePipelineResponse
 	_ = json.Unmarshal(w.Body.Bytes(), &swapped)
 	if swapped.Pipeline == nil || swapped.Pipeline.Stages[0].Role != "@fast" || swapped.Pipeline.Stages[0].Launcher != "codex" ||
@@ -226,14 +214,10 @@ func TestRolePipelineRoutesGatedAndDurableAcrossRestart(t *testing.T) {
 		{`{"receipt":{"stage_index":2,"kind":"done","head":"` + head + `","verdict":"pass"}}`, assistantwire.RolePipelinePendingReview},
 	} {
 		rec := pipelinePost(t, restarted, "/api/v1/todos/"+todo.ID+"/pipeline/receipt", strings.NewReplacer("STAGE", "").Replace(step.body))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("receipt %s: %d %s", step.body, rec.Code, rec.Body.String())
-		}
+		require(t, !(rec.Code != http.StatusOK), "receipt %s: %d %s", step.body, rec.Code, rec.Body.String())
 		var got assistantwire.RolePipelineResponse
 		_ = json.Unmarshal(rec.Body.Bytes(), &got)
-		if got.Pipeline == nil || got.Pipeline.State != assistantwire.RolePipelineState(step.wantState) {
-			t.Fatalf("receipt %s: state %+v", step.body, got.Pipeline)
-		}
+		require(t, !(got.Pipeline == nil || got.Pipeline.State != assistantwire.RolePipelineState(step.wantState)), "receipt %s: state %+v", step.body, got.Pipeline)
 	}
 }
 
@@ -250,23 +234,17 @@ func TestRolePipelineRestartAfterCancel(t *testing.T) {
 		`{"role":"@dev","kind":"implement","prompt":"fix it"},` +
 		`{"role":"@review","kind":"review","prompt":"review it"}]}`
 	first := pipelinePost(t, s, "/api/v1/todos/"+todo.ID+"/pipeline", body)
-	if first.Code != http.StatusOK {
-		t.Fatalf("create: %d %s", first.Code, first.Body.String())
-	}
+	require(t, !(first.Code != http.StatusOK), "create: %d %s", first.Code, first.Body.String())
 	var firstPipeline assistantwire.RolePipelineResponse
 	_ = json.Unmarshal(first.Body.Bytes(), &firstPipeline)
 	if rec := pipelinePost(t, s, "/api/v1/todos/"+todo.ID+"/pipeline/cancel", `{}`); rec.Code != http.StatusOK {
 		t.Fatalf("cancel: %d %s", rec.Code, rec.Body.String())
 	}
 	again := pipelinePost(t, s, "/api/v1/todos/"+todo.ID+"/pipeline", body)
-	if again.Code != http.StatusOK {
-		t.Fatalf("create after cancel: %d %s", again.Code, again.Body.String())
-	}
+	require(t, !(again.Code != http.StatusOK), "create after cancel: %d %s", again.Code, again.Body.String())
 	var out assistantwire.RolePipelineResponse
 	_ = json.Unmarshal(again.Body.Bytes(), &out)
-	if out.Pipeline == nil || out.Pipeline.State != assistantwire.RolePipelineRunning || out.Pipeline.Revision <= firstPipeline.Pipeline.Revision {
-		t.Fatalf("recreated pipeline = %+v", out.Pipeline)
-	}
+	require(t, !(out.Pipeline == nil || out.Pipeline.State != assistantwire.RolePipelineRunning || out.Pipeline.Revision <= firstPipeline.Pipeline.Revision), "recreated pipeline = %+v", out.Pipeline)
 }
 func TestRolePipelineAnyStageTopologyAndReadonlyCeiling(t *testing.T) {
 	now := time.Now()
@@ -297,9 +275,7 @@ func TestRolePipelineAcceptsValidModelRoleHandles(t *testing.T) {
 	created, err := s.createRolePipeline(t.Context(), todo, assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
 		{Role: "@qa_1", Prompt: "check it"},
 	}}, time.Now())
-	if err != nil || string(created.Stages[0].Role) != "@qa_1" {
-		t.Fatalf("create with an underscore handle: %+v %v", created, err)
-	}
+	require(t, !(err != nil || string(created.Stages[0].Role) != "@qa_1"), "create with an underscore handle: %+v %v", created, err)
 	if _, err := s.hotSwapRole(t.Context(), todo.ID, assistantwire.RolePipelineHotSwapRequest{Role: "@0-verify"}, time.Now()); err != nil {
 		t.Fatalf("hot-swap to a leading-digit handle: %v", err)
 	}
@@ -323,9 +299,7 @@ func TestRolePipelineStageZeroKeepsItsRoleOverTheDefault(t *testing.T) {
 	require(t, err == nil, "%v", err)
 	waitFor(t, "the pipeline's Stage 0 start", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	plan, err := s.loadPlan(t.Context(), planID(t, res))
-	if err != nil || len(plan.Tasks) == 0 || plan.Tasks[0].Dispatch == nil {
-		t.Fatalf("started plan = %+v %v", plan, err)
-	}
+	require(t, !(err != nil || len(plan.Tasks) == 0 || plan.Tasks[0].Dispatch == nil), "started plan = %+v %v", plan, err)
 	if d := plan.Tasks[0].Dispatch; d.Tier != "review" || d.RequestedTier != "review" || d.Launcher != "isoline-claude" {
 		t.Fatalf("Stage 0 dispatched as %+v, want the @review role", d)
 	}
@@ -341,9 +315,7 @@ func TestTodoRolePipelineSummaryProjectionAndLiveUpdates(t *testing.T) {
 	}}, time.Now())
 	require(t, err == nil, "%v", err)
 	list, err := s.listedTodos(t.Context(), false)
-	if err != nil || len(list) != 1 || list[0].RolePipeline == nil || list[0].RolePipeline.Total != 3 {
-		t.Fatalf("summary on: %+v %v", list, err)
-	}
+	require(t, !(err != nil || len(list) != 1 || list[0].RolePipeline == nil || list[0].RolePipeline.Total != 3), "summary on: %+v %v", list, err)
 	if raw, _ := json.Marshal(list[0].Todo); !strings.Contains(string(raw), `"role_pipeline"`) {
 		t.Fatal("role_pipeline was omitted while on")
 	}
@@ -371,9 +343,7 @@ func TestTodoRolePipelineSummaryProjectionAndLiveUpdates(t *testing.T) {
 	off := false
 	setSettings(t, s, func(v *Settings) { v.CollaborationRoles = &off })
 	list, _ = s.listedTodos(t.Context(), false)
-	if list[0].RolePipeline != nil {
-		t.Fatalf("summary while off: %+v", list[0].RolePipeline)
-	}
+	require(t, !(list[0].RolePipeline != nil), "summary while off: %+v", list[0].RolePipeline)
 	if raw, _ := json.Marshal(list[0].Todo); strings.Contains(string(raw), `"role_pipeline"`) {
 		t.Fatal("role_pipeline was not omitted while off")
 	}
@@ -397,9 +367,7 @@ func TestRolePipelineSummaryClearsReworkAfterPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := s.listedTodos(t.Context(), false)
-	if err != nil || len(list) != 1 || list[0].RolePipeline == nil {
-		t.Fatalf("rework summary: %+v %v", list, err)
-	}
+	require(t, !(err != nil || len(list) != 1 || list[0].RolePipeline == nil), "rework summary: %+v %v", list, err)
 	if rp := list[0].RolePipeline; rp.State != assistantwire.RolePipelineStateRework || !rp.Stages[1].SentBack || rp.LastFinding != "timer leak" {
 		t.Fatalf("active rework should carry its sent-back stage and finding: %+v", rp)
 	}
@@ -412,17 +380,13 @@ func TestRolePipelineSummaryClearsReworkAfterPass(t *testing.T) {
 	}
 	list, _ = s.listedTodos(t.Context(), false)
 	rp := list[0].RolePipeline
-	if rp == nil || rp.State != assistantwire.RolePipelinePendingReview {
-		t.Fatalf("passed summary state: %+v", rp)
-	}
+	require(t, !(rp == nil || rp.State != assistantwire.RolePipelinePendingReview), "passed summary state: %+v", rp)
 	for i, stage := range rp.Stages {
 		if !stage.Done || stage.SentBack {
 			t.Fatalf("stage %d after pass = %+v; every passed stage is done and none is sent back", i, stage)
 		}
 	}
-	if rp.LastFinding != "" {
-		t.Fatalf("pending review kept the old rework finding: %+v", rp)
-	}
+	require(t, !(rp.LastFinding != ""), "pending review kept the old rework finding: %+v", rp)
 }
 func TestTrustedWriteRolePipelinePlanAutoStarts(t *testing.T) {
 	st := &pipelinePlanStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}, rp: newPipelineTestStore()}
@@ -438,17 +402,11 @@ func TestTrustedWriteRolePipelinePlanAutoStarts(t *testing.T) {
 		}},
 	})
 	res, err := s.toolTaskPlan(t.Context(), "conv1", args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(res, "needs the user's Start") || !strings.Contains(res, "without asking") {
-		t.Fatalf("a trusted write role pipeline waited for a manual Start: %s", res)
-	}
+	require(t, err == nil, "%v", err)
+	require(t, !(strings.Contains(res, "needs the user's Start") || !strings.Contains(res, "without asking")), "a trusted write role pipeline waited for a manual Start: %s", res)
 	waitFor(t, "the trusted write pipeline's task to start", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	p, err := s.loadRolePipeline(t.Context(), onlyTodo(s).ID)
-	if err != nil || p == nil || p.State != assistantwire.RolePipelineRunning || len(p.Stages) != 2 || p.Stages[1].Role != "@dev" {
-		t.Fatalf("trusted write pipeline = %+v %v", p, err)
-	}
+	require(t, !(err != nil || p == nil || p.State != assistantwire.RolePipelineRunning || len(p.Stages) != 2 || p.Stages[1].Role != "@dev"), "trusted write pipeline = %+v %v", p, err)
 	if got := f.pushed(); len(got) != 0 {
 		t.Fatalf("trusted write pipeline pushed a card: %+v", got)
 	}
@@ -468,16 +426,10 @@ func TestAutoStartedPlanSendsStageZeroOnce(t *testing.T) {
 	}
 	waitFor(t, "the auto-started Stage 0 link", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	p, err := s.loadRolePipeline(t.Context(), onlyTodo(s).ID)
-	if err != nil || p == nil || len(p.StageSessions) != 1 {
-		t.Fatalf("stage session = %+v %v", p, err)
-	}
-	if p.StageSessions[0].StageIndex != 0 || string(p.StageSessions[0].SessionID) != onlyTodo(s).Agents[0].SessionID {
-		t.Fatalf("stage session was not bound: %+v", p.StageSessions[0])
-	}
+	require(t, !(err != nil || p == nil || len(p.StageSessions) != 1), "stage session = %+v %v", p, err)
+	require(t, !(p.StageSessions[0].StageIndex != 0 || string(p.StageSessions[0].SessionID) != onlyTodo(s).Agents[0].SessionID), "stage session was not bound: %+v", p.StageSessions[0])
 	starts := startsOf(f)
-	if len(starts) != 1 {
-		t.Fatalf("starts = %+v", starts)
-	}
+	require(t, !(len(starts) != 1), "starts = %+v", starts)
 	prompt, _ := starts[0]["prompt"].(string)
 	if !strings.Contains(prompt, "Investigate the failing retry path.") {
 		t.Fatalf("Stage 0 prompt was not the Agent's first prompt: %q", prompt)
@@ -500,9 +452,7 @@ func TestRoleStageHandoffStartsNewRuntimeAndReleasesPrevious(t *testing.T) {
 			Readonly: true, PipelineKind: assistantwire.RolePipelineStageKindDesign},
 	})
 	todo, err := s.createTodo(t.Context(), "Design it", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require(t, err == nil, "%v", err)
 	if err := s.linkTodoAgent(t.Context(), todo.ID, "server", "s0", todo.Title, "/code/app", "claude"); err != nil {
 		t.Fatal(err)
 	}
@@ -1286,6 +1236,7 @@ func TestRolePipelineReportToolDoesNotInterceptWhileOff(t *testing.T) {
 	if strings.Contains(out, "Collaboration pipeline") || strings.Contains(out, "receipt not accepted") {
 		t.Fatalf("report_to_supervisor intercepted while off: %q", out)
 	}
+	enablePipelineOffline(t, s)
 	if p := mustRolePipeline(t, s, todo.ID); p.State != assistantwire.RolePipelineRunning || p.Current != 0 || len(p.Attempts) != 0 {
 		t.Fatalf("off report changed the pipeline: %+v", p)
 	}
@@ -1447,4 +1398,53 @@ func TestParallelVerifyReworkHandsOffFromRecordedSingleAgent(t *testing.T) {
 		active, _ := rolePipelineAgent(todoNow(s, todo.ID))
 		return ok && string(ss2.SessionID) == active.SessionID
 	}(), "stage 0 session does not match the active Agent")
+}
+func parallelStuckSeats(t *testing.T, s *Service, title string, started time.Time) Todo {
+	todo, head := parallelDoc(t, s, title)
+	now, p := time.Now(), mustRolePipeline(t, s, todo.ID)
+	require(t, rolepipeline.BindStageSession(p, assistantwire.RolePipelineStageSession{StageIndex: 0, MachineID: "server", SessionID: "writer", Agent: "claude", Cwd: "/code/app"}, now) &&
+		rolepipeline.SeatStarted(p, 1, "@review", "server", "s1", started) && rolepipeline.SeatStarted(p, 1, "@codeinsight", "server", "s2", started), "seed seats")
+	_, err := rolepipeline.Decide(p, assistantwire.RolePipelineReceipt{StageIndex: 1, Kind: assistantwire.RoleReceiptDone, SeatRole: "@review", Head: head, Verdict: assistantwire.RoleVerdictChanges, Findings: []string{"fix the retry"}}, now)
+	require(t, err == nil, "seat changes receipt: %v", err)
+	_, err = s.saveRolePipeline(t.Context(), p, p.Revision, now)
+	require(t, err == nil, "save stuck pipeline: %v", err)
+	return todo
+}
+func TestRolePipelineOffBlocksSeatTimeoutRecovery(t *testing.T) {
+	f, st := newFakeHub().withMachine(), newPipelineTestStore()
+	s := newServiceOn(t, f, st)
+	enablePipeline(t, s, nil)
+	todo := parallelStuckSeats(t, s, "Fix it", time.Now().Add(-rolepipeline.SeatTimeout-time.Second))
+	setCollaborationRoles(t, s, false)
+	st.mu.Lock()
+	before, rev := string(st.rows[todo.ID]), st.revs[todo.ID]
+	st.mu.Unlock()
+	again := newServiceOn(t, f, st)
+	require(t, again.ensureTodosLoaded(t.Context()) == nil, "load todos")
+	p, err := again.loadRolePipeline(t.Context(), todo.ID)
+	require(t, err == nil && p == nil, "off load returned %+v %v", p, err)
+	st.mu.Lock()
+	changed := string(st.rows[todo.ID]) != before || st.revs[todo.ID] != rev
+	st.mu.Unlock()
+	require(t, !changed, "off restart rewrote the persisted pipeline")
+	require(t, len(startsOf(f)) == 0, "off restart started %v", startsOf(f))
+}
+func TestRolePipelineOffStopsArmedSeatTimeout(t *testing.T) {
+	f, st := newFakeHub().withMachine(), newPipelineTestStore()
+	s := newServiceOn(t, f, st)
+	enablePipeline(t, s, nil)
+	todo := parallelStuckSeats(t, s, "Fix it", time.Now().Add(-rolepipeline.SeatTimeout+500*time.Millisecond))
+	st.mu.Lock()
+	before, rev := string(st.rows[todo.ID]), st.revs[todo.ID]
+	st.mu.Unlock()
+	armed := newServiceOn(t, f, st)
+	p, err := armed.loadRolePipeline(t.Context(), todo.ID)
+	require(t, err == nil && p != nil && p.State == assistantwire.RolePipelineRunning, "armed load: %+v %v", p, err)
+	setCollaborationRoles(t, armed, false)
+	<-time.After(800 * time.Millisecond)
+	st.mu.Lock()
+	changed := string(st.rows[todo.ID]) != before || st.revs[todo.ID] != rev
+	st.mu.Unlock()
+	require(t, !changed, "off timer expiry rewrote the persisted pipeline")
+	require(t, len(startsOf(f)) == 0, "off timer expiry started %v", startsOf(f))
 }
