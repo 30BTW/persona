@@ -182,8 +182,10 @@ class MigrationContractTests(unittest.TestCase):
                 self.assertIn(OLD, str(errors))
 
 
-# A ChatView move carries the page and active conversation bindings along with the header.
-CHAT_HOST = HEADER + " function ActiveChatView() { const page = <Header />; return page; }"
+# A ChatView move carries the page and active conversation bindings along with the header, and every other name the
+# registry binds on ChatView (the composer's since #33911), so these tests stay about the header.
+CHAT_HOST = HEADER + " function ActiveChatView() { const page = <Header />; return page; }" + "".join(
+    f" {name};" for name in sorted({name for group in slots.local().roles.get(HEADER_PATH, {}).values() for name in group}))
 
 
 class MigrationTests(CommandCase):
