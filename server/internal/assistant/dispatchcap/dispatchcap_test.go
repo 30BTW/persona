@@ -1,6 +1,21 @@
 package dispatchcap
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+func TestWorkspaceReceipt(t *testing.T) {
+	r := &assistantwire.ResolvedLaunchWire{Capability: "workspace", LegacyMode: "acceptEdits"}
+	if got := EchoTask(r, ""); got != Echo("workspace", "acceptEdits") {
+		t.Fatal(got)
+	}
+	if got := EchoTask(r, "plan"); got != Echo("workspace", "plan") {
+		t.Fatal(got)
+	}
+}
 
 func TestEcho(t *testing.T) {
 	cases := []struct {
@@ -76,5 +91,33 @@ func TestEchoLaunchPermission(t *testing.T) {
 				t.Fatalf("EchoLaunchPermission = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestWorkspaceSettlement(t *testing.T) {
+	r := assistantwire.ResolvedLaunchWire{Capability: "workspace", Runtime: "claude", LegacyMode: "acceptEdits"}
+	for _, source := range []string{"explicit", "preset", "space_default"} {
+		r.Sources.Capability = source
+		request, want := "", ""
+		if source == "explicit" {
+			request, want = "workspace", "acceptEdits"
+		}
+		if got := TaskWorkspaceMode(request, r, nil, false); got != want {
+			t.Errorf("%s: %q", source, got)
+		}
+		if got := TaskWorkspaceMode(request, r, nil, true); got != "" {
+			t.Errorf("overrode read-only with %s", got)
+		}
+	}
+}
+
+func TestOnlyNativePermissionClaims(t *testing.T) {
+	for _, ix := range []proto.Interaction{
+		{Kind: proto.IxPlan}, {Kind: proto.IxPermission, Agent: "codex"}, {Kind: proto.IxPermission, OutwardWrite: true}, {Kind: proto.IxPermission, GatedCommand: &proto.GatedCommandSummary{}}, {Kind: proto.IxPermission, MCPServerName: "external"},
+	} {
+		ix.ToolName, ix.LoopPathsVerified, ix.WorkspaceWriteVerified = "Bash", true, true
+		if loop, write := NativeClaims(ix); loop || write {
+			t.Fatalf("trusted external claim: %+v", ix)
+		}
 	}
 }

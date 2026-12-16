@@ -39,9 +39,7 @@ import (
 //
 // "Agents' cards to me" sends step 3 to the owner. Supervised to-dos try their own ladder first (routeAsk).
 
-// capabilityDecide is step 1 for a permission or plan card ix: the level of the session that raised it settles it when
-// the hub resolved one (sessionLevel). It returns the answer and true when the level settled the card, so no card is
-// made; false leaves the card to its route.
+// capabilityDecide settles permission and plan requests before routing any unresolved cards.
 func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool, error) {
 	if ix.Kind != proto.IxPermission && ix.Kind != proto.IxPlan {
 		return proto.Resolution{}, false, nil
@@ -58,16 +56,18 @@ func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (p
 	if persona && tool == "report_to_supervisor" && !s.reportHasSupervisor(ctx, ix) {
 		return proto.Resolution{}, false, nil
 	}
+	sess, ok := s.nodeSession(s.canonical(ix.MachineID), ix.SessionID)
+	loop, write := dispatchcap.NativeClaims(ix)
+	bound := ok && !persona && sess.Cwd != "" && sess.Cwd == ix.Cwd
 	safe := false
 	if ix.Kind == proto.IxPermission && !persona && tool == "Bash" {
-		// A command from the inbox, or one with no text, is not the level's to settle: whoever answers the card
-		// sees where it came from and what it is.
 		if s.isInboxOrigin(ctx, ix.MachineID, ix.SessionID, false) || bashCommand(ix.ToolInput) == "" {
 			return proto.Resolution{}, false, nil
 		}
-		safe = readonlycmd.Safe(ix.ToolInput, ix.Cwd)
+		safe = !ix.OutwardWrite && ix.GatedCommand == nil && readonlycmd.SafeCard(ix.ToolInput, ix.Cwd, bound && loop)
 	}
-	rule := capabilityadapt.Rule(level, ix.Kind, tool, persona, safe)
+	verified := bound && write && sess.PermissionMode != proto.ModePlan && !s.isInboxOrigin(ctx, ix.MachineID, ix.SessionID, false) && readonlycmd.WorkspaceShape(tool, ix.ToolInput, ix.Cwd)
+	rule := capabilityadapt.VerifiedRule(level, ix.Kind, tool, persona, safe, verified)
 	var r proto.Resolution
 	switch {
 	case rule.Verdict == "allow":

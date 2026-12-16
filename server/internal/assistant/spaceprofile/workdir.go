@@ -86,7 +86,7 @@ func (x WorkdirVerdict) known(where string) {
 // JudgeAgentWorkdir decides whether cwd may host an agent under layout.
 //
 // Rules (unified across a2a_send, agent_start, task_plan, and continuation):
-//   - An assistant home directory (<state>/assistant, <state>/assistant-m-<hex>) is always refused.
+//   - Assistant home directories and all their descendants are refused.
 //   - A space directory itself (<state>/health, <state>/tracks/<slug>, or a registered profile's DirName) is always
 //     refused because it hosts assistant conversations.
 //   - Subdirectories inside a space are permitted if and only if they fall under that space's configured WorkdirRoot
@@ -180,7 +180,7 @@ func isSameOrDescendant(candidate, root string) bool {
 
 func isStateDirName(name string, stateDirs []StateDirName) bool {
 	for _, d := range stateDirs {
-		if d.stateDirName == name {
+		if strings.EqualFold(d.stateDirName, name) {
 			return true
 		}
 	}
@@ -188,7 +188,7 @@ func isStateDirName(name string, stateDirs []StateDirName) bool {
 }
 
 func isStateRoot(dir, dataClean string, stateDirs []StateDirName) bool {
-	if dataClean != "" && dir == dataClean {
+	if dataClean != "" && strings.EqualFold(dir, dataClean) {
 		return true
 	}
 	return isStateDirName(pathBase(dir), stateDirs)
@@ -212,7 +212,17 @@ func matchUnderStateDir(clean string, stateDirs []StateDirName, rel string) (str
 }
 
 func isAssistantRootDir(clean, dataClean string, stateDirs []StateDirName) bool {
-	return isManagerDirName(pathBase(clean), assistantBase) && isStateRoot(pathDir(clean), dataClean, stateDirs)
+	for dir := clean; ; dir = pathDir(dir) {
+		parent := pathDir(dir)
+		if parent == dir {
+			return false
+		}
+		// Reserve the entire manager prefix, including future suffix formats.
+		name := strings.ToLower(pathBase(dir))
+		if (name == assistantBase || strings.HasPrefix(name, assistantBase+"-m-")) && isStateRoot(parent, dataClean, stateDirs) {
+			return true
+		}
+	}
 }
 
 func findDefaultSpaceDir(clean, dataClean string, stateDirs []StateDirName) (spaceDir, slug string, ok bool) {

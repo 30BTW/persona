@@ -64,12 +64,21 @@ func ResolvedLevel(capabilityRaw, legacyMode string) Record {
 // command safe; it is read for Bash only. A level that does not parse decides nothing: the card is deferred to its
 // route.
 func Rule(level, kind, tool string, persona, safeCommand bool) Record {
+	return VerifiedRule(level, kind, tool, persona, safeCommand, false)
+}
+
+// VerifiedRule also considers a native write verified by the executing node.
+func VerifiedRule(level, kind, tool string, persona, safeCommand, verified bool) Record {
 	l, f := outcome.Unpack(capability.ParseLevel(level))
 	if f != nil {
 		return Record{Verdict: verdictDefer}
 	}
 	var w verdictRecord
-	capability.Decide(l, interaction(kind, tool, persona, safeCommand)).Accept(&w)
+	ix := interaction(kind, tool, persona, safeCommand)
+	if verified && ix == capability.InteractionWrite() {
+		ix = capability.InteractionWorkspaceWrite()
+	}
+	capability.Decide(l, ix).Accept(&w)
 	w.record.Level = level
 	return w.record
 }

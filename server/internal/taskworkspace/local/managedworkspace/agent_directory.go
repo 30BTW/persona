@@ -72,10 +72,16 @@ func protectedSpaceDirectory(path string, states ...string) bool {
 			return false
 		}
 		base := strings.ToLower(filepath.Base(dir))
+		if identity.IsMainAssistantDir(dir) {
+			return true
+		}
 		space := identity.SpaceOf(dir) != ""
 		for _, state := range states {
 			if state == "" {
 				continue
+			}
+			if (base == "assistant" || strings.HasPrefix(base, "assistant-m-")) && (strings.EqualFold(parent, state) || SamePath(parent, state)) {
+				return true
 			}
 			if identity.IsManagerDirName(base, identity.SpaceHealth) && SamePath(parent, state) ||
 				identity.ValidTrackSlug(base) && identity.IsManagerDirName(filepath.Base(parent), "tracks") && SamePath(filepath.Dir(parent), state) {
@@ -87,5 +93,25 @@ func protectedSpaceDirectory(path string, states ...string) bool {
 		}
 		child = filepath.Base(dir)
 		dir = parent
+	}
+}
+
+// ProtectedAlias also covers an assistant directory that is itself a
+// symbolic link and a worker entering through the physical target.
+func ProtectedAlias(cwd, expected, name string) bool {
+	if name != "assistant" && !strings.HasPrefix(name, "assistant-m-") {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(expected)
+	if err != nil {
+		return false
+	}
+	for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
+		if strings.EqualFold(dir, root) || SamePath(dir, root) {
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
 	}
 }

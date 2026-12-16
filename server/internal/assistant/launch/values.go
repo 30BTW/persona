@@ -797,6 +797,9 @@ func LegacyPermissionPlan() LegacyPermission { return LegacyPermission{legacyPer
 // LegacyPermissionDefault maps workspace to "default".
 func LegacyPermissionDefault() LegacyPermission { return LegacyPermission{legacyPermission: 2} }
 
+// LegacyPermissionAcceptEdits maps a configured Claude workspace grant.
+func LegacyPermissionAcceptEdits() LegacyPermission { return LegacyPermission{legacyPermission: 4} }
+
 // LegacyPermissionBypass maps full to "bypassPermissions".
 func LegacyPermissionBypass() LegacyPermission { return LegacyPermission{legacyPermission: 3} }
 
@@ -804,6 +807,7 @@ func LegacyPermissionBypass() LegacyPermission { return LegacyPermission{legacyP
 type LegacyPermissionVisitor interface {
 	VisitLegacyPlan()
 	VisitLegacyDefault()
+	VisitLegacyAcceptEdits()
 	VisitLegacyBypass()
 }
 
@@ -816,18 +820,23 @@ func (m LegacyPermission) Accept(v LegacyPermissionVisitor) {
 		v.VisitLegacyDefault()
 	case 3:
 		v.VisitLegacyBypass()
+	case 4:
+		v.VisitLegacyAcceptEdits()
 	default:
 		defect.Raise("launch.LegacyPermission.Accept", "the zero LegacyPermission")
 	}
 }
 
-func legacyModeOf(level Capability) LegacyPermission {
+func legacyModeOf(level Capability, runtime RuntimeName, source Source) LegacyPermission {
 	switch level {
 	case CapabilityReadonly():
 		return LegacyPermissionPlan()
 	case CapabilityFull():
 		return LegacyPermissionBypass()
 	default:
+		if source != SourceLauncherDefault() && runtime.runtimeName == "claude" {
+			return LegacyPermissionAcceptEdits()
+		}
 		return LegacyPermissionDefault()
 	}
 }

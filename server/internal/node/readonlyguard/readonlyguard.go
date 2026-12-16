@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/readonlycmd"
+	"github.com/nwverse/persona/server/internal/shellread"
 )
 
 // ToolMatcher registers the built-ins that a readonly dispatch must not execute, plus PowerShell.
@@ -60,4 +61,29 @@ func GateUsageAllowed(valid, local bool, launch, fallback string, hasWrapper fun
 		launch = fallback
 	}
 	return launch != "" && hasWrapper(launch)
+}
+
+// WorkspaceWrite requires a positive writable mode at the hook, even if
+// the manager's last session snapshot has not yet entered plan mode.
+func WorkspaceWrite(mode, tool string, raw json.RawMessage, cwd string) bool {
+	switch mode {
+	case proto.ModeDefault, "acceptEdits", "auto":
+		return readonlycmd.WorkspaceTool(tool, raw, cwd)
+	}
+	return false
+}
+
+// LoopPaths proves loop operands at the execution site. Other shell commands
+// keep their existing card policy.
+func LoopPaths(tool string, raw json.RawMessage, cwd string) bool {
+	if tool != "Bash" {
+		return false
+	}
+	var input struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(raw, &input) != nil || !shellread.IsFixedLoop(input.Command) {
+		return false
+	}
+	return readonlycmd.Safe(raw, cwd)
 }
