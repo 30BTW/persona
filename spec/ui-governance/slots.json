@@ -227,6 +227,46 @@
     },
     {
       "client": "web",
+      "surface": "composer",
+      "adapter": "react",
+      "binding": {
+        "web/src/views/chat/ChatView.tsx": {"containers": ["ActiveChatView"]},
+        "web/src/views/chat/composer-layout/host.tsx": {"containers": ["StandaloneLayout"]},
+        "web/src/views/chat/composer-layout/resolve.ts": {"builders": ["resolveComposerLayout", "planComposerBuckets"]},
+        "web/src/views/chat/composer-saved-prompt-placements.ts": {"builders": ["projectPinnedComposerSavedPrompts"]},
+        "web/src/views/chat/Composer.tsx": {"containers": ["ComposerBody"]},
+        "web/src/views/chat/ComposerPanel.tsx": {"containers": ["ComposerPanelView"], "builders": ["panelActions"]},
+        "web/src/views/chat/ComposerPinnedTool.tsx": {"containers": ["ComposerPinnedTool"]},
+        "web/src/views/chat/CollapsibleComposer.tsx": {"containers": ["CollapsibleComposer"]},
+        "web/src/views/chat/AgentStatusLine.tsx": {"containers": ["LegacyAgentStatusLine"]},
+        "web/src/views/chat/RefinedAgentStatusLine.tsx": {"containers": ["RefinedAgentStatusLine"]},
+        "web/src/views/chat/RunningStatusBar.tsx": {"containers": ["RunningStatusBar", "RunningStatusView"]},
+        "web/src/views/chat/QueueStrip.tsx": {"containers": ["QueueStrip"]},
+        "web/src/views/chat/QueuePanel.tsx": {"containers": ["QueuePanelBody", "QueueRow"]},
+        "web/src/views/chat/StoppedAgentLine.tsx": {"containers": ["StoppedAgentLine"]}
+      }
+    },
+    {
+      "client": "web",
+      "surface": "composer-essential",
+      "adapter": "react",
+      "binding": {
+        "web/src/views/chat/ChatView.tsx": {
+          "builders": ["canStopForeground", "canStopBackgroundRound", "canStopWithEscape", "composerDisabled", "stoppedLine", "readOnlyContinue"],
+          "bindings": ["Composer", "StopButton", "RunningStatusBar", "running", "pendingCards", "AssistantActionBar", "CommandWaitingNotice", "TaskDecision", "StoppedAgentLine", "ReadOnlyAgentLine", "ContextRestartNotice", "ItemsLoadErrorHint"]
+        },
+        "web/src/views/chat/Composer.tsx": {"builders": ["canSend", "showStop", "roundAction"], "bindings": ["submit", "StopButton", "onStop"]},
+        "web/src/views/chat/CollapsibleComposer.tsx": {"bindings": ["collapsedAction"]},
+        "web/src/views/chat/RunningStatusBar.tsx": {"bindings": ["RunningStatusView", "onStop"]},
+        "web/src/views/chat/MessageStream.tsx": {"bindings": ["PendingCards"]},
+        "web/src/views/chat/Interactions.tsx": {"bindings": ["PermissionCardFrame", "QuestionCard", "PlanCard"]},
+        "web/src/views/chat/StoppedAgentLine.tsx": {"bindings": ["onTerminal", "resumeInTerminal"]},
+        "web/src/views/chat/ReadOnlyAgentLine.tsx": {"builders": ["canResume"], "bindings": ["startNew", "resumeAgent"]},
+        "web/src/views/chat/ContextRestartNotice.tsx": {"bindings": ["start"]}
+      }
+    },
+    {
+      "client": "web",
       "surface": "message-actions",
       "adapter": "react",
       "binding": {

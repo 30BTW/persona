@@ -5,6 +5,12 @@ import { webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-pl
 import type { WebUIPlacementRegion, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import type { UIPlacementBucket } from "../../lib/ui-placements-wire";
 
+export const EXPAND_COMPOSER_EVENT = "persona:expand-composer";
+
+export interface ExpandComposerEventDetail {
+  targetContainer?: Element | null;
+}
+
 type Host<Role extends string, Region extends WebUIPlacementRegionID> = {
   [R in Region]: { readonly role: Role; readonly region: R };
 }[Region];
@@ -16,7 +22,7 @@ export type ShellHost =
   | Host<"message-stream", "core/message.process-blocks" | "core/conversation.interactive-cards">
   | Host<"message-action", "core/message.footer" | "core/message.more" | "core/message.selection-toolbar">
   | Host<"display-mode", "core/message.process-blocks" | "core/message.footer">
-  | Host<"composer", "core/composer.actions" | "core/composer.trailing-actions" | "core/composer.input-and-delivery">
+  | Host<"composer", "core/composer.actions" | "core/composer.attachments-menu" | "core/composer.trailing-actions" | "core/composer.input-and-delivery">
   | Host<"status-bar", "core/composer.status-bar" | "core/conversation.activity-status">
   | Host<"root-overlay", "core/shell.side-panel" | "core/shell.split-stage" | "core/shell.assistant-tray"
     | "core/shell.usage-popover" | "core/shell.search-and-command-palette">;
@@ -40,8 +46,12 @@ type ReadonlyPlacement<T> = T extends string ? T : { readonly [K in keyof T]: Re
 export type ShellProjection = ReadonlyPlacement<UIPlacementBucket>;
 
 /** Read the current Web scope without adopting entries or changing the host's fallback for missing data. */
+export function shellPlacements(placements: PublicPlacements | undefined, formFactor: UIPlacementFormFactor): readonly ShellProjection[] {
+  return effectiveUIPlacements(placements, webUIPlacementScope(formFactor));
+}
+
 export function shellProjection(
   placements: PublicPlacements | undefined, formFactor: UIPlacementFormFactor, region: ShellRegion,
 ): ShellProjection | undefined {
-  return effectiveUIPlacements(placements, webUIPlacementScope(formFactor)).find((bucket) => bucket.region_id === region);
+  return shellPlacements(placements, formFactor).find((bucket) => bucket.region_id === region);
 }

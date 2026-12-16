@@ -95,6 +95,8 @@ class Catalog:
         self.message_hosts = {}
         self.action_hosts = {}
         self.display_hosts = {}
+        self.composer_hosts = {}
+        self.essential_controls = {}
         self.placements = {}
         self.locations = {}
         data = json.loads(text, object_pairs_hook=unique)
@@ -135,6 +137,10 @@ class Catalog:
                             self.message_hosts.setdefault(path, []).append(name)
                         if client == "web" and surface == "message-display-mode":
                             self.display_hosts.setdefault(path, {})[name] = role
+                        if client == "web" and surface == "composer":
+                            self.composer_hosts.setdefault(path, []).append(name)
+                        if client == "web" and surface == "composer-essential":
+                            self.essential_controls.setdefault(path, {})[name] = role
                         if client == "web" and surface == "message-actions":
                             self.action_hosts.setdefault(path, []).append(name)
         if self.roles.keys() & set(self.placements.values()):

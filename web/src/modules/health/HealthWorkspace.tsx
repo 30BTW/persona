@@ -17,7 +17,7 @@ import { useEscapeClose, useModalFocus } from "../../ui/overlay";
 import { conversationTitle, newestFirst } from "../../views/assistant/conversations";
 import { ChatHeaderContribution } from "../../views/chat/ChatHeaderActions";
 import { ChatView } from "../../views/chat/ChatView";
-import { EXPAND_COMPOSER_EVENT, type ExpandComposerEventDetail } from "../../views/chat/CollapsibleComposer";
+import { EXPAND_COMPOSER_EVENT, type ExpandComposerEventDetail } from "../../core/ui-contracts";
 import { Composer, type Outgoing } from "../../views/chat/Composer";
 import { AssistantModelPill } from "../../views/chat/ModelPill";
 import { useHealthDashboardLab } from "../../lib/labs-health-dashboard";

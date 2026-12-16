@@ -9,6 +9,11 @@ const jsx = node => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
 const opening = node => node.openingElement ?? node;
 const independent = name => /(?:Dialog|Modal|Form)$|^(form|dialog)$/.test(name);
 const controls = new Set(["Button", "IconButton", "button", "MenuItem", "DropdownMenu.Item", "DropdownMenuItem"]);
+const composerProjections = new Set([
+  "resolveComposerLayout", "shellPlacements", "orderPlacementGroup", "fixedChatKeys",
+  "projectPinnedComposerSavedPrompts", "projectUIPlacements", "useStatusControls", "wants",
+  "projectConversationChrome", "panelActions", "composerPlacements.trailingActions.has", "toolbar.map",
+]);
 const branch = node => ts.isBinaryExpression(node) &&
   [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(node.operatorToken.kind);
 
@@ -299,6 +304,8 @@ function discover(source, imports, line, offers, config) {
   const messages = config.messageHosts?.[source.fileName];
   const actions = config.actionHosts?.[source.fileName];
   const displays = config.displayHosts?.[source.fileName];
+  const composer = config.composerHosts?.[source.fileName];
+  const essential = config.essentialControls?.[source.fileName];
   const entries = [], filters = [];
   const claimedPlacements = new Set();
   const lists = /(?:actions?|tools?|buttons?|filters?|options?|tabs?|shortcuts?|menus?|menuItems|commands?|categories|badges?|features?|toolbar|overflow)$/i;
@@ -400,7 +407,24 @@ function discover(source, imports, line, offers, config) {
       filters.push(host + ":" + compact(node));
     }
   }
+  // Optional entries can acquire stricter gates. Required controls must keep their reachability
+  // and handlers, including atomic actions that don't count as additions in the ordinary comparison.
+  function protect(node, name, fields) {
+    if (essential[name] !== "bindings") return;
+    const inputs = ["onClick", "onStop", "onSend", "onRetry", "disabled", "busy", "canApprove", "canReview"];
+    const guards = inputs.filter(key => fields[key]).map(key => key + "=" + compact(fields[key]));
+    for (let p = node; p && !functionNode(p); p = p.parent) {
+      if (jsx(p) && props(p).hidden) guards.push("hidden=" + compact(props(p).hidden));
+    }
+    filters.push(name + ":essential " + visibility(node) + " " + guards.join(","));
+  }
   function visit(node) {
+    if (composer && ts.isVariableDeclaration(node) && ref(node.name) === "toolbar" && ref(node.initializer) === "composerPlacements.inComposer")
+      filters.push("toolbar:composerPlacements.inComposer");
+    if (essential && ts.isVariableDeclaration(node) && node.initializer && essential[ref(node.name)] === "builders")
+      filters.push(ref(node.name) + ":essential " + compact(node.initializer));
+    if (essential && ts.isIdentifier(node) && (ts.isJsxExpression(node.parent) || branch(node.parent)))
+      protect(node, node.text, {});
     if (displays && (ts.isCallExpression(node) || ts.isVariableDeclaration(node) || ts.isReturnStatement(node))) displayMode(node);
     if (actions && (ts.isCallExpression(node) || jsx(node) ||
         ts.isPropertyAccessExpression(node) && ref(node) === "batch.select" ||
@@ -410,11 +434,16 @@ function discover(source, imports, line, offers, config) {
       const local = ref(opening(node).tagName), fields = props(node);
       const imported = imports[local]?.[1];
       const name = imported && imported !== "default" ? imported : local;
+      if (essential) {
+        protect(node, name, fields);
+        protect(node, ref(fields.onClick), fields);
+      }
+      const composerTool = composer && (/Tool$/.test(name) || fields["data-ui-placement"] || fields.placementId);
       const input = name === "input" && /^(checkbox|radio|button|submit)$/.test(ref(fields.type));
       // A bare status or a claimed placement in message content is a feature even without a click handler.
       const messageMark = messages && (fields["data-badge"] || fields["data-ui-placement"] || fields.placementId ||
         ref(fields.role) === "status");
-      const control = messageMark || controls.has(name) || component.test(name) || input || name === "a" || name === "option" ||
+      const control = composerTool || messageMark || controls.has(name) || component.test(name) || input || name === "a" || name === "option" ||
         fields.onClick || fields.onPress || fields.onSelect || /^(button|switch|link|menuitem)$/.test(ref(fields.role));
       const banner = banners && !control && !/^(React\.)?(Suspense|Fragment)$/.test(name) &&
         (/^[A-Z]/.test(local) || /^(aside|output)$/.test(name) || /^(alert|status|banner)$/.test(ref(fields.role)) ||
@@ -476,6 +505,14 @@ function discover(source, imports, line, offers, config) {
       const name = ref(node.expression), arg = ref(node.arguments[0]);
       if (/\.contextMenus\.create$/.test(name) && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0]))
         add(node, "context menu", props(node.arguments[0]));
+      if (essential?.[name] === "bindings") {
+        const control = ts.findAncestor(node, jsx);
+        if (control) protect(control, name, props(control));
+      }
+      if (composer && composerProjections.has(name)) {
+        const owner = ts.findAncestor(node, p => functionNode(p) && composer.includes(ref(p.name)));
+        if (owner) filters.push(ref(owner.name) + ":" + (name === "toolbar.map" ? name : compact(node)));
+      }
       const popup = source.fileName === "browser-extension/popup.js";
       if (name.endsWith(".addEventListener") && (arg === "click" || popup && arg === "change")) {
         const owner = popup ? ref(node.expression.expression) : "";

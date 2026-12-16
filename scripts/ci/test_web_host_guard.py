@@ -99,6 +99,34 @@ class WebHostTests(unittest.TestCase):
         new, kept = guard.page_entries(after, self.parse, owners, catalog)
         return guard.violations(old, new) or filters - kept
 
+    def test_composer_requires_the_live_projection_and_preserves_control_paths(self):
+        for file, old, new in (
+            ("composer-layout/resolve.ts", "shellPlacements(snapshot, factor)", "[]"),
+            ("Composer.tsx", "composerPlacements.trailingActions.has(offeredAction.placementId)", "true"),
+            ("Composer.tsx", "const toolbar = composerPlacements.inComposer", "const toolbar = allTools"),
+            ("Composer.tsx", "const showStop = working", "const showStop = optional && working"),
+            ("Composer.tsx", "disabled={!canSend}", "disabled={!canSend || hidden}"),
+            ("Composer.tsx", "onClick={() => void submit()}", "onClick={() => {}}"),
+            ("Composer.tsx", "showStop && <StopButton", "optional && showStop && <StopButton"),
+            ("ChatView.tsx", "!chromePlacements.showRunningStatusBar || Boolean(wait)", "Boolean(wait)"),
+            ("ChatView.tsx", "{running && <div", "{showTools && running && <div"),
+            ("ChatView.tsx", "onSend={send}", "onSend={hidden ? undefined : send}"),
+            ("ChatView.tsx", "!showDecision && pendingCards", "showTools && !showDecision && pendingCards"),
+            ("ChatView.tsx", "stoppedLine && !stoppedTakeover", "showTools && stoppedLine && !stoppedTakeover"),
+            ("ChatView.tsx", "chromePlacements.showQueueStrip && session", "session"),
+            ("AgentStatusLine.tsx", "wants(COMPOSER_STATUS_WORKSPACE)", "true"),
+            ("RefinedAgentStatusLine.tsx", "wants(COMPOSER_STATUS_SOURCE)", "true"),
+            ("RunningStatusBar.tsx", "working && onStop && (", "working && showTools && onStop && ("),
+            ("StoppedAgentLine.tsx", "onClick={onTerminal}", "hidden={hidden} onClick={onTerminal}"),
+            ("ReadOnlyAgentLine.tsx", "canResume && <Button", "optional && canResume && <Button"),
+            ("ContextRestartNotice.tsx", "disabled={starting}", "disabled={hidden || starting}"),
+        ):
+            with self.subTest(file=file, old=old):
+                path = CHAT + file
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
+
     def test_display_projection_cannot_be_replaced_with_an_unconditional_mode(self):
         for path, old, new in (
             (CHAT + "message-display-mode.ts", "chrome.showLeaderTimeline", "true"),
@@ -244,7 +272,12 @@ class WebHostTests(unittest.TestCase):
                 # Message renderers can compose content without owning an action. Require a real JSX mount.
                 mounts = {e["owner"] for e in self.parse(path, source)["entries"] if e["kind"] == "mount"}
                 for name in set.union(*roles.values()):
-                    if name in catalog.message_hosts.get(path, ()):
+                    if name in catalog.essential_controls.get(path, {}):
+                        self.assertTrue(any(value.startswith(name + ":essential ") for _, value in filters), name)
+                    elif name in catalog.composer_hosts.get(path, ()) and len(catalog.locations[path, name]) == 1:
+                        self.assertTrue(catalog.location(path, name) in surfaces or name in mounts or
+                                        any(value.startswith(name + ":") for _, value in filters), name)
+                    elif name in catalog.message_hosts.get(path, ()):
                         self.assertIn(name, mounts)
                     elif path in (CHAT + "message-action-model.ts", CHAT + "message-display-mode.ts", "web/src/lib/turns.ts"):
                         # A projection can own an authorization check without rendering a control.

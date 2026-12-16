@@ -868,16 +868,8 @@ function ComposerBody({
   const savedPromptCatalog = useSavedPromptRowSnapshot(focused || draft.startsWith("/") || pinnedPromptEntries.length > 0);
   const savedPrompts = savedPromptCatalog.rows;
   const pinnedSavedPrompts = useMemo(
-    () => (editingPrompt || !pinnedPromptEntries.length
-      ? []
-      : resolvePinnedComposerSavedPrompts({
-          placements: privatePlacements,
-          formFactor: placementFormFactor,
-          activeManager,
-          generation: privateGeneration,
-          catalog: savedPromptCatalog,
-        })),
-    [editingPrompt, pinnedPromptEntries.length, privatePlacements, placementFormFactor, activeManager, privateGeneration, savedPromptCatalog],
+    () => resolvePinnedComposerSavedPrompts(pinnedPromptEntries, savedPromptCatalog, activeManager, privateGeneration),
+    [pinnedPromptEntries, activeManager, privateGeneration, savedPromptCatalog],
   );
   const allCommands = useMemo(() => [...commands, ...savedPrompts, ...promptCommands(quickPrompts)], [commands, savedPrompts, quickPrompts]);
   const query = dismissed || hasInline || recall ? null : parseSlash(draft);
@@ -1157,29 +1149,11 @@ function ComposerBody({
   // (not working, not on a card); a tap fills it
   // in, "Send now" sends it as it is (the node drops it once the agent works again)
   const pill = suggestion && suggestion !== sentPill && !blocked && !draft && !pastedBlocks.length && !atts.length && !preparingImages && !contexts.length && !quote && !working && !needsYou && !suggestionHidden && !disabled ? suggestion : null;
-  const fillSuggestion = (text: string) => {
-    awaitingSync.current = null;
-    setDraft([text]);
-    setDismissed(true);
-    setCaret(text.length);
-    requestAnimationFrame(() => {
-      const el = input.current;
-      if (!el || !mounted.current || keyNow.current !== draftKey) return;
-      el.focus({ preventScroll: true });
-      el.setSelectionRange(text.length, text.length);
-    });
-  };
-  // Pinned saved prompts (`saved-prompt/fill_draft/<id>`): verify active assistant generation and target box, fill draft only.
-  const fillSavedPromptDraft = (item: PinnedSavedPromptAction) => {
-    if (editingPrompt || disabled || loadingDraft || dictating) return;
-    if (!mounted.current || keyNow.current !== draftKey || !canWriteDraft()) return;
-    if (!input.current) return;
-    if (item.manager !== shownManager() || item.generation !== privatePlacementsGeneration()) return;
-    const next = readInlineDraft(item.text);
+  const fillDraft = (next: InlineDocument, closeMenu = false) => {
     awaitingSync.current = null;
     setDraft(next);
     setDismissed(true);
-    setPlusOpen(false);
+    if (closeMenu) setPlusOpen(false);
     const end = editorText(next).length;
     setCaret(end);
     requestAnimationFrame(() => {
@@ -1188,6 +1162,14 @@ function ComposerBody({
       target.focus({ preventScroll: true });
       target.setSelectionRange(end, end);
     });
+  };
+  // Pinned saved prompts (`saved-prompt/fill_draft/<id>`): verify active assistant generation and target box, fill draft only.
+  const fillSavedPromptDraft = (item: PinnedSavedPromptAction) => {
+    if (editingPrompt || disabled || loadingDraft || dictating) return;
+    if (!mounted.current || keyNow.current !== draftKey || !canWriteDraft()) return;
+    if (!input.current) return;
+    if (item.manager !== shownManager() || item.generation !== privatePlacementsGeneration()) return;
+    fillDraft(readInlineDraft(item.text), true);
   };
   const typed = Boolean(draft.trim() || pastedBlocks.length || hasAttachments || contexts.length || quote);
   const showStop = working && onStop && (typed ? !blocked : !editor);
@@ -1493,7 +1475,7 @@ function ComposerBody({
         </Suspense>
       )}
 
-      {pill && <Suspense fallback={null}><ComposerOverlay text={pill} onFill={() => fillSuggestion(pill)} onSend={suggestionRisky ? undefined : () => { setSentPill(pill); void submit([pill]); }} /></Suspense>}
+      {pill && <Suspense fallback={null}><ComposerOverlay text={pill} onFill={() => fillDraft([pill])} onSend={suggestionRisky ? undefined : () => { setSentPill(pill); void submit([pill]); }} /></Suspense>}
 
       {top}
       <div
@@ -1718,7 +1700,7 @@ function ComposerBody({
             }
             if (e.key === "Tab" && pill) {
               e.preventDefault();
-              fillSuggestion(pill);
+              fillDraft([pill]);
               return;
             }
             // Alt+Enter, which sends on a desktop, never sends the half-typed "/com" or "@file" an open menu is completing:

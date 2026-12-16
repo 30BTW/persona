@@ -963,6 +963,41 @@ class CoreUIGovernanceTests(CommandCase):
         self.write(web.LOCK, (ROOT / web.LOCK).read_text(encoding="utf-8"))
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_composer_hosts_reject_unplaced_tools_and_lost_essential_paths(self):
+        chat = "web/src/views/chat/"
+        edits = {
+            "Composer.tsx": ("disabled={!canSend}", "disabled={hidden || !canSend}"),
+            "ComposerPinnedTool.tsx": ("<Icon name={icon}", "<ExtraTool /><Icon name={icon}"),
+            "AgentStatusLine.tsx": ("{placeContent}", "{placeContent}<button onClick={extra} />"),
+            "RefinedAgentStatusLine.tsx": ("wants(COMPOSER_STATUS_WORKSPACE)", "true"),
+            "RunningStatusBar.tsx": ("working && onStop && (", "optional && working && onStop && ("),
+            "StoppedAgentLine.tsx": ("busy={resume.phase", "hidden={hideTools} busy={resume.phase"),
+            "MessageStream.tsx": ("<PendingCards {...props} />", "{optional && <PendingCards {...props} />}"),
+        }
+
+        def seed():
+            self.seed_header()
+            for file in edits:
+                self.write(chat + file, (ROOT / (chat + file)).read_text(encoding="utf-8"))
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.edit(chat + "ComposerPinnedTool.tsx", "title={label}", 'title="Attach"')
+        self.edit(chat + "AgentStatusLine.tsx", "gap-1 whitespace-nowrap", "gap-2 whitespace-nowrap")
+        self.edit(chat + "RunningStatusBar.tsx", "<span>{stopLabel}</span>", "<strong>{stopLabel}</strong>")
+        self.edit(chat + "StoppedAgentLine.tsx", 'icon="terminal"', 'title="Open" icon="terminal"')
+        self.commit("Keep projected tools and change only copy and styling")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+        for file, (old, new) in edits.items():
+            self.edit(chat + file, old, new)
+        self.commit("Add bare tools and gate essential controls on optional visibility")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        for file in edits:
+            self.assertIn(chat + file + ":", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_message_display_mode_requires_projected_switches_and_history(self):
         chat = "web/src/views/chat/"
         model, bar, reader = (chat + name for name in (
@@ -1780,12 +1815,41 @@ class CoreUIGovernanceTests(CommandCase):
             self.assertEqual(result[0], 1, result)
             self.assertIn(path, result[2])
 
-    def project(self, scopes, entry, visibility):
+    def project(self, scopes, entry, visibility, region="core/conversation.header"):
         rows = (ROOT / registry.PROJECTIONS).read_text(encoding="utf-8").splitlines()
         for index, row in enumerate(rows):
-            if row.split()[0] in scopes and " core/conversation.header " in row:
+            if row.split()[0] in scopes and f" {region} " in row:
                 rows[index] += f" {entry}={visibility}"
         self.write(registry.PROJECTIONS, "\n".join(rows) + "\n")
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_hidden_composer_registration_cannot_downgrade_protected_surfaces(self):
+        self.on_main(lambda: (self.seed_parity(), self.seed_header()))
+        self.git("merge", "-q", "main")
+        entry = "core/composer.example"
+        self.edit(placement.parity.CATALOG + "recommendation_chat.go", 'web("core/composer.follow-up-mode", hidden),',
+                  f'web("core/composer.follow-up-mode", hidden), web("{entry}", hidden),')
+        self.edit(web.parity.WEB, '"core/composer.follow-up-mode")', f'"core/composer.follow-up-mode", "{entry}")')
+        self.edit("web/src/views/chat/composer-actions-placements.ts", '"core/composer.follow-up-mode": "hidden",',
+                  f'"core/composer.follow-up-mode": "hidden", "{entry}": "hidden",')
+        behavior = web.parity.BEHAVIOR
+        plan = json.loads((self.repo / behavior).read_text(encoding="utf-8"))
+        plan["web"]["hidden"].append(entry)
+        for case in plan["cases"]:
+            case["inComposer"].append(entry)
+        self.write(behavior, json.dumps(plan))
+        self.project(["web:compact", "web:regular"], entry, "hidden", "core/composer.actions")
+        self.commit("Offer a registered tool through the existing projection with a hidden default")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+        protected = ("core/composer.input-and-delivery", "core/conversation.activity-status", "core/conversation.interactive-cards")
+        for region in protected:
+            self.edit(web.parity.WEB, f'protectedSurface("{region}")', f'surface("{region}")')
+        self.commit("Try making delivery, activity and approval surfaces editable")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        for region in protected:
+            self.assertIn(region, error)
 
     def test_default_policy_uses_git_blobs_even_when_registries_agree_and_checkout_is_sparse(self):
         self.on_main(self.seed_parity)
