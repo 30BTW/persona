@@ -720,12 +720,21 @@ def snapshot(files, catalog, parse, discover):
     return entries
 
 
-def compare(base, head, catalog=None, discover=None):
+def compare(base, head, catalog=None, discover=None, *, moved=()):
     catalog = catalog or slots.local()
     # A binding-only change compares unchanged consumers with two different sets of defaults.
     parse = lru_cache(maxsize=None)(Source)
     if discover is None:
         discover = {p for p in base.keys() | head.keys() if slots.native_source(p) or discovery.loom_screen(p)}
+    for path in sorted(set(catalog.placements.values()).intersection(moved)):
+        # Hidden entries do not appear in the visible action count. Keep their local-to-wire bindings too.
+        language = path.rsplit('.', 1)[1]
+        try:
+            old, new = (Counter(placements(path, parse(files[path], language))) for files in (base, head))
+        except (IndexError, KeyError, ValueError, StopIteration) as error:
+            raise ValueError(f'{path}: cannot verify migrated header placements: {error}') from error
+        if not old or old != new:
+            return [f'{path}: migration changes header placement bindings']
     if base == head:
         # Validate the catalog anchors once even when the trees are identical.
         snapshot(base, catalog, parse, discover)
@@ -734,7 +743,8 @@ def compare(base, head, catalog=None, discover=None):
     before_entries = snapshot(base, catalog, parse, discover)
     added = after_entries - before_entries
     removed = before_entries - after_entries
-    failures = []
+    failures = [f'{path}: migration loses {kind} {name} {binding} in {scope}'
+                for path, scope, kind, name, binding in sorted(removed) if path in moved]
     for path in sorted((base.keys() & head.keys()) & (catalog.native_paths | discover)):
         if base[path] == head[path] or discovery.loom_screen(path):
             continue
@@ -771,7 +781,7 @@ def compare(base, head, catalog=None, discover=None):
     return failures
 
 
-def check(change, catalog, discover=()):
+def check(change, catalog, discover=(), *, moved=()):
     touched = catalog.native_paths.intersection(change.touched) | set(discover)
     if not touched:
         return []
@@ -784,6 +794,8 @@ def check(change, catalog, discover=()):
             paths.add(placement)
     before = change.repo.blobs(change.base, sorted(paths))
     after = {**before, **change.as_merged(sorted(touched))}
+    for path in touched.intersection(moved):
+        before[path], after[path] = moved[path]
 
     def decode(blobs):
         for path, data in blobs.items():
@@ -791,4 +803,4 @@ def check(change, catalog, discover=()):
                 raise ValueError(f'{path}: resolve the merge conflict before checking native hosts')
         return {path: data.decode('utf-8') for path, data in blobs.items() if data is not None}
 
-    return compare(decode(before), decode(after), catalog, set(discover))
+    return compare(decode(before), decode(after), catalog, set(discover), moved=moved)

@@ -85,6 +85,26 @@ class GuardTests(unittest.TestCase):
         path, = [path for path, text in catalog_sources(self.root).items() if before in text]
         self.replace(path, before, after)
 
+    def test_catalog_move_requires_live_bindings_against_the_merge_base(self):
+        old, new = "apple/PersonaWatch/Panel.swift", "apple/PersonaWatch/Shell/Panel.swift"
+        source = "struct Panel {}"
+        self.write(old, source)
+        data = json.loads((self.root / slots.PATH).read_bytes())
+        data["slots"].append(dict(client="watchos", surface="tools", adapter="swiftui",
+                                  binding={old: {"containers": ["Panel"]}}))
+        self.write(slots.PATH, json.dumps(data))
+        self.git("init", "-qb", "main")
+        base = self.commit("Register the watch host")
+        self.git("switch", "-qc", "change")
+        binding = data["slots"][-1]["binding"]
+        binding[new] = binding.pop(old)
+        data["migrations"] = [{"from": old, "to": new}]
+        self.write(slots.PATH, json.dumps(data))
+        (self.root / old).unlink()
+        self.assertIn("requires both live sources", self.run_guard("--base", base)[1])
+        self.write(new, source)
+        self.assertEqual(self.run_guard("--base", base)[0], 0)
+
     def test_page_controls_are_incremental_only(self):
         self.write("web/package-lock.json", (ROOT / "web/package-lock.json").read_text(encoding="utf-8"))
         self.git("init", "-qb", "main")
@@ -486,7 +506,8 @@ class InventoryTests(unittest.TestCase):
 
     def test_slot_roles_survive_client_specific_adapters(self):
         data = json.loads((ROOT / slots.PATH).read_text(encoding="utf-8"))
-        self.assertEqual(set(data), {"slots"})
+        self.assertIn("slots", data)
+        self.assertLessEqual(set(data), {"slots", "migrations"})
         catalog = slots.local()
         self.assertIsNotNone(catalog.web)
         for client in ("apple", "android", "harmony"):
