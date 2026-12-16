@@ -1932,6 +1932,40 @@ func TestInboxReadOnlyBashEchoBoolChecksumExpandAndDevNullRedir(t *testing.T) {
 	}
 }
 
+type inboxCmdCase struct{ name, cmd string }
+
+func assertInboxReadOnlyCases(t *testing.T, f inboxReadOnlyFixture, dir string, allowed, rejected []inboxCmdCase) {
+	t.Helper()
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			before := len(f.fh.interactions())
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, dir, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec != "allow" {
+				t.Fatalf("read-only cmd=%q was falsely rejected: dec=%q reason=%q", tc.cmd, dec, reason)
+			}
+			if len(f.fh.interactions()) != before {
+				t.Fatalf("cmd=%q unexpectedly opened a permission card", tc.cmd)
+			}
+		})
+	}
+	for _, tc := range rejected {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			dec, reason, err := f.n.larkCheck(context.Background(), testThread, dir, tc.cmd,
+				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dec == "allow" {
+				t.Fatalf("unsafe cmd=%q was unexpectedly allowed (reason=%q)", tc.cmd, reason)
+			}
+		})
+	}
+}
+
 func TestInboxReadOnlyBashSedUnbuffered(t *testing.T) {
 	needsLarkGate(t)
 	f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
@@ -1942,55 +1976,18 @@ func TestInboxReadOnlyBashSedUnbuffered(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cleanDir, "README.md"), []byte("hello world\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	allowed := []struct {
-		name string
-		cmd  string
-	}{
+	assertInboxReadOnlyCases(t, f, cleanDir, []inboxCmdCase{
 		{"sed -u file", "sed -u 's/hello/hi/g' README.md"},
 		{"sed -nu file", "sed -nu '1,5p' README.md"},
 		{"sed --unbuffered file", "sed --unbuffered 's/hello/hi/g' README.md"},
 		{"sed -u piped", "cat README.md | sed -u -n '1p'"},
-	}
-	for _, tc := range allowed {
-		t.Run("allow/"+tc.name, func(t *testing.T) {
-			before := len(f.fh.interactions())
-			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
-				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if dec != "allow" {
-				t.Fatalf("read-only sed cmd=%q was falsely rejected: dec=%q reason=%q", tc.cmd, dec, reason)
-			}
-			if len(f.fh.interactions()) != before {
-				t.Fatalf("cmd=%q unexpectedly opened a permission card", tc.cmd)
-			}
-		})
-	}
-
-	rejected := []struct {
-		name string
-		cmd  string
-	}{
+	}, []inboxCmdCase{
 		{"sed -ui in-place", "sed -ui 's/a/b/' README.md"},
 		{"sed --unbuffered=1 inline", "sed --unbuffered=1 's/a/b/' README.md"},
 		{"sed -u exec flag", "sed -u 's/a/b/e' README.md"},
 		{"sed -u secret path", "sed -u '1,5p' ~/.ssh/id_rsa"},
 		{"sed -u flag after operand", "sed '1,5p' README.md -u"},
-	}
-	for _, tc := range rejected {
-		t.Run("reject/"+tc.name, func(t *testing.T) {
-			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
-				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if dec == "allow" {
-				t.Fatalf("unsafe sed cmd=%q was unexpectedly allowed (reason=%q)", tc.cmd, reason)
-			}
-		})
-	}
+	})
 }
 
 func TestInboxReadOnlyBashGitAtRefFlagsCommandAndNegation(t *testing.T) {
@@ -2003,11 +2000,7 @@ func TestInboxReadOnlyBashGitAtRefFlagsCommandAndNegation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cleanDir, "README.md"), []byte("hello world\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	allowed := []struct {
-		name string
-		cmd  string
-	}{
+	assertInboxReadOnlyCases(t, f, cleanDir, []inboxCmdCase{
 		// Git @ revision shorthand
 		{"git log @", "git log -1 @"},
 		{"git show @~1", "git show @~1"},
@@ -2040,28 +2033,7 @@ func TestInboxReadOnlyBashGitAtRefFlagsCommandAndNegation(t *testing.T) {
 		{"negated grep", "! grep -q missing README.md"},
 		{"negated git diff --quiet", "! git diff --quiet"},
 		{"negated pipeline with && echo", "! grep -q missing README.md && echo absent"},
-	}
-	for _, tc := range allowed {
-		t.Run("allow/"+tc.name, func(t *testing.T) {
-			before := len(f.fh.interactions())
-			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
-				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if dec != "allow" {
-				t.Fatalf("read-only cmd=%q was falsely rejected: dec=%q reason=%q", tc.cmd, dec, reason)
-			}
-			if len(f.fh.interactions()) != before {
-				t.Fatalf("cmd=%q unexpectedly opened a permission card", tc.cmd)
-			}
-		})
-	}
-
-	rejected := []struct {
-		name string
-		cmd  string
-	}{
+	}, []inboxCmdCase{
 		// Git @ ref guards preserved
 		{"git show @:.env", "git show '@:.env'"},
 		{"git show @~1:.env", "git show '@~1:.env'"},
@@ -2092,17 +2064,41 @@ func TestInboxReadOnlyBashGitAtRefFlagsCommandAndNegation(t *testing.T) {
 		// Negation guards
 		{"negated mutating command", "! rm README.md"},
 		{"negated secret read", "! grep -q token ~/.ssh/id_rsa"},
+	})
+}
+
+func TestInboxReadOnlyBashGitShortlogAndVersion(t *testing.T) {
+	needsLarkGate(t)
+	f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
+	cleanDir := filepath.Join(f.home, "clean_git_shortlog_repo")
+	if err := os.MkdirAll(cleanDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range rejected {
-		t.Run("reject/"+tc.name, func(t *testing.T) {
-			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanDir, tc.cmd,
-				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if dec == "allow" {
-				t.Fatalf("unsafe cmd=%q was unexpectedly allowed (reason=%q)", tc.cmd, reason)
-			}
-		})
-	}
+	assertInboxReadOnlyCases(t, f, cleanDir, []inboxCmdCase{
+		{"git shortlog -sn", "git shortlog -sn"},
+		{"git shortlog -sne HEAD", "git shortlog -sne HEAD"},
+		{"git shortlog -ns HEAD~5..HEAD", "git shortlog -ns HEAD~5..HEAD"},
+		{"git shortlog -s -n", "git shortlog -s -n"},
+		{"git shortlog -s --committer", "git shortlog -s --committer"},
+		{"git shortlog --committer -sn HEAD", "git shortlog --committer -sn HEAD"},
+		{"git shortlog --no-numbered --no-committer -s", "git shortlog --no-numbered --no-committer -s"},
+		{"git shortlog --group inline and space", "git shortlog --group=committer --group trailer:Signed-off-by -s HEAD"},
+		{"git shortlog -w80,6,9", "git shortlog -w80,6,9 HEAD"},
+		{"git version", "git version"},
+		{"git version --build-options", "git version --build-options"},
+		{"git -v", "git -v"},
+		{"git --no-pager -v", "git --no-pager -v"},
+		{"git read-only global flags", "git --no-advice --no-replace-objects --no-literal-pathspecs --no-lazy-fetch status -s"},
+	}, []inboxCmdCase{
+		{"git shortlog --committer inline value rejected", "git shortlog --committer=Alice"},
+		{"git shortlog --committer followed by output", "git shortlog --committer --output=/tmp/out"},
+		{"git shortlog --committer followed by secret path", "git shortlog --committer .env"},
+		{"git shortlog -sn followed by secret path", "git shortlog -sn -- .env"},
+		{"git log -n missing count", "git log -n"},
+		{"git log -ne non-numeric", "git log -ne HEAD"},
+		{"git log --group scoped to shortlog", "git log --group=author"},
+		{"git log --no-numbered scoped to shortlog", "git log --no-numbered"},
+		{"git version unexpected arg", "git version --extra"},
+		{"git -v with trailing command", "git -v status"},
+	})
 }

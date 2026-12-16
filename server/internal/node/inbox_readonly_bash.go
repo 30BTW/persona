@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
+	"github.com/nwverse/persona/server/internal/node/readonlyguard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 	"mvdan.cc/sh/v3/syntax"
@@ -29,7 +30,6 @@ var (
 	inboxGitShortNumRe  = lazyre.New(`^-[0-9]+$`)
 	inboxGitAtRevRe     = lazyre.New(`^@(?:(?:\{(?:[0-9]+|u|upstream|push)\})?(?:[~^][0-9]*)*)$`)
 	inboxPlainDigitsRe  = lazyre.New(`^[0-9]+$`)
-	inboxGitSimPctRe    = lazyre.New(`^[0-9]+%?$`)
 	inboxFindOptLevelRe = lazyre.New(`^-O[0-3]$`)
 	inboxDiffCtxShortRe = lazyre.New(`^-[UC][0-9]+$`)
 )
@@ -2858,9 +2858,12 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 				return false
 			}
 			gitCwd = inboxJoinBase(gitCwd, dir, n.home)
-		case arg == "--no-pager", arg == "-P", arg == "--literal-pathspecs",
-			arg == "--glob-pathspecs", arg == "--noglob-pathspecs",
-			arg == "--icase-pathspecs", arg == "--no-optional-locks", arg == "--bare":
+		case arg == "-v":
+			if i != len(args)-1 {
+				return false
+			}
+			return n.inboxReadOnlyPathAllowed(gitCwd, baseCwd, true)
+		case readonlyguard.IsReadOnlyGitGlobalFlag(arg):
 		default:
 			// Explicitly rejects -c, --config-env, --exec-path, --upload-pack, --git-dir, --work-tree, etc.
 			return false
@@ -2877,6 +2880,8 @@ func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
 	sub := args[i]
 	subArgs := args[i+1:]
 	switch sub {
+	case "version":
+		return readonlyguard.CheckGitVersion(subArgs)
 	case "status":
 		return n.inboxCheckGitStatus(subArgs, gitCwd)
 	case "log", "shortlog":
@@ -3142,215 +3147,12 @@ func (n *Node) inboxCheckGitStatus(args []string, gitCwd string) bool {
 }
 
 func (n *Node) inboxCheckGitLogShowDiff(sub string, args []string, gitCwd string) bool {
-	afterEnd := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			key, val, inline := strings.Cut(arg, "=")
-			// Explicitly reject file-writing, external-command, and outside-repo flags.
-			switch key {
-			case "--output", "--output-indicator-new", "--output-indicator-old", "--output-indicator-context",
-				"--ext-diff", "--textconv", "--no-index", "--orderfile":
-				return false
-			case "--oneline", "--stat", "--numstat", "--shortstat", "--dirstat", "--summary",
-				"--patch", "--no-patch", "--name-only", "--name-status", "--raw", "--cached", "--staged",
-				"--graph", "--decorate", "--no-decorate", "--all", "--branches", "--tags", "--remotes",
-				"--first-parent", "--merges", "--no-merges", "--reverse", "--follow", "--full-diff",
-				"--abbrev-commit", "--no-abbrev-commit", "--color", "--no-color", "--word-diff",
-				"--ignore-all-space", "--ignore-space-change", "--ignore-blank-lines", "--ignore-cr-at-eol",
-				"--check", "--quiet", "--exit-code", "--no-ext-diff", "--no-textconv", "--no-renames",
-				"--find-renames", "--find-copies", "--numbered", "--email", "--numbered-summary",
-				"--left-right", "--cherry-pick", "--cherry-mark", "--boundary", "--topo-order", "--date-order",
-				"--ancestry-path", "--simplify-by-decoration", "--pickaxe-regex", "--pickaxe-all",
-				"--regexp-ignore-case", "--extended-regexp", "--fixed-strings", "--invert-grep",
-				"--all-match", "--no-walk", "--patch-with-stat", "--compact-summary", "--histogram", "--patience",
-				"--unified", "--abbrev", "--pretty", "--submodule", "--color-moved",
-				"--notes", "--color-words", "--ignore-submodules":
-				// Optional-value flags accept inline "=value" only so they cannot swallow a following pathspec.
-			case "--author-date-order", "--left-only", "--right-only", "--parents", "--children",
-				"--full-history", "--dense", "--sparse", "--no-abbrev", "--no-notes",
-				"--minimal", "--renames", "--ignore-space-at-eol":
-				if inline {
-					return false
-				}
-			case "--diff-algorithm":
-				if sub == "shortlog" {
-					return false
-				}
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				}
-				switch val {
-				case "myers", "minimal", "patience", "histogram":
-				default:
-					return false
-				}
-			case "--include-untracked", "--only-untracked":
-				if sub != "stash-show" || inline {
-					return false
-				}
-			case "--no-prefix", "--function-context":
-				if sub == "shortlog" || inline {
-					return false
-				}
-			case "--no-commit-id", "--root":
-				if sub != "diff-tree" || inline {
-					return false
-				}
-			case "--word-diff-regex", "--ignore-matching-lines":
-				if sub == "shortlog" {
-					return false
-				}
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			case "--relative":
-				if inline && val != "" {
-					if !n.inboxGitPathspecAllowed(val, gitCwd, false) {
-						return false
-					}
-				}
-			case "--max-count", "--skip", "--inter-hunk-context",
-				"--min-parents", "--max-parents",
-				"--stat-width", "--stat-name-width", "--stat-graph-width", "--stat-count":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				}
-				if !inboxPlainDigitsRe.MatchString(val) {
-					return false
-				}
-			case "--since", "--after", "--until", "--before",
-				"--author", "--committer", "--grep", "--format", "--date",
-				"--diff-filter", "--src-prefix", "--dst-prefix":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if inboxGitShortNumRe.MatchString(arg) {
-				continue
-			}
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'p', 'u', 's', 'w', 'b', 'q', 'm', 'c', 'i', 'E', 'F', 'e', 'g':
-				case 'W', 'R':
-					if sub == "shortlog" {
-						return false
-					}
-				case 'I':
-					if sub == "shortlog" {
-						return false
-					}
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-					}
-					j = len(arg)
-				case 'r':
-					if sub != "diff-tree" {
-						return false
-					}
-				case 'n':
-					var num string
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-						num = args[i]
-					} else {
-						num = arg[j+1:]
-					}
-					if !inboxPlainDigitsRe.MatchString(num) {
-						return false
-					}
-					j = len(arg)
-				case 'U':
-					// -U[n] takes an optional inline digit count and never consumes the next argv element.
-					if j+1 < len(arg) {
-						if !inboxPlainDigitsRe.MatchString(arg[j+1:]) {
-							return false
-						}
-						j = len(arg)
-					}
-				case 'M', 'C':
-					// -M[n%] / -C[n%] take an optional inline similarity threshold and never consume the next argv element.
-					if j+1 < len(arg) {
-						if !inboxGitSimPctRe.MatchString(arg[j+1:]) {
-							return false
-						}
-						j = len(arg)
-					}
-				case 'S', 'G':
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-					}
-					j = len(arg)
-				case 'L':
-					var lval string
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-						lval = args[i]
-					} else {
-						lval = arg[j+1:]
-					}
-					idx := strings.LastIndex(lval, ":")
-					if idx < 0 || idx+1 >= len(lval) {
-						return false
-					}
-					if !n.inboxGitPathspecAllowed(lval[idx+1:], gitCwd, false) {
-						return false
-					}
-					j = len(arg)
-				default:
-					// Rejects -O (orderfile) and unknown short flags.
-					return false
-				}
-			}
-			continue
-		}
-		if afterEnd {
-			if !n.inboxGitPathspecAllowed(arg, gitCwd, false) {
-				return false
-			}
-		} else {
-			if !n.inboxGitOperandAllowed(arg, gitCwd, false) {
-				return false
-			}
-		}
-	}
-	_ = sub
-	return true
+	return readonlyguard.CheckGitLogShowDiff(
+		sub,
+		args,
+		func(p string) bool { return n.inboxGitPathspecAllowed(p, gitCwd, false) },
+		func(op string) bool { return n.inboxGitOperandAllowed(op, gitCwd, false) },
+	)
 }
 
 func inboxCheckGitBranch(args []string) bool {
