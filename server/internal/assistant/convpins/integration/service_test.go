@@ -453,3 +453,37 @@ func TestDeleteCleanupAndRetry(t *testing.T) {
 	wantPins(t, profile(t, store))
 	new(g.Trace).Do(t, service, "POST", pin, "", 410)
 }
+
+func TestMenuSaveRacingFirstUnpin(t *testing.T) {
+	store := new(g.Store)
+	seed(t, store, assistant.Settings{Leaders: []string{g.Other}})
+	g.Put(t, store, settings.DirectionsKey, map[string]any{g.Other: map[string]string{"machine_id": "mac"}})
+	service, _ := manager(store)
+	peer, _ := manager(store)
+	// Both writers see an unmigrated row. Only the peer may seed the pin.
+	const body = `{"main_context_menu":true}`
+	trace := &g.Trace{BeforeCAS: func() {
+		first := new(g.Trace)
+		first.Do(t, peer, "PATCH", g.Root, `{"main_context_menu":false}`, 200)
+		first.WantCAS(t, 1, map[string]int64{
+			settings.ProfileKey: 1, settings.DirectionsKey: 1, convpins.ArchiveKey: 0, db.ConversationDeletionsKey: 0,
+		}, settings.ProfileKey)
+		first.WantEvents(t, 0, w.AssistantID)
+		wantPins(t, profile(t, store), g.Other)
+		edit(t, peer, "DELETE", pin, true)
+	}}
+	trace.Refusal(t, service, "PUT", g.Root, body)
+	if saved := profile(t, store); !saved.PinnedDirectionsMigrated || saved.MainContextMenu != w.LabOff {
+		t.Fatal("late migration replaced the peer's choice")
+	}
+	wantPins(t, profile(t, store))
+	retry := new(g.Trace)
+	retry.Do(t, service, "PUT", g.Root, body, 200)
+	retry.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 3}, settings.ProfileKey)
+	retry.WantEvents(t, 0, w.AssistantID)
+	restarted, _ := manager(store)
+	wantPins(t, view(t, restarted, "full", true, true))
+	if saved := profile(t, store); !saved.PinnedDirectionsMigrated || saved.MainContextMenu != w.LabOn {
+		t.Fatal("steady menu save failed")
+	}
+}

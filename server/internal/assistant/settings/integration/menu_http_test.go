@@ -48,6 +48,9 @@ func menuService(store assistant.Store) (*assistant.Service, *menuHub) {
 }
 
 func TestHTTPMenuOnly(t *testing.T) {
+	if *menuCounters {
+		checkMenuPropagation(t)
+	}
 	for _, tc := range []struct {
 		name, from, method, body, want string
 	}{
@@ -310,5 +313,80 @@ func TestHTTPMenuPostgres(t *testing.T) {
 		if err != nil || revision != tc.revision || !kept || profile.MainContextMenu != tc.choice || profile.MachineID != "" || profile.Launcher != "" {
 			t.Fatalf("%s: revision=%d kept=%t menu=%v machine=%q launcher=%q err=%v", tc.body, revision, kept, profile.MainContextMenu, profile.MachineID, profile.Launcher, err)
 		}
+	}
+}
+
+func TestMenuSavedChoiceMatrix(t *testing.T) {
+	choices := []w.LabChoice{w.LabUnset, w.LabOff, w.LabOn}
+	for _, from := range choices {
+		for _, to := range choices {
+			old, next := g.JSON(t, from), g.JSON(t, to)
+			t.Run(old+" to "+next, func(t *testing.T) {
+				for _, method := range []string{"PUT", "PATCH"} {
+					for _, expected := range choices {
+						store := new(g.Store)
+						g.Put(t, store, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, UILabs: w.UILabs{MainContextMenu: from}})
+						s, _ := menuService(store)
+						status, want := 200, to
+						if from != expected {
+							status, want = 409, from
+						}
+						trace := new(g.Trace)
+						trace.Do(t, s, method, g.Root, `{"main_context_menu":`+next+`,"expected_ui_labs":{"main_context_menu":`+g.JSON(t, expected)+`}}`, status)
+						if want == from {
+							trace.WantCAS(t, 0, nil)
+							trace.WantEvents(t, 0)
+						} else {
+							trace.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 1}, settings.ProfileKey)
+							trace.WantEvents(t, 0, w.AssistantID)
+						}
+						if got := g.Read[assistant.Settings](t, store, settings.ProfileKey).MainContextMenu; got != want || store.Puts() != 1+trace.Calls {
+							t.Fatalf("%s expected %v: saved %v, want %v, puts=%d", method, expected, got, want, store.Puts())
+						}
+					}
+				}
+
+				s, h, st := newMenuMCP(t, true)
+				g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, AutoApproveReversibleSettings: new(true), UILabs: w.UILabs{MainContextMenu: from}})
+				got := callLabSetting(t.Context(), s, "set", menuKey, next)
+				if got.IsError {
+					t.Fatal(labResultText(got))
+				}
+				records := st.auditRecords()
+				if from == to {
+					st.check(t, h, 0, 0, 2, to)
+					if len(records) != 0 {
+						t.Fatal("repeat created an audit")
+					}
+				} else {
+					st.check(t, h, 1, 1, 3, to)
+					if len(records) != 1 || string(requireReversibleRestore(t, records[0]).Arguments.Value) != old {
+						t.Fatal("restore must distinguish default from explicit off")
+					}
+					requireReversibleOutcome(t, records[0], "saved")
+				}
+			})
+		}
+	}
+}
+
+// An unrelated, unguarded profile writer keeps its existing error contract.
+// The menu pilot must not opt it into reconciliation merely because it uses CAS.
+func TestMenuRecoveryScope(t *testing.T) {
+	store := menuLostReply{new(g.Store)}
+	g.Put(t, store, settings.ProfileKey, json.RawMessage(menuProfile))
+	s, _ := menuService(store)
+	trace := new(g.Trace)
+	out := trace.Do(t, s, "PATCH", g.Root, `{"notes":"ordinary edit"}`, 500)
+	if strings.Contains(out.Body.String(), settings.ErrCommitUnknown.Error()) {
+		t.Fatal("ordinary update acquired the menu outcome contract")
+	}
+	trace.WantCAS(t, 1, map[string]int64{settings.ProfileKey: 1}, settings.ProfileKey)
+	trace.WantEvents(t, 0)
+	read := new(g.Trace)
+	read.Do(t, s, "GET", g.Root, "", 200)
+	read.WantCAS(t, 0, nil)
+	if store.Puts() != 2 {
+		t.Fatal("unexpected replay")
 	}
 }

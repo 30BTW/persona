@@ -323,12 +323,20 @@ func TestMCPMenuCASConflict(t *testing.T) {
 
 type menuPGStore struct {
 	*repositorystore.Store
-	writes atomic.Int32
+	writes, waits atomic.Int32
+	beforeWrite   func()
 }
 
 func (st *menuPGStore) CompareSettingsRevisions(ctx context.Context, expected map[string]int64, values map[string]any) (map[string]int64, bool, error) {
-	if _, checked := expected[settings.ProfileKey]; checked && values[settings.ProfileKey] != nil {
-		st.writes.Add(1)
+	if _, checked := expected[settings.ProfileKey]; checked {
+		if values[settings.ProfileKey] != nil {
+			st.writes.Add(1)
+			if st.beforeWrite != nil {
+				st.beforeWrite()
+			}
+		} else if len(values) == 0 {
+			st.waits.Add(1)
+		}
 	}
 	return st.Store.CompareSettingsRevisions(ctx, expected, values)
 }
