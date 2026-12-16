@@ -276,6 +276,33 @@ func YqQuery(w []string) bool {
 	return len(a) == 1 && strings.HasPrefix(a[0], ".") && isSafeJqFilterExpr(a[0])
 }
 
+// YqReads reports whether yq args run a safe read-only projection over stdin or file operands.
+func YqReads(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if args[0] == "eval" || args[0] == "e" {
+		args = args[1:]
+	}
+	if len(args) == 0 || !strings.HasPrefix(args[0], ".") || !isSafeJqFilterExpr(args[0]) {
+		return false
+	}
+	afterEnd := false
+	for _, f := range args[1:] {
+		if !afterEnd && f == "--" {
+			afterEnd = true
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(f, "-") && f != "-" {
+			return false
+		}
+		if strings.ContainsRune(f, 0) {
+			return false
+		}
+	}
+	return true
+}
+
 // Consume a required flag argument exactly once, including the inline form.
 // A following option must never disappear into a missing value.
 func optionValue(w []string, i *int) (string, string, bool) {

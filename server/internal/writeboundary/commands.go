@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/shellread"
 )
 
 func (c *shellCheck) invoke(words []shellWord, state *shellState, depth int) {
@@ -817,6 +818,14 @@ func readOnlyUtility(command string, args []shellWord) bool {
 			"--dirsfirst", "--noreport", "--gitignore", "--prune", "--si", "--du",
 		})
 		return ok
+	case "awk":
+		return shellread.AwkReads(values)
+	case "yq":
+		return shellread.YqReads(values)
+	case "lsof":
+		return shellread.LsofQuery(append([]string{command}, values...))
+	case "hostname":
+		return shellread.HostnameReads(values)
 	}
 	return false
 }

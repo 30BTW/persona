@@ -917,3 +917,50 @@ func TestCheckCommandTimeoutSedGitTouchTreeAndStdout(t *testing.T) {
 		})
 	}
 }
+
+func TestShellReadOnlyAwkYqLsofHostname(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	allowed := []string{
+		"git status --short | awk '{print $2}'",
+		"awk '{print $1}' README.md",
+		"awk -F: '{print $1, $2}' /etc/hosts",
+		"awk -F ',' '{print $1, $NF}' a.csv b.csv",
+		"yq '.version' config.yaml",
+		"yq eval '.items[0].name' a.yaml",
+		"cat config.yaml | yq '.name'",
+		"lsof -nP -iTCP:8080 -sTCP:LISTEN",
+		"lsof -p 1234",
+		"hostname",
+		"hostname -s",
+		"hostname --fqdn",
+	}
+	for _, cmd := range allowed {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	refused := []string{
+		"awk '{system(\"touch " + f.repo + "/x\")}' README.md",
+		"awk '{print $1 > \"" + f.repo + "/out.txt\"}' README.md",
+		"awk '{print $1}' -i inplace " + f.repo + "/a.txt",
+		"awk -f script.awk README.md",
+		"awk '{print $1}' OFS=x README.md",
+		"yq -i '.version = \"2\"' " + f.repo + "/config.yaml",
+		"yq '.version' -i " + f.repo + "/config.yaml",
+		"lsof " + f.repo + "/a.txt",
+		"hostname newname",
+		"hostname -F /etc/hostname",
+	}
+	for _, cmd := range refused {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}
