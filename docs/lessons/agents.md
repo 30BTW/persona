@@ -2775,6 +2775,24 @@ remember it, or every round on an old agy runs two processes. A fake agy used in
 subcommand before its ACP argument parsing: a fake that looks up `--log-file` blindly writes to `argv[0]` when
 the flag is absent.
 
+## A quota read on an account's data directory pays for every conversation in it (#33342)
+
+agy starts its whole backend for `agy usage --json`, and that backend goes through every conversation of the
+directory it starts on, although the quota needs none of them: at 1,800 conversations (agy 1.5.31) a read took about
+1.0 s user and 0.9 s system CPU, against 0.4 s and 0.1 s on a directory holding only the sign-in. Read on a usage-only
+`~/.gemini` (`--gemini_dir`, agy's top-level flag) whose `config` and sign-in files are links. Three facts shape it:
+
+- agy 1.5.31 does not read `ANTIGRAVITY_CLI_CONFIG_DIR` (the name is not in its binary): its data directory is
+  `$HOME/.gemini/antigravity-cli` or the flag's. Setting the variable to redirect a read does nothing; check with
+  `strings` before relying on any agy environment variable.
+- When agy renews an access token, it writes a new file over a linked token instead of writing through the link. The
+  refresh token stays the same, so the source keeps working, but the renewal is lost and a credential file is left
+  beside the links. Read on the source when the token ends soon, place the links again right after each read, and keep
+  the folder secret whole.
+- A wrapper chooses its account's HOME itself. A `--gemini_dir` built from the node's own HOME would read the wrong
+  account, so learn the HOME from the wrapper's agy process (its ACP probe) and give up when that process names a
+  directory by flag or variable.
+
 ## A session started outside Persona has its launcher only in its process (#22976)
 
 The launcher a session row shows for a Claude Code the user typed into a terminal (an alias or wrapper that sets

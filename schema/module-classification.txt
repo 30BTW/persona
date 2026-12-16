@@ -729,7 +729,9 @@ go server/internal/node/agypanebind core
 go server/internal/node/agyplan core
 go server/internal/node/agyprofile core
 go server/internal/node/agyprofiletest core
+go server/internal/node/agyquota core
 go server/internal/node/agysubagent core
+go server/internal/node/agyusagedir core
 go server/internal/node/bgmatch core
 go server/internal/node/checkpointrewind core
 go server/internal/node/claudediscovery core
