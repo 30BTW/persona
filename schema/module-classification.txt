@@ -1041,6 +1041,7 @@ web web/src/assets core
 web web/src/assets/rpg-roles core
 web web/src/components core
 web web/src/core core
+web web/src/core/ui-contracts core
 web web/src/features core
 web web/src/features/external-sources core
 web web/src/features/tasks core

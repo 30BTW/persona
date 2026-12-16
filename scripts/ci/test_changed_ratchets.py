@@ -449,6 +449,17 @@ func (Module) Register(modapi.Host) error { return nil }
         self.commit("Remove the last entry")
         self.assertEqual(self.raised(), [])
 
+    def test_web_shell_debt_cannot_add_or_exchange_an_import_edge(self):
+        path = "web/shell-imports.baseline.json"
+        edge = "modules/demo/Page.tsx -> core/ChatSlots.tsx"
+        other = "modules/demo/Page.tsx -> core/ShellSlots.tsx"
+        self.on_main(lambda: self.json(path, [edge]))
+        self.git("merge", "-q", "main")
+        for candidate in ([edge, other], [other], []):
+            self.json(path, candidate)
+            self.commit("Update the recorded shell imports")
+            self.assertEqual(self.raised(), [path + ': adds "' + other + '"'] if candidate else [])
+
     def test_lines_list_items_and_lint_issues_never_grow(self):
         self.write(SHOTS, "# only shrinks\ndocs/a.png\ndocs/c.png\n")
         self.json("scripts/ci/migration_enum_baseline.json", {"hub": ["devices.kind", "devices.role"]})
