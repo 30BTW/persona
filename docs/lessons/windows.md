@@ -348,3 +348,13 @@ turns it into `syscall.ENAMETOOLONG`. Code that shortens a name on `ENAMETOOLONG
 Windows, and the upload failed. Ask `osproc.NameTooLong(err, name)`, which counts Windows' codes (and
 `ERROR_FILENAME_EXCED_RANGE`) only when the name is over that length, so a short name refused for its characters is
 not shortened for nothing.
+
+## A protected DACL reads back as `D:PAI`, not `D:P` (#33153)
+
+After `SetNamedSecurityInfo(…, DACL_SECURITY_INFORMATION|PROTECTED_DACL_SECURITY_INFORMATION, …)` with the DACL of
+`D:P(A;OICI;FA;;;<user>)(A;OICI;FA;;;SY)`, `GetNamedSecurityInfo` reports `SE_DACL_AUTO_INHERITED` as well (control
+`0x9404`), so the SDDL text is `D:PAI(…)`, on every NTFS volume. `noderunner`'s `privateRoot` compared that text with
+`D:P(…)`, refused every directory, and a long data directory's runner starts failed with `data_dir_too_long` instead
+of using the short private root under `%LOCALAPPDATA%`. Check a security descriptor by its parts: the owner, the
+`SE_DACL_PROTECTED` bit of `Control()`, and each entry through `GetAce` (type, flags, mask, SID), as
+`privateDirDescriptor` does. Never compare SDDL strings.
