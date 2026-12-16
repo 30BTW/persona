@@ -114,6 +114,72 @@ func TestFilterSnippetsFailClosedInvalidScopeAndAccountIsolation(t *testing.T) {
 	}
 }
 
+func TestFilterSnippetsDropsInternalWorkspaceForExternalSharedRegardlessOfAccount(t *testing.T) {
+	unscopedTodo := NewContextSnippet(
+		SourceTodoNotes,
+		"Internal todo note without account scope",
+		visiblewrite.PrivacyInternalWorkspace,
+		"",
+		visiblewrite.ProvenanceAgent,
+	)
+	unscopedProject := NewContextSnippet(
+		SourceProjectMemory,
+		"Internal project memory without account scope",
+		visiblewrite.PrivacyInternalWorkspace,
+		"",
+		visiblewrite.ProvenanceAgent,
+	)
+	scopedProject := NewContextSnippet(
+		SourceProjectSummary,
+		"Internal project summary tagged with account",
+		visiblewrite.PrivacyInternalWorkspace,
+		"acct-work",
+		visiblewrite.ProvenanceAgent,
+	)
+	sameThreadExternal := NewContextSnippet(
+		SourceThreadHistory,
+		"Same-thread incoming message in external_shared group",
+		visiblewrite.PrivacyExternalShared,
+		"",
+		visiblewrite.ProvenanceHuman,
+	)
+	publicSnippet := NewContextSnippet(
+		SourceProjectSummary,
+		"Public changelog note",
+		visiblewrite.PrivacyPublic,
+		"",
+		visiblewrite.ProvenanceAgent,
+	)
+
+	// Empty targetAccountScope (e.g. Lark group with empty SourceAccount): all internal_workspace snippets dropped!
+	allowed, filtered := FilterSnippets(
+		[]ContextSnippet{unscopedTodo, unscopedProject, scopedProject, sameThreadExternal, publicSnippet},
+		visiblewrite.PrivacyExternalShared,
+		"",
+	)
+	if len(allowed) != 2 || filtered != 3 {
+		t.Fatalf("external_shared with empty account: got allowed=%d filtered=%d, want 2/3", len(allowed), filtered)
+	}
+	for _, s := range allowed {
+		if s.Scope().IsMoreRestrictiveThan(visiblewrite.PrivacyExternalShared) {
+			t.Fatalf("internal snippet leaked into external_shared: %+v", s)
+		}
+	}
+
+	// Non-empty targetAccountScope: all internal_workspace snippets (scoped or unscoped) STILL dropped!
+	allowed, filtered = FilterSnippets(
+		[]ContextSnippet{unscopedTodo, unscopedProject, scopedProject, publicSnippet},
+		visiblewrite.PrivacyExternalShared,
+		"acct-work",
+	)
+	if len(allowed) != 1 || filtered != 3 {
+		t.Fatalf("external_shared with populated account: got allowed=%d filtered=%d, want 1/3", len(allowed), filtered)
+	}
+	if allowed[0].Scope() != visiblewrite.PrivacyPublic {
+		t.Fatalf("expected only PrivacyPublic snippet retained, got %s", allowed[0].Scope())
+	}
+}
+
 func TestSanitizeSnippetTextStripsInternalIDsHostPathsAndTruncates(t *testing.T) {
 	raw := "Ref todo_9a8b7c and ix_12345 in sess_alpha-9 (act_001) at /Users/alice/文档/机密.md, /users/lower/x.txt, /home/bob/app.py, /var/log/svc.log, /tmp/scratch/out.log, ~/secret/key.pem, C:\\Users\\carol\\secret.txt, D:/work/priv.go, and \\\\filesrv\\share\\priv.doc — BatchWriter handles retries cleanly.\n\n  " + strings.Repeat("细节说明", 80)
 	got := SanitizeSnippetText(raw, MaxSnippetRunes)

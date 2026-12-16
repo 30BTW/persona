@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -105,9 +106,9 @@ func collectPayload(home, staging string, manifest *Manifest) (notes []string, e
 	} else {
 		manifest.KnowledgeBase.Present = true
 		// Ephemeral hub-transcribed meeting audio (recordings/<id>/attachments/audio/)
-		// is deleted after final minutes are written and must not outlive that
-		// deletion in a backup bundle.
-		if err := copyTreeFiltered(kbDir, filepath.Join(staging, "kb"), false, "", recordingwire.IsMeetingAudioPath); err != nil {
+		// and bounded rotating outbound composer telemetry (outbound_compose.jsonl*)
+		// are transient operational files excluded from backup bundles.
+		if err := copyTreeFiltered(kbDir, filepath.Join(staging, "kb"), false, "", isExcludedKBPath); err != nil {
 			return nil, fmt.Errorf("collect the knowledge base: %w", err)
 		}
 	}
@@ -236,6 +237,17 @@ func ephemeralRuntimeFile(name string) bool {
 	base := filepath.Base(name)
 	return base == ".lock" || strings.HasSuffix(base, ".lock") || strings.HasSuffix(base, ".pid") ||
 		strings.HasSuffix(base, ".sock") || strings.HasSuffix(base, ".log") || strings.Contains(base, ".tmp-")
+}
+
+// isExcludedKBPath reports whether kbRelPath (slash-separated, relative to a knowledge-base root)
+// is an excluded transient artifact: ephemeral meeting audio or the KB-root rotating outbound
+// composer telemetry log (outbound_compose.jsonl*).
+func isExcludedKBPath(kbRelPath string) bool {
+	if recordingwire.IsMeetingAudioPath(kbRelPath) {
+		return true
+	}
+	clean := path.Clean(strings.TrimPrefix(kbRelPath, "/"))
+	return !strings.Contains(clean, "/") && strings.HasPrefix(clean, "outbound_compose.jsonl")
 }
 
 // copyTree copies the regular files under source. Sockets are skipped

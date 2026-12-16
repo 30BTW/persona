@@ -387,6 +387,7 @@ go server/internal/assistant/ownerwords/triage/sorting core
 go server/internal/assistant/ownerwords/triage/sorting/sortingadapt core
 go server/internal/assistant/ownerwords/utterance core
 go server/internal/assistant/ownerwords/utterance/utteranceadapt core
+go server/internal/assistant/outboundcomposeadapt core
 go server/internal/assistant/outboundscan core
 go server/internal/assistant/outboundtext core
 go server/internal/assistant/outboundvoice core
@@ -811,6 +812,7 @@ go server/internal/orcart/orcarttest core
 go server/internal/osproc core
 go server/internal/osproc/osproctest core
 go server/internal/outboxcli core
+go server/internal/outboundcompose core
 go server/internal/pageruntime core
 go server/internal/passwordpake core
 go server/internal/pgdocker core

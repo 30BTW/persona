@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"html"
 	"math"
 	"net/url"
@@ -16,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
 
@@ -331,75 +331,56 @@ func CheckEligibility(env visiblewrite.Envelope, verbatim, userEdited bool) (eli
 	return true, ""
 }
 
-// BuildPrompt constructs the pure-English clean-context system prompt and tightly scoped user
-// payload. The system prompt contains zero CJK runes, never instructs "be concise", and never
-// exposes voicelint diagnostics (preventing Goodhart synonym evasion).
+// BuildPrompt prepares typed template data and renders the pure-English clean-context system
+// prompt and tightly scoped user payload from embedded templates in internal/prompts.
+// The system prompt contains zero CJK runes, never instructs "be concise", and never exposes
+// voicelint diagnostics (preventing Goodhart synonym evasion).
 func BuildPrompt(prep visiblewrite.PreparedWrite, env visiblewrite.Envelope, pack ContextPack) (system, user string) {
 	register := effectiveAudienceRegister(env, pack)
-	var sys strings.Builder
-	sys.WriteString("You rewrite internal engineering working notes into a clear, natural outbound message for a human recipient.\n")
-	sys.WriteString("Write in the exact language of the draft.\n\n")
-	if register == visiblewrite.RegisterExecutive {
-		sys.WriteString("Audience register: executive / management.\n")
-		sys.WriteString("- Focus on business impact: what happened, what currently works, what remains blocked, and what decision or action is needed.\n")
-		sys.WriteString("- Drop internal code names, variable names, and implementation jargon where plain business wording is clearer, without inventing any new technical identifiers or symbols.\n")
-	} else {
-		sys.WriteString("Audience register: colleague engineer.\n")
-		sys.WriteString("- Use direct, natural colleague-to-colleague engineering prose with clear actor, condition, and effect.\n")
-		sys.WriteString("- Preserve every literal ASCII technical identifier, type signature, error code, version, ratio, and symbol from the draft verbatim without changing spelling or casing.\n")
-	}
-	sys.WriteString("\nOutput format and hard constraints:\n")
-	sys.WriteString("- Output ONLY the final plain prose message. Do NOT wrap output in JSON, parts arrays, fact_ids, code fences, quotes, or commentary.\n")
-	sys.WriteString("- Keep every authorized placeholder token (such as \u27e6r1\u27e7, \u27e6r2\u27e7) verbatim where that person, link, or entity belongs. Never invent new placeholders, never output raw <at> tags, and never add unauthorized URLs or @mentions.\n")
-	sys.WriteString("- Keep literal ASCII technical symbols directly in the prose.\n")
-	sys.WriteString("- When internal shorthand terms are listed below with source snippets, expand each shorthand term into plain, clear wording grounded in its snippet rather than coining a new shorthand.\n")
-	sys.WriteString("- When cold_start is true, open with one brief sentence of factual context grounded in the provided snippets so a reader returning after 14+ days knows what this refers to.\n")
-	sys.WriteString("- Avoid filler greetings, bureaucratic transitions, or padding. Stay close to the draft's length.\n")
-	sys.WriteString("- Preserve every fact, number, date, owner, and polarity strictly; never invert a negation or fabricate commitments.\n")
 
-	var usr strings.Builder
-	usr.WriteString("AUDIENCE_REGISTER: " + register.String() + "\n")
-	usr.WriteString(fmt.Sprintf("COLD_START: %t\n", pack.ColdStart()))
-	if pack.IsGroup() {
-		if pack.RecipientCount() > 0 {
-			usr.WriteString(fmt.Sprintf("CONVERSATION: group (%d recipients)\n", pack.RecipientCount()))
-		} else {
-			usr.WriteString("CONVERSATION: group\n")
-		}
-	} else {
-		usr.WriteString("CONVERSATION: direct\n")
-	}
-	if ask := strings.TrimSpace(env.Ask()); ask != "" {
-		usr.WriteString("ASK: " + ask + "\n")
+	rawSlots := prep.SlotTable().Slots()
+	slots := make([]prompts.OutboundComposeSlot, 0, len(rawSlots))
+	for _, slot := range rawSlots {
+		slots = append(slots, prompts.OutboundComposeSlot{
+			Placeholder: visiblewrite.FormatSlotPlaceholder(slot.ID()),
+			Kind:        slot.Kind().String(),
+			Label:       safeSlotLabel(slot),
+		})
 	}
 
-	slots := prep.SlotTable().Slots()
-	if len(slots) > 0 {
-		usr.WriteString("\nAUTHORIZED_SLOTS (preserve exact \u27e6rN\u27e7 tokens):\n")
-		for _, slot := range slots {
-			usr.WriteString("- " + visiblewrite.FormatSlotPlaceholder(slot.ID()) + " | " + slot.Kind().String() + " | " + safeSlotLabel(slot) + "\n")
-		}
+	rawSnippets := pack.Snippets()
+	snippets := make([]prompts.OutboundComposeSnippet, 0, len(rawSnippets))
+	for _, sn := range rawSnippets {
+		snippets = append(snippets, prompts.OutboundComposeSnippet{
+			Source: sn.Source().String(),
+			Text:   sn.Text(),
+		})
 	}
 
-	snippets := pack.Snippets()
-	if len(snippets) > 0 {
-		usr.WriteString("\nCONTEXT_SNIPPETS (in-scope decoding reference only):\n")
-		for i, sn := range snippets {
-			usr.WriteString(fmt.Sprintf("%d. [%s] %s\n", i+1, sn.Source().String(), sn.Text()))
-		}
+	rawHits := pack.DialectHits()
+	shorthands := make([]prompts.OutboundComposeShorthand, 0, len(rawHits))
+	for _, h := range rawHits {
+		shorthands = append(shorthands, prompts.OutboundComposeShorthand{
+			Term:    h.Term(),
+			Snippet: h.Snippet(),
+		})
 	}
 
-	hits := pack.DialectHits()
-	if len(hits) > 0 {
-		usr.WriteString("\nINTERNAL_SHORTHAND_TO_EXPAND (expand these internal shorthand terms into plain, clear wording using the provided context snippet rather than coining a new shorthand):\n")
-		for i, h := range hits {
-			usr.WriteString(fmt.Sprintf("%d. %s -> %s\n", i+1, h.Term(), h.Snippet()))
-		}
-	}
-
-	usr.WriteString("\nDRAFT:\n")
-	usr.WriteString(prep.NormalizedDraft())
-	return sys.String(), usr.String()
+	system = prompts.RenderOutboundComposeSystem(prompts.OutboundComposeSystem{
+		Executive: register == visiblewrite.RegisterExecutive,
+	})
+	user = prompts.RenderOutboundComposeInput(prompts.OutboundComposeInput{
+		AudienceRegister: register.String(),
+		ColdStart:        pack.ColdStart(),
+		IsGroup:          pack.IsGroup(),
+		RecipientCount:   pack.RecipientCount(),
+		Ask:              strings.TrimSpace(env.Ask()),
+		Slots:            slots,
+		Snippets:         snippets,
+		Shorthands:       shorthands,
+		Draft:            prep.NormalizedDraft(),
+	})
+	return system, user
 }
 
 // Compose runs the full Phase 1 v2 pipeline: deterministic visiblewrite.PrepareEnvelope,

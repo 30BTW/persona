@@ -11,13 +11,16 @@ import (
 )
 
 const (
+	// Registered as excluded KB-root diagnostic pattern `outbound_compose.jsonl*` in
+	// server/internal/update/webdev.py (RUNTIME_PATH_SPECS) and docs/operations/runtime-layout.md.
 	telemetryFileName  = "outbound_compose.jsonl"
-	telemetryRotateMax = 20 << 20 // 20 MiB bounded rotating JSONL
+	telemetryRotateMax = 20 << 20 // 20 MiB bounded rotating JSONL (active + .1 <= 40 MiB)
 )
 
 // LogAndFileSink writes strictly anonymous ComposeOutcome records to the assistant's structured
 // server log and, when dir is non-empty, appends compact anonymous JSONL lines to a 0600 rotating
-// file (max 20 MiB). Zero raw prose, snippet text, URLs, or raw entity/account IDs are persisted.
+// file pair (outbound_compose.jsonl + outbound_compose.jsonl.1, max 20 MiB each, excluded from
+// backups). Zero raw prose, snippet text, URLs, or raw entity/account IDs are persisted.
 type LogAndFileSink struct {
 	mu   sync.Mutex
 	logf func(format string, args ...any)
@@ -53,6 +56,10 @@ func (s *LogAndFileSink) RecordComposeOutcome(outcome outboundcompose.ComposeOut
 }
 
 func (s *LogAndFileSink) appendJSONL(line []byte) {
+	s.appendJSONLWithLimit(line, telemetryRotateMax)
+}
+
+func (s *LogAndFileSink) appendJSONLWithLimit(line []byte, maxBytes int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
@@ -64,8 +71,12 @@ func (s *LogAndFileSink) appendJSONL(line []byte) {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return
 		}
-		if info.Size()+int64(len(line)) > telemetryRotateMax {
-			if binfo, berr := os.Lstat(backup); berr == nil && binfo.Mode()&os.ModeSymlink != 0 {
+		if maxBytes > 0 && info.Size()+int64(len(line)) > maxBytes {
+			if binfo, berr := os.Lstat(backup); berr == nil {
+				if binfo.Mode()&os.ModeSymlink != 0 || !binfo.Mode().IsRegular() {
+					return
+				}
+			} else if !os.IsNotExist(berr) {
 				return
 			}
 			if err := os.Rename(path, backup); err != nil {

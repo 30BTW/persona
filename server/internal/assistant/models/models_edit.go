@@ -875,6 +875,8 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 // The background supervisor's use is one of them (modelConfigIDs, #5806): its own provider, or the main chat's while it follows it;
 // so are the In-meeting conversation's, the same way, and Meeting minutes' (#7980): its own provider, or Information
 // processing's explicit one while it follows it, an automatic selection there being no use as for the category.
+// Built-in own-record purposes outside legacy ModelConfigIDs (such as outbound.compose) block deletion only when their
+// own saved record explicitly overrides provider, preserving inherited and automatic fallback behavior.
 func (c *Component) ProviderModelUses(ctx context.Context, provider string) ([]string, error) {
 	uses := []string{}
 	ids := slices.Clone(ModelConfigIDs)
@@ -910,6 +912,30 @@ func (c *Component) ProviderModelUses(ctx context.Context, provider string) ([]s
 					continue
 				}
 			}
+		}
+		uses = append(uses, p.Name)
+	}
+	for _, mp := range ModelPurposes {
+		if !OwnModelRecord(mp.ID) || slices.Contains(ModelConfigIDs, mp.ID) {
+			continue
+		}
+		rec, err := c.ModelRecord(ctx, mp.ID)
+		if err != nil {
+			return nil, err
+		}
+		if rec.Binding.Provider == "" || rec.Binding.Provider != provider {
+			continue
+		}
+		p, err := c.ModelPurposeDef(ctx, mp.ID)
+		if err != nil {
+			return nil, err
+		}
+		b, err := c.ResolveModelRecord(ctx, mp.ID, &rec)
+		if err != nil {
+			return nil, err
+		}
+		if b.Provider != provider {
+			continue
 		}
 		uses = append(uses, p.Name)
 	}

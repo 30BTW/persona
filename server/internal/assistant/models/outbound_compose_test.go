@@ -2,7 +2,9 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -89,5 +91,96 @@ func TestOutboundComposeModelPurposeTrilingualI18nAndNoBrands(t *testing.T) {
 	}
 	if strings.Contains(PurposeName(i18n.Ja, PurposeOutboundCompose), "社外向け") {
 		t.Errorf("ja name_outbound_compose should not restrict wording to 社外向け: %q", PurposeName(i18n.Ja, PurposeOutboundCompose))
+	}
+}
+
+func TestOutboundComposeProviderModelUsesAndDeleteProtection(t *testing.T) {
+	s, _, _ := modelService(t)
+	ctx := context.Background()
+	putLaunchers(t, s, apiProviderL1(t, s, "fast", "messages"), apiProviderL1(t, s, "compose", "messages"))
+
+	l := s.RequestCtxLang(ctx)
+	composeName := PurposeName(l, PurposeOutboundCompose)
+	usesOf := func(name string) []string {
+		t.Helper()
+		got, err := s.ProviderModelUses(ctx, LauncherProvider(name))
+		if err != nil {
+			t.Fatalf("ProviderModelUses(%s): %v", name, err)
+		}
+		return got
+	}
+
+	// 1. Automatic fallback (kb unset, outbound.compose unset): deleting fast is not blocked because
+	// automatic selection falls back to compose.
+	if b, _ := s.ResolveModel(ctx, PurposeOutboundCompose); b.Provider != "launcher.fast" {
+		t.Fatalf("automatic outbound.compose provider = %q, want launcher.fast", b.Provider)
+	}
+	if got := usesOf("fast"); len(got) != 0 {
+		t.Fatalf("automatic fallback should report no uses on fast: %v", got)
+	}
+
+	// 2. Explicit kb override while outbound.compose inherits: kb (and legacy ModelConfigIDs dependents)
+	// protect fast, and unset outbound.compose does NOT claim an extra own-record use beyond kb itself.
+	if w := modelRequest(s, http.MethodPatch, "kb", `{"revision":0,"provider":"launcher.fast"}`); w.Code != http.StatusOK {
+		t.Fatalf("patch kb: %d %s", w.Code, w.Body.String())
+	}
+	if got := usesOf("fast"); slices.Contains(got, composeName) {
+		t.Fatalf("inherited unset outbound.compose must not add own-record use on kb's provider: %v", got)
+	}
+	if got := usesOf("compose"); len(got) != 0 {
+		t.Fatalf("unused compose provider uses = %v, want empty", got)
+	}
+
+	// 3. Explicit outbound.compose override: ProviderModelUses reports it, and DELETE returns 409 in all
+	// supported locales without mutating stored providers or the purpose record.
+	if w := modelRequest(s, http.MethodPatch, PurposeOutboundCompose, `{"revision":0,"provider":"launcher.compose","model":"compose-v1"}`); w.Code != http.StatusOK {
+		t.Fatalf("patch outbound.compose: %d %s", w.Code, w.Body.String())
+	}
+	if got := usesOf("compose"); !slices.Equal(got, []string{composeName}) {
+		t.Fatalf("explicit outbound.compose provider uses = %v, want [%s]", got, composeName)
+	}
+	beforeProviders, err := s.ReadStoredLaunchers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforePurpose := purposeOf(t, s, PurposeOutboundCompose)
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		res, err := serveHTTP(ctx, s.host.(*serviceHost), assistantwire.HTTPRequest{
+			Method: http.MethodDelete,
+			Path:   "/api/v1/launchers/compose",
+			Header: map[string][]string{"Accept-Language": {string(lang)}},
+		}, s.host.Lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(res.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		want := i18n.T(lang, "assistant-models_launchers.err_in_use", i18n.Args{"uses": PurposeName(lang, PurposeOutboundCompose)})
+		if res.Status != http.StatusConflict || body.Error != want {
+			t.Fatalf("lang=%s DELETE /api/v1/launchers/compose: %d %s; want 409 %q", lang, res.Status, res.Body, want)
+		}
+	}
+	afterProviders, err := s.ReadStoredLaunchers(ctx)
+	if err != nil || !reflect.DeepEqual(afterProviders, beforeProviders) {
+		t.Fatalf("rejected deletion mutated stored providers: %+v %v", afterProviders, err)
+	}
+	afterPurpose := purposeOf(t, s, PurposeOutboundCompose)
+	if afterPurpose.Override != beforePurpose.Override || afterPurpose.Effective != beforePurpose.Effective || afterPurpose.Revision != beforePurpose.Revision {
+		t.Fatalf("rejected deletion mutated purpose: before %+v, after %+v", beforePurpose, afterPurpose)
+	}
+
+	// 4. Resetting outbound.compose back to inheritance releases launcher.compose so DELETE succeeds.
+	if w := modelRequest(s, http.MethodPatch, PurposeOutboundCompose, `{"revision":1,"provider":null}`); w.Code != http.StatusOK {
+		t.Fatalf("reset outbound.compose: %d %s", w.Code, w.Body.String())
+	}
+	if got := usesOf("compose"); len(got) != 0 {
+		t.Fatalf("after reset compose provider uses = %v, want empty", got)
+	}
+	if w := request(s, http.MethodDelete, "/api/v1/launchers/compose", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":true`) {
+		t.Fatalf("delete released compose provider: %d %s", w.Code, w.Body.String())
 	}
 }

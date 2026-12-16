@@ -303,8 +303,10 @@ func NewShadowDraftInput(
 }
 
 // MessageSendShadowEligible enforces full shadow-vs-enforce privacy and identity parity for
-// message_send drafts: skips owner privacy-review drafts, bot identity sends, and bot DMs, and
-// positively marks internalWorkspace only for verified Lark-family group targets.
+// message_send drafts: skips owner privacy-review drafts, bot identity sends, and bot DMs.
+// Because Lark supports cross-tenant/external groups and OutboundChatScopeGroup does not verify
+// same-tenant membership, all targets fail closed with internalWorkspace=false
+// (PrivacyExternalShared) until verified same-tenant metadata exists.
 func MessageSendShadowEligible(
 	identity string,
 	protoOpts []proto.SenderOption,
@@ -333,9 +335,8 @@ func MessageSendShadowEligible(
 		if chosen.ChatScope == connectorwire.OutboundChatScopeBotDM || chosen.Identity == connectorwire.OutboundIdentityBot {
 			return false, false
 		}
-		if larkfamily.IsSource(chosen.Connector) && chosen.ChatScope == connectorwire.OutboundChatScopeGroup {
-			return true, true
-		}
+		// Fail closed: Lark groups can be cross-tenant/external and OutboundChatScopeGroup
+		// does not attest same-tenant membership.
 		return true, false
 	}
 	for _, opt := range prepOptions {
@@ -351,9 +352,13 @@ func MessageSendShadowEligible(
 
 // ResolveInboxShadowTarget resolves a canonical chat/thread target and conservative workspace
 // classification for an Inbox reply without falling back to raw item IDs.
+// Because Lark groups can be cross-tenant/external and InboxLark.IsGroup does not attest
+// same-tenant membership, all resolved Inbox targets fail closed with internalWorkspace=false
+// (PrivacyExternalShared).
 func ResolveInboxShadowTarget(source, larkFeedID string, larkIsGroup bool, connThread, mailThread, mailFrom string) (target string, internalWorkspace bool) {
+	_ = larkIsGroup
 	if feed := strings.TrimSpace(larkFeedID); feed != "" {
-		return feed, larkIsGroup
+		return feed, false
 	}
 	if thread := strings.TrimSpace(connThread); thread != "" {
 		if larkfamily.IsSource(source) {

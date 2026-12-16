@@ -488,8 +488,8 @@ func TestRunShadowDraftFailClosedScopeTelemetryModeAndParity(t *testing.T) {
 	if ok, _ := MessageSendShadowEligible("user", userOpt, botDMPrep, "lark:user", false); ok {
 		t.Fatal("BotDM must skip shadow")
 	}
-	if ok, internalWS := MessageSendShadowEligible("user", userOpt, groupPrep, "lark:user", false); !ok || !internalWS {
-		t.Fatalf("verified Lark user group send: got ok=%v internalWS=%v, want true/true", ok, internalWS)
+	if ok, internalWS := MessageSendShadowEligible("user", userOpt, groupPrep, "lark:user", false); !ok || internalWS {
+		t.Fatalf("verified Lark user group send must fail closed to external (internalWS=false): got ok=%v internalWS=%v, want true/false", ok, internalWS)
 	}
 
 	// 3. RunShadow records ModeShadow in telemetry even if host mode is ModeEnforce (PR 2 discards composed output).
@@ -600,15 +600,199 @@ func TestTelemetrySinkRefusesSymlinkTarget(t *testing.T) {
 	}
 }
 
+func TestTelemetrySinkBoundedRotationAndRefusesSymlinkBackup(t *testing.T) {
+	dir := t.TempDir()
+	sink := NewLogAndFileSink(dir, nil)
+	line1 := []byte(`{"mode":"shadow","seq":1}` + "\n")
+	line2 := []byte(`{"mode":"shadow","seq":2}` + "\n")
+	sink.appendJSONLWithLimit(line1, int64(len(line1)+2))
+	sink.appendJSONLWithLimit(line2, int64(len(line1)+2))
+
+	activePath := filepath.Join(dir, telemetryFileName)
+	backupPath := activePath + ".1"
+	gotActive, err := os.ReadFile(activePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotBackup, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotActive) != string(line2) || string(gotBackup) != string(line1) {
+		t.Fatalf("rotation mismatch: active=%q backup=%q", string(gotActive), string(gotBackup))
+	}
+
+	// Symlink at rotated .1 target must refuse rotation without touching symlink destination.
+	dir2 := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.1")
+	if err := os.WriteFile(outside, []byte("untouched"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir2, telemetryFileName+".1")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	sink2 := NewLogAndFileSink(dir2, nil)
+	sink2.appendJSONLWithLimit(line1, int64(len(line1)+2))
+	sink2.appendJSONLWithLimit(line2, int64(len(line1)+2))
+	after, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != "untouched" {
+		t.Fatalf("symlink backup target modified: %q", string(after))
+	}
+}
+
 func TestResolveInboxShadowTargetPreservesNonLarkThreads(t *testing.T) {
-	if target, internal := ResolveInboxShadowTarget("lark", "oc_group_1", true, "", "", ""); target != "oc_group_1" || !internal {
-		t.Fatalf("lark group got %q/%v, want oc_group_1/true", target, internal)
+	if target, internal := ResolveInboxShadowTarget("lark", "oc_group_1", true, "", "", ""); target != "oc_group_1" || internal {
+		t.Fatalf("lark group must fail closed to external: got %q/%v, want oc_group_1/false", target, internal)
 	}
 	if target, internal := ResolveInboxShadowTarget("github", "", false, "org/repo#42", "", ""); target != "org/repo#42" || internal {
 		t.Fatalf("github thread got %q/%v, want org/repo#42/false", target, internal)
 	}
 	if target, internal := ResolveInboxShadowTarget("mail", "", false, "", "Re: release", "a@example.com"); target != "Re: release" || internal {
 		t.Fatalf("mail thread got %q/%v, want Re: release/false", target, internal)
+	}
+}
+
+func TestLarkGroupShadowFailsClosedToExternalSharedAndStripsWorkspaceSnippets(t *testing.T) {
+	now := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
+	st, err := kb.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &kb.Engine{Store: st}
+
+	chatID := kb.ChatID("lark", "oc_partner_group")
+	if err := st.PutChat(&kb.Chat{
+		ID: chatID, Source: "lark", SourceID: "oc_partner_group", Kind: "group", Name: "Partner Sync",
+		Projects: []string{"internal-roadmap"}, People: []string{"p1", "p2", "p3"}, Created: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.PutProject(&kb.Project{
+		Slug: "internal-roadmap", Name: "Internal Roadmap", Kind: "short", Status: "active",
+		SummaryOrigin: kb.OriginAgent, Created: now, Updated: now,
+	})
+	_ = st.PutSummary(kb.KindProject, "internal-roadmap", "# Internal Roadmap\n\nINTERNAL_PROJECT_SUMMARY_LEAK_42\n")
+	_ = eng.AppendProjectMemory("internal-roadmap", kb.ProjectMemoryRecord{
+		ID:           "rec-1",
+		TodoID:       "todo-int-1",
+		Type:         kb.ProjectMemoryOutcome,
+		Conclusion:   "钳零收：INTERNAL_PROJECT_MEMORY_LEAK_42",
+		Verification: kb.ProjectMemoryAgentReported,
+		Origin:       kb.OriginAgent,
+	})
+
+	host := newStubHost(t)
+	host.mode = outboundcompose.ModeShadow
+	host.kbEng = eng
+	// Non-restricted workspace todo note (PrivacyInternalWorkspace) must still be stripped for Lark groups!
+	host.todoCtx = NewTodoContext("todo_ws_1", "Internal milestone", "INTERNAL_TODO_NOTE_LEAK_42", "internal-roadmap", false)
+	host.hasTodo = true
+
+	reqCh := make(chan outboundcompose.CompletionRequest, 4)
+	sink := &chanSink{ch: make(chan outboundcompose.ComposeOutcome, 4)}
+	comp := NewWithCompleter(host, funcCompleter{
+		fn: func(ctx context.Context, req outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
+			reqCh <- req
+			return outboundcompose.NewCompletionResponse("SyncWorker 已修复重试边界，请确认。", "m1", 20, 12), nil
+		},
+	}, WithTelemetrySink(sink), WithClock(func() time.Time { return now }))
+
+	userOpt := []proto.SenderOption{{Key: "lark:user", Identity: "user"}}
+	groupPrep := []assistantwire.InboxOutboundOption{{
+		Key: "lark:user", Connector: "lark", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeGroup,
+	}}
+	wantScopeHash := outboundcompose.HashAnonymous16(visiblewrite.PrivacyExternalShared.String())
+	forbiddenLeaks := []string{"INTERNAL_PROJECT_SUMMARY_LEAK_42", "INTERNAL_PROJECT_MEMORY_LEAK_42", "INTERNAL_TODO_NOTE_LEAK_42"}
+
+	// 1. message_send to Lark group with EMPTY SourceAccount and POPULATED SourceAccount.
+	for _, tc := range []struct {
+		name    string
+		action  string
+		account string
+	}{
+		{name: "empty_source_account", action: "act-lark-group-empty-acct", account: ""},
+		{name: "populated_source_account", action: "act-lark-group-scoped-acct", account: "acct-work"},
+	} {
+		t.Run("message_send/"+tc.name, func(t *testing.T) {
+			dispatched := comp.RunShadowMessageSend(
+				context.Background(), outboundcompose.ModeShadow,
+				"m1", "s1", tc.action, "larkcli", "oc_partner_group", tc.account, "Partner Sync",
+				"SyncWorker 命中了钳零收，请确认。", "",
+				"user", userOpt, groupPrep, "lark:user", false, nil, "", false,
+			)
+			if !dispatched {
+				t.Fatal("expected RunShadowMessageSend to dispatch")
+			}
+			var gotReq outboundcompose.CompletionRequest
+			select {
+			case gotReq = <-reqCh:
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for completer request")
+			}
+			var gotOut outboundcompose.ComposeOutcome
+			select {
+			case gotOut = <-sink.ch:
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for telemetry outcome")
+			}
+			if gotOut.TargetScopeHash() != wantScopeHash {
+				t.Fatalf("TargetScopeHash = %q, want %q (PrivacyExternalShared)", gotOut.TargetScopeHash(), wantScopeHash)
+			}
+			combined := gotReq.System() + "\n" + gotReq.User()
+			for _, leak := range forbiddenLeaks {
+				if strings.Contains(combined, leak) {
+					t.Fatalf("Lark group shadow leaked internal workspace text %q into model prompt:\n%s", leak, combined)
+				}
+			}
+		})
+	}
+
+	// 2. Inbox reply to Lark group (larkIsGroup=true) with EMPTY and POPULATED account.
+	for _, tc := range []struct {
+		name    string
+		itemID  string
+		account string
+	}{
+		{name: "empty_source_account", itemID: "item-partner-empty-acct", account: ""},
+		{name: "populated_source_account", itemID: "item-partner-scoped-acct", account: "acct-work"},
+	} {
+		t.Run("inbox_reply/"+tc.name, func(t *testing.T) {
+			snap := NewInboxShadowSnapshot(
+				tc.itemID, "lark", tc.account, "Partner Sync", "SAME_THREAD_INCOMING_CONTEXT_OK",
+				"m1", "s1", "todo_ws_1", "oc_partner_group", true,
+				"", "", "", "", "", 1, "SyncWorker 命中了钳零收，请确认。", "",
+			)
+			if !comp.RunShadowInboxReply(context.Background(), outboundcompose.ModeShadow, snap) {
+				t.Fatal("expected RunShadowInboxReply to dispatch")
+			}
+			var gotReq outboundcompose.CompletionRequest
+			select {
+			case gotReq = <-reqCh:
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for inbox completer request")
+			}
+			var gotOut outboundcompose.ComposeOutcome
+			select {
+			case gotOut = <-sink.ch:
+			case <-time.After(3 * time.Second):
+				t.Fatal("timed out waiting for inbox telemetry outcome")
+			}
+			if gotOut.TargetScopeHash() != wantScopeHash {
+				t.Fatalf("Inbox TargetScopeHash = %q, want %q (PrivacyExternalShared)", gotOut.TargetScopeHash(), wantScopeHash)
+			}
+			combined := gotReq.System() + "\n" + gotReq.User()
+			for _, leak := range forbiddenLeaks {
+				if strings.Contains(combined, leak) {
+					t.Fatalf("Inbox Lark group shadow leaked internal workspace text %q into model prompt:\n%s", leak, combined)
+				}
+			}
+			if !strings.Contains(gotReq.User(), "SAME_THREAD_INCOMING_CONTEXT_OK") {
+				t.Fatalf("expected same-thread incoming context preserved for external_shared target, got:\n%s", gotReq.User())
+			}
+		})
 	}
 }
 
