@@ -3181,3 +3181,46 @@ test('desktop history token carries content-v4 and resets subscribers resubscrib
   await waitUntil('desktop content-v4 history reset emitted', () =>
     node.all('session.items').slice(before).some(m => m.history === page.history))
 })
+
+test('desktop emits is_subagent and parent_session_id for subagent conversations (#14817)', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-subagent-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const parentId = '66666666-1111-4222-8333-000000000001'
+  const childId = '66666666-1111-4222-8333-000000000002'
+  const iso = new Date().toISOString()
+  for (const [id, step] of [
+    [parentId, { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: 'Main task', created_at: iso }],
+    [childId, { step_index: 0, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: `[Message] sender=${parentId} sub task`, created_at: iso }],
+  ]) {
+    const folder = join(dir, 'brain', id, '.system_generated', 'logs')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'transcript.jsonl'), JSON.stringify(step) + '\n')
+  }
+
+  const node = await startFakeNode(t)
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    refreshMs: 0,
+    workingPollMs: 0,
+    discover: async () => ({ dir }),
+    call: async (_, method) => method === 'GetAllCascadeTrajectories' ? {
+      trajectorySummaries: {
+        [parentId]: { lastModifiedTime: iso, stepCount: 1, status: 'CASCADE_RUN_STATUS_RUNNING' },
+        [childId]: {
+          lastModifiedTime: iso, stepCount: 1, status: 'CASCADE_RUN_STATUS_RUNNING',
+          trajectoryMetadata: { parentConversationId: parentId },
+        },
+      },
+    } : {},
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await waitUntil('desktop parent and child listed', () => (node.last('runtime.sessions')?.sessions?.length ?? 0) === 2)
+
+  const byId = Object.fromEntries(node.last('runtime.sessions').sessions.map(r => [r.session_id, r]))
+  assert.equal(byId['desktop-agy-' + parentId]?.is_subagent, undefined)
+  assert.equal(byId['desktop-agy-' + childId]?.agent_introduced, true)
+  assert.equal(byId['desktop-agy-' + childId]?.is_subagent, true)
+  assert.equal(byId['desktop-agy-' + childId]?.parent_session_id, 'desktop-agy-' + parentId)
+})
