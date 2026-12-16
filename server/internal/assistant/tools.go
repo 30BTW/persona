@@ -1224,7 +1224,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", fmt.Errorf("%w; no agent was started", err)
 		}
 		a.Cwd = proto.ExpandHome(a.Cwd, am.Home)
-		if !dispatch.spaceWorkspace() && !dispatch.scratchWorkspace() && assistantWorkspace(am, a.Cwd) {
+		if !dispatch.spaceWorkspace() && !dispatch.scratchWorkspace() && s.agentWorkdirBlocked(ctx, am, a.Cwd) {
 			return "", i18n.Err("rpc-errors.agent_assistant_workspace")
 		}
 		if dispatch.spaceWorkspace() || dispatch.scratchWorkspace() {
@@ -1332,11 +1332,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if a.AgyMode != "" && fit.Agent == agentprompt.Antigravity {
 			where += " · agy_mode=" + a.AgyMode
 		}
-		// A managed Space worker on the Space host stays inside that Space and inherits its categories: the owner's
+		// A Space worker on the Space host stays inside that Space and inherits its categories: the owner's
 		// current request is the confirmation, so do not ask again. Another computer, another Space and every outward
 		// send keep the existing boundary check.
-		internalSpaceStart := dispatch.spaceWorkspace() && callerSpace != "" && dispatch.Workspace != nil &&
-			dispatch.Workspace.Space == callerSpace && s.canonical(am.ID) == s.canonical(dispatch.Machine) &&
+		ownManaged := dispatch.spaceWorkspace() && dispatch.Workspace.Space == callerSpace
+		ownWorkdir := (dispatch.Workspace == nil || dispatch.Workspace.Mode == workspaceNone) && s.spaceSlugAt(ctx, am, a.Cwd) == callerSpace
+		internalSpaceStart := callerSpace != "" && (ownManaged || ownWorkdir) && s.canonical(am.ID) == s.canonical(dispatch.Machine) &&
 			s.canonical(am.ID) == s.canonical(machine) && s.verifiedOwnerRequestTurn(ctx, machine, self)
 		if !internalSpaceStart {
 			target := ""
