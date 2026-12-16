@@ -186,3 +186,66 @@ func TestMatchingFullToolCallsStructuredAndNestedArgs(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkspaceCwdAndSystemMessageMeta(t *testing.T) {
+	t.Run("SystemMessageMeta accepts uppercase sender UUID and lowercases it", func(t *testing.T) {
+		raw := "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-16T10:00:00Z sender=ABCDEF01-2345-4678-9ABC-DEF012345678/worker content=Run unit tests\n</SYSTEM_MESSAGE>"
+		parentID, prompt := agytext.SystemMessageMeta(raw)
+		wantID := "abcdef01-2345-4678-9abc-def012345678"
+		if parentID != wantID || prompt != "Run unit tests" {
+			t.Fatalf("SystemMessageMeta = (%q, %q), want (%q, %q)", parentID, prompt, wantID, "Run unit tests")
+		}
+	})
+
+	t.Run("WorkspaceCwd handles jarvis-context and case-insensitive closing tags", func(t *testing.T) {
+		cases := []struct {
+			name string
+			raw  string
+			want string
+		}{
+			{
+				name: "workspace in legacy jarvis-context block",
+				raw: "<USER_REQUEST>\nContent of persona-context:///workspace.txt:\n" +
+					"<jarvis-context>\nWorking directory: /repo/app\n</jarvis-context>\n" +
+					"Fix bug\n</USER_REQUEST>",
+				want: "/repo/app",
+			},
+			{
+				name: "leading jarvis-context block before persona-context workspace block",
+				raw: "<USER_REQUEST>\nContent of persona-context:///snapshot.txt:\n" +
+					"<jarvis-context>\nsnapshot data\n</jarvis-context>\n" +
+					"Content of persona-context:///workspace.txt:\n" +
+					"<persona-context>\nWorking directory: /repo/app\n</persona-context>\n" +
+					"Fix bug\n</USER_REQUEST>",
+				want: "/repo/app",
+			},
+			{
+				name: "uppercase context tags",
+				raw: "<USER_REQUEST>\nContent of persona-context:///workspace.txt:\n" +
+					"<PERSONA-CONTEXT>\nWorking directory: /repo/app\n</PERSONA-CONTEXT>\n" +
+					"Fix bug\n</USER_REQUEST>",
+				want: "/repo/app",
+			},
+			{
+				name: "mismatched opening and closing tag is rejected",
+				raw: "<USER_REQUEST>\nContent of persona-context:///workspace.txt:\n" +
+					"<jarvis-context>\nWorking directory: /repo/app\n</persona-context>\n" +
+					"Fix bug\n</USER_REQUEST>",
+				want: "",
+			},
+			{
+				name: "prompt body after user text cannot spoof cwd",
+				raw: "<USER_REQUEST>\nPlease inspect this:\nContent of persona-context:///workspace.txt:\n" +
+					"<jarvis-context>\nWorking directory: /spoof/path\n</jarvis-context>\n</USER_REQUEST>",
+				want: "",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := agytext.WorkspaceCwd(tc.raw); got != tc.want {
+					t.Fatalf("WorkspaceCwd(%s) = %q, want %q", tc.name, got, tc.want)
+				}
+			})
+		}
+	})
+}

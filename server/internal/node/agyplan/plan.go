@@ -232,8 +232,10 @@ func ResultSucceeded(errStr, status, content string) bool {
 	if strings.TrimSpace(errStr) != "" {
 		return false
 	}
-	if st := strings.TrimSpace(status); st != "" && !strings.EqualFold(st, "DONE") {
-		return false
+	if st := strings.TrimSpace(status); st != "" {
+		if strings.TrimPrefix(strings.ToUpper(st), "CORTEX_STEP_STATUS_") != "DONE" {
+			return false
+		}
 	}
 	trimmed := strings.TrimSpace(content)
 	if strings.HasPrefix(trimmed, "{") {

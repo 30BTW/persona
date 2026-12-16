@@ -17,8 +17,8 @@ const jsSpace = `[` + jsWhitespace + `]`
 
 var (
 	userRequest         = lazyre.New(`(?s)<USER_REQUEST>` + jsSpace + `*(.*?)` + jsSpace + `*</USER_REQUEST>`)
-	contextResourceOpen = lazyre.New(`(?i)^<` + compat.ContextPattern() + `\b[^>]*>`)
-	uuidRE              = lazyre.New(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	contextResourceOpen = lazyre.New(`(?i)^<(` + compat.ContextPattern() + `)\b[^>]*>`)
+	uuidRE              = lazyre.New(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 func isJSSpace(r rune) bool {
@@ -68,6 +68,22 @@ func isAbsPath(p string) bool {
 	return len(p) >= 3 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
 }
 
+func indexCloseTag(s, tagName string) int {
+	closeLen := len(tagName) + 3 // "</" + tagName + ">"
+	for i := 0; i+closeLen <= len(s); {
+		rel := strings.Index(s[i:], "</")
+		if rel < 0 {
+			return -1
+		}
+		pos := i + rel
+		if pos+closeLen <= len(s) && s[pos+closeLen-1] == '>' && strings.EqualFold(s[pos+2:pos+2+len(tagName)], tagName) {
+			return pos
+		}
+		i = pos + 2
+	}
+	return -1
+}
+
 // WorkspaceCwd extracts the working directory from a leading Persona workspace context block.
 // Only leading context envelopes before the user's text are inspected so prompt body text cannot spoof cwd.
 func WorkspaceCwd(raw string) string {
@@ -84,15 +100,17 @@ func WorkspaceCwd(raw string) string {
 		}
 		header := strings.TrimRight(rest[:nl], "\r")
 		afterHeader := rest[nl+1:]
-		openEnd := strings.IndexByte(afterHeader, '>')
-		if openEnd < 0 || !contextResourceOpen.MatchString(afterHeader) {
+		openMatch := contextResourceOpen.FindStringSubmatchIndex(afterHeader)
+		if openMatch == nil {
 			break
 		}
-		closeIdx := strings.Index(afterHeader[openEnd+1:], "</persona-context>")
+		openEnd := openMatch[1]
+		tagName := afterHeader[openMatch[2]:openMatch[3]]
+		closeIdx := indexCloseTag(afterHeader[openEnd:], tagName)
 		if closeIdx < 0 {
 			break
 		}
-		body := strings.TrimSpace(afterHeader[openEnd+1 : openEnd+1+closeIdx])
+		body := strings.TrimSpace(afterHeader[openEnd : openEnd+closeIdx])
 		if header == "Content of persona-context:///workspace.txt:" {
 			if dir, ok := strings.CutPrefix(body, "Working directory:"); ok {
 				cwd := strings.TrimSpace(dir)
@@ -101,7 +119,7 @@ func WorkspaceCwd(raw string) string {
 				}
 			}
 		}
-		rest = TrimJSSpace(afterHeader[openEnd+1+closeIdx+len("</persona-context>"):])
+		rest = TrimJSSpace(afterHeader[openEnd+closeIdx+len(tagName)+3:])
 	}
 	return ""
 }

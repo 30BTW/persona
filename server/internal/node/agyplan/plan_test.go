@@ -308,3 +308,38 @@ func TestFresherPicksMissingOrNewerPlan(t *testing.T) {
 		t.Fatalf("Fresher(newer, older) = %+v, want newer unchanged", got)
 	}
 }
+
+func TestResultSucceededCortexStepStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		want   bool
+	}{
+		{"", true},
+		{"DONE", true},
+		{"done", true},
+		{"CORTEX_STEP_STATUS_DONE", true},
+		{"cortex_step_status_done", true},
+		{"CORTEX_STEP_STATUS_", false},
+		{"CORTEX_STEP_STATUS_ERROR", false},
+		{"CORTEX_STEP_STATUS_RUNNING", false},
+		{"CORTEX_STEP_STATUS_CANCELED", false},
+	} {
+		if got := ResultSucceeded("", tc.status, "OK"); got != tc.want {
+			t.Fatalf("ResultSucceeded(%q) = %v, want %v", tc.status, got, tc.want)
+		}
+	}
+
+	idx := func(n int) *int { return &n }
+	t1 := time.Date(2026, 12, 16, 10, 0, 1, 0, time.UTC)
+	t2 := time.Date(2026, 12, 16, 10, 0, 2, 0, time.UTC)
+	var p StepPairing
+	p.StartPlanner(1, idx(0), 1)
+	p.Record(0, "call_1_0", "update_steps", json.RawMessage(`{"steps":[{"title":"Verify","status":"in_progress"}]}`), t1)
+	callID, snap := p.Resolve(2, idx(1), "fallback", "", "CORTEX_STEP_STATUS_DONE", "OK", t2)
+	if callID != "call_1_0" || snap == nil || snap.Total != 1 || snap.Current != "Verify" {
+		t.Fatalf("Resolve(CORTEX_STEP_STATUS_DONE) = (%q, %+v), want call_1_0/Verify", callID, snap)
+	}
+	if info := p.Plan(); info == nil || info.Total != 1 || info.Current != "Verify" {
+		t.Fatalf("Plan() after CORTEX_STEP_STATUS_DONE = %+v", info)
+	}
+}
