@@ -3737,3 +3737,203 @@ test('companion handles /compact and /compact <instructions> as compaction notic
     ],
   )
 })
+
+test('rotated chain distinguishes transient SQLite read failures from unflushed non-root segments across snapshot meta and full reads', async (t) => {
+  const n = await startFakeNode(t)
+  const home = mkdtempSync(join(tmpdir(), 'opencode-chain-err-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const policyDir = join(home, 'policies')
+  mkdirSync(policyDir, { recursive: true })
+
+  const rootId = 'ses_chain_root'
+  const seg2Id = 'ses_chain_seg2'
+  const unflushedId = 'ses_chain_unflushed'
+  writeFileSync(join(policyDir, 'natives.json'), JSON.stringify({
+    kind: 'persona-opencode-natives',
+    version: 1,
+    sessions: {
+      [rootId]: {
+        chain: [rootId, seg2Id, unflushedId],
+        current: unflushedId,
+        policy: '0'.repeat(64),
+      },
+    },
+  }))
+
+  const v2db = new DatabaseSync(':memory:')
+  t.after(() => v2db.close())
+  v2db.exec(`
+    create table session_v2 (
+      id text primary key,
+      parent_id text,
+      directory text not null,
+      title text,
+      model text,
+      revert text,
+      time_created integer not null,
+      time_updated integer not null,
+      time_archived integer
+    );
+    create table session_message (
+      id text primary key,
+      session_id text not null,
+      seq integer not null,
+      type text not null,
+      data text not null,
+      time_updated integer not null
+    );
+  `)
+  const ts0 = Date.now() - 10_000
+  v2db.prepare('insert into session_v2 (id, parent_id, directory, title, model, revert, time_created, time_updated, time_archived) values (?,?,?,?,?,?,?,?,?)')
+    .run(rootId, null, '/w/project', 'Rotated Chain Session', null, null, ts0, ts0, null)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('r_u1', rootId, 10, 'user', JSON.stringify({ text: 'root question' }), ts0)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('r_a1', rootId, 20, 'assistant', JSON.stringify({ content: [{ type: 'text', text: 'root answer' }], finish: 'stop' }), ts0)
+
+  v2db.prepare('insert into session_v2 (id, parent_id, directory, title, model, revert, time_created, time_updated, time_archived) values (?,?,?,?,?,?,?,?,?)')
+    .run(seg2Id, null, '/w/project', 'Rotated Chain Session', null, '{"messageID":"seg2_rev1"}', ts0 + 1000, ts0 + 1000, null)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('s2_u1', seg2Id, 5, 'user', JSON.stringify({ text: 'seg2 question' }), ts0 + 1000)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('s2_a1', seg2Id, 15, 'assistant', JSON.stringify({ content: [{ type: 'text', text: 'seg2 answer' }], finish: 'stop' }), ts0 + 1000)
+  // Intentionally omit `unflushedId` from session_v2 to verify legitimate skipping of newly rotated unflushed segments.
+
+  let failSeg2Meta = false
+  let failSeg2Messages = false
+  let dbUnavailable = false
+  const openDb = async () => {
+    if (dbUnavailable === 'null') return null
+    if (dbUnavailable) throw new Error('SQLITE_CANTOPEN: unable to open database file')
+    return {
+      all(sql, ...params) {
+        if (dbUnavailable) throw new Error('database is closed')
+        if (failSeg2Meta && params.includes(seg2Id) && sql.includes('from session_v2')) {
+          throw new Error('SQLITE_BUSY: database is locked')
+        }
+        if (failSeg2Messages && params.includes(seg2Id) && sql.includes('from session_message')) {
+          throw new Error('SQLITE_BUSY: database is locked')
+        }
+        return v2db.prepare(sql).all(...params)
+      },
+      close() {},
+    }
+  }
+
+  const acp = new FakeAcpClient()
+  acp.onPrompt = async (sessionId, blocks, client) => {
+    const promptText = blocks.find((b) => b.type === 'text')?.text ?? ''
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `live:${promptText}` } } })
+    return { stopReason: 'end_turn' }
+  }
+
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home,
+    policyDir,
+    acpIdleMs: 0,
+    openDb,
+    acp,
+    discoverModels: async () => [],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  // 1) Normal read with legitimately missing unflushed non-root segment (`unflushedId`) merges root + seg2 cleanly.
+  const initialPage = await n.peer.call('session.items', { session_id: rootId, limit: 50 })
+  assert.equal(initialPage.to_seq, 35)
+  assert.deepEqual(
+    initialPage.items.map((it) => it.text),
+    ['root question', 'root answer', 'seg2 question', 'seg2 answer'],
+  )
+
+  // 2) Send a delayed-flush turn to enter liveMode=true with chain-wide dbRevert covering seg2.
+  await n.peer.call('session.send', { session_id: rootId, text: 'delayed live turn', client_msg_id: 'cm_live_1' })
+  await until('chain live turn settled', () => !companion.live.get(rootId)?.running && companion.live.get(rootId)?.queued === 0)
+  const liveState = companion.live.get(rootId)
+  assert.equal(liveState.liveMode, true)
+  assert.equal(liveState.dbRevert, `${seg2Id}:{"messageID":"seg2_rev1"}`)
+
+  const liveBeforeErr = await n.peer.call('session.items', { session_id: rootId, limit: 50 })
+  assert.match(liveBeforeErr.history, /:live:/)
+  assert.deepEqual(
+    liveBeforeErr.items.map((it) => it.text),
+    ['root question', 'root answer', 'seg2 question', 'seg2 answer', 'delayed live turn', 'live:delayed live turn'],
+  )
+  const liveSeqBeforeErr = liveBeforeErr.to_seq
+
+  // 3) Transient SQLite read failure on the non-root reverted segment during snapshot-meta check must NOT truncate
+  //    the revert key, must NOT misclassify as an external revert, and must preserve delayed-flush liveItems and liveMode=true.
+  failSeg2Meta = true
+  const duringSeg2MetaErr = await n.peer.call('session.items', { session_id: rootId, limit: 50 })
+  assert.equal(companion.live.get(rootId).liveMode, true)
+  assert.equal(companion.live.get(rootId).dbRevert, `${seg2Id}:{"messageID":"seg2_rev1"}`)
+  assert.equal(duringSeg2MetaErr.history, liveBeforeErr.history)
+  assert.equal(duringSeg2MetaErr.to_seq, liveSeqBeforeErr)
+  assert.deepEqual(
+    duringSeg2MetaErr.items.map((it) => it.text),
+    ['root question', 'root answer', 'seg2 question', 'seg2 answer', 'delayed live turn', 'live:delayed live turn'],
+  )
+  await n.peer.call('session.watch', { session_id: rootId, since_seq: 0 })
+  assert.equal(companion.live.get(rootId).liveMode, true)
+  failSeg2Meta = false
+
+  // 4) DB closed (`resetDbIfClosed`) and DB unavailable (`openDb` returning null) on liveMode=true also preserve liveItems and liveMode=true.
+  dbUnavailable = true
+  const duringClosed = await n.peer.call('session.items', { session_id: rootId, limit: 50 })
+  assert.equal(companion.live.get(rootId).liveMode, true)
+  assert.equal(duringClosed.history, liveBeforeErr.history)
+  assert.equal(duringClosed.to_seq, liveSeqBeforeErr)
+  assert.deepEqual(
+    duringClosed.items.map((it) => it.text),
+    ['root question', 'root answer', 'seg2 question', 'seg2 answer', 'delayed live turn', 'live:delayed live turn'],
+  )
+  dbUnavailable = 'null'
+  const duringUnavailable = await n.peer.call('session.items', { session_id: rootId, limit: 50 })
+  assert.equal(companion.live.get(rootId).liveMode, true)
+  assert.equal(duringUnavailable.history, liveBeforeErr.history)
+  assert.equal(duringUnavailable.to_seq, liveSeqBeforeErr)
+  assert.deepEqual(
+    duringUnavailable.items.map((it) => it.text),
+    ['root question', 'root answer', 'seg2 question', 'seg2 answer', 'delayed live turn', 'live:delayed live turn'],
+  )
+  dbUnavailable = false
+
+  // 5) A real external revert on the non-root segment still resets live state back to DB cleanly.
+  v2db.prepare('delete from session_message where id = ?').run('s2_a1')
+  v2db.prepare('update session_v2 set revert = ? where id = ?').run('{"messageID":"seg2_rev2"}', seg2Id)
+
+  const afterRealRevert = await n.peer.call('session.items', { session_id: rootId, limit: 50 })
+  assert.equal(companion.live.get(rootId).liveMode, false)
+  assert.equal(companion.live.get(rootId).dbRevert, `${seg2Id}:{"messageID":"seg2_rev2"}`)
+  assert.equal(afterRealRevert.to_seq, 25)
+  assert.deepEqual(
+    afterRealRevert.items.map((it) => it.text),
+    ['root question', 'root answer', 'seg2 question'],
+  )
+
+  // 6) Symmetric guard on readChainItems when liveMode=false: transient query failure on seg2's metadata or messages
+  //    must abort and return the cached full chain instead of a truncated root-only transcript or truncated dbRevert.
+  failSeg2Meta = true
+  const duringIdleMetaErr = await n.peer.call('session.items', { session_id: rootId, limit: 50 })
+  assert.equal(companion.live.get(rootId).dbRevert, `${seg2Id}:{"messageID":"seg2_rev2"}`)
+  assert.equal(duringIdleMetaErr.to_seq, 25)
+  assert.deepEqual(
+    duringIdleMetaErr.items.map((it) => it.text),
+    ['root question', 'root answer', 'seg2 question'],
+  )
+  failSeg2Meta = false
+
+  failSeg2Messages = true
+  const duringIdleMsgErr = await n.peer.call('session.items', { session_id: rootId, limit: 50 })
+  assert.equal(companion.live.get(rootId).dbRevert, `${seg2Id}:{"messageID":"seg2_rev2"}`)
+  assert.equal(duringIdleMsgErr.to_seq, 25)
+  assert.deepEqual(
+    duringIdleMsgErr.items.map((it) => it.text),
+    ['root question', 'root answer', 'seg2 question'],
+  )
+  failSeg2Messages = false
+})

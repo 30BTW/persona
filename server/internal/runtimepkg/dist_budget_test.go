@@ -619,7 +619,10 @@ func TestDistBudget(t *testing.T) {
 	// v1/v2 compaction records and ACP `opencode/compaction` updates to the standard divider contract
 	// (`integrations/opencode/lib/{companion,map}.js`, #33226) adds 710 B packed (499,349 B -> 500,059 B, exact
 	// measured size).
-	const budget = 500_059
+	// Distinguishing transient SQLite read failures from legitimately missing unflushed non-root segments across
+	// rotated OpenCode session chains (`integrations/opencode/lib/companion.js`, #33283) adds 208 B packed
+	// (500,059 B -> 500,267 B, exact measured size).
+	const budget = 500_267
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
