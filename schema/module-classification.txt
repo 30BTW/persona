@@ -703,6 +703,7 @@ go server/internal/node/codexdesktop core
 go server/internal/node/codexrewrite core
 go server/internal/node/diskmap core
 go server/internal/node/engineport core
+go server/internal/node/githunk core
 go server/internal/node/hookreceipt core
 go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
