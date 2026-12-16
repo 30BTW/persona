@@ -276,11 +276,15 @@ func applyTree(ctx context.Context, git func(context.Context, string, []string, 
 			continue
 		}
 		full := filepath.Join(root, filepath.FromSlash(p))
-		if _, err := os.Lstat(full); err != nil {
+		st, err := os.Lstat(full)
+		if err != nil {
 			if errors.Is(err, os.ErrNotExist) || !parentsAreDirs(root, p) {
 				continue
 			}
 			return restored, removed, files, fmt.Errorf("remove %s: %w", p, err)
+		}
+		if st.IsDir() {
+			continue
 		}
 		if err := os.Remove(full); err != nil {
 			if errors.Is(err, os.ErrNotExist) {

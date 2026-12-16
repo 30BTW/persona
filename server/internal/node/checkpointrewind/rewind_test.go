@@ -315,6 +315,42 @@ func TestRestoreTurnHandlesRenamesUnchangedUntrackedAndStagedState(t *testing.T)
 			t.Fatalf("restore summary = restored:%v removed:%v files:%v, want 1/1 [+a.txt -ignored_tracked.txt]", res["restored"], res["removed"], files)
 		}
 	})
+
+	t.Run("restores cleanly when a tracked file was replaced unstaged by a directory before checkpoint", func(t *testing.T) {
+		dir, port := newRepo(t)
+		port.write("p", "original file\n")
+		mustGit(t, port, "add", "-A")
+		mustGit(t, port, "commit", "-q", "-m", "base")
+
+		// Replace tracked file p with directory p/x without staging, then capture Turn 1.
+		if err := os.Remove(filepath.Join(dir, "p")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "p"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		port.write("p/x", "turn one\n")
+		port.snapshot(1)
+
+		// Edit p/x and add p/extra after Turn 1, then rewind to Turn 1.
+		port.write("p/x", "turn two\n")
+		port.write("p/extra", "later\n")
+
+		res, err := RestoreTurn(context.Background(), port, "session-1", 1, dir)
+		if err != nil {
+			t.Fatalf("RestoreTurn failed when tracked path is a directory: %v", err)
+		}
+		if got := read(t, dir, "p/x"); got != "turn one\n" {
+			t.Fatalf("p/x = %q, want turn one", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "p", "extra")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("p/extra still exists: %v", err)
+		}
+		files := res["files"].([]string)
+		if res["restored"].(int) != 1 || res["removed"].(int) != 1 || strings.Join(files, ",") != "+p/x,-p/extra" {
+			t.Fatalf("restore summary = restored:%v removed:%v files:%v, want 1/1 [+p/x -p/extra]", res["restored"], res["removed"], files)
+		}
+	})
 }
 
 func mustGit(t *testing.T, port repoPort, args ...string) string {
