@@ -484,18 +484,21 @@ func trimLocked(e *entry) {
 	}
 }
 
-// insertLocked puts e into the cache, evicting least recently used conversations to stay within bounds.
+// insertLocked puts e into the cache (handling both new inserts and in-place updates of an
+// existing entry pointer), trimming e, updating total byte accounting, and evicting least
+// recently used conversations to stay within bounds.
 func (c *Cache) insertLocked(e *entry) {
 	if c.entries == nil {
 		c.entries = map[Key]*entry{}
+	}
+	if old, ok := c.entries[e.key]; ok {
+		c.total -= old.bytes
+		delete(c.entries, e.key)
 	}
 	trimLocked(e)
 	e.imagesLazy = !imagesComplete(e.items)
 	if e.bytes > MaxBytes {
 		return
-	}
-	if old, ok := c.entries[e.key]; ok {
-		c.total -= old.bytes
 	}
 	e.lastUsed = c.stampLocked()
 	c.entries[e.key] = e
@@ -654,8 +657,7 @@ func (c *Cache) storeLatestLocked(key Key, session Session, q Query, p Page, ite
 			}
 			e.older = e.older || older
 			sortItems(e.items)
-			trimLocked(e)
-			c.replaceLocked(e)
+			c.insertLocked(e)
 			return
 		} else if e.coveredTo >= next.coveredFrom {
 			// Overlapping coverage: keep the older cached items the new page did not carry and extend.
@@ -767,8 +769,7 @@ func (c *Cache) storeAfterLocked(key Key, session Session, q Query, p Page, item
 			}
 			finishAfterReread(e, p, reread, to, oldCoveredTo, base)
 			sortItems(e.items)
-			trimLocked(e)
-			c.replaceLocked(e)
+			c.insertLocked(e)
 			return
 		} else if from > e.coveredTo {
 			c.deleteLocked(key)
@@ -806,8 +807,7 @@ func (c *Cache) storeAfterLocked(key Key, session Session, q Query, p Page, item
 			}
 			finishAfterReread(e, p, reread, to, oldCoveredTo, base)
 			sortItems(e.items)
-			trimLocked(e)
-			c.replaceLocked(e)
+			c.insertLocked(e)
 			return
 		}
 	}
@@ -817,19 +817,6 @@ func (c *Cache) storeAfterLocked(key Key, session Session, q Query, p Page, item
 		tailBranches: cloneBranches(p.tailBranches), committedToSeq: cloneInt(p.committedToSeq),
 		imagesLazy: !imagesComplete(items),
 	})
-}
-
-func (c *Cache) replaceLocked(e *entry) {
-	old, ok := c.entries[e.key]
-	if ok {
-		c.total -= old.bytes
-		e.bytes = sumItems(e.items) + 256
-		e.imagesLazy = !imagesComplete(e.items)
-		c.total += e.bytes
-		c.entries[e.key] = e
-		return
-	}
-	c.insertLocked(e)
 }
 
 // ApplyPush writes a live session.items push frame through to the cache. A changed history or clear floor, a
@@ -903,8 +890,7 @@ func (c *Cache) ApplyPush(key Key, session Session, span Span, moreAfter bool, i
 	}
 	e.older = e.older || e.coveredFrom > 0
 	sortItems(e.items)
-	trimLocked(e)
-	c.replaceLocked(e)
+	c.insertLocked(e)
 }
 
 func sliceItems(items []proto.Item) []proto.Item {
@@ -972,17 +958,17 @@ func serveAfterLocked(e *entry, q Query) (Page, bool) {
 	if n < e.coveredFrom || n > e.coveredTo {
 		return Page{}, false
 	}
+	if e.folded {
+		for _, it := range e.items {
+			if it.Kind == proto.KindFold && (it.Seq > n || it.Fold != nil && it.Fold.ThroughSeq > n) {
+				return Page{}, false
+			}
+		}
+	}
 	all := make([]proto.Item, 0, len(e.items))
 	for _, it := range e.items {
 		if it.Seq > n {
 			all = append(all, it)
-		}
-	}
-	if e.folded {
-		for _, it := range all {
-			if it.Kind == proto.KindFold && it.Fold != nil && it.Fold.ThroughSeq > n {
-				return Page{}, false
-			}
 		}
 	}
 	moreAfter := false

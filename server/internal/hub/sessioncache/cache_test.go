@@ -1004,3 +1004,114 @@ func TestQueryFrom(t *testing.T) {
 		t.Fatalf("through_seq=0 is not a fold range: %+v", q)
 	}
 }
+
+func TestInPlaceGrowthMaintainsTotalBytesAndEvictsOverMaxBytes(t *testing.T) {
+	checkTotal := func(t *testing.T, c *Cache, label string) {
+		t.Helper()
+		want := 0
+		for _, e := range c.entries {
+			if e.bytes != sumItems(e.items)+256 {
+				t.Fatalf("%s: entry %+v bytes=%d, want %d", label, e.key, e.bytes, sumItems(e.items)+256)
+			}
+			want += e.bytes
+		}
+		if c.total != want {
+			t.Fatalf("%s: c.total=%d, want sum(entries)=%d", label, c.total, want)
+		}
+		if c.total < 0 {
+			t.Fatalf("%s: c.total underflowed to %d", label, c.total)
+		}
+		if c.total > MaxBytes {
+			t.Fatalf("%s: c.total=%d exceeds MaxBytes=%d", label, c.total, MaxBytes)
+		}
+	}
+
+	var c Cache
+	k := keyOf("m", "s")
+	s := Session{listed: true, rev: 1}
+	payload := strings.Repeat("x", 64*1024)
+
+	// 1. ApplyPush grows an existing entry in place.
+	c.Store(k, s, Query{turns: 1}, latestPage("h", false, userItem(1, "q")))
+	checkTotal(t, &c, "seed")
+	c.ApplyPush(k, s, Span{history: "h", fromSeq: ptr(1), toSeq: ptr(2)}, false, []proto.Item{assistantItem(2, payload)})
+	checkTotal(t, &c, "after ApplyPush")
+
+	// 2. storeAfterLocked (overlap branch) grows the entry further in place.
+	c.Store(k, s, Query{after: true, afterSeq: 2}, Page{
+		items: []proto.Item{assistantItem(3, payload)},
+		span:  Span{history: "h", fromSeq: ptr(2), toSeq: ptr(3)},
+	})
+	checkTotal(t, &c, "after storeAfterLocked overlap")
+
+	// 3. storeAfterLocked (before-window absorb branch) grows a partial window in place.
+	kAbsorb := keyOf("m", "absorb")
+	c.Store(kAbsorb, s, Query{turns: 1}, latestPage("h", true, userItem(5, "q5")))
+	checkTotal(t, &c, "absorb seed")
+	c.Store(kAbsorb, s, Query{after: true, afterSeq: 1}, Page{
+		items: []proto.Item{assistantItem(2, payload), assistantItem(5, payload)},
+		span:  Span{history: "h", fromSeq: ptr(1), toSeq: ptr(5)},
+	})
+	checkTotal(t, &c, "after storeAfterLocked absorb")
+	c.Invalidate("m", "absorb")
+	checkTotal(t, &c, "after absorb Invalidate")
+
+	// 4. storeLatestLocked (older page behind newer push) refreshes items in place.
+	c.Store(k, s, Query{turns: 1}, latestPage("h", false, userItem(1, payload)))
+	checkTotal(t, &c, "after storeLatestLocked refresh")
+
+	// 5. Deleting the grown entry must return c.total to exactly 0 (never negative).
+	c.Invalidate("m", "s")
+	checkTotal(t, &c, "after Invalidate")
+
+	// 6. Multiple sessions that start tiny and grow in place via ApplyPush must evict LRU entries at MaxBytes.
+	var big Cache
+	chunk := strings.Repeat("a", 3<<20) // 3 MiB (< MaxBytesPerSession = 4 MiB)
+	for i := 0; i < 12; i++ {
+		ki := keyOf("m", fmt.Sprintf("s%d", i))
+		big.Store(ki, s, Query{turns: 1}, latestPage("h", false, userItem(1, "tiny")))
+		big.ApplyPush(ki, s, Span{history: "h", fromSeq: ptr(1), toSeq: ptr(2)}, false, []proto.Item{assistantItem(2, chunk)})
+		checkTotal(t, &big, fmt.Sprintf("after ApplyPush s%d", i))
+	}
+	if _, ok := big.Lookup(keyOf("m", "s11"), s, Query{turns: 1}); !ok {
+		t.Fatal("most recently grown session was evicted")
+	}
+	if _, ok := big.Lookup(keyOf("m", "s0"), s, Query{turns: 1}); ok {
+		t.Fatal("oldest session survived past MaxBytes")
+	}
+}
+
+func TestAfterSeqMissesWhenFoldSpansCursor(t *testing.T) {
+	var c Cache
+	k := keyOf("m", "s")
+	s := Session{listed: true, rev: 1}
+	folded := []proto.Item{
+		userItem(1, "q"),
+		{ID: "fold:t1#0", Seq: 2, Role: "assistant", Kind: proto.KindFold, Fold: &proto.Fold{Items: 3, Tools: 2, ThroughSeq: 4, ThroughID: "t3#0"}},
+		assistantItem(5, "done"),
+	}
+	c.Store(k, s, Query{turns: 1, foldWork: true}, latestPage("h", false, folded...))
+
+	// Cursors before or inside the folded range [2..4] must miss so the node serves unfolded items.
+	for _, afterSeq := range []int{1, 2, 3} {
+		if p, ok := c.Lookup(k, s, Query{after: true, afterSeq: afterSeq}); ok {
+			t.Fatalf("after_seq=%d inside/before fold [2..4] hit cache with items=%+v", afterSeq, p.Items())
+		}
+	}
+	// Cursor at ThroughSeq=4 is strictly past the fold and can serve the unfolded trailing item seq 5.
+	got, ok := c.Lookup(k, s, Query{after: true, afterSeq: 4})
+	if !ok || len(got.Items()) != 1 || got.Items()[0].Seq != 5 {
+		t.Fatalf("after_seq=4 past fold = %+v, ok=%v; want [seq 5]", got.Items(), ok)
+	}
+
+	// Defensive: a KindFold item with nil Fold metadata after the cursor must also miss.
+	k2 := keyOf("m", "s2")
+	c.Store(k2, s, Query{turns: 1, foldWork: true}, latestPage("h", false,
+		userItem(1, "q"),
+		proto.Item{ID: "fold:nil#0", Seq: 2, Role: "assistant", Kind: proto.KindFold},
+		assistantItem(3, "done"),
+	))
+	if p, ok := c.Lookup(k2, s, Query{after: true, afterSeq: 1}); ok {
+		t.Fatalf("after_seq=1 before nil-Fold KindFold hit cache with items=%+v", p.Items())
+	}
+}
