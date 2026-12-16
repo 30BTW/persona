@@ -2888,3 +2888,415 @@ test('companion gracefully falls back when ACP effort/variant is unsupported via
   assert.match(companion.live.get(fallbackSid).turnError, /timed out/)
   assert.equal(acp.calls.filter((c) => c[0] === 'prompt').length, 0)
 })
+
+test('multi-turn OpenCode v2 SQLite companion keeps history stable, toSeq monotonic past sparse DB seq, streaming intact, and images/client_msg_id working', async (t) => {
+  const n = await startFakeNode(t)
+  const v2db = new DatabaseSync(':memory:')
+  v2db.exec(`
+    create table session_v2 (
+      id text primary key,
+      parent_id text,
+      directory text not null,
+      title text,
+      model text,
+      revert text,
+      time_created integer not null,
+      time_updated integer not null,
+      time_archived integer
+    );
+    create table session_message (
+      id text primary key,
+      session_id text not null,
+      seq integer not null,
+      type text not null,
+      data text not null,
+      time_updated integer not null
+    );
+    create table session_part (
+      message_id text not null,
+      session_id text not null,
+      ordinal integer not null,
+      type text not null,
+      call_id text,
+      time_created integer not null,
+      time_updated integer not null,
+      data text not null,
+      primary key (message_id, ordinal)
+    );
+  `)
+  const insertSession = v2db.prepare(
+    'insert or ignore into session_v2 (id, parent_id, directory, title, model, revert, time_created, time_updated, time_archived) values (?,?,?,?,?,?,?,?,?)',
+  )
+  const insertMessage = v2db.prepare(
+    'insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)',
+  )
+  const insertPart = v2db.prepare(
+    'insert into session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) values (?,?,?,?,?,?,?,?)',
+  )
+
+  const acp = new FakeAcpClient()
+  acp.onNewSession = ({ sessionId, cwd }) => {
+    insertSession.run(sessionId, null, cwd, 'V2 Live Chat', null, null, T0, Date.now(), null)
+  }
+
+  let turnIdx = 0
+  const dbTargets = [
+    { userSeq: 12, asstSeq: 40, reply: 'reply one' },
+    { userSeq: 85, asstSeq: 120, reply: 'reply two' },
+    { userSeq: 190, asstSeq: 260, reply: 'reply three' },
+  ]
+  acp.onPrompt = async (sessionId, blocks, client) => {
+    const spec = dbTargets[turnIdx++]
+    const userText = blocks.find((b) => b.type === 'text')?.text ?? ''
+    const ts = Date.now()
+    // Emit live tool + streaming chunks as OpenCode ACP does.
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: `think ${turnIdx}` } } })
+    client.emit('update', { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: `tc_${turnIdx}`, kind: 'read', title: 'read', rawInput: { path: `/w/file${turnIdx}.js` } } })
+    client.emit('update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: `tc_${turnIdx}`, status: 'completed', content: [{ type: 'content', content: { type: 'text', text: `ok ${turnIdx}` } }] } })
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: spec.reply.slice(0, 5) } } })
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: spec.reply.slice(5) } } })
+    await until(`turn ${turnIdx} delta delivered`, () => n.all('session.delta').some((d) => d.session_id === sessionId && d.text === spec.reply))
+
+    // Persist sparse v2 SQLite rows where internal events advance dbData.toSeq 3-4x faster than liveSeq
+    // and hydrated session_part rows make dbData.items.length >= s.liveItems.length.
+    insertMessage.run(`sys_${turnIdx}_a`, sessionId, spec.userSeq - 5, 'system', JSON.stringify({ note: 'step' }), ts)
+    insertMessage.run(`u_${turnIdx}`, sessionId, spec.userSeq, 'user', JSON.stringify({ text: userText }), ts)
+    insertMessage.run(`sys_${turnIdx}_b`, sessionId, spec.asstSeq - 5, 'synthetic', JSON.stringify({ note: 'model' }), ts)
+    insertMessage.run(`a_${turnIdx}`, sessionId, spec.asstSeq, 'assistant', JSON.stringify({ content: [], finish: 'stop' }), ts)
+    insertPart.run(`a_${turnIdx}`, sessionId, 0, 'reasoning', null, ts, ts, JSON.stringify({ type: 'reasoning', text: `think ${turnIdx}` }))
+    insertPart.run(`a_${turnIdx}`, sessionId, 1, 'tool', `tc_${turnIdx}`, ts, ts, JSON.stringify({ type: 'tool', id: `tc_${turnIdx}`, name: 'read', state: { status: 'completed', input: { path: `/w/file${turnIdx}.js` }, content: [{ type: 'text', text: `ok ${turnIdx}` }] } }))
+    insertPart.run(`a_${turnIdx}`, sessionId, 2, 'text', null, ts, ts, JSON.stringify({ type: 'text', text: spec.reply }))
+    return { stopReason: 'end_turn' }
+  }
+
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acpIdleMs: 0,
+    openDb: async () => ({ all: (sql, ...p) => v2db.prepare(sql).all(...p), close() {} }),
+    acp,
+    discoverModels: async () => [],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  const started = await n.peer.call('session.start', { cwd: '/w/app' })
+  const sid = started.session.session_id
+  const initialPage = await n.peer.call('session.items', { session_id: sid, limit: 20 })
+  const stableHistory = initialPage.history
+  assert.match(stableHistory, new RegExp(`^opencode:${sid}:live:[0-9a-f]{8}$`))
+  assert.equal(initialPage.to_seq, 0)
+
+  await n.peer.call('session.watch', { session_id: sid, since_seq: 0, history: stableHistory })
+
+  const itemPushes = () => n.all('session.items').filter((p) => p.session_id === sid)
+  const deltas = () => n.all('session.delta').filter((p) => p.session_id === sid)
+
+  const seenToSeqs = [0]
+  const seenRevs = [started.session.rev]
+  const sendSpecs = [
+    { text: 'first question', images: [{ mime: 'image/png', data: 'SU1HMQ==' }], client_msg_id: 'cm_t1' },
+    { text: 'second question', images: [{ mime: 'image/jpeg', data: 'SU1HMg==' }], client_msg_id: 'cm_t2' },
+    { text: 'third question', images: [], client_msg_id: 'cm_t3' },
+  ]
+
+  for (let i = 0; i < sendSpecs.length; i++) {
+    const spec = sendSpecs[i]
+    const pushesBefore = itemPushes().length
+    await n.peer.call('session.send', {
+      session_id: sid,
+      text: spec.text,
+      images: spec.images,
+      client_msg_id: spec.client_msg_id,
+    })
+    await until(`turn ${i + 1} settled`, () => !companion.live.get(sid)?.running && companion.live.get(sid)?.queued === 0)
+    await until(`turn ${i + 1} push delivered`, () => itemPushes().length > pushesBefore)
+
+    const pg = await n.peer.call('session.items', { session_id: sid, limit: 100 })
+    assert.equal(pg.history, stableHistory, `turn ${i + 1}: session.items history must never ping-pong`)
+    assert.ok(pg.to_seq > seenToSeqs.at(-1), `turn ${i + 1}: to_seq ${pg.to_seq} must strictly advance past ${seenToSeqs.at(-1)}`)
+    if (i > 0) {
+      // Starting turn i+1 must advance past the prior turn's persisted DB toSeq.
+      const prevDbToSeq = dbTargets[i - 1].asstSeq
+      const curUserItem = pg.items.find((it) => it.role === 'user' && it.kind === 'text' && it.text === spec.text)
+      assert.ok(curUserItem && curUserItem.seq > prevDbToSeq, `turn ${i + 1}: user seq ${curUserItem?.seq} must exceed prior DB toSeq ${prevDbToSeq}`)
+    }
+    seenToSeqs.push(pg.to_seq)
+
+    await until(`turn ${i + 1} row rev published`, () => {
+      const row = n.last('runtime.sessions')?.sessions?.find((r) => r.session_id === sid)
+      return row && row.status === 'done' && row.rev >= pg.to_seq
+    })
+    const row = n.last('runtime.sessions').sessions.find((r) => r.session_id === sid)
+    assert.ok(row.rev >= seenRevs.at(-1), `turn ${i + 1}: liveRow.rev ${row.rev} must not regress below ${seenRevs.at(-1)}`)
+    seenRevs.push(row.rev)
+  }
+
+  // Every real-time session.items push stayed on the same history with monotonic, gap-free from_seq -> to_seq continuity.
+  const pushes = itemPushes()
+  assert.ok(pushes.length >= 3)
+  let prevTo = 0
+  for (const push of pushes) {
+    assert.equal(push.history, stableHistory, 'all rt.append pushes must share the same stable history')
+    if (push.from_seq !== undefined) {
+      assert.equal(push.from_seq, prevTo, `rt.append from_seq ${push.from_seq} must continue previous to_seq ${prevTo}`)
+    }
+    assert.ok(push.to_seq >= prevTo, `rt.append to_seq ${push.to_seq} must never regress below ${prevTo}`)
+    prevTo = push.to_seq
+  }
+
+  // Streaming deltas arrived across all three turns without losing final reply text.
+  const allDeltas = deltas().map((d) => d.text)
+  assert.ok(allDeltas.includes('reply one'))
+  assert.ok(allDeltas.includes('reply two'))
+  assert.ok(allDeltas.includes('reply three'))
+
+  // Final transcript preserves strict chronological order, shared text+image user seq, client_msg_id, and lazy image fetches.
+  const finalPage = await n.peer.call('session.items', { session_id: sid, limit: 100 })
+  const textTranscript = finalPage.items
+    .filter((it) => it.kind === 'text')
+    .map((it) => `${it.role}:${it.text}`)
+  assert.deepEqual(textTranscript, [
+    'user:first question',
+    'assistant:reply one',
+    'user:second question',
+    'assistant:reply two',
+    'user:third question',
+    'assistant:reply three',
+  ])
+  for (let i = 1; i < finalPage.items.length; i++) {
+    assert.ok(finalPage.items[i].seq >= finalPage.items[i - 1].seq, 'items must be non-decreasing by seq')
+  }
+
+  // Turn 1 and Turn 2 text + image items share their user seq and remain fetchable via session.image across turns.
+  const u1Text = finalPage.items.find((it) => it.role === 'user' && it.kind === 'text' && it.text === 'first question')
+  const u1Img = finalPage.items.find((it) => it.role === 'user' && it.kind === 'image' && it.seq === u1Text.seq)
+  assert.equal(u1Text.client_msg_id, 'cm_t1')
+  assert.equal(u1Img?.id, `${u1Text.seq}#1`)
+  assert.deepEqual(await n.peer.call('session.image', { session_id: sid, item_id: u1Img.id }), { mime: 'image/png', data: 'SU1HMQ==' })
+
+  const u2Text = finalPage.items.find((it) => it.role === 'user' && it.kind === 'text' && it.text === 'second question')
+  const u2Img = finalPage.items.find((it) => it.role === 'user' && it.kind === 'image' && it.seq === u2Text.seq)
+  assert.equal(u2Text.client_msg_id, 'cm_t2')
+  assert.equal(u2Img?.id, `${u2Text.seq}#1`)
+  assert.deepEqual(await n.peer.call('session.image', { session_id: sid, item_id: u2Img.id }), { mime: 'image/jpeg', data: 'SU1HMg==' })
+
+  const u3Text = finalPage.items.find((it) => it.role === 'user' && it.kind === 'text' && it.text === 'third question')
+  assert.equal(u3Text.client_msg_id, 'cm_t3')
+})
+
+test('cold-resumed v2 session preserves DB history on rename/modes, transitions once on send with delayed flush and queued turns, serves old+new images, handles external revert, and rotates live epoch across restart', async (t) => {
+  const v2db = new DatabaseSync(':memory:')
+  v2db.exec(`
+    create table session_v2 (
+      id text primary key,
+      parent_id text,
+      directory text not null,
+      title text,
+      model text,
+      revert text,
+      time_created integer not null,
+      time_updated integer not null,
+      time_archived integer
+    );
+    create table session_message (
+      id text primary key,
+      session_id text not null,
+      seq integer not null,
+      type text not null,
+      data text not null,
+      time_updated integer not null
+    );
+    create table blob (
+      hash text primary key,
+      data blob not null
+    );
+    create table blob_ref (
+      hash text not null,
+      session_id text not null,
+      message_id text not null,
+      seq integer not null
+    );
+  `)
+  const oldImgBytes = Buffer.from('historical-png-bytes')
+  const oldImgHash = createHash('sha256').update(oldImgBytes).digest('hex')
+  const sid = 'ses_v2_long_hist'
+  const ts0 = Date.now() - 10_000
+  v2db.prepare('insert into session_v2 (id, parent_id, directory, title, model, revert, time_created, time_updated, time_archived) values (?,?,?,?,?,?,?,?,?)')
+    .run(sid, null, '/w/project', 'Long V2 Session', null, null, ts0, ts0, null)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('hist_u1', sid, 100, 'user', JSON.stringify({ text: 'earlier question', files: [{ mime: 'image/png', uri: `media:${oldImgHash}` }] }), ts0)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('hist_a1', sid, 350, 'assistant', JSON.stringify({ content: [{ type: 'text', text: 'earlier answer' }], finish: 'stop' }), ts0)
+  v2db.prepare('insert into blob (hash, data) values (?,?)').run(oldImgHash, oldImgBytes)
+  v2db.prepare('insert into blob_ref (hash, session_id, message_id, seq) values (?,?,?,?)').run(oldImgHash, sid, 'hist_u1', 100)
+
+  const openDb = async () => ({ all: (sql, ...p) => v2db.prepare(sql).all(...p), close() {} })
+
+  const n1 = await startFakeNode(t)
+  const acp1 = new FakeAcpClient()
+  const companion1 = createTestCompanion({
+    socketPath: n1.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acpIdleMs: 0,
+    openDb,
+    acp: acp1,
+    discoverModels: async () => [{ providerID: 'openai', id: 'gpt-5', name: 'GPT-5' }],
+  })
+  let stopped1 = false
+  const stop1 = async () => {
+    if (!stopped1) {
+      stopped1 = true
+      await companion1.stop()
+    }
+  }
+  t.after(stop1)
+  await companion1.start()
+  await n1.ready
+
+  // 1) Metadata-only operations (rename / modes) on a disk session do NOT flip history to :live.
+  const beforeMeta = await n1.peer.call('session.items', { session_id: sid, limit: 20 })
+  assert.equal(beforeMeta.history, `opencode:${sid}`)
+  assert.equal(beforeMeta.to_seq, 350)
+
+  await n1.peer.call('session.rename', { session_id: sid, title: 'Renamed Long V2' })
+  await n1.peer.call('session.modes', { session_id: sid, model: 'openai/gpt-5' })
+  const afterMeta = await n1.peer.call('session.items', { session_id: sid, limit: 20 })
+  assert.equal(afterMeta.history, `opencode:${sid}`)
+  assert.equal(afterMeta.to_seq, 350)
+
+  // 2) First send transitions once into a stable :live:<epoch> starting above DB toSeq (351),
+  //    even when SQLite flushes asynchronously after the turn ends.
+  await n1.peer.call('session.watch', { session_id: sid, since_seq: 350, history: `opencode:${sid}` })
+  acp1.onPrompt = async (sessionId, _blocks, client) => {
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live reply 1' } } })
+    return { stopReason: 'end_turn' }
+  }
+  await n1.peer.call('session.send', {
+    session_id: sid,
+    text: 'new turn 1',
+    images: [{ mime: 'image/webp', data: 'TkVXX0lNRw==' }],
+    client_msg_id: 'cm_resumed_1',
+  })
+  await until('resumed turn 1 settled', () => !companion1.live.get(sid)?.running)
+
+  const afterTurn1PreFlush = await n1.peer.call('session.items', { session_id: sid, limit: 20 })
+  const liveHistory1 = afterTurn1PreFlush.history
+  assert.match(liveHistory1, new RegExp(`^opencode:${sid}:live:[0-9a-f]{8}$`))
+  assert.equal(afterTurn1PreFlush.to_seq, 352)
+
+  // Simulate delayed SQLite flush landing after the turn became idle (advancing DB toSeq to 420).
+  const ts1 = Date.now()
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('u_delayed', sid, 380, 'user', JSON.stringify({ text: 'new turn 1' }), ts1)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('a_delayed', sid, 420, 'assistant', JSON.stringify({ content: [{ type: 'text', text: 'live reply 1' }], finish: 'stop' }), ts1)
+
+  // Idle read after delayed flush MUST keep the same live history and to_seq (no ping-pong to DB).
+  const afterDelayedFlush = await n1.peer.call('session.items', { session_id: sid, limit: 20 })
+  assert.equal(afterDelayedFlush.history, liveHistory1)
+  assert.equal(afterDelayedFlush.to_seq, 352)
+
+  // 3) Both historical DB blob image (100#1) and newly sent live image (351#1) resolve cleanly.
+  assert.deepEqual(
+    await n1.peer.call('session.image', { session_id: sid, item_id: '100#1' }),
+    { mime: 'image/png', data: oldImgBytes.toString('base64') },
+  )
+  assert.deepEqual(
+    await n1.peer.call('session.image', { session_id: sid, item_id: '351#1' }),
+    { mime: 'image/webp', data: 'TkVXX0lNRw==' },
+  )
+
+  // 4) Queued turns (Turn 2 + queued Turn 3): Turn 2 advances past flushed DB toSeq (420 -> 421),
+  //    and reading session.items between queued turns never flickers to DB.
+  let releaseTurn2
+  let turn2EnteredResolve
+  const turn2Entered = new Promise((r) => { turn2EnteredResolve = r })
+  let turn2Count = 0
+  acp1.onPrompt = async (sessionId, blocks, client) => {
+    const idx = ++turn2Count
+    if (idx === 1) {
+      turn2EnteredResolve()
+      await new Promise((r) => { releaseTurn2 = r })
+      client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live reply 2' } } })
+      return { stopReason: 'end_turn' }
+    }
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'live reply 3' } } })
+    return { stopReason: 'end_turn' }
+  }
+  t.after(() => releaseTurn2?.())
+
+  await n1.peer.call('session.send', { session_id: sid, text: 'turn 2', client_msg_id: 'cm_resumed_2' })
+  await turn2Entered
+  const queuedReply = await n1.peer.call('session.send', { session_id: sid, text: 'turn 3 queued', client_msg_id: 'cm_resumed_3' })
+  assert.equal(queuedReply.queued, true)
+
+  const midQueuePage = await n1.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.equal(midQueuePage.history, liveHistory1)
+  assert.equal(midQueuePage.items.find((it) => it.text === 'turn 2')?.seq, 421)
+
+  releaseTurn2()
+  await until('queued turns settled', () => !companion1.live.get(sid)?.running && companion1.live.get(sid)?.queued === 0)
+
+  const afterQueued = await n1.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.equal(afterQueued.history, liveHistory1)
+  assert.deepEqual(
+    afterQueued.items.filter((it) => it.kind === 'text').map((it) => `${it.role}:${it.text}`),
+    [
+      'user:earlier question',
+      'assistant:earlier answer',
+      'user:new turn 1',
+      'assistant:live reply 1',
+      'user:turn 2',
+      'assistant:live reply 2',
+      'user:turn 3 queued',
+      'assistant:live reply 3',
+    ],
+  )
+  assert.equal(afterQueued.items.find((it) => it.text === 'turn 2')?.client_msg_id, 'cm_resumed_2')
+  assert.equal(afterQueued.items.find((it) => it.text === 'turn 3 queued')?.client_msg_id, 'cm_resumed_3')
+
+  // 5) An explicit external revert in opencode.db still resets the idle view to the reverted DB history.
+  v2db.prepare('update session_v2 set revert = ? where id = ?').run('{"messageID":"hist_a1"}', sid)
+  const revertedPage = await n1.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.match(revertedPage.history, new RegExp(`^opencode:${sid}:r[0-9a-f]{8}$`))
+  assert.equal(revertedPage.to_seq, 420)
+
+  // Clear revert before simulating a companion process restart so restart generation isolation is tested cleanly.
+  v2db.prepare('update session_v2 set revert = null where id = ?').run(sid)
+  await stop1()
+
+  // 6) Across companion restarts, a newly resumed live session allocates a fresh live epoch token
+  //    so subscribers never concatenate an earlier process's live seqs with DB-restored history.
+  const n2 = await startFakeNode(t)
+  const acp2 = new FakeAcpClient()
+  acp2.onPrompt = async (sessionId, _blocks, client) => {
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after restart' } } })
+    return { stopReason: 'end_turn' }
+  }
+  const companion2 = createTestCompanion({
+    socketPath: n2.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acpIdleMs: 0,
+    openDb,
+    acp: acp2,
+    discoverModels: async () => [],
+  })
+  t.after(() => companion2.stop())
+  await companion2.start()
+  await n2.ready
+
+  await n2.peer.call('session.send', { session_id: sid, text: 'post restart turn', client_msg_id: 'cm_restart_1' })
+  await until('post restart turn settled', () => !companion2.live.get(sid)?.running)
+  const afterRestart = await n2.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.match(afterRestart.history, new RegExp(`^opencode:${sid}:live:[0-9a-f]{8}$`))
+  assert.notEqual(afterRestart.history, liveHistory1, 'restarted companion must use a distinct live generation token')
+  assert.equal(afterRestart.items.find((it) => it.text === 'post restart turn')?.seq, 421)
+})

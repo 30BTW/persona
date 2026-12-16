@@ -203,3 +203,43 @@ test('an unreadable native-session map refuses assistant conversations instead o
   db.session('ses_disk', f.cwd, 'Disk conversation')
   await assert.rejects(f.send('ses_disk', 'hello', ''), (error) => error.code === 'assistant_supervision_runtime')
 })
+
+test('rotated native chains keep live seq monotonic past accumulated v2 DB offsets without history ping-pong', async (t) => {
+  const db = catalog()
+  const f = await fixture(t, { db })
+  const id = await f.start('POLICY_A')
+  await f.send(id, 'turn one', 'POLICY_A')
+  await f.settled(id)
+
+  // First native segment persisted with sparse v2 SQLite seq far ahead of liveSeq.
+  db.session(id, f.cwd, 'Rotated sparse')
+  db.message(id, 10, 'user', 'turn one')
+  db.message(id, 50, 'assistant', 'reply one')
+
+  // Rotate to second native segment under POLICY_B: live seq must advance past segment 1's DB toSeq (50).
+  const rotated = await f.send(id, 'turn two', 'POLICY_B')
+  await f.settled(id)
+  assert.equal(rotated.context_reset, true)
+  const native2 = f.companion.live.get(id).native
+  assert.notEqual(native2, id)
+
+  const afterTurn2 = await f.node.peer.call('session.items', { session_id: id, limit: 50 })
+  const turn2History = afterTurn2.history
+  assert.match(turn2History, new RegExp(`^opencode:${id}:${native2}:live:[0-9a-f]{8}$`))
+  const turn2User = afterTurn2.items.find((it) => it.role === 'user' && it.text === 'turn two')
+  assert.ok(turn2User && turn2User.seq > 50, `rotated turn 2 user seq ${turn2User?.seq} must exceed segment 1 DB toSeq 50`)
+
+  // Persist segment 2 in DB with sparse seq 40 (accumulated chain toSeq = 50 + 40 = 90) and send Turn 3.
+  db.session(native2, f.cwd, 'Rotated seg 2')
+  db.message(native2, 15, 'user', 'turn two')
+  db.message(native2, 40, 'assistant', 'reply two')
+
+  await f.send(id, 'turn three', 'POLICY_B')
+  await f.settled(id)
+
+  const afterTurn3 = await f.node.peer.call('session.items', { session_id: id, limit: 50 })
+  assert.equal(afterTurn3.history, turn2History, 'follow-up turn on rotated segment must keep history stable')
+  const turn3User = afterTurn3.items.find((it) => it.role === 'user' && it.text === 'turn three')
+  assert.ok(turn3User && turn3User.seq > 90, `turn 3 user seq ${turn3User?.seq} must exceed accumulated chain DB toSeq 90`)
+  assert.ok(afterTurn3.to_seq > afterTurn2.to_seq)
+})

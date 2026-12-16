@@ -14,7 +14,7 @@
 // version/config/ACP self-check must pass before supervision is advertised.
 
 import { assistantPreview } from '../../runtime-sdk/lib/assistant-preview.js'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, resolve } from 'node:path'
 import { createRuntime, interactionId, light, page, RpcError, snippet } from '../../runtime-sdk/index.js'
@@ -465,7 +465,16 @@ export function createOpencodeCompanion(options = {}) {
     }
     if (s.running || s.queued || s.asks.size || s.admitting > 1 || s.worker?.leases || s.policyFlight) throw new RpcError('Wait for this conversation to finish before changing its follow-up instructions', 'busy')
     s.policyFlight = true
-    const previous = { text: s.policy, record: s.policyRecord, worker: s.worker, loadedGeneration: s.loadedGeneration, native: s.native, snapshot: s.snapshot }
+    const previous = {
+      text: s.policy,
+      record: s.policyRecord,
+      worker: s.worker,
+      loadedGeneration: s.loadedGeneration,
+      native: s.native,
+      snapshot: s.snapshot,
+      history: s.history,
+      dbRevert: s.dbRevert,
+    }
     let next, oldFileRemoved = false
     const cancelled = () => stopped || closedSessions.has(s.id) || interruptVersion !== s.interruptVersion
     const rollback = async () => {
@@ -485,6 +494,8 @@ export function createOpencodeCompanion(options = {}) {
           await policyStore.setNative(s.id, previous.native, previous.snapshot)
           bindNative(s, previous.native)
           s.snapshot = previous.snapshot
+          s.history = previous.history
+          s.dbRevert = previous.dbRevert
           s.loadedGeneration = 0
         }
         if (oldFileRemoved && previous.text) {
@@ -879,9 +890,46 @@ export function createOpencodeCompanion(options = {}) {
     return segment ? { native: segment.native, seq: seq - segment.offset } : null
   }
 
+  async function readDbSessionSnapshotMeta(native) {
+    const kind = await detectSchema()
+    if (kind === 'v2') {
+      const [r] = await queryRows(
+        'select revert, (select max(seq) from session_message where session_id = s.id) as to_seq from session_v2 s where s.id = ? and s.parent_id is null',
+        native,
+      )
+      return r ? { toSeq: Number(r.to_seq) || 0, revert: r.revert ? String(r.revert) : '' } : null
+    }
+    if (kind === 'v1') {
+      const [r] = await queryRows(
+        'select revert, (select count(*) from message where session_id = s.id) as to_seq from session s where s.id = ? and s.parent_id is null',
+        native,
+      )
+      return r ? { toSeq: Number(r.to_seq) || 0, revert: r.revert ? String(r.revert) : '' } : null
+    }
+    return null
+  }
+
+  async function readChainSnapshotMeta(id) {
+    const chain = policyStore.chainOf(id)
+    let toSeq = 0
+    let found = false
+    let revert = ''
+    for (const native of chain) {
+      const meta = await readDbSessionSnapshotMeta(native)
+      if (!meta) {
+        if (native === id) return null
+        continue
+      }
+      found = true
+      toSeq += meta.toSeq
+      revert = meta.revert
+    }
+    return found ? { toSeq, revert } : null
+  }
+
   // ---- live session state ----
 
-  function createLiveState(id, cwd, { assistant = false, title = '', model = '', mode = 'default', effort = '', startedByPersona = false } = {}) {
+  function createLiveState(id, cwd, { assistant = false, title = '', model = '', mode = 'default', effort = '', startedByPersona = false, liveMode = false } = {}) {
     const s = {
       id,
       cwd,
@@ -915,6 +963,9 @@ export function createOpencodeCompanion(options = {}) {
       liveItems: [],
       liveSeq: 0,
       pushedSeq: 0,
+      liveMode: Boolean(liveMode),
+      liveToken: randomBytes(4).toString('hex'),
+      dbRevert: '',
       activeText: '',
       activeThought: '',
       activeThoughtItem: null,
@@ -935,6 +986,38 @@ export function createOpencodeCompanion(options = {}) {
     bindNative(s, policyStore.nativeOf(id))
     live.set(id, s)
     return s
+  }
+
+  function liveHistoryOf(s) {
+    return `${s.history}:live:${s.liveToken}`
+  }
+
+  function syncIdleStateFromDb(s, dbData) {
+    if (!dbData) return
+    s.liveItems = [...dbData.items]
+    s.liveSeq = Math.max(s.liveSeq, dbData.toSeq)
+    s.pushedSeq = s.liveSeq
+    s.lastText = dbData.lastText || s.lastText
+    s.hasAssistant = s.hasAssistant || dbData.hasAssistant
+    const rotatedPrefix = s.native !== s.id ? `opencode:${s.id}:${s.native}` : ''
+    s.history = rotatedPrefix && !dbData.history.startsWith(rotatedPrefix) ? rotatedPrefix : dbData.history
+    s.dbRevert = dbData.meta?.revert ? String(dbData.meta.revert) : ''
+    s.userInputCount = Math.max(s.userInputCount, dbData.userCount ?? 0)
+  }
+
+  function resetLiveStateFromDb(s, dbData) {
+    if (!dbData) return
+    s.liveItems = [...dbData.items]
+    s.liveSeq = dbData.toSeq
+    s.pushedSeq = dbData.toSeq
+    s.lastText = dbData.lastText
+    s.hasAssistant = dbData.hasAssistant
+    const rotatedPrefix = s.native !== s.id ? `opencode:${s.id}:${s.native}` : ''
+    s.history = rotatedPrefix && !dbData.history.startsWith(rotatedPrefix) ? rotatedPrefix : dbData.history
+    s.dbRevert = dbData.meta?.revert ? String(dbData.meta.revert) : ''
+    s.userInputCount = dbData.userCount ?? 0
+    s.liveMode = false
+    s.liveToken = randomBytes(4).toString('hex')
   }
 
   function clientMsgIdLookup(s) {
@@ -959,7 +1042,7 @@ export function createOpencodeCompanion(options = {}) {
     if (stopped || closedSessions.has(s.id)) return
     if (!rt.watching(s.id) || !item) return
     if (item.seq <= s.pushedSeq) {
-      rt.append(s.id, { items: [light(item)], toSeq: s.pushedSeq, history: `${s.history}:live`, update: true })
+      rt.append(s.id, { items: [light(item)], toSeq: s.pushedSeq, history: liveHistoryOf(s), update: true })
     } else {
       pushLiveSnapshot(s)
     }
@@ -1092,7 +1175,7 @@ export function createOpencodeCompanion(options = {}) {
       .map((it) => (it.image ? { ...it, image: { mime: it.image.mime, data: '', lazy: true } } : light(it)))
     const fromSeq = s.pushedSeq
     s.pushedSeq = s.liveSeq
-    rt.append(s.id, { items: fresh, fromSeq, toSeq: s.liveSeq, history: `${s.history}:live` })
+    rt.append(s.id, { items: fresh, fromSeq, toSeq: s.liveSeq, history: liveHistoryOf(s) })
   }
 
   // ---- session listing and reading ----
@@ -1308,19 +1391,51 @@ export function createOpencodeCompanion(options = {}) {
   async function sessionContent(id) {
     if (checkSessions.has(id)) throw new RpcError(`opencode 里没有这个会话（${id}）`, 'not_found')
     const s = live.get(id)
-    const dbData = await readChainItems(id, clientMsgIdLookup(s))
-    if (s && (s.running || !dbData || dbData.items.length < s.liveItems.length)) {
-      const placeholderItems = s.liveItems.map((it) => (
-        it.image ? { ...it, image: { mime: it.image.mime, data: '', lazy: true } } : it
-      ))
-      return {
-        items: placeholderItems,
-        fullItems: s.liveItems,
-        toSeq: s.liveSeq,
-        history: `${s.history}:live`,
-        dbData,
+    if (s) {
+      if (s.liveMode || s.running || s.queued > 0) {
+        if (!s.running && s.queued === 0) {
+          const meta = await readChainSnapshotMeta(id)
+          if (meta && meta.revert !== s.dbRevert) {
+            const dbData = await readChainItems(id, clientMsgIdLookup(s))
+            if (dbData) {
+              resetLiveStateFromDb(s, dbData)
+              return {
+                items: dbData.items,
+                fullItems: dbData.items,
+                toSeq: dbData.toSeq,
+                history: dbData.history,
+                dbData,
+              }
+            }
+          }
+        }
+        const placeholderItems = s.liveItems.map((it) => (
+          it.image ? { ...it, image: { mime: it.image.mime, data: '', lazy: true } } : it
+        ))
+        return {
+          items: placeholderItems,
+          fullItems: s.liveItems,
+          toSeq: s.liveSeq,
+          history: liveHistoryOf(s),
+          dbData: null,
+        }
       }
+      const dbData = await readChainItems(id, clientMsgIdLookup(s))
+      if (dbData) {
+        const nextRevert = dbData.meta?.revert ? String(dbData.meta.revert) : ''
+        if (nextRevert !== s.dbRevert) resetLiveStateFromDb(s, dbData)
+        else syncIdleStateFromDb(s, dbData)
+        return {
+          items: dbData.items,
+          fullItems: dbData.items,
+          toSeq: dbData.toSeq,
+          history: dbData.history,
+          dbData,
+        }
+      }
+      return { items: [], fullItems: [], toSeq: 0, history: s.history, dbData: null }
     }
+    const dbData = await readChainItems(id)
     if (dbData) {
       return {
         items: dbData.items,
@@ -1329,9 +1444,6 @@ export function createOpencodeCompanion(options = {}) {
         history: dbData.history,
         dbData,
       }
-    }
-    if (s) {
-      return { items: [], fullItems: [], toSeq: 0, history: s.history, dbData: null }
     }
     throw new RpcError(`opencode 里没有这个会话（${id}）`, 'not_found')
   }
@@ -1360,15 +1472,16 @@ export function createOpencodeCompanion(options = {}) {
     const [seqText, idxText] = String(params.item_id).split('#')
     const seq = Number(seqText)
     const idx = Number(idxText)
-    if (c.dbData?.meta?._schema === 'v1' && Number.isSafeInteger(seq) && seq >= 1) {
-      const msg = c.dbData.messages?.[seq - 1]
-      const rawParts = msg ? (c.dbData.partsByMessage.get(msg.id) ?? []).map((p) => {
+    const dbData = c.dbData ?? await readChainItems(params.session_id, clientMsgIdLookup(live.get(params.session_id)))
+    if (dbData?.meta?._schema === 'v1' && Number.isSafeInteger(seq) && seq >= 1) {
+      const msg = dbData.messages?.[seq - 1]
+      const rawParts = msg ? (dbData.partsByMessage.get(msg.id) ?? []).map((p) => {
         try { return JSON.parse(p.data) } catch { return {} }
       }) : []
       const img = v1ImageOf(rawParts, idx)
       if (img) return img
-    } else if (c.dbData?.meta?._schema === 'v2' && Number.isSafeInteger(seq) && seq >= 1) {
-      const at = segmentOf(c.dbData, seq) ?? { native: params.session_id, seq }
+    } else if (dbData?.meta?._schema === 'v2' && Number.isSafeInteger(seq) && seq >= 1) {
+      const at = segmentOf(dbData, seq) ?? { native: params.session_id, seq }
       const [r] = await queryRows('select id, seq, type, data from session_message where session_id = ? and seq = ?', at.native, at.seq)
       if (r) {
         const msg = fromRow(r)
@@ -1577,6 +1690,7 @@ export function createOpencodeCompanion(options = {}) {
     s.snapshot = snapshot
     s.rotating = false
     s.history = `opencode:${s.id}:${native}`
+    s.dbRevert = ''
     return created
   }
 
@@ -1833,6 +1947,7 @@ export function createOpencodeCompanion(options = {}) {
         model: '',
         mode: reqMode || 'default',
         startedByPersona: true,
+        liveMode: true,
       })
       createdState = s
       s.policy = initialPolicy
@@ -1918,13 +2033,7 @@ export function createOpencodeCompanion(options = {}) {
       model: dbData.model || '',
       mode: 'default',
     })
-    s.liveItems = [...dbData.items]
-    s.liveSeq = dbData.toSeq
-    s.pushedSeq = dbData.toSeq
-    s.lastText = dbData.lastText
-    s.hasAssistant = dbData.hasAssistant
-    s.history = dbData.history
-    s.userInputCount = dbData.userCount ?? 0
+    syncIdleStateFromDb(s, dbData)
     return s
   }
 
@@ -2026,38 +2135,12 @@ export function createOpencodeCompanion(options = {}) {
         s.activeThoughtItem = null
         s.activeTools.clear()
 
-        const shown = visibleUserText(rawText)
-        s.userInputCount++
-        if (shown || images.length > 0) {
-          const userSeq = ++s.liveSeq
-          if (shown) {
-            if (params.client_msg_id) {
-              s.sentClientMsgIds.set(s.userInputCount, { text: shown, id: params.client_msg_id })
-            }
-            appendLiveItem(s, {
-              role: 'user',
-              kind: 'text',
-              text: shown,
-              ...(params.client_msg_id ? { client_msg_id: params.client_msg_id } : {}),
-            }, { seq: userSeq, partIndex: 0 })
-          }
-          for (let i = 0; i < images.length; i++) {
-            const img = images[i]
-            appendLiveItem(s, {
-              role: 'user',
-              kind: 'image',
-              image: { mime: img.mime || img.media_type || 'image/png', data: img.data },
-            }, { seq: userSeq, partIndex: 1 + i })
-          }
-        }
-        pushLiveSnapshot(s)
-        rt.sessionsChanged(0)
-
         const cancelledBeforePrompt = () => (
           stopped || closedSessions.has(id) || interruptVersion !== s.interruptVersion || Boolean(s.abort?.signal.aborted)
         )
         const finishPrePromptCancel = () => {
           if (stopped || closedSessions.has(id)) return
+          s.liveMode = true
           if (s.processFailure) {
             const msg = s.turnError || 'OpenCode execution process exited unexpectedly'
             s.turnError = msg
@@ -2067,6 +2150,49 @@ export function createOpencodeCompanion(options = {}) {
           }
         }
         try {
+          if (!s.liveMode) {
+            const dbData = await readChainItems(id, clientMsgIdLookup(s))
+            if (stopped || closedSessions.has(id)) return
+            if (dbData) syncIdleStateFromDb(s, dbData)
+            s.liveMode = true
+          } else {
+            const meta = await readChainSnapshotMeta(id)
+            if (stopped || closedSessions.has(id)) return
+            if (meta && meta.toSeq > s.liveSeq) s.liveSeq = meta.toSeq
+          }
+
+          if (cancelledBeforePrompt()) {
+            finishPrePromptCancel()
+            return
+          }
+
+          const shown = visibleUserText(rawText)
+          s.userInputCount++
+          if (shown || images.length > 0) {
+            const userSeq = ++s.liveSeq
+            if (shown) {
+              if (params.client_msg_id) {
+                s.sentClientMsgIds.set(s.userInputCount, { text: shown, id: params.client_msg_id })
+              }
+              appendLiveItem(s, {
+                role: 'user',
+                kind: 'text',
+                text: shown,
+                ...(params.client_msg_id ? { client_msg_id: params.client_msg_id } : {}),
+              }, { seq: userSeq, partIndex: 0 })
+            }
+            for (let i = 0; i < images.length; i++) {
+              const img = images[i]
+              appendLiveItem(s, {
+                role: 'user',
+                kind: 'image',
+                image: { mime: img.mime || img.media_type || 'image/png', data: img.data },
+              }, { seq: userSeq, partIndex: 1 + i })
+            }
+          }
+          pushLiveSnapshot(s)
+          rt.sessionsChanged(0)
+
           if (isAsst) await ensureGateRules()
           if (cancelledBeforePrompt()) {
             finishPrePromptCancel()

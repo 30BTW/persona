@@ -609,7 +609,10 @@ func TestDistBudget(t *testing.T) {
 	// `antigravity/lib/runtime.js`), and `content-v4` history version bumps (`antigravity/lib/{runtime,desktop}.js`;
 	// #32429) bring the packed size on origin/main cae031f065 (including #32936, #32957, #32955, #33005, and #33049)
 	// to 498,636 B (+12,767 B over the 485,869 B ceiling, measured with go1.27.4; exact measured size).
-	const budget = 498_636
+	// Keeping OpenCode companion live sessions on a monotonic seq and stable per-session live generation across
+	// multi-turn v2 SQLite updates and rotated chains (`integrations/opencode/lib/companion.js`, #33203) adds 683 B
+	// packed (498,636 B -> 499,319 B, exact measured size).
+	const budget = 499_319
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
