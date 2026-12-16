@@ -1503,3 +1503,56 @@ func TestReadonlyCmdSortDuDateFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyCmdGitValueFlagFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git diff -Ifoo HEAD~1 HEAD`,
+		`git diff -I '^foo$' HEAD~1 HEAD`,
+		`git diff --ignore-matching-lines '^foo$' HEAD~1 HEAD`,
+		`git diff --color-moved-ws ignore-all-space HEAD~1 HEAD`,
+		`git log -I '\s+' -n 5 HEAD`,
+		`git log --ignore-matching-lines '^TODO$' --exclude 'refs/stash/..' --all`,
+		`git log --diff-merges first-parent -n 5 HEAD`,
+		`git show --ignore-matching-lines '^foo$' --diff-merges combined HEAD`,
+		`git diff-tree --diff-merges first-parent --ignore-matching-lines '^foo$' HEAD`,
+		`git range-diff --ignore-matching-lines '^foo$' --color-moved-ws no A..B C..D`,
+		`git rev-list --date 'format:%Y/%m/%d' --exclude 'refs/stash/..' -n 5 HEAD`,
+		`git describe --all --match 'v*..*' --exclude 'tmp/$bad'`,
+		`git blame -L '/^func main$/,+10' src/main.go`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`git diff -I`,
+		`git diff --ignore-matching-lines`,
+		`git diff -I '^foo$' HEAD -- .env`,
+		`git log --exclude`,
+		`git rev-list --date`,
+		`git rev-list --exclude`,
+		`git describe --match`,
+		`git describe --exclude`,
+		`git blame -L`,
+		`git blame -L '/^func main$/,+10' .env`,
+		`git blame -L '/^func main$/,+10' -- ../.env`,
+		`git log --remerge-diff HEAD`,
+		`git show --remerge-diff HEAD`,
+		`git diff-tree --remerge-diff HEAD`,
+		`git log --diff-merges=remerge HEAD`,
+		`git log --diff-merges remerge HEAD`,
+		`git show --diff-merges=r HEAD`,
+		`git diff-tree --diff-merges r HEAD`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}

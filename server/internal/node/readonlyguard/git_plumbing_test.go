@@ -8,10 +8,13 @@ func TestCheckGitPlumbingFalsePositives(t *testing.T) {
 	t.Run("blame", func(t *testing.T) {
 		allowed := [][]string{
 			{"-M20", "README.md"},
+			{"-M90%", "README.md"},
 			{"-C50", "README.md"},
+			{"-C50%", "README.md"},
 			{"-CC", "README.md"},
 			{"-CCC", "README.md"},
 			{"-CC50", "README.md"},
+			{"-CC50%", "README.md"},
 			{"-wM20", "--no-progress", "README.md"},
 			{"--progress", "README.md"},
 			{"-MC", "README.md"},
@@ -23,6 +26,8 @@ func TestCheckGitPlumbingFalsePositives(t *testing.T) {
 		}
 		refused := [][]string{
 			{"-M20x", "README.md"},
+			{"-M90%%", "README.md"},
+			{"-M%", "README.md"},
 			{"-C5a", "README.md"},
 			{"--no-progress=1", "README.md"},
 			{"--progress=1", "README.md"},

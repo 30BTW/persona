@@ -53,10 +53,10 @@ func CheckGitBlame(args []string, fileAllowed, pathspecAllowed, operandAllowed f
 				switch arg[j] {
 				case 'b', 'c', 'e', 'f', 'l', 'n', 'p', 's', 't', 'w':
 				case 'M', 'C':
-					// -M[<num>] and -C[<num>] accept an optional inline digit threshold (and -CC/-CCC
-					// repeat the flag); never consume the following argv element.
+					// -M[<num>%] and -C[<num>%] accept an optional inline similarity threshold (including `%`),
+					// and -CC/-CCC repeat the flag; never consume the following argv element.
 					if j+1 < len(arg) && arg[j+1] >= '0' && arg[j+1] <= '9' {
-						if !gitPlainDigitsRe.MatchString(arg[j+1:]) {
+						if !gitSimPctRe.MatchString(arg[j+1:]) {
 							return false
 						}
 						j = len(arg)
