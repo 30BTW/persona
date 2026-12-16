@@ -1416,7 +1416,7 @@ func (s *Service) pushResult(ctx context.Context, n Notification) (NotifyResult,
 // callerRecordsNotification reports card sources whose pushResult caller writes its own richer notification record.
 func callerRecordsNotification(src string) bool {
 	switch src {
-	case cardScheduleFailed, cardScheduleRecovered, cardScheduleSkipped, cardScheduleStreak, cardScheduleLimitRetry:
+	case cardKBHistory, cardScheduleFailed, cardScheduleRecovered, cardScheduleSkipped, cardScheduleStreak, cardScheduleLimitRetry:
 		return true
 	default:
 		return false

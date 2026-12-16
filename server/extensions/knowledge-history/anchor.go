@@ -2,6 +2,7 @@ package kbhistory
 
 import (
 	"context"
+	"errors"
 	"math"
 	"path/filepath"
 	"slices"
@@ -914,26 +915,39 @@ func (d *historyDriver) gatherAnchorPage(ctx context.Context, search *historyAnc
 	return d.after(ctx, c)
 }
 
-// addUnlisted adds the chats anchors were found in that the plan does not list. Ones the selection reads take the
-// plan's approval back, as new chats in a refreshed list do (the approval's fingerprint does not have them): the run
-// ends at the next call, the owner is told, and nothing of them is read until the owner approves the plan again.
-func (d *historyDriver) addUnlisted(ctx context.Context, cache *historyAnchorsCache) error {
+// addUnlisted commits the listing and its consent decision together before
+// any newly discovered window can enter the work queue.
+func (d *historyDriver) addUnlisted(ctx context.Context, cache *historyAnchorsCache) (bool, error) {
 	e, err := d.assets(ctx)
 	if err != nil {
-		return halt(false, "kb_unavailable")
+		return false, halt(false, "kb_unavailable")
 	}
 	p, ok, err := e.LoadPlan(d.source)
 	if err != nil || !ok {
-		return halt(false, "plan_gone")
+		return false, halt(false, "plan_gone")
 	}
 	added := unlistedChats(p, cache.Anchors)
 	if len(added) == 0 {
-		return nil
+		return false, nil
 	}
-	if err := p.RecordChats(added, time.Now().UTC()); err != nil {
-		return failed(ctx, "plan_save_failed", err)
+	if err := p.Regenerate(added, d.now().UTC()); err != nil {
+		return false, failed(ctx, "plan_save_failed", err)
 	}
-	return d.gate(ctx)
+	n, err := p.Review(true)
+	if errors.Is(err, history.ErrHistorySelectionUnavailable) {
+		return false, halt(false, "selection_unavailable")
+	}
+	if err != nil {
+		return false, failed(ctx, "plan_save_failed", err)
+	}
+	if n > 0 {
+		return false, halt(false, "plan_changed", "count", strconv.Itoa(n))
+	}
+	if err := d.gate(ctx); err != nil {
+		return false, err
+	}
+	d.log(logLine{Event: "plan_expanded", New: len(added)})
+	return true, nil
 }
 
 // historyAnchorKind is whether an anchor the search found is read around (the owner's own message: Mine) and whether

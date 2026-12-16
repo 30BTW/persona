@@ -42,10 +42,18 @@ func (s source) Language(ctx context.Context) kbhistory.Language { return catalo
 func (s source) Stopped(ctx context.Context, src string, why kbhistory.Reason) {
 	lang := s.Lang(ctx)
 	title, body := "assistant-kb_history.stopped_title", "assistant-kb_history.stopped_body"
-	if why.Code == "plan_changed" {
+	reason := kbhistory.ReasonText(catalog(lang), why)
+	switch why.Code {
+	case "not_approved":
+		title, body = "assistant-kb_history.plan_changed_title", "assistant-kb_history.approval_needed_body"
+	case "no_plan", "plan_gone":
+		title, body = "assistant-kb_history.plan_changed_title", "assistant-kb_history.resume_no_plan"
+	case "plan_unreadable":
+		body = "assistant-kb_history.plan_unreadable"
+	case "plan_changed":
 		title, body = "assistant-kb_history.plan_changed_title", "assistant-kb_history.plan_changed_body"
 	}
-	s.Notify(ctx, i18n.T(lang, title), i18n.T(lang, body, i18n.Args{"source": src, "reason": kbhistory.ReasonText(catalog(lang), why), "count": why.Args["count"]}))
+	s.Notify(ctx, i18n.T(lang, title), i18n.T(lang, body, i18n.Args{"source": src, "reason": reason, "count": why.Args["count"]}))
 }
 
 func (s source) Archives(ctx context.Context) ([]assistantwire.ArchiveSource, error) {
