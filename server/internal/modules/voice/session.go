@@ -72,8 +72,9 @@ type conversation struct {
 	// meeting: a meeting call (meeting.go), set by negotiate before anything else runs; nil for any other. Its fields
 	// are under mu. dictation is an unbound, text-only session (dictation.go): it keeps protocol 1's internal shape so
 	// no target, run, observation, suspension or hold path can run, while ready still negotiates protocol 2's features.
-	meeting   *meetingCall
-	dictation bool
+	meeting      *meetingCall
+	outboundCall *outboundCallState
+	dictation    bool
 	// dictationPartial: session.started granted interim captions, so standard deltas are ignored in favor of them.
 	dictationPartial bool
 	// sendsAnyway: the app's start said speech_gate, true or false (#5904): it has Send Anyway for what the
@@ -157,9 +158,15 @@ type conversation struct {
 	keptDropped, keptBytes int
 	// askCur is the card the tracker asks by voice (asks.go), askTold whether the model was told it: from then on what
 	// it hands over is the card's answer. askGen is the upstream session (gen) it was last told it in.
-	askCur  string
-	askTold bool
-	askGen  int
+	// askConfirmCard / askReadback* bind medium-risk confirmation to this card id and require the owner's speech
+	// to start strictly after the read-back reply finishes (reply-end), cleared whenever the card changes.
+	askCur             string
+	askTold            bool
+	askGen             int
+	askConfirmCard     string
+	askReadbackSentAt  time.Time
+	askReadbackReplied bool
+	askReadbackDoneAt  time.Time
 	// stopAt is when "Stop:" began to interrupt the bound conversation (zero: it did not, or that failed): a card
 	// that goes from then on was closed by it (asks.go).
 	stopAt time.Time
@@ -470,6 +477,20 @@ func (c *conversation) negotiate(s *startFrame) error {
 		// A meeting call is protocol 2, bound to a recording's room: without them it cannot be checked to be one.
 		return &codedError{code: codeNotMeetingRoom, msg: i18n.T(c.language(), "voice-meeting.not_meeting_room")}
 	}
+	if s.Mode == modeCall {
+		if !full || s.Protocol < 2 || s.Target == nil || s.Target.MachineID == "" || s.Target.SessionID == "" || strings.TrimSpace(s.CallRef) == "" {
+			return errors.New("outbound call mode starts with protocol 2, target, and call_id")
+		}
+		var pkt *outboundCallPacket
+		if s.ContextPacket != nil {
+			cp := *s.ContextPacket
+			if cp.Call == "" {
+				cp.Call = strings.TrimSpace(s.CallRef)
+			}
+			pkt = &cp
+		}
+		c.outboundCall = &outboundCallState{callRef: strings.TrimSpace(s.CallRef), packet: pkt}
+	}
 	if s.Protocol < 2 || !full {
 		return nil // protocol 1: its frames, the main conversation
 	}
@@ -544,6 +565,9 @@ func (c *conversation) bind(ctx context.Context) func() (online bool, err error)
 			c.target, c.snap = p.target, p.snap
 			if c.meeting != nil && len(p.artifacts) > 0 && len(c.meeting.artifacts) == 0 {
 				c.meeting.artifacts = p.artifacts
+			}
+			if c.outboundCall != nil && c.outboundCall.packet == nil && p.packet != nil {
+				c.outboundCall.packet = p.packet
 			}
 			c.mu.Unlock()
 			online := "online"

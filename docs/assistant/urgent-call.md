@@ -33,13 +33,21 @@ A call that fails any of these goes out as a P0 push instead and is counted as `
 | `owner_asked`: the quote is the owner's own words in this conversation within 7 days | `no_quote` |
 | `rule`: the id is in the current list; `happening` is one factual line (8–120 characters) | `no_rule`, `no_happening` |
 | There is something for the owner to do: an open card, or the notice's action | `no_action` |
-| The matter has not rung before (same card or `related_key`), the retry aside | `already_called` |
-| Not inside the urgent-call quiet hours, if the owner set any (none by default) | `quiet` |
+| The matter has not rung before (same card or `related_key`), the retry aside (oncall keys retained 7 days) | `already_called` |
+| Not inside the urgent-call quiet hours, if the owner set any (none by default; oncall P0 may override only when `oncall_p0_break_quiet` is explicitly enabled) | `quiet` |
 | Fewer than `daily_cap` matters rang today (1–10, default 3); a matter's one retry is not counted again | `cap` |
 | At least 10 minutes since a call about another matter | `spacing` |
-| A phone can take calls (VoIP registered, its relay knows `voip`) | `no_phone` |
+| A phone or ringing computer can take calls (VoIP registered or computer ringing enabled) | `no_phone` |
+| Oncall trigger is enabled (`triggers.oncall.enabled`) | `trigger_off` |
+| Oncall source is the built-in `larkcli` connector and matches the owner's `trusted_senders` (and optional `trusted_chats`) whitelist | `no_trusted_source`, `untrusted_source` |
+| Oncall card has a valid `SentAt` within the 15-minute freshness window (older or undated cards push only) | `stale` |
+| Oncall severity (`P0` / `P1`) meets `triggers.oncall.min_severity` | `severity_filtered` |
+| Oncall card explicitly assigns or directly `@`-mentions the owner on that card (never `@all`, cc, or topic inheritance) | `not_addressed` |
+| Matter was not already handled in Persona before the push-first window elapsed | `already_handled` |
+| Owner is not currently active at a computer (`DesktopActive`) | `at_computer` |
+| Owner is not currently in a non-all-day calendar meeting (when a calendar snapshot is connected) or active recording | `in_meeting` |
 
-The call record keeps which rule matched (id and its text at the time).
+The call record keeps which rule matched (id and its text at the time). Oncall notices always push first and escalate to a call only if unhandled after the configured 2–5 minute window (default 3 minutes). Transient settings, runtime, store, or dial failures during either initial observation or due escalation keep the item with 30-second backoff (up to 3 attempts, respecting the 15-minute freshness window) before falling back to a P0 push (body-free when settings/exit-policy could not be read).
 
 ## Flow
 
@@ -125,7 +133,13 @@ review with the session's voice ([weekly-review.md](weekly-review.md) "On the iP
 
 ### Voice approval
 
-On the call the owner may approve the call's own card, plans and tool permissions included, by voice: Persona reads the decision back and it counts only after the owner says "confirm". Every other card still needs a tap.
+In an answered outbound realtime call (`mode: "call"`), spoken approvals follow a server-enforced three-tier fail-closed policy:
+
+- **Low risk (direct after owner speaks)**: ordinary voice-answerable questions, manager-verified read-only commands (`ReadOnlyCommand`), and workspace-scoped non-hidden read tools (`Read`, `Grep`, `Glob`, `LS`, rejecting absolute/`..` glob patterns and dot-prefixed paths such as `.env` or `.git/config`).
+- **Medium risk (verbatim target read-back + explicit "confirm" after reply-end)**: raw ASCII-only (`[A-Za-z0-9 ._/=:-]`, no quotes, braces, brackets, globs, or shell metacharacters) exact local test commands (`go test` with in-workspace package paths and only `-run`, `-count`, `-v`, `-race`, `-short`, `-timeout`, `-cover` without path-bearing flag values, plus zero-argument `npm test`, `make test`, `cargo test`). Confirmation is bound to the active card ID, cleared on card switch, requires the speech gate on, and requires the owner's speech to begin strictly after the read-back reply ends (`reply-end`).
+- **High risk (strictly on-screen only)**: all file writes (`Edit`, `Write`, `MultiEdit`, `NotebookEdit` — the hub cannot verify node-side symlink realpaths), all plans (`IxPlan`), delete, outward send, deploy, forms/secrets, hub-classified owner decisions (`DecisionClass`), private/owner-proposal/batch cards, and any command outside the exact local-test whitelist.
+
+After an ended call, the owner may rate once whether the call was worth it (`POST /api/v1/assistant/calls/{id}/feedback`). Two consecutive "push would have been enough" verdicts for the same rule automatically tighten that rule by one step and record an undoable entry (`POST /api/v1/assistant/urgent-call/undo-tighten`).
 
 ## Settings
 
@@ -152,20 +166,32 @@ value.
 
 `builtin` rules without `text` use the built-in wording in the owner's language; editing one stores its `text`. `quiet` is `{"start":"23:00","end":"07:00"}` in the owner's time zone, or null.
 
+Proactive Feishu oncall trigger settings and undoable automatic tightenings are declared server-side in `internal/assistant/settings` and `internal/assistant/settingsmeta` (with `en`, `zh-Hans`, and `ja` labels/descriptions via `persona_settings`, and stored in `assistant.urgent_call` with Postgres revision CAS):
+
+- `assistant.urgent_call.oncall.enabled` (`bool`, default `false`): per-trigger switch for Feishu oncall P0/P1 alerts (inactive until `trusted_senders` is non-empty).
+- `assistant.urgent_call.oncall.p0_break_quiet` (`bool`, default `false`): allow only oncall P0 notices to ring during quiet hours (P1 never breaks quiet hours).
+- `assistant.urgent_call.oncall.push_window_minutes` (`int` 2–5, default `3`): push-before-call wait window before escalating an unhandled card.
+- `assistant.urgent_call.oncall.min_severity` (`"P1"` or `"P0"`, default `"P1"`): minimum severity eligible to ring.
+- `assistant.urgent_call.oncall.trusted_senders` (`[]string`, default `[]`): Feishu bot `app_id` / `open_bot_id` whitelist (`get` also lists recently observed candidate bots from `oncall_candidates` and states why an empty list keeps the trigger inactive).
+- `assistant.urgent_call.oncall.trusted_chats` (`[]string`, default `[]`): optional Feishu `chat_id` filter.
+- `assistant.urgent_call.auto_tightenings` (`get` / `remove`): lists active automatic tightenings and undoes an entry by `id` or `rule_id`.
+
 ## Wire
 
 | Where | What |
 | --- | --- |
 | Tool `urgent_call` | `{title (≤ 30 characters, shown on the lock screen), why: "owner_asked" \| "rule", owner_quote?, rule?, happening?, interaction_id?, body?}` → text for the model: ringing (and when it rings again), or why it did not ring and that the matter went as a P0 notification |
 | `persona_settings` `urgent_call.rules` | get, and add `{text}` / update `{id, text}` / remove `{id}` through the owner's approval card |
+| `persona_settings` `assistant.urgent_call.*` | `oncall.enabled`, `oncall.p0_break_quiet`, `oncall.push_window_minutes`, `oncall.min_severity`, `oncall.trusted_senders`, `oncall.trusted_chats`, `auto_tightenings` (`get`/`set` or `get`/`remove` through the owner's approval card) |
 | A scheduled follow-up | Its run is a turn in the conversation that asked for it, so "call me at 7" is that turn's `urgent_call` with the owner's words |
 | Bus `call.ring` (manager → hub) | `{call: {id, title, conversation_id, interaction_id?, attempt, ttl, kind?}}` → `{devices, reason?}`; `kind` `review` for a review meeting's call, absent for an urgent one |
 | VoIP push (sealed) | `{"urgent_call": {"id", "title", "manager", "conversation_id", "attempt", "kind"?}, "iat", "hub_id"}` |
 | `POST /api/v1/devices` | adds `voip_token`, `voip_grant`, `voip_error` (relay registration with topic `<bundle id>.voip`) |
 | `GET /api/v1/assistant/calls?conversation=<id>` | The conversation's calls of the last 30 days, for its call rows |
-| `GET /api/v1/assistant/calls/{id}` | the matter: title, why, rule text, happening, the card, conversation; a review meeting's call adds `kind`, `review` and `max_seconds` |
+| `GET /api/v1/assistant/calls/{id}` | the matter: title, why, rule text, happening, the card, conversation, `context_packet`, `feedback`; a review meeting's call adds `kind`, `review` and `max_seconds` |
 | `POST /api/v1/assistant/calls/{id}/state` | `{state: "answered" \| "declined" \| "missed" \| "ended" \| "seen", seconds?, outcome?, transcript?}` |
-| `GET` / `PUT /api/v1/assistant/urgent-call`, `POST …/test` | The settings and how many matters rang today; a test call |
+| `POST /api/v1/assistant/calls/{id}/feedback` | `{verdict: "worth_it" \| "push_enough"}` (ended calls only, once per call; two consecutive `push_enough` tighten the rule) |
+| `GET` / `PUT /api/v1/assistant/urgent-call`, `POST …/test`, `POST …/undo-tighten` | The settings (`triggers`, `oncall_p0_break_quiet`, `auto_tightenings`), `oncall_candidates`, how many matters rang today; a test call; undo an automatic tightening by `id` or `rule_id` |
 | WebSocket `urgent_call` (ws.broadcast) | `{id, state, conversation}`: ends a ringing call handled elsewhere |
 | Voice `start` | `mode: "call"`, `call_id`; feature `call` |
 
