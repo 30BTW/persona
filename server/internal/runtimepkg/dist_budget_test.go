@@ -666,7 +666,10 @@ func TestDistBudget(t *testing.T) {
 	// (`integrations/antigravity/src/{summary-db,work-progress,queued-inputs,turn-lifecycle}.ts`,
 	// `integrations/antigravity/lib/{runtime,summary-db,work-progress,queued-inputs,turn-lifecycle}.js`) adds
 	// 8,088 B packed over origin/main (508,580 B -> 516,668 B, exact measured size).
-	const budget = 516_668
+	// Normalizing default_api: tool names, CORTEX_STEP_* enums, failed PLANNER_RESPONSE, and errored DONE
+	// GENERIC steps in `integrations/antigravity/src/background.js` (`lib/background.js`, #33869) adds
+	// 115 B packed (516,668 B -> 516,783 B, exact measured size).
+	const budget = 516_783
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
