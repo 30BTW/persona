@@ -102,6 +102,7 @@ describe("the Web shell boundary", () => {
         'type View = import("../../views/chat/ChatView").View;',
         'export { Composer } from "../../views/chat/Composer";',
         'import("/src/views/SidebarRows.tsx?raw");',
+        'import { ConversationFrame } from "../../views/chat/ConversationFrame";',
         'import { renderConversationRowDecorations } from "../../views/ConversationRowDecorations";',
         'import(`../../views/chat/${name}`);',
         'import("../../App");',

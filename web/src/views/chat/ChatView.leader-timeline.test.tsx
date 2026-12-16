@@ -196,6 +196,8 @@ describe("ChatView leader timeline governance (#33369)", () => {
     ["old hub without chrome bucket", makeChromePlacements("old-hub"), false],
     ["embedded pane default hidden", makeChromePlacements("hidden"), true],
     ["embedded pane cold start", undefined, true],
+    ["embedded pane upgrade without adoption", makeChromePlacements("unadopted"), true],
+    ["embedded pane on an old hub", makeChromePlacements("old-hub"), true],
   ] as const)("stays in legacy mode with no bar, no compactAutomated, and no leader-only fold on %s", async (_label, snap, embedded) => {
     setPlacements(snap);
     // Pre-existing localStorage preference must NOT opt in the feature by itself.
@@ -259,6 +261,27 @@ describe("ChatView leader timeline governance (#33369)", () => {
     expect(embeddedBar?.getAttribute("data-leader-view-mode")).toBe("full");
     expect(host.querySelector("[data-background-fold-group]")).toBeNull();
     expect(host.textContent).toContain(routineAnswer.text);
+  });
+
+  it.each([false, true])("leaves no bar for an empty or withdrawn transcript even when pinned (embedded=%s)", async (embedded) => {
+    setPlacements(makeChromePlacements("pinned"));
+    await open(embedded);
+    const pane = host.querySelector("[data-chat-pane]")!.closest(".session-workspace")!;
+    const siblings = () => [...pane.parentElement!.children];
+    const initial = siblings();
+    expect(host.querySelector('[data-testid="leader-timeline-bar"]')).toBeNull();
+
+    transcript.items = [{ ...routine, withdrawn: true }];
+    await open(embedded);
+    expect(siblings()).toEqual(initial);
+
+    transcript.items = [routine, routineAnswer];
+    await open(embedded);
+    const bar = host.querySelector('[data-testid="leader-timeline-bar"]');
+    expect(bar?.nextElementSibling).toBe(pane);
+    expect(siblings()).toHaveLength(initial.length + 1);
+    await act(async () => { setPlacements(makeChromePlacements("hidden")); });
+    expect(siblings()).toEqual(initial);
   });
 
   it("isolates and restores each leader conversation's view choice when enabled", async () => {
@@ -450,6 +473,13 @@ describe("ChatView leader timeline governance (#33369)", () => {
     await open(true);
     expect(host.querySelector('[data-testid="leader-timeline-bar"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="leader-timeline-dismiss"]')).toBeNull();
+
+    // The embedded bar has no header. Showing it must not undo a full-page dismissal.
+    await open();
+    expect(host.querySelector('[data-testid="leader-timeline-bar"]')).toBeNull();
+    const menu = await openMenu();
+    await act(async () => { menuRow(menu, "Show top view bar")!.click(); });
+    expect(host.querySelectorAll('[data-testid="leader-timeline-bar"]')).toHaveLength(1);
   });
 
   it("keeps all local view-bar controls out of the menu while Labs hides the bar", async () => {

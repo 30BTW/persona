@@ -103,7 +103,7 @@ const HOSTS = new Set([
   "views/Sidebar", "views/SidebarDerived", "views/SidebarRail", "views/SidebarRows",
   "views/ConversationRowDecorations", "views/assistant/AllChatsPopover",
   "views/PersonaAssistant", "views/PhoneTabBar", "views/SplitStage", "views/SidePanel", "views/Palette",
-  "views/chat/ChatView", "views/chat/ChatHeaderActions", "views/chat/LeaderTimelineBar", "views/chat/Messages",
+  "views/chat/ChatView", "views/chat/ConversationFrame", "views/chat/ChatHeaderActions", "views/chat/LeaderTimelineBar", "views/chat/Messages",
   "views/chat/MessageActions", "views/chat/ReplyBar", "views/chat/Composer", "views/chat/ComposerPanel",
   "views/chat/AgentStatusLine", "views/chat/RunningStatusBar",
 ]);

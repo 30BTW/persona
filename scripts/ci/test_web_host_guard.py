@@ -99,6 +99,36 @@ class WebHostTests(unittest.TestCase):
         new, kept = guard.page_entries(after, self.parse, owners, catalog)
         return guard.violations(old, new) or filters - kept
 
+    def test_banner_registration_needs_the_registry_and_both_hidden_defaults(self):
+        files = {path: (ROOT / path).read_text(encoding="utf-8") for path in (guard.CHROME, guard.parity.WEB)}
+        entry = "core/conversation.leader-timeline"
+        self.assertEqual(guard.banner_placements(lambda paths: files, self.parse).get("showLeaderTimeline"), entry)
+        for path, old, new in (
+            (guard.parity.WEB, entry, "core/conversation.other"),
+            (guard.CHROME, "showLeaderTimeline: false", "showLeaderTimeline: true"),
+            (guard.CHROME, 'defaultVisibility: "hidden"', 'defaultVisibility: "pinned"'),
+            (guard.CHROME, "shown(CONVERSATION_LEADER_TIMELINE)", "shown(CONVERSATION_GOAL_BAR)"),
+        ):
+            with self.subTest(old=old):
+                changed = {**files, path: files[path].replace(old, new)}
+                self.assertNotIn("showLeaderTimeline", guard.banner_placements(lambda paths: changed, self.parse))
+
+    def test_banner_slots_count_passive_strips_and_keep_the_transcript_separate(self):
+        frame = CHAT + "ConversationFrame.tsx"
+        source = (ROOT / frame).read_text(encoding="utf-8")
+        for replacement in ("<ReleaseNotice />", "{active && <SyncStrip />}", "<div>New banner</div>"):
+            with self.subTest(replacement=replacement):
+                changed = source.replace("{children}", "{children}" + replacement)
+                self.assertIn("conversation-banners", str(self.page_diff({frame: source}, {frame: changed})))
+        for removed in ("leaderView && ", "(embedded || !leaderView.barHidden) && ", "chromePlacements.showRelationBar && "):
+            with self.subTest(removed=removed):
+                self.assertTrue(self.page_diff({frame: source}, {frame: source.replace(removed, "")}))
+        page = header() + 'const page = <div><Header />%s<div data-chat-pane>%s</div></div>'
+        before = {HOST: page % ('<aside title="Info">Info</aside>', "")}
+        after = {HOST: page % ('<aside className="compact" title="Details">Details</aside>', "<Paragraph />")}
+        self.assertFalse(self.page_diff(before, after))
+        self.assertTrue(self.page_diff(before, {HOST: page % ("<aside>Info</aside><Extra />", "")}))
+
     def test_workbench_selects_one_registered_preview_without_exempting_its_scene(self):
         path = "web/src/views/settings-v2/layout-workbench/preview/scenes/ChatScene.tsx"
         registry = (ROOT / guard.parity.WEB).read_text(encoding="utf-8")
