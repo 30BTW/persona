@@ -669,7 +669,10 @@ func TestDistBudget(t *testing.T) {
 	// Normalizing default_api: tool names, CORTEX_STEP_* enums, failed PLANNER_RESPONSE, and errored DONE
 	// GENERIC steps in `integrations/antigravity/src/background.js` (`lib/background.js`, #33869) adds
 	// 115 B packed (516,668 B -> 516,783 B, exact measured size).
-	const budget = 516_783
+	// Aligning `integrations/antigravity/lib/runtime.js` `foldBgSteps`/`slimBgToolCall` with `background.js`
+	// (`default_api:` tool names, `CORTEX_STEP_TYPE_SYSTEM_MESSAGE`, failed `PLANNER_RESPONSE`, #33878) adds
+	// 61 B packed (516,783 B -> 516,844 B, exact measured size).
+	const budget = 516_844
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
