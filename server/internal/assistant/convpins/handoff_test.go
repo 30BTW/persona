@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -95,11 +96,21 @@ func (f *fakeHandoffHost) StartReplacement(_ context.Context, _, text, _, _, _, 
 	f.startedText = text
 	return f.startID, f.startMachine, f.startAgent, f.startErr
 }
-func (f *fakeHandoffHost) CommitSwap(_ context.Context, _, _, _, _ string, _ time.Time, archiveOld bool) (string, string, bool, error) {
+func (f *fakeHandoffHost) CommitSwap(ctx context.Context, _, _, id, _ string, _ time.Time, archiveOld bool, swap Swap) (string, string, bool, error) {
 	f.commitCalls++
 	f.commitArchive = archiveOld
 	if f.commitErr != nil {
 		return "", "", false, f.commitErr
+	}
+	if swap.pending != nil {
+		write, _, err := settings.ReadForEdit(ctx, f.store, &struct{}{})
+		if err != nil {
+			return "", "", false, err
+		}
+		err = swap.Save(ctx, write, id, func(p Pending) error {
+			return f.store.PutSetting(ctx, DirectionHandoffsKey, p)
+		})
+		return f.srcName, f.srcProject, archiveOld, err
 	}
 	return f.srcName, f.srcProject, archiveOld, nil
 }
@@ -259,6 +270,38 @@ func TestDirectionHandoffRunAndPendingConsume(t *testing.T) {
 			t.Fatalf("failed CommitSwap must clear pending handoff, got:\n%s", got)
 		}
 	})
+}
+
+func TestHandoffRequiresConfirmedTarget(t *testing.T) {
+	var dh DirectionHandoff
+	host := &fakeHandoffHost{srcMachine: "mac", startMachine: "mac"}
+	for _, id := range []string{"", "original"} {
+		host.startID = id
+		if _, err := dh.Run(t.Context(), host, "original", assistantwire.DirectionHandoffRequest{}); !errors.Is(err, ErrHandoffConflict) {
+			t.Fatalf("unconfirmed replacement %q: %v", id, err)
+		}
+	}
+	if host.commitCalls != 0 || host.transferCalls != 0 || host.finishCalls != 0 {
+		t.Fatal("unconfirmed replacement moved the direction")
+	}
+}
+
+func TestHandoffConflictPreservesPendingContext(t *testing.T) {
+	var dh DirectionHandoff
+	host := &fakeHandoffHost{store: new(grouptest.Store), lang: i18n.En, srcMachine: "mac", srcHasHistory: true,
+		readSummary: "first summary", targetID: "target", targetMachine: "mac"}
+	req := assistantwire.DirectionHandoffRequest{TargetConversationID: "target"}
+	if _, err := dh.Run(t.Context(), host, "first", req); err != nil {
+		t.Fatal(err)
+	}
+	host.readSummary = "second summary"
+	if _, err := dh.Run(t.Context(), host, "second", req); !errors.Is(err, ErrHandoffConflict) {
+		t.Fatalf("second swap: %v", err)
+	}
+	got := dh.ConsumeForAgent(t.Context(), host, "target", "", "hello")
+	if !strings.Contains(got, "first summary") || strings.Contains(got, "second summary") || host.finishCalls != 1 {
+		t.Fatalf("lost original context: %s", got)
+	}
 }
 
 func TestDirectionHandoffRouteHTTP(t *testing.T) {

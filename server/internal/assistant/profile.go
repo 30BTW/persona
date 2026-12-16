@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +54,7 @@ const settingsKey = settings.ProfileKey
 type profileSave func(context.Context, settings.ProfileEdit, storedSettings) error
 
 type profileEditOptions struct {
+	selectMain  bool
 	menu        *settings.MenuIntent // menu-only edit, in place of the general callback
 	notify      *bool                // let the HTTP writer combine pin and settings notifications
 	save        profileSave
@@ -119,6 +121,7 @@ type Settings struct {
 	OwnerAliases []string `json:"owner_aliases,omitempty"`
 	// Main is the main conversation (the Persona tab opens it): one long-running conversation, the others are side ones.
 	Main          string `json:"main,omitempty"`
+	MainSelection string `json:"main_selection,omitempty"`  // private generation, including reselection and clear
 	MainMachineID string `json:"main_machine_id,omitempty"` // confirmed routing device of Main
 	// MainRotatedFrom links the automatically archived predecessor of the current (or next) main chat.
 	MainRotatedFrom *SessionRef `json:"main_rotated_from,omitempty"`
@@ -709,6 +712,9 @@ func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings
 		before, floor = mcpSettings(previous), deliveryGateOf(previous)
 		if err := fn(v, write); err != nil {
 			return err
+		}
+		if edit.selectMain || previous.Main != v.Main || previous.MainMachineID != v.MainMachineID {
+			v.MainSelection = rand.Text()
 		}
 		if edit.leaders != nil {
 			if err := edit.leaders(&v.Leaders, write); err != nil {
@@ -1550,6 +1556,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	}
 	v.Leaders = s.listedDirectionLeaders(ctx, v.Leaders)
 	v.PinnedDirectionsMigrated = false
+	v.MainSelection = ""
 	sp := ""
 	if len(space) > 0 {
 		sp = space[0]

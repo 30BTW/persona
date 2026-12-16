@@ -53,6 +53,8 @@ func database(t *testing.T) *db.DB {
 
 type peer struct {
 	*grouptest.Node
+	respond func(assistant.DeviceCall) (string, error)
+
 	call func(context.Context, assistant.DeviceCall) (json.RawMessage, error)
 }
 
@@ -67,6 +69,10 @@ func (h peer) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawM
 	case assistantwire.DeviceAssistantPrepare:
 		return json.RawMessage(`{"cwd":"/home/me/.persona/assistant"}`), nil
 	case assistantwire.DeviceAssistantSend, proto.MethodStartStatus, assistantwire.DeviceSessionGet:
+		if h.respond != nil {
+			reply, err := h.respond(p)
+			return []byte(reply), err
+		}
 		return h.call(ctx, p)
 	}
 	return json.RawMessage(`{}`), nil

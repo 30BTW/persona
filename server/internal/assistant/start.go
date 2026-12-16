@@ -952,7 +952,41 @@ func (s *Service) startMain(ctx context.Context, p StartParams) (proto.Session, 
 	return s.startMainLocked(ctx, p)
 }
 
+// A durable start reserves its own selection without moving the route. Bind
+// it to the old route too, in case an older writer preserves unknown fields.
+func (v Settings) mainStamp(seed string) string {
+	stamp, _ := startops.Digest([3]string{v.Main, v.MainMachineID, seed})
+	return stamp
+}
+
+func (s *Service) commitMain(ctx context.Context, sess proto.Session, op proto.StartOpID, version string, external bool) error {
+	_, err := s.updateSettings(ctx, func(v *Settings) error {
+		if op != "" && v.MainSelection != v.mainStamp(op.String()) ||
+			op == "" && version != v.mainStamp(v.MainSelection) {
+			return assistantsettings.ErrProfileConflict
+		}
+		*v = s.profileDefaults(ctx, *v)
+		if v.Main != "" && v.Main != sess.SessionID {
+			if external {
+				return i18n.Err("external-adapter.scope_required")
+			}
+			v.MainRotatedFrom = nil
+		}
+		v.Main, v.MainMachineID = sess.SessionID, sess.MachineID
+		return nil
+	})
+	return err
+}
+
 func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Session, error) {
+	before, ok := s.savedSettings(ctx)
+	if !ok {
+		return proto.Session{}, errAssistantSettingsUnread
+	}
+	version := before.mainStamp(before.MainSelection)
+	if expected, queued := ctx.Value(queuedMainVersion{}).(string); queued && expected != version {
+		return proto.Session{}, i18n.Err("assistant-start.main_changed")
+	}
 	handoff, err := s.readHandoff(ctx)
 	if err != nil {
 		return proto.Session{}, err // an unreadable carried choice is not permission to fall back
@@ -991,6 +1025,17 @@ func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Ses
 		}
 		p.Launcher, p.Model, p.Effort = carried.Launcher, carried.Model, carried.Effort
 	}
+	if p.StartOpID != "" {
+		if _, err := s.updateSettings(ctx, func(v *Settings) error {
+			if v.mainStamp(v.MainSelection) != version {
+				return assistantsettings.ErrProfileConflict
+			}
+			v.MainSelection = v.mainStamp(p.StartOpID.String())
+			return nil
+		}); err != nil {
+			return proto.Session{}, err
+		}
+	}
 	sess, err := s.startConversationOn(ctx, p, true)
 	if err != nil {
 		var refused *models.PickError
@@ -1009,21 +1054,12 @@ func (s *Service) startMainLocked(ctx context.Context, p StartParams) (proto.Ses
 	} else if carried != nil {
 		s.models().KeepStartPick(ctx, &sess, carried.Launcher, carried.Model, carried.Effort, carried.Runtime, carried.Channel, false)
 	}
-	if _, err := s.updateSettings(ctx, func(v *Settings) error {
-		*v = s.profileDefaults(ctx, *v)
-		if externalCarried && v.Main != "" && v.Main != sess.SessionID {
-			return i18n.Err("external-adapter.scope_required")
-		}
-		if v.Main != "" && v.Main != sess.SessionID {
-			v.MainRotatedFrom = nil
-		}
-		v.Main, v.MainMachineID = sess.SessionID, sess.MachineID
-		return nil
-	}); err != nil {
-		if externalCarried {
-			return proto.Session{}, err // retain the stable reservation until the route can be saved
+	if err := s.commitMain(ctx, sess, p.StartOpID, version, externalCarried); err != nil {
+		if externalCarried && !errors.Is(err, assistantsettings.ErrProfileConflict) {
+			return proto.Session{}, err
 		}
 		s.logf("assistant: save main: %v", err)
+		return sess, nil // no handoff consumption or transfer for a superseded start
 	}
 	if handoff.From != "" || handoff.Pick != nil {
 		next := mainHandoff{} // used
@@ -1191,8 +1227,8 @@ func (s *Service) clearMainLocked(ctx context.Context, expect string) (old, mach
 		return "", "", c, false, err
 	}
 	if old == "" {
-		if cfg.MainRotatedFrom != nil {
-			_, err := s.updateSettings(ctx, func(v *Settings) error { v.MainRotatedFrom = nil; return nil })
+		if cfg.MainRotatedFrom != nil || cfg.MainSelection != "" {
+			_, err := s.updateSettingsSaveChecked(ctx, func(v *Settings) error { v.MainRotatedFrom = nil; return nil }, profileEditOptions{selectMain: true})
 			if err != nil {
 				return "", "", c, false, err
 			}
@@ -1336,8 +1372,7 @@ func ownerStartOf(ctx context.Context) bool {
 	return owner
 }
 
-// appConversationStart keeps the authenticated input to the app's first turn.
-// Workspace mentions are resolved when it runs, including for a queued start.
+// The authenticated first turn is also the receipt digest input. Keep its field order stable.
 type appConversationStart struct {
 	Start       StartParams      `json:"start"`
 	Device      wireids.DeviceID `json:"device,omitempty"`
@@ -1349,21 +1384,10 @@ type appConversationStart struct {
 	ReplyInput  bool             `json:"reply_input,omitempty"`
 }
 
-// ownerStart: the conversation starts with the owner's own request, so its first round is theirs
-// (availability.RoundOwner) and it is one a backup launcher carries on (limit_fallback.go). That is a start that is
-// not a guest's, from the owner's app or a full-role caller (OriginUser), or from their own Lark /agent or mention
-// (OriginLarkAgent). Another extension's start is not the owner's word; scheduled tasks, relays from other
-// conversations and reviewers never start through here.
+// The owner's Lark /agent or mention has the same fallback policy as the app.
 func (app appConversationStart) ownerStart() bool {
-	if app.Guest || app.Start.GuestTools != nil {
-		return false
-	}
-	switch app.Start.Origin {
-	case "", OriginUser, OriginLarkAgent:
-		return true
-	default:
-		return false
-	}
+	origin := app.Start.Origin
+	return !app.Guest && app.Start.GuestTools == nil && (origin == "" || origin == OriginUser || origin == OriginLarkAgent)
 }
 
 type appConversationStarted struct {
@@ -1444,13 +1468,11 @@ func (s *Service) reconcileAppConversationStart(ctx context.Context, lang i18n.L
 			}
 			if app.Start.Main {
 				s.main.mu.Lock()
-				_, _ = s.updateSettings(cctx, func(v *Settings) error {
-					*v = s.profileDefaults(cctx, *v)
-					v.Main, v.MainMachineID = sess.SessionID, sess.MachineID
-					return nil
-				})
+				err := s.commitMain(cctx, sess, opID, "", false)
 				s.main.mu.Unlock()
-				s.settingsChanged(cctx)
+				if err == nil {
+					s.settingsChanged(cctx)
+				}
 			} else if app.ReportTasks {
 				s.markReporter(cctx, sess.MachineID, sess.SessionID)
 			}
@@ -1485,11 +1507,7 @@ func (s *Service) startRoutes() {
 			ReportTasks bool `json:"report_tasks"`
 			// Guest: a guest conversation (guest.go): only these connector tools, nothing of the assistant's.
 			Guest *GuestSpec `json:"guest"`
-			// Via: how the user's app sent its first message when not typed in the app itself: "intent" (Siri,
-			// Shortcuts, an App Intent, which may run on a locked phone), "share" (the share sheet) or "card" (a card's
-			// button that wrote it), or "handoff" (a generated context transfer). Such a message never counts as the
-			// user's own words (secret_handoff.go
-			// handoffUserTurn, the decision on #3962).
+			// Intent, share, card and handoff text cannot authorize a secret transfer.
 			Via string `json:"via"`
 		}
 		if err := decodeLargeBody(w, r, &in, proto.MessageBodyLimit); err != nil {
@@ -1540,9 +1558,10 @@ func (s *Service) startRoutes() {
 			HumanStart: assistantwire.HumanStartOf(r.Context()), ReplyInput: assistantwire.ReplyInputOf(r.Context()),
 		}
 		if id := r.URL.Query().Get("defer_start"); id != "" && fullRole(r) && in.Guest == nil && in.Purpose == "" && in.Space == "" && in.Via == "" {
-			if s.admitInteractiveTurn(w, r, id, interactiveTurnInput{Start: &p}) {
-				return
+			if !s.admitInteractiveTurn(w, r, id, interactiveTurnInput{Start: &p}) {
+				apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 			}
+			return
 		}
 		store := startops.StoreOf(s.store())
 		s.main.startOps.ServeStart(ctx, store, w, r, p, 110*time.Second, func(execCtx context.Context, lang i18n.Lang, opID proto.StartOpID) startops.Outcome {
