@@ -101,7 +101,7 @@ func clearAgyProfileSignInAndIndex(root *os.Root, id string) error {
 
 func patchAgyProfiles(home string, change assistantwire.AgyProfileChange, drain func(string) error) error {
 	root, err := openAgyProfileRegistry(home, change.PoolMode != "")
-	if errors.Is(err, os.ErrNotExist) {
+	if change.PoolMode == "" && errors.Is(err, os.ErrNotExist) {
 		return agyprofile.ErrNotFound
 	}
 	if err != nil {

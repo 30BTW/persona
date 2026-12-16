@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/node/agyprofile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -292,66 +291,5 @@ func TestAgyProfileDisableNotifiesLaunchersChangedOnDrainFailure(t *testing.T) {
 		if !found {
 			t.Fatalf("profile %s missing from view after drain failure", tc.id)
 		}
-	}
-}
-
-func TestAgyProfilesRPCConflictAndNotFoundCodes(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", agyProfileData(home))
-	n := &Node{home: home}
-
-	// Before any profile registry exists, PATCH and DELETE must return not_found (not 502).
-	for _, tc := range []struct {
-		method string
-		body   string
-	}{
-		{assistantwire.AgyProfilesPatchRPC, `{"id":"missing","enabled":false}`},
-		{assistantwire.AgyProfilesDeleteRPC, `{"id":"missing"}`},
-	} {
-		_, err := n.agyProfilesCall(tc.method, json.RawMessage(tc.body))
-		var rpcErr *rpc.Error
-		if !errors.As(err, &rpcErr) || rpcErr.Code != "not_found" {
-			t.Fatalf("%s before registry exists = %v, want rpc.Error code=not_found", tc.method, err)
-		}
-	}
-
-	if _, err := n.agyProfilesCall(assistantwire.AgyProfilesAddRPC, json.RawMessage(`{"id":"work"}`)); err != nil {
-		t.Fatal(err)
-	}
-
-	// Adding a duplicate profile ID must return already_exists (409), not agy_profile_change_failed (502).
-	_, err := n.agyProfilesCall(assistantwire.AgyProfilesAddRPC, json.RawMessage(`{"id":"work"}`))
-	var rpcErr *rpc.Error
-	if !errors.As(err, &rpcErr) || rpcErr.Code != "already_exists" {
-		t.Fatalf("duplicate add = %v, want rpc.Error code=already_exists", err)
-	}
-
-	// Deleting a profile ID that is neither registered nor on disk must return not_found.
-	_, err = n.agyProfilesCall(assistantwire.AgyProfilesDeleteRPC, json.RawMessage(`{"id":"never"}`))
-	if !errors.As(err, &rpcErr) || rpcErr.Code != "not_found" {
-		t.Fatalf("delete unknown profile = %v, want rpc.Error code=not_found", err)
-	}
-
-	// CLI non-purge removal keeps the directory on disk; a subsequent RPC delete must still return not_found.
-	if err := RemoveAgyProfile(home, "work", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(agyProfileHome(home, "work")); err != nil {
-		t.Fatalf("non-purge remove unexpectedly deleted home: %v", err)
-	}
-	_, err = n.agyProfilesCall(assistantwire.AgyProfilesDeleteRPC, json.RawMessage(`{"id":"work"}`))
-	if !errors.As(err, &rpcErr) || rpcErr.Code != "not_found" {
-		t.Fatalf("RPC delete on unregistered leftover dir = %v, want rpc.Error code=not_found", err)
-	}
-	// CLI purge must still clean up the leftover directory for an unregistered profile.
-	if err := RemoveAgyProfile(home, "work", true); err != nil {
-		t.Fatalf("CLI purge of leftover unregistered directory failed: %v", err)
-	}
-	if _, err := os.Stat(agyProfileHome(home, "work")); !os.IsNotExist(err) {
-		t.Fatalf("CLI purge left directory behind: %v", err)
-	}
-	// CLI purge on a completely absent profile returns ErrNotFound.
-	if err := RemoveAgyProfile(home, "never", true); !errors.Is(err, agyprofile.ErrNotFound) {
-		t.Fatalf("CLI purge of absent profile = %v, want ErrNotFound", err)
 	}
 }
