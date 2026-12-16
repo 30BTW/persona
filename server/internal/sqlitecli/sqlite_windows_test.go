@@ -1,4 +1,4 @@
-package node
+package sqlitecli
 
 import (
 	"os/exec"
@@ -9,7 +9,7 @@ import (
 
 func TestCodexSQLiteDoesNotOpenAConsoleWindow(t *testing.T) {
 	cmd := exec.Command("sqlite3.exe")
-	hideCodexSQLiteWindow(cmd)
+	HideWindow(cmd)
 	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.HideWindow || cmd.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
 		t.Fatalf("SQLite process attributes = %+v", cmd.SysProcAttr)
 	}

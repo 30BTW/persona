@@ -1,4 +1,4 @@
-package usageintegration_test
+package local_test
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-package usageintegration_test
+package local_test
 
 import (
 	"context"
@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/node/usagezst/zsttest"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 	"github.com/nwverse/persona/server/internal/usagemeter"
+	"github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 )
 
 func readLocalUsage(ctx context.Context, start, end time.Time, tracks []string) ([]tokenuse.Record, error) {
-	_, scan, err := node.PrepareLocalUsage(tracks)
+	_, scan, err := local.PrepareLocalUsage(tracks)
 	if err != nil {
 		return nil, err
 	}

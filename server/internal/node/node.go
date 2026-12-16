@@ -31,6 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
@@ -244,7 +245,7 @@ type Node struct {
 	projectGlobs       atomic.Int64          // counts project lookups (globProjects)
 	senders            senderIndex           // the sending calls in this disk's transcripts (senders.go)
 	projectDirectories projectDirectoryCache // directory entries shared by session discovery and the usage sweep
-	dirProbes          dirProbeIndex         // bounded availability probes for Claude and Antigravity directories
+	dirProbes          localpath.Probes      // bounded availability probes for Claude and Antigravity directories
 	// claudeSearchDirsMemo memoizes claudeSessionSearchDirs, the pid-miss fan-out root list, for a short window: an agent
 	// poll resolves it once per pid, so without the memo a fleet burst re-probes every root for every pid (#27051).
 	// Keyed by the process-scan generation and invalidated by hub config edits; the TTL bounds state/FS changes.

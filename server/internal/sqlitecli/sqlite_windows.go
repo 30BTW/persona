@@ -1,4 +1,4 @@
-package node
+package sqlitecli
 
 import (
 	"os"
@@ -13,7 +13,7 @@ import (
 // Windows login tasks inherit PATH once. Read its current registered values only
 // when that inherited PATH has no SQLite, without changing the node's environment.
 // A portable installation may also keep sqlite3.exe beside personad.exe.
-func defaultCodexSQLiteFallbackDirs() []string {
+func FallbackDirs() []string {
 	var dirs []string
 	if exe, err := os.Executable(); err == nil {
 		dirs = append(dirs, filepath.Dir(exe))
@@ -48,6 +48,6 @@ func defaultCodexSQLiteFallbackDirs() []string {
 	return dirs
 }
 
-func hideCodexSQLiteWindow(cmd *exec.Cmd) {
+func HideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 }

@@ -1,4 +1,4 @@
-package node
+package local
 
 import (
 	"bytes"
@@ -15,9 +15,15 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/usagezst"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tokenuse"
+)
+
+const (
+	NodeSessionDirEnv    = "PERSONA_NODE_SESSION_DIR"
+	BlockedAgentDirsFile = "agent-dirs-blocked.json"
 )
 
 var errLocalUsageScope = errors.New("local usage scope is unavailable")
@@ -26,30 +32,31 @@ var errLocalUsageScope = errors.New("local usage scope is unavailable")
 // The host supplies the registered spaces' relative paths.
 func PrepareLocalUsage(tracks []string) ([32]byte, func(context.Context, time.Time, time.Time) ([]tokenuse.Record, error), error) {
 	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) || os.Getenv(nodeSessionDirEnv) != "" {
+	if err != nil || !filepath.IsAbs(home) || os.Getenv(NodeSessionDirEnv) != "" {
 		return [32]byte{}, nil, errLocalUsageScope
 	}
-	n := &Node{home: home, dir: identity.DataDir(home)}
-	guard, err := newUsageGuard(n, tracks)
+	dir := identity.DataDir(home)
+	guard, err := newUsageGuard(home, dir, tracks)
 	if err != nil {
 		return [32]byte{}, nil, err
 	}
-	key := sha256.Sum256([]byte(home + "\x00" + n.dir + "\x00" + strings.Join(guard.roots, "\x00") + "\x00\x00" + strings.Join(guard.blocked, "\x00")))
+	key := sha256.Sum256([]byte(home + "\x00" + dir + "\x00" + strings.Join(guard.roots, "\x00") + "\x00\x00" + strings.Join(guard.blocked, "\x00")))
+	sources := guard.localSources(dir)
 	return key, func(ctx context.Context, start, end time.Time) ([]tokenuse.Record, error) {
-		return n.readLocalUsage(ctx, guard, start, end)
+		return readLocalUsage(ctx, sources, guard, start, end)
 	}, nil
 }
 
-func (n *Node) readLocalUsage(ctx context.Context, guard *localUsageGuard, start, end time.Time) ([]tokenuse.Record, error) {
+func readLocalUsage(ctx context.Context, sources []UsageSource, guard *localUsageGuard, start, end time.Time) ([]tokenuse.Record, error) {
 	// Reuse the upstream path discovery and parsers, including the archived
 	// segments of any thread with activity in the requested window.
 	var records []tokenuse.Record
 	seen := map[string]bool{}
-	for _, ad := range n.usageAdapters() {
+	for _, ad := range sources {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		paths := ad.paths(n, start)
+		paths := ad.Paths(start)
 		active := map[string]bool{}
 		for i := range paths {
 			p := paths[i]
@@ -64,14 +71,14 @@ func (n *Node) readLocalUsage(ctx context.Context, guard *localUsageGuard, start
 				continue
 			}
 			if !st.ModTime().Before(start) {
-				active[ad.session(p)] = true
+				active[ad.Session(p)] = true
 			}
 		}
 		for _, p := range paths {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if p == "" || !active[ad.session(p)] {
+			if p == "" || !active[ad.Session(p)] {
 				continue
 			}
 			real, ok := guard.resolve(p)
@@ -85,7 +92,7 @@ func (n *Node) readLocalUsage(ctx context.Context, guard *localUsageGuard, start
 			}
 		}
 	}
-	opencode, err := readLocalOpencode(ctx, guard, n.opencodeDB(), start, end)
+	opencode, err := readLocalOpencode(ctx, guard, OpencodeDB(guard.home), start, end)
 	if err != nil {
 		return nil, err
 	}
@@ -98,10 +105,10 @@ type localUsageGuard struct {
 	blocked        []string
 }
 
-func newUsageGuard(n *Node, tracks []string) (*localUsageGuard, error) {
-	guard := &localUsageGuard{home: n.home, realHome: realHome(n.home)}
-	for _, path := range []string{n.dir, filepath.Join(n.home, ".persona"), filepath.Join(n.home, compat.StateDir)} {
-		b, err := os.ReadFile(filepath.Join(path, blockedAgentDirsFile))
+func newUsageGuard(home, dir string, tracks []string) (*localUsageGuard, error) {
+	guard := &localUsageGuard{home: home, realHome: localpath.RealHome(home)}
+	for _, path := range []string{dir, filepath.Join(home, ".persona"), filepath.Join(home, compat.StateDir)} {
+		b, err := os.ReadFile(filepath.Join(path, BlockedAgentDirsFile))
 		if err == nil {
 			var patterns []string
 			if json.Unmarshal(b, &patterns) != nil {
@@ -171,7 +178,7 @@ func (g *localUsageGuard) denied(path string) bool {
 	// Case-insensitive comparison also covers case-insensitive macOS volumes.
 	folded := strings.ToLower(path)
 	for _, root := range g.roots {
-		if pathWithin(folded, strings.ToLower(root)) {
+		if localpath.Within(folded, strings.ToLower(root)) {
 			return true
 		}
 	}
@@ -222,26 +229,26 @@ func (g *localUsageGuard) headerCwd(path string) string {
 		return ""
 	}
 	defer f.Close()
-	r, closeReader, err := codexRolloutReader(f)
+	r, closeReader, err := usagezst.OpenFile(f)
 	if err != nil {
 		return ""
 	}
 	defer closeReader()
-	return scopeTranscriptCwd(r)
+	return TranscriptCwd(r)
 }
 
 // usageFileCwd checks Claude's enclosing session separately for subagents and
 // workflows. AGY supplies its start directory in the session sidecar.
-func (g *localUsageGuard) usageFileCwd(ad usageAdapter, path string) string {
-	switch ad.agent() {
+func (g *localUsageGuard) usageFileCwd(ad UsageSource, path string) string {
+	switch ad.Agent() {
 	case tokenuse.Claude:
-		session := ad.session(path)
+		session := ad.Session(path)
 		for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 			if filepath.Base(dir) == session {
 				return g.headerCwd(filepath.Join(filepath.Dir(dir), session+".jsonl"))
 			}
 		}
-	case "agy":
+	case agyAgent:
 		dir := agyUsageConvDir(path)
 		if dir == "" {
 			return ""
@@ -254,7 +261,7 @@ func (g *localUsageGuard) usageFileCwd(ad usageAdapter, path string) string {
 		var meta struct {
 			Cwd string `json:"cwd"`
 		}
-		if json.NewDecoder(io.LimitReader(f, scopeTranscriptHeaderLimit)).Decode(&meta) == nil {
+		if json.NewDecoder(io.LimitReader(f, TranscriptHeaderLimit)).Decode(&meta) == nil {
 			return meta.Cwd
 		}
 		return ""
@@ -304,9 +311,9 @@ func usageFork(raw json.RawMessage) bool {
 	return len(raw) != 0 && !bytes.Equal(raw, []byte("null")) && !bytes.Equal(raw, []byte(`""`))
 }
 
-func readLocalUsageFile(ctx context.Context, g *localUsageGuard, ad usageAdapter, path string, start, end time.Time) ([]tokenuse.Record, bool) {
+func readLocalUsageFile(ctx context.Context, g *localUsageGuard, ad UsageSource, path string, start, end time.Time) ([]tokenuse.Record, bool) {
 	cwd := g.usageFileCwd(ad, path)
-	session := ad.session(path)
+	session := ad.Session(path)
 	if session == "" || !g.allowCwd(cwd) {
 		return nil, false
 	}
@@ -315,7 +322,7 @@ func readLocalUsageFile(ctx context.Context, g *localUsageGuard, ad usageAdapter
 		return nil, false
 	}
 	defer f.Close()
-	r, closeReader, err := codexRolloutReader(f)
+	r, closeReader, err := usagezst.OpenFile(f)
 	if err != nil {
 		return nil, false
 	}
@@ -331,7 +338,7 @@ func readLocalUsageFile(ctx context.Context, g *localUsageGuard, ad usageAdapter
 	}
 
 	checked := map[string]bool{cwd: true}
-	parser := ad.parser()
+	parser := ad.Parser()
 	var out []tokenuse.Record
 	var before, pending tokenuse.Record
 	allowed := true
@@ -347,7 +354,7 @@ func readLocalUsageFile(ctx context.Context, g *localUsageGuard, ad usageAdapter
 		}
 		out = append(out, r)
 	}
-	eachLineAt(r, func(line []byte, _, _ int64) bool {
+	ScanLines(r, func(line []byte, _, _ int64) bool {
 		allowed = ctx.Err() == nil && g.allowUsageLine(line, checked)
 		if !allowed {
 			return false

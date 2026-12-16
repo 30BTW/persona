@@ -1,6 +1,6 @@
 //go:build windows
 
-package node
+package localpath
 
 import (
 	"path/filepath"
@@ -9,12 +9,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// longPath spells out the short (8.3) names in the absolute path p: C:\Users\EXAMPL~1 is C:\Users\Example Home, and
+// LongPath spells out the short (8.3) names in the absolute path p: C:\Users\EXAMPL~1 is C:\Users\Example Home, and
 // PERSON~1 is .persona. A short name is another name for the same entry, and the path guard compares names, so the guard
 // and the file operations must see the names the entries have (#9891). Only the longest part of p that exists is looked
 // up; the rest is kept as written (nothing that is not there has a short name). Links and junctions keep their own names:
 // realPath follows them, not this. A path without "~" has no short name and is returned without a look at the disk.
-func longPath(p string) string {
+func LongPath(p string) string {
 	if !strings.Contains(p, "~") {
 		return p
 	}

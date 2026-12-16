@@ -1,15 +1,34 @@
-package node
+package local
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/opencodeusage"
+	"github.com/nwverse/persona/server/internal/sqlitecli"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 )
+
+// OpencodeDB locates the local OpenCode database.
+func OpencodeDB(home string) string {
+	if p := strings.TrimSpace(os.Getenv("PERSONA_OPENCODE_DB")); p != "" {
+		return p
+	}
+	data := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
+	if data == "" {
+		data = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(data, "opencode", "opencode.db")
+}
+
+var sqliteResolver sqlitecli.Resolver
+var sqliteLookPath = exec.LookPath
 
 func readLocalOpencode(ctx context.Context, g *localUsageGuard, path string, start, end time.Time) ([]tokenuse.Record, error) {
 	if path == "" {
@@ -43,6 +62,10 @@ func readLocalOpencode(ctx context.Context, g *localUsageGuard, path string, sta
 }
 
 func opencodeAllowedRecords(ctx context.Context, db string, g *localUsageGuard, start, end time.Time) ([]tokenuse.Record, error) {
+	sqlite, err := sqliteResolver.Resolve(sqlitecli.FallbackDirs(), time.Now(), sqliteLookPath)
+	if err != nil {
+		return nil, err
+	}
 	startMS, endMS := ceilUnixMilli(start), ceilUnixMilli(end)
 	var sessions []struct {
 		ID        string `json:"id"`
@@ -51,7 +74,7 @@ func opencodeAllowedRecords(ctx context.Context, db string, g *localUsageGuard, 
 	query := fmt.Sprintf(`SELECT id, coalesce(directory, '') AS directory FROM session
 		WHERE id IN (SELECT session_id FROM session_message WHERE time_created >= %d AND time_created < %d
 			AND type IN ('assistant', 'compaction')) ORDER BY id`, startMS, endMS)
-	if err := querySQLite(ctx, db, query, &sessions); err != nil {
+	if err := sqlitecli.ReadJSON(ctx, sqlite, db, nil, &sessions, query); err != nil {
 		return nil, err
 	}
 	var ids []string
@@ -66,10 +89,10 @@ func opencodeAllowedRecords(ctx context.Context, db string, g *localUsageGuard, 
 	// Bound the command-line length and fetch only in-window steps plus at most one metered predecessor per session.
 	for _, batch := range opencodeusage.LocalBatches(ids, startMS, endMS) {
 		var rows []struct {
-			opencodeRow
+			tokenuse.OpencodeRow
 			Directory string `json:"directory"`
 		}
-		if err := querySQLite(ctx, db, opencodeusage.LocalBatchSQL(batch, startMS, endMS), &rows); err != nil {
+		if err := sqlitecli.ReadJSON(ctx, sqlite, db, nil, &rows, opencodeusage.LocalBatchSQL(batch, startMS, endMS)); err != nil {
 			return nil, err
 		}
 		for _, id := range batch {
