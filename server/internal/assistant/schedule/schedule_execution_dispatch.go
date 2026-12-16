@@ -90,7 +90,7 @@ func (c *Component) startScheduledConversation(ctx context.Context, task, snapsh
 		if clean {
 			c.NoteCleanRound(newID, task.ID)
 		}
-		c.NoteRound(ex.MachineID, newID, task.ID, task.RunGrantBasis, startedAt, snapshot)
+		c.noteRunRound(ex.MachineID, newID, task.ID, task.RunGrantBasis, task.promptRunID, startedAt, snapshot)
 	}
 	sess, err := c.host.StartTaskConversation(ctx, task, text, ex, newID)
 	matched := newID != "" && sess.SessionID == newID && sess.MachineID == ex.MachineID
@@ -98,7 +98,7 @@ func (c *Component) startScheduledConversation(ctx context.Context, task, snapsh
 		c.EndRound(ex.MachineID, newID, task.ID)
 	}
 	if err == nil && !matched {
-		c.NoteRound(sess.MachineID, sess.SessionID, task.ID, task.RunGrantBasis, startedAt, snapshot)
+		c.noteRunRound(sess.MachineID, sess.SessionID, task.ID, task.RunGrantBasis, task.promptRunID, startedAt, snapshot)
 	}
 	return sess, err != nil && c.host.SendUnknown(err), err
 }
@@ -120,7 +120,7 @@ func (c *Component) startBriefingInNativeSession(ctx context.Context, task, snap
 	if err := c.host.Models().FinishModel(ctx, "task."+task.ID, params, launched); err != nil {
 		return sess, false, err
 	}
-	c.NoteRound(sess.MachineID, sess.SessionID, task.ID, task.RunGrantBasis, time.Now(), snapshot)
+	c.noteRunRound(sess.MachineID, sess.SessionID, task.ID, task.RunGrantBasis, task.promptRunID, time.Now(), snapshot)
 	if err := c.resumeOwn(ctx, sess.MachineID, sess.SessionID, params, task.PromptSelections, dispatch); err != nil {
 		c.EndRound(sess.MachineID, sess.SessionID, task.ID)
 		return sess, c.host.SendUnknown(err), err

@@ -247,6 +247,10 @@ type Component struct {
 	failureNoticeNow func() time.Time
 	// turnPoll is how often a run's watcher reads its turn (0: TurnPollInterval; tests shorten it).
 	turnPoll time.Duration
+	// These durations override scheduled watch timing in tests.
+	watchStep  time.Duration
+	watchCap   time.Duration
+	watchQuiet time.Duration
 
 	// Busy-defer edge machinery (schedule_busy_defer.go): busyWaiters holds the early-wake channels of durable
 	// busy-deferred dispatches keyed by machine NUL conversation; busyHeld tracks the RunDue pre-dispatch holds for

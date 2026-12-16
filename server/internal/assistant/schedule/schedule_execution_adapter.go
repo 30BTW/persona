@@ -223,7 +223,7 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 			}
 			unsent := err != nil // model preparation has not sent the task's message
 			if err == nil {
-				c.NoteRound(m.ID, t.SessionID, t.ID, t.RunGrantBasis, time.Now(), briefingSnapshot) // before it is sent: its turn may plan at once (schedule_grant.go)
+				c.noteRunRound(m.ID, t.SessionID, t.ID, t.RunGrantBasis, run.ID, time.Now(), briefingSnapshot) // before sending, so the turn may plan at once
 				c.host.ClearConversationOriginDevice(t.SessionID)
 				dispatch.baseline = c.scheduledRunBaseline(ctx, t.MachineID, t.SessionID)
 				if err = dispatch.check(ctx); err != nil {
@@ -328,7 +328,7 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 			err := c.host.Models().FinishModel(ctx, "task."+t.ID, params, assistantwire.ModelBinding{Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort})
 			preparationFailed := err != nil // no task text has been sent while building the model parameters
 			if err == nil {
-				c.NoteRound(m.ID, t.RunSessionID, t.ID, t.RunGrantBasis, time.Now(), briefingSnapshot)
+				c.noteRunRound(m.ID, t.RunSessionID, t.ID, t.RunGrantBasis, run.ID, time.Now(), briefingSnapshot)
 				dispatch.baseline = c.scheduledRunBaseline(ctx, t.RunMachineID, t.RunSessionID)
 				if err = c.resumeOwn(ctx, m.ID, t.RunSessionID, params, t.PromptSelections, dispatch); err != nil {
 					c.EndRound(m.ID, t.RunSessionID, t.ID)
