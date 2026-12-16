@@ -832,25 +832,8 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 		// claimed on the old card wins instead.
 		replaced = nil
 		var attempt *clarifyAttempt
-		if prepared != nil && prepared.op.Replacement != "" {
-			for _, old := range s.fleet.interactions {
-				if old.prepared != nil && old.prepared.clarified && !old.claimed && !old.prepared.terminal &&
-					old.prepared.op.Replacement == prepared.op.Replacement && old.ix.MachineID == ix.MachineID && old.ix.SessionID == ix.SessionID {
-					if old.prepared.attempt != nil {
-						attempt = old.prepared.attempt
-						break
-					}
-					replaced = old
-					old.claimed = true
-					old.prepared.terminal = true
-					old.prepared.reportStatus = "replaced"
-					old.prepared.outcome = approvalops.Outcome{Text: fmt.Sprintf("Newer approval %s replaced this proposal. Nothing changed; a decision on the fresh card is required.", ix.ID)}
-					old.prepared.result = proto.Resolution{Dismiss: true, Reason: "replaced"}
-					old.resolution = &old.prepared.result
-					stopPreparedTimersLocked(old.prepared)
-					break
-				}
-			}
+		if prepared != nil {
+			replaced, attempt = s.replaceClarifiedProposalLocked(ix, prepared.op.Replacement)
 		}
 		if attempt != nil {
 			s.fleet.mu.Unlock()

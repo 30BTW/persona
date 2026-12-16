@@ -28,30 +28,32 @@ type TelemetrySink interface {
 // visiblewrite DiagnosticCode strings, and a sanitized model identifier — never raw prose,
 // snippets, URLs, @mentions, or raw entity/account IDs.
 type ComposeOutcome struct {
-	mode                 Mode
-	channel              visiblewrite.Channel
-	origin               visiblewrite.Origin
-	audienceRegister     visiblewrite.AudienceRegister
-	kind                 OutcomeKind
-	fallbackReason       FallbackReason
-	lengthStratum        LengthStratum
-	actionHash           string
-	accountScopeHash     string
-	targetScopeHash      string
-	modelID              string
-	latencyMs            int64
-	draftRunes           int
-	outputRunes          int
-	lengthRatioBP        int
-	snippetCount         int
-	filteredSnippetCount int
-	inputDialectCount    int
-	outputDialectCount   int
-	coldStart            bool
-	dialectResidual      bool
-	circuitOpen          bool
-	guardCodes           []string
-	recordedAt           string
+	mode                       Mode
+	channel                    visiblewrite.Channel
+	origin                     visiblewrite.Origin
+	audienceRegister           visiblewrite.AudienceRegister
+	kind                       OutcomeKind
+	fallbackReason             FallbackReason
+	lengthStratum              LengthStratum
+	actionHash                 string
+	accountScopeHash           string
+	targetScopeHash            string
+	modelID                    string
+	latencyMs                  int64
+	draftRunes                 int
+	outputRunes                int
+	lengthRatioBP              int
+	snippetCount               int
+	filteredSnippetCount       int
+	inputDialectCount          int
+	outputDialectCount         int
+	coldStart                  bool
+	dialectResidual            bool
+	circuitOpen                bool
+	groupReviewApplied         bool
+	groupReviewMissingDecision bool
+	guardCodes                 []string
+	recordedAt                 string
 }
 
 func (o ComposeOutcome) Mode() Mode                                      { return o.mode }
@@ -76,63 +78,69 @@ func (o ComposeOutcome) OutputDialectCount() int                         { retur
 func (o ComposeOutcome) ColdStart() bool                                 { return o.coldStart }
 func (o ComposeOutcome) DialectResidual() bool                           { return o.dialectResidual }
 func (o ComposeOutcome) CircuitOpen() bool                               { return o.circuitOpen }
+func (o ComposeOutcome) GroupReviewApplied() bool                        { return o.groupReviewApplied }
+func (o ComposeOutcome) GroupReviewMissingDecision() bool                { return o.groupReviewMissingDecision }
 func (o ComposeOutcome) GuardCodes() []string                            { return slices.Clone(o.guardCodes) }
 func (o ComposeOutcome) RecordedAt() string                              { return o.recordedAt }
 
 type composeOutcomeWire struct {
-	RecordedAt           string   `json:"recorded_at,omitempty"`
-	Mode                 string   `json:"mode"`
-	Channel              string   `json:"channel,omitempty"`
-	Origin               string   `json:"origin,omitempty"`
-	AudienceRegister     string   `json:"audience_register,omitempty"`
-	Outcome              string   `json:"outcome"`
-	FallbackReason       string   `json:"fallback_reason"`
-	LengthStratum        string   `json:"length_stratum"`
-	ActionHash           string   `json:"action_hash,omitempty"`
-	AccountScopeHash     string   `json:"account_scope_hash,omitempty"`
-	TargetScopeHash      string   `json:"target_scope_hash,omitempty"`
-	ModelID              string   `json:"model_id,omitempty"`
-	LatencyMs            int64    `json:"latency_ms"`
-	DraftRunes           int      `json:"draft_runes"`
-	OutputRunes          int      `json:"output_runes"`
-	LengthRatioBP        int      `json:"length_ratio_bp"`
-	SnippetCount         int      `json:"snippet_count"`
-	FilteredSnippetCount int      `json:"filtered_snippet_count"`
-	InputDialectCount    int      `json:"input_dialect_count"`
-	OutputDialectCount   int      `json:"output_dialect_count"`
-	ColdStart            bool     `json:"cold_start"`
-	DialectResidual      bool     `json:"dialect_residual"`
-	CircuitOpen          bool     `json:"circuit_open"`
-	GuardCodes           []string `json:"guard_codes,omitempty"`
+	RecordedAt                 string   `json:"recorded_at,omitempty"`
+	Mode                       string   `json:"mode"`
+	Channel                    string   `json:"channel,omitempty"`
+	Origin                     string   `json:"origin,omitempty"`
+	AudienceRegister           string   `json:"audience_register,omitempty"`
+	Outcome                    string   `json:"outcome"`
+	FallbackReason             string   `json:"fallback_reason"`
+	LengthStratum              string   `json:"length_stratum"`
+	ActionHash                 string   `json:"action_hash,omitempty"`
+	AccountScopeHash           string   `json:"account_scope_hash,omitempty"`
+	TargetScopeHash            string   `json:"target_scope_hash,omitempty"`
+	ModelID                    string   `json:"model_id,omitempty"`
+	LatencyMs                  int64    `json:"latency_ms"`
+	DraftRunes                 int      `json:"draft_runes"`
+	OutputRunes                int      `json:"output_runes"`
+	LengthRatioBP              int      `json:"length_ratio_bp"`
+	SnippetCount               int      `json:"snippet_count"`
+	FilteredSnippetCount       int      `json:"filtered_snippet_count"`
+	InputDialectCount          int      `json:"input_dialect_count"`
+	OutputDialectCount         int      `json:"output_dialect_count"`
+	ColdStart                  bool     `json:"cold_start"`
+	DialectResidual            bool     `json:"dialect_residual"`
+	CircuitOpen                bool     `json:"circuit_open"`
+	GroupReviewApplied         bool     `json:"group_review_applied"`
+	GroupReviewMissingDecision bool     `json:"group_review_missing_decision"`
+	GuardCodes                 []string `json:"guard_codes,omitempty"`
 }
 
 // MarshalJSON encodes o as compact, strictly anonymous JSON with zero raw prose or raw identifiers.
 func (o ComposeOutcome) MarshalJSON() ([]byte, error) {
 	wire := composeOutcomeWire{
-		RecordedAt:           o.recordedAt,
-		Mode:                 NormalizeMode(o.mode).String(),
-		Channel:              o.channel.String(),
-		Origin:               o.origin.String(),
-		AudienceRegister:     o.audienceRegister.String(),
-		Outcome:              o.kind.String(),
-		FallbackReason:       o.fallbackReason.String(),
-		LengthStratum:        o.lengthStratum.String(),
-		ActionHash:           o.actionHash,
-		AccountScopeHash:     o.accountScopeHash,
-		TargetScopeHash:      o.targetScopeHash,
-		ModelID:              o.modelID,
-		LatencyMs:            o.latencyMs,
-		DraftRunes:           o.draftRunes,
-		OutputRunes:          o.outputRunes,
-		LengthRatioBP:        o.lengthRatioBP,
-		SnippetCount:         o.snippetCount,
-		FilteredSnippetCount: o.filteredSnippetCount,
-		InputDialectCount:    o.inputDialectCount,
-		OutputDialectCount:   o.outputDialectCount,
-		ColdStart:            o.coldStart,
-		DialectResidual:      o.dialectResidual,
-		CircuitOpen:          o.circuitOpen,
-		GuardCodes:           o.guardCodes,
+		RecordedAt:                 o.recordedAt,
+		Mode:                       NormalizeMode(o.mode).String(),
+		Channel:                    o.channel.String(),
+		Origin:                     o.origin.String(),
+		AudienceRegister:           o.audienceRegister.String(),
+		Outcome:                    o.kind.String(),
+		FallbackReason:             o.fallbackReason.String(),
+		LengthStratum:              o.lengthStratum.String(),
+		ActionHash:                 o.actionHash,
+		AccountScopeHash:           o.accountScopeHash,
+		TargetScopeHash:            o.targetScopeHash,
+		ModelID:                    o.modelID,
+		LatencyMs:                  o.latencyMs,
+		DraftRunes:                 o.draftRunes,
+		OutputRunes:                o.outputRunes,
+		LengthRatioBP:              o.lengthRatioBP,
+		SnippetCount:               o.snippetCount,
+		FilteredSnippetCount:       o.filteredSnippetCount,
+		InputDialectCount:          o.inputDialectCount,
+		OutputDialectCount:         o.outputDialectCount,
+		ColdStart:                  o.coldStart,
+		DialectResidual:            o.dialectResidual,
+		CircuitOpen:                o.circuitOpen,
+		GroupReviewApplied:         o.groupReviewApplied,
+		GroupReviewMissingDecision: o.groupReviewMissingDecision,
+		GuardCodes:                 o.guardCodes,
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -191,6 +199,12 @@ func (o ComposeOutcome) FormatLogFields() string {
 	)
 	if o.circuitOpen {
 		parts = append(parts, "circuit_open=true")
+	}
+	if o.groupReviewApplied {
+		parts = append(parts, "group_review=true")
+	}
+	if o.groupReviewMissingDecision {
+		parts = append(parts, "group_review_missing_decision=true")
 	}
 	if len(o.guardCodes) > 0 {
 		parts = append(parts, "guard="+strings.Join(o.guardCodes, ","))

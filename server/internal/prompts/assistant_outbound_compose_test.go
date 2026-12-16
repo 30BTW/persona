@@ -15,6 +15,8 @@ func TestOutboundComposePromptGoldens(t *testing.T) {
 	}{
 		{name: "outbound_compose.engineer", data: OutboundComposeSystem{Executive: false}},
 		{name: "outbound_compose.executive", data: OutboundComposeSystem{Executive: true}},
+		{name: "outbound_compose.engineer_group_review", data: OutboundComposeSystem{Executive: false, GroupReviewRequired: true, GroupReviewPurpose: "review"}},
+		{name: "outbound_compose.executive_group_signoff", data: OutboundComposeSystem{Executive: true, GroupReviewRequired: true, GroupReviewPurpose: "signoff"}},
 	}
 	for _, tc := range systemCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,6 +82,23 @@ func TestOutboundComposePromptGoldens(t *testing.T) {
 				IsGroup:          true,
 				RecipientCount:   0,
 				Draft:            "SyncWorker finished the backfill.",
+			},
+		},
+		{
+			name: "outbound_compose_input.group_review",
+			data: OutboundComposeInput{
+				AudienceRegister:    "engineer",
+				ColdStart:           false,
+				IsGroup:             true,
+				RecipientCount:      8,
+				GroupReviewRequired: true,
+				GroupReviewPurpose:  "review",
+				GroupReviewMembers:  8,
+				Ask:                 "Please confirm chunk window (24h) and retry cap (3) before staging rollout.",
+				Slots: []OutboundComposeSlot{
+					{Placeholder: "⟦r1⟧", Kind: "entity_ref", Label: "Backfill Plan Proposal"},
+				},
+				Draft: "Please review ⟦r1⟧ before next week.",
 			},
 		},
 	}

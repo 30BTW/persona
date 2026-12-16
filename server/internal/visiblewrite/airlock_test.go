@@ -840,3 +840,50 @@ func TestAirlockSlotSmugglingIngressNormalizationAndAntiLaundering(t *testing.T)
 		t.Fatalf("multi-word comparison collapsed into fake generic: %v", cmpRuns)
 	}
 }
+
+func TestListOrdinalMarkerRejectsNumericBypassesAndAllowsStructuredLists(t *testing.T) {
+	baseline := "已整理方案，请评审是否保留旧接口。"
+
+	// All 5 single-digit factual bypass classes MUST be rejected by ValidateComposedOutput.
+	bypasses := []struct {
+		name string
+		out  string
+	}{
+		{"ascii_parenthetical", "已整理方案 (max: 3) 请评审是否保留旧接口。"},
+		{"cjk_parenthetical", "已整理方案（默认：3）请评审是否保留旧接口。"},
+		{"sentence_end_newline", "Retries: 3.\nShip tomorrow."},
+		{"isolated_inline_dot", "Retries: 3. Next step is review."},
+		{"isolated_inline_one_dot", "Retries: 1. Next step is review."},
+		{"cjk_digit_enumeration", "确认档位：3、5、8 天，请评审。"},
+		{"cjk_consecutive_digit_enumeration", "确认档位：1、2、3 天，请评审。"},
+		{"quoted_sentence_end", "Total: 5.” Next step is review."},
+		{"glued_cjk_dot_confirm", "结果：2.已确认，请评审。"},
+		{"glued_cjk_dot_budget", "预算：3.万元，请评审。"},
+		{"paired_non_one_inline", "Timeout: 5. Retry: 6. Done."},
+	}
+	for _, tc := range bypasses {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			if res := ValidateComposedOutput(SlotTable{}, baseline, tc.out, RegisterEngineer, nil, FormatPlain); res.Valid() {
+				t.Fatalf("ValidateComposedOutput(%q) unexpectedly passed (runs=%v)", tc.out, ExtractASCIIRuns(tc.out))
+			}
+		})
+	}
+
+	// Genuine structured lists (line-start 1. and paired sequential 1)/2), 1./2., 1、/2、) MUST pass.
+	allowed := []struct {
+		name string
+		out  string
+	}{
+		{"inline_paired_paren", "已整理方案，请确认：1) 是否保留旧接口？ 2) 是否按当前窗口上线？"},
+		{"multiline_paired_dot", "已整理方案，请确认：\n1. 是否保留旧接口？\n2. 是否按当前窗口上线？"},
+		{"multiline_single_item_one", "已整理方案，请确认：\n1. 是否保留旧接口？"},
+		{"inline_paired_cjk_dunhao", "已整理方案，请确认：1、是否保留旧接口？ 2、是否按当前窗口上线？"},
+	}
+	for _, tc := range allowed {
+		t.Run("allow_"+tc.name, func(t *testing.T) {
+			if res := ValidateComposedOutput(SlotTable{}, baseline, tc.out, RegisterEngineer, nil, FormatPlain); !res.Valid() {
+				t.Fatalf("ValidateComposedOutput(%q) failed unexpectedly: %+v", tc.out, res.Diagnostics())
+			}
+		})
+	}
+}

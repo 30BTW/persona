@@ -19,3 +19,13 @@ Output format and hard constraints:
 - When cold_start is true, open with one brief sentence of factual context grounded in the provided snippets so a reader returning after 14+ days knows what this refers to.
 - Avoid filler greetings, bureaucratic transitions, or padding. Stay close to the draft's length.
 - Preserve every fact, number, date, owner, and polarity strictly; never invert a negation or fabricate commitments.
+{{- if .GroupReviewRequired}}
+
+Group review contract (purpose: {{if .GroupReviewPurpose}}{{.GroupReviewPurpose}}{{else}}review{{end}}):
+- Structure the message so a busy group reviewer can act immediately using ONLY facts grounded in the draft, ask, and context snippets:
+  1. One brief line stating why this review is happening now (background).
+  2. What scope is already completed or covered.
+  3. At most 3 concrete questions or decisions needed from recipients, stating options when available in the draft or context.
+  4. Expected reply time, ONLY when a deadline or time window is explicitly present in the draft, ask, or context snippets.
+- NEVER fabricate a deadline, decision option, owner, or fact absent from the draft, ask, and context snippets; omit any element whose ground truth is unavailable.
+{{- end}}

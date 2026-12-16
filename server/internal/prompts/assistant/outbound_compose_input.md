@@ -1,6 +1,9 @@
 AUDIENCE_REGISTER: {{.AudienceRegister}}
 COLD_START: {{.ColdStart}}
 CONVERSATION: {{if .IsGroup}}group{{if gt .RecipientCount 0}} ({{.RecipientCount}} recipients){{end}}{{else}}direct{{end}}
+{{- if .GroupReviewRequired}}
+GROUP_REVIEW_CONTRACT: required (purpose={{if .GroupReviewPurpose}}{{.GroupReviewPurpose}}{{else}}review{{end}}{{if gt .GroupReviewMembers 0}}, members={{.GroupReviewMembers}}{{end}})
+{{- end}}
 {{- if .Ask}}
 ASK: {{.Ask}}
 {{- end}}

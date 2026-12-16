@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/larkfamily"
@@ -78,16 +80,35 @@ func (r ShadowRequest) UserEdited() bool                { return r.userEdited }
 // background, freezes the immutable payload hash, and publishes the card ONCE.
 type AsyncPublishRequest struct {
 	actionID   string
+	cardID     string
+	dedupScope string
 	envelope   visiblewrite.Envelope
 	contextReq ContextRequest
 	deadline   time.Duration
 	verbatim   bool
 	userEdited bool
 	mode       outboundcompose.Mode
+	onAbort    func(context.Context)
 }
 
 // AsyncPublishOption configures optional fields on AsyncPublishRequest.
 type AsyncPublishOption func(*AsyncPublishRequest)
+
+func WithAsyncCardID(cardID string) AsyncPublishOption {
+	return func(r *AsyncPublishRequest) {
+		if s := strings.TrimSpace(cardID); s != "" {
+			r.cardID = s
+		}
+	}
+}
+
+func WithAsyncDedupScope(scope string) AsyncPublishOption {
+	return func(r *AsyncPublishRequest) {
+		if s := strings.TrimSpace(scope); s != "" {
+			r.dedupScope = s
+		}
+	}
+}
 
 func WithAsyncDeadline(d time.Duration) AsyncPublishOption {
 	return func(r *AsyncPublishRequest) {
@@ -111,6 +132,13 @@ func WithAsyncVerbatim(v bool) AsyncPublishOption {
 
 func WithAsyncUserEdited(v bool) AsyncPublishOption {
 	return func(r *AsyncPublishRequest) { r.userEdited = v }
+}
+
+// WithAsyncOnAbort registers a cleanup callback invoked if background publishFn panics before
+// settling, allowing callers to finalize pre-written journal entries without adding extra recover
+// sites outside outboundcomposeadapt.
+func WithAsyncOnAbort(fn func(context.Context)) AsyncPublishOption {
+	return func(r *AsyncPublishRequest) { r.onAbort = fn }
 }
 
 // NewAsyncPublishRequest constructs an immutable AsyncPublishRequest.
@@ -138,31 +166,65 @@ func NewAsyncPublishRequest(actionID string, env visiblewrite.Envelope, ctxReq C
 }
 
 func (r AsyncPublishRequest) ActionID() string                { return r.actionID }
+func (r AsyncPublishRequest) CardID() string                  { return r.cardID }
+func (r AsyncPublishRequest) DedupScope() string              { return r.dedupScope }
 func (r AsyncPublishRequest) Envelope() visiblewrite.Envelope { return r.envelope }
 func (r AsyncPublishRequest) ContextReq() ContextRequest      { return r.contextReq }
 func (r AsyncPublishRequest) Deadline() time.Duration         { return r.deadline }
+func (r AsyncPublishRequest) Verbatim() bool                  { return r.verbatim }
+func (r AsyncPublishRequest) UserEdited() bool                { return r.userEdited }
 func (r AsyncPublishRequest) Mode() outboundcompose.Mode      { return r.mode }
+
+// WithOnAbort returns a copy of r with the given abort callback set.
+func (r AsyncPublishRequest) WithOnAbort(fn func(context.Context)) AsyncPublishRequest {
+	r.onAbort = fn
+	return r
+}
 
 // FrozenPublishResult is the immutable, hash-bound payload handed once to the card publisher after
 // background compose or baseline fallback completes (Invariant I1: never mutated after publication).
 type FrozenPublishResult struct {
-	pendingActionID      string
-	finalText            string
-	baselineText         string
-	composed             bool
-	usedBaseline         bool
-	dialectResidual      bool
-	rendererVersion      string
-	canonicalPayloadHash string
-	outcome              outboundcompose.ComposeOutcome
+	pendingActionID         string
+	finalText               string
+	baselineText            string
+	composed                bool
+	usedBaseline            bool
+	dialectResidual         bool
+	dialectResidualCount    int
+	baselineDialectResidual bool
+	groupReview             outboundcompose.GroupReviewReport
+	baselineGroupReview     outboundcompose.GroupReviewReport
+	rendererVersion         string
+	canonicalPayloadHash    string
+	outcome                 outboundcompose.ComposeOutcome
 }
 
-func (f FrozenPublishResult) PendingActionID() string                 { return f.pendingActionID }
-func (f FrozenPublishResult) FinalText() string                       { return f.finalText }
-func (f FrozenPublishResult) BaselineText() string                    { return f.baselineText }
-func (f FrozenPublishResult) Composed() bool                          { return f.composed }
-func (f FrozenPublishResult) UsedBaseline() bool                      { return f.usedBaseline }
-func (f FrozenPublishResult) DialectResidual() bool                   { return f.dialectResidual }
+func (f FrozenPublishResult) PendingActionID() string   { return f.pendingActionID }
+func (f FrozenPublishResult) FinalText() string         { return f.finalText }
+func (f FrozenPublishResult) BaselineText() string      { return f.baselineText }
+func (f FrozenPublishResult) Composed() bool            { return f.composed }
+func (f FrozenPublishResult) UsedBaseline() bool        { return f.usedBaseline }
+func (f FrozenPublishResult) DialectResidual() bool     { return f.dialectResidual }
+func (f FrozenPublishResult) DialectResidualCount() int { return f.dialectResidualCount }
+func (f FrozenPublishResult) HasDialectResidual() bool {
+	return f.dialectResidual || f.dialectResidualCount > 0
+}
+func (f FrozenPublishResult) GroupReview() outboundcompose.GroupReviewReport { return f.groupReview }
+func (f FrozenPublishResult) BaselineGroupReview() outboundcompose.GroupReviewReport {
+	return f.baselineGroupReview
+}
+
+// EffectiveAnnotations returns (missingDecisionAsk, dialectResidual) matching the actual card text
+// that survived caller post-validation. When composed text was rejected by post-validation
+// (f.composed && !applied), it returns the baseline's own evaluation rather than leaking warnings
+// computed for the rejected composed draft.
+func (f FrozenPublishResult) EffectiveAnnotations(applied bool) (missingDecisionAsk, dialectResidual bool) {
+	if f.composed && !applied {
+		return f.baselineGroupReview.MissingDecisionAsk(), f.baselineDialectResidual
+	}
+	return f.groupReview.MissingDecisionAsk(), f.HasDialectResidual()
+}
+
 func (f FrozenPublishResult) RendererVersion() string                 { return f.rendererVersion }
 func (f FrozenPublishResult) CanonicalPayloadHash() string            { return f.canonicalPayloadHash }
 func (f FrozenPublishResult) Outcome() outboundcompose.ComposeOutcome { return f.outcome }
@@ -332,7 +394,9 @@ func MessageSendShadowEligible(
 		}
 	}
 	if chosen != nil {
-		if chosen.ChatScope == connectorwire.OutboundChatScopeBotDM || chosen.Identity == connectorwire.OutboundIdentityBot {
+		if chosen.ChatScope == connectorwire.OutboundChatScopeBotDM ||
+			chosen.Identity == connectorwire.OutboundIdentityBot ||
+			isSelfChatOption(*chosen) {
 			return false, false
 		}
 		// Fail closed: Lark groups can be cross-tenant/external and OutboundChatScopeGroup
@@ -343,11 +407,123 @@ func MessageSendShadowEligible(
 		if opt.Disabled {
 			continue
 		}
-		if opt.ChatScope == connectorwire.OutboundChatScopeBotDM {
+		if opt.ChatScope == connectorwire.OutboundChatScopeBotDM || isSelfChatOption(opt) {
 			return false, false
 		}
 	}
 	return true, false
+}
+
+// MessageSendComposeEligible enforces full shadow-vs-enforce privacy, identity, and self-chat
+// parity for message_send drafts, including local KB self-chat and bot-chat exclusion.
+// All eligible Lark targets fail closed to PrivacyExternalShared (internalWorkspace=false).
+func (c *Component) MessageSendComposeEligible(
+	identity string,
+	protoOpts []proto.SenderOption,
+	prepOptions []assistantwire.InboxOutboundOption,
+	defaultSender proto.SenderKey,
+	needsPrivacyReview bool,
+	channel, target, chatTitle, ownerName string,
+) (eligible bool, internalWorkspace bool) {
+	ok, _ := MessageSendShadowEligible(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview)
+	if !ok {
+		return false, false
+	}
+	if c.isSelfChatTarget(channel, target, chatTitle, ownerName, prepOptions, defaultSender) {
+		return false, false
+	}
+	return true, false
+}
+
+func isSelfChatOption(opt assistantwire.InboxOutboundOption) bool {
+	if strings.EqualFold(strings.TrimSpace(opt.ResolvedTarget), "self") ||
+		strings.EqualFold(strings.TrimSpace(opt.DispatchTarget), "self") {
+		return true
+	}
+	if isSelfChatLabel(opt.ResolvedName) || isSelfChatLabel(opt.Detail) {
+		return true
+	}
+	if opt.ChatScope == connectorwire.OutboundChatScopeOwnerDM {
+		if ownerFromLabel := extractMeLabelName(opt.Label); ownerFromLabel != "" &&
+			strings.EqualFold(ownerFromLabel, strings.TrimSpace(opt.ResolvedName)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Component) isSelfChatTarget(
+	channel, target, chatTitle, ownerName string,
+	prepOptions []assistantwire.InboxOutboundOption,
+	defaultSender proto.SenderKey,
+) bool {
+	if strings.EqualFold(strings.TrimSpace(target), "self") || isSelfChatLabel(chatTitle) {
+		return true
+	}
+	isGroup := false
+	if primary := outboundvoice.PrimaryOption(prepOptions, defaultSender); primary != nil {
+		if isSelfChatOption(*primary) {
+			return true
+		}
+		isGroup = primary.ChatScope == connectorwire.OutboundChatScopeGroup
+	}
+	if !isGroup && strings.TrimSpace(ownerName) != "" && strings.TrimSpace(chatTitle) != "" &&
+		strings.EqualFold(strings.TrimSpace(ownerName), strings.TrimSpace(chatTitle)) {
+		return true
+	}
+	if c != nil && c.host != nil {
+		if eng, _ := c.host.Knowledge(); eng != nil && eng.Store != nil {
+			if chat := lookupSameChatLocal(eng.Store, channel, target); chat != nil {
+				if chat.Kind == "bot" {
+					return true
+				}
+				if chat.Kind == "dm" && len(chat.People) > 0 {
+					allSelf := true
+					for _, pid := range chat.People {
+						p, ok := eng.Store.Person(pid)
+						if !ok || p == nil || p.Status != "self" {
+							allSelf = false
+							break
+						}
+					}
+					if allSelf {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isSelfChatLabel(raw string) bool {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	if low == "" {
+		return false
+	}
+	switch low {
+	case "self", "myself", "self chat", "self-chat", "note to self", "saved messages", "file helper",
+		"文件传输助手", "发给自己", "自己", "我（自己）", "我(自己)": // i18n-ignore: matches real Lark/WeChat self-chat display titles
+		return true
+	}
+	return false
+}
+
+func extractMeLabelName(label string) string {
+	s := strings.TrimSpace(label)
+	for _, pair := range [][2]string{
+		{"Me (", ")"},
+		{"本人（", "）"}, // i18n-ignore: matches localized zh-Hans sender_user_label_named format
+		{"本人(", ")"}, // i18n-ignore: matches localized zh-Hans sender_user_label_named variant
+	} {
+		if strings.HasPrefix(s, pair[0]) && strings.HasSuffix(s, pair[1]) {
+			inner := strings.TrimSpace(s[len(pair[0]) : len(s)-len(pair[1])])
+			if inner != "" && !strings.EqualFold(inner, "lark-cli") && !strings.EqualFold(inner, "plugin") {
+				return inner
+			}
+		}
+	}
+	return ""
 }
 
 // ResolveInboxShadowTarget resolves a canonical chat/thread target and conservative workspace
@@ -374,18 +550,26 @@ func ResolveInboxShadowTarget(source, larkFeedID string, larkIsGroup bool, connT
 	return strings.TrimSpace(mailFrom), false
 }
 
+type inFlightPublishEntry struct {
+	cardID string
+	ready  chan struct{}
+	err    error
+}
+
 // Component owns Persona's runtime outbound compose orchestration: shared Composer (circuit breaker +
 // scoped ActionID+Revision dedup), local zero-RPC Context Pack assembly, bounded background shadow
 // execution, and the decoupled async card-publish primitive.
 type Component struct {
-	host      Host
-	composer  *outboundcompose.Composer
-	sink      outboundcompose.TelemetrySink
-	now       func() time.Time
-	shadowCap int
-	asyncCap  int
-	sem       chan struct{}
-	asyncSem  chan struct{}
+	host            Host
+	composer        *outboundcompose.Composer
+	sink            outboundcompose.TelemetrySink
+	now             func() time.Time
+	shadowCap       int
+	asyncCap        int
+	sem             chan struct{}
+	asyncSem        chan struct{}
+	inFlightMu      sync.Mutex
+	inFlightPublish map[string]*inFlightPublishEntry
 }
 
 // New constructs a Component wired to Host's model_config.outbound.compose slot and anonymous
@@ -401,10 +585,11 @@ func New(host Host, opts ...ComponentOption) *Component {
 // NewWithCompleter constructs a Component with an explicit Completer (useful for deterministic tests).
 func NewWithCompleter(host Host, completer outboundcompose.Completer, opts ...ComponentOption) *Component {
 	c := &Component{
-		host:      host,
-		now:       time.Now,
-		shadowCap: defaultMaxConcurrentShadow,
-		asyncCap:  defaultMaxConcurrentAsync,
+		host:            host,
+		now:             time.Now,
+		shadowCap:       defaultMaxConcurrentShadow,
+		asyncCap:        defaultMaxConcurrentAsync,
+		inFlightPublish: make(map[string]*inFlightPublishEntry),
 	}
 	if host != nil {
 		_, dir := host.Knowledge()
@@ -535,18 +720,24 @@ func (c *Component) RunShadowDraft(ctx context.Context, mode outboundcompose.Mod
 }
 
 // RunShadowMessageSend checks full shadow-vs-enforce privacy/identity parity for a message_send
-// draft and dispatches RunShadowDraft asynchronously when eligible.
+// draft and dispatches RunShadowDraft asynchronously when eligible. Optional ownerName aligns
+// self-chat filtering with enforce mode.
 func (c *Component) RunShadowMessageSend(
 	ctx context.Context, mode outboundcompose.Mode,
 	machine, session, actionID, channel, target, accountScope, chatTitle, draft, ask string,
 	identity string, protoOpts []proto.SenderOption, prepOptions []assistantwire.InboxOutboundOption,
 	defaultSender proto.SenderKey, needsPrivacyReview bool,
 	mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool,
+	ownerName ...string,
 ) bool {
 	if mode == outboundcompose.ModeOff || strings.TrimSpace(draft) == "" {
 		return false
 	}
-	ok, internalWS := MessageSendShadowEligible(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview)
+	owner := ""
+	if len(ownerName) > 0 {
+		owner = ownerName[0]
+	}
+	ok, internalWS := c.MessageSendComposeEligible(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview, channel, target, chatTitle, owner)
 	if !ok {
 		return false
 	}
@@ -585,6 +776,7 @@ type InboxShadowSnapshot struct {
 	version     int
 	draft       string
 	ask         string
+	mentions    []connectorwire.InboxMention
 	valid       bool
 }
 
@@ -630,6 +822,194 @@ func (s InboxShadowSnapshot) Session() string     { return s.session }
 func (s InboxShadowSnapshot) FromMachine() string { return s.fromMachine }
 func (s InboxShadowSnapshot) FromSession() string { return s.fromSession }
 func (s InboxShadowSnapshot) Draft() string       { return s.draft }
+
+// WithDraft returns a copy of s with an updated draft text while keeping all other snapshot fields immutable.
+func (s InboxShadowSnapshot) WithDraft(draft string) InboxShadowSnapshot {
+	cp := s
+	cp.draft = draft
+	cp.valid = strings.TrimSpace(cp.itemID) != "" && strings.TrimSpace(draft) != ""
+	return cp
+}
+
+// WithMentions returns a copy of s carrying structured reply mentions so Inbox composition protects
+// every authorized @mention token.
+func (s InboxShadowSnapshot) WithMentions(mentions []connectorwire.InboxMention) InboxShadowSnapshot {
+	cp := s
+	cp.mentions = slices.Clone(mentions)
+	return cp
+}
+
+// ComposeInboxReply runs synchronous, deadline-bounded (30s) outbound composition for an Inbox
+// reply suggestion or on-demand draft with fail-closed PrivacyExternalShared scope, ActionID
+// "inbox:"+itemID, and Revision=expectedVersion, reusing the Component's shared Composer, dedup
+// cache, circuit breaker, and anonymous telemetry sink.
+func (c *Component) ComposeInboxReply(ctx context.Context, snap InboxShadowSnapshot) FrozenPublishResult {
+	if c == nil || !snap.valid || strings.TrimSpace(snap.draft) == "" {
+		return FrozenPublishResult{
+			finalText:    snap.draft,
+			baselineText: snap.draft,
+			usedBaseline: true,
+		}
+	}
+	target, internalWS := ResolveInboxShadowTarget(snap.source, snap.larkFeedID, snap.larkIsGroup, snap.connThread, snap.mailThread, snap.mailFrom)
+	if target == "" {
+		return FrozenPublishResult{
+			finalText:    snap.draft,
+			baselineText: snap.draft,
+			usedBaseline: true,
+		}
+	}
+	ch, scope := resolveShadowChannelAndScope(snap.source, internalWS)
+	policy, ok := visiblewrite.LookupBuiltin("inbox_suggest")
+	if !ok {
+		policy = visiblewrite.NewToolPolicy("inbox_suggest", visiblewrite.AudienceHumanExternal)
+	}
+	actionID := "inbox:" + strings.TrimSpace(snap.itemID)
+	envOpts := []visiblewrite.EnvelopeOption{
+		visiblewrite.WithActionID(actionID),
+		visiblewrite.WithRevision(uint64(max(1, snap.version))),
+		visiblewrite.WithChannel(ch),
+		visiblewrite.WithOrigin(visiblewrite.OriginInboxAgent),
+		visiblewrite.WithPrivacyScope(scope),
+		visiblewrite.WithAsk(snap.ask),
+		visiblewrite.WithTarget(visiblewrite.NewPayloadTarget(ch, target, visiblewrite.WithTargetAccountScope(snap.account))),
+	}
+	if len(snap.mentions) > 0 {
+		refs := make([]visiblewrite.MentionRef, 0, len(snap.mentions))
+		for _, m := range snap.mentions {
+			refs = append(refs, visiblewrite.NewMentionRef(string(m.ID), m.Name, ""))
+		}
+		envOpts = append(envOpts, visiblewrite.WithMentions(refs))
+	}
+	env := visiblewrite.NewEnvelope(policy, snap.draft, envOpts...)
+	ctxReq := NewContextRequest(
+		snap.machine, snap.session, snap.source, target, scope, snap.draft,
+		WithTodoID(snap.todoID),
+		WithAccountScope(snap.account),
+		WithChatTitle(snap.title),
+		WithAskText(snap.ask),
+		WithIncomingContext(snap.incomingCtx),
+		WithConversationShape(0, snap.larkIsGroup),
+	)
+	return c.ComposeSync(ctx, NewAsyncPublishRequest(
+		actionID, env, ctxReq,
+		WithAsyncMode(outboundcompose.ModeEnforce),
+		WithAsyncDeadline(outboundcompose.DefaultInboxDeadline),
+	))
+}
+
+// BuildMessageSendAsyncRequest builds a fail-closed PrivacyExternalShared AsyncPublishRequest for
+// message_send with stable ActionID=sendID, Revision=1, optional purpose/verbatim/contextRefs,
+// cardID, and in-flight dedup scope.
+func BuildMessageSendAsyncRequest(
+	machine, session, sendID, cardID, dedupScope string,
+	channel, target, accountScope, chatTitle, draft, ask string,
+	purpose visiblewrite.IntentPurpose,
+	verbatim bool,
+	priorThreadRef string,
+	mentions []connectorwire.OutboundMention,
+	replyTo string,
+	replyInThread bool,
+	defaultSender string,
+	mode outboundcompose.Mode,
+) AsyncPublishRequest {
+	ch, scope := resolveShadowChannelAndScope(channel, false)
+	targetOpts := []visiblewrite.PayloadTargetOption{
+		visiblewrite.WithTargetAccountScope(accountScope),
+	}
+	if replyTo != "" {
+		targetOpts = append(targetOpts, visiblewrite.WithTargetReplyTo(replyTo))
+	}
+	if replyInThread {
+		targetOpts = append(targetOpts, visiblewrite.WithTargetReplyInThread(true))
+	}
+	if defaultSender != "" {
+		targetOpts = append(targetOpts, visiblewrite.WithTargetSender(defaultSender))
+	}
+	policy, ok := visiblewrite.LookupBuiltin("message_send")
+	if !ok {
+		policy = visiblewrite.NewToolPolicy("message_send", visiblewrite.AudienceHumanExternal)
+	}
+	envOpts := []visiblewrite.EnvelopeOption{
+		visiblewrite.WithActionID(sendID),
+		visiblewrite.WithRevision(1),
+		visiblewrite.WithChannel(ch),
+		visiblewrite.WithOrigin(visiblewrite.OriginMain),
+		visiblewrite.WithPrivacyScope(scope),
+		visiblewrite.WithAsk(ask),
+		visiblewrite.WithTarget(visiblewrite.NewPayloadTarget(ch, target, targetOpts...)),
+	}
+	if purpose.Valid() {
+		envOpts = append(envOpts, visiblewrite.WithIntent(visiblewrite.NewCommunicationIntent(purpose)))
+	}
+	if ref := strings.TrimSpace(priorThreadRef); ref != "" {
+		envOpts = append(envOpts, visiblewrite.WithContextRefs([]string{ref}))
+	}
+	if len(mentions) > 0 {
+		refs := make([]visiblewrite.MentionRef, 0, len(mentions))
+		for _, m := range mentions {
+			refs = append(refs, visiblewrite.NewMentionRef(m.Ref, m.Name, ""))
+		}
+		envOpts = append(envOpts, visiblewrite.WithMentions(refs))
+	}
+	env := visiblewrite.NewEnvelope(policy, draft, envOpts...)
+	ctxReq := NewContextRequest(
+		machine, session, channel, target, scope, draft,
+		WithAccountScope(accountScope),
+		WithChatTitle(chatTitle),
+		WithAskText(ask),
+	)
+	scopeKey := strings.TrimSpace(dedupScope)
+	if scopeKey == "" {
+		scopeKey = strings.TrimSpace(sendID)
+	}
+	return NewAsyncPublishRequest(
+		sendID, env, ctxReq,
+		WithAsyncCardID(cardID),
+		WithAsyncDedupScope(scopeKey),
+		WithAsyncMode(mode),
+		WithAsyncVerbatim(verbatim),
+		WithAsyncDeadline(outboundcompose.DefaultIMDeadline),
+	)
+}
+
+// ComposeSync runs bounded synchronous outbound composition (used for one-shot non-live IM cards
+// and Inbox replies) using the Component's shared Composer, dedup cache, and circuit breaker.
+func (c *Component) ComposeSync(ctx context.Context, req AsyncPublishRequest) FrozenPublishResult {
+	pendingID := req.cardID
+	if pendingID == "" {
+		pendingID = req.actionID
+	}
+	if pendingID == "" {
+		pendingID = newPendingActionID()
+	}
+	env := req.envelope
+	if env.ActionID() != req.actionID && req.actionID != "" {
+		env = cloneEnvelopeWithActionID(env, req.actionID)
+	}
+	if c == nil || !req.mode.Valid() || req.mode == outboundcompose.ModeOff {
+		return freezeDirectBaseline(pendingID, env)
+	}
+	if ctx == nil {
+		ctx = c.baseRunCtx()
+	}
+	deadline := boundDeadline(env.Channel(), env.Origin(), req.deadline)
+	runCtx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	pack := c.AssembleContextPack(runCtx, req.contextReq)
+	res := c.composer.Compose(
+		runCtx,
+		env,
+		pack,
+		outboundcompose.WithComposeMode(req.mode),
+		outboundcompose.WithVerbatimRequest(req.verbatim),
+		outboundcompose.WithUserEdited(req.userEdited),
+	)
+	if req.mode == outboundcompose.ModeShadow {
+		return freezeShadowBaselineResult(pendingID, env, pack, res)
+	}
+	return freezePublishResult(pendingID, env, pack, res)
+}
 
 // RunShadowInboxReply resolves the canonical Inbox target from an immutable InboxShadowSnapshot
 // and dispatches RunShadowDraft for an accepted Inbox reply suggestion without blocking or
@@ -684,26 +1064,141 @@ func resolveShadowChannelAndScope(channel string, internalWorkspace bool) (visib
 //   - ModeShadow: runs compose for telemetry, but ALWAYS freezes and publishes baseline text.
 //   - ModeEnforce: freezes and publishes composed output (or deterministic baseline on fallback).
 func (c *Component) RunAsyncDetached(req AsyncPublishRequest, publishFn func(context.Context, FrozenPublishResult)) string {
-	pendingID := req.actionID
+	if strings.TrimSpace(req.dedupScope) != "" {
+		id, _, _ := c.RunAsyncDetachedDeduplicated(req, nil, publishFn)
+		return id
+	}
+	id, _, _ := c.runAsyncDetachedInternal(req, false, nil, publishFn)
+	return id
+}
+
+// RunAsyncDetachedDeduplicated is RunAsyncDetached with in-process inFlightPublish deduplication
+// keyed by req.DedupScope() (falling back to req.Envelope().ActionID(), then req.ActionID()).
+// Concurrent or retried calls sharing an active dedup key return the same pendingCardID with
+// deduplicated=true without invoking onOwned, spawning a second goroutine, or publishing a
+// duplicate card (Invariant I3). If onOwned returns an error or panics, the reservation is cleaned
+// up and waiting callers unblock cleanly without deadlocking.
+func (c *Component) RunAsyncDetachedDeduplicated(
+	req AsyncPublishRequest,
+	onOwned func(pendingCardID string) error,
+	publishFn func(context.Context, FrozenPublishResult),
+) (pendingCardID string, deduplicated bool, err error) {
+	return c.runAsyncDetachedInternal(req, true, onOwned, publishFn)
+}
+
+func (c *Component) runAsyncDetachedInternal(
+	req AsyncPublishRequest,
+	dedupEnabled bool,
+	onOwned func(pendingCardID string) error,
+	publishFn func(context.Context, FrozenPublishResult),
+) (pendingCardID string, deduplicated bool, err error) {
+	pendingID := req.cardID
+	if pendingID == "" {
+		pendingID = req.actionID
+	}
 	if pendingID == "" {
 		pendingID = newPendingActionID()
 	}
 	if c == nil || publishFn == nil {
-		return pendingID
+		return pendingID, false, nil
 	}
+	dedupKey := ""
+	if dedupEnabled {
+		dedupKey = strings.TrimSpace(req.dedupScope)
+		if dedupKey == "" {
+			dedupKey = strings.TrimSpace(req.envelope.ActionID())
+		}
+		if dedupKey == "" {
+			dedupKey = strings.TrimSpace(req.actionID)
+		}
+	}
+	var entry *inFlightPublishEntry
+	if dedupKey != "" {
+		for {
+			c.inFlightMu.Lock()
+			if existing, active := c.inFlightPublish[dedupKey]; active {
+				c.inFlightMu.Unlock()
+				<-existing.ready
+				if existing.err == nil {
+					return existing.cardID, true, nil
+				}
+				continue
+			}
+			entry = &inFlightPublishEntry{cardID: pendingID, ready: make(chan struct{})}
+			c.inFlightPublish[dedupKey] = entry
+			c.inFlightMu.Unlock()
+			break
+		}
+	}
+	var readyOnce sync.Once
+	finishReady := func(readyErr error) {
+		readyOnce.Do(func() {
+			if entry == nil {
+				return
+			}
+			if readyErr != nil {
+				c.inFlightMu.Lock()
+				if c.inFlightPublish[dedupKey] == entry {
+					delete(c.inFlightPublish, dedupKey)
+				}
+				entry.err = readyErr
+				c.inFlightMu.Unlock()
+			}
+			close(entry.ready)
+		})
+	}
+	launched := false
+	defer func() {
+		if !launched {
+			finishReady(errors.New("async publish aborted before launch"))
+		}
+	}()
+	releaseInFlight := func() {
+		if dedupKey == "" {
+			return
+		}
+		c.inFlightMu.Lock()
+		if c.inFlightPublish[dedupKey] == entry {
+			delete(c.inFlightPublish, dedupKey)
+		}
+		c.inFlightMu.Unlock()
+	}
+
+	// Prepare execution context and envelope BEFORE running onOwned so a panic in setup never
+	// leaves an orphaned journal entry or deadlocked dedup waiter.
 	baseCtx := c.baseRunCtx()
 	env := req.envelope
-	if env.ActionID() != pendingID {
+	if req.actionID != "" && env.ActionID() != req.actionID {
+		env = cloneEnvelopeWithActionID(env, req.actionID)
+	} else if env.ActionID() == "" {
 		env = cloneEnvelopeWithActionID(env, pendingID)
 	}
 	deadline := boundDeadline(env.Channel(), env.Origin(), req.deadline)
+	if onOwned != nil {
+		if ownErr := onOwned(pendingID); ownErr != nil {
+			finishReady(ownErr)
+			return "", false, ownErr
+		}
+	}
 	publishBaseline := func() {
 		publishFn(baseCtx, freezeDirectBaseline(pendingID, env))
+	}
+	safeAbort := func() {
+		if req.onAbort == nil {
+			return
+		}
+		defer func() {
+			if r := recover(); r != nil {
+				c.logPanic("abort", r)
+			}
+		}()
+		req.onAbort(baseCtx)
 	}
 	safePublishBaseline := func() {
 		defer func() {
 			if r := recover(); r != nil {
 				c.logPanic("baseline publish", r)
+				safeAbort()
 			}
 		}()
 		publishBaseline()
@@ -711,19 +1206,34 @@ func (c *Component) RunAsyncDetached(req AsyncPublishRequest, publishFn func(con
 
 	// ModeOff bypasses KB, LLM, and background concurrency queue completely.
 	if !req.mode.Valid() || req.mode == outboundcompose.ModeOff {
-		go safePublishBaseline()
-		return pendingID
+		launched = true
+		finishReady(nil)
+		go func() {
+			defer releaseInFlight()
+			safePublishBaseline()
+		}()
+		return pendingID, false, nil
 	}
 
 	// Bound concurrent async compose goroutines; if saturated, fail open immediately to baseline.
 	select {
 	case c.asyncSem <- struct{}{}:
 	default:
-		go safePublishBaseline()
-		return pendingID
+		launched = true
+		finishReady(nil)
+		go func() {
+			defer releaseInFlight()
+			safePublishBaseline()
+		}()
+		return pendingID, false, nil
 	}
 
+	launched = true
+	finishReady(nil)
 	go func() {
+		// Register releaseInFlight as the outermost defer so even a panic inside logPanic or
+		// safePublishBaseline cannot leak the inFlightPublish reservation.
+		defer releaseInFlight()
 		published := false
 		defer func() {
 			<-c.asyncSem
@@ -732,6 +1242,8 @@ func (c *Component) RunAsyncDetached(req AsyncPublishRequest, publishFn func(con
 				if !published {
 					published = true
 					safePublishBaseline()
+				} else {
+					safeAbort()
 				}
 			}
 		}()
@@ -749,14 +1261,14 @@ func (c *Component) RunAsyncDetached(req AsyncPublishRequest, publishFn func(con
 		var frozen FrozenPublishResult
 		if req.mode == outboundcompose.ModeShadow {
 			// Shadow mode NEVER exposes composed text to the publisher; freeze baseline while preserving telemetry.
-			frozen = freezeShadowBaselineResult(pendingID, env, res)
+			frozen = freezeShadowBaselineResult(pendingID, env, pack, res)
 		} else {
-			frozen = freezePublishResult(pendingID, env, res)
+			frozen = freezePublishResult(pendingID, env, pack, res)
 		}
 		published = true
 		publishFn(baseCtx, frozen)
 	}()
-	return pendingID
+	return pendingID, false, nil
 }
 
 func (c *Component) logPanic(scope string, r any) {
@@ -799,55 +1311,73 @@ func freezeDirectBaseline(pendingID string, env visiblewrite.Envelope) FrozenPub
 	}
 	baseline := prep.BaselineBody()
 	frozenEnv := cloneEnvelope(env, pendingID, baseline)
+	gr := outboundcompose.EvaluateGroupReview(baseline, env, outboundcompose.ContextPack{})
 	return FrozenPublishResult{
-		pendingActionID:      pendingID,
-		finalText:            baseline,
-		baselineText:         baseline,
-		composed:             false,
-		usedBaseline:         true,
-		dialectResidual:      false,
-		rendererVersion:      rendererVer,
-		canonicalPayloadHash: visiblewrite.CanonicalPayloadHash(frozenEnv),
+		pendingActionID:         pendingID,
+		finalText:               baseline,
+		baselineText:            baseline,
+		composed:                false,
+		usedBaseline:            true,
+		dialectResidual:         false,
+		dialectResidualCount:    0,
+		baselineDialectResidual: false,
+		groupReview:             gr,
+		baselineGroupReview:     gr,
+		rendererVersion:         rendererVer,
+		canonicalPayloadHash:    visiblewrite.CanonicalPayloadHash(frozenEnv),
 	}
 }
 
-func freezeShadowBaselineResult(pendingID string, env visiblewrite.Envelope, res outboundcompose.ComposeResult) FrozenPublishResult {
+func freezeShadowBaselineResult(pendingID string, env visiblewrite.Envelope, pack outboundcompose.ContextPack, res outboundcompose.ComposeResult) FrozenPublishResult {
 	rendererVer := env.RendererVersion()
 	if rendererVer == "" {
 		rendererVer = visiblewrite.RendererVersionV1
 	}
 	baseline := res.BaselineBody()
 	frozenEnv := cloneEnvelope(env, pendingID, baseline)
+	baselineGR := outboundcompose.EvaluateGroupReview(baseline, env, pack)
 	return FrozenPublishResult{
-		pendingActionID:      pendingID,
-		finalText:            baseline,
-		baselineText:         baseline,
-		composed:             false,
-		usedBaseline:         true,
-		dialectResidual:      res.DialectResidual(),
-		rendererVersion:      rendererVer,
-		canonicalPayloadHash: visiblewrite.CanonicalPayloadHash(frozenEnv),
-		outcome:              res.Outcome(),
+		pendingActionID:         pendingID,
+		finalText:               baseline,
+		baselineText:            baseline,
+		composed:                false,
+		usedBaseline:            true,
+		dialectResidual:         res.DialectResidual(),
+		dialectResidualCount:    res.OutputDialectCount(),
+		baselineDialectResidual: res.Outcome().InputDialectCount() > 0,
+		groupReview:             res.GroupReview(),
+		baselineGroupReview:     baselineGR,
+		rendererVersion:         rendererVer,
+		canonicalPayloadHash:    visiblewrite.CanonicalPayloadHash(frozenEnv),
+		outcome:                 res.Outcome(),
 	}
 }
 
-func freezePublishResult(pendingID string, env visiblewrite.Envelope, res outboundcompose.ComposeResult) FrozenPublishResult {
+func freezePublishResult(pendingID string, env visiblewrite.Envelope, pack outboundcompose.ContextPack, res outboundcompose.ComposeResult) FrozenPublishResult {
 	rendererVer := env.RendererVersion()
 	if rendererVer == "" {
 		rendererVer = visiblewrite.RendererVersionV1
 	}
 	frozenEnv := cloneEnvelope(env, pendingID, res.FinalText())
 	hash := visiblewrite.CanonicalPayloadHash(frozenEnv)
+	baselineGR := res.GroupReview()
+	if res.Composed() && res.FinalText() != res.BaselineBody() {
+		baselineGR = outboundcompose.EvaluateGroupReview(res.BaselineBody(), env, pack)
+	}
 	return FrozenPublishResult{
-		pendingActionID:      pendingID,
-		finalText:            res.FinalText(),
-		baselineText:         res.BaselineBody(),
-		composed:             res.Composed(),
-		usedBaseline:         res.UsedBaseline(),
-		dialectResidual:      res.DialectResidual(),
-		rendererVersion:      rendererVer,
-		canonicalPayloadHash: hash,
-		outcome:              res.Outcome(),
+		pendingActionID:         pendingID,
+		finalText:               res.FinalText(),
+		baselineText:            res.BaselineBody(),
+		composed:                res.Composed(),
+		usedBaseline:            res.UsedBaseline(),
+		dialectResidual:         res.DialectResidual(),
+		dialectResidualCount:    res.OutputDialectCount(),
+		baselineDialectResidual: res.Outcome().InputDialectCount() > 0,
+		groupReview:             res.GroupReview(),
+		baselineGroupReview:     baselineGR,
+		rendererVersion:         rendererVer,
+		canonicalPayloadHash:    hash,
+		outcome:                 res.Outcome(),
 	}
 }
 

@@ -14,10 +14,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -407,6 +409,9 @@ type onDemandDraftAuthorization struct {
 	textAuthorized bool
 	textPolicy     *InboxReplyPolicySnapshot
 	card           proto.ToneCardRef // the tone card the draft is written with (#28985)
+	compose        *outboundcomposeadapt.FrozenPublishResult
+	composeApplied bool
+	composeMode    outboundcompose.Mode
 }
 
 // draftReply writes a reply to an inbox item in the user's voice (optionally following their instruction).
@@ -425,6 +430,7 @@ func (s *Service) draftReplyVersion(ctx context.Context, id, instruction string,
 func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction string, expectedVersion int, strictVersion bool, publishedVersion *int) (string, error) {
 	hello := s.hello(ctx)
 	language := answerLanguage(hello.Locale)
+	composeMode := outboundComposeMode(s, ctx)
 	initialCfg, policy, err := inboxDraftPolicyInit(s, ctx, id)
 	if err != nil {
 		return "", err
@@ -452,6 +458,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	var authorization onDemandDraftAuthorization
 	var policyItem replyPolicyItemData
 	var existingSnap *InboxReplyPolicySnapshot
+	var composeSnapBase outboundcomposeadapt.InboxShadowSnapshot
 	if ok {
 		if expectedVersion > 0 {
 			g := currentSuggestion(it)
@@ -461,6 +468,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 			}
 		}
 		authorization.before = itemState(it)
+		authorization.composeMode = composeMode
 		authorization.policy = cloneReplyPolicyForSend(policyCfg)
 		authorization.policyState, _ = json.Marshal(policyCfg)
 		authorization.applied = replyPolicyItemApplies(policyCfg, it)
@@ -487,6 +495,13 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 		if policy.enabled {
 			policyItem = snapshotItemForReplyPolicyLocked(it)
 			existingSnap = cloneReplyPolicySnapshot(it.ReplyPolicy)
+		}
+		if composeMode == outboundcompose.ModeEnforce {
+			legacySeq := 0
+			if legacySuggestion(it) != nil {
+				legacySeq = 1
+			}
+			composeSnapBase = s.snapshotInboxShadowLocked(it, hello.Owner, nil, max(it.SuggestSeq, legacySeq)+1, "draft", strings.TrimSpace(instruction))
 		}
 	}
 	b.mu.Unlock()
@@ -532,6 +547,16 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 		text = strings.TrimSpace(text)
 		hit := quotesAny(text, neverQuote)
 		if hit == "" {
+			if composeMode == outboundcompose.ModeEnforce {
+				if res, ran := s.enforceComposeInboxReply(cctx, composeSnapBase.WithDraft(text)); ran {
+					if res.PendingActionID() != "" {
+						authorization.compose = &res
+					}
+					if res.Composed() && strings.TrimSpace(res.FinalText()) != "" && res.FinalText() != text && quotesAny(res.FinalText(), neverQuote) == "" {
+						text, authorization.composeApplied = res.FinalText(), true
+					}
+				}
+			}
 			if legacyReplyPolicyConfig(authorization.policy) && authorization.applied && authorization.instruction != "" {
 				// An instruction is owner-introduced text just like an edit on a suggestion card. Classify the generated
 				// result with that instruction and the original conversation; the item's old category alone cannot authorize it.
@@ -704,9 +729,16 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 	}
 	now := time.Now().UTC()
 	wireLint, rawLint := outboundvoice.LintInboxReplyReports(outboundVoiceGateMode(s, ctx), text, it.Context, authorization.instruction)
-	g := &InboxSuggestion{Version: nextSeq + 1, Kind: SuggestReply, Text: text, At: now,
+	var composeNote string
+	var composeAnnotated bool
+	if authorization.compose != nil {
+		missingDec, dialectRes := authorization.compose.EffectiveAnnotations(authorization.composeApplied)
+		wireLint, composeNote = outboundvoice.AttachComposeInboxAnnotations(b.userLang(), wireLint, "", authorization.composeApplied, text, authorization.compose.BaselineText(), missingDec, dialectRes)
+		composeAnnotated = authorization.composeApplied || missingDec || dialectRes
+	}
+	g := &InboxSuggestion{Version: nextSeq + 1, Kind: SuggestReply, Text: text, Note: composeNote, At: now,
 		SourceOf: suggestionReplyTarget(it), MailTarget: mailTarget(*it), OnDemand: true, ReplyPublicationPending: true,
-		LintReport: wireLint, TelemetryLintReport: rawLint, ToneCard: authorization.card}
+		LintReport: wireLint, TelemetryLintReport: rawLint, ComposeAnnotated: composeAnnotated, ToneCard: authorization.card}
 	if it.Agent != nil {
 		g.Owner = &SessionRef{MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
 	}
@@ -740,7 +772,10 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		b.mu.Unlock()
 		return "", errSuggestionStale
 	}
-	shadowSnap := s.snapshotInboxShadowLocked(it, owner, nil, g.Version, text, authorization.instruction)
+	var shadowSnap outboundcomposeadapt.InboxShadowSnapshot
+	if authorization.composeMode == outboundcompose.ModeShadow {
+		shadowSnap = s.snapshotInboxShadowLocked(it, owner, nil, g.Version, text, authorization.instruction)
+	}
 	b.settle(w)
 	b.mu.Unlock()
 	failed := s.saveWrites(ctx, []*inboxWrite{w}, "its on-demand reply suggestion")

@@ -3,7 +3,9 @@ package prompts
 // OutboundComposeSystem configures the pure-English system prompt for stateless outbound message
 // composition (assistant/outbound_compose).
 type OutboundComposeSystem struct {
-	Executive bool // true for executive/management register; false for colleague engineer register
+	Executive           bool   // true for executive/management register; false for colleague engineer register
+	GroupReviewRequired bool   // true when the Group Review Contract applies (group with >= 5 recipients and review/signoff purpose)
+	GroupReviewPurpose  string // "review" or "signoff" when GroupReviewRequired is true
 }
 
 // OutboundComposeSlot is one authorized placeholder entry rendered into the composer user input.
@@ -28,15 +30,18 @@ type OutboundComposeShorthand struct {
 // OutboundComposeInput holds the typed, privacy-filtered fields rendered into the outbound
 // composer user payload (assistant/outbound_compose_input).
 type OutboundComposeInput struct {
-	AudienceRegister string
-	ColdStart        bool
-	IsGroup          bool
-	RecipientCount   int
-	Ask              string
-	Slots            []OutboundComposeSlot
-	Snippets         []OutboundComposeSnippet
-	Shorthands       []OutboundComposeShorthand
-	Draft            string
+	AudienceRegister    string
+	ColdStart           bool
+	IsGroup             bool
+	RecipientCount      int
+	GroupReviewRequired bool
+	GroupReviewPurpose  string
+	GroupReviewMembers  int
+	Ask                 string
+	Slots               []OutboundComposeSlot
+	Snippets            []OutboundComposeSnippet
+	Shorthands          []OutboundComposeShorthand
+	Draft               string
 }
 
 // RenderOutboundComposeSystem renders the pure-English system prompt for stateless outbound
