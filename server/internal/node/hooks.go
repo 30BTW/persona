@@ -55,10 +55,10 @@ func questionInteraction(in hookInput, ix *proto.Interaction) bool {
 // handleHook returns the JSON Claude Code should read from the hook's stdout, or nil to let the TUI decide;
 // errNodeGone when this node lost the hub before the phone answered.
 func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
-	return n.handleHookWithResult(ctx, req, nil)
+	return n.handleHookWithResult(ctx, req, nil, nil)
 }
 
-func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, attach func(string, string, any) any) (any, error) {
+func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns func(string) bool, attach func(string, string, any) any) (any, error) {
 	var in hookInput
 	if json.Unmarshal(req.Input, &in) != nil {
 		return nil, nil
@@ -94,12 +94,12 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, attach
 	if !req.ReportOnly {
 		switch in.HookEventName {
 		case "PreCompact":
-			if !req.Resume && in.AgentID == "" && validID(sid) && n.isAssistantSession(sid) {
+			scan, cancel := context.WithTimeout(ctx, 1300*time.Millisecond)
+			defer cancel()
+			if !req.Resume && in.AgentID == "" && validID(sid) && n.awaitStateLoaded(scan) == nil && n.isAssistantSession(sid) {
 				st, ok := n.state.get(sid)
-				if guest, _, _, _, _ := n.guestSessionInfo(sid, in.Cwd); ok && !guest {
-					if !compaction.Capture(ctx, n.dir, sid, n.claudeTranscript(sid, true), st.CompactProfile) {
-						n.logger.Printf("pre-compaction checkpoint unavailable")
-					}
+				if guest, _, _, _, _ := n.guestSessionInfo(sid, in.Cwd); ok && !guest && (st.CompactProfile != compaction.Discussion() || owns != nil && owns(sid)) {
+					return n.preCompact(scan, sid, st), nil
 				}
 			}
 			return nil, nil
@@ -207,6 +207,11 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, attach
 
 	switch {
 	case in.HookEventName == "SessionStart":
+		if in.Source == "compact" {
+			if st, _ := n.state.get(sid); st.CompactProfile == compaction.Discussion() && (owns == nil || !owns(sid)) {
+				return nil, nil
+			}
+		}
 		if recovery := n.compactRecoveryStart(ctx, req, in); recovery != nil {
 			return recovery, nil
 		}

@@ -622,7 +622,7 @@ func (n *Node) assistantContextForCwd(id, cwd, query string) contextAnswer {
 	res := contextAnswer{requested: true, requestedRecoveryID: st.RecoveryPending}
 	params := map[string]any{"session_id": id, "recovery_id": st.RecoveryPending, "prepare_recovery": true}
 	if st.RecoveryPending != "" {
-		params["checkpoint"] = compaction.Load(n.dir, id)
+		params["checkpoint"] = compaction.Recovery(n.dir, id, st.CompactProfile, st.DiscussionLedger)
 	}
 	if dir := cmp.Or(strings.TrimSpace(cwd), strings.TrimSpace(st.Cwd)); dir != "" {
 		params["cwd"] = dir

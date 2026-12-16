@@ -408,3 +408,37 @@ func TestResultHooksDialOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestRunHookPreCompactPlainEvidence(t *testing.T) {
+	dir, err := os.MkdirTemp("", "hook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	t.Setenv("PERSONA_HOME", dir)
+	if err := os.MkdirAll(filepath.Dir(SocketPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	const want = `<session-evidence>{"Question":["scope"],"Corrections":["keep \\ and <data>"]}</session-evidence>`
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		var req Request
+		if json.NewDecoder(c).Decode(&req) == nil {
+			_ = json.NewEncoder(c).Encode(map[string]string{"output": want})
+		}
+	}()
+	var out bytes.Buffer
+	RunHook(t.Context(), nil, strings.NewReader(`{"hook_event_name":"PreCompact","session_id":"room"}`), &out)
+	if out.String() != want+"\n" {
+		t.Fatalf("hook output %q", out.String())
+	}
+}

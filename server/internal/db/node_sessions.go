@@ -138,6 +138,8 @@ type NodeSession struct {
 	SegmentInputs []string `json:"segment_inputs,omitempty"`
 	// SegmentRetired marks a physical segment retired by a logical switch so it stops accepting new turns or idle recovery.
 	SegmentRetired bool `json:"segment_retired,omitempty"`
+	// Older nodes omit the opaque discussion ledger. Preserve it on their writes.
+	DiscussionLedger string `json:"discussion_ledger,omitempty"`
 	// RecoveryPending / RecoveryHookPending: the compaction checkpoint whose recovery block the conversation's next
 	// input still has to carry (node/session_state.go), node-owned. Every put carries the node's whole record, so the
 	// newest wins and an empty one clears it; kept so a node restart before that input does not drop it (#24652).
@@ -194,7 +196,8 @@ const putNodeSessionSQL = `WITH saved AS (
 			-- a function takes at most 100 arguments: fields past that go in a second object.
 			|| jsonb_build_object('recovery_pending', $59::text, 'recovery_hook_pending', $60::boolean,
 				'segment_retired', $61::boolean) || jsonb_build_object('side_of', $62::text, 'side_promoted', $63::boolean, 'mcp_policy', $64::jsonb,
- 'compact_profile',$65::text,'compact_instructions',$66::text), now() FROM saved
+				'compact_profile', $65::text, 'compact_instructions', $66::text, 'discussion_ledger', NULLIF($67::text, ''),
+				'discussion_revision', $68::bigint), now() FROM saved
 		ON CONFLICT (key) DO UPDATE SET value = (CASE
 			WHEN COALESCE((settings.value->>'stop_cause_at')::bigint, 0) > $26
 				OR (COALESCE((settings.value->>'stop_cause_at')::bigint, 0) = $26
@@ -246,7 +249,12 @@ const putNodeSessionSQL = `WITH saved AS (
 				'side_promoted', COALESCE((settings.value->>'side_promoted')::boolean, false) OR $63::boolean,
 				'inherited_title', COALESCE(NULLIF($55::text, ''), settings.value->>'inherited_title', ''),
 				'todo_creation_id', COALESCE(NULLIF(settings.value->>'todo_creation_id', ''), $56::text),
-				'mcp_policy', COALESCE($64::jsonb, settings.value->'mcp_policy'))
+				'mcp_policy', COALESCE($64::jsonb, settings.value->'mcp_policy'),
+				'discussion_revision', GREATEST(COALESCE((settings.value->>'discussion_revision')::bigint, 0), $68::bigint),
+				'discussion_ledger', CASE
+					WHEN $67::text = '' OR COALESCE((settings.value->>'discussion_revision')::bigint, 0) >= GREATEST(1, $68::bigint)
+					THEN settings.value->>'discussion_ledger'
+					ELSE $67::text END)
 			|| CASE WHEN $65::text = '' THEN jsonb_build_object(
     'compact_profile',settings.value->'compact_profile','compact_instructions',settings.value->'compact_instructions')
     ELSE '{}'::jsonb END
@@ -316,7 +324,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		jsonOrNil(segmentInputs), jsonOrNil(s.OrcaTerminal), s.RuntimeAssistant, jsonOrNil(s.AgyIdleUncompactable), s.ExternalResume, s.LaunchTranscript, s.AppModeAt,
 		jsonOrNil(s.AgyIdleCompacted), s.IsSubagent, s.ParentSessionID, s.ParentMachineID, s.SubagentOrigin, s.GuestRoomID, s.SegmentOperation, s.AutomaticCompacts,
 		s.FreshFork, s.InheritedTitle, s.TodoCreationID, s.RevokedGuestRoomID, jsonOrNil(s.CodexGoalPause), s.RecoveryPending,
-		s.RecoveryHookPending, s.SegmentRetired, s.SideOf, s.SidePromoted, jsonOrNil(s.MCPPolicy), s.CompactProfile, s.CompactInstructions)
+		s.RecoveryHookPending, s.SegmentRetired, s.SideOf, s.SidePromoted, jsonOrNil(s.MCPPolicy), s.CompactProfile, s.CompactInstructions, s.DiscussionLedger, discussionRevision(s.DiscussionLedger))
 	return err
 }
 
@@ -393,6 +401,7 @@ type nodeModel struct {
 	SegmentRetired   bool            `json:"segment_retired"`
 	OrcaTerminal     json.RawMessage `json:"orca_terminal"`
 	// The pending compaction checkpoint; a row written before it was kept has none (#24652).
+	DiscussionLedger    string `json:"discussion_ledger"`
 	CompactProfile      string `json:"compact_profile"`
 	CompactInstructions string `json:"compact_instructions"`
 	RecoveryPending     string `json:"recovery_pending"`
@@ -461,6 +470,7 @@ func (d *DB) NodeSessions(ctx context.Context, machine string) (map[string]NodeS
 		s.SegmentRetired = m.SegmentRetired
 		s.OrcaTerminal = jsonOrNil(m.OrcaTerminal)
 		s.CompactProfile, s.CompactInstructions = m.CompactProfile, m.CompactInstructions
+		s.DiscussionLedger = m.DiscussionLedger
 		s.RecoveryPending, s.RecoveryHookPending = m.RecoveryPending, m.RecoveryHookPending
 		s.StopCause, s.StopCauseAt = m.StopCause, m.StopCauseAt
 		s.RanAt = m.RanAt
