@@ -1,4 +1,5 @@
 import PersonaKit
+import PersonaModuleAPI
 import PhotosUI
 import SwiftUI
 import PersonaWire
@@ -707,7 +708,9 @@ struct NewChatView: View {
                         .accessibilityIdentifier("newChat.prompt")
                         .id(Self.promptRow)
                     // A Codex or omp launcher takes no attachments: no menu, only those picked before to take out (#2321).
-                    NewAgentAttachmentRows(attachments: attachments, adds: !inlineFirst, photos: { showPhotos = true },
+                    NewAgentAttachmentRows(attachments: attachments, adds: !inlineFirst,
+                                           placement: model.link(ref.group)?.uiPlacementProjection(in: ComposerActionPlacement.region.id),
+                                           photos: { showPhotos = true },
                                            camera: CameraPicker.isAvailable ? { showCamera = true } : nil,
                                            files: { showFiles = true })
                 } header: { Text("First Message") } footer: {

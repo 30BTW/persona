@@ -64,6 +64,36 @@ struct ConversationEntryPlacementTests {
         #expect(Tool.attachment(module: "future", action: "glasses") == nil)
     }
 
+    @Test func newAgentHidesOnlyTheAttachmentSourceChosenOnThisDevice() {
+        typealias Tool = ComposerActionPlacement
+        var rows = NewAgentAttachmentRows(attachments: NewAgentAttachments(), adds: true,
+                                          placement: projection(Tool.region, hidden: [Tool.camera.id]),
+                                          photos: {}, camera: {}, files: {})
+        #expect(rows.cameraAction == nil)
+        #expect(rows.filesAction != nil)
+
+        rows.placement = projection(Tool.region, hidden: [Tool.attachLocal.id])
+        #expect(rows.cameraAction != nil)
+        #expect(rows.filesAction == nil)
+    }
+
+    @Test func newAgentKeepsTakePhotoByDefaultOnlyWithACamera() {
+        typealias Tool = ComposerActionPlacement
+        var taken = false
+        var rows = NewAgentAttachmentRows(attachments: NewAgentAttachments(), adds: true, placement: nil,
+                                          photos: {}, camera: { taken = true }, files: {})
+        rows.cameraAction?()
+        #expect(taken)
+        #expect(rows.filesAction != nil)
+        rows.placement = projection(Tool.region, hidden: [Tool.camera.id], on: .iPad)
+        #expect(rows.cameraAction != nil)
+        rows.placement = projection(Tool.region, pinned: [Tool.camera.id, Tool.attachLocal.id])
+        #expect(rows.cameraAction != nil)
+        #expect(rows.filesAction != nil)
+        rows.camera = nil
+        #expect(rows.cameraAction == nil)
+    }
+
     @Test func noEmptyContextMenuAndNoDuplicatePinnedMention() {
         typealias Tool = ComposerActionPlacement
         let hidden = [Tool.referenceSession, .referenceKnowledge, .referenceTodo, .referenceInbox]
