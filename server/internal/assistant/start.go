@@ -755,7 +755,7 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 	finishStart := s.beginAssistantStartSpace(machine, p.Space, p.NewSessionID)
 	defer finishStart()
 	if p.Origin == OriginAside { // a runtime side picks its id before originSet can hold it (aside_policy.go)
-		defer s.startingAssistants.BeginAside(s.canonicalMachine(machine), p.OriginRef)()
+		defer s.startingAssistants.BeginAside(s.canonical(machine), p.OriginRef)()
 	}
 	guestID := ""
 	guestAdopted := false
