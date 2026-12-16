@@ -707,17 +707,18 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, switches Conv
 		}
 	}
 	if fb != nil {
-		if !s.host.LimitFallbackValid(ctx, *item, row, *fb) {
+		valid, held := s.host.LimitFallbackStatus(ctx, *item, row, *fb)
+		if !valid {
 			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the stopped turn or backup launcher is no longer eligible"
 			return true
 		}
 		allowed, known := s.host.Models().LimitFallbackStillAllowed(ctx, item.Before, item.Target, row)
-		if !known {
-			return false
-		}
-		if !allowed {
+		if known && !allowed {
 			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the backup launcher is no longer enabled"
 			return true
+		}
+		if !known || held {
+			return false
 		}
 	}
 	receipt, err = switches.Apply(ctx, item.conditional(batch, source, s.host.Models().ExecDecl(ctx)))

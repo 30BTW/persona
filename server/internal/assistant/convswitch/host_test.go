@@ -39,8 +39,8 @@ func (fakeHost) DirectionMachine(context.Context, string) string { return "" }
 
 func (fakeHost) FailoverEligibleOffline(context.Context, string, string) bool { return false }
 
-func (fakeHost) LimitFallbackValid(context.Context, ConversationSwitchItem, proto.Session, ConversationSwitchFallback) bool {
-	return false
+func (fakeHost) LimitFallbackStatus(context.Context, ConversationSwitchItem, proto.Session, ConversationSwitchFallback) (bool, bool) {
+	return false, false
 }
 
 func (fakeHost) HistoryWake() {}

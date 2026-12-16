@@ -66,8 +66,8 @@ type Host interface {
 	// FailoverEligibleOffline is Service.isFailoverEligibleOffline: an offline machine's conversation a failover may
 	// still move (1 uses).
 	FailoverEligibleOffline(ctx context.Context, machine string, sid string) bool
-	// LimitFallbackValid checks the stopped turn, eligibility and target health at dispatch.
-	LimitFallbackValid(context.Context, ConversationSwitchItem, proto.Session, ConversationSwitchFallback) bool
+	// LimitFallbackStatus separates lost eligibility from a temporary meeting hold.
+	LimitFallbackStatus(context.Context, ConversationSwitchItem, proto.Session, ConversationSwitchFallback) (valid, held bool)
 	// HistoryWake is Service.historyWake: the history loop looks again (3 uses).
 	HistoryWake()
 	// KnownSpace is Service.knownSpace: the conversation space of the tool's caller (1 uses).

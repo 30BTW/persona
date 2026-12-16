@@ -97,9 +97,7 @@ func limitFallbackModelRoute(sess proto.Session) bool {
 	return sessionTurnErrorCode(sess) == proto.TurnErrorModelRoute && !turnErrorTransient(sess)
 }
 
-// limitFallbackTurnSettled: machine's conversation sid ended a turn, which stayed still. When a subscription's usage
-// limit stopped it, it resets at least limitFallbackMinWait later; when its model cannot run, continuing on the same
-// launcher cannot repair it. An eligible conversation moves to a backup launcher when its fallback policy permits.
+// Start a fallback only for a stopped turn with a long quota wait or a model the launcher cannot run.
 func (s *Service) limitFallbackTurnSettled(ctx context.Context, machine, sid string) {
 	if s.store() == nil {
 		return
@@ -147,12 +145,13 @@ func (s *Service) tryGatewayFallback(ctx context.Context, machine string, c prot
 }
 
 func (s *Service) limitFallbackStillStopped(ctx context.Context, machine, sid string, c proto.Session, fb convswitch.ConversationSwitchFallback) bool {
+	if fb.FailedTurnAt.IsZero() {
+		// Apply queues a busy conversation while this quota window still holds.
+		reset, known := usageLimitReset(limitOfTurn(c))
+		return known && reset.Equal(fb.ResetsAt) && s.limitFallbackInScope(ctx, machine, sid, c)
+	}
 	if !s.limitFallbackEligible(ctx, machine, sid, c) {
 		return false
-	}
-	if fb.FailedTurnAt.IsZero() {
-		reset, known := usageLimitReset(limitOfTurn(c))
-		return known && reset.Equal(fb.ResetsAt)
 	}
 	failedAt := fb.FailedTurnAt
 	route := limitFallbackModelRoute(c)
@@ -175,14 +174,14 @@ func (s *Service) limitFallbackStillStopped(ctx context.Context, machine, sid st
 	return failing && !modelretry.AccountExhausted(text)
 }
 
-// limitFallbackEligible: sess, machine's conversation sid, is one a backup launcher carries on. It is an Assistant
-// conversation of the assistant's own space, not a guest's, not a reviewer, not running now; and it is the main
-// conversation, a leader or the background supervisor (the conversations the manager continues after a limit, #7824),
-// or a side conversation whose round that stopped was the owner's own message. Coding Agents, a space's
-// conversations, and a round a schedule or another conversation started in a side conversation are left as they are.
+// Initial admission and gateway retries require a stopped conversation.
 func (s *Service) limitFallbackEligible(ctx context.Context, machine, sid string, sess proto.Session) bool {
-	if !sess.Assistant || sess.PaneID != "" || sess.IsDeleted() || sess.HiddenByDirectory() || sess.Starting ||
-		sess.Status == proto.StatusWorking || spaceOf(sess) != "" || s.isReviewer(machine, sid) || s.meetingTurnNow(machine, sid) {
+	return !sess.Starting && sess.Status != proto.StatusWorking && !s.meetingTurnNow(machine, sid) &&
+		s.limitFallbackInScope(ctx, machine, sid, sess)
+}
+
+func (s *Service) limitFallbackInScope(ctx context.Context, machine, sid string, sess proto.Session) bool {
+	if !sess.Assistant || sess.PaneID != "" || sess.IsDeleted() || sess.HiddenByDirectory() || spaceOf(sess) != "" || s.isReviewer(machine, sid) {
 		return false
 	}
 	if _, guest, err := s.guestOf(ctx, machine, sid); err != nil || guest {
@@ -195,9 +194,7 @@ func (s *Service) limitFallbackEligible(ctx context.Context, machine, sid string
 	return ok && round.source == availability.RoundOwner
 }
 
-// limitFallbackPassedOver says why launcher name on machine cannot take a conversation running model now: its health
-// there shows it unusable (an Antigravity quota is per model and is left to its own checks), or model is cooling down
-// on it. "" when it can.
+// Antigravity quotas are per model and checked separately from launcher health.
 func (s *Service) limitFallbackPassedOver(ctx context.Context, machine, name, model string) string {
 	if h, found := s.models().LauncherHealth(ctx, machine, name); found && h.Unusable() && !h.AgyQuota() {
 		return cmp.Or(h.Kind, h.State)
