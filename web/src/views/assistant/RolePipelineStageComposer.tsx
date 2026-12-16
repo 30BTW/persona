@@ -184,11 +184,13 @@ export default function RolePipelineStageComposer({
                   const r = byRole.get(e.target.value);
                   if (!r) return;
                   const next = { ...stageFromRole(r), id: stage.id };
-                  if (stage.parallel_roles?.length && (next.kind === "review" || next.kind === "verify")) {
-                    const rest = stage.parallel_roles.filter((seat) => seat !== stage.role && seat !== r.role);
-                    next.parallel_roles = [r.role, ...rest].slice(0, MAX_PARALLEL_ROLES);
-                    next.readonly = true;
-                    next.worktree = false;
+                  if ((stage.parallel_roles?.length ?? 0) >= 2 && (next.kind === "review" || next.kind === "verify")) {
+                    const seats = Array.from(new Set([r.role, ...stage.parallel_roles!])).slice(0, MAX_PARALLEL_ROLES);
+                    if (seats.length >= 2) {
+                      next.parallel_roles = seats;
+                      next.readonly = true;
+                      next.worktree = false;
+                    }
                   }
                   update(i, next);
                 }} className="min-w-0 max-w-[45%] rounded-control border border-line bg-field px-1.5 py-0.5 text-xs text-ink">

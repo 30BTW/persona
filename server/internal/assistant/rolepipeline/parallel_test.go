@@ -424,3 +424,155 @@ func TestParallelConcurrentReceiptsWithoutSeatRoleClaimDistinctSeats(t *testing.
 		}
 	}
 }
+
+func TestParallelReceiptPreservesArtifactAndSummaryContract(t *testing.T) {
+	now := time.Now()
+	p := parallelPipeline(t, 2, "@review", "@qa")
+	p.Stages[1].Contract.Artifact, p.Stages[1].Contract.Summary = true, true
+	head := strings.Repeat("a", 40)
+	in := seatReceipt(1, "@review", head, assistantwire.RoleVerdictPass)
+	if _, err := Decide(p, in, now); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("missing artifact_ref: err=%v", err)
+	}
+	// A summary-only contract requires a summary or artifact_ref, matching a single-role stage.
+	sp := parallelPipeline(t, 2, "@review", "@qa")
+	sp.Stages[1].Contract.Summary = true
+	empty := seatReceipt(1, "@review", head, assistantwire.RoleVerdictPass)
+	empty.Summary = ""
+	if _, err := Decide(sp, empty, now); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("missing summary: err=%v", err)
+	}
+	in.ArtifactRef = "reports/review.md"
+	in.Summary = "checked the timer and the retry path"
+	dec, err := Decide(p, in, now)
+	if err != nil || !dec.Accepted || !dec.Waiting {
+		t.Fatalf("valid artifact+summary receipt: dec=%+v err=%v", dec, err)
+	}
+	seat := p.Stages[1].VerifySeats[0]
+	if seat.State != assistantwire.RolePipelineSeatStatePassed || seat.Summary != in.Summary {
+		t.Fatalf("seat after artifact receipt = %+v", seat)
+	}
+	last := p.Attempts[len(p.Attempts)-1]
+	if !last.Accepted || last.ArtifactRef != "reports/review.md" || last.Summary != in.Summary {
+		t.Fatalf("accepted attempt lost artifact/summary: %+v", last)
+	}
+	if s := SummaryOf(p); s.LastArtifact != "reports/review.md" {
+		t.Fatalf("summary last_artifact = %q, want reports/review.md", s.LastArtifact)
+	}
+	second := seatReceipt(1, "@qa", head, assistantwire.RoleVerdictPass)
+	second.ArtifactRef, second.Summary = "reports/qa.md", "qa ok"
+	if dec, err := Decide(p, second, now); err != nil || !dec.WaitReview {
+		t.Fatalf("second valid receipt: dec=%+v err=%v", dec, err)
+	}
+	if s := SummaryOf(p); s.LastArtifact != "reports/qa.md" {
+		t.Fatalf("final last_artifact = %q, want reports/qa.md", s.LastArtifact)
+	}
+}
+
+func TestSeatWritesRefuseTerminalPipeline(t *testing.T) {
+	now := time.Now()
+	for _, state := range []assistantwire.RolePipelineState{assistantwire.RolePipelineCancelled, assistantwire.RolePipelineNeedsUser, assistantwire.RolePipelinePendingReview} {
+		p := parallelPipeline(t, 2, "@review", "@qa")
+		p.State = state
+		before, _ := json.Marshal(p)
+		dec, changed := ApplySeatStarts(p, 1, []SeatStartResult{
+			{Role: "@review", MachineID: "mac", SessionID: "s1"},
+			{Role: "@qa", Err: "no session"},
+		}, now)
+		if changed || dec.State != "" {
+			t.Fatalf("%s: batch changed=%v dec=%+v", state, changed, dec)
+		}
+		if p.State != state {
+			t.Fatalf("%s: state overwritten to %s", state, p.State)
+		}
+		after, _ := json.Marshal(p)
+		if string(before) != string(after) {
+			t.Fatalf("%s: terminal document was mutated: %s", state, after)
+		}
+		if _, changed := ApplySeatStart(p, 1, SeatStartResult{Role: "@qa", Err: "boom"}, now); changed {
+			t.Fatalf("%s: single terminal seat write changed the document", state)
+		}
+		if SeatStarted(p, 1, "@review", "mac", "s2", now) || SeatFailed(p, 1, "@review", "boom", now) {
+			t.Fatalf("%s: terminal seat mutated", state)
+		}
+	}
+}
+
+func TestPendingSeatTimeoutWithoutStartedAtUsesLastUpdate(t *testing.T) {
+	now := time.Now()
+	p := parallelPipeline(t, 2, "@review", "@qa")
+	if _, ok := NextSeatDeadline(p, 1, SeatTimeout); !ok {
+		t.Fatal("pending seats without StartedAt have no timeout deadline")
+	}
+	p.UpdatedAt = now.Add(-SeatTimeout - time.Second)
+	deadline, ok := NextSeatDeadline(p, 1, SeatTimeout)
+	if !ok || deadline.After(now) {
+		t.Fatalf("pending deadline = %v ok=%v, want expired", deadline, ok)
+	}
+	dec, changed := ExpireSeats(p, now, SeatTimeout)
+	if !changed || p.State != assistantwire.RolePipelineNeedsUser || dec.State != assistantwire.RolePipelineNeedsUser {
+		t.Fatalf("expired pending seats: changed=%v state=%s dec=%+v", changed, p.State, dec)
+	}
+	for _, seat := range p.Stages[1].VerifySeats {
+		if seat.State != assistantwire.RolePipelineSeatStateFailed || seat.Summary != "verification seat timed out" {
+			t.Fatalf("expired seat = %+v", seat)
+		}
+	}
+	p.State = assistantwire.RolePipelineCancelled
+	if _, ok := NextSeatDeadline(p, 1, SeatTimeout); ok {
+		t.Fatal("cancelled pipeline still exposes a seat deadline")
+	}
+}
+
+func TestNormalizeAnyStageTopologyAndReadonlyCeiling(t *testing.T) {
+	roles := append(parallelRoles(), assistantwire.CollaborationRole{
+		Role: "@architect", Name: "architect", Purpose: "custom", Kind: assistantwire.RoleStageDesign,
+		Capability: string(assistantwire.RoleStageDesign), DefaultKind: assistantwire.RoleStageDesign,
+		Runtime: "claude", ReadOnly: true, DefaultContract: ContractForKind(assistantwire.RoleStageDesign),
+	})
+	now := time.Now()
+	research, err := Normalize("research", "Research", assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+		{Role: "@codeinsight", Kind: assistantwire.RoleStageInvestigate, Prompt: "find it"},
+		{Role: "@architect", Kind: assistantwire.RoleStageDesign, Prompt: "shape it"},
+	}}, 1, now, roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := Decide(research, assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, ArtifactRef: "a.md"}, now)
+	if err != nil || !dec.Accepted || research.Current != 1 {
+		t.Fatalf("research stage 1: %+v %v", dec, err)
+	}
+	dec, err = Decide(research, assistantwire.RolePipelineReceipt{StageIndex: 1, Kind: assistantwire.RoleReceiptDone, ArtifactRef: "design.md"}, now)
+	if err != nil || !dec.WaitReview || research.State != assistantwire.RolePipelinePendingReview {
+		t.Fatalf("research final stage: %+v %v state=%s", dec, err, research.State)
+	}
+	four, err := Normalize("four", "QA flow", assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+		{Role: "@codeinsight", Kind: assistantwire.RoleStageInvestigate, Prompt: "find it"},
+		{Role: "@dev", Kind: assistantwire.RoleStageImplement, Prompt: "fix it"},
+		{Role: "@qa", Kind: assistantwire.RoleStageVerify, Prompt: "verify it"},
+		{Role: "@review", Kind: assistantwire.RoleStageReview, Prompt: "review it"},
+	}}, 2, now, roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.Repeat("d", 40)
+	for _, r := range []assistantwire.RolePipelineReceipt{
+		{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, ArtifactRef: "a.md"},
+		{StageIndex: 1, Kind: assistantwire.RoleReceiptDone, Head: head},
+		{StageIndex: 2, Kind: assistantwire.RoleReceiptDone, Head: head, Verdict: assistantwire.RoleVerdictPass},
+	} {
+		if _, err := Decide(four, r, now); err != nil {
+			t.Fatalf("four-stage receipt %+v: %v", r, err)
+		}
+	}
+	dec, err = Decide(four, assistantwire.RolePipelineReceipt{StageIndex: 3, Kind: assistantwire.RoleReceiptDone,
+		Head: head, Verdict: assistantwire.RoleVerdictChanges, Findings: []string{"qa missed the timer leak"}}, now)
+	if err != nil || !dec.Rework || four.Current != 1 || four.Reworks[0].ToStage != 1 {
+		t.Fatalf("four-stage rework: %+v %v current=%d reworks=%+v", dec, err, four.Current, four.Reworks)
+	}
+	if _, err := Normalize("bad", "Bad", assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+		{Role: "@architect", Kind: assistantwire.RoleStageImplement, Worktree: true, Prompt: "write it"},
+	}}, 1, now, roles); err == nil {
+		t.Fatal("a readonly role was allowed to write in a worktree")
+	}
+}

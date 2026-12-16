@@ -113,9 +113,29 @@ func SeatForSession(st *assistantwire.RolePipelineStage, machine assistantwire.R
 	return "", false
 }
 
+// ParallelStageActive reports whether p can still mutate the parallel verification stage at stageIndex: the pipeline
+// is running or reworking and that stage is both current and parallel. Terminal pipelines (cancelled, needs_user,
+// pending_review, completed) refuse further seat writes.
+func ParallelStageActive(p *assistantwire.RolePipeline, stageIndex int) bool {
+	return p != nil && (p.State == assistantwire.RolePipelineRunning || p.State == assistantwire.RolePipelineStateRework) &&
+		p.Current == stageIndex && stageIndex >= 0 && stageIndex < len(p.Stages) && len(p.Stages[stageIndex].ParallelRoles) > 0
+}
+
+// ActiveSeatForSession finds the seat that still owns machine/session in the active parallel stage at stageIndex.
+func ActiveSeatForSession(p *assistantwire.RolePipeline, stageIndex int, machine assistantwire.RolePipelineMachineID,
+	session assistantwire.RolePipelineSessionID) (assistantwire.CollaborationRoleSlug, bool) {
+	if !ParallelStageActive(p, stageIndex) {
+		return "", false
+	}
+	return SeatForSession(&p.Stages[stageIndex], machine, session)
+}
+
 // SeatStarted records the independent read-only session a seat runs on and moves it to running.
 func SeatStarted(p *assistantwire.RolePipeline, index int, role assistantwire.CollaborationRoleSlug, machine assistantwire.RolePipelineMachineID,
 	session assistantwire.RolePipelineSessionID, now time.Time) bool {
+	if !ParallelStageActive(p, index) {
+		return false
+	}
 	seat := findSeat(p, index, role)
 	if seat == nil || seat.State != assistantwire.RolePipelineSeatStatePending {
 		return false
@@ -129,6 +149,9 @@ func SeatStarted(p *assistantwire.RolePipeline, index int, role assistantwire.Co
 
 // SeatFailed marks one seat failed (its session could not start, or it reported blocked) and records why.
 func SeatFailed(p *assistantwire.RolePipeline, index int, role assistantwire.CollaborationRoleSlug, reason string, now time.Time) bool {
+	if !ParallelStageActive(p, index) {
+		return false
+	}
 	seat := findSeat(p, index, role)
 	if seat == nil || seat.State == assistantwire.RolePipelineSeatStatePassed || seat.State == assistantwire.RolePipelineSeatStateChanges || seat.State == assistantwire.RolePipelineSeatStateFailed {
 		return false
@@ -181,7 +204,11 @@ func ExpireSeats(p *assistantwire.RolePipeline, now time.Time, timeout time.Dura
 		if seat.State != assistantwire.RolePipelineSeatStatePending && seat.State != assistantwire.RolePipelineSeatStateRunning {
 			continue
 		}
-		if seat.StartedAt.IsZero() || now.Sub(seat.StartedAt) < timeout {
+		started := seat.StartedAt
+		if started.IsZero() {
+			started = p.UpdatedAt
+		}
+		if started.IsZero() || now.Sub(started) < timeout {
 			continue
 		}
 		reason := "verification seat timed out"
@@ -273,6 +300,7 @@ func MergeVerifyRework(seats []assistantwire.RolePipelineVerifySeat) ([]string, 
 func decideParallel(p *assistantwire.RolePipeline, st *assistantwire.RolePipelineStage, in assistantwire.RolePipelineReceipt, now time.Time) (assistantwire.RolePipelineDecision, error) {
 	decision := assistantwire.RolePipelineDecision{NextStage: p.Current, State: p.State}
 	in.Head = strings.ToLower(strings.TrimSpace(in.Head))
+	in.ArtifactRef = strings.TrimSpace(in.ArtifactRef)
 	in.Summary = strings.TrimSpace(in.Summary)
 	in.Verdict = strings.TrimSpace(in.Verdict)
 	in.Findings = cleanRoleFindings(append(append([]string{}, in.Findings...), in.Evidence...))
@@ -303,7 +331,7 @@ func decideParallel(p *assistantwire.RolePipeline, st *assistantwire.RolePipelin
 	}
 	attempt := assistantwire.RolePipelineAttempt{
 		StageIndex: p.Current, Role: seat.Role, Kind: in.Kind, Round: p.ReworkRounds + 1,
-		Head: in.Head, Verdict: in.Verdict, Summary: in.Summary, Findings: in.Findings, At: now,
+		Head: in.Head, ArtifactRef: in.ArtifactRef, Verdict: in.Verdict, Summary: in.Summary, Findings: in.Findings, At: now,
 	}
 	refuse := func(reason string) (assistantwire.RolePipelineDecision, error) {
 		attempt.Accepted, attempt.Reason = false, reason
@@ -338,6 +366,14 @@ func decideParallel(p *assistantwire.RolePipeline, st *assistantwire.RolePipelin
 	}
 	if !fullCommitID(in.Head) || in.Head != want {
 		return refuse(fmt.Sprintf("the seat must name the exact produced commit %s", want))
+	}
+	if st.Contract.Artifact && in.ArtifactRef == "" {
+		return refuse("an artifact_ref is required")
+	}
+	if st.Contract.Summary || !st.Contract.Commit && !st.Contract.Artifact && !st.Contract.Verdict {
+		if in.Summary == "" && in.ArtifactRef == "" {
+			return refuse("a summary or artifact_ref is required")
+		}
 	}
 	if in.Verdict != assistantwire.RoleVerdictPass && in.Verdict != assistantwire.RoleVerdictChanges {
 		return refuse("verdict must be pass or changes")
@@ -527,18 +563,26 @@ func Update(load func() (*assistantwire.RolePipeline, error),
 
 const casAttempts = 16
 
-// NextSeatDeadline returns the earliest timeout deadline among the stage's outstanding seats, when any has started.
+// NextSeatDeadline returns the earliest timeout deadline among the active stage's outstanding seats. A pending
+// seat without StartedAt (persisted before its start was recorded) counts from the document's last update.
 func NextSeatDeadline(p *assistantwire.RolePipeline, stageIndex int, timeout time.Duration) (time.Time, bool) {
-	if p == nil || stageIndex < 0 || stageIndex >= len(p.Stages) {
+	if !ParallelStageActive(p, stageIndex) {
 		return time.Time{}, false
 	}
 	var earliest time.Time
 	for _, seat := range p.Stages[stageIndex].VerifySeats {
-		if (seat.State != assistantwire.RolePipelineSeatStatePending && seat.State != assistantwire.RolePipelineSeatStateRunning) || seat.StartedAt.IsZero() {
+		if seat.State != assistantwire.RolePipelineSeatStatePending && seat.State != assistantwire.RolePipelineSeatStateRunning {
 			continue
 		}
-		if earliest.IsZero() || seat.StartedAt.Before(earliest) {
-			earliest = seat.StartedAt
+		started := seat.StartedAt
+		if started.IsZero() {
+			started = p.UpdatedAt
+		}
+		if started.IsZero() {
+			continue
+		}
+		if earliest.IsZero() || started.Before(earliest) {
+			earliest = started
 		}
 	}
 	if earliest.IsZero() {
@@ -558,10 +602,31 @@ type seatStartResult struct {
 // SeatStartResult is one seat start's outcome shape (an alias keeps the exported-record count at zero).
 type SeatStartResult = seatStartResult
 
-// ApplySeatStarts records the concurrent seat starts on p and settles the stage when every seat is terminal. It
-// reports whether the document changed.
+// ApplySeatStart records one seat's start outcome on the active parallel stage and settles when every seat is
+// terminal. A terminal or cancelled pipeline is left untouched and reported as unchanged.
+func ApplySeatStart(p *assistantwire.RolePipeline, stageIndex int, result SeatStartResult, now time.Time) (assistantwire.RolePipelineDecision, bool) {
+	if !ParallelStageActive(p, stageIndex) {
+		return assistantwire.RolePipelineDecision{}, false
+	}
+	changed := false
+	if result.Err != "" {
+		changed = SeatFailed(p, stageIndex, result.Role, "could not start verification seat: "+result.Err, now)
+	} else {
+		changed = SeatStarted(p, stageIndex, result.Role, result.MachineID, result.SessionID, now)
+	}
+	if !changed {
+		return assistantwire.RolePipelineDecision{}, false
+	}
+	if dec, resolved := SettleSeats(p, now); resolved {
+		return dec, true
+	}
+	return assistantwire.RolePipelineDecision{Accepted: true, Waiting: true, NextStage: p.Current, State: p.State}, true
+}
+
+// ApplySeatStarts records a batch of concurrent seat starts on the active parallel stage and settles it when every
+// seat is terminal. A terminal or cancelled pipeline rejects the whole batch unchanged.
 func ApplySeatStarts(p *assistantwire.RolePipeline, stageIndex int, results []SeatStartResult, now time.Time) (assistantwire.RolePipelineDecision, bool) {
-	if p == nil || p.Current != stageIndex || stageIndex < 0 || stageIndex >= len(p.Stages) || len(p.Stages[stageIndex].ParallelRoles) == 0 {
+	if !ParallelStageActive(p, stageIndex) {
 		return assistantwire.RolePipelineDecision{}, false
 	}
 	changed := false
@@ -583,4 +648,15 @@ func ApplySeatStarts(p *assistantwire.RolePipeline, stageIndex int, results []Se
 		return dec, true
 	}
 	return assistantwire.RolePipelineDecision{Accepted: true, Waiting: true, NextStage: p.Current, State: p.State}, true
+}
+
+// ShouldReleaseSeats reports whether a resolved parallel stage should release its seat sessions.
+func ShouldReleaseSeats(p *assistantwire.RolePipeline, stageIndex int, decision assistantwire.RolePipelineDecision) bool {
+	if p == nil || stageIndex < 0 || stageIndex >= len(p.Stages) || len(p.Stages[stageIndex].ParallelRoles) == 0 || decision.Waiting {
+		return false
+	}
+	if p.Current == stageIndex && p.State == assistantwire.RolePipelineRunning && !decision.WaitReview && !decision.Rework && decision.State != assistantwire.RolePipelineNeedsUser {
+		return false
+	}
+	return true
 }

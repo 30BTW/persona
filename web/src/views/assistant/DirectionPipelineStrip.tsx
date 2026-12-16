@@ -74,6 +74,7 @@ export default function DirectionPipelineStrip({ sid, name, manager }: { sid: st
             const stopped = stops[at];
             const rework = rp.state === "rework" || rp.state === "needs_user";
             const active = rp.state === "running" || rp.state === "rework";
+            const parallelCurrent = (rp.stages[rp.current]?.verify_seats?.length ?? 0) > 1;
             const shown = rp.stages.slice(0, 3);
             const more = rp.stages.length - shown.length;
             return (
@@ -99,7 +100,7 @@ export default function DirectionPipelineStrip({ sid, name, manager }: { sid: st
                     <span className="shrink-0 whitespace-nowrap text-xs text-ink-3">{t(`role-pipeline.state_${rp.state}`)}</span>
                   )}
                   {active && (
-                    <button type="button" data-direction-pipeline-swap disabled={busy} onClick={(e) => openSwap(e, todo.id)}
+                    <button type="button" data-direction-pipeline-swap disabled={busy || parallelCurrent} onClick={(e) => openSwap(e, todo.id)}
                       aria-label={t("role-pipeline.hot_swap")}
                       className="touch-hit shrink-0 rounded-full p-0.5 text-ink-3 hover:bg-hover hover:text-ink disabled:opacity-50">
                       <Icon name="arrowLeftRight" size={11} />

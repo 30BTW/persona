@@ -126,3 +126,16 @@ it("draws compact verify seat pills from the summary projection", () => {
   expect(host.querySelector("[data-role-pipeline-mini-seats]")?.textContent).toContain("@review");
   expect(api).not.toHaveBeenCalled();
 });
+it("hides hot-swap while the current stage is a parallel verification group", () => {
+  Object.assign(getState(), { assistant: { manager: "assistant", collaboration_roles: true, conversations: [] } });
+  const parallel = summary({ state: "running", rework_rounds: 0, last_finding: undefined, current: 1, stages: [
+    { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev"), done: true },
+    { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review"), current: true, verify_seats: [
+      { role: collaborationRoleSlug("@review"), state: "running" },
+      { role: collaborationRoleSlug("@qa"), state: "running" },
+    ] },
+  ] });
+  act(() => root.render(<RolePipelineMiniRail todo={todo(parallel)} />));
+  expect(host.querySelector<HTMLButtonElement>("[data-role-pipeline-mini-swap]")?.disabled).toBe(true);
+  expect(host.querySelectorAll("[data-verify-seat]")).toHaveLength(2);
+});

@@ -390,6 +390,7 @@ func (s *Service) loadTodoInventory(ctx context.Context) (bool, error) {
 	if ok {
 		s.reconcileDeploymentPolicy(ctx)
 		s.armRecoveredTodoChanged()
+		s.rearmRolePipelineTimeouts(ctx)
 	}
 	return ok, err
 }

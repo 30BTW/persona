@@ -164,6 +164,8 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
 
   const active = pipeline.state === "running" || pipeline.state === "rework" || pipeline.state === "ready";
   const rework = pipeline.state === "rework" || pipeline.state === "needs_user";
+  const currentStage = pipeline.stages[pipeline.current];
+  const parallelCurrent = (currentStage?.parallel_roles?.length ?? 0) > 1 || (currentStage?.verify_seats?.length ?? 0) > 1;
   const stop = stopped?.stop;
   const statusTone = stopped ? (stopped.red ? "bg-red-tint text-red" : "bg-orange-tint/70 text-orange") : pipeline.state === "rework" || pipeline.state === "needs_user"
     ? "bg-orange-tint/70 text-orange"
@@ -203,7 +205,7 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
           {stateHead(pipeline) && <span className="hidden sm:inline"> · {stateHead(pipeline)}</span>}
         </span>
         {active && (
-          <button type="button" data-testid="role-pipeline-hotswap" disabled={busy || roles.length === 0 || Boolean(swap.anchor)}
+          <button type="button" data-testid="role-pipeline-hotswap" disabled={busy || parallelCurrent || roles.length === 0 || Boolean(swap.anchor)}
             onClick={swap.open} aria-label={t("role-pipeline.hot_swap")}
             className="touch-hit shrink-0 rounded-full bg-field px-1.5 py-0.5 text-xs text-ink-2 hover:bg-hover disabled:opacity-50">
             <Icon name="arrowLeftRight" size={11} />

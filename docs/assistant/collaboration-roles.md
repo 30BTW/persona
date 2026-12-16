@@ -120,13 +120,18 @@ The stage persists one strongly typed `verify_seats` entry per seat:
 When the pipeline advances to the stage it locks the commit the preceding commit-producing stage accepted
 (`last_produced_head`) on every seat, releases the previous stage's Agent, and starts one independent session per
 seat concurrently through the unified `/model-roles` resolution: each seat uses its role's real launcher, runtime,
-channel, model and effort, is forced into read-only plan mode, and receives the English single-source seat prompt
-naming its own `@role` and the exact commit SHA. The task's compact summary (`role_pipeline.stages[].verify_seats`)
-projects each seat's role and live state for the rails.
+channel, model and effort, is forced into read-only plan mode with `enforce_readonly=true`, and receives the English
+single-source seat prompt naming its own `@role` and the exact commit SHA. Each seat is persisted and linked to the
+to-do as soon as its own start returns, so an early report is supervised while sibling starts are in flight. Before
+the previous stage's Agent is released, its session is recorded in `stage_sessions`, so rework or a later stage can
+hand off from it. The task's compact summary (`role_pipeline.stages[].verify_seats`) projects each seat's role and
+live state for the rails.
 
 Each seat reports through `report_to_supervisor` (routed to the seat by its session) or the REST receipt route
 (optionally naming `seat_role`, or claiming the next outstanding seat when omitted). A receipt is accepted only for
-an outstanding seat, with a verdict of `pass` or `changes` and the exact locked commit SHA; a different or short SHA,
+an outstanding seat, with a verdict of `pass` or `changes` and the exact locked commit SHA; it is also checked
+against the stage's `artifact` and `summary` contract fields, and the accepted attempt keeps `artifact_ref` and the
+summary (so `last_artifact` projects it). A different or short SHA, a missing required artifact or summary evidence,
 an invalid verdict, a duplicate report or a receipt from outside the group's sessions is refused. Receipts are applied
 under compare-and-set retries, so concurrent seats never lose an update.
 
@@ -145,15 +150,19 @@ The group reduces deterministically:
 
 On a later rework round, entering the stage resets its seats to `pending` and locks the new upstream commit on every
 seat. The persisted document is the state across Manager restarts: a seat that already has a session is not started
-again, and its persisted timeout still degrades it. The stage composer offers the group only on `review`/`verify`
-stages as an optional addition (default single role), and the full rail, compact rail and direction strip show
-compact seat state pills only when a stage carries several `verify_seats`. Everything stays behind the
-`collaboration_roles` Labs switch.
+again, startup re-arms the remaining bounded timeout for persisted `pending`/`running` seats (expiring overdue seats
+immediately), and a timeout degrades the seat to `failed`. Cancelling the pipeline or otherwise leaving the runnable
+state refuses in-flight seat starts, releases their already-started sessions, and never writes them into the terminal
+document. The stage composer offers the group only on `review`/`verify` stages as an optional addition (default
+single role); changing the primary role keeps a unique legal seat list of two to four roles. The full rail, compact
+rail and direction strip show compact seat state pills only when a stage carries several `verify_seats`, and disable
+hot-swap while the current stage is a parallel group. Everything stays behind the `collaboration_roles` Labs switch.
 
 ### In-task role hot-swap
 
 `hot-swap` changes the current stage's role (and optionally its runtime, model or launcher) without opening a session:
-the workspace, the worktree and the permission ceiling stay. The agent already working the task receives a compact
+the workspace, the worktree and the permission ceiling stay. The server refuses to hot-swap a parallel verification
+stage, and the rails disable the control while that stage is current. The agent already working the task receives a compact
 handoff with the previous stage's last accepted conclusion and any open rework findings; `handoff_sent` records whether
 the node confirmed the send. Side sessions keep working as before.
 

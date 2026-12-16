@@ -111,3 +111,21 @@ it("adds optional parallel read-only checks only on review or verify stages", as
   expect(latest().parallel_roles).toBeUndefined();
   expect(latest().role).toBe("@review");
 });
+it("keeps a valid parallel seat group when the primary role becomes one of its seats", async () => {
+  api.mockResolvedValue({ roles: ROLES });
+  const calls: RolePipelineStage[][] = [];
+  await draw((stages) => calls.push(stages));
+  const lastStage = () => calls.at(-1)![2];
+  const roleSelect = () => host.querySelector<HTMLSelectElement>(`[data-composer-stage="2"] select[aria-label="${t("role-pipeline.composer_role")}"]`)!;
+  pick(host.querySelector<HTMLSelectElement>('[data-composer-stage="2"] [data-composer-parallel-add]')!, "@qa");
+  expect(lastStage().parallel_roles).toEqual(["@review", "@qa"]);
+  pick(roleSelect(), "@qa");
+  expect(lastStage().role).toBe("@qa");
+  expect(lastStage().parallel_roles).toEqual(["@qa", "@review"]);
+  expect(lastStage().parallel_roles!.length).toBeGreaterThanOrEqual(2);
+  expect(new Set(lastStage().parallel_roles).size).toBe(lastStage().parallel_roles!.length);
+  expect(lastStage().readonly).toBe(true);
+  expect(lastStage().worktree).toBe(false);
+  pick(roleSelect(), "@review");
+  expect(lastStage().parallel_roles).toEqual(["@review", "@qa"]);
+});

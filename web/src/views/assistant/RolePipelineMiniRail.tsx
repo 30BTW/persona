@@ -58,6 +58,7 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
   if (!on || !summary) return null;
   const rework = summary.state === "rework" || summary.state === "needs_user";
   const active = summary.state === "running" || summary.state === "rework";
+  const parallelCurrent = (summary.stages[summary.current]?.verify_seats?.length ?? 0) > 1;
   // A review that already passed must not keep painting the old sent-back state orange. The projection clears these
   // while it is not actively reworking, and this guard keeps an older manager's summary from doing it too.
   const finding = rework
@@ -92,7 +93,7 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
           </span>
         )}
         {active && (
-          <button type="button" data-role-pipeline-mini-swap disabled={busy} onClick={openSwap}
+          <button type="button" data-role-pipeline-mini-swap disabled={busy || parallelCurrent} onClick={openSwap}
             className="touch-hit flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-surface px-1.5 py-px text-ink-2 hover:bg-hover disabled:opacity-50">
             <Icon name="arrowLeftRight" size={10} /> {t("role-pipeline.swap_short")}
           </button>

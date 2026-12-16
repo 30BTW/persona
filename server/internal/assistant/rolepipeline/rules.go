@@ -327,6 +327,52 @@ func LastProducedHead(p *assistantwire.RolePipeline) string {
 	return ""
 }
 
+// PrepareHotSwap validates a hot-swap request against the pipeline and roles and applies the stage's role change.
+// It returns the stage index and previous role; changed is false for a no-op swap. The launch fields are resolved
+// by the caller because they come from the live model catalog.
+func PrepareHotSwap(p *assistantwire.RolePipeline, in assistantwire.RolePipelineHotSwapRequest, roles []assistantwire.CollaborationRole) (idx int, from assistantwire.CollaborationRoleSlug, changed bool, err error) {
+	in.Role = assistantwire.CollaborationRoleSlug(strings.ToLower(strings.TrimSpace(string(in.Role))))
+	if !ValidRoleSlug(string(in.Role)) {
+		return 0, "", false, fmt.Errorf("%w: role must be @name", ErrInvalid)
+	}
+	if p == nil {
+		return 0, "", false, ErrNotFound
+	}
+	if p.State != assistantwire.RolePipelineRunning && p.State != assistantwire.RolePipelineStateRework && p.State != assistantwire.RolePipelineReady {
+		return 0, "", false, fmt.Errorf("%w: the pipeline is %s", ErrInvalid, p.State)
+	}
+	idx = p.Current
+	if in.StageIndex > 0 || (in.StageIndex == 0 && len(p.Stages) > 0 && p.Current == 0) {
+		if in.StageIndex < 0 || in.StageIndex >= len(p.Stages) {
+			return 0, "", false, fmt.Errorf("%w: stage_index is out of range", ErrInvalid)
+		}
+		idx = in.StageIndex
+	}
+	stage := &p.Stages[idx]
+	if len(stage.ParallelRoles) > 0 {
+		return 0, "", false, fmt.Errorf("%w: a parallel verification stage cannot be hot-swapped", ErrInvalid)
+	}
+	from = stage.Role
+	role, known := Find(roles, string(in.Role))
+	if !known {
+		return 0, "", false, fmt.Errorf("%w: role %s is not in the configured collaboration roles", ErrInvalid, in.Role)
+	}
+	if role.ReadOnly && (stage.Worktree || stage.Kind == assistantwire.RoleStageImplement) {
+		return 0, "", false, fmt.Errorf("%w: %s is read-only and cannot take over a writing stage", ErrInvalid, in.Role)
+	}
+	if stage.Worktree && !role.Worktree {
+		return 0, "", false, fmt.Errorf("%w: %s does not support an isolated worktree", ErrInvalid, in.Role)
+	}
+	if strings.EqualFold(string(from), string(in.Role)) && in.Runtime == "" && in.Model == "" && in.Launcher == "" {
+		return idx, from, false, nil
+	}
+	stage.Role = in.Role
+	if role.ReadOnly {
+		stage.ReadOnly, stage.Worktree = true, false
+	}
+	return idx, from, true, nil
+}
+
 // PreviousProducingStage is the stage a changes verdict returns to: the nearest earlier commit-producing stage, else
 // the stage immediately before it (never below zero).
 func PreviousProducingStage(p *assistantwire.RolePipeline, current int) int {
