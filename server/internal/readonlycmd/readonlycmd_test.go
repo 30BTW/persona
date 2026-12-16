@@ -1232,6 +1232,10 @@ func TestReadonlyCmdDockerAndGitFlagsFalsePositives(t *testing.T) {
 func TestReadonlyCmdGitSubmoduleRemoteCountObjectsBranchTagFalsePositives(t *testing.T) {
 	cwd := "/code/app"
 	for _, cmd := range []string{
+		`git --glob-pathspecs status`,
+		`git --noglob-pathspecs diff -- '*.go'`,
+		`git --icase-pathspecs log -n 5`,
+		`git --bare log -n 5`,
 		`git branch -q`,
 		`git branch --quiet -a`,
 		`git branch --quiet --list 'feat/*'`,
@@ -1261,6 +1265,7 @@ func TestReadonlyCmdGitSubmoduleRemoteCountObjectsBranchTagFalsePositives(t *tes
 	}
 
 	for _, cmd := range []string{
+		`git --bare=1 log -n 5`,
 		`git branch -q new-branch`,
 		`git tag -q`,
 		`git remote show origin`,

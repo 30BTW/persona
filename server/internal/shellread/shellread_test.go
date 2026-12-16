@@ -560,3 +560,12 @@ func TestLoopFileOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestRgPassthruBeforeEndOfOptions(t *testing.T) {
+	if !Command(`rg --passthru -- --pre foo .`) {
+		t.Fatal("rg --passthru -- --pre foo . should be allowed as read-only")
+	}
+	if Command(`rg --passthru --pre cat foo .`) {
+		t.Fatal("rg --passthru --pre cat foo . must still be refused")
+	}
+}

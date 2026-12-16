@@ -129,7 +129,7 @@ var (
 		"--pcre2": true, "--heading": true, "--no-heading": true, "--column": true, "--vimgrep": true,
 		"--json": true, "--stats": true, "--null": true, "--null-data": true, "--trim": true,
 		"--text": true, "--binary": true, "--no-config": true, "--one-file-system": true,
-		"--passthrough": true, "--glob-case-insensitive": true, "--include-zero": true,
+		"--passthrough": true, "--passthru": true, "--glob-case-insensitive": true, "--include-zero": true,
 		"--byte-offset": true, "--pretty": true, "--max-columns-preview": true,
 		"--no-context-separator": true, "--line-buffered": true, "--block-buffered": true,
 		"--files": true, "--follow": true, "--search-zip": true, "--unrestricted": true,

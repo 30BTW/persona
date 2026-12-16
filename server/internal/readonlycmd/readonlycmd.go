@@ -240,7 +240,9 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 		a := args[i]
 		if a == "--no-pager" || a == "-P" || a == "--no-optional-locks" ||
 			a == "--no-replace-objects" || a == "--literal-pathspecs" ||
-			a == "--no-literal-pathspecs" || a == "--no-lazy-fetch" || a == "--no-advice" {
+			a == "--no-literal-pathspecs" || a == "--no-lazy-fetch" || a == "--no-advice" ||
+			a == "--glob-pathspecs" || a == "--noglob-pathspecs" ||
+			a == "--icase-pathspecs" || a == "--bare" {
 			i++
 			continue
 		}
