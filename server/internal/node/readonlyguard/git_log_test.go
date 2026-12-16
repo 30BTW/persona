@@ -90,3 +90,40 @@ func TestGitGlobalFlagsAndVersion(t *testing.T) {
 		t.Fatal("expected unexpected git version arguments to be rejected")
 	}
 }
+
+func TestCheckGitRangeDiffFlags(t *testing.T) {
+	allowSafe := func(s string) bool { return s != ".env" }
+	allowed := [][]string{
+		{"origin/main..old", "origin/main..new"},
+		{"--dual-color", "--creation-factor=60", "A...B"},
+		{"--creation-factor", "60", "--left-only", "A..B", "C..D"},
+		{"--no-dual-color", "--diff-merges", "remerge", "--remerge-diff", "A...B"},
+		{"--diff-merges=remerge", "A...B", "--", "src"},
+	}
+	for _, args := range allowed {
+		if !CheckGitLogShowDiff("range-diff", args, allowSafe, allowSafe) {
+			t.Errorf("CheckGitLogShowDiff(range-diff, %q) = false, want true", args)
+		}
+	}
+	refused := []struct {
+		sub  string
+		args []string
+	}{
+		{"range-diff", []string{"--output=/tmp/out", "A...B"}},
+		{"range-diff", []string{"--ext-diff", "A...B"}},
+		{"range-diff", []string{"--dual-color=1", "A...B"}},
+		{"range-diff", []string{"--creation-factor=abc", "A...B"}},
+		{"range-diff", []string{"--creation-factor"}},
+		{"range-diff", []string{"--diff-merges"}},
+		{"range-diff", []string{"--diff-merges=", "A...B"}},
+		{"range-diff", []string{"A...B", "--", ".env"}},
+		{"diff", []string{"--dual-color", "HEAD"}},
+		{"diff", []string{"--creation-factor=60", "HEAD"}},
+		{"log", []string{"--remerge-diff", "HEAD"}},
+	}
+	for _, tc := range refused {
+		if CheckGitLogShowDiff(tc.sub, tc.args, allowSafe, allowSafe) {
+			t.Errorf("CheckGitLogShowDiff(%q, %q) = true, want false", tc.sub, tc.args)
+		}
+	}
+}

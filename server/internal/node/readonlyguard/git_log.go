@@ -133,6 +133,38 @@ func CheckGitLogShowDiff(sub string, args []string, pathspecAllowed, operandAllo
 				if sub != "diff-tree" || inline {
 					return false
 				}
+			case "--dual-color", "--no-dual-color", "--remerge-diff":
+				if sub != "range-diff" || inline {
+					return false
+				}
+			case "--creation-factor":
+				if sub != "range-diff" {
+					return false
+				}
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if !gitPlainDigitsRe.MatchString(val) {
+					return false
+				}
+			case "--diff-merges":
+				if sub != "range-diff" {
+					return false
+				}
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if val == "" {
+					return false
+				}
 			case "--word-diff-regex", "--ignore-matching-lines":
 				if sub == "shortlog" {
 					return false
