@@ -229,3 +229,49 @@ func TestAgyParser(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyParserCortexEnumPrefixes(t *testing.T) {
+	p := NewAgyParser()
+	for i, c := range []struct {
+		line  string
+		ok    bool
+		model string
+		key   string
+		t     Tokens
+	}{
+		// Live CORTEX_STEP_STATUS_* steps must be skipped on both fast and slow JSON paths
+		// and must not overwrite the tracked session model.
+		{`{"step_index":1,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_RUNNING","created_at":"2026-11-28T08:54:18Z","model":"stale-running-model","input_tokens":100,"output_tokens":5}`,
+			false, "", "", Tokens{}},
+		{`{"step_index":1,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_PENDING","created_at":"2026-11-28T08:54:18Z","model":"stale-running-model","input_tokens":100,"output_tokens":5}`,
+			false, "", "", Tokens{}},
+		{`{"step_index":1,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_IN_PROGRESS","created_at":"2026-11-28T08:54:18Z","model":"stale-running-model","input_tokens":100,"output_tokens":5}`,
+			false, "", "", Tokens{}},
+		{`{"step_index":1,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_QUEUED","created_at":"2026-11-28T08:54:18Z","model":"stale-running-model","input_tokens":100,"output_tokens":5}`,
+			false, "", "", Tokens{}},
+		{`{"step_index":1,"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":" cortex_step_status_running ","created_at":"2026-11-28T08:54:18Z","model":"stale\/escaped","input_tokens":100,"output_tokens":5}`,
+			false, "", "", Tokens{}},
+		// Terminal CORTEX_STEP_TYPE_PLANNER_RESPONSE + CORTEX_STEP_STATUS_DONE is counted with canonical key.
+		{`{"step_index":1,"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-11-28T08:54:18Z","model":"gemini-4-neon-medium","input_tokens":23514,"cache_read_tokens":1000,"output_tokens":795}`,
+			true, "gemini-4-neon-medium", "agy:PLANNER_RESPONSE:1:2026-11-28T08:54:18Z:23514:1000:0:795",
+			Tokens{Input: 23514, CacheRead: 1000, Output: 795}},
+		// Terminal CORTEX_STEP_TYPE_CHECKPOINT inherits the session model on both fast and slow paths.
+		{`{"step_index":2,"type":"CORTEX_STEP_TYPE_CHECKPOINT","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-11-28T08:55:00Z","input_tokens":3455,"cache_read_tokens":453842,"output_tokens":6775}`,
+			true, "gemini-4-neon-medium", "agy:CHECKPOINT:2:2026-11-28T08:55:00Z:3455:453842:0:6775",
+			Tokens{Input: 3455, CacheRead: 453842, Output: 6775}},
+		{`{"step_index":3,"type":"CORTEX_STEP_TYPE_CHECKPOINT","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-11-28T08:55:10Z","content":"escaped \"quote\"","input_tokens":120,"output_tokens":30}`,
+			true, "gemini-4-neon-medium", "agy:CHECKPOINT:3:2026-11-28T08:55:10Z:120:0:0:30",
+			Tokens{Input: 120, Output: 30}},
+		// Escaped JSON forces lineSlow; live CORTEX_STEP_STATUS_RUNNING must still be skipped.
+		{`{"step_index":4,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_RUNNING","created_at":"2026-11-28T08:55:20Z","model":"gemini\/escaped","input_tokens":50,"output_tokens":10}`,
+			false, "", "", Tokens{}},
+		// Unrelated prefixed step type containing PLANNER_RESPONSE text is still skipped.
+		{`{"step_index":5,"type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-11-28T08:55:30Z","content":"PLANNER_RESPONSE","input_tokens":50,"output_tokens":10}`,
+			false, "", "", Tokens{}},
+	} {
+		r, ok := p.Line([]byte(c.line))
+		if ok != c.ok || ok && (r.Model != c.model || r.Key != c.key || r.Tokens != c.t || r.Agent != agyAgent || r.Time.IsZero()) {
+			t.Errorf("line %d: %v %+v, want %v %q %q %+v", i, ok, r, c.ok, c.model, c.key, c.t)
+		}
+	}
+}

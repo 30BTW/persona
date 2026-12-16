@@ -32,8 +32,8 @@ type agyParser struct {
 }
 
 const (
-	agyPlannerMark    = `"PLANNER_RESPONSE"`
-	agyCheckpointMark = `"CHECKPOINT"`
+	agyPlannerMark    = `PLANNER_RESPONSE"`
+	agyCheckpointMark = `CHECKPOINT"`
 )
 
 const (
@@ -105,10 +105,11 @@ func (p agyParser) lineSlow(line []byte) (Record, bool) {
 }
 
 func (p agyParser) finishAgy(hasIndex bool, idxVal int, stepType, status, createdAt, updatedAt, rawModel string, top, nested [agyTokFields]int64) (Record, bool) {
+	stepType = strings.TrimPrefix(stepType, "CORTEX_STEP_TYPE_")
 	if stepType != "PLANNER_RESPONSE" && stepType != "CHECKPOINT" {
 		return Record{}, false
 	}
-	switch strings.ToUpper(strings.TrimSpace(status)) {
+	switch strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(status)), "CORTEX_STEP_STATUS_") {
 	case "RUNNING", "PENDING", "IN_PROGRESS", "QUEUED":
 		return Record{}, false
 	}
@@ -280,8 +281,13 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 	if !jsonFinish(line, i) {
 		return Record{}, false, false
 	}
-	stepType := string(typeRaw)
-	if stepType != "PLANNER_RESPONSE" && stepType != "CHECKPOINT" {
+	var stepType string
+	switch string(typeRaw) {
+	case "PLANNER_RESPONSE", "CORTEX_STEP_TYPE_PLANNER_RESPONSE":
+		stepType = "PLANNER_RESPONSE"
+	case "CHECKPOINT", "CORTEX_STEP_TYPE_CHECKPOINT":
+		stepType = "CHECKPOINT"
+	default:
 		return Record{}, false, true
 	}
 	rec, ok := p.finishAgy(hasIndex, idxVal, stepType, string(statusRaw), string(created), string(updated), string(modelRaw), top, nested)
