@@ -615,6 +615,14 @@ func (d *DB) activateConversationSegment(ctx context.Context, machine, session, 
 		if err := requireNoUnresolvedConversationInput(ctx, tx, machine, session); err != nil {
 			return err
 		}
+		// SetConversationPick and SetConversationSegmentModes lock the segment
+		// before its pick version. A guarded return must do the same before
+		// checking the revision, even if it will reject the prepared target.
+		if pickRevision != nil {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM conversation_segments WHERE id IN ($1,$2) FOR UPDATE`, source, target); err != nil {
+				return err
+			}
+		}
 		// A pick may have won while the target was being prepared. Commit the
 		// rejection so recovery restores the retired source and never retries it.
 		if err := checkPickRevision(ctx, tx, machine, session, pickRevision); err != nil {
