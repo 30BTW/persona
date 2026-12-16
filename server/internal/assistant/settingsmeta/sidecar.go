@@ -75,7 +75,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(advanced, high, off, "agent_communication", "agent_cards_to_owner", "inbox_signals")
 	add(account, advanced, high, off,
 		settings.AgentNotesDispatchKey, settings.AgentBackgroundSearchKey, settings.CrossSpaceBorrowKey,
-		settings.DoneNeedsDeliveryKey, settings.ParkWatchAutoApproveKey,
+		settings.DoneNeedsDeliveryKey, settings.ParkWatchAutoApproveKey, settings.VisualEvidenceAnyPathKey,
 	)
 	assistant(advanced, medium, on, "watch_stall_guard")
 	assistant(advanced, medium, "int:240", "watch_max_wait_minutes")
