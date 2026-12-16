@@ -160,6 +160,17 @@ func TestDirectionBadgeDefaultsHiddenAndAdoptsPerScope(t *testing.T) {
 		}
 	}
 
+	// Only the badge is offered to native conversation lists.
+	for _, host := range []string{"android", "harmony"} {
+		for _, form := range []string{"compact", "regular"} {
+			scope := assistantwire.UIPlacementScope(host + ":" + form)
+			got := placementsOn(fresh.Effective, scope, conversations, host)
+			if !slices.Equal(got, []string{badge.String() + "=hidden"}) {
+				t.Fatalf("%s fresh install placements = %v, want just the hidden badge", scope, got)
+			}
+		}
+	}
+
 	// 2. Upgraded Hub with an existing accepted layout omits the new badge until explicitly adopted.
 	owner := assistantwire.UIPlacementOwnerRef{Kind: assistantwire.UIPlacementOwnerKindHubPublic, HubScope: hub, ManagerID: "carrier"}
 	accepted := assistantwire.UIPlacementLayout{

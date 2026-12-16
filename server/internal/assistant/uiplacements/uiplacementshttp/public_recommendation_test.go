@@ -147,8 +147,12 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 			if !slices.Contains(webRegions, bucket.RegionID) && !slices.Contains(webItems, entry.ID) {
 				continue
 			}
-			if entry.Binding == nil || !slices.Equal(entry.Binding.Hosts, []string{"web"}) {
-				t.Errorf("%s binding = %+v, want Web only", entry.ID, entry.Binding)
+			want := []string{"web"}
+			if entry.ID == "core/navigation.conversation-row-direction-badge" {
+				want = append(want, "android", "harmony")
+			}
+			if entry.Binding == nil || !slices.Equal(entry.Binding.Hosts, want) {
+				t.Errorf("%s binding = %+v, want hosts %v", entry.ID, entry.Binding, want)
 			}
 		}
 	}
