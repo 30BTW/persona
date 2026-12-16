@@ -76,7 +76,7 @@ export function commandFromToolInput(input: JsonValue | undefined): string {
 }
 
 /** True when a tool result is an approval denial rather than an ordinary command failure. */
-export function resultIsApprovalDenied(result: TranscriptItem | undefined): boolean {
+export function resultIsApprovalDenied(result: TranscriptItem | null | undefined): boolean {
   if (!result) return false;
   const outcomeObj = asJsonObject(result.outcome);
   if (readStringField(outcomeObj, 'status').toLowerCase() === 'denied') return true;
@@ -90,7 +90,8 @@ export function resultIsApprovalDenied(result: TranscriptItem | undefined): bool
 }
 
 function parsePendingPermissionCard(decision: ApprovalDecisionLike): ParsedPermissionCard | undefined {
-  if (decision.kind !== 'permission') return undefined;
+  const outerKind = (decision.kind || '').trim().toLowerCase();
+  if (outerKind !== 'permission') return undefined;
   const status = (decision.status || 'open').trim().toLowerCase();
   if (status !== 'open' && status !== 'pending') return undefined;
 
@@ -103,7 +104,12 @@ function parsePendingPermissionCard(decision: ApprovalDecisionLike): ParsedPermi
     }
   }
   const inner = asJsonObject(root?.['interaction']) ?? root;
+  const innerKind = (readStringField(inner, 'kind') || readStringField(root, 'kind')).trim().toLowerCase();
+  if (innerKind && innerKind !== 'permission') return undefined;
+  const toolName = readStringField(inner, 'tool_name') || readStringField(root, 'tool_name');
+  if (toolName === 'AskUserQuestion') return undefined;
   if (inner?.['display_only'] === true || root?.['display_only'] === true) return undefined;
+  if (readStringField(inner, 'mirror_of') || readStringField(root, 'mirror_of')) return undefined;
 
   const machineId = (decision.machine || readStringField(inner, 'machine_id') || readStringField(root, 'machine_id')).trim();
   const sessionId = (decision.session || readStringField(inner, 'session_id') || readStringField(root, 'session_id')).trim();
@@ -194,7 +200,7 @@ export function awaitingApprovalStepIds(
       key: toolStep.id,
       toolUseId,
       command,
-      hasResult: toolStep.result !== undefined,
+      hasResult: Boolean(toolStep.result) || (Array.isArray(toolStep.results) && toolStep.results.length > 0),
       position: position++,
       useTsMs: parseTimestampMs(useTs)
     });

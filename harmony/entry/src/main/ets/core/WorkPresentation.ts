@@ -58,6 +58,7 @@ export function workToolStatus(step: ToolInspectionStep, live: boolean, awaiting
     if (awaitingApproval) return 'work_awaiting_approval';
     return live || step.use.live_tool === true ? 'working' : 'work_no_result';
   }
+  if (resultIsApprovalDenied(step.result)) return 'work_denied';
   switch (firstText(record(step.result.outcome), ['status'])) {
     case 'ok': return 'done';
     case 'failed': return 'failed';
@@ -67,9 +68,7 @@ export function workToolStatus(step: ToolInspectionStep, live: boolean, awaiting
     case 'interrupted': return 'work_interrupted';
     case 'no_match': return 'work_no_match';
     case 'background': return 'work_background';
-    default:
-      if (resultIsApprovalDenied(step.result)) return 'work_denied';
-      return step.failed ? 'failed' : 'done';
+    default: return step.failed ? 'failed' : 'done';
   }
 }
 

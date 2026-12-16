@@ -222,3 +222,164 @@ test('Point A & i18n: decision_scope_commands warns about later change/delete co
   assert.match(buiSrc, /work_awaiting_approval/);
   assert.match(buiSrc, /work_no_result/);
 });
+
+test('N13 regressions: projectToolTurn null result, non-permission/mirror cards, and denial receipt with failed outcome', async () => {
+  const domain = await import('../entry/src/main/ets/core/Domain.ts');
+  const approvalWait = await import('../entry/src/main/ets/core/ApprovalWait.ts');
+
+  // 1. Real projectToolTurn unfinished steps carry result: null and results: [].
+  const turn = domain.projectToolTurn('turn-1', [
+    {
+      id: 'u-perm',
+      seq: 1,
+      role: 'assistant',
+      kind: 'tool_use',
+      tool_use_id: 'tu-perm',
+      tool_name: 'Bash',
+      tool_input: { command: 'rm -rf build' },
+      ts: '2026-12-16T02:00:00Z'
+    },
+    {
+      id: 'u-ask',
+      seq: 2,
+      role: 'assistant',
+      kind: 'tool_use',
+      tool_use_id: 'tu-ask',
+      tool_name: 'AskUserQuestion',
+      tool_input: { question: 'Proceed?' },
+      ts: '2026-12-16T02:00:01Z'
+    },
+    {
+      id: 'u-cmd-sibling',
+      seq: 3,
+      role: 'assistant',
+      kind: 'tool_use',
+      tool_use_id: 'tu-sibling',
+      tool_name: 'Bash',
+      tool_input: { command: 'rm -rf build' },
+      ts: '2026-12-16T02:00:02Z'
+    }
+  ], false);
+
+  const toolSteps = turn.inspectionSteps.filter((s) => s.kind === 'tool');
+  assert.equal(toolSteps.length, 3);
+  assert.equal(toolSteps[0].result, null);
+
+  const decisions = [
+    // Authoritative permission card for tu-perm.
+    {
+      id: 'd-perm',
+      kind: 'permission',
+      status: 'open',
+      machine: 'm1',
+      session: 's1',
+      raw: JSON.stringify({
+        interaction: {
+          kind: 'permission',
+          machine_id: 'm1',
+          session_id: 's1',
+          tool_use_id: 'tu-perm',
+          tool_input: { command: 'rm -rf build' },
+          created_at: '2026-12-16T02:00:00Z'
+        }
+      })
+    },
+    // Non-permission question card (and nested question mismatch) sharing tu-ask must be excluded.
+    {
+      id: 'd-ask',
+      kind: 'question',
+      status: 'open',
+      machine: 'm1',
+      session: 's1',
+      raw: JSON.stringify({
+        interaction: {
+          kind: 'question',
+          machine_id: 'm1',
+          session_id: 's1',
+          tool_use_id: 'tu-ask',
+          tool_name: 'AskUserQuestion'
+        }
+      })
+    },
+    {
+      id: 'd-ask-nested',
+      kind: 'permission',
+      status: 'open',
+      machine: 'm1',
+      session: 's1',
+      raw: JSON.stringify({
+        interaction: {
+          kind: 'question',
+          machine_id: 'm1',
+          session_id: 's1',
+          tool_use_id: 'tu-ask',
+          tool_name: 'AskUserQuestion'
+        }
+      })
+    },
+    // Hub approval mirror (mirror_of) with command-only fields must not claim u-cmd-sibling.
+    {
+      id: 'd-mirror-top',
+      kind: 'permission',
+      status: 'open',
+      machine: 'm1',
+      session: 's1',
+      raw: JSON.stringify({
+        kind: 'permission',
+        mirror_of: 'd-perm',
+        machine_id: 'm1',
+        session_id: 's1',
+        tool_input: { command: 'rm -rf build' },
+        created_at: '2026-12-16T02:00:03Z'
+      })
+    },
+    {
+      id: 'd-mirror-nested',
+      kind: 'permission',
+      status: 'open',
+      machine: 'm1',
+      session: 's1',
+      raw: JSON.stringify({
+        interaction: {
+          kind: 'permission',
+          mirror_of: 'd-perm',
+          machine_id: 'm1',
+          session_id: 's1',
+          tool_input: { command: 'rm -rf build' },
+          created_at: '2026-12-16T02:00:04Z'
+        }
+      })
+    }
+  ];
+
+  const awaiting = approvalWait.awaitingApprovalStepIds(decisions, turn.inspectionSteps, 'm1', 's1');
+  assert.deepEqual(awaiting, [toolSteps[0].id]);
+
+  // 2. Denial receipt with outcome.status === 'failed' still reports work_denied (not ordinary failed).
+  const deniedWithFailedOutcome = {
+    ...toolSteps[0],
+    failed: true,
+    result: {
+      id: 'r-denied-failed',
+      kind: 'tool_result',
+      is_error: true,
+      outcome: { status: 'failed' },
+      text: 'The owner rejected this tool call from the Persona app.'
+    }
+  };
+  assert.equal(workPresentation.workToolStatus(deniedWithFailedOutcome, false, false), 'work_denied');
+
+  // Non-error ok result quoting the denial text remains done.
+  const okQuotingDenial = {
+    ...toolSteps[0],
+    failed: false,
+    result: {
+      id: 'r-ok-quote',
+      kind: 'tool_result',
+      is_error: false,
+      outcome: { status: 'ok' },
+      text: 'The owner rejected this tool call from the Persona app.'
+    }
+  };
+  assert.equal(workPresentation.workToolStatus(okQuotingDenial, false, false), 'done');
+});
