@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -215,18 +214,6 @@ func TestAnExtensionsTokenOnlyOnItsManagersThings(t *testing.T) {
 	// An app's device is as before: A's machine goes to A.
 	if code, out := do(h.cfg.Token, http.MethodGet, "/api/v1/machines/ma/herdr", ""); code != http.StatusOK || out["who"] != "a" {
 		t.Fatalf("the app on A's machine: %d %v", code, out)
-	}
-}
-
-// routeValues reads the values the API mux will set, before it serves the request.
-func TestRouteValues(t *testing.T) {
-	r := httptest.NewRequest(http.MethodPut, "/api/v1/todos/t1/spaces/m%20a/dir/sub", nil)
-	route, v := routeValues("PUT /api/v1/todos/{id}/spaces/{mid}/{space...}", r)
-	if route != "/api/v1/todos/{id}/spaces/{mid}/{space...}" || v["id"] != "t1" || v["mid"] != "m a" || v["space"] != "dir/sub" {
-		t.Fatalf("%q %v", route, v)
-	}
-	if _, v := routeValues("GET /api/v1/machines/{mid}/herdr", httptest.NewRequest(http.MethodGet, "/api/v1/machines/ma/herdr", nil)); v["mid"] != "ma" {
-		t.Fatalf("%v", v)
 	}
 }
 

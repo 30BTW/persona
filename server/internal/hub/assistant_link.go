@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
+	"github.com/nwverse/persona/server/internal/hub/routeowner"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -159,6 +160,8 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 			by = h.byRequest
 		case strings.Contains(pattern, "/machines/{mid}/"):
 			by = h.byMachine
+		case routeowner.NamesExecutionMachine(pattern):
+			by = h.byExecutionMachine
 		case strings.Contains(pattern, "/sessions/{mid}/{sid}/") || strings.Contains(pattern, "/assistant/conversations/{mid}/{sid}/"):
 			by = h.bySession
 		case strings.Contains(pattern, "/assistant/conversations/{id}"):

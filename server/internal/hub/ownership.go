@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/routeowner"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -381,6 +382,21 @@ func (h *Hub) byMachine(r *http.Request) (string, error) {
 	return h.extensionsOwn(r, h.machineOwner(mid))
 }
 
+// byExecutionMachine: the manager of the computer an execution check names in its query or body
+// (routeowner.ExecutionMachine), as byMachine goes by {mid} (#33685). A request that names a manager or carries an
+// extension's token, names no computer, or one the hub has no record of goes by the request.
+func (h *Hub) byExecutionMachine(r *http.Request) (string, error) {
+	if named, err := impliedManager(r); err != nil || named != "" {
+		return h.requestManager(r)
+	}
+	if mid := routeowner.ExecutionMachine(r); mid != "" {
+		if owner, known := h.entryOwnerKnown(mid); known && owner != unknownMachineOwner {
+			return owner, nil
+		}
+	}
+	return h.requestManager(r)
+}
+
 // bySession: the request's session ({mid}/{sid}); an extension's token, only its own manager's.
 func (h *Hub) bySession(r *http.Request) (string, error) {
 	return h.extensionsOwn(r, h.sessionOwner(r.PathValue("mid"), r.PathValue("sid")))
@@ -414,7 +430,7 @@ func (h *Hub) extensionReach(r *http.Request, p principal) error {
 		return nil
 	}
 	_, pattern := h.apiMux.Handler(r)
-	route, values := routeValues(pattern, r)
+	route, values := routeowner.PathValues(pattern, r)
 	mid := values["mid"]
 	if mid == "" && strings.HasPrefix(route, "/api/v1/machines/{id}") {
 		mid = values["id"]
@@ -442,38 +458,6 @@ func extensionManager(r *http.Request) string {
 		return p.Manager
 	}
 	return ""
-}
-
-// routeValues are the path of a ServeMux pattern (its method left out) and the path values the mux sets for r on
-// it, read before the mux serves r. Literal segments are taken as they are, {name} is one segment unescaped,
-// {name...} the rest.
-func routeValues(pattern string, r *http.Request) (string, map[string]string) {
-	if i := strings.IndexByte(pattern, ' '); i >= 0 {
-		pattern = pattern[i+1:]
-	}
-	values := map[string]string{}
-	if !strings.HasPrefix(pattern, "/") {
-		return pattern, values
-	}
-	pats := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
-	segs := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
-	for i, p := range pats {
-		name, ok := strings.CutPrefix(p, "{")
-		if !ok || !strings.HasSuffix(name, "}") || i >= len(segs) {
-			continue
-		}
-		name = strings.TrimSuffix(name, "}")
-		if rest, wild := strings.CutSuffix(name, "..."); wild {
-			if v, err := url.PathUnescape(strings.Join(segs[i:], "/")); err == nil {
-				values[rest] = v
-			}
-			break
-		}
-		if v, err := url.PathUnescape(segs[i]); err == nil && name != "$" {
-			values[name] = v
-		}
-	}
-	return pattern, values
 }
 
 // byConversation: the manager whose conversation {id} is; one no snapshot lists goes by the request.
