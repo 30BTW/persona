@@ -1354,28 +1354,26 @@ flags and methods are documented in its domain's protocol doc: `docs/protocol/pr
 
 ### The node's method table
 
-The node has a table of the same shape, its own because the node may not import the manager's packages
-(`server/internal/node/node_methods.go`).
+For maintainers adding a node RPC, choose the binding by the method's authority. Each connection builds one
+`node.Methods` table before serving. Both the standalone and resident commands supply the local probe bindings
+in `server/internal/nodecmd/machine_probe.go`. The probe methods share one provider and its cache for that connection.
 
-- **Registering**: a method that is not bound to a session registers from an `init()` in its domain's own file,
-  `func init() { nodeRPC(proto.MethodMachinePorts, (*Node).machinePorts) }`. `nodeRPC` decodes each call's params into
-  the handler's own type once: fields the type does not have are ignored, empty params leave it zero, and params that
-  do not decode are answered `bad <method> params`. A handler that takes `json.RawMessage` is handed the params
-  themselves, because `secret.run` and `model.run` clear them after reading.
-- **Where it is consulted**: in `Node.handleMethod`, after the delivery aliases and before the shared parameter
-  struct, where `sessions.history` was first handed to its domain's handler (`server/internal/node/sessions_history.go`).
-- **Validated on entry**: each `nodeRPC` call is checked where it is made, and an invalid one panics when the node
-  starts, at the `init()` that made it. The table refuses an empty name, a nil handler, a name registered twice, a
-  name under a prefix `handleMethod` hands to a dispatcher of its own (`assistant.segment.`, `git.backend.`,
-  `node.update.`, `task.workspace.`, `plugin.node.`), a delivery alias (`session.source_send`,
-  `session.owner_interrupt`, `codex.owner_answer`) and a session-bound name. No flag closes the table after start-up:
-  nothing registers later, and a call only reads it.
-- **What stays in the switch**: methods bound to a session (`session.*`, `terminal.*`, `assistant.send`,
-  `assistant.answer_again`, `assistant.permissions.reset`, `codex.answer`). The shared decode, alias resolution, the
-  Codex thread mapping and the identity-conflict refusal run before them, and a table entry would skip all of them.
-- **No new label**: `handleMethod` takes no new label for a method the table may hold (the `node_handle_method` row
-  under "Frozen central lists"). The labels it has stay, and move into the table only while no open PR edits their
-  lines.
+- Use `node.Bind(methods, proto.MethodMachinePorts, local.Ports)` for an ordinary method. The handler takes a
+  context and its own request type and returns its own reply and an error. Existing domains on `Node` use the
+  `nodeRPC` adapter to bind a receiver to the same table. An empty request leaves the parameter at its zero value.
+  Extra fields are ignored and invalid input returns `bad <method> params`. Methods with their own wire rules can
+  take `json.RawMessage`. They receive the original buffer so `secret.run` and `model.run` can clear it in place.
+- Use `BindSession` for a protected operation such as `session.side_promote`. Only the session path in
+  `Node.handleMethod` supplies its `Admission`, after route epoch fencing, alias and thread resolution, identity
+  checks and route selection. Use `Admission.SessionID()` for the resolved target. Ordinary dispatch cannot call
+  this handler. Session methods with specialized handling remain in the switch until migrated.
+- The name lists in `server/internal/node/node_methods.go` also drive the registration guard and switch freeze.
+  `session.*`, `terminal.*`, `assistant.send`, `assistant.answer_again`, `assistant.permissions.reset` and
+  `codex.answer` are protected. Neither table accepts a delivery alias or a dedicated dispatcher's namespace.
+  Missing handlers, empty names, duplicate names and wrong binding kinds fail at assembly.
+- A2A sends carry their original parameters into the send path. A wake builds an automatic resume from the
+  allowed fields only. Both continue after the same route fence. The outer reload slot stays occupied until
+  `rpc.AfterReply` runs after the write, or until the handler returns for a direct call.
 
 ### Prompts
 

@@ -32,7 +32,6 @@ import (
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/localpath"
-	machineprobe "github.com/nwverse/persona/server/internal/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
@@ -73,8 +72,9 @@ type Node struct {
 	usageDirs usageDirsOn
 
 	// Only the manager's initial node.info can negotiate source delivery on this connection.
-	managerInfoOnce           sync.Once
+	sourceInfoOnce            sync.Once
 	sourceSend                atomic.Bool
+	managerInfoOnce           sync.Once
 	managerToolVisibility     atomic.Bool
 	managerNetTunnel          atomic.Bool
 	managerRouteLeases        atomic.Bool
@@ -642,13 +642,37 @@ type Node struct {
 	inputs *screenInputs
 	// phones: Phone Screen (#9314, phonescreen.go): on a Mac, the one live screen whose phone shows a window on a virtual
 	// display, through Persona Input. nil elsewhere: screen.phone answers unavailable.
-	phones *phoneScreens
-	// The local provider shares its on-demand toolchain cache across RPCs.
-	probeOnce sync.Once
-	probe     *machineprobe.Local
+	phones      *phoneScreens
+	methodsOnce sync.Once
+	rpcMethods  Methods
 }
 
-func New(version string) (*Node, error) {
+// nodeRPC adapts domains that still live on Node. Each connection binds its
+// own receiver, using the same table and name checks as the command's bindings.
+var nodeBindings = map[methodName]func(*Node, *Methods){}
+
+func nodeRPC[P, R any](name methodName, fn func(*Node, context.Context, P) (R, error)) {
+	name.mustAllow(false, fn != nil)
+	register(&nodeBindings, name, func(n *Node, methods *Methods) {
+		Bind(methods, string(name), func(ctx context.Context, p P) (R, error) { return fn(n, ctx, p) })
+	})
+}
+
+func (n *Node) methods() *Methods {
+	n.methodsOnce.Do(func() {
+		for _, bind := range nodeBindings {
+			bind(n, &n.rpcMethods)
+		}
+		BindSession(&n.rpcMethods, "session.side_promote", func(ctx context.Context, a Admission, _ struct{}) (map[string]string, error) {
+			return n.promoteSide(ctx, a.SessionID(), false)
+		})
+	})
+	return &n.rpcMethods
+}
+
+// New assembles a fresh method table for each connection, using the same paths
+// and logger as the local services.
+func New(version string, bindings ...func(*Methods, string, string, *log.Logger)) (*Node, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -703,6 +727,9 @@ func New(version string) (*Node, error) {
 		codices:  newCodexRegistry(),
 		runtimes: newRuntimeRegistry(),
 		screens:  newScreenLogins(),
+	}
+	for _, bind := range bindings {
+		bind(n.methods(), home, dir, n.logger)
 	}
 	n.sessionScope = scope
 	n.codices.index.logf = n.logf
@@ -1243,7 +1270,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	if method == "session.send" || method == "codex.answer" {
 		ctx = promptLanguageContext(ctx, params)
 	}
-	if r, err, ok := nodeMethods.answer(n, ctx, methodName(method), params); ok { // registered from its domain's file (node_methods.go)
+	if r, err, ok := n.methods().Dispatch(ctx, method, params); ok {
 		return r, err
 	}
 	switch method {
@@ -1281,7 +1308,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	if method == proto.ClaudeTakeoverPrepare || method == proto.ClaudeTakeoverCommit {
 		return n.claudeTakeoverCall(ctx, method, params)
 	}
-	var p struct {
+	type callParams struct {
 		Path                    string                         `json:"path"`
 		SessionID               string                         `json:"session_id"`
 		CreationID              string                         `json:"creation_id"`
@@ -1444,6 +1471,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		ParentMachineID string `json:"parent_machine_id"`
 		SubagentOrigin  string `json:"subagent_origin"`
 	}
+	var p callParams
 	// Ordinary conversations ignore legacy runtime selections and always use the CLI. External selections keep the
 	// raw value only to refuse unsupported requests before normalization or process start.
 	if len(params) > 0 {
@@ -1454,34 +1482,34 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	if webBundleSessionReserved(p.SessionID, p.ResumeSessionID, p.NewSessionID) {
 		return nil, errWebBundleReviewSession
 	}
-	if !routeEpochChecked(ctx) {
-		fenceSID := p.SessionID
-		if fenceSID == "" && devicewire.IsSessionStart(method) {
-			fenceSID = p.ResumeSessionID
-		}
-		if fenceSID != "" {
-			fenceSID = n.resolveSessionAlias(method, fenceSID)
-		}
-		if err := n.checkRouteEpochForCall(fenceSID, params); err != nil {
-			return nil, err
-		}
-		ctx = withRouteEpochChecked(ctx)
+	fenceSID := p.SessionID
+	if fenceSID == "" && devicewire.IsSessionStart(method) {
+		fenceSID = p.ResumeSessionID
 	}
-	if method == "session.a2a.send" {
+	if fenceSID != "" {
+		fenceSID = n.resolveSessionAlias(method, fenceSID)
+	}
+	if err := n.checkRouteEpochForCall(fenceSID, params); err != nil {
+		return nil, err
+	}
+	switch method {
+	case "session.a2a.send":
 		// This path is called by the manager's delivery queue. The separate
 		// method prevents older nodes from ignoring the idle-only guard.
-		id := n.resolveSessionAlias("session.send", p.SessionID)
 		a2aOpt := a2aPriorityOpts{Priority: p.A2APriority, Interrupt: p.A2AInterrupt}
-		if err := n.a2aSessionReadyFor(ctx, id, p.A2AWakeOnSend, true, a2aOpt); err != nil {
+		if err := n.a2aSessionReadyFor(ctx, fenceSID, p.A2AWakeOnSend, true, a2aOpt); err != nil {
 			return nil, err
 		}
-		sctx := context.WithValue(ctx, a2aIdleKey{}, p.A2AWakeOnSend)
+		ctx = context.WithValue(ctx, a2aIdleKey{}, p.A2AWakeOnSend)
 		if a2aOpt.urgent() || a2aOpt.Interrupt {
-			sctx = withA2APriority(sctx, a2aOpt)
+			ctx = withA2APriority(ctx, a2aOpt)
 		}
-		return n.handleMethod(sctx, "session.send", params)
-	}
-	if method == "session.a2a.wake" {
+		if err := n.segmentSendRefusal(ctx, params); err != nil {
+			return nil, err
+		}
+		ctx = promptLanguageContext(ctx, params)
+		method = "session.send"
+	case "session.a2a.wake":
 		id := n.resolveAlias(p.SessionID)
 		cause := n.stopCause(id)
 		if cause != proto.StopIdle && cause != proto.StopRestart {
@@ -1490,14 +1518,20 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if route, hasRoute := parseRouteParam(params); hasRoute {
 			ctx = withSessionRoute(ctx, route)
 		}
-		params, err := json.Marshal(map[string]any{"resume_automatic": true, "resume_session_id": id,
-			"prompt": p.Text, "client_msg_id": p.ClientMsgID, "message_source": p.MessageSource, "supervision_instructions": p.SupervisionInstructions,
-			"model_source": p.ModelSource, "origin": p.Origin, "origin_known": p.OriginKnown, "inbox_permission_mode": p.InboxPermissionMode, "default_permission_mode": p.DefaultPermissionMode, "is_main": p.IsMain, "main_compact_window": p.MainCompact,
-			"claude_interactive": p.Interactive, "style_instructions": p.StyleInstructions})
-		if err != nil {
-			return nil, err
+		if webBundleSessionReserved(id) {
+			return nil, errWebBundleReviewSession
 		}
-		return n.handleMethod(ctx, "session.start", params)
+		// A wake resumes the existing session. Never let start-only options
+		// such as a new launcher or permission mode ride along from the wire.
+		p = callParams{
+			ResumeAutomatic: true, ResumeSessionID: id, Prompt: p.Text,
+			ClientMsgID: p.ClientMsgID, MessageSource: p.MessageSource,
+			SupervisionInstructions: p.SupervisionInstructions, StyleInstructions: p.StyleInstructions,
+			ModelSource: p.ModelSource, Origin: p.Origin, OriginKnown: p.OriginKnown,
+			InboxPermissionMode: p.InboxPermissionMode, DefaultPermissionMode: p.DefaultPermissionMode,
+			IsMain: p.IsMain, MainCompact: p.MainCompact, Interactive: p.Interactive,
+		}
+		method, params = "session.start", nil
 	}
 	// Before anything else reads the id (a backend session's pin, an alias, a Codex thread, a runtime's session): an
 	// extension's resume of a conversation the hub does not list goes on only for one this computer has outside the
@@ -1561,25 +1595,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 	}
 	if strings.HasPrefix(method, "session.") {
-		rewrite := map[string]string{}
-		if id := n.resolveSessionAlias(method, p.SessionID); p.SessionID != "" && id != p.SessionID { // a fallback row the pane named (pifamily.go, agyaliases.go)
-			p.SessionID = id
-			rewrite["session_id"] = id
+		if id := n.resolveSessionAlias(method, p.SessionID); p.SessionID != "" && id != p.SessionID {
+			p.SessionID, params = id, withSessionID(params, id)
 		}
 		if id := n.resolveAlias(p.ResumeSessionID); p.ResumeSessionID != "" && id != p.ResumeSessionID {
-			p.ResumeSessionID = id
-			rewrite["resume_session_id"] = id
-		}
-		if len(rewrite) > 0 {
-			var m map[string]any
-			if json.Unmarshal(params, &m) == nil {
-				for k, v := range rewrite {
-					m[k] = v
-				}
-				if raw, err := json.Marshal(m); err == nil {
-					params = raw
-				}
-			}
+			p.ResumeSessionID, params = id, withParam(params, "resume_session_id", id)
 		}
 	}
 	if sessionSend || method == "session.start" && p.ResumeSessionID != "" {
@@ -1811,8 +1831,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	if method == "session.ultracode" {
 		return ok(n.setUltracode(ctx, p.SessionID, p.Ultracode, p.DismissLost))
 	}
-	if method == "session.side_promote" {
-		return n.promoteSide(ctx, p.SessionID, false)
+	admission := Admission{method: methodName(method), sessionID: p.SessionID}
+	if h := n.methods().sessions[admission.method]; h != nil {
+		return h(ctx, admission, params)
 	}
 	if method == "session.fork" && p.Side { // a side chat (fork_side.go): before a runtime is asked to fork
 		if _, _, held := n.agyOpenCall(method, p.SessionID); held { // its native fork would load it in the companion's agy
@@ -1914,9 +1935,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "node.info":
 		var q nodeproto.NodeInfoQuery
 		if json.Unmarshal(params, &q) == nil {
+			// An empty first query still closes source negotiation. Other
+			// capabilities use the first non-empty feature announcement.
+			n.sourceInfoOnce.Do(func() {
+				n.sourceSend.Store(slices.Contains(q.ManagerFeatures, nodeproto.SourcePermissions))
+			})
 			if len(q.ManagerFeatures) > 0 {
 				n.managerInfoOnce.Do(func() {
-					n.sourceSend.Store(slices.Contains(q.ManagerFeatures, nodeproto.SourcePermissions))
 					n.managerToolVisibility.Store(slices.Contains(q.ManagerFeatures, nodeproto.ToolVisibility))
 					n.managerNetTunnel.Store(slices.Contains(q.ManagerFeatures, nodeproto.NetTunnel))
 					n.managerRouteLeases.Store(slices.Contains(q.ManagerFeatures, nodeproto.SessionRouteLeases))
