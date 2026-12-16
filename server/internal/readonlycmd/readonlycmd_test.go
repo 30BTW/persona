@@ -1455,3 +1455,51 @@ func TestReadonlyCmdGitRangeDiffFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyCmdSortDuDateFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`sort --debug -n src/main.go`,
+		`du -l -sh .`,
+		`du --count-links --time src`,
+		`du --time=atime --time-style=iso src`,
+		`du --time=mtime .`,
+		`du --time=birth src`,
+		`date -v-1d +%Y-%m-%d`,
+		`date -v -1s +%Y-%m-%d`,
+		`date -v-1s +%Y-%m-%d`,
+		`date -v 1d +%Y-%m-%d`,
+		`date -j -u +%s`,
+		`date -ju +%s`,
+		`date -jv-1d +%s`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`sort --debug=1 src/main.go`,
+		`sort --debug -o out.txt src/main.go`,
+		`sort --debug .env`,
+		`du --count-links=1 src`,
+		`du --time=bogus src`,
+		`du --time= src`,
+		`du -l ../.env`,
+		`date -v`,
+		`date -v '' +%s`,
+		`date -s 2026-01-01`,
+		`date -js 2026-01-01`,
+		`date -v-1d 202612170000`,
+		`date -d yesterday +%s`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}

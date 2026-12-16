@@ -1282,6 +1282,7 @@ func TestCheckCommandSedRangeDiffRgBoolFalsePositives(t *testing.T) {
 		"rg --no-ignore-exclude -- --pre=sh README.md",
 		"rg --type-list -- --pre=sh",
 		"rg --unicode -- --pre=sh README.md",
+		"sort --debug -n README.md",
 	} {
 		t.Run("allow/"+cmd, func(t *testing.T) {
 			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
@@ -1318,6 +1319,8 @@ func TestCheckCommandSedRangeDiffRgBoolFalsePositives(t *testing.T) {
 		"git range-diff --textconv A...B",
 		"rg --no-follow --pre=sh needle README.md",
 		"rg --no-column --pre-glob=*.txt needle README.md",
+		"sort --debug=1 README.md",
+		"sort --debug -o " + f.repo + "/out.txt README.md",
 	} {
 		t.Run("refuse/"+cmd, func(t *testing.T) {
 			if got := b.CheckCommand(f.assistant, cmd); got.Action() != Deny {

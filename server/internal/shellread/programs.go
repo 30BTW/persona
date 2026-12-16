@@ -436,6 +436,29 @@ func dateReads(args []string) bool {
 			if args[i] != "date" && args[i] != "seconds" && args[i] != "ns" {
 				return false
 			}
+		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1:
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'u', 'R', 'j':
+				case 'v':
+					var val string
+					if j+1 < len(a) {
+						val = a[j+1:]
+					} else {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+						val = args[i]
+					}
+					if val == "" {
+						return false
+					}
+					j = len(a)
+				default:
+					return false
+				}
+			}
 		default:
 			return false
 		}

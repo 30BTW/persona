@@ -595,6 +595,13 @@ func TestDateLongFlagFalsePositives(t *testing.T) {
 		`date --date=yesterday +%Y-%m-%d`,
 		`date --date "2026-12-11" -u +%s`,
 		`date --date "-1 hour" +%s`,
+		`date -v-1d +%Y-%m-%d`,
+		`date -v -1s +%Y-%m-%d`,
+		`date -v-1s +%Y-%m-%d`,
+		`date -v 1d +%Y-%m-%d`,
+		`date -j -u +%s`,
+		`date -ju +%s`,
+		`date -jv-1d +%s`,
 	} {
 		if !Command(cmd) {
 			t.Errorf("Command(%q) = false, want true", cmd)
@@ -604,6 +611,11 @@ func TestDateLongFlagFalsePositives(t *testing.T) {
 		`date --date= +%s`,
 		`date --date`,
 		`date --set=2026-01-01`,
+		`date -v`,
+		`date -v '' +%s`,
+		`date -s 2026-01-01`,
+		`date -js 2026-01-01`,
+		`date -v-1d 202612170000`,
 	} {
 		if Command(cmd) {
 			t.Errorf("Command(%q) = true, want false", cmd)

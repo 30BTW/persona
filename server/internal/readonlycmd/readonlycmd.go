@@ -1336,7 +1336,7 @@ func (policy scope) safeReadonlySort(args []string, cwd string) bool {
 		"--general-numeric-sort": false, "--ignore-nonprinting": false, "--month-sort": false,
 		"--human-numeric-sort": false, "--numeric-sort": false, "--random-sort": false,
 		"--reverse": false, "--version-sort": false, "--check": false, "--merge": false,
-		"--stable": false, "--unique": false, "--zero-terminated": false,
+		"--stable": false, "--unique": false, "--zero-terminated": false, "--debug": false,
 		"--key": true, "--field-separator": true, "--buffer-size": true,
 		"--batch-size": true, "--parallel": true, "--sort": true,
 	}, map[string]bool{"--check": true}, -1)
@@ -1730,6 +1730,29 @@ func safeReadonlyDate(args []string) bool {
 			default:
 				return false
 			}
+		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1:
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'u', 'R', 'j':
+				case 'v':
+					var val string
+					if j+1 < len(a) {
+						val = a[j+1:]
+					} else {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+						val = args[i]
+					}
+					if val == "" || strings.ContainsRune(val, '\x00') {
+						return false
+					}
+					j = len(a)
+				default:
+					return false
+				}
+			}
 		default:
 			return false
 		}
@@ -2086,9 +2109,17 @@ func (policy scope) safeReadonlyDu(args []string, cwd string) bool {
 			flag, val, inline := strings.Cut(a, "=")
 			switch flag {
 			case "--summarize", "--human-readable", "--total", "--all", "--bytes", "--one-file-system",
-				"--apparent-size", "--si", "--inodes", "--separate-dirs", "--null":
+				"--apparent-size", "--si", "--inodes", "--separate-dirs", "--null", "--count-links":
 				if inline {
 					return false
+				}
+			case "--time":
+				if inline {
+					switch val {
+					case "atime", "access", "use", "ctime", "status", "mtime", "birth", "creation":
+					default:
+						return false
+					}
 				}
 			case "--max-depth":
 				if !inline {
@@ -2120,7 +2151,7 @@ func (policy scope) safeReadonlyDu(args []string, cwd string) bool {
 		if !afterEnd && strings.HasPrefix(a, "-") && len(a) > 1 {
 			for j := 1; j < len(a); j++ {
 				switch a[j] {
-				case 's', 'h', 'k', 'm', 'g', 'b', 'a', 'c', 'x', 'P', 'S', '0':
+				case 's', 'h', 'k', 'l', 'm', 'g', 'b', 'a', 'c', 'x', 'P', 'S', '0':
 				case 'd':
 					val := a[j+1:]
 					if val == "" {

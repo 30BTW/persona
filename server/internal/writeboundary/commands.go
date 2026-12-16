@@ -866,7 +866,7 @@ func readOnlyUtility(command string, args []shellWord) bool {
 		_, ok := fileOperandsWithArgs(args, "bCcdfghiMmnRrsuVz", "ktS", []string{
 			"--reverse", "--unique", "--numeric-sort", "--version-sort", "--human-numeric-sort",
 			"--general-numeric-sort", "--ignore-case", "--ignore-leading-blanks", "--ignore-nonprinting", "--dictionary-order",
-			"--month-sort", "--stable", "--zero-terminated", "--check", "--merge",
+			"--month-sort", "--stable", "--zero-terminated", "--check", "--merge", "--debug",
 		}, []string{"--key", "--field-separator", "--parallel", "--buffer-size", "--batch-size", "--sort"})
 		return ok
 	case "uniq":
