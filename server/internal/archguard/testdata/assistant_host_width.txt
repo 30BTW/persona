@@ -58,6 +58,7 @@ durablehistory        9    # embeds platform.Base, platform.Routes
 pageroutine           9    # embeds platform.Base
 secretfill            9    # embeds platform.Base
 task/taskfiles        9    # embeds nothing
+infoaccess            9    # embeds nothing
 kbtools               8    # embeds nothing
 ownerwords/progress   8    # embeds triage.Host
 searchindex           8    # embeds platform.Base, platform.Routes

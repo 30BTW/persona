@@ -731,6 +731,15 @@ var movedClusters = []struct {
 	// name. The root keeps main_auto_compact.go for its side, so the row lists the one top-level name of the set that
 	// left, maincompact's Host adapter; the rest were Service methods, which the check does not read.
 	{"assistant", "assistant/autocompact", []string{"autocompact.go"}, []string{"mainAutoCompactHost"}},
+	// The extension trust's routes (#7891, #13246): the extensions' trust and category grants, the owners the profile
+	// carries, kept between writes, the forget of a removed extension's trust and a conversation's category routes, a
+	// component on the Service's extOwners cache whose Host names what it uses. They left extension_trust.go through
+	// extension_trust_routes.go, which the move's preparation split off, so that name, by its full name, is the row's
+	// prefix: the root keeps extension_trust.go for the read gate and its side of the move (extensionTrustStore and
+	// extensionOwnerCache under their old names, aliases of the component's Store and OwnerCache; the accessor; the
+	// forwarders; the Host adapter). It lists the set's own top-level name that left, extensionTrustView; the rest were
+	// Service methods, which the check does not read.
+	{"assistant", "assistant/infoaccess", []string{"extension_trust_routes.go"}, []string{"extensionTrustView"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

@@ -2864,6 +2864,23 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   waited. The root's compaction tests run it through a whole `Service`; the role gates, the schedule, each thing that
   holds a conversation back, the compaction before a relay, the session lists and the node calls are the component's
   own tests, on a fake `Host`.
+- **The extension trust's routes** are `assistant/infoaccess` (#7891, #13246): the extensions' trust and category
+  grants (`GET`, `PUT` and `PATCH /api/v1/assistant/extension-trust`), which only the user's own full-access client
+  lists or changes; the extensions the user marked as their own, which the profile carries, kept between writes; the
+  forget of a removed extension's trust (`assistant.extension_trust_forget`); and a conversation's information
+  categories (`GET` and `PUT /api/v1/assistant/conversations/{id}/categories`). A preparation commit gave those parts
+  of `extension_trust.go` a file of their own, which moved with the codemod
+  (`server/scripts/assistant_extract/infoaccess.map` has the replay command and the hand edits). Its only state is
+  the owners cache, which stays the `Service`'s `extOwners` field, its type now an alias of the component's
+  `OwnerCache`, so the root makes the component at each call over that field and the `Service` gains no field. The
+  root keeps the read gate in `extension_trust.go` (what the extension reading a request or an RPC is shown, which the
+  rest of the root reads) and its side of the move at the end of that file, so the root gains no source file: the
+  store's and the cache's old names, the forwarders `service.go`, `bus.go` and `profile.go` call, and the `Host`
+  adapter. Its `Host` embeds nothing: it names the `platform.Base` methods it uses (`Store`, `Logf`, `Publish`), the
+  route, a conversation's space, a track's own categories, the categories' rule, the read gate (`ExtensionHides`) and
+  the spaces' writer rule; no root type is in it. The root's trust tests run it through a whole `Service`; who may
+  list or change trust, the refusals, the stale revision's conflict, the owners kept and emptied, the forget and a
+  conversation's categories behind the gate are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
