@@ -562,11 +562,31 @@ func TestLoopFileOptions(t *testing.T) {
 }
 
 func TestRgPassthruBeforeEndOfOptions(t *testing.T) {
-	if !Command(`rg --passthru -- --pre foo .`) {
-		t.Fatal("rg --passthru -- --pre foo . should be allowed as read-only")
+	for _, cmd := range []string{
+		`rg --passthru -- --pre foo .`,
+		`rg --no-follow -- --pre foo .`,
+		`rg --no-column -e --pre foo .`,
+		`rg --no-crlf -- --pre foo .`,
+		`rg --stop-on-nonmatch -- --pre foo .`,
+		`rg --no-stats -- --pre foo .`,
+		`rg --no-ignore-messages -- --pre foo .`,
+		`rg --no-ignore-files -e --pre foo .`,
+		`rg --no-ignore-exclude -- --pre foo .`,
+		`rg --type-list -- --pre`,
+		`rg --unicode -- --pre foo .`,
+	} {
+		if !Command(cmd) {
+			t.Errorf("Command(%q) = false, want true", cmd)
+		}
 	}
-	if Command(`rg --passthru --pre cat foo .`) {
-		t.Fatal("rg --passthru --pre cat foo . must still be refused")
+	for _, cmd := range []string{
+		`rg --passthru --pre cat foo .`,
+		`rg --no-follow --pre cat foo .`,
+		`rg --no-column --hostname-bin evil foo .`,
+	} {
+		if Command(cmd) {
+			t.Errorf("Command(%q) = true, want false", cmd)
+		}
 	}
 }
 

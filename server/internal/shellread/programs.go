@@ -132,8 +132,10 @@ var (
 		"--passthrough": true, "--passthru": true, "--glob-case-insensitive": true, "--include-zero": true,
 		"--byte-offset": true, "--pretty": true, "--max-columns-preview": true,
 		"--no-context-separator": true, "--line-buffered": true, "--block-buffered": true,
-		"--files": true, "--follow": true, "--search-zip": true, "--unrestricted": true,
-		"--no-unicode": true, "--crlf": true, "--mmap": true, "--no-mmap": true,
+		"--files": true, "--follow": true, "--no-follow": true, "--search-zip": true, "--unrestricted": true,
+		"--unicode": true, "--no-unicode": true, "--crlf": true, "--no-crlf": true, "--mmap": true, "--no-mmap": true,
+		"--no-column": true, "--stop-on-nonmatch": true, "--no-stats": true, "--type-list": true,
+		"--no-ignore-messages": true, "--no-ignore-files": true, "--no-ignore-exclude": true,
 	}
 )
 

@@ -1258,3 +1258,71 @@ func TestCheckCommandFileFlagsFalsePositives(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckCommandSedRangeDiffRgBoolFalsePositives(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	for _, cmd := range []string{
+		"sed -z 's/a/b/g' README.md",
+		"sed --null-data '1p' README.md",
+		"sed --posix -n '1,5p' README.md",
+		"sed --sandbox 's/a/b/g' README.md",
+		"sed -zn '1p' README.md",
+		"git range-diff origin/main..old origin/main..new",
+		"git range-diff --dual-color --creation-factor=60 A...B",
+		"git range-diff --left-only --no-dual-color A..B C..D",
+		"rg --no-follow -- --pre=sh README.md",
+		"rg --no-column -e --pre=sh README.md",
+		"rg --no-crlf -- --pre=sh README.md",
+		"rg --stop-on-nonmatch -- --pre=sh README.md",
+		"rg --no-stats -- --pre=sh README.md",
+		"rg --no-ignore-messages -- --pre=sh README.md",
+		"rg --no-ignore-files -e --pre=sh README.md",
+		"rg --no-ignore-exclude -- --pre=sh README.md",
+		"rg --type-list -- --pre=sh",
+		"rg --unicode -- --pre=sh README.md",
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	// In-place sed with -z / --null-data / --posix / --sandbox inside writable root.
+	for _, cmd := range []string{
+		"sed -z -i 's/a/b/g' note.md",
+		"sed --null-data --in-place 's/a/b/g' note.md",
+		"sed --posix -i 's/a/b/g' note.md",
+		"sed --sandbox -i 's/a/b/g' note.md",
+		"sed -zi 's/a/b/g' note.md",
+	} {
+		t.Run("allow-writable/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.assistant, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass inside writable root, got %+v", cmd, got)
+			}
+		})
+	}
+
+	// Guards must remain intact.
+	for _, cmd := range []string{
+		"sed -z -i 's/a/b/g' " + f.repo + "/README.md",
+		"sed --null-data=1 '1p' README.md",
+		"sed --sandbox=1 '1p' README.md",
+		"sed --posix=1 '1p' README.md",
+		"sed --sandbox 's/a/b/e' README.md",
+		"sed -iz 's/a/b/g' note.md",
+		"git range-diff --output=" + f.repo + "/out.diff A...B",
+		"git range-diff --ext-diff A...B",
+		"git range-diff --textconv A...B",
+		"rg --no-follow --pre=sh needle README.md",
+		"rg --no-column --pre-glob=*.txt needle README.md",
+	} {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.assistant, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}

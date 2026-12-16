@@ -1420,3 +1420,38 @@ func TestReadonlyCmdDateDuDfFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyCmdGitRangeDiffFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git range-diff origin/main..old origin/main..new`,
+		`git range-diff --dual-color --creation-factor=60 A...B`,
+		`git range-diff --creation-factor 60 --left-only A..B C..D`,
+		`git range-diff --diff-merges remerge --no-dual-color A...B`,
+		`git range-diff --word-diff-regex '[a-z]+' A...B -- src/`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`git range-diff --output=/tmp/out A...B`,
+		`git range-diff --ext-diff A...B`,
+		`git range-diff --textconv A...B`,
+		`git range-diff -o /tmp/out A...B`,
+		`git range-diff --creation-factor`,
+		`git range-diff --diff-merges`,
+		`git range-diff A..B C..D -- .env`,
+		`git range-diff A..B C..D -- ~/.ssh/id_rsa`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}

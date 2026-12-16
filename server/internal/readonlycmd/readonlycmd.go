@@ -345,7 +345,7 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 		return policy.safeReadonlyGitSubmodule(args[i+1:], curCwd)
 	case "count-objects":
 		return safeReadonlyGitCountObjects(args[i+1:])
-	case "show", "diff", "diff-tree", "diff-index", "diff-files", "log", "status", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "grep", "blame", "describe", "shortlog", "show-ref", "name-rev", "for-each-ref", "cherry":
+	case "show", "diff", "diff-tree", "diff-index", "diff-files", "range-diff", "log", "status", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "grep", "blame", "describe", "shortlog", "show-ref", "name-rev", "for-each-ref", "cherry":
 	default:
 		return false
 	}
@@ -409,6 +409,16 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 							return false
 						}
 						j++
+					}
+				case "range-diff":
+					switch flag {
+					case "--word-diff-regex", "--creation-factor", "--diff-merges":
+						if !hasVal {
+							if j+1 >= len(rest) {
+								return false
+							}
+							j++
+						}
 					}
 				case "log", "shortlog", "show":
 					// On git shortlog, --committer (-c) is a boolean grouping flag (not a pattern filter) and shortlog has no diff output.
@@ -479,7 +489,7 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 					return false
 				}
 				switch sub {
-				case "diff", "diff-tree", "diff-index", "diff-files", "show", "log", "rev-list":
+				case "diff", "diff-tree", "diff-index", "diff-files", "range-diff", "show", "log", "rev-list":
 					bundle := a[1:]
 					for k := 0; k < len(bundle); k++ {
 						ch := bundle[k]

@@ -502,7 +502,8 @@ func (c *shellCheck) sed(args []shellWord, state *shellState) {
 			case arg.text == "--":
 				options = false
 				continue
-			case arg.text == "--quiet" || arg.text == "--silent" || arg.text == "--regexp-extended" || arg.text == "--unbuffered":
+			case arg.text == "--quiet" || arg.text == "--silent" || arg.text == "--regexp-extended" || arg.text == "--unbuffered" ||
+				arg.text == "--null-data" || arg.text == "--posix" || arg.text == "--sandbox":
 				continue
 			case arg.text == "-e" || arg.text == "--expression":
 				i++
@@ -529,7 +530,7 @@ func (c *shellCheck) sed(args []shellWord, state *shellState) {
 				flags := arg.text[1:]
 				for j := 0; j < len(flags); j++ {
 					switch flags[j] {
-					case 'n', 'E', 'r', 'u':
+					case 'n', 'E', 'r', 'u', 'z':
 					case 'i':
 						inPlace = true
 						if j+1 < len(flags) {
