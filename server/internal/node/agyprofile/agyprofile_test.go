@@ -37,6 +37,20 @@ func TestValidateChangeRejectsMissingID(t *testing.T) {
 	}
 }
 
+func TestMapError(t *testing.T) {
+	var rpcErr *rpc.Error
+	if err := agyprofile.MapError(agyprofile.ErrExists); !errors.As(err, &rpcErr) || rpcErr.Code != "already_exists" {
+		t.Fatalf("MapError(ErrExists) = %v, want already_exists", err)
+	}
+	if err := agyprofile.MapError(agyprofile.ErrNotFound); !errors.As(err, &rpcErr) || rpcErr.Code != "not_found" {
+		t.Fatalf("MapError(ErrNotFound) = %v, want not_found", err)
+	}
+	other := errors.New("other error")
+	if err := agyprofile.MapError(other); !errors.Is(err, other) {
+		t.Fatalf("MapError(other) = %v, want %v", err, other)
+	}
+}
+
 func TestApplyPatchDrainsAfterPersistingDisabled(t *testing.T) {
 	type entry struct {
 		id      string

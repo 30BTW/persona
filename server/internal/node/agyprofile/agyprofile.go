@@ -19,7 +19,23 @@ import (
 // ErrDrainAfterCommit marks a drain error that occurred after Enabled=false was
 // already written to profiles.json, so RPC callers still notify clients of the
 // committed launcher change while surfacing the drain error.
-var ErrDrainAfterCommit = errors.New("agy-profile: drain failed after committing disable")
+var (
+	ErrDrainAfterCommit = errors.New("agy-profile: drain failed after committing disable")
+	ErrExists           = errors.New("agy-profile: profile already exists")
+	ErrNotFound         = errors.New("agy-profile: unknown profile")
+)
+
+// MapError translates profile domain sentinels into structured RPC refusals.
+func MapError(err error) error {
+	switch {
+	case errors.Is(err, ErrExists):
+		return Refusal("already_exists", "Antigravity profile already exists.")
+	case errors.Is(err, ErrNotFound):
+		return Refusal("not_found", "Antigravity profile not found.")
+	default:
+		return err
+	}
+}
 
 // WrapDrainAfterCommit marks err with ErrDrainAfterCommit while preserving err
 // for errors.Is / errors.As callers.
