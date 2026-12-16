@@ -25,6 +25,10 @@ type ConversationHistory struct {
 	TailSeq                       *int
 	Summary                       string
 	SummaryKnown                  bool
+	// Navigation projection state for the lightweight read model.
+	NavigationHistory  string
+	NavigationCoverage []logwire.Range
+	ClearFloorSeq      *int
 }
 
 // ConversationPage is an unfolded source page. ExpectedHistory is a compare-and-swap
@@ -39,16 +43,17 @@ type ConversationPage struct {
 	FromSeq, ThroughSeq                            int
 	Tail                                           bool
 	ObservedTailSeq                                *int
+	ClearFloorSeq                                  *int
 	Items                                          []proto.Item
 }
 
 func (d *DB) ConversationHistory(ctx context.Context, machine, session string) (*ConversationHistory, error) {
 	var h ConversationHistory
-	var coverage []byte
-	var summary []byte
-	err := d.pool.QueryRow(ctx, `SELECT machine_id,session_id,history,revision,coverage,tail_seq,summary,summary_known
+	var coverage, navCoverage, summary []byte
+	err := d.pool.QueryRow(ctx, `SELECT machine_id,session_id,history,revision,coverage,tail_seq,nav_history,nav_coverage,nav_clear_floor,summary,summary_known
 		FROM conversation_histories WHERE machine_id=$1 AND session_id=$2`, machine, session).
-		Scan(&h.MachineID, &h.SessionID, &h.History, &h.Revision, &coverage, &h.TailSeq, &summary, &h.SummaryKnown)
+		Scan(&h.MachineID, &h.SessionID, &h.History, &h.Revision, &coverage, &h.TailSeq,
+			&h.NavigationHistory, &navCoverage, &h.ClearFloorSeq, &summary, &h.SummaryKnown)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -56,7 +61,10 @@ func (d *DB) ConversationHistory(ctx context.Context, machine, session string) (
 		return nil, err
 	}
 	h.Summary = string(summary)
-	err = json.Unmarshal(coverage, &h.Coverage)
+	if err = json.Unmarshal(coverage, &h.Coverage); err != nil {
+		return nil, err
+	}
+	err = json.Unmarshal(navCoverage, &h.NavigationCoverage)
 	return &h, err
 }
 
@@ -67,13 +75,14 @@ type preparedConversationItem struct {
 	complete    bool
 	sourceBytes int
 	position    int
+	nav         logwire.NavigationRow
 }
 
 // prepareConversationPageRows validates, bounds, and JSON-marshals every item before
 // acquiring a pooled connection or row lock inside PutConversationPage.
 func prepareConversationPageRows(p ConversationPage) ([]preparedConversationItem, bool, error) {
 	if p.MachineID == "" || p.SessionID == "" || len(p.History) > 512 || p.FromSeq < 0 || p.ThroughSeq < p.FromSeq ||
-		(p.ObservedTailSeq != nil && *p.ObservedTailSeq < 0) {
+		(p.ObservedTailSeq != nil && *p.ObservedTailSeq < 0) || (p.ClearFloorSeq != nil && *p.ClearFloorSeq < 0) {
 		return nil, false, errors.New("invalid conversation page")
 	}
 	prepared := make([]preparedConversationItem, 0, len(p.Items))
@@ -103,6 +112,7 @@ func prepareConversationPageRows(p ConversationPage) ([]preparedConversationItem
 			complete:    row.Complete,
 			sourceBytes: row.SourceBytes,
 			position:    pos,
+			nav:         transcript.NavigationRow(row, pos),
 		})
 	}
 	return prepared, hasCompact, nil
@@ -160,30 +170,50 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 		var revision int64
 		var coverage []byte
 		var tail *int
-		if err := tx.QueryRow(ctx, `SELECT history,revision,coverage,tail_seq FROM conversation_histories
-			WHERE machine_id=$1 AND session_id=$2 FOR UPDATE`, p.MachineID, p.SessionID).
-			Scan(&old, &revision, &coverage, &tail); err != nil {
+		var navHistory string
+		var navCoverageRaw []byte
+		var navClearFloor *int
+		var navBackfillSeq, navBackfillPos int
+		var navBackfillItem string
+		var navBackfillDone bool
+		if err := tx.QueryRow(ctx, `SELECT history,revision,coverage,tail_seq,nav_history,nav_coverage,nav_clear_floor,
+			nav_backfill_seq,nav_backfill_position,nav_backfill_item,nav_backfill_done
+			FROM conversation_histories WHERE machine_id=$1 AND session_id=$2 FOR UPDATE`, p.MachineID, p.SessionID).
+			Scan(&old, &revision, &coverage, &tail, &navHistory, &navCoverageRaw, &navClearFloor,
+				&navBackfillSeq, &navBackfillPos, &navBackfillItem, &navBackfillDone); err != nil {
 			return err
 		}
 		if old != p.ExpectedHistory {
 			return ErrConversationHistoryChanged
 		}
-		var ranges []logwire.Range
+		var ranges, navCoverage []logwire.Range
 		if err := json.Unmarshal(coverage, &ranges); err != nil {
 			return err
 		}
+		if err := json.Unmarshal(navCoverageRaw, &navCoverage); err != nil {
+			return err
+		}
 		nextRevision := p.Revision
-		if old != p.History {
+		generationChanged := old != p.History
+		if generationChanged {
 			if p.FromSeq != 0 && inserted.RowsAffected() == 0 {
 				return ErrConversationHistoryChanged // fetch the replacement from its beginning
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM conversation_items WHERE machine_id=$1 AND session_id=$2`, p.MachineID, p.SessionID); err != nil {
 				return err
 			}
+			if _, err := tx.Exec(ctx, `DELETE FROM conversation_navigation_items WHERE machine_id=$1 AND session_id=$2`, p.MachineID, p.SessionID); err != nil {
+				return err
+			}
 			ranges, tail = nil, nil
 			if _, err := tx.Exec(ctx, `UPDATE conversation_histories SET summary='',summary_known=false WHERE machine_id=$1 AND session_id=$2`, p.MachineID, p.SessionID); err != nil {
 				return err
 			}
+			navHistory = p.History
+			navCoverage = nil
+			navClearFloor = nil
+			navBackfillSeq, navBackfillPos, navBackfillItem = 0, 0, ""
+			navBackfillDone = true
 		} else {
 			if err := sameGenerationTailFence(tail, p); err != nil {
 				return err
@@ -191,6 +221,25 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 			nextRevision, tail, err = reconcileSameGenerationRevision(revision, p.Revision, p.Tail, tail)
 			if err != nil {
 				return err
+			}
+			if navHistory != p.History {
+				// Older durable histories predate the projection: reset it for this generation and
+				// let bounded lazy backfill cover rows written before the upgrade.
+				if _, err := tx.Exec(ctx, `DELETE FROM conversation_navigation_items WHERE machine_id=$1 AND session_id=$2`, p.MachineID, p.SessionID); err != nil {
+					return err
+				}
+				navHistory = p.History
+				navCoverage = nil
+				navClearFloor = nil
+				navBackfillSeq, navBackfillPos, navBackfillItem = 0, 0, ""
+				navBackfillDone = inserted.RowsAffected() > 0
+			}
+		}
+		if p.ClearFloorSeq != nil {
+			floor := *p.ClearFloorSeq
+			if navClearFloor == nil || floor > *navClearFloor {
+				v := floor
+				navClearFloor = &v
 			}
 		}
 		ranges = logread.MergeRanges(ranges, logwire.Range{From: p.FromSeq, Through: p.ThroughSeq})
@@ -201,12 +250,29 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 			end := p.ThroughSeq
 			tail = &end
 		}
+		if !generationChanged && p.Tail && p.FromSeq == 0 {
+			// A full tail rewrite proves the current end: retract projection rows beyond it
+			// and rows whose items were removed by the rewrite (rewind or truncation), and stop
+			// claiming coverage past the new end.
+			itemIDs := make([]string, 0, len(prepared))
+			for _, row := range prepared {
+				itemIDs = append(itemIDs, row.id)
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM conversation_navigation_items
+				WHERE machine_id=$1 AND session_id=$2 AND history=$3
+				AND (seq > $4 OR (seq <= $4 AND NOT (item_id = ANY($5::text[]))))`,
+				p.MachineID, p.SessionID, p.History, p.ThroughSeq, itemIDs); err != nil {
+				return err
+			}
+			navCoverage = trimNavigationRanges(navCoverage, p.ThroughSeq)
+		}
+		navCoverage = logread.MergeRanges(navCoverage, logwire.Range{From: p.FromSeq, Through: p.ThroughSeq})
 		b := &pgx.Batch{}
 		if hasCompact {
 			b.Queue(`UPDATE conversation_histories SET summary='',summary_known=false WHERE machine_id=$1 AND session_id=$2`, p.MachineID, p.SessionID)
 		}
 		// A row equal to the stored one is not written again: a sweep re-reading a page the database already holds
-		// (some runtimes answer every probe with their last items) otherwise rewrote each row, a dead tuple and WAL
+		// (some runtimes answer every probe with its last items) otherwise rewrote each row, a dead tuple and WAL
 		// every time, about a hundred rows a second on a hub with a few such conversations open.
 		for _, row := range prepared {
 			b.Queue(`INSERT INTO conversation_items(machine_id,session_id,item_id,seq,payload,complete,source_bytes,position)
@@ -216,9 +282,16 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 				AND (conversation_items.seq,conversation_items.payload,conversation_items.complete,conversation_items.source_bytes,conversation_items.position)
 					IS DISTINCT FROM (EXCLUDED.seq,EXCLUDED.payload,EXCLUDED.complete,EXCLUDED.source_bytes,EXCLUDED.position)`,
 				p.MachineID, p.SessionID, row.id, row.seq, row.payload, row.complete, row.sourceBytes, row.position)
+			queueNavigationUpsert(b, p.MachineID, p.SessionID, p.History, row.nav, row.complete)
 		}
 		if b.Len() > 0 {
 			if err := tx.SendBatch(ctx, b).Close(); err != nil {
+				return err
+			}
+		}
+		if navClearFloor != nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM conversation_navigation_items
+				WHERE machine_id=$1 AND session_id=$2 AND history=$3 AND seq <= $4`, p.MachineID, p.SessionID, p.History, *navClearFloor); err != nil {
 				return err
 			}
 		}
@@ -226,10 +299,24 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 		if err != nil {
 			return err
 		}
+		navRaw, err := json.Marshal(navCoverage)
+		if err != nil {
+			return err
+		}
+		if navCoverage == nil {
+			navRaw = []byte("[]")
+		}
 		// Likewise the checkpoint: a page that proves nothing new leaves the row (and its updated_at) as it is.
-		_, err = tx.Exec(ctx, `UPDATE conversation_histories SET history=$3,revision=$4,coverage=$5,tail_seq=$6,updated_at=now()
+		_, err = tx.Exec(ctx, `UPDATE conversation_histories SET history=$3,revision=$4,coverage=$5,tail_seq=$6,
+			nav_history=$7,nav_coverage=$8,nav_clear_floor=$9,nav_backfill_seq=$10,nav_backfill_position=$11,
+			nav_backfill_item=$12,nav_backfill_done=$13,updated_at=now()
 			WHERE machine_id=$1 AND session_id=$2
-			AND (history,revision,coverage,tail_seq) IS DISTINCT FROM ($3::text,$4::bigint,$5::jsonb,$6::integer)`, p.MachineID, p.SessionID, p.History, nextRevision, raw, tail)
+			AND (history,revision,coverage,tail_seq,nav_history,nav_coverage,nav_clear_floor,
+				nav_backfill_seq,nav_backfill_position,nav_backfill_item,nav_backfill_done)
+			 IS DISTINCT FROM ($3::text,$4::bigint,$5::jsonb,$6::integer,$7::text,$8::jsonb,$9::integer,
+				$10::integer,$11::integer,$12::text,$13::boolean)`,
+			p.MachineID, p.SessionID, p.History, nextRevision, raw, tail,
+			navHistory, navRaw, navClearFloor, navBackfillSeq, navBackfillPos, navBackfillItem, navBackfillDone)
 		return err
 	})
 }
@@ -352,6 +439,11 @@ const conversationHighlightsQuery = `WITH meta AS MATERIALIZED (
 // ConversationHighlights accumulates compact events in a single snapshot. Only
 // the classifier sees a candidate's body, and no caller holds the connection.
 func (d *DB) ConversationHighlights(ctx context.Context, machine, session, history string, through int, pending, starred []string) (proto.UserInputIndex, error) {
+	if res, err := d.ConversationNavigationIndex(ctx, machine, session, history, through, true, true, pending, starred); err == nil && res.Covered {
+		return res.Index, nil
+	} else if errors.Is(err, ErrConversationHistoryChanged) {
+		return proto.UserInputIndex{}, err
+	}
 	tools := transcript.HighlightToolNames()
 	patterns := make([]string, len(tools))
 	for i, tool := range tools {
@@ -463,6 +555,11 @@ type ConversationItemSummary struct {
 func (d *DB) ConversationItemMeta(ctx context.Context, machine, session, history string, ids []string) (map[string]ConversationItemSummary, error) {
 	if len(ids) == 0 {
 		return nil, nil
+	}
+	if out, ok, err := d.conversationNavigationItemMeta(ctx, machine, session, history, ids); err != nil {
+		return nil, err
+	} else if ok {
+		return out, nil
 	}
 	rows, err := d.pool.Query(ctx, `SELECT i.item_id, i.seq, i.payload
 		FROM conversation_items i

@@ -54,7 +54,7 @@ func (s *Component) inputPreviews(ctx context.Context, st ports.LogicalConversat
 			continue
 		}
 		var source proto.InputPreviews
-		if err := s.PhysicalCall(ctx, seg.MachineID, proto.MethodSessionInputPreviews, scoped, &source); err != nil {
+		if err := s.PhysicalCall(logicalSegmentContext(ctx, seg, false), seg.MachineID, proto.MethodSessionInputPreviews, scoped, &source); err != nil {
 			return nil, err
 		}
 		if !source.Matches(scoped) {

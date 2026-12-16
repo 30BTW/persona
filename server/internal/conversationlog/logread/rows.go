@@ -24,24 +24,7 @@ func ScanItem(rows pgx.Row) (logwire.Item, error) {
 // UserInputRowSafe reports whether a stored row retains the fields needed for input positions. Plain
 // metadata can omit answer text, while highlights also inspect legacy supervision.
 func UserInputRowSafe(row logwire.Item, plainMetadata bool) bool {
-	if row.Item.Fold != nil {
-		return false
-	}
-	if row.Complete {
-		return true
-	}
-	it := row.Item
-	lazyImageOnly := it.Kind == proto.KindImage && it.FullSize == 0 && row.SourceBytes <= logwire.MaxItemBytes
-	if it.Role == "user" && (it.Kind == proto.KindText || it.Kind == proto.KindImage) && it.ToolUseID == "" {
-		return lazyImageOnly
-	}
-	if plainMetadata {
-		return true
-	}
-	if it.Role == "assistant" && it.Kind == proto.KindText && it.ToolUseID == "" {
-		return false
-	}
-	return true
+	return transcript.NavigationRowSafe(row, plainMetadata)
 }
 
 // Highlights consumes the candidates in source order while the caller holds its read snapshot.

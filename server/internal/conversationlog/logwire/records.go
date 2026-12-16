@@ -3,7 +3,12 @@
 //persona:layer contract
 package logwire
 
-import "github.com/nwverse/persona/server/internal/proto"
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
 
 const (
 	// MaxItemBytes includes all inline content, including tools and attachments.
@@ -23,6 +28,36 @@ type Item struct {
 	Item        proto.Item
 	Complete    bool
 	SourceBytes int
+}
+
+// NavigationItemID is the item_id of a navigation projection row.
+type NavigationItemID string
+
+// NavigationRow is the compact, indexed projection of one stored item for message
+// navigation, previews, highlights and lightweight metadata. It never carries the
+// full message body: Preview and ReplyExcerpt are bounded excerpts, and Highlight
+// and Meta hold compact JSON classification metadata computed when the item was
+// written. SafePlain and SafeHighlight record whether the stored row retains the
+// fields plain/metadata and highlight/preview readers require; an uncovered or
+// unsafe row falls back to the full durable read path.
+type NavigationRow struct {
+	ID                NavigationItemID
+	Seq               int
+	Position          int
+	Role              string
+	Kind              string
+	TS                time.Time
+	SourceFingerprint string
+	UserInput         bool
+	TurnMarker        string
+	Preview           string
+	ReplyExcerpt      string
+	Compact           bool
+	BeforeCompact     bool
+	SafePlain         bool
+	SafeHighlight     bool
+	Highlight         json.RawMessage
+	Meta              json.RawMessage
 }
 
 // Segment is a physical source's immutable position in a logical conversation.
