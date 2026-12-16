@@ -350,8 +350,6 @@ func Pending(state ConversationSwitchState, machine, id string) bool {
 // PlanItem plans conversation id on machine's switch to target, refused with its reason when it cannot switch:
 // freshSegment asks for a new segment even when the execution stays; require, for a restore, is the execution the
 // conversation must still run.
-// The two automatic callers still supply their store. Their planning path now
-// uses the same session service as the manual and chat paths.
 func (s *Component) PlanItem(ctx context.Context, state ConversationSwitchState, _ ports.LogicalSwitchStore, machine, id string, target models.ConversationExecution, freshSegment bool, require *models.ConversationExecution, resolve Resolver) ConversationSwitchItem {
 	return s.planItem(ctx, state, s.host.ConversationSwitch(), machine, id, target, freshSegment, require, resolve)
 }
@@ -612,16 +610,6 @@ func conversationSwitchBusyError(err error) bool {
 	return errors.As(err, &re) && re.Code == assistantwire.CodeConversationBusy
 }
 
-func (s *Component) agyFallbackStillAllowed(ctx context.Context, machine string, target models.ConversationExecution, row proto.Session) (allowed, known bool) {
-	if !proto.IsAgyAccountLauncher(target.Launcher) {
-		return s.host.Models().LimitFallbackStillAllowed(ctx, target.Launcher), true
-	}
-	if target.Machine != "" && target.Machine != machine {
-		return false, true
-	}
-	return s.host.Models().AgyFallbackStillAllowed(ctx, machine, target.Launcher, row)
-}
-
 func (s *Component) runConversationSwitchItem(ctx context.Context, switches ConversationSwitch, state *ConversationSwitchState, batch *ConversationSwitchBatch, item *ConversationSwitchItem) bool {
 	if item.Cancel {
 		return s.runConversationSwitchCancel(ctx, switches, batch.ID, item)
@@ -663,7 +651,7 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, switches Conv
 		return true
 	}
 	// Reconcile an operation already begun even if the reset passed before its batch was saved.
-	if fb := batch.Fallback; fb != nil && !time.Now().Before(batch.limitFallbackDeadline()) {
+	if fb := batch.Fallback; fb != nil && !time.Now().Before(fb.Deadline(batch.CreatedAt)) {
 		item.Outcome, item.Phase = Refused, "rejected"
 		item.Reason = "the usage limit reset before the switch could start"
 		if !fb.FailedTurnAt.IsZero() {
@@ -685,11 +673,6 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, switches Conv
 			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the conversation is no longer available"
 			return true
 		}
-	}
-	if fb := batch.Fallback; fb != nil && !fb.FailedTurnAt.IsZero() &&
-		!s.host.GatewayFallbackStillStopped(ctx, item.Machine, item.ConversationID, row, fb.FailedTurnAt) {
-		item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the conversation is no longer stopped on this model or gateway failure"
-		return true
 	}
 	source, err := switches.Inspect(ctx, key, row)
 	if err != nil {
@@ -723,14 +706,17 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, switches Conv
 			return true
 		}
 	}
-	current := source.execution
-	if batch.Fallback != nil && proto.IsAgyAccountLauncher(current.Launcher) {
-		allowed, known := s.agyFallbackStillAllowed(ctx, current.Machine, item.Target, row)
+	if fb != nil {
+		if !s.host.LimitFallbackValid(ctx, *item, row, *fb) {
+			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the stopped turn or backup launcher is no longer eligible"
+			return true
+		}
+		allowed, known := s.host.Models().LimitFallbackStillAllowed(ctx, item.Before, item.Target, row)
 		if !known {
 			return false
 		}
 		if !allowed {
-			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the Antigravity account fallback is no longer enabled"
+			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the backup launcher is no longer enabled"
 			return true
 		}
 	}

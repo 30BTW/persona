@@ -139,31 +139,6 @@ func TestLimitFallbackUnknownModelScopes(t *testing.T) {
 	}
 }
 
-func TestLimitFallbackUnknownModelRevalidation(t *testing.T) {
-	r, sends := newLimitFallbackRig(t)
-	ctx := context.Background()
-	at := time.Now().Add(-time.Minute)
-	limitRow(r, "main-chat", gatewayFailureTurn(at, unknownModelError))
-	limitRow(r, "main-chat", func(row *proto.Session) {
-		row.Background = []proto.BackgroundTask{{ID: "synthetic-background", Kind: "shell"}}
-	})
-	r.s.limitFallbackTurnSettled(ctx, "server", "main-chat")
-	fallbacks, _ := limitFallbackBatches(limitFallbackState(t, r.s))
-	if len(fallbacks) != 1 || fallbacks[0].Items[0].Outcome != convswitch.Queued {
-		t.Fatalf("expected a queued model-route fallback: %+v", fallbacks)
-	}
-	forward := fallbacks[0]
-	limitRow(r, "main-chat", func(row *proto.Session) {
-		row.Background = nil
-		row.UpdatedAt, row.TurnError, row.LastText = at.Add(time.Second), "", "Finished"
-	})
-	conversationSwitchTestDrive(t, r.s, forward.ID, map[string]string{"main-chat": convswitch.Refused})
-	op, err := r.d.ConversationSwitch(ctx, "server", "main-chat", forward.Items[0].OperationID)
-	if err != nil || op != nil || len(sends.to("main-chat")) != 0 || len(conversationSwitchTestPreparations(r)) != 0 {
-		t.Fatalf("model-route fallback acted on a newer turn: op=%+v err=%v", op, err)
-	}
-}
-
 func TestLimitFallbackUnknownModelFailureStaysVisible(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

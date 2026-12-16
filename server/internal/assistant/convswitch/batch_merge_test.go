@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -122,23 +123,22 @@ func TestBatchConditionalRestoreAndPrune(t *testing.T) {
 	c := New(fakeHost{base})
 	var state ConversationSwitchState
 	forward := queuedBatch("forward", "one")
-	forward.Items[0].Outcome, forward.Items[0].Phase = Switched, "accepted"
+	forward.Items[0].Outcome, forward.Items[0].Phase = Switching, "active"
 	forward.Fallback = &ConversationSwitchFallback{Continued: true}
 	submit(t, c, &state, forward)
-	restore := func(id string) progress {
+	restore := func() progress {
 		next := state.workingCopy()
-		next.Batches[0].Fallback.Done = true
-		next.Batches[0].Fallback.RestoreBatch = id
-		b := queuedBatch(id, "one")
-		b.RestoreOf, b.FirstTurn = forward.ID, true
-		next.Batches = append(next.Batches, b)
+		b := &next.Batches[0]
+		b.Items[0].Outcome, b.Items[0].Phase = Switched, "accepted"
+		next.QueueLimitReturn(b, b.Items[0], time.Now())
 		return progressEdit(state, next)
 	}
-	first, late := restore("first"), restore("late")
+	first, late := restore(), restore()
+	want := first.policies[forward.ID].restore.ID
 	prune := progressEdit(state, ConversationSwitchState{})
 	injected := errors.New("storage unavailable")
 	base.MemStore().FailPuts(injected)
-	if err := c.update(ctx, &state, first.merge); !errors.Is(err, injected) || state.Batches[0].Fallback.Done || len(state.Batches) != 1 {
+	if err := c.update(ctx, &state, first.merge); !errors.Is(err, injected) || state.Batches[0].Fallback.Done || state.Batches[0].Items[0].Outcome != Switching || len(state.Batches) != 1 {
 		t.Fatalf("published failed commit: %+v %v", state, err)
 	}
 	base.MemStore().FailPuts(nil)
@@ -151,7 +151,8 @@ func TestBatchConditionalRestoreAndPrune(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(state.Batches) != 2 || state.batch("forward").Fallback.RestoreBatch != "first" || state.batch("first") == nil || base.MemStore().Puts() != puts {
+	if len(state.Batches) != 2 || state.batch("forward").Fallback.RestoreBatch != want || state.batch(want) == nil ||
+		state.batch(want).RestoreOf != forward.ID || state.Batches[0].Items[0].Outcome != Switched || base.MemStore().Puts() != puts {
 		t.Fatalf("stale restore or prune broke forward link: %+v", state)
 	}
 }

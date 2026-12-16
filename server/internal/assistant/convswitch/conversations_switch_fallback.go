@@ -1,16 +1,86 @@
 package convswitch
 
 import (
+	"cmp"
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// What the conversation switch book keeps of the automatic batches the fallbacks open: the mark each batch carries
-// (the usage-limit fallback's, limit_fallback.go; the cross-machine failover's, machine_fallback.go; the idle
-// fresh_segment rotation's, internal/assistant/autofresh), and what the book reads of a usage-limit fallback's mark
-// itself: when it is due again, whether its continuation is still to hand over and which epoch its forward switch left.
+// Intent authorizes one automatic switch from a specific route. Only the
+// selected candidate is journaled, so a queued operation cannot retarget.
+// The fallback carries the reset or failed turn, expiry and return policy.
+type Intent struct {
+	scope                   assistantwire.SessionRef
+	expected                models.ConversationExecution
+	epoch                   int64
+	candidates              []models.ConversationExecution
+	createdAt               time.Time
+	fallback                *ConversationSwitchFallback
+	firstTurn, freshSegment bool
+}
+
+// LimitIntent confines the ordered alternatives to the original machine.
+func LimitIntent(source ConversationSwitchItem, names []string, now time.Time, fb ConversationSwitchFallback) Intent {
+	before := source.Before
+	q := Intent{scope: source.operation().ref, expected: before, epoch: source.ExpectedEpoch,
+		createdAt: now.UTC(), fallback: &fb, firstTurn: true}
+	for _, name := range names {
+		if name == before.Launcher {
+			continue
+		}
+		target := models.ConversationExecution{Machine: before.Machine, Launcher: name, PermissionMode: cmp.Or(before.PermissionMode, "default")}
+		if proto.IsAgyAccountLauncher(before.Launcher) && proto.IsAgyAccountLauncher(name) {
+			target.Model = before.Model
+		}
+		q.candidates = append(q.candidates, target)
+	}
+	return q
+}
+
+// SubmitIntent checks candidates in policy order outside the book transaction.
+// Admission pins the operation and its before-image before any session mutation.
+func (c *Component) SubmitIntent(ctx context.Context, state *ConversationSwitchState, q Intent, check func(models.ConversationExecution) error) error {
+	if Pending(*state, q.scope.MachineID, q.scope.SessionID) {
+		return db.ErrConversationSwitchBusy
+	}
+	var skipped []string
+	for _, target := range q.candidates {
+		if err := check(target); err != nil {
+			skipped = append(skipped, target.Launcher+": "+err.Error())
+			continue
+		}
+		item := ConversationSwitchItem{Machine: q.scope.MachineID, ConversationID: q.scope.SessionID,
+			ExpectedEpoch: q.epoch, Before: q.expected, Target: target, FreshSegment: q.freshSegment, OperationID: randomHex(16), Outcome: Queued}
+		b := ConversationSwitchBatch{ID: randomHex(16), CreatedAt: q.createdAt, Items: []ConversationSwitchItem{item}, FirstTurn: q.firstTurn}
+		if q.fallback != nil {
+			fb := *q.fallback
+			fb.ContinueID = "limit-fallback:" + b.ID
+			b.Fallback = &fb
+		}
+		if err := c.Submit(ctx, state, b); err != nil {
+			return err
+		}
+		c.host.Logf("automatic switch %s: %s → %s", b.ID, item.Before.Launcher, target.Launcher)
+		return c.Advance(ctx, state)
+	}
+	return fmt.Errorf("no eligible launcher (%s)", cmp.Or(strings.Join(skipped, "; "), "none listed but its own"))
+}
+
+// QueueLimitReturn stages both sides on the policy snapshot. progressEdit
+// merges them with the successful forward step in one settings update.
+func (state *ConversationSwitchState) QueueLimitReturn(forward *ConversationSwitchBatch, item ConversationSwitchItem, now time.Time) {
+	item.OperationID, item.Outcome = randomHex(16), Queued
+	back := ConversationSwitchBatch{ID: randomHex(16), RestoreOf: forward.ID, CreatedAt: now.UTC(), Items: []ConversationSwitchItem{item}, FirstTurn: true}
+	forward.Fallback.Done, forward.Fallback.RestoreBatch = true, back.ID
+	state.Batches = append(state.Batches, back)
+}
 
 // LimitFallbackRecheck: how long a restore waits again while its original launcher still shows a failure with no later
 // reset known, or its plan could not be read.
@@ -66,8 +136,8 @@ type ConversationSwitchFallback struct {
 	FailedTurnAt time.Time `json:"failed_turn_at,omitzero"`
 	// ReturnRepeats counts quick recurrences after automatic returns.
 	ReturnRepeats int `json:"return_repeats,omitempty"`
-	// ContinueID is the continuation's client_msg_id. Continued: it was handed over, the owner spoke first, or it
-	// was given up after limitFallbackContinueTries tries.
+	// Continued stops further sends after actual or possible delivery, an earlier
+	// input, or exhaustion of the confirmed non-delivery budget.
 	ContinueID    string `json:"continue_id"`
 	Continued     bool   `json:"continued,omitempty"`
 	ContinueTries int    `json:"continue_tries,omitempty"`
@@ -94,21 +164,15 @@ type ConversationSwitchAutoFresh struct {
 // A return must still own the successful forward choice, including when a
 // later selection has exactly the same execution and epoch.
 func (s SwitchSnapshot) ownsFallback(ctx context.Context, m SwitchModels, state *ConversationSwitchState, forwardID string) bool {
-	for i := range state.Batches {
-		b := &state.Batches[i]
-		if b.ID != forwardID {
-			continue
-		}
-		if b.Fallback == nil || len(b.Items) != 1 || b.Fallback.PickRevision == 0 {
-			return false
-		}
-		item := b.Items[0]
-		return item.Outcome == Switched && item.Phase == "accepted" && item.operation().ref == s.logical &&
-			item.OperationID != "" && item.OperationID == s.pick.OperationID && item.Level == s.pick.Level &&
-			item.EpochAfter() == s.epoch && s.pick.Epoch == s.epoch && s.pick.SegmentID == s.segment &&
-			s.pick.Revision == b.Fallback.PickRevision && m.SameExecutionNow(ctx, s.execution, item.Target)
+	b := state.batch(forwardID)
+	if b == nil || b.Fallback == nil || len(b.Items) != 1 || b.Fallback.PickRevision == 0 {
+		return false
 	}
-	return false
+	item := b.Items[0]
+	return item.Outcome == Switched && item.Phase == "accepted" && item.operation().ref == s.logical &&
+		item.OperationID != "" && item.OperationID == s.pick.OperationID && item.Level == s.pick.Level &&
+		item.EpochAfter() == s.epoch && s.pick.Epoch == s.epoch && s.pick.SegmentID == s.segment &&
+		s.pick.Revision == b.Fallback.PickRevision && m.SameExecutionNow(ctx, s.execution, item.Target)
 }
 
 // limitFallbackPending: a fallback batch still has its continuation to hand over, which no item state shows.
@@ -122,12 +186,12 @@ func limitFallbackPending(state ConversationSwitchState) bool {
 	return false
 }
 
-// limitFallbackDeadline bounds how long a forward switch can wait in the busy queue.
-func (b ConversationSwitchBatch) limitFallbackDeadline() time.Time {
-	if !b.Fallback.FailedTurnAt.IsZero() {
-		return b.CreatedAt.Add(LimitFallbackRecheck)
+// Deadline bounds admission even when a repeated return is backed off longer.
+func (fb ConversationSwitchFallback) Deadline(created time.Time) time.Time {
+	if !fb.FailedTurnAt.IsZero() {
+		return created.Add(LimitFallbackRecheck).UTC()
 	}
-	return b.Fallback.ResetsAt
+	return fb.ResetsAt
 }
 
 // limitFallbackDue is the earliest restore or queued-switch deadline, or zero when none waits.
@@ -140,7 +204,7 @@ func limitFallbackDue(state ConversationSwitchState) time.Time {
 		}
 		at := fb.RestoreAt
 		if b.Items[0].Outcome == Queued {
-			at = b.limitFallbackDeadline()
+			at = fb.Deadline(b.CreatedAt)
 		}
 		if due.IsZero() || at.Before(due) {
 			due = at

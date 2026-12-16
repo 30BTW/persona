@@ -22,15 +22,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Backup launchers (#14435, docs/assistant/agent-work.md "Usage limits: a backup launcher"): a conversation the owner
-// relies on that a usage limit, unavailable model or persistent gateway failure stopped goes on with the first launcher of
-// assistant.limit_fallbacks that can take it, and returns when the original can run again. Both moves are conversation-switch
-// batches (internal/assistant/convswitch) like any other: durable before-image, epoch fence, busy queue and the logical
-// segment switch with its summary of what went before. What this adds is when they start, that they are FirstTurn
-// batches (each switch is done only when the target took its first input, which carries the summary), the one
-// message it sends (the hub's own continuation, the auto-continue source, queued behind the forward switch) and the
-// restore at the reset. Nothing here interrupts a turn, and a switch made in between is never overwritten: the
-// restore's fence leaves a conversation someone changed alone.
+// A stopped Assistant conversation can continue on a backup and return once
+// its original launcher recovers. Both switches wait for the first input.
 
 const (
 	// limitFallbackMinWait: a limit that resets sooner is waited out as before (continued a minute after the reset):
@@ -40,15 +33,12 @@ const (
 	limitFallbackRepeatWindow  = time.Hour
 	limitFallbackMaxReturnWait = 6 * time.Hour
 	limitFallbackMaxRepeats    = 4
-	// limitFallbackContinueTries: how many times the continuation is handed over before it is left to the
-	// conversation's next input (which then carries the summary). Its client_msg_id makes every try the same message.
+	// After five confirmed non-deliveries the next input carries the summary.
 	limitFallbackContinueTries = 5
 	// limitFallbackKeep: how long a finished fallback and its restore stay in the switch state.
 	limitFallbackKeep = 7 * 24 * time.Hour
 	// maxLimitFallbacks: how many launchers assistant.limit_fallbacks may name.
 	maxLimitFallbacks = 8
-	// limitFallbackContinuePrefix starts the continuation's client_msg_id; the batch id follows.
-	limitFallbackContinuePrefix = "limit-fallback:"
 	// limitFallbackStartTimeout bounds a start: it reads the node's launchers and starts the switch.
 	limitFallbackStartTimeout = 2 * time.Minute
 )
@@ -145,8 +135,6 @@ func (s *Service) limitFallbackTurnSettled(ctx context.Context, machine, sid str
 	if !agy && !autonomy.LimitFallbacksOn(v.OrchestrationPolicy, v.LimitFallbacksOff, v.LimitFallbacks) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, limitFallbackStartTimeout)
-	defer cancel()
 	s.limitFallbackStart(ctx, machine, sid, now, fb)
 }
 
@@ -155,13 +143,18 @@ func (s *Service) tryGatewayFallback(ctx context.Context, machine string, c prot
 	if v := s.settings(ctx); c.UpdatedAt.IsZero() || !autonomy.LimitFallbacksOn(v.OrchestrationPolicy, v.LimitFallbacksOff, v.LimitFallbacks) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, limitFallbackStartTimeout)
-	defer cancel()
 	s.limitFallbackStart(ctx, machine, c.SessionID, time.Now(), convswitch.ConversationSwitchFallback{FailedTurnAt: c.UpdatedAt.UTC()})
 }
 
-// gatewayFallbackStillStopped revalidates the failed turn before handing it to a backup.
-func (s *Service) gatewayFallbackStillStopped(ctx context.Context, machine, sid string, c proto.Session, failedAt time.Time) bool {
+func (s *Service) limitFallbackStillStopped(ctx context.Context, machine, sid string, c proto.Session, fb convswitch.ConversationSwitchFallback) bool {
+	if !s.limitFallbackEligible(ctx, machine, sid, c) {
+		return false
+	}
+	if fb.FailedTurnAt.IsZero() {
+		reset, known := usageLimitReset(limitOfTurn(c))
+		return known && reset.Equal(fb.ResetsAt)
+	}
+	failedAt := fb.FailedTurnAt
 	route := limitFallbackModelRoute(c)
 	agyQuota := proto.IsAgyAccountLauncher(c.Launcher) && limitOfTurn(c).TurnErrorKind == proto.TurnErrorUsageLimit
 	if !c.UpdatedAt.Equal(failedAt) || c.Status != proto.StatusDone && c.Status != proto.StatusIdle || c.ReadOnlyReason != "" ||
@@ -172,14 +165,14 @@ func (s *Service) gatewayFallbackStillStopped(ctx context.Context, machine, sid 
 		return false
 	}
 	if agyQuota {
-		return s.limitFallbackEligible(ctx, machine, sid, c)
+		return true
 	}
 	text, failing := gatewayOrUpstreamTurnFailure(c)
 	if route {
 		text, _ = latestTurnError(c)
 		failing = text != ""
 	}
-	return failing && !modelretry.AccountExhausted(text) && s.limitFallbackEligible(ctx, machine, sid, c)
+	return failing && !modelretry.AccountExhausted(text)
 }
 
 // limitFallbackEligible: sess, machine's conversation sid, is one a backup launcher carries on. It is an Assistant
@@ -200,40 +193,6 @@ func (s *Service) limitFallbackEligible(ctx context.Context, machine, sid string
 	}
 	round, ok := s.availLastRound(machine, sid)
 	return ok && round.source == availability.RoundOwner
-}
-
-// limitFallbackTarget is the first launcher of assistant.limit_fallbacks machine's conversation sid, running on
-// current, may go on with: not the one it runs on, not unusable by its launcher health there, and one the switch
-// takes for it (a registered engine; a supervision role's policy). passed says what was passed over, for the log.
-func (s *Service) limitFallbackTarget(ctx context.Context, machine, sid string, current models.ConversationExecution, isQuota bool) (launcher, passed string) {
-	role, err := s.logicalRoleRequired(ctx, machine, sid)
-	if err != nil {
-		return "", err.Error()
-	}
-	var skipped []string
-	settings := s.settings(ctx)
-	auto := autonomy.LimitFallbacksAuto(settings.OrchestrationPolicy, settings.LimitFallbacksOff, settings.LimitFallbacks)
-	names := s.models().LimitFallbackOrder(ctx, current, limitFallbacksOf(settings), isQuota, auto, maxLimitFallbacks, s.launchers)
-	for _, name := range names {
-		if name == current.Launcher {
-			continue
-		}
-		if why := s.limitFallbackPassedOver(ctx, current.Machine, name, current.Model); why != "" {
-			skipped = append(skipped, name+": "+why)
-			continue
-		}
-		target, err := s.logicalTarget(ctx, current.Machine, name)
-		if err != nil {
-			skipped = append(skipped, name+": "+err.Error())
-			continue
-		}
-		if role && !target.SupervisionPolicy {
-			skipped = append(skipped, name+": no supervision policy")
-			continue
-		}
-		return name, strings.Join(skipped, "; ")
-	}
-	return "", strings.Join(skipped, "; ")
 }
 
 // limitFallbackPassedOver says why launcher name on machine cannot take a conversation running model now: its health
@@ -314,15 +273,16 @@ func (s *Service) limitFallbackStartLauncher(ctx context.Context, machine, purpo
 		cmp.Or(h.Kind, h.State), cmp.Or(strings.Join(skipped, "; "), "none listed but its own"))
 }
 
-// limitFallbackStart moves a stopped conversation to a backup launcher in a durable FirstTurn batch. The continuation
-// is queued behind the switch in the same pass (settleLimitFallbacks).
+// limitFallbackStart binds the trigger to the failed route before probing any backup.
 func (s *Service) limitFallbackStart(ctx context.Context, machine, sid string, now time.Time, fb convswitch.ConversationSwitchFallback) {
 	st, ok := s.store().(logicalSwitchStore)
 	if !ok {
 		return
 	}
-	resolve := s.conversationSwitchResolver(machine)
-	state, err := s.convswitch().Refresh(ctx)
+	ctx, cancel := context.WithTimeout(ctx, limitFallbackStartTimeout)
+	defer cancel()
+	sw := s.convswitch()
+	state, err := sw.Refresh(ctx)
 	if err != nil {
 		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
 		return
@@ -331,64 +291,49 @@ func (s *Service) limitFallbackStart(ctx context.Context, machine, sid string, n
 		s.logf("limit fallback %s/%s: %s", machine, short(sid), why)
 		return
 	}
-	row, err := resolve(ctx, machine, sid)
-	if err != nil {
+	row, ok := s.session(ctx, machine, sid)
+	if !ok || !s.limitFallbackStillStopped(ctx, machine, sid, row, fb) {
 		return
 	}
-	if !fb.FailedTurnAt.IsZero() && !s.gatewayFallbackStillStopped(ctx, machine, sid, row, fb.FailedTurnAt) {
+	row.MachineID = machine
+	source := sw.PlanItem(ctx, state, st, machine, sid, models.ConversationExecution{}, false, nil,
+		func(context.Context, string, string) (proto.Session, error) { return row, nil })
+	if source.Outcome == convswitch.Refused {
+		s.logf("limit fallback %s/%s: %s", machine, short(sid), source.Reason)
 		return
 	}
-	c, err := st.LogicalConversation(ctx, machine, sid)
-	if err != nil {
-		s.logf("limit fallback %s/%s: %v", machine, short(sid), err)
-		return
-	}
-	current := conversationExecutionNow(machine, row, c)
-	launcher, passed := s.limitFallbackTarget(ctx, machine, sid, current, limitOfTurn(row).TurnErrorKind == proto.TurnErrorUsageLimit)
-	if launcher == "" {
-		s.logf("limit fallback %s/%s: no backup launcher can take it (%s)", machine, short(sid), cmp.Or(passed, "none listed but its own"))
-		return
-	}
-	// Launcher default model and effort, as an explicit switch to it would be; the permission mode goes with it as
-	// the switch carries it, so the restore's fence finds the target as it was prepared.
-	target := models.ConversationExecution{Launcher: launcher, PermissionMode: cmp.Or(current.PermissionMode, "default")}
-	if proto.IsAgyAccountLauncher(current.Launcher) && proto.IsAgyAccountLauncher(launcher) {
-		target.Model = current.Model
-	}
+	current := source.Before
 	version, err := s.models().PickVersion(ctx, machine, sid)
 	if err != nil {
 		s.logf("limit fallback %s/%s: pick version: %v", machine, short(sid), err)
 		return
 	}
 	fb.PickRevision = version.Revision + 1
-	item := s.convswitch().PlanItem(ctx, state, st, machine, sid, target, false, nil, resolve)
-	if item.Outcome == convswitch.Refused {
-		s.logf("limit fallback %s/%s: not switched to %s: %s", machine, short(sid), launcher, item.Reason)
+	fb.ReturnRepeats = limitFallbackReturnRepeats(ctx, st, state, source, now)
+	fb.RestoreAt = fb.Deadline(now)
+	if fb.FailedTurnAt.IsZero() || fb.ReturnRepeats > 0 {
+		fb.RestoreAt = limitFallbackReturnAt(fb.RestoreAt, now, fb.ReturnRepeats)
+	}
+	role, err := s.logicalRoleRequired(ctx, machine, sid)
+	if err != nil {
 		return
 	}
-	item.OperationID, item.Outcome = randomHex(16), convswitch.Queued
-	fb.ReturnRepeats = limitFallbackReturnRepeats(ctx, st, state, item, now)
-	reason := "model or gateway failure"
-	if fb.FailedTurnAt.IsZero() {
-		fb.RestoreAt = limitFallbackReturnAt(fb.ResetsAt, now, fb.ReturnRepeats)
-		reason = "usage limit until " + fb.ResetsAt.Format(time.RFC3339)
-	} else {
-		fb.RestoreAt = now.Add(convswitch.LimitFallbackRecheck).UTC()
-		if fb.ReturnRepeats > 0 {
-			fb.RestoreAt = limitFallbackReturnAt(fb.RestoreAt, now, fb.ReturnRepeats)
+	v := s.settings(ctx)
+	auto := autonomy.LimitFallbacksAuto(v.OrchestrationPolicy, v.LimitFallbacksOff, v.LimitFallbacks)
+	names := s.models().LimitFallbackOrder(ctx, current, limitFallbacksOf(v), limitOfTurn(row).TurnErrorKind == proto.TurnErrorUsageLimit, auto, maxLimitFallbacks, s.launchers)
+	intent := convswitch.LimitIntent(source, names, now, fb)
+	err = sw.SubmitIntent(ctx, &state, intent, func(to models.ConversationExecution) error {
+		if why := s.limitFallbackPassedOver(ctx, to.Machine, to.Launcher, current.Model); why != "" {
+			return errors.New(why)
 		}
-	}
-	batch := convswitch.ConversationSwitchBatch{ID: randomHex(16), CreatedAt: now.UTC(), Items: []convswitch.ConversationSwitchItem{item}, FirstTurn: true, Fallback: &fb}
-	batch.Fallback.ContinueID = limitFallbackContinuePrefix + batch.ID
-	// The before-image and operation ID are durable before the switch starts (as convswitch's own batches are).
-	if err := s.convswitch().Submit(ctx, &state, batch); err != nil {
-		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
-		return
-	}
-	s.logf("limit fallback %s/%s: %s: %s → %s, back about %s (batch %s)", machine, short(sid),
-		reason, current.Launcher, launcher, fb.RestoreAt.Format(time.RFC3339), batch.ID)
-	if err := s.convswitch().Advance(ctx, &state); err != nil {
-		s.logf("limit fallback %s/%s: switch state: %v", machine, short(sid), err)
+		target, err := s.logicalTarget(ctx, to.Machine, to.Launcher)
+		if err == nil && role && !target.SupervisionPolicy {
+			return errors.New("no supervision policy")
+		}
+		return err
+	})
+	if err != nil {
+		s.logf("limit fallback %s/%s: %v", machine, short(sid), err)
 	}
 }
 
@@ -431,15 +376,12 @@ func (s *Service) settleLimitFallbacks(ctx context.Context, state *convswitch.Co
 			s.limitFallbackContinue(ctx, b)
 			changed = true
 		}
-		// Switched: the backup took its first input, so the summary went with it.
-		if item.Outcome == convswitch.Switched && fb.Continued && !now.Before(fb.RestoreAt) && s.limitFallbackRestore(ctx, state, i, now) {
+		if item.Outcome == convswitch.Switched && fb.Continued && !now.Before(fb.RestoreAt) {
+			s.limitFallbackRestore(ctx, state, b, now)
 			changed = true
 		}
 	}
-	if pruneLimitFallbacks(state, now) {
-		changed = true
-	}
-	return changed
+	return pruneLimitFallbacks(state, now) || changed
 }
 
 // limitFallbackContinueText is the continuation in the owner's language.
@@ -452,10 +394,15 @@ func (s *Service) limitFallbackContinueText(ctx context.Context) string {
 // (the owner's message, a supervision digest) is newer and goes first with the summary: no continuation then.
 func (s *Service) limitFallbackContinue(ctx context.Context, b *convswitch.ConversationSwitchBatch) {
 	fb, item := b.Fallback, b.Items[0]
-	if st, ok := s.store().(logicalSwitchStore); ok && item.Outcome == convswitch.Switching {
-		if pending, err := st.ConversationInputPending(ctx, item.Machine, item.ConversationID); err == nil && pending {
-			fb.Continued = true
-			s.logf("limit fallback %s/%s: an input is already waiting: no continuation", item.Machine, short(item.ConversationID))
+	// A recovered handoff receipt already proves a first input was accepted.
+	if item.Outcome == convswitch.Switched && item.Level == models.SwitchHandoff {
+		fb.Continued = true
+		return
+	}
+	if st, ok := s.store().(logicalSwitchStore); ok {
+		pending, err := st.ConversationInputPending(ctx, item.Machine, item.ConversationID)
+		if err != nil || pending {
+			fb.Continued = pending
 			return
 		}
 	}
@@ -468,28 +415,24 @@ func (s *Service) limitFallbackContinue(ctx context.Context, b *convswitch.Conve
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	err := s.call(cctx, item.Machine, DeviceSessionSend, params, nil)
 	cancel()
-	fb.ContinueTries++
-	switch {
-	case err == nil:
+	// A lost reply may already have started the turn. Only proven non-delivery
+	// permits another attempt, always with the same message ID.
+	if !logicalNotTaken(err) {
 		fb.Continued = true
-	case fb.ContinueTries >= limitFallbackContinueTries:
-		fb.Continued = true
-		s.logf("limit fallback %s/%s: continuation left after %d tries: %v", item.Machine, short(item.ConversationID), fb.ContinueTries, err)
-	default:
-		s.logf("limit fallback %s/%s: continuation (try %d): %v", item.Machine, short(item.ConversationID), fb.ContinueTries, err)
+		return
 	}
+	fb.ContinueTries++
+	fb.Continued = fb.ContinueTries >= limitFallbackContinueTries
+	s.logf("limit fallback %s/%s: continuation (try %d): %v", item.Machine, short(item.ConversationID), fb.ContinueTries, err)
 }
 
-// limitFallbackRestore makes the batch that restores state.Batches[i], whose time came: unless its original launcher
-// still shows a failure, which postpones it. A restore that the conversation's own later change refuses ends the
-// fallback: that choice stands.
-func (s *Service) limitFallbackRestore(ctx context.Context, state *convswitch.ConversationSwitchState, i int, now time.Time) bool {
-	b := &state.Batches[i]
+// A still-unhealthy source postpones the return. A newer choice ends it.
+func (s *Service) limitFallbackRestore(ctx context.Context, state *convswitch.ConversationSwitchState, b *convswitch.ConversationSwitchBatch, now time.Time) {
 	fb, item := b.Fallback, b.Items[0]
 	for _, other := range state.Batches {
 		if other.RestoreOf == b.ID {
 			fb.Done, fb.RestoreBatch = true, other.ID // restored already (conversations_switch restore_batch_id)
-			return true
+			return
 		}
 	}
 	if h, blocked := s.models().FallbackRestoreBlocked(ctx, item.Before.Machine, item.Before.Launcher, item.Before.Model); blocked {
@@ -500,38 +443,26 @@ func (s *Service) limitFallbackRestore(ctx context.Context, state *convswitch.Co
 		s.logf("limit fallback %s/%s: %s still unusable (%s): back about %s", item.Machine, short(item.ConversationID),
 			item.Before.Launcher, cmp.Or(h.Kind, h.State), next.UTC().Format(time.RFC3339))
 		fb.RestoreAt = next.UTC()
-		return true
+		return
 	}
 	items, err := s.convswitch().Plan(ctx, *state, convswitch.ConversationsSwitchArgs{RestoreBatchID: b.ID}, s.conversationSwitchResolver(item.Machine))
 	if err != nil {
 		fb.RestoreAt = now.Add(convswitch.LimitFallbackRecheck).UTC()
 		s.logf("limit fallback %s/%s: restore: %v", item.Machine, short(item.ConversationID), err)
-		return true
+		return
 	}
-	if convswitch.ActionableItems(items) == 0 {
+	if items[0].Outcome == convswitch.Refused {
 		// While the node is away its session row may also be missing from the plan.
 		if s.limitRestoreNodeOffline(ctx, item.Machine) {
 			fb.RestoreAt = now.Add(convswitch.LimitFallbackRecheck).UTC()
-			return true
+			return
 		}
 		fb.Done = true
-		reason := ""
-		if len(items) > 0 {
-			reason = items[0].Reason
-		}
-		s.logf("limit fallback %s/%s: not restored: %s", item.Machine, short(item.ConversationID), reason)
-		return true
+		s.logf("limit fallback %s/%s: not restored: %s", item.Machine, short(item.ConversationID), items[0].Reason)
+		return
 	}
-	restore := convswitch.ConversationSwitchBatch{ID: randomHex(16), RestoreOf: b.ID, CreatedAt: now.UTC(), Items: items, FirstTurn: true}
-	for j := range restore.Items {
-		if restore.Items[j].Outcome != convswitch.Refused {
-			restore.Items[j].OperationID, restore.Items[j].Outcome = randomHex(16), convswitch.Queued
-		}
-	}
-	fb.Done, fb.RestoreBatch = true, restore.ID
-	state.Batches = append(state.Batches, restore) // b and fb are not used past here: the append may move the slice
-	s.logf("limit fallback %s/%s: back to %s (batch %s)", item.Machine, short(item.ConversationID), item.Before.Launcher, restore.ID)
-	return true
+	state.QueueLimitReturn(b, items[0], now)
+	s.logf("limit fallback %s/%s: back to %s (batch %s)", item.Machine, short(item.ConversationID), item.Before.Launcher, fb.RestoreBatch)
 }
 
 // A registered but unreachable node can come back. A removed machine is a permanent refusal.

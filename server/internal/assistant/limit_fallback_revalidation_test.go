@@ -5,7 +5,6 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,49 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func TestLimitFallbackExpiredOnFirstIdlePass(t *testing.T) {
-	r, sends := newLimitFallbackRig(t)
-	ctx := context.Background()
-	const id = "main-chat"
-	limitRow(r, id, usageLimitTurn(time.Now().Add(2*time.Hour)))
-	limitRow(r, id, func(row *proto.Session) {
-		row.Background = []proto.BackgroundTask{{ID: "shell-1", Kind: "shell"}}
-	})
-	r.s.limitFallbackTurnSettled(ctx, "server", id)
-	batches, _ := limitFallbackBatches(limitFallbackState(t, r.s))
-	if len(batches) != 1 || batches[0].Items[0].Outcome != convswitch.Queued {
-		t.Fatalf("expected a queued fallback: %+v", batches)
-	}
-	batch := batches[0]
-	// Between passes the quota resets, then the background task finishes.
-	reset := time.Now().Add(-time.Second)
-	state := limitFallbackState(t, r.s)
-	state.Batches[0].Fallback.ResetsAt = reset
-	state.Batches[0].Fallback.RestoreAt = reset.Add(time.Minute)
-	err := r.d.PutSetting(ctx, convswitch.SwitchesKey, state)
-	limitRow(r, id, func(row *proto.Session) {
-		row.Background = nil
-		row.TurnErrorResetsAt = &reset
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	report := conversationSwitchTestStatus(t, r.s, batch.ID)
-	item := conversationSwitchTestItemFor(t, report, id)
-	if item.Outcome != convswitch.Refused || !strings.Contains(item.Reason, "usage limit reset") {
-		t.Errorf("first idle pass after reset: got %s (%s), want expired refusal", item.Outcome, item.Reason)
-	}
-	op, err := r.d.ConversationSwitch(ctx, "server", id, item.OperationID)
-	if err != nil || op != nil {
-		t.Errorf("expired fallback began: op=%+v err=%v", op, err)
-	}
-	fb := limitFallbackState(t, r.s).Batches[0].Fallback
-	if !fb.Done || fb.ContinueTries != 0 || len(sends.to(id)) != 0 {
-		t.Errorf("expired fallback submitted a continuation or stayed open: %+v", fb)
-	}
-}
 
 func TestLimitFallbackRestoreKeepsOwnerSwitchBackToBackup(t *testing.T) {
 	r, sends := newLimitFallbackRig(t)
