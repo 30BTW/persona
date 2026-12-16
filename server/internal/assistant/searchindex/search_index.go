@@ -484,7 +484,11 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 		if s.stageCaughtUp(list) {
 			if err := s.swapStaged(ctx, st); err != nil {
 				s.host.Logf("assistant: search index: swap staged rebuild: %v", err)
-				next = min(next, s.yieldNext())
+				if errors.Is(err, db.ErrSearchRebuildStale) {
+					next = 0 // reload the newer generation now
+				} else {
+					next = min(next, s.yieldNext())
+				}
 			}
 		}
 	}
@@ -601,7 +605,7 @@ func (c *Component) searchFetch(ctx context.Context, machine, session string, af
 	ctx, cancel := context.WithTimeout(ctx, searchCallTimeout)
 	defer cancel()
 	var p searchPage
-	err := c.host.Call(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{
+	err := c.host.Call(WithBackgroundCall(ctx), machine, assistantwire.DeviceSessionItems, map[string]any{
 		"session_id":  session,
 		"after_seq":   afterSeq,
 		"limit":       searchPageLimit,

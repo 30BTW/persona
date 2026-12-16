@@ -88,8 +88,27 @@ func (c *Component) paused(ctx context.Context) bool {
 	if check != nil && check(ctx) {
 		return true
 	}
+	return c.searchLoadPressure(ctx)
+}
+
+// searchLoadPressure checks the optional Host pressure signal and, for a real database store, the background pool's
+// saturation: a saturated foreground pool does not starve background work (it has its own pool), and interactive
+// history reads yield through ForegroundRead instead.
+func (c *Component) searchLoadPressure(ctx context.Context) bool {
 	if h, ok := c.host.(pressureHost); ok && h.SearchLoadPressure(ctx) {
 		return true
+	}
+	stats, ok := c.host.Store().(interface{ PoolStats() db.PoolStatsReport })
+	if !ok {
+		return false
+	}
+	for _, p := range stats.PoolStats().Pools {
+		if p.Role != db.PoolBackground.String() && p.Role != "" {
+			continue
+		}
+		if p.MaxConns > 0 && (p.Waiting > 0 || p.Acquired*100 >= p.MaxConns*80) {
+			return true
+		}
 	}
 	return false
 }

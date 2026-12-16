@@ -54,6 +54,17 @@ type SearchRebuildRow struct {
 	StartedAt   time.Time
 }
 
+// ErrSearchRebuildStale is returned by SwapSearchStage when the staged rebuild it was asked to publish is no longer
+// the current generation (a newer search-reindex replaced the rebuild record).
+var ErrSearchRebuildStale = errors.New("db: search rebuild generation is stale")
+
+const searchRebuildLockSQL = `SELECT pg_advisory_xact_lock(hashtext('assistant_search_rebuild')::bigint)`
+
+func lockSearchRebuild(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, searchRebuildLockSQL)
+	return err
+}
+
 // SearchHitRow is a message that holds every word searched for; Hits is how many of its conversation's do.
 type SearchHitRow struct {
 	MachineID string
@@ -317,6 +328,9 @@ func (d *DB) SearchRebuildState(ctx context.Context) (SearchRebuildRow, bool, er
 // records the generation, leaving the live generation untouched so searches keep answering while the stage builds.
 func (d *DB) BeginSearchRebuild(ctx context.Context, generation string, targetReset int64) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := lockSearchRebuild(ctx, tx); err != nil {
+			return err
+		}
 		b := &pgx.Batch{}
 		b.Queue(`DELETE FROM assistant_search_stage_items`)
 		b.Queue(`DELETE FROM assistant_search_stage_cursors`)
@@ -328,36 +342,41 @@ func (d *DB) BeginSearchRebuild(ctx context.Context, generation string, targetRe
 	})
 }
 
-// SwapSearchStage atomically replaces the live generation with the staged one and removes the rebuild record. Each
-// staged conversation is checked against the deletion ledger under the shared settings row lock, so a conversation
-// deleted while the stage was built is never brought back by the swap.
-func (d *DB) SwapSearchStage(ctx context.Context) error {
+// SwapSearchStage atomically replaces the live generation with the staged one and removes the rebuild record. The
+// swap is fenced against the rebuild record: it fails with ErrSearchRebuildStale unless the current record names the
+// expected generation and reset count, so a sweep from before a newer reset cannot publish a stale stage or clear the
+// new generation's record. Staged conversations deleted in the ledger are dropped; live conversations that the staged
+// rebuild did not cover (temporarily absent from the inventory, such as an offline machine's chats) are carried over
+// from the live generation unless they are deleted.
+func (d *DB) SwapSearchStage(ctx context.Context, generation string, targetReset int64) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT machine_id, session_id FROM assistant_search_stage_cursors
-			UNION SELECT DISTINCT machine_id, session_id FROM assistant_search_stage_items
-			ORDER BY machine_id, session_id`)
+		if err := lockSearchRebuild(ctx, tx); err != nil {
+			return err
+		}
+		var gotGeneration string
+		var gotReset int64
+		err := tx.QueryRow(ctx, `SELECT generation, target_reset FROM assistant_search_rebuild WHERE id = true FOR UPDATE`).
+			Scan(&gotGeneration, &gotReset)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (gotGeneration != generation || gotReset != targetReset)) {
+			return ErrSearchRebuildStale
+		}
 		if err != nil {
 			return err
 		}
-		type convKey struct{ machine, session string }
-		var staged []convKey
-		for rows.Next() {
-			var k convKey
-			if err := rows.Scan(&k.machine, &k.session); err != nil {
-				rows.Close()
-				return err
-			}
-			staged = append(staged, k)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
+		staged, err := searchConversationKeys(ctx, tx, "assistant_search_stage_cursors", "assistant_search_stage_items")
+		if err != nil {
 			return err
 		}
-		rows.Close()
-		var drop []convKey
+		live, err := searchConversationKeys(ctx, tx, "assistant_search_cursors", "assistant_search_items")
+		if err != nil {
+			return err
+		}
+		covered := map[searchConvKey]bool{}
+		var drop []searchConvKey
 		for _, k := range staged {
 			err := conversationAvailableTx(ctx, tx, k.machine, k.session)
 			if err == nil {
+				covered[k] = true
 				continue
 			}
 			if errors.Is(err, ErrConversationDeleted) {
@@ -371,6 +390,29 @@ func (d *DB) SwapSearchStage(ctx context.Context) error {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM assistant_search_stage_cursors WHERE machine_id = $1 AND session_id = $2`, k.machine, k.session); err != nil {
+				return err
+			}
+		}
+		for _, k := range live {
+			if covered[k] {
+				continue
+			}
+			if err := conversationAvailableTx(ctx, tx, k.machine, k.session); err != nil {
+				if errors.Is(err, ErrConversationDeleted) {
+					continue
+				}
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO assistant_search_stage_items (machine_id, session_id, seq, item_id, role, ts, body, folded, checksum, prefix_hash)
+				SELECT machine_id, session_id, seq, item_id, role, ts, body, folded, checksum, prefix_hash
+				FROM assistant_search_items WHERE machine_id = $1 AND session_id = $2
+				ON CONFLICT (machine_id, session_id, seq, item_id) DO NOTHING`, k.machine, k.session); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO assistant_search_stage_cursors (machine_id, session_id, history, after_seq, indexed_at, prefix_hash)
+				SELECT machine_id, session_id, history, after_seq, indexed_at, prefix_hash
+				FROM assistant_search_cursors WHERE machine_id = $1 AND session_id = $2
+				ON CONFLICT (machine_id, session_id) DO NOTHING`, k.machine, k.session); err != nil {
 				return err
 			}
 		}
@@ -394,6 +436,27 @@ func (d *DB) SwapSearchStage(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+type searchConvKey struct{ machine, session string }
+
+func searchConversationKeys(ctx context.Context, tx pgx.Tx, cursorsTable, itemsTable string) ([]searchConvKey, error) {
+	rows, err := tx.Query(ctx, `SELECT machine_id, session_id FROM `+cursorsTable+`
+		UNION SELECT DISTINCT machine_id, session_id FROM `+itemsTable+`
+		ORDER BY machine_id, session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []searchConvKey
+	for rows.Next() {
+		var k searchConvKey
+		if err := rows.Scan(&k.machine, &k.session); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }
 
 // DropSearchConversation removes a conversation from the index: its rows and its cursor in both the live and the
@@ -434,6 +497,9 @@ const searchResetKey = "assistant_search.reset"
 // until the rebuilt generation catches up and SwapSearchStage makes it active in one transaction.
 func (d *DB) ResetSearch(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := lockSearchRebuild(ctx, tx); err != nil {
+			return err
+		}
 		var n int64
 		err := tx.QueryRow(ctx, `INSERT INTO settings (key, value, updated_at) VALUES ($1, '1', now())
 			ON CONFLICT (key) DO UPDATE SET value = to_jsonb(COALESCE((settings.value #>> '{}')::bigint, 0) + 1), updated_at = now()

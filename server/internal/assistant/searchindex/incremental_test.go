@@ -111,9 +111,29 @@ func (m *memIndexStore) BeginSearchRebuild(_ context.Context, generation string,
 	return nil
 }
 
-func (m *memIndexStore) SwapSearchStage(context.Context) error {
+func (m *memIndexStore) SwapSearchStage(_ context.Context, generation string, targetReset int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.rebuild == nil || m.rebuild.Generation != generation || m.rebuild.TargetReset != targetReset {
+		return db.ErrSearchRebuildStale
+	}
+	covered := map[searchKey]bool{}
+	for k := range m.stageCur {
+		covered[k] = true
+	}
+	for k := range m.stage {
+		covered[k] = true
+	}
+	for k, rows := range m.active {
+		if !covered[k] {
+			m.stage[k] = slices.Clone(rows)
+		}
+	}
+	for k, cur := range m.activeCur {
+		if !covered[k] {
+			m.stageCur[k] = cur
+		}
+	}
 	m.active = cloneRows(m.stage)
 	m.activeCur = cloneCursors(m.stageCur)
 	m.stage = map[searchKey][]db.SearchItemRow{}
@@ -869,8 +889,13 @@ func TestOnlineStagedRebuildServesLiveAndHonorsBoundaries(t *testing.T) {
 	if got := answerWords(t, c, "newliveword hidden"); len(got) != 0 {
 		t.Fatalf("denied conversation leaked after rebuild: %v", got)
 	}
-	if len(st.rows(true, "old")) != 0 || len(st.rows(true, "hidden")) != 0 {
-		t.Fatalf("deleted/denied conversation rows appeared after swap: old=%d hidden=%d", len(st.rows(true, "old")), len(st.rows(true, "hidden")))
+	if len(st.rows(true, "old")) != 0 {
+		t.Fatalf("deleted conversation rows appeared after swap: old=%d", len(st.rows(true, "old")))
+	}
+	// A conversation still present in the live generation but absent from the inventory (offline machine or denied
+	// space) is preserved across the swap, never returned by search while unlisted, and dropped on deletion.
+	if got := answerWords(t, c, "hidden"); len(got) != 0 {
+		t.Fatalf("unlisted conversation rows leaked into search after swap: %v", got)
 	}
 }
 
@@ -1159,4 +1184,103 @@ func fastPacingBench(c *Component) {
 	c.search.sweepBudgetOverride = time.Hour
 	c.search.readBudgetOverride = time.Hour
 	c.search.mu.Unlock()
+}
+
+// A live conversation temporarily absent from the inventory (an offline machine or a partial list) is carried over
+// by an online rebuild swap instead of being wiped by the staged generation.
+func TestStagedSwapPreservesUnreachableLiveChats(t *testing.T) {
+	c, h, feed, st := indexRig(t, "trip", "old", "offline")
+	feed.history["trip"] = "h1"
+	feed.history["old"] = "h1"
+	feed.history["offline"] = "h1"
+	feed.items["trip"] = []proto.Item{tmsg(1, "user", "oldtripword")}
+	feed.items["old"] = []proto.Item{tmsg(1, "user", "oldoldword")}
+	feed.items["offline"] = []proto.Item{tmsg(1, "user", "offlineword stays indexed")}
+	runSweeps(t, c, func() bool {
+		_, ok := st.cursor(true, "offline")
+		return ok
+	})
+	if got := len(st.rows(true, "offline")); got != 1 {
+		t.Fatalf("offline rows before rebuild %d", got)
+	}
+	// The inventory now omits the offline machine's conversation while the other two are rebuilt.
+	h.mu.Lock()
+	h.list = []proto.Session{
+		{SessionID: "trip", Title: "trip", Assistant: true, Rev: 2, UpdatedAt: time.Date(2026, 11, 13, 9, 0, 1, 0, time.UTC)},
+		{SessionID: "old", Title: "old", Assistant: true, Rev: 2, UpdatedAt: time.Date(2026, 11, 13, 9, 0, 2, 0, time.UTC)},
+	}
+	h.mu.Unlock()
+	feed.items["trip"] = []proto.Item{tmsg(1, "user", "newtripword")}
+	feed.items["old"] = []proto.Item{tmsg(1, "user", "newoldword")}
+	feed.history["trip"] = "h2"
+	feed.history["old"] = "h2"
+	st.RequestResetAt(time.Now())
+	runSweeps(t, c, func() bool { return st.swaps == 1 })
+	if rows := st.rows(true, "offline"); len(rows) != 1 || rows[0].Body != "offlineword stays indexed" {
+		t.Fatalf("offline live conversation wiped by staged swap: %+v", rows)
+	}
+	if cur, ok := st.cursor(true, "offline"); !ok || cur.AfterSeq != 1 {
+		t.Fatalf("offline live cursor lost by staged swap: %+v ok=%v", cur, ok)
+	}
+	if got := answerWords(t, c, "newtripword"); len(got) != 1 {
+		t.Fatalf("rebuilt conversation not searchable after swap: %v", got)
+	}
+	if got := answerWords(t, c, "offlineword"); len(got) != 0 {
+		t.Fatalf("conversation outside the inventory returned during rebuild: %v", got)
+	}
+	// Once the machine lists it again, the preserved live rows and cursor are still there and searchable.
+	h.mu.Lock()
+	h.list = append(h.list, proto.Session{SessionID: "offline", Title: "offline", Assistant: true, Rev: 2, UpdatedAt: time.Date(2026, 11, 13, 9, 0, 3, 0, time.UTC)})
+	h.mu.Unlock()
+	if got := answerWords(t, c, "offlineword"); len(got) != 1 {
+		t.Fatalf("preserved offline conversation not searchable once listed again: %v", got)
+	}
+}
+
+// A swap from a sweep that was working on an older rebuild generation is refused after a newer reset replaces the
+// generation, never publishing half-built rows or clearing the new generation's rebuild record.
+func TestStaleStagedSwapRejectedWhenNewerResetArrives(t *testing.T) {
+	c, _, feed, st := indexRig(t, "long")
+	feed.history["long"] = "h1"
+	feed.items["long"] = []proto.Item{tmsg(1, "user", "oldgenerationword")}
+	runSweeps(t, c, func() bool {
+		_, ok := st.cursor(true, "long")
+		return ok
+	})
+	st.RequestResetAt(time.Now()) // generation reset-1
+	if !c.searchLoad(t.Context(), st) {
+		t.Fatal("searchLoad failed")
+	}
+	if !c.staging() {
+		t.Fatal("rebuild request did not enter staging")
+	}
+	// A second search-reindex arrives before the old sweep swaps.
+	st.RequestResetAt(time.Now()) // generation reset-2, stage cleared
+	err := c.swapStaged(t.Context(), st)
+	if !errors.Is(err, db.ErrSearchRebuildStale) {
+		t.Fatalf("stale swap error = %v, want ErrSearchRebuildStale", err)
+	}
+	if st.swaps != 0 {
+		t.Fatal("stale swap published rows")
+	}
+	rb, ok, _ := st.SearchRebuildState(t.Context())
+	if !ok || rb.Generation != "reset-2" || rb.TargetReset != 2 {
+		t.Fatalf("stale swap changed the newer rebuild record: %+v ok=%v", rb, ok)
+	}
+	if got := answerWords(t, c, "oldgenerationword"); len(got) != 1 {
+		t.Fatalf("stale swap disturbed the live generation: %v", got)
+	}
+	// The next sweep reloads the newer generation, rebuilds and swaps it.
+	feed.items["long"] = []proto.Item{tmsg(1, "user", "newgenerationword")}
+	feed.history["long"] = "h2"
+	runSweeps(t, c, func() bool { return st.swaps == 1 })
+	if st.rebuild != nil {
+		t.Fatalf("new generation rebuild record left behind: %+v", st.rebuild)
+	}
+	if got := answerWords(t, c, "newgenerationword"); len(got) != 1 {
+		t.Fatalf("new generation not searchable after swap: %v", got)
+	}
+	if got := answerWords(t, c, "oldgenerationword"); len(got) != 0 {
+		t.Fatalf("old generation still searchable after new swap: %v", got)
+	}
 }
