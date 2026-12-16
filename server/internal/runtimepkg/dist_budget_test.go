@@ -622,7 +622,10 @@ func TestDistBudget(t *testing.T) {
 	// Distinguishing transient SQLite read failures from legitimately missing unflushed non-root segments across
 	// rotated OpenCode session chains (`integrations/opencode/lib/companion.js`, #33283) adds 208 B packed
 	// (500,059 B -> 500,267 B, exact measured size).
-	const budget = 500_267
+	// Distinguishing aborted SQLite chain reads and non-ENOENT DB open failures from genuine session absence on
+	// uncached OpenCode cold reads (`integrations/opencode/lib/companion.js`, #33315) adds 296 B packed
+	// (500,267 B -> 500,563 B, exact measured size).
+	const budget = 500_563
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
