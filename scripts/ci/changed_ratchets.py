@@ -500,7 +500,7 @@ def ui_governance_failures(change):
             exact = catalog.web and web_host_guard.relevant(before, changed, catalog.web)
             if scripts or exact:
                 failures.extend(web_host_guard.check(change, catalog.web or {}, scripts, owners, catalog,
-                                                     exact=exact, extended=bool(i), moved=moved))
+                                                     exact=exact, extended=bool(i), moves=moves))
         for path in sorted(core):
             if path.endswith((".html", ".xml", ".json")):
                 source = moved[path][0] if path in moved else before.get(path, b"")

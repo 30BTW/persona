@@ -187,9 +187,16 @@ class Catalog:
                 problems.append(f"{label} expected a source move to a new file")
             else:
                 # A comment or a longer identifier cannot stand in for a named role.
-                symbols = {part for token in tokens(source.decode()) for part in token[0].split(".")}
-                missing = {name for group in self.roles.get(old, {}).values() for name in group
-                           if not symbols.issuperset(name.split("."))}
+                names = {name for group in self.roles.get(old, {}).values() for name in group}
+                if new.endswith(".html"):
+                    markup = discovery.Markup(new)
+                    markup.feed(source.decode())
+                    markup.close()
+                    symbols = markup.ids
+                    missing = names - symbols
+                else:
+                    symbols = {part for token in tokens(source.decode()) for part in token[0].split(".")}
+                    missing = {name for name in names if not symbols.issuperset(name.split("."))}
                 if not symbols or missing:
                     problems.append(f"{label} missing source bindings {sorted(missing)}")
                     continue
