@@ -1102,3 +1102,38 @@ func TestShellReadOnlySedRgSortUniqGitRefGHFalsePositives(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckCommandGitAndGHVersionHelpFalsePositives(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	for _, cmd := range []string{
+		"git version",
+		"git version --build-options",
+		"git --no-pager version",
+		"git --no-advice status",
+		"git -h",
+		"git -P -h",
+		"gh version",
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	for _, cmd := range []string{
+		"git version extra",
+		"git -h extra",
+		"git --no-advice push",
+		"gh version extra",
+		"gh -V",
+	} {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}

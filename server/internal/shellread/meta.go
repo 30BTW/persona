@@ -75,5 +75,5 @@ func TopicHelp(w []string) bool {
 
 // GitMetadata avoids topic help, which can start an external viewer.
 func GitMetadata(w []string) bool {
-	return len(w) == 1 && listed("--help --version version -h", w[0]) && !strings.Contains(w[0], " ") || len(w) == 2 && sub.MatchString(w[0]) && w[1] == "-h"
+	return len(w) == 1 && listed("--help --version version -h -v", w[0]) && !strings.Contains(w[0], " ") || len(w) == 2 && sub.MatchString(w[0]) && w[1] == "-h"
 }

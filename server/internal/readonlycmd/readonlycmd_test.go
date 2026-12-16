@@ -1185,3 +1185,46 @@ func TestReadonlyCmdPipedChecksumsKubeAndVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyCmdDockerAndGitFlagsFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git --no-replace-objects status`,
+		`git --no-literal-pathspecs diff`,
+		`git --no-lazy-fetch log -n 5`,
+		`git --no-advice status -sb`,
+		`git -v`,
+		`git --no-pager version`,
+		`git version --build-options`,
+		`docker ps -f status=running -l -s`,
+		`docker ps -n 5`,
+		`docker ps --last=5 --filter name=web`,
+		`docker images -f dangling=true`,
+		`docker logs --until 5m app`,
+		`docker inspect -f '{{.State.Status}}' app`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+	for _, cmd := range []string{
+		`git --no-replace-objects push`,
+		`git --no-advice -c core.pager=sh status`,
+		`git -Cserver status`,
+		`git version --unknown`,
+		`git version extra`,
+		`docker logs -f app`,
+		`docker logs --until bad app`,
+		`docker ps --filter bad`,
+		`docker inspect -f '{{.Config.Env}}' app`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}

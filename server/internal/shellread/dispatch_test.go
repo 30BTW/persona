@@ -491,3 +491,76 @@ func TestReadOnlyCommandLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerAndGitMetadataReadOnlyFalsePositives(t *testing.T) {
+	for want, lines := range map[bool][]string{
+		true: {
+			"docker logs --until 5m app",
+			"docker logs --until=2025-01-01T12:00:00Z app",
+			"docker logs --since 10m --until 5m --tail 20 app",
+			"docker ps -l",
+			"docker ps --latest",
+			"docker ps -s",
+			"docker ps --size",
+			"docker ps -n 5",
+			"docker ps -n=5",
+			"docker ps -n5",
+			"docker ps --last 5",
+			"docker ps --last=5",
+			"docker ps -f status=running",
+			"docker ps -f=status=running",
+			"docker ps --filter name=web",
+			"docker ps --filter=label=app=web",
+			"docker ps -f status=running --format '{{.ID}} | {{.Names}}'",
+			"docker images -f dangling=true",
+			"docker images --filter=reference=alpine:3.19",
+			"docker inspect -f '{{.State.Status}}' app",
+			"docker inspect -f='{{.Name}}' app",
+		},
+		false: {
+			"docker logs -f app",
+			"docker logs -f=true app",
+			"docker logs --filter status=running app",
+			"docker logs --until bad app",
+			"docker logs --until -5m app",
+			"docker logs --last 5 app",
+			"docker logs -l app",
+			"docker logs -s app",
+			"docker ps --tail 5",
+			"docker ps -n bad",
+			"docker ps -nbad",
+			"docker ps -n -1",
+			"docker ps --last bad",
+			"docker ps --filter bad",
+			"docker ps --filter =running",
+			"docker ps --filter status=",
+			"docker ps -f --format '{{.Names}}'",
+			"docker ps --until 5m",
+			"docker images -l",
+			"docker images -s",
+			"docker images -n 5",
+			"docker inspect -f '{{.Config.Env}}' app",
+			"docker inspect -f '{{.Name}}' --format '{{.Image}}' app",
+			"docker inspect --format '{{.Name}}' -f '{{.Image}}' app",
+			"docker inspect --filter status=running --format '{{.Name}}' app",
+			"docker stats --no-stream -f status=running",
+		},
+	} {
+		for _, line := range lines {
+			w, ok := SplitStatic(line)
+			if !ok {
+				t.Fatalf("SplitStatic(%q) = false", line)
+			}
+			if got := ContainerQuery(w[0]); got != want {
+				t.Errorf("ContainerQuery(%q) = %t, want %t", line, got, want)
+			}
+		}
+	}
+
+	if !GitMetadata([]string{"-v"}) {
+		t.Error("GitMetadata([-v]) = false, want true")
+	}
+	if GitMetadata([]string{"-v", "extra"}) {
+		t.Error("GitMetadata([-v extra]) = true, want false")
+	}
+}

@@ -238,7 +238,9 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 	i := 0
 	for i < len(args) {
 		a := args[i]
-		if a == "--no-pager" || a == "-P" || a == "--no-optional-locks" || a == "--literal-pathspecs" {
+		if a == "--no-pager" || a == "-P" || a == "--no-optional-locks" ||
+			a == "--no-replace-objects" || a == "--literal-pathspecs" ||
+			a == "--no-literal-pathspecs" || a == "--no-lazy-fetch" || a == "--no-advice" {
 			i++
 			continue
 		}
@@ -289,6 +291,9 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 		return false
 	}
 	switch sub {
+	case "version":
+		rest := args[i+1:]
+		return len(rest) == 0 || (len(rest) == 1 && rest[0] == "--build-options")
 	case "ls-remote":
 		for _, a := range args[i+1:] {
 			switch a {

@@ -392,6 +392,11 @@ func safeSince(s string) bool {
 	return err == nil
 }
 
+func dockerFilter(v string) bool {
+	k, val, ok := strings.Cut(v, "=")
+	return ok && BareName(k) && val != ""
+}
+
 var dockerProjection = lazyre.New("^[{][{][.][A-Za-z0-9_.]+[}][}]([\\t :|-]+[{][{][.][A-Za-z0-9_.]+[}][}])*$")
 
 func ContainerQuery(w []string) bool {
@@ -431,6 +436,10 @@ func ContainerQuery(w []string) bool {
 			if cmd != "ps" && cmd != "images" && cmd != "stats" {
 				return false
 			}
+		case "-l", "--latest", "-s", "--size":
+			if cmd != "ps" {
+				return false
+			}
 		case "-t", "--timestamps":
 			if cmd != "logs" {
 				return false
@@ -443,7 +452,7 @@ func ContainerQuery(w []string) bool {
 				operands++
 				continue
 			}
-			if cmd == "logs" {
+			if cmd == "logs" || cmd == "ps" {
 				if v, ok := strings.CutPrefix(w[i], "-n"); ok && v != "" && !strings.HasPrefix(v, "=") {
 					if !digits(v) {
 						return false
@@ -456,15 +465,36 @@ func ContainerQuery(w []string) bool {
 				return false
 			}
 			switch k {
-			case "--tail", "-n":
+			case "--tail":
 				if cmd != "logs" || !digits(v) {
 					return false
 				}
-			case "--since":
+			case "--last":
+				if cmd != "ps" || !digits(v) {
+					return false
+				}
+			case "-n":
+				if (cmd != "logs" && cmd != "ps") || !digits(v) {
+					return false
+				}
+			case "--since", "--until":
 				if cmd != "logs" || !safeSince(v) {
 					return false
 				}
-			case "--format":
+			case "--filter":
+				if (cmd != "ps" && cmd != "images") || !dockerFilter(v) {
+					return false
+				}
+			case "--format", "-f":
+				if k == "-f" && (cmd == "ps" || cmd == "images") {
+					if !dockerFilter(v) {
+						return false
+					}
+					continue
+				}
+				if k == "-f" && cmd != "inspect" {
+					return false
+				}
 				if formatted || cmd == "logs" {
 					return false
 				}
