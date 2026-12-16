@@ -151,6 +151,58 @@ func TestWorktreeRootBoundary(t *testing.T) {
 	}
 }
 
+func TestWorktreeRootBoundarySymlinkedParent(t *testing.T) {
+	base := t.TempDir()
+	realBase := filepath.Join(base, "real")
+	aliasBase := filepath.Join(base, "alias")
+	realParent := filepath.Join(realBase, ".claude", "worktrees")
+	realRoot := filepath.Join(realParent, "one")
+	realOther := filepath.Join(realParent, "two")
+	for _, dir := range []string{realRoot, realOther} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(realBase, aliasBase); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realRoot, "source.go"), []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realOther, "secret.go"), []byte("package other\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(realOther, "secret.go"), filepath.Join(realRoot, "escape_link.go")); err != nil {
+		t.Fatal(err)
+	}
+
+	aliasRoot := filepath.Join(aliasBase, ".claude", "worktrees", "one")
+	aliasOther := filepath.Join(aliasBase, ".claude", "worktrees", "two")
+
+	cases := []struct {
+		name string
+		arg  string
+		want bool
+	}{
+		{"lexical_file", filepath.Join(aliasRoot, "source.go"), true},
+		{"physical_file", filepath.Join(realRoot, "source.go"), true},
+		{"relative_file", "source.go", true},
+		{"sibling_worktree_lexical", filepath.Join(aliasOther, "secret.go"), false},
+		{"sibling_worktree_physical", filepath.Join(realOther, "secret.go"), false},
+		{"symlink_to_sibling_worktree", filepath.Join(aliasRoot, "escape_link.go"), false},
+		{"nested_claude_dir", filepath.Join(aliasRoot, ".claude", "config"), false},
+		{"dotenv_file", filepath.Join(aliasRoot, ".env"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": "cat '" + tc.arg + "'"})
+			if got := SafeForDispatch(raw, aliasRoot); got != tc.want {
+				t.Errorf("SafeForDispatch(%q, %q) = %v, want %v", tc.arg, aliasRoot, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestInspectionBoundaries(t *testing.T) {
 	root := t.TempDir()
 	for want, lines := range map[bool][]string{
