@@ -1893,8 +1893,10 @@ func isLarkFilter(words []string) bool {
 	case "head":
 		// Gate projections also accept a leading plus in a head count.
 		return shellread.StdinHeadTailArgs(words[1:])
-	case "sed", "awk", "cat", "jq", "grep":
+	case "sed", "awk", "cat", "jq", "grep", "fgrep":
 		return shellread.StreamFilter(words)
+	case "yq":
+		return shellread.YqQuery(words)
 	}
 	// rg can search the working tree without a file operand. Leave it to the
 	// local read policy, which also checks the command supplying its input.
