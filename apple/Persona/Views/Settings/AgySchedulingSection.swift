@@ -25,7 +25,7 @@ struct AgySchedulingSection: View {
             option(.explicit)
             Text("Explicit isolation keeps other accounts out of automatic scheduling by default. Usage-limit fallbacks you configured manually still apply. Signing in twice with the same account does not add quota.")
                 .font(Theme.Font.label).foregroundStyle(.secondary)
-            DisclosureGroup(isExpanded: $expanded) {
+            DisclosureSection(isExpanded: $expanded) {
                 Text(Self.risk).font(Theme.Font.label).foregroundStyle(.secondary)
                 option(.autoFallback)
                 option(.pooled)
