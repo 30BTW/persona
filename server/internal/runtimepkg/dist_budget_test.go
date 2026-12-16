@@ -653,7 +653,9 @@ func TestDistBudget(t *testing.T) {
 	// add 401 B packed (507,720 B -> 508,121 B, exact measured size with Go 1.27.4).
 	// Normalizing CORTEX_STEP_STATUS_* failure/cancelled statuses in `integrations/antigravity/src/{live-tps,prompt-session,queued-inputs}.ts`
 	// (`lib/{live-tps,prompt-session,queued-inputs}.js`, #33696) adds 58 B packed (508,121 B -> 508,179 B, exact measured size with Go 1.27.4).
-	const budget = 508_179
+	// Scanning column-0 multi-line JSON objects in `integrations/antigravity/src/usage.ts` (`lib/usage.js`, #33722)
+	// adds 235 B packed (508,179 B -> 508,414 B, exact measured size with Go 1.27.4).
+	const budget = 508_414
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
