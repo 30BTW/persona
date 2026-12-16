@@ -608,4 +608,80 @@ func TestCorruptRemovalAndOverwritePreserveMaxBytesEviction(t *testing.T) {
 			t.Fatalf("disk usage %d exceeded cap %d after GetRecord removed enlarged corrupt record", total, s.maxBytes)
 		}
 	})
+
+	t.Run("PutRecord direct overwrite of externally enlarged record preserves maxBytes eviction", func(t *testing.T) {
+		for _, extra := range []int{600, 2000} {
+			s := testStore(t, 1500)
+			now := time.Unix(1700000000, 0).UTC()
+			if err := s.PutRecord("items", "a", testMeta(1, 1, now, 1, ""), bytes.Repeat([]byte("a"), 550)); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutRecord("items", "b", testMeta(2, 2, now, 2, ""), bytes.Repeat([]byte("b"), 450)); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutRecord("items", "c", testMeta(3, 3, now, 3, ""), bytes.Repeat([]byte("c"), 150)); err != nil {
+				t.Fatal(err)
+			}
+			badPath := s.recordPath("items", "c")
+			f, err := os.OpenFile(badPath, os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Write(bytes.Repeat([]byte("X"), extra)); err != nil {
+				_ = f.Close()
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			// Overwrite c directly without calling GetRecord first.
+			if err := s.PutRecord("items", "c", testMeta(3, 4, now, 4, ""), bytes.Repeat([]byte("c"), 150)); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutRecord("items", "d", testMeta(4, 5, now, 5, ""), bytes.Repeat([]byte("d"), 450)); err != nil {
+				t.Fatal(err)
+			}
+			if total := walkBytes(s.Dir()); total > s.maxBytes {
+				t.Fatalf("extra=%d: disk usage %d exceeded cap %d after direct PutRecord overwrite", extra, total, s.maxBytes)
+			}
+		}
+	})
+
+	t.Run("DeleteRecord of externally enlarged record preserves maxBytes eviction", func(t *testing.T) {
+		for _, extra := range []int{600, 2000} {
+			s := testStore(t, 1500)
+			now := time.Unix(1700000000, 0).UTC()
+			if err := s.PutRecord("items", "a", testMeta(1, 1, now, 1, ""), bytes.Repeat([]byte("a"), 550)); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutRecord("items", "b", testMeta(2, 2, now, 2, ""), bytes.Repeat([]byte("b"), 450)); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutRecord("items", "c", testMeta(3, 3, now, 3, ""), bytes.Repeat([]byte("c"), 150)); err != nil {
+				t.Fatal(err)
+			}
+			badPath := s.recordPath("items", "c")
+			f, err := os.OpenFile(badPath, os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Write(bytes.Repeat([]byte("X"), extra)); err != nil {
+				_ = f.Close()
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			// Delete c directly without calling GetRecord first.
+			s.DeleteRecord("items", "c")
+			if err := s.PutRecord("items", "d", testMeta(4, 5, now, 5, ""), bytes.Repeat([]byte("d"), 550)); err != nil {
+				t.Fatal(err)
+			}
+			if total := walkBytes(s.Dir()); total > s.maxBytes {
+				t.Fatalf("extra=%d: disk usage %d exceeded cap %d after direct DeleteRecord", extra, total, s.maxBytes)
+			}
+		}
+	})
 }

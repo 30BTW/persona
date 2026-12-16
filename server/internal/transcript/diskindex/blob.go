@@ -81,9 +81,9 @@ func (s *Store) PutBlob(data []byte) (BlobRef, error) {
 	if !os.IsNotExist(statErr) {
 		// Replacing a corrupt file whose on-disk size may have diverged from s.total:
 		// force the next eviction check to resynchronize from disk.
-		s.counted = false
+		s.invalidateCountLocked()
 	} else {
-		s.adjustLocked(int64(len(buf)))
+		s.recordWrittenLocked(path, int64(len(buf)), 0, false)
 	}
 	if err := s.evictLocked(path); err != nil {
 		return BlobRef{}, err
@@ -177,7 +177,7 @@ func (s *Store) ReadBlob(ref BlobRef) ([]byte, error) {
 
 func (s *Store) removeBlobLocked(path string) {
 	_ = os.Remove(path)
-	s.counted = false
+	s.invalidateCountLocked()
 }
 
 func blobRefString(r BlobRef) string {

@@ -83,6 +83,7 @@ type Store struct {
 
 	mu        sync.Mutex
 	total     int64
+	sizes     map[string]int64
 	counted   bool
 	lastTouch time.Time
 }
@@ -144,13 +145,20 @@ func (s *Store) PutRecord(kind, key string, meta Meta, payload []byte) error {
 	path := s.recordPath(kind, key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	old, _ := fileSize(path)
+	old, statErr := fileSize(path)
 	if err := writeAtomic(path, data); err != nil {
 		return err
 	}
 	at := s.nextWriteTimeLocked()
 	_ = os.Chtimes(path, at, at)
-	s.adjustLocked(int64(len(data)) - old)
+	switch {
+	case statErr == nil:
+		s.recordWrittenLocked(path, int64(len(data)), old, true)
+	case os.IsNotExist(statErr):
+		s.recordWrittenLocked(path, int64(len(data)), 0, false)
+	default:
+		s.invalidateCountLocked()
+	}
 	return s.evictLocked(path)
 }
 
@@ -170,7 +178,7 @@ func (s *Store) GetRecord(kind, key string) ([]byte, Meta, bool) {
 	meta, payload, err := decodeRecord(raw, kind, key)
 	if err != nil {
 		_ = os.Remove(path)
-		s.counted = false
+		s.invalidateCountLocked()
 		return nil, Meta{}, false
 	}
 	s.touchLocked(path)
@@ -185,20 +193,64 @@ func (s *Store) DeleteRecord(kind, key string) {
 	path := s.recordPath(kind, key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n, err := fileSize(path); err == nil {
-		if os.Remove(path) == nil {
-			s.adjustLocked(-n)
+	n, statErr := fileSize(path)
+	if statErr != nil {
+		if os.IsNotExist(statErr) && s.counted {
+			if _, tracked := s.sizes[path]; tracked {
+				s.invalidateCountLocked()
+			}
 		}
+		return
 	}
-}
-
-func (s *Store) adjustLocked(delta int64) {
+	if os.Remove(path) != nil {
+		return
+	}
 	if !s.counted {
 		return
 	}
-	s.total += delta
+	prev, tracked := s.sizes[path]
+	if !tracked || prev != n {
+		s.invalidateCountLocked()
+		return
+	}
+	delete(s.sizes, path)
+	s.total -= prev
 	if s.total < 0 {
-		s.total = 0
+		s.invalidateCountLocked()
+	}
+}
+
+func (s *Store) invalidateCountLocked() {
+	s.counted = false
+	s.total = 0
+	s.sizes = nil
+}
+
+func (s *Store) recordWrittenLocked(path string, newSize, oldSize int64, existed bool) {
+	if !s.counted {
+		return
+	}
+	prev, tracked := s.sizes[path]
+	if existed {
+		if !tracked || prev != oldSize {
+			s.invalidateCountLocked()
+			return
+		}
+		s.sizes[path] = newSize
+		s.total += newSize - prev
+	} else {
+		if tracked {
+			s.invalidateCountLocked()
+			return
+		}
+		if s.sizes == nil {
+			s.sizes = make(map[string]int64)
+		}
+		s.sizes[path] = newSize
+		s.total += newSize
+	}
+	if s.total < 0 {
+		s.invalidateCountLocked()
 	}
 }
 
@@ -207,7 +259,7 @@ func (s *Store) adjustLocked(delta int64) {
 // file that fits within maxBytes is never self-evicted on a timestamp tie.
 func (s *Store) evictLocked(keepPath string) error {
 	if !s.counted {
-		s.total = walkBytes(s.dir)
+		s.total, s.sizes = walkFiles(s.dir)
 		s.counted = true
 	}
 	if s.total <= s.maxBytes {
@@ -219,6 +271,7 @@ func (s *Store) evictLocked(keepPath string) error {
 		mod  time.Time
 	}
 	var files []entry
+	sizes := make(map[string]int64)
 	var total int64
 	_ = filepath.WalkDir(s.dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -232,6 +285,7 @@ func (s *Store) evictLocked(keepPath string) error {
 			return nil
 		}
 		files = append(files, entry{path, st.Size(), st.ModTime()})
+		sizes[path] = st.Size()
 		total += st.Size()
 		return nil
 	})
@@ -252,13 +306,17 @@ func (s *Store) evictLocked(keepPath string) error {
 		}
 		if os.Remove(f.path) == nil {
 			total -= f.size
+			delete(sizes, f.path)
 		}
 	}
 	s.total = total
+	s.sizes = sizes
+	s.counted = true
 	return nil
 }
 
-func walkBytes(root string) int64 {
+func walkFiles(root string) (int64, map[string]int64) {
+	sizes := make(map[string]int64)
 	var total int64
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -268,10 +326,16 @@ func walkBytes(root string) int64 {
 			return nil
 		}
 		if st, err := d.Info(); err == nil && st.Mode().IsRegular() {
+			sizes[path] = st.Size()
 			total += st.Size()
 		}
 		return nil
 	})
+	return total, sizes
+}
+
+func walkBytes(root string) int64 {
+	total, _ := walkFiles(root)
 	return total
 }
 
