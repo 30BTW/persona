@@ -612,7 +612,9 @@ function staleReason(acp) {
   if (account && acp.sequence <= account.staleThrough) return account.staleCause;
   if (acp.troubled === acp.sequence) return ACCOUNT_TROUBLE_REASON;
   // Its start directory, with the native log and the MCP receipts, was deleted under it (#32251).
-  return acp.launchDirLost?.() ? "its temporary start directory was deleted" : "";
+  if (acp.launchDirLost?.()) return "its temporary start directory was deleted";
+  // A warm reconnect whose receipt never confirms the Persona tools stays on the same live connection (#33248).
+  return acp.mcpDiscoveryStaleReason?.() || "";
 }
 function accountTrouble(info){if(!info||typeof info!="object")return!1;if(info.turn_error_kind==="usage_limit"||isAuthenticationRequired(info)||["failed","retry_exhausted"].includes(info.authRecovery))return!0;const text=`${info.turn_error??""} ${info.message??""}`;return ACCOUNT_TROUBLE.test(text)||SIGNED_OUT.test(text)||/\bverification required\b/i.test(text)}
 function noteAccountTrouble(acp, info) {

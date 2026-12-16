@@ -548,6 +548,56 @@ describe('agy acp MCP preload timeout detection and recovery', () => {
   })
 })
 
+describe('warm reconnect with an unreadable or missing proxy pid (#33248)', () => {
+  it('marks the warm worker stale after bounded resumes and recovers on a replaced process', TIMEOUT, async (t) => {
+    const { dir, client, setCfg } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 1 })
+    const servers = proxiedMcp(dir, [{ name: 'task_get', inputSchema: { type: 'object' } }])
+    await client.ensureSessionLoaded('s-warm-stale', dir, servers)
+    const firstChild = client.proc
+    const receipt = client.loadedSessions.get('s-warm-stale').mcpReceipt
+    assert.ok(receipt, 'the successful first load owns a receipt')
+    assert.match(readFileSync(receipt, 'utf8'), /^\d+\n$/, 'the first discovery wrote the proxy pid')
+
+    // The reconnect cannot read a pid: the receipt was emptied and the warm agy keeps its live connection, so no
+    // new proxy rewrites it. The fake stops driving discovery on resume, matching the reused-connection fixture.
+    writeFileSync(receipt, '')
+    setCfg({})
+    await assert.rejects(client.ensureSessionLoaded('s-warm-stale', dir, servers), { code: 'agy_mcp_unavailable' })
+
+    assert.equal(client.proc, firstChild, 'the current send still refuses and does not kill the worker inline')
+    const staleReason = client.mcpDiscoveryStaleReason()
+    assert.ok(staleReason, 'the warm worker is marked stale for the idle replacement path')
+    assert.match(staleReason, /unconfirmed/)
+    assert.equal(client.mcpStale, 'discovery_unconfirmed')
+
+    // The runtime's idle-worker path recycles the marked process; a fresh worker rediscovers and confirms tools.
+    await client.recycle('idle replacement for unconfirmed MCP')
+    assert.notEqual(client.proc, firstChild)
+    assert.equal(client.mcpDiscoveryStaleReason(), '', 'the marker is bound to the retired child')
+    setCfg({ preload: true })
+    await client.ensureSessionLoaded('s-warm-stale', dir, servers)
+    assert.equal(client.mcpPromptIssue('s-warm-stale'), undefined)
+    await client.prompt('s-warm-stale', [{ type: 'text', text: 'next send' }])
+  })
+
+  it('does not mark a cold worker when its first discovery never confirms', TIMEOUT, async (t) => {
+    const { dir, client } = makeHarness(t, {}, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
+    await assert.rejects(client.ensureSessionLoaded('s-cold', dir, MCP_SERVERS), { code: 'agy_mcp_unavailable' })
+    assert.ok(!client.mcpStaleFor)
+    assert.equal(client.mcpDiscoveryStaleReason(), '')
+  })
+
+  it('does not mark the worker when a normal warm reconnect rediscovers successfully', TIMEOUT, async (t) => {
+    const { dir, client } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
+    const servers = proxiedMcp(dir, [{ name: 'task_get', inputSchema: { type: 'object' } }])
+    await client.ensureSessionLoaded('s-warm-ok', dir, servers)
+    client.invalidateMcp('s-warm-ok')
+    await client.ensureSessionLoaded('s-warm-ok', dir, servers)
+    assert.equal(client.mcpDiscoveryStaleReason(), '')
+    assert.equal(client.mcpPromptIssue('s-warm-ok'), undefined)
+  })
+})
+
 describe('mcpPromptIssue', () => {
   it('is the single prompt-verification source and honors the verify flag and guest isolation', () => {
     const dir = mkdtempSync(join(tmpdir(), 'agy-mcp-issue-'))

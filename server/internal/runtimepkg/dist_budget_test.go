@@ -655,7 +655,11 @@ func TestDistBudget(t *testing.T) {
 	// (`lib/{live-tps,prompt-session,queued-inputs}.js`, #33696) adds 58 B packed (508,121 B -> 508,179 B, exact measured size with Go 1.27.4).
 	// Scanning column-0 multi-line JSON objects in `integrations/antigravity/src/usage.ts` (`lib/usage.js`, #33722)
 	// adds 235 B packed (508,179 B -> 508,414 B, exact measured size with Go 1.27.4).
-	const budget = 508_414
+	// Flag a warm Antigravity worker whose reconnect receipt never confirms the Persona tools so the existing idle
+	// worker replacement path recycles it once busy work is clear (#33248): acp.js stale marker/hook plus the
+	// runtime.js staleReason branch add 166 B packed on top of the latest main tree
+	// (508,414 B -> 508,580 B, exact measured size).
+	const budget = 508_580
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
