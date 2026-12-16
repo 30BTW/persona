@@ -5099,6 +5099,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         {/* the goal it works toward, right over the composer as cindy's goal indicator (#5421) */}
         {chromePlacements.showGoalBar && session?.goal && !assistant && <Suspense fallback={null}><GoalBar goal={session.goal} /></Suspense>}
         </div>
+        {/* Host-protected Stop control for an active background round when the optional status bar is hidden or in WaitingView (#33413). */}
+        {canStopBackgroundRound && (!chromePlacements.showRunningStatusBar || Boolean(wait)) && (
+          <div data-background-stop-fallback className="flex shrink-0 items-center justify-end px-2">
+            <StopButton stopping={stopping} onStop={interrupt} />
+          </div>
+        )}
         {composerAction.slot}
         {chatBar.bar("composer")}
         {/* picking messages to forward (#3838): the bar in the composer's place, which stays with its draft */}
