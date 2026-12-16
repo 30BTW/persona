@@ -1759,6 +1759,23 @@ that comparison lie:
 - **A test already red on base can hide a new failure in its own body.** Compare its failure lines too, ignoring
   numbers (line numbers move, counts and timestamps change) but counting repeats, and only trust a line the merged
   tree prints twice and a base run of the same package never prints.
+- **Test names are not unique across packages, and text output cannot be split reliably.** Two packages'
+  `TestGuard` outputs add up unless failures are keyed by package, but splitting text at summary lines breaks as soon
+  as a test prints one (a nested `go test`'s `ok  \t<pkg>\t0.001s`, a table row `ok \trow1`), and a panic after
+  `--- FAIL:` is not indented, so it falls outside the test's block. Use `go test -json`: every event names its
+  `Package` and `Test`, test2json only takes framing the testing package marked as framing, and a panic inside a test
+  is that test's output.
+- **With `go test -json`, a test that never finished is the crash signal.** The binary runs verbose, so a subtest's
+  `fail` arrives before a later `os.Exit` or goroutine panic kills the binary: the parent and the crashing test keep a
+  `run` without `pass`/`fail`/`skip`, and a goroutine leaked by an earlier test panics inside the next test. Check
+  unfinished tests (and a `panic:` printed outside any test, as by `TestMain`) as well as failed ones; a `-skip` of
+  the base-red test that started it hides all of these.
+- **A `go` command can leave a process behind that recreates its `HOME`.** With telemetry in its default local mode,
+  every `go` command starts a detached telemetry child (output to `/dev/null`, so it does not hold the caller's pipe)
+  that nothing waits for; if it runs after the caller removed a temporary `HOME`, its `os.MkdirAll` creates
+  `.config/go/telemetry/...` again. A fast-failing `go build` plus quick cleanup leaked the directory most often. Write
+  `off` to `os.UserConfigDir()/go/telemetry/mode` in a throwaway `HOME` before running `go`; the `GOTELEMETRY`
+  environment variable is ignored.
 
 ## Display-only conversation marks (#33332)
 

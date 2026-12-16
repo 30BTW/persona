@@ -21,6 +21,65 @@ sys.path.insert(0, str(ROOT / "scripts/operations"))
 import pr_watch_common  # noqa: E402
 
 
+def _json_event(package, test, action, output):
+    """One `go test -json` event line."""
+    event = {"Action": action, "Package": package}
+    if test:
+        event["Test"] = test
+    if output is not None:
+        event["Output"] = output
+    return json.dumps(event) + "\n"
+
+
+def _wait_for_processes_with_home_under(path, timeout):
+    """Wait until no live process has HOME inside path (Linux pidfds, no sleeps); return the pids still running."""
+    import select
+    deadline = time.monotonic() + timeout
+    prefix = f"HOME={path}".encode()
+    while True:
+        pids = []
+        for entry in os.listdir("/proc"):
+            if entry.isdigit():
+                try:
+                    environ = Path(f"/proc/{entry}/environ").read_bytes().split(b"\0")
+                except OSError:
+                    continue
+                if any(item.startswith(prefix) for item in environ):
+                    pids.append(int(entry))
+        remaining = deadline - time.monotonic()
+        if not pids or remaining <= 0:
+            return pids
+        poller = select.poll()
+        fds = []
+        for pid in pids:
+            try:
+                fd = os.pidfd_open(pid)
+            except OSError:
+                continue
+            fds.append(fd)
+            poller.register(fd, select.POLLIN)
+        try:
+            if fds:
+                poller.poll(remaining * 1000)
+        finally:
+            for fd in fds:
+                os.close(fd)
+
+
+def _json_run_of_text(text, package="example.com/m/pkg"):
+    """GoTestJSONRun of standard non-verbose output with one `--- FAIL: Top` block per failed top-level test."""
+    lines = []
+    top = None
+    for line in text.splitlines(keepends=True):
+        if line.startswith("--- FAIL: "):
+            top = line.split()[2]
+            lines.append(_json_event(package, top, "output", line))
+            lines.append(_json_event(package, top, "fail", None))
+        elif top and line.startswith((" ", "\t")):
+            lines.append(_json_event(package, top, "output", line))
+    return gfc.GoTestJSONRun("".join(lines))
+
+
 class SelectionRuleTests(unittest.TestCase):
     """Reverse-importer selection, heavy-package exclusion, formatting, and guard rules."""
 
@@ -240,8 +299,8 @@ class SelectionRuleTests(unittest.TestCase):
             "    red_test.go:12: tmp /tmp/v/merge-verify-zz_9/t2/TestRed999/002 addr 0xc000ffee\n"
             "FAIL\n"
         )
-        merged_counts, samples = gfc.failure_line_counts(merged)
-        base_counts, _ = gfc.failure_line_counts(base)
+        merged_counts, samples = _json_run_of_text(merged).failure_lines()
+        base_counts, _ = _json_run_of_text(base).failure_lines()
         extra = {k: c for k, c in merged_counts["TestRed"].items() if c > base_counts["TestRed"].get(k, 0)}
         self.assertEqual(len(extra), 1)
         self.assertIn("internal/x/x.go:", samples["TestRed"][next(iter(extra))])
@@ -266,8 +325,170 @@ class SelectionRuleTests(unittest.TestCase):
             gfc.normalize_failure_line(r"    a_test.go:5: open C:\T\merge-verify-pw8_ab\base-tree\server\y.txt"),
         )
 
-    def test_base_failure_cache_v3_round_trip_and_ignores_v2(self):
-        """P3-a (F2c): cache entries keep the signature, base subtests and failure-line counts; v2 files are ignored."""
+    def test_json_run_attributes_by_package_and_test_not_by_printed_lines_u2_u5(self):
+        """#33612 U2/U5: in `go test -json` output, lines a test prints that look like package summaries or framing stay
+        that (passing) test's output: they neither end another test's failure lines nor create a test; and a package's
+        signature and lines come from its own events even when a same-named test elsewhere printed other lines."""
+        sa, sb = "example.com/demo/server/internal/sa", "example.com/demo/server/internal/sb"
+        events = [
+            (sa, "TestGuard", "run", None),
+            (sa, "TestGuard", "output", "    guard_test.go:9: base violation\n"),
+            (sa, "TestGuard", "output", "    guard_test.go:11: NEW PR VIOLATION\n"),
+            (sa, "TestGuard", "output", "    guard_test.go:12: guard_test.go:10: base err\n"),
+            (sa, "TestGuard", "output", "--- FAIL: TestGuard (0.00s)\n"),
+            (sa, "TestGuard", "fail", None),
+            (sa, "TestZNested", "run", None),
+            (sa, "TestZNested", "output", "ok  \texample.com/tmp/nested\t0.001s\n"),
+            (sa, "TestZNested", "output", "ok \trow1\n"),
+            (sa, "TestZNested", "output", "ok  \t" + sb + "\t0.001s\n"),
+            (sa, "TestZNested", "output", "--- FAIL: TestFake (0.00s)\n"),
+            (sa, "TestZNested", "output", "FAIL\t" + sb + "\t0.01s\n"),
+            (sa, "TestZNested", "pass", None),
+            (sb, "TestGuard", "run", None),
+            (sb, "TestGuard", "output", "--- FAIL: TestGuard (0.00s)\n"),
+            (sb, "TestGuard", "fail", None),
+            (sa, None, "output", "FAIL\t" + sa + "\t0.01s\n"),
+            (sa, None, "fail", None),
+            (sb, None, "output", "FAIL\t" + sb + "\t0.01s\n"),
+            (sb, None, "fail", None),
+        ]
+        run = gfc.GoTestJSONRun("".join(_json_event(*event) for event in events))
+        self.assertEqual(run.failed_packages(), [sa, sb])
+        run_a, run_b = run.for_package(sa), run.for_package(sb)
+        self.assertEqual(run_a.failed_tops(), ["TestGuard"])
+        counts_a, samples_a = run_a.failure_lines()
+        self.assertEqual(sum(counts_a["TestGuard"].values()), 3)
+        self.assertIn("guard_test.go:11: NEW PR VIOLATION", samples_a["TestGuard"].values())
+        self.assertNotIn("row1", run.failure_text())
+        self.assertNotIn("TestFake", run.failure_text())
+        # U5: sb's TestGuard fails without a line; its signature is its own, not the one base recorded for
+        # `guard_test.go:10: base err` (which sa's same-named test happened to print).
+        alone = gfc.GoTestJSONRun("".join(_json_event(*event) for event in events if event[0] == sb))
+        base_sb = gfc.GoTestJSONRun("".join(_json_event(*event) for event in (
+            (sb, "TestGuard", "output", "    guard_test.go:10: base err\n"),
+            (sb, "TestGuard", "output", "--- FAIL: TestGuard (0.00s)\n"),
+            (sb, "TestGuard", "fail", None),
+        )))
+        self.assertEqual(run_b.signatures(), alone.signatures())
+        self.assertNotEqual(run_b.signatures()["TestGuard"], base_sb.signatures()["TestGuard"])
+        self.assertEqual(sum(run_b.failure_lines()[0]["TestGuard"].values()), 0)
+
+    def test_text_parsers_take_only_real_summary_lines_of_module_packages_u3_u4(self):
+        """#33612 F2 (U3, U4): the text parsers that remain (the -skip run's message, pr_watch_repair) end a package
+        block only at a real `go test` summary line (`ok  \t`, `?   \t`, `FAIL\t<pkg>\t` or `FAIL\t<pkg> [`) of a
+        package of the module, so a `--- FAIL:` line a passing package logged does not move to the next package, and
+        `ok\tfoo` / `ok \trow1` printed by a test (root module, where every path is below `/`) end nothing."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            for rel in ("server/internal/sb", "server/internal/sc", "sa"):
+                (tree / rel).mkdir(parents=True)
+                (tree / rel / "x.go").write_text(f"package {Path(rel).name}\n", encoding="utf-8")
+            u4 = (
+                "=== RUN   TestLogger\n--- FAIL: FakeTest (0.00s)\nPASS\n"
+                "ok  \texample.com/demo/server/internal/sc\t0.01s\n"
+                "--- FAIL: TestReal (0.00s)\n    sb_test.go:5: boom\nFAIL\n"
+                "FAIL\texample.com/demo/server/internal/sb\t0.01s\n"
+            )
+            imports = {
+                "example.com/demo/server/internal/sc": "./internal/sc",
+                "example.com/demo/server/internal/sb": "./internal/sb",
+            }
+            self.assertEqual(gfc.failed_go_tests(tree, u4, mod_dir="server", import_to_rel=imports),
+                             {"./internal/sb": ["TestReal"]})
+            self.assertEqual(gfc.failed_go_full_tests(tree, u4, mod_dir="server", import_to_rel=imports),
+                             {"./internal/sb": {"TestReal": ["TestReal"]}})
+            u3 = (
+                "--- FAIL: TestGuard (0.00s)\n    guard_test.go:10: NEW PR VIOLATION\n"
+                "ok\tfoo\nok \trow1\nok  \texample.com/elsewhere\t0.1s\nFAIL\n"
+                "FAIL\texample.com/demo/sa\t0.01s\n"
+            )
+            root_imports = {"example.com/demo/sa": "./sa"}
+            self.assertEqual(gfc.failed_go_tests(tree, u3, mod_dir=".", import_to_rel=root_imports),
+                             {"./sa": ["TestGuard"]})
+        self.assertEqual(gfc.package_summary("ok  \tex.com/a\t0.1s"), ("ok", "ex.com/a"))
+        self.assertEqual(gfc.package_summary("?   \tex.com/a\t[no test files]"), ("?", "ex.com/a"))
+        self.assertEqual(gfc.package_summary("FAIL\tex.com/a\t0.1s"), ("FAIL", "ex.com/a"))
+        self.assertEqual(gfc.package_summary("FAIL\tex.com/a [build failed]"), ("FAIL", "ex.com/a"))
+        for printed in ("ok\tfoo", "ok \trow1", "?\tfoo", "FAIL foo", "FAIL\n", "okay  \tfoo\t1"):
+            self.assertIsNone(gfc.package_summary(printed), printed)
+
+    def test_json_run_counts_cut_off_and_unfinished_packages_as_failed_r2_u1(self):
+        """R2-F2 (R2-U1): a package whose stream was cut off before its package-level result still counts as failed
+        when it has a failed test, a test that never finished, or no package-level result at all."""
+        sa, sb, sc, sd = (f"example.com/demo/server/internal/{name}" for name in ("sa", "sb", "sc", "sd"))
+        raw = "".join(_json_event(*event) for event in (
+            (sa, None, "start", None),
+            (sa, "TestGuard", "run", None),
+            (sa, "TestGuard", "output", "    a_test.go:1: base\n"),
+            (sa, "TestGuard", "fail", None),
+            (sa, None, "fail", None),
+            (sb, None, "start", None),
+            (sb, "TestNew", "run", None),
+            (sb, "TestNew", "output", "    b_test.go:1: boom\n"),
+            (sb, "TestNew", "fail", None),
+            (sc, None, "start", None),
+            (sc, "TestHang", "run", None),
+            (sd, None, "start", None),
+            (sd, "TestOK", "run", None),
+            (sd, "TestOK", "pass", None),
+        )) + '{"Action":"fail","Package":"' + sb + "\n"
+        run = gfc.GoTestJSONRun(raw)
+        self.assertEqual(run.failed_packages(), [sa, sb, sc, sd])
+        self.assertEqual(run.for_package(sc).unfinished(), ["TestHang"])
+        self.assertIn('{"Action":"fail","Package":"' + sb, run.failure_text())
+
+    def test_json_run_keeps_non_event_lines_and_flags_build_failures_r2_u2_f3_f4(self):
+        """R2-U2, R2-F3, R2-F4: a package whose only event is a package-level fail is failed with no failed test; JSON
+        objects without a string Action (and other lines) stay text; a build failure is flagged from the events
+        (build-fail, FailedBuild) even without `[build failed]` text; a bare `FAIL\\t<pkg>` is not a summary line."""
+        sb = "example.com/demo/server/internal/sb"
+        raw = "go: warning: some non-json line\ntruncated { not json\n" + '{"error": "not an event"}\n' + "".join(
+            _json_event(*event) for event in (
+                (sb, None, "output", "init message before any test\n"),
+                (sb, None, "fail", None),
+            ))
+        run = gfc.GoTestJSONRun(raw)
+        self.assertEqual(run.failed_packages(), [sb])
+        self.assertEqual(run.for_package(sb).failed_tops(), [])
+        for text in ("go: warning: some non-json line", "truncated { not json", '{"error": "not an event"}'):
+            self.assertIn(text, run.text)
+            self.assertIn(text, run.failure_text())
+        self.assertFalse(run.build_failed())
+        build = gfc.GoTestJSONRun(
+            json.dumps({"ImportPath": sb + " [" + sb + ".test]", "Action": "build-fail"}) + "\n"
+            + json.dumps({"Action": "fail", "Package": sb, "FailedBuild": sb + " [" + sb + ".test]"}) + "\n"
+        )
+        self.assertTrue(build.build_failed())
+        self.assertIsNone(gfc.package_summary("FAIL\t" + sb))
+        self.assertIsNone(gfc.package_summary("FAIL\tfoo"))
+
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_sandbox_homes_turn_go_telemetry_off(self):
+        """Every sandbox HOME the gate gives go (the shared one and each `go test` run's own) has Go telemetry off,
+        where os.UserConfigDir() puts it on each platform, so go starts no detached telemetry child and writes no
+        counters there."""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = mv.build_sandbox_env({"PATH": os.environ["PATH"], "HOME": str(Path(tmp) / "host")}, tmp,
+                                       str(Path(tmp) / "gocache"), {})
+            fresh = mv.fresh_test_env(env, tmp)
+            for sandbox in (env, fresh):
+                home = Path(sandbox["HOME"])
+                self.assertTrue(home.is_relative_to(Path(tmp)))
+                mode = mv.go_user_config_dir(home, sandbox) / "go" / "telemetry" / "mode"
+                self.assertEqual(mode.read_text(encoding="utf-8").strip(), "off")
+                result = subprocess.run(["go", "env", "GOTELEMETRY"], env=sandbox, capture_output=True, text=True,
+                                        timeout=60)
+                self.assertEqual(result.stdout.strip(), "off", result.stderr)
+                self.assertEqual([p.name for p in (home / ".config/go/telemetry").iterdir()], ["mode"])
+        home = Path("/sandbox/home")
+        self.assertEqual(mv.go_user_config_dir(home, {}, platform="linux"), home / ".config")
+        self.assertEqual(mv.go_user_config_dir(home, {}, platform="darwin"), home / "Library" / "Application Support")
+        self.assertEqual(mv.go_user_config_dir(home, {"APPDATA": "C:/sandbox/home/AppData/Roaming"}, platform="win32"),
+                         Path("C:/sandbox/home/AppData/Roaming"))
+
+    def test_base_failure_cache_v4_round_trip_and_ignores_v3(self):
+        """P3-a (F2c): cache entries keep the signature, base subtests and failure-line counts. Version 4 entries come
+        from `go test -json` events (#33612); v3 files, computed from text output, are ignored."""
         with tempfile.TemporaryDirectory() as tmp:
             entry = {"sig": "abc", "full": ["TestRed/Flaky", "TestRed"], "lines": {"k1": 2}}
             gfc.save_base_failures_cache(tmp, "f" * 40, {"server:./a": {"TestRed": entry}})
@@ -275,7 +496,7 @@ class SelectionRuleTests(unittest.TestCase):
             self.assertEqual(loaded["server:./a"]["TestRed"]["full"], ["TestRed", "TestRed/Flaky"])
             self.assertEqual(loaded["server:./a"]["TestRed"]["lines"], {"k1": 2})
             Path(tmp, "e" * 40 + ".json").write_text(json.dumps({
-                "base_sha": "e" * 40, "version": 2, "failures": {"server:./a": {"TestRed": "abc"}},
+                "base_sha": "e" * 40, "version": 3, "failures": {"server:./a": {"TestRed": entry}},
             }), encoding="utf-8")
             self.assertEqual(gfc.load_base_failures_cache(tmp, "e" * 40), {})
 
@@ -532,6 +753,64 @@ class MergeVerifyRepoTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn("app_test.go", res.stderr)
         self.assert_cleaned_up()
+
+    @unittest.skipUnless(shutil.which("go") and sys.platform.startswith("linux"), "requires go on Linux (pidfds)")
+    def test_go_telemetry_child_cannot_recreate_the_gate_temp_dir(self):
+        """With Go telemetry on (its default local mode) every go command starts a detached telemetry child that
+        nothing waits for; when it ran after the gate's cleanup it created HOME/.config/go/telemetry again inside the
+        removed merge-verify-* directory (the leak this test guards). Every go command the gate runs in a sandbox HOME
+        must see telemetry off, and once every process using a sandbox HOME has exited, nothing is left behind."""
+        real_go = shutil.which("go", path=self.env["PATH"])
+        log = self.root_tmp / "go-telemetry-modes.txt"
+        wrapper = fake_exe.write(
+            self.bin_dir / "go",
+            fake_exe.PYTHON + (
+                "import os, subprocess, sys\n"
+                f"real = {real_go!r}\n"
+                "mode = subprocess.run([real, 'env', 'GOTELEMETRY'], capture_output=True, text=True).stdout.strip()\n"
+                f"with open({str(log)!r}, 'a', encoding='utf-8') as f:\n"
+                "    f.write(os.environ.get('HOME', '') + '\\t' + mode + '\\n')\n"
+                "os.execv(real, [real] + sys.argv[1:])\n"
+            ),
+        )
+        self.addCleanup(lambda: wrapper.unlink(missing_ok=True))
+        extra_env = {"PATH": str(self.bin_dir) + os.pathsep + self.env["PATH"]}
+
+        self.git("checkout", "-q", "main")
+        self.write_files({
+            "lib/go.mod": "module example.com/lib\n\ngo 1.22\n",
+            "lib/lib.go": "package lib\n\nfunc V() int { return 1 }\n",
+            "app/go.mod": (
+                "module example.com/app\n\ngo 1.22\n\n"
+                "require example.com/lib v0.0.0\n\nreplace example.com/lib => ../lib\n"
+            ),
+            "app/app.go": "package app\n\nimport \"example.com/lib\"\n\nfunc Use() int { return lib.V() }\n",
+        })
+        base = self.commit("Telemetry base: lib and app")
+        self.git("checkout", "-q", "-b", "pr-telemetry-build", base)
+        (self.repo / "libs").mkdir()
+        self.git("mv", "lib", "libs/lib")
+        head_build = self.commit("go build fails at once (stale replace)")
+        self.git("checkout", "-q", "-b", "pr-telemetry-test", base)
+        self.write_files({
+            "server/pkg/api/new_test.go": (
+                "package api\n\nimport \"testing\"\n\nfunc TestNewFails(t *testing.T) { t.Fatal(\"new failure\") }\n"
+            ),
+        })
+        head_test = self.commit("go test runs and fails")
+        for head, expected in ((head_build, "go build ./... failed in app"), (head_test, "TestNewFails")):
+            res = self.run_verify(base, head, extra_env=extra_env)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn(expected, res.stderr)
+            self.assertEqual(_wait_for_processes_with_home_under(self.work_tmp, timeout=60), [])
+            self.assert_cleaned_up()
+
+        sandbox = [line.split("\t") for line in log.read_text(encoding="utf-8").splitlines()
+                   if line.startswith(str(self.work_tmp))]
+        homes = {Path(home).name for home, _ in sandbox}
+        self.assertIn("home", homes)
+        self.assertTrue(any(name.startswith("h") and name[1:].isdigit() for name in homes), homes)
+        self.assertEqual({mode for _, mode in sandbox}, {"off"}, sandbox)
 
     @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
     def test_moved_module_leaving_stale_replace_is_refused(self):
@@ -905,7 +1184,9 @@ class MergeVerifyRepoTests(unittest.TestCase):
         head_n1 = self.commit("N1: log.Fatal in base-red package")
         res_n1 = self.run_verify(base, head_n1)
         self.assertEqual(res_n1.returncode, 1, res_n1.stdout + res_n1.stderr)
-        self.assertIn("after skipping base-existing failures", res_n1.stderr)
+        # R2-F1: log.Fatal leaves TestZZFatal unfinished in the first (-json) run, which refuses before any -skip run.
+        self.assertIn("tests that did not finish", res_n1.stderr)
+        self.assertIn("./pkg/redbase: TestZZFatal", res_n1.stderr)
         self.assert_cleaned_up()
 
         # N2: PR touches redbase (noop) AND adds a goroutine panic in pkg/clean -> must exit 1 (unattributed FAIL pkg).
@@ -1911,6 +2192,239 @@ class MergeVerifyRepoTests(unittest.TestCase):
         entry = json.loads(cache_path.read_text(encoding="utf-8"))["failures"]["server:./internal/f2c"]["TestRed"]
         self.assertIn("TestRed/Flaky", entry["full"])
         self.assert_cleaned_up()
+
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_same_named_base_red_tests_in_two_packages_keep_their_own_failure_lines(self):
+        """Two changed packages both have a base-red TestGuard printing the same line. The merged run tests both in one
+        `go test` call; each package's signature and line counts must come from its own output. Mixed counts made
+        ./internal/sa look like it printed the line twice, so a recheck in which its own output varied refused a no-op
+        PR, and the mixed signature turned base-failure cache hits into misses."""
+        counter_a = self.root_tmp / "same-name-a.txt"
+        counter_b = self.root_tmp / "same-name-b.txt"
+        guard_a = (
+            "package sa\n\nimport \"testing\"\n\n"
+            "func TestGuard(t *testing.T) {\n"
+            "\tn := bump()\n"
+            "\tt.Error(\"guard: violation\")\n"
+            "\tif n == 4 {\n\t\tt.Error(\"guard: violation\")\n\t}\n"
+            "}\n"
+        )
+        guard_b = (
+            "package sb\n\nimport \"testing\"\n\n"
+            "func TestGuard(t *testing.T) {\n"
+            "\tbump()\n"
+            "\tt.Error(\"guard: violation\")\n"
+            "}\n"
+        )
+        self.git("checkout", "-q", "main")
+        self.write_files({
+            "server/internal/sa/sa.go": "package sa\n\nfunc V() int { return 1 }\n",
+            "server/internal/sa/counter.go": self._counter_go("sa", counter_a),
+            "server/internal/sa/guard_test.go": guard_a,
+            "server/internal/sb/sb.go": "package sb\n\nfunc V() int { return 1 }\n",
+            "server/internal/sb/counter.go": self._counter_go("sb", counter_b),
+            "server/internal/sb/guard_test.go": guard_b,
+        })
+        base = self.commit("Two packages with a base-red TestGuard printing the same line")
+        heads = []
+        for idx in (1, 2):
+            self.git("checkout", "-q", "-b", f"pr-same-name-{idx}", base)
+            self.write_files({
+                "server/internal/sa/sa.go": f"// noop {idx}\npackage sa\n\nfunc V() int {{ return 1 }}\n",
+                "server/internal/sb/sb.go": f"// noop {idx}\npackage sb\n\nfunc V() int {{ return 1 }}\n",
+            })
+            heads.append(self.commit(f"No-op change in both packages {idx}"))
+
+        counter_a.write_text("0", encoding="utf-8")
+        counter_b.write_text("0", encoding="utf-8")
+        res1 = self.run_verify(base, heads[0])
+        self.assertEqual(res1.returncode, 0, res1.stdout + res1.stderr)
+        self.assertNotIn("new failure output", res1.stdout + res1.stderr)
+        self.assertIn("BASE-EXISTING FAILURES", res1.stdout)
+        self.assertIn("./internal/sa: TestGuard", res1.stdout)
+        self.assertIn("./internal/sb: TestGuard", res1.stdout)
+        # ./internal/sa ran TestGuard in the merged run and the 2/2 base runs only: no recheck (whose run 4 prints the
+        # line twice) and no base full-package run.
+        self.assertEqual(counter_a.read_text(encoding="utf-8").strip(), "3")
+        self.assertEqual(counter_b.read_text(encoding="utf-8").strip(), "3")
+
+        # Second no-op PR: both packages take the cache-hit path (merged run plus one confirming base run each),
+        # because each package's merged signature matches the one recorded from its own base runs.
+        counter_a.write_text("10", encoding="utf-8")
+        res2 = self.run_verify(base, heads[1])
+        self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+        self.assertIn("BASE-EXISTING FAILURES", res2.stdout)
+        self.assertEqual(counter_a.read_text(encoding="utf-8").strip(), "12")
+        self.assertEqual(counter_b.read_text(encoding="utf-8").strip(), "5")
+        self.assert_cleaned_up()
+
+    def _guard_pair(self, pkg, printed_lines, new_line):
+        """Base-red TestGuard in pkg that prints new_line once Bad() returns true, and a passing TestZPrinted that
+        prints printed_lines (unindented, as a nested `go test` or a table would)."""
+        prints = "".join(f"\tfmt.Println({json.dumps(line)})\n" for line in printed_lines)
+        return (
+            f"package {pkg}\n\nimport (\n\t\"fmt\"\n\t\"testing\"\n)\n\n"
+            "func TestGuard(t *testing.T) {\n"
+            "\tt.Error(\"base violation\")\n"
+            f"\tif Bad() {{\n\t\tt.Error({json.dumps(new_line)})\n\t}}\n"
+            "}\n\n"
+            f"func TestZPrinted(t *testing.T) {{\n{prints}}}\n"
+        )
+
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_printed_summary_lines_do_not_hide_new_failure_in_base_red_test_e4a(self):
+        """#33612 F1 (E4a): a test that prints `ok  \\t<pkg>\\t0.001s` (a nested `go test`) after a base-red test failed
+        must not hide that test's new failure line. Variant: the printed lines name sibling packages (`ok` for
+        ./pkg/api, `FAIL` for ./pkg/consumer) and a `--- FAIL:` line; the new line is still the PR's, in
+        ./internal/sa."""
+        cases = (
+            ("nested", ["ok  \texample.com/tmp/nestedpkg\t0.001s"]),
+            ("sibling", [
+                "ok  \texample.com/demo/server/pkg/api\t0.001s",
+                "--- FAIL: TestFake (0.00s)",
+                "FAIL\texample.com/demo/server/pkg/consumer\t0.01s",
+            ]),
+        )
+        for name, printed in cases:
+            with self.subTest(case=name):
+                self.git("checkout", "-q", "main")
+                self.write_files({
+                    "server/internal/sa/sa.go": "package sa\n\nfunc Bad() bool { return false }\n",
+                    "server/internal/sa/guard_test.go": self._guard_pair("sa", printed, "NEW CRITICAL PR VIOLATION"),
+                })
+                base = self.commit(f"E4a base ({name})")
+                self.git("checkout", "-q", "-b", f"pr-e4a-{name}", base)
+                self.write_files({"server/internal/sa/sa.go": "package sa\n\nfunc Bad() bool { return true }\n"})
+                head = self.commit(f"E4a new violation inside base-red TestGuard ({name})")
+                res = self.run_verify(base, head)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("new failures (attributed to PR): ./internal/sa: TestGuard (new failure output)",
+                              res.stderr)
+                self.assertIn("NEW CRITICAL PR VIOLATION", res.stderr)
+                self.assert_cleaned_up()
+
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_printed_tab_lines_in_root_module_do_not_hide_new_failure_e4b(self):
+        """#33612 F1 (E4b): in a module at the repository root, a test printing `ok \\trow1` (or `ok\\tfoo`) after a
+        base-red test failed must not hide that test's new failure line."""
+        for name, printed in (("one-space", ["ok \trow1"]), ("no-space", ["ok\tfoo"])):
+            with self.subTest(case=name):
+                self.git("checkout", "-q", "main")
+                self.write_files({
+                    "go.mod": "module example.com/rootmod\n\ngo 1.22\n",
+                    "sa/sa.go": "package sa\n\nfunc Bad() bool { return false }\n",
+                    "sa/guard_test.go": self._guard_pair("sa", printed, "NEW ROOT VIOLATION"),
+                })
+                base = self.commit(f"E4b root module base ({name})")
+                self.git("checkout", "-q", "-b", f"pr-e4b-{name}", base)
+                self.write_files({"sa/sa.go": "package sa\n\nfunc Bad() bool { return true }\n"})
+                head = self.commit(f"E4b new violation in the root module ({name})")
+                res = self.run_verify(base, head)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("new failures (attributed to PR): ./sa: TestGuard (new failure output)", res.stderr)
+                self.assertIn("NEW ROOT VIOLATION", res.stderr)
+                self.assert_cleaned_up()
+
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_panic_inside_base_red_test_is_new_failure_output_e9b(self):
+        """#33612 F4 (E9b): a PR that makes a base-red test panic after its old failure is refused: the panic is that
+        test's output (`go test -json` attributes it to the test), a line base never prints."""
+        self.git("checkout", "-q", "main")
+        self.write_files({
+            "server/internal/sa/sa.go": "package sa\n\nfunc DoPanic() bool { return false }\n",
+            "server/internal/sa/guard_test.go": (
+                "package sa\n\nimport \"testing\"\n\n"
+                "func TestGuard(t *testing.T) {\n"
+                "\tt.Error(\"base error\")\n"
+                "\tif DoPanic() {\n\t\tpanic(\"new panic in base-red test\")\n\t}\n"
+                "}\n\n"
+                "func TestZOther(t *testing.T) {}\n"
+            ),
+        })
+        base = self.commit("E9b base-red TestGuard")
+        self.git("checkout", "-q", "-b", "pr-e9b", base)
+        self.write_files({"server/internal/sa/sa.go": "package sa\n\nfunc DoPanic() bool { return true }\n"})
+        head = self.commit("E9b TestGuard now also panics")
+        res = self.run_verify(base, head)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("new failures (attributed to PR): ./internal/sa: TestGuard (new failure output)", res.stderr)
+        self.assertIn("panic: new panic in base-red test", res.stderr)
+        self.assert_cleaned_up()
+
+    def _assert_crash_refused(self, name, guard_test, crashed_summary):
+        """Base: ./internal/sa with guard_test, its crash switched off by Crash() false; the PR switches it on."""
+        self.git("checkout", "-q", "main")
+        self.write_files({
+            "server/internal/sa/sa.go": "package sa\n\nfunc Crash() bool { return false }\n",
+            "server/internal/sa/guard_test.go": guard_test,
+        })
+        base = self.commit(f"{name} base with a base-red test")
+        self.git("checkout", "-q", "-b", f"pr-{name}", base)
+        self.write_files({"server/internal/sa/sa.go": "package sa\n\nfunc Crash() bool { return true }\n"})
+        head = self.commit(f"{name} the test binary now dies")
+        res = self.run_verify(base, head)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("tests that did not finish (the test binary exited mid-run", res.stderr)
+        self.assertIn(crashed_summary, res.stderr)
+        self.assertNotIn("BASE-EXISTING", res.stdout)
+        self.assert_cleaned_up()
+
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_subtest_os_exit_after_base_red_subtest_refused_r2_e1a(self):
+        """R2-F1 (R2-E1a): base-red TestGuard/sub1 fails, then the PR makes TestGuard/sub2 call os.Exit(1). In the
+        first `go test -json` run sub1 has its `fail` but TestGuard and sub2 never finish; that is a crash."""
+        self._assert_crash_refused("r2-e1a", (
+            "package sa\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n"
+            "func TestGuard(t *testing.T) {\n"
+            "\tt.Run(\"sub1\", func(t *testing.T) { t.Error(\"base sub1 fail\") })\n"
+            "\tt.Run(\"sub2\", func(t *testing.T) {\n\t\tif Crash() {\n\t\t\tos.Exit(1)\n\t\t}\n\t})\n"
+            "}\n\n"
+            "func TestZOther(t *testing.T) {}\n"
+        ), "./internal/sa: TestGuard, TestGuard/sub2")
+
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_subtest_goroutine_panic_after_base_red_subtest_refused_r2_e1b(self):
+        """R2-F1 (R2-E1b): like R2-E1a, with sub2 panicking in a goroutine it started."""
+        self._assert_crash_refused("r2-e1b", (
+            "package sa\n\nimport \"testing\"\n\n"
+            "func TestGuard(t *testing.T) {\n"
+            "\tt.Run(\"sub1\", func(t *testing.T) { t.Error(\"base sub1 fail\") })\n"
+            "\tt.Run(\"sub2\", func(t *testing.T) {\n"
+            "\t\tif Crash() {\n\t\t\tdone := make(chan struct{})\n"
+            "\t\t\tgo func() { panic(\"new goroutine panic in sub2\") }()\n\t\t\t<-done\n\t\t}\n"
+            "\t})\n"
+            "}\n\n"
+            "func TestZOther(t *testing.T) {}\n"
+        ), "./internal/sa: TestGuard, TestGuard/sub2")
+
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_leaked_goroutine_panic_in_next_test_refused_r2_e2(self):
+        """R2-F1 (R2-E2): a base-red test leaks a goroutine that panics while the next test runs; that test never
+        finishes. The -skip run skips the base-red test (so nothing leaks) and used to pass."""
+        self._assert_crash_refused("r2-e2", (
+            "package sa\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\n"
+            "func TestGuard(t *testing.T) {\n"
+            "\tt.Error(\"base violation\")\n"
+            "\tif Crash() {\n"
+            "\t\tgo func() { time.Sleep(25 * time.Millisecond); panic(\"leaked goroutine panic\") }()\n"
+            "\t}\n"
+            "}\n\n"
+            "func TestZPass(t *testing.T) { time.Sleep(500 * time.Millisecond) }\n"
+        ), "./internal/sa: TestZPass")
+
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_testmain_panic_after_run_behind_base_red_test_refused_r2_f1(self):
+        """R2-F1 (abnormal exit): TestMain panics after m.Run only when tests failed, so the -skip run (which skips
+        the base-red test) passes; the panic printed outside any test refuses."""
+        self._assert_crash_refused("r2-testmain", (
+            "package sa\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n"
+            "func TestMain(m *testing.M) {\n"
+            "\tcode := m.Run()\n"
+            "\tif code != 0 && Crash() {\n\t\tpanic(\"teardown panic after m.Run\")\n\t}\n"
+            "\tos.Exit(code)\n"
+            "}\n\n"
+            "func TestGuard(t *testing.T) { t.Error(\"base violation\") }\n"
+        ), "./internal/sa: (panic outside any test)")
 
     @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
     def test_p3_l1_each_go_test_run_gets_fresh_tmpdir_and_home(self):
