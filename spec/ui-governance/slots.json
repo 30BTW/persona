@@ -212,6 +212,25 @@
     },
     {
       "client": "web",
+      "surface": "message-actions",
+      "adapter": "react",
+      "binding": {
+        "web/src/views/chat/message-action-model.ts": {"bindings": ["useMessageActions", "useMessageFooter", "useCanPickMessages", "pickActionVisible", "indexFooterActions"]},
+        "web/src/views/chat/MessageActions.tsx": {"bindings": ["MessageActions"]},
+        "web/src/views/chat/ReplyBar.tsx": {"containers": ["MessageMenu", "ReplyBar", "TouchReplyBar"], "builders": ["messageOverflowActions"], "bindings": ["SideBarExtraButton"]},
+        "web/src/views/chat/CommentBar.tsx": {"containers": ["CommentBar"]},
+        "web/src/views/chat/SelectionMenu.tsx": {"bindings": ["SelectionMenu"]},
+        "web/src/views/chat/PinnedMessagePanel.tsx": {"bindings": ["PinnedSelectionToolbar"]},
+        "web/src/views/chat/Picking.tsx": {"containers": ["PickBar"]},
+        "web/src/views/chat/ForwardDialog.tsx": {"bindings": ["ForwardPicker", "StartNow"]},
+        "web/src/views/chat/ChatView.tsx": {"bindings": ["Header", "ActiveChatView"]},
+        "web/src/views/chat/share-image.ts": {"bindings": ["openShareImage", "openShareMessage", "openShareSelection"]},
+        "web/src/views/chat/ExportDialog.tsx": {"containers": ["ExportDialogView"]},
+        "web/src/views/chat/ExportImage.tsx": {"containers": ["ExportImage"]}
+      }
+    },
+    {
+      "client": "web",
       "surface": "conversation-tools",
       "adapter": "react",
       "binding": {

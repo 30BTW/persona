@@ -1,3 +1,4 @@
+import type { MessageActionID } from "./message-action-model";
 import type { ShellHost } from "../../core/ui-contracts";
 import { t } from "../../i18n";
 import { onDemand } from "../../lib/on-demand";
@@ -21,7 +22,7 @@ export const CONVERSATION_KNOWLEDGE = "core/conversation.knowledge" satisfies We
 export const CONVERSATION_ASK_ON_SIDE = "core/conversation.ask-on-side" satisfies WebUIPlacementEntryID;
 export const CONVERSATION_RENAME = "core/conversation.rename" satisfies WebUIPlacementEntryID;
 export const CONVERSATION_AUTO_RENAME = "core/conversation.auto-rename" satisfies WebUIPlacementEntryID;
-export const CONVERSATION_EXPORT = "core/conversation.export" satisfies WebUIPlacementEntryID;
+export const CONVERSATION_EXPORT = "core/conversation.export" satisfies MessageActionID<"core/conversation.header">;
 export const CONVERSATION_ARCHIVE = "core/conversation.archive" satisfies WebUIPlacementEntryID;
 export const CONVERSATION_TERMINAL = "core/conversation.terminal" satisfies WebUIPlacementEntryID;
 export const CONVERSATION_COMPACT = "core/conversation.compact" satisfies WebUIPlacementEntryID;

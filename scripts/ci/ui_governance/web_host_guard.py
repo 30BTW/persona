@@ -136,7 +136,7 @@ def locked_parser(change, config):
 
 def host_config(config, catalog):
     return {**config, "rowHosts": catalog.row_hosts, "bannerHosts": catalog.banner_hosts,
-            "messageHosts": catalog.message_hosts}
+            "messageHosts": catalog.message_hosts, "actionHosts": catalog.action_hosts}
 
 
 @contextmanager

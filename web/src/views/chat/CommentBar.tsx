@@ -9,7 +9,7 @@ import { base64File } from "../../lib/attachments";
 import { MAX_COMMENT_CHARS } from "../../lib/comments";
 import type { CommentImage } from "../../lib/drafts";
 import { useComposition } from "../../lib/ime";
-import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { useMessageActions } from "./message-action-model";
 import { enterSends, hasFinePointer, NO_HOVER, PHONE, useMedia } from "../../lib/viewport";
 import { Button, copyText, cx, EASE, IconButton } from "../../ui/atoms";
 import { dataSaverEnabled } from "../../lib/lazy-page";
@@ -344,11 +344,7 @@ export function CommentBar({
   const viewportWidth = useSyncExternalStore(subscribeResize, getViewportWidth, () => 1024);
   const viewportHeight = useSyncExternalStore(subscribeResize, getViewportHeight, () => 800);
   const narrow = isPhone || isTouch || viewportWidth <= 639;
-  const publicPlacements = usePublicUIPlacements();
-  const selectionPlacements = resolveSelectionToolbarPlacements(
-    publicPlacements,
-    isPhone || viewportWidth <= 639 ? "compact" : "regular",
-  );
+  const selectionPlacements = useMessageActions(resolveSelectionToolbarPlacements, isPhone || viewportWidth <= 639);
   const mobileDocked = narrow;
   const paneDocked = !narrow && !anchor;
   const docked = mobileDocked || paneDocked;

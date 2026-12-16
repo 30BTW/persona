@@ -99,6 +99,40 @@ class WebHostTests(unittest.TestCase):
         new, kept = guard.page_entries(after, self.parse, owners, catalog)
         return guard.violations(old, new) or filters - kept
 
+    def test_message_hosts_reject_extra_buttons_even_with_a_borrowed_id(self):
+        button = '<button data-ui-placement="core/message.share-image" onClick={share} />'
+        for file, component in (("MessageActions", "MessageActions"), ("SelectionMenu", "SelectionMenu"),
+                                ("Picking", "PickBar"), ("ExportDialog", "ExportDialogView"),
+                                ("ExportImage", "ExportImage")):
+            path = CHAT + file + ".tsx"
+            with self.subTest(path=path):
+                source = 'function ' + component + '() { return <div>%s</div> }'
+                if file == "MessageActions":
+                    source += " function messageActions() { return [] } function messageContextActions() { return [] }"
+                before = {path: source % ""}
+                self.assertFalse(self.page_diff(before, {path: source % '<span className="title">Share</span>'}))
+                self.assertTrue(self.page_diff(before, {path: source % button}))
+
+    def test_message_action_sources_and_export_launches_are_not_interchangeable(self):
+        for file, old, new in (
+            ("message-action-model.ts", "project(usePublicUIPlacements(),", "project(undefined,"),
+            ("message-action-model.ts", ': key]] !== "hidden"', ': key]] === "hidden"'),
+            ("ChatView.tsx", "const openExport = () =>", "openExport(); const openExport = () =>"),
+            ("MessageActions.tsx", "placements={footerPlacements}", "placements={undefined}"),
+            ("ReplyBar.tsx", 'placements.visibility[id] !== "hidden"', "true"),
+            ("Picking.tsx", "visibleActions.map", "actions.map"),
+            ("CommentBar.tsx", "selectionMenuEntries(selectionPlacements.visible", "selectionMenuEntries(all"),
+            ("SelectionMenu.tsx", "rows.map", "unfiltered.map"),
+            ("ExportImage.tsx", "useCanPickMessages()", "true"),
+            ("ForwardDialog.tsx", "drafts.length === 1 && canPick", "drafts.length === 1"),
+            ("share-image.ts", "mountShareImage(source);", "mountShareImage(source); mountShareImage(source);"),
+        ):
+            with self.subTest(file=file):
+                path = CHAT + file
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
+
     def test_banner_registration_needs_the_registry_and_both_hidden_defaults(self):
         files = {path: (ROOT / path).read_text(encoding="utf-8") for path in (guard.CHROME, guard.parity.WEB)}
         entry = "core/conversation.leader-timeline"
@@ -189,13 +223,16 @@ class WebHostTests(unittest.TestCase):
                 continue
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
-                entries, _ = guard.page_entries({path: source}, self.parse, owners, catalog)
+                entries, filters = guard.page_entries({path: source}, self.parse, owners, catalog)
                 surfaces = {entry.surface for entry in entries}
                 # Message renderers can compose content without owning an action. Require a real JSX mount.
                 mounts = {e["owner"] for e in self.parse(path, source)["entries"] if e["kind"] == "mount"}
                 for name in set.union(*roles.values()):
                     if name in catalog.message_hosts.get(path, ()):
                         self.assertIn(name, mounts)
+                    elif path == CHAT + "message-action-model.ts":
+                        # A projection can own an authorization check without rendering a control.
+                        self.assertTrue(any(value.startswith(name + ":") for _, value in filters), name)
                     else:
                         self.assertIn(catalog.location(path, name), surfaces)
 

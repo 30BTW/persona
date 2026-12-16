@@ -963,6 +963,42 @@ class CoreUIGovernanceTests(CommandCase):
         self.write(web.LOCK, (ROOT / web.LOCK).read_text(encoding="utf-8"))
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_message_actions_keep_projection_and_reject_bare_entries(self):
+        chat = "web/src/views/chat/"
+        edits = {
+            "MessageActions.tsx": ("placements={footerPlacements}", "placements={undefined}"),
+            "ReplyBar.tsx": ("items.push(...pickActions);", 'items.push({key: "extra", onSelect: run});'),
+            "SelectionMenu.tsx": ("rows.map", "rawRows.map"),
+            "CommentBar.tsx": ("selectionMenuEntries(selectionPlacements.visible", "selectionMenuEntries(all"),
+            "Picking.tsx": ("visibleActions.map", "actions.map"),
+            "ExportImage.tsx": ("useCanPickMessages()", "true"),
+            "ExportDialog.tsx": ('<div className="space-y-3" data-export-dialog>',
+                                 '<div data-export-dialog><button onClick={openExport}>Export</button>'),
+        }
+
+        def seed():
+            self.seed_header()
+            for file in edits:
+                self.write(chat + file, (ROOT / (chat + file)).read_text(encoding="utf-8"))
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.edit(chat + "Picking.tsx", "gap-2 rounded", "gap-3 rounded")
+        self.edit(chat + "SelectionMenu.tsx", "label: row.label", "label: format(row.label)")
+        self.edit(chat + "ExportDialog.tsx", '{text("intro")}', '<span>{text("description")}</span>')
+        self.edit(chat + "ExportImage.tsx", 'data-testid="export-pick-in-chat"', 'title="Select messages"')
+        self.commit("Keep the managed actions and adjust spacing, copy and layout")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+        for file, (old, new) in edits.items():
+            self.edit(chat + file, old, new)
+        self.commit("Try bare menu and export actions and unfiltered selection lists")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        for file in edits:
+            self.assertTrue(any(line.startswith(chat + file + ":") for line in error.splitlines()), error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_message_stream_and_body_keep_features_out_of_markdown_edits(self):
         stream = "web/src/views/chat/MessageStream.tsx"
         body = "web/src/ui/MessageBody.tsx"
