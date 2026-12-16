@@ -375,6 +375,59 @@ func TestProcessAndContainerQueryFalsePositives(t *testing.T) {
 	}
 }
 
+func TestStreamFilterRipgrepAndGrepFlagsFalsePositives(t *testing.T) {
+	allowed := [][]string{
+		{"rg", "-S", "needle"},
+		{"rg", "--smart-case", "needle"},
+		{"rg", "-N", "needle"},
+		{"rg", "--no-line-number", "needle"},
+		{"rg", "-I", "-H", "needle"},
+		{"rg", "-P", "foo(?=bar)"},
+		{"rg", "--pcre2", "foo(?=bar)"},
+		{"rg", "-a", "needle"},
+		{"rg", "--text", "needle"},
+		{"rg", "-U", "foo\\nbar"},
+		{"rg", "--multiline", "foo\\nbar"},
+		{"rg", "--no-heading", "--trim", "--column", "needle"},
+		{"rg", "--json", "--count-matches", "needle"},
+		{"rg", "--color", "never", "needle"},
+		{"rg", "--color", "ansi", "needle"},
+		{"rg", "--color=always", "needle"},
+		{"rg", "-SN", "-C", "2", "needle"},
+		{"grep", "-a", "needle"},
+		{"grep", "--text", "needle"},
+		{"grep", "-P", "foo(?=bar)"},
+		{"grep", "--perl-regexp", "foo(?=bar)"},
+		{"grep", "-H", "needle"},
+		{"grep", "--color=always", "needle"},
+	}
+	for _, w := range allowed {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+	}
+
+	refused := [][]string{
+		{"rg", "-E", "utf-8", "needle"},
+		{"rg", "-h", "needle"},
+		{"rg", "-L", "needle"},
+		{"rg", "-f", "pats.txt"},
+		{"rg", "--pre=sh", "needle"},
+		{"rg", "--color", "invalid", "needle"},
+		{"rg", "--color", "never", "needle", "file.txt"},
+		{"rg", "--color"},
+		{"grep", "--color", "never", "needle"},
+		{"grep", "-S", "needle"},
+		{"grep", "-N", "needle"},
+		{"grep", "-a", "needle", "file.txt"},
+	}
+	for _, w := range refused {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+}
+
 func TestReadOnlyCommandLookup(t *testing.T) {
 	for want, commands := range map[bool][]string{
 		true: {
