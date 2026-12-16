@@ -646,7 +646,9 @@ func TestDistBudget(t *testing.T) {
 	// probing, cross-platform PID liveness, and ACP/server process lifecycle boundaries
 	// (`integrations/opencode/{index.js,lib/{acp,companion,db,map,opencode}.js}`, #33603) adds 3,820 B packed
 	// (503,718 B -> 507,538 B, exact measured size).
-	const budget = 507_718
+	// Re-checking head() after expiring an incompatible queue head in `integrations/antigravity/src/prompt-session.ts`
+	// (`lib/prompt-session.js`, #33670) adds 2 B packed (507,718 B -> 507,720 B, exact measured size with Go 1.27.4).
+	const budget = 507_720
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
