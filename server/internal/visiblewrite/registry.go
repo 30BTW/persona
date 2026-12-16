@@ -108,6 +108,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		"task_get", "task_list",
 		"todo_decisions", "todo_get", "todo_list", "todo_repositories_get",
 		"list_agents", "search_knowledge",
+		"voice_get_status", "voice_kb_get", "voice_schedule_list", "voice_todo_list",
 	)
 
 	// --- Built-in prompts.ToolNames(): AudienceMachineOrAdmin ---
@@ -150,6 +151,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		"todo_repository_links_set", "todo_workspace",
 		"ask_persona", "delegate_task", "meeting_delegate_task",
 		"remain_silent", "send_to_agent",
+		"voice_answer_card", "voice_stop_target",
 	)
 
 	// --- Built-in prompts.ToolNames(): AudienceOwnerInternal ---
