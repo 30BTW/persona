@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agyplan"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -449,9 +450,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 							s.TurnErrorResumes = runtimeRow.TurnErrorResumes
 						}
 					}
-					if s.Plan == nil && runtimeRow.Plan != nil {
-						s.Plan = runtimeRow.Plan.Clone()
-					}
+					s.Plan = agyplan.Fresher(s.Plan, runtimeRow.Plan)
 					// The companion has already applied the native rewind cut.
 					agyBackgroundTasks{running: runtimeRow.Background, ended: runtimeRow.BackgroundEnded()}.apply(&s)
 					n.agyRuntimeTaskLogs(&s, agyConversations[id], pass)
@@ -488,6 +487,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 					if len(u.subagents) > 0 {
 						s.Subagents = agysubagent.Apply(s.SessionID, agyStopped(s.Status), u.subagents, now)
 					}
+					s.Plan = agyplan.Fresher(s.Plan, u.plan)
 				} else if s.LastText == "" && companionPreview.text != "" && n.agyConversation(id, a.PaneID) == conversation {
 					s.LastText = companionPreview.text
 				}

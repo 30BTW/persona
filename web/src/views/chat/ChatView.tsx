@@ -3719,10 +3719,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const rounds = useMemo(() => segs.filter((x) => x.user).length, [segs]);
 
   // the newest plan of the chat (PlanCard.tsx planCardStep draws its card): while that card is out of view, a pill above
-  // the composer. The hub sends it with the calls (#29553); from an older node, the session's own plan (Session.plan)
+  // the composer. The hub sends it with the calls (#29553); when the call fell before the loaded tail window or arrived
+  // live ahead of the transcript (or from an older node), fall back to Session.plan.
   const newestPlan = useMemo(() => latestPlan(segs), [segs]);
   const sessionPlan = session?.plan;
-  const plan = useMemo(() => withSessionPlan(newestPlan, sessionPlan), [newestPlan, sessionPlan]);
+  const planActive = Boolean(working || lastLive);
+  const plan = useMemo(
+    () => withSessionPlan(newestPlan, sessionPlan, { segs, hasMore: tr.hasMore, working: planActive }),
+    [newestPlan, sessionPlan, segs, tr.hasMore, planActive],
+  );
   const planOut = usePlanOutOfView(scroller, plan?.id);
   // Close Plan in the pill's flyout hides it until the plan changes (cindy's PinnedPlanPanel)
   const [planClosed, closePlan] = usePlanClosed(`${mid}/${sid}`, plan);
