@@ -290,7 +290,10 @@ const (
 	// Only a hub that sees this capability on the serving connection sends Plan.
 	// Without it the same method still returns the legacy params and launcher_note.
 	CapabilityAgentStartPlan = "agent_start_plan"
-	MethodAgentStartParams   = "agents.start_params"
+	// CapabilityAgentStartResults accepts the node reply on session.start_ended
+	// and settles background starts against the manager's local inventory.
+	CapabilityAgentStartResults = "agent_start_results"
+	MethodAgentStartParams      = "agents.start_params"
 	// MethodAgentResumeParams: AgentResumeParams → {params}: a message that resumes an Agent nothing says the launcher
 	// of (started outside Persona), with the launcher and model it is to run on.
 	MethodAgentResumeParams = "agents.resume_params"

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,13 +26,14 @@ func TestTypedModelRememberedAfterItRan(t *testing.T) {
 			return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: "opus"}}}, nil
 		case "session.start":
 			if p["model"] == "gw/fails" {
-				return nil, errors.New("claude did not come up")
+				return nil, errors.New("invalid model")
 			}
 			return map[string]any{"session": proto.Session{SessionID: "s1"}}, nil
 		}
 		return map[string]any{}, nil
 	})
 	connectAssistant(t, h)
+	requireThat(t, h.managerCan(assistantwire.AssistantID, assistantwire.CapabilityAgentStartResults), "missing start result capability")
 	custom := func() []string {
 		w := modelsRequest(h, "GET", "/api/v1/machines/box/launchers/claude/models", "")
 		if w.Code != http.StatusOK {
@@ -76,6 +78,10 @@ func TestTypedModelRememberedAfterItRan(t *testing.T) {
 	if got := custom(); !slices.Equal(got, []string{"gw/switched"}) {
 		t.Fatalf("after forget: %v", got)
 	}
+	// A pre-negotiation Hub reports a successful start and its model separately.
+	h.startEnded(assistantwire.AssistantID, nil, assistantwire.StartEnded{MachineID: "box", Launcher: "claude", OK: true}, nil)
+	h.modelUsed(assistantwire.AssistantID, "box", "claude", "gw/legacy")
+	eventually(t, 5*time.Second, "legacy model event", func() bool { return slices.Equal(custom(), []string{"gw/legacy", "gw/switched"}) })
 }
 
 // A typed model that is no id is refused in the app's language (its Accept-Language goes to the manager with the
@@ -136,24 +142,24 @@ func TestTypedModelOfAnAsyncStartRememberedOnceItStarted(t *testing.T) {
 		}
 	}
 	starting := proto.Session{SessionID: "a1", Status: proto.StatusIdle, Starting: true}
-	failed := proto.Session{SessionID: "a1", Status: proto.StatusOffline, StartError: "the launcher sets its own --model"}
+	failed := proto.Session{SessionID: "a1", Status: proto.StatusOffline, StartError: "invalid model"}
 
 	start("gw/async-fails")
-	m.setSessionList([]proto.Session{starting})
+	m.setSessions([]proto.Session{starting})
 	time.Sleep(4 * startSettlePoll)
 	if got := remembered(); len(got) != 0 {
 		t.Fatalf("remembered while it starts: %v", got)
 	}
-	m.setSessionList([]proto.Session{failed})
+	m.setSessions([]proto.Session{failed})
 	time.Sleep(4 * startSettlePoll)
 
 	start("gw/async-ok")
-	m.setSessionList([]proto.Session{failed, {SessionID: "a2", Status: proto.StatusIdle, Starting: true}})
+	m.setSessions([]proto.Session{failed, {SessionID: "a2", Status: proto.StatusIdle, Starting: true}})
 	time.Sleep(4 * startSettlePoll)
 	if got := remembered(); len(got) != 0 {
 		t.Fatalf("remembered before it started: %v", got)
 	}
-	m.setSessionList([]proto.Session{failed, {SessionID: "a2", Status: proto.StatusIdle}})
+	m.setSessions([]proto.Session{failed, {SessionID: "a2", Status: proto.StatusIdle}})
 	eventually(t, 5*time.Second, "the started one's model remembered", func() bool { return slices.Equal(remembered(), []string{"gw/async-ok"}) })
 	time.Sleep(4 * startSettlePoll)
 	if got := remembered(); !slices.Equal(got, []string{"gw/async-ok"}) {
