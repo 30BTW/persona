@@ -11,6 +11,7 @@ import {
 } from "../../features/tasks";
 import { settleRosterDefault } from "../../lib/manager-choice";
 import { setRoster } from "../../lib/managers";
+import { applyCompleteSessions, reset } from "../../lib/store";
 import { TaskDetailView } from "./TaskDetailView";
 
 vi.hoisted(() => {
@@ -77,6 +78,7 @@ function stubTaskFetch(detail: TaskDetailsResponse) {
 
 beforeEach(async () => {
   await initI18n("en");
+  reset();
   clearTaskCache();
   settleRosterDefault();
   setRoster({ default: "m1", managers: [{ id: "m1", name: "Home", online: true, tasks_contracts_v1: true }] });
@@ -91,12 +93,13 @@ afterEach(() => {
   host.remove();
   setRoster(null);
   clearTaskCache();
+  reset();
   history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });
 
 describe("TaskDetailView pr_read_failed GitHub auth notice", () => {
-  it("renders amber notice for supervision.check.delivery_verification pr_read_failed and jumps to Automation and Repositories", async () => {
+  it("renders amber notice for supervision.check.delivery_verification and jumps to Automation and GitHub authentication", async () => {
     const detail = makeDetail({
       supervision: {
         supervisor: "s1",
@@ -134,11 +137,13 @@ describe("TaskDetailView pr_read_failed GitHub auth notice", () => {
     expect(automationBtn).not.toBeNull();
     expect(reposBtn).not.toBeNull();
 
+    expect(reposBtn?.textContent).toContain(t("tasks-core.delivery_pr_auth_open_connector"));
+
     await act(async () => automationBtn!.click());
     expect(location.pathname + location.search + location.hash).toBe("/settings?tab=automation#delivery-gate");
 
     await act(async () => reposBtn!.click());
-    expect(location.pathname + location.search + location.hash).toBe("/settings?tab=repositories");
+    expect(location.pathname + location.search + location.hash).toBe("/settings?tab=integrations&integration=builtin%3Agithub");
   });
 
   it("renders notice from task.check.delivery_verification and scopes manager query on multi-assistant hubs", async () => {
@@ -178,12 +183,34 @@ describe("TaskDetailView pr_read_failed GitHub auth notice", () => {
     expect(location.pathname + location.search + location.hash).toBe("/settings?tab=automation&manager=m2#delivery-gate");
 
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="task-delivery-auth-repositories"]')!.click());
-    expect(location.pathname + location.search + location.hash).toBe("/settings?tab=repositories&manager=m2");
+    expect(location.pathname + location.search + location.hash).toBe("/settings?tab=integrations&manager=m2&integration=builtin%3Agithub%40m2");
+  });
+
+  it("hides the blocking notice when this assistant has delivery_gate off", async () => {
+    applyCompleteSessions([{ machine_id: "m", session_id: "s" } as never], [], {
+      assistant: { manager: "m1", machine_id: "m", delivery_gate: "off", conversations: [] },
+    });
+    stubTaskFetch(makeDetail({
+      check: {
+        verdict: "undelivered",
+        at: AT,
+        delivery_verification: {
+          checks: [{ kind: "pr", status: "unverified", reason: "pr_read_failed", summary: "GitHub authentication unavailable", url: PR_URL }],
+        },
+      },
+    }));
+
+    await act(async () => root.render(<TaskDetailView taskId="t1" manager="m1" canWrite />));
+    await flush();
+
+    expect(host.querySelector('[data-testid="task-delivery-auth-notice"]')).toBeNull();
   });
 
   it("does not show the GitHub auth notice for unmerged PR mismatches or non-auth unverified checks", async () => {
     for (const check of [
       { kind: "pr", status: "mismatch", reason: "pr_not_merged", summary: "The closeout says merged=yes, but the PR is open.", url: PR_URL },
+      { kind: "pr", status: "unverified", reason: "pr_read_failed", summary: "GitHub request timed out.", url: PR_URL },
+      { kind: "pr", status: "unverified", reason: "pr_read_failed", summary: "GitHub returned 503.", url: PR_URL },
       { kind: "pr", status: "unverified", reason: "no_linked_pr", summary: "No pull request was linked to this result." },
       { kind: "pr", status: "unverified", reason: "pr_state_unknown", summary: "The code host returned no usable PR state.", url: PR_URL },
       { kind: "pr", status: "unverified", reason: "host_not_connected", summary: "This code platform was not verified.", url: "https://git.example.com/org/app/-/merge_requests/3" },

@@ -37,9 +37,11 @@ import { SettingsV2Shell } from "./SettingsV2Shell";
 let host: HTMLDivElement;
 let appShell: HTMLDivElement;
 let root: Root;
+let authAnswer: (() => Response | Promise<Response>) | undefined;
+let authReads: { headers: Record<string, string>; signal: AbortSignal | null }[];
 
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 const flush = async (times = 10) => {
   for (let i = 0; i < times; i++) {
@@ -192,6 +194,10 @@ function installApiMock(
     if (path.endsWith("/assistant/outbound-messages")) return json({ identity: "bot", privacy: "rules_and_model" });
     if (path.endsWith("/assistant/standing-authorizations")) return json({ revision: 2, authorizations: [] });
     if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+    if (path.endsWith("/connectors/github/auth")) {
+      authReads.push({ headers: Object.fromEntries(new Headers(init?.headers).entries()), signal: init?.signal ?? null });
+      return authAnswer?.() ?? json({ source: "device", machines: [] });
+    }
     return json({});
   });
   vi.stubGlobal("fetch", fetcher);
@@ -204,6 +210,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   mediaState.phone = false;
+  authAnswer = undefined;
+  authReads = [];
   localStorage.clear();
   connectModuleHub(getState, subscribe);
   forgetModuleSwitches();
@@ -1121,7 +1129,7 @@ describe("Settings v2 PermissionsPage", () => {
     expect(host.querySelector('[data-testid="delivery-gate-github-auth-warning"]')).toBeNull();
     expect(host.querySelector('[data-testid="delivery-gate-github-auth-status"]')).toBeNull();
 
-    // 2. Missing state with delivery_gate="merged" shows warning and opens Repositories settings.
+    // 2. Missing state with delivery_gate="merged" shows the warning and its authentication action.
     installApiMock(undefined, {
       profile: {
         ...fullAssistantProfile,
@@ -1149,7 +1157,7 @@ describe("Settings v2 PermissionsPage", () => {
     await flush();
     expect(host.querySelector('[data-testid="delivery-gate-github-auth-warning"]')).toBeNull();
 
-    // 3. Error state with active delivery_gate shows error warning and jumps to Repositories.
+    // 3. Error state with active delivery_gate shows the error and opens the GitHub connector.
     installApiMock(undefined, {
       profile: {
         ...fullAssistantProfile,
@@ -1169,9 +1177,10 @@ describe("Settings v2 PermissionsPage", () => {
     expect(errWarn?.textContent).toContain(t("settings-assistantsettings.delivery_gate_github_auth_error"));
 
     const repoBtn = host.querySelector<HTMLButtonElement>('[data-testid="delivery-gate-open-repositories"]')!;
+    expect(repoBtn.textContent).toContain(t("settings-assistantsettings.delivery_gate_github_auth_open_connector"));
     await act(async () => repoBtn.click());
     await flush();
-    expect(location.search).toBe("?tab=repositories");
+    expect(location.search).toBe("?tab=integrations&integration=builtin%3Agithub");
 
     // 4. Ready state renders green ready indicator.
     installApiMock(undefined, {
@@ -1192,5 +1201,71 @@ describe("Settings v2 PermissionsPage", () => {
     expect(ready).not.toBeNull();
     expect(ready?.getAttribute("data-github-auth-state")).toBe("ready");
     expect(ready?.textContent).toContain(t("settings-assistantsettings.delivery_gate_github_auth_ready"));
+  });
+
+  it("falls back to connector auth for older hubs and prefers github_auth_status", async () => {
+    authAnswer = () => json({ source: "device", machines: [], scopes: ["repo"], scopes_known: true, missing: [] });
+    installApiMock(undefined, { profile: { ...fullAssistantProfile, delivery_gate: "merged" } });
+    history.replaceState(null, "", "/settings?tab=automation#delivery-gate");
+    await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
+    await flush();
+
+    expect(host.querySelector('[data-testid="delivery-gate-github-auth-status"]')).not.toBeNull();
+    expect(authReads).toHaveLength(1);
+    expect(authReads[0].headers["x-persona-manager"]).toBe("assistant");
+
+    authReads = [];
+    authAnswer = () => { throw new Error("must not read"); };
+    installApiMock(undefined, {
+      profile: { ...fullAssistantProfile, delivery_gate: "merged", github_auth_status: { state: "missing" } } as typeof fullAssistantProfile,
+    });
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
+    await flush();
+
+    expect(host.querySelector('[data-testid="delivery-gate-github-auth-warning"]')?.getAttribute("data-github-auth-state")).toBe("missing");
+    expect(authReads).toHaveLength(0);
+  });
+
+  it("silently degrades when connector auth cannot be read", async () => {
+    for (const fail of [() => json({ error: "missing" }, 404), () => { throw new Error("offline"); }]) {
+      authAnswer = fail;
+      installApiMock(undefined, { profile: { ...fullAssistantProfile, delivery_gate: "merged" } });
+      act(() => root.unmount());
+      root = createRoot(host);
+      history.replaceState(null, "", "/settings?tab=automation#delivery-gate");
+      await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
+      await flush();
+      expect(host.querySelector('[data-testid="delivery-gate-github-auth-warning"]')).toBeNull();
+      expect(host.querySelector('[data-testid="delivery-gate-github-auth-status"]')).toBeNull();
+    }
+  });
+
+  it("aborts and ignores a stale connector auth answer", async () => {
+    let resolveAuth!: (value: Response) => void;
+    authAnswer = () => new Promise<Response>((resolve) => { resolveAuth = resolve; });
+    installApiMock(undefined, { profile: { ...fullAssistantProfile, delivery_gate: "merged" } });
+    history.replaceState(null, "", "/settings?tab=automation#delivery-gate");
+    await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
+    await flush();
+    expect(authReads).toHaveLength(1);
+    const staleSignal = authReads[0].signal;
+
+    authAnswer = undefined;
+    installApiMock(undefined, {
+      profile: { ...fullAssistantProfile, delivery_gate: "merged", github_auth_status: { state: "ready" } } as typeof fullAssistantProfile,
+    });
+    act(() => root.unmount());
+    expect(staleSignal?.aborted).toBe(true);
+    root = createRoot(host);
+    await act(async () => root.render(<SettingsV2Shell onToggleSidebar={() => {}} />));
+    await flush();
+    await act(async () => resolveAuth(json({ source: "device", machines: [], scopes_known: true, missing: [{ scope: "repo", affects: [] }] })));
+    await flush();
+
+    expect(host.querySelector('[data-testid="delivery-gate-github-auth-status"]')?.getAttribute("data-github-auth-state")).toBe("ready");
+    expect(host.querySelector('[data-testid="delivery-gate-github-auth-warning"]')).toBeNull();
+    expect(authReads).toHaveLength(1);
   });
 });

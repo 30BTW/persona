@@ -13,7 +13,8 @@ import { MANAGER_HEADER, useKnownDefault } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import { momentLabel, upcoming, type Task } from "../../lib/routines";
 import { integrationHref } from "../../lib/settings-href";
-import { repositoriesSettingsHref } from "../../lib/delivery-verification";
+import { githubAuthSettingsHref } from "../../lib/delivery-verification";
+import { useDeliveryGateAuthStatus } from "../../lib/useDeliveryGateAuthStatus";
 import { refreshAssistant, useStore } from "../../lib/store";
 import { useInboxSourcesShown } from "../../lib/subscriptions";
 import { WORKSPACE_NAMING_VERSION } from "../../lib/workspace-naming";
@@ -201,6 +202,7 @@ function AutomationPageInner({
     (path, init) => api(path, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), [MANAGER_HEADER]: manager } }),
     [manager],
   );
+  const githubAuthStatus = useDeliveryGateAuthStatus(manager, info, scopedApi);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1101,8 +1103,8 @@ function AutomationPageInner({
               </Row>
               <DeliveryGateAuthStatus
                 deliveryGate={info.delivery_gate}
-                authStatus={info.github_auth_status}
-                repositoriesHref={repositoriesSettingsHref(manager !== defaultId ? manager : undefined)}
+                authStatus={githubAuthStatus}
+                githubAuthHref={githubAuthSettingsHref(manager !== defaultId ? manager : undefined)}
               />
             </>
           )}

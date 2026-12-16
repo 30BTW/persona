@@ -10,13 +10,13 @@ import { Icon } from "./icons";
 export interface DeliveryGateAuthStatusProps {
   deliveryGate: string;
   authStatus?: GitHubAuthStatus | null;
-  repositoriesHref: string;
+  githubAuthHref: string;
 }
 
 export function DeliveryGateAuthStatus({
   deliveryGate,
   authStatus,
-  repositoriesHref,
+  githubAuthHref,
 }: DeliveryGateAuthStatusProps) {
   const status = parseGitHubAuthStatus(authStatus);
   if (!status) return null;
@@ -39,7 +39,7 @@ export function DeliveryGateAuthStatus({
 
   if (deliveryGate === "off") return null;
 
-  const openSettings = () => navigate(repositoriesHref);
+  const openSettings = () => navigate(githubAuthHref);
   const messageKey = status.state === "error"
     ? "settings-assistantsettings.delivery_gate_github_auth_error"
     : "settings-assistantsettings.delivery_gate_github_auth_missing";
@@ -76,7 +76,7 @@ export function DeliveryGateAuthStatus({
           className="pointer-coarse:min-h-11"
           onClick={openSettings}
         >
-          {t("settings-assistantsettings.delivery_gate_github_auth_open_repositories")}
+          {t("settings-assistantsettings.delivery_gate_github_auth_open_connector")}
         </Button>
       </div>
     </div>

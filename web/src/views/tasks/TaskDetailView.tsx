@@ -17,7 +17,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { TaskDetailSections, type DetailTab } from "./TaskDetailSections";
 import { useUILab } from "../../lib/ui-lab-preferences";
 import { announceRolePipelineChange, startRolePipeline, type RolePipelineStage } from "../../lib/role-pipeline";
-import { defaultManager } from "../../lib/manager-choice";
+import { defaultManager, sameManager } from "../../lib/manager-choice";
 import { multiManager, useRoster } from "../../lib/managers";
 import {
   deleteExternalBinding,
@@ -38,7 +38,7 @@ import { askOptions, askTake, laterRound, openAsk, type AskResponse, type Todo, 
 import {
   deliveryGateSettingsHref,
   findPRAuthReadFailure,
-  repositoriesSettingsHref,
+  githubAuthSettingsHref,
 } from "../../lib/delivery-verification";
 import { stateName } from "../../lib/state-labels";
 import type { AgentState } from "../../lib/types";
@@ -811,6 +811,8 @@ export function TaskDetailView({
   const task = detail?.task;
   const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const targetManager = task?.manager || requestedManager || undefined;
+  const assistantDeliveryGate = useStore((s) =>
+    s.assistant && sameManager(s.assistant.manager, targetManager) ? s.assistant.delivery_gate : undefined);
   // Hand to an Agent (D4, #24893): the To-dos page's own dialog, on the to-do with the task's id (one ledger, one id)
   const [handingOver, setHandingOver] = useState(false);
   // its chunk once there is a button to press, off the first screen
@@ -1846,10 +1848,10 @@ export function TaskDetailView({
   const terminal = isTerminalTaskPhase(task.phase);
   const parsedPhase = parseCoreTaskPhase(task.phase);
   const tone = taskPhaseTone(task.phase);
-  const prAuthFailure = findPRAuthReadFailure(task);
+  const prAuthFailure = findPRAuthReadFailure(task, assistantDeliveryGate);
   const settingsManager = isMultiAssistant ? targetManager : undefined;
   const automationSettingsUrl = deliveryGateSettingsHref(settingsManager);
-  const repositoriesSettingsUrl = repositoriesSettingsHref(settingsManager);
+  const githubAuthSettingsUrl = githubAuthSettingsHref(settingsManager);
   const openSettings = (url: string) => navigate(url);
   const waitKey = taskWaitKey(task.wait);
   const waitReasonText = taskWaitWords(task.wait);
@@ -2398,16 +2400,16 @@ export function TaskDetailView({
                   >
                     {t("tasks-core.delivery_pr_auth_open_automation")}
                   </Button>
-                  {/* opens Repositories settings to configure Hub GitHub authentication */}
+                  {/* opens the GitHub connector detail to configure authentication */}
                   <Button
                     tone="secondary"
                     size="sm"
                     icon="git"
                     testId="task-delivery-auth-repositories"
                     className="pointer-coarse:min-h-11"
-                    onClick={() => openSettings(repositoriesSettingsUrl)}
+                    onClick={() => openSettings(githubAuthSettingsUrl)}
                   >
-                    {t("tasks-core.delivery_pr_auth_open_repositories")}
+                    {t("tasks-core.delivery_pr_auth_open_connector")}
                   </Button>
                 </div>
               </section>

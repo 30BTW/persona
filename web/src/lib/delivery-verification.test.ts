@@ -8,7 +8,8 @@ import {
   isPRAuthMissingCheck,
   parseDeliveryVerification,
   parseGitHubAuthStatus,
-  repositoriesSettingsHref,
+  githubAuthSettingsHref,
+  githubAuthStatusFromConnector,
   taskDeliveryVerification,
   type DeliveryCheck,
 } from "./delivery-verification";
@@ -18,7 +19,7 @@ const AT_NEW = "2026-12-16T10:00:00Z";
 const PR_URL = "https://github.com/org/app/pull/42";
 
 describe("delivery-verification helpers", () => {
-  it("recognizes unverified pr_read_failed and GitHub auth missing summaries", () => {
+  it("requires both a GitHub PR and an explicit authentication missing signal", () => {
     const byReason: DeliveryCheck = {
       kind: "pr",
       status: "unverified",
@@ -41,10 +42,21 @@ describe("delivery-verification helpers", () => {
       summary: "PR status was not checked: no github authentication",
       url: PR_URL,
     };
+    const byAuthReason: DeliveryCheck = {
+      kind: "pr",
+      status: "unverified",
+      reason: "github_auth_missing",
+      summary: "PR status was not checked.",
+      url: PR_URL,
+    };
 
     expect(isPRAuthMissingCheck(byReason)).toBe(true);
-    expect(isPRAuthMissingCheck(byReasonOnly)).toBe(true);
+    expect(isPRAuthMissingCheck(byReasonOnly)).toBe(false);
     expect(isPRAuthMissingCheck(bySummaryOnly)).toBe(true);
+    expect(isPRAuthMissingCheck(byAuthReason)).toBe(true);
+    expect(isPRAuthMissingCheck({ ...byAuthReason, source: "github", url: undefined })).toBe(true);
+    expect(isPRAuthMissingCheck({ ...byReasonOnly, summary: "authentication unavailable" })).toBe(true);
+    expect(isPRAuthMissingCheck({ ...byReasonOnly, summary: "not logged in" })).toBe(true);
   });
 
   it("distinguishes unmerged PR mismatches and non-auth unverified checks from GitHub auth failure", () => {
@@ -56,6 +68,12 @@ describe("delivery-verification helpers", () => {
       { kind: "pr", status: "unverified", reason: "no_linked_pr", summary: "No pull request was linked to this result." },
       { kind: "pr", status: "unverified", reason: "pr_state_unknown", summary: "The code host returned no usable PR state.", url: PR_URL },
       { kind: "pr", status: "unverified", reason: "host_not_connected", summary: "This code platform was not verified.", url: "https://git.example.com/org/app/-/merge_requests/9" },
+      { kind: "pr", status: "unverified", reason: "pr_read_failed", summary: "GitHub request timed out.", url: PR_URL },
+      { kind: "pr", status: "unverified", reason: "pr_read_failed", summary: "GitHub returned 503.", url: PR_URL },
+      { kind: "pr", status: "unverified", reason: "pr_read_failed", summary: "GitLab request failed.", url: "https://git.example.com/org/app/-/merge_requests/9" },
+      { kind: "pr", status: "unverified", reason: "pr_read_failed", summary: "GitHub authentication unavailable", url: "https://git.example.com/org/app/-/merge_requests/9" },
+      { kind: "pr", status: "unverified", reason: "github_auth_missing", summary: "Missing provider auth.", source: "gitlab", url: PR_URL },
+      { kind: "pr", status: "unverified", reason: "github_auth_missing", summary: "Missing provider auth.", url: "https://git.example.com/org/app/-/merge_requests/9" },
       { kind: "pr", status: "unverified", reason: "no_code_host", summary: "PR status was not checked: no code-host reader is available.", url: PR_URL },
       { kind: "gate", status: "unverified", reason: "no_node", summary: "Gate was not run." },
       { kind: "commit", status: "unverified", reason: "commit_pr_read_failed", summary: "Commit could not be compared." },
@@ -107,6 +125,21 @@ describe("delivery-verification helpers", () => {
     expect(taskDeliveryVerification(null)).toBeUndefined();
   });
 
+  it("suppresses the task warning only when the effective delivery gate is off", () => {
+    const task = {
+      check: {
+        delivery_verification: {
+          checks: [{ kind: "pr", status: "unverified", reason: "pr_read_failed", summary: "GitHub authentication unavailable", url: PR_URL }],
+        },
+      },
+    };
+    expect(findPRAuthReadFailure(task, "off")).toBeNull();
+    expect(findPRAuthReadFailure(task, "merged")?.urls).toEqual([PR_URL]);
+    expect(findPRAuthReadFailure(task)?.urls).toEqual([PR_URL]);
+    expect(findPRAuthReadFailure({ ...task, delivery_gate: "off" }, "merged")).toBeNull();
+    expect(findPRAuthReadFailure({ ...task, delivery_gate: "merged" }, "off")?.urls).toEqual([PR_URL]);
+  });
+
   it("normalizes github_auth_status across ready, missing, error, and absent/unknown shapes", () => {
     expect(parseGitHubAuthStatus(undefined)).toBeNull();
     expect(parseGitHubAuthStatus(null)).toBeNull();
@@ -128,6 +161,17 @@ describe("delivery-verification helpers", () => {
     });
   });
 
+  it("derives only certain auth states from the existing connector response", () => {
+    expect(githubAuthStatusFromConnector({ source: "device", machines: [], scopes_known: true, missing: [] })).toEqual({ state: "ready" });
+    expect(githubAuthStatusFromConnector({ source: "device", machines: [], scopes_known: true, missing: [{ scope: "repo", affects: [] }] })).toEqual({ state: "missing" });
+    expect(githubAuthStatusFromConnector({ source: "device", machines: [] })).toBeNull();
+    expect(githubAuthStatusFromConnector({ source: "machine", machine: "m", machines: [{ id: "m", name: "m", state: "signed_in" }] })).toEqual({ state: "ready" });
+    expect(githubAuthStatusFromConnector({ source: "machine", machine: "m", machines: [{ id: "m", name: "m", state: "signed_in", missing: [{ scope: "repo", affects: [] }] }] })).toEqual({ state: "missing" });
+    expect(githubAuthStatusFromConnector({ source: "machine", machine: "m", machines: [{ id: "m", name: "m", state: "not_signed_in" }] })).toEqual({ state: "missing" });
+    expect(githubAuthStatusFromConnector({ source: "machine", machine: "m", machines: [{ id: "m", name: "m", state: "offline" }] })).toBeNull();
+    expect(githubAuthStatusFromConnector({ source: "machine", machine: "m", machines: [] })).toEqual({ state: "missing" });
+  });
+
   it("parses untrusted delivery_verification payloads safely", () => {
     expect(parseDeliveryVerification(null)).toBeUndefined();
     expect(parseDeliveryVerification({ checks: "bad" })).toBeUndefined();
@@ -147,11 +191,11 @@ describe("delivery-verification helpers", () => {
     });
   });
 
-  it("builds direct settings URLs for Automation (#delivery-gate) and Repositories", () => {
+  it("builds direct settings URLs for Automation and the GitHub connector", () => {
     expect(deliveryGateSettingsHref()).toBe("/settings?tab=automation#delivery-gate");
     expect(deliveryGateSettingsHref("m2")).toBe("/settings?tab=automation&manager=m2#delivery-gate");
-    expect(repositoriesSettingsHref()).toBe("/settings?tab=repositories");
-    expect(repositoriesSettingsHref("m2")).toBe("/settings?tab=repositories&manager=m2");
+    expect(githubAuthSettingsHref()).toBe("/settings?tab=integrations&integration=builtin%3Agithub");
+    expect(githubAuthSettingsHref("m2")).toBe("/settings?tab=integrations&manager=m2&integration=builtin%3Agithub%40m2");
   });
 
   it("keeps new UI-2 copy keys strictly outside startup and early i18n namespaces", () => {
@@ -163,13 +207,13 @@ describe("delivery-verification helpers", () => {
       "tasks-core.delivery_pr_auth_title",
       "tasks-core.delivery_pr_auth_body",
       "tasks-core.delivery_pr_auth_open_automation",
-      "tasks-core.delivery_pr_auth_open_repositories",
+      "tasks-core.delivery_pr_auth_open_connector",
       "todos.pr_auth_missing_badge",
       "todos.pr_auth_missing_hint",
       "settings-assistantsettings.delivery_gate_github_auth_missing",
       "settings-assistantsettings.delivery_gate_github_auth_error",
       "settings-assistantsettings.delivery_gate_github_auth_workaround",
-      "settings-assistantsettings.delivery_gate_github_auth_open_repositories",
+      "settings-assistantsettings.delivery_gate_github_auth_open_connector",
       "settings-assistantsettings.delivery_gate_github_auth_ready",
     ];
     for (const key of newKeys) {

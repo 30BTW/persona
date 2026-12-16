@@ -1,5 +1,7 @@
 // Pure helpers for reading structured task delivery_verification checks and Hub GitHub auth status.
 // Imported only by lazy task detail, Needs-you decisions, and settings chunks so FIRST_SCREEN_BUDGET is untouched.
+import type { GitHubAuth } from "./connectors";
+import { integrationHref } from "./settings-href";
 import type { GitHubAuthStatus } from "./types";
 
 export type DeliveryCheckKind = "pr" | "gate" | "commit" | (string & {});
@@ -53,6 +55,8 @@ export interface DeliveryVerificationTaskLike {
   done_at?: string | null;
   cancelled_at?: string | null;
   phase?: string;
+  /** A task-level rule, when present, wins over the assistant-wide rule supplied by the caller. */
+  delivery_gate?: string;
   check?: { verdict?: string; at?: string; delivery_verification?: DeliveryVerification | null } | null;
   supervision?: {
     check?: { verdict?: string; at?: string; delivery_verification?: DeliveryVerification | null } | null;
@@ -62,6 +66,16 @@ export interface DeliveryVerificationTaskLike {
 
 const GITHUB_AUTH_MISSING_SUMMARY =
   /github\b.{0,32}(?:auth(?:entication)?|token|credential|unconfigured|not\s+configured|sign[- ]?in|login)|(?:missing|no|without|unavailable|lack(?:s|ing)?)\b.{0,24}github\b.{0,24}(?:auth(?:entication)?|token|credential)|github\s*(?:认证|鉴权|授权|令牌)|(?:缺少|未配置|无可用).{0,12}github/i;
+const AUTH_MISSING_SUMMARY =
+  /authentication unavailable|not logged in|not signed in|authentication required|credentials? (?:are )?(?:missing|unavailable)|(?:missing|no) (?:authentication|credentials?)|token (?:is )?(?:missing|unavailable)|认证不可用|未登录|缺少认证|未配置认证/i;
+const GITHUB_AUTH_MISSING_REASONS = new Set([
+  "auth_missing", "authentication_missing", "authentication_unavailable", "auth_required", "authentication_required",
+  "not_logged_in", "not_signed_in", "pr_auth_missing", "pr_authentication_missing", "pr_auth_unavailable",
+  "github_auth_missing", "github_authentication_missing", "github_auth_unavailable", "github_authentication_unavailable",
+  "github_auth_required", "github_authentication_required", "github_not_logged_in", "github_not_signed_in",
+  "github_token_missing", "github_credentials_missing",
+]);
+const GITHUB_PR_REF = /(?:^|\/\/)(?:www\.)?github\.com(?::\d+)?(?:[/?#]|$)/i;
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -143,20 +157,33 @@ export function taskDeliveryVerification(task: DeliveryVerificationTaskLike | nu
   return best;
 }
 
-/** True only when a PR delivery check is unverified due to pr_read_failed or explicit GitHub authentication loss. */
+function isGitHubPRCheck(check: DeliveryCheck): boolean {
+  const source = cleanString(check.source)?.toLowerCase();
+  if (source === "gitlab") return false;
+  if (source === "github") return true;
+  return [check.url, check.subject, check.repository].some((ref) => ref && GITHUB_PR_REF.test(ref));
+}
+
+/** True only for a GitHub PR with an explicit authentication-missing reason or message. */
 export function isPRAuthMissingCheck(check: DeliveryCheck | null | undefined): boolean {
   if (!check) return false;
   if (check.status !== "unverified") return false;
   const kind = (check.kind ?? "").trim().toLowerCase();
   if (kind && kind !== "pr") return false;
-  if (check.reason?.trim() === "pr_read_failed") return true;
-  return Boolean(check.summary && GITHUB_AUTH_MISSING_SUMMARY.test(check.summary));
+  if (!isGitHubPRCheck(check)) return false;
+  const reason = cleanString(check.reason)?.toLowerCase() ?? "";
+  if (GITHUB_AUTH_MISSING_REASONS.has(reason)) return true;
+  const summary = cleanString(check.summary) ?? "";
+  return GITHUB_AUTH_MISSING_SUMMARY.test(summary) || AUTH_MISSING_SUMMARY.test(summary);
 }
 
-/** Extracts an active PR read/GitHub authentication failure for an open task, or null when absent or already closed. */
-export function findPRAuthReadFailure(task: DeliveryVerificationTaskLike | null | undefined): PRAuthReadFailure | null {
+/** Extracts an active GitHub authentication failure while PR delivery verification is in effect. */
+export function findPRAuthReadFailure(task: DeliveryVerificationTaskLike | null | undefined, assistantDeliveryGate?: string): PRAuthReadFailure | null {
   if (!task) return null;
   if (task.done_at || task.cancelled_at || task.phase === "done" || task.phase === "cancelled") return null;
+  const taskGate = cleanString(task.delivery_gate)?.toLowerCase();
+  const activeGate = taskGate ?? cleanString(assistantDeliveryGate)?.toLowerCase();
+  if (activeGate === "off") return null;
   const report = taskDeliveryVerification(task);
   if (!report?.checks?.length) return null;
   const failed = report.checks.filter(isPRAuthMissingCheck);
@@ -191,6 +218,23 @@ export function parseGitHubAuthStatus(raw: unknown): NormalizedGitHubAuthStatus 
   };
 }
 
+/** Derives only certain states from the existing connector auth read; transient or unknown states stay hidden. */
+export function githubAuthStatusFromConnector(auth: GitHubAuth | null | undefined): NormalizedGitHubAuthStatus | null {
+  if (!auth) return null;
+  const lacksRepo = (missing?: GitHubAuth["missing"]) => Array.isArray(missing) && missing.some((item) => item.scope === "repo");
+  if (lacksRepo(auth.missing)) return { state: "missing" };
+  if (auth.source === "machine") {
+    const machines = Array.isArray(auth.machines) ? auth.machines : [];
+    const selected = machines.find((machine) => machine.id === auth.machine);
+    if (!selected) return { state: "missing" };
+    if (selected.state === "signed_in") return { state: lacksRepo(selected.missing) ? "missing" : "ready" };
+    if (selected.state === "not_signed_in" || selected.state === "no_gh") return { state: "missing" };
+    return null;
+  }
+  if (auth.source === "device" && auth.scopes_known === true) return { state: "ready" };
+  return null;
+}
+
 /** Direct Settings route for Automation › When a code task can close (`#delivery-gate`). */
 export function deliveryGateSettingsHref(manager?: string): string {
   const q = new URLSearchParams({ tab: "automation" });
@@ -199,10 +243,7 @@ export function deliveryGateSettingsHref(manager?: string): string {
   return `/settings?${q.toString()}#delivery-gate`;
 }
 
-/** Direct Settings route for Repositories (`tab=repositories`). */
-export function repositoriesSettingsHref(manager?: string): string {
-  const q = new URLSearchParams({ tab: "repositories" });
-  const scoped = cleanString(manager);
-  if (scoped) q.set("manager", scoped);
-  return `/settings?${q.toString()}`;
+/** Direct Settings route for the GitHub connector's authentication controls. */
+export function githubAuthSettingsHref(manager?: string): string {
+  return integrationHref({ kind: "builtin", id: "github" }, cleanString(manager));
 }

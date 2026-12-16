@@ -8,7 +8,8 @@ import { t } from "../../i18n";
 import { BASE } from "../../lib/base";
 import { settingsHref } from "./nav";
 import { integrationHref } from "../../lib/settings-href";
-import { repositoriesSettingsHref } from "../../lib/delivery-verification";
+import { githubAuthSettingsHref } from "../../lib/delivery-verification";
+import { useDeliveryGateAuthStatus } from "../../lib/useDeliveryGateAuthStatus";
 import { SUPERVISE_PURPOSE } from "../../lib/background-supervisor";
 import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { applyAssistantDictationConfig, type DictationMode } from "../../lib/dictation-config";
@@ -288,7 +289,7 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
   const [outboundRevision, setOutboundRevision] = useState(0);
   const outboundChanged = useCallback(() => setOutboundRevision(n => n + 1), []);
   const [notesSaves] = useState(() => aboutMeSaves(manager, owner));
-  const scopedApi: typeof api = (path, init) => api(path, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), [MANAGER_HEADER]: manager } });
+  const scopedApi: typeof api = useCallback((path, init) => api(path, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), [MANAGER_HEADER]: manager } }), [manager]);
   const [directionNotes] = useState(() => directionNotesDeps(scopedApi));
   const persona = usePersona();
   const defaultId = useKnownDefault();
@@ -296,6 +297,7 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
   const machines = useStore((s) => s.machines);
   const readOnlySession = useStore((s) => s.readOnlySession);
   const [info, setInfo] = useState<AssistantState | null>(null);
+  const githubAuthStatus = useDeliveryGateAuthStatus(manager, info, scopedApi);
   const workspaceSettingsInModule = info?.tasks_kernel === true && moduleOn("task-workspace", undefined, manager);
   const taskWorkspaceHref = integrationHref({ kind: "builtin_module", id: "task-workspace" }, manager);
   const [dictationBusy, setDictationBusy] = useState(false);
@@ -1390,8 +1392,8 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
                   </Row>
                   <DeliveryGateAuthStatus
                     deliveryGate={info.delivery_gate}
-                    authStatus={info.github_auth_status}
-                    repositoriesHref={repositoriesSettingsHref(manager !== defaultId ? manager : undefined)}
+                    authStatus={githubAuthStatus}
+                    githubAuthHref={githubAuthSettingsHref(manager !== defaultId ? manager : undefined)}
                   />
                 </>
               )}

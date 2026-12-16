@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 import { machineID, sessionID } from "../lib/ids-wire";
 import { MANAGER_HEADER } from "../lib/manager-choice";
-import { reset } from "../lib/store";
+import { applyCompleteSessions, reset } from "../lib/store";
 import type { Todo } from "../lib/todos";
 import * as atoms from "../ui/atoms";
 import { DecisionRevalidationGroup, OverviewNeedsYouDecisions } from "./OverviewNeedsYouDecisions";
@@ -442,5 +442,32 @@ describe("OverviewNeedsYouDecisions", () => {
 
     expect(host.querySelector('[data-overview-decision="t2"] [data-overview-pr-auth-missing]')).toBeNull();
     expect(host.querySelector('[data-overview-decision="t3"] [data-overview-pr-auth-missing]')).toBeNull();
+  });
+
+  it("hides the auth tag with delivery_gate off unless the task explicitly keeps a gate", () => {
+    applyCompleteSessions([{ machine_id: "m", session_id: "s" } as never], [], {
+      assistant: { manager: "assistant", machine_id: "m", delivery_gate: "off", conversations: [] },
+    });
+    const todo: Todo = {
+      id: "off",
+      title: "Close task",
+      manager: "assistant",
+      created_at: at,
+      updated_at: at,
+      check: {
+        verdict: "undelivered",
+        at,
+        delivery_verification: {
+          checks: [{ kind: "pr", status: "unverified", reason: "pr_read_failed", summary: "GitHub authentication unavailable", url: "https://github.com/org/app/pull/42" }],
+        },
+      },
+      ask: { outcome: "decide", asked_at: at, verdict: "Review" },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    };
+    act(() => root.render(<OverviewNeedsYouDecisions todos={[todo]} />));
+    expect(host.querySelector("[data-overview-pr-auth-missing]")).toBeNull();
+
+    act(() => root.render(<OverviewNeedsYouDecisions todos={[{ ...todo, delivery_gate: "merged" }]} />));
+    expect(host.querySelector("[data-overview-pr-auth-missing]")).not.toBeNull();
   });
 });

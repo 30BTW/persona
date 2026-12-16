@@ -8,7 +8,7 @@ import { useCachedDirectionNames } from "../lib/direction-names";
 import { acceptBrief } from "../lib/accept-brief";
 import { blockedChoice, recordedRefusal } from "../lib/answer-taken";
 import { linkedDecisionEvidence } from "../lib/home-needs-you";
-import { defaultManager } from "../lib/manager-choice";
+import { defaultManager, sameManager } from "../lib/manager-choice";
 import { href, navigate, onLinkClick, type Route } from "../lib/router";
 import { refreshTodos, useStore } from "../lib/store";
 import { latestReview } from "../lib/supervision";
@@ -53,6 +53,8 @@ function decisionDirectionName(
 function OverviewDecisionRow({ todo, interactions, recheck = false }: { todo: Todo; interactions: readonly Interaction[]; recheck?: boolean }) {
   const directionNames = useCachedDirectionNames();
   const conversations = useStore((s) => s.assistant?.conversations);
+  const assistantDeliveryGate = useStore((s) =>
+    s.assistant && sameManager(s.assistant.manager, todo.manager) ? s.assistant.delivery_gate : undefined);
   const [sending, setSending] = useState<string | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
   // the answer a refusal kept (#25289), until the row says its round is blocked (#25490)
@@ -60,7 +62,7 @@ function OverviewDecisionRow({ todo, interactions, recheck = false }: { todo: To
 
   const ask = openAsk(todo);
   const review = latestReview(todo.supervision);
-  const prAuthFailure = findPRAuthReadFailure(todo);
+  const prAuthFailure = findPRAuthReadFailure(todo, assistantDeliveryGate);
   const direction = decisionDirectionName(todo, directionNames, conversations);
   const evidence = linkedDecisionEvidence(todo, interactions);
   const runQuestion = todo.view?.reason === "agent_asks";

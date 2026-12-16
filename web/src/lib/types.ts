@@ -1685,6 +1685,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   rpg_role_icons?: UILabChoice;
   /** Additive receipts for Labs experiments. Older managers omit the field. */
   labs_seen?: string[];
+  /** Active code-delivery closeout rule; absent from older hubs and before the profile loads. */
+  delivery_gate?: string;
   /** Optional Hub GitHub authentication status for PR delivery checks (read-only; omitted on older hubs). */
   github_auth_status?: GitHubAuthStatus;
   conversations: Session[];
