@@ -29,11 +29,16 @@ type ConversationHistory struct {
 
 // ConversationPage is an unfolded source page. ExpectedHistory is a compare-and-swap
 // fence read before fetching: a late fetch cannot resurrect an abandoned generation.
+// ObservedTailSeq, when non-nil, is the tail_seq the same-generation write was based on:
+// the transaction rejects the page with ErrConversationHistoryChanged if the stored row
+// already advanced its tail_seq past it. A same-generation tail write never lowers the
+// stored tail_seq.
 type ConversationPage struct {
 	MachineID, SessionID, History, ExpectedHistory string
 	Revision                                       int64
 	FromSeq, ThroughSeq                            int
 	Tail                                           bool
+	ObservedTailSeq                                *int
 	Items                                          []proto.Item
 }
 
@@ -67,7 +72,8 @@ type preparedConversationItem struct {
 // prepareConversationPageRows validates, bounds, and JSON-marshals every item before
 // acquiring a pooled connection or row lock inside PutConversationPage.
 func prepareConversationPageRows(p ConversationPage) ([]preparedConversationItem, bool, error) {
-	if p.MachineID == "" || p.SessionID == "" || len(p.History) > 512 || p.FromSeq < 0 || p.ThroughSeq < p.FromSeq {
+	if p.MachineID == "" || p.SessionID == "" || len(p.History) > 512 || p.FromSeq < 0 || p.ThroughSeq < p.FromSeq ||
+		(p.ObservedTailSeq != nil && *p.ObservedTailSeq < 0) {
 		return nil, false, errors.New("invalid conversation page")
 	}
 	prepared := make([]preparedConversationItem, 0, len(p.Items))
@@ -100,6 +106,23 @@ func prepareConversationPageRows(p ConversationPage) ([]preparedConversationItem
 		})
 	}
 	return prepared, hasCompact, nil
+}
+
+// sameGenerationTailFence rejects a same-generation page whose observed tail was already overtaken, and any
+// same-generation tail write that would move the stored tail_seq backwards. It runs inside the row-locked write
+// transaction so concurrent managers cannot race between a read and the tail update. Non-tail backfills are not
+// fenced by their range.
+func sameGenerationTailFence(storedTail *int, p ConversationPage) error {
+	if storedTail == nil {
+		return nil
+	}
+	if p.ObservedTailSeq != nil && *storedTail > *p.ObservedTailSeq {
+		return ErrConversationHistoryChanged
+	}
+	if p.Tail && p.ThroughSeq < *storedTail {
+		return ErrConversationHistoryChanged
+	}
+	return nil
 }
 
 // reconcileSameGenerationRevision merges a page's revision into an existing same-generation history row.
@@ -162,6 +185,9 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 				return err
 			}
 		} else {
+			if err := sameGenerationTailFence(tail, p); err != nil {
+				return err
+			}
 			nextRevision, tail, err = reconcileSameGenerationRevision(revision, p.Revision, p.Tail, tail)
 			if err != nil {
 				return err
