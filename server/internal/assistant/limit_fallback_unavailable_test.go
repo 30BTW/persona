@@ -128,9 +128,7 @@ func TestLimitFallbackUnknownModelScopes(t *testing.T) {
 				t.Fatalf("backup did not continue with the conversation summary: %+v", got)
 			}
 			if tc.name == "main conversation" {
-				forceLimitRestoreDue(t, r.s, forward.ID)
-				conversationSwitchTestStatus(t, r.s, forward.ID)
-				_, restores := limitFallbackBatches(limitFallbackState(t, r.s))
+				_, restores := runDueLimitRestore(t, r.s, forward.ID)
 				if len(restores) != 1 || restores[0].Items[0].Target.Launcher != "sub" {
 					t.Fatalf("the existing recheck policy did not restore after the model-route interval: %+v", restores)
 				}

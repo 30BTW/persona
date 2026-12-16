@@ -40,8 +40,7 @@ func TestLimitFallbackRestoreKeepsOwnerSwitchBackToBackup(t *testing.T) {
 	if !ok || owner.Epoch != b.Items[0].ExpectedEpoch+3 || !models.SameConversationExecution(conversationExecutionNow("server", proto.Session{}, owner), b.Items[0].Target) {
 		t.Fatalf("expected a new epoch with the original backup settings: %+v", owner)
 	}
-	forceLimitRestoreDue(t, r.s, b.ID)
-	conversationSwitchTestStatus(t, r.s, b.ID)
+	runDueLimitRestore(t, r.s, b.ID)
 	// Run another pass in case a return was scheduled. An owner message should
 	// go to their explicitly selected physical session with its own handoff.
 	r.s.logicalSweep(ctx)

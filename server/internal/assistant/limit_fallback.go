@@ -146,7 +146,6 @@ func (s *Service) tryGatewayFallback(ctx context.Context, machine string, c prot
 
 func (s *Service) limitFallbackStillStopped(ctx context.Context, machine, sid string, c proto.Session, fb convswitch.ConversationSwitchFallback) bool {
 	if fb.FailedTurnAt.IsZero() {
-		// Apply queues a busy conversation while this quota window still holds.
 		reset, known := usageLimitReset(limitOfTurn(c))
 		return known && reset.Equal(fb.ResetsAt) && s.limitFallbackInScope(ctx, machine, sid, c)
 	}

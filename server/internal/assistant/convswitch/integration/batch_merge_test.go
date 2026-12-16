@@ -12,6 +12,13 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 type progressHost struct {
 	convswitch.Host
 	store    *db.DB
@@ -77,17 +84,11 @@ func testBatchProgress(t *testing.T, shared bool) {
 	for _, sid := range []string{"one", "two"} {
 		initial.Items = append(initial.Items, convswitch.ConversationSwitchItem{Machine: "server", ConversationID: sid, OperationID: sid, ExpectedEpoch: 1, Outcome: convswitch.Switching, Phase: "preparing", Level: proto.SwitchHandoff})
 	}
-	if err := b.Submit(ctx, &state, initial); err != nil {
-		t.Fatal(err)
-	}
+	must(t, b.Submit(ctx, &state, initial))
 	snapshot, _, err := a.Load(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	done := make(chan error, 1)
-	go func() {
-		done <- a.Advance(ctx, &snapshot)
-	}()
+	go func() { done <- a.Advance(ctx, &snapshot) }()
 	select {
 	case <-gate.observed:
 	case err := <-done:
@@ -95,21 +96,13 @@ func testBatchProgress(t *testing.T, shared bool) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if err := b.Advance(ctx, &state); err != nil {
-		t.Fatal(err)
-	}
+	must(t, b.Advance(ctx, &state))
 	parallel := convswitch.ConversationSwitchBatch{ID: "parallel", Items: []convswitch.ConversationSwitchItem{{Machine: "server", ConversationID: "other", OperationID: "new", Outcome: convswitch.Queued}}}
-	if err := b.Submit(ctx, &state, parallel); err != nil {
-		t.Fatal(err)
-	}
+	must(t, b.Submit(ctx, &state, parallel))
 	close(gate.resume)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	must(t, <-done)
 	saved, _, err := b.Load(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	for _, s := range []convswitch.ConversationSwitchState{snapshot, saved} {
 		if len(s.Batches) != 2 || s.Batches[1].ID != "parallel" || s.Batches[1].Items[0].Outcome != convswitch.Queued {
 			t.Fatalf("lost parallel submission: %+v", s)
