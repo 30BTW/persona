@@ -94,7 +94,7 @@ func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
 				afterEnd = true
 				continue
 			}
-			if !afterEnd && (words[i] == "-L" || words[i] == "-I" || words[i] == "-P") {
+			if !afterEnd && shellread.TreeFlagTakesNext(words[i]) {
 				i++
 				continue
 			}

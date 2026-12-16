@@ -1102,3 +1102,34 @@ func TestReadonlyCmdReadlinkRealpathFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestReadonlyCmdTreeBundledFlags(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`tree -dL 2`,
+		`tree -aL 2 src`,
+		`tree -adL 3 src`,
+		`tree -aI node_modules src`,
+		`tree -dP '*.go' src`,
+		`tree -aL 2 -dI 'node_modules|.git' src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe tree command to be allowed: %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`tree -dL 2 .env`,
+		`tree -aI node_modules ~/.ssh`,
+		`tree -dL`,
+		`tree -aI`,
+		`tree -Ifoo src`,
+		`tree -dLo out.txt`,
+		`tree -lL 2 src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe tree command to be blocked: %q", cmd)
+		}
+	}
+}
