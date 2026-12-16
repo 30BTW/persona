@@ -23,7 +23,7 @@ func StreamFilter(w []string) bool {
 	case "head":
 		return stdinHeadTail(a, false)
 	case "tail":
-		return stdinHeadTail(a, true)
+		return StdinHeadTailArgs(a)
 	case "grep", "egrep", "fgrep", "rg":
 		return stdinGrep(a)
 	case "jq":
@@ -77,36 +77,41 @@ func stdinWC(args []string) bool {
 	return true
 }
 
-func validHeadTailCount(v string, isTail bool) bool {
-	if isTail && strings.HasPrefix(v, "+") {
+func validHeadTailCount(v string, allowPlus bool) bool {
+	if allowPlus && strings.HasPrefix(v, "+") {
 		return digits(v[1:])
 	}
 	return digits(v)
 }
 
-func stdinHeadTail(args []string, isTail bool) bool {
+// StdinHeadTailArgs permits only counts (including +N) and quiet flags,
+// with no file operands or follow mode. StreamFilter restricts head to
+// unsigned counts, while gate projections accept +N for both commands.
+func StdinHeadTailArgs(args []string) bool { return stdinHeadTail(args, true) }
+
+func stdinHeadTail(args []string, allowPlus bool) bool {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch a {
 		case "-q", "--quiet", "--silent":
 			continue
 		case "-n", "-c", "--lines", "--bytes":
-			if i+1 >= len(args) || !validHeadTailCount(args[i+1], isTail) {
+			if i+1 >= len(args) || !validHeadTailCount(args[i+1], allowPlus) {
 				return false
 			}
 			i++
 			continue
 		}
-		if v, ok := strings.CutPrefix(a, "-n"); ok && validHeadTailCount(v, isTail) {
+		if v, ok := strings.CutPrefix(a, "-n"); ok && validHeadTailCount(v, allowPlus) {
 			continue
 		}
-		if v, ok := strings.CutPrefix(a, "-c"); ok && validHeadTailCount(v, isTail) {
+		if v, ok := strings.CutPrefix(a, "-c"); ok && validHeadTailCount(v, allowPlus) {
 			continue
 		}
-		if v, ok := strings.CutPrefix(a, "--lines="); ok && validHeadTailCount(v, isTail) {
+		if v, ok := strings.CutPrefix(a, "--lines="); ok && validHeadTailCount(v, allowPlus) {
 			continue
 		}
-		if v, ok := strings.CutPrefix(a, "--bytes="); ok && validHeadTailCount(v, isTail) {
+		if v, ok := strings.CutPrefix(a, "--bytes="); ok && validHeadTailCount(v, allowPlus) {
 			continue
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 && digits(a[1:]) {

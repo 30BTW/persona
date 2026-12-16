@@ -576,14 +576,13 @@ type Node struct {
 	larkCfgFetched bool
 
 	// Explicit invalidation and transport replacement discard old allow rules. A pull commits only at the generation it started at.
-	larkCfgGen                uint64
-	larkWriteGeneration       int64
-	larkCfgInvalid            bool
-	larkCfgTransport          uint64
-	larkCfgTransportLive      bool
-	larkCfgTransportSeen      bool
-	larkAllowed               map[string]bool
-	relaxCompoundReadOnlyGate atomic.Bool // opt-in PermissionTierGateway Legacy Adapter (default false, permission_tier_gateway.go)
+	larkCfgGen           uint64
+	larkWriteGeneration  int64
+	larkCfgInvalid       bool
+	larkCfgTransport     uint64
+	larkCfgTransportLive bool
+	larkCfgTransportSeen bool
+	larkAllowed          map[string]bool
 	// secrets is a test's own hand-offs; nil: the process's, shared by every connection (secretenv.go handoffs).
 	secrets *secretStage
 	// gp is the proxy that adds the gates' credentials, made at its first use (gateproxy.go, #1317).

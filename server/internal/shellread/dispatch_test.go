@@ -1,6 +1,9 @@
 package shellread
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestStaticDispatch(t *testing.T) {
 	for _, s := range []string{"./tool --help", "/tmp/x --help", "~/bin/run --version", "tool --help > out", "tool --help $(touch x)", "tool $FLAGS", "cat x &", "(ls)", "while true;do ls;done", "LANG=x bash -c 'echo hi' > out", "PATH=x cat x", "f(){ ls; }", "tool <input"} {
@@ -368,6 +371,36 @@ func TestProcessAndContainerQueryFalsePositives(t *testing.T) {
 	} {
 		if !Command(cmd) {
 			t.Errorf("Command(%q) = false, want true", cmd)
+		}
+	}
+}
+
+func TestReadOnlyCommandLookup(t *testing.T) {
+	for want, commands := range map[bool][]string{
+		true: {
+			`command -V ol`,
+			`command -p -v ol`,
+			`command -pv ol`,
+			`command -pV ol`,
+			`command -vp ol`,
+			`command -v -p ol`,
+			`command -v -- ol`,
+			`command -pv op`,
+			`command -p -v op`,
+			`command -pv lark-cli`,
+		},
+		false: {
+			`command -p op read op://vault/item/field`,
+			`command -x -v op`,
+			`command -p ol POST /messages '{"text":"hi"}'`,
+			`command -p ol --help`,
+			`command -- -v ol`,
+		},
+	} {
+		for _, cmd := range commands {
+			if got := CommandLookup(strings.Fields(cmd)); got != want {
+				t.Errorf("%q: lookup = %v, want %v", cmd, got, want)
+			}
 		}
 	}
 }
