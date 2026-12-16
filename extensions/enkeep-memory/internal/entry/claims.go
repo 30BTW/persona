@@ -1822,9 +1822,14 @@ func LegacyClaims(e *Entry, born string) (*Claims, error) {
 
 	g := ClaimGroup{SN: cloneNames(names), Sit: e.Situation, Exc: e.Exception, P: []ClaimCoord{}, U: []ClaimUnit{}}
 	liveDays := map[string]bool{}
+	hasLiveRow := false
 	allBorn := ClaimBornRowsOnly(born, e.Evidence)
 	skipped := false
 	for _, ev := range e.Evidence {
+		isHistory := strings.TrimSpace(ev.Era) == EraHistory
+		if !isHistory {
+			hasLiveRow = true
+		}
 		ref := strings.TrimSpace(ev.Ref)
 		day := claimDay(ev.Day)
 		dn, okDay := claimDayNum(day)
@@ -1835,7 +1840,7 @@ func LegacyClaims(e *Entry, born string) (*Claims, error) {
 			skipped = true
 			continue
 		}
-		if strings.TrimSpace(ev.Era) != EraHistory {
+		if !isHistory {
 			liveDays[ref+"\x1f"+day] = true
 		}
 		row := cleanClaimCoord(ClaimCoord{
@@ -1850,8 +1855,14 @@ func LegacyClaims(e *Entry, born string) (*Claims, error) {
 	}
 	// Count holds the live (non-history) sightings only (curate's
 	// HistoryFreeOccurrences), so only live unit-days answer for it: a history
-	// row never hides a truncated live sighting.
-	if sum := len(liveDays); e.Count > sum {
+	// row never hides a truncated live sighting. Pure history-lane entries whose
+	// legacy Count was populated from history evidence rows (Count <= len(Evidence))
+	// must not be mistaken for truncated live sightings (Tr), while any entry with
+	// Count > len(Evidence) (including entries carrying history markers whose live
+	// rows were pruned) keeps its truncated live sighting count in Tr.
+	allHistory := len(e.Evidence) > 0 && !hasLiveRow
+	historyOnlyCount := allHistory && e.Count <= len(e.Evidence)
+	if sum := len(liveDays); !historyOnlyCount && e.Count > sum {
 		g.Tr = e.Count - sum
 	}
 	if allBorn && g.Tr == 0 && !skipped {
