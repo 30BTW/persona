@@ -969,7 +969,17 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 			for _, part := range []struct{ kind, text string }{{proto.KindThinking, step.Thinking}, {proto.KindText, step.Content}} {
 				if text := strings.TrimSpace(part.text); text != "" {
 					if part.kind == proto.KindText {
-						text = agyAssistantText(text)
+						clean, vizRefs := transcript.SplitVisualizations(agyAssistantText(text))
+						if clean != "" || len(vizRefs) == 0 {
+							it := add(part.kind, "assistant", part.kind, clean)
+							it.Model = stepModel
+						}
+						for k, ref := range vizRefs {
+							v := add("viz"+strconv.Itoa(k), "assistant", proto.KindVisualization, "")
+							v.Model = stepModel
+							v.Visualization = &proto.Visualization{Path: ref.Path, Mode: ref.Mode, Title: ref.Title}
+						}
+						continue
 					}
 					it := add(part.kind, "assistant", part.kind, text)
 					it.Model = stepModel

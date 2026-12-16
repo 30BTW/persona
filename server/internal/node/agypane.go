@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/agypanebind"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
+	"github.com/nwverse/persona/server/internal/node/vizguard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -788,7 +790,7 @@ func (n *Node) agySubagentCall(ctx context.Context, method, id string, raw json.
 		return okResult(nil), nil, true
 	}
 	switch method {
-	case "session.info", "session.items", "session.item", "session.image", "session.watch", proto.MethodSessionInputPreviews, proto.MethodSessionItemsWindow:
+	case "session.info", "session.items", "session.item", "session.image", "session.visualization", "session.watch", proto.MethodSessionInputPreviews, proto.MethodSessionItemsWindow:
 	default:
 		return nil, nil, false
 	}
@@ -815,7 +817,7 @@ func (n *Node) agyPaneCall(ctx context.Context, method, id, pane string, raw jso
 		return okResult(nil), nil, true
 	case "session.info":
 		return n.agyPaneSessionInfo(id, pane), nil, true
-	case "session.items", "session.item", "session.image", "session.watch", proto.MethodSessionInputPreviews, proto.MethodSessionItemsWindow:
+	case "session.items", "session.item", "session.image", "session.visualization", "session.watch", proto.MethodSessionInputPreviews, proto.MethodSessionItemsWindow:
 	default:
 		return nil, nil, false
 	}
@@ -864,6 +866,17 @@ func (n *Node) agyServeConversation(ctx context.Context, method, id, pane, fixed
 				}
 			}
 		}
+		if method == "session.visualization" {
+			for _, it := range h.items {
+				if it.ID == p.ItemID && it.Visualization != nil && convNow() == conversation {
+					html, err := vizguard.ReadAgyBrain(dir, conversation, it.Visualization.Path)
+					if convNow() == conversation {
+						return html, err, true
+					}
+					break
+				}
+			}
+		}
 		if method == "session.item" {
 			for _, it := range h.items {
 				if it.ID != p.ItemID {
@@ -890,8 +903,8 @@ func (n *Node) agyServeConversation(ctx context.Context, method, id, pane, fixed
 	if method == "session.item" {
 		return nil, &rpc.Error{Code: codeNotFound, Message: "no item"}, true // 404, not a gateway failure (#13470)
 	}
-	if method == "session.image" {
-		return nil, &rpc.Error{Code: codeNotFound, Message: "no image"}, true
+	if method == "session.image" || method == "session.visualization" {
+		return nil, &rpc.Error{Code: codeNotFound, Message: "no " + strings.TrimPrefix(method, "session.")}, true
 	}
 	if method == proto.MethodSessionInputPreviews || method == proto.MethodSessionItemsWindow {
 		res, err := serveSessionNavigation(ctx, h, method, raw)
