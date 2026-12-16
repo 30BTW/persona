@@ -1486,31 +1486,28 @@ func (s *Service) startRoutes() {
 	s.handle(assistantwire.RouteInteractiveTurn, s.readInteractiveTurn)
 	s.handle("POST /api/v1/assistant/conversations", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Prompt         string                    `json:"prompt"`
-			Images         []proto.Image             `json:"images"`
-			Launcher       string                    `json:"launcher"`
-			Runtime        string                    `json:"runtime"`
-			Channel        string                    `json:"channel"`
-			Model          string                    `json:"model"` // the first message's model (#5033): a model id, typed or listed
-			PermissionMode string                    `json:"permission_mode"`
-			Effort         string                    `json:"effort"`
-			ServiceTier    string                    `json:"service_tier"` // native Codex speed for the first turn, independent of effort
-			Orchestrator   *proto.OrchestratorConfig `json:"orchestrator"`
-			Main           bool                      `json:"main"` // becomes the main conversation
-			// Purpose is the model purpose it runs under ("assistant" when empty; a plugin's /agent asks for its own);
-			// MachineID one of the hub's machines instead of the assistant's (docs/protocol/protocol.md "REST (App → hub)").
-			Purpose   string `json:"purpose"`
-			MachineID string `json:"machine_id"`
-			Space     string `json:"space"` // a registered space, e.g. "health" (docs/assistant/health.md)
+			assistantwire.ConversationInput
 			// ReportTasks: the tasks it opens are told back to it, as the main conversation's quiet ones are (#3192,
 			// reporters.go); a plugin's /agent hands their results on.
 			ReportTasks bool `json:"report_tasks"`
 			// Guest: a guest conversation (guest.go): only these connector tools, nothing of the assistant's.
 			Guest *GuestSpec `json:"guest"`
-			// Intent, share, card and handoff text cannot authorize a secret transfer.
-			Via string `json:"via"`
 		}
-		if err := decodeLargeBody(w, r, &in, proto.MessageBodyLimit); err != nil {
+		if source := assistantwire.SessionHandoffOf(r.Context()); source != nil {
+			mid, sid := string(source.MachineID), string(source.SessionID)
+			var ok bool
+			in.ConversationInput, ok = startops.PrepareHandoff(w, r, source, s.managerIdentity(), func() (proto.Session, bool) {
+				if !s.fleetOn() || !s.devs.Has(mid) || s.machinePending(r.Context(), mid) || s.isMain(r.Context(), sid) {
+					return proto.Session{}, false
+				}
+				return s.listedSession(mid, sid)
+			}, func(ctx context.Context, req assistantwire.HandoffRead, out *assistantwire.HandoffContext) error {
+				return s.nodeCall(ctx, mid, DeviceAssistantHandoff, req, out)
+			})
+			if !ok {
+				return
+			}
+		} else if err := decodeLargeBody(w, r, &in, proto.MessageBodyLimit); err != nil {
 			writeBodyErr(w, err, err)
 			return
 		}
@@ -1535,7 +1532,7 @@ func (s *Service) startRoutes() {
 			return
 		}
 		in.Model = strings.TrimSpace(in.Model)
-		if err := startops.ValidateStart(in.Model, in.Space, in.MachineID, in.Main, in.Guest != nil, in.Orchestrator,
+		if err := startops.ValidateStart(in.Model, in.Space, string(in.MachineID), in.Main, in.Guest != nil, in.Orchestrator,
 			models.CheckModelID, func(id string) bool { _, ok := s.device(ctx, id); return ok }); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
@@ -1553,7 +1550,7 @@ func (s *Service) startRoutes() {
 		p := appConversationStart{
 			Start: StartParams{Text: in.Prompt, Images: in.Images, Launcher: in.Launcher, Runtime: in.Runtime, Channel: in.Channel, Model: in.Model,
 				PermissionMode: in.PermissionMode, Effort: in.Effort, ServiceTier: in.ServiceTier, Orchestrator: in.Orchestrator,
-				Purpose: in.Purpose, MachineID: in.MachineID, Main: in.Main, Space: in.Space, Origin: origin, OriginRef: ref, GuestTools: guestTools},
+				Purpose: in.Purpose, MachineID: string(in.MachineID), Main: in.Main, Space: in.Space, Origin: origin, OriginRef: ref, GuestTools: guestTools},
 			OpenedBy: startops.RequestOpener(r), Device: wireids.DeviceID(originDevice), Via: in.Via, Guest: in.Guest != nil, ReportTasks: in.ReportTasks,
 			HumanStart: assistantwire.HumanStartOf(r.Context()), ReplyInput: assistantwire.ReplyInputOf(r.Context()),
 		}

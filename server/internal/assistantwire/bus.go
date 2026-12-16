@@ -14,6 +14,8 @@ const AssistantID = "assistant"
 
 // Capabilities a manager names in manager.hello's capabilities (stable names: never renamed or reused).
 const (
+	// CapabilitySessionHandoff prepares a side conversation from its source on the owning manager.
+	CapabilitySessionHandoff = "session_handoff"
 	// CapabilityBusLanes: the manager can switch the bus to RPC lanes after the hub confirms it.
 	CapabilityBusLanes = "bus_lanes"
 	// CapabilityConfigOwn: the manager reads its own sections of the configuration from its manager.json (owner,
@@ -394,6 +396,7 @@ type HTTPRequest struct {
 	Caller                  *devicewire.Caller                  `json:"caller,omitempty"`
 	ShareAuthority          *devicewire.ShareAuthority          `json:"share_authority,omitempty"`
 	AssistantShareAuthority *devicewire.AssistantShareAuthority `json:"assistant_share_authority,omitempty"`
+	SessionHandoff          *SessionHandoff                     `json:"session_handoff,omitempty"`
 	HandoffApprover         *HandoffApprover                    `json:"handoff_approver,omitempty"`
 	// ClarificationProof is the hub-issued opaque, one-time proof for this exact
 	// authenticated question. Older managers ignore it and keep unmarked delivery.
@@ -444,6 +447,9 @@ func (p HTTPRequest) WithContext(ctx context.Context) context.Context {
 	}
 	if p.HandoffApprover != nil {
 		ctx = WithHandoffApprover(ctx, *p.HandoffApprover)
+	}
+	if p.SessionHandoff != nil {
+		return WithSessionHandoff(ctx, p.SessionHandoff)
 	}
 	if p.Human {
 		ctx = WithHumanStart(ctx)

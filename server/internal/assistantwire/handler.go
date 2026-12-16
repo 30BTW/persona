@@ -46,6 +46,26 @@ const ClientHeader = "X-Persona-Client"
 // for an Agent while its computer is away (#10661), whose delivery carries that person's provenance.
 const PersonHeader = "X-Persona-Person"
 
+// SessionHandoff identifies a source admitted by the Hub. Only the trusted
+// HTTP envelope can request preparation. Client headers and bodies cannot.
+type SessionHandoff struct {
+	ManagerID ManagerID         `json:"manager_id"`
+	MachineID wireids.MachineID `json:"machine_id"`
+	SessionID wireids.SessionID `json:"session_id"`
+	Space     string            `json:"space,omitempty"`
+}
+
+type sessionHandoffKey struct{}
+
+func WithSessionHandoff(ctx context.Context, source *SessionHandoff) context.Context {
+	return context.WithValue(ctx, sessionHandoffKey{}, source)
+}
+
+func SessionHandoffOf(ctx context.Context) *SessionHandoff {
+	source, _ := ctx.Value(sessionHandoffKey{}).(*SessionHandoff)
+	return source
+}
+
 // HandoffApprover is the device the hub found may approve a hand-off card (proto.SecretHandoffTool): a full device
 // whose app shows the card (docs/extensions/secret-providers.md "Who may approve a hand-off"). It travels in
 // HTTPRequest, never in a header, so no client can set it, and an older hub never sends it: a manager approves a

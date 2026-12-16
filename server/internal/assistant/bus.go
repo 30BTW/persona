@@ -270,6 +270,9 @@ func NewBusHub(o BusOptions) *BusHub {
 		if svc == nil {
 			return views.WithPages(caps, id, nil), nil
 		}
+		if svc.fleetOn() {
+			caps = append(caps, assistantwire.CapabilitySessionHandoff)
+		}
 		caps = navprefshttp.WithSidebarVisibility(caps, svc.store())
 		if svc.uiPlacementsStore() != nil {
 			caps = append(caps, assistantwire.CapabilityUIPlacementsV1, assistantwire.CapabilityUIPlacementsEntryPresentationV1)
