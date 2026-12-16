@@ -11,10 +11,11 @@ func TestFileProjection(t *testing.T) {
 	for want, commands := range map[bool][]string{
 		true: {
 			"head -c 200 doc.json", "head -n 10 doc.json", "jq -r '.data.title' doc.json",
+			"jq -S --indent 2 '.data.title' doc.json",
 		},
 		false: {
 			"head -c 200", "head -c bad doc.json", "head -c $count doc.json", "head -c 1 a doc.json",
-			"jq .", "jq . a doc.json", "jq -f other doc.json", "jq --rawfile x other . doc.json",
+			"jq .", "jq -S doc.json", "jq -S env", "jq . a doc.json", "jq -f other doc.json", "jq --rawfile x other . doc.json",
 			"jq env doc.json", "jq 'include \"x\"; .' doc.json", "jq . $file", "jq . .env",
 			"head -n 1 .env", "cat doc.json",
 		},

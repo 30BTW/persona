@@ -29,7 +29,7 @@ func StreamFilter(w []string) bool {
 	case "rg":
 		return stdinGrep(a, true)
 	case "jq":
-		return stdinJq(a)
+		return stdinJq(a, false)
 	case "sed":
 		return stdinSed(a)
 	case "awk":
@@ -125,7 +125,7 @@ func stdinHeadTail(args []string, allowPlus bool) bool {
 }
 
 func stdinGrep(args []string, isRG bool) bool {
-	shortBool := "iqvncFEwohxsLlHaPbG"
+	shortBool := "iqvncFEwohxsLlHaPbGU"
 	if isRG {
 		shortBool = "iqvncFwHoxsSNIPaUlb"
 	}
@@ -155,13 +155,24 @@ func stdinGrep(args []string, isRG bool) bool {
 				if inline {
 					return false
 				}
-			case "--silent", "--extended-regexp", "--perl-regexp", "--basic-regexp":
+			case "--silent", "--extended-regexp", "--perl-regexp", "--basic-regexp",
+				"--no-group-separator", "--no-ignore-case", "--binary":
 				if isRG || inline {
+					return false
+				}
+			case "--group-separator":
+				if isRG {
+					return false
+				}
+				var ok bool
+				if i, _, ok = readVal(i, val, inline); !ok {
 					return false
 				}
 			case "--case-sensitive", "--smart-case", "--no-line-number", "--count-matches",
 				"--no-heading", "--trim", "--column", "--json", "--pcre2", "--multiline",
-				"--block-buffered", "--no-context-separator", "--passthru":
+				"--block-buffered", "--no-context-separator", "--passthru", "--passthrough",
+				"--crlf", "--no-crlf", "--no-unicode", "--no-column", "--stop-on-nonmatch",
+				"--no-follow":
 				if !isRG || inline {
 					return false
 				}
@@ -303,7 +314,8 @@ func sedReadArgs(args []string, allowFiles bool) bool {
 			}
 			flag, val, inline := strings.Cut(a, "=")
 			switch flag {
-			case "--quiet", "--silent", "--regexp-extended", "--unbuffered":
+			case "--quiet", "--silent", "--regexp-extended", "--unbuffered",
+				"--null-data", "--posix", "--sandbox":
 				if inline {
 					return false
 				}
@@ -328,7 +340,7 @@ func sedReadArgs(args []string, allowFiles bool) bool {
 			}
 			for j := 1; j < len(a); j++ {
 				switch a[j] {
-				case 'n', 'E', 'r', 'u':
+				case 'n', 'E', 'r', 'u', 'z':
 				case 'e':
 					val := a[j+1:]
 					if val == "" {

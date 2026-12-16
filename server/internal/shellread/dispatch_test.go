@@ -1019,3 +1019,84 @@ func TestCLIQueryReadOnlyFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamFilterAndFdJqSedGrepRgFalsePositives(t *testing.T) {
+	allowedFilters := [][]string{
+		{"jq"},
+		{"jq", "-S"},
+		{"jq", "-c"},
+		{"jq", "--unbuffered"},
+		{"jq", "--unbuffered", ".name"},
+		{"jq", "--indent", "2", ".name"},
+		{"jq", "--indent", "0"},
+		{"sed", "-z", "s/a/b/g"},
+		{"sed", "--null-data", "s/a/b/g"},
+		{"sed", "--posix", "1,5p"},
+		{"sed", "--sandbox", "1,5p"},
+		{"grep", "-C", "2", "--no-group-separator", "func"},
+		{"grep", "-C", "2", "--group-separator", "---", "func"},
+		{"grep", "--group-separator=---", "func"},
+		{"grep", "--no-ignore-case", "func"},
+		{"grep", "-U", "func"},
+		{"grep", "--binary", "func"},
+		{"rg", "--passthrough", "func"},
+		{"rg", "--crlf", "func"},
+		{"rg", "--no-crlf", "func"},
+		{"rg", "--no-unicode", "func"},
+		{"rg", "--no-column", "func"},
+		{"rg", "--stop-on-nonmatch", "func"},
+		{"rg", "--no-follow", "func"},
+	}
+	for _, w := range allowedFilters {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+	}
+
+	refusedFilters := [][]string{
+		{"jq", "--indent", "2", ".name", "file.json"},
+		{"jq", "--indent", "abc", "."},
+		{"jq", "--indent=2", "."},
+		{"jq", "-S", "env"},
+		{"jq", "-S", "file.json"},
+		{"sed", "-z", "s/a/b/e"},
+		{"sed", "-z", "1p", "file.txt"},
+		{"grep", "--group-separator"},
+		{"grep", "--no-group-separator=1", "func"},
+		{"rg", "--follow", "func"},
+		{"rg", "--unrestricted", "func"},
+	}
+	for _, w := range refusedFilters {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+
+	allowedFd := [][]string{
+		{"--regex", "foo.*bar"},
+		{"--ignore-contain", ".git", "foo"},
+		{"--ignore-contain=.git", "foo"},
+		{"--strip-cwd-prefix=always", "foo"},
+		{"--strip-cwd-prefix=auto", "foo"},
+		{"--strip-cwd-prefix=never", "foo"},
+		{"--max-buffer-time", "100ms", "foo"},
+		{"--max-buffer-time=100ms", "foo"},
+	}
+	for _, args := range allowedFd {
+		if !FdReads(args) {
+			t.Errorf("FdReads(%q) = false, want true", args)
+		}
+	}
+
+	refusedFd := [][]string{
+		{"--strip-cwd-prefix=bogus", "foo"},
+		{"--ignore-contain"},
+		{"--regex=1", "foo"},
+		{"--regex", "foo", "-x", "rm"},
+	}
+	for _, args := range refusedFd {
+		if FdReads(args) {
+			t.Errorf("FdReads(%q) = true, want false", args)
+		}
+	}
+}

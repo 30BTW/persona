@@ -530,3 +530,56 @@ func TestReadOnlyRipgrepPasteStdinDuExplicitAndMultiFileFilterFalsePositives(t *
 		}
 	}
 }
+
+func TestReadOnlyJqBareStdinSedGrepRgFalsePositives(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a.go", "a.json", "a.txt", ".env"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	allowed := []string{
+		"cat a.json | jq",
+		"cat a.json | jq -S",
+		"cat a.json | jq --unbuffered",
+		"cat a.json | jq --indent 2 .name",
+		"jq --indent 2 .name a.json",
+		"sed -z 's/a/b/g' a.txt",
+		"sed --sandbox '1,5p' a.txt",
+		"grep --context=2 '.env' a.go",
+		"grep --group-separator '===' -C 2 '.env' a.go",
+		"grep --no-group-separator -C 2 'func' a.go",
+		"grep --no-ignore-case 'func' a.go",
+		"cat a.go | rg --passthrough 'func'",
+		"cat a.go | rg --no-column --no-unicode 'func'",
+	}
+	for _, line := range allowed {
+		raw, _ := json.Marshal(map[string]string{"command": line})
+		if v := EvaluateForDispatch(raw, root, nil); !v.Allowed {
+			t.Errorf("dispatch %q = %+v, want allowed", line, v)
+		}
+		if !Safe(raw, root) {
+			t.Errorf("card %q = false, want true", line)
+		}
+	}
+
+	refused := []string{
+		"jq -S 'env' a.json",
+		"jq -S -- .name .env",
+		"jq -S .name .env",
+		"grep -e . --context .env",
+		"grep --group-separator '===' 'func' .env",
+		"sed -z '1p' .env",
+		"sed -z 's/a/b/e' a.txt",
+	}
+	for _, line := range refused {
+		raw, _ := json.Marshal(map[string]string{"command": line})
+		if v := EvaluateForDispatch(raw, root, nil); v.Allowed {
+			t.Errorf("dispatch %q = allowed, want denied", line)
+		}
+		if Safe(raw, root) {
+			t.Errorf("card %q = true, want false", line)
+		}
+	}
+}

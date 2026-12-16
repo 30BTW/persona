@@ -224,16 +224,25 @@ var (
 	}
 )
 
+// JqFilterWithExpr reports whether w is a safe stdin jq stage carrying an explicit
+// filter expression (never an implicit `.`), suitable as the prefix before file operands.
+func JqFilterWithExpr(w []string) bool {
+	return len(w) > 0 && w[0] == "jq" && stdinJq(w[1:], true)
+}
+
 // stdinJq permits jq ONLY as a pure stdin filter with safe output
 // formatting flags (no -n/--null-input, no -L/--library-path, no file flags),
-// zero file operands, and a strictly allowlisted read-only filter expression.
-func stdinJq(args []string) bool {
+// zero file operands, and (when provided) a strictly allowlisted read-only filter
+// expression. When requireFilter is false, zero operands are permitted because jq
+// defaults to the identity `.` filter on stdin.
+func stdinJq(args []string, requireFilter bool) bool {
 	// Deliberately excludes -n/--null-input, -L/--library-path, -f/--from-file,
 	// --rawfile, --slurpfile, --argfile, --arg, --argjson.
 	const shortBool = "rceSMasjCR"
 	afterEnd := false
 	filterSeen := false
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if !afterEnd && a == "--" {
 			afterEnd = true
 			continue
@@ -241,8 +250,14 @@ func stdinJq(args []string) bool {
 		if !afterEnd && !filterSeen && strings.HasPrefix(a, "--") {
 			switch a {
 			case "--raw-output", "--compact-output", "--exit-status", "--sort-keys",
-				"--monochrome-output", "--ascii-output", "--slurp",
+				"--monochrome-output", "--ascii-output", "--slurp", "--unbuffered",
 				"--join-output", "--color-output", "--raw-input", "--tab", "--raw-output0":
+				continue
+			case "--indent":
+				if i+1 >= len(args) || !digits(args[i+1]) {
+					return false
+				}
+				i++
 				continue
 			default:
 				return false
@@ -266,7 +281,7 @@ func stdinJq(args []string) bool {
 		// Any positional argument after the filter is a file operand: rejected for Tier 0.
 		return false
 	}
-	return filterSeen
+	return filterSeen || !requireFilter
 }
 
 // isSafeJqFilterExpr enforces a strict allowlisted pure read-only jq subset

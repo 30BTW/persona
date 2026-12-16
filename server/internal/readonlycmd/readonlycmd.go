@@ -1023,7 +1023,7 @@ func (policy scope) safeReadonlySearch(args []string, cwd string, isRG bool) boo
 			shortValueFlags[ch] = true
 		}
 	} else {
-		for _, f := range []string{"--include", "--exclude", "--exclude-dir", "--devices"} {
+		for _, f := range []string{"--include", "--exclude", "--exclude-dir", "--devices", "--group-separator"} {
 			valueFlags[f] = true
 		}
 		shortValueFlags['D'] = true
@@ -1993,9 +1993,14 @@ func (policy scope) safeReadonlyFilterWithFiles(words []string, cwd string) bool
 	if query(words) {
 		return true
 	}
+	splitQuery := query
+	if words[0] == "jq" {
+		// File-bearing jq invocations must provide an explicit filter before file operands.
+		splitQuery = shellread.JqFilterWithExpr
+	}
 	isAwk := words[0] == "awk"
 	for split := len(words) - 1; split >= 2; split-- {
-		if !query(words[:split]) {
+		if !splitQuery(words[:split]) {
 			continue
 		}
 		rest := words[split:]

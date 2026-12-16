@@ -25,7 +25,7 @@ func FileProjection(words []string, prior []shellcmd.Segment, safePath func(stri
 			return false
 		}
 	case "jq":
-		if !shellread.StreamFilter(words[:len(words)-1]) {
+		if !shellread.JqFilterWithExpr(words[:len(words)-1]) {
 			return false
 		}
 	default:
