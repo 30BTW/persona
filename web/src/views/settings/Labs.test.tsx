@@ -927,6 +927,53 @@ describe("Settings › Labs", () => {
     }
   });
 
+  it.each(["revision_conflict", "recommendation_conflict", "anchor_unavailable", "conflict", "outcome_unknown"] as const)(
+    "requires Reload after a timeline placement %s and failed refresh",
+    async (reason) => {
+      const owner = { kind: "hub_public" as const, hub_scope: "test-hub", manager_id: uIPlacementManagerID("assistant") };
+      const region_id = uIPlacementRegionID(CONVERSATION_CHROME_REGION);
+      const id = uIPlacementID(CONVERSATION_LEADER_TIMELINE);
+      const baseline = [{
+        scope: uIPlacementScope("global"), region_id,
+        entries: [{ id, visibility: "hidden" as const, binding: { hosts: ["web"] } }],
+      }];
+      const snapshot: placementsClient.PublicPlacements = {
+        layout: { owner, revision: uIPlacementRevision("rev-1"), overrides: [], baseline },
+        recommendation: { digest: "digest-leader", baseline },
+      };
+      const current = vi.spyOn(placementsClient, "publicPlacementsSnapshot").mockReturnValue(snapshot);
+      vi.spyOn(placementsClient, "publicPlacementsReadOnly").mockReturnValue(undefined);
+      const patch = vi.spyOn(placementsClient, "patchPublicUIPlacements").mockResolvedValueOnce({
+        status: "conflict", reason, refreshError: new Error("Offline"),
+      });
+      setRosterDefault("assistant");
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ manager: "assistant" }));
+      await render();
+
+      const lab = host.querySelector<HTMLElement>('[data-settings-group="leader-timeline-lab"]')!;
+      const toggle = () => lab.querySelector<HTMLButtonElement>('[role="switch"]')!;
+      expect(toggle().disabled).toBe(false);
+      await click(toggle());
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(toggle().disabled).toBe(true);
+      const error = reason === "outcome_unknown" ? "error_configuration_unavailable" : "error_configuration_conflict";
+      expect(lab.querySelector('[role="alert"]')?.textContent).toBe(t(`settings-configuration.${error}`));
+
+      current.mockReturnValue({
+        ...snapshot,
+        layout: {
+          ...snapshot.layout, revision: uIPlacementRevision("rev-2"),
+          overrides: [{ scope: uIPlacementScope("web:regular"), region_id, entries: [{ id, visibility: "pinned" }] }],
+        },
+      });
+      await click([...lab.querySelectorAll("button")].find((b) => b.textContent === t("settings-configuration.reload"))!);
+      expect(lab.querySelector('[role="alert"]')).toBeNull();
+      expect(toggle().disabled).toBe(false);
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+      expect(patch).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("reads and patches core/conversation.leader-timeline directly in Labs without a second switch (#33369)", async () => {
     const owner = { kind: "hub_public" as const, hub_scope: "test-hub", manager_id: uIPlacementManagerID("assistant") };
     const region_id = uIPlacementRegionID(CONVERSATION_CHROME_REGION);

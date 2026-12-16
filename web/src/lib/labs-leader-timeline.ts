@@ -167,11 +167,8 @@ export function leaderTimelineLabsSource(): ConfigurationSource {
           writable: true,
         });
       }
-      if (result.status === "conflict") {
-        throw new ConfigurationError(
-          result.reason === "outcome_unknown" ? "configuration_unavailable" : "conflict",
-          t("settings-labs.save_failed"),
-        );
+      if (result.status === "conflict" && result.reason !== "outcome_unknown") {
+        throw new ConfigurationError("configuration_conflict");
       }
       throw new ConfigurationError("configuration_unavailable");
     },
