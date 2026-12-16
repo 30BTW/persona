@@ -493,20 +493,28 @@ func (s *Service) snapshotOld() {
 	cs.mu.Unlock()
 }
 
-// ProfileChanged makes the next message take a new snapshot (the time zone changed), and the settings be read again
-// (the hub's defaults for them changed, or someone changed them behind the assistant's back).
-func (s *Service) ProfileChanged(ctx context.Context) {
+func (s *Service) resetLiveSnapshot() {
 	cs := &s.live
 	cs.mu.Lock()
 	cs.snap, cs.at = nil, time.Time{}
 	cs.mu.Unlock()
-	s.prefs.mu.Lock()
-	s.prefs.profile.Expire()
+}
+
+func (s *Service) updateToolLanguage(ctx context.Context) bool {
 	language := s.toolLanguage(ctx)
-	languageChanged := s.prefs.mcpLanguage != language
+	s.prefs.mu.Lock()
+	defer s.prefs.mu.Unlock()
+	changed := s.prefs.mcpLanguage != language
 	s.prefs.mcpLanguage = language
-	s.prefs.mu.Unlock()
-	if languageChanged {
+	return changed
+}
+
+// ProfileChanged reloads after a profile or model edit. External defaults
+// use the narrower projections at the point where the hello is merged.
+func (s *Service) ProfileChanged(ctx context.Context) {
+	s.resetLiveSnapshot()
+	s.prefs.profile.Expire()
+	if s.updateToolLanguage(ctx) {
 		s.mcpChanges.Notify()
 	}
 	s.models().InvalidateLauncherListCache("")

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -226,34 +227,35 @@ func (s *Service) saveToolVisibility(ctx context.Context, policy *assistantwire.
 	return nil
 }
 
-// refreshToolVisibility serializes a hub hello with policy writes and rediscovery. Keep the last good policy if a refresh fails, even when the hello itself is applied.
-func (s *Service) refreshToolVisibility(ctx context.Context, current func() bool, apply func()) bool {
+// Read the independent policy under its writer lock. A reconnect always
+// fences discovery. An update with the same policy needs no node fanout.
+func (s *Service) refreshToolVisibility(ctx context.Context, reconnect bool, apply func()) {
 	book := &s.toolVisibility
 	book.change.Lock()
 	defer book.change.Unlock()
-	if !current() {
-		return false
-	}
-	before := book.current.Swap(transitioningToolVisibility)
-	err := s.invalidateNodeToolVisibility(ctx)
-	apply()
-	s.prefs.profile.Invalidate(nil)
-	if err == nil {
-		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		fresh, readErr := s.readToolVisibility(readCtx)
-		cancel()
-		if readErr == nil {
-			before = fresh
-		} else {
-			err = readErr
-		}
-	}
-	book.current.Store(before)
-	s.mcpChanges.Notify()
+	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	fresh, err := s.readToolVisibility(readCtx)
+	cancel()
 	if err != nil {
 		s.logf("mcp visibility: refresh: %v", err)
 	}
-	return true
+	refresh := reconnect || err == nil && !reflect.DeepEqual(book.current.Load(), fresh)
+	if refresh {
+		before := book.current.Swap(transitioningToolVisibility)
+		if invalidateErr := s.invalidateNodeToolVisibility(ctx); invalidateErr != nil {
+			s.logf("mcp visibility: refresh: %v", invalidateErr)
+			fresh = before
+		} else if err != nil {
+			fresh = before
+		}
+	}
+	apply()
+	if refresh {
+		book.current.Store(fresh)
+	}
+	if s.updateToolLanguage(ctx) || refresh {
+		s.mcpChanges.Notify()
+	}
 }
 
 type toolVisibilitySetting struct {

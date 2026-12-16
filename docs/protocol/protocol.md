@@ -3521,8 +3521,9 @@ Registration without a session ID yields schemas without a reusable call decisio
 Before replacing the stored policy the manager sends `mcp.visibility.invalidate {}` to connected nodes. Each reply
 acknowledges that the local discovery epoch has advanced. Responses started in an earlier epoch are discarded.
 The manager holds discovery closed during invalidation and publication. A resumed node transport also drops its
-cached decisions. Manager hello and `manager.updated` refresh policy behind the same invalidation boundary, and
-the extension manager's hello omits the policy document.
+cached decisions. Manager hello always fences discovery. On
+`manager.updated` the manager checks the stored policy under the writer lock and fences discovery before replacing
+a changed policy. The extension manager's hello omits the policy document.
 
 ## MCP tool folding
 
@@ -7103,7 +7104,11 @@ The answer is `{name,role,managers:[{id,name,role,online}],owner,owner_notes,ass
 - `quiet_push` (bool, left out when off and by older hubs): the hub's push tiering switch (`docs/server/server.md`, push levels) is on; the manager then holds back what is its own to send by the same levels (`server/internal/assistant/push_quiet.go`). Turning the switch on or off sends `manager.updated`.
 - `push_grading` (object, left out when off and by older hubs): the manager's resolved `effective` and owner-only `base` grading rules (`enabled`, level `actions`, `notify_user` levels, and field provenance in `by`). Local `phone_notify` uses this snapshot with the same shared level/action functions as hub delivery; `base` keeps an extension layer from weakening an active owner attention mode. Changes arrive in the same `manager.updated` as `quiet_push` and `push_grading_cards`.
 - The assistant keeps this answer. Where it might have changed (the linked group changed center, the machine list changed), the hub coalesces for 200 milliseconds and recomputes; if it differs from what it last gave, it sends
-  `manager.updated` with the new answer as params (as above, without `name`, `role`, `managers`). On receiving it the assistant rereads its settings and its `manager.json` and reports a snapshot.
+  `manager.updated` with the new answer as params (as above, without `name`, `role`, `managers`). The assistant rereads its settings and
+  `manager.json` on the current connection. It resolves the same saved choices with the previous and new defaults.
+  A change in the source alone triggers an `assistant_settings` notification. A change to the profile the hub uses,
+  such as a different default computer or launcher, also sends a full snapshot. Reconnect and explicit resync
+  still send the full snapshot even when defaults match. `partial` continues to indicate an incomplete read.
 
 The same connection can shake hands again (to update its roster info); that doesn't count as a replacement.
 

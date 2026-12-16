@@ -1,5 +1,10 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- Keep the origin of a default alongside its value before replacing a manager hello (#33378). A local launcher
+  can match the hub's choice today and mask a different one tomorrow. Bind both the reply and the updates to
+  the connection at dial time. Looking up the current connection when an old reply runs gives it the new
+  connection's authority.
+
 - Supervisor privacy must cover every projection of the same work (#31969). Redacting only
   `space_supervisors` leaves private tasks, sessions or nested Agents visible through legacy direction,
   conversation and secretary groups. Filter those groups before deriving the legacy response and recompute

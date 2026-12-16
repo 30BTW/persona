@@ -1393,8 +1393,8 @@ func newNoticeBus(t *testing.T, s *Service) *noticeBus {
 
 func (n *noticeBus) hello() {
 	n.t.Helper()
-	n.b.client.OnConnecting()
-	if err := n.b.onHello(json.RawMessage(`{}`)); err != nil {
+	_, hello := n.b.client.OnConnecting()
+	if err := hello(json.RawMessage(`{}`)); err != nil {
 		n.t.Fatal(err)
 	}
 }
