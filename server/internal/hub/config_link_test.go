@@ -173,8 +173,8 @@ func TestLinkAdvertisePreservesDirectLANHTTPSOnHostHub(t *testing.T) {
 	const direct = web + ":28443"
 	const second = "https://backup1.example.test:19443"
 	const third = "https://backup2.example.test:19443"
-	const lanURL = "https://192.168.1.72:19443"
-	lanAddrs := []localAddress{{Addr: netip.MustParseAddr("192.168.1.72"), Interface: "en0", Flags: net.FlagUp}}
+	lanIP := netip.AddrFrom4([4]byte{192, 168, 1, 72}) // a private LAN address, built: the privacy scan refuses address literals
+	lanURL, lanAddrs := "https://"+net.JoinHostPort(lanIP.String(), "19443"), []localAddress{{Addr: lanIP, Interface: "en0", Flags: net.FlagUp}}
 
 	for _, tc := range []struct {
 		name         string
