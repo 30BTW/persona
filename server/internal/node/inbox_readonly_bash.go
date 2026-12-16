@@ -593,13 +593,13 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 	case "sed":
 		return readonlyguard.CheckSed(args, baseCwd, inboxSedScriptReadsOnly, n.inboxReadOnlyPathAllowed)
 	case "jq":
-		return n.inboxCheckJQ(args, baseCwd)
+		return readonlyguard.CheckJQ(args, baseCwd, pipedIn, inboxJqFilterUsesEnvOrImport, n.inboxReadOnlyPathAllowed)
 	case "grep", "egrep", "fgrep":
 		return n.inboxCheckGrep(args, baseCwd)
 	case "rg":
 		return n.inboxCheckRG(args, baseCwd, pipedIn)
 	case "fd", "fdfind":
-		return n.inboxCheckFD(args, baseCwd)
+		return readonlyguard.CheckFD(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxResolveFDBaseDir)
 	case "find":
 		return readonlyguard.CheckFind(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "git":
@@ -1573,94 +1573,6 @@ func inboxSedScriptReadsOnly(code string) bool {
 	return larkgateport.SedScriptReadsOnly(code)
 }
 
-func (n *Node) inboxCheckJQ(args []string, baseCwd string) bool {
-	var filter string
-	hasFilter := false
-	var files []string
-	afterEnd := false
-	seenOperand := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			if seenOperand {
-				return false
-			}
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			if seenOperand {
-				return false
-			}
-			key, _, inline := strings.Cut(arg, "=")
-			// Explicitly rejects --from-file and --library-path (symmetric with sed rejecting -f/--file)
-			// so external filter/module files cannot bypass the inline env/$ENV redline or TOCTOU.
-			switch key {
-			case "--raw-output", "--raw-input", "--slurp", "--compact-output", "--null-input",
-				"--exit-status", "--ascii-output", "--sort-keys", "--color-output", "--monochrome-output",
-				"--join-output", "--raw-output0", "--tab", "--unbuffered", "--stream", "--seq":
-				if inline {
-					return false
-				}
-			case "--indent":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			case "--arg", "--argjson":
-				if inline || i+2 >= len(args) {
-					return false
-				}
-				i += 2
-			case "--argfile", "--slurpfile", "--rawfile":
-				if inline || i+2 >= len(args) {
-					return false
-				}
-				files = append(files, args[i+2])
-				i += 2
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if seenOperand {
-				return false
-			}
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'r', 'R', 's', 'c', 'n', 'e', 'a', 'S', 'C', 'M', 'j', '0':
-				default:
-					// Explicitly rejects -f (from-file), -L (library-path), and unknown flags.
-					return false
-				}
-			}
-			continue
-		}
-		seenOperand = true
-		if !hasFilter {
-			filter = arg
-			hasFilter = true
-		} else if afterEnd || arg != "-" {
-			files = append(files, arg)
-		}
-	}
-	if !hasFilter {
-		return false
-	}
-	if inboxJqFilterUsesEnvOrImport(filter) {
-		return false
-	}
-	for _, f := range files {
-		if !n.inboxReadOnlyPathAllowed(f, baseCwd, false) {
-			return false
-		}
-	}
-	return true
-}
-
 // inboxJqFilterUsesEnvOrImport reports whether a jq filter may invoke the env builtin, read $ENV,
 // or load modules via import/include (including inside \(...) string interpolations or {$ENV} shorthand).
 // It distinguishes string literals ("env"), field access (.env), literal object keys/shorthand ({env: expr},
@@ -2253,147 +2165,25 @@ func (n *Node) inboxCheckRG(args []string, baseCwd string, pipedIn bool) bool {
 	return true
 }
 
-func (n *Node) inboxCheckFD(args []string, baseCwd string) bool {
-	effBase := baseCwd
-	seenBaseDir := false
-	var flagFiles, searchPaths, pos []string
-	afterEnd := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			key, val, inline := strings.Cut(arg, "=")
-			// Explicitly rejects --exec, --exec-batch, etc.
-			switch key {
-			case "--hidden", "--no-hidden", "--no-ignore", "--no-ignore-vcs", "--no-ignore-parent",
-				"--no-ignore-dot", "--no-ignore-global", "--no-require-git", "--no-follow", "--unrestricted",
-				"--case-sensitive", "--ignore-case", "--glob", "--fixed-strings", "--absolute-path",
-				"--list-details", "--full-path", "--print0", "--quiet", "--prune",
-				"--strip-cwd-prefix", "--one-file-system", "--show-errors":
-				if inline {
-					return false
-				}
-			case "--max-depth", "--min-depth", "--exact-depth", "--type", "--extension", "--exclude",
-				"--size", "--changed-within", "--changed-after", "--changed-before", "--color", "--threads",
-				"--max-results", "--format", "--path-separator", "--and":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			case "--ignore-file":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				} else if strings.HasPrefix(val, "~") {
-					// Bash does not tilde-expand after "="; reject ambiguous inline tilde paths fail-closed.
-					return false
-				}
-				flagFiles = append(flagFiles, val)
-			case "--search-path":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				} else if strings.HasPrefix(val, "~") {
-					return false
-				}
-				searchPaths = append(searchPaths, val)
-			case "--base-directory":
-				if seenBaseDir {
-					return false
-				}
-				seenBaseDir = true
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				} else if strings.HasPrefix(val, "~") {
-					return false
-				}
-				if strings.HasPrefix(val, "~") && inboxLiteralTildePresent(baseCwd) {
-					return false
-				}
-				if !n.inboxReadOnlyPathAllowed(val, baseCwd, true) {
-					return false
-				}
-				joined := inboxJoinBase(baseCwd, val, n.home)
-				if !filepath.IsAbs(joined) {
-					return false
-				}
-				resolved, err := n.realPath(joined)
-				if err != nil || resolved == "" || !filepath.IsAbs(resolved) {
-					return false
-				}
-				if st, serr := os.Stat(resolved); serr != nil || !st.IsDir() {
-					return false
-				}
-				effBase = resolved
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'H', 'I', 'u', 's', 'i', 'g', 'F', 'a', 'l', 'p', '0', '1', 'q':
-				case 'd', 't', 'e', 'E', 'S', 'c', 'j':
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-					}
-					j = len(arg)
-				default:
-					// Explicitly rejects -x, -X, and unknown flags.
-					return false
-				}
-			}
-			continue
-		}
-		pos = append(pos, arg)
+func (n *Node) inboxResolveFDBaseDir(val, baseCwd string) (string, bool) {
+	if strings.HasPrefix(val, "~") && inboxLiteralTildePresent(baseCwd) {
+		return "", false
 	}
-	for _, f := range flagFiles {
-		if !n.inboxReadOnlyPathAllowed(f, effBase, false) {
-			return false
-		}
-		if effBase != baseCwd && !n.inboxReadOnlyPathAllowed(f, baseCwd, false) {
-			return false
-		}
+	if !n.inboxReadOnlyPathAllowed(val, baseCwd, true) {
+		return "", false
 	}
-	if len(searchPaths) > 0 {
-		if len(pos) > 1 {
-			return false
-		}
-		for _, p := range searchPaths {
-			if !n.inboxReadOnlyPathAllowed(p, effBase, true) {
-				return false
-			}
-		}
-		return true
+	joined := inboxJoinBase(baseCwd, val, n.home)
+	if !filepath.IsAbs(joined) {
+		return "", false
 	}
-	if len(pos) >= 2 {
-		for _, p := range pos[1:] {
-			if !n.inboxReadOnlyPathAllowed(p, effBase, true) {
-				return false
-			}
-		}
-		return true
+	resolved, err := n.realPath(joined)
+	if err != nil || resolved == "" || !filepath.IsAbs(resolved) {
+		return "", false
 	}
-	return n.inboxReadOnlyPathAllowed(effBase, effBase, true)
+	if st, serr := os.Stat(resolved); serr != nil || !st.IsDir() {
+		return "", false
+	}
+	return resolved, true
 }
 
 func (n *Node) inboxCheckGit(args []string, baseCwd string) bool {
