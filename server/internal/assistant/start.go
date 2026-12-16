@@ -1935,17 +1935,8 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	if _, set := p["interject_background"]; !set && cfg.InterjectBackground != nil && *cfg.InterjectBackground {
 		p["interject_background"] = true
 	}
-	putSessionProcessPolicies(cfg, p, supervisor)
+	assistantsettings.PutSessionProcessPolicies(cfg.ClaudeInteractive != nil && *cfg.ClaudeInteractive, assistantsettings.SubmitConfirmOn(cfg.TUISubmitConfirm), supervisor, p)
 	return nil
-}
-
-func putSessionProcessPolicies(cfg Settings, p map[string]any, supervisor bool) {
-	if _, set := p["claude_interactive"]; !set && cfg.ClaudeInteractive != nil && *cfg.ClaudeInteractive {
-		p["claude_interactive"] = true // Interactive mode is part of the Claude Code process configuration (#10058).
-	}
-	// Direction leads and the background supervisor keep their configured execution during recovery (#7824).
-	// The main conversation already carries its protection in is_main.
-	p["follows_setting"] = supervisor
 }
 
 func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p map[string]any, lang i18n.Lang, supervisor bool) error {

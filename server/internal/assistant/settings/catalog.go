@@ -547,6 +547,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"start; a running idle one restarts with its next message",
 			Value: "true or false",
 		},
+		"assistant.tui_submit_confirm": {
+			Title: "Confirm messages submitted to interactive Claude Code",
+			About: "on (the default): after pasting a message into interactive Claude Code and pressing Enter, Persona waits about three seconds and checks that the input box cleared and the transcript received the message. If the Enter was lost, it sends Enter again without re-pasting, up to three times; if that fails it marks the message undelivered instead of leaving the conversation showing thinking. off: the previous box-only check. Applies to interactive Claude Code conversations from the next message",
+			Value: "true or false",
+		},
 		"assistant.load_all_tools": {
 			Title: "Load every Persona tool up front",
 			About: "off (the default): only the Persona tools conversations use often are sent in full with every request; the " +
@@ -1107,6 +1112,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.chat_reply_relay_muted_chats":        "title_chat_reply_relay_muted_chats",
 	"assistant.interject_background":                "title_interject_background",
 	"assistant.claude_interactive":                  "title_claude_interactive",
+	"assistant.tui_submit_confirm":                  "title_tui_submit_confirm",
 	"assistant.follow_defaults_across_agents":       "title_follow_defaults_across_agents",
 	"assistant.agent_tasks":                         "title_agent_tasks",
 	"assistant.wait_until":                          "title_wait_until",
