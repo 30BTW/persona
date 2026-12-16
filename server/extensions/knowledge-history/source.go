@@ -321,6 +321,7 @@ func (d *historyDriver) stopAll(ctx context.Context, why historyReason) {
 
 // historyWork is a chat the run imports, with what the selection reads of it (as of the step).
 type historyWork struct {
+	cache    *historyAnchorsCache // complete search snapshot, scoped to one positional step
 	chat     planChat
 	id       string // the knowledge-base chat id
 	need     history.ReadPlan
@@ -332,6 +333,7 @@ type historyWork struct {
 func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySource, info history.ArchiveSource) error {
 	d.source, d.info, d.halted, d.pausedSince, d.lastOK = src.Name, info, nil, time.Time{}, false
 	d.sourceCfg = src
+	d.pageOverride = src.PageLimit // The first window can be planned before the first gate.
 	name := src.Name
 	d.running.Store(&name)
 	status := d.status(src.Name)
