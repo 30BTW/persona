@@ -1157,6 +1157,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				if err != nil {
 					return "", fmt.Errorf("the role pipeline is not valid; no agent was started: %w", err)
 				}
+				if preview.Stages[0].PersonalAgent != nil {
+					return "", errors.New("use a task plan or the task pipeline to start with a personal Agent; no terminal was started")
+				}
 				a.Prompt = preview.Stages[0].Prompt
 				rolePipeline = &in
 			}
