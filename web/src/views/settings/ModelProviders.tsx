@@ -24,6 +24,8 @@ import { builtinRows, loadLaunchers, rcFilesOf, rcGroups, syncStateText, type La
 import { lazyDialog, lazyOverlay, useOpened } from "../LazyOverlay";
 import { lazyPage } from "../../lib/lazy-page";
 import { AgyProfilesSection } from "../machines/AgyProfilesSection";
+import { isAgyAccount } from "../../lib/agy-account-group";
+import { href, navigate, routePath } from "../../lib/router";
 import { formatDate, formatList, t } from "../../i18n";
 
 // ── types (docs/integrations/launchers.md) ───────────────────────────
@@ -677,8 +679,8 @@ export function LauncherDetailDialog({ name, onClose, onChanged, onEdit, onCopyL
                 ))}
             </div>
           )}
-          {l.name === "agy" && !managedProvider(l.source) && testOn.length > 0 && (
-            <AgyProfilesOnMachine machines={testOn} machineName={mname} />
+          {isAgyAccount(l.name) && !managedProvider(l.source) && Boolean(l.machines?.length) && (
+            <AgyProfilesOnMachine machines={l.machines!} machineName={mname} onClose={onClose} />
           )}
         </div>
       )}
@@ -686,9 +688,11 @@ export function LauncherDetailDialog({ name, onClose, onChanged, onEdit, onCopyL
   );
 }
 
-function AgyProfilesOnMachine({ machines, machineName }: { machines: string[]; machineName: (id: string) => string }) {
+function AgyProfilesOnMachine({ machines, machineName, onClose }: { machines: string[]; machineName: (id: string) => string; onClose: () => void }) {
   const [selected, setSelected] = useState("");
   const machine = machines.includes(selected) ? selected : machines[0];
+  const online = useStore(state => state.machines.find(item => item.id === machine)?.online);
+  const management = { name: "machine", mid: machine, subview: "management" } as const;
   return (
     <div>
       {machines.length > 1 && (
@@ -699,9 +703,13 @@ function AgyProfilesOnMachine({ machines, machineName }: { machines: string[]; m
           </select>
         </label>
       )}
-      <AgyProfilesSection key={machine} mid={machine} heading={
+      <AgyProfilesSection key={machine} mid={machine} online={online} machineName={machineName(machine)} heading={
         <h3 id="agy-profiles-heading" className="mb-2 text-meta font-medium text-ink">{t("machines-machinedetail.agy_profiles")}</h3>
       } />
+      <a href={`${href(management)}#agy-accounts`} className="mt-3 inline-block text-meta text-accent-ink hover:underline"
+        onClick={event => { event.preventDefault(); onClose(); navigate(`${routePath(management)}#agy-accounts`); }}>
+        {t("agy-profiles.on_machine", { machine: machineName(machine) })}
+      </a>
     </div>
   );
 }

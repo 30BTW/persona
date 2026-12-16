@@ -139,6 +139,31 @@ afterEach(() => {
 });
 
 describe("AgyProfilesSection", () => {
+  it("invalidates a reconnect read when a pending change completes and reads the new state", async () => {
+    let completePatch!: (response: Response) => void;
+    let completeReconnect!: (response: Response) => void;
+    const updated = { ...defaultProfiles, pool_mode: "explicit" };
+    const stale = { ...defaultProfiles, pool_mode: "pooled" };
+    let reads = 0;
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH") return new Promise<Response>(resolve => { completePatch = resolve; });
+      reads++;
+      if (reads === 2) return new Promise<Response>(resolve => { completeReconnect = resolve; });
+      return json(reads === 1 ? stale : updated);
+    });
+    const render = (online: boolean) => act(async () => root.render(<AgyProfilesSection mid="m1" online={online} heading={<h3>Agy</h3>} />));
+    await render(true);
+    act(() => poolBtn(host, "explicit")!.click());
+    await render(false);
+    await render(true);
+    expect(reads).toBe(2);
+    await act(async () => completePatch(json(updated)));
+    expect(reads).toBe(3);
+    await act(async () => completeReconnect(json(stale)));
+    expect(poolBtn(host, "explicit")?.getAttribute("aria-pressed")).toBe("true");
+    expect(poolBtn(host, "pooled")?.disabled).toBe(false);
+  });
+
   it("renders row metadata for the default and managed profile", async () => {
     act(() => root.render(<AgyProfilesSection mid="m1" heading={<h3>Agy</h3>} />));
     await flush();
@@ -157,16 +182,40 @@ describe("AgyProfilesSection", () => {
     expect(addBtn(host)).not.toBeNull();
   });
 
-  it("shows only the add button when no managed profile exists and mode is explicit", async () => {
+  it("keeps the default account and add button without multi-account scheduling", async () => {
     defaultProfiles = {
       profiles: [{ launcher: "agy", enabled: true, signed_in: true, isolation_mode: "keychain" }],
       pool_mode: "explicit",
     };
     act(() => root.render(<AgyProfilesSection mid="m1" heading={<h3>Agy</h3>} />));
     await flush();
-    expect(host.querySelector("ul.divide-y")).toBeNull();
+    expect(host.querySelector("ul.divide-y")?.textContent).toContain("agy");
     expect(host.querySelector('[data-pool-mode]')).toBeNull();
     expect(addBtn(host)).not.toBeNull();
+  });
+
+  it.each([404, 409])("shows a %i failure, retries and rereads after reconnect without losing the last snapshot", async status => {
+    const read = vi.fn().mockResolvedValueOnce(json({ error: "profiles unavailable" }, status)).mockImplementation(hub);
+    vi.stubGlobal("fetch", read);
+    const render = (online: boolean) => act(() => root.render(<AgyProfilesSection mid="m1" online={online} heading={<h3>Agy</h3>} />));
+    render(true);
+    await flush();
+    expect(host.querySelector('[role="alert"]')).toBeTruthy();
+    expect(addBtn(host)?.disabled).toBe(true);
+    act(() => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    await flush();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    render(false);
+    expect(host.textContent).toContain("Work account");
+    expect(addBtn(host)?.disabled).toBe(true);
+    expect(removeBtn(host)?.disabled).toBe(true);
+    expect(poolBtn(host, "pooled")?.disabled).toBe(true);
+    defaultProfiles.profiles[1].display_name = "Updated";
+    render(true);
+    await flush();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toContain("Updated");
+    expect(addBtn(host)?.disabled).toBe(false);
   });
 
   it("opens the cross-account confirm dialog then PATCHes with confirm_non_isolated=true", async () => {

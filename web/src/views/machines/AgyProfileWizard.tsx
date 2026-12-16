@@ -4,7 +4,8 @@ import { addAgyProfile, isValidAgyProfileID, isValidAgyProfileName, loadAgyProfi
 import { errorText } from "../../lib/api";
 import { Button, copyText, Dialog, Switch } from "../../ui/atoms";
 
-export function AgyProfileWizard({ mid, initialProfile, onChange, onClose }: {
+export function AgyProfileWizard({ mid, machineName = mid, initialProfile, onChange, onClose }: {
+  machineName?: string;
   mid: string;
   initialProfile?: AgyProfileView;
   onChange: (profiles: AgyProfilesResponse) => void;
@@ -66,9 +67,10 @@ export function AgyProfileWizard({ mid, initialProfile, onChange, onClose }: {
     }
   }
 
-  const title = verified ? t("agy-profile-login.verify") : profile ? t("agy-profile-login.sign_in") : t("agy-profile-login.identify");
+  const title = verified ? t("agy-profile-login.verify") : profile ? t("agy-profile-login.sign_in") : t("agy-profile-login.identify", { machine: machineName });
   return (
     <Dialog open onClose={() => { if (!busy) onClose(); }} title={title}>
+      {!profile && <p className="mb-3 text-meta text-ink-2">{t("agy-profile-login.isolation")}</p>}
       {verified ? (
         <div className="space-y-3">
           <p role="status" className="text-meta text-green">{t("agy-profile-login.ready", { launcher: profile?.launcher || `agy@${id}` })}</p>

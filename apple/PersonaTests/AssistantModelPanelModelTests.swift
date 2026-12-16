@@ -850,6 +850,85 @@ struct AssistantModelPanelModelTests {
         #expect(recorder.kept == nil)
     }
 
+    @Test func agyAccountsShareOneProductButSwitchThroughConfirmedHandoff() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        var catalog = response
+        catalog.launchers.append(Launcher(name: "agy@work", agent: "agy", assistant: true, source: "agy"))
+        recorder.launcherResponse = catalog
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        await panel.load()
+        let products = panel.products
+        #expect(products.filter { AgyAccountChoice.matches($0.name) }.map(\.name) == ["agy"])
+        #expect(panel.agyProfiles.hasLaunchers && panel.agyProfiles.availableCount == nil)
+        let choice = AgyAccountChoice(machine: machine, launcher: "agy@work")
+        #expect(panel.acceptsAccount(choice, launcher: "agy@work", excluding: "agy"))
+        #expect(!panel.acceptsAccount(choice, launcher: "agy", excluding: nil))
+        #expect(!panel.acceptsAccount(nil, launcher: "agy@work", excluding: nil))
+        let source = try session(launcher: "agy", agent: "agy")
+        let staged = await panel.choose(launcher: "agy@work", model: "gemini", session: source)
+        #expect(!staged && panel.switchConfirmationPresented && recorder.kept == nil)
+        #expect(recorder.switchRequests.isEmpty)
+        var moved = source
+        moved.executionMachineID = "other"
+        #expect(panel.confirmSwitch(session: moved) == nil)
+        #expect(await panel.confirmSwitch(session: source)?.value == .pending)
+        #expect(recorder.switchRequests.first?.launcher == "agy@work")
+        #expect(recorder.switchRequests.first?.machineID == machine.id)
+        #expect(recorder.kept == nil)
+    }
+
+    @Test func agyRefusesOldComputerAndDoesNotFallBackToAnInPlaceChange() async throws {
+        let recorder = Recorder()
+        var catalog = response
+        catalog.launchers.append(Launcher(name: "agy@work", agent: "agy", assistant: true, source: "agy"))
+        recorder.launcherResponse = catalog
+        let store = AssistantModelPanelStore()
+        let panel = store.panel(for: key, machine: machine) {
+            AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        }
+        await panel.load()
+        var source = try session(launcher: "agy", agent: "agy")
+        let unsupported = await panel.choose(launcher: "agy@work", model: "gemini", session: source)
+        #expect(!unsupported && recorder.kept == nil && panel.switchPick == nil)
+        recorder.canSwitch = true
+        source.executionMachineID = "other"
+        let stale = await panel.choose(launcher: "agy@work", model: "gemini", session: source)
+        #expect(!stale && panel.switchPick == nil && recorder.kept == nil)
+        let target = source.executionMachineRef
+        let reopened = store.panel(for: key, machine: target) {
+            AssistantModelPanelModel(key: key, machine: target, deps: deps(recorder))
+        }
+        #expect(reopened !== panel && reopened.machine == target)
+        await reopened.load()
+        let oldChoice = AgyAccountChoice(machine: machine, launcher: "agy@work")
+        #expect(!reopened.acceptsAccount(oldChoice, launcher: "agy@work", excluding: nil))
+        let newChoice = AgyAccountChoice(machine: target, launcher: "agy@work")
+        #expect(reopened.acceptsAccount(newChoice, launcher: "agy@work", excluding: nil))
+    }
+
+    @Test func unresolvedAgyHandoffCannotBeReusedOnAnotherComputer() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let store = AssistantModelPanelStore()
+        let original = store.panel(for: key, machine: machine) {
+            AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        }
+        await original.load()
+        let source = try session()
+        _ = await original.choose(launcher: "agy", model: "gemini", session: source)
+        recorder.switchError = APIError(status: 504, message: "reply lost", fields: ["delivered": "unknown"])
+        _ = await original.confirmSwitch(session: source)?.value
+        #expect(original.switchUncertain)
+        let target = MachineRef(id: "other")
+        let replacement = store.panel(for: key, machine: target) {
+            AssistantModelPanelModel(key: key, machine: target, deps: deps(recorder))
+        }
+        #expect(replacement.machine == target && replacement.switchPick == nil)
+        #expect(replacement.confirmSwitch(session: source) == nil)
+        #expect(recorder.switchRequests.count == 1)
+    }
+
     @Test func agySameEngineWithAntigravityAliasUsesInPlacePickWithoutSwitch() async throws {
         let recorder = Recorder()
         recorder.canSwitch = true

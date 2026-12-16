@@ -1,6 +1,6 @@
 {
   "agy_quota_reached": "{launcher} 已达到该模型的用量上限。",
-  "agy_switch_account": "切换其他账号继续",
+  "agy_switch_account": "切换账号继续",
   "agy_handoff_pending": "正在准备摘要，并将此对话交接给备选启动器。",
   "skills_route": "所选技能属于当前助手，请先取消任务转发再发送。",
   "share": "分享…",
