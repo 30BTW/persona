@@ -269,6 +269,18 @@ func (s *Scene) Narrow(domain string, layers []string, project string) bool {
 	return true
 }
 
+// NarrowRecall intersects a recall query's filters with the receiving scene before
+// any RPC. Outside a named space, queries that do not need a project (for example
+// an unspaced leader requesting channel="all" without an explicit project) drop
+// the conversation's default project scope; named spaces keep their configured
+// project isolation unchanged.
+func (s *Scene) NarrowRecall(q memrecall.Query, project string) bool {
+	if !s.InSpace() && !q.NeedsProject(project) {
+		s.params.Projects = nil
+	}
+	return s.Narrow(q.Domain(), q.Layers(), project)
+}
+
 type turnKey struct{}
 
 // WithTurn retains the resolved space on a first turn before the conversation
