@@ -1472,13 +1472,13 @@ class MergeVerifyRepoTests(unittest.TestCase):
         npm_cache.mkdir()
         pkg_src = self.root_tmp / "leftpad-src"
         pkg_src.mkdir()
-        (pkg_src / "package.json").write_text(json.dumps({"name": "leftpad", "version": "1.0.0", "main": "index.js"}))
-        (pkg_src / "index.js").write_text("module.exports = (s) => ' ' + s;\n")
+        (pkg_src / "package.json").write_text(json.dumps({"name": "leftpad", "version": "1.0.0", "main": "index.js"}), encoding="utf-8")
+        (pkg_src / "index.js").write_text("module.exports = (s) => ' ' + s;\n", encoding="utf-8")
         vendor_dir = self.repo / "web/vendor"
         vendor_dir.mkdir(parents=True, exist_ok=True)
         pack_env = dict(os.environ, npm_config_cache=str(npm_cache))
         pack = subprocess.run(["npm", "pack", "--pack-destination", str(vendor_dir)],
-                              cwd=pkg_src, env=pack_env, capture_output=True, text=True, check=True)
+                              cwd=pkg_src, env=pack_env, capture_output=True, encoding="utf-8", errors="replace", check=True)
         self.assertEqual(pack.returncode, 0)
 
         self.git("checkout", "-q", "main")
@@ -1497,7 +1497,7 @@ class MergeVerifyRepoTests(unittest.TestCase):
             "web/package.json": json.dumps(base_pkg, indent=2) + "\n",
         })
         subprocess.run(["npm", "install", "--prefer-offline", "--no-audit", "--no-fund"],
-                       cwd=self.repo / "web", env=pack_env, capture_output=True, text=True, check=True)
+                       cwd=self.repo / "web", env=pack_env, capture_output=True, encoding="utf-8", errors="replace", check=True)
         mv.rmtree_force(self.repo / "web/node_modules")
         base = self.commit("P3-2 web base with vendored file: tarball")
 
@@ -1532,12 +1532,12 @@ class MergeVerifyRepoTests(unittest.TestCase):
         self.git("checkout", "-q", "-b", "pr-w6b", base)
         pkg_src_bad = self.root_tmp / "leftpad-src-bad"
         pkg_src_bad.mkdir()
-        (pkg_src_bad / "package.json").write_text(json.dumps({"name": "leftpad", "version": "1.0.0", "main": "index.js"}))
-        (pkg_src_bad / "index.js").write_text("throw new Error('broken vendored tarball');\n")
+        (pkg_src_bad / "package.json").write_text(json.dumps({"name": "leftpad", "version": "1.0.0", "main": "index.js"}), encoding="utf-8")
+        (pkg_src_bad / "index.js").write_text("throw new Error('broken vendored tarball');\n", encoding="utf-8")
         bad_out = self.root_tmp / "bad-pack"
         bad_out.mkdir()
         subprocess.run(["npm", "pack", "--pack-destination", str(bad_out)],
-                       cwd=pkg_src_bad, env=pack_env, capture_output=True, text=True, check=True)
+                       cwd=pkg_src_bad, env=pack_env, capture_output=True, encoding="utf-8", errors="replace", check=True)
         shutil.copy(bad_out / "leftpad-1.0.0.tgz", self.repo / "web/vendor/leftpad-1.0.0.tgz")
         head_w6b = self.commit("W6b replaced vendored tarball without updating lock")
         res_w6b = self.run_verify(base, head_w6b, extra_env={"npm_config_cache": str(npm_cache)})
