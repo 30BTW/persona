@@ -996,6 +996,53 @@ class CoreUIGovernanceTests(CommandCase):
                                         for line in error.splitlines()), error)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_banner_id_import_must_match_the_projected_chrome_entry(self):
+        frame = "web/src/views/chat/ConversationFrame.tsx"
+        host = 'export function ConversationFrame({chromePlacements}) { return <>%s</> }'
+        banner = '{chromePlacements.showLeaderTimeline && <LeaderTimelineBar data-ui-placement={timeline} />}'
+        source = 'import { CONVERSATION_LEADER_TIMELINE as timeline } from "./conversation-chrome-placements";'
+
+        def seed():
+            for path in (web.CHROME, placement.parity.WEB):
+                self.write(path, (ROOT / path).read_text(encoding="utf-8"))
+            self.write(frame, host % "")
+            self.seed_header(HEADER)
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        for imports, mount, allowed in (
+            (source, banner, True),
+            (source, banner.replace("showLeaderTimeline", "showLeaderTimeline && !dismissed"), True),
+            (source.replace("LEADER_TIMELINE", "GOAL_BAR"), banner, False),
+            (source.replace("conversation-chrome-placements", "other"), banner, False),
+            (source, banner.replace("{timeline}", '"timeline"'), False),
+            (source, banner.replace("showLeaderTimeline", "showLeaderTimeline || ready"), False),
+            (source, banner + banner, False),
+        ):
+            with self.subTest(imports=imports, mount=mount):
+                self.write(frame, imports + host % mount)
+                self.commit("Check the projected constant and its source")
+                code, _, error = self.ui()
+                self.assertEqual(code, 0 if allowed else 1, error)
+                if not allowed:
+                    self.assertIn("conversation-banners", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_page_banner_keeps_each_local_visibility_condition(self):
+        page = HEADER + 'const page = <div><Header />{%s && <Notice />}<div data-chat-pane /></div>;'
+        gates = ["chromePlacements.showRelationBar", "!embedded", "!notFound", "!dismissed"]
+
+        self.on_main(lambda: self.seed_header(page % " && ".join(gates)))
+        self.git("merge", "-q", "main")
+        for removed in gates[1:]:
+            with self.subTest(removed=removed):
+                self.write(HEADER_PATH, page % " && ".join(g for g in gates if g != removed))
+                self.commit("Drop one local gate while keeping the projection")
+                code, _, error = self.ui()
+                self.assertEqual(code, 1, error)
+                self.assertIn("conversation-banners", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_shipped_conversation_banner_hosts_reject_bare_siblings_but_allow_copy_and_style(self):
         frame = "web/src/views/chat/ConversationFrame.tsx"
         anchors = {frame: "{relation}", HEADER_PATH: "{!embedded && banner}"}

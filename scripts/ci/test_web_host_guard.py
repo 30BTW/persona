@@ -102,7 +102,8 @@ class WebHostTests(unittest.TestCase):
     def test_banner_registration_needs_the_registry_and_both_hidden_defaults(self):
         files = {path: (ROOT / path).read_text(encoding="utf-8") for path in (guard.CHROME, guard.parity.WEB)}
         entry = "core/conversation.leader-timeline"
-        self.assertEqual(guard.banner_placements(lambda paths: files, self.parse).get("showLeaderTimeline"), entry)
+        self.assertEqual(guard.banner_placements(lambda paths: files, self.parse).get("showLeaderTimeline"),
+                         (entry, "CONVERSATION_LEADER_TIMELINE"))
         for path, old, new in (
             (guard.parity.WEB, entry, "core/conversation.other"),
             (guard.CHROME, "showLeaderTimeline: false", "showLeaderTimeline: true"),
@@ -128,6 +129,15 @@ class WebHostTests(unittest.TestCase):
         after = {HOST: page % ('<aside className="compact" title="Details">Details</aside>', "<Paragraph />")}
         self.assertFalse(self.page_diff(before, after))
         self.assertTrue(self.page_diff(before, {HOST: page % ("<aside>Info</aside><Extra />", "")}))
+
+    def test_frame_keeps_visibility_inherited_from_its_mount(self):
+        frame = CHAT + "ConversationFrame.tsx"
+        page = header(imports='import { ConversationFrame } from "./ConversationFrame";')
+        page += 'const page = %s<ConversationFrame />;'
+        source = 'export function ConversationFrame() { return enabled && <Notice /> }'
+        before = {HOST: page % "!embedded && ", frame: source}
+        after = {HOST: page % "", frame: source}
+        self.assertIn("conversation-banners", str(self.page_diff(before, after)))
 
     def test_workbench_selects_one_registered_preview_without_exempting_its_scene(self):
         path = "web/src/views/settings-v2/layout-workbench/preview/scenes/ChatScene.tsx"

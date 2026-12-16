@@ -160,8 +160,9 @@ function bannerSwitches(source, functions) {
   for (const [result] of scope(projection.body).returns) {
     if (!result || !ts.isObjectLiteralExpression(result)) continue;
     for (const [name, value] of Object.entries(props(result))) {
-      if (cold[name]?.kind === ts.SyntaxKind.FalseKeyword && ts.isCallExpression(value) && ref(value.expression) === "shown")
-        switches[name] = ids[ref(value.arguments[0])];
+      if (cold[name]?.kind !== ts.SyntaxKind.FalseKeyword || !ts.isCallExpression(value) || ref(value.expression) !== "shown") continue;
+      const symbol = ref(value.arguments[0]);
+      if (ids[symbol]) switches[name] = { symbol, id: ids[symbol] };
     }
   }
   return switches;
@@ -271,6 +272,22 @@ function bannerOwner(node, banners) {
   }
 }
 
+// A projection must be required, even when a banner also has local visibility conditions.
+function bannerGate(node) {
+  function required(expr) {
+    expr = unwrap(expr);
+    if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+      return required(expr.left) || required(expr.right);
+    if (ts.isPropertyAccessExpression(expr) && ref(expr.expression) === "chromePlacements") return expr.name.text;
+  }
+  for (let p = node.parent; p && !functionNode(p); node = p, p = p.parent) {
+    if (ts.isBinaryExpression(p) && node === p.right && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+      const gate = required(p.left);
+      if (gate) return gate;
+    }
+  }
+}
+
 function discover(source, imports, line, offers, rows, banners) {
   const entries = [], filters = [];
   const claimedPlacements = new Set();
@@ -338,7 +355,14 @@ function discover(source, imports, line, offers, rows, banners) {
         bannerOwner(node, banners);
       if (control || banner || /^[A-Z]/.test(local) || rows && (name === "img" || name === "svg"))
         add(node, control ? name : "mount", fields, "", local);
-      if (banner) entries.at(-1).banner = banner;
+      if (banner) {
+        const entry = entries.at(-1), id = fields["data-ui-placement"];
+        entry.banner = banner;
+        if (id) {
+          entry.bannerGate = bannerGate(node);
+          if (ts.isIdentifier(id)) entry.bannerImport = imports[id.text];
+        }
+      }
       for (const prop of ["items", "actions", "more", "toolbar", "overflow"]) {
         const feed = fields[prop];
         if (feed && ref(feed)) add(node, "feed " + prop, {}, ref(feed));

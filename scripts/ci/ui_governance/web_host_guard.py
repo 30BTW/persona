@@ -375,8 +375,8 @@ def banner_placements(read, parse):
     for size in ("regular", "compact"):
         live.intersection_update((area, entry) for area, entry, default in parity.web_runtime({CHROME: text}, size)
                                  if default.default_visibility == "hidden")
-    return {switch: entry for switch, entry in parse(CHROME, sources[CHROME])["registered"].items()
-            if (region, entry) in live}
+    return {switch: (entry["id"], entry["symbol"]) for switch, entry in parse(CHROME, sources[CHROME])["registered"].items()
+            if (region, entry["id"]) in live}
 
 
 def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
@@ -435,16 +435,15 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                 # when the component has no local import or actionable children.
                 owner, mount = frames[path] if path in frames and previous is not None and path not in previous else (path, {})
                 surface = catalog.location(owner, mount.get("banner", banner))
-                condition = item["condition"]
-                gate = re.fullmatch(r"chromePlacements\.(show\w+)&&", condition)
-                wire = (banner_ids or {}).get(gate[1]) if gate else None
-                registered = bool(wire and item["id"] == "data-ui-placement=" + wire)
+                wire, symbol = (banner_ids or {}).get(item.get("bannerGate"), (None, None))
+                imported = item.get("bannerImport")
+                registered = bool(wire and (item["id"] == "data-ui-placement=" + wire or
+                                            imported and imported[1] == symbol and CHROME in locate(path, imported[0])))
                 identity = wire if registered else local
-                # The container supplies context to the extracted strips. Inside the binding
-                # also compare the full condition, including the local dismissal preference.
-                if catalog.banner_hosts[owner][mount.get("banner", banner)] == "containers":
-                    condition = " && ".join(re.findall(r"chromePlacements\.\w+", condition))
-                entries.append(Entry(surface, f"banner {identity}", bool(item["condition"]), path, item["line"],
+                condition = item["condition"]
+                if path in frames:
+                    condition = " && ".join(filter(None, [frames[path][1]["condition"], condition]))
+                entries.append(Entry(surface, f"banner {identity}", bool(condition), path, item["line"],
                                      registered=registered, target=local if registered else "", condition=condition))
             if mark := item.get("mark"):
                 placement = mark["placement"]
