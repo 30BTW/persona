@@ -1094,7 +1094,8 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 }
 
 func (s *Service) trustedInternalCaller(ctx context.Context, machine, session string) bool {
-	return s.autonomousCaller(ctx, machine, session).CanAudit() && !s.sessionSpacePolicyBlocked(ctx, machine, session) && s.eligibleInternalCaller(ctx, machine, session)
+	caller := s.autonomousCaller(ctx, machine, session)
+	return caller.CanAudit() && caller.Role() != assistantwire.AutonomousCallerTrustedSchedule && !s.sessionSpacePolicyBlocked(ctx, machine, session) && s.eligibleInternalCaller(ctx, machine, session)
 }
 func (s *Service) internalFleetAutonomyCallerOK(ctx context.Context, machine, session string) bool {
 	return s.hello(ctx).Assistant.InternalFleetAutonomy && s.eligibleInternalCaller(ctx, machine, session)
