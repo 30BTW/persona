@@ -48,6 +48,7 @@ import (
 	"github.com/nwverse/persona/server/internal/streams"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"github.com/nwverse/persona/server/internal/transcript/diskindex"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -746,6 +747,9 @@ func New(version string) (*Node, error) {
 	n.state = newState()
 	n.ports.kick = make(chan struct{}, 1)
 	go sweepTerminalUploads(dir, time.Now()) // pasted files older than a week (upload_sweep.go)
+	if cacheDir, err := privateCacheDir("transcript-index"); err == nil {
+		diskindex.ConfigureRoot(cacheDir, diskindex.DefaultMaxBytes)
+	}
 	return n, nil
 }
 
