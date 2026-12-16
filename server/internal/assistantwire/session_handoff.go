@@ -1,6 +1,8 @@
 package assistantwire
 
 import (
+	"encoding/json"
+
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -16,6 +18,30 @@ type HandoffContext struct {
 }
 
 type HandoffRole string
+
+const (
+	HandoffRoleUser      HandoffRole = "user"
+	HandoffRoleAssistant HandoffRole = "assistant"
+	HandoffRoleUnknown   HandoffRole = "unknown"
+)
+
+func (r HandoffRole) Normalized() HandoffRole {
+	switch r {
+	case HandoffRoleUser, HandoffRoleAssistant:
+		return r
+	default:
+		return HandoffRoleUnknown
+	}
+}
+
+func (r *HandoffRole) UnmarshalJSON(data []byte) error {
+	var role string
+	if err := json.Unmarshal(data, &role); err != nil {
+		return err
+	}
+	*r = HandoffRole(role).Normalized()
+	return nil
+}
 
 type HandoffTurn struct {
 	Role HandoffRole `json:"role"`

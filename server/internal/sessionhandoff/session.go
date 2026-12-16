@@ -49,7 +49,7 @@ func Prompt(c assistantwire.HandoffContext) string {
 	recent := make([]prompts.HandoffTurn, 0, len(c.Recent))
 	for _, turn := range c.Recent {
 		if text := clean(turn.Text); text != "" {
-			recent = append(recent, prompts.HandoffTurn{Role: string(turn.Role), Text: text})
+			recent = append(recent, prompts.HandoffTurn{Role: string(turn.Role.Normalized()), Text: text})
 		}
 	}
 	if len(recent) == 0 {
