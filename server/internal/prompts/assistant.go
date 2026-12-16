@@ -432,6 +432,7 @@ type SnapshotTier struct {
 
 // Snapshot is the live context a starting assistant gets in its system prompt.
 type Snapshot struct {
+	MatterHealth       []MatterObservation `json:"-"` // restricted to the main conversation after a fresh visibility check
 	Language           string
 	CollaborationRoles bool
 	Roles              []SnapshotRole
