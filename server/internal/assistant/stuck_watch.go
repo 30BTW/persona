@@ -320,7 +320,7 @@ func stuckDetail(t Todo, c stuckCase, retries *startAutoRetries) string {
 // realProgressAt is the latest real progress the hub saw of t's listed Agents (supervise_progress.go).
 func (s *Service) realProgressAt(agents []proto.Session) time.Time {
 	var at time.Time
-	b := &s.progress
+	b := &s.supervise.progress
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, c := range agents {

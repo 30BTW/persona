@@ -16,8 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sync/singleflight"
-
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
@@ -25,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/asktimeout"
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
+	"github.com/nwverse/persona/server/internal/assistant/bgjob"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/assistant/convproject"
@@ -93,6 +92,7 @@ import (
 	"github.com/nwverse/persona/server/internal/remoteimage"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/secretkey"
+	"golang.org/x/sync/singleflight"
 )
 
 // Options are what a Service runs with.
@@ -424,7 +424,6 @@ type Service struct {
 	avail            availBook                     // availability_wire.go: the rounds the manager saw, and the component
 	quiet            quietBook                     // quiet.go
 	supervise        superviseBook                 // supervise_signals.go
-	progress         progressBook                  // supervise_progress.go
 	stuck            stuckBook                     // stuck_watch.go
 	preempt          preemptBook                   // owner_preempt.go
 	tbriefs          taskBriefBook                 // task_brief.go
@@ -778,7 +777,8 @@ func New(o Options) *Service {
 	s.recOpts.now, s.recOpts.after = o.RecordingFeedNow, o.RecordingFeedAfter
 	s.lark.timings, s.lark.lists = maps.Clone(o.LarkTimings), maps.Clone(o.LarkTimingLists)
 	s.loadRecording()
-	s.knowledge.LoadUI()                           // the knowledge history import's module (knowledge/knowledge_ui.go)
+	s.knowledge.LoadUI() // the knowledge history import's module (knowledge/knowledge_ui.go)
+	reg.Register(bgjob.New(s, s.knowledge))
 	reg.Register(knowledge.NewModule(s.knowledge)) // the knowledge base's entries, through its own Kernel
 	s.searchIndex().Routes()
 	s.durableHistory().Routes()

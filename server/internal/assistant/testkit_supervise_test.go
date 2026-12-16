@@ -2410,3 +2410,19 @@ func (st *driftPolicyTestStore) AppendFeed(context.Context, db.FeedRow) error { 
 func (st *driftPolicyTestStore) Feed(context.Context, string, time.Time, int) ([]db.FeedRow, error) {
 	return nil, nil
 }
+
+// Keep the check at the call site so failures name the scenario and the
+// failing observation. Arguments must be safe even on a successful path.
+func failSupervisionIf(t testing.TB, failed bool, format string, args ...any) {
+	t.Helper()
+	if failed {
+		t.Fatalf(format, args...)
+	}
+}
+
+func requireSupervisionOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

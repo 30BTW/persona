@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/extensions/knowledge-history"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bgjobwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
@@ -40,6 +41,7 @@ func (s source) Assets(ctx context.Context) (kbhistory.Assets, error) {
 }
 func (s source) Language(ctx context.Context) kbhistory.Language { return catalog(s.Lang(ctx)) }
 func (s source) Stopped(ctx context.Context, src string, why kbhistory.Reason) {
+	s.JobWake(src)
 	lang := s.Lang(ctx)
 	title, body := "assistant-kb_history.stopped_title", "assistant-kb_history.stopped_body"
 	reason := kbhistory.ReasonText(catalog(lang), why)
@@ -74,4 +76,17 @@ func (s source) Anchors(ctx context.Context, id string, q connectorwire.HistoryA
 
 func (s source) Media(ctx context.Context, id, ref string) (connectorwire.Media, error) {
 	return result(s.Host.ArchiveMedia(ctx, id, ref))
+}
+
+// JobSnapshots translates the standalone driver's projection at the module boundary.
+func (b binding) JobSnapshots(ctx context.Context) []bgjobwire.JobSnapshot {
+	raw := b.Driver.JobSnapshots(ctx)
+	if raw == nil {
+		return nil
+	}
+	out := make([]bgjobwire.JobSnapshot, len(raw))
+	for i, j := range raw {
+		out[i] = bgjobwire.JobSnapshot{JobKey: j.JobKey, State: bgjobwire.JobState(j.State), ApprovedAt: j.ApprovedAt, ProgressAt: j.ProgressAt, Cursor: j.Cursor, Processed: j.Processed, Total: j.Total, ResumeAt: j.ResumeAt, ReasonCode: j.ReasonCode, Summary: j.Summary, ActionHint: j.ActionHint}
+	}
+	return out
 }
