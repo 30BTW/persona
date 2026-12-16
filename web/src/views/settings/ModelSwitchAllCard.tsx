@@ -28,6 +28,7 @@ import { DisclosureSection } from "../../ui/DisclosureSection";
 import { pickerInputClass } from "./ModelBindingPickers";
 
 interface Options {
+  includeBackground: boolean;
   includeOverrides: boolean;
   includeTiers: boolean;
   replaceBalancedTiers: boolean;
@@ -35,10 +36,12 @@ interface Options {
   followDefaults: boolean;
 }
 
-const NO_OPTIONS: Options = { includeOverrides: false, includeTiers: false, replaceBalancedTiers: false, clearRoutines: false, followDefaults: false };
+const NO_OPTIONS: Options = { includeBackground: false, includeOverrides: false, includeTiers: false, replaceBalancedTiers: false, clearRoutines: false, followDefaults: false };
 
 /** A pinned skip: a direction lead's own pin, or a conversation whose own model is pinned. */
 const isPinnedSkip = (s: ModelSwitchSkipped) => s.code === "pinned_direction" || s.code === "pinned_conversation";
+/** Background processing (kb and its overrides) kept unchanged by default unless opted in. */
+const isBackgroundKeptSkip = (s: ModelSwitchSkipped) => s.code === "background_kept";
 
 interface PinDraft {
   direction: string;
@@ -183,6 +186,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
     ? {
       provider: balancedPicks[0]?.provider ?? "",
       sources: balancedPicks.map((p) => ({ provider: p.provider, model: p.model || undefined })),
+      include_background: options.includeBackground,
       include_overrides: options.includeOverrides,
       include_tiers: true,
       clear_routine_overrides: options.clearRoutines,
@@ -191,7 +195,8 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
       expected_revision: rev,
     }
     : {
-      provider, model: model || undefined, effort: effort || undefined, include_overrides: options.includeOverrides,
+      provider, model: model || undefined, effort: effort || undefined,
+      include_background: options.includeBackground, include_overrides: options.includeOverrides,
       include_tiers: options.includeTiers,
       tiers_mode: options.includeTiers ? (options.replaceBalancedTiers ? "all" : "keep_balanced") : undefined,
       clear_routine_overrides: options.clearRoutines, follow_defaults: options.followDefaults,
@@ -418,6 +423,7 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
         </p>
       )}
       <div className="mt-2">
+        {check("includeBackground", t("settings-modelconfiguration.switch_all_include_background"), t("settings-modelconfiguration.switch_all_include_background_hint"))}
         {check("includeOverrides", t("settings-modelconfiguration.switch_all_include_overrides"))}
         {isBalanced ? (
           <label className="flex items-start gap-2 py-1 text-meta text-ink-3">
@@ -479,7 +485,9 @@ export function ModelSwitchAllCard({ manager, revision, onChanged }: { manager?:
 
 function PreviewList({ result, replacesBalanced }: { result: ModelSwitchAllResult; replacesBalanced: boolean }) {
   const pinned = result.skipped.filter(isPinnedSkip);
-  const rest = result.skipped.filter((s) => !isPinnedSkip(s));
+  const nonPinned = result.skipped.filter((s) => !isPinnedSkip(s));
+  const background = nonPinned.filter(isBackgroundKeptSkip);
+  const rest = nonPinned.filter((s) => !isBackgroundKeptSkip(s));
   const showsReplaceBalanced = replacesBalanced && result.changes.some((c) => c.kind === "preset" && !c.balanced);
   return (
     <div data-testid="switch-all-preview-list" className="mt-3 rounded-control bg-inset px-3 py-2">
@@ -530,6 +538,26 @@ function PreviewList({ result, replacesBalanced }: { result: ModelSwitchAllResul
             {result.conversations.map((c) => <ConversationRow key={`${c.machine_id}:${c.session_id}`} pick={c} />)}
           </ul>
         </DisclosureSection>
+      )}
+      {background.length > 0 && (
+        <div data-testid="switch-all-background-skipped" className="mt-1.5 border-t border-line pt-1.5">
+          <p className="text-submeta font-medium text-ink-2">
+            {t("settings-modelconfiguration.switch_all_background_skipped", { count: formatNumber(background.length) })}
+          </p>
+          <ul className="divide-y divide-line">
+            {background.map((s) => (
+              <li key={`${s.kind}:${s.id}`} data-testid={`switch-all-background-skip-${s.id}`} className="py-1 text-submeta">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+                  <span className="min-w-0 text-ink">{s.name}</span>
+                  <span className="shrink-0 rounded-control bg-surface px-1.5 text-ink-3">
+                    {t("settings-modelconfiguration.switch_all_background_kept_badge")}
+                  </span>
+                </div>
+                <span className="block break-words text-ink-3">{s.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {pinned.length > 0 && (
         <div data-testid="switch-all-pinned-skipped" className="mt-1">

@@ -244,6 +244,7 @@
   "switch_skip_invalid_model": "这个模型名不能用于 Agent。",
   "switch_skip_no_active_profile": "当前没有使用模型方案，没有可切换的 Agent 预设。",
   "switch_skip_balanced_kept": "保持不变：这个预设会把工作分给多个模型。",
+  "switch_skip_background_kept": "默认保持不变：后台处理调用频率高，切到登录式订阅启动器容易触发风控或限流。如需一起切换，请勾选「同时切换后台处理模型」。",
   "switch_skip_keeps_its_agent": "保留自己的 Agent：默认设置用的是另一种 Agent。",
   "switch_skip_inheritor": "已跳过，以免跟随这个默认设置的「{use}」无法运行。",
   "err_direction_pin_lead": "只有方向主管对话可以固定模型。",

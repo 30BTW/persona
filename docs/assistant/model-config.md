@@ -404,11 +404,15 @@ and undo. Settings clients use a full device credential and name the Manager in 
 ### Switch all models
 
 Settings › Models offers one **Switch all models** action when the inheritance catalog includes `switch_all: true`
-(both the Hub and the selected Manager support it). It changes the **defaults only**: the three everyday defaults
-(`assistant`, `agent.new`, `kb`), and on request the explicit overrides under them, the scheduled tasks' own model
-fields and the active profile's Agent presets. Uses that inherit follow without a write. Voice plugins, the
-independent review models and per-conversation picks are never written by the switch itself. The shared types and
-samples live in `schema/wire/model-switch-all.schema.json` and `spec/fixtures/model-switch-all/commands.json`.
+(both the Hub and the selected Manager support it). It changes the **defaults only**: the conversation and Agent
+defaults (`assistant`, `agent.new`), plus background processing (`kb`) only when opted in (`include_background`), and on
+request the explicit overrides under the defaults being switched, the scheduled tasks' own model fields and the active
+profile's Agent presets. Background processing (`kb` and any explicit overrides rooted under it such as `inbox.triage`,
+`agent.delegate`, `translate`, `meeting.minutes`, `owner_words.triage` and extension API purposes) stays unchanged by
+default because its high-frequency calls can trigger rate limits or risk controls on sign-in subscription launchers.
+Uses that inherit follow without a write. Voice plugins, the independent review models and per-conversation picks are
+never written by the switch itself. The shared types and samples live in `schema/wire/model-switch-all.schema.json` and
+`spec/fixtures/model-switch-all/commands.json`.
 
 - `GET /api/v1/model-config/switch-sources` lists the sources the switch can name, grouped as `launcher` (a launcher
   on your computers), `managed` (a launcher or channel added in Persona) and `api` (a direct API or extension
@@ -416,15 +420,17 @@ samples live in `schema/wire/model-switch-all.schema.json` and `spec/fixtures/mo
   balanced-pool switches (`sources`). `health` comes from the provider's saved status only; nothing is probed.
 - `POST /api/v1/model-config/switch-all` takes `provider`, an optional `model` and `effort`, optional `sources`
   (2–3 distinct `{provider, model?, effort?}` entries with at least two launcher or managed sources for a balanced
-  pool), `include_overrides`, `include_tiers`, `tiers_mode`, `follow_defaults`, `clear_routine_overrides`, `dry_run`
+  pool), `include_background` (off by default; older clients omitting it leave `kb` and `kb`-rooted overrides untouched),
+  `include_overrides`, `include_tiers`, `tiers_mode`, `follow_defaults`, `clear_routine_overrides`, `dry_run`
   and `expected_revision` from the inheritance catalog. It uses the same full device credential and `X-Persona-Manager`
   header as the override commands. Each target is checked the way a single edit is (the model ID, the final screening
-  binding, the connection) and then with the override reset's compatibility evaluator. A target that fails is listed in
-  `skipped` with a localized reason (`already_matches`, `incompatible`, `read_only`, `triage_in_use`,
-  `launcher_required`, `invalid_model`, `no_active_profile`, `balanced_kept`, `keeps_its_agent`, `pinned_direction`,
-  `pinned_conversation`). A default whose change would leave an inheriting use unable to run, or break a plugin that
-  needs information screening, is skipped rather than failing the switch. A dry run writes nothing and returns the
-  projected revision.
+  binding, the connection) and then with the override reset's compatibility evaluator. A target that fails or stays
+  excluded by default is listed in `skipped` with a localized reason (`already_matches`, `incompatible`, `read_only`,
+  `triage_in_use`, `launcher_required`, `invalid_model`, `no_active_profile`, `balanced_kept`, `background_kept`,
+  `keeps_its_agent`, `pinned_direction`, `pinned_conversation`). Even when `include_overrides` is on, explicit overrides
+  under `kb` stay skipped as `background_kept` unless `include_background` is also on. A default whose change would leave
+  an inheriting use unable to run, or break a plugin that needs information screening, is skipped rather than failing the
+  switch. A dry run writes nothing and returns the projected revision.
 - **Balanced pool mode (`sources`).** Omitting `sources` keeps the single-source switch unchanged. With 2–3 `sources`,
   each default and override takes the first compatible source in `sources`, and Agent presets (`include_tiers` is always
   included) become cross-family, remaining-quota-paced balanced pools (`ModelTier.Balanced`, `candidate_policy: pace`,

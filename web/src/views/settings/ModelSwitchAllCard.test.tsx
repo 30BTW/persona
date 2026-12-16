@@ -674,4 +674,53 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
       "Claude Code · claude-old → Follows defaults · Codex · Source's default model",
     );
   });
+
+  it("keeps background processing off by default, shows the kept-by-default preview section, and sends include_background when opted in", async () => {
+    const calls: { url: string; body?: unknown }[] = [];
+    const base = structuredClone(switchAll.ModelSwitchAllResult[0]) as {
+      skipped: { kind: string; id: string; name: string; code: string; reason: string }[];
+    };
+    await render(catalog(true), calls, {
+      switchAll: (sent) => {
+        const req = sent as { dry_run: boolean; include_background?: boolean };
+        const skipped = req.include_background ? base.skipped.filter((s) => s.code !== "background_kept") : base.skipped;
+        return json({ ...base, skipped, dry_run: req.dry_run, applied: !req.dry_run, undo_receipt: req.dry_run ? undefined : "receipt-bg" });
+      },
+    });
+    await click("switch-all-open");
+    const box = q<HTMLInputElement>("switch-all-includeBackground")!;
+    expect(box.checked).toBe(false);
+    expect(box.closest("label")?.textContent).toContain("rate limits or risk controls");
+
+    await pick("switch-all-source", "launcher.claude");
+    await click("switch-all-preview");
+    expect(calls.filter((c) => c.url.includes("/switch-all")).at(-1)?.body).toMatchObject({
+      include_background: false,
+      dry_run: true,
+    });
+    expect(q("switch-all-background-skipped")?.textContent).toContain("Background processing kept unchanged (1)");
+    expect(q("switch-all-background-skip-kb")?.textContent).toContain("Kept by default");
+    expect(q("switch-all-background-skip-kb")?.textContent).toContain("rate limits or risk controls");
+
+    // Turning on includeBackground clears the preview and sends include_background: true.
+    await click("switch-all-includeBackground");
+    expect(box.checked).toBe(true);
+    expect(q("switch-all-preview-list")).toBeNull();
+    await click("switch-all-preview");
+    expect(calls.filter((c) => c.url.includes("/switch-all")).at(-1)?.body).toMatchObject({
+      include_background: true,
+      dry_run: true,
+    });
+    expect(q("switch-all-background-skipped")).toBeNull();
+
+    // Balanced mode carries include_background as well.
+    await click("switch-all-mode-balanced");
+    await click("switch-all-balanced-source-launcher.claude");
+    await click("switch-all-balanced-source-launcher.channel");
+    await click("switch-all-preview");
+    expect(calls.filter((c) => c.url.includes("/switch-all")).at(-1)?.body).toMatchObject({
+      include_background: true,
+      dry_run: true,
+    });
+  });
 });

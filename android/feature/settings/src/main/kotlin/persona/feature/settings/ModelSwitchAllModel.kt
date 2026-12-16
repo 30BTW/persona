@@ -265,6 +265,7 @@ internal data class ModelSwitchAllChoice(
     val model: String = "",
     val effort: String = "",
     val balancedSources: List<ModelBalancedPick> = emptyList(),
+    val includeBackground: Boolean = false,
     val includeOverrides: Boolean = false,
     val includeTiers: Boolean = false,
     val replaceBalancedTiers: Boolean = false,
@@ -275,12 +276,14 @@ internal data class ModelSwitchAllChoice(
         ModelSwitchAllRequest(
             provider = balancedSources.first().provider,
             sources = balancedSources.map { ModelSwitchSourceTarget(provider = it.provider, model = it.model.ifBlank { null }) },
+            includeBackground = includeBackground,
             includeOverrides = includeOverrides, includeTiers = true, followDefaults = followDefaults,
             clearRoutineOverrides = clearRoutines, dryRun = dryRun, expectedRevision = revision,
         )
     } else {
         ModelSwitchAllRequest(
             provider = provider, model = model.ifBlank { null }, effort = effort.ifBlank { null },
+            includeBackground = includeBackground,
             includeOverrides = includeOverrides, includeTiers = includeTiers,
             tiersMode = if (includeTiers) {
                 if (replaceBalancedTiers) ModelSwitchTiersMode.All else ModelSwitchTiersMode.KeepBalanced

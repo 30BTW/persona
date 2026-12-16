@@ -244,6 +244,7 @@
   "switch_skip_invalid_model": "このモデル名は Agent には使えません。",
   "switch_skip_no_active_profile": "使用中のモデルプロファイルがないため、切り替える Agent プリセットはありません。",
   "switch_skip_balanced_kept": "そのままにします。このプリセットは複数のモデルに作業を分けます。",
+  "switch_skip_background_kept": "既定では変更しません。バックグラウンド処理は呼び出し頻度が高く、ログイン式のサブスクリプションランチャーへ切り替えるとレート制限やリスク制御にかかりやすいためです。一緒に切り替える場合は「バックグラウンド処理モデルも切り替える」をオンにしてください。",
   "switch_skip_keeps_its_agent": "自分の Agent のままです。デフォルトは別の種類の Agent を使います。",
   "switch_skip_inheritor": "このデフォルトに従う「{use}」が動かなくならないよう、スキップしました。",
   "err_direction_pin_lead": "モデルを固定できるのは方向リードの会話だけです。",

@@ -230,78 +230,88 @@ struct ModelSwitchAllView: View {
         }
     }
 
-    private var optionsSection: some View {
-        Section(String(localized: "Options [Switch All]")) {
-            Toggle(isOn: Binding(
-                get: { model.includeOverrides },
-                set: { model.setIncludeOverrides($0) }
-            )) {
-                Text("Also switch uses that set their own model [Switch All]")
-                    .font(Theme.Font.body)
-            }
-            .accessibilityIdentifier("switch-all-includeOverrides")
-
-            if model.isBalanced {
-                Toggle(isOn: .constant(true)) {
-                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                        Text("Also switch the active profile's Agent presets [Switch All]")
-                            .font(Theme.Font.body)
-                        Text("Always included in Balanced pool mode. [Switch All]")
-                            .font(Theme.Font.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(true)
-                .accessibilityIdentifier("switch-all-includeTiers")
-            } else {
-                Toggle(isOn: Binding(
-                    get: { model.includeTiers },
-                    set: { model.setIncludeTiers($0) }
-                )) {
-                    Text("Also switch the active profile's Agent presets [Switch All]")
-                        .font(Theme.Font.body)
-                }
-                .accessibilityIdentifier("switch-all-includeTiers")
-
-                Toggle(isOn: Binding(
-                    get: { model.includeTiers && model.replaceBalancedTiers },
-                    set: { model.setReplaceBalancedTiers($0) }
-                )) {
-                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                        Text("Also replace balanced pools [Switch All]")
-                            .font(Theme.Font.body)
-                        Text("Off by default; balanced presets stay as they are. On replaces them with the chosen model too (undo restores them). [Switch All]")
-                            .font(Theme.Font.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(!model.includeTiers)
-                .padding(.leading, Theme.Space.m)
-                .accessibilityIdentifier("switch-all-replaceBalancedTiers")
-            }
-
-            Toggle(isOn: Binding(
-                get: { model.clearRoutines },
-                set: { model.setClearRoutines($0) }
-            )) {
-                Text("Make scheduled tasks with their own model follow the defaults [Switch All]")
-                    .font(Theme.Font.body)
-            }
-            .accessibilityIdentifier("switch-all-clearRoutines")
-
-            Toggle(isOn: Binding(
-                get: { model.followDefaults },
-                set: { model.setFollowDefaults($0) }
-            )) {
-                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    Text("Make all current conversations follow the defaults [Switch All]")
-                        .font(Theme.Font.body)
-                    Text("Off by default. Undo does not give conversations their old model back. [Switch All]")
+    private func optionRow(
+        _ title: String,
+        subtitle: String? = nil,
+        get: @escaping () -> Bool,
+        set: @escaping (Bool) -> Void = { _ in },
+        disabled: Bool = false,
+        indented: Bool = false,
+        id: String
+    ) -> some View {
+        Toggle(isOn: Binding(get: { get() }, set: { set($0) })) {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Text(title).font(Theme.Font.body)
+                if let subtitle {
+                    Text(subtitle)
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            .accessibilityIdentifier("switch-all-followDefaults")
+        }
+        .disabled(disabled)
+        .padding(.leading, indented ? Theme.Space.m : 0)
+        .accessibilityIdentifier(id)
+    }
+
+    private var optionsSection: some View {
+        Section(String(localized: "Options [Switch All]")) {
+            optionRow(
+                String(localized: "Also switch background processing models [Switch All]"),
+                subtitle: String(localized: "Off by default: background processing calls run frequently, and switching them to a sign-in subscription launcher can trigger rate limits or risk controls. [Switch All]"),
+                get: { model.includeBackground },
+                set: { model.setIncludeBackground($0) },
+                id: "switch-all-includeBackground"
+            )
+
+            optionRow(
+                String(localized: "Also switch uses that set their own model [Switch All]"),
+                get: { model.includeOverrides },
+                set: { model.setIncludeOverrides($0) },
+                id: "switch-all-includeOverrides"
+            )
+
+            if model.isBalanced {
+                optionRow(
+                    String(localized: "Also switch the active profile's Agent presets [Switch All]"),
+                    subtitle: String(localized: "Always included in Balanced pool mode. [Switch All]"),
+                    get: { true },
+                    disabled: true,
+                    id: "switch-all-includeTiers"
+                )
+            } else {
+                optionRow(
+                    String(localized: "Also switch the active profile's Agent presets [Switch All]"),
+                    get: { model.includeTiers },
+                    set: { model.setIncludeTiers($0) },
+                    id: "switch-all-includeTiers"
+                )
+
+                optionRow(
+                    String(localized: "Also replace balanced pools [Switch All]"),
+                    subtitle: String(localized: "Off by default; balanced presets stay as they are. On replaces them with the chosen model too (undo restores them). [Switch All]"),
+                    get: { model.includeTiers && model.replaceBalancedTiers },
+                    set: { model.setReplaceBalancedTiers($0) },
+                    disabled: !model.includeTiers,
+                    indented: true,
+                    id: "switch-all-replaceBalancedTiers"
+                )
+            }
+
+            optionRow(
+                String(localized: "Make scheduled tasks with their own model follow the defaults [Switch All]"),
+                get: { model.clearRoutines },
+                set: { model.setClearRoutines($0) },
+                id: "switch-all-clearRoutines"
+            )
+
+            optionRow(
+                String(localized: "Make all current conversations follow the defaults [Switch All]"),
+                subtitle: String(localized: "Off by default. Undo does not give conversations their old model back. [Switch All]"),
+                get: { model.followDefaults },
+                set: { model.setFollowDefaults($0) },
+                id: "switch-all-followDefaults"
+            )
         }
     }
 
@@ -494,6 +504,34 @@ struct ModelSwitchAllView: View {
                 ? String(localized: "Preview [Switch All]")
                 : String(localized: "\(model.previewChangeRows.count) to change [Switch All]"))
                 .accessibilityIdentifier("switch-all-preview-list")
+        }
+
+        if !model.previewBackgroundSkips.isEmpty {
+            Section {
+                ForEach(model.previewBackgroundSkips) { skip in
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                        HStack(alignment: .center, spacing: Theme.Space.s) {
+                            Text(skip.name).font(Theme.Font.body)
+                            Spacer(minLength: Theme.Space.s)
+                            Chip(
+                                text: String(localized: "Kept by default [Switch All]"),
+                                look: .neutral,
+                                compact: true
+                            )
+                        }
+                        if !skip.reason.isEmpty {
+                            Text(skip.reason)
+                                .font(Theme.Font.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, Theme.Space.xxs)
+                    .accessibilityIdentifier("switch-all-background-skip-\(skip.targetID)")
+                }
+            } header: {
+                Text("Background processing kept unchanged (\(model.previewBackgroundSkips.count)) [Switch All]")
+                    .accessibilityIdentifier("switch-all-background-skipped")
+            }
         }
 
         if !model.previewPinnedSkips.isEmpty {

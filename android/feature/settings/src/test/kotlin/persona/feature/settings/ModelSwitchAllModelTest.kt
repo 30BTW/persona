@@ -28,6 +28,7 @@ class ModelSwitchAllModelTest {
         assertFalse(apply.dryRun)
         assertEquals("rev-1", apply.expectedRevision)
         assertEquals(false, apply.followDefaults)
+        assertEquals(false, apply.includeBackground)
         assertEquals(false, apply.includeOverrides)
         assertNull(apply.model)
         assertEquals(ModelOverrideUndoReceipt("receipt-1"), m.state.value.applied?.undoReceipt)
@@ -308,5 +309,28 @@ class ModelSwitchAllModelTest {
         m.setIncludeTiers(false)
         assertFalse(m.state.value.choice.includeTiers)
         assertFalse(m.state.value.choice.replaceBalancedTiers)
+    }
+
+    @Test fun includeBackgroundDefaultsOffDropsPreviewAndPropagatesToBothModes() = runTest {
+        val hub = SwitchAllFakeHub()
+        val m = model(hub)
+        m.loadSources()
+        assertFalse(m.state.value.choice.includeBackground)
+
+        m.pickSource("launcher.claude")
+        m.preview()
+        assertEquals(false, hub.requests.last().includeBackground)
+        assertEquals(ModelSwitchSkipCode.BackgroundKept, m.state.value.preview?.skipped?.single()?.code)
+
+        m.choose { it.copy(includeBackground = true) }
+        assertNull(m.state.value.preview)
+        m.preview()
+        assertEquals(true, hub.requests.last().includeBackground)
+
+        m.pickMode(ModelSwitchAllMode.Balanced)
+        m.toggleBalancedSource("launcher.claude")
+        m.toggleBalancedSource("launcher.codex")
+        m.preview()
+        assertEquals(true, hub.requests.last().includeBackground)
     }
 }

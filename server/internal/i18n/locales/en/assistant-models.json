@@ -244,6 +244,7 @@
   "switch_skip_invalid_model": "The model name is not valid for an Agent.",
   "switch_skip_no_active_profile": "No model profile is in use, so there are no Agent presets to switch.",
   "switch_skip_balanced_kept": "Kept as it is: this preset spreads work over several models.",
+  "switch_skip_background_kept": "Kept unchanged by default: frequent background processing calls can trigger rate limits or risk controls on sign-in subscription launchers. Turn on \"Also switch background processing models\" to include it.",
   "switch_skip_keeps_its_agent": "Keeps its own agent: the defaults run another kind of agent.",
   "switch_skip_inheritor": "Skipped so that {use}, which follows this default, keeps working.",
   "err_direction_pin_lead": "Only a direction lead conversation can pin a model.",

@@ -400,3 +400,132 @@ func TestSwitchAllPostgresRoutineResetEvaluation(t *testing.T) {
 		}
 	})
 }
+
+// Background processing (kb and explicit overrides rooted under kb) stays unchanged by default unless include_background
+// is set, in both single-source and balanced-pool modes, and participates in Undo when opted in.
+func TestSwitchAllPostgresBackgroundKeptByDefaultAndOptIn(t *testing.T) {
+	r := newOverrideRig(t)
+	addCodexLauncher(r)
+	const extPurpose = "extension.example-bg"
+	r.h.modelExts = []assistantwire.ModelExtension{{ID: "example-bg", Name: "Example background"}}
+	r.binding("assistant", assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-old"})
+	r.binding("kb", assistantwire.ModelBinding{Provider: "legacy.ai", Model: "bg-old"})
+	r.binding("inbox.triage", assistantwire.ModelBinding{Provider: "legacy.ai", Model: "triage-old"})
+	r.binding(PurposeTranslate, assistantwire.ModelBinding{Provider: "legacy.ai", Model: "translate-old"})
+	r.binding(extPurpose, assistantwire.ModelBinding{Provider: "legacy.ai", Model: "ext-old"})
+	r.binding(PurposeMain, assistantwire.ModelBinding{Provider: "launcher.claude", Model: "claude-main"})
+
+	beforeKb := r.row("kb")
+	beforeTriage := r.row("inbox.triage")
+	beforeTranslate := r.row(PurposeTranslate)
+	beforeExt := r.row(extPurpose)
+
+	// 1. Default (include_background omitted/false) with include_overrides: true skips kb and all kb-rooted overrides.
+	req := assistantwire.ModelSwitchAllRequest{
+		Provider:         "launcher.claude",
+		Model:            "claude-new",
+		IncludeOverrides: true,
+		DryRun:           true,
+		ExpectedRevision: r.catalog().OverridesRevision,
+	}
+	preview := r.switchResult(r.switchAll(req))
+	if _, ok := switchChange(preview, assistantwire.ModelSwitchTargetKindDefault, "kb"); ok {
+		t.Fatalf("kb changed without include_background: %+v", preview)
+	}
+	for _, want := range []struct {
+		kind assistantwire.ModelSwitchTargetKind
+		id   string
+	}{
+		{assistantwire.ModelSwitchTargetKindDefault, "kb"},
+		{assistantwire.ModelSwitchTargetKindOverride, "inbox.triage"},
+		{assistantwire.ModelSwitchTargetKindOverride, PurposeTranslate},
+		{assistantwire.ModelSwitchTargetKindOverride, extPurpose},
+	} {
+		skip, ok := switchSkip(preview, want.kind, want.id)
+		if !ok || skip.Code != assistantwire.ModelSwitchSkipCodeBackgroundKept || skip.Reason == "" {
+			t.Fatalf("missing background_kept skip for %s/%s: %+v", want.kind, want.id, preview.Skipped)
+		}
+		if _, changed := switchChange(preview, want.kind, want.id); changed {
+			t.Fatalf("%s/%s was both changed and skipped: %+v", want.kind, want.id, preview)
+		}
+	}
+	if _, ok := switchChange(preview, assistantwire.ModelSwitchTargetKindOverride, PurposeMain); !ok {
+		t.Fatalf("non-background override should still switch: %+v", preview)
+	}
+
+	// Balanced pool mode (non-tiers_only) also keeps kb and kb-rooted overrides unchanged when include_background is false.
+	balPreview := r.switchResult(r.switchAll(assistantwire.ModelSwitchAllRequest{
+		Provider: "launcher.claude",
+		Sources: []assistantwire.ModelSwitchSourceTarget{
+			{Provider: "launcher.claude", Model: "claude-new"},
+			{Provider: "launcher.codex", Model: "gpt-5.4"},
+		},
+		IncludeOverrides: true,
+		DryRun:           true,
+		ExpectedRevision: r.catalog().OverridesRevision,
+	}))
+	if skip, ok := switchSkip(balPreview, assistantwire.ModelSwitchTargetKindDefault, "kb"); !ok || skip.Code != assistantwire.ModelSwitchSkipCodeBackgroundKept {
+		t.Fatalf("balanced preview kb skip = %+v (found=%v)", skip, ok)
+	}
+	if skip, ok := switchSkip(balPreview, assistantwire.ModelSwitchTargetKindOverride, "inbox.triage"); !ok || skip.Code != assistantwire.ModelSwitchSkipCodeBackgroundKept {
+		t.Fatalf("balanced preview inbox.triage skip = %+v (found=%v)", skip, ok)
+	}
+
+	// Apply with include_background false leaves kb and all kb-rooted rows untouched on disk.
+	req.DryRun = false
+	applied := r.switchResult(r.switchAll(req))
+	if !applied.Applied {
+		t.Fatalf("applied = %+v", applied)
+	}
+	r.unchanged("kb", beforeKb)
+	r.unchanged("inbox.triage", beforeTriage)
+	r.unchanged(PurposeTranslate, beforeTranslate)
+	r.unchanged(extPurpose, beforeExt)
+
+	// 2. Opting in with include_background: true switches kb and kb-rooted overrides and restores them on Undo.
+	optIn := assistantwire.ModelSwitchAllRequest{
+		Provider:          "launcher.claude",
+		Model:             "claude-bg-new",
+		IncludeBackground: true,
+		IncludeOverrides:  true,
+		DryRun:            false,
+		ExpectedRevision:  r.catalog().OverridesRevision,
+	}
+	switched := r.switchResult(r.switchAll(optIn))
+	if !switched.Applied || switched.UndoReceipt == "" {
+		t.Fatalf("opt-in switch = %+v", switched)
+	}
+	for _, want := range []struct {
+		kind assistantwire.ModelSwitchTargetKind
+		id   string
+	}{
+		{assistantwire.ModelSwitchTargetKindDefault, "kb"},
+		{assistantwire.ModelSwitchTargetKindOverride, "inbox.triage"},
+		{assistantwire.ModelSwitchTargetKindOverride, PurposeTranslate},
+		{assistantwire.ModelSwitchTargetKindOverride, extPurpose},
+	} {
+		if ch, ok := switchChange(switched, want.kind, want.id); !ok || ch.After.Model != "claude-bg-new" {
+			t.Fatalf("opt-in change for %s/%s = %+v (found=%v); all=%+v", want.kind, want.id, ch, ok, switched)
+		}
+	}
+	if b := r.row("kb").record.Binding; b.Provider != "launcher.claude" || b.Model != "claude-bg-new" {
+		t.Fatalf("kb after opt-in = %+v", b)
+	}
+	if b := r.row("inbox.triage").record.Binding; b.Provider != "launcher.claude" || b.Model != "claude-bg-new" {
+		t.Fatalf("inbox.triage after opt-in = %+v", b)
+	}
+
+	requireOverrideStatus(t, r.restore(switched.UndoReceipt), http.StatusOK, "")
+	if b := r.row("kb").record.Binding; b.Provider != "legacy.ai" || b.Model != "bg-old" {
+		t.Fatalf("kb after undo = %+v", b)
+	}
+	if b := r.row("inbox.triage").record.Binding; b.Provider != "legacy.ai" || b.Model != "triage-old" {
+		t.Fatalf("inbox.triage after undo = %+v", b)
+	}
+	if b := r.row(PurposeTranslate).record.Binding; b.Provider != "legacy.ai" || b.Model != "translate-old" {
+		t.Fatalf("translate after undo = %+v", b)
+	}
+	if b := r.row(extPurpose).record.Binding; b.Provider != "legacy.ai" || b.Model != "ext-old" {
+		t.Fatalf("extension after undo = %+v", b)
+	}
+}

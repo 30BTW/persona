@@ -98,7 +98,7 @@ internal fun switchResult(dryRun: Boolean) = ModelSwitchAllResult(
             ModelSwitchBinding("launcher.codex", "Codex", "codex-model", "xhigh"), ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default", "high")),
     ),
     skipped = listOf(ModelSwitchSkipped(ModelSwitchTargetKind.Default, ModelSwitchTargetID("kb"), "Lightweight background processing default",
-        ModelSwitchSkipCode.AlreadyMatches, "Already uses this model.")),
+        ModelSwitchSkipCode.BackgroundKept, "Kept unchanged by default: frequent background processing calls can trigger rate limits or risk controls on sign-in subscription launchers. Turn on \"Also switch background processing models\" to include it.")),
     conversations = emptyList(),
     undoReceipt = if (dryRun) null else ModelOverrideUndoReceipt("receipt-1"),
 )

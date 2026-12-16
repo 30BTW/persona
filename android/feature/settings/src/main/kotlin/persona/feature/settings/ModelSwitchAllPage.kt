@@ -273,7 +273,29 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
                 }
             }
             val pinnedSkips = preview.skipped.filter(::isPinnedSkip)
-            val otherSkips = preview.skipped.filterNot(::isPinnedSkip)
+            val nonPinnedSkips = preview.skipped.filterNot(::isPinnedSkip)
+            val backgroundSkips = nonPinnedSkips.filter(::isBackgroundKeptSkip)
+            val otherSkips = nonPinnedSkips.filterNot(::isBackgroundKeptSkip)
+            if (backgroundSkips.isNotEmpty()) {
+                item("background-skipped-header") {
+                    JSectionHeader(pluralStringResource(R.plurals.settings_switch_all_background_skipped, backgroundSkips.size, backgroundSkips.size))
+                }
+                backgroundSkips.forEachIndexed { index, skip ->
+                    item("background-skip-${skip.kind.raw}-${skip.id}") {
+                        JGroupItem(GroupPosition.of(index, backgroundSkips.size)) {
+                            JRow(
+                                skip.name,
+                                Modifier.testTag("switch-all-background-skip-${skip.id}"),
+                                titleLines = 2,
+                                subtitle = skip.reason,
+                                subtitleLines = Int.MAX_VALUE,
+                                chevron = false,
+                                titleAccessory = { JTag(stringResource(R.string.settings_switch_all_background_kept_badge)) },
+                            )
+                        }
+                    }
+                }
+            }
             if (pinnedSkips.isNotEmpty()) {
                 item("pinned-skipped-header") {
                     JSectionHeader(pluralStringResource(R.plurals.settings_switch_all_pinned_skipped, pinnedSkips.size, pinnedSkips.size))
@@ -293,7 +315,7 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
                 }
                 otherSkips.forEachIndexed { index, skip ->
                     item("skip-${skip.kind.raw}-${skip.id}") {
-                        JGroupItem(GroupPosition.of(index, otherSkips.size)) { JRow(skip.name, subtitle = skip.reason, subtitleLines = 3) }
+                        JGroupItem(GroupPosition.of(index, otherSkips.size)) { JRow(skip.name, subtitle = skip.reason, subtitleLines = Int.MAX_VALUE) }
                     }
                 }
             }
@@ -342,6 +364,10 @@ private fun LazyListScope.switchAllOptions(state: ModelSwitchAllState, model: Mo
     val choice = state.choice
     item("options-header") { JSectionHeader(stringResource(R.string.settings_switch_all_options)) }
     val rows = buildList {
+        add(SwitchOptionRow("background", "switch-all-include-background", R.string.settings_switch_all_include_background,
+            choice.includeBackground, subtitleRes = R.string.settings_switch_all_include_background_hint) { on ->
+            model.choose { it.copy(includeBackground = on) }
+        })
         add(SwitchOptionRow("overrides", "switch-all-option-0", R.string.settings_switch_all_include_overrides,
             choice.includeOverrides) { on -> model.choose { it.copy(includeOverrides = on) } })
         add(SwitchOptionRow("tiers", "switch-all-option-1", R.string.settings_switch_all_include_tiers,
@@ -449,6 +475,9 @@ private fun healthText(health: ModelSwitchSourceHealth): Int? = when (health) {
 
 private fun isPinnedSkip(skip: persona.core.contracts.generated.ModelSwitchSkipped) =
     skip.code == ModelSwitchSkipCode.PinnedDirection || skip.code == ModelSwitchSkipCode.PinnedConversation
+
+private fun isBackgroundKeptSkip(skip: persona.core.contracts.generated.ModelSwitchSkipped) =
+    skip.code == ModelSwitchSkipCode.BackgroundKept
 
 /** "2 pinned directions · 1 pinned conversation", or null when nothing is pinned. */
 @Composable

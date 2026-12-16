@@ -151,6 +151,7 @@ struct ModelSwitchAllModelTests {
         await model.loadSources()
 
         #expect(model.followDefaults == false)
+        #expect(model.includeBackground == false)
         #expect(model.includeOverrides == false)
         #expect(model.includeTiers == false)
         #expect(model.replaceBalancedTiers == false)
@@ -167,6 +168,14 @@ struct ModelSwitchAllModelTests {
         model.pickSource("launcher.codex")
         model.pickModel("gpt-5.5-codex")
         model.pickEffort("high")
+
+        // includeBackground defaults off and sends true once opted in.
+        #expect(model.buildRequest(dryRun: true, revision: "rev-1").includeBackground == false)
+        model.setIncludeBackground(true)
+        #expect(model.includeBackground == true)
+        #expect(model.buildRequest(dryRun: true, revision: "rev-1").includeBackground == true)
+        model.setIncludeBackground(false)
+        #expect(model.buildRequest(dryRun: true, revision: "rev-1").includeBackground == false)
 
         // replaceBalancedTiers cannot turn on while includeTiers is off.
         model.setReplaceBalancedTiers(true)
@@ -206,8 +215,12 @@ struct ModelSwitchAllModelTests {
         #expect(req.provider == "launcher.claude")
         #expect(req.sources?.count == 2)
         #expect(req.sources?[0].model == "claude-sonnet-5-5")
+        #expect(req.includeBackground == false)
         #expect(req.includeTiers == true)
         #expect(req.tiersMode == nil)
+
+        model.setIncludeBackground(true)
+        #expect(model.buildRequest(dryRun: true, revision: "rev-9").includeBackground == true)
     }
 
     @Test func previewPartitionsPinnedSkipsAndFormatsFriendlyConversationRows() async throws {
@@ -230,7 +243,8 @@ struct ModelSwitchAllModelTests {
             }
           ],
           "skipped": [
-            {"kind": "override", "id": "kb", "name": "Information processing", "code": "already_matches", "reason": "Already matches"},
+            {"kind": "default", "id": "kb", "name": "Information processing", "code": "background_kept", "reason": "Kept unchanged by default due to high-frequency calls."},
+            {"kind": "override", "id": "translate", "name": "Translation", "code": "already_matches", "reason": "Already matches"},
             {"kind": "conversation", "id": "lead-active", "name": "Release readiness", "code": "pinned_direction", "reason": "Direction pinned"},
             {"kind": "conversation", "id": "conv-pinned", "name": "Design review", "code": "pinned_conversation", "reason": "Conversation pinned"}
           ],
@@ -261,6 +275,7 @@ struct ModelSwitchAllModelTests {
         let ok = await model.runPreview()
         #expect(ok == true)
         #expect(model.showsReplaceBalancedPreview == true)
+        #expect(model.previewBackgroundSkips.map(\.code) == [.backgroundKept])
         #expect(model.previewPinnedSkips.map(\.code) == [.pinnedDirection, .pinnedConversation])
         #expect(model.previewOtherSkips.map(\.code) == [.alreadyMatches])
         let changeRow = try #require(model.previewChangeRows.first)
