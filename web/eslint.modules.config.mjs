@@ -151,6 +151,15 @@ function shellVerdict(file, abs, partial, audit) {
     if (under(target, CONTRACTS) || target.startsWith("lib/ui-placements-")) return null;
     return "The public shell contracts may only depend on placement readers and other contracts.";
   }
+  if (["core/module-contributions", "core/module-page-slots"].includes(target) &&
+      !/^core\/(ChatSlots|NewAgentSlots|TasksSlots|SettingsRows)\.tsx$/.test(from) &&
+      !(from === "views/assistant/IncomingCall.tsx" && target === "core/module-page-slots")) {
+    return "Only slot hosts can read module contributions.";
+  }
+  if (target === "core/SettingsRows" && !["views/settings/ModelsSettings.tsx", "views/settings/integrations/LarkGatewaySettings.tsx"].includes(from))
+    return "Only the managed Settings hosts can mount module rows.";
+  if (target === "core/ModuleCard" && from !== "views/chat/Interactions.tsx")
+    return "Only the interaction host can mount module cards.";
   const page = pageBodies.has("web/src/" + from);
   if (!page && from === "views/assistant/Tasks.tsx" && target === "views/assistant/AssistantTrayContents") return null;
   if (target === "views/shell/root-overlays") {
@@ -185,6 +194,7 @@ const boundary = {
     const file = context.filename ?? context.getFilename();
     const place = placeOf(file);
     const from = srcPath(file);
+    const feature = place.kind === "module" && !TEST.test(file);
     const standalone = !TEST.test(file) && (under(from, "pages") || pageBodies.has("web/src/" + from));
     const check = (node, source) => {
       if (!source) return;
@@ -203,7 +213,23 @@ const boundary = {
       const abs = spec.startsWith("/") ? resolve(SRC, "..", spec.slice(1)) : resolve(dirname(file), spec);
       const incomplete = partial && !spec.endsWith("/") && !spec.endsWith(".");
       const entry = stem(srcPath(abs));
-      if (standalone && ["views/NewAgent", "views/UsagePopover"].includes(entry)) {
+      if (feature && entry.endsWith("/test-register")) {
+        context.report({ node, message: "Module registration fixtures are test-only." });
+        return;
+      }
+      if (feature && entry === "core/module-host" && !["modules/mail/test-register.ts", "modules/recording/test-register.ts"].includes(from)) {
+        const readOnly = node.type === "TSImportType" || node.importKind === "type" || node.exportKind === "type" ||
+          node.type === "ImportDeclaration" && node.specifiers.every(s => s.importKind === "type" ||
+            ["moduleOn", "hubServes", "useModuleStates"].includes(s.imported?.name));
+        if (!readOnly) context.report({ node, message: "Modules declare contributions on their descriptor. Only the shell may register or load them." });
+        return;
+      }
+      if (feature && ["lib/palette", "lib/panel"].includes(entry) &&
+          (node.type !== "ImportDeclaration" || node.specifiers.some(s => s.type !== "ImportSpecifier"))) {
+        context.report({ node, message: "Use named imports for shell helpers." });
+        return;
+      }
+      if ((standalone || feature) && ["views/NewAgent", "views/UsagePopover"].includes(entry)) {
         context.report({ node: source, message: "Use the shell opener instead of mounting a global overlay." });
         return;
       }
@@ -226,11 +252,13 @@ const boundary = {
       TSExternalModuleReference: (n) => check(n, n.expression),
       CallExpression(n) {
         if (n.callee.name === "require") check(n, n.arguments[0]);
-        if (!standalone) return;
+        if (!standalone && !feature) return;
         const name = n.callee.name ?? n.callee.property?.name;
-        if (["registerContextCommands", "registerSidePanelPreloader", "useSidePanelHost", "createRoot", "hydrateRoot"].includes(name) ||
+        // The picture-in-picture window owns its own document. A stage portal uses the provided element.
+        if (feature && name === "createRoot" && n.arguments[0]?.object?.property?.name === "document") return;
+        if (["registerContextCommands", "registerSidePanelPreloader", "useSidePanelHost", "registerShellEntry", "registerRootOverlay", "createRoot", "hydrateRoot"].includes(name) ||
             name === "createPortal" && n.arguments[1]?.object?.name === "document") {
-          context.report({ node: n, message: "Standalone pages cannot register global entries or mount another root." });
+          context.report({ node: n, message: "Modules and standalone pages cannot register global entries or mount another root." });
         }
       },
     };

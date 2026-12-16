@@ -8,7 +8,7 @@
 // named for the meeting. In the desktop app the call rings the app too (#21403): its notification's Answer and Decline
 // act as this card's.
 import { useEffect, useRef, useState } from "react";
-import { takeAnsweredCall } from "../../core/module-host";
+import { takeAnsweredCall } from "../../core/module-page-slots";
 import { t } from "../../i18n";
 import { api, ApiError } from "../../lib/api";
 import { conversationRoute } from "../../lib/conversation-page";

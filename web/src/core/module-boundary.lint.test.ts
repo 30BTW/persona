@@ -74,6 +74,32 @@ describe("the module boundary", () => {
 describe("the Web shell boundary", () => {
   const baseline: string[] = JSON.parse(readFileSync(new URL("../../shell-imports.baseline.json", import.meta.url), "utf8"));
 
+  it("keeps module declarations and live controls separate from registration, placement and mounts", async () => {
+    const file = "src/modules/voice/Example.tsx";
+    for (const code of [
+      'import type { ModuleDescriptor, ShellLivePlace } from "../../core/module-host";',
+      'import { moduleOn, useModuleStates } from "../../core/module-host";',
+      'import { useChatStageHost } from "../../core/ui-contracts";',
+      'createPortal(<VoiceStage className="wide" />, host);',
+      'createRoot(pip.document.body);',
+    ]) expect(await problems(file, code), code).toBe(0);
+    for (const code of [
+      'import { registerModule as inject } from "../../core/module-host";',
+      'import { chatSlotFillers as read } from "../../core/module-host";',
+      'export * from "../../core/module-host";',
+      'import * as shell from "../../core/module-host";',
+      'import("/src/core/module-host");',
+      'import "../../core/module-contributions";',
+      'export * from "../../core/module-page-slots";',
+      'import "../../core/SettingsRows";',
+      'import "../../core/ModuleCard";',
+      'import * as global from "../../lib/palette";',
+      'registerShellEntry(component);',
+      'createRoot(document.body);',
+      'createPortal(<VoiceStage />, document.body);',
+    ]) expect(await problems(file, code), code).toBeGreaterThan(0);
+  });
+
   it("lets modules and standalone pages use the public contract", async () => {
     for (const file of ["src/modules/health/Example.tsx", "src/views/settings/Example.tsx", "src/pages/mail/Example.tsx"]) {
       expect(await problems(file, 'import { shellProjection, type ShellHost } from "../../core/ui-contracts";')).toBe(0);

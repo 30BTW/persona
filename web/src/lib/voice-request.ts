@@ -93,6 +93,11 @@ export function requestVoiceCall(mid: string, sid: string, within = REQUEST_MS, 
   listeners.forEach((l) => l());
 }
 
+/** Lets a page load the handler for an explicit request without consuming it. */
+export function hasVoiceRequest(mid: string, sid: string): boolean {
+  return pending?.mid === mid && pending.sid === sid && Date.now() <= pending.until;
+}
+
 /** The request for this conversation, taken (true once): false when there is none, or it is too old. */
 export function takeVoiceCall(mid: string, sid: string): boolean {
   return takeVoiceCallRequest(mid, sid) !== null;

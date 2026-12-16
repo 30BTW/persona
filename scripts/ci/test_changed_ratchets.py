@@ -963,6 +963,31 @@ class CoreUIGovernanceTests(CommandCase):
         self.write(web.LOCK, (ROOT / web.LOCK).read_text(encoding="utf-8"))
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_module_slots_are_owned_by_the_declared_provider_and_gated_host(self):
+        voice = "web/src/modules/voice/module.ts"
+        host = "web/src/core/SettingsRows.tsx"
+        gate = "useModuleSlot(place, moduleSlots[place], settingsRowFillers)"
+
+        def seed():
+            self.write(host, 'function SettingsRows() {const rows = ' + gate + '; return <Row title="Old" />}')
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.write(voice, 'const descriptor = {chatSlots: ["chat.tail"], shellSlots: ["shell.live"]}')
+        self.edit(host, 'title="Old"', 'className="wide" title="New"')
+        self.commit("Declare chat and live contributions and edit row copy")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+
+        self.edit(voice, "chat.tail", "chat.extra")
+        self.edit(host, gate, "settingsRowFillers(place)")
+        self.commit("Add an unregistered contribution and bypass its placement")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        for path in (voice, host):
+            self.assertIn(path, error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_global_entries_stay_in_the_shell_even_for_exempt_pages(self):
         app = "web/src/App.tsx"
         host = "web/src/views/assistant/IncomingCallHost.tsx"

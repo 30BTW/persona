@@ -6,8 +6,6 @@
   "modules/health/HealthWorkspace.tsx -> views/chat/ChatHeaderActions.tsx",
   "modules/health/HealthWorkspace.tsx -> views/chat/ChatView.tsx",
   "modules/health/HealthWorkspace.tsx -> views/chat/Composer.tsx",
-  "modules/voice/chat/VoiceAvatarStage.tsx -> core/ChatSlots.tsx",
-  "modules/voice/chat/avatar-view.ts -> core/ChatSlots.tsx",
   "views/NewAgent.tsx -> core/NewAgentSlots.tsx",
   "views/agents/AgentsDirectory.tsx -> views/SidebarRows.tsx",
   "views/agents/AtsSessionGroup.tsx -> views/SidebarRows.tsx",

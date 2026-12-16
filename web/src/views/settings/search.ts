@@ -1,7 +1,8 @@
 import { mailReading } from "../../lib/mail";
 import { t } from "../../i18n";
 import { LOCAL_SHORTCUTS, SHORTCUTS } from "../../lib/shortcut-catalog";
-import { enabledSettingsSearch, registeredModules } from "../../core/module-host";
+import { enabledSettingsSearch } from "../../core/module-settings";
+import { registeredModules } from "../../core/module-host";
 import { integrationSearchGroups, integrationSearchKeywords } from "./integrations-registration";
 import { isLegacyIntegrationTab } from "../../lib/deep-links";
 import { tabInfo, TABS, type Tab } from "./nav";

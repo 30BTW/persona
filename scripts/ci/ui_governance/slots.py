@@ -97,6 +97,7 @@ class Catalog:
         self.display_hosts = {}
         self.composer_hosts = {}
         self.root_hosts = {}
+        self.module_hosts = {}
         self.essential_controls = {}
         self.placements = {}
         self.locations = {}
@@ -118,6 +119,8 @@ class Catalog:
                     raise ValueError(f"{PATH}: unknown slot role for {path}")
                 if client == "web" and surface == "root-overlays":
                     self.root_hosts[path] = roles
+                if client == "web" and surface == "module-contributions":
+                    self.module_hosts[path] = roles
                 for role, names in roles.items():
                     for name in names:
                         if not isinstance(name, str) or not name:

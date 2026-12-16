@@ -99,6 +99,54 @@ class WebHostTests(unittest.TestCase):
         new, kept = guard.page_entries(after, self.parse, owners, catalog)
         return guard.violations(old, new) or filters - kept
 
+    def test_module_descriptors_cannot_grant_themselves_a_shell_slot(self):
+        voice = "web/src/modules/voice/module.ts"
+        entry = 'const d = {chatSlots: ["chat.tail"], shellSlots: ["shell.live"]}'
+        self.assertFalse(self.page_diff({}, {voice: entry}))
+        for path, code in (
+            (voice, entry.replace("chat.tail", "chat.unlisted")),
+            (voice, entry.replace('"chat.tail"', '...extras')),
+            (voice, entry.replace('"chat.tail"', '"chat.tail", "chat.tail"')),
+            ("web/src/modules/mail/module.ts", entry),
+            (voice, 'import { chatSlotFillers as read } from "../../core/module-host"; read("chat.tail")'),
+            (voice, "registerModule(other)"),
+            (voice, "createPortal(widget, document.body)"),
+        ):
+            with self.subTest(code=code):
+                self.assertTrue(self.page_diff({}, {path: code}))
+
+    def test_live_slot_ownership_survives_descriptor_syntax_changes(self):
+        voice = "web/src/modules/voice/module.ts"
+        mail = "web/src/modules/mail/module.ts"
+        declared = {voice: 'const d = {shellSlots: ["shell.live"]}'}
+        for source in (
+            'const shellSlots = ["shell.live"] as const; const d = {shellSlots}',
+            'const d = {["shellSlots"]: ["shell.live"] as const}',
+        ):
+            with self.subTest(source=source):
+                self.assertFalse(self.page_diff(declared, {voice: source}))
+                self.assertTrue(self.page_diff({}, {mail: source}))
+                self.assertTrue(self.page_diff(declared, {voice: source.replace("shell.live", "shell.extra")}))
+
+    def test_module_hosts_keep_the_placement_and_loaded_live_paths(self):
+        for file, old, new in (
+            ("SettingsRows.tsx", "useModuleSlot(place, moduleSlots[place], settingsRowFillers)", "settingsRowFillers(place)"),
+            ("TasksSlots.tsx", "useModuleSlot(slot, moduleSlots[slot], tasksSlotFillers)", "tasksSlotFillers(slot)"),
+            ("ChatSlots.tsx", "<Part {...props} />", "<><Part {...props} /><BareWidget /></>"),
+            ("NewAgentSlots.tsx", "moduleSlots[slot]", "other"),
+            ("module-contributions.ts", "!entry ||", "true ||"),
+            ("module-host.ts", "return [...registry.values()]\n    .filter((d) => d.shellSlots", "return enabledModules()\n    .filter((d) => d.shellSlots"),
+            ("ShellSlots.tsx", "shellSlotFillers(", "enabled && shellSlotFillers("),
+        ):
+            path = "web/src/core/" + file
+            source = (ROOT / path).read_text()
+            with self.subTest(file=file):
+                self.assertIn(old, source)
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new)}))
+        path = "web/src/core/ShellSlots.tsx"
+        control = 'function ShellLive() {return <Part place={place} title="End" />}'
+        self.assertFalse(self.page_diff({path: control}, {path: control.replace('title="End"', 'className="wide" title="Stop"')}))
+
     def test_root_overlays_count_passive_siblings_and_keep_open_conditions(self):
         path = "web/src/App.tsx"
         shell = "function Shell() { return <div>%s</div> }"
@@ -316,7 +364,13 @@ class WebHostTests(unittest.TestCase):
                 mounts = {e["owner"] for e in self.parse(path, source)["entries"] if e["kind"] == "mount"}
                 for name in set.union(*roles.values()):
                     root = catalog.root_hosts.get(path, {})
-                    if name in root.get("builders", ()):
+                    module = catalog.module_hosts.get(path, {})
+                    if name in module.get("bindings", ()):
+                        self.assertTrue(any(e.identity == name and e.registered for e in entries) or
+                                        any(value.startswith(name + ":module binding ") for _, value in filters), name)
+                    elif name in module.get("builders", ()) or name in module.get("containers", ()):
+                        self.assertIn((path, name + ":module host"), filters)
+                    elif name in root.get("builders", ()):
                         self.assertTrue(any(value.startswith(name + ":root ") for _, value in filters), name)
                     elif name in root.get("bindings", ()):
                         self.assertTrue(any(e.identity == name and e.registered and "root-overlays" in e.surface

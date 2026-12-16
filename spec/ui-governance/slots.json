@@ -100,6 +100,39 @@
     },
     {
       "client": "web",
+      "surface": "module-contributions",
+      "adapter": "react",
+      "binding": {
+        "web/src/core/ChatSlots.tsx": {
+          "containers": ["ChatTail", "InteractionMarks", "useComposerAction", "useChatBar"],
+          "builders": ["useChatSlot", "renderFillers"], "bindings": ["./SlotBoundary#SlotBoundary", "Part", "TakeReporter"]
+        },
+        "web/src/core/NewAgentSlots.tsx": {
+          "containers": ["useNewAgentSlots"], "builders": ["useNewAgentSlot"], "bindings": ["./SlotBoundary#SlotBoundary", "PatchReporter", "Part"]
+        },
+        "web/src/core/TasksSlots.tsx": {
+          "containers": ["TasksPageSlot", "TaskDetailSlot"], "builders": ["useHasTasksSlot", "useTasksSlot"],
+          "bindings": ["./SlotBoundary#SlotBoundary", "Part"]
+        },
+        "web/src/core/SettingsRows.tsx": {"containers": ["SettingsRows"], "bindings": ["./SlotBoundary#SlotBoundary", "Row"]},
+        "web/src/core/ShellSlots.tsx": {"containers": ["ShellLive"], "bindings": ["ShellSlotBoundary", "Part", "shellSlotFillers"]},
+        "web/src/core/ModuleCard.tsx": {"containers": ["ModuleCard"], "builders": ["useCardRenderer"], "bindings": ["./SlotBoundary#SlotBoundary", "cardOf"]},
+        "web/src/core/module-host.ts": {"builders": ["registerModule", "chatSlotFillers", "shellSlotFillers"]},
+        "web/src/core/module-page-slots.ts": {"builders": ["settingsRowFillers", "newAgentSlotFillers", "tasksSlotFillers"]},
+        "web/src/core/module-contributions.ts": {"builders": ["useModuleSlot", "useLoadedParts"]},
+        "web/src/lib/ui-placements-call.ts": {"bindings": ["callPlacement"]},
+        "web/src/lib/ui-placements-module-slots.ts": {"bindings": ["moduleSlots", "launchPlacement"]},
+        "web/src/modules/voice/module.ts": {
+          "bindings": ["chatSlots:composer.trailingAction", "chatSlots:starter.trailingAction", "chatSlots:chat.tail", "chatSlots:chat.bar", "chatSlots:interaction.asked", "shellSlots:shell.live"]
+        },
+        "web/src/modules/recording/module.ts": {"bindings": ["shellSlots:shell.live"]},
+        "web/src/modules/execution-pools/module.ts": {"bindings": ["newAgentSlots:advanced.options", "settingsRows:models.computers"]},
+        "web/src/modules/lark/module.ts": {"bindings": ["settingsRows:connectors.lark"]},
+        "web/src/modules/task-workspace/module.ts": {"bindings": ["tasksSlots:tasks.page", "tasksSlots:tasks.detail"]}
+      }
+    },
+    {
+      "client": "web",
       "surface": "root-overlays",
       "adapter": "react",
       "binding": {
