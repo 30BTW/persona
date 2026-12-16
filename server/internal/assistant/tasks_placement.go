@@ -546,7 +546,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if withDefaults { // only what the task left open, after the fit, which may itself have filled some in
 		s.applyStartExtras(ctx, t, caller, facts, defaults, fit.Agent, params, presetNote)
 	}
-	defaultGoal := s.applyStartGoal(t, defaults, withDefaults, fit.Agent, defaultGoalRefusedOn(m, params, fit), params)
+	defaultGoal := s.applyStartGoal(ctx, t, defaults, withDefaults, fit.Agent, defaultGoalRefusedOn(m, params, fit), params)
 	if t.MachinePolicy == machineFixed || (t.Tier != "" && !t.startFilled.Preset) {
 		launcher := s.models().StartLauncher(ctx, t.Launcher)
 		r, bad := s.models().LauncherUnusableNow(ctx, m.ID, launcher)

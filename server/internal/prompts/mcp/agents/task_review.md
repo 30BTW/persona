@@ -1,4 +1,4 @@
-Review criteria/findings/scope; evidence.wake_on for replies. Park external waits with evidence.watch. Avoid Monitor/sleep polling. Rules: persona-work references/task-review.md. needs_user also needs prior_decision (or none) and new_context.{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
+Review tasks. Use evidence.wake_on for replies. Rules: persona-work references/task-review.md.{{template "shared/proposal_follow_up" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -61,6 +61,10 @@ Review criteria/findings/scope; evidence.wake_on for replies. Park external wait
     "rework_kind": {
       "type": "string",
       "enum": ["external_input", "substantive_new", "repeated_error", "low_roi_edge"]
+    },
+    "quality_defect": {
+      "type": "boolean",
+      "description": "For substantive_new: unmet existing criterion or worker-caused defect."
     },
     "checks": {
       "type": "array",

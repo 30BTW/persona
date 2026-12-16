@@ -3908,7 +3908,7 @@
   },
   {
     "name": "task_review",
-    "description": "Review criteria/findings/scope; evidence.wake_on for replies. Park external waits with evidence.watch. Avoid Monitor/sleep polling. Rules: persona-work references/task-review.md. needs_user also needs prior_decision (or none) and new_context. 方案/建议：开落地子待办或发卡问是否落地。",
+    "description": "Review tasks. Use evidence.wake_on for replies. Rules: persona-work references/task-review.md. 方案/建议：开落地子待办或发卡问是否落地。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -4007,6 +4007,10 @@
             "repeated_error",
             "low_roi_edge"
           ]
+        },
+        "quality_defect": {
+          "type": "boolean",
+          "description": "For substantive_new: unmet existing criterion or worker-caused defect."
         },
         "checks": {
           "type": "array",

@@ -93,6 +93,7 @@ type taskReviewArgs struct {
 	OwnerCancelDecisionID string        `json:"owner_cancel_decision_id"`
 	Verdict               string        `json:"verdict"`
 	ReworkKind            string        `json:"rework_kind"`
+	QualityDefect         bool          `json:"quality_defect"`
 	Checks                []ReviewCheck `json:"checks"`
 	Note                  string        `json:"note"`
 	// The conclusion card's (conclusion.go): accepted's outcome (done, or cannot be done), its one sentence of why and
@@ -215,8 +216,8 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 	default:
 		return taskReviewCall{}, fmt.Errorf("verdict must be accepted, rework, needs_user, parked, cancelled or findings")
 	}
-	if a.ReworkKind != "" && a.Verdict != reviewRework {
-		return taskReviewCall{}, fmt.Errorf("rework_kind applies to rework only")
+	if err := taskapp.ValidateReworkClassification(a.Verdict, a.ReworkKind, a.QualityDefect); err != nil {
+		return taskReviewCall{}, err
 	}
 	withdraw := a.WithdrawNeedsUser
 	if withdraw && (a.Verdict != reviewAccepted || a.UserCheck) {
@@ -224,9 +225,6 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 	}
 	if withdraw && a.Note == "" && strings.TrimSpace(a.Reason) == "" {
 		return taskReviewCall{}, fmt.Errorf("withdraw_needs_user: say in note why the user is not needed after all (the decision card is closed with it)")
-	}
-	if !validReworkKind(a.ReworkKind) {
-		return taskReviewCall{}, fmt.Errorf("rework_kind must be external_input, substantive_new, repeated_error or low_roi_edge")
 	}
 	if err := taskapp.ValidateFollowUpArgs(a.Verdict, a.DeferredScope, a.FollowUpTodoID, a.FollowUpMode, a.Note, a.Reason); err != nil {
 		return taskReviewCall{}, err
@@ -980,7 +978,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 			if verdict == reviewRework {
 				round, stalled := v.applyReworkAccounting(a.ReworkKind)
-				r.Round, r.ReworkKind, r.StalledReworkRounds = round, a.ReworkKind, stalled
+				r.Round, r.ReworkKind, r.StalledReworkRounds, r.QualityDefect = round, a.ReworkKind, stalled, a.QualityDefect
 			}
 			if verdict == reviewParked {
 				r.Reason, r.Until, r.WaitingOn, r.Parks = park.Reason, park.Until, park.WaitingOn, park.Count
@@ -1454,7 +1452,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Max: displayMax, Checks: taskapp.ReworkChecks(checks), Note: note})
 	// The task's origin still owns delivery. Attribute an owner-only refusal to the supervisor who tried this rework.
 	deliveryCtx := context.WithValue(ctx, reworkReviewerKey{}, beginResumeReview(self))
-	if s.reworkEscalate(deliveryCtx, t, v, a.ReworkKind, text) {
+	if s.reworkEscalate(deliveryCtx, t, v, reworkescalation.LadderKind(a.ReworkKind, a.QualityDefect), text) {
 		stalled := v.stalledReworkRounds()
 		return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds, "started on the next model candidate", a.ReworkKind, stalled, modelLed), nil
 	}
@@ -1466,28 +1464,21 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds, sent, a.ReworkKind, stalled, modelLed), nil
 }
 
-// reworkEscalate runs the opt-in ladder before the historical same-session send; true only when the ladder started a
-// replacement/owner hand-off. Off/corrupt/unavailable falls back to the old path (#31963).
+// reworkEscalate reports whether the opt-in ladder handled delivery or an owner handoff.
 func (s *Service) reworkEscalate(ctx context.Context, t Todo, v Supervision, kind, text string) bool {
 	cfg, err := reworkescalation.Load(ctx, s.store())
 	if err != nil || !cfg.Enabled() {
 		return false
 	}
-	vs, ks := reworkHistoryOf(v.Reviews)
+	vs, ks := make([]string, len(v.Reviews)), make([]string, len(v.Reviews))
+	for i, r := range v.Reviews {
+		vs[i], ks[i] = r.Verdict, reworkescalation.LadderKind(r.ReworkKind, r.QualityDefect)
+	}
 	_, done, err := reworkescalation.NewBridge(s).Run(ctx, cfg, t.ID, "", kind, text, vs, ks)
 	if err != nil {
 		s.logf("task %s: rework escalation fell back to ordinary send: %v", t.ID, err)
 	}
 	return done
-}
-
-// reworkHistoryOf projects the ledger to the verdict/kind slices the pure planner counts (oldest first).
-func reworkHistoryOf(rs []TaskReview) ([]string, []string) {
-	vs, ks := make([]string, len(rs)), make([]string, len(rs))
-	for i, r := range rs {
-		vs[i], ks[i] = r.Verdict, r.ReworkKind
-	}
-	return vs, ks
 }
 
 func (s *Service) ReworkRouting(ctx context.Context, id string) (*db.ModelRoutingRow, error) {
@@ -1502,9 +1493,20 @@ func (s *Service) ReworkProfile(ctx context.Context) (*models.ModelProfile, erro
 	return s.models().ActiveTiers(ctx)
 }
 
-func (s *Service) ReworkHandoff(ctx context.Context, id, _, launcher, model, effort, tier, prompt, _ string, _ int, _ int) error {
-	_, _, _, err := s.executeOwnerTodoHandoff(ctx, id, todoHandoffPostRequest{
-		Launcher: launcher, Tier: tier, Model: model, Effort: effort, Prompt: prompt})
+func (s *Service) ReworkHandoff(ctx context.Context, id, _, launcher, model, effort, tier, prompt, _ string, nextIndex, _ int) error {
+	req := todoHandoffPostRequest{Launcher: launcher, Tier: tier, Model: model, Effort: effort, Prompt: prompt}
+	var pick *models.TierPick
+	var err error
+	if nextIndex >= 0 && !s.collaborationRolesEnabled(ctx) {
+		if pick, err = reworkescalation.LegacyPick(ctx, s.models(), tier, nextIndex, launcher, model, effort); err != nil {
+			return err
+		}
+		req.Tier = "" // Use the guarded explicit handoff for the already-resolved legacy candidate.
+	}
+	handoff, _, _, err := s.executeOwnerTodoHandoff(ctx, id, req)
+	if pick != nil && err == nil && handoff.DeliveryStatus == handoffDeliveryAccepted {
+		reworkescalation.RecordLegacyPick(ctx, s.models(), *pick, id, string(handoff.TargetMachine), string(handoff.TargetSession))
+	}
 	return err
 }
 

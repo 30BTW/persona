@@ -769,14 +769,15 @@ func (s *Service) leaderTaskReview(ctx context.Context, machine, session string,
 // and no other task is reachable: it is the leader's direct worker (its ledger names this leader) or nothing.
 func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.RawMessage) (string, error) {
 	var a struct {
-		TodoID     string         `json:"todo_id"`
-		Verdict    string         `json:"verdict"`
-		ReworkKind string         `json:"rework_kind"`
-		Checks     []ReviewCheck  `json:"checks"`
-		Note       string         `json:"note"`
-		Reason     string         `json:"reason"`
-		Recommend  string         `json:"recommend"`
-		Findings   *findingReview `json:"findings_review"`
+		TodoID        string         `json:"todo_id"`
+		Verdict       string         `json:"verdict"`
+		ReworkKind    string         `json:"rework_kind"`
+		QualityDefect bool           `json:"quality_defect"`
+		Checks        []ReviewCheck  `json:"checks"`
+		Note          string         `json:"note"`
+		Reason        string         `json:"reason"`
+		Recommend     string         `json:"recommend"`
+		Findings      *findingReview `json:"findings_review"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.DisallowUnknownFields()
@@ -790,11 +791,8 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	default:
 		return "", errors.New("verdict must be accepted, rework, needs_user, cancelled or findings")
 	}
-	if a.ReworkKind != "" && a.Verdict != reviewRework {
-		return "", errors.New("rework_kind applies to rework only")
-	}
-	if !validReworkKind(a.ReworkKind) {
-		return "", errors.New("rework_kind must be external_input, substantive_new, repeated_error or low_roi_edge")
+	if err := taskapp.ValidateReworkClassification(a.Verdict, a.ReworkKind, a.QualityDefect); err != nil {
+		return "", err
 	}
 	if a.Verdict == reviewRework && a.Note == "" && !slices.ContainsFunc(a.Checks, func(c ReviewCheck) bool { return !c.Met }) {
 		return "", errors.New("rework: say what is missing (a check that is not met, or note)")
@@ -938,7 +936,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		}
 		if verdict == reviewRework {
 			round, stalled := v.applyReworkAccounting(a.ReworkKind)
-			r.Round, r.ReworkKind, r.StalledReworkRounds = round, a.ReworkKind, stalled
+			r.Round, r.ReworkKind, r.StalledReworkRounds, r.QualityDefect = round, a.ReworkKind, stalled, a.QualityDefect
 		}
 		if verdict == reviewAccepted && len(s.investigationReceivedFindings(t.ID)) > 0 {
 			v.applyChecks(checks, r.At, "supervisor:"+lead.SessionID)
@@ -1035,7 +1033,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		displayMax = reworkCap
 	}
 	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Max: displayMax, Checks: taskapp.ReworkChecks(checks), Note: note})
-	if s.reworkEscalate(ctx, t, v, a.ReworkKind, text) {
+	if s.reworkEscalate(ctx, t, v, reworkescalation.LadderKind(a.ReworkKind, a.QualityDefect), text) {
 		stalled := v.stalledReworkRounds()
 		return reworkescalation.LeaderReply(v.Round, reworkCap, maxTotalReworkRounds, "started on the next model candidate", a.ReworkKind, stalled, modelLed), nil
 	}

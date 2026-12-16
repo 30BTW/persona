@@ -34,6 +34,20 @@ func ValidReworkKind(kind string) bool {
 	}
 }
 
+// ValidateReworkClassification validates the shared review arguments before the ledger is updated.
+func ValidateReworkClassification(verdict, kind string, qualityDefect bool) error {
+	if kind != "" && verdict != reviewReworkState {
+		return fmt.Errorf("rework_kind applies to rework only")
+	}
+	if !ValidReworkKind(kind) {
+		return fmt.Errorf("rework_kind must be external_input, substantive_new, repeated_error or low_roi_edge")
+	}
+	if qualityDefect && (verdict != reviewReworkState || kind != reworkSubstantiveNew) {
+		return fmt.Errorf("quality_defect requires a substantive_new rework")
+	}
+	return nil
+}
+
 // IsStalledReworkKind reports whether kind counts toward the tight stalled/low-ROI rework cap.
 func IsStalledReworkKind(kind string) bool {
 	return kind != reworkExternalInput && kind != reworkSubstantiveNew
