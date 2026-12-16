@@ -63,7 +63,7 @@ func (s *Store) PutBlob(data []byte) (BlobRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := validBlobFile(path, digest, int64(len(data))); ok {
-		touchLocked(path, s.now())
+		s.touchLocked(path)
 		return ref, nil
 	}
 	old, _ := fileSize(path)
@@ -76,9 +76,10 @@ func (s *Store) PutBlob(data []byte) (BlobRef, error) {
 	if err := writeAtomic(path, buf); err != nil {
 		return BlobRef{}, err
 	}
-	_ = os.Chtimes(path, s.now(), s.now())
+	at := s.nextWriteTimeLocked()
+	_ = os.Chtimes(path, at, at)
 	s.adjustLocked(int64(len(buf)) - old)
-	if err := s.evictLocked(); err != nil {
+	if err := s.evictLocked(path); err != nil {
 		return BlobRef{}, err
 	}
 	return ref, nil
@@ -104,6 +105,16 @@ func validBlobFile(path string, digest [32]byte, size int64) (int64, bool) {
 	if string(hdr[8:40]) != string(digest[:]) || int64(binary.LittleEndian.Uint64(hdr[40:48])) != size {
 		return 0, false
 	}
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil || n != size {
+		return 0, false
+	}
+	var sum [32]byte
+	h.Sum(sum[:0])
+	if sum != digest {
+		return 0, false
+	}
 	return st.Size(), true
 }
 
@@ -123,7 +134,7 @@ func (s *Store) ReadBlob(ref BlobRef) ([]byte, error) {
 	}
 	corrupt := func(err error) ([]byte, error) {
 		_ = f.Close()
-		_ = os.Remove(path)
+		s.removeBlobLocked(path)
 		return nil, err
 	}
 	st, err := f.Stat()
@@ -137,11 +148,14 @@ func (s *Store) ReadBlob(ref BlobRef) ([]byte, error) {
 	if string(hdr[:4]) != blobMagic || hdr[4] != 1 ||
 		string(hdr[8:40]) != string(ref.digest[:]) ||
 		int64(binary.LittleEndian.Uint64(hdr[40:48])) != ref.length ||
-		st.Size() < ref.offset+ref.length {
+		st.Size() != ref.offset+ref.length {
 		return corrupt(ErrCorrupt)
 	}
 	out := make([]byte, int(ref.length))
-	if _, err := f.ReadAt(out, ref.offset); err != nil && err != io.EOF {
+	if nr, err := f.ReadAt(out, ref.offset); nr != len(out) || (err != nil && err != io.EOF) {
+		if err == nil || err == io.EOF {
+			return corrupt(ErrCorrupt)
+		}
 		return corrupt(err)
 	}
 	if err := f.Close(); err != nil {
@@ -151,7 +165,7 @@ func (s *Store) ReadBlob(ref BlobRef) ([]byte, error) {
 		s.removeBlobLocked(path)
 		return nil, ErrCorrupt
 	}
-	touchLocked(path, s.now())
+	s.touchLocked(path)
 	return out, nil
 }
 

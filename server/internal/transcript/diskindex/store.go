@@ -81,9 +81,10 @@ type Store struct {
 	maxBytes int64
 	now      func() time.Time
 
-	mu      sync.Mutex
-	total   int64
-	counted bool
+	mu        sync.Mutex
+	total     int64
+	counted   bool
+	lastTouch time.Time
 }
 
 // Open opens (creating with 0700 if needed) the cache directory and checks that
@@ -147,9 +148,10 @@ func (s *Store) PutRecord(kind, key string, meta Meta, payload []byte) error {
 	if err := writeAtomic(path, data); err != nil {
 		return err
 	}
-	_ = os.Chtimes(path, s.now(), s.now())
+	at := s.nextWriteTimeLocked()
+	_ = os.Chtimes(path, at, at)
 	s.adjustLocked(int64(len(data)) - old)
-	return s.evictLocked()
+	return s.evictLocked(path)
 }
 
 // GetRecord returns a record whose envelope checksum and kind/key are valid. A
@@ -171,7 +173,7 @@ func (s *Store) GetRecord(kind, key string) ([]byte, Meta, bool) {
 		s.adjustLocked(-int64(len(raw)))
 		return nil, Meta{}, false
 	}
-	touchLocked(path, s.now())
+	s.touchLocked(path)
 	return payload, meta, true
 }
 
@@ -201,8 +203,9 @@ func (s *Store) adjustLocked(delta int64) {
 }
 
 // evictLocked removes the least recently used files until the directory is back
-// under its byte cap.
-func (s *Store) evictLocked() error {
+// under its byte cap. keepPath (when non-empty) is evicted last so a newly written
+// file that fits within maxBytes is never self-evicted on a timestamp tie.
+func (s *Store) evictLocked(keepPath string) error {
 	if !s.counted {
 		s.total = walkBytes(s.dir)
 		s.counted = true
@@ -233,6 +236,11 @@ func (s *Store) evictLocked() error {
 		return nil
 	})
 	sort.Slice(files, func(i, j int) bool {
+		iKeep := keepPath != "" && files[i].path == keepPath
+		jKeep := keepPath != "" && files[j].path == keepPath
+		if iKeep != jKeep {
+			return !iKeep
+		}
 		if files[i].mod.Equal(files[j].mod) {
 			return files[i].path < files[j].path
 		}
@@ -267,14 +275,20 @@ func walkBytes(root string) int64 {
 	return total
 }
 
-func touchLocked(path string, now time.Time) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return
+func (s *Store) nextWriteTimeLocked() time.Time {
+	at := s.now()
+	if !s.lastTouch.IsZero() && !at.After(s.lastTouch) {
+		at = s.lastTouch.Add(time.Nanosecond)
 	}
-	at := now
-	if !at.After(st.ModTime()) {
+	s.lastTouch = at
+	return at
+}
+
+func (s *Store) touchLocked(path string) {
+	at := s.nextWriteTimeLocked()
+	if st, err := os.Stat(path); err == nil && !at.After(st.ModTime()) {
 		at = st.ModTime().Add(time.Nanosecond)
+		s.lastTouch = at
 	}
 	_ = os.Chtimes(path, at, at)
 }
@@ -429,7 +443,7 @@ func (d *decoder) str() string {
 }
 func (d *decoder) bytes(max int) []byte {
 	n := d.u32()
-	if d.err != nil || int(n) > max {
+	if d.err != nil || uint64(n) > uint64(max) {
 		d.err = errors.New("diskindex: invalid bytes length")
 		return nil
 	}

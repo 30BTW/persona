@@ -334,3 +334,158 @@ func TestScanSampleRoundTripAcrossReopen(t *testing.T) {
 		t.Fatalf("reopen read: %q %+v %v", got, meta, ok)
 	}
 }
+
+func TestPutBlobRepairsPayloadCorruptedFile(t *testing.T) {
+	s := testStore(t, 1<<20)
+	data := bytes.Repeat([]byte("important tool output "), 128)
+	ref, err := s.PutBlob(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := s.blobPath(sha256Of(data))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Flip a byte inside the payload while keeping the 48-byte header and file size intact.
+	raw[blobHeader+17] ^= 0xff
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ref2, err := s.PutBlob(data)
+	if err != nil {
+		t.Fatalf("PutBlob rewrite failed: %v", err)
+	}
+	if ref2 != ref {
+		t.Fatalf("ref mismatch: %+v vs %+v", ref2, ref)
+	}
+	got, err := s.ReadBlob(ref2)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("ReadBlob after PutBlob repair failed: err=%v len=%d", err, len(got))
+	}
+}
+
+func TestReadBlobRejectsTrailingBytesAndUpdatesTotal(t *testing.T) {
+	t.Run("trailing garbage", func(t *testing.T) {
+		s := testStore(t, 1<<20)
+		data := []byte("exact-payload")
+		ref, err := s.PutBlob(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := s.blobPath(sha256Of(data))
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte("trailing-junk")); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ReadBlob(ref); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("ReadBlob with trailing bytes = %v, want ErrCorrupt", err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("tampered blob left behind: %v", err)
+		}
+	})
+
+	t.Run("corrupt header decrements total", func(t *testing.T) {
+		s := testStore(t, 1<<20)
+		keepData := bytes.Repeat([]byte("k"), 500)
+		badData := bytes.Repeat([]byte("b"), 600)
+		if _, err := s.PutBlob(keepData); err != nil {
+			t.Fatal(err)
+		}
+		badRef, err := s.PutBlob(badData)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := s.blobPath(sha256Of(badData))
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw[0] = 'X' // corrupt magic header
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ReadBlob(badRef); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("ReadBlob with bad header = %v, want ErrCorrupt", err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("corrupt header blob left behind: %v", err)
+		}
+		want := walkBytes(s.Dir())
+		s.mu.Lock()
+		got := s.total
+		s.mu.Unlock()
+		if got != want {
+			t.Fatalf("s.total = %d after corrupt blob removal, want %d", got, want)
+		}
+	})
+}
+
+func TestSameTickPutDoesNotSelfEvict(t *testing.T) {
+	t.Run("PutRecord after same-tick GetRecord touch", func(t *testing.T) {
+		s := testStore(t, 2500)
+		frozen := time.Unix(1700000000, 0).UTC()
+		s.now = func() time.Time { return frozen }
+
+		write := func(k string) {
+			t.Helper()
+			if err := s.PutRecord("items", k, testMeta(1, 2, frozen, 3, ""), bytes.Repeat([]byte("x"), 1000)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write("old")
+		if _, _, ok := s.GetRecord("items", "old"); !ok {
+			t.Fatal("old missing")
+		}
+		write("mid")
+		write("newest")
+
+		if _, _, ok := s.GetRecord("items", "newest"); !ok {
+			t.Fatal("newest record was self-evicted on same-tick PutRecord")
+		}
+		if total := walkBytes(s.Dir()); total > s.maxBytes {
+			t.Fatalf("disk usage %d over cap %d", total, s.maxBytes)
+		}
+	})
+
+	t.Run("PutBlob after same-tick ReadBlob touch", func(t *testing.T) {
+		s := testStore(t, 2500)
+		frozen := time.Unix(1700000000, 0).UTC()
+		s.now = func() time.Time { return frozen }
+
+		ref1, err := s.PutBlob(bytes.Repeat([]byte("1"), 1000))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ReadBlob(ref1); err != nil {
+			t.Fatal(err)
+		}
+		ref2, err := s.PutBlob(bytes.Repeat([]byte("2"), 1000))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ReadBlob(ref2); err != nil {
+			t.Fatal(err)
+		}
+		blob3 := bytes.Repeat([]byte("3"), 1000)
+		ref3, err := s.PutBlob(blob3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.ReadBlob(ref3)
+		if err != nil || !bytes.Equal(got, blob3) {
+			t.Fatalf("newest blob was self-evicted on same-tick PutBlob: err=%v", err)
+		}
+		if total := walkBytes(s.Dir()); total > s.maxBytes {
+			t.Fatalf("disk usage %d over cap %d", total, s.maxBytes)
+		}
+	})
+}
