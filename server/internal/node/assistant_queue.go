@@ -39,6 +39,7 @@ type assistantInput struct {
 	// supervision: the message came from the manager as a supervision message (its structured message source, not its
 	// words), so the manager can take it back while it has not started (assistantCancelSupervision).
 	supervision bool
+	beforeWrite func() error
 	// urgent: inserted through the opt-in urgent A2A channel so subsequent normal inputs stay behind it.
 	urgent bool
 }
@@ -52,6 +53,11 @@ const assistantInputKeep = time.Minute
 // reader drops a lifecycle line of an id it does not know. A message whose write failed is forgotten again.
 func (p *assistantProc) writeInput(in assistantInput) error {
 	in.id, in.queued, in.at = newUUID(), false, time.Now()
+	if in.beforeWrite != nil {
+		if err := in.beforeWrite(); err != nil {
+			return err
+		}
+	}
 	line, _ := json.Marshal(map[string]any{"type": "user", "uuid": in.id,
 		"message": map[string]any{"role": "user", "content": in.content}})
 	p.mu.Lock()

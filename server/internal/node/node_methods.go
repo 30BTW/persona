@@ -162,7 +162,7 @@ var (
 	// sessionMethodPrefixes and sessionMethods are bound to a session: handleMethod runs the shared decode and the
 	// session middleware before consulting the protected table.
 	sessionMethodPrefixes = []string{"session.", "terminal."}
-	sessionMethods        = []methodName{"assistant.send", assistantwire.DeviceAssistantAnswerAgain, "assistant.permissions.reset", "codex.answer"}
+	sessionMethods        = []methodName{"assistant.send", assistantwire.DeviceAssistantAnswerAgain, assistantwire.DeviceAssistantResumeTurn, "assistant.permissions.reset", "codex.answer"}
 
 	// deliveryAliases are rewritten by handleMethod, before the table, to the session method each delivers (session.send,
 	// session.interrupt, codex.answer), with the context marked by who delivered it.

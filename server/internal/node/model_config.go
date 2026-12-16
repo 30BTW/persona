@@ -96,7 +96,8 @@ type modelExecution struct {
 	Origin string `json:",omitempty"`
 	// OriginKnown distinguishes a manager's explicit ordinary (empty-origin) decision from a pre-upgrade record whose
 	// origin is unknown. It is likewise authorization metadata and never changes the execution fingerprint.
-	OriginKnown bool `json:"-"`
+	OriginKnown             bool `json:"-"`
+	TurnResumeToolsDisabled bool `json:"-"`
 	// InboxPermissionMode is the manager-only AI-twin choice, carried separately from caller-controlled mode. It is
 	// per-send authorization metadata, never a model fingerprint or a persisted process setting.
 	InboxPermissionMode string `json:"-"`

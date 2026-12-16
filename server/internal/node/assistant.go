@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/codexspare"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/subagentlife"
+	"github.com/nwverse/persona/server/internal/node/turnresume"
 	"github.com/nwverse/persona/server/internal/promptcontent"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -700,7 +701,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if err := n.checkLiveAssistantDir(runningProc); err != nil {
 		return "", err
 	}
-	if err := n.answerAgainCurrent(ctx, id); err != nil {
+	if err := turnresume.SendGate(ctx, n, id); err != nil {
 		return "", err
 	}
 	if strings.HasPrefix(clientMsgIDFrom(ctx), "model-retry:") {
@@ -993,6 +994,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		crossEngineResume = true
 	}
 	execution := executionOption(options)
+	turnresume.ArmFlags(ctx, &execution.TurnResumeToolsDisabled, &execution.OriginDecisionRequired)
 	execution.Public = public
 	execution.Origin = origin
 	// A new conversation has no legacy origin to recover. A resumed one gets here only with the manager's explicit
@@ -1501,8 +1503,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	// assistant.background_supervisor_keeps_context is on, any message of a manager that asks for no round, and a round
 	// that goes in as before. A process a round started has fewer tools and is never idle-compacted, so once it settled
 	// it is replaced by a plain --resume with every tool, compacted when idle as any other process (assistant_round.go).
-	otherTools := p != nil && p.toolSet != round.toolSet
-	if otherTools && p.round && superviseRoundFrom(ctx) == nil && recovery == nil {
+	resumeToolsDisabled := turnresume.From(ctx) != nil
+	otherTools := p != nil && (p.toolSet != round.toolSet || p.model.TurnResumeToolsDisabled != resumeToolsDisabled)
+	if otherTools && p.round && superviseRoundFrom(ctx) == nil && recovery == nil && !resumeToolsDisabled {
 		// A message that needs every tool, for a round's process at work: it waits for the turn to end (bounded), so it
 		// goes into a plain resume with every tool below rather than into the round's process (assistant_round.go).
 		n.awaitRoundTurn(ctx, p)
@@ -1760,6 +1763,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if startTier == "" {
 		n.noteModes(id, mode, noteEffort) // the ordinary start keeps its original ordering
 	}
+	turnresume.ArmFlags(ctx, &execution.TurnResumeToolsDisabled, nil)
 	if p == nil {
 		if resume {
 			n.logf("assistant %s: starts its process (%s)", short(id), why)
@@ -1979,7 +1983,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if strings.TrimSpace(text) != "" || len(images) == 0 {
 		content = append(content, map[string]any{"type": "text", "text": text})
 	}
-	in := assistantInput{text: text, images: images, content: content, supervision: ctx.Value(supervisionDeliveryKey{}) == true}
+	in := assistantInput{text: text, images: images, content: content, supervision: ctx.Value(supervisionDeliveryKey{}) == true, beforeWrite: turnresume.BeforeWriteHook(ctx, n, id)}
 	startAttemptsAt := time.Now()
 	if fresh && !p.born.IsZero() {
 		startAttemptsAt = p.born
@@ -2977,4 +2981,31 @@ func assistantAnswer(m quickMeta) string {
 		return m.lastText
 	}
 	return m.answer
+}
+
+func (n *Node) StopCause(id string) proto.StopCause            { return n.stopCause(id) }
+func (n *Node) Refusal(code, reason string) error              { return refusal(code, reason, nil) }
+func (n *Node) PeerCall() turnresume.PeerCall                  { return n.peer }
+func (n *Node) Transcript(id string) (*transcript.File, error) { return n.file(id) }
+func (n *Node) Refresh(id string, f *transcript.File) error    { return n.refresh(id, f) }
+func (n *Node) EchoTag(id string, items []proto.Item) []proto.Item {
+	return n.echoes.tag(id, echoInTranscript, items)
+}
+func (n *Node) RunnerSlot(id string) (<-chan struct{}, bool, bool) {
+	s := runnerSlots.owner(id)
+	if s == nil {
+		return nil, false, false
+	}
+	return s.done, s.childFinished(), true
+}
+func (n *Node) ProcState(id string) (bool, bool, bool) {
+	n.mu.Lock()
+	p := n.processes.Session(id)
+	n.mu.Unlock()
+	if p == nil {
+		return false, false, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.alive(), p.model.TurnResumeToolsDisabled, p.workingLocked() || p.stopReason != "" || p.turnError != ""
 }

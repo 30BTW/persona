@@ -116,7 +116,13 @@ func (s *Service) assistantTurnSettled(ctx context.Context, machine, sid string)
 	}
 	s.spawnedTurnSettled(ctx, sess, failed)
 	s.recoverCardWakes(ctx, machine, sess)
-	s.recoverMissingReply(ctx, machine, sess)
+	s.turnResumeComponent().SettleLedger(ctx, machine, sess.SessionID, failed)
+	// Recover first: with relay messages still queued it stands down so the next
+	// queued input owns the turn. Then release that queue now instead of waiting for
+	// the 30s held-relay sweep; a resumed continuation can end on the
+	// "No response requested." placeholder while cross-conversation messages waited.
+	s.missingReply().Recover(ctx, machine, sess)
+	s.drainIfIdle(ctx, machine, sess.SessionID)
 	if !failed {
 		s.inboxPostEvery(ctx, machine, sid) // a task set to put every run in the Inbox (inbox_post.go)
 	}

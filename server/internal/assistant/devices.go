@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
+	"github.com/nwverse/persona/server/internal/assistant/turnresume"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -136,6 +137,8 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 		}
 		out, err := s.SendParams(ctx, SendParams{MachineID: machine, SessionID: p.SessionID, Params: map[string]any{}})
 		return out, true, err
+	case assistantwire.DeviceAssistantResumeCheck:
+		return map[string]any{"allowed": turnresume.CheckAllowed(ctx, s.turnResumeHost(), machine, params)}, true, nil
 	case "assistant.context":
 		_ = json.Unmarshal(params, &p)
 		// The machine is the connection's, not anything in params. A guest conversation gets no snapshot: it is the
