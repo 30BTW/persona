@@ -257,6 +257,76 @@ describe("Default launcher fleet health in ModelConfiguration and ModelProfiles"
     expect(host.querySelector<HTMLButtonElement>('[data-testid="switch-default-launcher-btn"]')?.disabled).toBe(false);
   });
 
+  it("treats failing and repairing launchers as unavailable and rejects an unhealthy fallback", async () => {
+    const fresh = new Date().toISOString();
+    const coding = makeCodingPurpose("launcher.l1", 2);
+    const records: LauncherHealthRecord[] = [
+      ...tenMachines().map((m, i) => ({
+        machine: m.id,
+        launcher: "l1",
+        state: i % 2 === 0 ? "failing" : "repairing",
+        kind: "usage_limit",
+        checked_at: fresh,
+      })),
+      ...tenMachines().map((m) => ({ machine: m.id, launcher: "l2", state: "ok", checked_at: fresh })),
+      ...tenMachines().map((m) => ({ machine: m.id, launcher: "l3", state: "failing", kind: "usage_limit", checked_at: fresh })),
+    ];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input).split("?")[0];
+      if (path.endsWith("/model-config")) {
+        return json({ purposes: [makeMainPurpose(), coding], providers, recommended_fallback: "l3" });
+      }
+      if (path.endsWith("/launchers/health")) return json({ records });
+      if (path.endsWith("/model-profiles")) return json({ revision: 1, profiles: profilesFixture });
+      if (path.endsWith("/purposes/assistant.supervise")) return json({ error: "not found" }, 404);
+      return json({});
+    }));
+
+    await act(async () => root.render(<ModelConfiguration open={null} onOpen={() => {}} onProviders={() => {}} />));
+    await flush();
+
+    const note = host.querySelector<HTMLElement>('[data-testid="default-launcher-health-note"]')!;
+    expect(note.dataset.launcherHealthState).toBe("all_blocked");
+    expect(note.textContent).toContain("10/10 unavailable");
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="switch-default-launcher-btn"]')?.textContent).toContain("Codex Direct");
+    expect(host.querySelectorAll('[data-profile-health="blocked"]')).toHaveLength(1);
+  });
+
+  it.each(["configuration", "banner"] as const)("keeps default-manager health out of a non-default %s", async (view) => {
+    const fresh = new Date().toISOString();
+    managerState.current = "mgr-a";
+    Object.assign(getState(), {
+      machines: [
+        { id: "d1", name: "Default", online: true },
+        { id: "a1", name: "A", online: true, manager: "mgr-a" },
+        { id: "b1", name: "B", online: true, manager: "mgr-b" },
+      ],
+    });
+    const records: LauncherHealthRecord[] = [
+      { machine: "d1", launcher: "l1", state: "blocked", kind: "auth", checked_at: fresh },
+      { machine: "a1", launcher: "l1", state: "ok", checked_at: fresh },
+      { machine: "b1", launcher: "l1", state: "blocked", kind: "auth", checked_at: fresh },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input).split("?")[0];
+      if (path.endsWith("/model-config")) {
+        return json({ purposes: [makeMainPurpose(), makeCodingPurpose("launcher.l1")], providers });
+      }
+      if (path.endsWith("/launchers/health")) return json({ records });
+      if (path.endsWith("/model-profiles")) return json({ revision: 1, profiles: [] });
+      if (path.endsWith("/purposes/assistant.supervise")) return json({ error: "not found" }, 404);
+      return json({});
+    }));
+
+    await act(async () => root.render(view === "configuration"
+      ? <ModelConfiguration open={null} onOpen={() => {}} onProviders={() => {}} />
+      : <DefaultLauncherHealthBanner manager="mgr-a" />));
+    await flush();
+
+    expect(host.querySelector('[data-testid="default-launcher-health-note"]')).toBeNull();
+  });
+
   it("shows restrained orange notice for partial blocked machines and zero noise when all healthy", async () => {
     const fresh = new Date().toISOString();
     let records: LauncherHealthRecord[] = [
@@ -342,6 +412,13 @@ describe("Default launcher fleet health in ModelConfiguration and ModelProfiles"
 
   it("drops stale health responses across manager switches (ABA safety)", async () => {
     const fresh = new Date().toISOString();
+    Object.assign(getState(), {
+      machines: [
+        { id: "a1", name: "A", online: true, manager: "mgr-a" },
+        { id: "b1", name: "B", online: true, manager: "mgr-b" },
+      ],
+    });
+    const healthRequests: string[] = [];
     let resolveOldHealth!: (resp: Response) => void;
     const oldHealthPromise = new Promise<Response>((resolve) => { resolveOldHealth = resolve; });
 
@@ -353,8 +430,9 @@ describe("Default launcher fleet health in ModelConfiguration and ModelProfiles"
         return json({ purposes: [makeMainPurpose(), makeCodingPurpose("launcher.l1", 1)], providers });
       }
       if (path.endsWith("/launchers/health")) {
+        healthRequests.push(mgr);
         if (mgr === "mgr-a") return oldHealthPromise;
-        return json({ records: tenMachines().map((m) => ({ machine: m.id, launcher: "l1", state: "ok", checked_at: fresh })) });
+        return json({ records: [{ machine: "b1", launcher: "l1", state: "ok", checked_at: fresh }] });
       }
       if (path.endsWith("/model-profiles")) return json({ revision: 1, profiles: [] });
       if (path.endsWith("/purposes/assistant.supervise")) return json({ error: "not found" }, 404);
@@ -369,11 +447,12 @@ describe("Default launcher fleet health in ModelConfiguration and ModelProfiles"
     managerState.current = "mgr-b";
     await act(async () => root.render(<ModelConfiguration open={null} onOpen={() => {}} onProviders={() => {}} />));
     await flush();
+    expect(healthRequests).toEqual(["mgr-a", "mgr-b"]);
     expect(host.querySelector('[data-testid="default-launcher-health-note"]')).toBeNull();
 
-    // Now resolve stale mgr-a response with 10/10 blocked; mgr-b must stay clean!
+    // Now resolve stale mgr-a response as blocked; mgr-b must stay clean!
     resolveOldHealth(json({
-      records: tenMachines().map((m) => ({ machine: m.id, launcher: "l1", state: "blocked", kind: "timeout", checked_at: fresh })),
+      records: [{ machine: "a1", launcher: "l1", state: "blocked", kind: "timeout", checked_at: fresh }],
     }));
     await flush();
     expect(host.querySelector('[data-testid="default-launcher-health-note"]')).toBeNull();
@@ -383,13 +462,19 @@ describe("Default launcher fleet health in ModelConfiguration and ModelProfiles"
 describe("Default launcher switch ownership", () => {
   it("keeps a new manager's switch independent when an older write finishes", async () => {
     const fresh = new Date().toISOString();
+    Object.assign(getState(), {
+      machines: [
+        { id: "a1", name: "A", online: true, manager: "mgr-a" },
+        { id: "b1", name: "B", online: true, manager: "mgr-b" },
+      ],
+    });
     let codingA = makeCodingPurpose("launcher.l1", 3);
     let codingB = makeCodingPurpose("launcher.l1", 7);
     const resolvers = new Map<string, (response: Response) => void>();
     const patchManagers: string[] = [];
-    const records: LauncherHealthRecord[] = [
-      ...tenMachines().map((m) => ({ machine: m.id, launcher: "l1", state: "blocked", kind: "timeout", checked_at: fresh })),
-      ...tenMachines().map((m) => ({ machine: m.id, launcher: "l2", state: "ok", checked_at: fresh })),
+    const recordsFor = (machine: string): LauncherHealthRecord[] => [
+      { machine, launcher: "l1", state: "blocked", kind: "timeout", checked_at: fresh },
+      { machine, launcher: "l2", state: "ok", checked_at: fresh },
     ];
 
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -402,7 +487,9 @@ describe("Default launcher switch ownership", () => {
       if (path.endsWith("/model-config")) {
         return json({ purposes: [manager === "mgr-a" ? codingA : codingB], providers });
       }
-      if (path.endsWith("/launchers/health")) return json({ records });
+      if (path.endsWith("/launchers/health")) {
+        return json({ records: recordsFor(manager === "mgr-a" ? "a1" : "b1") });
+      }
       return json({});
     }));
 

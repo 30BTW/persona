@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatNumber, t } from "../../i18n";
 import { ApiError, errorText, invalidateInFlightGets } from "../../lib/api";
 import { SUPERVISE_PURPOSE } from "../../lib/background-supervisor";
-import { sameManager } from "../../lib/manager-choice";
+import { machineBelongsToManager, sameManager } from "../../lib/manager-choice";
 import { modelPurpose, type ModelConfigurationBody, type ModelPurpose } from "../../lib/model-config";
 import {
   buildInheritanceView, canWriteInheritanceOverrides, catalogLists, chooseProvider, clearPurposeOverride, draftFor,
@@ -110,7 +110,7 @@ function ModelConfigurationForManager({
 
   const allMachines = useStore((s) => s.machines);
   const scopedMachines = useMemo(
-    () => (allMachines ?? []).filter((m) => !m.manager || sameManager(m.manager, manager)),
+    () => (allMachines ?? []).filter((m) => machineBelongsToManager(m, manager)),
     [allMachines, manager],
   );
   const rolesEnabled = useStore(({ features, assistant }) =>

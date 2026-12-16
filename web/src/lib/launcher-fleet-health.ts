@@ -363,10 +363,15 @@ export function aggregateLauncherFleetHealth(input: FleetAggregationInput): Map<
   return summaries;
 }
 
-/** True when a launcher is blocked across all observed online computers (or marked blocked by K1 with zero healthy computers). */
+/** Number of online computers where the launcher is blocked, failing, or repairing. */
+export function launcherUnavailableMachines(summary: Pick<LauncherFleetSummary, "blockedMachines" | "failingMachines"> | undefined): number {
+  return (summary?.blockedMachines ?? 0) + (summary?.failingMachines ?? 0);
+}
+
+/** True when a launcher is unavailable across all observed online computers (or marked blocked by K1 with zero healthy computers). */
 export function isLauncherAllBlocked(summary: LauncherFleetSummary | undefined): boolean {
   if (!summary) return false;
-  if (summary.totalMachines > 0 && summary.blockedMachines >= summary.totalMachines && summary.healthyMachines === 0) {
+  if (summary.totalMachines > 0 && launcherUnavailableMachines(summary) >= summary.totalMachines && summary.healthyMachines === 0) {
     return true;
   }
   return Boolean(summary.k1Blocked && summary.healthyMachines === 0);
@@ -389,7 +394,7 @@ export function evaluateDefaultLauncherHealth(opts: {
     || (opts.k1?.default_agent_launcher_healthy === false && !hasVerifiedHealthy);
   const state: DefaultLauncherHealthState = allBlocked
     ? "all_blocked"
-    : (summary && summary.blockedMachines > 0)
+    : (summary && launcherUnavailableMachines(summary) > 0)
       ? "partial_blocked"
       : "healthy";
 
@@ -430,8 +435,7 @@ export function evaluateDefaultLauncherHealth(opts: {
       .filter((s) => s.healthyMachines > 0 && isEligible(s.launcher))
       .sort((a, b) =>
         b.healthyMachines - a.healthyMachines
-        || a.blockedMachines - b.blockedMachines
-        || a.failingMachines - b.failingMachines
+        || launcherUnavailableMachines(a) - launcherUnavailableMachines(b)
         || b.totalMachines - a.totalMachines
         || a.launcher.localeCompare(b.launcher),
       );

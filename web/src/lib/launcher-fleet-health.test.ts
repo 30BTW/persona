@@ -275,6 +275,45 @@ describe("evaluateDefaultLauncherHealth and K1 forward compatibility", () => {
     });
     expect(evaluateDefaultLauncherHealth({ currentLauncher: "l1", fleet: healthy, providers })?.state).toBe("healthy");
   });
+
+  it("treats fresh failing and repairing records as unavailable for reports, badges, and fallbacks", () => {
+    const now = Date.parse("2026-12-16T10:00:00Z");
+    const fresh = "2026-12-16T09:55:00Z";
+    const machines = [machine("m1"), machine("m2")];
+    const records: LauncherHealthRecord[] = [
+      { machine: "m1", launcher: "l1", state: "failing", kind: "usage_limit", checked_at: fresh },
+      { machine: "m2", launcher: "l1", state: "repairing", kind: "auth", checked_at: fresh },
+      { machine: "m1", launcher: "l2", state: "ok", checked_at: fresh },
+      { machine: "m2", launcher: "l2", state: "ok", checked_at: fresh },
+      { machine: "m1", launcher: "l3", state: "failing", kind: "usage_limit", checked_at: fresh },
+      { machine: "m2", launcher: "l3", state: "failing", kind: "usage_limit", checked_at: fresh },
+      { machine: "m1", launcher: "l4", state: "failing", kind: "usage_limit", checked_at: fresh },
+      { machine: "m2", launcher: "l4", state: "ok", checked_at: fresh },
+    ];
+    const fleet = aggregateLauncherFleetHealth({ machines, records, now });
+    const report = evaluateDefaultLauncherHealth({
+      currentLauncher: "l1",
+      fleet,
+      providers,
+      k1: { recommended_fallback: "l3" },
+    });
+
+    expect(isLauncherAllBlocked(fleet.get("l1"))).toBe(true);
+    expect(isLauncherAllBlocked(fleet.get("l3"))).toBe(true);
+    expect(report?.state).toBe("all_blocked");
+    expect(report?.recommendedFallback).toBe("l2");
+    expect(evaluateDefaultLauncherHealth({ currentLauncher: "l4", fleet, providers })?.state).toBe("partial_blocked");
+    expect(evaluateTierBlocked([{ launcher: "l1" }], undefined, fleet)).toBe(true);
+    expect(evaluateTierBlocked([{ launcher: "l1" }, { launcher: "l2" }], undefined, fleet)).toBe(false);
+
+    const profile: ModelProfile = {
+      id: "p1",
+      name: "P1",
+      changes: [],
+      purposes: { "agent.new": { provider: "launcher.l1" } },
+    };
+    expect(evaluateProfileBlocked(profile, fleet)).toBe("all_blocked");
+  });
 });
 
 describe("profile and preset candidate health", () => {

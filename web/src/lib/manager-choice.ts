@@ -424,6 +424,11 @@ export function sameManager(a: string | undefined, b: string | undefined): boole
   return (a || rosterDefault) === (b || rosterDefault);
 }
 
+/** Whether a computer belongs to the selected manager; an omitted owner means only the default manager. */
+export function machineBelongsToManager(machine: { manager?: string }, manager: string | undefined): boolean {
+  return sameManager(machine.manager, manager);
+}
+
 export function onManagerChoice(l: () => void): () => void {
   listeners.add(l);
   return () => void listeners.delete(l);

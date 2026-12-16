@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { t } from "../i18n";
 import { ApiError, credentialOwner, errorText, subscribeCredentialOwner } from "../lib/api";
 import { evaluateDefaultLauncherHealth, launcherToProviderId, providerToLauncherName } from "../lib/launcher-fleet-health";
-import { sameManager, useShownManager } from "../lib/manager-choice";
+import { machineBelongsToManager, sameManager, useShownManager } from "../lib/manager-choice";
 import { providerAgent, type ModelConfigurationBody, type ModelPurpose } from "../lib/model-config";
 import { chooseProvider, draftFor, modelConfiguration, modelPatch, saveModelPurpose } from "../lib/model-config-execution";
 import { useStore } from "../lib/store";
@@ -34,7 +34,7 @@ export function DefaultLauncherHealthBanner({
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const allMachines = useStore((s) => s.machines);
   const machines = useMemo(
-    () => allMachines.filter((m) => !targetManager || !m.manager || sameManager(m.manager, targetManager)),
+    () => allMachines.filter((m) => machineBelongsToManager(m, targetManager || undefined)),
     [allMachines, targetManager],
   );
   const hasOnline = useMemo(() => machines.some((m) => m.online), [machines]);

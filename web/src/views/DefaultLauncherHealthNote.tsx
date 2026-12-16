@@ -7,6 +7,7 @@ import { blockReason } from "../lib/launcher-health";
 import {
   aggregateLauncherFleetHealth,
   launcherToProviderId,
+  launcherUnavailableMachines,
   type DefaultLauncherFleetReport,
   type K1LauncherHealthSummary,
   type LauncherFleetSummary,
@@ -82,11 +83,11 @@ export function launcherHealthBadgeText(report: DefaultLauncherFleetReport, comp
   const summary = report.summary;
   const reason = dominantKindText(summary?.dominantKind || "other");
   if (summary && summary.totalMachines > 0) {
-    const blocked = formatNumber(summary.blockedMachines);
+    const unavailable = formatNumber(launcherUnavailableMachines(summary));
     const total = formatNumber(summary.totalMachines);
     return compact
-      ? t("settings-modelconfiguration.fleet_blocked_badge_count", { blocked, total })
-      : t("settings-modelconfiguration.fleet_blocked_badge", { blocked, total, reason });
+      ? t("settings-modelconfiguration.fleet_blocked_badge_count", { unavailable, total })
+      : t("settings-modelconfiguration.fleet_blocked_badge", { unavailable, total, reason });
   }
   return t("settings-modelconfiguration.fleet_blocked_badge_all", { reason });
 }
@@ -239,7 +240,7 @@ export function DefaultLauncherHealthNote({
   const showSwitchButton = Boolean(
     fallback
     && onRecover
-    && (isAllBlocked || ((fallbackSummary?.blockedMachines ?? 0) === 0 && (fallbackSummary?.healthyMachines ?? 0) > currentHealthy)),
+    && (isAllBlocked || (launcherUnavailableMachines(fallbackSummary ?? undefined) === 0 && (fallbackSummary?.healthyMachines ?? 0) > currentHealthy)),
   );
 
   return (
