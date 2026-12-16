@@ -21,7 +21,7 @@ func (s *agyStep) truncatedText(field string) *string {
 
 func agyNeedsFullText(step agyStep) bool {
 	switch step.Type {
-	case "PLANNER_RESPONSE", "GENERIC", "ERROR_MESSAGE", "CHECKPOINT":
+	case "USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "ERROR_MESSAGE", "CHECKPOINT":
 	default:
 		return false
 	}
@@ -63,8 +63,8 @@ func restoreAgyFullText(steps, full []agyStep, memos []agyStepMemo) bool {
 			break
 		}
 		record := &full[j]
-		if step.seq != record.seq || step.CreatedAt == "" || step.CreatedAt != record.CreatedAt ||
-			step.Type != record.Type || step.Source != record.Source || step.Status != record.Status {
+		if step.seq != record.seq || step.CreatedAt == "" || step.CreatedAt != record.CreatedAt || step.Type != record.Type ||
+			step.Source != record.Source || step.Status != record.Status || (step.ClientMsgID != "" && record.ClientMsgID != "" && step.ClientMsgID != record.ClientMsgID) {
 			continue
 		}
 		count := len(step.TruncatedFields)
