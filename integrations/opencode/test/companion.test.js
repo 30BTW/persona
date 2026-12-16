@@ -3300,3 +3300,105 @@ test('cold-resumed v2 session preserves DB history on rename/modes, transitions 
   assert.notEqual(afterRestart.history, liveHistory1, 'restarted companion must use a distinct live generation token')
   assert.equal(afterRestart.items.find((it) => it.text === 'post restart turn')?.seq, 421)
 })
+
+test('resumed session with liveMode=false retains cached transcript and toSeq on transient DB read failure and resyncs on recovery', async (t) => {
+  const n = await startFakeNode(t)
+  const v2db = new DatabaseSync(':memory:')
+  v2db.exec(`
+    create table session_v2 (
+      id text primary key,
+      parent_id text,
+      directory text not null,
+      title text,
+      model text,
+      revert text,
+      time_created integer not null,
+      time_updated integer not null,
+      time_archived integer
+    );
+    create table session_message (
+      id text primary key,
+      session_id text not null,
+      seq integer not null,
+      type text not null,
+      data text not null,
+      time_updated integer not null
+    );
+  `)
+  const sid = 'ses_v2_transient_db'
+  const ts0 = Date.now() - 5_000
+  v2db.prepare('insert into session_v2 (id, parent_id, directory, title, model, revert, time_created, time_updated, time_archived) values (?,?,?,?,?,?,?,?,?)')
+    .run(sid, null, '/w/project', 'Transient DB Session', null, null, ts0, ts0, null)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('u1', sid, 100, 'user', JSON.stringify({ text: 'cached question', files: [{ mime: 'image/png', data: 'QUFB' }] }), ts0)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('a1', sid, 350, 'assistant', JSON.stringify({ content: [{ type: 'text', text: 'cached answer' }], finish: 'stop' }), ts0)
+
+  let failDbReads = false
+  const openDb = async () => ({
+    all(sql, ...p) {
+      if (failDbReads) throw new Error('SQLITE_BUSY: database is locked')
+      return v2db.prepare(sql).all(...p)
+    },
+    close() {},
+  })
+
+  const acp = new FakeAcpClient()
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acpIdleMs: 0,
+    openDb,
+    acp,
+    discoverModels: async () => [],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  // Populate live state via metadata-only rename (liveMode stays false).
+  await n.peer.call('session.rename', { session_id: sid, title: 'Renamed Before Lock' })
+  assert.equal(companion.live.get(sid)?.liveMode, false)
+
+  const baseline = await n.peer.call('session.items', { session_id: sid, limit: 20 })
+  assert.equal(baseline.history, `opencode:${sid}`)
+  assert.equal(baseline.to_seq, 350)
+  assert.deepEqual(baseline.items.map((it) => [it.id, it.kind, it.text ?? '']), [
+    ['100#0', 'text', 'cached question'],
+    ['100#1', 'image', ''],
+    ['350#0', 'text', 'cached answer'],
+  ])
+
+  // Simulate a transient SQLite lock: cached items, lazy image placeholder, to_seq, and history must be preserved.
+  failDbReads = true
+  const duringLock = await n.peer.call('session.items', { session_id: sid, limit: 20 })
+  assert.equal(duringLock.history, `opencode:${sid}`)
+  assert.equal(duringLock.to_seq, 350)
+  assert.deepEqual(duringLock.items.map((it) => [it.id, it.kind, it.text ?? '']), [
+    ['100#0', 'text', 'cached question'],
+    ['100#1', 'image', ''],
+    ['350#0', 'text', 'cached answer'],
+  ])
+  assert.deepEqual(duringLock.items[1].image, { mime: 'image/png', data: '', lazy: true })
+
+  // Watch cursor probe during the transient failure must also keep to_seq=350 and history intact.
+  await n.peer.call('session.watch', { session_id: sid, since_seq: 0 })
+
+  // Recover DB with a newly persisted turn and verify normal DB sync resumes cleanly.
+  failDbReads = false
+  const ts1 = Date.now()
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('u2', sid, 410, 'user', JSON.stringify({ text: 'recovered question' }), ts1)
+  v2db.prepare('insert into session_message (id, session_id, seq, type, data, time_updated) values (?,?,?,?,?,?)')
+    .run('a2', sid, 440, 'assistant', JSON.stringify({ content: [{ type: 'text', text: 'recovered answer' }], finish: 'stop' }), ts1)
+
+  const recovered = await n.peer.call('session.items', { session_id: sid, limit: 20 })
+  assert.equal(recovered.history, `opencode:${sid}`)
+  assert.equal(recovered.to_seq, 440)
+  assert.deepEqual(
+    recovered.items.filter((it) => it.kind === 'text').map((it) => it.text),
+    ['cached question', 'cached answer', 'recovered question', 'recovered answer'],
+  )
+})

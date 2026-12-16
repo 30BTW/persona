@@ -612,7 +612,10 @@ func TestDistBudget(t *testing.T) {
 	// Keeping OpenCode companion live sessions on a monotonic seq and stable per-session live generation across
 	// multi-turn v2 SQLite updates and rotated chains (`integrations/opencode/lib/companion.js`, #33203) adds 683 B
 	// packed (498,636 B -> 499,319 B, exact measured size).
-	const budget = 499_319
+	// Tracking a consistent chain-wide revert key across rotated native segments and preserving cached live items
+	// when a transient DB read fails on liveMode=false (`integrations/opencode/lib/companion.js`, #33217) adds 30 B
+	// packed (499,319 B -> 499,349 B, exact measured size).
+	const budget = 499_349
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

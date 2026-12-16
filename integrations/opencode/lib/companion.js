@@ -804,12 +804,15 @@ export function createOpencodeCompanion(options = {}) {
       }
       const toSeq = rows.at(-1)?.seq ?? 0
       const lastAssistant = [...msgs].reverse().find((m) => m.type === 'assistant')
-      const revertHash = meta.revert ? `:r${createHash('sha256').update(String(meta.revert)).digest('hex').slice(0, 8)}` : ''
+      const rawRevert = meta.revert ? String(meta.revert) : ''
+      const revertHash = rawRevert ? `:r${createHash('sha256').update(rawRevert).digest('hex').slice(0, 8)}` : ''
       return {
         meta,
         items: all,
         toSeq,
         history: `opencode:${id}${revertHash}`,
+        revert: appendRevertKey('', id, rawRevert),
+        rawRevert,
         lastText: lastText(msgs),
         model: lastAssistant?.model?.providerID && lastAssistant?.model?.id
           ? `${lastAssistant.model.providerID}/${lastAssistant.model.id}`
@@ -828,7 +831,8 @@ export function createOpencodeCompanion(options = {}) {
       arr.push(p)
     }
     const mapped = v1SessionItems(messages, byMsg, { clientMsgIdFor })
-    const revertHash = meta.revert ? `:r${createHash('sha256').update(String(meta.revert)).digest('hex').slice(0, 8)}` : ''
+    const rawRevert = meta.revert ? String(meta.revert) : ''
+    const revertHash = rawRevert ? `:r${createHash('sha256').update(rawRevert).digest('hex').slice(0, 8)}` : ''
     const qualifiedModel = mapped.provider && mapped.model
       ? `${mapped.provider}/${mapped.model}`
       : (mapped.model || parseSessionModelJson(meta.model))
@@ -837,6 +841,8 @@ export function createOpencodeCompanion(options = {}) {
       items: mapped.items,
       toSeq: mapped.toSeq,
       history: `opencode:${id}${revertHash}`,
+      revert: appendRevertKey('', id, rawRevert),
+      rawRevert,
       lastText: mapped.lastText,
       model: qualifiedModel,
       tokens: mapped.tokens,
@@ -847,12 +853,17 @@ export function createOpencodeCompanion(options = {}) {
     }
   }
 
+  function appendRevertKey(acc, native, revert) {
+    if (!revert) return acc
+    return acc ? `${acc}|${native}:${revert}` : `${native}:${revert}`
+  }
+
   // A conversation that moved to new native sessions (rotateNative) reads as one transcript: each native session's
   // items follow the previous one's, their seq numbers shifted past it. `segments` maps a seq back to its session.
   async function readChainItems(id, clientMsgIdFor) {
     const chain = policyStore.chainOf(id)
     if (chain.length === 1) return readDbItems(id, clientMsgIdFor)
-    let merged = null, offset = 0, users = 0
+    let merged = null, offset = 0, users = 0, revertKey = ''
     for (const native of chain) {
       const ordinalBase = users
       const data = await readDbItems(native, clientMsgIdFor && ((ordinal, text) => clientMsgIdFor(ordinal + ordinalBase, text)))
@@ -879,7 +890,9 @@ export function createOpencodeCompanion(options = {}) {
       }
       offset += data.toSeq
       users += data.userCount ?? 0
+      revertKey = appendRevertKey(revertKey, native, data.rawRevert)
       merged.toSeq = offset
+      merged.revert = revertKey
       merged.history = `opencode:${id}:${native}${data.history.slice(`opencode:${native}`.length)}`
     }
     return merged
@@ -922,7 +935,7 @@ export function createOpencodeCompanion(options = {}) {
       }
       found = true
       toSeq += meta.toSeq
-      revert = meta.revert
+      revert = appendRevertKey(revert, native, meta.revert)
     }
     return found ? { toSeq, revert } : null
   }
@@ -992,6 +1005,12 @@ export function createOpencodeCompanion(options = {}) {
     return `${s.history}:live:${s.liveToken}`
   }
 
+  function livePlaceholderItems(s) {
+    return s.liveItems.map((it) => (
+      it.image ? { ...it, image: { mime: it.image.mime, data: '', lazy: true } } : it
+    ))
+  }
+
   function syncIdleStateFromDb(s, dbData) {
     if (!dbData) return
     s.liveItems = [...dbData.items]
@@ -1001,7 +1020,7 @@ export function createOpencodeCompanion(options = {}) {
     s.hasAssistant = s.hasAssistant || dbData.hasAssistant
     const rotatedPrefix = s.native !== s.id ? `opencode:${s.id}:${s.native}` : ''
     s.history = rotatedPrefix && !dbData.history.startsWith(rotatedPrefix) ? rotatedPrefix : dbData.history
-    s.dbRevert = dbData.meta?.revert ? String(dbData.meta.revert) : ''
+    s.dbRevert = dbData.revert ?? ''
     s.userInputCount = Math.max(s.userInputCount, dbData.userCount ?? 0)
   }
 
@@ -1014,7 +1033,7 @@ export function createOpencodeCompanion(options = {}) {
     s.hasAssistant = dbData.hasAssistant
     const rotatedPrefix = s.native !== s.id ? `opencode:${s.id}:${s.native}` : ''
     s.history = rotatedPrefix && !dbData.history.startsWith(rotatedPrefix) ? rotatedPrefix : dbData.history
-    s.dbRevert = dbData.meta?.revert ? String(dbData.meta.revert) : ''
+    s.dbRevert = dbData.revert ?? ''
     s.userInputCount = dbData.userCount ?? 0
     s.liveMode = false
     s.liveToken = randomBytes(4).toString('hex')
@@ -1409,11 +1428,8 @@ export function createOpencodeCompanion(options = {}) {
             }
           }
         }
-        const placeholderItems = s.liveItems.map((it) => (
-          it.image ? { ...it, image: { mime: it.image.mime, data: '', lazy: true } } : it
-        ))
         return {
-          items: placeholderItems,
+          items: livePlaceholderItems(s),
           fullItems: s.liveItems,
           toSeq: s.liveSeq,
           history: liveHistoryOf(s),
@@ -1422,7 +1438,7 @@ export function createOpencodeCompanion(options = {}) {
       }
       const dbData = await readChainItems(id, clientMsgIdLookup(s))
       if (dbData) {
-        const nextRevert = dbData.meta?.revert ? String(dbData.meta.revert) : ''
+        const nextRevert = dbData.revert ?? ''
         if (nextRevert !== s.dbRevert) resetLiveStateFromDb(s, dbData)
         else syncIdleStateFromDb(s, dbData)
         return {
@@ -1433,7 +1449,13 @@ export function createOpencodeCompanion(options = {}) {
           dbData,
         }
       }
-      return { items: [], fullItems: [], toSeq: 0, history: s.history, dbData: null }
+      return {
+        items: livePlaceholderItems(s),
+        fullItems: s.liveItems,
+        toSeq: s.liveSeq,
+        history: s.history,
+        dbData: null,
+      }
     }
     const dbData = await readChainItems(id)
     if (dbData) {
@@ -1690,7 +1712,6 @@ export function createOpencodeCompanion(options = {}) {
     s.snapshot = snapshot
     s.rotating = false
     s.history = `opencode:${s.id}:${native}`
-    s.dbRevert = ''
     return created
   }
 
