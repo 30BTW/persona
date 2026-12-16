@@ -37,6 +37,9 @@ type GoalSyncParams struct {
 	// WakeCheck asks the node to verify that a terminal Codex session can accept the wake after goal recovery.
 	// App-server sessions have no terminal input barrier and omit this check.
 	WakeCheck bool `json:"wake_check,omitempty"`
+	// Live marks a hub wake that is about to be delivered. The node reads the goal's live status whatever it tried for
+	// this generation before, and resumes a paused goal unless its ledger records the pause as the owner's own.
+	Live bool `json:"live,omitempty"`
 }
 
 // GoalSyncReply reports what the node did. Failed is true after the one attempt for this generation;
@@ -45,6 +48,9 @@ type GoalSyncReply struct {
 	Action string            `json:"action,omitempty"` // pause, resume, unchanged, failed
 	Error  GoalSyncError     `json:"error,omitempty"`
 	Code   GoalSyncErrorCode `json:"code,omitempty"`
+	// Goal is the goal's live status after the sync, as the node read it: "" when it has no goal, could not read it,
+	// or is a node that does not report it. A wake that leaves it paused met the owner's own pause.
+	Goal string `json:"goal,omitempty"`
 }
 
 // GoalSyncError is why a failed goal sync failed, as the node or the manager's call reported it; empty unless Action

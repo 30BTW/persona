@@ -7,7 +7,22 @@ import (
 	"time"
 )
 
-type memoryStore struct{ rows map[string]State }
+type memoryStore struct {
+	rows   map[string]State
+	fences map[string]string
+}
+
+func (s *memoryStore) GetCodexWakeFence(_ context.Context, machine, session string) (string, time.Time, error) {
+	return s.fences[machine+"\x00"+session], time.Time{}, nil
+}
+
+func (s *memoryStore) SetCodexWakeFence(_ context.Context, machine, session, generation string, _ time.Time) error {
+	if s.fences == nil {
+		s.fences = map[string]string{}
+	}
+	s.fences[machine+"\x00"+session] = generation
+	return nil
+}
 
 func (s *memoryStore) GetCodexWakeRecovery(_ context.Context, machine, session string) (State, bool, error) {
 	row, ok := s.rows[machine+"\x00"+session]
@@ -68,6 +83,33 @@ func TestRecoverContinuesAttemptBudgetAcrossRestart(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("completed success returned error: %v", err)
+	}
+}
+
+// A wake that is about to be delivered reads the live goal again even after this episode's resume succeeded: the goal
+// can have been paused again since (#33849). A terminal failure still answers from its record.
+func TestRecoverLiveRunsAFinishedEpisodeAgain(t *testing.T) {
+	ctx := context.Background()
+	store := &memoryStore{}
+	k := Key{Machine: "box", Session: "s1"}
+	calls := 0
+	ok := func(context.Context, int) error { calls++; return nil }
+	for i, live := range []bool{false, false, true, true} {
+		result, err := new(Book).RecoverLive(ctx, store, k, "wake:park-1", time.Millisecond, live, ok)
+		if err != nil || !result.State.Done || result.State.Attempts != 1 || result.Alert {
+			t.Fatalf("pass %d: result=%+v err=%v", i, result, err)
+		}
+	}
+	if calls != 3 {
+		t.Fatalf("calls=%d, want the first run and one per live wake", calls)
+	}
+	failing := Key{Machine: "box", Session: "s2"}
+	fail := func(context.Context, int) error { calls++; return errors.New("dialog open") }
+	if _, err := new(Book).RecoverLive(ctx, store, failing, "wake:park-2", time.Millisecond, true, fail); err == nil || calls != 6 {
+		t.Fatalf("failing episode calls=%d err=%v, want three attempts", calls, err)
+	}
+	if _, err := new(Book).RecoverLive(ctx, store, failing, "wake:park-2", time.Millisecond, true, fail); err == nil || calls != 6 {
+		t.Fatalf("a live wake reran a terminal failure: calls=%d err=%v", calls, err)
 	}
 }
 

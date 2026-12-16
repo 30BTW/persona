@@ -304,7 +304,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			return nil, true, err
 		}
 		t, ok := s.openTodoOfAgent(machine, q.SessionID.String())
-		waiting, _ := taskGoalWait(t)
+		waiting, _ := s.sessionGoalWait(t, s.canonical(machine), q.SessionID.String())
 		return assistantwire.GoalWaitReply{Waiting: ok && waiting}, true, nil
 	case "direction.create":
 		if !s.fleetOn() {

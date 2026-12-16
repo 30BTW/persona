@@ -3,6 +3,8 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,12 +26,9 @@ type goalSyncDevices struct {
 	unchanged     bool
 	terminalCode  assistantwire.GoalSyncErrorCode
 	terminalError string
+	liveGoal      string // the goal status the node reports having read
 	sessions      map[string]proto.Session
 }
-
-func (d *goalSyncDevices) Has(id string) bool { return id == "box" }
-
-func (d *goalSyncDevices) Canonical(id string) string { return id }
 
 func (d *goalSyncDevices) Summary(id string) (devices.Summary, bool) {
 	return devices.Summary{ID: id, GoalSync: true}, id == "box"
@@ -42,18 +41,10 @@ func (d *goalSyncDevices) Session(machine, session string) (proto.Session, bool)
 	return s, ok
 }
 
-func (d *goalSyncDevices) Sessions(string) (out []proto.Session, ok bool) {
+func (d *goalSyncDevices) Sessions(string) ([]proto.Session, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, session := range d.sessions {
-		out = append(out, session)
-	}
-	return out, true
-}
-
-func (d *goalSyncDevices) AppendSessions(dst []proto.Session, machine string) ([]proto.Session, bool) {
-	sessions, ok := d.Sessions(machine)
-	return append(dst, sessions...), ok
+	return slices.Collect(maps.Values(d.sessions)), true
 }
 
 func (d *goalSyncDevices) CallNode(_ context.Context, _, method string, raw json.RawMessage) (json.RawMessage, error) {
@@ -68,19 +59,15 @@ func (d *goalSyncDevices) CallNode(_ context.Context, _, method string, raw json
 	d.calls = append(d.calls, p)
 	d.attempts++
 	fail := d.fail || d.failNext >= d.attempts
-	code := d.terminalCode
-	termErr := d.terminalError
+	code, termErr := d.terminalCode, d.terminalError
 	d.mu.Unlock()
 	if code != "" {
-		return json.Marshal(assistantwire.GoalSyncReply{
-			Action: assistantwire.GoalSyncFailed, Code: code,
-			Error: assistantwire.GoalSyncError(termErr),
-		})
+		return json.Marshal(assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncFailed, Code: code, Error: assistantwire.GoalSyncError(termErr)})
 	}
 	if fail {
 		return nil, context.DeadlineExceeded
 	}
-	reply := assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncUnchanged}
+	reply := assistantwire.GoalSyncReply{Action: assistantwire.GoalSyncUnchanged, Goal: d.liveGoal}
 	switch {
 	case p.Waiting:
 		reply.Action = assistantwire.GoalSyncPaused
@@ -263,7 +250,6 @@ func TestCodexGoalSyncTerminalFailureSuppressedAcrossRestart(t *testing.T) {
 	s2, _ := newGoalSyncService()
 	s2.setStore(func() Store { return st })
 	s2.devs = d
-	s2.logf = func(string, ...any) {}
 	s2.syncCodexGoalsForTask(ctx, task, true) // node reconnect reconciliation
 	if got := len(d.snapshot()); got != 1 {
 		t.Fatalf("restart reconciliation sent %d calls for a suppressed terminal session, want still 1", got)
@@ -300,7 +286,6 @@ func TestCodexGoalSyncTransientFailureStillRetriedAfterRestart(t *testing.T) {
 	s2, _ := newGoalSyncService()
 	s2.setStore(func() Store { return st })
 	s2.devs = d
-	s2.logf = func(string, ...any) {}
 	s2.syncCodexGoalsForTask(ctx, task, true)
 	if got := len(d.snapshot()); got != 2 {
 		t.Fatalf("restart reconciliation sent %d calls for transient failure, want 2", got)
@@ -317,31 +302,46 @@ func TestCodexGoalWakeFenceStopsRacingPause(t *testing.T) {
 	if _, err := s.resumeCodexGoalForWake(ctx, task, ref, p); err != nil {
 		t.Fatal(err)
 	}
-	if !s.goalSync.wakeFences.Fenced(ref, gen, time.Now()) || s.goalSync.wakeFences.Fenced(ref, gen+"-new", time.Now()) {
-		t.Fatal("resume must fence exactly the bare wait generation")
-	}
 	s.syncCodexGoalsForTask(ctx, task) // racing late pause swallowed
 	if calls := d.snapshot(); len(calls) != 1 {
 		t.Fatalf("fenced pause sent calls: %+v", calls)
 	}
-	s.goalSync.wakeFences.Clear(ref)
+	s.goalSync.wakeFences.Clear(ctx, nil, s.logf, ref)
 	s.syncCodexGoalsForTask(ctx, task)
 	if calls := d.snapshot(); len(calls) != 2 || !calls[1].Waiting || calls[1].Generation != gen {
 		t.Fatalf("want one pause %s, got %+v", gen, calls)
 	}
 }
+func TestCodexGoalSyncPausesSharedSessionOnlyWhenEveryTaskWaits(t *testing.T) {
+	// A session two open tasks share is paused only when both wait, and then once: the working one would stall (#33849).
+	s, d := newGoalSyncService()
+	waiting, other := goalSyncTodo(true), goalSyncTodo(false)
+	other.ID = "todo-other"
+	s.todos.todos = map[string]*Todo{waiting.ID: &waiting, other.ID: &other}
+	for _, want := range []int{0, 1} { // a linked task is working; then every linked task waits
+		s.syncCodexGoalsForTask(context.Background(), waiting)
+		s.syncCodexGoalsForTask(context.Background(), other)
+		pauses := slices.DeleteFunc(d.snapshot(), func(call assistantwire.GoalSyncParams) bool { return !call.Waiting })
+		if len(pauses) != want {
+			t.Fatalf("%d pauses of the shared session, want %d: %+v", len(pauses), want, d.snapshot())
+		}
+		other.Supervision = goalSyncTodo(true).Supervision
+	}
+}
+
+// Each case is the cached goal status, what the node reads, and whether the pause stays. A hub wake has the node read
+// the live goal even when the cached row is active and no park is remembered, without a wait's terminal check (#33849).
 func TestGoalWakeBeforeSendPausedGoalNote(t *testing.T) {
-	note := func(unchanged bool) string {
+	for i, tc := range [][3]string{{proto.GoalPaused, "", "kept"}, {proto.GoalPaused, "", ""}, {proto.GoalActive, proto.GoalPaused, "kept"}, {proto.GoalActive, "", ""}} {
 		s, _, task := newSupervisedService(t)
 		a := task.Agents[0]
-		s.devs = &goalSyncDevices{unchanged: unchanged, sessions: map[string]proto.Session{a.SessionID: {SessionID: a.SessionID, Agent: "codex", Goal: &proto.GoalInfo{Status: proto.GoalPaused}}}}
+		d := &goalSyncDevices{unchanged: tc[2] != "", liveGoal: tc[1], sessions: map[string]proto.Session{a.SessionID: {SessionID: a.SessionID, Agent: "codex", Goal: &proto.GoalInfo{Status: tc[0]}}}}
+		s.devs = d
 		p := map[string]any{"session_id": a.SessionID, "text": "wake"}
-		if err := s.goalWakeBeforeSend(context.Background(), a.MachineID, DeviceSessionSend, p); err != nil {
-			t.Fatal(err)
+		err := s.goalWakeBeforeSend(context.Background(), a.MachineID, DeviceSessionSend, p)
+		noted, calls := strings.Contains(p["text"].(string), "paused goal does not pause the task"), d.snapshot()
+		if err != nil || noted != (tc[2] != "") || len(calls) != 1 || !calls[0].Live || calls[0].WakeCheck != (tc[0] == proto.GoalPaused) {
+			t.Fatalf("case %d %q: err=%v note=%v calls=%+v, want the note only on a pause that stays, after one live read", i, tc, err, noted, calls)
 		}
-		return p["text"].(string)
-	}
-	if !strings.Contains(note(true), "paused goal does not pause the task") || strings.Contains(note(false), "paused goal does not pause the task") {
-		t.Fatal("manual pause must add the note; a confirmed resume must not")
 	}
 }

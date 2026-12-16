@@ -31,6 +31,14 @@ type Store interface {
 	GetCodexWakeRecovery(context.Context, string, string) (State, bool, error)
 	PutCodexWakeRecovery(context.Context, State) error
 	DueCodexWakeRecoveries(context.Context, time.Time, int) ([]State, error)
+	FenceStore
+}
+
+// FenceStore keeps a session's active wake fence beside its recovery row, so the fence outlives the manager process
+// (#33849). An empty generation is no fence; the expiry bounds a clear that was never written.
+type FenceStore interface {
+	GetCodexWakeFence(ctx context.Context, machine, session string) (generation string, expires time.Time, err error)
+	SetCodexWakeFence(ctx context.Context, machine, session, generation string, expires time.Time) error
 }
 
 // Attempt performs one node resume. attempt is one-based. Return ErrUnsupported for an old node.
@@ -237,12 +245,23 @@ func TerminalError(state State) error {
 // Recover runs the remaining attempts for one wake episode and returns its terminal result. Every attempt is
 // persisted before its RPC, so a later manager continues the same budget after cancellation or restart.
 func (b *Book) Recover(ctx context.Context, store Store, k Key, generation string, wait time.Duration, attempt Attempt) (Result, error) {
+	return b.RecoverLive(ctx, store, k, generation, wait, false, attempt)
+}
+
+// RecoverLive is Recover for a wake that is about to be delivered. With live set, an episode that already finished
+// without an error runs one fresh budget instead of answering from its record: a goal can be paused again after a
+// confirmed resume, and only the node's live read can tell (#33849). A failed or unfinished episode keeps its
+// budget and its terminal answer either way.
+func (b *Book) RecoverLive(ctx context.Context, store Store, k Key, generation string, wait time.Duration, live bool, attempt Attempt) (Result, error) {
 	unlock := b.Lock(k)
 	defer unlock()
 	for {
 		state, err := b.load(ctx, store, k, generation)
 		if err != nil {
 			return Result{}, err
+		}
+		if live && state.Done && state.LastError == "" {
+			state.Attempts, state.Done, state.Alerted = 0, false, false
 		}
 		if state.Done {
 			return Result{State: state, Alert: state.LastError != "" && !state.Alerted}, terminalResult(state)
