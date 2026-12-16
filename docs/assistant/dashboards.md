@@ -135,16 +135,22 @@ card and answers submitted to it stay in the conversation.
 | `main` | Whatever conversation is the main one now: a new main conversation takes over the old one's pages | The main conversation now |
 | `conversation` | The ordinary assistant conversation that drafted it, direction leaders included (its machine and public id, `logical_authority.go`) | That conversation; when it is gone, the main one, and the page says so |
 
-Who calls is only the MCP route's machine and conversation, never an argument. The tool is listed only to a
-conversation that may write (`guardTools`) and each call checks again. Refused, with a sentence saying why: Inbox
-handling chats (`inboxReadOnlyTools`), conversations that write to other people (`outwardOrigins`: Inbox, Lark /agent,
-an extension's, and any an extension's token opened), meeting guests, the background supervisor and its rounds
-(`roundToolNames` does not list `page`), a scheduled routine's own conversation,
-spaces (the Health space included), and every conversation of a manager other than the built-in one.
+The MCP route supplies the machine and conversation. With Dashboards on, the built-in assistant offers `page` to
+eligible conversations, including those in spaces such as Health. `PageCallerOf` checks the caller again on each
+ordinary conversation call. For these calls, `create`, `update` and `patch` go through the outbound privacy check.
+A sensitive space can require confirmation before the write. Keeping the draft is a separate choice.
 
-`page list` gives the pages the caller writes; the main conversation also reads the others' kept pages (read only), to
-answer what the owner keeps. `page get` gives the page, its version and its last 10 taps. `page remove` needs a reason,
-which the owner sees in Recently removed; removing a draft withdraws it (its card says so). Only the owner deletes a
+Inbox handling chats, conversations that write to others (including Lark /agent and conversations opened by an
+extension), meeting guests, the background supervisor and its rounds cannot make dashboards. A scheduled routine
+can only get or patch its bound page with a valid grant for the current run.
+
+`page list` shows the caller's drafts and kept pages. Main can also read other conversations' kept pages under
+`read_only`. For a page in a different, nonempty space, `pageOwnerSpaceHidden` excludes it from main's list and
+refuses `page get` if the space is unknown or its policy sets `DenyMainRead`. The conversation that drafted the
+page remains its writer. [RFC #33069](https://github.com/nwverse/persona/issues/33069) proposes space ownership.
+
+`page get` returns the page, its version and its last 10 taps. `page remove` needs a reason,
+which the owner sees in Recently removed. Removing a draft withdraws it (its card says so). Only the owner deletes a
 page for good. A deleted conversation's pages go to Recently removed in the deletion's own transaction
 (`db.RemoveConversationAssistantPagesTx` in `PutConversationDeletion`) and come back as the main conversation's when
 restored; its drafts go unlisted.
