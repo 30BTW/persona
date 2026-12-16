@@ -17,7 +17,7 @@ import { ENGINE_SWITCH_KIND, legacyEngineSwitch } from "../../lib/engine-switch"
 import { isApprovalResult } from "../../lib/injected";
 import { parseInternalCardReview } from "../../lib/internal-card-review";
 import { planCardStep, spawnedChild, turnWorkId, workBlocks, type ToolStep, type WorkNode } from "../../lib/work-groups";
-import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
+import { NO_WORKFLOW_CALLS } from "../../lib/workflow-reads";
 import { channelOf, useChannels } from "../../lib/channel-source";
 import { splitQuotes } from "../../lib/drafts";
 import { cx, EASE } from "../../ui/atoms";
