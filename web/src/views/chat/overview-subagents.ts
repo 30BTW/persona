@@ -146,7 +146,7 @@ export function collectOverviewSubagents(params: {
   const embeddedById = new Map<string, string>();
   const embeddedSessionIds = new Set<string>();
   const embeddedAgyUuids = new Set<string>();
-  const agyParent = parentAgent === "agy" || parentAgent === "agy2" || parentAgent === "antigravity-desktop";
+  const agyParent = parentAgent.agent === "agy" || parentAgent.agent === "agy2" || parentAgent.agent === "antigravity-desktop";
   const agyEmbeddedUuidRe = /@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
   const agyStandaloneUuidRe = /^(?:agy2?|desktop-agy)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
   for (const entry of embedded) {
