@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // The chat search index (#6282, docs/design/proposals/assistant-search.md "Keeping it current"): every assistant
@@ -126,23 +127,30 @@ func (x *searchIndex) retryWait(k searchKey, version int64, now time.Time) (time
 	return 0, false
 }
 
-// retryOwnershipRefusals ends the waits of reads refused because another manager owned the machine, for the machines
-// mine says are this manager's now, keeping their backoff and log throttle: the next sweep asks once. The caller holds
-// x.mu.
+// isMachineRefusalKey reports a permanent refusal key tied to machine ownership or removal rather than a logical
+// conversation segment: RetryOwnershipRefusals wakes it when the machine becomes this manager's, and logical
+// conversation changes leave it alone.
+func isMachineRefusalKey(key string) bool {
+	return key == devicewire.RefusalOtherManager || key == assistantwire.CodeNoDevice
+}
+
+// retryOwnershipRefusals ends the waits of reads refused because another manager owned or the hub removed the machine,
+// for the machines mine says are this manager's now, keeping their backoff and log throttle: the next sweep asks once.
+// The caller holds x.mu.
 func (x *searchIndex) retryOwnershipRefusals(mine map[string]bool) {
 	for k, r := range x.refusal {
-		if r.key == devicewire.RefusalOtherManager && mine[k.machine] {
+		if isMachineRefusalKey(r.key) && mine[k.machine] {
 			delete(x.retry, k)
 		}
 	}
 }
 
 // forgetRefusals drops deterministic-refusal backoff after a structural logical change. A refusal because another
-// manager owns the machine is not about logical conversations and stays (retryOwnershipRefusals ends it). Ordinary transient-failure
-// waits are untouched. The caller holds x.mu.
+// manager owns the machine or the machine was removed is not about logical conversations and stays
+// (retryOwnershipRefusals ends it). Ordinary transient-failure waits are untouched. The caller holds x.mu.
 func (x *searchIndex) forgetRefusals() {
 	for k, r := range x.refusal {
-		if r.key == devicewire.RefusalOtherManager {
+		if isMachineRefusalKey(r.key) {
 			continue
 		}
 		delete(x.refusal, k)
@@ -189,7 +197,7 @@ func (c *Component) RetryOwnershipRefusals(owns func(machine string) bool) {
 	c.search.ownerGen++ // a read already out brings back a refusal from before this change
 	refused := map[string]bool{}
 	for k, r := range c.search.refusal {
-		if r.key == devicewire.RefusalOtherManager {
+		if isMachineRefusalKey(r.key) {
 			refused[k.machine] = false
 		}
 	}
@@ -398,6 +406,15 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 		return todo[i].c.UpdatedAt.After(todo[j].c.UpdatedAt)
 	})
 	yielded, budgetStopped, hadError := false, false, false
+	var removedChecked bool
+	var removedLookup func(string) bool
+	machineRemoved := func(machine string) bool {
+		if !removedChecked {
+			removedChecked = true
+			removedLookup = s.removedMachineLookup(ctx)
+		}
+		return removedLookup != nil && removedLookup(machine)
+	}
 	for _, d := range todo {
 		if ctx.Err() != nil {
 			return next
@@ -408,6 +425,14 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 		}
 		k := searchKey{d.c.MachineID, d.c.SessionID}
 		cur, done, err := s.searchRead(ctx, st, d.c, d.cur, d.backup)
+		var failClass int
+		var failRefusal string
+		if err != nil && !errors.Is(err, errSearchYielded) && !errors.Is(err, errSearchBudget) {
+			failClass, failRefusal = conversationhistory.ClassifyReadFailure(err)
+			if failClass == conversationhistory.ReadFailureTransient && isNoDeviceError(err) && machineRemoved(d.c.MachineID) {
+				failClass, failRefusal = conversationhistory.ReadFailurePermanent, assistantwire.CodeNoDevice
+			}
+		}
 		s.host.DeletionFence().Lock()
 		if s.host.ConversationAvailable(ctx, k.machine, k.session) != nil {
 			s.host.DeletionFence().Unlock()
@@ -432,20 +457,19 @@ func (s *Component) searchSweep(ctx context.Context) time.Duration {
 			budgetStopped = true
 		} else {
 			hadError = true
-			class, refusal := conversationhistory.ClassifyReadFailure(err)
-			switch class {
+			switch failClass {
 			case conversationhistory.ReadFailureMissing: // no transcript: not again until it changes
 				s.search.cursors[k], s.search.readRev[k] = cur, searchVersion(d.c)
 				delete(s.search.retry, k)
 				delete(s.search.refusal, k)
 			case conversationhistory.ReadFailurePermanent:
-				if refusal == devicewire.RefusalOtherManager && d.gen != s.search.ownerGen {
-					delete(s.search.retry, k) // ownership changed while this read was out: ask again at once
+				if isMachineRefusalKey(failRefusal) && d.gen != s.search.ownerGen {
+					delete(s.search.retry, k) // ownership or machine list changed while this read was out: ask again at once
 					break
 				}
 				r := s.search.refusal[k]
-				if r.key != refusal {
-					r.key, r.logged, r.delay = refusal, time.Time{}, 0
+				if r.key != failRefusal {
+					r.key, r.logged, r.delay = failRefusal, time.Time{}, 0
 				}
 				r.delay = conversationhistory.PermanentReadRetryAfter(r.delay)
 				r.version = searchVersion(d.c)
@@ -595,6 +619,45 @@ func searchMark(items []proto.Item, committed *int) (last int, live bool) {
 		last = max(last, it.Seq)
 	}
 	return last, live
+}
+
+// isNoDeviceError reports a bare no_device read failure (either the assistantwire sentinel or an unmapped RPC error).
+func isNoDeviceError(err error) bool {
+	if errors.Is(err, assistantwire.ErrNoDevice) {
+		return true
+	}
+	var re *rpc.Error
+	return errors.As(err, &re) && re.Code == assistantwire.CodeNoDevice
+}
+
+// removedMachineLookup reads the hub's machine inventory once per sweep when a bare no_device failure occurs.
+// Only a complete inventory proves a machine ID in neither devices nor others (pending, absorbed, or another manager's)
+// has been removed; an incomplete list or failed call returns nil so not-yet-known machines stay on transient retry.
+func (c *Component) removedMachineLookup(ctx context.Context) func(string) bool {
+	callCtx, cancel := context.WithTimeout(ctx, searchCallTimeout)
+	defer cancel()
+	var res struct {
+		Devices  []assistantwire.Device `json:"devices"`
+		Complete bool                   `json:"complete"`
+		Others   []string               `json:"others"`
+	}
+	if err := c.host.Call(WithBackgroundCall(callCtx), assistantwire.DeviceAll, assistantwire.DeviceDevicesList, map[string]any{}, &res); err != nil || !res.Complete {
+		return nil
+	}
+	known := make(map[string]bool, len(res.Devices)+len(res.Others))
+	for _, d := range res.Devices {
+		if d.ID != "" {
+			known[d.ID] = true
+		}
+	}
+	for _, id := range res.Others {
+		if id != "" {
+			known[id] = true
+		}
+	}
+	return func(machine string) bool {
+		return machine != "" && !known[machine]
+	}
 }
 
 // searchFetch is one page of a conversation's items after a seq: unfolded, without image data.
