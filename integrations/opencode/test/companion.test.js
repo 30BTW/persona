@@ -3402,3 +3402,338 @@ test('resumed session with liveMode=false retains cached transcript and toSeq on
     ['cached question', 'cached answer', 'recovered question', 'recovered answer'],
   )
 })
+
+test('companion handles /compact and /compact <instructions> as compaction notices without user bubbles, leaked instructions, or client_msg_id drift', async (t) => {
+  const sid = 'ses_compact_v2'
+  const v2db = new DatabaseSync(':memory:')
+  t.after(() => v2db.close())
+  v2db.exec(`
+    create table session_v2 (
+      id text primary key,
+      parent_id text,
+      directory text not null,
+      title text,
+      model text,
+      revert text,
+      time_created integer not null,
+      time_updated integer not null,
+      time_archived integer
+    );
+    create table session_message (
+      id text primary key,
+      session_id text not null,
+      seq integer not null,
+      type text not null,
+      data text not null,
+      time_updated integer not null
+    );
+  `)
+  v2db.prepare('insert into session_v2 values (?, null, ?, ?, null, null, ?, ?, null)')
+    .run(sid, '/work/proj', 'Compact chat', T0, T0)
+  v2db.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('m_u1', sid, 1, 'user', JSON.stringify({ text: 'initial question', time: { created: T0 } }), T0)
+  v2db.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('m_a1', sid, 2, 'assistant', JSON.stringify({ content: [{ type: 'text', text: 'initial answer' }], finish: 'stop', time: { created: T0 + 1, completed: T0 + 2 } }), T0 + 2)
+
+  const openDb = async () => ({
+    all: (sql, ...params) => v2db.prepare(sql).all(...params),
+    close() {},
+  })
+
+  const n = await startFakeNode(t)
+  const acp = new FakeAcpClient()
+  const seenPrompts = []
+  let compactMode = 'meta_completed'
+  acp.onPrompt = async (sessionId, blocks, client) => {
+    const text = blocks.find((b) => b.type === 'text')?.text ?? ''
+    seenPrompts.push({ text, hasImage: blocks.some((b) => b.type === 'image') })
+    if (text === '/compact' && blocks.length === 1) {
+      if (compactMode === 'meta_completed') {
+        client.emit('update', {
+          sessionId,
+          update: { sessionUpdate: 'session_info_update', _meta: { 'opencode/compaction': { status: 'started', messageId: 'cmp_1', reason: 'manual' } } },
+        })
+        client.emit('update', {
+          sessionId,
+          update: { sessionUpdate: 'session_info_update', _meta: { 'opencode/compaction': { status: 'completed', messageId: 'cmp_1', reason: 'manual' } } },
+        })
+        // Duplicate completion event with the same messageId must be ignored.
+        client.emit('update', {
+          sessionId,
+          update: { sessionUpdate: 'session_info_update', _meta: { 'opencode/compaction': { status: 'completed', messageId: 'cmp_1', reason: 'manual' } } },
+        })
+        return { stopReason: 'end_turn' }
+      }
+      if (compactMode === 'meta_failed') {
+        client.emit('update', {
+          sessionId,
+          update: {
+            sessionUpdate: 'session_info_update',
+            _meta: { 'opencode/compaction': { status: 'failed', messageId: 'cmp_fail', reason: 'manual', error: { message: 'template mismatch' } } },
+          },
+        })
+        return { stopReason: 'end_turn' }
+      }
+      if (compactMode === 'cancelled') {
+        return { stopReason: 'cancelled' }
+      }
+    }
+    if (text.startsWith('/compact ')) {
+      // Simulate an ACP server that does not emit _meta['opencode/compaction'] (fallback path).
+      return { stopReason: 'end_turn' }
+    }
+    if (text === 'trigger auto compact') {
+      client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working...' } } })
+      client.emit('update', {
+        sessionId,
+        update: { sessionUpdate: 'session_info_update', _meta: { 'opencode/compaction': { status: 'completed', messageId: 'cmp_auto', reason: 'auto' } } },
+      })
+      client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done after auto' } } })
+      return { stopReason: 'end_turn' }
+    }
+    client.emit('update', { sessionId, update: { sessionUpdate: 'usage_update', used: 90_000, size: 200_000 } })
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `echo:${text}` } } })
+    return { stopReason: 'end_turn' }
+  }
+
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acpIdleMs: 0,
+    openDb,
+    acp,
+    discoverModels: async () => [],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  const sendAndWait = async (params) => {
+    await n.peer.call('session.send', { session_id: sid, ...params })
+    await until('turn settled', () => !companion.live.get(sid)?.running && companion.live.get(sid)?.queued === 0)
+  }
+
+  // Warm contextTokens before bare /compact so we also verify contextTokens resets on completion.
+  await sendAndWait({ text: 'turn before compact', client_msg_id: 'cm_before' })
+  assert.equal(companion.live.get(sid).contextTokens, 90_000)
+  assert.equal(companion.live.get(sid).userInputCount, 2)
+
+  // 1) Bare /compact with client_msg_id and OpenCode 2.x _meta['opencode/compaction'].
+  compactMode = 'meta_completed'
+  await sendAndWait({ text: '  /compact  ', client_msg_id: 'cm_compact_1' })
+  assert.equal(companion.live.get(sid).userInputCount, 2, 'bare /compact must not increment userInputCount')
+  assert.equal(companion.live.get(sid).contextTokens, 0, 'completed compaction resets stale contextTokens')
+  assert.equal(seenPrompts.at(-1).text, '/compact')
+
+  let page = await n.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.equal(page.items.some((it) => it.role === 'user' && it.text?.includes('/compact')), false)
+  const bareNotices = page.items.filter((it) => it.role === 'system' && it.kind === 'notice')
+  assert.deepEqual(
+    bareNotices.map((it) => [it.text, it.compact, it.client_msg_id]),
+    [
+      ['压缩上下文', undefined, 'cm_compact_1'],
+      ['上下文已压缩', { trigger: 'manual' }, undefined],
+    ],
+  )
+
+  // 2) Hub automatic /compact <instructions> (standalone nodekit.CompactParams, no params.context; fallback completion without _meta).
+  const secretInstructions = 'keep open tasks and active decisions secret-instruction-token'
+  await sendAndWait({
+    text: `/compact ${secretInstructions}`,
+  })
+  assert.equal(companion.live.get(sid).userInputCount, 2, 'instruction /compact must not increment userInputCount')
+  assert.equal(seenPrompts.at(-1).text, `/compact ${secretInstructions}`)
+
+  page = await n.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.equal(page.items.some((it) => it.text?.includes(secretInstructions)), false, 'compaction instructions must never leak into chat items')
+  assert.equal(page.items.some((it) => it.role === 'user' && it.text?.includes('/compact')), false)
+  const boundaries = page.items.filter((it) => it.role === 'system' && it.kind === 'notice' && it.text === '上下文已压缩')
+  assert.equal(boundaries.length, 2)
+  assert.deepEqual(boundaries[1].compact, { trigger: 'manual' })
+
+  // 3) Failed compaction via _meta['opencode/compaction'] emits an error notice (no fake boundary) and keeps turnError empty.
+  compactMode = 'meta_failed'
+  await sendAndWait({ text: '/compact' })
+  assert.equal(companion.live.get(sid).turnError, '')
+  page = await n.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.equal(page.items.filter((it) => it.text === '上下文已压缩').length, 2, 'failed compaction must not append a compaction boundary')
+  assert.equal(page.items.at(-1).text, '出错了：template mismatch')
+
+  // 4) Cancelled /compact emits interrupted notice and no fake boundary.
+  compactMode = 'cancelled'
+  await sendAndWait({ text: '/compact' })
+  page = await n.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.equal(page.items.filter((it) => it.text === '上下文已压缩').length, 2, 'cancelled compaction must not append a compaction boundary')
+  assert.equal(page.items.at(-1).text, '已中断')
+
+  // 5) Subsequent normal message keeps exact userInputCount / client_msg_id alignment against OpenCode SQLite (which writes compaction rows, not user rows).
+  await sendAndWait({ text: 'after compact follow up', client_msg_id: 'cm_after_compact' })
+  assert.equal(companion.live.get(sid).userInputCount, 3)
+
+  // 6) /compactfoo and /compact with an attached image must remain ordinary user messages.
+  await sendAndWait({ text: '/compactfoo', client_msg_id: 'cm_foo' })
+  assert.equal(companion.live.get(sid).userInputCount, 4)
+  await sendAndWait({ text: '/compact', images: [{ mime: 'image/png', data: 'SU1H' }], client_msg_id: 'cm_img_compact' })
+  assert.equal(companion.live.get(sid).userInputCount, 5)
+
+  // 7) Mid-turn auto-compaction emits an auto compaction divider without blocking assistant text.
+  await sendAndWait({ text: 'trigger auto compact', client_msg_id: 'cm_auto_turn' })
+  assert.equal(companion.live.get(sid).userInputCount, 6)
+
+  page = await n.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.equal(page.items.find((it) => it.role === 'user' && it.text === '/compactfoo')?.client_msg_id, 'cm_foo')
+  assert.equal(page.items.find((it) => it.role === 'user' && it.kind === 'text' && it.text === '/compact')?.client_msg_id, 'cm_img_compact')
+  assert.ok(page.items.some((it) => it.role === 'system' && it.kind === 'notice' && it.text === '上下文已压缩' && it.compact?.trigger === 'auto'))
+
+  // Persist the corresponding OpenCode v2 DB rows (no user rows for /compact, only compaction rows) and trigger a DB reload via revert marker.
+  v2db.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('m_u2', sid, 3, 'user', JSON.stringify({ text: 'turn before compact', time: { created: T0 + 10 } }), T0 + 10)
+  v2db.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('m_c1', sid, 4, 'compaction', JSON.stringify({ status: 'completed', reason: 'manual', time: { created: T0 + 20 } }), T0 + 20)
+  v2db.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('m_u3', sid, 5, 'user', JSON.stringify({ text: 'after compact follow up', time: { created: T0 + 30 } }), T0 + 30)
+  v2db.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('m_u4', sid, 6, 'user', JSON.stringify({ text: '/compactfoo', time: { created: T0 + 40 } }), T0 + 40)
+  v2db.prepare('update session_v2 set revert = ? where id = ?').run('{"messageID":"reload_check"}', sid)
+
+  const reloaded = await n.peer.call('session.items', { session_id: sid, limit: 50 })
+  assert.equal(reloaded.items.find((it) => it.role === 'user' && it.text === 'turn before compact')?.client_msg_id, 'cm_before')
+  assert.deepEqual(
+    reloaded.items.find((it) => it.role === 'system' && it.kind === 'notice' && it.text === '上下文已压缩')?.compact,
+    { trigger: 'manual' },
+  )
+  assert.equal(reloaded.items.find((it) => it.role === 'user' && it.text === 'after compact follow up')?.client_msg_id, 'cm_after_compact')
+  assert.equal(reloaded.items.find((it) => it.role === 'user' && it.text === '/compactfoo')?.client_msg_id, 'cm_foo')
+
+  // 8) Assistant session: when Node attaches params.context (e.g. AwaitingFirstMessage or multiline /compact),
+  //    companion preserves params.context and treats the turn as an ordinary user message across both live and DB reload;
+  //    when Node omits params.context (standalone /compact <instructions> or single-line /compact), companion maps it to notices.
+  const asstDb = new DatabaseSync(':memory:')
+  t.after(() => asstDb.close())
+  asstDb.exec(`
+    create table session_v2 (
+      id text primary key,
+      parent_id text,
+      directory text not null,
+      title text,
+      model text,
+      revert text,
+      time_created integer not null,
+      time_updated integer not null,
+      time_archived integer
+    );
+    create table session_message (
+      id text primary key,
+      session_id text not null,
+      seq integer not null,
+      type text not null,
+      data text not null,
+      time_updated integer not null
+    );
+  `)
+  const asstPrompts = []
+  const asstAcp = new FakeAcpClient()
+  asstAcp.onPrompt = async (sessionId, blocks, client) => {
+    const promptText = blocks.find((b) => b.type === 'text')?.text ?? ''
+    asstPrompts.push(promptText)
+    if (promptText.startsWith('<persona-context>')) {
+      client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'context preserved reply' } } })
+    }
+    return { stopReason: 'end_turn' }
+  }
+  const nAsst = await startFakeNode(t)
+  const asstCompanion = createTestCompanion({
+    socketPath: nAsst.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acpIdleMs: 0,
+    openDb: async () => ({
+      all: (sql, ...params) => asstDb.prepare(sql).all(...params),
+      close() {},
+    }),
+    acp: asstAcp,
+    discoverModels: async () => [],
+  })
+  t.after(() => asstCompanion.stop())
+  await asstCompanion.start()
+  await nAsst.ready
+  const started = await nAsst.peer.call('session.start', { cwd: '/home/u/.persona/assistant', assistant: true })
+  const asstSid = started.session.session_id
+
+  // 8a) With params.context (Node committed snapshot sections and did not call explicitRuntimeContextCompacted):
+  //     must forward <persona-context> intact, keep role='user', and increment userInputCount.
+  await nAsst.peer.call('session.send', {
+    session_id: asstSid,
+    text: '/compact\nkeep these details',
+    context: 'Current time: 2026-12-16',
+    client_msg_id: 'cm_asst_ctx',
+    assistant: true,
+  })
+  await until('assistant context turn settled', () => !asstCompanion.live.get(asstSid)?.running)
+  assert.equal(asstPrompts.length, 1)
+  assert.equal(asstPrompts[0], '<persona-context>\nCurrent time: 2026-12-16\n</persona-context>\n\n/compact\nkeep these details')
+  assert.equal(asstCompanion.live.get(asstSid).userInputCount, 1)
+
+  // 8b) Without params.context (standalone assistantCompactRuntime / single-line /compact):
+  //     must run as compaction notice without user bubble, leaked instructions, or userInputCount drift.
+  await nAsst.peer.call('session.send', {
+    session_id: asstSid,
+    text: '/compact summarize active work',
+    assistant: true,
+  })
+  await until('assistant compact settled', () => !asstCompanion.live.get(asstSid)?.running)
+  assert.equal(asstPrompts.length, 2)
+  assert.equal(asstPrompts[1], '/compact summarize active work')
+  assert.equal(asstCompanion.live.get(asstSid).userInputCount, 1)
+
+  // 8c) Follow-up user turn after standalone compact gets ordinal 2.
+  await nAsst.peer.call('session.send', {
+    session_id: asstSid,
+    text: 'next assistant question',
+    context: 'Updated time: 2026-12-16',
+    client_msg_id: 'cm_asst_next',
+    assistant: true,
+  })
+  await until('assistant next turn settled', () => !asstCompanion.live.get(asstSid)?.running)
+  assert.equal(asstCompanion.live.get(asstSid).userInputCount, 2)
+
+  const asstPage = await nAsst.peer.call('session.items', { session_id: asstSid, limit: 20 })
+  assert.equal(asstPage.items.some((it) => it.text?.includes('summarize active work')), false)
+  assert.deepEqual(
+    asstPage.items.map((it) => [it.role, it.kind, it.text, it.compact, it.client_msg_id]),
+    [
+      ['user', 'text', '/compact\nkeep these details', undefined, 'cm_asst_ctx'],
+      ['assistant', 'text', 'context preserved reply', undefined, undefined],
+      ['system', 'notice', '压缩上下文', undefined, undefined],
+      ['system', 'notice', '上下文已压缩', { trigger: 'manual' }, undefined],
+      ['user', 'text', 'next assistant question', undefined, 'cm_asst_next'],
+      ['assistant', 'text', 'context preserved reply', undefined, undefined],
+    ],
+  )
+
+  // 8d) DB reload of the same session keeps live/DB parity and exact client_msg_id ordinal alignment.
+  asstDb.prepare('insert into session_v2 values (?, null, ?, ?, null, ?, ?, ?, null)')
+    .run(asstSid, '/home/u/.persona/assistant', 'Asst chat', '{"messageID":"asst_reload"}', T0, T0)
+  asstDb.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('am_u1', asstSid, 1, 'user', JSON.stringify({ text: asstPrompts[0], time: { created: T0 } }), T0)
+  asstDb.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('am_a1', asstSid, 2, 'assistant', JSON.stringify({ content: [{ type: 'text', text: 'context preserved reply' }], finish: 'stop', time: { created: T0 + 1, completed: T0 + 2 } }), T0 + 2)
+  asstDb.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('am_c1', asstSid, 3, 'compaction', JSON.stringify({ status: 'completed', reason: 'manual', time: { created: T0 + 3 } }), T0 + 3)
+  asstDb.prepare('insert into session_message values (?, ?, ?, ?, ?, ?)')
+    .run('am_u2', asstSid, 4, 'user', JSON.stringify({ text: asstPrompts[2], time: { created: T0 + 4 } }), T0 + 4)
+
+  const asstReloaded = await nAsst.peer.call('session.items', { session_id: asstSid, limit: 20 })
+  assert.deepEqual(
+    asstReloaded.items.map((it) => [it.role, it.kind, it.text, it.compact, it.client_msg_id]),
+    [
+      ['user', 'text', '/compact\nkeep these details', undefined, 'cm_asst_ctx'],
+      ['assistant', 'text', 'context preserved reply', undefined, undefined],
+      ['system', 'notice', '上下文已压缩', { trigger: 'manual' }, undefined],
+      ['user', 'text', 'next assistant question', undefined, 'cm_asst_next'],
+    ],
+  )
+})

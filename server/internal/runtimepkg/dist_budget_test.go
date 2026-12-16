@@ -615,7 +615,11 @@ func TestDistBudget(t *testing.T) {
 	// Tracking a consistent chain-wide revert key across rotated native segments and preserving cached live items
 	// when a transient DB read fails on liveMode=false (`integrations/opencode/lib/companion.js`, #33217) adds 30 B
 	// packed (499,319 B -> 499,349 B, exact measured size).
-	const budget = 499_349
+	// Handling `/compact` commands as compaction notices without skewing `userInputCount` and aligning OpenCode
+	// v1/v2 compaction records and ACP `opencode/compaction` updates to the standard divider contract
+	// (`integrations/opencode/lib/{companion,map}.js`, #33226) adds 710 B packed (499,349 B -> 500,059 B, exact
+	// measured size).
+	const budget = 500_059
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

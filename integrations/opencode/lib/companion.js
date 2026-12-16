@@ -25,12 +25,15 @@ import { isMemoryWritePath } from './memory-write.js'
 import { createSupervisionStore, policyEnvironment, policyFingerprint, supportsSystemPrompt } from './supervision.js'
 import { defaultDbPath, openReadOnly } from './db.js'
 import {
+  COMPACT_NOTICE,
   acpPermissionCard,
   acpToolRawName,
+  compactionNotice,
   contextTokens,
   fromRow,
   hydrateSessionParts,
   imageOf,
+  isCompactCommand,
   lastText,
   loadBackgroundShells,
   loadBlobImage,
@@ -799,7 +802,7 @@ export function createOpencodeCompanion(options = {}) {
         const r = rows[i]
         const msg = hydrated[i]
         msgs.push({ ...msg, seq: r.seq })
-        if (msg.type === 'user') userOrdinal++
+        if (msg.type === 'user' && !(!(msg.files?.length) && isCompactCommand(msg.text))) userOrdinal++
         all.push(...messageItems(msg, r.seq, { clientMsgIdFor, userOrdinal }))
       }
       const toSeq = rows.at(-1)?.seq ?? 0
@@ -995,6 +998,8 @@ export function createOpencodeCompanion(options = {}) {
       userInputCount: 0,
       hasAssistant: false,
       activeTurnDone: null,
+      turnCompactionHandled: false,
+      lastCompactionId: '',
     }
     bindNative(s, policyStore.nativeOf(id))
     live.set(id, s)
@@ -1121,12 +1126,32 @@ export function createOpencodeCompanion(options = {}) {
         applyConfigOptions(s, upd.configOptions)
         rt.sessionsChanged()
         break
-      case 'session_info_update':
+      case 'session_info_update': {
         if (typeof upd.title === 'string' && upd.title.trim()) {
           s.title = upd.title.trim()
           rt.sessionsChanged()
         }
+        const comp = upd._meta?.['opencode/compaction']
+        if (comp && typeof comp === 'object') {
+          const cid = typeof comp.messageId === 'string' ? comp.messageId : ''
+          if ((comp.status === 'completed' || comp.status === 'failed') && (!cid || cid !== s.lastCompactionId)) {
+            if (cid) s.lastCompactionId = cid
+            s.turnCompactionHandled = true
+            flushLiveText(s)
+            if (comp.status === 'completed') {
+              s.contextTokens = 0
+              appendLiveItem(s, compactionNotice(comp))
+            } else {
+              const e = comp.error
+              const msg = typeof e === 'string' ? e : (e?.message ?? '')
+              appendLiveItem(s, { role: 'system', kind: 'notice', text: msg ? `出错了：${snippet(msg)}` : '出错了' })
+            }
+            pushLiveSnapshot(s)
+            rt.sessionsChanged(0)
+          }
+        }
         break
+      }
       case 'agent_thought_chunk': {
         const txt = upd.content?.text
         if (typeof txt === 'string' && txt) {
@@ -2106,9 +2131,12 @@ export function createOpencodeCompanion(options = {}) {
     let enqueued = false
     try {
 
-      const promptText = isAsst && typeof params.context === 'string' && params.context.trim()
+      const rawPromptText = isAsst && typeof params.context === 'string' && params.context.trim()
         ? promptWithContext(rawText, params.context)
         : rawText
+      const shown = visibleUserText(rawText)
+      const isCompact = images.length === 0 && isCompactCommand(rawPromptText)
+      const promptText = isCompact ? rawPromptText.trim() : rawPromptText
 
       // Validate model/mode/effort upfront when idle so invalid requests fail immediately instead of asynchronously.
       if (!wasBusy) {
@@ -2155,6 +2183,7 @@ export function createOpencodeCompanion(options = {}) {
         s.activeThought = ''
         s.activeThoughtItem = null
         s.activeTools.clear()
+        s.turnCompactionHandled = false
 
         const cancelledBeforePrompt = () => (
           stopped || closedSessions.has(id) || interruptVersion !== s.interruptVersion || Boolean(s.abort?.signal.aborted)
@@ -2187,28 +2216,36 @@ export function createOpencodeCompanion(options = {}) {
             return
           }
 
-          const shown = visibleUserText(rawText)
-          s.userInputCount++
-          if (shown || images.length > 0) {
-            const userSeq = ++s.liveSeq
-            if (shown) {
-              if (params.client_msg_id) {
-                s.sentClientMsgIds.set(s.userInputCount, { text: shown, id: params.client_msg_id })
+          if (isCompact) {
+            appendLiveItem(s, {
+              role: 'system',
+              kind: 'notice',
+              text: COMPACT_NOTICE,
+              ...(params.client_msg_id ? { client_msg_id: params.client_msg_id } : {}),
+            })
+          } else {
+            s.userInputCount++
+            if (shown || images.length > 0) {
+              const userSeq = ++s.liveSeq
+              if (shown) {
+                if (params.client_msg_id) {
+                  s.sentClientMsgIds.set(s.userInputCount, { text: shown, id: params.client_msg_id })
+                }
+                appendLiveItem(s, {
+                  role: 'user',
+                  kind: 'text',
+                  text: shown,
+                  ...(params.client_msg_id ? { client_msg_id: params.client_msg_id } : {}),
+                }, { seq: userSeq, partIndex: 0 })
               }
-              appendLiveItem(s, {
-                role: 'user',
-                kind: 'text',
-                text: shown,
-                ...(params.client_msg_id ? { client_msg_id: params.client_msg_id } : {}),
-              }, { seq: userSeq, partIndex: 0 })
-            }
-            for (let i = 0; i < images.length; i++) {
-              const img = images[i]
-              appendLiveItem(s, {
-                role: 'user',
-                kind: 'image',
-                image: { mime: img.mime || img.media_type || 'image/png', data: img.data },
-              }, { seq: userSeq, partIndex: 1 + i })
+              for (let i = 0; i < images.length; i++) {
+                const img = images[i]
+                appendLiveItem(s, {
+                  role: 'user',
+                  kind: 'image',
+                  image: { mime: img.mime || img.media_type || 'image/png', data: img.data },
+                }, { seq: userSeq, partIndex: 1 + i })
+              }
             }
           }
           pushLiveSnapshot(s)
@@ -2244,6 +2281,9 @@ export function createOpencodeCompanion(options = {}) {
           flushLiveText(s)
           if (res?.stopReason === 'cancelled' && !stopped && !closedSessions.has(id)) {
             appendLiveItem(s, { role: 'system', kind: 'notice', text: '已中断' })
+          } else if (isCompact && !s.turnCompactionHandled && !stopped && !closedSessions.has(id)) {
+            s.contextTokens = 0
+            appendLiveItem(s, compactionNotice({ trigger: 'manual' }))
           }
         } catch (err) {
           flushLiveText(s)
