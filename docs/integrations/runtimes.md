@@ -920,7 +920,8 @@ agy can defer background completion notices until the next user turn (#25468). A
 completed foreground reply and unfinished background entries goes offline when the node confirms CLI exit, even
 if agy still reports it working. The node keeps the live status and task count while the lock is held, a possible
 CLI owner is alive, the companion is still working on the conversation, or the required evidence is unreadable.
-The companion reports its own work on external rows with `agy_acp_active`, independently of the native summary.
+The companion reports on every row with `agy_acp_active` whether it has the conversation loaded or runs a turn on it,
+independently of the native summary. Exit detection reads it on `agy_native` rows only.
 An ACP process outside the node keeps the row in place because it may belong to another companion. With an older
 companion, a running ACP worker also keeps the row in place when the node has no per-conversation activity report.
 The offline row can be archived in Persona. Completed task outcomes still come from agy's records.
@@ -1065,6 +1066,16 @@ The node reads the conversation's `.system_generated/swarm/members.json` and add
 roster to that response. A running worker in `working` or `mentions` wake mode shows as Working or Waiting,
 respectively. Stopped and killed workers show as Stopped. The overview shows the worker count and an expandable
 roster. The coordinator and board messages are outside that count.
+
+A coordinator ends its own turn while its workers go on, and is woken when one posts to it. So the node lists each
+`working` worker in the coordinator's `background` (kind `agent`, id `<conversation>/swarm/<name>`), for panes and local
+Antigravity runtime rows alike (`server/internal/node/agyswarm/working.go`, #34430). The session then stays Working and its
+finished notice waits, as for a subagent. Waiting, stopped and killed workers are not listed. agy writes
+`members.json` only when a member changes state, and a killed agy or a failed turn leaves `working` in it. A worker
+therefore counts for 20 minutes after its last sign of life, the limit native subagents have: the roster that put it to
+work, or a write to its own database or transcript. A row that is offline lists none, and neither does one the companion
+reports with `agy_acp_active: false` while no terminal holds its presence lock, since the workers run in their
+coordinator's agy. Idle compaction and replacing an assistant conversation's segment wait for working workers too.
 
 The companion sends a live Assistant snapshot as an embedded whole-file ACP resource
 (`file:///.persona-snapshot`). No file is created. agy puts the editor buffer in `ADDITIONAL_METADATA`.

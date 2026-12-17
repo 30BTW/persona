@@ -309,7 +309,7 @@ func (n *Node) assistantSegmentRetire(ctx context.Context, id string, epoch, sup
 	if h, _, _ := n.runtimes.belongs(id); h != nil {
 		row, _ := h.row(id)
 		if row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked || row.Starting ||
-			len(row.Queued) > 0 || len(row.Background) > 0 || runtimeRowSubagentRunning(row) || n.runtimes.agyTurnActive(h, id) {
+			len(row.Queued) > 0 || len(row.Background) > 0 || runtimeRowSubagentRunning(row) || n.runtimes.agyTurnActive(h, id) || n.agySwarmWorks(id) {
 			return nil, refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "rpc-errors.assistant_supervision_busy"), nil)
 		}
 	}

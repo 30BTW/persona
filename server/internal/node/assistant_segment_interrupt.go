@@ -131,7 +131,7 @@ func (n *Node) segmentTurn(id string) (*codexConn, segmentTurnState) {
 				state.Status, state.Reason = proto.StatusWorking, segmentTurnUnverified()
 			case row.Starting || len(row.Queued) > 0 || n.runtimes.activeCompaction(id) != nil || !n.execution().Input().Idle(id, 0):
 				state.Status, state.Reason = cmp.Or(row.Status, proto.StatusUnknown), segmentBusy()
-			case len(row.Background) > 0 || runtimeRowSubagentRunning(row):
+			case len(row.Background) > 0 || runtimeRowSubagentRunning(row) || n.agySwarmWorks(id):
 				state.Status, state.Reason = cmp.Or(row.Status, proto.StatusIdle), segmentBackground()
 			case listed && steerrest.AtRest(row.Status):
 				if runtime.agent() == agyAgent {
