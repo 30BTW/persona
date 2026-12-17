@@ -23,12 +23,9 @@ const (
 )
 
 var (
-	inboxBareCmdRe     = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	inboxHelpSubcmdRe  = lazyre.New(`^[A-Za-z0-9+][A-Za-z0-9_+-]{0,63}$`)
-	inboxNumericFlagRe = lazyre.New(`^[-+][0-9]+$`)
-	inboxCountArgRe    = lazyre.New(`^[+-]?[0-9]+[bBkKmMgGtTpPeEzZyY]*$`)
-	inboxGitShortNumRe = lazyre.New(`^-[0-9]+$`)
-	inboxGitAtRevRe    = lazyre.New(`^@(?:(?:\{(?:[0-9]+|u|upstream|push)\})?(?:[~^][0-9]*)*)$`)
+	inboxBareCmdRe    = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	inboxHelpSubcmdRe = lazyre.New(`^[A-Za-z0-9+][A-Za-z0-9_+-]{0,63}$`)
+	inboxGitAtRevRe   = lazyre.New(`^@(?:(?:\{(?:[0-9]+|u|upstream|push)\})?(?:[~^][0-9]*)*)$`)
 )
 
 // inboxLocalReadOnlyBash proves that a Bash command run by an origin:inbox default-mode session is strictly
@@ -484,95 +481,95 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 	case "true", "false":
 		return len(args) == 0
 	case "cat":
-		return n.inboxCheckFileReader(args, baseCwd, "nbseEtTvAu", "", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "nbseEtTvAu", "", map[string]bool{
 			"--number": false, "--number-nonblank": false, "--squeeze-blank": false,
 			"--show-ends": false, "--show-tabs": false, "--show-all": false, "--show-nonprinting": false,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "head":
-		return n.inboxCheckHead(args, baseCwd)
+		return readonlyguard.CheckHead(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "tail":
-		return n.inboxCheckTail(args, baseCwd)
+		return readonlyguard.CheckTail(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "wc":
-		return n.inboxCheckFileReader(args, baseCwd, "lwcmL", "", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "lwcmL", "", map[string]bool{
 			"--lines": false, "--words": false, "--bytes": false, "--chars": false,
 			"--max-line-length": false, "--total": true,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "nl":
-		return n.inboxCheckFileReader(args, baseCwd, "p", "bdfhilnsvw", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "p", "bdfhilnsvw", map[string]bool{
 			"--body-numbering": true, "--section-delimiter": true, "--footer-numbering": true,
 			"--header-numbering": true, "--line-increment": true, "--join-blank-lines": true,
 			"--number-format": true, "--no-renumber": false, "--number-separator": true,
 			"--starting-line-number": true, "--number-width": true,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "cut":
-		return n.inboxCheckFileReader(args, baseCwd, "nsz", "bcdf", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "nsz", "bcdf", map[string]bool{
 			"--bytes": true, "--characters": true, "--delimiter": true, "--fields": true,
 			"--complement": false, "--only-delimited": false, "--output-delimiter": true, "--zero-terminated": false,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "tr":
 		return inboxCheckSimpleFlags(args, "cCdst", map[string]bool{
 			"--complement": false, "--delete": false, "--squeeze-repeats": false, "--truncate-set1": false,
 		}, 1, 2, nil)
 	case "column":
-		return n.inboxCheckFileReader(args, baseCwd, "txneLJd", "socNORTWH", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "txneLJd", "socNORTWH", map[string]bool{
 			"--table": false, "--separator": true, "--output-separator": true, "--output-width": true,
 			"--fillrows": false, "--json": false, "--table-columns": true, "--table-noheadings": false,
 			"--table-right": true, "--table-truncate": true, "--table-hide": true, "--table-wrap": true,
 			"--table-empty-lines": false,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "fold":
-		return n.inboxCheckFileReader(args, baseCwd, "bs", "w", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "bs", "w", map[string]bool{
 			"--bytes": false, "--spaces": false, "--width": true,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "fmt":
-		return n.inboxCheckFmt(args, baseCwd)
+		return readonlyguard.CheckFmt(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "expand":
-		return n.inboxCheckFileReader(args, baseCwd, "i", "t", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "i", "t", map[string]bool{
 			"--initial": false, "--tabs": true,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "unexpand":
-		return n.inboxCheckFileReader(args, baseCwd, "a", "t", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "a", "t", map[string]bool{
 			"--all": false, "--first-only": false, "--tabs": true,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "rev":
-		return n.inboxCheckFileReader(args, baseCwd, "", "", nil, false, false)
+		return readonlyguard.CheckFileReader(args, baseCwd, "", "", nil, false, false, n.inboxReadOnlyPathAllowed)
 	case "tac":
-		return n.inboxCheckFileReader(args, baseCwd, "br", "s", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "br", "s", map[string]bool{
 			"--before": false, "--regex": false, "--separator": true,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "strings":
-		return n.inboxCheckStrings(args, baseCwd)
+		return readonlyguard.CheckStrings(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "file":
-		return n.inboxCheckFileReader(args, baseCwd, "biILhszkN0", "", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "biILhszkN0", "", map[string]bool{
 			"--brief": false, "--mime": false, "--mime-type": false, "--mime-encoding": false,
 			"--dereference": false, "--no-dereference": false, "--keep-going": false,
 			"--no-pad": false, "--print0": false,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "stat":
 		// Reject -f fail-closed: GNU stat -f (--file-system) is boolean while BSD/macOS stat -f takes a format argument.
-		return n.inboxCheckFileReader(args, baseCwd, "Ltxsrl", "c", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "Ltxsrl", "c", map[string]bool{
 			"--dereference": false, "--format": true, "--printf": true, "--terse": false, "--file-system": false,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "realpath", "readlink":
-		return n.inboxCheckRealpathReadlink(cmd, args, baseCwd)
+		return readonlyguard.CheckRealpathReadlink(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "sha1sum", "sha256sum", "sha512sum", "shasum", "md5sum":
-		return n.inboxCheckChecksum(cmd, args, baseCwd)
+		return readonlyguard.CheckChecksum(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "diff":
 		return readonlyguard.CheckDiff(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxReadOnlyContentSearchPathAllowed)
 	case "cmp":
-		return n.inboxCheckFileReader(args, baseCwd, "blsv", "in", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "blsv", "in", map[string]bool{
 			"--print-bytes": false, "--ignore-initial": true, "--verbose": false,
 			"--bytes": true, "--quiet": false, "--silent": false,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "comm":
-		return n.inboxCheckFileReader(args, baseCwd, "123z", "", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "123z", "", map[string]bool{
 			"--check-order": false, "--nocheck-order": false, "--output-delimiter": true,
 			"--total": false, "--zero-terminated": false,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "paste":
-		return n.inboxCheckFileReader(args, baseCwd, "sz", "d", map[string]bool{
+		return readonlyguard.CheckFileReader(args, baseCwd, "sz", "d", map[string]bool{
 			"--delimiters": true, "--serial": false, "--zero-terminated": false,
-		}, false, false)
+		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "ls":
 		return readonlyguard.CheckLS(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "tree":
@@ -580,11 +577,7 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 	case "du":
 		return readonlyguard.CheckDU(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "df":
-		return n.inboxCheckFileReader(args, baseCwd, "hHkmPTila", "Btx", map[string]bool{
-			"--human-readable": false, "--si": false, "--inodes": false, "--portability": false,
-			"--print-type": false, "--type": true, "--exclude-type": true, "--local": false,
-			"--all": false, "--total": false, "--output": true, "--block-size": true,
-		}, false, false)
+		return readonlyguard.CheckDF(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "sort":
 		writesFile, runsProgram := inspectSortArgs(args)
 		return !writesFile && !runsProgram && readonlyguard.CheckSort(args, baseCwd, n.inboxReadOnlyPathAllowed)
@@ -605,7 +598,7 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 	case "git":
 		return n.inboxCheckGit(args, baseCwd)
 	case "go":
-		return n.inboxCheckGo(args, baseCwd)
+		return readonlyguard.CheckGo(args, baseCwd, n.inboxReadOnlyPathAllowed)
 	default:
 		return false
 	}
@@ -752,489 +745,6 @@ func (n *Node) inboxCheckPathNameUtil(cmd string, args []string, baseCwd string)
 		}
 	}
 	return true
-}
-
-func (n *Node) inboxCheckFileReader(args []string, baseCwd, shortBool, shortVal string, longFlags map[string]bool, recursive, checkCwdWhenEmpty bool) bool {
-	var files []string
-	afterEnd := false
-	seenOperand := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			if seenOperand {
-				return false
-			}
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			if seenOperand {
-				return false
-			}
-			key, _, inline := strings.Cut(arg, "=")
-			takesVal, ok := longFlags[key]
-			if !ok {
-				return false
-			}
-			if takesVal {
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			} else if inline {
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if seenOperand {
-				return false
-			}
-			for j := 1; j < len(arg); j++ {
-				ch := rune(arg[j])
-				if strings.ContainsRune(shortVal, ch) {
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-					}
-					j = len(arg)
-				} else if !strings.ContainsRune(shortBool, ch) {
-					return false
-				}
-			}
-			continue
-		}
-		seenOperand = true
-		if afterEnd || arg != "-" {
-			files = append(files, arg)
-		}
-	}
-	if len(files) == 0 && checkCwdWhenEmpty {
-		return n.inboxReadOnlyPathAllowed(baseCwd, baseCwd, recursive)
-	}
-	for _, f := range files {
-		if !n.inboxReadOnlyPathAllowed(f, baseCwd, recursive) {
-			return false
-		}
-	}
-	return true
-}
-
-func (n *Node) inboxCheckHead(args []string, baseCwd string) bool {
-	var files []string
-	afterEnd := false
-	seenOperand := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			if seenOperand {
-				return false
-			}
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && inboxNumericFlagRe.MatchString(arg) && strings.HasPrefix(arg, "-") {
-			if seenOperand {
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			if seenOperand {
-				return false
-			}
-			key, val, inline := strings.Cut(arg, "=")
-			switch key {
-			case "--lines", "--bytes":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				}
-				if !inboxCountArgRe.MatchString(val) {
-					return false
-				}
-			case "--quiet", "--silent", "--verbose", "--zero-terminated":
-				if inline {
-					return false
-				}
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if seenOperand {
-				return false
-			}
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'q', 'v', 'z':
-				case 'n', 'c':
-					var val string
-					if j+1 < len(arg) {
-						val = arg[j+1:]
-					} else {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-						val = args[i]
-					}
-					if !inboxCountArgRe.MatchString(val) {
-						return false
-					}
-					j = len(arg)
-				default:
-					return false
-				}
-			}
-			continue
-		}
-		seenOperand = true
-		if afterEnd || arg != "-" {
-			files = append(files, arg)
-		}
-	}
-	for _, f := range files {
-		if !n.inboxReadOnlyPathAllowed(f, baseCwd, false) {
-			return false
-		}
-	}
-	return true
-}
-
-func (n *Node) inboxCheckTail(args []string, baseCwd string) bool {
-	var files []string
-	afterEnd := false
-	seenOperand := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			if seenOperand {
-				return false
-			}
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && inboxNumericFlagRe.MatchString(arg) {
-			if seenOperand {
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			if seenOperand {
-				return false
-			}
-			key, val, inline := strings.Cut(arg, "=")
-			switch key {
-			case "--lines", "--bytes":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				}
-				if !inboxCountArgRe.MatchString(val) {
-					return false
-				}
-			case "--quiet", "--silent", "--verbose", "--zero-terminated":
-				if inline {
-					return false
-				}
-			default:
-				// Explicitly rejects --follow, --retry, --pid, --sleep-interval, etc.
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if seenOperand {
-				return false
-			}
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'q', 'v', 'z':
-				case 'n', 'c':
-					var val string
-					if j+1 < len(arg) {
-						val = arg[j+1:]
-					} else {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-						val = args[i]
-					}
-					if !inboxCountArgRe.MatchString(val) {
-						return false
-					}
-					j = len(arg)
-				default:
-					// Explicitly rejects -f, -F, and any combined form like -fn/-nf.
-					return false
-				}
-			}
-			continue
-		}
-		seenOperand = true
-		if afterEnd || arg != "-" {
-			files = append(files, arg)
-		}
-	}
-	for _, f := range files {
-		if !n.inboxReadOnlyPathAllowed(f, baseCwd, false) {
-			return false
-		}
-	}
-	return true
-}
-
-func (n *Node) inboxCheckFmt(args []string, baseCwd string) bool {
-	var files []string
-	afterEnd := false
-	seenOperand := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			if seenOperand {
-				return false
-			}
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && inboxGitShortNumRe.MatchString(arg) {
-			if seenOperand {
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			if seenOperand {
-				return false
-			}
-			key, _, inline := strings.Cut(arg, "=")
-			switch key {
-			case "--crown-margin", "--split-only", "--tagged-paragraph", "--uniform-spacing":
-				if inline {
-					return false
-				}
-			case "--width", "--goal", "--prefix":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if seenOperand {
-				return false
-			}
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'c', 's', 't', 'u':
-				case 'w', 'g':
-					// Reject -p fail-closed: BSD/macOS fmt -p is boolean while GNU fmt -p takes a prefix argument; --prefix remains available.
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-					}
-					j = len(arg)
-				default:
-					return false
-				}
-			}
-			continue
-		}
-		seenOperand = true
-		if afterEnd || arg != "-" {
-			files = append(files, arg)
-		}
-	}
-	for _, f := range files {
-		if !n.inboxReadOnlyPathAllowed(f, baseCwd, false) {
-			return false
-		}
-	}
-	return true
-}
-
-func (n *Node) inboxCheckStrings(args []string, baseCwd string) bool {
-	// GNU binutils strings expands @response-file arguments via libiberty expandargv()
-	// before option parsing (even after "--" or as a flag value); reject any @-prefixed token fail-closed.
-	for _, arg := range args {
-		if strings.HasPrefix(strings.TrimSpace(arg), "@") {
-			return false
-		}
-	}
-	var files []string
-	afterEnd := false
-	seenOperand := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			if seenOperand {
-				return false
-			}
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && inboxGitShortNumRe.MatchString(arg) {
-			if seenOperand {
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			if seenOperand {
-				return false
-			}
-			key, _, inline := strings.Cut(arg, "=")
-			switch key {
-			case "--all", "--print-file-name", "--include-all-whitespace":
-				if inline {
-					return false
-				}
-			case "--bytes", "--radix", "--encoding", "--output-separator":
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-				}
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if seenOperand {
-				return false
-			}
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'a', 'o', 'f', 'w':
-				case 'n', 't', 'e', 's':
-					if j+1 == len(arg) {
-						if i+1 >= len(args) {
-							return false
-						}
-						i++
-					}
-					j = len(arg)
-				default:
-					return false
-				}
-			}
-			continue
-		}
-		seenOperand = true
-		if afterEnd || arg != "-" {
-			files = append(files, arg)
-		}
-	}
-	for _, f := range files {
-		if !n.inboxReadOnlyPathAllowed(f, baseCwd, false) {
-			return false
-		}
-	}
-	return true
-}
-
-func (n *Node) inboxCheckRealpathReadlink(cmd string, args []string, baseCwd string) bool {
-	var files []string
-	afterEnd := false
-	seenOperand := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !afterEnd && arg == "--" {
-			if seenOperand {
-				return false
-			}
-			afterEnd = true
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "--") {
-			if seenOperand {
-				return false
-			}
-			key, val, inline := strings.Cut(arg, "=")
-			switch key {
-			case "--canonicalize", "--canonicalize-existing", "--canonicalize-missing",
-				"--no-newline", "--quiet", "--silent", "--no-symlinks", "--strip", "--zero", "--logical", "--physical":
-				if inline {
-					return false
-				}
-			case "--relative-to", "--relative-base":
-				if cmd != "realpath" {
-					return false
-				}
-				if !inline {
-					if i+1 >= len(args) {
-						return false
-					}
-					i++
-					val = args[i]
-				}
-				if !n.inboxReadOnlyPathAllowed(val, baseCwd, false) {
-					return false
-				}
-			default:
-				return false
-			}
-			continue
-		}
-		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if seenOperand {
-				return false
-			}
-			for j := 1; j < len(arg); j++ {
-				if !strings.ContainsRune("femnqszLP", rune(arg[j])) {
-					return false
-				}
-			}
-			continue
-		}
-		seenOperand = true
-		files = append(files, arg)
-	}
-	if len(files) == 0 {
-		return false
-	}
-	for _, f := range files {
-		if !n.inboxReadOnlyPathAllowed(f, baseCwd, false) {
-			return false
-		}
-	}
-	return true
-}
-
-func (n *Node) inboxCheckChecksum(cmd string, args []string, baseCwd string) bool {
-	shortVal := ""
-	longFlags := map[string]bool{
-		"--binary": false, "--text": false, "--tag": false, "--zero": false,
-	}
-	if cmd == "shasum" {
-		shortVal = "a"
-		longFlags["--algorithm"] = true
-	}
-	// Deliberately excludes -c / --check because a checksum manifest file can name arbitrary secret paths.
-	return n.inboxCheckFileReader(args, baseCwd, "btz", shortVal, longFlags, false, false)
 }
 
 // inboxSedScriptReadsOnly verifies a sed script uses only read-only, non-executing,
@@ -1891,53 +1401,6 @@ func inboxCheckGitSymbolicRef(args []string) bool {
 		posCount++
 	}
 	return posCount <= 1
-}
-
-func (n *Node) inboxCheckGo(args []string, baseCwd string) bool {
-	if len(args) == 0 {
-		return false
-	}
-	switch args[0] {
-	case "version":
-		var files []string
-		for _, a := range args[1:] {
-			switch a {
-			case "-m", "-v":
-			default:
-				if strings.HasPrefix(a, "-") {
-					return false
-				}
-				files = append(files, a)
-			}
-		}
-		for _, f := range files {
-			if !n.inboxReadOnlyPathAllowed(f, baseCwd, false) {
-				return false
-			}
-		}
-		return true
-	case "doc":
-		if !n.inboxReadOnlyPathAllowed(baseCwd, baseCwd, false) {
-			return false
-		}
-		posCount := 0
-		for _, a := range args[1:] {
-			switch a {
-			case "-all", "-c", "-cmd", "-short", "-src", "-u":
-			default:
-				if strings.HasPrefix(a, "-") {
-					return false
-				}
-				if strings.HasPrefix(a, "/") || strings.HasPrefix(a, "~") || strings.Contains(a, "..") {
-					return false
-				}
-				posCount++
-			}
-		}
-		return posCount <= 2
-	default:
-		return false
-	}
 }
 
 // inboxReadOnlyPathAllowed is Layer 3: every explicit path operand, path-taking flag value, and implicit search

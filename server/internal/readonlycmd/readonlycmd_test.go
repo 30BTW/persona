@@ -1556,3 +1556,20 @@ func TestReadonlyCmdGitValueFlagFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyCmdDfBSDTypeFlag(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`df -Y .`,
+		`df -hY src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+	}
+	raw, _ := json.Marshal(map[string]string{"command": `df -Y ../.env`})
+	if Safe(raw, cwd) {
+		t.Error("expected df -Y ../.env to be blocked")
+	}
+}

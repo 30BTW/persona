@@ -2277,7 +2277,7 @@ func (policy scope) safeReadonlyDf(args []string, cwd string) bool {
 		if !afterEnd && strings.HasPrefix(a, "-") && len(a) > 1 {
 			for j := 1; j < len(a); j++ {
 				switch a[j] {
-				case 'h', 'T', 'k', 'm', 'g', 'P', 'i', 'l', 'a', 'H':
+				case 'h', 'T', 'k', 'm', 'g', 'P', 'i', 'l', 'a', 'H', 'Y':
 				case 't', 'x', 'B':
 					val := a[j+1:]
 					if val == "" {

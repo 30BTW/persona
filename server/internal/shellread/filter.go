@@ -21,9 +21,9 @@ func StreamFilter(w []string) bool {
 	case "wc":
 		return stdinWC(a)
 	case "head":
-		return stdinHeadTail(a, false)
+		return stdinHeadTail(a, false, false)
 	case "tail":
-		return StdinHeadTailArgs(a)
+		return stdinHeadTail(a, true, true)
 	case "grep", "egrep", "fgrep":
 		return stdinGrep(a, false)
 	case "rg":
@@ -79,6 +79,8 @@ func stdinWC(args []string) bool {
 	return true
 }
 
+var headTailByteCountRe = lazyre.New(`^[0-9]+(?:[bBkKmMgGtTpPeEzZyY]|[kKmMgGtTpPeEzZyY][iI]?[bB])?$`)
+
 func validHeadTailCount(v string, allowPlus bool) bool {
 	if allowPlus && strings.HasPrefix(v, "+") {
 		return digits(v[1:])
@@ -86,19 +88,37 @@ func validHeadTailCount(v string, allowPlus bool) bool {
 	return digits(v)
 }
 
-// StdinHeadTailArgs permits only counts (including +N) and quiet flags,
+func validHeadTailByteCount(v string, allowPlus bool) bool {
+	if allowPlus && strings.HasPrefix(v, "+") {
+		v = v[1:]
+	}
+	return headTailByteCountRe.MatchString(v)
+}
+
+// StdinHeadTailArgs permits only counts (including +N) and quiet/verbose/zero flags,
 // with no file operands or follow mode. StreamFilter restricts head to
 // unsigned counts, while gate projections accept +N for both commands.
-func StdinHeadTailArgs(args []string) bool { return stdinHeadTail(args, true) }
+func StdinHeadTailArgs(args []string) bool { return stdinHeadTail(args, true, false) }
 
-func stdinHeadTail(args []string, allowPlus bool) bool {
+func stdinHeadTail(args []string, allowPlus, allowReverse bool) bool {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch a {
-		case "-q", "--quiet", "--silent":
+		case "-q", "--quiet", "--silent", "-v", "--verbose", "-z", "--zero-terminated":
 			continue
-		case "-n", "-c", "--lines", "--bytes":
+		case "-r":
+			if !allowReverse {
+				return false
+			}
+			continue
+		case "-n", "--lines":
 			if i+1 >= len(args) || !validHeadTailCount(args[i+1], allowPlus) {
+				return false
+			}
+			i++
+			continue
+		case "-c", "--bytes":
+			if i+1 >= len(args) || !validHeadTailByteCount(args[i+1], allowPlus) {
 				return false
 			}
 			i++
@@ -107,13 +127,13 @@ func stdinHeadTail(args []string, allowPlus bool) bool {
 		if v, ok := strings.CutPrefix(a, "-n"); ok && validHeadTailCount(v, allowPlus) {
 			continue
 		}
-		if v, ok := strings.CutPrefix(a, "-c"); ok && validHeadTailCount(v, allowPlus) {
+		if v, ok := strings.CutPrefix(a, "-c"); ok && validHeadTailByteCount(v, allowPlus) {
 			continue
 		}
 		if v, ok := strings.CutPrefix(a, "--lines="); ok && validHeadTailCount(v, allowPlus) {
 			continue
 		}
-		if v, ok := strings.CutPrefix(a, "--bytes="); ok && validHeadTailCount(v, allowPlus) {
+		if v, ok := strings.CutPrefix(a, "--bytes="); ok && validHeadTailByteCount(v, allowPlus) {
 			continue
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 && digits(a[1:]) {

@@ -70,8 +70,8 @@ func TestLarkCLIReadOnlyArgs(t *testing.T) {
 
 func TestLarkGateReadOnlyHead(t *testing.T) {
 	for want, args := range map[bool][]string{
-		true:  {"", "-q -n 5", "-10", "-n+2", "--lines=+2", "--bytes 64", "-c+5"},
-		false: {"-", "--", "-n", "--lines", "-n+", "-n -1", "--bytes=2k", "-f", "--follow", "--lines=20 /etc/passwd", "-n 5 ~/.config/foo"},
+		true:  {"", "-q -n 5", "-10", "-n+2", "--lines=+2", "--bytes 64", "-c+5", "--bytes=2k"},
+		false: {"-", "--", "-n", "--lines", "-n+", "-n -1", "--bytes=2x", "-f", "--follow", "--lines=20 /etc/passwd", "-n 5 ~/.config/foo"},
 	} {
 		for _, a := range args {
 			if got := isLarkFilter(append([]string{"head"}, strings.Fields(a)...)); got != want {

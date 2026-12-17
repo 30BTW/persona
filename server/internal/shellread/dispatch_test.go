@@ -1214,3 +1214,37 @@ func TestDockerComposeKubeAndGHApiReadOnlyFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamHeadTailReadOnlyFalsePositives(t *testing.T) {
+	allowed := [][]string{
+		{"tail", "-r"},
+		{"tail", "-r", "-n", "10"},
+		{"tail", "-v", "-z", "-n", "+2"},
+		{"tail", "--verbose", "--zero-terminated", "-c", "4KiB"},
+		{"head", "-v", "-z", "-n", "5"},
+		{"head", "--verbose", "--zero-terminated", "-c", "4K"},
+		{"head", "-c4MiB"},
+		{"head", "--bytes=512b"},
+		{"tail", "--bytes=+1KiB"},
+	}
+	for _, w := range allowed {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+	}
+
+	refused := [][]string{
+		{"head", "-r"},
+		{"head", "-n", "+2"},
+		{"head", "-c", "+4KiB"},
+		{"head", "-c", "4KiBB"},
+		{"tail", "-n", "-2"},
+		{"tail", "-r", "file.txt"},
+		{"tail", "-f"},
+	}
+	for _, w := range refused {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+}
