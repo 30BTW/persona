@@ -207,13 +207,19 @@ remains a finding. Credit never erases a duplicate mount of the same identity.
    carries a fully credited projection control is data repetition of that one authored definition when the key is
    stable: a member access on the mapped item such as `key={task.id}`, or a string literal key. An index key such as
    `key={i}` or an unknown key is unstable and still counts; a static JSX duplicate has no `dataInstance` and counts
-   too.
+   too. This credit is same-file only: the component owning the credited control must be defined in the same source
+   file as the `.map()` mount, because the guard matches the mount tag against that file's credited owners. An
+   imported cross-file row does not receive this specific credit even with a stable key, though another rule may still
+   credit it.
 3. **Option enumeration** (`enumerationOf`). A valueless `<option>` is enumeration data of the one registered selector
    that owns it, only when that selector's container placement and projection chain verify through rule 1. An option
    with its own handler keeps a non-empty target and stays an independent control.
-4. **Sole-caller extraction** (`extracted`). A component extracted into another file is attributed to its only in-repo
-   caller. A child mounted by exactly one caller is not charged as a second mount; zero or multiple callers, or a
-   cross-owner / audited-page child, gets no such attribution.
+4. **Single-mount extraction** (`extracted`). Within the source snapshot the guard is checking, an extracted child is
+   attributed to its one recorded mount occurrence when that child has exactly one mount item among the summarized
+   files (one caller file and one JSX use); it is then not charged as a second mount. The count is scoped to the
+   checked snapshot rather than an enumeration of every caller in the repository, so an unchanged caller outside that
+   snapshot is not counted. Two mount occurrences even from the same caller, zero mounts, multiple recorded callers, or
+   a cross-owner / audited-page child receive no attribution.
 
 Banners have a parallel credential in `banner_placements()`: a Web registration in `core/conversation.chrome`, a
 hidden Go default, and a projected switch that is live in the chrome runtime for both the regular and compact sizes.
