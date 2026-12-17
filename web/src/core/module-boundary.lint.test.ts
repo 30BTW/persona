@@ -233,7 +233,6 @@ describe("the Web shell boundary", () => {
 });
 
 describe("directory page roots", () => {
-  const baseline: string[] = JSON.parse(readFileSync(new URL("../../shell-imports.baseline.json", import.meta.url), "utf8"));
   const policy = (doc: unknown) => pagePolicyFromDocument(doc as Parameters<typeof pagePolicyFromDocument>[0]);
 
   it("keeps exact pages working and matches only the declared root prefix", () => {
@@ -300,17 +299,19 @@ describe("directory page roots", () => {
   }
 
   it("locks root-matched files to the page boundary and withholds the debt exemption", async () => {
-    // A recorded shell-import edge is allowed for an ordinary source, but a page may not use it.
-    const edge = baseline.find((entry) => entry.startsWith("modules/health/Health.tsx -> views/chat/ChatView"))
-      ?? baseline[0]!;
-    const [source, target] = edge.split(" -> ");
+    // 6C-1 emptied shell-imports.baseline.json, so a shell host import is no longer debt-exempt for anyone. The page
+    // root must still lock the matched source out; excluding the exact source removes the page classification.
+    const source = "modules/health/Health.tsx";
+    const target = "views/chat/ChatView.tsx";
     const code = `import "/src/${target}";`;
     const root = `web/src/${source.split("/").slice(0, -1).join("/")}/`;
     const doc = { page_roots: [{ client: "web", root, rationale: "directory" }] };
     expect(await problemsWithPolicy(doc, "src/" + source, code)).toBeGreaterThan(0);
-    // Excluding the exact source restores the ordinary (debt-baseline) treatment.
+    // Excluding the exact source removes the page-root classification; an ordinary shared import stays allowed.
     const excluded = { page_roots: [{ client: "web", root, rationale: "directory", exclude: ["web/src/" + source] }] };
-    expect(await problemsWithPolicy(excluded, "src/" + source, code)).toBe(0);
+    expect(await problemsWithPolicy(excluded, "src/" + source, 'import "/src/lib/router";')).toBe(0);
+    // The excluded source is back to ordinary treatment; the now-debt-free shell boundary still rejects the host edge.
+    expect(await problemsWithPolicy(excluded, "src/" + source, code)).toBeGreaterThan(0);
   });
 
   it("treats a root-only directory as standalone for global registration", async () => {

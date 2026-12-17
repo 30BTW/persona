@@ -14,7 +14,7 @@ import { enterSends, hasFinePointer, NO_HOVER, PHONE, useMedia } from "../../lib
 import { Button, copyText, cx, EASE, IconButton } from "../../ui/atoms";
 import { dataSaverEnabled } from "../../lib/lazy-page";
 import { loadSideQuestionTabs } from "../../lib/side-chat";
-import { SidePanel, SidesPanel } from "../side-panel-chunks";
+import { preloadSideQuestionPanels } from "../../lib/panel";
 import { copySelection } from "../../lib/selection-snapshot";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { Icon } from "../../ui/icons";
@@ -373,7 +373,7 @@ export function CommentBar({
   const offersSideQuestion = visibleToolbarIds.includes("core/message.selection-ask-on-side");
   useEffect(() => {
     if (!offersSideQuestion || dataSaverEnabled()) return;
-    void Promise.all([SidePanel.preload(), SidesPanel.preload(), loadSideQuestionTabs()]).catch(() => {});
+    void Promise.all([preloadSideQuestionPanels(), loadSideQuestionTabs()]).catch(() => {});
   }, [offersSideQuestion]);
   const hasVisibleQuickActions = visibleToolbarIds.some((id) => id !== "core/message.selection-add-image");
   // Reserve room for the selection actions without changing the width when the user starts typing.

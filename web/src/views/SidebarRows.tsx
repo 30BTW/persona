@@ -21,6 +21,7 @@ import { endSplitDrag, startSplitDrag } from "../lib/split-drag";
 import { rememberSessionRow, useStore } from "../lib/store";
 import { draftLine, rowLine } from "../lib/row-line";
 import { usageLimitLabel } from "../lib/usage-limit";
+import { unreadShown } from "../lib/session-unread";
 import { useLeftDraft } from "../lib/drafts";
 import { planInRow, planLabel, planLine } from "../lib/plan";
 import { answeredSession, answerPending, lastAnsweredAt } from "./assistant/answered-lookup";
@@ -458,12 +459,8 @@ export function UnreadTally({ n }: { n: number }) {
   return n > 0 ? <StateTally chats counts={{ needs_you: 0, working: 0, bg_waiting: 0, unread: n }} /> : null;
 }
 
-/** Unread as the rows draw it: a turn a usage limit stopped is drawn seen (it goes on by itself once the limit resets).
- *  A folded Persona chats or Recent heading counts the chats it hides that are (#13425). Just finished is not counted
- *  there, as in the Agents list's folded tally (docs/protocol/agent-states.md "Just finished"). */
-export function unreadShown(s: Session): boolean {
-  return activityOf(s) === "unread" && !usageLimitLabel(s);
-}
+// The pure selector lives with the other session predicates so the Agents views can use it without the row host.
+export { unreadShown };
 
 /** Reads a parent's folded rows while its row names an unread side session (useChildSessions): they are held for the
  *  row (useHeldSides), each seen by this page's own mark, so the line can name them and a side seen here clears the row
