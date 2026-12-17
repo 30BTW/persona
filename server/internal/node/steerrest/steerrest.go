@@ -310,6 +310,18 @@ func (g *AnswerOnlyGuards) Disarm(session string) {
 	g.mu.Unlock()
 }
 
+// ObserveResult applies the result-event transition. A result that ends the
+// turn releases the guard. When the node schedules a same-turn model recovery
+// (recovering=true), the answer-again turn continues with an in-process retry
+// that must stay reply-only, so the guard is retained until a terminal result,
+// an owner send (SyncSend) or the TTL (#33624 R5-P2).
+func (g *AnswerOnlyGuards) ObserveResult(session string, recovering bool) {
+	if recovering {
+		return
+	}
+	g.Disarm(session)
+}
+
 // Blocked reports whether toolName is an execution/write tool while session is
 // in an armed answer-only turn at now. Expired guards are cleared lazily.
 func (g *AnswerOnlyGuards) Blocked(session, toolName string, now time.Time) bool {

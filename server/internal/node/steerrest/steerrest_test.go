@@ -267,6 +267,34 @@ func TestAnswerOnlySyncSendCoversSessionSendAndFailedWrite(t *testing.T) {
 	}
 }
 
+// R5-P2: a result that schedules an in-process model recovery keeps the
+// answer-only fence across the retry; only a terminal result releases it.
+func TestAnswerOnlyObserveResultKeepsGuardDuringRecovery(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	var g AnswerOnlyGuards
+	g.Arm("s1", now)
+
+	g.ObserveResult("s1", true) // recoverAssistantResult returned true: same turn retries
+	if !g.Blocked("s1", "Bash", now.Add(time.Second)) {
+		t.Fatal("a recovering result must keep the answer-only guard armed for the retry")
+	}
+	if g.Blocked("s1", "Read", now.Add(time.Second)) {
+		t.Fatal("read-only tools stay allowed during recovery")
+	}
+
+	g.ObserveResult("s1", false) // terminal result: turn ended
+	if g.Blocked("s1", "Bash", now.Add(2*time.Second)) {
+		t.Fatal("a terminal result must release the guard")
+	}
+
+	// A session without a guard stays a no-op.
+	var empty AnswerOnlyGuards
+	empty.ObserveResult("s2", false)
+	if empty.Blocked("s2", "Bash", now) {
+		t.Fatal("ObserveResult must not arm anything")
+	}
+}
+
 func TestAnswerOnlyGuards(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	var g AnswerOnlyGuards
