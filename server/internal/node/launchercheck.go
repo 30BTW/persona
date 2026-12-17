@@ -632,7 +632,8 @@ func (n *Node) launcherFamilyLookup(name string) (agentexec.AdapterKey, bool) {
 // launcherFamilyProbe is the discovery half: the cached probe's agent, then the
 // name rule's cursor special case and the Claude-compatible default.
 func (n *Node) launcherFamilyProbe(ctx context.Context, name string) (agentexec.AdapterKey, error) {
-	family := n.launcherProbeCached(ctx, name).Agent
+	d, _ := n.launcherProbeCached(ctx, name) // discovery: an unanswered probe is no agent, as before
+	family := d.Agent
 	if family == "" && launcherAgentType(name) == cursorAgent {
 		family = cursorAgent
 	}

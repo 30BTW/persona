@@ -2305,7 +2305,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err := n.runnableLauncher(ctx, p.Name, p.Configured); err != nil {
 			return nil, err
 		}
-		return map[string]any{"detail": n.launcherProbeCached(ctx, p.Name)}, nil
+		d, _ := n.launcherProbeCached(ctx, p.Name)
+		return map[string]any{"detail": d}, nil
 	case "launchers.models":
 		if proto.IsExternalLauncher(p.Name) {
 			return n.externalLauncherModels(ctx, p.Name, p.Refresh)

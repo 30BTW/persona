@@ -100,8 +100,8 @@ func (n *Node) segmentShellAgent(ctx context.Context, launcher string) string {
 	if _, ok := n.codexArgv(launcher); ok {
 		return "codex"
 	}
-	if agent := n.launcherProbeCached(ctx, launcher).Agent; agent != "" {
-		return agent
+	if d, _ := n.launcherProbeCached(ctx, launcher); d.Agent != "" {
+		return d.Agent
 	}
 	if !n.knownLauncher(ctx, launcher) {
 		return ""
