@@ -102,7 +102,9 @@ func (s *Service) machinePhysicallyOffline(ctx context.Context, machine string) 
 }
 
 func (s *Service) isFailoverEligibleOffline(ctx context.Context, machine, sid string) bool {
-	return slices.Contains(s.machineFallbackConversations(ctx), [2]string{machine, sid})
+	return slices.ContainsFunc(s.machineFallbackConversations(ctx), func(pair [2]string) bool {
+		return pair[1] == sid && s.physicalSameMachine(pair[0], machine)
+	})
 }
 
 // A covered page alone says nothing about the end of the transcript.
@@ -154,8 +156,9 @@ func (s *Service) machineFallbackEvidence(ctx context.Context, machine, id strin
 
 func (s *Service) machineFallbackValid(ctx context.Context, machine, id string, c *db.LogicalConversation, p logicalSwitchRequest) bool {
 	mf := p.MachineFallback
+	onTarget := func(name string) bool { return s.physicalSameMachine(name, p.MachineID) }
 	if mf == nil || mf.TargetMachine != p.MachineID || !s.isFailoverEligibleOffline(ctx, machine, id) ||
-		!slices.Contains(machineFallbacksOf(s.settings(ctx)), p.MachineID) || s.physicalSameMachine(mf.SourceMachine, p.MachineID) {
+		!slices.ContainsFunc(machineFallbacksOf(s.settings(ctx)), onTarget) || onTarget(mf.SourceMachine) {
 		return false
 	}
 	_, reachable, ok := s.machineLink(ctx, p.MachineID)
@@ -191,17 +194,12 @@ func (s *Service) machineFallbackConversations(ctx context.Context) [][2]string 
 	cfg := s.settings(ctx)
 	var out [][2]string
 	add := func(machine, sid string) {
-		if machine == "" || sid == "" {
-			return
-		}
 		pair := [2]string{machine, sid}
-		if !slices.Contains(out, pair) {
+		if machine != "" && sid != "" && !slices.Contains(out, pair) {
 			out = append(out, pair)
 		}
 	}
-	if cfg.Main != "" {
-		add(cfg.mainRouteMachine(), cfg.Main)
-	}
+	add(cfg.mainRouteMachine(), cfg.Main)
 	for _, leader := range s.supervisors(ctx).ActiveIDs(ctx) {
 		if d := s.directionOf(leader); d != nil && d.Outside != nil {
 			continue
@@ -280,9 +278,14 @@ func (s *Service) machineFallbackSweep(ctx context.Context, now time.Time) {
 	defer cancel()
 	for _, pair := range s.machineFallbackConversations(ctx) {
 		machine, id := pair[0], pair[1]
-		c, err := st.LogicalConversation(ctx, machine, id)
-		if err != nil || c != nil && c.Switch != nil {
+		c, err := s.physicalLogicalConversation(ctx, st, machine, id)
+		if err != nil || c != nil && (c.Switch != nil || c.SessionID != id || !s.physicalSameMachine(c.MachineID, machine)) {
 			continue
+		}
+		// An absorbed machine name can authorize a root, but the batch and wakes need its durable key.
+		epoch := int64(1)
+		if c != nil {
+			machine, epoch = c.MachineID, c.Epoch
 		}
 		evidence, ok := s.machineFallbackEvidence(ctx, machine, id, c, now)
 		if !ok {
@@ -299,10 +302,7 @@ func (s *Service) machineFallbackSweep(ctx context.Context, now time.Time) {
 		if before.Machine != evidence.SourceMachine || proto.IsAgyAccountLauncher(before.Launcher) {
 			continue
 		}
-		source := convswitch.ConversationSwitchItem{Machine: machine, ConversationID: id, Before: before, ExpectedEpoch: 1}
-		if c != nil {
-			source.ExpectedEpoch = c.Epoch
-		}
+		source := convswitch.ConversationSwitchItem{Machine: machine, ConversationID: id, Before: before, ExpectedEpoch: epoch}
 		sw := s.convswitch()
 		state, err := sw.Refresh(ctx)
 		if err != nil {

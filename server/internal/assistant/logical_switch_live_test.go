@@ -91,6 +91,16 @@ func TestLogicalPreparationCarriesTheSupervisorPolicy(t *testing.T) {
 	t.Run("USM08Space", func(t *testing.T) { logicalPreparationPolicy(t, false, "space") })
 }
 
+func switchTestFleet(ctx context.Context, f *fakeHub, ids ...string) *fleetDevs {
+	nodes := newFleetDevs()
+	for _, id := range ids {
+		nodes.add(id, id).call = func(method string, raw json.RawMessage) (any, error) {
+			return f.DeviceCall(ctx, DeviceCall{Device: id, Method: method, Params: raw})
+		}
+	}
+	return nodes
+}
+
 func logicalPreparationPolicy(t *testing.T, directFirst bool, via string) {
 	t.Helper()
 	s, f, d, _ := logicalPair(t, "codex")
@@ -135,17 +145,13 @@ func logicalPreparationPolicy(t *testing.T, directFirst bool, via string) {
 	}
 	c, _ := d.LogicalConversation(ctx, "server", "side-chat")
 	if via == "space" {
-		nodes := newFleetDevs()
-		for _, id := range []string{"server", target} {
-			nodes.add(id, id).call = func(method string, raw json.RawMessage) (any, error) {
-				return f.DeviceCall(ctx, DeviceCall{Device: id, Method: method, Params: raw})
-			}
-		}
+		nodes := switchTestFleet(ctx, f, "server", target)
 		nodes.setSessions("server", []proto.Session{source})
 		s.devs = spaceDevs{fleetDevs: nodes}
 	}
 	mustDo(t, s.advanceLogicalConversation(ctx, d, c))
 	if via == "space" {
+		waitFleetOrder(t, s)
 		s.devs = nil
 		if len(f.prepared) == 0 {
 			t.Fatal("missing space preparation")

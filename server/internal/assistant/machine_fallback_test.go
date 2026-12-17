@@ -53,35 +53,50 @@ func keepForFailover(t *testing.T, s *Service, id string) {
 	mustDo(t, err)
 }
 
+func (r *machineFallbackTestRig) moveFromAlias(t *testing.T, id, target, summary string) string {
+	t.Helper()
+	ctx := t.Context()
+	fleet := switchTestFleet(ctx, r.f, "server", "backup-a", "backup-b")
+	fleet.machines["server"].away = true
+	r.s.devs = &aliasDevs{fleet, map[string]string{"old-server": "server", "old-backup": target}}
+	r.seedHistory(t, "server", id, summary)
+	r.f.setSessions("server")
+	mustDo(t, r.d.AdoptConversation(ctx, "server", id, "original", "claude", "pg-gen-"+id))
+	if got := r.s.directionMachineNow(ctx, id); got != "old-server" {
+		t.Fatalf("expected the configured alias, got %q", got)
+	}
+	if !r.s.isFailoverEligibleOffline(ctx, "server", id) {
+		t.Error("configured alias lost its durable root")
+	}
+	if r.s.isFailoverEligibleOffline(ctx, "backup-a", id) || r.s.isFailoverEligibleOffline(ctx, "server", "ordinary") {
+		t.Fatal("alias authorized a different computer or conversation")
+	}
+	r.s.machineFallbackSweep(ctx, time.Now())
+	b := machineFallbackBatches(t, r.s)
+	if len(b) != 1 || b[0].Items[0].Machine != "server" || b[0].Items[0].ConversationID != id || b[0].MachineFallback.TargetMachine != target || b[0].Items[0].Target.Machine != target {
+		t.Fatalf("wrong failover route: %+v", b)
+	}
+	// Only the configured name changes between admission and preparation.
+	setSettings(t, r.s, func(cfg *Settings) { cfg.MachineFallbacks = []string{"old-backup"} })
+	conversationSwitchTestDrive(t, r.s, b[0].ID, map[string]string{id: convswitch.Switched})
+	r.s.undeliveredPass(ctx, time.Now())
+	waitFor(t, "backlog to reach "+target, func() bool {
+		r.s.logicalSweep(ctx)
+		return len(r.sendsOn(target)) != 0
+	})
+	return fmt.Sprint(r.sendsOn(target)[0]["text"])
+}
+
 func TestMachineFallbackMovesMainWhenOfflinePastThresholdAndDrainsUndelivered(t *testing.T) {
 	r, ctx := offlineMain(t), t.Context()
-	setSettings(t, r.s, func(cfg *Settings) { cfg.Leaders = nil })
-	r.seedHistory(t, "server", "main-chat", "We are shipping v2 this week.")
-
-	r.f.setSessions("server")
+	setSettings(t, r.s, func(cfg *Settings) { cfg.Leaders, cfg.MainMachineID = nil, "old-server" })
 	keepForFailover(t, r.s, "main-chat")
-	r.s.machineFallbackSweep(ctx, time.Now())
-	batches := machineFallbackBatches(t, r.s)
-	if len(batches) != 1 || batches[0].MachineFallback.TargetMachine != "backup-a" || batches[0].Items[0].Target.Machine != "backup-a" {
-		t.Fatalf("expected a single failover to backup-a, got %+v", batches)
-	}
-	conversationSwitchTestDrive(t, r.s, batches[0].ID, map[string]string{"main-chat": convswitch.Switched})
-
+	text := r.moveFromAlias(t, "main-chat", "backup-a", "We are shipping v2 this week.")
 	c, err := r.d.LogicalConversation(ctx, "server", "main-chat")
 	mustDo(t, err)
-	active, ok := c.Active()
-	if !ok || active.MachineID != "backup-a" || c.Epoch != 2 {
+	if active, ok := c.Active(); !ok || active.MachineID != "backup-a" || c.Epoch != 2 {
 		t.Fatalf("expected active segment on backup-a at epoch 2, got active=%+v epoch=%d", active, c.Epoch)
 	}
-
-	// Drain undelivered messages and verify the owner's message reaches backup-a with the handoff summary.
-	r.s.undeliveredPass(ctx, time.Now().Add(time.Minute))
-	waitFor(t, "undelivered owner message to reach backup-a", func() bool {
-		r.s.logicalSweep(ctx)
-		return len(r.sendsOn("backup-a")) >= 1
-	})
-	sent := r.sendsOn("backup-a")
-	text := fmt.Sprint(sent[0]["text"])
 	if !strings.Contains(text, "are you still there?") || !strings.Contains(text, "We are shipping v2 this week.") {
 		t.Fatalf("expected drained message with persisted summary on backup-a, got: %s", text)
 	}
@@ -90,51 +105,28 @@ func TestMachineFallbackMovesMainWhenOfflinePastThresholdAndDrainsUndelivered(t 
 func TestMachineFallbackMovesLeaderPreservesSupervisionAndDrainsRelay(t *testing.T) {
 	r, ctx := offlineMain(t), t.Context()
 	setSettings(t, r.s, func(cfg *Settings) { cfg.Leaders = []string{"leader-1"} })
+	r.s.directions.mu.Lock()
+	r.s.directions.loaded = true
+	r.s.directions.m = map[string]*direction{"leader-1": {MachineID: "old-server", By: directionByUser}}
+	r.s.directions.mu.Unlock()
 	quiesceRelaysBeforeRestore(t, r.s)
 	r.supervisionOK["backup-a"] = false
-	r.seedHistory(t, "server", "leader-1", "Supervising task T-42.")
-
 	r.s.relays.mu.Lock()
 	r.s.relayLocked(ctx)
 	r.s.relays.st.Queue["leader-1"] = []relayMsg{{
-		From: "todo_42",
-		Tool: superviseTool,
-		Text: "Task T-42 finished and awaits review.",
-		At:   time.Now().Add(-time.Minute),
+		From: "todo_42", Tool: superviseTool, Text: "Task T-42 finished and awaits review.", At: time.Now().Add(-time.Minute),
 	}}
 	_ = r.d.PutSetting(ctx, relayKey, r.s.relays.st)
 	r.s.relays.mu.Unlock()
-
-	r.f.setSessions("server")
-	r.s.machineFallbackSweep(ctx, time.Now())
-	batches := machineFallbackBatches(t, r.s)
-	if len(batches) != 1 || batches[0].Items[0].ConversationID != "leader-1" || batches[0].MachineFallback.TargetMachine != "backup-b" {
-		t.Fatalf("expected only leader-1 on backup-b: %+v", batches)
-	}
-	conversationSwitchTestDrive(t, r.s, batches[0].ID, map[string]string{"leader-1": convswitch.Switched})
-
-	// Supervision ownership remains leader-1 (public logical ID unchanged).
-	cfg := r.s.settings(ctx)
-	if !r.s.isLeader(ctx, "leader-1") {
-		t.Fatalf("leader-1 lost leader status after failover")
+	text := r.moveFromAlias(t, "leader-1", "backup-b", "Supervising task T-42.")
+	if !strings.Contains(text, "Task T-42 finished") {
+		t.Fatalf("expected relay text on backup-b, got %s", text)
 	}
 	todo := Todo{ID: "todo_42", Supervision: &Supervision{Supervisor: "leader-1"}}
-	if got := r.s.effectiveSupervisor(ctx, cfg, todo); got != "leader-1" {
-		t.Fatalf("expected effectiveSupervisor leader-1, got %q", got)
-	}
 	role, err := r.s.logicalRoleRequired(ctx, "server", "leader-1")
-	if err != nil || !role {
-		t.Fatalf("expected logicalRoleRequired=true for leader-1, got %v %v", role, err)
-	}
-
-	// Relay queue drains to backup-b.
-	waitFor(t, "queued relay message to reach backup-b", func() bool {
-		r.s.logicalSweep(ctx)
-		return len(r.sendsOn("backup-b")) >= 1
-	})
-	sent := r.sendsOn("backup-b")
-	if !strings.Contains(fmt.Sprint(sent[0]["text"]), "Task T-42 finished") {
-		t.Fatalf("expected relay text on backup-b, got %+v", sent[0])
+	mustDo(t, err)
+	if !role || !r.s.isLeader(ctx, "leader-1") || r.s.effectiveSupervisor(ctx, r.s.settings(ctx), todo) != "leader-1" {
+		t.Fatal("leader-1 lost supervision ownership")
 	}
 }
 
@@ -201,7 +193,7 @@ func TestMachineFallbackReconnectNoSplitBrainAndEpochFenceProtectsManualChange(t
 func TestMachineFallbackRevalidation(t *testing.T) {
 	for _, change := range []string{
 		"missing history", "unproven tail", "gap", "unknown source", "unknown engine", "reconnected", "new outage",
-		"revoked", "unreachable", "policy", "unhealthy", "changed main", "changed execution", "new tail", "during prepare", "before activation",
+		"revoked", "unreachable", "policy", "unhealthy", "changed main", "moved main", "changed execution", "new tail", "during prepare", "before activation",
 	} {
 		t.Run(change, func(t *testing.T) {
 			r, ctx := offlineMain(t), t.Context()
@@ -241,6 +233,8 @@ func TestMachineFallbackRevalidation(t *testing.T) {
 					setSettings(t, r.s, func(cfg *Settings) { cfg.MachineFallbacks = nil })
 				case "changed main":
 					setSettings(t, r.s, func(cfg *Settings) { cfg.Main = "new-main" })
+				case "moved main":
+					setSettings(t, r.s, func(cfg *Settings) { cfg.MainMachineID = "backup-b" })
 				case "unreachable":
 					r.f.mu.Lock()
 					r.f.devices[1].Reachable = false
