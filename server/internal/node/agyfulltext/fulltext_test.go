@@ -254,3 +254,58 @@ func TestWorkspaceCwdAndSystemMessageMeta(t *testing.T) {
 		}
 	})
 }
+
+func TestAgyToolOutputStripsTimestampHeadersWithoutAlteringPlainText(t *testing.T) {
+	const receipt = `{"level":"triage","summary":"All checks quiet.","visibility":"silent"}`
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{
+			"duplicate_rfc3339_pairs_mcp_json",
+			"Created At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nCreated At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\n" + receipt,
+			receipt,
+		},
+		{
+			"single_rfc3339_pair_crlf_fractional",
+			"Created At: 2026-11-23T09:10:40.25Z\r\nCompleted At: 2026-11-23T09:10:44.50Z\r\n" + receipt,
+			receipt,
+		},
+		{
+			"rfc3339_pair_with_immediate_output_marker",
+			"Created At: 2026-11-23T09:10:40Z\nCompleted At: 2026-11-23T09:10:44Z\nOutput:\ntotal 0\n",
+			"total 0\n",
+		},
+		{
+			"rfc3339_pair_preserves_later_output_marker_in_body",
+			"Created At: 2026-11-23T09:10:40Z\nCompleted At: 2026-11-23T09:10:44Z\nShowing lines 1-3\nOutput:\nkeep me",
+			"Showing lines 1-3\nOutput:\nkeep me",
+		},
+		{
+			"legacy_created_at_output",
+			"Created At: 2026-11-01\nOutput:\nsample.txt\n",
+			"sample.txt\n",
+		},
+		{
+			"plain_text_date_only_untouched",
+			"Created At: 2026-11-23\nCompleted At: 2026-11-23\nHello",
+			"Created At: 2026-11-23\nCompleted At: 2026-11-23\nHello",
+		},
+		{
+			"plain_text_single_created_at_untouched",
+			"Created At: 2026-11-23T16:10:40+08:00\nTitle: Notes",
+			"Created At: 2026-11-23T16:10:40+08:00\nTitle: Notes",
+		},
+		{
+			"non_leading_timestamps_untouched",
+			"Prefix\nCreated At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nBody",
+			"Prefix\nCreated At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nBody",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agytext.ToolOutput(tc.input); got != tc.want {
+				t.Fatalf("agytext.ToolOutput(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+
+}

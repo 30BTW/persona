@@ -69,9 +69,9 @@ func agyExportReusable(info os.FileInfo, now time.Time) bool {
 func (f *agyPaneFiles) reusable(current *agyPaneFiles, now time.Time) bool {
 	return f != nil && !f.unverifiedAppend && f.source == current.source && f.screen == current.screen &&
 		sameAgyExport(f.primary, current.primary) && sameAgyExport(f.full, current.full) && sameAgyExport(f.receipts, current.receipts) &&
-		sameAgyExport(f.notices, current.notices) && sameAgyExport(f.steered, current.steered) &&
+		sameAgyExport(f.notices, current.notices) && sameAgyExport(f.steered, current.steered) && sameAgyExport(f.retries, current.retries) &&
 		agyExportReusable(current.primary, now) && agyExportReusable(current.full, now) && agyExportReusable(current.receipts, now) &&
-		agyExportReusable(current.notices, now) && agyExportReusable(current.steered, now)
+		agyExportReusable(current.notices, now) && agyExportReusable(current.steered, now) && agyExportReusable(current.retries, now)
 }
 
 // Share the unadorned projection across the pane, watch and local RPC fallback.
@@ -110,12 +110,12 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 	if receiptsFile != nil && !receiptsFile.Mode().IsRegular() {
 		receiptsFile = nil
 	}
-	noticesFile, steeredFile := agypromptnotice.Stat(root), agyinput.StatSteered(root)
+	noticesFile, steeredFile, retriesFile := agypromptnotice.Stat(root), agyinput.StatSteered(root), agyinput.StatRetries(root)
 	if fullFile != nil && !fullFile.Mode().IsRegular() {
 		fullFile = nil
 	}
 	screenErrs, screenVersion := n.agyScreenErrorSteps(conversation)
-	files := &agyPaneFiles{source: source, primary: info, full: fullFile, receipts: receiptsFile, notices: noticesFile, steered: steeredFile, screen: screenVersion}
+	files := &agyPaneFiles{source: source, primary: info, full: fullFile, receipts: receiptsFile, notices: noticesFile, steered: steeredFile, retries: retriesFile, screen: screenVersion}
 	now := time.Now()
 	if previous.reusable(files, now) {
 		return agyHistory{}, previous, nil
@@ -163,7 +163,7 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 		sameAgyExport(cached.files.primary, files.primary) &&
 		sameAgyExport(cached.files.receipts, files.receipts) && agyExportReusable(files.receipts, now) &&
 		sameAgyExport(cached.files.notices, files.notices) && sameAgyExport(cached.files.steered, files.steered) &&
-		sameAgyExport(cached.files.full, files.full) {
+		sameAgyExport(cached.files.retries, files.retries) && sameAgyExport(cached.files.full, files.full) {
 		switch {
 		case fullFile == nil && cached.full == nil:
 			fullChecked, fullUnchanged = true, true
@@ -204,7 +204,7 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 	}
 	files.unverifiedAppend = primary.unverifiedAppend || (full != nil && full.unverifiedAppend)
 	// errors Antigravity showed only on its screen, at the indexes its export skipped (agyscreenerror.go)
-	steps = withAgyPromptNotices(root, withAgyScreenErrors(agyPrepareInputs(steps, agyinput.ReadSteered(root)), screenErrs))
+	steps = withAgyPromptNotices(root, withAgyScreenErrors(agyPrepareInputs(steps, agyinput.ReadSteered(root), agyinput.ReadRetries(root)), screenErrs))
 
 	if hasOld && old.branch == rev.branch {
 		rev.rewrite = old.rewrite

@@ -263,3 +263,29 @@ func TestClassifyAgyTurnErrorKindQuotaAndTransient(t *testing.T) {
 		`{"step_index":3,"type":"ERROR_MESSAGE","source":"SYSTEM","status":"DONE","created_at":"2025-01-01T00:00:03Z","error":"resolving message[261] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824"}`+"\n",
 		proto.TurnErrorUser, proto.TurnErrorMediaBudgetExceeded, true)
 }
+
+func TestAgySummarizeSteeredInputResetsCompactAndSkipsTurns(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	step := func(index int, typ, source, content string, steered bool) agyStep {
+		i := index
+		return agyStep{Index: &i, Type: typ, Source: source, Status: "DONE",
+			CreatedAt: at.Add(time.Duration(index) * time.Second).Format(time.RFC3339), Content: content, Steered: steered, seq: index + 1}
+	}
+	steps := []agyStep{
+		step(0, "USER_INPUT", "USER_EXPLICIT", "/compact", false),
+		step(1, "CHECKPOINT", "SYSTEM", "summary", false),
+		step(2, "USER_INPUT", "USER_EXPLICIT", "Follow up after compact", true),
+		step(3, "PLANNER_RESPONSE", "MODEL", "Real latest reply.", false),
+	}
+	if got := summarizeAgyTurn(steps).lastText; got != "Real latest reply." {
+		t.Fatalf("lastText after compact and steered follow-up = %q, want the real latest reply", got)
+	}
+	usage := extractAgyUsage([]agyStep{
+		step(0, "USER_INPUT", "USER_EXPLICIT", "Owner", false),
+		step(1, "USER_INPUT", "USER_EXPLICIT", "Steered", true),
+		step(2, "USER_INPUT", "USER_EXPLICIT", "Next", false),
+	})
+	if usage.turns != 2 {
+		t.Fatalf("extractAgyUsage turns = %d, want 2 (steered input excluded)", usage.turns)
+	}
+}

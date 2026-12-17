@@ -127,6 +127,24 @@ func (f *directAgyFixture) writeSteered(raw string) {
 	}
 }
 
+func (f *directAgyFixture) writeRetries(raw string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.brainDir, ".persona-prompt-retries"), []byte(raw), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func retryMarkerJSON(base, inputCount int, text string, startedAt time.Time, retriedAt time.Time, endedAt time.Time) string {
+	raw, err := json.Marshal(map[string]any{"version": 1, "retries": []any{map[string]any{
+		"base": base, "inputCount": inputCount, "text": text,
+		"startedAt": float64(startedAt.UnixMilli()), "retriedAt": float64(retriedAt.UnixMilli()), "endedAt": float64(endedAt.UnixMilli()),
+	}}})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
 func (f *directAgyFixture) items() []proto.Item {
 	f.t.Helper()
 	var page struct {
@@ -183,6 +201,7 @@ func TestAgyDirectReadRetryDuplicateAndSteeredInputFollowup(t *testing.T) {
 			noticeEntry(1, at, "Retry me.", "API Error: First turn failed", ts(8*time.Second), "First turn failed"),
 			noticeEntry(2, at.Add(4*time.Second), "Next.", "API Error: Second turn failed", ts(9*time.Second), "Second turn failed"),
 		))
+		f.writeRetries(retryMarkerJSON(-1, 1, "Retry me.", at, at.Add(1500*time.Millisecond), at.Add(10*time.Second)))
 		items := f.items()
 		var retryUsers int
 		for _, item := range items {
@@ -280,4 +299,186 @@ func TestAgyDirectReadReceiptOnlyUpdateAppearsOnReload(t *testing.T) {
 	if after[notice].Seq != 2 {
 		t.Fatalf("notice seq = %d, want tail seq 2", after[notice].Seq)
 	}
+}
+
+func TestAgyDirectReadRetryEvidenceSafetyAndStateFixes(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		transcript []string
+	}{
+		{
+			name: "after error",
+			transcript: []string{
+				`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"Retry me."}`,
+				`{"step_index":1,"type":"ERROR_MESSAGE","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-01-01T00:00:01Z","error":"Request failed"}`,
+				`{"step_index":2,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-01-01T00:00:02Z","content":"Retry me."}`,
+				`{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-01-01T00:00:03Z","content":"Recovered."}`,
+			},
+		},
+		{
+			name: "after empty reply",
+			transcript: []string{
+				`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-01-01T00:00:00Z","content":"Retry me."}`,
+				`{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-01-01T00:00:01Z","content":""}`,
+				`{"step_index":2,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-01-01T00:00:02Z","content":"Retry me."}`,
+				`{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-01-01T00:00:03Z","content":"Recovered."}`,
+			},
+		},
+	} {
+		t.Run("deliberate resend without retry marker stays visible ("+tc.name+")", func(t *testing.T) {
+			rawID := map[string]string{"after error": "44444444-5555-4666-8777-888888888821", "after empty reply": "44444444-5555-4666-8777-888888888822"}[tc.name]
+			f := newDirectAgyFixture(t, rawID)
+			at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			ts := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
+			f.writeTranscript(tc.transcript...)
+			f.writeNotices(noticeReceipt(noticeEntry(2, at.Add(2*time.Second), "Retry me.", "API Error: Second resend failed", ts(5*time.Second), "Second resend failed")))
+			items := f.items()
+			var resends int
+			for _, item := range items {
+				if item.Role == "user" && item.Text == "Retry me." {
+					resends++
+				}
+			}
+			if resends != 2 {
+				t.Fatalf("deliberate resend was hidden: got %d copies in %+v", resends, items)
+			}
+			notice := itemIndex(items, func(it proto.Item) bool { return it.Kind == "notice" && it.Text == "API Error: Second resend failed" })
+			recovered := itemIndex(items, func(it proto.Item) bool { return it.Text == "Recovered." })
+			if notice < 0 || recovered < 0 || notice < recovered {
+				t.Fatalf("second input notice did not stay at the turn tail after the reply: recovered=%d notice=%d items=%+v", recovered, notice, items)
+			}
+		})
+	}
+
+	t.Run("retry marker stops at steered input and out-of-window duplicate", func(t *testing.T) {
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		ts := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
+		t.Run("steered input resets owner", func(t *testing.T) {
+			f := newDirectAgyFixture(t, "44444444-5555-4666-8777-888888888823")
+			f.writeTranscript(
+				`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(0)+`","content":"Retry me."}`,
+				`{"step_index":1,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(time.Second)+`","content":"Mid-turn steer."}`,
+				`{"step_index":2,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(2*time.Second)+`","content":"Retry me."}`,
+				`{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"`+ts(3*time.Second)+`","content":"Recovered."}`,
+			)
+			f.writeSteered(`[{"ordinal":2,"text":"Mid-turn steer."}]`)
+			f.writeRetries(retryMarkerJSON(-1, 1, "Retry me.", at, at.Add(1500*time.Millisecond), at.Add(10*time.Second)))
+			items := f.items()
+			var resends int
+			for _, item := range items {
+				if item.Role == "user" && item.Text == "Retry me." {
+					resends++
+				}
+			}
+			if resends != 2 {
+				t.Fatalf("steered input did not reset retry owner: got %d copies in %+v", resends, items)
+			}
+		})
+		t.Run("out-of-window duplicate kept", func(t *testing.T) {
+			f := newDirectAgyFixture(t, "44444444-5555-4666-8777-888888888824")
+			f.writeTranscript(
+				`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(0)+`","content":"Retry me."}`,
+				`{"step_index":1,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(5*time.Second)+`","content":"Retry me."}`,
+			)
+			f.writeRetries(retryMarkerJSON(-1, 1, "Retry me.", at, at.Add(1500*time.Millisecond), at.Add(2*time.Second)))
+			items := f.items()
+			var resends int
+			for _, item := range items {
+				if item.Role == "user" && item.Text == "Retry me." {
+					resends++
+				}
+			}
+			if resends != 2 {
+				t.Fatalf("out-of-window duplicate was hidden: got %d copies in %+v", resends, items)
+			}
+		})
+	})
+}
+
+func TestAgyDirectReadAutomaticRetryMarkerHidesOnlyExactRetry(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ts := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
+	f := newDirectAgyFixture(t, "44444444-5555-4666-8777-888888888825")
+	f.writeTranscript(
+		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(0)+`","content":"Retry me."}`,
+		`{"step_index":1,"type":"ERROR_MESSAGE","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(time.Second)+`","error":"UNAUTHENTICATED (code 401): Request is missing required authentication credential."}`,
+		`{"step_index":2,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(2*time.Second)+`","content":"Retry me."}`,
+		`{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"`+ts(3*time.Second)+`","content":"Recovered."}`,
+	)
+	f.writeRetries(retryMarkerJSON(-1, 1, "Retry me.", at, at.Add(1500*time.Millisecond), at.Add(10*time.Second)))
+	items := f.items()
+	var resends int
+	for _, item := range items {
+		if item.Role == "user" && item.Text == "Retry me." {
+			resends++
+		}
+	}
+	if resends != 1 {
+		t.Fatalf("automatic retry duplicate was not hidden: got %d copies in %+v", resends, items)
+	}
+	for _, item := range items {
+		if strings.Contains(item.Text, "UNAUTHENTICATED") {
+			t.Fatalf("transient 401 step was not hidden with its automatic retry: %+v", item)
+		}
+	}
+}
+
+func TestAgyDirectReadSteeredClearsWakeAndCompactStateFixes(t *testing.T) {
+	t.Run("steered input clears wake delivery state", func(t *testing.T) {
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		ts := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
+		f := newDirectAgyFixture(t, "44444444-5555-4666-8777-888888888831")
+		f.writeTranscript(
+			`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(0)+`","content":"First"}`,
+			`{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"`+ts(time.Second)+`","content":"Answer."}`,
+			`{"step_index":2,"type":"SYSTEM_MESSAGE","source":"SYSTEM","status":"DONE","created_at":"`+ts(2*time.Second)+`","content":"wake"}`,
+			`{"step_index":3,"type":"USER_INPUT","source":"USER_EXPLICIT","steered":true,"status":"DONE","created_at":"`+ts(3*time.Second)+`","content":"Steer"}`,
+			`{"step_index":4,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"`+ts(4*time.Second)+`","content":"After steer."}`,
+		)
+		items := f.items()
+		for _, item := range items {
+			if item.Wake || strings.HasSuffix(item.ID, "#-1") {
+				t.Fatalf("stale wake delivery notice survived steered input: %+v", item)
+			}
+		}
+		steer := itemIndex(items, func(it proto.Item) bool { return it.Role == "user" && it.Text == "Steer" })
+		if steer < 0 || !items[steer].Queued {
+			t.Fatalf("steered input item missing or not queued: %+v", items)
+		}
+	})
+
+	t.Run("compact turn resets on steered follow-up", func(t *testing.T) {
+		// The summarize path is exercised through the metadata reader used by session.info.
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		ts := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
+		f := newDirectAgyFixture(t, "44444444-5555-4666-8777-888888888832")
+		f.writeTranscript(
+			`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(0)+`","content":"/compact"}`,
+			`{"step_index":1,"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","created_at":"`+ts(time.Second)+`","content":"summary"}`,
+			`{"step_index":2,"type":"USER_INPUT","source":"USER_EXPLICIT","steered":true,"status":"DONE","created_at":"`+ts(2*time.Second)+`","content":"Follow up after compact"}`,
+			`{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"`+ts(3*time.Second)+`","content":"Real latest reply."}`,
+			`{"step_index":4,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+ts(4*time.Second)+`","content":"Second turn"}`,
+			`{"step_index":5,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"`+ts(5*time.Second)+`","content":"Second reply."}`,
+		)
+		items := f.items()
+		answer := itemIndex(items, func(it proto.Item) bool { return it.Text == "Real latest reply." })
+		if answer < 0 {
+			t.Fatalf("missing planner reply after steered compact follow-up: %+v", items)
+		}
+	})
+
+	t.Run("history projection version suffix bumped", func(t *testing.T) {
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		f := newDirectAgyFixture(t, "44444444-5555-4666-8777-888888888833")
+		f.writeTranscript(`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + at.Format(time.RFC3339) + `","content":"Hello"}`)
+		var page struct {
+			History string `json:"history"`
+		}
+		if err := f.call("session.items", map[string]any{"session_id": f.sid, "limit": 50}, &page); err != nil {
+			t.Fatalf("session.items: %v", err)
+		}
+		if !strings.HasSuffix(page.History, ":projection-v2") {
+			t.Fatalf("history token = %q, want :projection-v2 suffix", page.History)
+		}
+	})
 }

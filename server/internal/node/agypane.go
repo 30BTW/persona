@@ -499,10 +499,10 @@ func (n *Node) agyRecordWatchBaseline(id, history string, hashes map[int][32]byt
 }
 
 type agyPaneFiles struct {
-	source                                    string
-	primary, full, receipts, notices, steered os.FileInfo
-	unverifiedAppend                          bool
-	screen                                    int // the version of the screen errors read in (agyScreenErrors)
+	source                                             string
+	primary, full, receipts, notices, steered, retries os.FileInfo
+	unverifiedAppend                                   bool
+	screen                                             int // the version of the screen errors read in (agyScreenErrors)
 }
 
 func sameAgyFile(a, b os.FileInfo) bool {
@@ -513,7 +513,7 @@ func sameAgyFile(a, b os.FileInfo) bool {
 }
 
 func agyStepsHistory(conversation string) agyHistory {
-	return agyHistory{token: "agy-pane:" + conversation + ":steps:context-resources-v3:lazy-media:checkpoints:wakes:file-links:full-text:tool-headers"}
+	return agyHistory{token: "agy-pane:" + conversation + ":steps:context-resources-v3:lazy-media:checkpoints:wakes:file-links:full-text:tool-headers:projection-v2"}
 }
 
 func (n *Node) agyReadLock(conversation string) *sync.Mutex {

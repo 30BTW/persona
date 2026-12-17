@@ -459,42 +459,104 @@ func agyExportedWork(step agyStep) bool {
 	return step.Type == "PLANNER_RESPONSE" && strings.TrimSpace(step.Content) != ""
 }
 
-// agyPrepareInputs marks steered explicit inputs and hides automatic-retry duplicate USER_INPUT steps, matching the
-// companion's withoutRetriedInputs/steeredInputFor projection so notice ordinals and turn boundaries stay aligned.
-func agyPrepareInputs(steps []agyStep, steered *agyinput.Steered) []agyStep {
-	out := make([]agyStep, 0, len(steps))
-	ordinal := 0
-	ownerText, ownerID := "", ""
-	hasOwner, work, changed := false, true, false
-	for _, step := range steps {
-		if step.Type == "USER_INPUT" && (step.Source == "" || step.Source == "USER_EXPLICIT") {
-			raw := agyUserText(step.Content)
-			compact := isAgyCompactCommand(raw)
-			cmp := agypromptnotice.ComparableText(raw)
-			ordinal++
-			marked := step.Steered || !compact && steered.Matches(ordinal, cmp, step.ClientMsgID)
-			if !compact && !marked && hasOwner && !work && cmp == ownerText &&
-				(ownerID == "" || step.ClientMsgID == "" || step.ClientMsgID == ownerID) {
-				ordinal--
-				changed = true
+func agyExplicitInput(step agyStep) bool {
+	return step.Type == "USER_INPUT" && (step.Source == "" || step.Source == "USER_EXPLICIT")
+}
+
+func agyStepIndex(step agyStep) int {
+	if step.Index != nil {
+		return *step.Index
+	}
+	return step.seq - 1
+}
+
+// agyFilterRetriedInputs mirrors the companion's withoutRetriedInputs using persisted automatic-retry markers.
+// Without a marker, a repeated prompt is never hidden: deliberate user resends stay visible.
+func agyFilterRetriedInputs(steps []agyStep, retries *agyinput.Retries) []agyStep {
+	if retries == nil || len(retries.Markers()) == 0 {
+		return steps
+	}
+	hidden := map[int]bool{}
+	for _, marker := range retries.Markers() {
+		inputs, first := 0, false
+		for i, step := range steps {
+			if hidden[i] {
 				continue
 			}
-			if !marked {
-				if compact {
-					hasOwner, work = false, true
-				} else {
-					hasOwner, ownerText, ownerID, work = true, cmp, step.ClientMsgID, false
-				}
-			} else if !step.Steered {
-				step.Steered = true
-				step.rendered = step.renderedHash()
-				changed = true
+			input := agyExplicitInput(step)
+			if input {
+				inputs++
 			}
-			out = append(out, step)
-			continue
+			if agyStepIndex(step) <= marker.Base() || inputs < marker.InputCount() {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339Nano, step.CreatedAt)
+			hasAt := err == nil && !at.IsZero()
+			atMs := 0.0
+			if hasAt {
+				atMs = float64(at.UnixMilli())
+				if !agyinput.AtOrAfter(atMs, marker.StartedAt()) || atMs > marker.EndedAt() {
+					break
+				}
+			}
+			if input {
+				if step.Steered || agypromptnotice.ComparableText(agyUserText(step.Content)) != marker.Text() {
+					break
+				}
+				if first {
+					if hasAt && agyinput.AtOrAfter(atMs, marker.RetriedAt()) {
+						hidden[i] = true
+					}
+					break
+				}
+				first = true
+				continue
+			}
+			if agyExportedWork(step) {
+				break
+			}
+			if step.Type == "ERROR_MESSAGE" {
+				if hasAt && atMs <= marker.RetriedAt() && agyinput.Transient401(step.Error, step.Content) {
+					hidden[i] = true
+				} else {
+					break
+				}
+			}
 		}
-		if agyExportedWork(step) {
-			work = true
+	}
+	if len(hidden) == 0 {
+		return steps
+	}
+	out := make([]agyStep, 0, len(steps)-len(hidden))
+	for i, step := range steps {
+		if !hidden[i] {
+			out = append(out, step)
+		}
+	}
+	return out
+}
+
+// agyPrepareInputs applies persisted automatic-retry filtering, then marks steered explicit inputs from the
+// companion's .persona-steered-inputs markers, keeping notice ordinals and turn boundaries aligned.
+func agyPrepareInputs(steps []agyStep, steered *agyinput.Steered, retrySets ...*agyinput.Retries) []agyStep {
+	var retries *agyinput.Retries
+	if len(retrySets) > 0 {
+		retries = retrySets[0]
+	}
+	steps = agyFilterRetriedInputs(steps, retries)
+	out := make([]agyStep, 0, len(steps))
+	ordinal, changed := 0, false
+	for _, step := range steps {
+		if agyExplicitInput(step) {
+			raw := agyUserText(step.Content)
+			ordinal++
+			if step.Steered || !isAgyCompactCommand(raw) && steered.Matches(ordinal, agypromptnotice.ComparableText(raw), step.ClientMsgID) {
+				if !step.Steered {
+					step.Steered = true
+					step.rendered = step.renderedHash()
+					changed = true
+				}
+			}
 		}
 		out = append(out, step)
 	}
@@ -604,8 +666,8 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 				steered := step.Steered && !compact
 				if !steered {
 					flushPendingNotice(lastSeq)
-					delivered, notified = "", false
 				}
+				delivered, notified = "", false
 				if compact {
 					add("0", "system", proto.KindNotice, transcript.CompactNotice).ClientMsgID = step.ClientMsgID
 					break
@@ -741,194 +803,10 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 
 func agyAttachedImagePaths(text string) map[string]bool { return agytext.AttachedImagePaths(text) }
 
-var agyToolNames = map[string]string{
-	"exit_plan_mode": "ExitPlanMode",
-	"run_command":    "Bash", "view_file": "Read", "read_file": "Read", "write_to_file": "Write", "write_file": "Write",
-	"replace_file_content": "Edit", "edit_file": "Edit", "grep_search": "Grep", "find_by_name": "Glob",
-	"search_web": "WebSearch", "read_url_content": "WebFetch", "ask_question": "AskUserQuestion", "invoke_subagent": "Agent",
-	"bash": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "multi_edit": "MultiEdit", "ls": "LS", "grep": "Grep", "glob": "Glob",
-	"web_fetch": "WebFetch", "web_search": "WebSearch", "todo_write": "TodoWrite",
-}
-
-// agyDecodeArgString decodes one JSON string, closing a clipped prefix after
-// dropping any escape the exporter cut in half.
-func agyDecodeArgString(value string, clipped bool) (string, bool) {
-	if !strings.HasPrefix(value, `"`) {
-		return "", false
-	}
-	if clipped {
-		if slash := strings.LastIndexByte(value, '\\'); slash >= 0 {
-			escape := value[slash+1:]
-			if escape == "" || strings.HasPrefix(escape, "u") && len(escape) < 5 {
-				start := slash
-				for start > 0 && value[start-1] == '\\' {
-					start--
-				}
-				if (slash-start)%2 == 0 {
-					value = value[:slash]
-				}
-			}
-		}
-		value += `"`
-	}
-	var decoded string
-	err := json.Unmarshal([]byte(value), &decoded)
-	return decoded, err == nil
-}
-
-// agyNormalizeArgValue copies the arguments so a failed decode leaves the original
-// call available. Older exports can contain literal quotes in plain arguments.
-func agyNormalizeArgValue(v any, truncated, encoded bool) (any, bool) {
-	switch v := v.(type) {
-	case string:
-		head, tail, omitted := v, "", 0
-		if truncated {
-			head, tail, omitted = agytext.ArgPreview(v)
-		}
-		if encoded {
-			if decoded, ok := agyDecodeArgString(head, omitted > 0); ok {
-				if omitted > 0 {
-					// The missing text and any retained suffix are counted in encoded bytes.
-					return decoded + transcript.ApproximateClipNote(len(decoded)+omitted+len(tail)), true
-				}
-				return decoded, true
-			}
-			// Compact exports also JSON-encode non-string values (e.g. "1", "true", "null", "[...]").
-			if omitted == 0 {
-				var value any
-				if err := json.Unmarshal([]byte(head), &value); err == nil {
-					return value, true
-				}
-			}
-			return nil, false
-		}
-		if omitted > 0 {
-			return head + transcript.ClipNote(len(head)+omitted+len(tail)), true
-		}
-	case []any:
-		out := make([]any, len(v))
-		for i, elem := range v {
-			normalized, ok := agyNormalizeArgValue(elem, truncated, encoded)
-			if !ok {
-				return nil, false
-			}
-			out[i] = normalized
-		}
-		return out, true
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, elem := range v {
-			normalized, ok := agyNormalizeArgValue(elem, truncated, encoded)
-			if !ok {
-				return nil, false
-			}
-			out[k] = normalized
-		}
-		return out, true
-	}
-	return v, true
-}
-
 func agyTool(name string, raw json.RawMessage) (string, json.RawMessage) {
-	return agyToolInput(name, raw, false)
+	return agyinput.ToolInput(name, raw, false)
 }
 
 func agyToolInput(name string, raw json.RawMessage, truncated bool) (string, json.RawMessage) {
-	if name == "" {
-		name = "tool"
-	}
-	appName := agyToolNames[name]
-	if appName == "" {
-		appName = name
-	}
-	if raw = bytes.TrimSpace(raw); len(raw) > 0 && raw[0] == '[' {
-		// Kept as an array, as the companion does; one too long to send is bounded like any other input, under "args".
-		wrapped := append(append([]byte(`{"args":`), raw...), '}')
-		if clipped := transcript.ClipToolInput(wrapped); len(clipped) < len(wrapped) {
-			return appName, clipped
-		}
-		return appName, raw
-	}
-	args, ok := agytext.DecodeToolArgs(raw)
-	if !ok {
-		return appName, json.RawMessage("{}")
-	}
-	// The compact export wraps every string argument in a JSON string literal.
-	// Decode only when the whole call fits that format.
-	if decoded, ok := agyNormalizeArgValue(args, truncated, true); ok {
-		args = decoded.(map[string]any)
-	} else if truncated {
-		preview, _ := agyNormalizeArgValue(args, true, false)
-		args = preview.(map[string]any)
-	}
-	if mappedName, mappedArgs, ok := agyplan.MapTool(name, args); ok {
-		encoded, _ := json.Marshal(mappedArgs)
-		return mappedName, transcript.ClipToolInput(encoded)
-	}
-	// Keep the arguments outside the alias mapping, including the model-authored toolSummary.
-	// The canonical keys and legacy description keep their existing precedence for older clients.
-	take := func(keys ...string) any {
-		var value any
-		for _, key := range keys {
-			if value == nil {
-				value = args[key]
-			}
-			delete(args, key)
-		}
-		if value == nil {
-			return ""
-		}
-		return value
-	}
-	switch name {
-	case "run_command":
-		args["command"] = take("CommandLine", "command")
-		legacyDescription := args["Cwd"]
-		if args["Cwd"] != nil || args["cwd"] != nil {
-			args["cwd"] = take("Cwd", "cwd")
-		}
-		if summary := args["toolSummary"]; summary != nil {
-			args["description"] = summary
-		} else if legacyDescription != nil {
-			args["description"] = legacyDescription
-		} else if args["description"] == nil {
-			args["description"] = ""
-		}
-	case "view_file", "read_file":
-		args["file_path"] = take("AbsolutePath", "Path", "file_path")
-	case "write_to_file", "write_file":
-		args["file_path"] = take("TargetFile", "Path", "file_path")
-		args["content"] = take("CodeContent", "Content", "content")
-	case "replace_file_content", "edit_file":
-		args["file_path"] = take("TargetFile", "Path", "file_path")
-		args["old_string"] = take("TargetContent", "Target", "old_string")
-		args["new_string"] = take("ReplacementContent", "Replacement", "new_string")
-	case "grep_search":
-		args["pattern"] = take("Query", "Pattern", "pattern")
-		args["path"] = take("SearchPath", "Path", "path")
-	case "find_by_name":
-		args["pattern"] = take("Pattern", "pattern")
-		args["path"] = take("SearchDirectory", "Path", "path")
-	case "search_web":
-		args["query"] = take("query", "Query")
-	case "read_url_content":
-		args["url"] = take("Url", "url")
-	case "invoke_subagent":
-		description := args["toolSummary"]
-		if description == nil {
-			description = args["description"]
-		}
-		if description == nil {
-			description = "subagent"
-		}
-		// An absent Subagents field renders as an empty prompt. The companion JSON-encodes its empty fallback.
-		prompt := take("Subagents", "Prompt", "prompt")
-		if _, ok := prompt.(string); !ok {
-			encoded, _ := json.Marshal(prompt)
-			prompt = string(encoded)
-		}
-		args["description"], args["prompt"] = description, prompt
-	}
-	encoded, _ := json.Marshal(args)
-	return appName, transcript.ClipToolInput(encoded)
+	return agyinput.ToolInput(name, raw, truncated)
 }
