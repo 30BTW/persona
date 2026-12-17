@@ -407,6 +407,8 @@ function visibleHistoryFront(scroller: HTMLElement, live: number, hasStretches: 
 }
 
 type ReadingPlace = { line: string; offset: number };
+// Sidebar switches create fresh history entries. Keep only the line and offset in this tab, never a DOM anchor.
+const directionPlaces = new Map<string, ReadingPlace & { floor?: number; lastId?: string }>();
 type ReadingBlock = { element: HTMLElement; text: string; index: number; offset: number };
 type ReadingAnchor = ReadingPlace & { session: string; contentTop: number; block?: ReadingBlock };
 const REPLY_BLOCK = "[data-answer] :is(p, li, h1, h2, h3, h4, h5, h6, pre, table)";
@@ -1542,15 +1544,22 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, []);
   // Keep a return position once per conversation opening. A direct message or source link takes priority.
   const sessionKey = `${mid}/${sid}`;
+  const restoresHistory = isMain || isDirectionLeader;
+  const directionKey = isDirectionLeader && !embedded && !chrome
+    ? JSON.stringify([cache?.scope, cache?.manager ?? skillManager, sessionKey]) : undefined;
   const targetOnOpen = useMemo(() => landAt || peekJump(mid, sid), [mid, sid, landAt]);
   const opensAtMessage = Boolean(targetOnOpen || findSource);
-  const kept = useRef<{ key: string; place?: ReadingPlace; offer?: ReadingPlace; back?: boolean }>({ key: "" });
+  const kept = useRef<{ key: string; place?: ReadingPlace; offer?: ReadingPlace; back?: boolean; floor?: number; lastId?: string }>({ key: "" });
   if (kept.current.key !== sessionKey) {
     const saved = assistant && !embedded && !opensAtMessage ? chatPlaceIn() : undefined;
-    const place = saved && !saved.end && saved.line ? { line: saved.line, offset: saved.offset } : undefined;
+    const remembered = directionKey && !opensAtMessage ? directionPlaces.get(directionKey) : undefined;
+    const place = saved?.end ? undefined : saved?.line ? { line: saved.line, offset: saved.offset } : remembered;
     const offer = isMain && mainChatReturnPosition() === "latest";
     const back = Boolean(place && !offer);
-    kept.current = { key: sessionKey, place: offer ? undefined : place, offer: offer ? place : undefined, back };
+    kept.current = {
+      key: sessionKey, place: offer ? undefined : place, offer: offer ? place : undefined, back,
+      floor: remembered?.floor, lastId: remembered?.lastId,
+    };
     if (back) {
       atEnd.current = false;
       scrollMode.current = "reading";
@@ -1588,6 +1597,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const prev = keptBoundary.current;
     keptBoundary.current = { key: sessionKey, history: live.history, floor: live.clearFloorSeq };
     if (live.clearFloorSeq === undefined || prev?.key === sessionKey && prev.history === live.history && prev.floor === live.clearFloorSeq) return;
+    // Returning after an earlier clear is safe within the same boundary. A new clear still cancels the return.
+    if (kept.current.floor === live.clearFloorSeq && (prev?.key !== sessionKey || !prev.history)) return;
     if (prev?.key === sessionKey && prev.history && !opensAtMessage) cancelNavigation();
     clearKeptPlace();
     kept.current.offer = undefined;
@@ -1656,6 +1667,18 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // something came in since the reader left the end: the pill says "New messages"
   const [newSince, setNewSince] = useState(false);
   const readingAnchor = useRef<ReadingAnchor | null>(null);
+  useLayoutEffect(() => {
+    if (!directionKey) return;
+    const opening = kept.current;
+    return () => {
+      const anchor = readingAnchor.current;
+      const place = opening.place ?? (anchor?.session === sessionKey ? anchor : undefined);
+      if (!place) directionPlaces.delete(directionKey);
+      else directionPlaces.set(directionKey, {
+        line: place.line, offset: place.offset, floor: keptBoundary.current?.floor, lastId: opening.lastId,
+      });
+    };
+  }, [directionKey, sessionKey]);
   const captureReadingAnchor = useCallback((el: HTMLDivElement | null) => {
     if (!el || atEnd.current) {
       readingAnchor.current = null;
@@ -1812,7 +1835,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     pointerButtons.current = undefined;
     suppressWindowMount.current = false;
     earlierRead.current = null;
-    readingAnchor.current = null;
+    if (readingAnchor.current?.session !== sessionKey) readingAnchor.current = null;
     suppressAutoEarlier.current = false;
     rewriteGuardArmed.current = false;
     touchPullEarlierFired.current = false;
@@ -1823,7 +1846,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     }
     first.current = true;
     follow(true);
-  }, [mid, sid, follow]);
+  }, [sessionKey, follow]);
 
   useEffect(() => {
     clearTimeout(keptLateTimer.current);
@@ -1835,7 +1858,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       if (!place) return;
       kept.current.place = undefined;
       const el = scroller.current;
-      if (isMain && chatLineRow(el, place.line)) return;
+      if (restoresHistory && chatLineRow(el, place.line)) return;
       follow(true);
       if (el) setScrollTop(el, el.scrollHeight);
     }, GIVE_UP_MS * 2);
@@ -1843,20 +1866,22 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       clearTimeout(keptLateTimer.current);
       keptLateTimer.current = 0;
     };
-  }, [mid, sid, follow, isMain, setScrollTop]);
+  }, [mid, sid, follow, restoresHistory, setScrollTop]);
 
   useEffect(() => {
     const place = kept.current.place;
-    if (!isMain || opensAtMessage || !place || !live.firstRead || live.replacing) return;
+    if (!restoresHistory || opensAtMessage || !place || !live.firstRead || live.replacing) return;
     let disposed = false;
     void pageToReadingLine(place.line, () => disposed || kept.current.place !== place);
     return () => { disposed = true; };
-  }, [mid, sid, isMain, opensAtMessage, live.firstRead, live.replacing, pageToReadingLine]);
+  }, [mid, sid, restoresHistory, opensAtMessage, live.firstRead, live.replacing, pageToReadingLine]);
 
   const lastId = live.items.at(-1)?.id;
   useEffect(() => {
-    if (lastId && !atEnd.current && scrollMode.current !== "jumping_to_end") setNewSince(true);
-  }, [lastId]);
+    if (!lastId) return;
+    if (lastId !== kept.current.lastId && !atEnd.current && scrollMode.current !== "jumping_to_end") setNewSince(true);
+    kept.current.lastId = lastId;
+  }, [lastId, sessionKey]);
 
   // A card that unfolds (#1124): following holds off for UNFOLD_PAUSE while the clicked row stays where it was on
   // screen (anchoredScroll), then picks up again if the end is still near; a long card opened at the end stays put to
@@ -2050,7 +2075,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const size = () => ({ scrollHeight: sc.scrollHeight, clientHeight: sc.clientHeight });
     const userScrolls = (leaving: boolean, movement: number | KeyboardEvent) => {
       const wasJump = scrollMode.current === "jumping_to_end";
-      if (isMain) kept.current.place = undefined;
       cancelNavigation();
       if (leaving || wasJump) follow(false);
       if (!detached && decisionScroll.current?.input(sc, movement)) {
@@ -2158,12 +2182,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("keydown", key);
     };
-  }, [follow, scrollEl, cancelNavigation, isMain, detached, setScrollTop]);
+  }, [follow, scrollEl, cancelNavigation, detached, setScrollTop]);
 
   const firstPagePaint = useRef<"waiting" | "deferred">(undefined);
   const loadEarlierNearTop = (scrollingUp = false) => {
     const el = scroller.current;
-    if (!el) return;
+    // A pending return starts at scrollTop 0. Let pageToReadingLine own paging until it lands or is cancelled.
+    if (!el || (restoresHistory && kept.current.place)) return;
     const saved = matchEarlierRead(el, scopeNow.current);
     if (
       !canAutoLoadEarlier({
@@ -2223,7 +2248,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
 
   const toEnd = useCallback(() => {
     dismissReturnPlace();
-    if (isMain) kept.current.place = undefined;
     cancelNavigation();
     clearAtQuery(undefined, undefined, syncRouteAfterReplace);
     first.current = false;
@@ -2290,7 +2314,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         scrollWriter.current.lastTop = top;
       },
     });
-  }, [cancelNavigation, closeWindow, dismissReturnPlace, flushJumpSettled, follow, isMain, setScrollTop, startGlide]);
+  }, [cancelNavigation, closeWindow, dismissReturnPlace, flushJumpSettled, follow, setScrollTop, startGlide]);
 
   // ── sending ──
   // Recent delivered payloads (keyed by client_msg_id) let compact-and-resend replay the exact text + image bytes;
@@ -3206,9 +3230,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const row = place && chatLineRow(el, place.line);
     if (place && row) {
       earlierRead.current = null;
-      // The main chat can land on its cached row before the newest read. That read can replace a disjoint tail.
+      // A conversation can land on its cached row before the newest read. That read can replace a disjoint tail.
       // Keep the target until then so the older page can still be found if the cached row disappears.
-      if (!isMain || live.firstRead) clearKeptPlace();
+      if (!restoresHistory || live.firstRead) clearKeptPlace();
       alignRow(row, place.offset);
       first.current = false;
       follow(false);
@@ -3238,7 +3262,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     } else if (!readingAnchor.current || readingAnchor.current.session !== sessionKey) {
       captureReadingAnchor(el);
     }
-  }, [scrollEl, tr.items, assistant, assistantLines, earlier.stretches, earlier.projectedLivePage, earlier.projectedOtherPage, earlier.hasMore, pending, shownPending.length, outbox, visibleOutbox.length, outgoing, replyPreview, streaming, streamEnded, lastLive, busySegment, lines, interactions.length, historyScope, historyNow, firstLiveSeq, hasStretches, sessionKey, tr.replaceEpoch, tr.reconcileEpoch, follow, land, holdLanding, captureReadingAnchor, keepReadingRow, setScrollTop, stopGlide, clearKeptPlace, opensAtMessage, isMain, live.firstRead]);
+  }, [scrollEl, tr.items, assistant, assistantLines, earlier.stretches, earlier.projectedLivePage, earlier.projectedOtherPage, earlier.hasMore, pending, shownPending.length, outbox, visibleOutbox.length, outgoing, replyPreview, streaming, streamEnded, lastLive, busySegment, lines, interactions.length, historyScope, historyNow, firstLiveSeq, hasStretches, sessionKey, tr.replaceEpoch, tr.reconcileEpoch, follow, land, holdLanding, captureReadingAnchor, keepReadingRow, setScrollTop, stopGlide, clearKeptPlace, opensAtMessage, restoresHistory, live.firstRead]);
 
   const handoffGroupState = useMemo(() => new Map<string, boolean>(), [mid, sid]);
   // the last two exchanges are always drawn (the one going on, the one just done); those before them skip drawing while
@@ -5082,7 +5106,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           </Suspense>
         ) : session?.context_restart_recommended && !archivedHere && (
           <Suspense fallback={null}>
-            <ContextRestartNotice key={JSON.stringify([session.manager, mid, sid])} session={session} assistant={assistant} isMain={isMain} />
+            <ContextRestartNotice key={JSON.stringify([session.manager, mid, sid])} session={session} assistant={assistant} isMain={isMain} isDirectionLeader={isDirectionLeader} />
           </Suspense>
         )}
         {/* the failed bubble above has the one Retry; the card says what to set up first */}

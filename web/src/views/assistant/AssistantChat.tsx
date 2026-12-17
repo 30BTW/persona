@@ -54,7 +54,7 @@ export function AssistantFace({ session, last }: { session?: Session; last?: Pic
 const NewMainDialog = lazyDialog(() => import("./NewMainDialog").then((m) => m.NewMainDialog));
 const ConversationProjectDialog = lazyDialog(() => import("./ConversationProjectDialog").then((m) => m.ConversationProjectDialog));
 
-export function useAssistantMenu(session: Session | undefined): { items: MenuItem[]; dialogs: React.ReactNode } {
+export function useAssistantMenu(session: Session | undefined): { items: MenuItem[]; dialogs: React.ReactNode; newSegment?: { disabled: boolean; open: () => void } } {
   const assistant = useStore((s) => s.assistant);
   const runningMachineId = session ? executionMachineId(session) : "";
   const machine = useStore((s) => (runningMachineId ? s.machines.find((m) => m.id === runningMachineId)?.name ?? "" : ""));
