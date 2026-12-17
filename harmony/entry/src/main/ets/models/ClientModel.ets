@@ -43,12 +43,30 @@ import {
 } from '../core/ConversationOrder';
 import type { ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
 import {
+  PendingContinuationDraft,
+  PhoneListRead,
+  defaultClientTodosV2Prefs,
   emptyColdStartMetrics,
   executeColdStartStages,
   finalizeColdStartMetrics,
-  formatColdStartMetricsSummary
+  formatColdStartMetricsSummary,
+  machineSessionCacheKey,
+  managerHeaderMap,
+  parseAssistantLabsSeen,
+  resolveClientTodosV2Prefs,
+  validTodosV2QuietHours
 } from './ClientBootstrap';
-import type { ColdStartMetrics } from './ClientBootstrap';
+import type {
+  CachedComputerStatus,
+  ClientTodosV2AttentionPrefs,
+  ClientViewLease,
+  ColdStartMetrics,
+  DevicePreferenceChange,
+  ExpandedAttachmentList,
+  OptimisticArchiveState,
+  SidebarChatTotal,
+  WidgetTodoToggleResult
+} from './ClientBootstrap';
 import type { BotmuxAttachmentMeta, BotmuxDisplayMode, BotmuxMessage } from '../core/BotmuxPresentation';
 import type { BackgroundRound } from '../core/BackgroundActivity';
 import { activityFeedRound, splitBackgroundRounds } from '../core/BackgroundActivity';
@@ -163,7 +181,6 @@ import type { WithdrawnPendingRef } from '../core/WithdrawnMessages';
 import { RosterMembershipRead } from './ConversationMembership';
 import { Wire, ResourceRow, ChatMessage, Decision, HubProfile, HeldAgentMessage, ImageLimits } from './Wire';
 import type { HeldBlockerMeta, UndeliveredBackgroundTask } from '../core/HeldMessagePresentation';
-export type { HeldBlockerMeta, UndeliveredBackgroundTask };
 import { tr, Strings } from '../design/Strings';
 import { withSourceContext, messageDisplay } from './Compatibility';
 import { MutationRecord, MutationStore } from './MutationStore';
@@ -291,6 +308,13 @@ import type { ConfidentialVaultStatus } from '../platform/ConfidentialVault';
 import type { LocalRagAnswer, LocalRagCitation, VisualSearchHit } from '../core/LocalRagEngine';
 import { nativePushKit } from '../platform/NativePushKit';
 import type { PushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
+export type {
+  ClientTodosV2AttentionPrefs,
+  ClientViewLease,
+  HeldBlockerMeta,
+  UndeliveredBackgroundTask,
+  WidgetTodoToggleResult
+};
 
 export interface ActiveBackgroundBlockedHeld {
   readonly message: ChatMessage;
@@ -302,75 +326,8 @@ export interface LocalAiDiagnosticsSnapshot {
   readonly vault: ConfidentialVaultStatus;
 }
 
-interface OptimisticArchiveState {
-  readonly archived: boolean;
-  readonly epoch: number;
-}
-
-const CLIENT_CLOSEOUT_MARKDOWN_FEATURE: string = 'closeout.markdown.v1';
-
-const TODOS_V2_AUTO_SEEN_CHOICES: string[] = ['off', 'subtasks', 'all_autonomous'];
-const TODOS_V2_REVIEW_SLA_CHOICES: number[] = [0, 12, 24, 48];
-const TODOS_V2_CAN_WAIT_SLA_CHOICES: number[] = [0, 24, 48, 72];
-const TODOS_V2_DIGEST_CHOICES: number[] = [0, 30, 60, 120];
-const TODOS_V2_QUIET_RE: RegExp = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/;
-
-export interface ClientTodosV2AttentionPrefs {
-  readonly todos_v2_auto_seen: string;
-  readonly todos_v2_pending_review_sla_hours: number;
-  readonly todos_v2_can_wait_sla_hours: number;
-  readonly todos_v2_fold_children: boolean;
-  readonly todos_v2_quiet_hours: string;
-  readonly todos_v2_digest_window_minutes: number;
-}
-
-function validTodosV2QuietHours(raw: string): boolean {
-  if (raw === '') return true;
-  const m = TODOS_V2_QUIET_RE.exec(raw);
-  return !!m && `${m[1]}:${m[2]}` !== `${m[3]}:${m[4]}`;
-}
-
-function defaultClientTodosV2Prefs(): ClientTodosV2AttentionPrefs {
-  return {
-    todos_v2_auto_seen: 'all_autonomous',
-    todos_v2_pending_review_sla_hours: 24,
-    todos_v2_can_wait_sla_hours: 48,
-    todos_v2_fold_children: true,
-    todos_v2_quiet_hours: '',
-    todos_v2_digest_window_minutes: 0
-  };
-}
-
-function resolveClientTodosV2Prefs(raw: Record<string, Object> | undefined, prev?: ClientTodosV2AttentionPrefs): ClientTodosV2AttentionPrefs {
-  const base = prev || defaultClientTodosV2Prefs();
-  if (!raw) return base;
-  const autoRaw = raw['todos_v2_auto_seen'];
-  const autoSeen = typeof autoRaw === 'string' && TODOS_V2_AUTO_SEEN_CHOICES.includes(autoRaw) ? autoRaw : base.todos_v2_auto_seen;
-  const pendingRaw = raw['todos_v2_pending_review_sla_hours'];
-  const pending = typeof pendingRaw === 'number' && TODOS_V2_REVIEW_SLA_CHOICES.includes(pendingRaw) ? pendingRaw : base.todos_v2_pending_review_sla_hours;
-  const waitRaw = raw['todos_v2_can_wait_sla_hours'];
-  const wait = typeof waitRaw === 'number' && TODOS_V2_CAN_WAIT_SLA_CHOICES.includes(waitRaw) ? waitRaw : base.todos_v2_can_wait_sla_hours;
-  const foldRaw = raw['todos_v2_fold_children'];
-  const fold = typeof foldRaw === 'boolean' ? foldRaw : base.todos_v2_fold_children;
-  const quietRaw = raw['todos_v2_quiet_hours'];
-  const quiet = typeof quietRaw === 'string' && validTodosV2QuietHours(quietRaw.trim()) ? quietRaw.trim() : base.todos_v2_quiet_hours;
-  const digestRaw = raw['todos_v2_digest_window_minutes'];
-  const digest = typeof digestRaw === 'number' && TODOS_V2_DIGEST_CHOICES.includes(digestRaw) ? digestRaw : base.todos_v2_digest_window_minutes;
-  return {
-    todos_v2_auto_seen: autoSeen,
-    todos_v2_pending_review_sla_hours: pending,
-    todos_v2_can_wait_sla_hours: wait,
-    todos_v2_fold_children: fold,
-    todos_v2_quiet_hours: quiet,
-    todos_v2_digest_window_minutes: digest
-  };
-}
-
-function machineSessionCacheKey(machine: string, id: string): string {
-  return JSON.stringify([machine, id]);
-}
-
 /** Retain the first eligible row when a legacy conversation omits the machine. */
+const CLIENT_CLOSEOUT_MARKDOWN_FEATURE: string = 'closeout.markdown.v1';
 class ConversationRowIndex {
   private source: readonly ResourceRow[] | undefined;
   private readonly first: Map<string, ResourceRow> = new Map();
@@ -404,35 +361,6 @@ class ConversationRowIndex {
   }
 }
 
-function managerHeaderMap(managerId: string): Record<string, string> {
-  const clean = (managerId || '').trim();
-  const headers: Record<string, string> = {};
-  if (clean) headers['X-Persona-Manager'] = clean;
-  return headers;
-}
-
-function parseAssistantLabsSeen(raw: Record<string, Object> | undefined): string[] | null {
-  if (!raw || !Array.isArray(raw['labs_seen'])) return null;
-  const out: string[] = [];
-  for (const item of raw['labs_seen'] as Object[]) {
-    if (typeof item === 'string' && item.trim() && !out.includes(item.trim())) out.push(item.trim());
-  }
-  return out;
-}
-
-
-
-
-interface ExpandedAttachmentList {
-  attachmentOnly: boolean;
-  history: string;
-  seq: number;
-  at: number;
-  preview: string;
-  images: string[];
-  files: string[];
-}
-
 interface ComposerSessionSnapshot {
   row: ResourceRow;
   raw: string;
@@ -440,19 +368,8 @@ interface ComposerSessionSnapshot {
   capabilities: EffectiveSessionCapabilities;
 }
 
-interface SidebarChatTotal { owner: string; value: number; }
 interface DirectoryCopy { row: ResourceRow; key: string; assistant: boolean; }
-interface DevicePreferenceChange { appearance?: number; style?: string; alerts?: boolean; }
 interface HeldActionReceipt { scope: string; pairing: number; target: string; expected: HeldAgentMessage; deleted: boolean; }
-
-export interface ClientViewLease {
-  readonly storageKey?:string;
-  readonly epoch: number;
-  valid: () => boolean;
-  read: () => Promise<string>;
-  write: (value: string) => Promise<void>;
-  clearIfUnchanged: (expected: string) => Promise<void>;
-}
 
 class LocalLiveViewPrefsStorage implements LiveViewPrefsStorage {
   private readonly store: LocalStore;
@@ -469,26 +386,6 @@ class LocalHealthSnapshotStorage implements HealthSnapshotBacking {
   remove(key: string): Promise<void> { return this.store.remove(key); }
 }
 
-class PhoneListRead {
-  change: number = 0;
-  snapshot: string = '';
-  pendingKey: string = '';
-  pending: Promise<void> | undefined;
-}
-
-class PendingContinuationDraft {
-  readonly profileScope: string;
-  readonly machineId: string;
-  readonly sessionId: string;
-  readonly draft: string;
-  constructor(profileScope: string, machineId: string, sessionId: string, draft: string) {
-    this.profileScope = profileScope;
-    this.machineId = machineId;
-    this.sessionId = sessionId;
-    this.draft = draft;
-  }
-}
-
 export class SideLandingTarget {
   readonly parentKey: string;
   readonly sideRow: ResourceRow;
@@ -496,15 +393,6 @@ export class SideLandingTarget {
     this.parentKey = parentKey;
     this.sideRow = sideRow;
   }
-}
-
-export type WidgetTodoToggleResult = 'applied' | 'drop' | 'retry';
-
-interface CachedComputerStatus {
-  data: Record<string, Object>;
-  fetchedAt: number;
-  generation: number;
-  scope: string;
 }
 
 @ObservedV2
@@ -6596,7 +6484,7 @@ export class ClientModel {
       this.selected.kind === 'session' && Wire.text(data, 'status', row.state) === 'blocked';
   }
   assistantReplyWorking(): boolean { return this.selected.kind === 'conversation' && this.turnWorking(); }
-  followUpDeliveryOptions(row?: ResourceRow): FollowUpDeliveryOptions {
+  followUpDeliveryOptions(row?: ResourceRow, controlOrEdit?: boolean): FollowUpDeliveryOptions {
     const targetRow = row ?? this.selected;
     const liveRow = this.sessionRow(targetRow);
     const data = liveRow.data();
@@ -6611,14 +6499,15 @@ export class ClientModel {
       interjectAvailable: this.interjectBackgroundSupported,
       backgroundEnded: isBackgroundOnlySession(data),
       heldBackground,
-      cardWaits
+      cardWaits,
+      controlOrEdit
     };
   }
   followUpSendPlanFor(row: ResourceRow, text: string, controlOrEdit: boolean = false): FollowUpSendPlan {
     const liveRow = this.sessionRow(row);
     const trimmed = text.trim();
     const isControl = controlOrEdit || trimmed === '/clear' || trimmed === '/compact';
-    return followUpSendPlan(liveRow.data(), this.followUpDeliveryOptions(row), { controlOrEdit: isControl });
+    return followUpSendPlan(liveRow.data(), this.followUpDeliveryOptions(row, isControl));
   }
   followUpWillQueue(): boolean {
     if (!this.isChat()) return false;

@@ -1013,7 +1013,9 @@ function heldFixture() {
 
 function heldDeleteView(model, translate = key => key) {
   const source = readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets',import.meta.url),'utf8');
-  assert.match(source,/onClick\(\(\) => this\.confirmHeldDelete\(message\)\)\.id\('chat\.held\.cancel\.'/);
+  const hostSource = readFileSync(new URL('../entry/src/main/ets/components/ConversationInteractionHost.ets',import.meta.url),'utf8');
+  assert.match(source,/onCancelHeld:\s*\(target:\s*ChatMessage\):\s*void\s*=>\s*this\.confirmHeldDelete\(target\)/);
+  assert.match(hostSource,/onClick\(\(\) => this\.onCancelHeld\(this\.message\)\)\s*\.id\('chat\.held\.cancel\.'/);
   const method = source.match(/^  private confirmHeldDelete\(message: ChatMessage\): void \{[\s\S]*?^  \}/m);
   assert.ok(method);
   const View = new Function('tr','return '+stripTypeScriptTypes('class HeldView { '+method[0]+' }'))(translate);

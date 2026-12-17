@@ -435,7 +435,8 @@ test('HeldMessagePresentation formats hub blocker error and no-computer fallback
     assert.ok(map.get('chat_undelivered_waiting_default'), `${loc} missing chat_undelivered_waiting_default`);
   }
 
-  // Verify Conversation.ets and ConversationFallbackSlot.ets delegate to the presentation helpers.
-  assert.match(readEts('components/Conversation.ets'), /formatHeldStatusLine\(/);
+  // Verify Conversation.ets, ConversationInteractionHost.ets, and ConversationFallbackSlot.ets delegate to the presentation helpers.
+  assert.match(readEts('components/Conversation.ets'), /ConversationHeldStatusRow\(/);
+  assert.match(readEts('components/ConversationInteractionHost.ets'), /formatHeldStatusLine\(/);
   assert.match(readEts('components/ConversationFallbackSlot.ets'), /formatHeldBlockerStatusLine\(/);
 });

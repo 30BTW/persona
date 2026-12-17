@@ -1933,7 +1933,7 @@ export struct AssistantCards {
   private planTaskPrerequisiteText(item: Record<string, Object>, task: Record<string, Object>, receiptAt: string): string {
     if (!receiptAt || Wire.bool(task, 'skipped') || Object.keys(Wire.object(task, 'covered_by')).length > 0) return '';
     const todoId = Wire.text(task, 'todo_id');
-    const todoRaw = todoId ? this.dispatchTodo(todoId) : {};
+    const todoRaw: Record<string, Object> = todoId ? this.dispatchTodo(todoId) : Wire.payload([], []);
     if (Object.keys(todoRaw).length > 0) {
       if (receiptDispatchLink(todoRaw, receiptAt)) return '';
       const agents = Wire.rows(todoRaw, 'agents');

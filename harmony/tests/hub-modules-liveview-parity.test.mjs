@@ -461,8 +461,10 @@ test('UI files wire module guards, keep lark extension visible, skip disabled ch
   assert.match(index, /if \(this\.model\.todosPageVisible\(\)\) this\.spaceRow\('todo'\)/);
   assert.match(index, /if \(this\.model\.inboxPageVisible\(\)\) this\.railSpaceButton\('inbox'\)/);
   assert.match(index, /if \(this\.model\.todosPageVisible\(\)\) this\.railSpaceButton\('todo'\)/);
-  assert.match(index, /if \(dest === 'todos'\) \{ this\.openSpace\(this\.model\.todosPageVisible\(\) \? 'todo' : 'persona'\); return; \}/);
-  assert.match(index, /if \(dest === 'inbox'\) \{ this\.openSpace\(this\.model\.inboxPageVisible\(\) \? 'inbox' : 'persona'\); return; \}/);
+  const indexHelpers = readFileSync(new URL('../entry/src/main/ets/pages/IndexRouteHelpers.ets', import.meta.url), 'utf8');
+  assert.match(index, /dispatchXiaoYiRoute\(/);
+  assert.match(indexHelpers, /if \(dest === 'todos'\) \{ host\.openSpace\(model\.todosPageVisible\(\) \? 'todo' : 'persona'\); return; \}/);
+  assert.match(indexHelpers, /if \(dest === 'inbox'\) \{ host\.openSpace\(model\.inboxPageVisible\(\) \? 'inbox' : 'persona'\); return; \}/);
   assert.match(index, /if \(this\.model\.mailModuleAllowed\(\)\) MenuItem\(\{content:tr\('mail_compose'\)\}\)/);
 
   // InboxWorkspace.ets & InboxWorkspacePage.ets mail module guard keeps stored items readable & blocks openMailCompose
