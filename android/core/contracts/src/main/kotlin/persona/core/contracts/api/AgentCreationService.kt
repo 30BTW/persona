@@ -1,6 +1,8 @@
 package persona.core.contracts.api
 
 import persona.core.contracts.CoreText
+import persona.core.contracts.DriverDescriptorWire
+import persona.core.contracts.DriverFamily
 import persona.core.contracts.ModelNames
 import persona.core.contracts.PaseoAgent
 import persona.core.contracts.ServiceTier
@@ -8,6 +10,7 @@ import persona.core.contracts.Session
 import persona.core.contracts.TraeCliDisplayName
 import persona.core.contracts.isTraeCliId
 import persona.core.contracts.isTraeCliLabel
+import persona.core.contracts.resolveDriver
 import persona.core.contracts.unknownAgentName
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -299,33 +302,53 @@ data class AgentLauncher(
     @SerialName("run_here") val runHere: Boolean = false,
     /** Effective permission mode when a new agent starts with "Launcher default"; absent on older hubs. */
     @SerialName("default_permission_mode") val defaultPermissionMode: String? = null,
+    /** Optional driver capability descriptor for this launcher's family (`proto.Launcher.Driver`); absent on older hubs. */
+    val driver: DriverDescriptorWire? = null,
 ) {
-    /** What people read for it: its display name, else its startup name (the web's `providerTitle`). */
-    val title: String get() = launcherTitle(name, agentType, displayName?.trim()?.takeIf(String::isNotEmpty), baseUrl, source)
+    /** Descriptor-first driver resolution: supplied [driver] wins, else built-in fallback by [agentType]. */
+    val resolvedDriver: DriverDescriptorWire? get() = resolveDriver(driver, agentType)
+
+    /** What people read for it: its display name, else descriptor display name, else built-in title or startup name. */
+    val title: String get() = launcherTitle(name, agentType, displayName?.trim()?.takeIf(String::isNotEmpty), baseUrl, source, driver)
 
     /**
      * Whether this launcher can be started in an existing plain shell pane (`web/src/lib/node-actions.ts`
-     * `launchableHere`): Claude Code launchers and launchers whose node reports `run_here = true`, excluding
-     * desktop-app launchers that never type into a terminal.
+     * `launchableHere`): excludes desktop-app launchers, honors launcher `run_here`, then `driver.behaviors.run_here`
+     * (never misclassifying an unknown driver family as Claude), and falls back to legacy Claude-only when no
+     * descriptor is supplied.
      */
     val canRunHere: Boolean
-        get() = source != "claude_desktop" && source != "codex_app" &&
-            (runHere || agentType.ifBlank { "claude" } == "claude")
+        get() {
+            if (source == "claude_desktop" || source == "codex_app") return false
+            if (runHere) return true
+            val d = driver
+            if (d != null) {
+                d.behaviors?.let { return it.runHere }
+                return d.family == DriverFamily.Claude
+            }
+            return agentType.ifBlank { "claude" } == "claude"
+        }
 }
 
 /**
- * Prefer the configured agent type, falling back to the hub's `agent` field, as on the web. A `permission_modes` that is
- * not a list of words is dropped rather than losing the launcher.
+ * Prefer the configured agent type, falling back to the hub's `agent` field, then `driver.family` when present, else
+ * `"claude"`, as on the web. Malformed optional `permission_modes`, `default_permission_mode`, or `driver` fields are
+ * dropped rather than losing the launcher.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 object AgentLauncherSerializer : JsonTransformingSerializer<AgentLauncher>(AgentLauncher.generatedSerializer()) {
     override fun transformDeserialize(element: JsonElement): JsonElement {
         val fields = element as? JsonObject ?: return element
-        val agent = sequenceOf("agent_type", "agent").mapNotNull { fields[it] as? JsonPrimitive }
-            .firstOrNull { it != JsonNull && it.content.isNotEmpty() } ?: JsonPrimitive("claude")
-        val modes = fields["permission_modes"]
-        val keptModes = if (modes == null || (modes is JsonArray && modes.all { it is JsonPrimitive && it.isString })) fields
-            else fields - "permission_modes"
+        val rawDriver = fields["driver"]
+        val keptDriver = if (rawDriver == null || rawDriver is JsonNull || rawDriver is JsonObject) fields
+            else fields - "driver"
+        val driverFamily = ((rawDriver as? JsonObject)?.get("family") as? JsonPrimitive)
+            ?.takeIf { it != JsonNull && it.isString && it.content.isNotEmpty() }
+        val agent = sequenceOf("agent_type", "agent").mapNotNull { keptDriver[it] as? JsonPrimitive }
+            .firstOrNull { it != JsonNull && it.content.isNotEmpty() } ?: driverFamily ?: JsonPrimitive("claude")
+        val modes = keptDriver["permission_modes"]
+        val keptModes = if (modes == null || (modes is JsonArray && modes.all { it is JsonPrimitive && it.isString })) keptDriver
+            else keptDriver - "permission_modes"
         val defaultPerm = keptModes["default_permission_mode"]
         val kept = if (defaultPerm == null || defaultPerm is JsonNull || (defaultPerm is JsonPrimitive && defaultPerm.isString)) keptModes
             else keptModes - "default_permission_mode"
@@ -442,16 +465,23 @@ private val BUILTIN_LAUNCHER_TITLES = mapOf(
 )
 
 internal fun launcherTitle(
-    name: String, agent: String?, displayName: String?, baseUrl: String? = null, source: String? = null,
+    name: String,
+    agent: String?,
+    displayName: String?,
+    baseUrl: String? = null,
+    source: String? = null,
+    driver: DriverDescriptorWire? = null,
 ): String {
     // Older hubs identify the built-in launcher by its base URL marker before supplying an agent field.
     val legacyMachineCli = name == "traex" && baseUrl == "(traex)" &&
         (source.isNullOrEmpty() || source == "path" || source == "zshrc" || source == "builtin")
+    val descriptorDisplay = driver?.displayName?.trim()?.takeIf(String::isNotEmpty)
     return when {
         agent == PaseoAgent && isTraeCliId(name) -> unknownAgentName(agent, displayName, name)
         (legacyMachineCli || isTraeCliId(agent)) && isTraeCliId(name) &&
-            (displayName == null || isTraeCliLabel(displayName)) -> TraeCliDisplayName
+            (displayName == null || isTraeCliLabel(displayName)) -> descriptorDisplay ?: TraeCliDisplayName
         displayName != null && !displayName.equals(name, ignoreCase = true) -> displayName
+        descriptorDisplay != null && driver.matchesIdentity(name) -> descriptorDisplay
         else -> BUILTIN_LAUNCHER_TITLES[name.lowercase(java.util.Locale.ROOT)] ?: displayName ?: name
     }
 }
