@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -46,15 +47,10 @@ func (n *Node) checkOmpStartModel(ctx context.Context, launcher, model string) e
 }
 
 // launcherAgentType is the agent a launcher starts when nothing else says: pi, the Cursor CLI and the Antigravity CLI
-// by name (workagent.go), codex, traex and omp by name, else claude.
+// by name (workagent.go), codex, traex and omp by name, else claude. The closed name rule lives in agentexec so the
+// read-only resolver and these call sites share one classification.
 func launcherAgentType(name string) string {
-	if _, _, ok := workAgent(name); ok {
-		return name
-	}
-	if name == "codex" || name == traexAgent || name == ompAgent {
-		return name
-	}
-	return "claude"
+	return string(agentexec.FamilyForName(name))
 }
 
 // Managed wrappers need not be named after the CLI they run. An explicit type wins.

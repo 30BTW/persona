@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -43,13 +42,6 @@ fixed_both() { command claude --model requested-model --model fixed-model "$@" }
 		if err := forwardedModel(probe, "requested-model"); (err == nil) != tc.valid {
 			t.Fatalf("%s: %+v %v", tc.name, probe.Args, err)
 		}
-	}
-}
-
-func TestManagedModelOverrideRemovesDuplicateFlags(t *testing.T) {
-	got := withoutModelArgs([]string{"--model=old", "--verbose", "--model", "old", "--permission-mode", "acceptEdits"})
-	if !slices.Equal(got, []string{"--verbose", "--permission-mode", "acceptEdits"}) {
-		t.Fatalf("%v", got)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/host"
@@ -198,7 +199,7 @@ func (n *Node) codexConfigHomeForArgv(argv []string) (codexHome string, plainCod
 // codexExecutionArgs is a Codex launcher's words argv running model execution e: its model in place of any the words
 // name, and its effort, which as the purpose's explicit choice takes precedence over the launcher's defaults.
 func codexExecutionArgs(argv []string, e modelExecution) []string {
-	return codexstart.ExecutionArgs(argv, e.Model, e.Effort, e.ServiceTier, withoutModelArgs)
+	return codexstart.ExecutionArgs(argv, e.Model, e.Effort, e.ServiceTier, agentexec.WithoutModelArgs)
 }
 
 // startCodex starts a Codex launcher in a new tab with the first message and returns its session once the thread is
