@@ -108,9 +108,6 @@ func hubReason(err error) string {
 	if errors.As(err, &he) {
 		return he.Message
 	}
-	if te := new(ext.HubHTTPError); errors.As(err, &te) {
-		return te.Message
-	}
 	return ""
 }
 
@@ -289,27 +286,30 @@ func (h *hubClient) kbTopics(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-// todoRow is one open task the voice model is told of; it is the SDK TaskSummary wire row.
-type todoRow = ext.TaskSummary
+// todoRow is one to-do as GET /api/v1/todos lists it: what the voice model is told of it.
+type todoRow struct {
+	ID     string     `json:"id"`
+	Title  string     `json:"title"`
+	DoneAt *time.Time `json:"done_at"`
+	DueAt  *time.Time `json:"due_at"`
+	Ask    *struct{}  `json:"ask"` // it waits on the user's decision (todo_ask.go)
+}
 
-// openTodos are the user's active tasks (not done or cancelled), newest updated first; /tasks pages, so follow every cursor (#33179).
+// openTodos are the user's to-dos not done yet, newest first (GET /api/v1/todos with the fewest closed ones, #33179).
 func (h *hubClient) openTodos(ctx context.Context) ([]todoRow, error) {
-	tasks, _ := ext.NewHubHTTPClient(h.url, h.token) // its 30s default matches callTimeout
-	var open []todoRow
-	for cursor := ""; ; {
-		page, err := tasks.ListTasks(ctx, ext.ListTasksOptions{Filter: ext.TaskListFilterActive, Limit: 200, Cursor: cursor})
-		if err != nil {
-			return nil, err
-		}
-		for _, t := range page.Tasks {
-			if strings.TrimSpace(t.Title) != "" {
-				open = append(open, t)
-			}
-		}
-		if cursor = page.NextCursor; cursor == "" {
-			return open, nil
+	var out struct {
+		Todos []todoRow `json:"todos"`
+	}
+	if err := h.call(ctx, "GET", "/api/v1/todos?closed_limit=1", nil, &out); err != nil {
+		return nil, err
+	}
+	open := out.Todos[:0]
+	for _, t := range out.Todos {
+		if t.DoneAt == nil && strings.TrimSpace(t.Title) != "" {
+			open = append(open, t)
 		}
 	}
+	return open, nil
 }
 
 // followup is something Persona has scheduled as GET /api/v1/assistant/followups lists it.

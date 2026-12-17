@@ -238,23 +238,13 @@ func hubServer(t *testing.T, seen *[]string) *hubClient {
 			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 		case r.URL.Path == "/api/v1/assistant":
 			_ = json.NewEncoder(w).Encode(map[string]any{"timezone": "Asia/Shanghai"})
-		case r.URL.Path == "/api/v1/tasks":
+		case r.URL.Path == "/api/v1/todos":
 			due := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC) // 09:00 in Asia/Shanghai
-			rows := []map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{"todos": []map[string]any{
 				{"id": "t1", "title": "Book flights", "due_at": due},
 				{"id": "t2", "title": "Done thing", "done_at": due},
-				{"id": "t3", "title": "Pick a venue", "ask_pending": true},
-			}
-			if r.URL.Query().Get("filter") == "active" {
-				active := rows[:0]
-				for _, row := range rows {
-					if _, done := row["done_at"]; !done {
-						active = append(active, row)
-					}
-				}
-				rows = active
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"tasks": rows})
+				{"id": "t3", "title": "Pick a venue", "ask": map[string]any{"question": "which"}},
+			}})
 		case r.URL.Path == "/api/v1/assistant/followups":
 			// 07:00 UTC -> 15:00 in Asia/Shanghai.
 			_ = json.NewEncoder(w).Encode(map[string]any{"followups": []map[string]any{{"title": "Check the deploy", "at": time.Date(2026, 12, 17, 7, 0, 0, 0, time.UTC)}}})
@@ -297,8 +287,8 @@ func TestQuickReadTools(t *testing.T) {
 		t.Fatalf("schedule_list: %s", out)
 	}
 	want := []string{"GET /api/v1/kb-search?q=launch+owner&results=1", "GET /api/v1/kb/projects/launch", "GET /api/v1/kb/projects/gone",
-		"GET /api/v1/tasks?filter=active&limit=200", "GET /api/v1/assistant",
-		"GET /api/v1/tasks?filter=active&limit=200",
+		"GET /api/v1/todos?closed_limit=1", "GET /api/v1/assistant",
+		"GET /api/v1/todos?closed_limit=1",
 		"GET /api/v1/assistant/followups", "GET /api/v1/assistant"}
 	if !slices.Equal(seen, want) {
 		t.Fatalf("hub calls %q, want %q", seen, want)

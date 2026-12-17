@@ -26,8 +26,8 @@ func TestReadToolsFormatTimesInOwnerTimezone(t *testing.T) {
 			zone := tz
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"machine_id": "m", "main": "s", "timezone": zone})
-		case "/api/v1/tasks":
-			_ = json.NewEncoder(w).Encode(map[string]any{"tasks": []map[string]any{
+		case "/api/v1/todos":
+			_ = json.NewEncoder(w).Encode(map[string]any{"todos": []map[string]any{
 				{"id": "t1", "title": "Book flights", "due_at": dueUTC},
 			}})
 		case "/api/v1/assistant/followups":
@@ -89,8 +89,8 @@ func TestReadToolsFallbackToExplicitUTCWhenTimezoneUnknown(t *testing.T) {
 						return
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"timezone": tc.timezone})
-				case "/api/v1/tasks":
-					_ = json.NewEncoder(w).Encode(map[string]any{"tasks": []map[string]any{
+				case "/api/v1/todos":
+					_ = json.NewEncoder(w).Encode(map[string]any{"todos": []map[string]any{
 						{"id": "t1", "title": "Book flights", "due_at": dueUTC},
 					}})
 				case "/api/v1/assistant/followups":
@@ -127,8 +127,8 @@ func TestReadExtrasFormatsTodoDueInOwnerTimezone(t *testing.T) {
 			assistantCalls.Add(1)
 			// Even before a main conversation exists, the owner's timezone is used for snapshot todos.
 			_ = json.NewEncoder(w).Encode(map[string]any{"timezone": "Asia/Shanghai"})
-		case "/api/v1/tasks":
-			_ = json.NewEncoder(w).Encode(map[string]any{"tasks": []map[string]any{
+		case "/api/v1/todos":
+			_ = json.NewEncoder(w).Encode(map[string]any{"todos": []map[string]any{
 				{"id": "t1", "title": "Book flights", "due_at": dueUTC},
 			}})
 		case "/api/v1/kb/topics":
