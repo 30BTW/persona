@@ -122,7 +122,7 @@ const workEpoch = Date.now() - workClock();
 const work = createWorkProgress(agyDir, nativeWorking, {
   grace: bgWaitGraceMs, quiet: quietSettleMs, probe: options.promptInactivityMs ?? promptProbeMs(),
   limit: options.foregroundLimitMs ?? FOREGROUND_LIMIT_MS, epoch: workEpoch,
-}, log);
+}, log, conversationDir);
 const { promptRetries, withoutRetriedInputs, retryPrompt } = createPromptRetries({
   exported: rawId => exportedTranscriptOf(rawId).steps,
   signInRequired: SIGNED_OUT,

@@ -699,11 +699,15 @@ func TestDistBudget(t *testing.T) {
 	// and unwatched early exits, async huge-transcript yielded poll path) and replacing unbounded applyTranscriptLine
 	// argument spreads in integrations/antigravity/lib/{map,runtime}.js add 2,723 B packed
 	// (520,447 B -> 523,170 B, exact measured size with Go 1.27.1).
+	// Resolving managed-profile conversationDir in Antigravity work-progress (`quiet`, `activityAt`, `swarmProgress`)
+	// and stripping optional `default_api:` tool prefixes in `integrations/antigravity/lib/map.js` (#34272) add
+	// 171 B packed (523,170 B -> 523,341 B, exact measured size with Go 1.27.4).
 	// Forcing Antigravity meta-dirty removal pushes past the stale append guards and consulting the
 	// pending meta-dirty set in the rolling-tail append calculation (#34140 review;
 	// `integrations/antigravity/lib/runtime.js`) add 93 B packed (523,170 B -> 523,263 B, exact
 	// measured size with Go 1.27.4).
-	const budget = 523_263
+	// The merged tree includes both increases, for a combined budget of 523,434 B.
+	const budget = 523_434
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
