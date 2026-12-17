@@ -393,6 +393,7 @@ func TestInboxSettleSkips(t *testing.T) {
 		func(it *InboxItem) {
 			it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestTodo, Text: "示例：跟进"}
 		},
+		func(*InboxItem) { h.switchOff(t, assistantwire.PurposeInboxTriageRecheck) }, // Settings › Models: no pass at all
 	} {
 		h.Service.inbox.mu.Lock()
 		saved := *it
@@ -412,6 +413,7 @@ func TestInboxSettleSkips(t *testing.T) {
 	if len(c.asks) != 0 {
 		t.Fatalf("asked %d times", len(c.asks))
 	}
+	h.switchOff(t)
 	// Asked once, the item isn't asked again within settleEvery.
 	h.settleAndWait()
 	c.set(`{"messages":[]}`)

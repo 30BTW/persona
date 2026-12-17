@@ -173,7 +173,7 @@ func (b *inboxBook) settleCandidateLocked(it *InboxItem) bool {
 // One pass at a time.
 func (s *Service) settleInbox(ctx context.Context) {
 	b := &s.inbox
-	if !b.settling.TryLock() {
+	if s.models().PurposeDisabled(ctx, purposeTriageRecheck) || !b.settling.TryLock() { // rechecks switched off: no pass
 		return
 	}
 	now := time.Now()
@@ -210,7 +210,7 @@ func (s *Service) settleInbox(ctx context.Context) {
 			evidence := ownerResponseCandidate(it) && b.settleSeen[it.ID] != it.OwnerResponse.Position
 			skip := !evidence && !b.settleCandidateLocked(it)
 			b.mu.Unlock()
-			if skip {
+			if skip || s.models().PurposeDisabled(ctx, purposeTriageRecheck) { // switched off during the pass: the rest wait
 				continue
 			}
 			judge := s.settleOne
@@ -406,7 +406,7 @@ func (s *Service) askSettledVerdict(ctx context.Context, title, summary, context
 		Reason string `json:"reason"`
 		Todo   string `json:"todo"`
 	}
-	if err := s.inboxModelJSON(ctx, purposeTriage, system, input, 0, &out); err != nil {
+	if err := s.inboxModelJSON(ctx, purposeTriageRecheck, system, input, 0, &out); err != nil {
 		s.logf("inbox: asking whether %q is over: %v", clip(title, 40), err)
 		return settledVerdict{}, false
 	}

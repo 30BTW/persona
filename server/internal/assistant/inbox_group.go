@@ -165,18 +165,17 @@ func (s *Service) relateBatch(ctx context.Context, c assistantwire.InboxSource, 
 		return
 	}
 	events := s.groupEventsWithVisibility(c.ID, t.Thread, "", fullCfg.Visibility)
-	var plan *groupPlan
-	var why string
-	scoped := s.externalGroupingConfigured(ctx, c, t)
+	plan, why := (*groupPlan)(nil), "grouping by the model is switched off in Settings › Models"
+	scoped, off := s.externalGroupingConfigured(ctx, c, t), s.models().PurposeDisabled(ctx, assistantwire.PurposeInboxTriageGroup)
 	if scoped {
 		why = "scoped external routing uses structural grouping"
-	} else {
+	} else if !off {
 		plan, why = s.askGroup(ctx, c, t, events)
 	}
 	if plan == nil {
 		var err error
 		plan, err = s.fallbackGroup(ctx, c, t, events)
-		if scoped && errors.Is(err, errNoFallback) {
+		if (scoped || off) && errors.Is(err, errNoFallback) { // no model to wait for: the batch is one event
 			plan = &groupPlan{events: []plannedEvent{{messages: t.Group.New, title: t.Title}}}
 			err = nil
 		}
@@ -322,7 +321,7 @@ func (s *Service) askGroup(ctx context.Context, c assistantwire.InboxSource, t c
 		in.Kind = s.inbox.kindWords(c.ID, t.Kind)
 	}
 	budget := inboxreconcile.GroupOutputBudget(len(t.Group.New), len(events))
-	model := s.models().PurposeModelFor(purposeTriage, "inbox_group")
+	model := s.models().PurposeModelFor(assistantwire.PurposeInboxTriageGroup, "inbox_group")
 	retried := false
 	for {
 		in.Left = groupCalls - len(in.Calls)

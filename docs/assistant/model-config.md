@@ -658,6 +658,85 @@ compatibility and the effective model the card showed.
 
 `test` takes the same provider ID string, for example `{"action":"test","key":"model_config.kb","value":"launcher.example"}`. It reuses the existing bounded Direct API or computer-launcher connection check and returns its structured result without creating an approval card or changing the model-group record. It is intentionally separate from `set`: Model Settings permits saving an unverified or offline provider, so a successful probe is not a new save requirement. Neither `get` nor `test` returns credentials, sealed credentials, tokens, or secret header values.
 
+## Sorting's operations
+
+Sorting (`inbox.triage`) used to be the one purpose behind many small background calls, so its usage told the owner
+nothing about which of them cost what, and none of them could be re-modelled or stopped on its own. Seven of them are
+now uses of their own under Sorting, in the catalog's `group_triage` group (`assistantwire.TriageOperations`):
+
+| Purpose | What it does | Can be switched off |
+|---|---|---|
+| `inbox.triage.item` | Sorts one Inbox item: tier, summary, reason | No |
+| `inbox.triage.group` | Relates a conversation's new messages to its events (up to 4 tool calls and one correction a batch) | Yes |
+| `inbox.triage.recheck` | Rechecks an open "Needs you" event against what came after it ("Handled elsewhere") | Yes |
+| `inbox.triage.promise` | Judges whether the owner's own reply promised a follow-up | Yes |
+| `inbox.triage.title` | Names a row merged from several | Yes |
+| `inbox.triage.route` | Routes external updates to the Inbox and to the Agents watching them | No |
+| `agent.naming` | Names an Agent session from its dialogue | Yes |
+
+They are child purposes rather than an operation column in `model_usage`: the purpose is already the key of every
+control that matters (model records and overrides, `assistant.purpose_fallbacks`, the error-rate circuit, the spending
+cap's `purpose:<id>` source, the usage the catalog shows), so one id gives each operation counting and control at once,
+with no migration of the usage table and nothing new for clients to learn. The free-form `operation` stays in the
+`model_usage` log line.
+
+- **Upgrade keeps behaviour.** With nothing saved for it, an operation resolves to exactly Sorting's effective binding
+  (provider, model, effort), follows Sorting's fallbacks (they are looked up by the category, `ModelCategoryID`), and
+  falls under the same global spending cap and connection holds. The terminal model cooldown stays shared by
+  connection and model.
+- **One circuit while on Sorting's model** (`models/triage_circuit.go`). Each operation keeps an error-rate window of
+  its own, for failures that are its own (an answer cut short, a request the provider refuses as it is). While it runs
+  on Sorting's own provider and model it goes by Sorting's circuit first, as Sorting's own calls do:
+  - Sorting's circuit open, or its half-open probe already out: the call goes to Sorting's fallbacks, or fails fast or
+    passes through as Sorting's do. The fallback route is counted on Sorting's circuit, which the operation's row then
+    shows;
+  - Sorting's open time over: one call, Sorting's or an operation's, takes Sorting's probe to the primary and the rest
+    go to the fallbacks meanwhile. A held connection (a quota or busy pause) or an offline computer puts the probe off
+    until the hold ends and sends the call to the fallbacks. The probe's success closes Sorting's circuit, a provider
+    failure opens it again, and a failure that is the request's own gives the probe back. A probe that never came back
+    is taken again once overdue;
+  - Sorting's circuit closed: the operation's own circuit decides, and its calls, its own probes included, count in
+    Sorting's window too when they succeed or fail for a reason that says something about the provider (upstream
+    errors, timeouts, refused keys, rate limits), so an outage opens the circuit for Sorting and every operation after
+    as many failures as before the split.
+
+  An operation the owner gave a model of its own has only its own circuit.
+- **Override.** Each operation has its own record, edited like any other purpose
+  (`PATCH /api/v1/model-config/purposes/{id}`). One set to a connection of its own with no effort does not think, as
+  Sorting does not. Clearing the override follows Sorting again. Single items and routing are what plugins that need
+  screening run on, so, as for Sorting, an edit, a reset or an undo that would leave them on a model that can't be called is
+  refused with 422 `triage_model_in_use` while such plugins are installed.
+- **Switching off.** `{"revision": n, "disabled": true}` switches an operation off, `false` or `null` back on. A request
+  that changes nothing else only saves the switch and is not validated, so a connection removed since the operation's
+  override was saved does not keep the owner from switching it off. The set is stored in `assistant.purposes_disabled`
+  and written in one transaction with the record's next revision, checked against both rows as they were read: a
+  failed or conflicting write saves neither. A switched-off operation's calls fail at once as having no model
+  (`ai.IsNotConfigured`, `models.IsPurposeDisabled`): nothing is sent, counted or fed to the circuit, and its catalog
+  row carries no warnings about how it would run. Each caller stops before the work that only fed the model:
+  - grouping goes by the connector's own grouping, and a connector without one has the batch come in as one event,
+    as under scoped routing;
+  - the "Handled elsewhere" pass does not run, so open events stay open and their conversations are not read;
+  - a follow-up only the model would confirm is not raised, and a merged row keeps its title;
+  - Agent session naming stops before it reads a dialogue: the background pass and a desktop start leave the ledger as
+    it is (no lease, no failure counted), so switched back on, sessions are named as before, and a requested name
+    answers 409 `model_switched_off`.
+
+  Sorting one item cannot be switched off: it is what the Inbox is for, and without it a connector's item with no rule
+  fallback would wait for a model on every round. Routing cannot either: external updates would wait to be routed and
+  never reach the Inbox or the Agents watching them. `disabled: true` on these or any other purpose answers 400;
+  `false` or `null` is accepted, as there is nothing to switch back on.
+- **Counting.** Each operation's calls are counted under its own id in `model_usage`, the spending cap's per-source
+  breakdown and the `model_usage` log line. The inheritance catalog (`?view=inheritance`) lists each operation with its
+  own `usage`, so the operations and Sorting's remaining calls can be read apart. The legacy catalog still lists Sorting
+  alone and adds its operations' calls to its row, so apps that draw it show the same totals as before. Rows from before
+  the upgrade stay under `inbox.triage`.
+- **Knowledge base.** The knowledge base's engine used to hold Sorting's model as its default. Its steps run on their
+  own purposes (`kb.compress`, `kb.items`, …), and the default is now Information processing's (`kb`), so no knowledge
+  base call can be counted as Sorting.
+
+Sorting's other calls (reply policy, folder suggestions, guest research, approval explanations and the rest) stay on
+`inbox.triage` itself.
+
 ## Lark /agent override (#5921)
 
 `lark.agent` is an editable headless launcher purpose with `parent: "assistant"` and `category_id: "assistant"` since #25834 (older catalogs said `agent.new`), not one of the six profile slots. It supports the provider (including launcher providers), model, effort and permission fields of a background assistant conversation. Nonempty fields override the Conversation defaults binding; choosing a different provider drops the inherited model and effort before applying this purpose's selections. The permission mode is the exception: with none saved on `lark.agent` itself it still follows Agents (`agent.new`), as before #25834 (`models.PermissionParent`). Moving the model to the Conversation defaults did not change what Lark /agent may do without asking: Agents on `plan` starts Lark /agent in `plan`, not in the Conversation defaults' `bypassPermissions`. A provider of its own other than Agents' drops the inherited mode, as it did before, and the row's permission source names Agents. With an empty binding, separately opened `larkx` `/agent` and self-mention conversations inherit Conversation defaults, including subsequent changes there. The main chat's own `assistant.main` override, ordinary new chats, other channels and scheduled tasks do not read this record. An explicit `target: {kind: "main"}` Lark turn stays on the main chat.
@@ -1144,7 +1223,9 @@ Extensions can supply their own purposes (`extension.<id>`, see "Extensions' own
 `Purpose` includes `id`, `name`, `group`, `kind` and the localized `description` for built-in purposes.
 `fields` and `provider_ids` constrain the editor. `override` and `revision` describe the saved choice.
 `effective`, `effective_resolved`, and `inherited_from` describe what the next call will use and where that choice comes from.
-`status` and `limit` describe availability (see “Upstream rate limits”). Responses contain no secrets.
+`status` and `limit` describe availability (see “Upstream rate limits”). `can_disable` marks a purpose the owner may
+switch off on its own and `disabled` one that is (“Sorting's operations”); the inheritance view reports such a purpose's
+`model_state` as `disabled`. Responses contain no secrets.
 
 Each category has its own `category_id` and a `uses` list. For compatibility, Information screening, Question delegation,
 and Translation omit `parent` and use their own IDs as `category_id`. The existing source jump under `effective_resolved`
@@ -1166,10 +1247,12 @@ Saving one item:
 }
 ```
 
-Only `assistant` may write `config_dir` (`"private"` or `"legacy"`, see “Main chat's profile for new conversations”). A `runtime` an older client sends is accepted and ignored on every purpose (“How the main chat runs (#9799)”).
+`disabled` (`true`, `false` or `null`) switches a purpose that has `can_disable` off or back on; `disabled: true` on
+any other purpose answers 400. A request that changes nothing but the switch is not validated. Only `assistant` may write `config_dir` (`"private"` or `"legacy"`, see “Main chat's profile for new conversations”). A `runtime` an older client sends is accepted and ignored on every purpose (“How the main chat runs (#9799)”).
 
 Plugins using Inbox screening without a fallback require a callable Information screening model. Edits to Information
-processing or screening and Model Profile apply or rollback check the screening binding that would take effect.
+processing or screening and Model Profile apply or rollback check the screening binding that would take effect, as do
+edits and resets of Sorting's single-item and routing operations (“Sorting's operations”).
 If it would be uncallable and a dependent plugin is enabled, the write returns HTTP 422 `triage_model_in_use` with
 plugin names in `plugins[]`. An unavailable plugin inventory returns HTTP 503 when the manager needs it to decide.
 An Information processing edit can proceed when screening has a separate binding that the edit leaves intact.
