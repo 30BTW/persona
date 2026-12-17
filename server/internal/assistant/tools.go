@@ -736,6 +736,11 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if a.Task != nil && strings.TrimSpace(a.ResumeTodoID) != "" {
 				return "", errors.New("task and todo_id are alternatives: task adopts the agent as a new task, todo_id resumes it onto its existing to-do")
 			}
+			releaseResumeAdmission, err := s.placeStart(ctx, &PlanTask{Machine: am.ID, Cwd: c.Cwd, Launcher: c.Launcher, noRecommendation: true}, placementReserve)
+			if err != nil {
+				return "", err
+			}
+			defer releaseResumeAdmission()
 			if strings.TrimSpace(a.ResumeTodoID) != "" {
 				todo, _, reopen, err := s.checkResumeTodo(ctx, self, am, c, a.ResumeTodoID)
 				if err != nil {

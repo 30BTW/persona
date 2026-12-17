@@ -2,6 +2,7 @@ package loadadmit
 
 import (
 	"math"
+	"sync"
 	"testing"
 	"time"
 )
@@ -115,6 +116,85 @@ func TestReservationWindowAndLedger(t *testing.T) {
 		t.Fatalf("expired ledger a = %d, want 0", got)
 	}
 	r.Reset()
+}
+
+func TestSessionBudgetOverrideAndHeavyFloor(t *testing.T) {
+	override := int64(3 * GiB)
+	for _, workload := range []string{WorkloadLight, WorkloadStandard, ""} {
+		if got := SessionBudget(workload, &override); got != override {
+			t.Fatalf("SessionBudget(%q) = %d, want %d", workload, got, override)
+		}
+	}
+	if got := SessionBudget(WorkloadHeavy, &override); got != MemoryHeavyBytes {
+		t.Fatalf("heavy override below floor = %d, want %d", got, MemoryHeavyBytes)
+	}
+	larger := int64(8 * GiB)
+	if got := SessionBudget(WorkloadHeavy, &larger); got != larger {
+		t.Fatalf("heavy override above floor = %d, want %d", got, larger)
+	}
+	if got := SessionBudget(WorkloadLight, nil); got != MemoryLightBytes {
+		t.Fatalf("nil light override = %d, want %d", got, MemoryLightBytes)
+	}
+	if got := SessionBudget(WorkloadHeavy, ptr64(0)); got != MemoryHeavyBytes {
+		t.Fatalf("invalid zero override should preserve default, got %d", got)
+	}
+}
+
+func TestEvaluateUsesSessionOverrideAndReservations(t *testing.T) {
+	override := int64(4 * GiB)
+	in := baseInput(WorkloadStandard).WithMemory(14*GiB, 32*GiB).WithMemoryFloor(2 * GiB).WithSessionMemory(&override)
+	if got := Evaluate(in).MemorySlots(); got != 3 {
+		t.Fatalf("override memory slots = %d, want 3", got)
+	}
+	in = in.WithReservedMemory(4 * GiB)
+	if got := Evaluate(in).MemorySlots(); got != 2 {
+		t.Fatalf("reserved override memory slots = %d, want 2", got)
+	}
+	heavy := baseInput(WorkloadHeavy).WithMemory(14*GiB, 32*GiB).WithMemoryFloor(2 * GiB).WithSessionMemory(&override)
+	if got := Evaluate(heavy).MemorySlots(); got != 2 {
+		t.Fatalf("heavy floor memory slots = %d, want 2", got)
+	}
+}
+
+func TestMemoryPolicyReserveViolation(t *testing.T) {
+	override := int64(4 * GiB)
+	policy := NewMemoryPolicy(2*GiB, WorkloadStandard, &override, 0, 0)
+	if v := policy.reserveViolation(6 * GiB); v != nil {
+		t.Fatalf("exactly floor plus one session should pass: %+v", v)
+	}
+	v := policy.reserveViolation(6*GiB - 1)
+	if v == nil || v.Key() != MemoryReserveKey {
+		t.Fatalf("below one protected session = %+v, want %s", v, MemoryReserveKey)
+	}
+	if got := v.Args()["budget"]; got == nil {
+		t.Fatalf("reserve refusal is missing budget args: %+v", v.Args())
+	}
+	legacy := NewMemoryPolicy(2*GiB, WorkloadStandard, nil, 100*GiB, 100)
+	if v := legacy.reserveViolation(1); v != nil {
+		t.Fatalf("nil override must not add the hard reserve refusal: %+v", v)
+	}
+	if got := ReservedMemory(8*GiB, 4, 4*GiB); got != 16*GiB {
+		t.Fatalf("ReservedMemory = %d, want max of ledger and claims", got)
+	}
+}
+
+func TestNoteBytesConcurrentLedger(t *testing.T) {
+	var ledger Reservations
+	now := time.Unix(1_800_000_000, 0)
+	const notes = 32
+	var wg sync.WaitGroup
+	for i := 0; i < notes; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ledger.NoteBytes("a", 3*GiB, now)
+		}()
+	}
+	wg.Wait()
+	if got := ledger.Memory("a", now); got != notes*3*GiB {
+		t.Fatalf("ledger bytes = %d, want %d", got, notes*3*GiB)
+	}
+	ledger.Reset()
 }
 
 func TestSwapPressureFactor(t *testing.T) {

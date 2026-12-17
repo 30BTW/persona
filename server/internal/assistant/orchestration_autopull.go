@@ -656,7 +656,7 @@ func (s *Service) autopullMachineHasHeadroom(ctx context.Context, admCfg Admissi
 	if !sessionReadOK[canon] {
 		return false
 	}
-	if admEnabled && lim.maxProcs > 0 {
+	if admEnabled && lim.MaxProcs() > 0 {
 		working := 0
 		for _, sess := range sessionsByMachine[canon] {
 			if autopull.SessionInFlight(sess) {
@@ -669,7 +669,7 @@ func (s *Service) autopullMachineHasHeadroom(ctx context.Context, admCfg Admissi
 			claims += s.admission.machineClaims[canon]
 		}
 		s.admission.mu.Unlock()
-		if working+claims >= lim.maxProcs {
+		if working+claims >= lim.MaxProcs() {
 			return false
 		}
 	}
@@ -1103,7 +1103,7 @@ func (s *Service) autopullTodoEligible(ctx context.Context, cfg Settings, admCfg
 			return false
 		}
 		lim := s.withPoolLimit(ctx, admissionLimits{}, poolTask.Pool, cmp.Or(poolTask.Launcher, dirPick.Launcher, s.launcherNow(ctx), cfg.Launcher))
-		for _, g := range lim.groups {
+		for _, g := range lim.Groups {
 			if g.Cap() > 0 && s.autopullGroupActive(g, sessionsByMachine, sessionReadOK)+s.groupClaims(g.Name()) >= g.Cap() {
 				return false
 			}

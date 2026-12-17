@@ -545,8 +545,8 @@ func TestAdmissionDirectionCapDefaultAllowsMoreThanEight(t *testing.T) {
 	ctx := context.Background()
 	cfg := s.admissionSettings(ctx)
 	lim := s.limitsFor(ctx, "busy", "dir-default", "", cfg)
-	if lim.directionCap != 0 {
-		t.Fatalf("the default direction line must be unlimited, got %d", lim.directionCap)
+	if lim.DirectionCap != 0 {
+		t.Fatalf("the default direction line must be unlimited, got %d", lim.DirectionCap)
 	}
 	var releases []func()
 	t.Cleanup(func() {

@@ -118,6 +118,20 @@ func BudgetFor(workload string) Budget {
 	}
 }
 
+// SessionBudget resolves the memory estimated for one session. A positive override replaces the light and standard
+// defaults; heavy sessions keep their six-gibibyte floor even when the operator configures a smaller override. A nil
+// or non-positive override selects the workload's built-in budget and preserves legacy behavior.
+func SessionBudget(workload string, override *int64) int64 {
+	base := BudgetFor(workload).memoryBytes
+	if override == nil || *override <= 0 {
+		return base
+	}
+	if strings.EqualFold(strings.TrimSpace(workload), WorkloadHeavy) {
+		return max(*override, MemoryHeavyBytes)
+	}
+	return *override
+}
+
 // DefaultMemoryFloor returns the built-in available-memory floor for an OS and whether the
 // machine is the hub's own computer. Callers with a resolved user or window override pass that
 // value in Input.MemoryFloorBytes instead.
@@ -144,6 +158,7 @@ type Input struct {
 	available       int64
 	totalMemory     int64
 	memoryFloor     int64
+	sessionMemory   *int64
 	inFlightMemory  int64
 	reservedMemory  int64
 	swapUsed        int64
@@ -177,6 +192,9 @@ func (in Input) WithMemory(available, total int64) Input {
 
 // WithMemoryFloor sets the resolved floor; zero chooses the OS default and a negative value disables it.
 func (in Input) WithMemoryFloor(v int64) Input { in.memoryFloor = v; return in }
+
+// WithSessionMemory sets the configured per-session memory override; nil keeps the workload default.
+func (in Input) WithSessionMemory(v *int64) Input { in.sessionMemory = v; return in }
 
 // WithReservedMemory sets the already-computed startup reservation.
 func (in Input) WithReservedMemory(v int64) Input { in.inFlightMemory = v; return in }
@@ -244,7 +262,7 @@ func Evaluate(in Input) Result {
 		floor = 0
 	}
 	reserved := max(in.inFlightMemory, in.reservedMemory, 0)
-	mem := MemorySlots(in.available, floor, reserved, budget.memoryBytes)
+	mem := MemorySlots(in.available, floor, reserved, SessionBudget(in.workload, in.sessionMemory))
 
 	load, hasLoad := smoothedLoad(in)
 	cpu := UnlimitedSlots
@@ -556,7 +574,7 @@ func ReservationBytes(starts []Start, now time.Time) int64 {
 		if st.memoryBytes > 0 {
 			total += st.memoryBytes
 		} else {
-			total += BudgetFor(st.workload).memoryBytes
+			total += SessionBudget(st.workload, nil)
 		}
 	}
 	return total
@@ -570,8 +588,19 @@ type Reservations struct {
 	starts map[string][]Start
 }
 
-// Note records one start. An empty machine is ignored.
+// Note records one start using its workload's default memory budget.
 func (r *Reservations) Note(machine, workload string, now time.Time) {
+	r.note(machine, NewStart(machine, workload, now))
+}
+
+// NoteBytes records one start with the exact session budget resolved at admission. A non-positive byte count falls
+// back to the standard workload budget. Keeping the note for the warm-up window prevents concurrent starts from all
+// spending memory that the latest resource sample has not observed yet.
+func (r *Reservations) NoteBytes(machine string, memoryBytes int64, now time.Time) {
+	r.note(machine, NewStart(machine, WorkloadStandard, now).WithMemoryBytes(memoryBytes))
+}
+
+func (r *Reservations) note(machine string, st Start) {
 	if strings.TrimSpace(machine) == "" {
 		return
 	}
@@ -580,7 +609,7 @@ func (r *Reservations) Note(machine, workload string, now time.Time) {
 	if r.starts == nil {
 		r.starts = map[string][]Start{}
 	}
-	r.starts[machine] = append(r.starts[machine], NewStart(machine, workload, now))
+	r.starts[machine] = append(r.starts[machine], st)
 }
 
 // Memory returns the machine's unexpired reservation bytes and prunes expired entries.
