@@ -1733,7 +1733,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 func (s *Service) viewConversations(ctx context.Context, v Settings, withArchived bool, space string) []proto.Session {
 	convs := []proto.Session{}
 	if d, ok := s.device(ctx, v.MachineID); ok {
-		convs = sidebar.Append(convs, s.viewMachineConversations(ctx, d), "", space, true, func(c proto.Session) (string, bool) { return s.conversationRowSpace(ctx, c) })
+		convs = s.appendMachineConversations(ctx, convs, d, "", space, true)
 	}
 	if space == "" {
 		convs = s.appendExtraViewConversations(ctx, v, true, convs)
@@ -1762,12 +1762,24 @@ func (s *Service) viewMachineConversations(ctx context.Context, d Device) []prot
 		// sessions can outnumber them by thousands.
 		if m, found := s.fleetMachine(d.ID); found {
 			s.seedFleetSessionViews(ctx)
-			return s.decorateInventory(m.ID, s.assistantSessions(ctx, m), false)
+			return s.decorateInventory(m.ID, s.assistantSessions(ctx, m), false, resolvedAssistantSpaces)
 		}
 		return nil
 	}
 	list, _ := s.sessions(ctx, d.ID)
 	return list
+}
+
+func (s *Service) appendMachineConversations(ctx context.Context, convs []proto.Session, d Device, machine, space string, withArchived bool) []proto.Session {
+	rows := s.viewMachineConversations(ctx, d)
+	return sidebar.Append(convs, rows, machine, space, withArchived, func(c proto.Session) (string, bool) {
+		// assistantSessions already removed every unresolved placeholder from this
+		// fleet snapshot. A separate main route still needs an independent lookup.
+		if c.LogicalPlaceholder && s.fleetOn() {
+			return c.Space, true
+		}
+		return s.conversationRowSpace(ctx, c)
+	})
 }
 
 func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, withArchived bool, convs []proto.Session) []proto.Session {
@@ -1785,9 +1797,7 @@ func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, 
 			continue
 		}
 		if d, ok := s.device(ctx, mid); ok {
-			for _, c := range s.viewMachineConversations(ctx, d) {
-				appendConv(d.ID, c)
-			}
+			convs = s.appendMachineConversations(ctx, convs, d, d.ID, "", withArchived)
 		}
 	}
 	return s.dedupeAssistantConversations(v, convs)

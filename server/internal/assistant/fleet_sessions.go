@@ -416,7 +416,7 @@ func (s *Service) sessionsChanged(machine string) {
 		return
 	}
 	// A node (re)connected or republished its sessions: retry revocation stops that could not be delivered before.
-	_ = (&s.guests.dm).ReconcileWorkspaceStops(context.Background(), machine)
+	_ = larkxComponent(s).ReconcileWorkspaceStops(context.Background(), machine)
 	list, known := s.publishListAtArchiveMark(machine)
 	s.syncPendingInteractionsToNode(machine)
 	if known {
@@ -667,7 +667,9 @@ func (s *Service) addHeldRows(machine string, list []proto.Session, held map[str
 	return list
 }
 
-type inventoryOption struct{ publish bool }
+type inventoryOption struct{ publish, spacesResolved bool }
+
+var resolvedAssistantSpaces = inventoryOption{spacesResolved: true} // assistantSessions verified this snapshot
 
 var markPublishedStates = inventoryOption{publish: true} // used only by publishListAtArchiveMark
 
@@ -734,6 +736,9 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	upstream := s.upstreamMarks(machine) // consecutive no-work upstream 5xx turns (fleet_upstream.go)
 	bgMatch := s.backgroundMatcher(context.Background(), machine)
 	startedMatch := s.startedAssistantMatcher(context.Background(), m)
+	if !slices.Contains(opts, resolvedAssistantSpaces) {
+		s.fillPlaceholderSpaces(machine, list, nil)
+	}
 	for i := range list {
 		list[i].MachineID = machine
 		list[i].PendingInteractions = counts[list[i].SessionID]
@@ -750,14 +755,8 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		if !list[i].Assistant && bgMatch.matches(&list[i]) {
 			list[i].Assistant = true
 		}
-		if list[i].Assistant && list[i].Space == "" {
-			if list[i].LogicalPlaceholder {
-				if sp, known := s.logicalRowSpace(context.Background(), list[i]); known {
-					list[i].Space = sp
-				}
-			} else {
-				list[i].Space = identity.SpaceOf(list[i].Cwd)
-			}
+		if list[i].Assistant && list[i].Space == "" && !list[i].LogicalPlaceholder {
+			list[i].Space = identity.SpaceOf(list[i].Cwd)
 		}
 		v := shown[list[i].SessionID] // none (the zero view) clears what an earlier decoration put on the row
 		if v.MachineID != "" && !s.sameMachine(machine, v.MachineID) {

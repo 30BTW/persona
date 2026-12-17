@@ -547,6 +547,15 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 		// turned off (supervise_switch.go); the switch applies to them as soon as they are listed again.
 		go s.cancelNodeSupervision(context.Background(), machine, slices.Clone(list))
 	}
+	// Avoid checking the logical owner of every listed session when there is nothing to deliver.
+	// Recheck under the lock after the lookups, since the queue can change while it is unlocked.
+	b := &s.relays
+	b.mu.Lock()
+	empty := !s.relayLocked(context.Background()) || len(b.st.Queue) == 0
+	b.mu.Unlock()
+	if empty {
+		return
+	}
 	ctx := context.Background()
 	cfg := s.settings(ctx)
 	leads := s.queueLeads(ctx)
@@ -560,7 +569,6 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 		}
 		undeliveredWaiting[i] = s.keptMessages().HasWaiting(list[i].SessionID) || s.directionClearInProgress(ctx, machine, list[i].SessionID) || s.isShadowedAssistant(cfg, machine, list[i].SessionID)
 	}
-	b := &s.relays
 	b.mu.Lock()
 	if !s.relayLocked(context.Background()) || len(b.st.Queue) == 0 {
 		b.mu.Unlock()
