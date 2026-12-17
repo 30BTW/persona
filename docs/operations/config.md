@@ -95,8 +95,15 @@ open ports, or a Tailscale account; the hub tries ssh first and falls back to ta
    For a computer the dev machine can't reach but another machine (usually the hub machine) can (the key only lives there, no route), write `"via": "<that machine's id>"`:
    the deploy copies to that machine first and installs from there, and `ssh` is then the host name **on that machine**.
 
-2. **Deploy**: `./scripts/deploy/deploy.sh`. It builds `personad` for four platforms (`linux` / `darwin` × `amd64` / `arm64`, same as releases and the Docker image), and each computer gets the one it runs (after installing, it runs `version` once on that machine as a self-check; if that fails it reports an error and doesn't print installed). On the hub machine it
+2. **Deploy**: `./scripts/deploy/deploy.sh`. By default it builds packages for six platforms (`linux`, `darwin` and `windows` on `amd64` and `arm64`). Windows packages are for Redeploy. It installs directly on Linux and macOS, and each computer gets the one it runs (after installing, it runs `version` once on that machine as a self-check; if that fails it reports an error and doesn't print installed). On the hub machine it
    starts the Postgres container and installs `personad hub` as a systemd user service and starts it.
+
+   For a faster build, use `./scripts/deploy/deploy.sh --platforms host <machine id>` for the computer running the
+   script, or `--platforms auto` for the distinct platforms of reachable targets. You can also pass an explicit list
+   such as `--platforms=linux-amd64,darwin-arm64`. The flag overrides `PERSONA_DEPLOY_PLATFORMS`. Each reachable target
+   must be covered. With `auto`, at least one target must be reachable. The hub must always be reachable when targeted.
+   Deploying a subset to the hub removes omitted platforms from its local Redeploy cache. Run a full hub deploy to
+   restore all six. A release-managed cache symlink requires a full deploy.
 
 3. **hub machine: tell the hub which computers to connect**. The first start generates `~/.persona/hub.json` (0600), containing only itself. Add the other computers and the address the phone uses:
 
