@@ -21,14 +21,15 @@ func switched(id, agent string, from ...string) proto.Session {
 // A conversation that moved to the other engine takes its to-do along: the link of the session it left moves to the
 // one running it now, in either direction, also when the hub only hears of the last of several switches. A switch
 // under way or failed, a session the user resumed by itself, and a choice the user made by hand are all left alone.
+// A link an automatic rule gave the new session first does not keep the old link's source from moving (#34648).
 func TestSwitchedLink(t *testing.T) {
-	type standing struct{ removed, child bool }
 	for _, tc := range []struct {
 		name     string
 		c        proto.Session
 		others   []proto.Session
-		todos    map[string]string // the open to-do each session works for
-		held     standing
+		todos    map[string]string    // the open to-do each session works for
+		links    map[string][2]string // the source and via of a session's link; one not named was linked by hand
+		removed  bool                 // the user took c off the to-do
 		from, id string
 		link     bool
 	}{
@@ -43,8 +44,16 @@ func TestSwitchedLink(t *testing.T) {
 		{name: "linked by hand already: only the old link goes", c: switched("codex-1", "codex", "claude-1"),
 			todos: map[string]string{"claude-1": "t1", "codex-1": "t1"}, from: "claude-1", id: "t1"},
 		{name: "joined as a child by the pane mark: takes the source over", c: switched("codex-1", "codex", "claude-1"),
-			todos: map[string]string{"claude-1": "t1", "codex-1": "t1"}, held: standing{child: true},
+			todos: map[string]string{"claude-1": "t1", "codex-1": "t1"}, links: map[string][2]string{"codex-1": {"spawned", "box/claude-1"}},
 			from: "claude-1", id: "t1", link: true},
+		{name: "linked by its workspace first: takes the leader's source over", c: switched("codex-1", "codex", "claude-1"),
+			todos: map[string]string{"claude-1": "t1", "codex-1": "t1"},
+			links: map[string][2]string{"claude-1": {"leader", ""}, "codex-1": {"space", "box/work"}},
+			from:  "claude-1", id: "t1", link: true},
+		{name: "carries the worker's source already: only the old link goes", c: switched("codex-1", "codex", "claude-1"),
+			todos: map[string]string{"claude-1": "t1", "codex-1": "t1"},
+			links: map[string][2]string{"claude-1": {"worker", "t0"}, "codex-1": {"worker", "t0"}},
+			from:  "claude-1", id: "t1"},
 		{name: "nothing was linked", c: switched("codex-1", "codex", "claude-1"), todos: map[string]string{}},
 		{name: "no switch", c: proto.Session{SessionID: "codex-1", Agent: "codex", Status: proto.StatusWorking},
 			todos: map[string]string{"claude-1": "t1"}},
@@ -54,7 +63,7 @@ func TestSwitchedLink(t *testing.T) {
 		{name: "works for another to-do", c: switched("codex-1", "codex", "claude-1"),
 			todos: map[string]string{"claude-1": "t1", "codex-1": "t2"}},
 		{name: "removed from the to-do by hand", c: switched("codex-1", "codex", "claude-1"),
-			todos: map[string]string{"claude-1": "t1"}, held: standing{removed: true}},
+			todos: map[string]string{"claude-1": "t1"}, removed: true},
 		{name: "offline", c: func() proto.Session {
 			c := switched("codex-1", "codex", "claude-1")
 			c.Status = proto.StatusOffline
@@ -64,7 +73,12 @@ func TestSwitchedLink(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			list := append([]proto.Session{tc.c}, tc.others...)
 			from, id, link := SwitchedLink(tc.c, list, func(sid string) string { return tc.todos[sid] },
-				func(todo, from string) (bool, bool) { return tc.held.removed, tc.held.child })
+				func(todo, sid string) (string, string, bool) {
+					if l, ok := tc.links[sid]; ok {
+						return l[0], l[1], tc.removed
+					}
+					return "manual", "", tc.removed
+				})
 			if from != tc.from || id != tc.id || link != tc.link {
 				t.Fatalf("SwitchedLink = %q, %q, %v; want %q, %q, %v", from, id, link, tc.from, tc.id, tc.link)
 			}

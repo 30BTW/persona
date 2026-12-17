@@ -51,37 +51,44 @@ func (s *Service) todosSessionsChanged(ctx context.Context, d DeviceSessions) {
 // moveSwitchedLinks moves a to-do's link to the session its conversation runs in after a switch to the other engine
 // (taskapp.SwitchedLink, #34362): that session is linked with the source of the one it left, which is released into
 // the to-do's history. The new link is written first, so a failure in between leaves the to-do with its Agent, and
-// the next list releases what is left.
+// the next list releases what is left. Each write asks again with the write lock held: a link or a removal the user
+// made since the list was read stands, and the old link is then kept.
 func (s *Service) moveSwitchedLinks(ctx context.Context, machine string, sessions []proto.Session) {
 	for _, c := range sessions {
 		if len(c.EngineHistory()) == 0 {
 			continue
 		}
-		row := func(id, sid string) (a TodoAgent) {
-			if t := s.todos.todos[id]; t != nil {
-				if i := slices.IndexFunc(t.Agents, func(a TodoAgent) bool { return a.MachineID == machine && a.SessionID == sid }); i >= 0 {
-					a = t.Agents[i]
+		decide := func() (from, id string, link bool, old TodoAgent) {
+			row := func(id, sid string) (a TodoAgent) {
+				if t := s.todos.todos[id]; t != nil {
+					if i := slices.IndexFunc(t.Agents, func(a TodoAgent) bool { return a.MachineID == machine && a.SessionID == sid }); i >= 0 {
+						a = t.Agents[i]
+					}
 				}
+				return a
 			}
-			return a
+			s.todos.mu.RLock()
+			defer s.todos.mu.RUnlock()
+			from, id, link = taskapp.SwitchedLink(c, sessions, func(sid string) string { return s.todos.activeBySession[[2]string{machine, sid}] },
+				func(id, sid string) (string, string, bool) {
+					a := row(id, sid)
+					return a.Source, a.Via, a.DismissedAt != nil
+				})
+			return from, id, link, row(id, from)
 		}
-		s.todos.mu.RLock()
-		from, id, link := taskapp.SwitchedLink(c, sessions, func(sid string) string { return s.todos.activeBySession[[2]string{machine, sid}] },
-			func(id, from string) (bool, bool) {
-				a := row(id, c.SessionID)
-				return a.DismissedAt != nil, a.Source == sourceSpawned && a.Via == machine+"/"+from
-			})
-		old := row(id, from)
-		s.todos.mu.RUnlock()
+		from, id, link, old := decide()
 		if from == "" {
 			continue
 		}
+		still := func(link bool) func() bool {
+			return func() bool { f, i, l, _ := decide(); return f == from && i == id && l == link }
+		}
 		var err error
 		if link {
-			err = s.linkTodoAgentWithSource(ctx, id, machine, c.SessionID, taskapp.AgentTitle(c.Title), c.Cwd, c.Agent, "", old.Source, old.Via)
+			err = s.linkTodoAgentMembership(ctx, id, machine, c.SessionID, taskapp.AgentTitle(c.Title), c.Cwd, c.Agent, "", old.Source, old.Via, todoAgentLinkMode{still: still(true)})
 		}
 		if err == nil {
-			err = s.releaseStoppedAgents(ctx, id, []TodoAgent{old})
+			err = s.releaseStoppedAgents(ctx, id, []TodoAgent{old}, still(false))
 		}
 		s.logf("todos: %s follows its conversation from %s to %s on %s after an engine switch (relinked=%v, err=%v)", id, from, c.SessionID, machine, link, err)
 	}

@@ -2516,7 +2516,10 @@ func (s *Service) linkTodoAgentWithSourceAllowingDone(ctx context.Context, todoI
 type todoAgentLinkMode struct {
 	allowDone bool
 	recovered *proto.Session // A recovered Agent must still be unlinked when the link commits.
+	still     func() bool    // A decision made before the write lock must still hold under it (errTodoLinksChanged).
 }
+
+var errTodoLinksChanged = errors.New("the to-do's Agents changed since this was decided")
 
 func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid, title, cwd, agent, startError, source, via string, mode todoAgentLinkMode, runs ...*db.TodoRun) error {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
@@ -2529,7 +2532,10 @@ func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid,
 	} else {
 		s.todos.writing.Lock()
 	}
-	err := s.writeTodoAgentMembership(ctx, todoID, mid, sid, title, cwd, agent, startError, source, via, mode, runs...)
+	err := errTodoLinksChanged
+	if mode.still == nil || mode.still() {
+		err = s.writeTodoAgentMembership(ctx, todoID, mid, sid, title, cwd, agent, startError, source, via, mode, runs...)
+	}
 	s.todos.writing.Unlock()
 	if err != nil {
 		return err

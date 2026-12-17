@@ -15,19 +15,20 @@ import (
 // its machine stops listing them. The to-do was linked to the session that was left, so the link has to move:
 // otherwise the to-do goes on following a session that no longer runs anything.
 //
-// todoOf is the open to-do a session of that machine works for ("" for none). held says how c stands on a to-do
-// already: removed, when the user took it off by hand, and child, when it is linked there as a child Agent of
-// session from (the pane mark a node hands on in a switch reads as one).
+// todoOf is the open to-do a session of that machine works for ("" for none). row says how a session stands on a
+// to-do: the source and via of its link, and removed when the user took it off by hand.
 //
 // from is the session whose link moves ("" when nothing moves) and todo its to-do. link says whether c is to be
-// linked with from's source: false when c is on that to-do in its own right already (linked by hand), where only
-// from's link is left to release.
+// linked with from's source and via: false when c is on that to-do in its own right already (linked by hand, or
+// carrying from's source and via), where only from's link is left to release. A link an automatic rule gave c first
+// (its workspace, its chat, the pane mark a node hands on in a switch) is not its own right: released without its
+// source handed on, a leader's or a worker's session would leave the to-do with nobody in that role.
 //
 // Nothing moves from a session the machine lists itself: one the user resumed as a conversation of its own, or the
 // session being switched away from while the switch is under way or after it failed. Nothing moves to a session
 // that works for another to-do, or that the user removed from this one.
 func SwitchedLink(c proto.Session, list []proto.Session, todoOf func(session string) string,
-	held func(todo, from string) (removed, child bool)) (from, todo string, link bool) {
+	row func(todo, session string) (source, via string, removed bool)) (from, todo string, link bool) {
 	legs := c.EngineHistory()
 	if len(legs) == 0 || c.SessionID == "" || c.Status == proto.StatusOffline {
 		return "", "", false
@@ -42,9 +43,10 @@ func SwitchedLink(c proto.Session, list []proto.Session, todoOf func(session str
 		if id == "" || own != "" && own != id {
 			continue
 		}
-		removed, child := held(id, leg.SessionID)
+		source, via, removed := row(id, c.SessionID)
 		if own == id {
-			return leg.SessionID, id, child
+			was, wasVia, _ := row(id, leg.SessionID)
+			return leg.SessionID, id, source != "manual" && (source != was || via != wasVia)
 		}
 		if !removed {
 			return leg.SessionID, id, true
@@ -86,4 +88,25 @@ func AgentTitle(title string) string {
 		return strings.TrimSpace(string(r[2:]))
 	}
 	return string(r)
+}
+
+// RuntimeSessionBusy reports whether a session has active or queued work that must be interrupted before
+// releasing its to-do link.
+func RuntimeSessionBusy(c proto.Session) bool {
+	return c.Status == proto.StatusWorking ||
+		c.Status == proto.StatusBlocked ||
+		c.Starting ||
+		c.State == proto.StateWorking ||
+		c.State == proto.StateNeedsYou ||
+		c.BackgroundWorking ||
+		c.BlockingBackgroundCount() > 0 ||
+		len(c.Queued) > 0
+}
+
+// UncontrollableIdleSession: after a pane is lost, an idle read-only session has nothing to stop (#19712).
+func UncontrollableIdleSession(c proto.Session) bool {
+	caps := c.Capabilities
+	return !c.Assistant && c.PaneID == "" && caps != nil &&
+		!caps.Send && !caps.Interrupt && !caps.Terminal && !caps.Attach &&
+		(caps.Close == nil || !*caps.Close) && !RuntimeSessionBusy(c)
 }
