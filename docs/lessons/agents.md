@@ -331,6 +331,12 @@ dialogs available. Never send terminal keys to clear a supposed duplicate.
 
 Fall back to steering after an explicit queue rejection. A lost or incomplete receipt may follow a persisted submission, so steering then can deliver a duplicate.
 
+## Reorder updates when testing withdrawn messages (#34483)
+
+A queue withdrawal and an expectation can reach storage in either order. Read the result on reconnect.
+Cover a confirmed line after an unmatched withdrawal, a stale notice after a matched withdrawal and a
+withdrawal from a previous attempt. Check that a second send claim still returns the original delivery state.
+
 ## Native queue acceptance is not transcript delivery (#21040)
 
 A successful send can carry `queued: true`; move that input into the existing queue presentation rather than a sent

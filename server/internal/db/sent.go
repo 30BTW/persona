@@ -76,9 +76,24 @@ func (d *DB) RecordEcho(ctx context.Context, id, machine string, echo json.RawMe
 			return err
 		}
 	}
+	// Async notices can finish in a different order (#34483). For the same
+	// attempt a withdrawal wins over an earlier notice, unless a queued input
+	// has since landed on a real line. An older notice cannot replace a
+	// newer retry. Legacy notices without timestamps use the same-line rule.
 	_, err := d.pool.Exec(ctx, `UPDATE sent_messages SET echo = $3
 		WHERE client_msg_id = $1 AND machine_id = $2
-		AND (echo IS NULL OR echo->>'line' IS NULL OR echo->>'line' = '' OR coalesce($3::jsonb->>'line', '') <> '')`, id, machine, echo)
+		AND (coalesce(echo->>'line', '') = '' OR coalesce($3::jsonb->>'line', '') <> '')
+		AND (
+			SELECT CASE
+				WHEN stored_at > incoming_at THEN false
+				WHEN stored_at < incoming_at THEN true
+				ELSE echo->>'withdrawn' IS NULL OR $3::jsonb->>'withdrawn' IS NOT NULL
+					OR (coalesce(echo->>'line', '') = '' AND coalesce($3::jsonb->>'line', '') <> '')
+			END
+			FROM (SELECT
+				CASE WHEN pg_input_is_valid(echo->>'sent_at','timestamptz') THEN (echo->>'sent_at')::timestamptz END AS stored_at,
+				CASE WHEN pg_input_is_valid($3::jsonb->>'sent_at','timestamptz') THEN ($3::jsonb->>'sent_at')::timestamptz END AS incoming_at
+			) attempts)`, id, machine, echo)
 	return err
 }
 
