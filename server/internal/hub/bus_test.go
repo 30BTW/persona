@@ -305,7 +305,7 @@ func TestBusRejectsTokens(t *testing.T) {
 	}
 	tok := busToken(t, h, "assistant", "")
 	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/machines", nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("a bus token on the apps' API: %v %v", resp, err)
 	}
