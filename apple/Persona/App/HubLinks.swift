@@ -62,6 +62,27 @@ final class HubLink: Identifiable {
         return uiPlacements.currentProjection(in: region)
     }
 
+    /// Region-narrow shell placement views so each SwiftUI host observes only the region it draws (P5).
+    var headerShellPlacements: AppleShellPlacements {
+        AppleShellPlacements(scope: Self.placementScope, header: uiPlacementProjection)
+    }
+
+    var messageShellPlacements: AppleShellPlacements {
+        AppleShellPlacements(scope: Self.placementScope, messages: uiPlacementProjection(in: MessageFooterPlacement.region.id))
+    }
+
+    var composerShellPlacements: AppleShellPlacements {
+        AppleShellPlacements(scope: Self.placementScope, composer: uiPlacementProjection(in: ComposerActionPlacement.region.id))
+    }
+
+    var sidebarShellPlacements: AppleShellPlacements {
+        AppleShellPlacements(scope: Self.placementScope, sidebar: uiPlacementProjection(in: SidebarConversationPlacement.region.id))
+    }
+
+    var phoneTabShellPlacements: AppleShellPlacements {
+        AppleShellPlacements(scope: Self.placementScope, phoneTabs: uiPlacementProjection(in: PhoneTabPlacement.region.id))
+    }
+
     var messageProcessProjection: UIPlacementProjection? {
         placementsCredential == config.token ? uiPlacements.projection(in: MessageProcessBlock.regionID) : nil
     }

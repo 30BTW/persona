@@ -589,12 +589,24 @@
       "surface": "conversation-tools",
       "adapter": "swiftui",
       "binding": {
+        "apple/Persona/DesignSystem/ShellComposerBar.swift": {
+          "builders": ["moreTools"],
+          "bindings": ["plus", "plusMenu"]
+        },
         "apple/Persona/Views/Chat/ChatView.swift": {
           "builders": ["moduleMenuItems", "extensionPrompts", "quickCommands"],
           "bindings": ["voiceMenuItem", "mentionMenuItem", "composerNotes"]
         },
         "apple/Persona/Views/Chat/ComposerParts.swift": {"containers": ["ComposerRow"]},
         "apple/Persona/Views/Chat/SessionReviewMenu.swift": {"containers": ["SessionReviewMenu"]}
+      }
+    },
+    {
+      "client": "macos",
+      "surface": "conversation-header",
+      "adapter": "appkit",
+      "binding": {
+        "apple/Mac/Sources/PersonaMac/MainWindow.swift": {"containers": ["openTerminalMenu"]}
       }
     },
     {
