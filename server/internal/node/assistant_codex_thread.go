@@ -280,24 +280,9 @@ func (c *codexConn) openAssistantThread(ctx context.Context, method string, para
 	if method != "thread/resume" || c.p.agent != "codex" {
 		return err
 	}
-	busy := codexWriterConflict(err)
-	if busy == nil {
-		return err
-	}
-	retry, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	for _, delay := range [...]time.Duration{100 * time.Millisecond, 200 * time.Millisecond} {
-		select {
-		case <-retry.Done():
-			return busy
-		case <-time.After(delay):
-		}
-		err = c.call(retry, method, params, out)
-		if busy = codexWriterConflict(err); busy == nil {
-			return err
-		}
-	}
-	return busy
+	return nodekit.RetryCodexResume(ctx, err, codexWriterConflict, func(retry context.Context) error {
+		return c.call(retry, method, params, out)
+	})
 }
 
 // codexPermissionMode returns only a mode selected for this conversation, including a manager default.

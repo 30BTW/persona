@@ -1790,6 +1790,18 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		defer codexspare.LockFor(codexSparePort{n}, lockedID, id)()
 	}
+	if !resume && !hasInput && execution.Strict && origin == "task" && p.agent == "codex" && p.cx != nil {
+		p.cx.mu.Lock()
+		raw, model := p.cx.threadID, p.cx.speedModel
+		p.cx.mu.Unlock()
+		if err := nodekit.PrepareScheduledCodex(ctx, raw, model, p.cx.call, codexMethodMissing, func() bool {
+			_, ok := n.codexAssistantResumeSource(id, nil)
+			return ok
+		}); err != nil {
+			n.stopAssistantProcess(id)
+			return "", assistantStartupRefusal(err)
+		}
+	}
 	if title, preparing := ctx.Value(segmentTitleKey{}).(string); preparing && p.cx != nil {
 		// Codex writes the empty rollout when named. The receipt must remain resumable after idle release.
 		p.cx.mu.Lock()
