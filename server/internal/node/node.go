@@ -35,7 +35,6 @@ import (
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/actionbatchgate"
-	"github.com/nwverse/persona/server/internal/node/agyswarm"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
@@ -272,7 +271,6 @@ type Node struct {
 	agyCleared      map[string]map[string]bool   // pane -> previous conversations excluded after session.clear
 	hostAgyRaw      map[string]map[string]string // host kind -> pane -> pre-enrichment host-reported agy conversation
 	agyRoots        agyRootsState                // agy data directories besides the default (agyroots.go)
-	agySwarms       agyswarm.Working             // the Swarm workers at work (agyswarm.go)
 	agyTitles       map[string]*agyTitleBook     // metadata path -> agy's own conversation titles, as last read (agytitle.go)
 	// pumping: the shared watch pump runs (session_watch.go watchPump); it stops when watches is empty.
 	pumping bool
