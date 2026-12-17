@@ -2015,14 +2015,14 @@ func (d *Devices) usageWindowRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/usage/windows", func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		hidden := d.usageGW.config().HiddenProviders
-		writeJSON(w, usageWindowsAnswer(hideUsageProviders(d.usageWin.read(r.Context(), d.usageSources(), now), hidden), hidden, now))
+		writeJSON(w, d.usageAnswer(hideUsageProviders(d.usageWin.read(r.Context(), d.usageSources(), now), hidden), hidden, now))
 	})
 	api.HandleFunc(devicewire.UsageDetailsRoute, func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		hidden := d.usageGW.config().HiddenProviders
 		w.Header().Set("Cache-Control", "private, no-store")
 		shown := hideUsageProviders(d.usageWin.read(r.Context(), d.usageSources(), now), hidden)
-		writeJSON(w, usageWindowsAnswer(usageAccountDetails(shown), hidden, now))
+		writeJSON(w, d.usageAnswer(usageAccountDetails(shown), hidden, now))
 	})
 	api.HandleFunc(devicewire.UsageRefreshRoute, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -2034,8 +2034,8 @@ func (d *Devices) usageWindowRoutes(api *http.ServeMux) {
 		now := time.Now()
 		hidden := d.usageGW.config().HiddenProviders
 		shown := hideUsageProviders(accounts, hidden)
-		out := usageWindowsAnswer(shown, hidden, now)
-		out["details"] = usageWindowsAnswer(usageAccountDetails(shown), hidden, now)["accounts"]
+		out := d.usageAnswer(shown, hidden, now)
+		out["details"] = d.usageAnswer(usageAccountDetails(shown), hidden, now)["accounts"]
 		writeJSON(w, out)
 	})
 }

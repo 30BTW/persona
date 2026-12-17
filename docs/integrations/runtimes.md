@@ -970,6 +970,30 @@ The scheduler ranks eligible accounts by headroom for the selected model family,
 configured priority. Duplicate bindings are excluded from the automatic candidate pool. Changing the account for
 an existing Assistant conversation creates a new segment with a summary handoff.
 
+An API purpose that runs on an Antigravity account through `model.run` follows the same modes
+(`server/internal/assistant/models/agy_run_rotation.go`). In either cross-account mode, a run that finds its account's
+quota used up is sent again to the best-ranked other account on the same computer, at most once per account. The
+used-up account cools down until the reset its CLI named, or for 30 minutes when it named none, and at most 7 days.
+While it cools, runs that name it start on the next account, and conversations' automatic fallbacks skip it. A
+successful run on it ends the cooldown early. Explicit isolation never moves a run, and a run that fails for any
+other reason, such as a sign-out, is not retried elsewhere. The cooldowns live in the manager's memory, so a restart
+forgets them until the next limit. Each account keeps its own warm `agy acp` worker, keyed by the profile and its
+sign-in, so moving a run never touches another account's worker or a token refresh in progress there.
+
+An account already signed in to agy's file storage can become a profile without a browser:
+`personad node agy-profile import <id> --token-file <path> [--replace]` copies a token in the format agy writes to
+`~/.gemini/antigravity-cli/antigravity-oauth-token`, including a copy another tool kept, into the profile's private
+sign-in. The source must be an absolute path to a regular file you own with mode 0600. A symlink, a file others can
+read, one larger than 1 MiB, or one that is not an agy token is refused. The command reads the source once and never
+changes it. It writes a 0600 staging file and renames it into place under the profile's sign-in lock, which `login`
+also takes, so a concurrent import or login is refused rather than interleaved. A profile that already has a sign-in
+is overwritten only with `--replace`. A profile on agy's newer unified sign-in is never overwritten; use `login`
+instead. From then on, the profile's agy refreshes its own copy. A tool that keeps swapping
+`~/.gemini/antigravity-cli/antigravity-oauth-token` among accounts changes only agy's own sign-in (`agy`), never a
+profile's. Signing an account out with `agy logout` in either place can revoke the refresh token both copies share.
+On macOS, agy's own sign-in normally lives in the keychain, which Persona never reads or writes. Profiles always use
+file storage, so add such an account with `login`.
+
 Removal first disables the profile and tries to stop its active workers currently connected to the node.
 If the node cannot confirm they stopped, the profile stays disabled and keeps its local credential files so you can retry.
 Removing a profile in the Hub clears its local sign-in and private conversation index. On the node,
