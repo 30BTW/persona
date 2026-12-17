@@ -8212,9 +8212,10 @@ When the list changes, WebSocket pushes `{"type":"inbox"}` (no content; the App 
 ## Meetings: joining and booking ahead
 
 The assistant joins online meetings for the owner at any meeting provider the hub has (#33037): now, from the owner's
-calendar or a pasted link or number, or booked ahead, one meeting or every occurrence of a repeating one. It joins only
-a meeting the owner asked for or booked: never one because the owner is in it. The apps offer it while hello's
-features carry `meetings_join` (above): while some provider can join, or cannot tell yet.
+calendar or a pasted link or number, or booked ahead, one meeting or every occurrence of a repeating one. It joins a
+meeting only when the owner picked or booked it, or one of the owner's auto-join rules matched it ("Auto-join rules"
+below, #34154; every rule is off until the owner turns it on): never one because the owner is in it. The apps offer it
+while hello's features carry `meetings_join` (above): while some provider can join, or cannot tell yet.
 
 **Layers.** The manager answers the routes (`server/internal/extmgr/meetings_api.go`). The provider-neutral meetings
 layer (`server/internal/meetings`) keeps the bookings and hands them over. Providers sit behind the core's seam,
@@ -8246,11 +8247,15 @@ HarmonyOS reader adds its language to the schema's `x-out` (dropping it from `x-
 | POST | `/api/v1/meetings/bookings` | `MeetingBookingRequest {provider?, event_id?, repeat?, input?, start?, passcode?}` → 200 `MeetingBooking` |
 | DELETE | `/api/v1/meetings/bookings/{id}?repeat=once\|series` | 200 `MeetingBookings`: what is left |
 | POST | `/api/v1/meetings/bookings/{id}/skip` | `MeetingBookingSkip {event_id?}` → 200 `MeetingBooking` |
+| GET | `/api/v1/meetings/rules` | 200 `MeetingRuleSets {sets}`: the auto-join rules of each provider that can join now |
+| PUT | `/api/v1/meetings/rules` | `MeetingRuleSet {provider, rules, exclude_keywords?, include_private?, include_unanswered?}` → 200 `MeetingRuleSet` as kept |
 
 **Refusals.** `MeetingsError {error, code}`:
 - `forbidden` (403): not one of the owner's own signed-in devices.
 - `meetings_off` (409): no provider can join meetings here now.
-- `invalid_request` (400), and `not_found` (404): no such join, booking or calendar event.
+- `invalid_request` (400): also a rule set that is not valid (a kind listed twice or unknown, a title rule on without a
+  keyword, more than 20 keywords in a list or one longer than 40 characters); and `not_found` (404): no such join,
+  booking or calendar event.
 - `calendar_failed` (502), `calendar_grant_unavailable` (503).
 - `unavailable` (503): the bookings cannot be read or kept now, or a provider cannot tell yet or its account is
   changing. Nothing was changed; try again.
@@ -8279,8 +8284,9 @@ the picked occurrence's repeating event). Booking what the same account booked a
 meeting by its number and start as booked, even after its hand-over), with the passcode given now. A series booking
 folds in the once bookings of its occurrences; one whose meeting holds the assistant goes on, and the series goes on
 from the occurrence after that one (the same meeting is never an overlap with itself). Each booking has a `source`:
-`owner` from these routes; the assistant's chat tool (`chat`) and the owner's auto-join rules (`rule`) book through the
-same layer (`meetings.Booking`).
+`owner` from these routes; the assistant's chat tool (`chat`) and the owner's auto-join rules (`rule`, with the `rule`
+that booked it) book through the same layer (`meetings.Booking`). Booking a meeting a rule booked makes that booking the
+owner's (`source` `owner`, no `rule`): a rule never drops it, and it beats the rules' in an overlap.
 
 - **The account and the generation.** Everything is for one account of a provider, under one joining generation:
   the booking, the calendar read for it, its hand-over and its notices carry the account and the generation, and the
@@ -8318,7 +8324,9 @@ same layer (`meetings.Booking`).
     re-seals in place;
   - `hold`: the one meeting that holds the assistant, with the generation it was asked under;
   - `stop`: a join to stop, with when its wait gives up by itself;
-  - `notice`: something to tell the owner, with its booking's generation.
+  - `notice`: something to tell the owner, with its booking's generation;
+  - `rules`: the owner's auto-join rules at one provider for one account, and the meetings and series the rules pass
+    ("Auto-join rules" below).
 
   Every change is made on a copy, sealed and written whole, and becomes the state, and the route's answer, only once
   the write succeeded. A seal or a write that fails changes nothing and is refused (`unavailable`). Nothing is decided
@@ -8354,9 +8362,12 @@ same layer (`meetings.Booking`).
   two years ahead, read page after page to one ahead or to the last page) say whether one is further ahead. None
   left, or the series deleted or no longer the owner's (they left it), ends the booking and tells the owner. Skipped
   occurrences ahead are never forgotten; past 200, a skip is refused.
-- **One meeting at a time.** The assistant is in one meeting at a time, at any provider: one hold. Its order is the
-  meeting's start, then the order bookings were made (kept, so a restart keeps it; a booking of the first format, which
-  has none, takes its place by when it was made):
+- **One meeting at a time.** The assistant is in one meeting at a time, at any provider: one hold. A meeting the owner
+  (or the chat, or a join now) asked for is joined over an overlapping one a rule booked, whichever starts first: the
+  rule's is skipped when its turn comes (told once), and a rule's wait that has not started gives way to it (the wait
+  is stopped first and must have let go). A rule's meeting the assistant is in already is never left. Otherwise, and
+  between two rule bookings, the order is the meeting's start, then the order bookings were made (kept, so a restart
+  keeps it; a booking of the first format, which has none, takes its place by when it was made):
   - Of overlapping booked meetings, the first in that order is joined. A later one whose turn comes while the first
     holds the assistant is skipped.
   - An earlier one booked later takes over a wait that has not started: the wait is stopped first, and must have let
@@ -8374,13 +8385,16 @@ same layer (`meetings.Booking`).
 - **Cancel and skip.** Cancelling names what the client showed the booking covers (`repeat`): a booking that is not
   that is refused (`booking_changed`), never cancelled wider than asked. Cancelling or skipping keeps the wait to stop
   before stopping it, so a restart stops it too. A meeting the assistant is in goes on until its recording is stopped.
+  A rule's booking is one meeting: `skip` ends it (the answer is the booking without `next`), as does a cancel with
+  `repeat=once`. Whatever the owner cancels or skips, no rule books again: that meeting, or every meeting of a series
+  whose booking they cancelled.
 - **Pace.** A provider that fails is asked again after a minute, then later and later, up to 15 minutes. A calendar the
   owner has not allowed is asked again after 15 minutes. One sweep makes at most 8 calendar, event and series reads,
   and holds no lock while it asks a provider, so a cancel never waits for a slow read. The loop looks at the clock at
   least every minute, and asks a provider nothing unless something is due.
 - **Privacy.** A private event's title may name its recording, never a notice: the owner is told of it by the
-  meeting's number, as for a typed one. The logs name a booking by its id and never carry a title, a meeting number, a
-  link or a passcode.
+  meeting's number, as for a typed one. The logs name a booking by its id and never carry a title, a rule's keyword, a
+  meeting number, a link or a passcode.
 - **Keys during a rollback.** A build older than this layer does not know `meetings.bookings`, so its key rotation
   leaves the passcodes there sealed with the old key. Do not rotate the manager's key while such a build may still run
   against the same database, or keep the old key until the newer build has run again and re-sealed them. A passcode
@@ -8388,7 +8402,61 @@ same layer (`meetings.Booking`).
   not joined without it (the owner is told), and booking it again with its passcode mends it.
 
 **Polling.** No event pushes these states: a client reads `joins/{id}` every 15 seconds while a join is on screen, and
-`upcoming` and `bookings` when the page shows and again when it comes back to the foreground.
+`upcoming`, `bookings` and `rules` when the page shows and again when it comes back to the foreground.
+
+### Auto-join rules
+
+The owner's own rules make the assistant join meetings they did not pick one by one (#34154). Every rule is off until
+the owner turns it on; with none on, the assistant joins only the meetings the owner picked or booked. The rules are
+kept per provider, for the account the provider joins meetings for (`server/internal/meetings/rules.go`), and read and
+set with `GET` and `PUT /api/v1/meetings/rules` (`MeetingRuleSet`, `schema/wire/meetings.schema.json`). The web sets
+them under the Feishu bot's **Join online meetings** ([web.md](../web/web.md) "Auto-join rules").
+
+- **The rules.** One of each kind: `organizer`, the meetings the owner organizes; `title`, the meetings whose title
+  contains one of its keywords (any case; on only with at least one); `accepted`, every meeting the owner accepted. A
+  meeting counts only with an online meeting the provider can join (Feishu: a Feishu video meeting with a number).
+- **Exclusions**, for every rule: a title containing one of `exclude_keywords`; a private event unless
+  `include_private`; a meeting the owner has not answered unless `include_unanswered` (the organizer's own meeting and
+  a tentative answer count as answered; the `accepted` rule never joins a meeting not answered). A meeting the owner
+  declined is never joined by a rule. Both switches are off by default.
+- **Ahead of time.** While a rule is on, the hub reads the calendar every 15 minutes, and at once when the rules change,
+  and books each meeting a rule matches that has not started and starts in the next 7 days: a `once` booking with
+  `source` `rule` and the `rule` that matched (the first of organizer, title, accepted). They show in the booking list
+  and the calendar's `booking_id` like any booking, and are handed over 5 minutes before they start the same way. At
+  most 50 rule bookings are kept per account, the earliest at the time each is made; they never take the room of the
+  owner's 100.
+- **Judged again.** A rule's meeting is matched again on the calendar as it is right before its hand-over (read again
+  by its id unless the calendar was read in the last 2 minutes) and each time its wait is checked (with each calendar
+  read, at least every 15 minutes), also when it was moved or renumbered meanwhile: one made private, given an excluded
+  word, no longer matching, or whose answer the owner changed is dropped quietly, and its wait stopped (a meeting the
+  assistant is in goes on). What such a read says replaces the meeting in the calendar view the rules decide on, so a
+  dropped meeting is not booked again from what was read before; the next calendar read decides again. A change made
+  after the last of these reads is seen at the next one: until then the wait goes on, and a meeting that begins
+  meanwhile is joined.
+- **Never twice.** A rule does not book a meeting that a booking covers already (the owner's or the chat's: that
+  meeting, its series whether that occurrence is joined, skipped or handed over, or the same number at that time) or
+  that the assistant is at; one the owner skipped or cancelled; one of a series whose booking the owner cancelled; or one
+  the assistant was handed already (a join that failed is not tried again by its rule). A rule booking whose meeting no
+  rule matches any more (the meeting changed, was declined, or the rule's keywords or exclusions changed) or that left
+  the calendar goes, quietly, unless it was handed over.
+- **Changing the rules.** Turning a rule off takes its bookings with it in the same write, and so does any other change
+  (keywords, exclusions) for the meetings no rule joins any more: judged on the calendar view when it is recent, else on
+  the meetings as last read, and the calendar is read at once. A wait one was handed is stopped (a meeting the
+  assistant is in goes on).
+- **Overlaps.** What the owner asked for beats what a rule booked ("One meeting at a time" above): a rule's wait that has
+  not begun, or a rule's hand-over the provider has not answered yet (asked again later), gives way as soon as the owner
+  books an overlapping meeting, before either starts. A rule's meeting the owner books (that meeting, or its whole
+  series) is theirs from then on, its wait included, and never gives way as a rule's. The owner is told once in
+  the provider's chat (Feishu: the bot's chat) when a rule's meeting is skipped for it (`booking_skipped_rule`), and as
+  for any booking when one rule's meeting is skipped for another; a skipped match is passed, never booked again.
+- **Joining off, another owner, unpairing.** Rule bookings carry the provider's joining generation like every booking,
+  so turning joining off (Feishu: Join online meetings), another account or unpairing revokes them at once, and none is
+  joined or told. The rules themselves are the account's: kept while joining is off, so turned on again for the same
+  account they book from the calendar as it is then (a meeting skipped or cancelled stays so); dropped once another
+  account joins meetings at that provider. `GET` answers `meetings_off` while no provider can join.
+- **What is kept.** The `rules` record of `meetings.bookings` (above): the rules as set (a kind this build does not know
+  is kept as it was), the exclusions, and the meetings (by event, for two days past their start, at most 200) and
+  series (at most 100) the rules pass. A restart reads them back; nothing is booked twice.
 
 ## Lark bot
 
@@ -8397,8 +8465,9 @@ same layer (`meetings.Booking`).
 ### Joining a Feishu meeting the owner picks
 
 Besides answering an invite from inside a Feishu / Lark meeting, the meeting bot joins one meeting the owner picks in
-Persona (#32149): by its number, typed or pasted, or from their Feishu calendar. It joins that meeting only; it never
-joins a meeting because the owner is in it. The apps offer it while hello's features carry `lark_meeting_join` (above).
+Persona (#32149): by its number, typed or pasted, or from their Feishu calendar. It joins a meeting only when the owner
+picked or booked it, or one of the owner's auto-join rules matched it ("Auto-join rules" above, through the
+provider-neutral layer): it never joins a meeting because the owner is in it. The apps offer it while hello's features carry `lark_meeting_join` (above).
 The extension manager answers the routes (`server/internal/extmgr/bots_meeting_join.go`, the bot's side in
 `server/internal/modules/lark/meetingbot/meeting_join.go`).
 

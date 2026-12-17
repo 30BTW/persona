@@ -628,6 +628,13 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     protectedSurface("core/settings.directory"),
     surface("core/settings.extension-detail"),
     { ...surface("core/settings.web-shell"), entries: ["module/execution-pools/models.computers", "module/lark/connectors.lark"] },
+    {
+      ...items("core/settings.meeting-auto-join", "module/lark/meeting-auto-join"),
+      migratedHosts: [
+        "web/src/views/settings/integrations/FeishuBotSection.tsx",
+        "web/src/views/settings/integrations/MeetingRules.tsx",
+      ],
+    },
   ],
   "settings.navigation-and-layout-editors": [
     protectedSurface("core/settings.navigation-editor"),

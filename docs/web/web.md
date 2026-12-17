@@ -4413,14 +4413,52 @@ the work; the page says so, and the first meeting on a computer asks once, `pers
   always **Choose another meeting** and **Record with this device instead** (the microphone, named after the meeting,
   started at once unless the consent or the hub's speech setup comes first). A refused request says the hub's words (its
   `error`) and offers no second try; one that got no answer at all does. While the bot records, the row above says
-  **Persona is taking notes in Feishu**, and Start Meeting's question names the bot, not a device. The bot never joins a
-  meeting by itself (the Lark bot's **Join online meetings** setting says so). Mock: `MOCK_LARK_MEETING_JOIN=1`
+  **Persona is taking notes in Feishu**, and Start Meeting's question names the bot, not a device. The bot joins a meeting
+  by itself only when one of the owner's auto-join rules matched it ("Auto-join rules" below; the Lark bot's **Join
+  online meetings** setting says so). Mock: `MOCK_LARK_MEETING_JOIN=1`
   (`scripts/mock/lark_meeting_join_mock.py`, which answers as the hub does, in its words; `GET
   /mock/lark-meeting-join?calendar=&join=&reason=` sets the states, `calendar=grant_pending` among them); light and dark
   shots of each state: `node web/e2e/lark-meeting-join.mjs <web origin> <mock hub origin> <out directory>
   [en|zh-Hans|ja]` (its header has the commands that start both).
 - Not yet: continuing the same meeting after a closed tab, Persona attending a web meeting (its role, asking the room),
   and a meeting recorded elsewhere shown on every page.
+
+### Auto-join rules
+
+The owner's rules for which Feishu meetings Persona joins without being picked (#34154; the hub's side in
+[protocol.md](../protocol/protocol.md) "Auto-join rules"). They live in Settings › the Feishu bot › Advanced tuning,
+right under **Join online meetings**, which they depend on (`views/settings/integrations/MeetingRules.tsx`,
+`meeting-rules.ts`), on the owner's own hub with the bot paired.
+
+Their settings are an optional placement, `module/lark/meeting-auto-join` in region `core/settings.meeting-auto-join`
+(`meeting-auto-join-placements.ts`, the hub's catalog in `uiplacementshttp/recommendation_secondary.go`), hidden by
+default in every scope: nothing of them shows, and the page asks the hub nothing about them, until the owner turns on
+**Auto-join rules for the Feishu bot** in Settings › Labs (`views/settings/labs-meeting-auto-join.ts`, which writes that
+placement for this screen size; a hub whose catalog lacks the entry shows the switch off with the reason). Every
+control below is bound to the placement. Hiding it hides the settings only: rules already on keep booking.
+
+- **Join online meetings off** (with the placement on): one inactive row, **Join meetings automatically**, saying to
+  turn it on first; the page asks the hub nothing. Join online meetings' own description names the rules only while
+  their placement shows (`feature_meetings_detail_with_rules`); otherwise it reads as before.
+- **On**: the rules read from `GET /api/v1/meetings/rules` (the Feishu set). **Meetings I organize**, **Meetings with
+  these words in the title** and **Every meeting I accept**, each a switch, every one off until the owner turns it on.
+  The title rule turned on without a word opens its word field first and sends nothing until a word is saved; its
+  words, and the excluded title words, are one field each (commas of any script separate them; at most 20 words of 40
+  characters, checked before sending), saved with **Save** or Enter. **Never join automatically**: titles containing
+  those words, **Skip private events** and **Skip meetings I haven't answered** (both on by default), and a line that
+  a declined meeting is never joined.
+- **Saving**: each change shows at once and sends the whole set (`PUT /api/v1/meetings/rules`); a refusal puts back what
+  the hub keeps and says why in a toast. The matches are read again right after and 4 seconds later (the hub may read
+  the calendar first), and when the page comes back to the foreground.
+- **Coming up** (while a rule is on): the meetings the rules booked (`GET /api/v1/meetings/bookings`, source `rule`), next
+  first, each with when and why (the rule) and **Skip** (`POST …/bookings/{id}/skip`): it leaves the list at once, comes
+  back with a toast when the hub refuses, and no rule books that meeting again. Five show, then **Show all**. With none:
+  that none matches yet and that the calendar is checked every 15 minutes; when the hub cannot read the Feishu calendar
+  (`GET /api/v1/meetings/upcoming?days=1`, asked once a rule is on, also right after the first one is turned on here),
+  that it needs allowing from the Meetings page's Feishu meeting option, or that this server cannot read it at all.
+  Skip waits while a change is being saved.
+- A hub without the rules route, or one that answers `meetings_off` or `forbidden`, shows nothing; any other failed read
+  says so with **Try again**, never an empty list.
 
 ## On phones (#1996)
 

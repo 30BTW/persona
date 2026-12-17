@@ -2648,6 +2648,38 @@ items:
         - harmony/entry/src/main/ets/core/MeetingsBooking.ts
         - harmony/entry/src/main/ets/models/MeetingsBookingModel.ets
         - harmony/entry/src/main/ets/components/MeetingsBookingSection.ets
+  - id: meetings-auto-join-rules
+    title: Owner rules that make the assistant join meetings automatically
+    priority: P2
+    kind: feature
+    client_changes:
+      - Under the Feishu bot's Join online meetings, show the owner's auto-join rules from GET /api/v1/meetings/rules (organizer, title words, accepted; every rule off until turned on) with the exclusions (title words, skip private, skip not answered) and send the whole set with PUT /api/v1/meetings/rules; inactive with the reason while joining is off.
+      - List the meetings the rules booked (source rule) with when and why, each with Skip; say when none matches yet or the calendar cannot be read.
+    impact: The owner stops picking the meetings they always want the assistant in (the ones they organize, a recurring review), and still skips any one of them.
+    rollout: Additive routes and wire fields on the meetings layer; every rule is off by default, so nothing joins unless the owner turns a rule on. Not deployed; the Feishu answer status (self_rsvp_status) is to be confirmed on a live calendar.
+    clients:
+      server:
+        status: experiment
+        note: "Rule sets per provider account in the bookings store, evaluated by the meetings sweep into rule bookings; owner bookings win overlaps; skips and cancels stick (#34154)."
+      web:
+        status: experiment
+        note: "Rules, exclusions and the coming-up list with Skip in the Feishu bot's Advanced tuning, behind the optional placement module/lark/meeting-auto-join (hidden by default, turned on in Settings › Labs); en, zh-Hans and ja strings (#34154)."
+      ios:
+        status: gap
+        note: "Not started."
+      android:
+        status: gap
+        note: "Not started (#34164)."
+      harmony:
+        status: gap
+        note: "Not started (#34165)."
+    exit_bar: Every client sets the rules and skips a match against the generic API.
+    evidence:
+      issues: [34154, 34164, 34165]
+      paths:
+        - schema/wire/meetings.schema.json
+        - server/internal/meetings/rules.go
+        - web/src/views/settings/integrations/MeetingRules.tsx
   - id: lark-meeting-join
     title: Send the Feishu meeting bot into a meeting the owner picks
     priority: P2

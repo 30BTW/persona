@@ -329,5 +329,13 @@
   "leader_timeline_activation": "Applies immediately to direction conversations, including embedded panes.",
   "leader_timeline_rollback": "Turn this off here or in Settings › Interface Layout to restore the previous conversation timeline. Your per-conversation Focused / Full log preference is kept if you turn it back on later.",
   "leader_timeline_loading": "Waiting for the Persona server layout to load.",
-  "leader_timeline_unsupported": "Requires a Persona server that supports the direction view switcher placement."
+  "leader_timeline_unsupported": "Requires a Persona server that supports the direction view switcher placement.",
+  "meeting_auto_join_area": "Meetings",
+  "meeting_auto_join_title": "Auto-join rules for the Feishu bot",
+  "meeting_auto_join_hint": "Off by default. Shows the rules under Join online meetings in the Feishu bot's settings, so Persona can join the meetings you organize, ones with given words in the title, or every meeting you accept, and lists what they booked with Skip.",
+  "meeting_auto_join_scope": "Applies to this screen size. A phone-sized window has its own setting.",
+  "meeting_auto_join_activation": "Applies at once in the Feishu bot's settings. Every rule stays off until you turn it on there.",
+  "meeting_auto_join_rollback": "Turn this off to hide the rules again. Rules you turned on keep working; turn them off first to stop them.",
+  "meeting_auto_join_loading": "Waiting for the Persona server layout to load.",
+  "meeting_auto_join_unsupported": "Requires a Persona server that supports auto-join rules for meetings."
 }
