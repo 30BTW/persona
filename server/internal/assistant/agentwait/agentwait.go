@@ -208,12 +208,9 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 	seen, active, ended, hasEvidence := false, false, false, false
 	var replyItem proto.Item
 	var activityTS time.Time
-	noteAssistant := func(it proto.Item) {
-		if it.ID != "" && !it.TS.IsZero() {
-			hasEvidence = true
-			if it.TS.After(activityTS) {
-				activityTS = it.TS
-			}
+	noteActivity := func(it proto.Item) {
+		if (it.Role == "user" || it.Role == "assistant") && !it.TS.IsZero() && it.TS.After(activityTS) {
+			activityTS = it.TS
 		}
 	}
 	for _, it := range items {
@@ -225,7 +222,10 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 		case it.Role == "user" && it.Kind == proto.KindText:
 			return "", "", "", false
 		case it.Role == "assistant" && it.Kind == proto.KindText && !it.Narration && strings.TrimSpace(it.Text) != "":
-			noteAssistant(it)
+			noteActivity(it)
+			if it.ID != "" && !it.TS.IsZero() {
+				hasEvidence = true
+			}
 			if it.IsError || it.ModelRefusal != nil || it.CodexHeartbeatQuiet ||
 				assistantwire.CutOff(it.Text) || (it.FullSize == 0 && transcript.ReplyPlaceholder(it.Text)) {
 				active = true
@@ -233,17 +233,24 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 			}
 			replyItem, active, ended = it, false, false
 		case it.Kind == proto.KindVisualization, it.Kind == proto.KindRecap, it.Role == "system" && it.Kind == "model_change":
+			noteActivity(it)
 			continue
 		case it.Kind == "turn_duration":
 			ended = true
 		case it.Kind == proto.KindNotice && !it.IsError && it.ModelRefusal == nil &&
 			it.Text != transcript.InterruptedNotice && !strings.HasPrefix(it.Text, transcript.APIErrorPrefix) && !assistantwire.CutOff(it.Text) &&
 			!it.Wake && it.Task == nil && it.Injected == nil:
+			noteActivity(it)
 			continue
 		default:
-			if it.Kind == proto.KindNotice && (it.IsError || it.ModelRefusal != nil || strings.HasPrefix(it.Text, transcript.APIErrorPrefix) || assistantwire.CutOff(it.Text)) {
+			noteActivity(it)
+			if it.Role == "assistant" && it.ID != "" && !it.TS.IsZero() {
+				hasEvidence = true
+			}
+			if it.Kind == proto.KindNotice && (it.IsError || it.ModelRefusal != nil || it.Text == transcript.InterruptedNotice ||
+				strings.HasPrefix(it.Text, transcript.APIErrorPrefix) || assistantwire.CutOff(it.Text)) {
 				// System notices do not advance Meta.LastActivity (observeActivity skips Role=="system"),
-				// so record turn failure evidence without advancing activityTS beyond non-system items.
+				// so record turn failure/stop evidence without advancing activityTS beyond non-system items.
 				hasEvidence = true
 			}
 			active = true

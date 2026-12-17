@@ -420,6 +420,41 @@ func TestObserveRejectsErrorCutoffRefusalPlaceholderAndErrorNotices(t *testing.T
 					freshAt: t0.Add(time.Second),
 					staleAt: t0,
 				},
+				{
+					name:    "immediate InterruptedNotice right after input",
+					items:   []proto.Item{ask, {ID: "stop1", Role: "system", Kind: proto.KindNotice, Text: transcript.InterruptedNotice, TS: t0.Add(2 * time.Second)}},
+					freshAt: t0,
+					staleAt: t0.Add(-time.Second),
+				},
+				{
+					name:    "narration only before stop",
+					items:   []proto.Item{ask, {ID: "nar1", Role: "assistant", Kind: proto.KindText, Narration: true, Text: "Checking...", TS: t0.Add(time.Second)}},
+					freshAt: t0.Add(time.Second),
+					staleAt: t0,
+				},
+				{
+					name:    "tool_use only before stop",
+					items:   []proto.Item{ask, {ID: "tu1", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", TS: t0.Add(time.Second)}},
+					freshAt: t0.Add(time.Second),
+					staleAt: t0,
+				},
+				{
+					name:    "thinking only before stop",
+					items:   []proto.Item{ask, {ID: "th1", Role: "assistant", Kind: proto.KindThinking, Text: "planning", TS: t0.Add(time.Second)}},
+					freshAt: t0.Add(time.Second),
+					staleAt: t0,
+				},
+				{
+					name: "tool_use and tool_result followed by system error notice anchor on tool_result",
+					items: []proto.Item{
+						ask,
+						{ID: "tu1", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", TS: t0.Add(time.Second)},
+						{ID: "tr1", Role: "user", Kind: proto.KindToolResult, ToolUseID: "tu1", Text: "ok", TS: t0.Add(2 * time.Second)},
+						{ID: "n1", Role: "system", Kind: proto.KindNotice, IsError: true, Text: "API Error: 503", TS: t0.Add(3 * time.Second)},
+					},
+					freshAt: t0.Add(2 * time.Second),
+					staleAt: t0.Add(time.Second),
+				},
 			} {
 				state, reply, _, ok := Observe(tc.items, "m1", proto.Session{Status: status, UpdatedAt: tc.freshAt})
 				if !ok || state != "interrupted" || reply != "" {
@@ -428,6 +463,10 @@ func TestObserveRejectsErrorCutoffRefusalPlaceholderAndErrorNotices(t *testing.T
 				// Stale UpdatedAt prior to the turn's non-system activity must not settle early.
 				if _, _, _, staleOK := Observe(tc.items, "m1", proto.Session{Status: status, UpdatedAt: tc.staleAt}); staleOK {
 					t.Fatalf("%s/%s: settled on stale snapshot at %v", status, tc.name, tc.staleAt)
+				}
+				// Pre-reply/error turns must still never confirm completed on StatusDone/StatusIdle.
+				if s, r, _, doneOK := Observe(tc.items, "m1", proto.Session{Status: proto.StatusDone, UpdatedAt: t0.Add(4 * time.Second)}); doneOK {
+					t.Fatalf("done/%s: unexpectedly confirmed state=%q reply=%q", tc.name, s, r)
 				}
 			}
 		}
