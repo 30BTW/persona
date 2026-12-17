@@ -1661,3 +1661,48 @@ func TestStreamFilterGrepAndRGPipelineFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerImageRefsAndCatUnbufferedFalsePositives(t *testing.T) {
+	const digest64 = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	allowedDocker := [][]string{
+		{"docker", "images", "alpine:3.19"},
+		{"docker", "image", "ls", "ghcr.io/org/app:v1.2.3"},
+		{"docker", "images", "localhost:5000/org/app:dev"},
+		{"docker", "images", "registry.example.com:5000/team/svc"},
+		{"docker", "images", "alpine@" + digest64},
+		{"docker", "images", "ghcr.io/org/app:v1.2.3@" + digest64},
+		{"docker", "inspect", "--format", "{{.Id}}", "alpine:3.19"},
+		{"docker", "inspect", "--format", "{{.Created}}", "ghcr.io/org/app:v1.2.3"},
+		{"docker", "inspect", "--format", "{{.Id}}", digest64},
+	}
+	for _, w := range allowedDocker {
+		if !ContainerQuery(w) {
+			t.Errorf("ContainerQuery(%q) = false, want true", w)
+		}
+	}
+	refusedDocker := [][]string{
+		{"docker", "images", "/etc/passwd"},
+		{"docker", "images", "../secret"},
+		{"docker", "images", "alpine:"},
+		{"docker", "images", "alpine:3.19:extra"},
+		{"docker", "images", "alpine@sha256:short"},
+		{"docker", "images", "ghcr.io//app:v1"},
+		{"docker", "images", "org/..:v1"},
+		{"docker", "inspect", "--format", "{{.Id}}", "/etc/passwd"},
+		{"docker", "logs", "alpine:3.19"},
+		{"docker", "stats", "--no-stream", "alpine:3.19"},
+	}
+	for _, w := range refusedDocker {
+		if ContainerQuery(w) {
+			t.Errorf("ContainerQuery(%q) = true, want false", w)
+		}
+	}
+	for _, w := range [][]string{{"cat", "-u"}, {"cat", "-nu"}} {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+	}
+	if StreamFilter([]string{"cat", "-u", "file.txt"}) {
+		t.Error("StreamFilter(cat -u file.txt) = true, want false")
+	}
+}

@@ -615,7 +615,51 @@ func dockerFilter(v string) bool {
 	return ok && BareName(k) && val != ""
 }
 
-var dockerProjection = lazyre.New("^(?:table )?[{][{][.][A-Za-z0-9_.]+[}][}]((?:[\\t :|-]|\\\\t)+[{][{][.][A-Za-z0-9_.]+[}][}])*$")
+var (
+	dockerProjection = lazyre.New("^(?:table )?[{][{][.][A-Za-z0-9_.]+[}][}]((?:[\\t :|-]|\\\\t)+[{][{][.][A-Za-z0-9_.]+[}][}])*$")
+	dockerRegistryRe = lazyre.New("^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?$")
+	dockerRepoSegRe  = lazyre.New("^[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*$")
+	dockerTagRe      = lazyre.New("^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+	dockerDigestRe   = lazyre.New("^(?:sha256:[0-9a-fA-F]{64}|sha384:[0-9a-fA-F]{96}|sha512:[0-9a-fA-F]{128})$")
+)
+
+func validDockerImageRef(s string) bool {
+	if s == "" || len(s) > 256 || strings.Contains(s, "..") {
+		return false
+	}
+	nameTag, digest, hasDigest := strings.Cut(s, "@")
+	if hasDigest && !dockerDigestRe.MatchString(digest) {
+		return false
+	}
+	repo := nameTag
+	lastSlash := strings.LastIndexByte(nameTag, '/')
+	if colon := strings.LastIndexByte(nameTag, ':'); colon > lastSlash {
+		if !dockerTagRe.MatchString(nameTag[colon+1:]) {
+			return false
+		}
+		repo = nameTag[:colon]
+	}
+	if repo == "" || strings.HasPrefix(repo, "/") || strings.HasSuffix(repo, "/") {
+		return false
+	}
+	parts := strings.Split(repo, "/")
+	if len(parts) > 8 {
+		return false
+	}
+	start := 0
+	if len(parts) >= 2 && (strings.ContainsAny(parts[0], ".:") || parts[0] == "localhost") {
+		if !dockerRegistryRe.MatchString(parts[0]) {
+			return false
+		}
+		start = 1
+	}
+	for _, seg := range parts[start:] {
+		if !dockerRepoSegRe.MatchString(seg) {
+			return false
+		}
+	}
+	return true
+}
 
 func validDockerProjection(v string) bool {
 	if v == "json" || v == "table" {
@@ -880,7 +924,7 @@ func ContainerQuery(w []string) bool {
 			}
 		default:
 			if !strings.HasPrefix(w[i], "-") {
-				if !BareName(w[i]) {
+				if !BareName(w[i]) && !((cmd == "images" || cmd == "inspect") && validDockerImageRef(w[i])) {
 					return false
 				}
 				operands++

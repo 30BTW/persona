@@ -54,7 +54,7 @@ func allShortIn(arg, allowed string) bool {
 
 func stdinCat(args []string) bool {
 	for _, a := range args {
-		if allShortIn(a, "nbsvetETA") {
+		if allShortIn(a, "nbsvetETAu") {
 			continue
 		}
 		switch a {
