@@ -590,7 +590,7 @@
   "about_urgent_call_auto_tightenings": "连续两次评价“推消息就够了”后自动收紧的规则记录。用 get 查看，用 remove {\"id\": \"...\"} 或 {\"rule_id\": \"...\"} 撤销。",
   "value_urgent_call_auto_tightenings": "remove：{\"id\": \"<记录 ID>\"} 或 {\"rule_id\": \"<规则 ID>\"}",
   "change_urgent_call_auto_tightenings_undo": "撤销紧急来电自动收紧：{effect}",
-  "change_urgent_call_rule_reenable": "紧急来电规则 {rule}：关 → 开",
+  "change_urgent_call_rule_reenable": "紧急来电规则「{rule}」：关 → 开",
   "urgent_call_state_off": "关",
   "urgent_call_state_on": "开"
 }

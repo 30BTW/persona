@@ -590,7 +590,7 @@
   "about_urgent_call_auto_tightenings": "Records of rules automatically tightened after two consecutive \"a push would have been enough\" ratings. Read with get; undo an entry with remove {\"id\": \"...\"} or {\"rule_id\": \"...\"}.",
   "value_urgent_call_auto_tightenings": "remove: {\"id\": \"<entry id>\"} or {\"rule_id\": \"<rule id>\"}",
   "change_urgent_call_auto_tightenings_undo": "Undo automatic urgent-call tightening — {effect}",
-  "change_urgent_call_rule_reenable": "Urgent-call rule {rule}: off → on",
+  "change_urgent_call_rule_reenable": "Urgent-call rule \"{rule}\": off → on",
   "urgent_call_state_off": "off",
   "urgent_call_state_on": "on"
 }
