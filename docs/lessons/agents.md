@@ -2024,6 +2024,13 @@ and the newest page after evicting the parsed export. The list needs native back
 must show the live prompt and tools even before they appear in the export. A raw checkpoint cannot reconstruct
 hidden retries or renumbered steps. Resume the live projection from its immutable prefix.
 
+## Measure Antigravity worker reads after the list has caught up (#34328)
+
+A turn can finish before its session row is published. The delayed list and the export poll can both read the
+transcript independently of a worker check. In a cache test, wait for the row with the reply and the timer, then
+evict the transcript and start counting reads. Keep the export poll outside that window. Advance the clock by an
+offset when testing expiry so that the polling helper can still reach its own deadline.
+
 ## An Antigravity list without transcript rereads still reread its small files
 
 With transcripts reused, every session list still read agy's `settings.json` once per session, its
