@@ -1,3 +1,7 @@
+import {
+  canAcknowledgeMissingReceiptFields,
+  canReleaseUnconfirmedWriteFields
+} from '../core/PendingWriteSummary';
 import { requestHome } from '../core/RequestSource';
 import {
   buildInterjectBackgroundPayload,
@@ -7447,7 +7451,22 @@ export class ClientModel {
   machineName(id: string): string { return this.inputMachine(id)?.title || id; }
   async reconcileWrites(): Promise<void> {
     const repo = this.repo(), generation = this.generation, scope = this.scope();
-    if (!this.features.includes('client_ops')) return;
+    if (!this.features.includes('client_ops')) {
+      const journal = repo.mutations;
+      if (journal) {
+        for (const record of journal.blocked().slice()) {
+          if (journal.record(record.id) === record && canReleaseUnconfirmedWriteFields(record.state, record.requiresReceipt, record.confirmedPending)) {
+            await journal.finish(record, 'unknown', () => this.owns(generation, scope) && journal.blocked().includes(record));
+          }
+        }
+      }
+      if (this.owns(generation, scope)) {
+        this.unresolvedWrites = repo.mutations?.blocked() || [];
+        await this.restoreOutbox(generation, scope);
+        await this.loadOfflineQueueForCurrentChat(generation, scope, this.target());
+      }
+      return;
+    }
     const records = (repo.mutations?.blocked() || []).slice();
     for (const entry of await new ChatDraftStore(this.local).list(scope)) if (['pending', 'unknown'].includes(entry.state) && !records.some((record: MutationRecord) => record.id === entry.id) && !this.activeMessages.has(entry.id)) { const record = new MutationRecord(); record.id = entry.id; record.state = entry.state; records.push(record); }
     for (const record of records) {
@@ -7464,7 +7483,15 @@ export class ClientModel {
           const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry) => item.id === record.id);
           if (entry) { if (state === 'done') await this.completeLocalDelivery(entry, scope); else await new ChatDraftStore(this.local).settle(scope, entry.id, state); }
         }
-      } catch (_) { /* A missing receipt never proves that a write did not execute. */ }
+      } catch (error) {
+        if (error instanceof HttpFailure && error.status === 404) {
+          const journal = repo.mutations;
+          if (journal && journal.record(record.id) === record && canReleaseUnconfirmedWriteFields(record.state, record.requiresReceipt, record.confirmedPending)) {
+            await journal.finish(record, 'unknown', () => this.owns(generation, scope) && journal.blocked().includes(record));
+          }
+        }
+        /* A missing receipt never proves that a write did not execute. */
+      }
     }
     if (this.owns(generation, scope)) { this.unresolvedWrites = repo.mutations?.blocked() || [];
       await this.restoreOutbox(generation, scope);
@@ -7485,8 +7512,20 @@ export class ClientModel {
         }
       } catch (error) {
         const localOnly = !(repo.mutations?.blocked().some((record: MutationRecord) => record.id === id));
-        if (!(error instanceof HttpFailure && error.status === 404 && localOnly)) { if (this.owns(generation, scope)) this.failure(error as Error); return; }
-        if (!this.owns(generation, scope) || !this.canCheckLocalMessage(id)) return;
+        const blockedRecord = repo.mutations?.record(id);
+        const allowMissingReceipt = error instanceof HttpFailure && error.status === 404 && !localOnly &&
+          !!blockedRecord && canAcknowledgeMissingReceiptFields(blockedRecord.state, blockedRecord.confirmedPending);
+        if (allowMissingReceipt && repo.mutations && blockedRecord) {
+          if (canReleaseUnconfirmedWriteFields(blockedRecord.state, blockedRecord.requiresReceipt, blockedRecord.confirmedPending)) {
+            await repo.mutations.finish(blockedRecord, 'unknown', () => this.owns(generation, scope) && !!repo.mutations?.blocked().includes(blockedRecord));
+          }
+          if (!this.owns(generation, scope)) return;
+        } else if (!(error instanceof HttpFailure && error.status === 404 && localOnly)) {
+          if (this.owns(generation, scope)) this.failure(error as Error);
+          return;
+        } else if (!this.owns(generation, scope) || !this.canCheckLocalMessage(id)) {
+          return;
+        }
       }
     }
     await repo.mutations?.acknowledge(id);
