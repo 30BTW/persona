@@ -1126,7 +1126,7 @@ export function TypeSelect({ types, value, onChange }) {
             self.assertFalse((root / "web/src").exists())
             process = subprocess.Popen(
                 ["node", str(package_dir / "web_ast.mjs"), str(TYPESCRIPT), ""],
-                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
             try:
                 process.stdin.write(json.dumps(request) + "\n")
                 process.stdin.flush()
@@ -1282,7 +1282,7 @@ export function TypeSelect({ types, value, onChange }) {
             self.assertFalse((root / "web/src").exists())
             process = subprocess.Popen(
                 ["node", str(package_dir / "web_ast.mjs"), str(TYPESCRIPT), ""],
-                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
             try:
                 aliases = {}
                 for target in ("SeamBaseHost", "SeamMergedHost"):
