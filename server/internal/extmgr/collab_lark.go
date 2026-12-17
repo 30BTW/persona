@@ -337,17 +337,21 @@ func collabLarkSeats(ctx context.Context, eng *collab.Engine, template collabwir
 	return seats, nil
 }
 
+func collabLarkTrim(text string) string {
+	text = strings.TrimSpace(text)
+	if after, found := strings.CutPrefix(text, "／"); found { // i18n-ignore: the full-width slash
+		return "/" + after
+	}
+	return text
+}
+
 // collabLarkWords is the owner's words after the bot's own leading @, the full-width slash read as "/". ok is false
 // when the message does not @ the bot at all.
 func collabLarkWords(content botcard.Content, mentions []botcard.Mention, botID string) (string, bool) {
 	if botID == "" || !mentionsBot(mentions, botID) {
 		return "", false
 	}
-	text := strings.TrimSpace(content.StripLeadingMentions(mentions, func(m botcard.Mention) bool { return m.ID.OpenID == botID }))
-	if after, found := strings.CutPrefix(text, "／"); found { // i18n-ignore: the full-width slash
-		text = "/" + after
-	}
-	return text, true
+	return collabLarkTrim(content.StripLeadingMentions(mentions, func(m botcard.Mention) bool { return m.ID.OpenID == botID })), true
 }
 
 // collabLarkCommand reads the owner's words as "/roundtable <topic>" (or "/圆桌"), with an optional member list at
@@ -483,9 +487,24 @@ func (h *Manager) botCollabRoundtable(api botport.Client, set FeishuBotSettings,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	st, err := h.collabLarkLoad(ctx)
+	if err != nil {
+		h.logf("collab: reading the Feishu liaison: %v", err)
+		return false
+	}
+	if !st.Enabled {
+		return false
+	}
 	content := botcard.ParseContent(msg.MessageType, msg.Content, msg.Mentions)
 	if content.Forward {
 		return false
+	}
+	// Cheap first, from the text alone: when this chat has no bound table, anything that
+	// cannot open one is not asked about the bot at all.
+	if !h.collabLarkHasChat(msg.ChatID) {
+		if _, _, ok := collabLarkCommand(collabLarkTrim(content.StripLeadingMentions(msg.Mentions, nil))); !ok {
+			return false
+		}
 	}
 	words, ok := collabLarkWords(content, msg.Mentions, h.botOpenID(api))
 	if !ok {
@@ -499,9 +518,13 @@ func (h *Manager) botCollabRoundtable(api botport.Client, set FeishuBotSettings,
 	l := &h.collabLark
 	l.bindMu.Lock()
 	defer l.bindMu.Unlock()
-	st, err := h.collabLarkLoad(ctx)
-	if err != nil || !st.Enabled || !opening && !h.collabLarkHasChat(msg.ChatID) {
-		return opening
+	st, err = h.collabLarkLoad(ctx)
+	if err != nil {
+		h.logf("collab: reading the Feishu liaison: %v", err)
+		return false
+	}
+	if !st.Enabled || !opening && !h.collabLarkHasChat(msg.ChatID) {
+		return false
 	}
 	if slices.Contains(st.Seen, msg.MessageID) {
 		return true

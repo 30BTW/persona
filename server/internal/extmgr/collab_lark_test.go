@@ -930,3 +930,36 @@ func TestCollabLarkBlockedGroupCannotShare(t *testing.T) {
 		t.Fatal("blocked group received a message or started a request")
 	}
 }
+
+func TestCollabLarkSkipsBotInfoForOffAndUnboundOrdinaryMessages(t *testing.T) {
+	lw := newLarkWorld(t, false)
+	lw.h.bots.mu.Lock()
+	lw.h.bots.set.TopicChats = []BotChat{{ChatID: larkRoundChat}}
+	lw.h.bots.info.OpenID = ""
+	lw.h.bots.mu.Unlock()
+	infos := lw.api.count("/open-apis/bot/v3/info")
+
+	// With the liaison off, @bot /roundtable in an opted-in topic group reads no bot id
+	// and goes on as an ordinary topic message without opening a roundtable request.
+	lw.send(t, roundtableEvent("om_off_topic", "ou_me", "@_user_1 /roundtable release", atBot))
+	eventually(t, 5*time.Second, "off-liaison topic message handed", func() bool {
+		return slices.Contains(lw.handed(), "om_off_topic")
+	})
+	if got := lw.api.count("/open-apis/bot/v3/info") - infos; got != 0 {
+		t.Fatalf("%d bot info read(s) while liaison is off", got)
+	}
+	if len(lw.settings(t)["requests"].([]any)) != 0 {
+		t.Fatal("liaison off created a roundtable request")
+	}
+
+	// With the liaison on, an ordinary @bot message in an unbound group also skips bot info.
+	lw.liaison(t, true)
+	lw.send(t, plainEvent("om_ordinary", larkPlainChat, "@_user_1 hello", atBot))
+	lw.send(t, roundtableEvent("om_after_ordinary", "ou_me", "plain topic marker", nil))
+	eventually(t, 5*time.Second, "plain topic marker handed", func() bool {
+		return slices.Contains(lw.handed(), "om_after_ordinary")
+	})
+	if got := lw.api.count("/open-apis/bot/v3/info") - infos; got != 0 {
+		t.Fatalf("%d bot info read(s) for ordinary message in unbound group", got)
+	}
+}
