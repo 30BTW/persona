@@ -21,6 +21,7 @@ func historyResponse(runs []ScheduleRun) map[string]any {
 	final := make([]ScheduleRun, 0, len(runs))
 	for i := range runs {
 		runs[i].Of, runs[i].WatchExtendedUntil = time.Time{}, time.Time{}
+		runs[i].StreakDeferred = false
 		if !runs[i].Phase.Unresolved() && !runs[i].DeliveryUnknown {
 			final = append(final, runs[i])
 		}
@@ -186,6 +187,10 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 	if len(candidates) == 0 {
 		return
 	}
+	// Another input can already be busy or waiting when the original turn ends.
+	// Only current results depend on the live session's state.
+	var id string
+	defer func() { c.reconcileReceiptHistory(ctx, candidates, id, false) }()
 	s, ok := c.ownSession(ctx, machine, sid)
 	if !ok {
 		return
@@ -194,8 +199,7 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 	if !read || !closedRun(s, items) {
 		return
 	}
-	id := runInput(items)
-	defer c.reconcileReceiptHistory(ctx, candidates, id, false)
+	id = runInput(items)
 	for _, r := range candidates {
 		if r.ID != id {
 			continue

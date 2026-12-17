@@ -4,6 +4,9 @@
   The most recent row's error belongs to the newer turn. Use the original injected run ID and an end
   tied to its user item, then check the pending record and writer again under the schedule lock.
   Keep reconnect reads bounded and off the list consumer. Never replay task input to establish an outcome.
+  Check an earlier receipt before rejecting a busy later turn (#34069). The source can live in a persisted
+  envelope. Claude identifies the final message by parent UUID. A suppressed failure alert can still be
+  due, so preserve its eligibility separately from the record of what was sent.
 
 - A passive receipt owns its input, not a whole conversation (#34018). Check for active ownership separately
   when routing approvals, selecting an anchor, mirroring a turn and publishing completion markers. A delayed answer

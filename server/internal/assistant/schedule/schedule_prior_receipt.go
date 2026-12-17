@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -17,13 +18,30 @@ import (
 // Each conversation uses a single TaskStateTurns read under a shared deadline.
 const receiptSessionsPerConnect = 8
 
-// receiptTurn requires the injected run identity and a native end tied to
-// its exact opening user item. A newer input owns the current session row.
+// nativeReceiptEnd binds Codex-style durations to the opening item.
+// Claude's parent UUID names the message that supplied the final answer.
+func nativeReceiptEnd(d *proto.TurnDuration, ask, answer proto.Item) bool {
+	if d == nil || (d.UserItemID != "" && d.UserItemID != ask.ID) {
+		return false
+	}
+	if d.Source == "claude_turn_duration" {
+		uuid, _, _ := strings.Cut(answer.ID, "#")
+		return d.ParentUUID != "" && d.ParentUUID == uuid
+	}
+	return d.UserItemID != "" && d.ParentUUID == ""
+}
+
+// receiptTurn requires the injected run identity and a matching native end.
+// A newer input owns the current session row.
 func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current bool) {
 	start := -1
 	for i := range items {
 		it := &items[i]
-		if it.Role != "user" || it.Source == nil || it.Source.ScheduleRunID != r.ID {
+		if it.Role != "user" || it.Kind != proto.KindText {
+			continue
+		}
+		// ItemSource also recognizes an older node's leading provenance block.
+		if source := prompts.ItemSource(*it); source == nil || source.ScheduleRunID != r.ID {
 			continue
 		}
 		if start >= 0 || it.ID == "" || strings.TrimSpace(it.Text) == "" || it.TS.Before(r.At) || runInput(items[i:i+1]) != r.ID {
@@ -47,7 +65,7 @@ func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current 
 		return nil, false
 	}
 	ask, answer, end := turn[0], turn[len(turn)-2], turn[len(turn)-1]
-	if end.Kind != "turn_duration" || end.TurnDuration == nil || end.TurnDuration.UserItemID != ask.ID || end.TS.Before(ask.TS) || end.ID == "" ||
+	if end.Kind != "turn_duration" || !nativeReceiptEnd(end.TurnDuration, ask, answer) || end.TS.Before(ask.TS) || end.ID == "" ||
 		(!answer.TS.IsZero() && (answer.TS.Before(ask.TS) || answer.TS.After(end.TS))) ||
 		answer.Role != "assistant" || answer.Kind != proto.KindText || answer.Narration || strings.TrimSpace(answer.Text) == "" || transcript.ReplyPlaceholder(answer.Text) {
 		return nil, false

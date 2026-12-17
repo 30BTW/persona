@@ -447,6 +447,9 @@ type ScheduleRun struct {
 	// StreakTold: this run made its task's streak of runs that did not go through long enough to tell the user, who
 	// was told then (schedule_streak.go): the rest of that streak is not told again.
 	StreakTold bool `json:"streak_told,omitempty"`
+	// StreakDeferred is internal schedule state. Recovery crossed the threshold
+	// quietly, so the next eligible failure can still issue the single alert.
+	StreakDeferred bool `json:"streak_deferred,omitempty"`
 	// Ended: the task reached its end time and was turned off. Not a missed run: it does not count toward the
 	// streak of runs that did not go through, and it ends that streak (schedule_streak.go).
 	Ended bool `json:"ended,omitempty"`
@@ -2874,14 +2877,14 @@ func (c *Component) updateRunResult(ctx context.Context, r ScheduleRun, status, 
 	var streakN int
 	var streak bool
 	if !r.transientRetrying {
-		streakTask, streakN, streak = StreakToldLocked(sc, i, wasOK) // a turn that ends in an error is a failed run too (schedule_streak.go)
+		streakTask, streakN, streak = recordStreakLocked(sc, i, wasOK, slices.Contains(suppressPush, true))
 	}
 	streakRun := sc.Runs[i]
 	saveErr := c.saveRunStateLocked(sc)
 	sc.Mu.Unlock()
 	c.host.SnapshotOld()
 	c.BroadcastSchedule()
-	return streak && !slices.Contains(suppressPush, true) && c.PushStreak(streakTask, streakN, streakRun), saveErr
+	return streak && c.PushStreak(streakTask, streakN, streakRun), saveErr
 }
 
 // ErrTaskBusy: the task's last run is still going; this one is skipped (and recorded) rather than queued behind it.
