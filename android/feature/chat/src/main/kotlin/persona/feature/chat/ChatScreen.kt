@@ -1311,7 +1311,7 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
         LocalReplyModels provides ctx.pageLines.replyModels,
         LocalReplyAnswers provides replyAnswers,
         LocalReplyTranslation provides replyTranslation,
-        LocalMessageFooterPlacement provides rememberChatActionPlacement(MessageFooterAction.region),
+        LocalConversationShell provides rememberConversationShell(),
         LocalLiveAnswerId provides ctx.liveAnswerId,
         LocalChatChildren provides ctx.childCards,
         LocalCanonicalItemIds provides ctx.viewSnapshot.canonicalItemIds,

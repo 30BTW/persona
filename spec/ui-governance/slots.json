@@ -744,6 +744,7 @@
       "surface": "navigation",
       "adapter": "compose",
       "binding": {
+        "android/app/src/main/java/persona/android/ui/ShellSidebarNavigation.kt": {"builders": ["shellSidebarOrganizerPages"]},
         "android/app/src/main/java/persona/android/ui/Root.kt": {"containers": ["ShellTopNavigationPages"], "builders": ["navigationItems"]},
         "android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt": {
           "containers": ["AssistantDrawer"],
@@ -786,7 +787,9 @@
           "containers": ["PendingMessageFooter", "ReplyActionFooter", "UserBubbleActionBar"],
           "bindings": ["QuickActionRow"]
         },
-        "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatDeliveryBanner.kt": {"bindings": ["DeliveryBannerBackgroundBlockedSection"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatScreen.kt": {"containers": ["ChatPageBodyHost", "ChatPageReaderHost"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatPageReaderContent.kt": {"containers": ["ChatPageReaderContent"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatDeliveryBanner.kt": {"containers": ["ChatDeliveryBanner"], "bindings": ["DeliveryBannerBackgroundBlockedSection"]},
         "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatUndeliveredBubble.kt": {"bindings": ["UndeliveredBubble", "UndeliveredMarkButton"]}
       }
     },
@@ -823,13 +826,23 @@
       "surface": "conversation-tools",
       "adapter": "compose",
       "binding": {
+        "android/core/moduleapi/src/main/kotlin/persona/core/moduleapi/ModuleActions.kt": {"builders": ["sessionActions", "messageActions", "composerActions"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ConversationShell.kt": {"bindings": ["rememberConversationShell", "currentConversationShell"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatScreen.kt": {
+          "containers": ["JPage.bottomBar", "ChatPageBottomBar", "ChatPageActiveFooter"],
+          "bindings": ["ChatPagePendingCards", "ChatPageOverlaysHost"]
+        },
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatComposer.kt": {"containers": ["ChatComposer"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatStatusPanel.kt": {"bindings": ["ChatSessionStatusLine"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatStatusSheet.kt": {"containers": ["ChatStatusSheet"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatStoppedNote.kt": {"bindings": ["ChatStoppedNote"]},
         "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatSiblingTabs.kt": {"containers": ["ChatSiblingTabs"]},
         "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatModes.kt": {"containers": ["ChatModeBar"], "bindings": ["HeaderModeButton"]},
         "android/feature/chat/src/main/kotlin/persona/feature/chat/ComposerTools.kt": {
           "containers": ["PlacedComposerToolbar", "ComposerLeadingTools"],
           "builders": ["placedComposerMenuActions", "composerAttachmentActions", "composerMenuActions"]
         },
-        "android/feature/chat/src/main/kotlin/persona/feature/chat/ComposerTrailingAction.kt": {"bindings": ["ComposerModuleTrailingButton"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ComposerTrailingAction.kt": {"containers": ["ComposerTrailingControls"], "bindings": ["ComposerModuleTrailingButton"]},
         "android/feature/chat/src/main/kotlin/persona/feature/chat/MessageMenu.kt": {"containers": ["MessageMenuSheet"], "builders": ["messageActionRows"]}
       }
     },

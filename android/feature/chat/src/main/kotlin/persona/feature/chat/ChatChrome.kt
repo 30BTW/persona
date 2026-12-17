@@ -1,5 +1,6 @@
 package persona.feature.chat
 
+import persona.core.moduleapi.ConversationMenuSlots
 import persona.core.moduleapi.asMenuActions
 import persona.core.designsystem.dense
 import persona.core.designsystem.text
@@ -208,7 +209,7 @@ internal fun ChatHeader(
     val worked = workedMinutes(since, now)?.let { m ->
         if (m < 60) stringResource(R.string.chat_chrome_worked_minutes, m) else stringResource(R.string.chat_chrome_worked_hours, m / 60, m % 60)
     }
-    val header = rememberConversationHeaderPlacement()
+    val header = currentConversationShell().header
     val sidesShown = sideRollup.count > 0 && onOpenSide != null
     val subagentsShown = subagentRollup != null && session?.assistant != true
     val terminalInHeader = onTerminal ?: onTerminalHelp
@@ -384,8 +385,7 @@ internal fun ChatHeader(
             add(JAction(stringResource(R.string.chat_chrome_developer), PersonaIcons.agents) { developerMenu = true })
         }
         // The modules' session actions (#13847), after the session's own and before closing it.
-        addAll(persona.core.moduleapi.LocalModuleActions.current.actions(persona.core.moduleapi.MenuSlot.SessionActions,
-            persona.core.moduleapi.ModuleActionTarget(session?.machineId, session?.sessionId)).asMenuActions { menu = false })
+        addAll(ConversationMenuSlots.sessionActions(session?.key).asMenuActions { menu = false })
         // Persona's conversations are not agents in a pane; a session without a terminal closes where its node says it can
         // (a runtime's, #6294).
         if (session?.assistant != true && session?.canClose != false)
