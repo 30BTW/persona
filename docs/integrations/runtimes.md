@@ -49,7 +49,7 @@ through that path. Decline if the session was manually stopped or archived.
 
 ## What to implement
 
-With the SDK (`integrations/runtime-sdk`, Node 22+, no dependencies) you only write a driver. Two methods are required:
+With the JavaScript SDK (`integrations/runtime-sdk`, Node 22+, no dependencies) or the standalone Go client (`integrations/runtime-sdk-go`, Go 1.24+, standard library only) you only write a driver. Two methods are required:
 
 | Driver method | Returns |
 | --- | --- |
@@ -1770,3 +1770,12 @@ in `integrations/pi/test/assistant.test.js`. Tests use fake runtimes/models.
 Unproven supervision channels (plugin paths, DSH, Grok, Cursor ACP and TRAE)
 remain refused by the isolation rules. Their refusal does
 not imply that Codex or a verified pi companion is ineligible.
+
+## Driver SPI (optional)
+
+An out-of-process driver can advertise its capability descriptor and optional driver-level methods over `runtime.sock` using the additive `driver.*` namespace specified in `docs/protocol/protocol.md` ("Optional driver SPI namespace (`driver.*`)").
+
+- **Pure Go client (`integrations/runtime-sdk-go`)**: standalone Go module (`github.com/nwverse/persona/integrations/runtime-sdk-go`) with zero dependency on `server/internal` or `sdk/go`. It exports `Client`, strongly typed `DriverDescriptor` DTOs aligned field-by-field with `server/internal/proto/driver.go`, `runtime.hello` negotiation, automatic reconnect, request-response correlation, event deduplication, and `client_msg_id` send deduplication.
+- **Handshake negotiation**: pass a `DriverDescriptor` and optional `DriverSPIHandlers` in `runtime.hello` (`driver` field + `caps.driver_spi: true`). The node advertises `"driver_spi"` in `runtime.hello`'s `features` array when it supports the namespace.
+- **Optional `driver.*` methods**: `driver.descriptor` (on-demand descriptor fetch), `driver.descriptor.changed` (runtime → node push event), `driver.health`, `driver.models`, `driver.invoke`, and `driver.takeover`. Any optional method a driver does not implement returns `code: unsupported`.
+- **Backward compatibility**: if an older node omits `"driver_spi"` from `runtime.hello` `features`, the client never emits any `driver.*` request or event on the wire and returns `ErrDriverSPIUnsupported` (`code: unsupported`) locally. Likewise, if a runtime omits `caps.driver_spi`, the node never calls `driver.*` methods on that connection. A descriptor is presentation and capability metadata only and never grants execution authority.
