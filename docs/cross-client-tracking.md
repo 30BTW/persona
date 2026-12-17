@@ -79,6 +79,7 @@
 | [assistant-conversation-pins](#assistant-conversation-pins) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [new-conversation-call](#new-conversation-call) | `P2` | `feature` | `shipped` | `experiment` | `shipped` | `gap` | `gap` |
 | [lark-bot-token-source](#lark-bot-token-source) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
+| [meetings-booking](#meetings-booking) | `P2` | `feature` | `experiment` | `gap` | `gap` | `gap` | `gap` |
 | [lark-meeting-join](#lark-meeting-join) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `gap` |
 
 ## Item profiles
@@ -1319,6 +1320,26 @@
 6. **Evidence**:
    - Issues: [#31910](https://github.com/nwverse/persona/issues/31910), [#31924](https://github.com/nwverse/persona/issues/31924), [#31925](https://github.com/nwverse/persona/issues/31925), [#32121](https://github.com/nwverse/persona/issues/32121)
    - Paths: `server/internal/extmgr/bots_tokens.go`, `server/internal/extmgr/token_providers.go`, `web/src/views/settings/integrations/FeishuBotTokenSource.tsx`, `docs/extensions/lark-token-providers.md`
+
+### meetings-booking
+
+**Title:** Join and book online meetings at any provider, one meeting or a whole series · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Offer the upcoming meetings (next 14 days, grouped by day, more on demand) while hello carries meetings_join, with one action per meeting (join now when live, book when future, this meeting or every occurrence for a repeating one) and the provider as a small label.
+   - Paste a link or number with an optional start; show the bookings with their next meeting, source and overlaps, with skip and cancel; show joining, waiting, in the meeting, failed with the hub's words, and the calendar authorization link.
+2. **Impact**: The owner books tomorrow's, next week's and every weekly meeting once instead of picking each just before it starts, without the flow being tied to one meeting provider.
+3. **Rollout**: Additive provider-neutral routes and hello feature; an older hub omits meetings_join and clients keep the Feishu-only flow (lark_meeting_join). Not deployed; series instances, moved occurrences and occurrence ids are to be confirmed on a live calendar.
+4. **Client status**:
+   - **Server** (`experiment`): Provider-neutral meetings layer with persisted bookings, series following, overlap rule and the Feishu provider behind the meetingwire.Provider seam (#33037).
+   - **Web** (`gap`): The booking interface follows in a separate change; the Feishu meeting option keeps working on the Feishu-only routes.
+   - **iOS** (`gap`): Follows in a separate task.
+   - **Android** (`gap`): Not started (#33038).
+   - **Harmony** (`gap`): Not started (#33039).
+5. **Exit bar**: Every client offers upcoming meetings, joining now, booking one meeting or a series, and the bookings list against the generic API.
+6. **Evidence**:
+   - Issues: [#33037](https://github.com/nwverse/persona/issues/33037), [#33038](https://github.com/nwverse/persona/issues/33038), [#33039](https://github.com/nwverse/persona/issues/33039)
+   - Paths: `schema/wire/meetings.schema.json`, `server/internal/meetings/bookings.go`, `server/internal/meetingwire/provider.go`, `server/internal/modules/lark/meetingbot/meeting_provider.go`
 
 ### lark-meeting-join
 

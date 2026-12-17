@@ -734,6 +734,8 @@ go server/internal/mcpserver core
 go server/internal/mcptoolgolden core
 go server/internal/mcpwait core
 go server/internal/mdns core
+go server/internal/meetings core
+go server/internal/meetingwire core
 go server/internal/memguard core
 go server/internal/memtrim core
 go server/internal/modapi core

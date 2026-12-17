@@ -2589,6 +2589,39 @@ items:
         - server/internal/extmgr/token_providers.go
         - web/src/views/settings/integrations/FeishuBotTokenSource.tsx
         - docs/extensions/lark-token-providers.md
+  - id: meetings-booking
+    title: Join and book online meetings at any provider, one meeting or a whole series
+    priority: P2
+    kind: feature
+    client_changes:
+      - Offer the upcoming meetings (next 14 days, grouped by day, more on demand) while hello carries meetings_join, with one action per meeting (join now when live, book when future, this meeting or every occurrence for a repeating one) and the provider as a small label.
+      - Paste a link or number with an optional start; show the bookings with their next meeting, source and overlaps, with skip and cancel; show joining, waiting, in the meeting, failed with the hub's words, and the calendar authorization link.
+    impact: The owner books tomorrow's, next week's and every weekly meeting once instead of picking each just before it starts, without the flow being tied to one meeting provider.
+    rollout: Additive provider-neutral routes and hello feature; an older hub omits meetings_join and clients keep the Feishu-only flow (lark_meeting_join). Not deployed; series instances, moved occurrences and occurrence ids are to be confirmed on a live calendar.
+    clients:
+      server:
+        status: experiment
+        note: "Provider-neutral meetings layer with persisted bookings, series following, overlap rule and the Feishu provider behind the meetingwire.Provider seam (#33037)."
+      web:
+        status: gap
+        note: "The booking interface follows in a separate change; the Feishu meeting option keeps working on the Feishu-only routes."
+      ios:
+        status: gap
+        note: "Follows in a separate task."
+      android:
+        status: gap
+        note: "Not started (#33038)."
+      harmony:
+        status: gap
+        note: "Not started (#33039)."
+    exit_bar: Every client offers upcoming meetings, joining now, booking one meeting or a series, and the bookings list against the generic API.
+    evidence:
+      issues: [33037, 33038, 33039]
+      paths:
+        - schema/wire/meetings.schema.json
+        - server/internal/meetings/bookings.go
+        - server/internal/meetingwire/provider.go
+        - server/internal/modules/lark/meetingbot/meeting_provider.go
   - id: lark-meeting-join
     title: Send the Feishu meeting bot into a meeting the owner picks
     priority: P2
