@@ -3,14 +3,8 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"maps"
-	"slices"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
-
 	"github.com/nwverse/persona/server/internal/assistant/bgjob"
+	"github.com/nwverse/persona/server/internal/assistant/closeoutgate"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
@@ -23,36 +17,40 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // ---- signals ----
-
 const (
 	sigBgJobAlert, sigBgJobEscalated, sigBgJobCompleted = bgjob.Alert, bgjob.Escalated, bgjob.Completed
-
-	sigReview        = "review"         // the work looks finished: review it
-	sigIdle          = "idle"           // its agents stopped, and the work is not finished
-	sigUnjudged      = "unjudged"       // its agents stopped, and the judge could not say whether the work is finished
-	sigNeedsYou      = "needs_you"      // an agent waits for an answer
-	sigTimedOut      = "timed_out"      // terminal agents stopped after unattended lack of progress
-	sigStalled       = "stalled"        // working, but nothing moved for long
-	sigLoopNoop      = "loop_noop"      // repeated no-change results from an Agent native schedule
-	sigNoProgress    = "no_progress"    // working, its session moves, but only waits and repeats: no real progress (supervise_progress.go)
-	sigAllStopped    = "all_stopped"    // every current participant stopped with nothing scheduled to resume it
-	sigInterrupted   = "interrupted"    // the model service cut its turn off
-	sigAdmissionWait = "admission_wait" // a pinned task is still queued after consecutive resource refusals
-	sigFailed        = "failed"         // its agent did not start
-	sigStarted       = "started"        // its agent started after the supervisor's retry (start_remedy.go)
-	sigPRConflict    = "pr_conflict"    // a followed open delivery PR of the task has merge conflicts at this head
-	sigDraftPR       = "draft_pr"       // an own linked PR is still draft, not waiting for upstream review
-	sigPREvent       = "pr_event"       // a PR CI failure, review, or discussion comment fell back from direct Agent routing
-	sigReport        = "report"         // its agent reported to the supervisor (report_to_supervisor, agent_control.go)
-	sigEscalated     = "escalated"      // its leader conversation judged it needs the user (supervise_leader.go): told the main one
-	sigOrphaned      = "orphaned"       // nobody works on it: its agents are closed or offline and nothing brings one back (tasks_orphan.go)
-	sigRecovered     = "recovered"      // a node reconnected after an outage or reboot and left affected work unresumable (node_recovery.go, #14781)
-	sigAsk           = "ask"            // its agent's card came to the supervisor before the user (ask_route.go)
-	sigDecide        = "decide"         // a task leader's worker needs a decision its leader cannot make: told the conversation above the leader (task_leader.go)
-	sigDecisionReply = "decision_reply" // the owner wrote in a task's Agent chat; its pending decision needs confirmation
+	sigReview                                           = "review"         // the work looks finished: review it
+	sigIdle                                             = "idle"           // its agents stopped, and the work is not finished
+	sigUnjudged                                         = "unjudged"       // its agents stopped, and the judge could not say whether the work is finished
+	sigNeedsYou                                         = "needs_you"      // an agent waits for an answer
+	sigTimedOut                                         = "timed_out"      // terminal agents stopped after unattended lack of progress
+	sigStalled                                          = "stalled"        // working, but nothing moved for long
+	sigLoopNoop                                         = "loop_noop"      // repeated no-change results from an Agent native schedule
+	sigNoProgress                                       = "no_progress"    // working, its session moves, but only waits and repeats: no real progress (supervise_progress.go)
+	sigAllStopped                                       = "all_stopped"    // every current participant stopped with nothing scheduled to resume it
+	sigInterrupted                                      = "interrupted"    // the model service cut its turn off
+	sigAdmissionWait                                    = "admission_wait" // a pinned task is still queued after consecutive resource refusals
+	sigFailed                                           = "failed"         // its agent did not start
+	sigStarted                                          = "started"        // its agent started after the supervisor's retry (start_remedy.go)
+	sigPRConflict                                       = "pr_conflict"    // a followed open delivery PR of the task has merge conflicts at this head
+	sigDraftPR                                          = "draft_pr"       // an own linked PR is still draft, not waiting for upstream review
+	sigPREvent                                          = "pr_event"       // a PR CI failure, review, or discussion comment fell back from direct Agent routing
+	sigReport                                           = "report"         // its agent reported to the supervisor (report_to_supervisor, agent_control.go)
+	sigEscalated                                        = "escalated"      // its leader conversation judged it needs the user (supervise_leader.go): told the main one
+	sigOrphaned                                         = "orphaned"       // nobody works on it: its agents are closed or offline and nothing brings one back (tasks_orphan.go)
+	sigRecovered                                        = "recovered"      // a node reconnected after an outage or reboot and left affected work unresumable (node_recovery.go, #14781)
+	sigAsk                                              = "ask"            // its agent's card came to the supervisor before the user (ask_route.go)
+	sigDecide                                           = "decide"         // a task leader's worker needs a decision its leader cannot make: told the conversation above the leader (task_leader.go)
+	sigDecisionReply                                    = "decision_reply" // the owner wrote in a task's Agent chat; its pending decision needs confirmation
 	// sigStuck: the stuck watch found it stuck (did not start, stopped, or no progress for long) and wakes its own
 	// supervisor; sigStuckEscalated tells main when the incident remains open past stuckEscalateAfter.
 	sigStuck          = "stuck"
@@ -86,9 +84,7 @@ const (
 	// outage-caused interrupted and unjudged signals (supervise_outage.go, #13158).
 	sigOutageRecovery = "outage_recovery"
 )
-
 const sigForegroundStalled = "foreground_stalled" // alert from independent pane and transcript observations
-
 // sigCheck's kinds of news (superviseSignal.Report).
 const (
 	checkNoProgressReport = "no_progress"
@@ -285,7 +281,6 @@ const (
 func (g superviseSignal) matterWake() bool {
 	return g.Kind == truth.Unattended || g.Kind == truth.Escalated
 }
-
 func (g superviseSignal) level() string {
 	if g.Kind == sigParkedSummary {
 		return supervisionInfo
@@ -402,11 +397,9 @@ func (g superviseSignal) id() string {
 	}
 	return g.Todo + "|" + g.Kind
 }
-
 func (g superviseSignal) inboxForwardFailed() bool {
 	return g.Kind == sigInbox && g.Report == inboxForwardFailure && g.Inbox != nil
 }
-
 func (g superviseSignal) todoV2Wake() bool {
 	switch g.Kind {
 	case sigBlockersUnblocked, sigMergeTrainTurn, sigWriteConflict:
@@ -497,18 +490,15 @@ type superviseBook struct {
 	todoTold         map[string]time.Time // conversation + to-do → last wake carrying that to-do's routine news (digest on)
 	timer            *time.Timer
 	timerAt          time.Time
-	lastOutageSince  time.Time      // monotonic outage-episode anchor for distinct recovery digest keys (#13158)
-	stopped          bool           // set by stopSuperviseTimers under mu; stops timer callbacks and prevents re-arming
-	off              supervisionOff // the automatic-supervision switch's memory (supervise_switch.go)
-
-	resuming map[[2]string]struct{} // fingerprints of offline leader sends in flight, under dedupMu
-
+	lastOutageSince  time.Time              // monotonic outage-episode anchor for distinct recovery digest keys (#13158)
+	stopped          bool                   // set by stopSuperviseTimers under mu; stops timer callbacks and prevents re-arming
+	off              supervisionOff         // the automatic-supervision switch's memory (supervise_switch.go)
+	resuming         map[[2]string]struct{} // fingerprints of offline leader sends in flight, under dedupMu
 	// staleTodoMu guards lastStaleSweep. It is only an I/O throttle; durable per-phase delivery dedup lives in
 	// dedup/supervision_dedup and therefore survives restarts and manager replacement.
 	staleTodoMu    sync.Mutex
 	lastStaleSweep time.Time
 	staleOwnerMu   sync.Mutex // serializes the durable per-phase owner-notice ledger
-
 	// noMainSince is when digests started leaving signals waiting for a main conversation (zero: the last one left none
 	// waiting), noMainLogged when that was last logged (sendDigest).
 	noMainSince, noMainLogged time.Time
@@ -535,8 +525,11 @@ type superviseBook struct {
 	inboxReminders inboxReminderReader
 	// investigationWakes bounds repeated supervisor wakes when owner Pass/Close/Delete
 	// hits the same unconfirmed or stale investigation findings version. Protected by mu.
-	investigationWakes map[string]investigationWakeRecord
+	investigationWakes  map[string]investigationWakeRecord
+	closeoutRejectSweep closeoutgate.SweepThrottle
 }
+
+const closeoutRejectSweepEvery = time.Minute
 
 type investigationWakeRecord struct {
 	key string
@@ -738,7 +731,6 @@ func (s *Service) ackSupervisePending(list []superviseSignal) {
 }
 
 const startUnknownDetail = "启动结果还没确认；待办会按 creation_id 补联，不要重复开 Agent" // i18n-ignore: legacy supervisor diagnostic
-
 // legacyStartUnknownMessage identifies only an unambiguous legacy provisional-start notice. A mixed rendered digest
 // has multiple task entries and cannot be withdrawn wholesale without risking a genuine later stop.
 func legacyStartUnknownMessage(text, todoID string) bool {
@@ -772,7 +764,6 @@ func (s *Service) startUnknownArmed(g superviseSignal) bool {
 	if armed {
 		return true
 	}
-
 	r := &s.relays
 	r.mu.Lock()
 	if !s.relayLocked(context.Background()) {
@@ -797,7 +788,6 @@ func (s *Service) startUnknownArmed(g superviseSignal) bool {
 	if armed {
 		return true
 	}
-
 	turns := &s.tasks.turns
 	turns.mu.Lock()
 	defer turns.mu.Unlock()
@@ -833,7 +823,6 @@ func (s *Service) retractStartUnknowns(ctx context.Context, todoIDs []string) bo
 	}
 	return true
 }
-
 func (s *Service) retractStartUnknownLocked(ctx context.Context, todoID string) bool {
 	g := superviseSignal{Todo: todoID, Kind: sigUnjudged, Key: "start-unknown@" + todoID}
 	// sendDigest holds dedupMu through queueDigest. Confirmation therefore either precedes a new digest's snapshot or
@@ -867,7 +856,6 @@ func (s *Service) retractSuperviseSignalLocked(g superviseSignal) {
 		}
 	}
 	b.mu.Unlock()
-
 	// Queue removal, exact outbox acknowledgment and regathering the rest share each relay-state write. Do not hold
 	// supervise.mu across that I/O; a newer durable stretch with the same id wins over anything regathered here.
 	replay := map[string]superviseSignal{}
@@ -903,7 +891,6 @@ func (s *Service) retractSuperviseSignalLocked(g superviseSignal) {
 	for _, to := range conversations {
 		_, _ = s.dropQueuedSupervisionSignalAtomic(to, g, update)
 	}
-
 	b.mu.Lock()
 	for id, candidate := range replay {
 		if _, exists := b.pending[id]; !exists {
@@ -1155,7 +1142,6 @@ func (s *Service) superviseTimings() superviseTimings {
 	}
 	return p
 }
-
 func superviseGatherAt(g superviseSignal, gather time.Duration) time.Time {
 	if g.Kind == sigIdle && g.Handoff || g.TaskResultID != "" {
 		return g.At
@@ -1272,7 +1258,6 @@ func (s *Service) activeAutoReviewDeadlines(now time.Time, fallbackTimeout time.
 	}
 	return out
 }
-
 func (s *Service) holdDoneReportForAutoReview(todoID string, until time.Time) {
 	if todoID == "" || until.IsZero() {
 		return
@@ -1299,7 +1284,6 @@ func (s *Service) holdDoneReportForAutoReview(todoID string, until time.Time) {
 	}
 	b.mu.Unlock()
 }
-
 func (s *Service) dropDoneReportForAutoReview(todoID string) {
 	if todoID == "" {
 		return
@@ -1656,7 +1640,6 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 	}
 	return out
 }
-
 func cleanlyStoppedAgent(c proto.Session) bool { return taskapp.CleanlyStoppedAgent(c) }
 
 func stalledSignalKey(session string, moved time.Time) string {
@@ -1747,6 +1730,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	s.sweepParentCloseout(ctx)
 	s.sweepCoveredByLookbacks(ctx)
 	s.sweepStaleTodos(ctx, now)
+	s.sweepCloseoutRejectionReminders(ctx, now)
 	if err := s.replayPRStatusClaims(ctx); err != nil {
 		s.logf("PR status: replay observations: %v", err)
 	}
@@ -1941,7 +1925,6 @@ func SetSuperviseTimings(gather, every, urgent time.Duration) (restore func()) {
 func sameJobWake(a, b superviseSignal) bool {
 	return a.BgJob == b.BgJob || a.BgJob != nil && b.BgJob != nil && *a.BgJob == *b.BgJob
 }
-
 func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machineSessions) {
 	st, ok := s.store().(truth.MatterWriter)
 	if !ok || !s.autoSupervisionOn(ctx) || !s.todosLoaded() {
@@ -2013,7 +1996,6 @@ taskLoop:
 		s.logf("matter watch: %v", err)
 	}
 }
-
 func (s *Service) matterReviewActive(t Todo, now time.Time) bool {
 	v := t.Supervision
 	if v == nil {
