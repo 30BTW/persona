@@ -33,6 +33,54 @@ func (c *Component) ApplyModelBinding(ctx context.Context, id string, params map
 	if err != nil {
 		return err
 	}
+	return c.applyBinding(ctx, id, p, params, b, speed, launcherDefaultModel)
+}
+
+// Default is what a call that picks no launcher runs on under one purpose (purposeBinding: its binding, its execution
+// pool's candidate or a role fallback), resolved once, when first asked, and kept: what DefaultLeavesProfile or a relay
+// checks is what Apply puts on the call, even when the pool's candidate or a health result changes in between. One
+// serves one call, from one goroutine.
+type Default struct {
+	c        *Component
+	id       string
+	resolved bool
+	purpose  ModelPurpose
+	binding  assistantwire.ModelBinding
+	speed    string
+	err      error
+}
+
+// DefaultOf is purpose id's Default, not resolved yet.
+func (c *Component) DefaultOf(id string) *Default {
+	return &Default{c: c, id: id}
+}
+
+// resolve is d's binding, resolved on the first call.
+func (d *Default) resolve(ctx context.Context) (assistantwire.ModelBinding, error) {
+	if !d.resolved {
+		d.resolved = true
+		if d.purpose, d.err = d.c.ModelPurposeDef(ctx, d.id); d.err == nil {
+			d.binding, d.speed, d.err = d.c.purposeBinding(ctx, d.id, d.purpose, true)
+		}
+	}
+	return d.binding, d.err
+}
+
+// Apply is ApplyModel on the binding d resolved, for a call that picks no launcher; one that names a launcher is
+// ApplyModel's.
+func (d *Default) Apply(ctx context.Context, params map[string]any) error {
+	if launcher, _ := params["launcher"].(string); launcher != "" {
+		return d.c.ApplyModel(ctx, d.id, params)
+	}
+	if _, err := d.resolve(ctx); err != nil {
+		return err
+	}
+	return d.c.applyBinding(ctx, d.id, d.purpose, params, d.binding, d.speed, false)
+}
+
+// applyBinding is ApplyModelBinding once purpose id (defined as p) resolved to b, at speed.
+func (c *Component) applyBinding(ctx context.Context, id string, p ModelPurpose, params map[string]any, b assistantwire.ModelBinding, speed string, launcherDefaultModel bool) error {
+	launcher, _ := params["launcher"].(string)
 	params["launch"] = p.LaunchForm() // a caller cannot override the purpose's execution form
 	// The runtime acknowledges the native tier before the first turn. Existing
 	// chats retain the speed their thread has already accepted.
@@ -136,16 +184,6 @@ func (c *Component) purposeBinding(ctx context.Context, id string, p ModelPurpos
 		}
 	}
 	return b, speed, nil
-}
-
-// defaultBinding is what a call that picks no launcher runs on under purpose id: the one ApplyModel puts on it.
-func (c *Component) defaultBinding(ctx context.Context, id string) (assistantwire.ModelBinding, error) {
-	p, err := c.ModelPurposeDef(ctx, id)
-	if err != nil {
-		return assistantwire.ModelBinding{}, err
-	}
-	b, _, err := c.purposeBinding(ctx, id, p, true)
-	return b, err
 }
 
 func ParseOrchestratorParam(raw any) (*proto.OrchestratorConfig, error) {
