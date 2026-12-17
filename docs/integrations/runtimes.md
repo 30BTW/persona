@@ -1461,7 +1461,10 @@ agy starts no MCP server while it cannot fetch its account settings from Google,
 log shows `failed to get load code assist response`, the reason is `google_unreachable`: each retry first waits for
 agy's next successful settings fetch (`loadCodeAssist Trace`) or an even share of the remaining budget, and the final
 error says Antigravity can't reach Google (data `reason: "google_unreachable"`, worded by the hub in every language,
-#31745). The next independent turn after compaction checks a fresh list. Guest and Inbox workers complete attestation
+#31745). An agy process that started offline logs `Plugins disabled by admin controls: true` and never starts the
+session's MCP server later, even after a later `…: false` line (agy 1.5.32): such a worker's unconfirmed discovery
+marks it stale for the idle replacement path, as a warm worker's does (#33248, #34285). The next independent turn
+after compaction checks a fresh list. Guest and Inbox workers complete attestation
 before MCP attachment. A completed model turn can also resume native OAuth recovery from its outage pause
 (#21466). If interactive authentication times out, the companion replaces that worker.
 
