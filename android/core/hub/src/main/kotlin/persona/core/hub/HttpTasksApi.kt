@@ -685,9 +685,15 @@ class HttpTasksApi internal constructor(
             persisted.any { saved -> saved.id == wanted.id && saved.mime == wanted.mime }
         }
         if (!matches) {
-            val cleanupHeaders = managerHeaders(made.manager ?: owner)
+            // The owner stamp is only recorded on success below, so the compensating delete must carry the explicit
+            // owner resolved from the created record/request rather than the recorded-item selector.
             try {
-                call(path("todos", made.id), "DELETE", headers = cleanupHeaders)
+                callTasksTwin(
+                    listOf("tasks", made.id),
+                    listOf("todos", made.id),
+                    method = "DELETE",
+                    manager = made.manager ?: owner,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
