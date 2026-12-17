@@ -317,11 +317,11 @@ const ENTRIES: SettingsV2EntryMeta[] = [
 
   // Capabilities > Integrations
   { id: 'integrations', category: 'integrations', titleKey: 'integrations_v2_title', assistantScoped: true, requiresPairedHub: true,
-    searchTerms: categoryMultilingualTerms('integrations') },
+    searchTerms: categoryMultilingualTerms('integrations').concat(['feishu', 'lark bot', 'token source', '飞书机器人', '令牌来源', 'トークン取得元']) },
 
   // System > Modules
   { id: 'phone_meeting_options', category: 'modules', titleKey: 'meetings', assistantScoped: false, requiresPairedHub: true, requiresRecordingModule: true,
-    searchTerms: ['meetings', 'recording', '会议', '录音', '会議'] },
+    searchTerms: ['meetings', 'recording', 'feishu meeting', 'lark meeting', '会议', '录音', '飞书会议', '会議', 'Feishu ミーティング'] },
   { id: 'phone_live_screen', category: 'modules', titleKey: 'phone_live_screen', assistantScoped: false, requiresPairedHub: true, requiresScreenSharing: true,
     searchTerms: ['live screen', 'screen sharing', '实时画面', 'ライブ画面'] },
   { id: 'phone_health_reports', category: 'modules', titleKey: 'phone_health_reports', assistantScoped: false, requiresPairedHub: false,
