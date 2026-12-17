@@ -188,7 +188,7 @@ func TestPowerShell7ModelRunClaudePreservesPromptAndIsolation(t *testing.T) {
 	n, _ := testNode(t)
 	n.dir = t.TempDir()
 	dir := t.TempDir()
-	answer, err := n.modelRunClaude(t.Context(), proto.ModelRunParams{Launcher: "claude", Prompt: "exact\r\n中文 ' $[]", System: "system 中文", Model: "model ' $[]"}, dir, context.DeadlineExceeded)
+	answer, err := n.RunClaudeModel(t.Context(), proto.ModelRunParams{Launcher: "claude", Prompt: "exact\r\n中文 ' $[]", System: "system 中文", Model: "model ' $[]"}, dir, context.DeadlineExceeded)
 	if err != nil || answer.Text != "ok" {
 		t.Fatalf("%+v %v", answer, err)
 	}

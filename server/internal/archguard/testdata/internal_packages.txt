@@ -498,6 +498,7 @@ internal/node/machdiag legacy
 internal/node/machinesexec legacy
 internal/node/mcpcatalog legacy
 internal/node/memoryselect legacy
+internal/node/modelrunreg refactor-split extracted the stateless claude/codex/agy ModelInvoker adapters and registry assembly from the node root modelrun dispatch
 internal/node/nodekit legacy
 internal/node/opencodeusage legacy
 internal/node/readonlyguard legacy
