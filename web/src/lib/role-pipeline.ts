@@ -104,6 +104,8 @@ export interface RolePipeline {
   reworks?: RolePipelineRework[];
   hot_swaps?: RolePipelineHotSwap[];
   stage_heads?: string[];
+  /** Terminal sessions recorded by the manager. They may be absent on older pipelines. */
+  stage_sessions?: { stage_index: number; machine_id: string; session_id: string }[];
   created_at: string;
   updated_at: string;
   revision?: number;
