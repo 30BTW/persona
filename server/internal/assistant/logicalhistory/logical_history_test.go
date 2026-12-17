@@ -169,8 +169,8 @@ func logicalPageJSON(history string, from, to int, items []proto.Item) string {
 func TestLogicalPageEquivalentSourceUpdateKeepsFrozenPrefixAndExposesRewindBoundary(t *testing.T) {
 	base := "agy:raw:full:api-errors:content-v4:branch:abc"
 	frozen := 2
-	frozenHistory := base + ":cut:0"
-	activeHistory := base + ":cut:2"
+	frozenHistory := base + ":cut:0:revision:old"
+	activeHistory := base + ":revision:new:cut:2"
 	conv := &db.LogicalConversation{
 		MachineID: "server",
 		SessionID: "main-chat",
@@ -183,7 +183,7 @@ func TestLogicalPageEquivalentSourceUpdateKeepsFrozenPrefixAndExposesRewindBound
 	host := narrowPageHost{
 		fakeHost: fakeHost{platformtest.NewBase(t)},
 		pages: map[string]string{
-			"old": logicalPageJSON(base+":cut:0:revision:old:native-errors:1", 0, 2, []proto.Item{
+			"old": logicalPageJSON(frozenHistory+":native-errors:1", 0, 2, []proto.Item{
 				{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "frozen q"},
 				{ID: "a1", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "frozen a"},
 			}),
@@ -225,7 +225,7 @@ func TestLogicalPageEquivalentSourceUpdateKeepsFrozenPrefixAndExposesRewindBound
 
 	// A real rewind changes the cut structurally: the read refuses the stale snapshot and the
 	// refreshed conversation serves only the retained prefix, never the retracted tail.
-	host.pages["live"] = logicalPageJSON(base+":cut:1", 0, 1, []proto.Item{
+	host.pages["live"] = logicalPageJSON(base+":revision:new:cut:1", 0, 1, []proto.Item{
 		{ID: "u2", Seq: 1, Role: "user", Kind: proto.KindText, Text: "live q"},
 	})
 	if _, err := component.Page(t.Context(), st, conv, durablehistory.Params{SessionID: "main-chat", Turns: 2}); !errors.Is(err, db.ErrConversationHistoryChanged) {
@@ -251,5 +251,49 @@ func TestLogicalPageEquivalentSourceUpdateKeepsFrozenPrefixAndExposesRewindBound
 	}
 	if !slices.Equal(got, []string{"frozen q", "frozen a", "live q"}) {
 		t.Fatalf("rewound page exposed retracted tail or dropped prefix: %v", got)
+	}
+}
+
+func TestObserveReadSourceRotatesOnOldRevisionRewriteAndWake(t *testing.T) {
+	base := "agy:raw:full:api-errors:content-v4:branch:abc:cut:2"
+	for _, tc := range []struct {
+		name             string
+		stored, reported string
+		rotated          bool
+	}{
+		{"same old revision with transport probe", base + ":revision:aaa", base + ":revision:aaa:native-errors:1", false},
+		{"old node revision rewrite", base + ":revision:aaa", base + ":revision:bbb", true},
+		{"wake notice added", base + ":revision:aaa", base + ":revision:aaa:wake:feed", true},
+		{"wake witness changed", base + ":revision:aaa:wake:feed", base + ":revision:aaa:wake:beef", true},
+		{"wake with transport probe", base + ":revision:aaa:wake:feed", base + ":revision:aaa:wake:feed:native-read-failed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stored := &db.LogicalConversation{
+				MachineID: "server",
+				SessionID: "main-chat",
+				History:   "logical:h1",
+				Segments: []logwire.Segment{{
+					ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "live",
+					Engine: "antigravity", SourceHistory: tc.stored, State: "active",
+				}},
+			}
+			st := &narrowLogicalStore{conv: stored}
+			component := New(narrowPageHost{fakeHost: fakeHost{platformtest.NewBase(t)}})
+			if err := component.ObserveReadSource(t.Context(), st, stored.Segments[0], tc.reported); err != nil {
+				t.Fatalf("ObserveReadSource: %v", err)
+			}
+			if tc.rotated {
+				if st.rotations != 1 || st.equivalent != 0 {
+					t.Fatalf("rotations=%d equivalent=%d, want a structural rotation", st.rotations, st.equivalent)
+				}
+				if active, ok := st.conv.Active(); !ok || active.SourceHistory != tc.reported {
+					t.Fatalf("reported history not recorded: %+v", st.conv.Segments)
+				}
+				return
+			}
+			if st.equivalent != 1 || st.rotations != 0 {
+				t.Fatalf("equivalent=%d rotations=%d, want the narrow equivalent update", st.equivalent, st.rotations)
+			}
+		})
 	}
 }

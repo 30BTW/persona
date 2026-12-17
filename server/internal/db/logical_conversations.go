@@ -916,9 +916,16 @@ func (d *DB) ConversationSwitch(ctx context.Context, machine, session, operation
 
 // EquivalentSourceHistory reports whether two source history tokens describe the same
 // structural transcript lineage. Runtimes may append transport-only observation suffixes
-// (for example a content revision, native-error probe or auto-refusal marker) without a
-// branch switch, rewind, truncation or prefix rewrite; those suffixes never justify
-// invalidating earlier segments or the logical conversation's verified prefix.
+// (a native-error probe, native-read failure or auto-refusal notice) without a branch
+// switch, rewind, truncation or prefix rewrite; those suffixes never justify invalidating
+// earlier segments or the logical conversation's verified prefix.
+//
+// Two suffixes stay structural. Older JS Antigravity nodes encode their unsafe same-index
+// rewrite generation in ":revision:<hash>" (":rewrite:<hash>" was introduced later), so a
+// changed revision hash can be a real content rewrite that must rotate projection_version
+// and logical history for rolling upgrades. A ":wake:<hash>" suffix marks a visible wake
+// notice in the transcript, so a wake change must rotate too rather than be dropped as a
+// transport-only refresh.
 func EquivalentSourceHistory(previous, current string) bool {
 	if previous == current {
 		return true
@@ -934,9 +941,7 @@ func sourceHistoryStructuralKey(history string) string {
 	out := make([]string, 0, len(parts))
 	for i := 0; i < len(parts); i++ {
 		switch parts[i] {
-		case "revision":
-			i = skipSourceHistoryRevision(parts, i)
-		case "native-errors", "auto-refusal", "wake":
+		case "native-errors", "auto-refusal":
 			if i+1 < len(parts) {
 				i++
 			}
@@ -946,27 +951,6 @@ func sourceHistoryStructuralKey(history string) string {
 		}
 	}
 	return strings.Join(out, ":")
-}
-
-func skipSourceHistoryRevision(parts []string, i int) int {
-	next := i + 1
-	if next >= len(parts) {
-		return len(parts) - 1
-	}
-	if parts[next] == "wake" {
-		if next+1 < len(parts) {
-			return next + 1
-		}
-		return next
-	}
-	next++
-	if next < len(parts) && parts[next] == "wake" {
-		if next+1 < len(parts) {
-			return next + 1
-		}
-		return next
-	}
-	return next - 1
 }
 
 // ObserveConversationSource records a segment's source history generation. A structural

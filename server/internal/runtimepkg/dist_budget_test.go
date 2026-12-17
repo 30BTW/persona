@@ -699,7 +699,11 @@ func TestDistBudget(t *testing.T) {
 	// and unwatched early exits, async huge-transcript yielded poll path) and replacing unbounded applyTranscriptLine
 	// argument spreads in integrations/antigravity/lib/{map,runtime}.js add 2,723 B packed
 	// (520,447 B -> 523,170 B, exact measured size with Go 1.27.1).
-	const budget = 523_170
+	// Forcing Antigravity meta-dirty removal pushes past the stale append guards and consulting the
+	// pending meta-dirty set in the rolling-tail append calculation (#34140 review;
+	// `integrations/antigravity/lib/runtime.js`) add 93 B packed (523,170 B -> 523,263 B, exact
+	// measured size with Go 1.27.4).
+	const budget = 523_263
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

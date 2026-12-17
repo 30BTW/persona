@@ -729,6 +729,63 @@ for (const recovered of [true, false]) {
   })
 }
 
+test('a watched transient native failure disappearing pushes a tip reset with unchanged history', async (t) => {
+  const { node, items, nativeFile } = await fixture(t, { stepsUnavailable: true, nativeErrorRetryMs: 0,
+    nativeError: { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' } })
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const failure = 'Persona could not read this turn\'s result from Antigravity.'
+  const failed = await items()
+  assert.equal(failed.items.at(-1).text, `API Error: ${failure}`)
+  const errorPush = await until('watched failure pushed', () => node.all('session.items').find((candidate) =>
+    candidate.items?.some((item) => item.text === `API Error: ${failure}`)))
+  assert.equal(errorPush.to_seq, 2)
+  const batchCount = node.all('session.items').length
+
+  const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  delete snapshot.stepsUnavailable
+  writeFileSync(nativeFile, JSON.stringify(snapshot))
+  const page = await items()
+  assert.deepEqual(page.items.map((item) => item.text), [input.content])
+  assert.equal(page.history, failed.history, 'dropping a transient native failure must not rotate history')
+
+  // The failure placeholder at seq 2 disappeared, lowering to_seq with unchanged history: the
+  // meta-dirty removal must still force a watched push so a client drops the stale error.
+  const removal = await until('watched failure removal pushed', () => node.all('session.items').slice(batchCount).find((candidate) =>
+    candidate.to_seq === 1 && candidate.from_seq === 1 && candidate.items?.length === 0))
+  assert.equal(removal.history, failed.history)
+})
+
+test('a pending meta-dirty removal is honored by the rolling-tail append calculation', async (t) => {
+  const { node, items, nativeFile } = await fixture(t, { stepsUnavailable: true, nativeErrorRetryMs: 0,
+    nativeError: { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' } })
+  const failure = 'Persona could not read this turn\'s result from Antigravity.'
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const failed = await items()
+  assert.equal(failed.items.at(-1).text, `API Error: ${failure}`)
+  const errorPush = await until('watched failure pushed', () => node.all('session.items').find((candidate) =>
+    candidate.items?.some((item) => item.text === `API Error: ${failure}`)))
+  assert.equal(errorPush.to_seq, 2)
+  assert.equal(failed.history, errorPush.history)
+
+  // While the session is not watched, drop the transient failure: the synchronous append cannot
+  // deliver, so the meta-dirty removal stays pending. A later read seeds the rolling tail.
+  await node.peer.call('session.unwatch', { session_id: SESSION })
+  const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  delete snapshot.stepsUnavailable
+  writeFileSync(nativeFile, JSON.stringify(snapshot))
+  const page = await items()
+  assert.deepEqual(page.items.map((item) => item.text), [input.content])
+  assert.equal(page.history, failed.history, 'dropping a transient native failure must not rotate history')
+
+  // Watching again must let the rolling-tail append path honor the pending meta-dirty removal
+  // (the placeholder at seq 2 disappeared, lowering to_seq with unchanged history).
+  const batchCount = node.all('session.items').length
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const removal = await until('rolling tail pushed the meta-dirty removal', () => node.all('session.items').slice(batchCount).find((candidate) =>
+    candidate.to_seq === 1 && candidate.from_seq === 1 && candidate.items?.length === 0))
+  assert.equal(removal.history, failed.history)
+})
+
 test('rewinding a failed turn removes its recovered error', async (t) => {
   const { node, row, items } = await fixture(t)
   await items()
