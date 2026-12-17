@@ -139,7 +139,7 @@ class WebHostTests(unittest.TestCase):
             ("ShellSlots.tsx", "shellSlotFillers(", "enabled && shellSlotFillers("),
         ):
             path = "web/src/core/" + file
-            source = (ROOT / path).read_text()
+            source = (ROOT / path).read_text(encoding="utf-8")
             with self.subTest(file=file):
                 self.assertIn(old, source)
                 self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new)}))
