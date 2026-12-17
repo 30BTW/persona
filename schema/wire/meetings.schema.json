@@ -5,12 +5,12 @@
   "description": "The assistant joins online meetings for the owner, at any meeting provider the hub has (docs/protocol/protocol.md \"Meetings: joining and booking ahead\"): now, from the owner's calendar or a pasted link, or booked ahead, one meeting or every occurrence of a repeating one. The hub reports the meetings_join feature while at least one provider can join. It never joins a meeting because the owner is in it: only one the owner asked for or booked. Providers sit behind the core's seam (meetingwire.Provider); nothing here is any one provider's. The Kotlin, TypeScript and ArkTS types are not generated yet: the change that adds an Android, web or HarmonyOS reader adds its language to x-out (dropping it from x-guard) and runs scripts/gen/extension_schema.py.",
   "x-out": {
     "go": "server/internal/meetingwire/meetings_gen.go",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/MeetingsWire.swift"
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/MeetingsWire.swift",
+    "arkts": "harmony/entry/src/main/ets/models/MeetingsWire.ets"
   },
   "x-guard": [
     "kotlin",
-    "ts",
-    "arkts"
+    "ts"
   ],
   "$defs": {
     "MeetingProviderID": {

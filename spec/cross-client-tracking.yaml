@@ -2635,7 +2635,7 @@ items:
         note: "Not started (#33038)."
       harmony:
         status: gap
-        note: "Not started (#33039)."
+        note: "Generated MeetingsWire.ets, MeetingsBooking domain contract, MeetingsBookingModel state layer, 4-locale strings, and read-only Recordings summary section landed (#33039); interactive join/book/skip/cancel buttons await Core UI Governance placement binding or standalone page audit."
     exit_bar: Every client offers upcoming meetings, joining now, booking one meeting or a series, and the bookings list against the generic API.
     evidence:
       issues: [33037, 33038, 33039]
@@ -2644,6 +2644,10 @@ items:
         - server/internal/meetings/bookings.go
         - server/internal/meetingwire/provider.go
         - server/internal/modules/lark/meetingbot/meeting_provider.go
+        - harmony/entry/src/main/ets/models/MeetingsWire.ets
+        - harmony/entry/src/main/ets/core/MeetingsBooking.ts
+        - harmony/entry/src/main/ets/models/MeetingsBookingModel.ets
+        - harmony/entry/src/main/ets/components/MeetingsBookingSection.ets
   - id: lark-meeting-join
     title: Send the Feishu meeting bot into a meeting the owner picks
     priority: P2
