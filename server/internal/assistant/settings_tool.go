@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
+	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementshttp"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/assistant/webfonts"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -32,12 +33,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// persona_settings: Persona changes its own settings for the user (docs/assistant/assistant.md "Current structure", the
-// "Control Persona itself" row). The assistant's own ("About me", its launcher, "notify tasks the main chat starts only
-// in the main chat") are its to read and change; the hub's (the inbox's rules, the blocked Claude config directories,
-// mail accounts…) are the hub's settings app's, which asks the user itself (app.tool persona_settings). Reads are free;
-// every change is a card on the phone that says what changes (before → after) and is applied only when approved, except
-// the exact reversible-setting allowlist when the owner's switch is on.
+// persona_settings routes reads and changes to their owner. Manager writes use an approval card
+// or an audited reversible change. The hub's settings app handles its own approvals.
 
 // personaSettingsInput is the complete built-in call, shared by direct and exact-batch execution.
 type personaSettingsInput struct {
@@ -70,16 +67,12 @@ type ownChange struct {
 	summary  string                   // for the assistant: the change made nothing to do
 	cardText func(l i18n.Lang) string // what the card says, in the user's language
 	apply    func(ctx context.Context) (string, error)
-	// revision is the state revision captured for an exact owner-action batch,
-	// when this setter has one. modelProfileWrite marks one catalog increment;
-	// later items in that same batch expect the revision advanced by their own
-	// predecessors, while an external write still conflicts.
+	// Exact batches advance the captured revision once per preceding modelProfileWrite.
+	// An external write still conflicts.
 	revision          *int64
 	modelProfileWrite bool
 	profileAfter      map[string]models.ModelProfile
-	// applyChecksProposal marks an apply that re-reads current state and
-	// atomically checks the approved state itself. Rebuilding such an
-	// operation would move its comparison baseline forward and hide a conflict.
+	// Rebuilding an apply that checks its own approved revision would hide a conflict.
 	applyChecksProposal bool
 	// reversible is present only on the audited, exactly restorable settings. Its raw before-image distinguishes an
 	// unset pointer from an explicitly saved default; applyAutomatic checks it again under the settings write lock.
@@ -253,6 +246,10 @@ func (s *Service) setModuleSwitch(ctx context.Context, raw json.RawMessage) (*ow
 	}, nil
 }
 
+func (s *Service) layoutSetting() uiplacementshttp.Setting {
+	return uiplacementshttp.NewSetting(s.managerIdentity(), s.hello, s.uiPlacementsStore, s.publishPlacements)
+}
+
 func (s *Service) allOwnSettings() []ownSetting {
 	getSet := []string{"get", "set"}
 	communicationSetting := ownSetting{Setting: settings.ManagerEntry(agentCommunicationKey, getSet),
@@ -260,7 +257,18 @@ func (s *Service) allOwnSettings() []ownSetting {
 			v, err := s.agentCommunicationEnabled(ctx)
 			return fmt.Sprint(v), err
 		}, set: s.setAgentCommunication}
+	layout := s.layoutSetting()
 	own := []ownSetting{
+		{Setting: settings.ManagerEntry(settings.UIPlacementsKey, []string{"get", "set", "reset"}), get: layout.Get,
+			change: func(ctx context.Context, action string, v json.RawMessage) (*ownChange, error) {
+				edit, err := layout.Prepare(ctx, action, v)
+				if err != nil || edit == nil {
+					return &ownChange{summary: settings.UIPlacementsKey + " is unchanged"}, err
+				}
+				before, after, undo := edit.Audit()
+				return &ownChange{applyChecksProposal: true, cardText: edit.Card, apply: edit.Apply, proposalDigest: edit.Digest(),
+					reversible: &reversibleSetting{before: before, after: after, restoreArgs: undo, customSave: edit.Apply}}, nil
+			}},
 		{Setting: settings.ManagerEntry(outboundPrivacyKey, getSet),
 			get: s.outboundPrivacyMode, set: s.setOutboundPrivacy,
 			cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-outbound.privacy_title") }},
@@ -965,7 +973,7 @@ func (s *Service) managedSettingTool(ctx context.Context, call ToolCall, a perso
 		return proto.TextResult(settings.ErrModelLedBundleRetired.Error(), true), true
 	}
 	var execution *ownerActionExecution
-	if a.Action == "set" || a.Action == "add" || a.Action == "remove" {
+	if a.Action == "set" || a.Action == "add" || a.Action == "remove" || a.Action == "reset" {
 		var err error
 		execution, err = s.consumeOwnerBuiltin(ctx, call.MachineID, call.SessionID, settings.ToolName, call.Arguments)
 		if err != nil {
@@ -1013,7 +1021,7 @@ func (s *Service) prepareOwnSettingAction(ctx context.Context, o ownSetting, act
 	switch {
 	case action == "set" && o.set != nil:
 		return o.set(ctx, value)
-	case action != "set" && o.change != nil && slices.Contains(o.Actions, action):
+	case o.change != nil && slices.Contains(o.Actions, action):
 		return o.change(ctx, action, value)
 	default:
 		return nil, fmt.Errorf("%s does not take %q (it takes %s)", o.Key, action, strings.Join(o.Actions, ", "))
@@ -1110,6 +1118,9 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 			}
 			return fresh.apply(ctx)
 		},
+	}
+	if o.Key == settings.UIPlacementsKey && change.reversible != nil {
+		op.LayoutRestore = change.reversible.restoreArgs
 	}
 	return settings.Confirm(ctx, settingsHost{s, s}, card, op)
 }

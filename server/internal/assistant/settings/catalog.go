@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	UIPlacementsKey            = "appearance.ui_placements"
 	AutoFreshSegmentKey        = "assistant.auto_fresh_segment"
 	DiscoveredOptInKey         = "execution.discovered_opt_in"
 	PromptWorkerSlimKey        = "assistant.prompt_worker_slim"
@@ -90,6 +91,11 @@ func CatalogKeys() []string {
 
 var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 	return map[string]assistantwire.Setting{
+		UIPlacementsKey: {
+			Title: "Interface Layout",
+			About: "Appearance and placement of controls by screen. Get entry IDs, recommendations and legal choices.",
+			Value: `set {"operations":[{"op":"set_visibility","target":{"scope":"…","region_id":"…","id":"…"},"visibility":"more"}]}. Reset with a target or {"all":true}.`,
+		},
 		"web.fonts.sans": {
 			Title: "Shared Web interface font",
 			About: "Interface font in Appearance. The serif preset affects reading text only. Browser-specific overrides take precedence.",
@@ -1224,6 +1230,7 @@ func DirectionAutoReviewPolicyID(key string) (string, bool) {
 
 // CardTitleKeys maps static persona_settings keys to assistant-settings_tool i18n title keys.
 var CardTitleKeys = map[string]string{
+	UIPlacementsKey:                                 "title_ui_placements",
 	"web.fonts.sans":                                "title_web_sans",
 	"web.fonts.mono":                                "title_web_mono",
 	AgentNotesDispatchKey:                           "title_agent_notes_dispatch",

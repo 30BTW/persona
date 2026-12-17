@@ -59,7 +59,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		}
 	}
 
-	add(followAccount, basic, low, "choice:default", "web.fonts.sans", "web.fonts.mono")
+	add(followAccount, basic, low, "choice:default", settings.UIPlacementsKey, "web.fonts.sans", "web.fonts.mono")
 	assistant(experimental, medium, off,
 		"wait_until", "conversation_topics_context", "conversation_topics_auto",
 		"main_auto_compact_turn_end", "prioritize_owner_requests", "main_background_holds_turn",
