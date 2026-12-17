@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -96,18 +97,11 @@ func (s *Service) staleOpenTodos() []Todo {
 // overdue-but-enabled task still counts: the scheduler owns its deferred run. An exhausted Until, disabled task,
 // completed one-off or missing next run does not. Unbound follow-ups are deliberately not inferred from prose.
 func (s *Service) staleScheduledTodoIDs(ctx context.Context, now time.Time) (map[string]bool, error) {
-	tasks, _, _, err := s.schedule().PeekSchedule(ctx)
+	tasks, runs, _, err := s.schedule().PeekSchedule(ctx)
 	if err != nil {
 		return nil, err
 	}
-	loc := s.location(ctx)
-	out := make(map[string]bool)
-	for _, t := range tasks {
-		if t.NextRunActive(now, loc, true) {
-			out[t.TodoID] = true
-		}
-	}
-	return out, nil
+	return schedule.OwnedTodoIDs(tasks, runs, now, s.location(ctx)), nil
 }
 
 // staleQueuedTodoIDs returns plan tasks with a live queue record. A queued start already has a concrete next attempt

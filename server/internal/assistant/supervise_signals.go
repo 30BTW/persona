@@ -1983,6 +1983,9 @@ taskLoop:
 			until = p.Until
 		}
 		working := pendingWake[t.ID] || s.matterReviewActive(t, now)
+		if v := t.Supervision; v != nil && v.Progress != nil && truth.ProgressLive(v.Progress.At, now, stallAfter(v.ExpectMinutes)) {
+			working = true
+		}
 		if !waits.Complete() { // A timed-out scan must not start new unbounded node reads.
 			for _, a := range t.Agents {
 				if _, ok := lists[a.MachineID]; !ok && a.active() {
@@ -1996,20 +1999,8 @@ taskLoop:
 			if silentRow(c) || upstreamRow(c) || unverifiedAgyTurn(c) {
 				continue
 			}
-			if taskapp.CleanlyStoppedAgent(c) {
-				if todoruntime.RecentlyActive(c, now, superviseAllStoppedAfter) {
-					working = true
-					break
-				}
-				continue
-			}
-			_, spin := s.noProgressSignal(t, c, now)
-			moved := taskprojection.LastSessionProgress(c)
-			fresh := !moved.IsZero() && now.Sub(moved) < stallAfter(0)
-			if v := t.Supervision; v != nil {
-				fresh = !moved.IsZero() && v.activeTimeSince(moved, now) < stallAfter(v.ExpectMinutes)
-			}
-			if todoruntime.CarriesWork(c, fresh || taskprojection.AliveBackgroundWork(c, now), spin) {
+			_, _ = s.noProgressSignal(t, c, now)
+			if truth.AgentLive(c, now, superviseAllStoppedAfter) {
 				working = true
 				break
 			}

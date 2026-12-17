@@ -1043,7 +1043,7 @@ func (s *Service) digestEntryChecked(ctx context.Context, g superviseSignal, web
 func (s *Service) digestEntryForCurrentSignal(ctx context.Context, g superviseSignal, web string) (prompts.SuperviseEntry, bool, bool) {
 	if g.matterWake() {
 		st, _ := s.store().(truth.WakeReader)
-		return truth.WakeEntry(ctx, st, g.Todo, g.Kind, g.Key, g.To, s.settings(ctx).Main, answerLanguage(s.hello(ctx).Locale))
+		return truth.WakeEntry(ctx, st, g.Todo, g.Kind, g.Key, g.To, s.settings(ctx).Main, answerLanguage(s.hello(ctx).Locale), truth.WakeOptions{Web: web, Route: s.JobRoute, Name: func(id string) string { return s.originDisplayName(ctx, s.settings(ctx), id) }})
 	}
 	if g.BgJob != nil {
 		return bgjob.DigestEntry(ctx, s, *g.BgJob, g.Kind, g.To, web)
