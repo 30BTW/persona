@@ -19,14 +19,18 @@ import (
 const receiptSessionsPerConnect = 8
 
 // nativeReceiptEnd binds Codex-style durations to the opening item.
-// Claude's parent UUID names the message that supplied the final answer.
+// Claude names the answer. Antigravity names both the opener and the reply line.
 func nativeReceiptEnd(d *proto.TurnDuration, ask, answer proto.Item) bool {
 	if d == nil || (d.UserItemID != "" && d.UserItemID != ask.ID) {
 		return false
 	}
-	if d.Source == "claude_turn_duration" {
+	switch d.Source {
+	case "claude_turn_duration":
 		uuid, _, _ := strings.Cut(answer.ID, "#")
 		return d.ParentUUID != "" && d.ParentUUID == uuid
+	case "agy_turn_end":
+		line, _, _ := strings.Cut(answer.ID, "#")
+		return d.UserItemID != "" && d.ParentUUID != "" && d.ParentUUID == line
 	}
 	return d.UserItemID != "" && d.ParentUUID == ""
 }
@@ -61,16 +65,27 @@ func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current 
 	if !current {
 		turn = items[:next+1]
 	}
-	if len(turn) < 3 {
+	// A checkpoint may follow the end. Keep the actual tail for stillEnded,
+	// which has to compare the last visible item when this is the current run.
+	proof := turn
+	for len(proof) > 0 {
+		it := &proof[len(proof)-1]
+		if it.Kind != proto.KindNotice || it.Role != "system" || it.Text != transcript.CompactedNotice ||
+			it.Task != nil || it.Wake || it.Injected != nil {
+			break
+		}
+		proof = proof[:len(proof)-1]
+	}
+	if len(proof) < 3 {
 		return nil, false
 	}
-	ask, answer, end := turn[0], turn[len(turn)-2], turn[len(turn)-1]
+	ask, answer, end := proof[0], proof[len(proof)-2], proof[len(proof)-1]
 	if end.Kind != "turn_duration" || !nativeReceiptEnd(end.TurnDuration, ask, answer) || end.TS.Before(ask.TS) || end.ID == "" ||
 		(!answer.TS.IsZero() && (answer.TS.Before(ask.TS) || answer.TS.After(end.TS))) ||
 		answer.Role != "assistant" || answer.Kind != proto.KindText || answer.Narration || strings.TrimSpace(answer.Text) == "" || transcript.ReplyPlaceholder(answer.Text) {
 		return nil, false
 	}
-	for _, it := range turn[1 : len(turn)-1] {
+	for _, it := range proof[1 : len(proof)-1] {
 		if it.Kind == "turn_duration" || it.Wake || it.Injected != nil || it.Kind == proto.KindNotice && strings.HasPrefix(it.Text, transcript.APIErrorPrefix) {
 			return nil, false
 		}

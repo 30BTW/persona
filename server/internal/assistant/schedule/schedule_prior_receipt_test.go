@@ -283,3 +283,82 @@ func TestReconnectReceiptOnlyUpdatesOnce(t *testing.T) {
 		t.Fatalf("events=%d, phase=%s", len(base.Events()), c.sched.Runs[0].Phase)
 	}
 }
+
+func TestScheduledAntigravityReceipt(t *testing.T) {
+	for _, tc := range []string{
+		"prior", "new work", "checkpoint", "current checkpoint", "native error",
+		"wrong parent", "missing parent", "wrong input", "missing input", "foreign source",
+		"notice", "wake", "task", "injection", "interruption", "unsettled",
+	} {
+		t.Run(tc, func(t *testing.T) {
+			ctx := t.Context()
+			sess := proto.Session{SessionID: "chat-1", Assistant: true, Agent: "antigravity", Status: proto.StatusDone, State: proto.StateIdle}
+			r, a := priorRunFixture(time.Now().UTC().Add(-3 * time.Hour))
+			// stepsToItems puts the end and reply at the same sequence and timestamp.
+			a[0].ID = "1@abc#0"
+			a[1].ID = "2@abc#0"
+			d := &proto.TurnDuration{Source: "agy_turn_end", ParentUUID: "2@abc", UserItemID: a[0].ID}
+			a[2] = proto.Item{ID: "2@abc#turn_duration", Seq: a[1].Seq, Role: "system", Kind: "turn_duration", TurnDuration: d, TS: a[1].TS}
+			cp := proto.Item{ID: "3@abc#0", Seq: 3, Role: "system", Kind: proto.KindNotice, Text: transcript.CompactedNotice, TS: a[1].TS.Add(time.Second)}
+			want := assistantwire.ScheduleUnconfirmed
+			switch tc {
+			case "prior":
+				want = assistantwire.ScheduleSucceeded
+			case "new work":
+				sess.State, sess.Status = proto.StateWorking, proto.StatusWorking
+				a = a[:4]
+				want = assistantwire.ScheduleSucceeded
+			case "wrong parent":
+				d.ParentUUID = "2@ab"
+			case "missing parent":
+				d.ParentUUID = ""
+			case "wrong input":
+				d.UserItemID = a[3].ID
+			case "missing input":
+				d.UserItemID = ""
+			case "foreign source":
+				d.Source = "codex_task_complete"
+			case "unsettled":
+				a = a[:2]
+			default:
+				switch tc {
+				case "checkpoint", "current checkpoint":
+					want = assistantwire.ScheduleSucceeded
+				case "native error":
+					a[1].Text = "API Error: 503"
+					want = assistantwire.ScheduleFailed
+				case "notice":
+					cp.Text = "Waiting for work"
+				case "wake":
+					cp.Wake = true
+				case "task":
+					cp.Task = &proto.TaskNote{}
+				case "injection":
+					cp.Injected = &proto.Injected{}
+				case "interruption":
+					cp.Text = transcript.InterruptedNotice
+				}
+				a = append(append(a[:3:3], cp), a[3:]...)
+				if tc == "current checkpoint" {
+					a = a[:4]
+				}
+			}
+			c, h, b := newTransientHarness(t, "job", ctx, sess)
+			c.sched.Runs = []ScheduleRun{r}
+			h.setItems(a...)
+			check := func() { c.ReconcileMachineRuns(ctx, r.MachineID) }
+			if tc == "new work" {
+				check = func() { c.ReconcileRun(ctx, r.MachineID, r.SessionID) }
+			}
+			check()
+			if got := c.sched.Runs[0]; got.Phase != want || got.ID != r.ID {
+				t.Fatalf("got phase %s, want %s for the original run", got.Phase, want)
+			}
+			n := len(b.Events())
+			check()
+			if len(h.sendTimes) != 0 || len(h.pushList()) != 0 || len(b.Events()) != n {
+				t.Error("receipt reconciliation replayed work")
+			}
+		})
+	}
+}
