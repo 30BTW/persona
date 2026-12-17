@@ -475,25 +475,6 @@ func TestTodoBotmuxChatMajority(t *testing.T) {
 	})
 }
 
-func TestChatMajority(t *testing.T) {
-	k := func(s string) [2]string { return [2]string{"m", s} }
-	for _, c := range []struct {
-		agents map[[2]string]string
-		want   string
-	}{
-		{nil, ""},
-		{map[[2]string]string{k("a"): "t1"}, "t1"},
-		{map[[2]string]string{k("a"): "t1", k("b"): "t2"}, ""},
-		{map[[2]string]string{k("a"): "t1", k("b"): "t1", k("c"): "t2"}, "t1"},
-		{map[[2]string]string{k("a"): "t1", k("b"): "t1", k("c"): "t1", k("d"): "t2", k("e"): "t2"}, ""},
-		{map[[2]string]string{k("self"): "t2", k("a"): "t1"}, "t1"}, // self does not count
-	} {
-		if got := chatMajority(c.agents, k("self")); got != c.want {
-			t.Errorf("chatMajority(%v) = %q, want %q", c.agents, got, c.want)
-		}
-	}
-}
-
 // The chat rule does not feed itself: an agent it linked does not vote, so one agent on a todo brings the chat's
 // others once, not their followers' followers. A machine not heard from lately votes no more; an agent removed by hand
 // is not taken back; a done todo takes nobody.
@@ -533,6 +514,37 @@ func TestTodoBotmuxChatLimits(t *testing.T) {
 		e.sessions("n37", s("far", "oc_x"))
 		if e.todoOf("n37", "far") != "" {
 			t.Fatal("a stale machine voted")
+		}
+	})
+}
+
+// A conversation switched to the other engine keeps its to-do (#34362): the session running it now takes the link and its source, the one it left is released, and the goal sync and the stuck clock follow it, in both directions.
+// A switch under way or failed (the same session on the other engine) and a child Agent (persona_from) release nobody.
+func TestTodoLinkFollowsAnEngineSwitch(t *testing.T) {
+	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+		td := e.newTodo("task")
+		row := func(id, agent string, from ...proto.EngineLeg) proto.Session {
+			return proto.Session{SessionID: id, Agent: agent, Status: proto.StatusWorking, Hierarchy: &proto.SessionHierarchy{EngineHistory: from}}
+		}
+		kid := proto.Session{SessionID: "kid", Status: proto.StatusWorking, SpawnFrom: td + "@box/claude-1"}
+		e.sessions("box", row("claude-1", "claude"))
+		e.must("PUT", "/api/v1/todos/"+td+"/agents/box/claude-1", "")
+		e.sessions("box", row("claude-1", "codex"), kid)
+		if e.todoOf("box", "claude-1") != td || e.todoOf("box", "kid") != td {
+			t.Fatalf("a switch under way, or a child Agent, moved the link: %+v", e.get(td).Agents)
+		}
+		for _, to := range []proto.Session{row("codex-1", "codex", proto.EngineLeg{SessionID: "claude-1"}), row("claude-1", "claude", proto.EngineLeg{SessionID: "codex-1"})} {
+			moved, from := time.Now().Truncate(time.Microsecond), to.EngineHistory()[0].SessionID
+			e.sessions("box", to, kid)
+			todo := todoNow(e.s, td)
+			gs, d := newGoalSyncService()
+			d.sessions = map[string]proto.Session{to.SessionID: row(to.SessionID, "codex"), from: row(from, "codex")}
+			gs.syncCodexGoalsForTask(context.Background(), todo)
+			todo.Supervision = &Supervision{}
+			c, stuck := stuckOf(todo, nil, false, time.Time{}, moved.Add(2*stuckAfter))
+			if now, calls := agentOf(todo, to.SessionID), d.Calls(); now == nil || !now.active() || now.Source != "manual" || agentOf(todo, from).active() || len(calls) != 1 || calls[0].SessionID.String() != to.SessionID || !stuck || c.since.Before(moved) {
+				t.Fatalf("after the switch to %s: agents %+v, goal syncs %+v, stuck %v since %v", to.SessionID, todo.Agents, calls, stuck, c.since.Sub(moved))
+			}
 		}
 	})
 }

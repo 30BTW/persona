@@ -299,6 +299,7 @@ Link/release semantics:
 - When an Agent is linked to a new to-do and is active on another, the same transaction marks the original association `released` (records `released_at`); the old to-do shows it as "Previously involved".
 - If an Agent previously involved in this to-do is manually linked back, clear `released_at`/`dismissed_at`, and refresh `linked_at` and snapshot information.
 - When the user removes an Agent from a to-do, set that row's `released_at`/`dismissed_at` (soft removal, excluded from API results).
+- When a linked Agent's conversation switches engine (Claude Code ↔ Codex), a new session runs it and names the earlier one in its `engine_history`. The session list that first shows it links the new session with the earlier link's `source` and `via`, then releases the earlier one ("Previously involved"), so the goal sync and the stuck watch follow the session running the work now. While the earlier session is still listed (a switch under way, or one that failed and stayed where it was) nothing moves, and an Agent the user removed is not linked again (#34362).
 
 ## Core Task read API
 

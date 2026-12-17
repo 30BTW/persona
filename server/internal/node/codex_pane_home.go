@@ -115,6 +115,8 @@ func (n *Node) codexPaneIdentity(a host.Agent, bound string, waiting bool, taken
 	hook, reported := n.codexHookPane(a), a.SessionID()
 	if reported == "" && hook != "" {
 		bound = hook
+	} else if n.codices != nil && bound != "" && n.otherProduct(bound) {
+		bound = "" // a switch from another engine started this Codex in that session's pane (#34362): not its thread
 	}
 	q := codexPaneQuery{reported: reported, bound: bound, title: a.Title, waiting: waiting, hook: hook}
 	q.home, q.verified = n.codexPaneOwner(a, q.reported, bound)
