@@ -1365,6 +1365,9 @@ func (n *Node) codexPaneControls(s *proto.Session, rollout quickMeta) {
 			s.Queued = q
 		}
 	}
+	if withdrawn := n.withdrawnQueuedIDs(id); len(withdrawn) > 0 {
+		s.SetWithdrawnQueuedIDs(withdrawn)
+	}
 	if c, thread, driven := n.codexEffortThread(id); driven {
 		s.Model = n.codexModelNow(id, c, thread, s.Model)
 		s.Capabilities.Model = proto.Bool(true)

@@ -53,7 +53,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { acceptOutgoing, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, type DeliveryReply } from "../../lib/outbox";
 import { effectiveRequestedModel } from "../../lib/model-change";
 import { apiOp } from "../../lib/ops";
-import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, useMessageFeedback } from "../../lib/message-send";
+import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback } from "../../lib/message-send";
 import { claimRestore, noteOwnSend, withdrawnOwnSend } from "../../lib/own-sends";
 import { conversationKey, pickedLauncher, pickedModel, usePickedLauncher, usePickedModel } from "../../lib/assistant-chat";
 import { splitSkillDraft } from "../../lib/skill-mentions";
@@ -921,9 +921,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     setPending((ps) => removeWithdrawnQueuedIds(ps, ids));
   }, [mid, sid]);
   const ownQueued = useMemo(() => ownQueuedSlice(session), [session]);
+  const withdrawnQueuedIds = session?.withdrawn_queued_ids;
   const { optimisticQueue, shownPending, inQueueIds: inQueue, expiringPending } = useMemo(
-    () => partitionPendingForRender(pending, ownQueued, state),
-    [pending, ownQueued, state],
+    () => partitionPendingForRender(pending, ownQueued, state, withdrawnQueuedIds),
+    [pending, ownQueued, state, withdrawnQueuedIds],
   );
   const feedbackExclude = inQueue.size ? inQueue : undefined;
   const sendFeedback = useMessageFeedback(mid, sid, undefined, feedbackExclude);
@@ -932,11 +933,23 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   useLayoutEffect(() => {
     if (!hasQueue) queueMemory.current = undefined;
   }, [hasQueue]);
-  const visibleOutbox = useMemo(() => dedupeQueuedOutbox(outbox, session?.queued), [outbox, session?.queued]);
-  const queueCandidates = useMemo(() => [
-    ...pending.filter((p) => !p.handoff && !p.removing),
-    ...outbox.filter((e) => e.state !== "failed").map((e) => ({ id: e.id, raw: e.text, images: e.images, before: [] as string[] })),
-  ], [pending, outbox]);
+  const visibleOutbox = useMemo(() => {
+    const deduped = dedupeQueuedOutbox(outbox, session?.queued);
+    if (!withdrawnQueuedIds?.length) return deduped;
+    const withdrawn = new Set(withdrawnQueuedIds.map((id) => id.trim().toLowerCase()).filter(Boolean));
+    return withdrawn.size ? deduped.filter((entry) => !withdrawn.has(entry.id.toLowerCase())) : deduped;
+  }, [outbox, session?.queued, withdrawnQueuedIds]);
+  const queueCandidates = useMemo(() => {
+    const withdrawn = withdrawnQueuedIds?.length
+      ? new Set(withdrawnQueuedIds.map((id) => id.trim().toLowerCase()).filter(Boolean))
+      : null;
+    return [
+      ...pending.filter((p) => !p.handoff && !p.removing && !withdrawn?.has(p.id.toLowerCase())),
+      ...outbox
+        .filter((e) => e.state !== "failed" && !withdrawn?.has(e.id.toLowerCase()))
+        .map((e) => ({ id: e.id, raw: e.text, images: e.images, before: [] as string[] })),
+    ];
+  }, [pending, outbox, withdrawnQueuedIds]);
   // the owner's messages the assistant keeps after they could not go in, from the row: on every device (#10194)
   // (not one this page still draws as sending: the row can come before the send's answer)
   const keptUndelivered = shownUndelivered(session, live.items, pending.map((p) => p.id));
@@ -1740,10 +1753,28 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     }
   }, [captureReadingAnchor, clearDisclosureAnchor]);
   useLayoutEffect(() => {
+    if (!withdrawnQueuedIds?.length) return;
+    settleMessageWithdrawn(mid, sid, withdrawnQueuedIds);
+    const key = outboxKey(mid, sid);
+    const withdrawn = new Set(withdrawnQueuedIds.map((id) => id.trim().toLowerCase()).filter(Boolean));
+    if (!withdrawn.size) return;
+    for (const id of withdrawnQueuedIds) {
+      discardOutbox(mid, sid, id);
+      forgetOutgoing(key, id);
+    }
+    for (const entry of outbox) {
+      if (withdrawn.has(entry.id.toLowerCase())) {
+        discardOutbox(mid, sid, entry.id);
+        forgetOutgoing(key, entry.id);
+      }
+    }
+    setPending((ps) => removeWithdrawnQueuedIds(ps, withdrawnQueuedIds));
+  }, [withdrawnQueuedIds, mid, sid, outbox]);
+  useLayoutEffect(() => {
     const now = Date.now();
-    const { promotedIds } = promoteDequeuedToHandoff(pending, ownQueued, now);
+    const { promotedIds } = promoteDequeuedToHandoff(pending, ownQueued, now, withdrawnQueuedIds);
     if (!promotedIds.length) return;
-    setPending((ps) => promoteDequeuedToHandoff(ps, ownQueued, now).nextPending);
+    setPending((ps) => promoteDequeuedToHandoff(ps, ownQueued, now, withdrawnQueuedIds).nextPending);
     const key = outboxKey(mid, sid);
     for (const id of promotedIds) {
       const entry = pending.find((p) => p.id === id);
@@ -1751,7 +1782,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       resumeMessageHandoff(mid, sid, id, entry?.raw);
     }
     if (atEnd.current) follow(true);
-  }, [pending, ownQueued, mid, sid, follow]);
+  }, [pending, ownQueued, withdrawnQueuedIds, mid, sid, follow]);
   const dragging = useRef(false);
   const pointerButtons = useRef<number | undefined>(undefined);
   const firstLiveSeq = earlier.liveItems[0]?.seq ?? Infinity;

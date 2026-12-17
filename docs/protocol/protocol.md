@@ -1606,6 +1606,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
  "view":{"phase":"needs_you","reason":{"kind":"cards","n":2},"counted":true,"rank":0}, // the five-phase view the manager computes (agent_view feature, #15397): phase needs_you|working|done|error|idle, reason tagged by kind, counted in the Agents list's Needs you (fleetcount's decision), rank (lower first); state and status stay as they are. Absent from older hubs and managers (docs/protocol/agent-states.md "Five phases")
  // Session hierarchy (#5120, #5180, see "Session hierarchy" below), each omitted when empty:
  "completed_todo":{"id":"todo_…","title":"…"},  // display-only completed ownership, never active `todo` or supervision (#5929)
+ "withdrawn_queued_ids":["<client_msg_id>"],    // Persona-sent client_msg_ids removed from a native runtime queue (for example deleted inside Codex App or via session.queue.edit) before ever entering the transcript (#32509); clients settle matching local outbox bubbles and send receipts without hiding real transcript items. Omitted when empty
  "started_at":"...",                    // when the session began (a Codex rollout's first line, a runtime's created time); set by the node where it knows it
  "creation_id":"<id>",                  // start-call identity, used to bind a pre-created task to a session that appears later; omitted when unknown (#5732)
  "asking_parent_session_id":"<sid>",    // a runtime child that waits for the user (status blocked, its parent fields cleared): the parent it asks for. Set by the node

@@ -1883,6 +1883,8 @@ export function upsertSession(s: Session, opts: { undelivered?: boolean } = {}) 
       if (s.queued === undefined) delete merged.queued;
       else merged.queued = s.queued;
       if (s.queued_unconfirmed === undefined) delete merged.queued_unconfirmed;
+      if (s.withdrawn_queued_ids === undefined) delete merged.withdrawn_queued_ids;
+      else merged.withdrawn_queued_ids = s.withdrawn_queued_ids;
       if (s.queued_relayed === undefined) delete merged.queued_relayed;
       else merged.queued_relayed = s.queued_relayed;
     } else {
@@ -1999,6 +2001,8 @@ function syncAssistant(mid: string, list: Session[]): Partial<State> {
       if (s.queued === undefined) delete next.queued;
       else next.queued = s.queued;
       if (s.queued_unconfirmed === undefined) delete next.queued_unconfirmed;
+      if (s.withdrawn_queued_ids === undefined) delete next.withdrawn_queued_ids;
+      else next.withdrawn_queued_ids = s.withdrawn_queued_ids;
       if (s.queued_relayed === undefined) delete next.queued_relayed;
       else next.queued_relayed = s.queued_relayed;
     }
