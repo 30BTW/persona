@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/readonlyguard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -504,31 +505,6 @@ func handoffSpans(legs []proto.EngineLeg, after int, cur, from string) []handoff
 	return append(out, handoffSpan{SessionID: cur, Agent: from, After: prev})
 }
 
-// engineMode is the permission mode engine to starts in, from mode, the one the session runs in now: plan stays plan
-// on Claude Code and Codex (and becomes interactive "default" on Antigravity so a read-only session never silently
-// escalates to bypassPermissions); bypassPermissions goes to Codex and Antigravity; acceptEdits/auto go to Antigravity;
-// the rest is the launcher's own.
-func engineMode(to, mode string) string {
-	if to == agyAgent {
-		switch mode {
-		case proto.ModeBypass, "acceptEdits", "auto":
-			return mode
-		case "plan", "default":
-			return "default"
-		}
-		return ""
-	}
-	switch mode {
-	case "plan":
-		return mode
-	case proto.ModeBypass:
-		if to == "codex" {
-			return mode
-		}
-	}
-	return ""
-}
-
 // applyEngineSwitch carries out session id's pending switch ps to the other engine before the user's message is typed,
 // inside send's turn (pane: the agent's; from: the engine it runs). handled false leaves the message to go as always:
 // a switch that no longer applies (too old, on that engine already) is dropped, one of a busy agent waits. handled
@@ -581,7 +557,7 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 		r, back = n.resumeWith(id, sendOpts{}), n.ranExecution(id, prev)
 		modeNow = r.mode
 	}
-	mode := engineMode(ps.Agent, modeNow)
+	mode := readonlyguard.EngineSwitchMode(ps.Agent, modeNow, prev.DispatchReadonly)
 	// The last look before the first Ctrl+C: the checks took a while, and a turn may have started, a dialog come up or
 	// someone typed at the computer meanwhile.
 	if why := n.engineBusy(ctx, id, from); why != "" {
@@ -746,7 +722,7 @@ func (n *Node) startEngine(ctx context.Context, c *engineCarry, h *pendingHandof
 	began := time.Now()
 	id, err := p.parked, error(nil)
 	fresh := p.fresh
-	fresh.TaskInstructions = c.prev.TaskInstructions
+	fresh.TaskInstructions, fresh.EnforceReadonly = c.prev.TaskInstructions, c.prev.DispatchReadonly
 	switch {
 	case p.to == agyAgent:
 		launch, lerr := n.launcherFor(n.startKind(sctx))
@@ -814,8 +790,10 @@ func (n *Node) resumeParked(ctx context.Context, c *engineCarry, cwd, prompt str
 	var err error
 	if p.to == "claude" {
 		if err = n.openElsewhereRefusal(p.parked); err == nil {
+			resume := p.resume
+			resume.EnforceReadonly = c.prev.DispatchReadonly
 			var s *proto.Session
-			s, err = n.start(ctx, cwd, ps.Launcher, prompt, p.parked, p.a.WorkspaceID, c.mode, ps.Effort, "", "", "claude", p.resume)
+			s, err = n.start(ctx, cwd, ps.Launcher, prompt, p.parked, p.a.WorkspaceID, c.mode, ps.Effort, "", "", "claude", resume)
 			if err == nil && s.PaneID != p.a.PaneID {
 				// it came up somewhere else meanwhile: start found it running and typed nothing
 				err = fmt.Errorf("session %s runs in %s", p.parked, s.PaneID)
@@ -982,7 +960,7 @@ func (n *Node) resumeParkedCodex(ctx context.Context, c *engineCarry, prompt str
 	}
 	codexResumes.Delete(id)
 	st := sessionState{Pane: p.a.PaneID, Launcher: ps.Launcher, Cwd: p.parkedCwd, StartedAt: time.Now().UTC(), Model: p.resume.Model,
-		ModelEffort: p.resume.Effort, EngineHistory: c.legs, TaskInstructions: prev.TaskInstructions, TaskInstructionChannel: prev.TaskInstructionChannel}
+		ModelEffort: p.resume.Effort, EngineHistory: c.legs, DispatchReadonly: c.prev.DispatchReadonly || prev.DispatchReadonly, TaskInstructions: prev.TaskInstructions, TaskInstructionChannel: prev.TaskInstructionChannel}
 	if had && !prev.StartedAt.IsZero() {
 		st.StartedAt = prev.StartedAt
 	}
@@ -1075,7 +1053,7 @@ func (n *Node) engineSwitched(ctx context.Context, c *engineCarry, newID string)
 func (n *Node) engineSwitchedTo(ctx context.Context, c *engineCarry, newID string, old bool) {
 	p := c.plan
 	recorded := n.state.update(newID, func(v *sessionState) bool {
-		v.EngineHistory, v.PendingSwitch = slices.Clone(c.legs), nil
+		v.EngineHistory, v.PendingSwitch, v.DispatchReadonly = slices.Clone(c.legs), nil, v.DispatchReadonly || c.prev.DispatchReadonly
 		if p.to == "codex" && c.ps.Model != "" && v.Model == "" {
 			v.Model = c.ps.Model // what a Resume of it runs (resumeOtherWith)
 		}
@@ -1087,7 +1065,7 @@ func (n *Node) engineSwitchedTo(ctx context.Context, c *engineCarry, newID strin
 	if !recorded {
 		// A session Persona has no record of (a parked Codex thread started elsewhere, a late thread): one now, or the
 		// conversation's chain would end at the session switched away from and both be rows.
-		st := sessionState{Pane: p.a.PaneID, Launcher: c.ps.Launcher, Cwd: p.cwd, StartedAt: time.Now().UTC(), EngineHistory: slices.Clone(c.legs)}
+		st := sessionState{Pane: p.a.PaneID, Launcher: c.ps.Launcher, Cwd: p.cwd, StartedAt: time.Now().UTC(), EngineHistory: slices.Clone(c.legs), DispatchReadonly: c.prev.DispatchReadonly}
 		if newID == p.parked {
 			st.Cwd = p.parkedCwd
 		}

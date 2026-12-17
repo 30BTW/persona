@@ -956,6 +956,9 @@ func (n *Node) decorateState(s *proto.Session, managesModel bool) (sessionState,
 		if st.IsSubagent && !s.Assistant {
 			n.applySubagentState(s, st.ParentSessionID, st.ParentMachineID, st.SubagentOrigin)
 		}
+		if st.DispatchReadonly && (s.Agent == "" || s.Agent == "claude") {
+			s.PermissionMode = proto.ModePlan
+		}
 	} else if managesModel && n.state != nil {
 		if raw, exists := n.state.get(s.SessionID); exists && raw.ExternalResume && raw.Launcher == "" {
 			if model := cmp.Or(n.pickedModel(s.SessionID), raw.Model); model != "" {

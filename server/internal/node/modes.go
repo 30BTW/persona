@@ -528,6 +528,9 @@ func (n *Node) currentModesWithEffort(id string, m quickMeta, confirmed string, 
 	if observedAt.After(m.effortAt) {
 		effort = confirmed
 	}
+	if n.isDispatchReadonly(id) {
+		mode = proto.ModePlan
+	}
 	return mode, effort
 }
 
@@ -830,6 +833,10 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 	}
 	if n.codexPath(id) != "" || n.traexPath(id) != "" { // not driven through an app-server: no way to set either
 		return refusal(proto.CodeModesUnsupported, "Codex / TRAE CLI 的会话不支持在手机上改权限模式和思考强度", map[string]any{"delivered": "none"})
+	}
+	if mode == proto.ModePlan && n.isDispatchReadonly(id) {
+		return refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.session_modes_unavailable"),
+			map[string]any{"delivered": "none", "reason": "session_modes_unavailable"})
 	}
 	if mode == "" && effort != "" {
 		if handled, err := n.ccPluginSetSettings(ctx, id, "", effort); handled {
