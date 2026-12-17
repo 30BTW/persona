@@ -1,4 +1,4 @@
-package node
+package claude
 
 import (
 	"os"
@@ -28,7 +28,7 @@ func TestEndOfTurnAskIsTheBlockedQuestion(t *testing.T) {
 	)
 	call := func(input string) string {
 		return `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-11-26T10:00:04Z","cwd":"/src/app","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"` +
-			endOfTurnTool + `","input":` + input + `}]}}`
+			EndOfTurnTool + `","input":` + input + `}]}}`
 	}
 	other := `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-11-26T10:00:04Z","cwd":"/src/app","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}]}}`
 
@@ -43,13 +43,13 @@ func TestEndOfTurnAskIsTheBlockedQuestion(t *testing.T) {
 		"answered":    {[]string{prompt, call(`{"recap":"r","ask":"Release the two links now?","blocked":true}`), result, closing, answer}, ""},
 		"text only":   {[]string{prompt, `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-11-26T10:00:04Z","cwd":"/src/app","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}`}, ""},
 	} {
-		if got := endOfTurnAsk(write(strings.ReplaceAll(name, " ", "-"), c.lines...)); got != c.want {
+		if got := EndOfTurnAsk(write(strings.ReplaceAll(name, " ", "-"), c.lines...)); got != c.want {
 			t.Errorf("%s: ask %q, want %q", name, got, c.want)
 		}
 	}
 	// The owner answering after it was read: the transcript grew, so it is read again and no longer waits.
 	p := write("grows", prompt, call(`{"recap":"r","ask":"Go?","blocked":true}`), result, closing)
-	if got := endOfTurnAsk(p); got != "Go?" {
+	if got := EndOfTurnAsk(p); got != "Go?" {
 		t.Fatalf("before the answer: %q", got)
 	}
 	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
@@ -58,7 +58,7 @@ func TestEndOfTurnAskIsTheBlockedQuestion(t *testing.T) {
 	}
 	f.WriteString(answer + "\n")
 	f.Close()
-	if got := endOfTurnAsk(p); got != "" {
+	if got := EndOfTurnAsk(p); got != "" {
 		t.Fatalf("after the answer: %q, want none", got)
 	}
 }
