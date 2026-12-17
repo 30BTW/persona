@@ -18,18 +18,33 @@ import (
 // Each conversation uses a single TaskStateTurns read under a shared deadline.
 const receiptSessionsPerConnect = 8
 
-// nativeReceiptEnd binds Codex-style durations to the opening item.
-// Claude names the answer. Antigravity names both the opener and the reply line.
-func nativeReceiptEnd(d *proto.TurnDuration, ask, answer proto.Item) bool {
+// receiptItemID preserves first-segment IDs and rejects malformed or nested scopes.
+func receiptItemID(id string) (segment, source string, ok bool) {
+	if !strings.HasPrefix(id, "segment:") {
+		return "", id, id != ""
+	}
+	segment, source, ok = proto.ParseSegmentItemID(id)
+	return segment, source, ok && !strings.HasPrefix(source, "segment:")
+}
+
+// Projection scopes the opener reference but leaves the native reply parent
+// untouched. Check the scope of all three items before comparing physical IDs.
+func nativeReceiptEnd(ask, answer, end proto.Item) bool {
+	d := end.TurnDuration
 	if d == nil || (d.UserItemID != "" && d.UserItemID != ask.ID) {
 		return false
 	}
+	segment, _, inputOK := receiptItemID(ask.ID)
+	replySegment, reply, replyOK := receiptItemID(answer.ID)
+	endSegment, _, endOK := receiptItemID(end.ID)
+	if !inputOK || !replyOK || !endOK || segment != replySegment || segment != endSegment {
+		return false
+	}
+	line, _, _ := strings.Cut(reply, "#")
 	switch d.Source {
 	case "claude_turn_duration":
-		uuid, _, _ := strings.Cut(answer.ID, "#")
-		return d.ParentUUID != "" && d.ParentUUID == uuid
+		return d.ParentUUID != "" && d.ParentUUID == line
 	case "agy_turn_end":
-		line, _, _ := strings.Cut(answer.ID, "#")
 		return d.UserItemID != "" && d.ParentUUID != "" && d.ParentUUID == line
 	}
 	return d.UserItemID != "" && d.ParentUUID == ""
@@ -80,7 +95,7 @@ func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current 
 		return nil, false
 	}
 	ask, answer, end := proof[0], proof[len(proof)-2], proof[len(proof)-1]
-	if end.Kind != "turn_duration" || !nativeReceiptEnd(end.TurnDuration, ask, answer) || end.TS.Before(ask.TS) || end.ID == "" ||
+	if end.Kind != "turn_duration" || !nativeReceiptEnd(ask, answer, end) || end.TS.Before(ask.TS) ||
 		(!answer.TS.IsZero() && (answer.TS.Before(ask.TS) || answer.TS.After(end.TS))) ||
 		answer.Role != "assistant" || answer.Kind != proto.KindText || answer.Narration || strings.TrimSpace(answer.Text) == "" || transcript.ReplyPlaceholder(answer.Text) {
 		return nil, false

@@ -15,6 +15,8 @@
   Antigravity supplies both the opening item and the reply line (#34083). Check both. A compaction
   notice can follow the end and remains the actual tail for the live-session check. Use the watcher's
   compaction predicate (#34103) for the whole suffix. A continuation summary can follow the boundary.
+  In a later conversation segment (#34115), history scopes the input, reply and end IDs together.
+  The native parent still names the physical reply. Check all three segments before resolving that parent.
 
 - A passive receipt owns its input, not a whole conversation (#34018). Check for active ownership separately
   when routing approvals, selecting an anchor, mirroring a turn and publishing completion markers. A delayed answer
