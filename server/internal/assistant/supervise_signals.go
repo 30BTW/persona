@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/closeoutgate"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	"github.com/nwverse/persona/server/internal/assistant/leaderdown"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/reportline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -61,6 +62,8 @@ const (
 	// sigLeaderStuck: a leader's task is stuck (leader_reports.go): the main conversation says so in one line, no push
 	// (the owner's ruling after H1, #3609). Detail is the direction's name and where it is stuck.
 	sigLeaderStuck = "leader_stuck"
+	// sigLeaderDown: a direction lead's launcher cannot fall back (#33594); the kind and wording live in leaderdown.
+	sigLeaderDown = leaderdown.Kind
 	// sigCheck: a recurring schedule linked to the task (schedule_todo.go) has news of it, the hub's and never its
 	// Agent's (#11587). Report says which: its check saw no progress, could not save what it saw, or the owner
 	// answered the decision it raised (checkDecided), which did not go to the Agent.
@@ -337,6 +340,9 @@ func (g superviseSignal) prConflictURL() string {
 func (g superviseSignal) id() string {
 	if g.Kind == truth.Escalated {
 		return g.Kind + "@" + g.Key
+	}
+	if g.Kind == sigLeaderDown {
+		return leaderdown.ID(g.Machine, g.Session)
 	}
 	if g.Kind == sigForegroundStalled {
 		return g.Todo + "|" + g.Kind + "@" + g.Machine + "/" + g.Session

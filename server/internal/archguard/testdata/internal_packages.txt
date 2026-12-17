@@ -190,6 +190,7 @@ internal/assistant/larkxdm legacy
 internal/assistant/launch legacy
 internal/assistant/launcherkey legacy
 internal/assistant/launcherlist legacy
+internal/assistant/leaderdown refactor-split split from internal/assistant for the direction-leader-down notifier and limit-fallback return backoff
 internal/assistant/lifecycle legacy
 internal/assistant/limitwait legacy
 internal/assistant/linkroles legacy
