@@ -226,7 +226,7 @@ func readTool(ctx context.Context, hub *hubClient, name, kind, id, query string)
 		}
 		matched := filterVoiceTodos(todos, query, listMost)
 		var loc *time.Location
-		if slices.ContainsFunc(matched, func(t todoRow) bool { return t.DueAt != nil && !t.DueAt.IsZero() }) {
+		if slices.ContainsFunc(matched, func(t todoRow) bool { return !t.DueAt.IsZero() }) {
 			loc = hub.userLocation(ctx)
 		}
 		res.Todos = formatVoiceTodos(matched, loc)
@@ -293,11 +293,11 @@ func formatVoiceTodos(todos []todoRow, loc *time.Location) []prompts.VoiceTodo {
 	var out []prompts.VoiceTodo
 	for _, t := range todos {
 		v := prompts.VoiceTodo{Title: clipRunes(oneLine(t.Title), 80)}
-		if t.Ask != nil {
+		if t.AskPending {
 			v.State = "waiting"
 		}
-		if t.DueAt != nil {
-			v.Due = spokenTime(*t.DueAt, loc)
+		if !t.DueAt.IsZero() {
+			v.Due = spokenTime(t.DueAt, loc)
 		}
 		out = append(out, v)
 	}

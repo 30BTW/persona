@@ -217,27 +217,35 @@ type todo struct {
 
 var errHTTPUnavailable = errors.New("no scoped hub HTTP client")
 
+// taskPageLimit is the largest page GET /api/v1/tasks accepts.
+const taskPageLimit = 200
+
 func (svc *service) todos(ctx context.Context) ([]todo, error) {
 	if svc.client == nil {
 		return nil, errHTTPUnavailable
 	}
-	result, err := svc.client.ListTodos(ctx, ext.ListTodosOptions{})
-	if err != nil {
-		return nil, err
-	}
-	if result.Partial || result.HasMore || result.ClosedHasMore || result.Oversized {
-		return nil, errors.New("incomplete to-do list")
-	}
-	items := make([]todo, 0, len(result.Todos))
-	for _, row := range result.Todos {
-		item := todo{ID: row.ID, Title: row.Title, Project: row.Project, Created: row.CreatedAt, Updated: row.UpdatedAt}
-		if row.DoneAt != nil {
-			item.Closed = *row.DoneAt
+	// /api/v1/tasks is keyset paginated: page through every cursor so the weekly
+	// report keeps the complete ledger the old unpaged /api/v1/todos returned.
+	items := make([]todo, 0)
+	var cursor string
+	for {
+		page, err := svc.client.ListTasks(ctx, ext.ListTasksOptions{Limit: taskPageLimit, Cursor: cursor})
+		if err != nil {
+			return nil, err
 		}
-		if row.CancelledAt != nil {
-			item.Cancelled, item.Closed = true, *row.CancelledAt
+		for _, row := range page.Tasks {
+			item := todo{ID: row.ID, Title: row.Title, Project: row.Project, Created: row.CreatedAt, Updated: row.UpdatedAt}
+			if !row.DoneAt.IsZero() {
+				item.Closed = row.DoneAt
+			}
+			if !row.CancelledAt.IsZero() {
+				item.Cancelled, item.Closed = true, row.CancelledAt
+			}
+			items = append(items, item)
 		}
-		items = append(items, item)
+		if page.NextCursor == "" {
+			return items, nil
+		}
+		cursor = page.NextCursor
 	}
-	return items, nil
 }

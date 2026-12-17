@@ -139,17 +139,17 @@ func TestDigestPrompts(test *testing.T) {
 		test.Run(lang, func(test *testing.T) {
 			fixture := testService(test, now)
 			fixture.lang = lang
-			fixture.api.HandleFunc("GET /api/v1/todos", func(out http.ResponseWriter, req *http.Request) {
-				var result ext.TodoListResult
+			fixture.api.HandleFunc("GET /api/v1/tasks", func(out http.ResponseWriter, req *http.Request) {
+				var result ext.TaskListResult
 				for _, item := range week.todos {
-					row := ext.Todo{ID: item.ID, Title: item.Title, Project: item.Project, CreatedAt: item.Created, UpdatedAt: item.Updated}
+					row := ext.TaskSummary{ID: item.ID, Title: item.Title, Project: item.Project, CreatedAt: item.Created, UpdatedAt: item.Updated}
 					if !item.Cancelled && !item.Closed.IsZero() {
-						row.DoneAt = &item.Closed
+						row.DoneAt = item.Closed
 					}
 					if item.Cancelled {
-						row.CancelledAt = &item.Closed
+						row.CancelledAt = item.Closed
 					}
-					result.Todos = append(result.Todos, row)
+					result.Tasks = append(result.Tasks, row)
 				}
 				writeJSON(out, 200, result)
 			})
