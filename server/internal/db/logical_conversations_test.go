@@ -1031,3 +1031,157 @@ func TestLogicalConversationSQLTimestampExtraction(t *testing.T) {
 		}
 	}
 }
+
+func TestConversationSourceHistoryStructuralEquivalence(t *testing.T) {
+	base := "agy:11111111-2222-4333-8444-555555555555:full:api-errors:content-v4:step-ids-v2:mcp-tools:branch:abc:cut:2"
+	for _, tc := range []struct {
+		name           string
+		previous, next string
+		equivalent     bool
+	}{
+		{"identical", "source-one", "source-one", true},
+		{"opaque tokens differ", "source-one", "source-two", false},
+		{"revision suffix", base + ":revision:aaaaaaaaaaaaaaaaaaaa", base + ":revision:bbbbbbbbbbbbbbbbbbbb", true},
+		{"native error probe", base, base + ":revision:aaa:native-errors:1,4", true},
+		{"native read failure probe", base + ":revision:aaa", base + ":revision:bbb:native-read-failed", true},
+		{"auto refusal notice", base, base + ":auto-refusal:7", true},
+		{"wake receipt", base + ":revision:aaa", base + ":revision:aaa:wake:feed", true},
+		{"branch rewrite", base, base[:len(base)-len(":cut:2")] + ":branch:def", false},
+		{"rewrite generation", base + ":rewrite:aaaa", base + ":rewrite:bbbb", false},
+		{"rewind cut", base, base + "-1", false},
+		{"truncation cut change", base, "agy:11111111-2222-4333-8444-555555555555:full:api-errors:content-v4:step-ids-v2:mcp-tools:branch:abc:cut:1", false},
+		{"compact toggle", base, base + ":compact", false},
+		{"projected epoch rotation", base, base + ":projected:1234abcd", false},
+		{"schema change", base, "agy:11111111-2222-4333-8444-555555555555:full:api-errors:content-v5:step-ids-v2:mcp-tools:branch:abc:cut:2", false},
+	} {
+		if got := EquivalentSourceHistory(tc.previous, tc.next); got != tc.equivalent {
+			t.Errorf("%s: EquivalentSourceHistory(%q, %q) = %v, want %v", tc.name, tc.previous, tc.next, got, tc.equivalent)
+		}
+	}
+}
+
+func TestConversationSourceObservationNarrowsInvalidation(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	if err := d.AdoptConversation(ctx, "root-machine", "root-chat", "first", "claude", "source-one"); err != nil {
+		t.Fatal(err)
+	}
+	base := "agy:raw:full:api-errors:content-v4:step-ids-v2:branch:abc"
+	activeHistory := base + ":cut:2"
+	op := ConversationSwitch{OperationID: "narrow-source", ExpectedEpoch: 1, SourceSegment: "first", Request: json.RawMessage(`{}`)}
+	if err := d.BeginConversationSwitch(ctx, "root-machine", "root-chat", op); err != nil {
+		t.Fatal(err)
+	}
+	target := switchTestTarget("second", "target-chat", activeHistory)
+	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", op.OperationID, target, SegmentRoute{}, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ActivateConversationSegment(ctx, "root-machine", "root-chat", op.OperationID, 1); err != nil {
+		t.Fatal(err)
+	}
+	before, err := d.LogicalConversation(ctx, "root-machine", "root-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.History != "source-one" || before.ProjectionVersion != 0 || len(before.Segments) != 2 {
+		t.Fatalf("unexpected baseline conversation: %+v", before)
+	}
+	frozenEnd := *before.Segments[0].FrozenEnd
+	frozenHistory := before.Segments[0].SourceHistory
+
+	// A transport-only suffix change on the active segment updates its literal source
+	// token and tail revision without rotating the logical history or the frozen segment.
+	equivalent := base + ":revision:deadbeef:cut:2:native-errors:1"
+	if err := d.ObserveConversationSource(ctx, "target-machine", "target-chat", equivalent); err != nil {
+		t.Fatal(err)
+	}
+	afterEquivalent, err := d.LogicalConversation(ctx, "root-machine", "root-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, ok := afterEquivalent.Active()
+	if !ok || active.ID != "second" {
+		t.Fatalf("active segment changed: %+v", afterEquivalent.Segments)
+	}
+	if afterEquivalent.History != before.History || afterEquivalent.ProjectionVersion != before.ProjectionVersion {
+		t.Fatalf("equivalent source update invalidated logical history: before=%+v after=%+v", before, afterEquivalent)
+	}
+	if afterEquivalent.Revision != before.Revision+1 {
+		t.Fatalf("equivalent tail update revision = %d, want %d", afterEquivalent.Revision, before.Revision+1)
+	}
+	if active.SourceHistory != equivalent {
+		t.Fatalf("active source history = %q, want %q", active.SourceHistory, equivalent)
+	}
+	retired := afterEquivalent.Segments[0]
+	if retired.SourceHistory != frozenHistory || retired.FrozenEnd == nil || *retired.FrozenEnd != frozenEnd {
+		t.Fatalf("retired frozen segment was rewritten: %+v", retired)
+	}
+
+	// A second equivalent update (native-read-failed / auto-refusal probes) also stays stable.
+	equivalent2 := base + ":revision:cafebabe:cut:2:native-read-failed:auto-refusal:2"
+	if err := d.ObserveConversationSource(ctx, "target-machine", "target-chat", equivalent2); err != nil {
+		t.Fatal(err)
+	}
+	afterSecond, err := d.LogicalConversation(ctx, "root-machine", "root-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterSecond.History != before.History || afterSecond.ProjectionVersion != before.ProjectionVersion {
+		t.Fatalf("second equivalent update rotated history: %+v", afterSecond)
+	}
+	if active2, _ := afterSecond.Active(); active2.SourceHistory != equivalent2 {
+		t.Fatalf("active source history after second equivalent update = %q", active2.SourceHistory)
+	}
+
+	// Equivalent transport suffix updates reported for a retired frozen segment are ignored:
+	// its pinned generation and the conversation history remain unchanged.
+	if err := d.ObserveConversationSource(ctx, "root-machine", "root-chat", frozenHistory+":revision:12:native-read-failed"); err != nil {
+		t.Fatal(err)
+	}
+	afterFrozenEquivalent, err := d.LogicalConversation(ctx, "root-machine", "root-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterFrozenEquivalent.History != before.History || afterFrozenEquivalent.ProjectionVersion != before.ProjectionVersion {
+		t.Fatalf("retired frozen equivalent update invalidated conversation: %+v", afterFrozenEquivalent)
+	}
+	if afterFrozenEquivalent.Segments[0].SourceHistory != frozenHistory {
+		t.Fatalf("retired frozen source history rewritten to %q", afterFrozenEquivalent.Segments[0].SourceHistory)
+	}
+
+	// A real rewind (cut change) rotates the logical conversation history and projection version,
+	// while earlier retired frozen segments remain untouched.
+	rewound := base + ":cut:1"
+	if err := d.ObserveConversationSource(ctx, "target-machine", "target-chat", rewound); err != nil {
+		t.Fatal(err)
+	}
+	afterRewind, err := d.LogicalConversation(ctx, "root-machine", "root-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRewind.History == before.History {
+		t.Fatalf("real rewind did not rotate logical history: %+v", afterRewind)
+	}
+	if afterRewind.ProjectionVersion != before.ProjectionVersion+1 {
+		t.Fatalf("projection version after rewind = %d, want %d", afterRewind.ProjectionVersion, before.ProjectionVersion+1)
+	}
+	if afterRewind.Segments[0].SourceHistory != frozenHistory || *afterRewind.Segments[0].FrozenEnd != frozenEnd {
+		t.Fatalf("rewind mutated retired frozen segment: %+v", afterRewind.Segments[0])
+	}
+	if activeRewound, _ := afterRewind.Active(); activeRewound.SourceHistory != rewound {
+		t.Fatalf("active source history after rewind = %q, want %q", activeRewound.SourceHistory, rewound)
+	}
+
+	// A branch switch is also structural and must rotate again.
+	branchRewrite := "agy:raw:full:api-errors:content-v4:step-ids-v2:branch:def:cut:1"
+	if err := d.ObserveConversationSource(ctx, "target-machine", "target-chat", branchRewrite); err != nil {
+		t.Fatal(err)
+	}
+	afterBranch, err := d.LogicalConversation(ctx, "root-machine", "root-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterBranch.History == afterRewind.History || afterBranch.ProjectionVersion != afterRewind.ProjectionVersion+1 {
+		t.Fatalf("branch rewrite did not rotate history: %+v", afterBranch)
+	}
+}

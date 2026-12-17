@@ -691,7 +691,7 @@ test('omitted errors of a conversation this process never loaded return at their
   const page = await items()
   assert.deepEqual(page.items.map((item) => [item.seq, item.text]),
     [[1, input.content], [2, `API Error: ${MESSAGE}`], [3, again.content], [4, `API Error: ${MESSAGE}`]])
-  assert.match(page.history, /:native-errors:1$/)
+  assert.doesNotMatch(page.history, /:native-errors/, 'transient native-error probes must not change the history token')
   await until('last error published', () => row()?.turn_error === MESSAGE)
   const reads = calls().filter((call) => call.method === 'GetCascadeTrajectorySteps')
   assert.deepEqual(reads.map((call) => call.params.stepOffset), [1, 1])
@@ -711,7 +711,7 @@ test('a failed native read shows a turn error and is retried at most twice', asy
 })
 
 for (const recovered of [true, false]) {
-  test(`a native read that fails and then ${recovered ? 'finds the error replaces' : 'finds no error drops'} the failure under a new history`, async (t) => {
+  test(`a native read that fails and then ${recovered ? 'finds the error replaces' : 'finds no error drops'} the failure without rotating history`, async (t) => {
     const { row, items, nativeFile } = await fixture(t, { stepsUnavailable: true, nativeErrorRetryMs: 0,
       nativeError: recovered ? error : { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' } })
     const failure = 'Persona could not read this turn\'s result from Antigravity.'
@@ -722,7 +722,7 @@ for (const recovered of [true, false]) {
     delete snapshot.stepsUnavailable
     writeFileSync(nativeFile, JSON.stringify(snapshot))
     const page = await items()
-    assert.notEqual(page.history, failed.history)
+    assert.equal(page.history, failed.history, 'transient native probe recovery must keep the structural history token')
     assert.deepEqual(page.items.map((item) => [item.seq, item.text]),
       recovered ? [[1, input.content], [2, `API Error: ${MESSAGE}`]] : [[1, input.content]])
     await until('row updated', () => row()?.turn_error === (recovered ? MESSAGE : undefined))
