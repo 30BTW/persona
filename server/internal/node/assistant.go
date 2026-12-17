@@ -163,9 +163,10 @@ type assistantProc struct {
 	// arriving in that gap is after the answer, not an interjection.
 	finalMessage bool
 	lastActive   time.Time
+	parentTextAt time.Time       // last nonempty parent text, including a delta still waiting for flushPartial
 	partial      strings.Builder // text of the assistant message being generated
 	lastDelta    time.Time
-	deltaSent    string // the partial text last sent (partialGrewLocked, flushPartial)
+	deltaSent    string // the partial text last sent (appendDeltaLocked, flushPartial)
 	deltaArmed   bool   // a trailing send of the partial text is on its way (flushPartial)
 
 	tasks           []string                  // running background tasks and monitors (descriptions), from background_tasks_changed / task lifecycle
@@ -2464,8 +2465,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 					continue
 				}
 				p.mu.Lock()
-				p.partial.WriteString(ev.Event.Delta.Text)
-				text := n.partialGrewLocked(p)
+				text := n.appendDeltaLocked(p, ev.Event.Delta.Text)
 				p.mu.Unlock()
 				if text != "" {
 					n.emitDelta(p.id, text)
@@ -2588,11 +2588,15 @@ func stopUnreadAssistant(logger *log.Logger, p *assistantProc, name string, err 
 // far): the model's text comes in bursts of a few dozen characters, each made of many small deltas.
 const deltaEvery = 80 * time.Millisecond
 
-// partialGrewLocked is called with p.mu held once the reply's text grew. It returns the text to send now, at most once
-// every deltaEvery ("" for nothing now). When it is too soon, one send of whatever the text is by then is armed for when
-// deltaEvery has passed: without it the rest of a burst waited for the next burst, 350 ms and up to 2 s (#6651).
-func (n *Node) partialGrewLocked(p *assistantProc) string {
-	if wait := deltaEvery - time.Since(p.lastDelta); wait > 0 {
+// appendDeltaLocked records parent text under p.mu even when the live stream is throttled.
+// Arm one trailing send so the end of a burst never waits for the next one (#6651).
+func (n *Node) appendDeltaLocked(p *assistantProc, delta string) string {
+	if delta == "" {
+		return ""
+	}
+	p.partial.WriteString(delta)
+	p.parentTextAt = time.Now()
+	if wait := deltaEvery - p.parentTextAt.Sub(p.lastDelta); wait > 0 {
 		if !p.deltaArmed {
 			p.deltaArmed = true
 			time.AfterFunc(wait, func() { p.ownerOr(n).flushPartial(p) })
@@ -2600,7 +2604,7 @@ func (n *Node) partialGrewLocked(p *assistantProc) string {
 		return ""
 	}
 	text := p.partial.String()
-	p.lastDelta, p.deltaSent = time.Now(), text
+	p.lastDelta, p.deltaSent = p.parentTextAt, text
 	return text
 }
 
@@ -2813,7 +2817,7 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 		if busy {
 			status = proto.StatusWorking
 		}
-		updated := p.lastActive
+		updated, parentTextAt := p.lastActive, p.parentTextAt
 		turnError := p.turnError
 		turnErrorKind := p.turnErrorKind
 		var queued []string
@@ -2855,13 +2859,8 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 					s.UpdatedAt = lastUsed(m, st)
 					record = m.turnErr
 				} else if !recovering[p.id] && !m.turnClosed && (m.turnOpen || m.claudeTurn) {
-					// Tools can advance the transcript without a text delta. A newer
-					// live message wins, even before the rollout catches up.
-					if !m.doingAt.IsZero() && !m.doingAt.Before(updated) {
+					if nodekit.ApplyManagedProgress(&s, parentTextAt, m.activity, m.doingAt) {
 						m.putActivity(&s)
-					}
-					if m.activity.After(updated) {
-						s.UpdatedAt = m.activity.UTC()
 					}
 				}
 			}

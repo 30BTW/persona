@@ -473,10 +473,11 @@ A view that fetches once per id cannot recover when the store puts the same id b
 
 ## Progress while an Assistant process is busy (#34274)
 
-A managed process can go on using tools between text deltas. Its last live update and the transcript's last real
-exchange can each be the newer one. Use the later time on the working row. Keep a tool's own start time for its
-activity, and let a newer live message take precedence. A file timestamp alone does not show progress. Check an
-open turn, the gap before the next prompt reaches disk, a recovery handoff and a late command after completion.
+A process can receive a child event or a tool-use stop reason while the parent is still waiting for a tool. Those
+events advance liveness but cannot hide that tool (#34339). Record parent text as it arrives, including deltas still
+waiting to be forwarded. Use the latest live or transcript exchange for the row and keep the original start of the
+tool for its activity. A file timestamp alone does not show progress. Check an open turn, the gap before the next
+prompt reaches disk, a recovery handoff and a late command after completion.
 
 ## Late Codex completions are not new turns
 
