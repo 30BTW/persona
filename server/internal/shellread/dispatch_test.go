@@ -1341,3 +1341,162 @@ func TestGitHubAndTreeReadOnlyFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIQueryJqPsDockerKubeFalsePositives(t *testing.T) {
+	allowedJq := [][]string{
+		{"jq", "--seq", ".name"},
+		{"jq", "--stream", "."},
+		{"jq", "--stream-errors", ".name"},
+		{"jq", "--indent", "4", ".name"},
+	}
+	for _, w := range allowedJq {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+		if !JqFilterWithExpr(w) {
+			t.Errorf("JqFilterWithExpr(%q) = false, want true", w)
+		}
+	}
+	refusedJq := [][]string{
+		{"jq", "-0", ".name"},
+		{"jq", "--indent=2", ".name"},
+		{"jq", "--seq=true", ".name"},
+		{"jq", "--stream=true", ".name"},
+		{"jq", "--seq", "env"},
+		{"jq", "-n", "--seq", ".name"},
+		{"jq", "--seq", ".name", "secret.json"},
+	}
+	for _, w := range refusedJq {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+
+	allowedPs := [][]string{
+		{"ps", "--ppid", "1234", "-o", "pid,comm"},
+		{"ps", "--ppid=1234,5678", "--no-headers"},
+		{"ps", "--user", "alice", "-o", "pid,comm"},
+		{"ps", "--user=alice,bob", "-f"},
+		{"ps", "--group", "staff", "-o", "pid,comm"},
+		{"ps", "--group=staff"},
+		{"ps", "-C", "nginx,node", "-o", "pid,ppid,comm"},
+		{"docker", "container", "ls", "-a"},
+		{"docker", "container", "ps", "-q"},
+	}
+	for _, w := range allowedPs {
+		if !ProcessQuery(w) {
+			t.Errorf("ProcessQuery(%q) = false, want true", w)
+		}
+	}
+	refusedPs := [][]string{
+		{"ps", "--ppid", "abc"},
+		{"ps", "--ppid="},
+		{"ps", "--user", "bad/user"},
+		{"ps", "--group", ""},
+		{"ps", "-Ce", "nginx"},
+		{"ps", "-C"},
+		{"ps", "-C", "-e"},
+		{"docker", "container", "rm", "web"},
+		{"docker", "container", "exec", "web", "id"},
+	}
+	for _, w := range refusedPs {
+		if ProcessQuery(w) {
+			t.Errorf("ProcessQuery(%q) = true, want false", w)
+		}
+	}
+
+	allowedDocker := []string{
+		"docker container ls",
+		"docker container ls -a -q -f status=running --format '{{.ID}} | {{.Names}}'",
+		"docker container ps -n 5 --no-trunc",
+		"docker image ls",
+		"docker image ls -a --digests -f dangling=true --format json",
+		"docker compose -p myapp ps -a",
+		"docker compose --project-name myapp logs --tail 20 api",
+		"docker compose --project-name=myapp ps --services",
+		"docker compose version",
+		"docker compose version --short",
+		"docker compose version --format json",
+		"docker compose ls -a -q --filter status=running --format json",
+		"docker port web",
+		"docker port web 80",
+		"docker port web 80/tcp",
+	}
+	for _, line := range allowedDocker {
+		w, ok := SplitStatic(line)
+		if !ok || len(w) != 1 {
+			t.Fatalf("SplitStatic(%q) failed", line)
+		}
+		if !ContainerQuery(w[0]) {
+			t.Errorf("ContainerQuery(%q) = false, want true", line)
+		}
+	}
+	refusedDocker := []string{
+		"docker container rm web",
+		"docker container inspect web",
+		"docker container ls --format '{{.Config.Env}}'",
+		"docker image rm alpine",
+		"docker image ls --format '{{.Mounts}}'",
+		"docker compose -f docker-compose.yml ps",
+		"docker compose -p ../bad ps",
+		"docker compose -p myapp exec api sh",
+		"docker compose -p myapp up",
+		"docker compose ls --format '{{.Config.Env}}'",
+		"docker compose version --format '{{.Env}}'",
+		"docker port",
+		"docker port web 80/tcp extra",
+		"docker port ../bad",
+	}
+	for _, line := range refusedDocker {
+		w, ok := SplitStatic(line)
+		if !ok || len(w) != 1 {
+			t.Fatalf("SplitStatic(%q) failed", line)
+		}
+		if ContainerQuery(w[0]) {
+			t.Errorf("ContainerQuery(%q) = true, want false", line)
+		}
+	}
+
+	allowedKube := [][]string{
+		{"kubectl", "config", "current-context"},
+		{"kubectl", "config", "get-contexts"},
+		{"kubectl", "config", "get-contexts", "--no-headers", "-o", "name"},
+		{"kubectl", "config", "get-contexts", "staging"},
+		{"kubectl", "cluster-info"},
+		{"kubectl", "rollout", "history", "deployment/web", "-n", "prod"},
+		{"kubectl", "rollout", "history", "deployment/web", "--revision=3", "-o", "yaml"},
+		{"kubectl", "-n", "prod", "rollout", "history", "deployment/web", "--revision", "2"},
+		{"kubectl", "get", "pods", "-n", "demo", "-o", "custom-columns=NAME:.metadata.name,STATUS:.status.phase"},
+		{"kubectl", "get", "pods", "--output=custom-columns-no-headers=NAME:.metadata.name"},
+		{"kubectl", "describe", "pod", "web-0", "--show-events=false"},
+		{"kubectl", "describe", "pod", "web-0", "--show-events"},
+	}
+	for _, w := range allowedKube {
+		if !KubeQuery(w) {
+			t.Errorf("KubeQuery(%q) = false, want true", w)
+		}
+	}
+	refusedKube := [][]string{
+		{"kubectl", "config", "view"},
+		{"kubectl", "config", "use-context", "prod"},
+		{"kubectl", "config", "current-context", "extra"},
+		{"kubectl", "config", "get-contexts", "-o", "yaml"},
+		{"kubectl", "-n", "demo", "config", "current-context"},
+		{"kubectl", "cluster-info", "dump"},
+		{"kubectl", "rollout", "restart", "deployment/web"},
+		{"kubectl", "rollout", "undo", "deployment/web"},
+		{"kubectl", "rollout", "status", "deployment/web"},
+		{"kubectl", "rollout", "history", "deployment/web", "--revision=bad"},
+		{"kubectl", "rollout", "history", "secret/creds"},
+		{"kubectl", "get", "pods", "-o", "custom-columns="},
+		{"kubectl", "get", "pods", "-o", "custom-columns-file=cols.txt"},
+		{"kubectl", "get", "secrets", "-o", "custom-columns=NAME:.metadata.name"},
+		{"kubectl", "get", "pods", "--show-events=false"},
+		{"kubectl", "describe", "pod", "web-0", "--show-events=maybe"},
+	}
+	for _, w := range refusedKube {
+		if KubeQuery(w) {
+			t.Errorf("KubeQuery(%q) = true, want false", w)
+		}
+	}
+}

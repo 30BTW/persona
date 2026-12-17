@@ -1573,3 +1573,56 @@ func TestReadonlyCmdDfBSDTypeFlag(t *testing.T) {
 		t.Error("expected df -Y ../.env to be blocked")
 	}
 }
+
+func TestReadonlyCmdJqPsDockerKubeFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`cat data.json | jq --seq '.name'`,
+		`cat data.json | jq --stream '.'`,
+		`jq --stream-errors '.name' data.json`,
+		`ps --ppid 1234 -o pid,comm`,
+		`ps --user=alice --no-headers`,
+		`ps --group staff -o pid,comm`,
+		`ps -C nginx,node -o pid,comm`,
+		`docker container ls -a -f status=running`,
+		`docker container ps -n 5`,
+		`docker image ls -a --digests`,
+		`docker compose -p myapp ps -a`,
+		`docker compose --project-name=myapp logs --tail 20 api`,
+		`docker compose version --short`,
+		`docker compose ls --format json`,
+		`docker port web 80/tcp`,
+		`kubectl config current-context`,
+		`kubectl config get-contexts --no-headers -o name`,
+		`kubectl cluster-info`,
+		`kubectl rollout history deployment/web -n prod --revision=3`,
+		`kubectl get pods -n demo -o custom-columns=NAME:.metadata.name,STATUS:.status.phase`,
+		`kubectl describe pod web-0 --show-events=false`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`cat data.json | jq --indent=2 '.'`,
+		`ps -Ce nginx`,
+		`docker container rm web`,
+		`docker compose -f compose.yml ps`,
+		`docker port ../bad`,
+		`kubectl config view`,
+		`kubectl cluster-info dump`,
+		`kubectl rollout restart deployment/web`,
+		`kubectl get secrets -o custom-columns=NAME:.metadata.name`,
+		`kubectl get pods -o custom-columns-file=cols.txt`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
