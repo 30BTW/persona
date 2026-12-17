@@ -318,7 +318,9 @@ export function CommentBar({
     return () => { translationRequest.current = undefined; };
   }, [selectionText, onTranslateSelection, closeTranslation]);
 
-  const showSelectionActions = !focused && body === "" && Boolean(selectionText?.trim());
+  const showSelectionActions = body === "" && Boolean(selectionText?.trim());
+  const passageToCopy = (el: HTMLTextAreaElement) =>
+    el.selectionStart === el.selectionEnd && selectionText?.trim() ? selectionText : undefined;
   const preview = showSelectionActions ? translation : undefined;
   const startTranslation = async () => {
     if (!onTranslateSelection) return;
@@ -348,7 +350,7 @@ export function CommentBar({
   const mobileDocked = narrow;
   const paneDocked = !narrow && !anchor;
   const docked = mobileDocked || paneDocked;
-  const compactSelection = mobileDocked && showSelectionActions && !onJumpToSource;
+  const compactSelection = mobileDocked && !focused && showSelectionActions && !onJumpToSource;
   const sideQuestionLabel = showSelectionActions && onSideQuestion ? t("side-question.action") : undefined;
   const visibleShortcut = focused || docked ? undefined : shortcutHint;
   // What the bar offers for these words while it rests on them (`resting`: no note written yet). The menu over the words
@@ -626,6 +628,13 @@ export function CommentBar({
               setBody(e.target.value);
               onDraftChange?.(e.target.value);
             }}
+            onCopy={(e) => {
+              const text = passageToCopy(e.currentTarget);
+              if (!text) return;
+              e.preventDefault();
+              if (e.clipboardData) e.clipboardData.setData("text/plain", text);
+              else void copySelection(text, selectionRange);
+            }}
             onPaste={onAddImages && ((e) => {
               const files = Array.from(e.clipboardData.files ?? []).filter((file) => file.type.startsWith("image/"));
               if (!files.length) {
@@ -641,7 +650,12 @@ export function CommentBar({
             })}
             onKeyDown={(e) => {
               if (ime.busy(e.nativeEvent)) return;
-              if (enterSends(e, hasFinePointer())) {
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c") {
+                const text = passageToCopy(e.currentTarget);
+                if (!text) return;
+                e.preventDefault();
+                void copySelection(text, selectionRange);
+              } else if (enterSends(e, hasFinePointer())) {
                 e.preventDefault();
                 submit();
               } else if (e.key === "Escape") {

@@ -37,6 +37,7 @@ import { useChosenManager, useKnownDefault, useShownManager, sameManager } from 
 import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
 import { useStore } from "../../lib/store";
 import { workspaceLabsSource } from "../../lib/labs-workspace";
+import { selectionAutofocusLabsSource } from "../../lib/labs-selection-autofocus";
 import { selectionMenuLabsSource } from "../../lib/labs-selection-menu";
 import { leaderTimelineLabsSource } from "./labs-leader-timeline";
 import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
@@ -66,6 +67,7 @@ const sideWorkspace = workspaceLabsSource();
 const sessionInsights = sessionInsightsLabsSource();
 const graphNarrow = graphNarrowLabsSource();
 const selectionMenu = selectionMenuLabsSource();
+const selectionAutofocus = selectionAutofocusLabsSource();
 const leaderTimeline = leaderTimelineLabsSource();
 function labTocTitle(doc: ConfigurationDocument, group: ConfigurationGroup): string | undefined {
   if (group.title && group.title !== t("settings-labs.trial")) return group.title;
@@ -483,6 +485,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     session_insights: anchored("session-insights-lab", form(sessionInsights)),
     graph_narrow: anchored("graph-narrow-lab", <GraphNarrowLab labCard={labCard} />),
     selection_menu: anchored("selection-menu-lab", form(selectionMenu)),
+    selection_autofocus: anchored("selection-autofocus-lab", form(selectionAutofocus)),
   };
 
   if (!labCard) {
@@ -497,7 +500,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
   const categoryCards: Partial<Record<V2CategoryId, readonly (keyof typeof cards)[]>> = {
     appearance: ["rpg_role_icons", "visual_answers", "readable_work_rows", "graph_narrow"],
     "interface-layout": ["focused_directions", "leader_timeline", "hide_leader_view_bar", "sidebar_keep_place", "code_projects", "sidebar_derived_nav", "side_workspace", "todo_detail_layout", "task_detail_tabs", "verify_drawer"],
-    assistant: ["timeline_highlights", "main_context_menu", "session_insights", "selection_menu"],
+    assistant: ["timeline_highlights", "main_context_menu", "session_insights", "selection_menu", "selection_autofocus"],
     knowledge: ["kb_topic_tree"],
     automation: ["collaboration_workspace", "covered_by_task", "review_report"],
     agents: ["agents_highlights", "terminal", "terminal_local_output"],
