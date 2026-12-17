@@ -9917,6 +9917,11 @@ original ID and epoch. Repeat the POST to read the current phase of an operation
   Pending questions and approvals block clearing. The other turn refusals above are relayed to the client.
   `segment_clear_unsupported` means the active node needs an update. `segment_clear_ineligible` means this action
   is unavailable for that conversation. `segment_clear_epoch_changed` means the client should refresh the conversation.
+  `segment_clear_not_logged_in` means Claude Code is not signed in for new conversations on the connection named in
+  `launcher` on the conversation's computer; the localized `message` says to sign in there or pick another connection.
+- When the conversation was moved in place to a Claude Code connection it never ran on (a pick saved before such a move
+  needed a handoff) and the node says that connection's new-conversation profile is signed out (`claude.auth_status`),
+  the new segment starts on the connection the conversation last ran on instead, and a notice in the conversation says so.
 
 The transcript generation changes when a clear commits. HTTP item pages, user-input indexes, and WebSocket `items`
 frames then include `clear_floor_seq`. The boundary is an exclusive lower bound for default item reads. A cleared,

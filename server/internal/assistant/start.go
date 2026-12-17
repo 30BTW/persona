@@ -2079,6 +2079,8 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 				}
 			}
 		}
+		// Following a default that would leave the managed profile the session runs in keeps its connection instead.
+		followsSetting = followsSetting && !(known && s.models().DefaultLeavesProfile(ctx, machine, s.conversationModelPurpose(ctx, machine, sid), c.Launcher))
 		if known && !followsSetting {
 			l = c.Launcher // no launcher picked: the one this conversation runs
 			if l != "" {
@@ -2171,8 +2173,8 @@ func (s *Service) sendOnPick(ctx context.Context, machine, sid string, p map[str
 		}
 		pick.MachineID = machine
 	}
-	if err := s.models().OtherKindPick(ctx, machine, sid, pick.Launcher); err != nil {
-		return err
+	if err := errors.Join(s.models().OtherKindPick(ctx, machine, sid, pick.Launcher), s.models().StalePickRefusal(ctx, machine, sid, pick, lang)); err != nil {
+		return err // a pick of another kind, or one out of the session's managed profile: nothing is sent
 	}
 	return preservePermissionMode(p, func() error {
 		return s.models().ApplyAndCheckPickFor(ctx, machine, s.conversationModelPurpose(ctx, machine, sid), p, pick)
