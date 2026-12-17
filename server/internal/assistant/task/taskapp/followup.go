@@ -168,6 +168,11 @@ func ExternalFilterMatches(filter *w.ExternalPreFilter, ev w.ExternalInboxEvent)
 	}) {
 		return false
 	}
+	if len(filter.Kinds) > 0 && !slices.ContainsFunc(filter.Kinds, func(kind string) bool {
+		return strings.EqualFold(string(ev.Kind), kind)
+	}) {
+		return false
+	}
 	if len(filter.Mentions) == 0 {
 		return true
 	}

@@ -68,6 +68,9 @@ func ExternalWatchApprovalSummary(l i18n.Lang, resume bool, source string, spec 
 		key = prefix + "resume_watch"
 	}
 	parts := []string{i18n.T(l, key, i18n.Args{"title": spec.Title, "source": source})}
+	if len(spec.PreFilter.Kinds) > 0 {
+		parts = append(parts, i18n.T(l, prefix+"filter_kinds", i18n.Args{"value": strings.Join(spec.PreFilter.Kinds, ", ")}))
+	}
 	if len(spec.PreFilter.Senders) > 0 {
 		parts = append(parts, i18n.T(l, prefix+"filter_senders", i18n.Args{"value": strings.Join(spec.PreFilter.Senders, ", ")}))
 	}

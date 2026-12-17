@@ -93,6 +93,13 @@ Create, list, pause, resume, or delete deterministic watch rules over mail, Lark
       },
       "description": "Match mentions such as me, all, or @handle."
     },
+    "kinds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Match events whose structured source kind equals any of these exactly, case-insensitively (for example review_requested, comment, mention). Empty or omitted matches every kind."
+    },
     "on_match": {
       "type": "string",
       "enum": [

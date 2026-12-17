@@ -215,6 +215,7 @@ func (c *Component) externalWatchView(ctx context.Context, l i18n.Lang, watch as
 	senders := slices.Clone(watch.PreFilter.Senders)
 	keywords := slices.Clone(watch.PreFilter.Keywords)
 	mentions := formatWatchMentions(watch.PreFilter.Mentions)
+	kinds := slices.Clone(watch.PreFilter.Kinds)
 	return assistantwire.ExternalWatchView{
 		ID:              watch.ID,
 		Title:           title,
@@ -224,7 +225,8 @@ func (c *Component) externalWatchView(ctx context.Context, l i18n.Lang, watch as
 		Senders:         senders,
 		Keywords:        keywords,
 		Mentions:        mentions,
-		MatchSummary:    externalWatchMatchSummary(l, sourceLabel, senders, keywords, mentions),
+		Kinds:           kinds,
+		MatchSummary:    externalWatchMatchSummary(l, sourceLabel, kinds, senders, keywords, mentions),
 		OnMatch:         watch.OnMatch,
 		OnMatchLabel:    externalWatchActionLabel(l, watch.OnMatch),
 		Instruction:     strings.TrimSpace(watch.Instruction),
@@ -330,10 +332,14 @@ func externalWatchPlainSource(l i18n.Lang, ref assistantwire.ExternalRef) (label
 	return base, ""
 }
 
-func externalWatchMatchSummary(l i18n.Lang, sourceLabel string, senders, keywords, mentions []string) string {
+func externalWatchMatchSummary(l i18n.Lang, sourceLabel string, kinds, senders, keywords, mentions []string) string {
 	const prefix = "assistant-external_watches."
 	parts := []string{sourceLabel}
 	hasFilter := false
+	if len(kinds) > 0 {
+		hasFilter = true
+		parts = append(parts, i18n.T(l, prefix+"match_kinds", i18n.Args{"value": strings.Join(kinds, ", ")}))
+	}
 	if len(senders) > 0 {
 		hasFilter = true
 		parts = append(parts, i18n.T(l, prefix+"match_from", i18n.Args{"value": strings.Join(senders, ", ")}))

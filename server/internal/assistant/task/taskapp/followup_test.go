@@ -76,3 +76,55 @@ func TestExternalWatchMentionAfterThePreviewMatchesTheFullText(t *testing.T) {
 		t.Fatal("an @ mention past the preview matched without the full text")
 	}
 }
+
+func TestExternalFilterKindsMatchExactlyCaseInsensitively(t *testing.T) {
+	ev := w.ExternalInboxEvent{Path: []w.ExternalRef{watchChat}, Kind: w.ExternalEventKind("review_requested")}
+	filter := &w.ExternalPreFilter{Kinds: []string{"review_requested"}}
+	if !taskapp.ExternalFilterMatches(filter, ev) {
+		t.Fatal("the exact kind did not match")
+	}
+	ev.Kind = "Review_Requested"
+	if !taskapp.ExternalFilterMatches(filter, ev) {
+		t.Fatal("kind matching must be case-insensitive")
+	}
+	for _, kind := range []w.ExternalEventKind{"comment", "mention", "review", ""} {
+		ev.Kind = kind
+		if taskapp.ExternalFilterMatches(filter, ev) {
+			t.Fatalf("kind %q must not match review_requested", kind)
+		}
+	}
+}
+
+func TestExternalFilterKindsCombineWithOtherConditionsByAnd(t *testing.T) {
+	ev := w.ExternalInboxEvent{
+		Path:    []w.ExternalRef{watchChat},
+		Kind:    "review_requested",
+		Title:   "Review requested on the billing PR",
+		Senders: []string{"alice@example.com"},
+	}
+	if !taskapp.ExternalFilterMatches(&w.ExternalPreFilter{
+		Kinds: []string{"review_requested"}, Keywords: []string{"billing"}, Senders: []string{"alice@example.com"},
+	}, ev) {
+		t.Fatal("all conditions matched; the AND filter must admit the event")
+	}
+	cases := map[string]*w.ExternalPreFilter{
+		"wrong kind":    {Kinds: []string{"comment"}, Keywords: []string{"billing"}},
+		"wrong keyword": {Kinds: []string{"review_requested"}, Keywords: []string{"deploy"}},
+		"wrong sender":  {Kinds: []string{"review_requested"}, Senders: []string{"bob@example.com"}},
+	}
+	for name, filter := range cases {
+		if taskapp.ExternalFilterMatches(filter, ev) {
+			t.Fatalf("%s: an AND condition failed but the event matched", name)
+		}
+	}
+}
+
+func TestExternalFilterWithoutKindsKeepsPriorBehavior(t *testing.T) {
+	ev := w.ExternalInboxEvent{Path: []w.ExternalRef{watchChat}, Kind: "review_requested", Title: "Please review", Summary: "merge request"}
+	if !taskapp.ExternalFilterMatches(&w.ExternalPreFilter{Keywords: []string{"review"}}, ev) {
+		t.Fatal("an omitted kinds list must not change keyword matching")
+	}
+	if !taskapp.ExternalFilterMatches(nil, ev) {
+		t.Fatal("a nil filter must match every event")
+	}
+}

@@ -525,8 +525,8 @@ func TestInboxExternalUpdateSendsFullTextOnlyForItsOwnMessage(t *testing.T) {
 		it, extra := &InboxItem{ID: "larkx:oc_example:om_1", Source: "larkx"}, &connector.ThingExtra{}
 		fill(it, connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Last: "om_2", Extra: extra,
 			LastText: strings.Repeat("\n", inboxLastTextMax) + "Please review it"})
-		if body := inboxExternalUpdate(it).Body; body != "Please review it" {
-			t.Fatalf("%s: event body %q, want the newest message's full text", name, body)
+		if ev := inboxExternalUpdate(it); ev.Body != "Please review it" || ev.Kind != KindGroup {
+			t.Fatalf("%s: event body %q kind %q, want the newest message's full text and kind %q", name, ev.Body, ev.Kind, KindGroup)
 		}
 		it.Last = "om_1"
 		if body := inboxExternalUpdate(it).Body; body != "" {
