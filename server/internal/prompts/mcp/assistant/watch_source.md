@@ -91,7 +91,7 @@ Create, list, pause, resume, or delete deterministic watch rules over mail, Lark
       "items": {
         "type": "string"
       },
-      "description": "Match mentions such as me, all, or @handle."
+      "description": "Match any of: me (the owner is @-mentioned), all (@all), dm (a direct one-to-one chat with a person, which has no @), or @handle. Use [\"me\", \"dm\"] for \"@me or a direct message\"."
     },
     "kinds": {
       "type": "array",

@@ -149,6 +149,12 @@ type ExternalPreFilter struct {
 	Senders  []string `json:"senders,omitempty"`
 }
 
+const (
+	ExternalMentionMe     = "me"
+	ExternalMentionAll    = "all"
+	ExternalMentionDirect = "dm"
+)
+
 type ExternalScopedPolicy struct {
 	ExternalRef ExternalRef    `json:"external_ref"`
 	Policy      ExternalPolicy `json:"policy"`

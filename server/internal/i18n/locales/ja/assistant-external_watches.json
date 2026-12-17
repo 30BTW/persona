@@ -20,6 +20,7 @@
   "match_keywords": "キーワード: {value}",
   "match_mentions": "メンション: {value}",
   "match_kinds": "イベント種別: {value}",
+  "mention_direct_messages": "ダイレクトメッセージ",
   "space_health": "ヘルスケア",
   "from": "送信元: {sender}",
   "create_watch": "{source} にウォッチルール「{title}」を作成します。",

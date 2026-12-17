@@ -146,6 +146,20 @@ func ExternalPolicyTime(at time.Time, policy w.ExternalPolicy) (time.Time, bool)
 	}
 }
 
+func ExternalEventMentions(ownerMentioned, everyoneMentioned bool, kind string) []string {
+	var mentions []string
+	if ownerMentioned {
+		mentions = append(mentions, w.ExternalMentionMe)
+	}
+	if everyoneMentioned {
+		mentions = append(mentions, w.ExternalMentionAll)
+	}
+	if w.InboxItemKind(kind) == w.InboxItemKindDM {
+		mentions = append(mentions, w.ExternalMentionDirect)
+	}
+	return mentions
+}
+
 func ExternalFilterMatches(filter *w.ExternalPreFilter, ev w.ExternalInboxEvent) bool {
 	if filter == nil {
 		return true
@@ -181,6 +195,9 @@ func ExternalFilterMatches(filter *w.ExternalPreFilter, ev w.ExternalInboxEvent)
 	})
 	return slices.ContainsFunc(filter.Mentions, func(term string) bool {
 		term = strings.TrimPrefix(strings.ToLower(term), "@")
+		if term == w.ExternalMentionDirect {
+			return slices.Contains(ev.Mentions, term)
+		}
 		return slices.Contains(mentions, "@"+term) || slices.Contains(ev.Mentions, term)
 	})
 }

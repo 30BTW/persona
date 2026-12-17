@@ -1,6 +1,7 @@
 package taskapp_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,6 +75,69 @@ func TestExternalWatchMentionAfterThePreviewMatchesTheFullText(t *testing.T) {
 	ev.Body = ""
 	if taskapp.ExternalFilterMatches(&w.ExternalPreFilter{Mentions: []string{"@reviewer"}}, ev) {
 		t.Fatal("an @ mention past the preview matched without the full text")
+	}
+}
+
+func TestExternalFilterMentionTermsMatchReportedFlags(t *testing.T) {
+	event := func(text string, flags ...string) w.ExternalInboxEvent {
+		return w.ExternalInboxEvent{Path: []w.ExternalRef{watchChat}, Title: "Ops chat", Summary: text, Mentions: flags}
+	}
+	for _, tc := range []struct {
+		name   string
+		filter w.ExternalPreFilter
+		event  w.ExternalInboxEvent
+		want   bool
+	}{
+		{"me from the reported flag", w.ExternalPreFilter{Mentions: []string{"me"}}, event("please review", w.ExternalMentionMe), true},
+		{"me without a flag or token", w.ExternalPreFilter{Mentions: []string{"me"}}, event("please review"), false},
+		{"me from an @me token", w.ExternalPreFilter{Mentions: []string{"me"}}, event("thanks @me for the notes"), true},
+		{"me with only everyone reported", w.ExternalPreFilter{Mentions: []string{"me"}}, event("@all please review", w.ExternalMentionAll), false},
+		{"all from the reported flag", w.ExternalPreFilter{Mentions: []string{"all"}}, event("please review", w.ExternalMentionAll), true},
+		{"dm from the reported flag", w.ExternalPreFilter{Mentions: []string{"dm"}}, event("lunch today?", w.ExternalMentionDirect), true},
+		{"me or dm from the dm flag", w.ExternalPreFilter{Mentions: []string{"me", "dm"}}, event("lunch today?", w.ExternalMentionDirect), true},
+		{"me or dm from the me flag", w.ExternalPreFilter{Mentions: []string{"me", "dm"}}, event("please review", w.ExternalMentionMe), true},
+		{"me or dm with only everyone reported", w.ExternalPreFilter{Mentions: []string{"me", "dm"}}, event("@all please review", w.ExternalMentionAll), false},
+		{"dm never from an @dm token", w.ExternalPreFilter{Mentions: []string{"dm"}}, event("ask @dm or @direct about it"), false},
+		{"me or dm never from @dm or @direct tokens", w.ExternalPreFilter{Mentions: []string{"me", "dm"}}, event("ask @dm or @direct about it"), false},
+		{"@DM term", w.ExternalPreFilter{Mentions: []string{"@DM"}}, event("lunch today?", w.ExternalMentionDirect), true},
+		{"DM term", w.ExternalPreFilter{Mentions: []string{"DM"}}, event("lunch today?", w.ExternalMentionDirect), true},
+		{"a handle never from the dm flag", w.ExternalPreFilter{Mentions: []string{"@reviewer"}}, event("lunch today?", w.ExternalMentionDirect), false},
+		{"keyword and a direct chat", w.ExternalPreFilter{Keywords: []string{"billing"}, Mentions: []string{"me", "dm"}},
+			event("the billing report is ready", w.ExternalMentionDirect), true},
+		{"keyword in a plain group", w.ExternalPreFilter{Keywords: []string{"billing"}, Mentions: []string{"me", "dm"}},
+			event("the billing report is ready"), false},
+		{"direct chat without the keyword", w.ExternalPreFilter{Keywords: []string{"billing"}, Mentions: []string{"me", "dm"}},
+			event("lunch today?", w.ExternalMentionDirect), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := taskapp.ExternalFilterMatches(&tc.filter, tc.event); got != tc.want {
+				t.Fatalf("matched = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExternalEventMentionsReportOwnerEveryoneAndDirectChats(t *testing.T) {
+	for _, tc := range []struct {
+		name                              string
+		ownerMentioned, everyoneMentioned bool
+		kind                              string
+		want                              []string
+	}{
+		{"a mention kind alone", false, false, "mention", nil},
+		{"the owner mentioned", true, false, "mention", []string{w.ExternalMentionMe}},
+		{"everyone mentioned", false, true, "mention", []string{w.ExternalMentionAll}},
+		{"a direct chat", false, false, "dm", []string{w.ExternalMentionDirect}},
+		{"all three", true, true, "dm", []string{w.ExternalMentionMe, w.ExternalMentionAll, w.ExternalMentionDirect}},
+		{"a bot chat", false, false, "bot", nil},
+		{"a group", false, false, "group", nil},
+		{"mail", false, false, "mail", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := taskapp.ExternalEventMentions(tc.ownerMentioned, tc.everyoneMentioned, tc.kind); !slices.Equal(got, tc.want) {
+				t.Fatalf("mentions %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

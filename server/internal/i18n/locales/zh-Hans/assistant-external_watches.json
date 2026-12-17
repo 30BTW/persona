@@ -20,6 +20,7 @@
   "match_keywords": "关键词：{value}",
   "match_mentions": "提及 {value}",
   "match_kinds": "事件类型：{value}",
+  "mention_direct_messages": "私聊",
   "space_health": "健康",
   "from": "发件人：{sender}",
   "create_watch": "为 {source} 建立盯事规则「{title}」。",

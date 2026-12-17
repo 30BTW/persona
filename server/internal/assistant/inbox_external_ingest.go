@@ -97,15 +97,12 @@ func inboxExternalUpdate(it *InboxItem) assistantwire.ExternalInboxEvent {
 	if it.Mail != nil {
 		event.Senders = append(event.Senders, cleanExternalText(it.Mail.From.Email, 256))
 	}
+	ownerMentioned := it.lastMentioned && it.lastTextOf == it.Last
 	if it.Lark != nil {
 		event.Senders = append(event.Senders, cleanExternalText(it.Lark.SenderID, 256))
-		if it.Lark.AtMe {
-			event.Mentions = append(event.Mentions, "me")
-		}
-		if it.Lark.AtAll {
-			event.Mentions = append(event.Mentions, "all")
-		}
+		ownerMentioned = ownerMentioned || it.Lark.AtMe
 	}
+	event.Mentions = taskapp.ExternalEventMentions(ownerMentioned, it.Lark != nil && it.Lark.AtAll, it.Kind)
 	return event
 }
 

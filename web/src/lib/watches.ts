@@ -88,10 +88,7 @@ export function watchMatchLine(watch: ExternalWatchView): string {
   if (kinds.length > 0) parts.push(t("assistant-watches.match_kinds", { value: formatList(kinds) }));
   if (senders.length > 0) parts.push(t("assistant-watches.match_from", { value: formatList(senders) }));
   if (keywords.length > 0) parts.push(t("assistant-watches.match_keywords", { value: formatList(keywords) }));
-  if (mentions.length > 0) {
-    const formatted = mentions.map((m) => (m.startsWith("@") ? m : `@${m}`));
-    parts.push(t("assistant-watches.match_mentions", { value: formatList(formatted) }));
-  }
+  if (mentions.length > 0) parts.push(t("assistant-watches.match_mentions", { value: formatList(mentions) }));
   if (parts.length === 1) {
     if (watch.match_summary?.trim()) return watch.match_summary.trim();
     parts.push(t("assistant-watches.match_any"));

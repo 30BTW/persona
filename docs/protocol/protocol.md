@@ -3751,7 +3751,7 @@ inherited filter.
 | `action_role` | `owner` or `fyi` (default) |
 | `delivery_route` | `auto` (default) permits direct delivery for code entities with a live Agent on an active task. `supervisor_first` sends actionable updates to supervision. `agent_if_live` explicitly permits direct delivery within the same code and liveness limits. |
 | `new_item_policy` | `ask_owner` (default) or `auto_todo` |
-| `pre_filter` | Optional `keywords`, `mentions` and `senders` lists with at most 32 entries each. Entries are trimmed, deduplicated and ordered, with a 256-byte UTF-8 limit per entry. Keywords are lowercased. The default is an empty filter. "Inbox routing" says which text each list is matched against. |
+| `pre_filter` | Optional `keywords`, `mentions` and `senders` lists with at most 32 entries each. Entries are trimmed, deduplicated and ordered, with a 256-byte UTF-8 limit per entry. Keywords are lowercased. A mention is `me` (the owner is @-mentioned, from the built-in Lark source or a connector's `mentioned`), `all`, `dm` (a direct chat with a person) or a handle. The default is an empty filter. "Inbox routing" says which text each list is matched against. |
 
 Each resolved field has a matching provenance entry with a `source` of `default`, `channel`, `container`,
 `item` or `binding`. A configured source also includes its canonical `external_ref`. A binding source additionally
@@ -3818,7 +3818,8 @@ Each watch item (`assistantwire.ExternalWatchView`) carries plain-language label
 (falling back to the assistant's language) so clients never assemble `external_ref` or expose engineering terms:
 `id`, `title`, `source` (`mail`, `lark`, `github`, `subscription`, …), `source_label`, optional `source_detail`
 (human-readable repository/PR/issue, friendly account/mailbox, or feed host; opaque provider identifiers such as
-`oc_…`, `omt_…`, `acc_…`, `sub_…`, UUIDs, and long numeric/hex tokens are omitted), `senders`, `keywords`, `mentions`,
+`oc_…`, `omt_…`, `acc_…`, `sub_…`, UUIDs, and long numeric/hex tokens are omitted), `senders`, `keywords`, `mentions`
+(display strings shown as given: `@handle`, or the localized label for the `dm` term),
 `match_summary`, `on_match` (`notify` or `wake`), `on_match_label`, optional `instruction`, optional `ack_text` (the
 fixed sentence a Lark rule sends back, as the owner, into the chat or topic it matched), `one_shot`,
 `lifecycle_label`, `status` (`active`, `paused`, or `completed`), `status_label`, `trigger_count`,
@@ -3871,7 +3872,10 @@ even if the same to-do has an explicit owner binding. Each populated pre-filter 
 entry. Keywords and `@name` tokens are looked for, without regard to case, in the title plus the newest message's
 full text when the source sends it (a connector's `last_text`, cut to 4000 characters), otherwise in the title plus
 the item's preview; older messages of the conversation are not matched. Senders match the reported name or sender
-ID. Mentions match whole `@name` tokens and the reported `me` or `all` flags when available. Watch rules match the
+ID. Mentions match whole `@name` tokens and the reported `me` or `all` flags when available: `me` is reported for
+the built-in Lark source's unread @me and for a connector thing that sets `mentioned`, never from its `kind` alone.
+The reserved term `dm` matches only the reported `dm` flag, which an item of kind `dm` (a direct chat with a person)
+carries, never a `@dm` token in the text, so `["me", "dm"]` means "@me or a direct message". Watch rules match the
 same way.
 
 A single eligible target goes directly to its activity or existing owner. A GitHub issue or pull request with one

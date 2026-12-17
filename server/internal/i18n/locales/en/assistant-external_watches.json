@@ -20,6 +20,7 @@
   "match_keywords": "Keywords: {value}",
   "match_mentions": "Mentions {value}",
   "match_kinds": "Event types: {value}",
+  "mention_direct_messages": "direct messages",
   "space_health": "Health",
   "from": "From: {sender}",
   "create_watch": "Create watch \"{title}\" on {source}.",

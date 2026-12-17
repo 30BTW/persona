@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -214,7 +215,7 @@ func (c *Component) externalWatchView(ctx context.Context, l i18n.Lang, watch as
 	}
 	senders := slices.Clone(watch.PreFilter.Senders)
 	keywords := slices.Clone(watch.PreFilter.Keywords)
-	mentions := formatWatchMentions(watch.PreFilter.Mentions)
+	mentions := formatWatchMentions(l, watch.PreFilter.Mentions)
 	kinds := slices.Clone(watch.PreFilter.Kinds)
 	return assistantwire.ExternalWatchView{
 		ID:              watch.ID,
@@ -383,7 +384,7 @@ func externalWatchStatusLabel(l i18n.Lang, status assistantwire.ExternalWatchSta
 	}
 }
 
-func formatWatchMentions(mentions []string) []string {
+func formatWatchMentions(l i18n.Lang, mentions []string) []string {
 	if len(mentions) == 0 {
 		return nil
 	}
@@ -391,6 +392,10 @@ func formatWatchMentions(mentions []string) []string {
 	for _, raw := range mentions {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" || isOpaqueWatchID(trimmed) {
+			continue
+		}
+		if label, ok := inboxview.WatchMentionDirectMessagesLabel(l, trimmed); ok {
+			out = append(out, label)
 			continue
 		}
 		out = append(out, "@"+strings.TrimPrefix(trimmed, "@"))
