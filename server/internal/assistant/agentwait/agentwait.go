@@ -207,18 +207,27 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 	}
 	seen, active, ended := false, false, false
 	var replyItem proto.Item
+	var evidenceTS time.Time
+	noteEvidence := func(it proto.Item) {
+		if it.ID != "" && !it.TS.IsZero() && it.TS.After(evidenceTS) {
+			evidenceTS = it.TS
+		}
+	}
 	for _, it := range items {
 		switch {
 		case it.Role == "user" && it.ClientMsgID == inputID:
-			seen, replyItem, active, ended = true, proto.Item{}, false, false
+			seen, replyItem, evidenceTS, active, ended = true, proto.Item{}, time.Time{}, false, false
 		case !seen:
 			continue
 		case it.Role == "user" && it.Kind == proto.KindText:
 			return "", "", "", false
-		case it.Role == "assistant" && it.Kind == proto.KindText && !it.Narration &&
-			!it.IsError && it.ModelRefusal == nil && !it.CodexHeartbeatQuiet &&
-			strings.TrimSpace(it.Text) != "" && !assistantwire.CutOff(it.Text) &&
-			(it.FullSize > 0 || !transcript.ReplyPlaceholder(it.Text)):
+		case it.Role == "assistant" && it.Kind == proto.KindText && !it.Narration && strings.TrimSpace(it.Text) != "":
+			noteEvidence(it)
+			if it.IsError || it.ModelRefusal != nil || it.CodexHeartbeatQuiet ||
+				assistantwire.CutOff(it.Text) || (it.FullSize == 0 && transcript.ReplyPlaceholder(it.Text)) {
+				active = true
+				continue
+			}
 			replyItem, active, ended = it, false, false
 		case it.Kind == proto.KindVisualization, it.Kind == proto.KindRecap, it.Role == "system" && it.Kind == "model_change":
 			continue
@@ -229,18 +238,18 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 			!it.Wake && it.Task == nil && it.Injected == nil:
 			continue
 		default:
+			if it.Kind == proto.KindNotice && (it.IsError || it.ModelRefusal != nil || strings.HasPrefix(it.Text, transcript.APIErrorPrefix) || assistantwire.CutOff(it.Text)) {
+				noteEvidence(it)
+			}
 			active = true
 		}
 	}
-	if replyItem.ID == "" || replyItem.TS.IsZero() {
-		return "", "", "", false
-	}
-	fresh := !c.UpdatedAt.Before(replyItem.TS)
 	switch c.Status {
 	case proto.StatusDone, proto.StatusIdle:
-		if active {
+		if replyItem.ID == "" || replyItem.TS.IsZero() || active {
 			return "", "", "", false
 		}
+		fresh := !c.UpdatedAt.Before(replyItem.TS)
 		// Only an actual end marker can supersede a stale snapshot. Some runtimes
 		// otherwise infer an end from the very reply we are trying to confirm.
 		if !fresh && ended {
@@ -251,7 +260,7 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 			return "completed", textfmt.Clip(replyItem.Text, 40000), "", true
 		}
 	case proto.StatusInterrupted, proto.StatusOffline:
-		if fresh {
+		if !evidenceTS.IsZero() && !c.UpdatedAt.Before(evidenceTS) {
 			return "interrupted", "", "The agent stopped; its latest text is not confirmed as a completed reply.", true
 		}
 	}

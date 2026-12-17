@@ -62,7 +62,7 @@ func replyTurnEnd(row proto.Session, items []proto.Item) (key string, at time.Ti
 		switch {
 		case it.Kind == proto.KindText && it.Role == "assistant" && !it.Narration:
 			if it.ID == "" || it.TS.IsZero() || it.IsError || it.ModelRefusal != nil || it.CodexHeartbeatQuiet ||
-				assistantwire.CutOff(it.Text) || (it.FullSize == 0 && (strings.TrimSpace(it.Text) == "" || ReplyPlaceholder(it.Text))) {
+				assistantwire.CutOff(it.Text) || (it.FullSize == 0 && strings.TrimSpace(it.Text) == "") {
 				return "", time.Time{}
 			}
 			return "reply:" + it.ID, it.TS

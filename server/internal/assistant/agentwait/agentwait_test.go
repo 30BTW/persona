@@ -383,4 +383,35 @@ func TestObserveRejectsErrorCutoffRefusalPlaceholderAndErrorNotices(t *testing.T
 			t.Fatalf("recovery reply: ok=%v state=%q reply=%q", ok, state, reply)
 		}
 	})
+
+	t.Run("error-only and placeholder-only turns settle interrupted when session stops", func(t *testing.T) {
+		for _, status := range []string{proto.StatusInterrupted, proto.StatusOffline} {
+			for _, tc := range []struct {
+				name  string
+				items []proto.Item
+			}{
+				{
+					name:  "assistant API Error",
+					items: []proto.Item{ask, {ID: "e1", Role: "assistant", Kind: proto.KindText, IsError: true, Text: "API Error: 529 overloaded", TS: t0.Add(time.Second)}},
+				},
+				{
+					name:  "system API Error notice",
+					items: []proto.Item{ask, {ID: "n1", Role: "system", Kind: proto.KindNotice, IsError: true, Text: "API Error: 503 Service Unavailable", TS: t0.Add(time.Second)}},
+				},
+				{
+					name:  "placeholder reply",
+					items: []proto.Item{ask, {ID: "p1", Role: "assistant", Kind: proto.KindText, Text: "No response requested.", TS: t0.Add(time.Second)}},
+				},
+			} {
+				state, reply, _, ok := Observe(tc.items, "m1", proto.Session{Status: status, UpdatedAt: t0.Add(2 * time.Second)})
+				if !ok || state != "interrupted" || reply != "" {
+					t.Fatalf("%s/%s: got ok=%v state=%q reply=%q, want true/interrupted/empty", status, tc.name, ok, state, reply)
+				}
+				// Stale UpdatedAt prior to the error timestamp must not settle early.
+				if _, _, _, staleOK := Observe(tc.items, "m1", proto.Session{Status: status, UpdatedAt: t0}); staleOK {
+					t.Fatalf("%s/%s: settled on stale snapshot before error timestamp", status, tc.name)
+				}
+			}
+		}
+	})
 }

@@ -140,10 +140,6 @@ func TestLastTurnEndForSessionRejectsErrorCutoffRefusalAndPlaceholderReplies(t *
 			items: []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "No alert to report.", CodexHeartbeatQuiet: true, TS: at.Add(time.Second)}},
 		},
 		{
-			name:  "unclipped placeholder reply",
-			items: []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "No response requested.", TS: at.Add(time.Second)}},
-		},
-		{
 			name:  "trailing IsError notice after partial reply",
 			items: []proto.Item{ask, reply, {ID: "3@abc#0", Kind: proto.KindNotice, Role: "system", IsError: true, Text: "Turn failed", TS: at.Add(2 * time.Second)}},
 		},
@@ -166,6 +162,13 @@ func TestLastTurnEndForSessionRejectsErrorCutoffRefusalAndPlaceholderReplies(t *
 			}
 		})
 	}
+
+	t.Run("placeholder-only reply still closes turn for bounded recovery", func(t *testing.T) {
+		items := []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "No response requested.", TS: at.Add(time.Second)}}
+		if key, endAt := LastTurnEndForSession(agyDone, items); key != "reply:2@abc#0" || !endAt.Equal(at.Add(time.Second)) {
+			t.Fatalf("placeholder-only reply = (%q, %v), want (reply:2@abc#0, %v)", key, endAt, at.Add(time.Second))
+		}
+	})
 
 	t.Run("ordinary prose quoting API Error still closes turn", func(t *testing.T) {
 		items := []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "Fixed the API Error: 529 retry loop.", TS: at.Add(time.Second)}}
