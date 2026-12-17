@@ -237,6 +237,11 @@ class Repository:
                         found.append(path)
         return found
 
+    def tree_paths(self, rev, prefix):
+        """Every tracked path under a directory prefix ending in "/" at rev; empty when the prefix is absent."""
+        out = self.run(["ls-tree", "-r", "-z", "--name-only", rev, "--", prefix])
+        return [name for name in out.decode("utf-8", "surrogateescape").split("\0") if name]
+
     def _cat(self, oids):
         """{oid: bytes} through one git cat-file --batch."""
         unique = list(dict.fromkeys(oids))
@@ -436,23 +441,37 @@ def ui_move_failures(change, moves, owners):
 
 
 def ui_pages(change, inputs, catalogs, failures):
-    """New audits cover only unchanged files and take effect after merging."""
+    """New audits cover only unchanged files and take effect after merging.
+
+    Both exact ``pages`` records and directory ``page_roots`` are trusted only per file, where the base
+    (prior) and the merge (current) resolve the same exemption. A root added or broadened in this PR
+    therefore cannot self-exempt the files the PR touches; those stay governed until a later PR.
+    """
     hosts = set().union(*(catalog.source_paths for catalog in catalogs))
-    prior = pages.parse(inputs[pages.PATH], catalogs[0].source_paths) if pages.PATH in inputs else set()
+    base_text = inputs[pages.PATH] if pages.PATH in inputs else None
+    prior = pages.parse(base_text, catalogs[0].source_paths) if base_text is not None else pages.Policy()
     data = ui_merged(change, [pages.PATH])[pages.PATH]
     if data is None:
-        if pages.PATH in inputs:
+        if base_text is not None:
             failures.append(f"{pages.PATH}: cannot remove the page manifest")
         return set()
     current = pages.parse(data, hosts)
-    for path, source in ui_merged(change, current).items():
+    # Exact records plus every eligible page source living under a declared root in the merge tree.
+    candidates = set(current)
+    for root in current.roots:
+        suffixes = pages.SUFFIXES.get(root.client, ())
+        for path in change.repo.tree_paths(change.head, root.root):
+            if root.covers(path) and path.endswith(suffixes) and slots.valid_source(path):
+                candidates.add(path)
+    for path, source in ui_merged(change, sorted(candidates)).items():
         if (change.head, path) in change.repo.symlinks or (change.base, path) in change.repo.symlinks:
             failures.append(f"{pages.PATH}: expected a regular file at {path}")
-        elif path not in prior and path in change.touched:
+        elif not prior.covers(path) and path in change.touched:
             failures.append(f"{pages.PATH}: audit {path} separately from source changes")
         else:
             pages.check_source(path, source)
-    return prior & current
+    # The trusted exemption is the intersection of the two policies over concrete files.
+    return {path for path in candidates if prior.covers(path) and current.covers(path)}
 
 
 def system_surface_failures(change):
