@@ -80,7 +80,7 @@ func (n *Node) segmentTurn(id string) (*codexConn, segmentTurnState) {
 	state := segmentTurnState{Status: proto.StatusUnknown, Reason: segmentTurnUnverified()}
 	n.mu.Lock()
 	p := n.processes.Session(id)
-	recovering := n.recoveries[id] != nil
+	recovering := n.recoveryReg().Lookup(id) != nil
 	n.mu.Unlock()
 	var conn *codexConn
 	switch {

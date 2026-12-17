@@ -40,10 +40,25 @@ type assistantTurnRecovery struct {
 	toolSearchRetried bool
 }
 
-// newAssistantRecovery is a conversation's chain begun by a failure of launcher running execution (key and current as
-// recoverAssistantResultFor has them), stored on n. Refused again soon after a fallback answered, the same-model retry
-// is spent already: a resend carries the refused turns again (#3788). n.mu is held.
+// recoveryReg is the AttachWithTransport table shared by every generation and keeper (#33387); callers hold n.mu and compound sections also take registry.mu (n->reg).
+func (n *Node) recoveryReg() *assistantrecovery.Registry[*assistantTurnRecovery] {
+	if n.keeper != nil && n.keeper.recovery != nil {
+		return n.keeper.recovery // read-only: the keeper/registry are set before the node serves
+	}
+	if n.recovery == nil {
+		n.recovery = assistantrecovery.NewRegistry[*assistantTurnRecovery]() // hand-built node; callers hold n.mu
+	}
+	return n.recovery
+}
+
 func (n *Node) newAssistantRecovery(id, launcher string, execution modelExecution, key, current, replyModel string) *assistantTurnRecovery {
+	r := n.buildAssistantRecovery(id, launcher, execution, key, current, replyModel)
+	n.recoveryReg().Set(id, r)
+	return r
+}
+
+// buildAssistantRecovery begins a chain and spends its opening budget without inserting it; the caller stores it (#3788). n.mu held.
+func (n *Node) buildAssistantRecovery(id, launcher string, execution modelExecution, key, current, replyModel string) *assistantTurnRecovery {
 	r := &assistantTurnRecovery{retried: map[string]bool{}, used: map[string]bool{}, launcher: launcher, from: execution}
 	if execution.Model == "" || execution.Model == "default" {
 		r.probeFrom = replyModel // an unresolved launcher default may still name its concrete model in message_start
@@ -59,10 +74,6 @@ func (n *Node) newAssistantRecovery(id, launcher string, execution modelExecutio
 			r.retried[key] = true
 		}
 	}
-	if n.recoveries == nil {
-		n.recoveries = map[string]*assistantTurnRecovery{}
-	}
-	n.recoveries[id] = r
 	return r
 }
 
@@ -112,7 +123,7 @@ func (n *Node) noteAssistantRecoveryProcess(ctx context.Context, p *assistantPro
 		return
 	}
 	n.mu.Lock()
-	if n.recoveries[p.id] == recovery {
+	if n.recoveryReg().Lookup(p.id) == recovery {
 		recovery.proc = p
 	}
 	n.mu.Unlock()
@@ -142,7 +153,7 @@ var (
 func (n *Node) recoverySwitched(id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	r := n.recoveries[id]
+	r := n.recoveryReg().Lookup(id)
 	return r != nil && r.switched
 }
 
@@ -189,9 +200,12 @@ func (n *Node) clearAssistantRecovery(p *assistantProc, answered bool) {
 	p.mu.Unlock()
 	n.mu.Lock()
 	if n.recoveryClosed && n.processes.Session(p.id) != p {
-		if r := n.recoveries[p.id]; r != nil && (r.proc == nil || r.proc == p) {
+		reg := n.recoveryReg()
+		reg.Lock()
+		if r := reg.Table()[p.id]; r != nil && (r.proc == nil || r.proc == p) {
 			r.finished = true // the result handler may clear busy only after adopt has inspected it
 		}
+		reg.Unlock()
 		owner := p.ownerOr(n)
 		n.mu.Unlock()
 		if owner != n { // the result handler read the old owner before adoption; finish on the current one
@@ -202,20 +216,14 @@ func (n *Node) clearAssistantRecovery(p *assistantProc, answered bool) {
 	needPersist := false
 	var completed *assistantTurnRecovery
 	if n.processes.Session(p.id) == p { // a replaced process's late result cannot clear its replacement's recovery
-		r := n.recoveries[p.id]
+		r, _ := n.recoveryReg().Pop(p.id)
 		completed = r
-		if answered && r != nil && r.switched && r.launcher == launcher {
-			// Answering on the configured model again ends the recovery marker; answering on the fallback keeps it so
-			// the apps keep naming the model that actually answers and why it switched (#7824). n.mu is already held,
-			// so do only the locked half; persist and notify after the unlock below (a reentrant lock would deadlock).
+		if answered && r != nil && r.switched && r.launcher == launcher { // side effects stay under n.mu (n.mu->state.mu)
 			if r.from.Model == model.Model {
 				needPersist = n.releaseModelRecoveryLocked(p.id, r.from.Model)
 			}
-			// Write the hold after any release: a configured-model answer makes a from→from sticky record, which the
-			// release's fallback cleanup must not immediately delete (#3788).
-			n.holdFallback(p.id, launcher, r.from, model)
+			n.holdFallback(p.id, launcher, r.from, model) // after any release: a configured answer keeps the sticky hold (#3788)
 		}
-		delete(n.recoveries, p.id)
 	}
 	n.mu.Unlock()
 	p.mu.Lock()
@@ -239,7 +247,8 @@ func (n *Node) cancelAssistantRecovery(id string) {
 		return
 	}
 	n.mu.Lock()
-	r := n.recoveries[id]
+	reg := n.recoveryReg()
+	r := reg.Lookup(id)
 	held := r != nil && (r.running || r.pending != nil)
 	p := n.processes.Session(id)
 	if r != nil && p != nil {
@@ -247,7 +256,7 @@ func (n *Node) cancelAssistantRecovery(id string) {
 		p.turnRecovery = r // cancellation of the map entry does not rewrite this process's busy turn
 		p.mu.Unlock()
 	}
-	delete(n.recoveries, id)
+	reg.Delete(id)
 	n.mu.Unlock()
 	if held && p != nil {
 		p.mu.Lock()
@@ -324,37 +333,54 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 	p.mu.Unlock()
 
 	n.mu.Lock()
-	r := n.recoveries[p.id]
+	reg := n.recoveryReg()
+	r := reg.Lookup(p.id)
 	if busy && turnRecovery != nil && (expected == nil || turnRecovery == expected) {
 		// The busy process's own chain is authoritative even if a newer request has already entered the map.
 		r = turnRecovery
 	}
-	if r != nil && r.probeFrom == "" && (r.from.Model == "" || r.from.Model == "default") &&
-		(execution.Model == "" || execution.Model == "default") {
-		r.probeFrom = replyModel // a retry may be the first attempt that names the concrete launcher default
-	}
 	if n.recoveryClosed {
-		if r == nil {
-			owner := p.ownerOr(n)
-			if owner != n { // a result that read the old owner just before adoption continues on the new one
-				n.mu.Unlock()
-				return owner.recoverAssistantResultFor(p, expected, failed, result, kinds...)
+		owner := p.ownerOr(n)
+		if owner != n { // a result that read the old owner just before adoption continues on the new one
+			n.mu.Unlock()
+			return owner.recoverAssistantResultFor(p, expected, failed, result, kinds...)
+		}
+		// Publish a gap failure atomically with adopt's claim under the same k.mu -> reg.mu order (#33387, W5-5).
+		keeper := n.keeper
+		if keeper != nil {
+			keeper.mu.Lock()
+		}
+		reg.Lock()
+		release := func() {
+			reg.Unlock()
+			if keeper != nil {
+				keeper.mu.Unlock()
 			}
-			// A turn's first failure in the gap: start its budget here, for the keeper to carry it (#3495). Only while the
-			// next adopt will see it: the process is not handed to the keeper yet, or the keeper still holds it.
-			if expected != nil || n.processes.Session(p.id) != p && (n.keeper == nil || !n.keeper.carryRecovery(p, n)) {
-				n.mu.Unlock()
+			n.mu.Unlock()
+		}
+		table := reg.Table()
+		r = table[p.id] // under reg: adopt may have migrated the entry since the unlocked lookup
+		if busy && turnRecovery != nil && (expected == nil || turnRecovery == expected) {
+			r = turnRecovery
+		}
+		if r != nil && r.probeFrom == "" && (r.from.Model == "" || r.from.Model == "default") &&
+			(execution.Model == "" || execution.Model == "default") {
+			r.probeFrom = replyModel
+		}
+		if r == nil {
+			// Start the budget for the keeper to carry (#3495) only while adopt will see it.
+			carries := keeper != nil && keeper.procs[p.id] == p
+			if expected != nil || n.processes.Session(p.id) != p && !carries {
+				release()
 				return false
 			}
-			r = n.newAssistantRecovery(p.id, launcher, execution, key, current, replyModel)
+			r = n.buildAssistantRecovery(p.id, launcher, execution, key, current, replyModel)
 		}
 		if (expected != nil && r != expected) || (r.proc != nil && r.proc != p) {
-			n.mu.Unlock()
+			release()
 			return false
 		}
-		n.recoveries[p.id] = r
-		// No new goroutine runs on the ended connection. The keeper carries this failure and the remaining budget to
-		// the next Node, even when the result arrives after the process map has already handed over.
+		table[p.id] = r
 		r.pending = &assistantPendingFailure{text: result, kinds: kinds}
 		r.lastResult = result
 		if t, ok := GatewayAvailableAgain(result, time.Now()); ok {
@@ -363,20 +389,24 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 		}
 		r.finished = false
 		r.proc = p
-		n.mu.Unlock()
+		release()
 		p.mu.Lock()
 		p.busy = true
 		p.mu.Unlock()
 		return true
+	}
+	if r != nil && r.probeFrom == "" && (r.from.Model == "" || r.from.Model == "default") &&
+		(execution.Model == "" || execution.Model == "default") {
+		r.probeFrom = replyModel // a retry may be the first attempt that names the concrete launcher default
 	}
 	if n.processes.Session(p.id) != p || (expected != nil && r != expected) {
 		n.mu.Unlock()
 		return false
 	}
 	if r == nil {
-		r = n.newAssistantRecovery(p.id, launcher, execution, key, current, replyModel)
+		r = n.buildAssistantRecovery(p.id, launcher, execution, key, current, replyModel)
 	}
-	n.recoveries[p.id] = r
+	reg.Set(p.id, r)
 	r.proc = p
 	if r.running {
 		r.pending = &assistantPendingFailure{text: result, kinds: kinds}
@@ -553,21 +583,21 @@ func (n *Node) runAssistantRecovery(p *assistantProc, r *assistantTurnRecovery, 
 		r.triedOrder = append(r.triedOrder, next)
 		n.mu.Lock()
 		r.switched = true
-		n.mu.Unlock()
-		// Make the node-driven switch visible: the marker names the configured model, the model now answering, why it
-		// switched and, when the upstream said so, when the configured model is available again (#7824).
-		if r.probeFrom == "" {
+		if r.probeFrom == "" { // same lock as the result handler's probeFrom/lastResult reads/writes (#33387)
 			r.probeFrom = resolvedAssistantDefault(list, r.from.Model)
 		}
-		n.recordRecoverySwitch(p.id, launcher, r.from.Model, r.probeFrom, next,
-			ModelRecoveryReason(r.lastResult), r.lastReset, r.triedOrder, r.from)
+		probeFrom, lastResult, lastReset := r.probeFrom, r.lastResult, r.lastReset
+		n.mu.Unlock()
+		// Publish the switch with the marker names so the apps show the model answering and why it moved (#7824).
+		n.recordRecoverySwitch(p.id, launcher, r.from.Model, probeFrom, next,
+			ModelRecoveryReason(lastResult), lastReset, r.triedOrder, r.from)
 	}
 	// Another model, or the same one whose endpoint refused tool search or whose categories changed since start: a new process.
 	err := assistantRecoverySend(withAssistantRecovery(ctx, r, !same || n.toolSearchStale(p) || n.categoriesStale(p, cwd)), n, p, launcher, cwd, execution)
 	var pending *assistantPendingFailure
 	var currentProc *assistantProc
 	n.mu.Lock()
-	if n.recoveries[p.id] == r {
+	if n.recoveryReg().Lookup(p.id) == r {
 		r.running = false
 		pending, r.pending = r.pending, nil
 		currentProc = n.processes.Session(p.id)
@@ -600,7 +630,7 @@ func (n *Node) finishAssistantRecoveryOnExit(p *assistantProc, r *assistantTurnR
 	defer n.execution().Writes().Take(p.id)()
 	n.mu.Lock()
 	current := n.processes.Session(p.id)
-	valid := n.recoveries[p.id] == r
+	valid := n.recoveryReg().Lookup(p.id) == r
 	n.mu.Unlock()
 	if valid && current == nil {
 		n.finishAssistantRecovery(p, r)
@@ -614,22 +644,22 @@ func (n *Node) finishAssistantRecoveryOnExit(p *assistantProc, r *assistantTurnR
 // the original upstream error; the scheduled-run watcher can fail only now, not between two recovery attempts.
 func (n *Node) finishAssistantRecovery(p *assistantProc, r *assistantTurnRecovery) {
 	n.mu.Lock()
-	if n.recoveries[p.id] != r {
-		n.mu.Unlock()
+	current := n.processes.Session(p.id) == p
+	lastResult, lastReset := r.lastResult, r.lastReset
+	ok := n.recoveryReg().DeleteIf(p.id, func(v *assistantTurnRecovery) bool { return v == r },
+		func(v *assistantTurnRecovery) { v.running = false }) // an exhausted chain leaves no bookkeeping behind
+	n.mu.Unlock()
+	if !ok {
 		return
 	}
-	r.running = false
-	current := n.processes.Session(p.id) == p
-	delete(n.recoveries, p.id) // an exhausted chain leaves no per-conversation bookkeeping behind
-	n.mu.Unlock()
 	// The failure card needs the exhausted marker so it can offer Retry with the cause and reset time. A chain that
 	// switched keeps its From/To on the record; one that never moved leaves them empty. A chain that only resent a
 	// tool-search refusal (#10365) records none: the model service did not fail, and the hub words that error itself.
 	if !r.toolSearchRetried || r.switched || len(r.retried) > 0 {
-		n.recordRecoveryExhausted(p.id, ModelRecoveryReason(r.lastResult), r.lastReset, r.triedOrder)
+		n.recordRecoveryExhausted(p.id, ModelRecoveryReason(lastResult), lastReset, r.triedOrder)
 	}
-	if r.switched && assistantModelRouteUnavailable(r.lastResult) {
-		n.handleModelRouteFailureForced(p, r.lastResult, true)
+	if r.switched && assistantModelRouteUnavailable(lastResult) {
+		n.handleModelRouteFailureForced(p, lastResult, true)
 	}
 	if current {
 		p.mu.Lock()

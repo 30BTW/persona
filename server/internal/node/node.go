@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/actionbatchgate"
+	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
@@ -449,9 +450,9 @@ type Node struct {
 	agyIdleInFlight     int
 	agyAttemptSeq       uint64
 	pendingIxSessions   map[string]bool
-	// recoveries: a conversation's bounded model-failure recovery, surviving the process replaced by a model switch.
-	// recoveryClosed stops the ended connection's Node from starting another attempt while its processes hand over.
-	recoveries     map[string]*assistantTurnRecovery
+	// recovery is the bounded model-failure table with one master lock: the AttachWithTransport Registry shared by
+	// every generation/keeper, or a hand-built Node's lazy private one; recoveryClosed halts the ending Node's attempts.
+	recovery       *assistantrecovery.Registry[*assistantTurnRecovery]
 	recoveryClosed bool
 	// adoptedFailures: failures a handover carried here, resumed once this connection's session state is loaded.
 	adoptedFailures []adoptedFailure
