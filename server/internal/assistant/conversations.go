@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/spaceborrow"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
@@ -1845,7 +1846,7 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 		delivery := msg
 		delivery.Text, speed = body, s.models().AssistantStartSpeedOf(sctx, cmp.Or(machine, s.settings(sctx).MachineID), preset)
 		return s.startSignedIn(sctx, StartParams{Text: prompts.MessageSourceText(relayText(delivery, words), msg.source()), MachineID: machine, Space: space, Origin: OriginSpawned, OriginRef: self,
-			Launcher: preset.Launcher, Model: preset.Model, Effort: preset.Effort, ServiceTier: speed.ServiceTier(), RequireLauncher: a.Tier != ""})
+			Launcher: preset.Launcher, Model: preset.Model, Effort: preset.Effort, ServiceTier: speed.ServiceTier(), RequireLauncher: a.Tier != "", Visitor: requestrole.NotOwner(ctx)})
 	})
 	if err != nil && c.SessionID == "" {
 		return "", err

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -190,6 +191,10 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if err := c.host.CheckWrite(ctx, args); err != nil {
 			return "", err
 		}
+		// A conversation that writes to other people may be steered by what they wrote, and one the root marked is not
+		// the owner's at all (requestrole.NotOwner): neither can ask for a rewrite now, and their merges wait for the rewrite
+		// cooldown (kb.UserUpdate.NotOwner).
+		a.NotOwner = c.host.OutwardReader(ctx) || requestrole.NotOwner(ctx)
 		retireRequested := len(a.RetireMemory) > 0
 		retireReport := ""
 		if retireRequested {

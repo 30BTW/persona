@@ -38,6 +38,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
@@ -250,6 +251,13 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	// The NoKBWrite guard above still refuses the three writes first.
 	if slices.Contains(knowledgeuihost.Tools(s.moduleSwitch), name) {
 		return s.knowledge.HistoryTool(ctx, name, args)
+	}
+	if requestrole.MarksNotOwner(name) { // what a conversation not the owner's asks of these is not the owner's either
+		notOwner, known := s.notOwnerSession(ctx, machine, self)
+		if !known && name != "kb_update" { // unknown: what it opens or schedules could not be noted; kb_update is not the owner's
+			return "", i18n.Err("assistant-aside.source_unverified")
+		}
+		ctx = requestrole.WithNotOwner(ctx, notOwner || !known)
 	}
 	switch name {
 	case checkpointfork.ToolName:

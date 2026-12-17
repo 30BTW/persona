@@ -1384,6 +1384,7 @@ type startParams struct {
 	TaskExecution       bool
 	LegacyTaskExecution bool
 	PromptSelections    bool
+	Visitor             bool                 // not the owner's (StartParams.Visitor): a task a conversation not the owner's scheduled
 	Text                string               `json:"text"`
 	PermissionMode      string               `json:"permission_mode,omitempty"`
 	Purpose             string               `json:"purpose,omitempty"` // the model configuration's purpose; "" is the assistant's

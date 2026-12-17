@@ -462,7 +462,7 @@ func (e *Engine) evolveProject(name, kind string, aliases []string, myRole strin
 		if err := e.Store.AppendLog(p.Slug, now, c.Name, update); err != nil {
 			e.logf("project %s: %v", p.Slug, err)
 		} else {
-			p.Dirty = true
+			p.markDirty()
 			if p.Status == "done" {
 				p.Status = "active"
 			}

@@ -269,14 +269,16 @@ func hedged(reason string) bool {
 func (e *Engine) MergeProjects(keepSlug, dropSlug, why string) error {
 	e.Store.applyMu.Lock()
 	defer e.Store.applyMu.Unlock()
-	return e.mergeProjects(keepSlug, dropSlug, why, false)
+	return e.mergeProjects(keepSlug, dropSlug, why, false, false)
 }
 
 func protectedProject(p *Project) bool {
 	return p.referenceOnly() || len(p.SourceURLs) > 0 || p.Pinned != "" || p.Locked || len(p.LockedFields) > 0
 }
 
-func (e *Engine) mergeProjects(keepSlug, dropSlug, why string, manual bool) error {
+// mergeProjects folds drop into keep. manual: by hand (the user's or an extension's merge_into), which joins what each
+// protects; ask: the owner asked for it, so the merged summary is rewritten at the next round (UserUpdate.NotOwner).
+func (e *Engine) mergeProjects(keepSlug, dropSlug, why string, manual, ask bool) error {
 	if keepSlug == dropSlug {
 		return errors.New("a project cannot be merged into itself")
 	}
@@ -402,7 +404,7 @@ func (e *Engine) mergeProjects(keepSlug, dropSlug, why string, manual bool) erro
 		return err
 	}
 	_ = e.Store.AppendLog(keep.Slug, time.Now(), "Persona", fmt.Sprintf("合并了项目「%s」（%s）", drop.Name, why))
-	keep.Dirty = true
+	keep.changed(ask)
 	keep.Updated = time.Now().UTC()
 	if err := e.Store.putEntity(KindProject, keep.Slug, keep, &keep.Tagging, manual); err != nil {
 		return err
