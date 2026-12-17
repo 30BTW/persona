@@ -6,33 +6,23 @@ import (
 	"context"
 	"net"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 )
 
-var runtimePipePattern = regexp.MustCompile(`^\\\\\.\\pipe\\persona-runtime-[0-9a-f]{16,64}$`)
-
 // DefaultSocketPath returns the local personad runtime endpoint on Windows:
 // PERSONA_RUNTIME_SOCKET if set, else the published named pipe in
-// ~/.persona/runtime.pipe, falling back to ~/.persona/runtime.sock.
+// $PERSONA_HOME/runtime.pipe (or ~/.persona/runtime.pipe), falling back to
+// runtime.sock in the same runtime home.
 func DefaultSocketPath() string {
 	if override := strings.TrimSpace(os.Getenv("PERSONA_RUNTIME_SOCKET")); override != "" {
 		return override
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	dir := personaStateDir()
+	if dir == "" {
 		return "runtime.sock"
 	}
-	dir := filepath.Join(home, ".persona")
-	if raw, err := os.ReadFile(filepath.Join(dir, "runtime.pipe")); err == nil {
-		name := string(raw)
-		if runtimePipePattern.MatchString(name) && !strings.ContainsAny(name, "\r\n") {
-			return name
-		}
-	}
-	return filepath.Join(dir, "runtime.sock")
+	return defaultWindowsSocketPath(dir)
 }
 
 func dialDefault(ctx context.Context, addr string) (net.Conn, error) {

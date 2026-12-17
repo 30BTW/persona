@@ -182,10 +182,24 @@ func (d *eventDedup) seen(key string) bool {
 		return false
 	}
 	if d.now().Sub(at) > d.ttl {
-		delete(d.entries, key)
+		// Remove the queue node too: a key reused after repeated TTL expiries
+		// must not leave stale copies in order that grow without bound.
+		d.deleteLocked(key)
 		return false
 	}
 	return true
+}
+
+// deleteLocked removes the entry and its position in the FIFO order queue.
+// Caller must hold d.mu.
+func (d *eventDedup) deleteLocked(key string) {
+	delete(d.entries, key)
+	for i, k := range d.order {
+		if k == key {
+			d.order = append(d.order[:i], d.order[i+1:]...)
+			return
+		}
+	}
 }
 
 // mark records key at the current time, evicting the oldest entry when full.

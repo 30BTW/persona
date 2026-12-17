@@ -121,12 +121,67 @@ type HelloLauncher struct {
 	Name            string                 `json:"name"`
 	Model           string                 `json:"model,omitempty"`
 	Agent           string                 `json:"agent,omitempty"`
-	Models          []string               `json:"models,omitempty"`
+	Models          []AgentModel           `json:"models,omitempty"`
 	PromptOptional  bool                   `json:"prompt_optional,omitempty"`
 	AutoAccept      bool                   `json:"auto_accept,omitempty"`
 	DisplayName     string                 `json:"display_name,omitempty"`
 	PermissionModes []DriverPermissionMode `json:"permission_modes,omitempty"`
 	AssistantFor    string                 `json:"assistant_for,omitempty"`
+}
+
+// AgentModel is one model of a launcher's list. It mirrors
+// server/internal/proto.AgentModel field by field on the wire: the node
+// decodes runtime.hello launchers[].models into []proto.AgentModel, so a bare
+// JSON string fails that decode. Unknown future fields are ignored by the node.
+type AgentModel struct {
+	ID              string              `json:"id"`
+	Name            string              `json:"name"`
+	Description     string              `json:"description,omitempty"`
+	ContextWindow   int                 `json:"context_window,omitempty"`
+	Resolved        string              `json:"resolved,omitempty"`
+	ResolvedOffered bool                `json:"resolved_offered,omitempty"`
+	Default         bool                `json:"default,omitempty"`
+	Efforts         []string            `json:"efforts,omitempty"`
+	DefaultEffort   string              `json:"default_effort,omitempty"`
+	EffortOptions   []ModelEffortOption `json:"effort_options,omitempty"`
+	ServiceTiers    []ServiceTier       `json:"service_tiers,omitempty"`
+	Custom          bool                `json:"custom,omitempty"`
+	Price           *ModelPrice         `json:"price,omitempty"`
+	Aliases         []string            `json:"aliases,omitempty"`
+	EffortModels    map[string]string   `json:"effort_models,omitempty"`
+	Orchestrator    *OrchestratorSpec   `json:"orchestrator,omitempty"`
+	EdgeTier        string              `json:"edge_tier,omitempty"`
+}
+
+// ModelEffortOption is one effort choice that may run a distinct concrete model.
+// Mirrors proto.ModelEffortOption.
+type ModelEffortOption struct {
+	ID    string `json:"id"`
+	Model string `json:"model,omitempty"`
+}
+
+// ServiceTier is a speed tier a model advertises. Mirrors proto.ServiceTier.
+type ServiceTier struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// ModelPrice is the catalog's reference price in USD per million tokens.
+// Mirrors proto.ModelPrice.
+type ModelPrice struct {
+	Input        float64  `json:"input"`
+	Output       float64  `json:"output"`
+	CacheRead    *float64 `json:"cache_read,omitempty"`
+	CacheWrite   *float64 `json:"cache_write,omitempty"`
+	CacheWrite1h *float64 `json:"cache_write_1h,omitempty"`
+}
+
+// OrchestratorSpec names the default planner and executor models of an
+// Antigravity Orchestrator model. Mirrors proto.OrchestratorSpec.
+type OrchestratorSpec struct {
+	DefaultPlanner  string `json:"default_planner,omitempty"`
+	DefaultExecutor string `json:"default_executor,omitempty"`
 }
 
 // CodexClaim names a Codex app-server instance served by a local runtime.
@@ -284,11 +339,20 @@ type SessionItemsEvent struct {
 	SessionID string        `json:"session_id"`
 	Items     []SessionItem `json:"items"`
 	History   string        `json:"history,omitempty"`
-	FromSeq   int64         `json:"from_seq,omitempty"`
-	ToSeq     int64         `json:"to_seq"`
-	MoreAfter bool          `json:"more_after,omitempty"`
-	Update    bool          `json:"update,omitempty"`
+	// FromSeq is the continuation cursor. It is a pointer so an explicit zero
+	// survives serialization: the node treats "from_seq":0 as a reset of the
+	// pushed cursor (server/internal/node/runtimes_events.go). nil omits the
+	// key; use Ptr(0) to send the reset.
+	FromSeq   *int  `json:"from_seq,omitempty"`
+	ToSeq     int64 `json:"to_seq"`
+	MoreAfter bool  `json:"more_after,omitempty"`
+	Update    bool  `json:"update,omitempty"`
 }
+
+// Ptr returns a pointer to v. It makes explicit-zero optional fields such as
+// SessionItemsEvent.FromSeq representable: Ptr(0) serializes as 0 while a nil
+// pointer omits the key.
+func Ptr[T any](v T) *T { return &v }
 
 // SessionDeltaEvent is the payload of a session.delta notification.
 type SessionDeltaEvent struct {
@@ -304,6 +368,10 @@ type SendImage struct {
 }
 
 // SendRequest is the strongly typed node → runtime payload for session.send and session.send_unseen.
+// Its fields mirror every key the node puts on the wire in
+// server/internal/node/assistant_runtime.go (the turn map and the origin /
+// inbox / guest blocks). Fields this SDK version does not model are preserved
+// verbatim in RawParams.
 type SendRequest struct {
 	SessionID               string               `json:"session_id"`
 	Text                    string               `json:"text,omitempty"`
@@ -316,6 +384,83 @@ type SendRequest struct {
 	MemoryDir               string               `json:"memory_dir,omitempty"`
 	SupervisionInstructions *string              `json:"supervision_instructions,omitempty"`
 	A2AWakeOnSend           bool                 `json:"a2a_wake_on_send,omitempty"`
+
+	// Env is the environment the node prepared for this turn (assistant,
+	// inbox and guest leases). Nil when the node sends none.
+	Env map[string]string `json:"env,omitempty"`
+	// Model and Effort are the turn's explicit selection; empty means the
+	// launcher default applies.
+	Model  string            `json:"model,omitempty"`
+	Effort DriverEffortLevel `json:"effort,omitempty"`
+
+	// Origin is the turn's source ("inbox" for an Inbox follow-up); empty for
+	// a normal send. OriginToken is the one-time attestation token the node
+	// issues for an inbox worker restart.
+	Origin      string `json:"origin,omitempty"`
+	OriginToken string `json:"origin_token,omitempty"`
+	// InboxPolicy restricts an inbox-originated turn; present only with Origin "inbox".
+	InboxPolicy *InboxPolicy `json:"inbox_policy,omitempty"`
+
+	// GuestPolicy is the isolation policy for a guest turn and GuestToken the
+	// one-time attestation token for its worker.
+	GuestPolicy *GuestPolicy `json:"guest_policy,omitempty"`
+	GuestToken  string       `json:"guest_token,omitempty"`
+
+	// RestartWorker tells the runtime its worker must be restarted or
+	// re-attested before the turn runs (origin change, policy rotation).
+	RestartWorker bool `json:"restart_worker,omitempty"`
+
+	// Agent-specific Antigravity turn fields.
+	Channel       string            `json:"channel,omitempty"`
+	NativeChannel bool              `json:"native_channel,omitempty"`
+	Orchestrator  *SendOrchestrator `json:"orchestrator,omitempty"`
+
+	// Assistant write boundary / profile fields.
+	AssistantWriteBoundary   bool     `json:"assistant_write_boundary,omitempty"`
+	AssistantSandbox         []string `json:"assistant_sandbox,omitempty"`
+	AssistantWriteGeneration int64    `json:"assistant_write_generation,omitempty"`
+
+	// RawParams is the complete original node payload. It is populated on
+	// decode as an escape hatch for fields not modeled above and is never
+	// serialized back by ordinary JSON marshaling.
+	RawParams json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON decodes the strong fields and retains the full raw payload.
+func (r *SendRequest) UnmarshalJSON(data []byte) error {
+	type plain SendRequest // avoid recursing into UnmarshalJSON
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*r = SendRequest(decoded)
+	r.RawParams = append(json.RawMessage(nil), data...)
+	return nil
+}
+
+// InboxPolicy is the node-forwarded policy for an inbox-originated turn,
+// mirroring server/internal/node.inboxRuntimePolicy.
+type InboxPolicy struct {
+	DenyReadPaths     []string `json:"deny_read_paths,omitempty"`
+	ForbidElicitation bool     `json:"forbid_elicitation"`
+	ForceCommandAsk   bool     `json:"force_command_ask"`
+}
+
+// GuestPolicy is the node-forwarded isolation policy for a guest turn,
+// mirroring server/internal/node.guestRuntimePolicy.
+type GuestPolicy struct {
+	Kind              string   `json:"kind,omitempty"`
+	Tools             []string `json:"tools"`
+	Cwd               string   `json:"cwd"`
+	StripBuiltinTools bool     `json:"strip_builtin_tools"`
+	IsolateOwnerSetup bool     `json:"isolate_owner_setup"`
+}
+
+// SendOrchestrator is the Antigravity orchestrator configuration forwarded on
+// session.send, mirroring server/internal/proto.OrchestratorConfig.
+type SendOrchestrator struct {
+	Planner  string `json:"planner,omitempty"`
+	Executor string `json:"executor,omitempty"`
 }
 
 // SendResult is the runtime → node reply for session.send and session.send_unseen.
