@@ -20,6 +20,8 @@ import (
 // content checksum and a rolling prefix hash over its conversation's rows in (seq, item_id) order, so a history-token
 // change can verify the indexed prefix against the source and rewrite only from the first diverged seq. A full rebuild
 // writes a staged generation beside the live index and swaps atomically once caught up.
+// Rows predating the role constraint can remain stored. Exclude other roles from cursor hashes, prefix verification
+// and search hits, just as the source indexer does (#33772).
 
 // SearchItemRow is one message of a conversation as the index keeps it: Body is the text the chat shows of it, Folded
 // the same after NFKC and lower case (what a search matches).
@@ -131,7 +133,7 @@ func (d *DB) SearchStageCursors(ctx context.Context) ([]SearchCursorRow, error) 
 func (d *DB) searchCursors(ctx context.Context, cursorsTable, itemsTable string) ([]SearchCursorRow, error) {
 	rows, err := d.pool.Query(ctx, `SELECT c.machine_id, c.session_id, c.history, c.after_seq, c.indexed_at,
 		COALESCE((SELECT i.prefix_hash FROM `+itemsTable+` i
-			WHERE i.machine_id = c.machine_id AND i.session_id = c.session_id AND i.seq <= c.after_seq
+			WHERE i.machine_id = c.machine_id AND i.session_id = c.session_id AND i.seq <= c.after_seq AND i.role IN ('user', 'assistant')
 			ORDER BY i.seq DESC, i.item_id DESC LIMIT 1), '')
 		FROM `+cursorsTable+` c`)
 	if err != nil {
@@ -300,6 +302,7 @@ func (d *DB) searchIndexRowsAfter(ctx context.Context, table, machine, session s
 	rows, err := d.pool.Query(ctx, `SELECT seq, item_id, role, ts, body, folded, checksum, prefix_hash
 		FROM `+table+`
 		WHERE machine_id = $1 AND session_id = $2
+		  AND role IN ('user', 'assistant')
 		  AND (seq > $3 OR (seq = $3 AND item_id > $4))
 		ORDER BY seq, item_id
 		LIMIT $5`, machine, session, afterSeq, afterItemID, limit)
@@ -567,7 +570,8 @@ func (d *DB) SearchAssistantItems(ctx context.Context, machines, sessions, words
 				row_number() OVER (PARTITION BY machine_id, session_id ORDER BY seq DESC, item_id DESC) AS n,
 				count(*) OVER (PARTITION BY machine_id, session_id) AS hits
 			FROM assistant_search_items
-			WHERE (machine_id, session_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))`+match+`
+			WHERE role IN ('user', 'assistant')
+			  AND (machine_id, session_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))`+match+`
 		) m WHERE n <= $3 ORDER BY ts DESC NULLS LAST, seq DESC, item_id DESC`, args...)
 	if err != nil {
 		return nil, err
