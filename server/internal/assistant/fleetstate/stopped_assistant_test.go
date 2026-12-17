@@ -1,10 +1,9 @@
-//go:build !assistant_shard || assistant_fleet
-
-package assistant
+package fleetstate_test
 
 import (
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -29,7 +28,7 @@ func TestClearStoppedAgentFromAssistant(t *testing.T) {
 			Capabilities:   origCaps,
 			ReadOnlyReason: "Agent stopped",
 		}
-		clearStoppedAgentFromAssistant(&row)
+		fleetstate.ClearStoppedAgentFromAssistant(&row)
 		if row.Capabilities == origCaps {
 			t.Fatal("must clone Capabilities instead of mutating shared pointer")
 		}
@@ -59,7 +58,7 @@ func TestClearStoppedAgentFromAssistant(t *testing.T) {
 			Capabilities:   &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: "exit"},
 			ReadOnlyReason: "Agent stopped",
 		}
-		clearStoppedAgentFromAssistant(&row)
+		fleetstate.ClearStoppedAgentFromAssistant(&row)
 		if row.Capabilities.Send || !row.Capabilities.Terminal || row.ReadOnlyReason == "" {
 			t.Fatalf("ordinary stopped agent must stay read-only: caps=%+v reason=%q", row.Capabilities, row.ReadOnlyReason)
 		}
@@ -71,7 +70,7 @@ func TestClearStoppedAgentFromAssistant(t *testing.T) {
 				SessionID:      "archived-assistant",
 				Assistant:      true,
 				Status:         proto.StatusOffline,
-				Capabilities:   &proto.SessionCapabilities{Read: true}, // Terminal=false
+				Capabilities:   &proto.SessionCapabilities{Read: true},
 				ReadOnlyReason: "Archived",
 			},
 			{
@@ -92,7 +91,7 @@ func TestClearStoppedAgentFromAssistant(t *testing.T) {
 			},
 		} {
 			got := row
-			clearStoppedAgentFromAssistant(&got)
+			fleetstate.ClearStoppedAgentFromAssistant(&got)
 			if got.Capabilities.Send || got.ReadOnlyReason != row.ReadOnlyReason {
 				t.Fatalf("%s should not be modified: caps=%+v reason=%q", row.SessionID, got.Capabilities, got.ReadOnlyReason)
 			}

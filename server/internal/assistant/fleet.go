@@ -520,10 +520,10 @@ const (
 )
 
 // fillStateMarks keeps the mark update and hook cleanup under the fleet lock.
-func (s *Service) fillStateMarks(machine string, list []proto.Session, now time.Time, publishing bool) {
+func (s *Service) fillStateMarks(machine string, list []proto.Session, now time.Time, mode fleetstate.FillMode) {
 	f := &s.fleet
 	f.mu.Lock()
-	counts := f.stateMarks.Fill(machine, list, now, publishing, func(key [2]string) { delete(f.hooked, key) })
+	counts := f.stateMarks.Fill(machine, list, now, mode, func(key [2]string) { delete(f.hooked, key) })
 	logBatch := s.logf != nil && f.stateMarks.AllowLog(machine, now, counts)
 	f.mu.Unlock()
 	if logBatch {
