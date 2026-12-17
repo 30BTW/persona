@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -131,7 +132,9 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 	if !r.Head && len(r.MsgIDs) == 1 {
 		// A probe can match on a page before the runtime echoes the actual request on a later page.
 		if i := slices.IndexFunc(kept, func(it proto.Item) bool { return it.ClientMsgID == r.MsgIDs[0] }); i > 0 {
-			kept = kept[i:]
+			if i = turnInputGroupStart(kept, i); i > 0 {
+				kept = kept[i:]
+			}
 		}
 	}
 	allFound := found && allMsgIDsPresent(r.MsgIDs, kept)
@@ -247,8 +250,11 @@ func allMsgIDsPresent(ids []string, items []proto.Item) bool {
 }
 
 func isSupervisionTurnStart(it proto.Item) bool {
-	return it.Role == "user" && it.Kind == proto.KindText && !it.Queued &&
-		it.Source != nil && it.Source.Kind == proto.SourceSupervision
+	if it.Role != "user" || it.Kind != proto.KindText || it.Queued {
+		return false
+	}
+	src := prompts.ItemSource(it)
+	return src != nil && src.Kind == proto.SourceSupervision
 }
 
 // isContinuationTurnStart reports whether it is a hub/manager continuation or wake for the current turn
@@ -307,19 +313,29 @@ func isCIWakeID(id string) bool {
 // already ended in the assistant's words stops at it: that turn answered, and what follows answers the other message.
 func trimRunPart(items []proto.Item, standalone bool) []proto.Item {
 	groupEnd := 1
-	if len(items) > 0 && isTurnInput(items[0]) {
-		groupEnd = turnInputGroupEnd(items, 0)
+	leadClientID := ""
+	if len(items) > 0 {
+		leadClientID = items[0].ClientMsgID
+		if isTurnInput(items[0]) {
+			groupEnd = turnInputGroupEnd(items, 0)
+			if gid := turnInputGroupClientID(items, 0, groupEnd); gid != "" {
+				leadClientID = gid
+			}
+		}
 	}
 	for i := 1; i < len(items); i++ {
 		it := items[i]
 		if isSupervisionTurnStart(it) {
 			return items[:i]
 		}
-		if isContinuationTurnStart(it) || takenMidTurn(items[:i], it) {
+		if isContinuationTurnStart(it) || takenMidTurn(items[:i], leadClientID, it) {
 			continue
 		}
 		if it.ClientMsgID != "" {
-			if it.ClientMsgID != items[0].ClientMsgID {
+			if i < groupEnd {
+				continue
+			}
+			if it.ClientMsgID != leadClientID {
 				return items[:i]
 			}
 			continue // another block of the same input
@@ -333,8 +349,8 @@ func trimRunPart(items []proto.Item, standalone bool) []proto.Item {
 
 // takenMidTurn: it is another message's text or picture that went into the turn before still at work (it had not
 // answered yet), not the start of a turn of its own.
-func takenMidTurn(before []proto.Item, it proto.Item) bool {
-	return it.Queued && it.Role == "user" && it.ClientMsgID != "" && it.ClientMsgID != before[0].ClientMsgID && !endsInWords(before)
+func takenMidTurn(before []proto.Item, leadClientID string, it proto.Item) bool {
+	return it.Queued && it.Role == "user" && it.ClientMsgID != "" && it.ClientMsgID != leadClientID && !endsInWords(before)
 }
 
 // RunAnswer is the answer to r's messages and whether they are in the transcript. A folded run takes each of its
@@ -375,11 +391,17 @@ func runAnswerTail(r *Run, items []proto.Item) (answer, tail []proto.Item, all, 
 	}
 	var parts [][]proto.Item
 	seen, cur, ids := map[string]bool{}, "", false
-	for _, it := range items {
-		ids = ids || it.ClientMsgID != ""
-		if ours[it.ClientMsgID] && it.ClientMsgID != cur || len(parts) == 0 {
-			if ours[it.ClientMsgID] {
-				cur, seen[it.ClientMsgID] = it.ClientMsgID, true
+	for i, it := range items {
+		msgID := it.ClientMsgID
+		if msgID == "" && it.Kind == proto.KindImage && isTurnInput(it) {
+			if start, end := turnInputGroupContaining(items, i); start >= 0 {
+				msgID = turnInputGroupClientID(items, start, end)
+			}
+		}
+		ids = ids || msgID != ""
+		if ours[msgID] && msgID != cur || len(parts) == 0 {
+			if ours[msgID] {
+				cur, seen[msgID] = msgID, true
 			}
 			parts = append(parts, nil)
 		}
@@ -494,11 +516,8 @@ func turnInputPrefix(id string) string {
 	return ""
 }
 
-func sameTurnInputBase(prev, cur proto.Item) bool {
+func sameTurnInputRecord(prev, cur proto.Item) bool {
 	if !isTurnInput(prev) || !isTurnInput(cur) {
-		return false
-	}
-	if prev.ClientMsgID != cur.ClientMsgID {
 		return false
 	}
 	prevPrefix, curPrefix := turnInputPrefix(prev.ID), turnInputPrefix(cur.ID)
@@ -511,33 +530,78 @@ func sameTurnInputBase(prev, cur proto.Item) bool {
 	return prev.Seq == 0 && cur.Seq == 0 && prevPrefix != "" && prevPrefix == curPrefix && prev.ID != cur.ID
 }
 
-func sameTurnInputSource(groupSrc *proto.MessageSource, groupHasNonImage bool, candidate proto.Item) bool {
-	if groupSrc != nil && candidate.Source != nil {
-		return *groupSrc == *candidate.Source
+func sameTurnInputGroupMember(groupClientID string, groupSrc *proto.MessageSource, groupRelayID string, groupHasNonImage bool, candidate proto.Item) bool {
+	curSrc := prompts.ItemSource(candidate)
+	curRelayID := prompts.RelayMessageID(candidate.Text)
+	switch {
+	case groupClientID != "" && candidate.ClientMsgID != "":
+		if groupClientID != candidate.ClientMsgID {
+			return false
+		}
+	case groupClientID != "" && candidate.ClientMsgID == "":
+		if candidate.Kind != proto.KindImage || curSrc != nil || curRelayID != "" {
+			return false
+		}
+	case groupClientID == "" && candidate.ClientMsgID != "":
+		if groupHasNonImage || groupSrc != nil || groupRelayID != "" {
+			return false
+		}
 	}
-	if candidate.ClientMsgID != "" {
+	if groupRelayID != "" && curRelayID != "" {
+		if groupRelayID != curRelayID {
+			return false
+		}
+	} else if groupClientID == "" && candidate.ClientMsgID == "" {
+		if groupRelayID != "" && candidate.Kind != proto.KindImage {
+			return false
+		}
+		if curRelayID != "" && groupHasNonImage {
+			return false
+		}
+	}
+	if groupSrc != nil && curSrc != nil {
+		return *groupSrc == *curSrc
+	}
+	if groupClientID != "" || candidate.ClientMsgID != "" {
 		return true
 	}
 	if groupSrc != nil {
 		return candidate.Kind == proto.KindImage
 	}
-	if candidate.Source != nil {
+	if curSrc != nil {
 		return !groupHasNonImage
 	}
 	return true
+}
+
+func turnInputGroupClientID(items []proto.Item, start, end int) string {
+	for i := start; i < end; i++ {
+		if items[i].ClientMsgID != "" {
+			return items[i].ClientMsgID
+		}
+	}
+	return ""
 }
 
 func turnInputGroupEnd(items []proto.Item, start int) int {
 	if start < 0 || start >= len(items) || !isTurnInput(items[start]) {
 		return start
 	}
-	groupSrc := items[start].Source
+	groupClientID := items[start].ClientMsgID
+	groupSrc := prompts.ItemSource(items[start])
+	groupRelayID := prompts.RelayMessageID(items[start].Text)
 	groupHasNonImage := items[start].Kind != proto.KindImage
 	end := start + 1
-	for end < len(items) && sameTurnInputBase(items[end-1], items[end]) &&
-		sameTurnInputSource(groupSrc, groupHasNonImage, items[end]) {
+	for end < len(items) && sameTurnInputRecord(items[end-1], items[end]) &&
+		sameTurnInputGroupMember(groupClientID, groupSrc, groupRelayID, groupHasNonImage, items[end]) {
+		if groupClientID == "" {
+			groupClientID = items[end].ClientMsgID
+		}
 		if groupSrc == nil {
-			groupSrc = items[end].Source
+			groupSrc = prompts.ItemSource(items[end])
+		}
+		if groupRelayID == "" {
+			groupRelayID = prompts.RelayMessageID(items[end].Text)
 		}
 		if items[end].Kind != proto.KindImage {
 			groupHasNonImage = true
@@ -552,7 +616,7 @@ func turnInputGroupContaining(items []proto.Item, idx int) (int, int) {
 		return -1, -1
 	}
 	baseStart := idx
-	for baseStart > 0 && sameTurnInputBase(items[baseStart-1], items[baseStart]) {
+	for baseStart > 0 && sameTurnInputRecord(items[baseStart-1], items[baseStart]) {
 		baseStart--
 	}
 	pos := baseStart

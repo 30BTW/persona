@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -1474,6 +1475,109 @@ func TestReadTurnCompletedMultipartAndCoalescedInputs(t *testing.T) {
 		}
 		if rd.Completed {
 			t.Fatalf("stale u1#0 duration must not complete multipart u2: %+v", rd)
+		}
+	})
+
+	t.Run("mixed_tag_text_plus_untagged_image", func(t *testing.T) {
+		r := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+		src := &pagedSource{page: 10, items: []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "check this screenshot", ClientMsgID: "m1"},
+			{ID: "u1#1", Seq: 1, Role: "user", Kind: proto.KindImage},
+			{ID: "a1#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Looks healthy."},
+			durFor(3, "u1#0"),
+		}}
+		rd, err := ReadTurn(context.Background(), src, r)
+		if err != nil || !rd.Found || rd.Answer != "Looks healthy." {
+			t.Fatalf("ReadTurn = %+v, %v", rd, err)
+		}
+		if !rd.Completed {
+			t.Fatalf("mixed-tag [text m1, image \"\"] with UserItemID=u1#0: want Completed=true, got %+v", rd)
+		}
+		if res := r.Decide(rd, Look{Now: t0.Add(time.Minute), Offline: true}); res == nil || res.End != EndDone {
+			t.Fatalf("offline Decide = %+v, want EndDone", res)
+		}
+	})
+
+	t.Run("mixed_tag_untagged_image_before_tagged_text", func(t *testing.T) {
+		r := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+		src := &pagedSource{page: 10, items: []proto.Item{
+			{ID: "1@abc#media0", Seq: 1, Role: "user", Kind: proto.KindImage},
+			{ID: "1@abc#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "check this screenshot", ClientMsgID: "m1"},
+			{ID: "2@abc#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Looks healthy."},
+			durFor(3, "1@abc#media0"),
+		}}
+		rd, err := ReadTurn(context.Background(), src, r)
+		if err != nil || !rd.Found || rd.Answer != "Looks healthy." {
+			t.Fatalf("ReadTurn = %+v, %v", rd, err)
+		}
+		if !rd.Completed {
+			t.Fatalf("mixed-tag [image \"\", text m1] with UserItemID=1@abc#media0: want Completed=true, got %+v", rd)
+		}
+		if res := r.Decide(rd, Look{Now: t0.Add(time.Minute), Offline: true}); res == nil || res.End != EndDone {
+			t.Fatalf("offline Decide = %+v, want EndDone", res)
+		}
+	})
+
+	t.Run("mixed_tag_folded_run_untagged_image_before_tagged_text", func(t *testing.T) {
+		first := &Run{Base: 0, MsgIDs: []string{"m1"}, Started: t0, Seen: true}
+		second := &Run{Base: 2, MsgIDs: []string{"m2"}, Started: t0.Add(10 * time.Second), Seen: true}
+		second.Fold(first)
+		src := &pagedSource{page: 10, items: []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "first", ClientMsgID: "m1"},
+			{ID: "a1#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "first answer"},
+			{ID: "2@abc#media0", Seq: 3, Role: "user", Kind: proto.KindImage},
+			{ID: "2@abc#0", Seq: 3, Role: "user", Kind: proto.KindText, Text: "second", ClientMsgID: "m2"},
+			{ID: "a2#0", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "second answer"},
+			durFor(5, "2@abc#media0"),
+		}}
+		rd, err := ReadTurn(context.Background(), src, second)
+		if err != nil || !rd.Found || rd.Answer != "first answer\n\nsecond answer" {
+			t.Fatalf("ReadTurn = %+v, %v", rd, err)
+		}
+		if !rd.Completed {
+			t.Fatalf("folded mixed-tag [image \"\", text m2]: want Completed=true, got %+v", rd)
+		}
+	})
+
+	t.Run("coalesced_tagged_text_and_untagged_text_stay_separate", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "first", ClientMsgID: "m1"},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindText, Text: "second"},
+			{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "partial"},
+			durFor(12, "u1#0"),
+		}
+		if lastTurnCompleted(items) {
+			t.Fatal("stale duration from tagged send must not complete coalesced untagged text send")
+		}
+	})
+
+	t.Run("coalesced_legacy_text_supervision_provenance_separated", func(t *testing.T) {
+		legacySup := prompts.MessageSourceText("supervision check", &proto.MessageSource{Kind: proto.SourceSupervision})
+		base := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: legacySup},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindText, Text: "user question"},
+			{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "answer"},
+		}
+		if lastTurnCompleted(append(slices.Clone(base), durFor(12, "u1#0"))) {
+			t.Fatal("stale duration from coalesced legacy supervision send must not complete plain user send")
+		}
+		if !lastTurnCompleted(append(slices.Clone(base), durFor(12, "u1#1"))) {
+			t.Fatal("plain user send on coalesced line with legacy supervision send should complete on its own UserItemID")
+		}
+	})
+
+	t.Run("coalesced_same_source_distinct_relay_ids_separated", func(t *testing.T) {
+		src := &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer"}
+		base := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: prompts.RelayMessageText("first relay", src, "relay-1"), Source: src},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindText, Text: prompts.RelayMessageText("second relay", src, "relay-2"), Source: src},
+			{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "partial answer"},
+		}
+		if lastTurnCompleted(append(slices.Clone(base), durFor(12, "u1#0"))) {
+			t.Fatal("stale duration from relay-1 must not complete coalesced relay-2")
+		}
+		if !lastTurnCompleted(append(slices.Clone(base), durFor(12, "u1#1"))) {
+			t.Fatal("relay-2 should complete on its own UserItemID")
 		}
 	})
 }
