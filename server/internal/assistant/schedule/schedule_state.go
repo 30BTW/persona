@@ -119,10 +119,14 @@ func TaskStatePrompt(task Task) string {
 // A recurring task's prompt hands the run its key on a line of its own (taskStatePrompt): taskStateRunHead, the key,
 // taskStateRunTail. That line of a prompt the hub sent for a run is the only place a key is taken from
 // (latestRunPrompt).
-const (
-	taskStateRunHead = "（At the end of this run, if the task state changed, call schedule_state_set with run_key "    // i18n-ignore: English prompt delimiters, not Chinese copy
-	taskStateRunTail = " and the updated state text (up to 4096 bytes). Keep cursors and what was already reported.）" // i18n-ignore: English prompt delimiters, not Chinese copy
-)
+const taskStateRunHead = "（At the end of this run, if the task state changed, call schedule_state_set with run_key " // i18n-ignore: English prompt delimiters, not Chinese copy
+
+const taskStateRunTail = " and text set to the updated state (the parameter is named text, not state; up to 4096 bytes). Keep cursors and what was already reported.）" // i18n-ignore: English prompt delimiters, not Chinese copy
+
+// taskStateRunTailLegacy is the previous wording ("the updated state text"), which models misread as a state
+// parameter. It stays parseable so a hub upgrade still reads the key from a prompt an older hub sent for a run in
+// flight (#33593, rolling upgrade).
+const taskStateRunTailLegacy = " and the updated state text (up to 4096 bytes). Keep cursors and what was already reported.）" // i18n-ignore: English prompt delimiters, not Chinese copy
 
 type TaskStateDraft struct {
 	Machine  string `json:"-"`
@@ -172,14 +176,22 @@ func (c *Component) ToolScheduleStateSet(ctx context.Context, machine, session s
 	var input struct {
 		RunKey string  `json:"run_key"`
 		Text   *string `json:"text"`
+		// State is a tolerated alias for Text: the old prompt wording ("the updated state text") led models to send
+		// state instead of text (#33593). It is intentionally absent from the tool schema. RawMessage keeps a
+		// non-string state (a model may send an object) from failing the whole decode.
+		State json.RawMessage `json:"state"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return "", err
 	}
-	if input.RunKey == "" || input.Text == nil || machine == "" || session == "" {
-		return "", fmt.Errorf("schedule_state_set requires the current run key and state text")
+	text, err := resolveScheduleStateText(input.Text, input.State)
+	if err != nil {
+		return "", err
 	}
-	if err := validateTaskState(*input.Text); err != nil {
+	if input.RunKey == "" || text == nil || machine == "" || session == "" {
+		return "", fmt.Errorf("schedule_state_set requires the current run key and text")
+	}
+	if err := validateTaskState(*text); err != nil {
 		return "", err
 	}
 	items, ok := c.taskStateItems(ctx, machine, session)
@@ -193,9 +205,42 @@ func (c *Component) ToolScheduleStateSet(ctx context.Context, machine, session s
 		delete(c.sched.StateDrafts, input.RunKey)
 		return "", fmt.Errorf("this scheduled run is no longer accepting state")
 	}
-	draft.Machine, draft.Session, draft.Text = machine, session, *input.Text
+	draft.Machine, draft.Session, draft.Text = machine, session, *text
 	c.sched.StateDrafts[input.RunKey] = draft
 	return "State staged, but not yet saved. The hub attempts to save it after confirming that this run succeeded.", nil
+}
+
+// resolveScheduleStateText picks the state payload from the documented text parameter and the state alias. A nil
+// result with a nil error means neither was supplied; when both are supplied as strings they must agree. An empty
+// string is a real value (it clears the note), so presence is tracked with pointers. A non-string state is ignored
+// when text is valid, and reported clearly when state is the only payload.
+func resolveScheduleStateText(text *string, state json.RawMessage) (*string, error) {
+	stateValue, stateString, statePresent := scheduleStateAlias(state)
+	if text != nil {
+		if statePresent && stateString && *text != stateValue {
+			return nil, fmt.Errorf("schedule_state_set received both text and state with different values; pass text only")
+		}
+		return text, nil
+	}
+	if !statePresent {
+		return nil, nil
+	}
+	if !stateString {
+		return nil, fmt.Errorf("schedule_state_set state must be a string; pass the updated state as the text parameter")
+	}
+	return &stateValue, nil
+}
+
+// scheduleStateAlias decodes the state alias. An absent or JSON-null field reports present=false; a non-string JSON
+// value reports present=true with isString=false.
+func scheduleStateAlias(raw json.RawMessage) (value string, isString, present bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", false, false
+	}
+	if err := json.Unmarshal(raw, &value); err == nil {
+		return value, true, true
+	}
+	return "", false, true
 }
 
 // latestRunPrompt is where in items the conversation's latest scheduled run's prompt is, and the run key it hands out:
@@ -224,12 +269,23 @@ func runKeyIn(it proto.Item) string {
 	}
 	for line := range strings.SplitSeq(it.Text, "\n") {
 		if rest, ok := strings.CutPrefix(line, taskStateRunHead); ok {
-			if key, ok := strings.CutSuffix(rest, taskStateRunTail); ok && key != "" {
+			if key, ok := runKeyFromTail(rest); ok && key != "" {
 				return key
 			}
 		}
 	}
 	return ""
+}
+
+// runKeyFromTail reads the key between the head and the line's tail. It accepts the current tail and
+// taskStateRunTailLegacy so a hub upgrade still parses a prompt an older hub sent for a run in flight.
+func runKeyFromTail(rest string) (string, bool) {
+	for _, tail := range []string{taskStateRunTail, taskStateRunTailLegacy} {
+		if key, ok := strings.CutSuffix(rest, tail); ok {
+			return key, true
+		}
+	}
+	return "", false
 }
 
 // TaskStateTurns is how many of a conversation's latest turns the run key is looked for in, as the node pages turns:
