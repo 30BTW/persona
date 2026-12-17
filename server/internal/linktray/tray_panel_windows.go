@@ -33,14 +33,14 @@ func (a *app) openPanel() {
 		html, err := Page("panel", a.lang, Boot{Theme: themeFor(systemDark(), backdropAvailable()), Version: a.host.Version(), View: &a.view})
 		if err != nil {
 			log.Printf("tray: panel: %v", err)
-			a.panelWithoutWebView()
+			a.panelOpenFailed()
 			return
 		}
 		a.panel, err = newWebWindow(a.class, a.hwnd, true, "Persona Link", panelWidth, panelGuess, html, a.fromPage(a.panelMessage))
 		if err != nil {
 			log.Printf("tray: panel: %v", err)
 			a.panel = nil
-			a.panelWithoutWebView()
+			a.panelOpenFailed()
 			return
 		}
 		a.panelPending = true
@@ -52,12 +52,24 @@ func (a *app) openPanel() {
 	a.showPanelNow()
 }
 
-// panelWithoutWebView is the embedded-browser-free path: say so in a message box (never a silent log-and-return) and
-// open the native menu, whose catalog projection keeps reconnect, pairing entry, recovery and quit reachable.
-func (a *app) panelWithoutWebView() {
-	showMessage(a.hwnd, "Persona Link", webViewFallbackText(a.lang))
+// showMenuAtIcon opens the native menu next to the tray icon (or the cursor if its rect is unavailable).
+func (a *app) showMenuAtIcon() {
 	r, _ := a.icon.rect()
 	a.showMenu(r.Left, r.Top)
+}
+
+// panelWithoutWebView is the missing-runtime path: say so accurately and open the native menu, whose catalog
+// projection keeps reconnect, pairing entry, recovery and quit reachable.
+func (a *app) panelWithoutWebView() {
+	showMessage(a.hwnd, "Persona Link", webViewFallbackText(a.lang))
+	a.showMenuAtIcon()
+}
+
+// panelOpenFailed is the present-runtime-but-setup-failed path: the generic message must not tell the user to install
+// a runtime they already have, and the native menu remains the recovery surface.
+func (a *app) panelOpenFailed() {
+	showMessage(a.hwnd, "Persona Link", webViewOpenFailedText(a.lang))
+	a.showMenuAtIcon()
 }
 
 func (a *app) showPanelNow() {
@@ -126,7 +138,7 @@ func (a *app) panelMessage(r request) {
 			On bool
 		}
 		_ = json.Unmarshal(r.Args, &act)
-		a.action(act.ID, act.On, func(err error) { a.panel.reply(r.ID, nil, a.localize(err)) })
+		a.action(act.ID, act.On, func(err error, _ string) { a.panel.reply(r.ID, nil, a.localize(err)) })
 	case "rename":
 		var in struct{ Name string }
 		_ = json.Unmarshal(r.Args, &in)
@@ -150,8 +162,9 @@ func (a *app) notice(tone, text string) {
 	}
 }
 
-// action does what a row of the panel or the menu says. done is called on the UI thread with how it went.
-func (a *app) action(id string, on bool, done func(error)) {
+// action does what a row of the panel or the menu says. done is called on the UI thread with how it went and the
+// localized success text (empty when there is none).
+func (a *app) action(id string, on bool, done func(err error, ok string)) {
 	finish := func(err error, ok string) {
 		if err != nil {
 			a.notice(ToneDanger, ErrorText(a.lang, err))
@@ -160,7 +173,7 @@ func (a *app) action(id string, on bool, done func(error)) {
 		}
 		a.changed()
 		if done != nil {
-			done(err)
+			done(err, ok)
 		}
 	}
 	switch id {
@@ -186,7 +199,7 @@ func (a *app) action(id string, on bool, done func(error)) {
 		finish(SetAutostart(a.o.Exe, on), "")
 	case ActQuit:
 		if done != nil {
-			done(nil)
+			done(nil, "")
 		}
 		a.quit()
 	case ActPanel:
@@ -241,5 +254,17 @@ func (a *app) showMenu(x, y int32) {
 		return
 	}
 	id := ids[chosen-1]
-	a.action(id, !a.snap.Autostart, nil)
+	a.action(id, !a.snap.Autostart, func(err error, ok string) {
+		// When the panel is open and visible it shows the inline notice itself. Otherwise the native menu reports the
+		// outcome in a message box, so a failure from reconnect, service recovery or opening logs is never dropped in
+		// the WebView2-free (or panel-never-opened) path.
+		if a.panel != nil && a.panel.visible() {
+			return
+		}
+		if err != nil {
+			showMessage(a.hwnd, "Persona Link", ErrorText(a.lang, err))
+		} else if ok != "" {
+			showMessage(a.hwnd, "Persona Link", ok)
+		}
+	})
 }

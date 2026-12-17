@@ -228,12 +228,21 @@ func TestWebViewRoutingClassifiesNativeAndEmbeddedActions(t *testing.T) {
 	}
 }
 
-// TestWebViewFallbackTextIsTranslated ensures the non-silent prompt is real localized copy in every language.
+// TestWebViewFallbackTextIsTranslated ensures the non-silent prompts are real localized copy in every language. The
+// missing-runtime and present-runtime/init-failure cases must stay distinct so the latter never tells the user to
+// install a runtime they already have.
 func TestWebViewFallbackTextIsTranslated(t *testing.T) {
 	for _, l := range i18n.Langs {
-		text := webViewFallbackText(l)
-		if text == "" || strings.HasPrefix(text, "link-tray.") {
-			t.Errorf("%s: untranslated fallback %q", l, text)
+		for name, text := range map[string]string{
+			"missing": webViewFallbackText(l),
+			"failed":  webViewOpenFailedText(l),
+		} {
+			if text == "" || strings.HasPrefix(text, "link-tray.") {
+				t.Errorf("%s/%s: untranslated fallback %q", l, name, text)
+			}
+		}
+		if webViewFallbackText(l) == webViewOpenFailedText(l) {
+			t.Errorf("%s: missing-runtime and init-failure copy must differ", l)
 		}
 	}
 }

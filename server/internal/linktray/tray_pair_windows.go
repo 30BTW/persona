@@ -41,14 +41,14 @@ func (a *app) openPair(prefill, tab string) {
 	html, err := Page("pair", a.lang, boot)
 	if err != nil {
 		log.Printf("tray: pair: %v", err)
-		showMessage(a.hwnd, "Persona Link", webViewFallbackText(a.lang))
+		showMessage(a.hwnd, "Persona Link", webViewOpenFailedText(a.lang))
 		return
 	}
 	title := Labels(a.lang)["pair_window_title"]
 	w, err := newWebWindow(a.class, 0, false, title, pairWidth, pairHeight, html, a.fromPage(a.pairMessage))
 	if err != nil {
 		log.Printf("tray: pair: %v", err)
-		showMessage(a.hwnd, "Persona Link", webViewFallbackText(a.lang))
+		showMessage(a.hwnd, "Persona Link", webViewOpenFailedText(a.lang))
 		return
 	}
 	a.pair = w

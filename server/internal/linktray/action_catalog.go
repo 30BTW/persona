@@ -45,10 +45,15 @@ var webRequiredActions = map[string]bool{
 // folder, autostart and quit are native and remain usable with no WebView2 runtime.
 func requiresWebView(id string) bool { return webRequiredActions[id] }
 
-// webViewFallbackText is the clear, non-silent prompt when an embedded page cannot open (runtime missing or
-// initialization failed). The native right-click menu is the control surface that still works.
+// webViewFallbackText is the prompt when the WebView2 runtime itself is missing.
 func webViewFallbackText(l i18n.Lang) string {
 	return i18n.T(l, "link-tray.no_webview")
+}
+
+// webViewOpenFailedText is the prompt when the runtime is present but the embedded window or its initialization fails:
+// it must not tell the user to install a runtime they already have.
+func webViewOpenFailedText(l i18n.Lang) string {
+	return i18n.T(l, "link-tray.webview_open_failed")
 }
 
 // catalogActions is the ordered action catalog for the panel: every Windows Link action in the order the panel draws
