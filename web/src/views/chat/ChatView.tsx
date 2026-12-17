@@ -25,6 +25,7 @@ import { runShortcut } from "../../lib/shortcuts";
 import { resumeInTerminal, terminalResume } from "../../lib/agent-resume";
 import { openLink } from "../../lib/links";
 import { closePanel, getPanel, openPanel, preloadSidePanel, togglePanel, usePanel, useSidePanelHeader, type Panel } from "../../lib/panel";
+import { usePhoneNavMode } from "../../lib/phone-nav";
 import { backgroundPanelOf, isWorkflowsCommand, latestWorkflowRun, openBackgroundPanel, provideBackgroundChat, WORKFLOWS_COMMAND } from "../../lib/background-panel";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../lib/mesh";
 import { sidebarRail, sidebarShown, useLayout } from "../../lib/layout";
@@ -157,7 +158,7 @@ import { resolveComposerLayout } from "./composer-layout/resolve";
 import { HEADER_SLOT, HEADER_SLOT_END, HEADER_SLOT_START } from "./header";
 import { AgentModelPill, AssistantModelPill, useAssistantTurnFix } from "./ModelPill";
 import { mainDefault, subscribeModelLists, switchRefused } from "../../lib/session-models";
-import { mediaMatches, NARROW, NO_HOVER, PHONE, SHORT, useFinePointer, useMedia } from "../../lib/viewport";
+import { NARROW, NO_HOVER, PHONE, SHORT, useFinePointer, useMedia } from "../../lib/viewport";
 import { Answer, UserBubble } from "./SegmentView";
 import { SessionAwaitingProvider } from "./WorkGroup";
 import { LatestMessageTime } from "./latest-message-time";
@@ -600,7 +601,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   assistantManager?: string;
   starting?: boolean;
   onToggleSidebar?: () => void;
-  /** On a narrow screen, in the header's middle in place of the title (the shell's "Assistant" | "Agents" switch). */
+  /** Between the title and toolbar on tablets, below them on phones (the shell's "Assistant" | "Agents" switch). */
   topCenter?: React.ReactNode;
   /** The agent's own page (`/s/…`, `/t/…`): its terminal is a view of the middle, switched in place with the header's
    *  "Terminal" | "Chat" and ⌘J (docs/web/web.md "Terminal ⇄ chat"). Elsewhere the chat is all there is. */
@@ -5465,7 +5466,7 @@ export const Header = memo(function Header({
   onManageReviews,
   onImportantTurns,
   onActivity,
-  topCenter,
+  topCenter: navigation,
   view,
   onView,
   onTerminal,
@@ -5544,6 +5545,8 @@ export const Header = memo(function Header({
 }) {
   const preferTab = useHerdrTabName();
   const rpgIcons = useRpgRoleIcons();
+  // With bottom tabs the title already names the page. Only reserve space for an actual switch.
+  const topCenter = usePhoneNavMode() === "switch" ? navigation : undefined;
   const headerRpgRole: RpgRole | undefined = !rpgIcons
     ? undefined
     : assistant && main
@@ -6190,7 +6193,7 @@ export const Header = memo(function Header({
         ? menuLayout.groupAssistantMenu(
             menuItems,
             mainContextMenuOn
-              ? { mainContextMenu: true, priorMains: priorMainItems, priorMainsLoading }
+              ? { priorMains: priorMainItems, priorMainsLoading }
               : undefined,
           )
         : menuItems;
@@ -6209,11 +6212,7 @@ export const Header = memo(function Header({
         : { key: "leader-bar-visibility", label: leaderLabels.hideBar, icon: "eye-off", onSelect: leaderView.dismiss },
     );
   }
-  // ⋯ sits at the right end of the header toolbar; on the main assistant page desktop uses the title pill on the left,
-  // so ⋯ only appears on narrow screens when the shell switch hides the title.
-  const assistantTitleMenu = Boolean(assistant && main);
-  const showMore = (items.length > 0 || Boolean(leaderView)) && (!assistantTitleMenu || Boolean(topCenter));
-  const moreHiddenOnWide = assistantTitleMenu && Boolean(topCenter);
+  const showMore = items.length > 0 || Boolean(leaderView);
   const showTakeoverButton = Boolean(
     fixed.controls.has("takeover-button") && !assistant && !hideTakeoverButtons && session &&
       (session.agent === "codex" || session.source_kind === "codex_history" || session.source_kind === "codex_app_server"),
@@ -6226,7 +6225,6 @@ export const Header = memo(function Header({
     unread || toolbar.length > 0 || showTeam || showSides || (screenOffered && !workspace) ||
     (showSwitch && ((showTerminal && !workspaceAgent) || openPanelTerminal)) || pageActions || showTakeoverButton || showSpatialWindow,
   );
-  const menuAlign = assistantTitleMenu && !(topCenter && mediaMatches(NARROW)) ? "left" : "right";
   const assistantMachine = useStore((s) => (assistant ? s.assistant?.machine_id : undefined));
   const switchedMachine = Boolean(assistant && session && isSwitchedMachine(session, assistantMachine) && machineName);
   const switchedMachineOffline = useStore((s) => Boolean(switchedMachine && session && s.machines.find((m) => m.id === executionMachineId(session))?.online === false));
@@ -6245,14 +6243,17 @@ export const Header = memo(function Header({
           <TimelineHighlightsMenuItem onItem={setImportantItems} onOpen={onImportantTurns} />
         </Suspense>
       )}
-      <header ref={headerRef} data-chat-header className="@container relative z-20 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md sm:px-4">
+      <header ref={headerRef} data-chat-header className={cx(
+        "@container relative z-20 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md sm:px-4",
+        Boolean(topCenter) && "max-sm:h-auto max-sm:flex-wrap max-sm:gap-y-3 max-sm:py-3",
+      )}>
       <div className={headerSlot(Boolean(topCenter), "start")}>
         {onToggleSidebar && <ChatSidebarButton session={session} counted={!topCenter} onClick={onToggleSidebar} />}
         {chrome && panelHeader.backButton}
         {fixed.controls.has("panel-lead") && chrome?.lead}
       </div>
       <EyebrowStack eyebrow={paneEyebrow}>
-      <div data-chat-title-row className={cx("flex min-w-0", !paneEyebrow && "flex-1", "items-center gap-0.5", Boolean(topCenter) && "max-lg:hidden")}>
+      <div data-chat-title-row className={cx("flex min-w-0", !paneEyebrow && "flex-1", "items-center gap-0.5")}>
         {pinned && !assistant && <span role="img" aria-label={t("chat-chatview.pinned")} title={t("chat-chatview.pinned")} className="mr-1 flex shrink-0 text-ink-3"><Icon name="pin" size={13} /></span>}
         {session?.loop && !assistant && <LoopMark session={session} now={now} onOpen={() => openBackgroundPanel(session.machine_id, session.session_id)} />}
         {session && !assistant && <AgentDeviceMark session={session} machineName={machineName} />}
@@ -6265,13 +6266,6 @@ export const Header = memo(function Header({
         )}
         {editing && session ? (
           <TitleEditor session={session} title={primaryTab ? session.title || baseTitle : title} onDone={() => setEditing(false)} />
-        ) : assistant && main && items.length > 0 ? (
-          <h1 className={titleClass}>
-            <button type="button" data-chat-title data-assistant-name-menu aria-haspopup="menu" aria-expanded={Boolean(menu.anchor)} onClick={menu.open} className="touch-hit relative flex max-w-full items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 hover:bg-hover focus-visible:bg-hover">
-              <span className="truncate">{chrome?.title || title}</span>
-              <Icon name="chevron" size={12} className="shrink-0 text-ink-3" />
-            </button>
-          </h1>
         ) : (
           <h1
             onDoubleClick={canEditHeaderName && !chrome?.title && !direction ? () => renamePrimaryTab ? setDialog("rename") : setEditing(true) : undefined}
@@ -6300,7 +6294,7 @@ export const Header = memo(function Header({
         {!editing && session && !assistant && <BackgroundStallHint session={session} className="ml-1.5 max-w-56 shrink rounded-full px-1.5 py-0.5 text-label @max-[800px]:hidden" />}
       </div>
       </EyebrowStack>
-      {topCenter && <div className="flex min-w-0 flex-1 justify-center lg:hidden">{topCenter}</div>}
+      {topCenter && <div className="flex min-w-0 flex-1 justify-center max-sm:order-last max-sm:basis-full lg:hidden">{topCenter}</div>}
       <div className={headerSlot(Boolean(topCenter), "end")}>
       {/* Manual mark as read (#7356): opening it left it Unread; this is how it stops being */}
       {unread && (
@@ -6383,11 +6377,11 @@ export const Header = memo(function Header({
         />
       )}
       {showMore && hasToolbar && (
-        <span aria-hidden data-header-divider className={cx("mx-0.5 h-3.5 w-px shrink-0 bg-line", moreHiddenOnWide && "lg:hidden")} />
+        <span aria-hidden data-header-divider className="mx-0.5 h-3.5 w-px shrink-0 bg-line" />
       )}
       {showMore && (
-        <span className={cx("relative flex shrink-0", moreHiddenOnWide && "lg:hidden")} title={othersNeed ? t("chat-chatview.more_actions_needs_you") : undefined}>
-          <IconButton icon="more" label={t("chat-chatview.more_actions")} onClick={menu.open} active={Boolean(menu.anchor)} className="text-ink-3" />
+        <span className="relative flex shrink-0" title={othersNeed ? t("chat-chatview.more_actions_needs_you") : undefined}>
+          <IconButton icon="more" label={t("chat-chatview.more_actions")} aria-haspopup="menu" onClick={menu.open} active={Boolean(menu.anchor)} className="text-ink-3" />
           {othersNeed && <span aria-hidden className="pointer-events-none absolute top-0.5 right-0.5 size-2 rounded-full bg-status-needs shadow-[0_0_0_2px_var(--page)]" />}
         </span>
       )}
@@ -6395,12 +6389,12 @@ export const Header = memo(function Header({
       {chrome && panelHeader.expandButton}
       {chrome && panelHeader.closeButton}
       </div>
-      {menu.anchor && (menuLayout || !session) && <Menu anchor={menu.anchor} onClose={menu.close} align={menuAlign} items={items} />}
+      {menu.anchor && (menuLayout || !session) && <Menu anchor={menu.anchor} onClose={menu.close} align="right" items={items} />}
       {tabs.anchor && (
         <Menu
           anchor={tabs.anchor}
           onClose={tabs.close}
-          align={menuAlign}
+          align="right"
           width={360}
           header={session?.space_name ? t("chat-chatview.space_header", { name: spaceLabel(session) ?? session.space_name }) : undefined}
           headerAsWritten
@@ -6532,5 +6526,5 @@ function EyebrowStack({ eyebrow, children }: { eyebrow?: React.ReactNode; childr
  *  at all. */
 function headerSlot(centered: boolean, side: "start" | "end"): string {
   if (!centered) return "contents";
-  return cx(HEADER_SLOT, side === "start" ? HEADER_SLOT_START : HEADER_SLOT_END, "lg:contents");
+  return cx(HEADER_SLOT, side === "start" ? HEADER_SLOT_START : HEADER_SLOT_END, "max-sm:contents lg:contents");
 }

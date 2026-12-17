@@ -214,14 +214,13 @@ describe("conversation tasks in the header", () => {
     expect(getPanel()).toEqual({ kind: "conversation-tasks", manager: TASK_MANAGER, mid: "mac", sid: "s1" });
   });
 
-  it("on a phone, the main conversation's menu (its title) has it too", async () => {
+  it("on a phone, the main conversation's More menu has it too", async () => {
     media.phone = true;
     upsertSession(main);
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant mainCache={{ scope: "test" }} onToggleSidebar={() => {}} />));
     await flush();
     expect(tasksButton()).toBeNull();
-    act(() => header().querySelector<HTMLButtonElement>("[data-assistant-name-menu]")!.click());
-    await flush();
+    await openHeaderMenu();
     act(() => tasksRow()!.click());
     await flush();
     expect(getPanel()).toMatchObject({ kind: "conversation-tasks", mid: "hub", sid: "c1" });

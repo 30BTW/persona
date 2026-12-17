@@ -204,7 +204,7 @@ it("starts queued backfill on an upward scroll within the first two turns", asyn
 });
 
 async function openMainSearch() {
-  act(() => host.querySelector<HTMLButtonElement>("[data-assistant-name-menu]")!.click());
+  act(() => host.querySelector<HTMLButtonElement>(`header[data-chat-header] button[aria-label="${t("chat-chatview.more_actions")}"]`)!.click());
   const search = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes(t("chat-chatview.search_menu")))!;
   await act(async () => search.click());
   await imports();
