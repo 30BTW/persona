@@ -109,10 +109,10 @@ func (e Entry) Guarded(lang string) string {
 	}
 	l := i18n.Lang(lang)
 	switch lang {
-	case "English":
-		l = "en"
-	case "日本語":
-		l = "ja"
+	case i18n.En.Name():
+		l = i18n.En
+	case i18n.Ja.Name():
+		l = i18n.Ja
 	}
 	return i18n.T(l, "assistant-memory.verify_speaker") + " " + e.record.Text
 }

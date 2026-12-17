@@ -8,12 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -41,8 +41,8 @@ func For(connector string) (Adapter, bool) {
 }
 
 var (
-	segment = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
-	account = regexp.MustCompile(`^[1-9][0-9]{0,8}$`)
+	segment = lazyre.New(`^[a-zA-Z0-9_-]{1,128}$`)
+	account = lazyre.New(`^[1-9][0-9]{0,8}$`)
 )
 
 // Only the Agent API's account selector is understood. Unknown query

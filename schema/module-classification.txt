@@ -232,6 +232,7 @@ go server/internal/assistant/delivered core
 go server/internal/assistant/deliveryverify core
 go server/internal/assistant/deploymentwake core
 go server/internal/assistant/devicelist core
+go server/internal/assistant/devicelist/integration core
 go server/internal/assistant/devupdate core
 go server/internal/assistant/dictationsocket core
 go server/internal/assistant/dispatchcap core
@@ -472,6 +473,7 @@ go server/internal/assistant/spaceretain core
 go server/internal/assistant/startdefaults core
 go server/internal/assistant/startfailure core
 go server/internal/assistant/startops core
+go server/internal/assistant/startops/integration core
 go server/internal/assistant/suggestnext core
 go server/internal/assistant/supervisepure core
 go server/internal/assistant/supervisequeue core
@@ -548,6 +550,7 @@ go server/internal/assistant/turnchanges core
 go server/internal/assistant/turnread core
 go server/internal/assistant/turnrecovery core
 go server/internal/assistant/turnrecovery/integration core
+go server/internal/assistant/turnresume core
 go server/internal/assistant/uiplacements core
 go server/internal/assistant/uiplacements/uiplacementsadapt core
 go server/internal/assistant/uiplacements/uiplacementshttp core
@@ -666,8 +669,10 @@ go server/internal/hooks/hookwire core
 go server/internal/hooks/reportindex core
 go server/internal/host core
 go server/internal/hub core
+go server/internal/hub/artifactcsp core
 go server/internal/hub/clientop core
 go server/internal/hub/clientop/clientoptest core
+go server/internal/hub/extterminal core
 go server/internal/hub/federation core
 go server/internal/hub/httpauth core
 go server/internal/hub/hubttft core
@@ -681,8 +686,11 @@ go server/internal/hub/pushburst core
 go server/internal/hub/reviewshares core
 go server/internal/hub/reviewshares/reviewtest core
 go server/internal/hub/rewind core
+go server/internal/hub/routeowner core
+go server/internal/hub/routeowner/routeownertest core
 go server/internal/hub/sessioncache core
 go server/internal/hub/setuproutestest core
+go server/internal/hub/startplan core
 go server/internal/hub/storeguard core
 go server/internal/hub/todocreate core
 go server/internal/hub/todoids core
@@ -743,6 +751,7 @@ go server/internal/node/agycompactiontest core
 go server/internal/node/agyfilelinks core
 go server/internal/node/agyfulltext core
 go server/internal/node/agygeminidir core
+go server/internal/node/agyinput core
 go server/internal/node/agypanebind core
 go server/internal/node/agyplan core
 go server/internal/node/agyprofile core
@@ -760,6 +769,7 @@ go server/internal/node/codexdesktop core
 go server/internal/node/codexrewrite core
 go server/internal/node/codexspare core
 go server/internal/node/compactbeforeinput core
+go server/internal/node/compactliveness core
 go server/internal/node/diskmap core
 go server/internal/node/displays core
 go server/internal/node/echomatch core
@@ -771,6 +781,7 @@ go server/internal/node/iphoneport core
 go server/internal/node/larkgateport core
 go server/internal/node/launchhook core
 go server/internal/node/machdiag core
+go server/internal/node/machinesexec core
 go server/internal/node/mcpcatalog core
 go server/internal/node/memoryselect core
 go server/internal/node/nodekit core
@@ -793,6 +804,7 @@ go server/internal/node/toolpath core
 go server/internal/node/transcriptindex core
 go server/internal/node/transcripttail core
 go server/internal/node/tuisubmit core
+go server/internal/node/turnresume core
 go server/internal/node/usagezst core
 go server/internal/node/usagezst/zsttest core
 go server/internal/node/vizguard core
