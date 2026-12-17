@@ -87,10 +87,52 @@ The exemption applies only to local controls in that file. It never passes to im
 siblings, subdirectories, launchers or callers supplying controls to a shell. Split shared components
 into their own files before requesting an audit.
 
+### Directory-level roots (`page_roots`)
+
+A directory of genuinely independent business pages can be declared once with an optional
+`page_roots` array alongside `pages`. Each row carries `client`, a `root` that is a POSIX relative
+directory prefix ending in `/`, and a nonempty `rationale`; an optional `exclude` list names
+repository-relative files or directory prefixes carved out of the root.
+
+```json
+{"client": "web", "root": "web/src/pages/", "rationale": "Directory of isolated business pages.",
+ "exclude": ["web/src/pages/NavigationBar.tsx", "web/src/pages/shell/"]}
+```
+
+Roots obey the same wildcard, traversal, duplicate and overlap rules as single records, and every
+registered slot host under a root must be excluded explicitly. The two exemption shapes have
+different audit contracts:
+
+- **Single-file `pages`.** The production file is merged first; the manifest audit is a separate
+  change reviewed against that already merged file. A record cannot exempt a file added in the same
+  change.
+- **Directory `page_roots`.** The root declaration itself is the audited change: it merges first and
+  becomes trusted parent policy only after that merge. Afterwards, a developer may add a *new*,
+  pure independent business page file under the already trusted root and it is covered immediately,
+  without a second per-file manifest pull request. The file still passes the shared-symbol check and
+  the strict shell/conversation/navigation import boundary (ESLint for Web, the platform guards for
+  the other clients); it never receives a shell-import baseline exemption.
+
+The directory shortcut has three hard limits, all fail-closed:
+
+1. **Protected names are never covered.** A concrete descendant whose path matches the shared
+   shell/conversation/navigation pattern or whose stem is `app`, `main` or `index` (for example
+   `NavigationBar.tsx` or `index.tsx`) must be named in `exclude`; otherwise validation fails.
+2. **No self-exemption.** A root added in a change, or an `exclude` narrowed in one, cannot cover
+   files that same change touches: the trusted-parent intersection requires the prior manifest to
+   cover the concrete file as well.
+3. **No move smuggling.** Moving or renaming an existing managed source from outside a trusted root
+   into it in the same change is refused via rename detection. A genuinely new file has no old path
+   and is allowed; a rename inside an already trusted root stays within the same directory trust.
+
+Enumeration is merge-aware: a file another branch deleted on `main` while this change was in flight
+is absent from the merge and does not become a missing-page failure for an unrelated change.
+
 **ConversationContent stays governed permanently.** This includes ChatView, conversation timelines,
 message streams and their shells. Navigation, root shells and every host in either slot catalog are
-also ineligible. A new exemption takes effect only after merge. Removing it restores checking in the
-same change. Reviewers must verify that an edited page still serves only its audited purpose.
+also ineligible. A new page record or root takes effect only after merge. Removing one restores
+checking in the same change. Reviewers must verify that an edited page still serves only its
+audited purpose.
 
 ## Upgrade decisions
 

@@ -23,6 +23,20 @@ WILDCARD = re.compile(r"[*?\[\]{}]")
 # A directory root always ends in "/"; an exclude may name one file or a directory prefix.
 ROOT_KEYS = {"client", "root", "rationale"}
 ROOT_EXCLUDE_KEYS = ROOT_KEYS | {"exclude"}
+# Concrete launcher/entry stems no page record or directory root may exempt.
+PROTECTED_STEMS = {"app", "main", "index"}
+
+
+def protected_source(path):
+    """Whether a concrete source path is itself a shell, conversation or launcher surface.
+
+    Exact ``pages`` records and the files a ``page_root`` discovers share this rule: a protected
+    name cannot become a page merely by living under an audited directory.
+    """
+    file = PurePosixPath(path)
+    if file.stem.lower() in PROTECTED_STEMS:
+        return True
+    return any(SHARED.search(re.sub("[-_.]", "", part.lower())) for part in file.parts)
 
 
 class PageRoot:
@@ -40,8 +54,12 @@ class PageRoot:
     def is_excluded(self, path):
         return any(path == item or path.startswith(item + "/") for item in self.excludes)
 
-    def covers(self, path):
+    def in_scope(self, path):
+        """Prefix and explicit-exclude decision, before the protected-name rule."""
         return path.startswith(self.root) and not self.is_excluded(path)
+
+    def covers(self, path):
+        return self.in_scope(path) and not protected_source(path)
 
 
 class Policy(set):
@@ -57,6 +75,23 @@ class Policy(set):
 
     def covers(self, path):
         return path in self or any(root.covers(path) for root in self.roots)
+
+
+def reject_protected_root_members(roots, paths):
+    """Fail closed when a protected-named source survives inside a root without an explicit exclude.
+
+    ``paths`` must be the concrete sources present in the tree being validated (the merge tree for
+    the PR gate); sources the merge removes are absent and therefore not reported.
+    """
+    for root in roots:
+        suffixes = SUFFIXES.get(root.client, ())
+        for path in sorted(paths):
+            if not root.in_scope(path) or not path.endswith(suffixes) or not slots.valid_source(path):
+                continue
+            if protected_source(path):
+                raise ValueError(
+                    f"{PATH}: protected UI source {path} under page_root {root.root!r}; "
+                    "exclude it explicitly or keep it out of the root")
 
 
 def _strict_path(value, *, directory):
@@ -81,9 +116,7 @@ def _parse_page(row, hosts):
     if (not slots.valid_source(path) or WILDCARD.search(path) or client != path.partition("/")[0]
             or not path.endswith(SUFFIXES.get(client, ()))):
         raise ValueError(f"{PATH}: invalid page source for {client}: {path!r}")
-    file = PurePosixPath(path)
-    if (path in hosts or file.stem.lower() in {"app", "main", "index"} or
-            any(SHARED.search(re.sub("[-_.]", "", part.lower())) for part in file.parts)):
+    if path in hosts or protected_source(path):
         raise ValueError(f"{PATH}: protected UI source {path}")
     return path
 

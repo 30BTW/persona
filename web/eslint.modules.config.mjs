@@ -130,9 +130,24 @@ export function pagePolicyFromDocument(doc) {
   return { exact, roots };
 }
 
+// Mirrors pages.py:protected_source. A concrete shell/conversation/navigation/launcher name can never
+// be auto-covered by a directory root; the manifest must exclude it explicitly.
+const PROTECTED_PAGE_STEMS = new Set(["app", "main", "index"]);
+const PROTECTED_PAGE_PART = /chat|conversation|message|timeline|composer|sidebar|navigation|navigator|tabbar|router|shell|root|spacepro|^nav|^appbar|^mainactivity|^settings(?:home|categor|entries)/u;
+
+/** Whether a repository-relative concrete source path carries a protected shell/launcher name. */
+export function isProtectedPagePath(repoPath) {
+  const parts = repoPath.split("/");
+  const file = parts[parts.length - 1] ?? "";
+  const stem = file.replace(/\.[cm]?[jt]sx?$/u, "").toLowerCase();
+  if (PROTECTED_PAGE_STEMS.has(stem)) return true;
+  return parts.some((part) => PROTECTED_PAGE_PART.test(part.toLowerCase().replace(/[-_.]/gu, "")));
+}
+
 /** Whether a repository-relative path is an audited page body: an exact page or under a root not excluded. */
 export function isPageBodyPath(policy, repoPath) {
   if (policy.exact.has(repoPath)) return true;
+  if (isProtectedPagePath(repoPath)) return false;
   return policy.roots.some(({ root, excludes }) =>
     repoPath.startsWith(root) &&
     !excludes.some((item) => repoPath === item || repoPath.startsWith(item + "/")));

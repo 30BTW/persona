@@ -7,7 +7,7 @@ import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 // The flat ESLint config is plain JS and ships no declarations; the runtime exports are tested directly.
 // @ts-expect-error -- eslint.modules.config.mjs has no type declarations
-import { createBoundaryRule, isPageBodyPath, pagePolicyFromDocument } from "../../eslint.modules.config.mjs";
+import { createBoundaryRule, isPageBodyPath, isProtectedPagePath, pagePolicyFromDocument } from "../../eslint.modules.config.mjs";
 
 // web/, where the config lives (kept here, under src, so every path this file names stays inside web/:
 // scripts/ci/paths.py reads quoted relative paths in a test as what it reads)
@@ -263,6 +263,29 @@ describe("directory page roots", () => {
     expect(isPageBodyPath(p, "apple/Modules/Health/Editor.swift")).toBe(false);
   });
 
+  it("never auto-covers protected shell and entry names under a root", () => {
+    // Mirrors scripts/ci/ui_governance/pages.py:protected_source.
+    for (const path of [
+      "web/src/pages/NavigationBar.tsx",
+      "web/src/pages/navigation/index.tsx",
+      "web/src/pages/index.tsx",
+      "web/src/pages/App.tsx",
+      "web/src/pages/main.tsx",
+      "web/src/pages/RootPage.tsx",
+      "web/src/pages/ConversationBody.tsx",
+      "web/src/pages/MessageComposer.tsx",
+    ]) {
+      expect(isProtectedPagePath(path), path).toBe(true);
+    }
+    for (const path of ["web/src/pages/BillingPage.tsx", "web/src/pages/reports/ReportsPage.tsx"]) {
+      expect(isProtectedPagePath(path), path).toBe(false);
+    }
+    const p = policy({ page_roots: [{ client: "web", root: "web/src/pages/", rationale: "x" }] });
+    expect(isPageBodyPath(p, "web/src/pages/NavigationBar.tsx")).toBe(false);
+    expect(isPageBodyPath(p, "web/src/pages/index.tsx")).toBe(false);
+    expect(isPageBodyPath(p, "web/src/pages/BillingPage.tsx")).toBe(true);
+  });
+
   async function problemsWithPolicy(doc: unknown, file: string, code: string): Promise<number> {
     const eslint = new ESLint({
       cwd,
@@ -291,8 +314,10 @@ describe("directory page roots", () => {
   });
 
   it("treats a root-only directory as standalone for global registration", async () => {
-    const doc = { page_roots: [{ client: "web", root: "web/src/features/rootpages/", rationale: "directory" }] };
-    const file = "src/features/rootpages/Case.tsx";
+    // The directory name must not itself match a protected segment: the SHARED rule treats a
+    // substring such as "root" inside "rootpages" as protected, so use a neutral business-page name.
+    const doc = { page_roots: [{ client: "web", root: "web/src/features/independentpages/", rationale: "directory" }] };
+    const file = "src/features/independentpages/Case.tsx";
     expect(await problemsWithPolicy(doc, file, "createRoot(document.body).render(<Case />);")).toBeGreaterThan(0);
     expect(await problemsWithPolicy(doc, file, 'import "../../views/shell/root-overlays";')).toBeGreaterThan(0);
     // Without the root the same non-page feature file keeps ordinary treatment.
