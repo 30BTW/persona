@@ -282,15 +282,20 @@ type todoListSnapshot struct {
 	settings   Settings
 }
 
-// readTodoList collects and projects every to-do with one settings snapshot. Keep those settings with the rows for
-// the board and revision. What each row is filed under is held against what the apps were told (todoViewsSeen).
-func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapshot, error) {
-	gen := s.todoViewGen() // before the to-dos are read: a push from then on makes these views old
+func (s *Service) todoListSettings(ctx context.Context) Settings {
 	cfg, _ := s.settingsLastGood(ctx)
 	observeTodoListInput(ctx, cfg, func(ctx context.Context) Settings {
 		current, _ := s.settingsLastGood(ctx)
 		return current
 	})
+	return cfg
+}
+
+// readTodoList collects and projects every to-do with one settings snapshot. Keep those settings with the rows for
+// the board and revision. What each row is filed under is held against what the apps were told (todoViewsSeen).
+func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapshot, error) {
+	gen := s.todoViewGen() // before the to-dos are read: a push from then on makes these views old
+	cfg := s.todoListSettings(ctx)
 	list, err := s.collectTodoRows(ctx, briefs, nil, zoneOf(cfg.Timezone))
 	if err != nil {
 		return todoListSnapshot{}, err
