@@ -676,6 +676,8 @@ export function TypeSelect({ types, value, onChange }) {
                       facts["core/usage.task-outcomes.filters"]["hosts"])
 
     def test_declared_script_owners_have_live_actions(self):
+        from test_ui_binding_anchors import binding_anchor_is_live
+
         catalog = slots.local()
         owners = guard.discovery.Ownership((ROOT / guard.discovery.CLASSIFICATION).read_text(encoding="utf-8"))
         for path, roles in catalog.roles.items():
@@ -683,10 +685,13 @@ export function TypeSelect({ types, value, onChange }) {
                 continue
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
+                parsed = self.parse(path, source)
                 entries, filters = guard.page_entries({path: source}, self.parse, owners, catalog)
                 surfaces = {entry.surface for entry in entries}
                 # Message renderers can compose content without owning an action. Require a real JSX mount.
-                mounts = {e["owner"] for e in self.parse(path, source)["entries"] if e["kind"] == "mount"}
+                mounts = {e["owner"] for e in parsed["entries"] if e["kind"] == "mount"}
+                # Declared JSX components stay on the strict surface assertion and never use the anchor branch.
+                components = set(parsed.get("components", {}))
                 for name in set.union(*roles.values()):
                     root = catalog.root_hosts.get(path, {})
                     module = catalog.module_hosts.get(path, {})
@@ -711,7 +716,13 @@ export function TypeSelect({ types, value, onChange }) {
                         # A projection can own an authorization check without rendering a control.
                         self.assertTrue(any(value.startswith(name + ":") for _, value in filters), name)
                     else:
-                        self.assertIn(catalog.location(path, name), surfaces)
+                        location = catalog.location(path, name)
+                        if (location not in surfaces and name not in components
+                                and binding_anchor_is_live(source, name)):
+                            # Plain handler/resolver anchors have no JSX/DOM surface. Strict
+                            # declaration plus a reference outside the declaration is liveness.
+                            continue
+                        self.assertIn(location, surfaces)
 
     def test_message_marks_cannot_borrow_a_placement_or_disguise_a_badge_as_prose(self):
         for path in ("web/src/ui/MessageBody.tsx", "web/src/views/chat/MessageStream.tsx"):
