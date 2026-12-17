@@ -6,14 +6,12 @@
 // Where a panel goes: one drilled into from inside the panel (pushed, popped or replaced in place) stays in the tab it
 // was opened from; one opened from outside goes to its kind's tab: the Agent's Overview (the session overview and a
 // detail it opened, D3), its Files (and Git), its Terminal, the screen of the computer it runs on, else the one temporary
-// tab, which the next such panel replaces. A terminal or screen
-// pushed from inside another tab (an Agent's panel's terminal button) moves to its own tab. Closing the panel closes the
-// temporary tab; the other tabs keep where they were for the rest of the page's life.
+// tab, which the next such panel replaces. Terminals, screens and a Persona worker's files move to their own tabs even
+// when opened from another tab. Closing the panel closes the temporary tab and keeps the others.
 //
 // A Persona chat's workspace (the owner's D12) follows one of the Agents the chat handed work to, its subject: Tasks (the
-// chat's to-dos), then Chat, Terminal and Screen, all three that Agent's (its conversation, its pane, the computer it runs
-// on). A task or an Agent opened from the chat makes it the subject and shows its Chat tab; a terminal makes its Agent
-// the subject; the picker (views/WorkspaceTabs.tsx) changes the subject and stays on the tab shown.
+// chat's to-dos), then the Agent's Chat, Files, Terminal and Screen. Opening a task or one of the Agent's panels follows
+// that Agent; the picker (views/WorkspaceTabs.tsx) changes the subject and stays on the tab shown.
 import { useSyncExternalStore } from "react";
 import { executionMachineId } from "./mesh";
 import { taskRoute } from "./handoff";
@@ -100,6 +98,7 @@ export function homeTab(page: WorkspacePage, p: Panel): WorkspaceTab {
   if (page.persona) {
     if (p.kind === "conversation-tasks") return "tasks";
     if (p.kind === "task" || p.kind === "agent") return "chat";
+    if ((p.kind === "files" || p.kind === "git") && p.sid) return "files";
     if (p.kind === "terminal") return "terminal";
     if (p.kind === "screen") return "screen";
     return "temp";
@@ -113,21 +112,25 @@ export function homeTab(page: WorkspacePage, p: Panel): WorkspaceTab {
   return "temp";
 }
 
+const SUBJECT_STACKS = new Set<WorkspaceTab>(["chat", "files", "terminal", "screen"]);
+
 interface Memory {
   active?: WorkspaceTab;
   /** The last fixed tab shown: where closing the temporary tab goes back to. */
   lastFixed?: Exclude<WorkspaceTab, "temp">;
   /** Each tab's stack, its shown panel last. */
   stacks: Partial<Record<WorkspaceTab, readonly Panel[]>>;
-  /** A Persona chat's: the Agent its Chat, Terminal and Screen tabs show. */
+  /** A Persona chat's: the Agent its Chat, Files, Terminal and Screen tabs show. */
   subject?: WorkspaceSubject;
 }
 
-/** The Agent a Persona chat's panel stands for, as a subject (`was`: the subject now, whose to-do a terminal of the same
- *  Agent keeps); undefined for any other panel. A task shows its lead Agent unless it names one. */
+/** The Agent a Persona chat's panel stands for, as a subject (`was`: the subject now, whose to-do the same Agent's files
+ *  and terminal keep); undefined for any other panel. A task shows its lead Agent unless it names one. */
 function subjectOf(p: Panel, was?: WorkspaceSubject): WorkspaceSubject | undefined {
   if (p.kind === "agent") return { mid: p.mid, sid: p.sid };
-  if (p.kind === "terminal") return was?.mid === p.mid && was.sid === p.sid ? was : { mid: p.mid, sid: p.sid };
+  if (p.kind === "terminal" || ((p.kind === "files" || p.kind === "git") && p.sid)) {
+    return was?.mid === p.mid && was.sid === p.sid ? was : { mid: p.mid, sid: p.sid };
+  }
   if (p.kind !== "task") return undefined;
   const lead = p.agent ?? (() => {
     const r = taskRoute(p.todo, p.manager);
@@ -152,8 +155,7 @@ function memoryOf(page: WorkspacePage): Memory {
 }
 
 /** What the workspace of `page` holds now: the chosen tab, the temporary tab's shown panel, and the Terminal and Screen
- *  tabs' own panels, which the side panel keeps mounted while another tab is shown (the terminal until the panel closes,
- *  the screen for 30 s), if any. */
+ *  tabs' own panels, which the side panel keeps mounted for 30 seconds while another tab is shown, if any. */
 export function workspaceOf(page: WorkspacePage): {
   active?: WorkspaceTab;
   temp?: Panel;
@@ -262,8 +264,11 @@ function observe() {
     remember(m, home, [current]);
   } else {
     const at = shown?.indexOf(current) ?? -1;
-    if (at < 0 && (home === "terminal" || home === "screen") && m.active !== home) {
-      // a terminal or screen opened from inside another tab: that tab goes back to what it showed, this one to its own tab
+    // A Tasks row opens the worker's Chat so its Files and Terminal follow that worker too.
+    const fromTasks = page.persona && m.active === "tasks" && home === "chat";
+    const dedicated = home === "terminal" || home === "screen" || (page.persona && home === "files") || fromTasks;
+    if (at < 0 && dedicated && m.active !== home) {
+      // a dedicated panel opened from inside another tab: that tab goes back to what it showed, this one to its own tab
       const stack = drain();
       m.stacks[m.active!] = stack.slice(0, -1);
       remember(m, home, [current]);
@@ -272,8 +277,14 @@ function observe() {
       remember(m, m.active!, at >= 0 ? shown!.slice(0, at + 1) : [...(shown ?? []), current]);
     }
   }
-  // a Persona chat follows the Agent its Chat or Terminal tab now shows
-  if (page.persona && (m.active === "chat" || m.active === "terminal")) m.subject = subjectOf(current, m.subject) ?? m.subject;
+  // Opening another worker directly also changes the subject. Do not restore the previous worker's files or terminal.
+  if (page.persona && (m.active === "chat" || m.active === "files" || m.active === "terminal")) {
+    const next = subjectOf(current, m.subject);
+    if (next && (next.mid !== m.subject?.mid || next.sid !== m.subject?.sid)) {
+      for (const tab of SUBJECT_STACKS) if (tab !== m.active) delete m.stacks[tab];
+    }
+    if (next) m.subject = next;
+  }
   changed();
 }
 
@@ -287,25 +298,27 @@ export function watchWorkspace() {
 }
 
 /** Chooses `tab` on `page`: what it showed last, else `fallback` (a fixed tab's own panel). */
-export function chooseTab(page: WorkspacePage, tab: WorkspaceTab, fallback?: Panel) {
+export function chooseTab(page: WorkspacePage, tab: WorkspaceTab, fallback?: Panel, subject?: WorkspaceSubject) {
   const m = memoryOf(page);
   if (getPanel() && m.active) m.stacks[m.active] = drain();
   const kept = m.stacks[tab];
   const stack = kept?.length ? kept : fallback ? [fallback] : undefined;
   if (!stack) return;
+  // A first click from Tasks pins the suggested worker even if the roster is reordered later.
+  if (page.persona && SUBJECT_STACKS.has(tab)) m.subject ??= subject ?? subjectOf(stack[0]!);
   remember(m, tab, stack);
   apply(stack);
   changed();
 }
 
-/** Makes `subject` the Agent a Persona chat's workspace follows (the picker): its Chat, Terminal and Screen tabs forget
+/** Makes `subject` the Agent a Persona chat's workspace follows (the picker): its Chat, Files, Terminal and Screen tabs forget
  *  the last Agent's panels, and the tab shown stays, now showing this Agent's (`own`: a tab's own panel for it; a tab it
  *  has none of shows its Chat). */
 export function chooseSubject(page: WorkspacePage, subject: WorkspaceSubject, own: (tab: WorkspaceTab) => Panel | undefined) {
   const m = memoryOf(page);
   m.subject = subject;
-  for (const tab of ["chat", "terminal", "screen"] as const) delete m.stacks[tab];
-  if (m.active === "chat" || m.active === "terminal" || m.active === "screen") {
+  for (const tab of SUBJECT_STACKS) delete m.stacks[tab];
+  if (m.active && SUBJECT_STACKS.has(m.active)) {
     const tab = own(m.active) ? m.active : "chat";
     const panel = own(tab);
     if (panel) {

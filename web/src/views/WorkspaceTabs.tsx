@@ -1,6 +1,6 @@
 // The right-hand workspace's tab row (#30419; Settings › Labs "Right-hand workspace"): the side panel's top is a row of
 // ui/Tabs with ⤢ and × at its end, a segmented control where the panel covers the page. Beside an Agent chat: Overview,
-// Files, Terminal, Screen, each while the Agent has it. Beside a Persona chat (D12): Tasks, then Chat, Terminal and
+// Files, Terminal, Screen, each while the Agent has it. Beside a Persona chat (D12): Tasks, then Chat, Files, Terminal and
 // Screen of the Agent the workspace follows, whose name and computer are a picker in the slim bar of each of those
 // panels (lib/workspace.ts chooseSubject). Both have one temporary tab with × for what was opened from a message.
 // lib/workspace.ts files each panel under its tab and keeps every tab's back stack; ⌥⌘1–9 (Ctrl+Alt elsewhere) choose
@@ -32,9 +32,10 @@ const SubjectPicker = lazy(() => loadRow().then((m) => ({ default: m.SubjectPick
 
 type Fixed = Exclude<WorkspaceTab, "temp">;
 
-// an Agent chat's overview first (#30419, D3): ⌥⌘3 is the terminal and ⌥⌘4 the screen in both kinds of chat
+// Shortcuts follow the order of the visible tabs.
 const AGENT_TABS: readonly Fixed[] = ["overview", "files", "terminal", "screen"];
-const PERSONA_TABS: readonly Fixed[] = ["tasks", "chat", "terminal", "screen"];
+// Persona replaces the Agent overview with Tasks and Chat, then offers the same worker tools.
+const PERSONA_TABS = AGENT_TABS.flatMap((id): Fixed[] => id === "overview" ? ["tasks", "chat"] : [id]);
 
 /** What a panel is called (the side panel's label, the temporary tab's fallback words). */
 export function panelLabel(p: Panel) {
@@ -119,13 +120,14 @@ function offersScreen(s: Pick<State, "machines" | "features" | "loaded">, mid: s
   return Boolean(m && showsScreen(m) && standaloneOn(SCREEN_PAGE, s));
 }
 
-/** A Persona chat's subject's own panels: its chat (its task's, else its own), its terminal, its computer's screen. */
+/** A Persona chat's subject's own panels: its chat (its task's, else its own), its files, its terminal, its computer's screen. */
 function subjectPanels(subject: WorkspaceSubject | undefined, session: Session | undefined, screen: boolean): Partial<Record<Fixed, Panel>> {
   if (!subject) return {};
   const agent = subject.mid && subject.sid ? { mid: subject.mid, sid: subject.sid } : undefined;
   const out: Partial<Record<Fixed, Panel>> = {};
   if (subject.todo) out.chat = { kind: "task", todo: subject.todo, ...(subject.manager ? { manager: subject.manager } : {}), ...(agent ? { agent } : {}) };
   else if (agent) out.chat = { kind: "agent", ...agent };
+  if (agent && session?.cwd) out.files = { kind: "files", ...agent, cwd: session.cwd };
   if (agent && session && canShowTerminal(session)) out.terminal = { kind: "terminal", ...agent };
   if (session && screen) out.screen = { kind: "screen", mid: executionMachineId(session) };
   return out;
@@ -206,7 +208,10 @@ export function useWorkspaceRow(panel: Panel | null, narrow = false): WorkspaceV
     if (canShowTerminal(session)) own.terminal = { kind: "terminal", mid: session.machine_id, sid: session.session_id };
     if (screenOffered) own.screen = { kind: "screen", mid: screenMid };
   }
-  const ids = (persona ? PERSONA_TABS : AGENT_TABS).filter((id) => own[id] || ws?.active === id || ws?.held.includes(id));
+  const ids = (persona ? PERSONA_TABS : AGENT_TABS).filter((id) => {
+    if (ws?.active === id || ws?.held.includes(id)) return true;
+    return own[id] && (!persona || id !== "terminal" || waits);
+  });
   const words: Record<Fixed, [string, IconName]> = {
     tasks: [t("sidepanel.tab_tasks"), "todo"],
     chat: [t("chat-chatview.chat"), "chat"],
@@ -229,7 +234,7 @@ export function useWorkspaceRow(panel: Panel | null, narrow = false): WorkspaceV
   if (ws?.temp) items.push({ id: "temp", label: tempLabel(ws.temp), icon: TEMP_ICON[ws.temp.kind] ?? "file", testId: "workspace-tab-temp" });
   const value: WorkspaceTab = ws?.active ?? (page && panel ? homeTab(page, panel) : "temp");
   const choose = (id: WorkspaceTab) => {
-    if (page) chooseTab(page, id, id === "temp" ? undefined : own[id]);
+    if (page) chooseTab(page, id, id === "temp" ? undefined : own[id], subject);
   };
   const live = shown && ids.length > 0;
 
@@ -264,7 +269,8 @@ export function useWorkspaceRow(panel: Panel | null, narrow = false): WorkspaceV
     chooseSubject(page, next, (tab) => subjectPanels(next, sess, Boolean(sess && offersScreen(st, executionMachineId(sess))))[tab as Fixed]);
   };
   const belongs = (p: Panel) => Boolean(subject && (
-    (p.kind === "task" && p.todo === subject.todo) || ((p.kind === "agent" || p.kind === "terminal") && sameAgent(p, subject)) ||
+    (p.kind === "task" && p.todo === subject.todo) ||
+    ((p.kind === "agent" || p.kind === "terminal" || p.kind === "files" || p.kind === "git") && sameAgent(p, subject)) ||
     (p.kind === "screen" && p.mid === screenMid)
   ));
   const followed = subject && (agents.find((a) => sameAgent(a, subject)) ?? agents.find((a) => a.todo.id === subject.todo));
