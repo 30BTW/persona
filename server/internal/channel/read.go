@@ -104,6 +104,7 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 				i, ok = r.Find(items, holds)
 			}
 			if ok {
+				i = turnInputGroupStart(items, i)
 				kept, found = slices.Clone(items[i:]), true
 			}
 		case named || r.Head:
@@ -299,6 +300,10 @@ func isCIWakeID(id string) bool {
 // there sent the passing line written before it as the answer and never the real one (#31323). Only a span that
 // already ended in the assistant's words stops at it: that turn answered, and what follows answers the other message.
 func trimRunPart(items []proto.Item, standalone bool) []proto.Item {
+	groupEnd := 1
+	if len(items) > 0 && isTurnInput(items[0]) {
+		groupEnd = turnInputGroupEnd(items, 0)
+	}
 	for i := 1; i < len(items); i++ {
 		it := items[i]
 		if isSupervisionTurnStart(it) {
@@ -313,7 +318,7 @@ func trimRunPart(items []proto.Item, standalone bool) []proto.Item {
 			}
 			continue // another block of the same input
 		}
-		if standalone && isTurnInput(it) && (it.Seq == 0 || it.Seq != items[0].Seq) {
+		if standalone && isTurnInput(it) && i >= groupEnd && (it.Seq == 0 || it.Seq != items[0].Seq) {
 			return items[:i]
 		}
 	}
@@ -335,6 +340,7 @@ func RunAnswer(r *Run, items []proto.Item) ([]proto.Item, bool) {
 		if !ok {
 			return nil, false
 		}
+		start = turnInputGroupStart(items, start)
 		items = items[start:]
 	}
 	answer, _, all, _ := runAnswerTail(r, items)
@@ -475,21 +481,121 @@ func isTurnInput(it proto.Item) bool {
 	return it.Role == "user" && !it.Queued && it.ToolUseID == "" && (it.Kind == proto.KindText || it.Kind == proto.KindImage)
 }
 
-// lastTurnStart returns the index of the last user input item starting a turn in items, or -1 when items carry none.
-func lastTurnStart(items []proto.Item) int {
-	for i := len(items) - 1; i >= 0; i-- {
-		it := items[i]
-		if !isTurnInput(it) {
-			continue
-		}
-		if it.Kind == proto.KindImage {
-			if i > 0 && items[i-1].Seq == it.Seq && items[i-1].Role == "user" && items[i-1].Kind == proto.KindText {
-				continue
-			}
-		}
-		return i
+func turnInputPrefix(id string) string {
+	if i := strings.LastIndexByte(id, '#'); i > 0 {
+		return id[:i]
 	}
-	return -1
+	return ""
+}
+
+func sameTurnInputBase(prev, cur proto.Item) bool {
+	if !isTurnInput(prev) || !isTurnInput(cur) {
+		return false
+	}
+	if prev.ClientMsgID != cur.ClientMsgID {
+		return false
+	}
+	prevPrefix, curPrefix := turnInputPrefix(prev.ID), turnInputPrefix(cur.ID)
+	if prev.Seq > 0 && cur.Seq > 0 {
+		if prev.Seq != cur.Seq {
+			return false
+		}
+		return prevPrefix == "" || curPrefix == "" || prevPrefix == curPrefix
+	}
+	return prev.Seq == 0 && cur.Seq == 0 && prevPrefix != "" && prevPrefix == curPrefix && prev.ID != cur.ID
+}
+
+func sameTurnInputSource(groupSrc *proto.MessageSource, groupHasNonImage bool, candidate proto.Item) bool {
+	if groupSrc != nil && candidate.Source != nil {
+		return *groupSrc == *candidate.Source
+	}
+	if candidate.ClientMsgID != "" {
+		return true
+	}
+	if groupSrc != nil {
+		return candidate.Kind == proto.KindImage
+	}
+	if candidate.Source != nil {
+		return !groupHasNonImage
+	}
+	return true
+}
+
+func turnInputGroupEnd(items []proto.Item, start int) int {
+	if start < 0 || start >= len(items) || !isTurnInput(items[start]) {
+		return start
+	}
+	groupSrc := items[start].Source
+	groupHasNonImage := items[start].Kind != proto.KindImage
+	end := start + 1
+	for end < len(items) && sameTurnInputBase(items[end-1], items[end]) &&
+		sameTurnInputSource(groupSrc, groupHasNonImage, items[end]) {
+		if groupSrc == nil {
+			groupSrc = items[end].Source
+		}
+		if items[end].Kind != proto.KindImage {
+			groupHasNonImage = true
+		}
+		end++
+	}
+	return end
+}
+
+func turnInputGroupContaining(items []proto.Item, idx int) (int, int) {
+	if idx < 0 || idx >= len(items) || !isTurnInput(items[idx]) {
+		return -1, -1
+	}
+	baseStart := idx
+	for baseStart > 0 && sameTurnInputBase(items[baseStart-1], items[baseStart]) {
+		baseStart--
+	}
+	pos := baseStart
+	for pos <= idx {
+		next := turnInputGroupEnd(items, pos)
+		if next <= pos {
+			return idx, idx + 1
+		}
+		if idx < next {
+			return pos, next
+		}
+		pos = next
+	}
+	return idx, idx + 1
+}
+
+func turnInputGroupStart(items []proto.Item, idx int) int {
+	if start, _ := turnInputGroupContaining(items, idx); start >= 0 {
+		return start
+	}
+	return idx
+}
+
+func lastTurnInputGroup(items []proto.Item) (int, int) {
+	for i := len(items) - 1; i >= 0; i-- {
+		if isTurnInput(items[i]) {
+			return turnInputGroupContaining(items, i)
+		}
+	}
+	return -1, -1
+}
+
+func matchesTurnInputID(opening []proto.Item, userItemID string) bool {
+	if userItemID == "" {
+		return false
+	}
+	for _, it := range opening {
+		if it.ID == userItemID {
+			return true
+		}
+	}
+	return false
+}
+
+// lastTurnStart returns the index of the first item in the last user input group starting a turn in items,
+// or -1 when items carry none.
+func lastTurnStart(items []proto.Item) int {
+	start, _ := lastTurnInputGroup(items)
+	return start
 }
 
 // lastTurnCompleted reports whether the last answered turn in items has a closing turn_duration marker belonging to
@@ -498,16 +604,14 @@ func lastTurnCompleted(items []proto.Item) bool {
 	if !endsInWords(items) {
 		return false
 	}
-	start := lastTurnStart(items)
+	start, end := lastTurnInputGroup(items)
 	turn := items
-	hasUser := false
-	userID := ""
+	var opening []proto.Item
 	if start >= 0 {
-		if isSupervisionTurnStart(items[start]) {
+		opening = items[start:end]
+		if slices.ContainsFunc(opening, isSupervisionTurnStart) {
 			return false
 		}
-		hasUser = true
-		userID = items[start].ID
 		turn = items[start:]
 	}
 	lastText := -1
@@ -525,8 +629,8 @@ func lastTurnCompleted(items []proto.Item) bool {
 			continue
 		}
 		if it.TurnDuration != nil && it.TurnDuration.UserItemID != "" {
-			if hasUser {
-				if userID != "" && it.TurnDuration.UserItemID == userID {
+			if len(opening) > 0 {
+				if matchesTurnInputID(opening, it.TurnDuration.UserItemID) {
 					return true
 				}
 				continue
