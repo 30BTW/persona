@@ -32,11 +32,26 @@ func CheckGitBlame(args []string, fileAllowed, pathspecAllowed, operandAllowed f
 			case "--porcelain", "--line-porcelain", "--incremental", "--show-email", "--show-name",
 				"--show-number", "--show-stats", "--root", "--long", "--suppress", "--first-parent",
 				"--reverse", "--color-lines", "--color-by-age", "--score-debug", "--abbrev":
-			case "--progress", "--no-progress":
+			case "--progress", "--no-progress", "--no-abbrev", "--no-color-lines", "--no-color-by-age",
+				"--no-show-email", "--no-show-name", "--no-show-number", "--no-show-stats",
+				"--no-root", "--no-porcelain", "--no-line-porcelain", "--no-incremental", "--no-score-debug":
 				if inline {
 					return false
 				}
-			case "--ignore-rev", "--date":
+			case "--diff-algorithm":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				switch val {
+				case "default", "myers", "minimal", "patience", "histogram":
+				default:
+					return false
+				}
+			case "--ignore-rev", "--date", "--since", "--after", "--until", "--before":
 				if !inline {
 					if i+1 >= len(args) {
 						return false
@@ -152,6 +167,10 @@ func CheckGitLsTree(args []string, pathspecAllowed, operandAllowed func(string) 
 			switch key {
 			case "--long", "--name-only", "--name-status", "--object-only",
 				"--full-name", "--full-tree", "--abbrev":
+			case "--no-abbrev":
+				if inline {
+					return false
+				}
 			case "--format":
 				if !inline {
 					if i+1 >= len(args) {
@@ -264,7 +283,7 @@ func CheckGitReadOnlyPlumbing(sub string, args []string, pathspecAllowed, operan
 	case "rev-parse":
 		longBool = map[string]bool{
 			"--show-toplevel": false, "--show-superproject-working-tree": false,
-			"--show-prefix": false, "--show-cdup": false, "--show-object-format": true,
+			"--show-prefix": false, "--show-cdup": false, "--show-object-format": true, "--show-ref-format": false,
 			"--git-dir": false, "--absolute-git-dir": false, "--git-common-dir": false,
 			"--is-inside-git-dir": false, "--is-inside-work-tree": false,
 			"--is-bare-repository": false, "--is-shallow-repository": false,

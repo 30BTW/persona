@@ -18,6 +18,13 @@ func TestCheckGitPlumbingFalsePositives(t *testing.T) {
 			{"-wM20", "--no-progress", "README.md"},
 			{"--progress", "README.md"},
 			{"-MC", "README.md"},
+			{"--diff-algorithm=default", "README.md"},
+			{"--diff-algorithm=histogram", "README.md"},
+			{"--diff-algorithm", "patience", "README.md"},
+			{"--since=1.year", "--until", "now", "README.md"},
+			{"--after", "2026-01-01", "--before=2026-12-31", "README.md"},
+			{"--no-abbrev", "--no-color-lines", "--no-color-by-age", "README.md"},
+			{"--no-show-email", "--no-show-name", "--no-show-number", "--no-show-stats", "--no-root", "--no-porcelain", "--no-line-porcelain", "--no-incremental", "--no-score-debug", "README.md"},
 		}
 		for _, args := range allowed {
 			if !CheckGitBlame(args, allowSafe, allowSafe, allowSafe) {
@@ -31,6 +38,11 @@ func TestCheckGitPlumbingFalsePositives(t *testing.T) {
 			{"-C5a", "README.md"},
 			{"--no-progress=1", "README.md"},
 			{"--progress=1", "README.md"},
+			{"--diff-algorithm=bogus", "README.md"},
+			{"--diff-algorithm"},
+			{"--since"},
+			{"--no-abbrev=1", "README.md"},
+			{"--no-color-lines=1", "README.md"},
 			{"--contents", ".env", "README.md"},
 			{"-M20", ".env"},
 			{"-M20", "--", ".env"},
@@ -69,6 +81,8 @@ func TestCheckGitPlumbingFalsePositives(t *testing.T) {
 			t.Fatal("CheckGitCatFile unexpected result")
 		}
 		if !CheckGitLsTree([]string{"-r", "HEAD"}, allowSafe, allowSafe) ||
+			!CheckGitLsTree([]string{"--no-abbrev", "HEAD"}, allowSafe, allowSafe) ||
+			CheckGitLsTree([]string{"--no-abbrev=1", "HEAD"}, allowSafe, allowSafe) ||
 			CheckGitLsTree([]string{"-r", "HEAD"}, nil, allowSafe) ||
 			CheckGitLsTree([]string{"-r", "HEAD"}, allowSafe, nil) {
 			t.Fatal("CheckGitLsTree unexpected result")
@@ -83,6 +97,7 @@ func TestCheckGitPlumbingFalsePositives(t *testing.T) {
 			{"rev-parse", []string{"--exclude=refs/tags/tmp", "--branches"}},
 			{"rev-parse", []string{"--path-format=relative", "--git-dir"}},
 			{"rev-parse", []string{"--path-format=absolute", "--git-dir"}},
+			{"rev-parse", []string{"--show-ref-format"}},
 			{"rev-list", []string{"-n", "5", "--grep=fix", "-i", "-E", "-F", "HEAD"}},
 			{"rev-list", []string{"--grep=fix", "--regexp-ignore-case", "--extended-regexp", "--fixed-strings", "--invert-grep", "--all-match", "HEAD"}},
 			{"rev-list", []string{"--no-min-parents", "--no-max-parents", "HEAD"}},
@@ -104,6 +119,7 @@ func TestCheckGitPlumbingFalsePositives(t *testing.T) {
 			{"rev-parse", []string{"--exclude=", "--branches"}},
 			{"rev-parse", []string{"--path-format=bogus", "--git-dir"}},
 			{"rev-parse", []string{"--path-format", "relative", "--git-dir"}},
+			{"rev-parse", []string{"--show-ref-format=1"}},
 			{"rev-list", []string{"--no-min-parents=1", "HEAD"}},
 			{"rev-list", []string{"--regexp-ignore-case=1", "HEAD"}},
 			{"rev-list", []string{"--exclude"}},

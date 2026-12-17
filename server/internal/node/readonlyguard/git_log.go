@@ -118,7 +118,7 @@ func CheckGitLogShowDiff(sub string, args []string, pathspecAllowed, operandAllo
 					val = args[i]
 				}
 				switch val {
-				case "myers", "minimal", "patience", "histogram":
+				case "default", "myers", "minimal", "patience", "histogram":
 				default:
 					return false
 				}

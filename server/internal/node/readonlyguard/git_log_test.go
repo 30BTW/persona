@@ -24,6 +24,8 @@ func TestCheckGitLogShowDiffShortlogFlags(t *testing.T) {
 		{"log -n digits", "log", []string{"-n", "5", "--committer", "Alice"}},
 		{"log -n5 inline", "log", []string{"-n5", "--committer=Alice"}},
 		{"diff -wb boolean w", "diff", []string{"-wb", "HEAD~1", "HEAD"}},
+		{"diff --diff-algorithm=default", "diff", []string{"--diff-algorithm=default", "HEAD~1", "HEAD"}},
+		{"log --diff-algorithm default", "log", []string{"--diff-algorithm", "default", "-n", "1"}},
 	}
 	for _, tc := range allowed {
 		t.Run("allow/"+tc.name, func(t *testing.T) {
