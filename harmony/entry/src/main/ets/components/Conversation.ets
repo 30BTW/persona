@@ -17,7 +17,9 @@ import { ConversationRecap } from './ConversationRecap';
 import { AssistantWelcome } from './AssistantWelcome';
 import { agentBrand, agentBrandColor } from '../design/AgentBrand';
 import { ComposerIdentity, sessionComposerIdentity } from '../core/ComposerIdentity';
-import { composerModelVariant, conversationActionLayout } from '../core/ConversationPlacements';
+import { composerModelVariant } from '../core/ConversationPlacements';
+import { decisionHost, ShellPlacements } from '../core/ShellHosts';
+import type { DecisionHost } from '../core/ShellHosts';
 import { nativeActionOrder } from '../core/UIPlacementProjection';
 import type { NativePlacementActions, UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { SavedPromptShortcuts } from './SavedPromptShortcuts';
@@ -1774,8 +1776,11 @@ export struct Conversation {
       { ordinaryWidth: Tokens.popupWidth, maximumWidth: Tokens.readingMax, margin: Tokens.page });
   }
   private preserveInput(event: ClickEvent): boolean { return this.fieldFocused && event.source === SourceType.TouchScreen; }
+  @Computed get shellPlacements(): ShellPlacements {
+    return new ShellPlacements(this.model.publicPlacementRead, this.placementFormFactor);
+  }
   @Computed get composerPlacements(): NativePlacementActions {
-    return conversationActionLayout(this.model.publicPlacementRead, this.placementFormFactor, 'composer', this.look.hiddenChatTools);
+    return this.shellPlacements.composer(this.look.hiddenChatTools);
   }
   private composerPinned(id: string): boolean { return this.composerPlacements.visibility.get(id) === 'pinned'; }
   private composerMore(id: string): boolean { return this.composerPlacements.visibility.get(id) === 'more'; }
@@ -2766,7 +2771,7 @@ export struct Conversation {
     await runConversationToggleMessageStar(this.model, this.starred, source, message, this.composerAgentName());
   }
   @Computed get messagePlacements(): NativePlacementActions {
-    return conversationActionLayout(this.model.publicPlacementRead, this.placementFormFactor, 'messages', this.look.hiddenChatTools);
+    return this.shellPlacements.messages(this.look.hiddenChatTools);
   }
   private messageMore(id: string): boolean { return this.messagePlacements.visibility.get(id) === 'more'; }
   private messagePinned(id: string): boolean { return this.messagePlacements.visibility.get(id) === 'pinned'; }
@@ -2851,7 +2856,7 @@ export struct Conversation {
       case 'core/message.ask-on-side':
         this.openSelectionSideQuestion(this.copyTextForMessage(message), message.role === 'user' ? tr('chat_lift_me') :
           (this.model.selected.title || this.composerAgentName()), message.itemId || message.id); break;
-      case 'core/message.send-to-main': this.sendSideReplyToMain(message); break;
+      case 'core/message.send-to-main': this.quoteSideReply(message); break;
       case 'read-aloud': this.readMessageAloud(message); break;
       case 'core/message.translate': this.toggleMessageTranslation(message); break;
       case 'core/message.turn-usage': this.openReplyCost(message); break;
@@ -2897,6 +2902,9 @@ export struct Conversation {
     }
   }
   private sendSideReplyToMain(message: ChatMessage): void {
+    this.runMessageAction(message, 'core/message.send-to-main');
+  }
+  private quoteSideReply(message: ChatMessage): void {
     const parent = this.model.sideParentRow();
     if (!parent) return;
     void this.model.quoteSideReplyToParent(parent, this.model.selected, this.copyTextForMessage(message))
@@ -3533,7 +3541,7 @@ export struct Conversation {
   }
   private quoteLiftedText(text?: string): void {
     const message=this.currentLift(), model=this.model, generation=this.liftGeneration, scope=this.liftScope;
-    if (!message) return;
+    if (!message || this.messagePlacements.visibility.get('core/message.quote') === 'hidden') return;
     model.quoteMessageContext(message,message.role==='user' ? tr('chat_lift_me') : this.composerAgentName(),text).then((stored:boolean): void => {
       if (!stored || !this.active || this.model!==model || !model.owns(generation,scope) || model.target()!==message.ownerTarget || !model.sourceContext) return;
       this.getUIContext().postFrameCallback(new ConversationFrame((): void => {
@@ -3545,7 +3553,7 @@ export struct Conversation {
   }
   private forwardLiftedMessage(multiple: boolean): void {
     const message=this.currentLift();
-    if (!message || !this.forwardState.isEligible(this.model,message)) return;
+    if (!message || this.messagePlacements.visibility.get('core/message.forward') === 'hidden' || !this.forwardState.isEligible(this.model,message)) return;
     this.closeOwnedLift();
     if (multiple) this.forwardState.startPicking(this.model,message);
     else this.forwardState.startForward(this.model,message);
@@ -3578,7 +3586,7 @@ export struct Conversation {
         canForward:this.canForwardMessage(this.liftMessage!) && this.messagePlacements.visibility.get('core/message.forward') !== 'hidden',
         editLabelKey:this.liftEditLabelKey(this.liftMessage!),
         editEnabled:this.liftEditEnabled(this.liftMessage!),
-        onEdit:():void => { const message=this.currentLift(); if (message) this.startInPlaceEdit(message); },
+        onEdit:():void => { const message=this.currentLift(); if (message && this.messageMore('core/message.edit')) this.startInPlaceEdit(message); },
         onForward:():void => this.forwardLiftedMessage(false),onSelectMessages:():void => this.forwardLiftedMessage(true),
         selectOnOpen:this.liftSelectOnOpen,hasMore:this.liftHasMore(this.liftMessage!),
         moreMenu:():void => this.liftMore(),onClose:():void => { this.closeOwnedLift(); },
@@ -4868,7 +4876,7 @@ export struct Conversation {
         this.assistantFooterBar(entry)
       }
       if (entry.item.message!.role === 'assistant' && entry.item.message!.text.trim() && !this.isStreamingMessage(entry.item.message!) && this.model.sideParentRow()) {
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        if (this.messageMore('core/message.send-to-main')) Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: Tokens.spaceXs }) {
             SymbolGlyph($r('sys.symbol.arrowshape_turn_up_left')).fontSize('12vp').fontColor([Colors.link]).accessibilityLevel('no')
             this.footerLabel(tr('side_send_to_main'), Colors.link, FontWeight.Medium)
@@ -4909,7 +4917,7 @@ export struct Conversation {
       .fontColor(color).fontWeight(weight).maxLines(1)
   }
   private messageFooterIDs(message: ChatMessage): string[] {
-    const translation = this.translationEntry(message);
+    const translation = this.messagePlacements.visibility.get('core/message.translate') === 'hidden' ? undefined : this.translationEntry(message);
     const ids = ['core/message.translate', 'translation-mode', 'translation-read', 'core/message.turn-usage'];
     for (const id of this.messagePlacements.visibility.keys()) {
       if (!ids.includes(id) && this.messagePinned(id)) ids.push(id);
@@ -5615,7 +5623,7 @@ export struct Conversation {
     this.model.updateDraft(chip.text);
     this.sendDraft().catch(() => undefined);
   }
-  @Builder suggestionChipsBar() {
+  @Builder suggestionChipMenu() {
     ConversationSuggestionChipsBar({
       suggestions: this.composerSuggestions,
       availableWidth: this.availableWidth,
@@ -6190,9 +6198,12 @@ export struct Conversation {
             .width('100%').padding({ left: horizontalInset, right: horizontalInset })
     }
   }
+  @Computed get pendingHost(): DecisionHost {
+    return decisionHost(!!this.model.decision, this.viewingHistory, this.model.selected.kind === 'session');
+  }
   @Builder blockingContent() {
     Column({ space: Tokens.gap }) {
-      if (this.model.selected.kind === 'session') {
+      if (this.pendingHost === 'agent') {
         AgentPendingCards({ model: this.model, room: this.agentCardsRoom(), keyboard: this.environment.keyboardHeightPx > 0, shownSide: this.shownSideSession(),
           onCountHeight:(height:number) => { if (Math.abs(height-this.agentCountHeight)>.5) this.agentCountHeight=height; }, admission: () => this.sendCurrent(), onLink: (address: string) => this.onLink(address), onScopedLink: (address: string, manager: string) => this.forwardScopedLink(address, manager), onViewTerminal: () => this.onOpenTerminal() })
           .padding({ left: 12, right: 12 })
@@ -6219,7 +6230,7 @@ export struct Conversation {
       })
   }
   @Builder interactionContent() {
-    if (this.model.decision && !this.viewingHistory) this.blockingContent()
+    if (this.pendingHost !== 'none') this.blockingContent()
     else Scroll(this.controlsScroller) {
       Column({ space: Tokens.gap }) {
       if (this.showContextMenu && (this.model.decision || !this.model.canCompose())) Button({ type: ButtonType.Circle }) { this.moreDotsGlyph(Colors.ink) }
@@ -6247,7 +6258,7 @@ export struct Conversation {
             active: this.active && this.mounted
           })
           if (this.attachments.busy && !this.sending && (this.attachments.errorKey === 'chat_attachment_storage_unavailable' || this.model.error === 'cache_unavailable')) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('retry')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry')).bindTips(tr('retry')).onClick(() => { this.attachmentKey = ''; this.syncAttachments(); })
-          this.suggestionChipsBar()
+          this.suggestionChipMenu()
           ConversationOfflineQueueHost({
             model: this.model,
             sending: this.sending,
@@ -6367,7 +6378,7 @@ export struct Conversation {
           } else {
             Column() { this.readingContent() }.width('100%').layoutWeight(1).clip(true)
             if (this.forwardState.isPicking(this.model)) PhoneChatPickBar({source:this.model,state:this.forwardState})
-            else if (this.model.decision && !this.viewingHistory) this.blockingContent()
+            else if (this.pendingHost !== 'none') this.blockingContent()
             else Column() { this.interactionContent() }.width('100%')
               .height(Math.max(1, Math.min(this.controlsHeight, this.maxControlsHeight())))
           }

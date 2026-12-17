@@ -959,10 +959,19 @@
         "harmony/entry/src/main/ets/components/SidebarDirectionEntry.ets": {"bindings": ["SidebarConversationLabel"]},
         "harmony/entry/src/main/ets/components/PhoneAllChats.ets": {"builders": ["chat"]},
         "harmony/entry/src/main/ets/components/AutoConversationsSheet.ets": {"builders": ["chatCard"]},
+        "harmony/entry/src/main/ets/components/SidebarConversationGroups.ets": {
+          "containers": ["build"], "builders": ["menu", "recentChatMenu"], "bindings": ["headingRow", "retry"]
+        },
+        "harmony/entry/src/main/ets/components/WorkspacePlacementTabs.ets": {
+          "containers": ["build"], "builders": ["compactWorkspaceMenu", "fileTabs"]
+        },
+        "harmony/entry/src/main/ets/pages/IndexSheetHosts.ets": {"bindings": ["IndexActiveRecordingBanner"]},
+        "harmony/entry/src/main/ets/components/CallReturnPill.ets": {"containers": ["build"]},
         "harmony/entry/src/main/ets/pages/Index.ets": {
-          "containers": ["allChatsSheet", "autoChatsSheetContent", "personaRail", "phoneHeader", "sidebarChatTile", "slimSessionHeader"],
+          "containers": ["allChatsSheet", "autoChatsSheetContent", "personaRail", "phoneHeader", "selectedPeerMenu", "sidebarChatTile", "slimSessionHeader", "spacesContent"],
           "builders": ["collectChatActions", "destinationMenuItems", "drawerNarrowTile", "menus", "pinnedChatActions", "placedChatMenuActions", "showDirectionBadges"],
           "bindings": [
+            "activeRecordingWorkspaceBanner",
             "chatActionsMenu",
             "compactPlaces",
             "destinationMenus",
@@ -970,8 +979,10 @@
             "navigationMenus",
             "placedChatTitleActions",
             "quickPaletteButton",
+            "railSpaceButton",
             "sessionMoreButton",
-            "shellMenu"
+            "shellMenu",
+            "sidebarChats"
           ]
         }
       }
@@ -1037,13 +1048,18 @@
       "adapter": "arkui",
       "binding": {
         "harmony/entry/src/main/ets/components/Conversation.ets": {
-          "containers": ["composerContent"],
+          "containers": ["blockingContent", "composerContent", "draftPage", "interactionContent", "liftedContent", "messageBody", "readingContent", "transcriptList"],
           "builders": ["messageMenu", "suggestionChipMenu"],
-          "bindings": ["messageMenuAction"]
+          "bindings": ["assistantFooterBar", "composerIdentity", "heldStatus", "itemsLoadErrorBanner", "messageMenuAction", "orderedComposerToolRow", "taskDock"]
+        },
+        "harmony/entry/src/main/ets/components/ConversationInteractionHost.ets": {
+          "containers": ["build"],
+          "builders": ["chipMenu"]
         },
         "harmony/entry/src/main/ets/components/ConversationComposerTools.ets": {
           "containers": ["ComposerAttachmentLauncher", "ComposerPinnedTools", "ComposerAttachmentChoiceList", "ComposerAttachmentChoicesMenu"]
         },
+        "harmony/entry/src/main/ets/components/OfflineQueueBanner.ets": {"containers": ["build"]},
         "harmony/entry/src/main/ets/components/ComposerTopStrip.ets": {"containers": ["build"], "builders": ["ownItemMenu"], "bindings": ["relayAction"]},
         "harmony/entry/src/main/ets/components/ConversationTopicsSection.ets": {"builders": ["topicMenu"], "bindings": ["topicRow"]}
       }
