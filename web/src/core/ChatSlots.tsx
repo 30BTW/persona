@@ -78,4 +78,4 @@ function TakeReporter({ report, children }: { report: (taken: boolean | undefine
   return <>{children(report)}</>;
 }
 
-export { ChatStageContext, type ChatStageHost } from "./ui-contracts/chat-stage";
+export { ChatStageContext, type ChatStageHost } from "../ui/chat-stage";

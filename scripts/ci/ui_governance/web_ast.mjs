@@ -1,9 +1,14 @@
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
-import { posix } from "node:path";
+import { posix, resolve as pathResolve, dirname, relative, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const [, , compiler, version] = process.argv;
 const ts = createRequire(import.meta.url)(compiler);
+
+// web_ast.mjs lives at <repo>/scripts/ci/ui_governance/, so the repository root is three levels up.
+const REPO_ROOT = pathResolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const functionNode = node => ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
 const jsx = node => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
@@ -97,6 +102,97 @@ function bindings(source) {
     }
   }
   return { imports, exports, stars, functions };
+}
+
+// --- Seam / contract alias resolution -------------------------------------------------------------
+// Business views consume shell components through typed seams such as `const { ChatView } = useChatSurface()`
+// (views/chat/chat-surface.tsx) or a registry accessor. The host guard must keep tracing the real host component so
+// its control reachability stays sound. These helpers follow the static import/export chain from the seam to the
+// defining module on disk; they never execute the parsed code.
+const moduleBindingsCache = new Map();
+
+function resolveModuleFile(fromRepoPath, spec) {
+  if (!spec || !spec.startsWith(".")) return null;
+  const fromAbs = pathResolve(REPO_ROOT, fromRepoPath);
+  const base = pathResolve(dirname(fromAbs), spec);
+  const candidates = [
+    base,
+    ...[".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs"].map((ext) => base + ext),
+    ...[".tsx", ".ts", ".js", ".mjs"].map((ext) => pathResolve(base, "index" + ext)),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (!candidate.startsWith(REPO_ROOT)) continue;
+      readFileSync(candidate);
+      return relative(REPO_ROOT, candidate).split(sep).join("/");
+    } catch {
+      // try the next extension/index candidate
+    }
+  }
+  return null;
+}
+
+function diskBindings(repoPath) {
+  if (moduleBindingsCache.has(repoPath)) return moduleBindingsCache.get(repoPath);
+  let parsed = null;
+  try {
+    const text = readFileSync(pathResolve(REPO_ROOT, repoPath), "utf8");
+    const sf = ts.createSourceFile(repoPath, text, ts.ScriptTarget.Latest, true);
+    parsed = bindings(sf);
+  } catch {
+    parsed = null;
+  }
+  moduleBindingsCache.set(repoPath, parsed);
+  return parsed;
+}
+
+function followBinding(repoPath, name, depth = 0) {
+  if (depth > 4 || !repoPath || !name) return null;
+  const info = diskBindings(repoPath);
+  if (!info) return repoPath;
+  const imported = info.imports[name];
+  if (imported) {
+    const target = resolveModuleFile(repoPath, imported[0]);
+    if (!target) return null;
+    return followBinding(target, imported[1] || name, depth + 1) || target;
+  }
+  const exported = info.exports[name];
+  if (exported && exported[0]) {
+    const target = resolveModuleFile(repoPath, exported[0]);
+    if (!target) return null;
+    return followBinding(target, exported[1] || name, depth + 1) || target;
+  }
+  // The name is declared in this module (e.g. an exported function component): this file is the defining module.
+  return repoPath;
+}
+
+/** Map local destructured hook aliases (`const { ChatView } = useChatSurface()`) to the repo-relative module that
+ *  ultimately defines the component, so the Python guard can verify a supplied JSX binding reaches the host. */
+function hookAliasesFor(path, source, imports) {
+  const aliases = {};
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) &&
+        node.initializer && ts.isCallExpression(node.initializer)) {
+      const callee = node.initializer.expression;
+      const calleeName = ts.isIdentifier(callee) ? callee.text : null;
+      const bound = calleeName ? imports[calleeName] : null;
+      if (bound) {
+        const hookModule = resolveModuleFile(path, bound[0]);
+        if (hookModule) {
+          for (const element of node.name.elements) {
+            if (!ts.isBindingElement(element)) continue;
+            const local = element.name.getText(source);
+            const exportedName = element.propertyName ? element.propertyName.getText(source) : local;
+            const resolved = followBinding(hookModule, exportedName);
+            if (resolved) aliases[local] = resolved;
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return aliases;
 }
 
 function scope(body, offers) {
@@ -722,6 +818,23 @@ function discover(source, imports, line, offers, config, facts = {}) {
     }
     return "";
   }
+  // A derived builder such as `const PERSONA_TABS = AGENT_TABS.flatMap(id => cond ? ["tasks","chat"] : [id])`
+  // has no literal array at the declaration; attribute the static items inside the map/flatMap callback to the
+  // outer variable so the catalog-declared builder keeps its live-action coverage.
+  function derivedCollection(node) {
+    for (let p = node.parent; p; p = p.parent) {
+      if (ts.isCallExpression(p)) {
+        const callee = p.expression;
+        const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : ref(callee);
+        if (/^(map|flatMap)$/.test(method)) {
+          let q = p.parent;
+          if (ts.isParenthesizedExpression(q)) q = q.expression;
+          if (ts.isVariableDeclaration(q)) return ref(q.name);
+        }
+      }
+    }
+    return "";
+  }
   // A projected list can be bypassed without adding a button. Keep its source and
   // compare launches separately so a second call in an existing handler counts too.
   function messageAction(node) {
@@ -851,7 +964,7 @@ function discover(source, imports, line, offers, config, facts = {}) {
       }
     } else if (ts.isArrayLiteralExpression(node) || ts.isCallExpression(node) &&
                /^(push|unshift|concat)$/.test(node.expression.name?.text)) {
-      const list = ts.isCallExpression(node) ? ref(node.expression.expression) : collection(node);
+      const list = ts.isCallExpression(node) ? ref(node.expression.expression) : (collection(node) || derivedCollection(node));
       if (lists.test(list) || list === "items" || list === "out") {
         for (const item of node.elements ?? node.arguments) {
           if (ts.isStringLiteralLike(item) || ts.isIdentifier(item) || ts.isPropertyAccessExpression(item) ||
@@ -920,6 +1033,7 @@ function analyze(path, text, config, optional) {
   const line = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   if (error) throw new Error(`${path}:${source.getLineAndCharacterOfPosition(error.start).line + 1}: ${error.messageText}`);
   const { imports, exports, stars, functions } = bindings(source);
+  const hookAliases = hookAliasesFor(path, source, imports);
   const components = Object.create(null), supplied = [];
   function tag(node) {
     const local = ref(opening(node).tagName);
@@ -979,11 +1093,14 @@ function analyze(path, text, config, optional) {
         const name = tag(node), fields = props(node);
         const local = ref(opening(node).tagName);
         const knownHost = name === "ChatView" || name === container.component;
+        // A component reached through a typed seam (`const { ChatView } = useChatSurface()`) resolves to the host
+        // module via hookAliases; treat that binding like the literal host import for supplied-prop tracing.
+        const seamHost = hookAliases[local] === container.path;
         const suppliedProps = fields.headerActions || fields.actions || fields.panel;
         const embedded = fields.embedded;
         const hidden = (name === "ChatView" || fields.headerActions) && embedded &&
           (ts.isJsxAttribute(embedded.parent) || embedded.kind === ts.SyntaxKind.TrueKeyword);
-        if (!slots && !hidden && (knownHost ? imports[local] || host : imports[local] && suppliedProps)) {
+        if (!slots && !hidden && (knownHost ? imports[local] || host || seamHost : imports[local] && suppliedProps)) {
           const start = entries.length;
           if (!fields.panel || !ts.isObjectLiteralExpression(fields.panel)) {
             walk(fields.headerActions ?? fields.actions);
@@ -992,7 +1109,7 @@ function analyze(path, text, config, optional) {
           if (entries.length > start) supplied.push({ local, mounts: entries.splice(start) });
         }
         // The host guard resolves supplied props by import path. Keep unrelated components as mounts.
-        if (!slots && knownHost && (imports[local] || host)) return;
+        if (!slots && knownHost && (imports[local] || host || seamHost)) return;
         if (independent(name) && surface !== "panel launcher") return;
         const interactive = controls.has(name) || /^(a|input|select|textarea)$/.test(name) || !!fields.onClick;
         const children = node.children ?? [];
@@ -1081,7 +1198,7 @@ function analyze(path, text, config, optional) {
   const projectionBindings = placementBindings(source, constants);
   const gateInfo = projectionGates(source);
   const projectionVars = projectionVariables(source);
-  return { imports, exports, stars, components, slot, supplied, registered, constants,
+  return { imports, exports, stars, components, slot, supplied, registered, constants, hookAliases,
     projectionBindings, projectionGates: gateInfo.gates, projectionBuilders: gateInfo.builders,
     projectionVars,
     ...discover(source, imports, line, offers, config, { projectionVars }) };

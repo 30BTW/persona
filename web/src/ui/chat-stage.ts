@@ -3,7 +3,8 @@ import { createContext, useContext } from "react";
 /** Containers where a module (such as a live call's video stage) can mount without touching the scroll area: above the
  *  chat transcript, and, on pages that have them, a column beside the conversation and a layer over it. The chat page
  *  draws those two beside its conversation, in `[data-chat-call]` around it (a module finds them from `host`), so the
- *  first screen carries no state for them. */
+ *  first screen carries no state for them. This React context lives in the panel layer (ui/) because the headless
+ *  core/ui-contracts directory may not import React. */
 export interface ChatStageHost {
   host: HTMLDivElement | null;
   /** The column beside the conversation, as tall as it (empty: no column). Default: the page's `[data-chat-stage-side]`. */

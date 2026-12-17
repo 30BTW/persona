@@ -339,9 +339,15 @@ def snapshot(read, parse, touched=(), config=None, optional=False, *, locate=can
         if not text:
             continue
         module = parse(path, text)
+        hook_aliases = module.get("hookAliases") or {}
         for supplied in module["supplied"]:
             binding = module["imports"].get(supplied["local"])
-            if (path == host and not binding) or (binding and host in locate(path, binding[0])):
+            # Seam components (e.g. `const { ChatView } = useChatSurface()`) are resolved to their real host module by
+            # the parser, so the supplied header/panel mounts stay reachable through the contract seam.
+            alias_host = hook_aliases.get(supplied["local"])
+            alias_matches = bool(alias_host) and posixpath.normpath(alias_host) == posixpath.normpath(host)
+            if ((path == host and not binding) or (binding and host in locate(path, binding[0]))
+                    or alias_matches):
                 visit(path, module, supplied["mounts"], caller=path, via=(host,))
     return entries
 
@@ -579,6 +585,32 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
             continue
         existing = Counter()
         previews = set()
+        # Local composition graph: a mounted local component may own no direct non-atomic action yet still render
+        # governed controls through nested local components (e.g. the redesigned model panel). Follow the mount graph
+        # so a catalog-declared container keeps its real reachability surface instead of being dropped as atomic.
+        local_mounts: dict[str, set[str]] = {}
+        for entry in module["entries"]:
+            if entry.get("kind") == "mount" and entry.get("owner") and entry.get("local"):
+                local_mounts.setdefault(entry["owner"], set()).add(entry["local"])
+        action_cache: dict[str, bool] = {}
+
+        def local_has_action(name: str, stack: tuple[str, ...] = ()) -> bool:
+            if name in action_cache:
+                return action_cache[name]
+            if name in stack:
+                return False
+            direct = any(entry.get("owner") == name and entry.get("kind") != "mount"
+                         and not discovery.atomic(entry.get("target") or entry.get("kind"))
+                         for entry in module["entries"])
+            if direct:
+                action_cache[name] = True
+                return True
+            for child in local_mounts.get(name, ()):
+                if child not in module["imports"] and local_has_action(child, (*stack, name)):
+                    action_cache[name] = True
+                    return True
+            action_cache[name] = False
+            return False
         if previous and path in previous:
             prior = parse(path, previous[path])
             existing.update((item["local"], binding(path, prior, item["local"], prior_locate), item["condition"])
@@ -665,10 +697,9 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
             elif kind == "mount":
                 # Same atomic-operation rule as the imported-child path: a component
                 # whose only non-mount entries are atomic actions (retry/close/…) owns
-                # no new governed control. A component with any other action still counts.
-                if not any(e["owner"] == local and e["kind"] != "mount"
-                           and not discovery.atomic(e["target"] or e["kind"])
-                           for e in module["entries"]):
+                # no new governed control. A component with any other action still counts,
+                # including actions reached through nested local composition.
+                if not local_has_action(local):
                     continue
                 kind = "control " + local
             # A stable-key .map() instance of a component whose own definition carries
