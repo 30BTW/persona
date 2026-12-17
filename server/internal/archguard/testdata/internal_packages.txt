@@ -473,6 +473,7 @@ internal/node/agygeminidir legacy
 internal/node/agyplan legacy
 internal/node/agysubagent legacy
 internal/node/agyswarm core-capability Live Swarm Board node side from PR 34453
+internal/node/assistantrecovery refactor-split extracted node-free recovery error classification, next-model selection, fallback-hold timing, usage repair and JSON-line scanning from node root assistant_recovery.go, assistant_model_recovery.go, assistant_fallback_hold.go, assistant_fallback_window.go and assistant_usage.go
 internal/node/bgmatch legacy
 internal/node/checkpointrewind legacy
 internal/node/claudediscovery legacy

@@ -1,17 +1,13 @@
 package node
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"os"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/modelretry"
+	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -80,12 +76,14 @@ type assistantPendingFailure struct {
 type assistantRecoveryContextKey struct{}
 
 // assistantModelServiceFailure is an internal second error-kind entry: Codex's structured error proved a 429/5xx even
-// when its human-readable message contains no status. It is not published as the session's TurnErrorKind.
-const assistantModelServiceFailure = "model-service"
+// when its human-readable message contains no status. It is not published as the session's TurnErrorKind. The value is
+// the node-free assistantrecovery.ModelServiceFailure.
+const assistantModelServiceFailure = assistantrecovery.ModelServiceFailure
 
 // assistantRecordKind is an internal second error-kind entry: the agent's record classified the failed turn, so its
-// kind (kinds[0], "" for none) is the whole answer on a usage limit and the words are not read for one (#3788).
-const assistantRecordKind = "record"
+// kind (kinds[0], "" for none) is the whole answer on a usage limit and the words are not read for one (#3788). The
+// value is assistantrecovery.RecordKind.
+const assistantRecordKind = assistantrecovery.RecordKind
 
 type assistantRecoveryCall struct {
 	recovery *assistantTurnRecovery
@@ -120,68 +118,25 @@ func (n *Node) noteAssistantRecoveryProcess(ctx context.Context, p *assistantPro
 	n.mu.Unlock()
 }
 
+// The failure-classification regexes and rules are the node-free assistantrecovery core. The root package keeps these
+// identifiers as thin aliases because modelrun.go and the root tests match on them directly.
 var (
-	assistantServerError = lazyre.New(`\b5[0-9][0-9]\b`)
-	assistantRateLimit   = lazyre.New(`\b429\b`)
-	assistantClientError = lazyre.New(`\b4(?:0[0-9]|1[0-9]|2[0-8]|[3-9][0-9])\b`) // every 4xx but 429
+	assistantServerError = assistantrecovery.ServerErrorRe
+	assistantRateLimit   = assistantrecovery.RateLimitRe
+	assistantClientError = assistantrecovery.ClientErrorRe
 )
 
-// assistantRecoverableError is deliberately narrower than the Agents' transient-continuation rule. Only the failure
-// classes in #3204 replay a request: an upstream safeguards refusal, throttling, or a 5xx. In particular, the hub's
-// own 400s, authentication, model routing, usage limits and over-context requests remain the user's to fix. limitWords:
-// the words may tell a usage limit, as they must when no record classified the failure. With a record, a gateway's
-// "upstream account quota usage limit has been reached" 429 is an ordinary throttle another model gets past (#3788).
-func assistantRecoverableError(failed bool, result string, limitWords bool) bool {
-	if !failed {
-		return false
-	}
-	t := strings.ToLower(strings.TrimSpace(result))
-	if assistantSafeguardsRefusal(t) {
-		return true // the provider's transient refusal may itself be an HTTP 400 (#3204)
-	}
-	if limitWords && (strings.Contains(t, "usage limit") || strings.Contains(t, "usage_limit") || strings.Contains(t, "account_quota_exhausted")) {
-		return false // no record to say otherwise: a subscription reset is not an ordinary 429 retry
-	}
-	if assistantClientError.MatchString(t) {
-		return false // a 400, 401, 403…: ours or the user's to fix, even when the detail mentions an upstream 5xx (#3495)
-	}
-	return assistantRateLimit.MatchString(t) || strings.Contains(t, "rate limit") || strings.Contains(t, "rate_limit") ||
-		strings.Contains(t, "too many requests") || assistantServerError.MatchString(t)
-}
-
-// assistantSafeguardsRefusal: the provider's safeguards refused the turn. Newer CLIs do not name the safeguard: they
-// stop on a frontier model's refusal and tell the user to start a new session, the refused prompt being stuck in the
-// resumed context.
-func assistantSafeguardsRefusal(result string) bool {
-	t := strings.ToLower(result)
-	return strings.Contains(t, "safeguards flagged") ||
-		strings.Contains(t, "can't help with this") && strings.Contains(t, "start a new session to continue")
-}
-
-// assistantModelUnavailable: the model asked for does not exist there, or this account cannot use it (Claude Code's
-// "There's an issue with the selected model (…). It may not exist or you may not have access to it.", model_not_found).
-func assistantModelUnavailable(result string) bool {
-	t := strings.ToLower(result)
-	return strings.Contains(t, "issue with the selected model") || strings.Contains(t, "model_not_found") ||
-		strings.Contains(t, "model not found") || strings.Contains(t, "model does not exist")
-}
-
-// assistantModelRouteRe matches gateway model-routing rejections beyond literal model_not_found strings (matching
-// assistant/models/launcher_health.go's errKindModelRoute).
-var assistantModelRouteRe = lazyre.New(`(?i)bare claude model name|cannot be routed|no account match|model[^.\n]{0,60}(not found|not supported|not available|does not exist|unknown)|unknown model|invalid model`)
-
-// assistantModelRouteUnavailable reports whether a failed turn's error says the requested model does not exist or
-// cannot be routed on this launcher (model_not_found / model_route), excluding tool-search refusals and transient
-// upstream outages/pool exhaustion.
-func assistantModelRouteUnavailable(result string) bool {
-	if assistantModelUnavailable(result) {
-		return true
-	}
-	if assistantwire.ToolSearchRefused(result) || modelretry.AccountExhausted(result) || modelretry.UpstreamServerError(result) {
-		return false
-	}
-	return assistantModelRouteRe.MatchString(result)
-}
+// The pure rules are the single source in assistantrecovery; these root aliases keep existing call sites and tests.
+var (
+	assistantRecoverableError      = assistantrecovery.RecoverableError
+	assistantSafeguardsRefusal     = assistantrecovery.SafeguardsRefusal
+	assistantModelUnavailable      = assistantrecovery.ModelUnavailable
+	assistantModelRouteUnavailable = assistantrecovery.ModelRouteUnavailable
+	assistantRecoverable           = assistantrecovery.Recoverable
+	resolvedAssistantDefault       = assistantrecovery.ResolvedDefault
+	modelRecoveryIsOriginal        = assistantrecovery.IsOriginal
+	modelRecoveryTargetsModel      = assistantrecovery.TargetsModel
+)
 
 // recoverySwitched: conversation id's chain has moved it to another model.
 func (n *Node) recoverySwitched(id string) bool {
@@ -221,28 +176,6 @@ func (n *Node) claudeResultKinds(id string) []string {
 		// Ordinary protected conversations retain the reset wait, without choosing another model.
 	}
 	return []string{f.kind, assistantRecordKind}
-}
-
-// assistantRecoverable: whether a failed turn is replayed, from its words and the kinds the agent's record gives
-// (kinds[0] is the session's TurnErrorKind). The structured kind wins over the words (#3495): a usage limit has its
-// own continuation that an immediate retry cannot spend back, and authentication, a model route or a bad request are
-// the user's. Only a safeguards refusal, which may itself come as a bad request, is replayed whatever the kind.
-func assistantRecoverable(failed bool, result string, kinds []string) bool {
-	if !failed {
-		return false
-	}
-	if len(kinds) > 0 {
-		switch kinds[0] {
-		case proto.TurnErrorUsageLimit:
-			return false
-		case proto.TurnErrorUser:
-			if !assistantSafeguardsRefusal(result) {
-				return false
-			}
-		}
-	}
-	return assistantRecoverableError(failed, result, !slices.Contains(kinds, assistantRecordKind)) ||
-		slices.Contains(kinds, assistantModelServiceFailure)
 }
 
 // clearAssistantRecovery ends p's chain on a result that needs no recovery. answered: the turn succeeded, so a chain
@@ -339,36 +272,40 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 	// A model this chain switched to that the gateway does not have was the recovery's pick, not the user's: it is
 	// spent, remembered for the launcher, and the chain goes on to the next one (#4283, #5234). One the user asked for
 	// stays theirs to fix, unless it answered here within the hour: then the gateway failed for a moment (#5234).
-	missing := failed && assistantModelRouteUnavailable(result)
-	unavailable := missing && n.recoverySwitched(p.id)
+	// The branch predicates are the node-free assistantrecovery.ClassifyFailure core; this method keeps the lock reads
+	// and every side effect (tool-search memory, budget maps, goroutine).
+	unavailable := failed && assistantModelRouteUnavailable(result) && n.recoverySwitched(p.id)
 	p.mu.Lock()
 	executionProtected := strictProtectedExecution(p.model)
 	strict := p.model.Strict
-	transient404 := missing && !unavailable && p.replyModel != "" && !p.repliedAt.IsZero() &&
-		time.Since(p.repliedAt) < assistantAnsweredRecently
+	replyModel := p.replyModel
+	repliedAt := p.repliedAt
+	agent := p.agent
+	toolSearchForceOff := p.toolSearch.forceOff
 	p.mu.Unlock()
-	if failed && (!strict || modelretry.Permanent(result) || modelretry.LocalNetworkFailure(result)) &&
-		(modelretry.Temporary(result) || modelretry.Permanent(result) || slices.Contains(kinds, assistantModelServiceFailure) || len(kinds) > 0 && kinds[0] == proto.TurnErrorTransient) &&
-		!assistantSafeguardsRefusal(result) && !assistantModelRouteUnavailable(result) && !assistantwire.ToolSearchRefused(result) && ModelRecoveryReason(result) != proto.ModelRecoveryReasonQuota {
-		// Ordinary service failures go to the manager's durable scheduler. Strict task turns keep their
-		// bounded same-model retry here, where the exact execution and existing retry budget are known.
+	v := assistantrecovery.ClassifyFailure(failed, strict, executionProtected, unavailable, toolSearchForceOff,
+		n.recoveryProtected(p.id), agent, result, replyModel, repliedAt, time.Now(), assistantrecovery.AnsweredRecently, kinds)
+	if v.DeferScheduler() {
+		// Ordinary service failures go to the manager's durable scheduler. Strict task turns keep their bounded
+		// same-model retry here, where the exact execution and existing retry budget are known.
 		return false
 	}
-	ordinary := unavailable || transient404 || assistantRecoverable(failed, result, kinds)
+	ordinary := v.Ordinary()
+	unavailable = v.Unavailable()
+	toolSearch := v.ToolSearch()
 	// The endpoint refused Claude Code's tool search (#10365): remembered for the launcher and model, so their next
 	// start loads every tool, and the turn resent once in such a process, unseen. A process that started that way and
 	// is refused again ends the turn on the refusal (nothing loops).
-	toolSearch := failed && p.agent == "claude" && !p.toolSearch.forceOff && assistantwire.ToolSearchRefused(result)
 	if toolSearch && n.noteToolSearchRefused(p.launcher, p.model.Model, p.endpoint) {
 		n.logger.Printf("assistant %s: %s refused tool search for model %q: remembered, its next start loads every tool", short(p.id), p.launcher, p.model.Model)
 	}
 	// The owner selected this model for the main/supervisor conversation. Quota and service failures belong to
 	// the manager's durable wait/continuation path; a refusal must not select another model either. Tool search
 	// has one independent same-model restart below, which preserves the selected execution.
-	if !strict && !toolSearch && (executionProtected || n.recoveryProtected(p.id)) {
+	if v.ProtectedStop() {
 		return false
 	}
-	if !ordinary && !toolSearch {
+	if v.Stop() {
 		return false
 	}
 	p.mu.Lock()
@@ -377,7 +314,7 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 		return false
 	}
 	launcher, cwd, execution := p.launcher, p.cwd, p.model
-	replyModel := p.replyModel
+	replyModel = p.replyModel
 	busy, turnRecovery := p.busy, p.turnRecovery
 	key := execution.Model // the launcher's default stays one budget even when its concrete name arrives on a later attempt
 	current := key
@@ -544,90 +481,17 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 	return true
 }
 
-// nextAssistantModel is the next concrete entry in the launcher's own ordered list: the entries after current, then
-// those before it (#10277). "default" is a placeholder, not a fallback. A configured model ID can match an alias's
-// resolved model; custom entries absent from the list start at its first concrete entry. Where fit knows the windows
-// (a Codex launcher's catalog), an entry whose window cannot hold the conversation is skipped, and those whose window is
-// at least the asked-for model's come first; with none known the order is the list's. Nothing here invents an order
-// for the named Agent presets in ModelProfile.Tiers.
+// nextAssistantModel is the node-shell entry to the ordered fallback choice. The pure ordering, fit and preference
+// rules live in assistantrecovery.NextModel; the root assistantFit carries the same inputs.
 func nextAssistantModel(list proto.LauncherModels, current string, used map[string]bool, fit assistantFit) (string, bool) {
-	if list.Locked != "" {
-		return "", false
-	}
-	at := -1
-	if current == "" || current == "default" {
-		for _, m := range list.Models {
-			if m.Default || m.ID == "default" {
-				// A failed request may never emit message_start. Resolve the default to avoid selecting its own alias again.
-				current = m.Resolved
-				if current == "" && m.ID != "default" {
-					current = m.ID
-				}
-				break
-			}
-		}
-	}
-	for i, m := range list.Models {
-		if current != "" && (m.ID == current || m.Resolved == current) {
-			at = i
-			break
-		}
-	}
-	order := make([]int, 0, len(list.Models))
-	for i := at + 1; i < len(list.Models); i++ {
-		order = append(order, i)
-	}
-	for i := 0; i < at; i++ {
-		order = append(order, i)
-	}
-	next := ""
-	for _, i := range order {
-		m := list.Models[i]
-		if m.Default || m.ID == "" || m.ID == "default" || !proto.ValidModelID(m.ID) || m.ID == current ||
-			(m.Resolved != "" && (m.Resolved == current || used[m.Resolved])) || used[m.ID] || !fit.holds(m) {
-			continue
-		}
-		if fit.preferred(m) {
-			return m.ID, true
-		}
-		if next == "" {
-			next = m.ID
-		}
-	}
-	return next, next != ""
-}
-
-// resolvedAssistantDefault is the model the launcher's default stands for, when current is that default (unnamed or
-// "default"); "" otherwise.
-func resolvedAssistantDefault(list proto.LauncherModels, current string) string {
-	if current != "" && current != "default" {
-		return ""
-	}
-	for _, m := range list.Models {
-		if m.Default || m.ID == "default" {
-			if m.Resolved != "" {
-				return m.Resolved
-			}
-			if m.ID != "default" {
-				return m.ID
-			}
-			return ""
-		}
-	}
-	return ""
+	return assistantrecovery.NextModel(list, current, used, assistantrecovery.NewFit(fit.need, fit.prefer, fit.windows))
 }
 
 // assistantExecutionForModel keeps the requested effort when the fallback supports it. Otherwise it follows the
 // launcher's default, matching the model picker instead of making the new model refuse an unsupported level.
 func assistantExecutionForModel(execution modelExecution, list proto.LauncherModels, id string) modelExecution {
 	execution.Model = id
-	if execution.Effort == "" || execution.Effort == effortAuto {
-		return execution
-	}
-	i := slices.IndexFunc(list.Models, func(m proto.AgentModel) bool { return m.ID == id })
-	if i < 0 || !slices.Contains(list.Models[i].Efforts, execution.Effort) {
-		execution.Effort = effortAuto
-	}
+	execution.Effort = assistantrecovery.NormalizeEffort(list, id, execution.Effort)
 	return execution
 }
 
@@ -854,31 +718,6 @@ func (n *Node) clearStalePersistedModel(id, launcher, badModel string) bool {
 	return cleared
 }
 
-// modelRecoveryIsOriginal reports whether model is the conversation's original configured model recorded in marker r,
-// rather than a fallback target chosen by automatic recovery (#15622).
-func modelRecoveryIsOriginal(r *proto.ModelRecovery, model string) bool {
-	if r == nil || model == "" {
-		return false
-	}
-	return model == r.From || ((r.From == "" || r.From == "default") && r.ProbeFrom != "" && model == r.ProbeFrom)
-}
-
-// modelRecoveryTargetsModel reports whether marker r identifies model as a fallback target chosen by automatic
-// recovery rather than the conversation's original configured model (#15622).
-func modelRecoveryTargetsModel(r *proto.ModelRecovery, model string) bool {
-	if r == nil || model == "" || modelRecoveryIsOriginal(r, model) {
-		return false
-	}
-	if r.To == model {
-		return true
-	}
-	// A chain that never switched leaves From and To empty while still recording the original model in Tried.
-	if !r.ChainExhausted || (r.From == "" && r.To == "") {
-		return false
-	}
-	return slices.Contains(r.Tried, model)
-}
-
 // sanitizePersistedModel drops a persisted sessionState.Model back to the launcher's default when reusing it would
 // trap the conversation on a stale, unavailable, or recovery-selected model (#15622). Explicit per-turn choices never
 // reach this helper (execution.PersistedModel is false).
@@ -939,90 +778,17 @@ func (n *Node) sanitizePersistedModel(ctx context.Context, id, launcher string, 
 }
 
 // persistedModelAvailableOnLauncher reports whether a persisted model is valid for launcher without spawning a CLI
-// probe. Managed launchers validate against their declared model list or configured primary/tier models; cached
-// launcher catalogs are consulted when present. requireKnown rejects a model when neither source can confirm it.
+// probe. The pure matching rules live in assistantrecovery.PersistedModelAvailable; this shell supplies the Node
+// lookups.
 func (n *Node) persistedModelAvailableOnLauncher(ctx context.Context, launcher, model string, requireKnown bool) bool {
-	if model == "" || !proto.ValidModelID(model) {
-		return false
-	}
-	want := declaredModelID(model)
-	resolved := model
-	agent := ""
-	if l, ok := n.managedLauncher(launcher); ok {
-		agent = l.AgentType()
-		if agent == "claude" {
-			arg, err := n.resolveClaudeModelArg(ctx, launcher, model)
-			if err != nil {
-				return false
-			}
-			if arg == "" {
-				// Explicit default alias or matches the launcher's own default model.
-				return true
-			}
-			resolved = arg
-		}
-		resolvedWant := declaredModelID(cmp.Or(resolved, model))
-		if len(l.Models) > 0 {
-			for _, pm := range l.Models {
-				if id := declaredModelID(pm.ID); id != "" && (id == want || id == resolvedWant) {
-					return true
-				}
-			}
-			for _, extra := range []string{l.Model, l.CustomModel} {
-				if id := declaredModelID(extra); id != "" && (id == want || id == resolvedWant) {
-					return true
-				}
-			}
-			return false
-		}
-		// No explicit l.Models list: check the launcher's configured primary/tier models (excluding small/haiku
-		// background tiers unless they also equal the primary model, since stale small_model/haiku_model entries
-		// are a common source of model_not_found deadlocks after automatic fallback).
-		if configured := managedConfiguredModels(l); len(configured) > 0 {
-			return configured[want] || configured[resolvedWant]
-		}
-	}
-	if cached, ok := n.cachedLauncherModels(launcher, agent); ok {
-		if cached.Locked != "" {
-			return false
-		}
-		if len(cached.Models) > 0 {
-			resolvedWant := declaredModelID(cmp.Or(resolved, model))
-			for _, m := range cached.Models {
-				if id := declaredModelID(m.ID); id != "" && (id == want || id == resolvedWant) {
-					return true
-				}
-				if r := declaredModelID(m.Resolved); r != "" && (r == want || r == resolvedWant) {
-					return true
-				}
-			}
-			return false
-		}
-	}
-	return !requireKnown
+	return assistantrecovery.PersistedModelAvailable(ctx, launcher, model, requireKnown,
+		n.managedLauncher, n.resolveClaudeModelArg, n.cachedLauncherModels, managedConfiguredModels)
 }
 
+// managedConfiguredModels is the node shell for the pure configured-model identity set; providerEnv stays in the
+// launcher environment layer and is injected.
 func managedConfiguredModels(l proto.ManagedLauncher) map[string]bool {
-	out := map[string]bool{}
-	add := func(m string) {
-		if id := declaredModelID(m); id != "" && !isTierAlias(id) {
-			out[id] = true
-		}
-	}
-	add(l.Model)
-	add(l.OpusModel)
-	add(l.SonnetModel)
-	add(l.FableModel)
-	add(l.CustomModel)
-	if l.AgentType() == "claude" {
-		env := providerEnv(l, "", "", false)
-		add(env["ANTHROPIC_MODEL"])
-		add(env["ANTHROPIC_DEFAULT_OPUS_MODEL"])
-		add(env["ANTHROPIC_DEFAULT_SONNET_MODEL"])
-		add(env["ANTHROPIC_DEFAULT_FABLE_MODEL"])
-		add(env["ANTHROPIC_CUSTOM_MODEL_OPTION"])
-	}
-	return out
+	return assistantrecovery.ManagedConfiguredModels(l, providerEnv)
 }
 
 func (n *Node) cachedLauncherModels(name, agent string) (proto.LauncherModels, bool) {

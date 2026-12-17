@@ -12,23 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The configured model's failure classes as the recovery marker names them (#7824).
-func TestModelRecoveryReason(t *testing.T) {
-	for _, c := range []struct{ text, want string }{
-		{"API Error: Opus 5.5's safeguards flagged this message (https://www.anthropic.com/legal/aup).", proto.ModelRecoveryReasonSafeguards},
-		{"API Error: Request rejected (429) · upstream account quota usage limit has been reached; an account becomes available again at 15:48 UTC (in 32m)", proto.ModelRecoveryReasonQuota},
-		{`API Error: 429 {"error":{"code":"quota_exhausted","message":"..."}}`, proto.ModelRecoveryReasonQuota},
-		{"API Error: Request rejected (429) · Too many requests", proto.ModelRecoveryReasonRateLimit},
-		{"API Error: 529 overloaded", proto.ModelRecoveryReasonServer},
-		{"API Error: 503 no eligible upstream account is currently available", proto.ModelRecoveryReasonServer},
-		{"There's an issue with the selected model (x). It may not exist or you may not have access to it.", proto.ModelRecoveryReasonUnavailable},
-	} {
-		if got := ModelRecoveryReason(c.text); got != c.want {
-			t.Errorf("%q: reason %q, want %q", c.text, got, c.want)
-		}
-	}
-}
-
 // A gateway names when an exhausted account is back; the bare clock form is the next such moment in UTC, the dated
 // form is read as written. Other words name no time.
 func TestGatewayAvailableAgain(t *testing.T) {
@@ -494,19 +477,6 @@ func TestCompactionEndsTheRecovery(t *testing.T) {
 	}
 	if st, _ := n.state.get(id); st.ModelRecovery != nil {
 		t.Fatal("the persisted marker outlived the compaction")
-	}
-}
-
-// The probe never asks with the fallback's name, and only a 2xx counts: a 429, 5xx or auth failure keeps the fallback.
-func TestModelProbeStatuses(t *testing.T) {
-	for _, c := range []struct {
-		status int
-		want   bool
-	}{{200, true}, {429, false}, {500, false}, {529, false}, {401, false}, {404, false}} {
-		got := probeStatusOK(c.status)
-		if got != c.want {
-			t.Errorf("status %d: available %v, want %v", c.status, got, c.want)
-		}
 	}
 }
 

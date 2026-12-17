@@ -312,85 +312,6 @@ func TestModelRetryPromptGolden(t *testing.T) {
 	goldenNode(t, "model_retry", prompts.RenderModelRetry())
 }
 
-func TestAssistantRecoverableErrorClasses(t *testing.T) {
-	for _, tc := range []struct {
-		name, result string
-		failed, want bool
-	}{
-		{"safeguards", "API Error: 400 safeguards flagged this message", true, true},
-		{"429", "API Error: 429 Too Many Requests", true, true},
-		{"subscription 429", "API Error: 429 account_quota_exhausted: Account usage limit reached", true, false},
-		{"usage limit text", "API Error: 429 usage_limit_reached", true, false},
-		{"rate limit", "API Error: rate_limit_error", true, true},
-		{"500", "API Error: 500 internal server error", true, true},
-		{"503", "API Error: 503 no eligible upstream", true, true},
-		{"529", "API Error: 529 overloaded", true, true},
-		{"own 400", "API Error: 400 invalid request", true, false},
-		// Its own one resend in a new process, never an ordinary retry or a move to another model (#10365).
-		{"tool search refused", "API Error: 400 request is not representable on this edge: ToolSearch is not supported on this endpoint (defer_loading:true, tool_search_*, tool_reference)", true, false},
-		{"400 with upstream detail", "API Error: 400 rejected; upstream 500 was only diagnostic", true, false},
-		{"401", "API Error: 401 invalid API key", true, false},
-		{"model route", "API Error: 404 model not found", true, false},
-		{"context", "Prompt is too long", true, false},
-		{"4290 milliseconds is not 429", "API Error: timed out after 4290ms", true, false},
-		{"successful result mentioning an error", "API Error: 503", false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := assistantRecoverableError(tc.failed, tc.result, true); got != tc.want {
-				t.Fatalf("assistantRecoverableError(%v, %q) = %v, want %v", tc.failed, tc.result, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestNextAssistantModelFollowsLauncherOrderOnce(t *testing.T) {
-	list := proto.LauncherModels{Models: []proto.AgentModel{
-		{ID: "default", Default: true},
-		{ID: "primary", Resolved: "resolved-primary"},
-		{ID: "fallback", Resolved: "resolved-fallback"},
-		{ID: "third"},
-	}}
-	if got, ok := nextAssistantModel(list, "resolved-primary", map[string]bool{"resolved-primary": true, "primary": true}, assistantFit{}); !ok || got != "fallback" {
-		t.Fatalf("next after a resolved alias = %q %v", got, ok)
-	}
-	if got, ok := nextAssistantModel(list, "fallback", map[string]bool{"fallback": true}, assistantFit{}); !ok || got != "third" {
-		t.Fatalf("next after fallback = %q %v", got, ok)
-	}
-	if got, ok := nextAssistantModel(list, "custom", map[string]bool{"custom": true}, assistantFit{}); !ok || got != "primary" {
-		t.Fatalf("a custom current model starts with the first concrete entry = %q %v", got, ok)
-	}
-	// Past the last entry the list goes on from the top (#10277); it is exhausted once every entry was tried.
-	if got, ok := nextAssistantModel(list, "third", map[string]bool{"third": true}, assistantFit{}); !ok || got != "primary" {
-		t.Fatalf("next after the last entry = %q %v, want primary", got, ok)
-	}
-	tried := map[string]bool{"third": true, "primary": true, "fallback": true}
-	if got, ok := nextAssistantModel(list, "third", tried, assistantFit{}); ok || got != "" {
-		t.Fatalf("the exhausted list selected %q", got)
-	}
-	list.Locked = "the launcher fixes its model"
-	if got, ok := nextAssistantModel(list, "primary", nil, assistantFit{}); ok || got != "" {
-		t.Fatalf("a locked launcher selected %q", got)
-	}
-}
-
-func TestNextAssistantModelResolvesAnUnreportedDefault(t *testing.T) {
-	list := proto.LauncherModels{Models: []proto.AgentModel{
-		{ID: "default", Default: true, Resolved: "primary-model"},
-		{ID: "primary-model"},
-		{ID: "fallback-model"},
-	}}
-	if got, ok := nextAssistantModel(list, "", map[string]bool{}, assistantFit{}); !ok || got != "fallback-model" {
-		t.Fatalf("an unreported default selected %q %v, want the genuinely different fallback-model", got, ok)
-	}
-	codex := proto.LauncherModels{Models: []proto.AgentModel{{ID: "primary-model", Default: true}, {ID: "fallback-model"}}}
-	if got, ok := nextAssistantModel(codex, "", nil, assistantFit{}); !ok || got != "fallback-model" {
-		t.Fatalf("a native default model selected %q %v, want fallback-model", got, ok)
-	}
-	if got, ok := nextAssistantModel(list, "default", nil, assistantFit{}); !ok || got != "fallback-model" {
-		t.Fatalf("the literal default alias selected %q %v, want fallback-model", got, ok)
-	}
-}
-
 func TestAssistantFallbackDoesNotRepeatTheResolvedAlias(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-555555555555"
@@ -424,23 +345,6 @@ func TestAssistantFallbackDoesNotRepeatTheResolvedAlias(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the resolved alias was not followed by a genuinely different model")
-	}
-}
-
-func TestAssistantFallbackEffortFollowsTheNextModel(t *testing.T) {
-	list := proto.LauncherModels{Models: []proto.AgentModel{{ID: "supports", Efforts: []string{"high", "max"}}, {ID: "limited", Efforts: []string{"low", "high"}}, {ID: "unknown"}}}
-	for _, tc := range []struct {
-		id, effort, want string
-	}{
-		{"supports", "max", "max"},
-		{"limited", "max", effortAuto},
-		{"unknown", "max", effortAuto},
-		{"limited", effortAuto, effortAuto},
-	} {
-		got := assistantExecutionForModel(modelExecution{Effort: tc.effort, UseEffort: true}, list, tc.id)
-		if got.Model != tc.id || got.Effort != tc.want || !got.UseEffort {
-			t.Errorf("%s at %s: %+v, want effort %s", tc.id, tc.effort, got, tc.want)
-		}
 	}
 }
 
@@ -1231,29 +1135,6 @@ func TestAssistantFallbackRefusedKeepsTheProcess(t *testing.T) {
 }
 
 // The structured kind wins over the words, and a 4xx other than 429 is never replayed (#3495).
-func TestAssistantRecoverableKinds(t *testing.T) {
-	for _, tc := range []struct {
-		text  string
-		kinds []string
-		want  bool
-	}{
-		{"API Error: 503 no eligible upstream", nil, true},
-		{"API Error: 429 Too Many Requests", nil, true},
-		{"API Error: Rate limit reached", nil, true},
-		{"API Error: 403 Forbidden: upstream 502", nil, false},
-		{"API Error: 401 Unauthorized, retry in 500 ms", nil, false},
-		{"API Error: Rate limit reached", []string{proto.TurnErrorUsageLimit}, false},
-		{"unexpected status 403 Forbidden: upstream 502", []string{proto.TurnErrorUser}, false},
-		{"stream failed", []string{proto.TurnErrorUser, assistantModelServiceFailure}, false},
-		{"API Error: safeguards flagged this message", []string{proto.TurnErrorUser}, true},
-		{"stream failed", []string{"", assistantModelServiceFailure}, true},
-	} {
-		if got := assistantRecoverable(true, tc.text, tc.kinds); got != tc.want {
-			t.Errorf("%q %v: recoverable %v, want %v", tc.text, tc.kinds, got, tc.want)
-		}
-	}
-}
-
 // A Claude usage limit is told by the transcript, not the result's words (#3495).
 func TestClaudeResultKindsReadTheTranscript(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
