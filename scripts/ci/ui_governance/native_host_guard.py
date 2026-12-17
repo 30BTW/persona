@@ -459,8 +459,15 @@ def actions(path, source, start, end, scope, binding=''):
                 if click and click != ['null']:
                     yield scope, word, operation(click), binding
             elif scope == 'ConversationShell' and word in ('ChatActionPlacement', 'SecondaryPlacement'):
+                # Only class properties own placements, even when a lazy initializer has local variables.
+                owner = scope
+                for i in source.direct(start - 1):
+                    if i >= index:
+                        break
+                    if words[i] in ('val', 'var'):
+                        owner = f'{scope}.{words[i + 1]}'
                 field = 'region' if word == 'ChatActionPlacement' else 'surface'
-                yield scope, word, identity(kotlin_argument(source, index + 1, field, 2)), binding
+                yield owner, word, identity(kotlin_argument(source, index + 1, field, 2)), binding
         index += 1
 
 

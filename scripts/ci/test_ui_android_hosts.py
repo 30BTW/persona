@@ -33,6 +33,19 @@ class AndroidShellHosts(unittest.TestCase):
             with self.subTest(path=path, old=old):
                 self.assertIn('1 new ' + expected, '\n'.join(self.compare(path, old, new)))
 
+    def test_swapping_placements_between_properties_is_detected(self):
+        text = (ROOT / SHELL).read_text(encoding='utf-8')
+        for left, right, first, second in [
+            ('messages', 'composer', 'MessageFooterAction.region', 'ComposerTool.region'),
+            ('sidebar', 'delivery', 'SecondaryPlacementRegion.SidebarConversations', 'SecondaryPlacementRegion.Delivery'),
+        ]:
+            with self.subTest(left=left, right=right):
+                swapped = text.replace(first, 'TEMP').replace(second, first).replace('TEMP', second)
+                errors = guard.compare({SHELL: text}, {SHELL: swapped}, discover=set())
+                self.assertEqual(len(errors), 2, errors)
+                for owner, target in [(left, second), (right, first)]:
+                    self.assertTrue(any(f'ConversationShell.{owner}:' in e and target in e for e in errors), errors)
+
     def test_presentation_and_inactive_status_do_not_add_controls(self):
         self.assertEqual(self.compare(SIDEBAR, 'icon = PersonaIcons.home', 'icon = PersonaIcons.todo'), [])
         self.assertEqual(self.compare(STATUS, 'sayState = false)', 'sayState = true)\n    StatusLine(state)'), [])
