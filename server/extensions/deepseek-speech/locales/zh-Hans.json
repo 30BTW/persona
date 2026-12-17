@@ -30,10 +30,6 @@
           "title": "额外请求参数（JSON）",
           "description": "可选，合并到通话大模型请求体的 JSON 对象，例如 {\"reasoning_effort\":\"none\"}；留空表示不添加，默认关闭思考。"
         },
-        "language": {
-          "title": "语言提示",
-          "description": "可选 ISO 语言代码（如 en、zh、ja）。留空可保留中英混合语音的自动识别。"
-        },
         "vad_silence_ms": {
           "title": "停顿切分时长（毫秒）",
           "description": "实时语音中检测到多长静音后切分一句话。"

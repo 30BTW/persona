@@ -30,10 +30,6 @@
           "title": "追加リクエストパラメーター（JSON）",
           "description": "任意。通話のチャットリクエスト本文に統合する JSON オブジェクト（例: {\"reasoning_effort\":\"none\"}）。空なら付けません。既定では思考をオフにします。"
         },
-        "language": {
-          "title": "言語ヒント",
-          "description": "任意の ISO 言語コード（例: en、zh、ja）。空欄にすると複数言語が混ざる発話を自動判定します。"
-        },
         "vad_silence_ms": {
           "title": "無音区切り時間（ms）",
           "description": "ライブ発話を文ごとに区切るための無音時間。"

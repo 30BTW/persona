@@ -10,8 +10,8 @@ import (
 
 func TestFormDefaultsAndClamping(t *testing.T) {
 	f := parseForm(nil)
-	if f.voice() != "stella" || f.languageHint() != "" {
-		t.Fatalf("unexpected defaults: voice=%q lang=%q", f.voice(), f.languageHint())
+	if f.voice() != "stella" {
+		t.Fatalf("unexpected defaults: voice=%q", f.voice())
 	}
 	if f.vadSilence() != 700*time.Millisecond || f.liveWindow() != 15*time.Second {
 		t.Fatalf("unexpected vad defaults: %v %v", f.vadSilence(), f.liveWindow())
@@ -19,9 +19,9 @@ func TestFormDefaultsAndClamping(t *testing.T) {
 
 	custom := parseForm(json.RawMessage(`{
 		"voice": "tide",
-		"advanced": {"language": "zh", "vad_silence_ms": 500, "live_window_s": 90}
+		"advanced": {"vad_silence_ms": 500, "live_window_s": 90}
 	}`))
-	if custom.voice() != "tide" || custom.languageHint() != "zh" {
+	if custom.voice() != "tide" {
 		t.Fatalf("unexpected custom values: %+v", custom)
 	}
 	if custom.vadSilence() != 500*time.Millisecond || custom.liveWindow() != 90*time.Second {

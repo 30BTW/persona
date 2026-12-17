@@ -61,9 +61,8 @@ type settingsForm struct {
 }
 
 type advancedSettings struct {
-	Language     string `json:"language"`
-	VADSilenceMS int    `json:"vad_silence_ms"`
-	LiveWindowS  int    `json:"live_window_s"`
+	VADSilenceMS int `json:"vad_silence_ms"`
+	LiveWindowS  int `json:"live_window_s"`
 }
 
 func parseForm(raw json.RawMessage) settingsForm {
@@ -80,8 +79,6 @@ func (f settingsForm) voice() string {
 	}
 	return voiceStella
 }
-
-func (f settingsForm) languageHint() string { return strings.TrimSpace(f.Advanced.Language) }
 
 func (f settingsForm) vadSilence() time.Duration {
 	ms := f.Advanced.VADSilenceMS

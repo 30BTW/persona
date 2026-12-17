@@ -98,7 +98,7 @@ func TestTranscriptionInfo(t *testing.T) {
 	plReady.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/transcription/deepseek/info", nil))
 	info = wire.TranscriptionInfo{}
 	_ = json.Unmarshal(rec.Body.Bytes(), &info)
-	if info.Protocol != 1 || info.Setup != "" || len(info.Features) != 3 {
+	if info.Protocol != 1 || info.Setup != "" || len(info.Features) != 2 {
 		t.Fatalf("ready info=%+v", info)
 	}
 }

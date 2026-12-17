@@ -35,7 +35,6 @@ The built-in program is `personad deepseek-speech` (and `persona-manager deepsee
 | `advanced.chat_url` | URI | Call chat server base URL, default `https://api.deepseek.com` |
 | `advanced.chat_headers` | JSON string | Optional JSON object of extra HTTP headers for the call's chat requests, e.g. `{"x-opencode-session":"voice-call"}` |
 | `advanced.chat_extra` | JSON string | Optional JSON object merged into the call's chat request body, default `{"thinking":{"type":"disabled"}}` (turns thinking off); empty means none |
-| `advanced.language` | string | Optional ISO language code (`en`, `zh`, `ja`). Reserved for mixed-language speech |
 | `advanced.vad_silence_ms` | integer | Pause duration (`200`–`3000` ms, default `700`) used to split live utterances |
 | `advanced.live_window_s` | integer | Maximum live utterance length (`3`–`110` s, default `15`) before forced split |
 | secret `key` | secret | DeepSeek API Key (`hint: "last4"`). Required for transcription, read-aloud and the call upstream |
@@ -45,7 +44,7 @@ For OpenCode Go, set the chat server URL to `https://opencode.ai/zen/go`, the mo
 
 ## Connection test
 
-- **Saving settings** runs `settings.check` through the hub's temporary check proxy (`ext.SettingsCheckClient`). It sends one tiny speech synthesis (`"好"` — two billing characters) as the cheaper of a short synthesis and half a second of silence sent to transcription. Only success, failure and a localized reason are reported; the key never appears in an error.
+- **Saving settings** runs `settings.check` through the hub's temporary check proxy (`ext.SettingsCheckClient`). It sends one tiny speech synthesis (a one-character Chinese text, two billing characters) as the cheaper of a short synthesis and half a second of silence sent to transcription. Only success, failure and a localized reason are reported; the key never appears in an error.
 - **Test Connection** on the `status` page probes saved settings at most once every 10 seconds and persists outcomes in `status.json` inside the extension's data directory.
 - HTTP errors (`401`, `403`, `404`, `429`, `5xx`) map to localized messages in `en`, `zh-Hans` and `ja`.
 
@@ -53,10 +52,10 @@ For OpenCode Go, set the chat server URL to `https://opencode.ai/zen/go`, the mo
 
 The `transcription` contribution `deepseek` serves protocol 1 (`sdk/go/wire/transcription.go`):
 
-- `GET /transcription/deepseek/info` reports `features: ["live", "replay", "exact_times"]`, with `setup: "key"` until an API Key is saved.
+- `GET /transcription/deepseek/info` reports `features: ["live", "replay"]`, with `setup: "key"` until an API Key is saved.
 - `GET /transcription/deepseek/ws` accepts 16 kHz mono PCM16LE binary frames and JSON control frames (`start`, `seek`, `flush`, `reference`, `end`):
   - **Live mode**: 20 ms energy VAD with a 6-second sliding noise floor trims leading silence (retaining a 200 ms pre-roll), splits utterances on pauses (`advanced.vad_silence_ms`) or at `advanced.live_window_s` (at most 110 seconds, inside DeepSeek's 120-second request limit), encodes each chunk as 16 kHz mono WAV and posts `multipart/form-data` with the field `file` (`audio.wav`) to `https://api.deepseek.com/v1/tools/asr` with `Authorization: Bearer <key>`.
-  - DeepSeek's ASR is not streaming and answers `{request_id, text, duration_ms}`; each answer becomes one sentence over its chunk's recording window (`exact_times`).
+  - DeepSeek's ASR is not streaming, detects the language automatically and answers `{request_id, text, duration_ms}`; each answer becomes one sentence over its chunk's recording window, so sentence times are estimated from the chunk and the extension does not declare `exact_times`.
   - `flush` transcribes any buffered speech and emits `flushed` only after all preceding sentences have been sent; `seek` flushes pre-hole audio and shifts recording positions; `end` drains queued chunks, reports `usage`, and sends `done`.
   - **Replay mode**: groups audio into pause-aligned windows (up to 30 seconds), emits `sentence` and `window` frames, preserves reference text (`kept: true`) when a window yields no text over an existing transcript of record, and retries transient `429`/`5xx`/network failures.
 

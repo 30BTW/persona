@@ -198,6 +198,28 @@ func TestDeepSeekProviderAppearsInModelList(t *testing.T) {
 	}
 }
 
+// Non-string, null and empty chat_headers entries are dropped one by one with the chat_headers warning, keeping the
+// valid entries, instead of discarding the whole set.
+func TestDeepSeekChatHeadersLenient(t *testing.T) {
+	cfg, err := Merge(Sources{DeepSeek: json.RawMessage(`{
+		"key": "sk-test-key",
+		"chat_headers": {"x-opencode-session":"s","x-n":1,"x-z":null,"x-e":""}
+	}`)})
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if !slices.Contains(cfg.Warnings, WarnChatHeaders) {
+		t.Fatalf("warnings = %v, want %s", cfg.Warnings, WarnChatHeaders)
+	}
+	if len(cfg.Providers) != 1 {
+		t.Fatalf("providers = %+v", cfg.Providers)
+	}
+	headers := cfg.Providers[0].ChatHeaders
+	if len(headers) != 1 || headers["x-opencode-session"] != "s" {
+		t.Fatalf("chat headers = %v, want only x-opencode-session", headers)
+	}
+}
+
 func volcModelID() string {
 	p, _ := VolcProvider("", "k")
 	return p.DefaultModel

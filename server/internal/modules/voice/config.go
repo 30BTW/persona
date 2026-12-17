@@ -327,6 +327,9 @@ func Merge(s Sources) (Config, error) {
 			return Config{}, fmt.Errorf("deepseek %w", err)
 		}
 		if !slices.ContainsFunc(c.Providers, func(p Provider) bool { return p.ID == up.ID }) {
+			if up.chatHeadersDropped && !slices.Contains(c.Warnings, WarnChatHeaders) {
+				c.Warnings = append(c.Warnings, WarnChatHeaders)
+			}
 			c.Providers = append(c.Providers, up)
 		}
 	}
@@ -446,19 +449,27 @@ func (p *Provider) UnmarshalJSON(data []byte) error {
 		p.chatHeadersDropped = true
 		return nil
 	}
+	p.ChatHeaders, p.chatHeadersDropped = lenientChatHeaders(entries)
+	return nil
+}
+
+// lenientChatHeaders reads chat_headers entries one by one: an entry whose value is not a JSON string, is null or is
+// empty is dropped and reported, while the other entries are kept.
+func lenientChatHeaders(entries map[string]json.RawMessage) (map[string]string, bool) {
 	headers := make(map[string]string, len(entries))
+	dropped := false
 	for k, v := range entries {
 		var s string
 		if string(bytes.TrimSpace(v)) == "null" || json.Unmarshal(v, &s) != nil || s == "" {
-			p.chatHeadersDropped = true
+			dropped = true
 			continue
 		}
 		headers[k] = s
 	}
-	if len(headers) > 0 {
-		p.ChatHeaders = headers
+	if len(headers) == 0 {
+		return nil, dropped
 	}
-	return nil
+	return headers, dropped
 }
 
 var (
@@ -712,6 +723,7 @@ func (c *Config) validateProviderChat(p *Provider) {
 		} else {
 			p.ChatHeaders = clean
 		}
+		p.chatHeadersDropped = skipped
 		if skipped && !slices.Contains(c.Warnings, WarnChatHeaders) {
 			c.Warnings = append(c.Warnings, WarnChatHeaders)
 		}

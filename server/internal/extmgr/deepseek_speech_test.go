@@ -78,7 +78,7 @@ func TestDeepSeekSpeechManifestAndLocales(t *testing.T) {
 	for _, ok := range []string{
 		`{}`,
 		`{"voice":"tide","chat_model":"deepseek-v4.1-flash"}`,
-		`{"voice":"stella","advanced":{"chat_url":"https://opencode.ai/zen/go","chat_headers":"{\"x-opencode-session\":\"voice-call\"}","chat_extra":"{\"reasoning_effort\":\"none\"}","language":"zh","vad_silence_ms":500,"live_window_s":110}}`,
+		`{"voice":"stella","advanced":{"chat_url":"https://opencode.ai/zen/go","chat_headers":"{\"x-opencode-session\":\"voice-call\"}","chat_extra":"{\"reasoning_effort\":\"none\"}","vad_silence_ms":500,"live_window_s":110}}`,
 	} {
 		if err := schema.Check(json.RawMessage(ok)); err != nil {
 			t.Errorf("%s: %v", ok, err)
@@ -117,7 +117,6 @@ func TestDeepSeekSpeechManifestAndLocales(t *testing.T) {
 			tr.Configuration["advanced"].Properties["chat_url"].Title == "" ||
 			tr.Configuration["advanced"].Properties["chat_headers"].Title == "" ||
 			tr.Configuration["advanced"].Properties["chat_extra"].Title == "" ||
-			tr.Configuration["advanced"].Properties["language"].Title == "" ||
 			tr.Configuration["advanced"].Properties["live_window_s"].Title == "" ||
 			tr.Secrets["key"].Title == "" || tr.Secrets["chat_key"].Title == "" {
 			t.Fatalf("incomplete configuration translations %s: %+v", lang, tr)

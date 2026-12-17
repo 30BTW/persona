@@ -113,12 +113,6 @@
             "default": "{\"thinking\":{\"type\":\"disabled\"}}",
             "maxLength": 4096
           },
-          "language": {
-            "type": "string",
-            "title": "Language Hint",
-            "description": "Optional ISO language code (for example en, zh, ja). Leave empty to preserve automatic detection in mixed-language speech.",
-            "pattern": "^([A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?)?$"
-          },
           "vad_silence_ms": {
             "type": "integer",
             "title": "Pause Split (ms)",

@@ -51,7 +51,7 @@ func (pl *Plugin) serveTranscriptionInfo(w http.ResponseWriter, r *http.Request)
 	}
 	info := wire.TranscriptionInfo{
 		Protocol: wire.TranscriptionProtocol,
-		Features: []string{wire.TranscriptionLive, wire.TranscriptionReplay, wire.TranscriptionExactTimes},
+		Features: []string{wire.TranscriptionLive, wire.TranscriptionReplay},
 	}
 	if strings.TrimSpace(pl.key) == "" {
 		info.Setup = setupKey
@@ -310,10 +310,10 @@ func (j *transcriptionJob) onStart(f wire.TranscriptionFrame) {
 	j.bufStart = j.inPos
 	j.lastAck = j.inPos
 
-	features := []string{wire.TranscriptionLive, wire.TranscriptionExactTimes}
+	features := []string{wire.TranscriptionLive}
 	queueCap := liveQueueCap
 	if !j.live() {
-		features = []string{wire.TranscriptionReplay, wire.TranscriptionExactTimes}
+		features = []string{wire.TranscriptionReplay}
 		queueCap = replayQueueCap
 	}
 	if err := j.send(wire.TranscriptionFrame{Type: wire.TFReady, Features: features}); err != nil {
