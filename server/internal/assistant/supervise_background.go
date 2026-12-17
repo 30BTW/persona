@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -518,18 +517,6 @@ func (s *Service) backgroundNeeded(ctx context.Context, cfg Settings, list []sup
 		}
 	}
 	return false
-}
-
-// backgroundModel puts what the background supervisor runs on (purposeSupervise) on params, a message to it: a change
-// of that purpose's model applies from its next message, as the main chat's does. params are left as they are when
-// the purpose cannot be resolved: the conversation then goes on with what it ran last.
-func (s *Service) backgroundModel(ctx context.Context, params map[string]any) {
-	p := maps.Clone(params)
-	if err := preservePermissionMode(p, func() error { return s.models().ApplyModel(ctx, models.PurposeSupervise, p) }); err != nil {
-		s.logf("supervise: the background supervisor's model: %v; it keeps what it ran last", err)
-		return
-	}
-	maps.Copy(params, p)
 }
 
 // backgroundAnnounceReceipt names the announcement among assistant.context's receipts (ContextResult.Receipts): the

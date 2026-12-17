@@ -992,6 +992,101 @@ func TestLarkConversationKeepsItsManagedProfile(t *testing.T) {
 	}
 }
 
+// claudePool is execution pool "chat", whose ready candidate is native claude.
+type claudePool struct{}
+
+func (claudePool) LookupNodePool(context.Context, string) (proto.ExecutionPoolID, error) {
+	return "chat", nil
+}
+
+func (claudePool) ResolvePurposePool(context.Context, string, string) (proto.ExecutionPoolResolveResult, error) {
+	return proto.ExecutionPoolResolveResult{PoolID: "chat", Kind: proto.ExecutionPoolNode, Machine: "server", Launcher: "claude",
+		Verdict: proto.CombinationVerdict{Level: proto.CombinationAllowed}}, nil
+}
+
+// What the hub relays to a never-switched main chat or background supervisor on gw-key (reports, notices, A2A wakes),
+// and what the owner types to them, keeps gw-key whenever following the default would run out of its managed profile:
+// on the default itself, the main chat's execution pool (the supervisor's too), or the supervisor's role fallback while
+// gw-key fails its health check (R3-1). A relay to a conversation the hub has no row for yet keeps what it runs.
+func TestRelaysKeepTheManagedProfile(t *testing.T) {
+	for _, leave := range []string{"default", "pool", "role fallback", "no row"} {
+		t.Run(leave, func(t *testing.T) {
+			ctx := t.Context()
+			r := newProfileRig(t, "main-chat:gw-key", "bg-sup:gw-key")
+			setSettings(t, r.s, func(cfg *Settings) { cfg.Main, cfg.BackgroundSupervisor = "main-chat", "bg-sup" })
+			switch chat := proto.ExecutionPoolID("chat"); leave {
+			case "pool":
+				r.s.models().SetPoolPort(claudePool{})
+				if err := r.s.models().WriteModelRecord(ctx, models.PurposeMain, modelRecordOf(t, r.s, models.PurposeMain).Revision, ModelBinding{Provider: "launcher.gw-key"}, nil, false, &chat); err != nil {
+					t.Fatal(err)
+				}
+			case "role fallback":
+				setCollaborationRoles(t, r.s, true)
+				var roles struct{ Revision int64 }
+				if g := request(r.s, http.MethodGet, "/api/v1/model-roles", ""); json.Unmarshal(g.Body.Bytes(), &roles) != nil {
+					t.Fatalf("GET the roles: HTTP %d %s", g.Code, g.Body.String())
+				}
+				body := fmt.Sprintf(`{"revision":%d,"candidates":[{"launcher":"gw-key"},{"launcher":"claude"}]}`, roles.Revision)
+				if w := request(r.s, http.MethodPut, "/api/v1/model-roles/supervise", body); w.Code != http.StatusOK {
+					t.Fatalf("PUT the supervisor's role: HTTP %d %s", w.Code, w.Body.String())
+				}
+				r.s.models().RecordHealth(ctx, "server", "gw-key", models.HealthResult{Agent: "claude", Err: "upstream 503", Kind: models.ErrKindOther})
+			default:
+				setModel(t, r.s, "assistant", ModelBinding{Provider: "launcher.claude"})
+			}
+			if leave == "no row" {
+				r.devices.setSessions("server", nil)
+			}
+			for _, sid := range []string{"main-chat", "bg-sup"} {
+				if wake := map[string]any{"text": "wake"}; r.s.a2aAssistantWakeModel(ctx, "server", sid, wake) != nil || wake["launcher"] != nil && wake["launcher"] != "gw-key" {
+					t.Errorf("%s's wake runs on %v, want what it ran", sid, wake["launcher"])
+				}
+				if _, _, err := r.s.sendRelay(ctx, "server", sid, relayMsg{Tool: noticeTool, Text: "Task completed", At: time.Now()}); err != nil {
+					t.Errorf("a notice relayed to %s: %s", sid, rpcCode(err))
+				}
+				if leave == "no row" {
+					continue
+				}
+				if p, err := r.deliver(t, sid, map[string]any{"client_msg_id": "owner-" + sid}); err != nil || p["launcher"] != "gw-key" {
+					t.Errorf("the owner's message to %s runs on %v (%v), want gw-key", sid, p["launcher"], err)
+				}
+			}
+		})
+	}
+}
+
+// A conversation on gw-key, which can't run here, passes over a recovery substitute that would leave its managed profile
+// (claude) for the next one configured (gw-b), named in the note; with only claude configured nothing is sent (R3-2).
+func TestRecoverySubstituteKeepsTheManagedProfile(t *testing.T) {
+	r := newProfileRig(t, "side-chat:gw-key", "larkx-chat:gw-key")
+	r.s.originSet(t.Context(), "server", "larkx-chat", OriginChannel, "larkx", "larkx")
+	putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw-key", Agent: "claude", BaseURL: "https://gw-key.example", APIKey: profileSecretKey, OwnService: proto.OwnServiceSkip}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw-b", Agent: "claude", BaseURL: "https://gw-b.example", APIKey: "example-key"}})
+	f := r.s.hub.(*fakeHub)
+	recovery := func(fallbacks ...string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.ownServices = map[string]proto.OwnServiceState{"server/claude": {Agent: "claude", Known: true, Own: true}} // gw-key skips it
+		f.hello.Models.LauncherRecovery = map[string]LauncherRecovery{"server": {WaitSeconds: 1, Fallbacks: map[string][]string{"gw-key": fallbacks}}}
+	}
+	recovery("claude", "gw-b")
+	for _, sid := range []string{"side-chat", "larkx-chat"} {
+		ctx, note := models.WithLauncherNote(t.Context())
+		p, err := r.s.SendParams(ctx, SendParams{MachineID: "server", SessionID: sid, Lang: "en", Params: map[string]any{"text": "hi"}})
+		if err != nil || p["launcher"] != "gw-b" || !strings.Contains(*note, "gw-b") || strings.Contains(*note, "claude") {
+			t.Fatalf("%s: runs on %v, note %q (%v), want gw-b", sid, p["launcher"], *note, err)
+		}
+		if p["session_id"] = sid; r.s.call(ctx, "server", DeviceAssistantSend, p, &json.RawMessage{}) != nil || r.refused != 0 {
+			t.Fatalf("%s: the node refused gw-b", sid)
+		}
+	}
+	recovery("claude")
+	_, err := r.s.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: "side-chat", Lang: "en", Params: map[string]any{"text": "hi"}})
+	if want := i18n.T(i18n.En, "assistant-start.launcher_substitute_leaves_profile", i18n.Args{"launcher": "gw-key", "machine": "server", "to": "claude"}); err == nil || err.Error() != want {
+		t.Fatalf("with only claude configured: %v, want %q", err, want)
+	}
+}
+
 // A direction lead on gw-key pinned to native claude runs on gw-key, switched or not: a pin out of the managed profile is
 // skipped as one of another engine is. A Clear falling back from signed-out claude moves the pin along (R2-2).
 func TestDirectionPinOutOfTheManagedProfile(t *testing.T) {

@@ -28,49 +28,18 @@ func (c *Component) ApplyModelBinding(ctx context.Context, id string, params map
 	if err != nil {
 		return err
 	}
-	var record *ModelRecord
-	if id == PurposeSupervise || id == kb.PurposeMeetingRoom {
-		read, err := c.ModelRecord(ctx, id)
-		if err != nil {
-			return err
-		}
-		record = &read
-	}
-	b, err := c.ResolveModelRecord(ctx, id, record)
+	launcher, _ := params["launcher"].(string)
+	b, speed, err := c.purposeBinding(ctx, id, p, launcher == "")
 	if err != nil {
 		return err
 	}
 	params["launch"] = p.LaunchForm() // a caller cannot override the purpose's execution form
-	launcher, _ := params["launcher"].(string)
-	if launcher == "" {
-		if poolBinding, ok := c.purposePoolBinding(ctx, p); ok {
-			b = poolBinding
-		}
-	}
-	if record != nil && record.Role != nil && launcher == "" {
-		speed := record.Role.Speed
-		if len(record.Role.Fallbacks) > 0 {
-			tier, err := c.supervisionTier(ctx, *record)
-			if err != nil {
-				return err
-			}
-			profile := &ModelProfile{Tiers: map[string]ModelTier{SuperviseRole: tier}}
-			pick, err := c.PickTierCandidate(ctx, SuperviseRole, TierFacts{Machine: p.MachineID, Profile: profile})
-			if err != nil {
-				return err
-			}
-			if pick.Candidate > 0 {
-				b = bindingForTierCandidate(pick.Tier.First())
-				speed = pick.Tier.Speed
-			}
-		}
-		// The runtime acknowledges the native tier before the first turn. Existing
-		// chats retain the speed their thread has already accepted.
-		if _, set := params["service_tier"]; !set && params["session_id"] == nil && proto.FasterSpeed(speed) {
-			name, _ := strings.CutPrefix(b.Provider, "launcher.")
-			if c.LauncherAgent(ctx, p.MachineID, name) == "codex" {
-				params["service_tier"] = proto.CodexServiceTier(speed)
-			}
+	// The runtime acknowledges the native tier before the first turn. Existing
+	// chats retain the speed their thread has already accepted.
+	if _, set := params["service_tier"]; !set && params["session_id"] == nil && proto.FasterSpeed(speed) {
+		name, _ := strings.CutPrefix(b.Provider, "launcher.")
+		if c.LauncherAgent(ctx, p.MachineID, name) == "codex" {
+			params["service_tier"] = proto.CodexServiceTier(speed)
 		}
 	}
 	if launcher != "" && LauncherProvider(launcher) != b.Provider {
@@ -128,6 +97,55 @@ func (c *Component) ApplyModelBinding(ctx context.Context, id string, params map
 		b.PermissionMode = strings.TrimSpace(mode)
 	}
 	return c.FinishModel(ctx, id, params, b)
+}
+
+// purposeBinding is what purpose id (defined as p) runs on: its binding, and for a call that picks no launcher
+// (unpicked) the candidate its execution pool or role fallbacks (the background supervisor's) choose instead, with the
+// speed of a role's pick.
+func (c *Component) purposeBinding(ctx context.Context, id string, p ModelPurpose, unpicked bool) (b assistantwire.ModelBinding, speed string, err error) {
+	var record *ModelRecord
+	if id == PurposeSupervise || id == kb.PurposeMeetingRoom {
+		read, err := c.ModelRecord(ctx, id)
+		if err != nil {
+			return b, "", err
+		}
+		record = &read
+	}
+	if b, err = c.ResolveModelRecord(ctx, id, record); err != nil || !unpicked {
+		return b, "", err
+	}
+	if poolBinding, ok := c.purposePoolBinding(ctx, p); ok {
+		b = poolBinding
+	}
+	if record == nil || record.Role == nil {
+		return b, "", nil
+	}
+	speed = record.Role.Speed
+	if len(record.Role.Fallbacks) > 0 {
+		tier, err := c.supervisionTier(ctx, *record)
+		if err != nil {
+			return b, "", err
+		}
+		profile := &ModelProfile{Tiers: map[string]ModelTier{SuperviseRole: tier}}
+		pick, err := c.PickTierCandidate(ctx, SuperviseRole, TierFacts{Machine: p.MachineID, Profile: profile})
+		if err != nil {
+			return b, "", err
+		}
+		if pick.Candidate > 0 {
+			b, speed = bindingForTierCandidate(pick.Tier.First()), pick.Tier.Speed
+		}
+	}
+	return b, speed, nil
+}
+
+// defaultBinding is what a call that picks no launcher runs on under purpose id: the one ApplyModel puts on it.
+func (c *Component) defaultBinding(ctx context.Context, id string) (assistantwire.ModelBinding, error) {
+	p, err := c.ModelPurposeDef(ctx, id)
+	if err != nil {
+		return assistantwire.ModelBinding{}, err
+	}
+	b, _, err := c.purposeBinding(ctx, id, p, true)
+	return b, err
 }
 
 func ParseOrchestratorParam(raw any) (*proto.OrchestratorConfig, error) {

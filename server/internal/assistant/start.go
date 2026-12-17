@@ -2131,7 +2131,7 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 	}
 	pickedLauncher := l != ""
 	// The background supervisor runs under its own purpose (which follows Main chat until it is set apart), whoever
-	// writes to it: the hub's relays already do (backgroundModel), so a message typed to it must too.
+	// writes to it: the hub's relays already do (RelayBackgroundModel), so a message typed to it must too.
 	purpose := s.conversationModelPurpose(ctx, machine, sid)
 	if pickedLauncher {
 		if err := s.models().ApplyPickedModel(ctx, p); err != nil {
@@ -2147,7 +2147,7 @@ func (s *Service) resolveSendModel(ctx context.Context, machine, sid string, p m
 			return err
 		}
 	}
-	if err := s.models().FinishAndCheckSendModel(ctx, machine, purpose, p, pickedLauncher, picked); err != nil {
+	if err := s.models().FinishAndCheckSendModel(ctx, machine, sid, purpose, p, pickedLauncher, picked); err != nil {
 		return err
 	}
 	if (hasPick || s.larkAgentConversation(ctx, machine, sid)) && (asked || picked) {

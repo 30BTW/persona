@@ -1156,7 +1156,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 			return superviseRoundReply{}, false, err
 		}
 	} else if s.isBackground(ctx, to) {
-		s.backgroundModel(ctx, params) // its own model purpose, on every message as the main chat's is (supervise_background.go)
+		s.models().RelayBackgroundModel(ctx, machine, to, params) // its own model purpose, on every message as the main chat's is
 	} else if s.conversationModelPurpose(ctx, machine, to) == models.PurposeMain {
 		s.models().RelayMainModel(ctx, machine, to, params)
 	}

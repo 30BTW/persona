@@ -83,16 +83,23 @@ func (c *Component) StalePickRefusal(ctx context.Context, machine, sid string, p
 }
 
 // DefaultLeavesProfile reports whether following purpose's default would move a conversation on machine running on
-// current out of current's managed private profile to another Claude Code connection. Such a conversation keeps
-// current, as ResetLogicalPick keeps a switched conversation's connection. A default of another kind hands off (the
-// root's followHandoff), and a runtime adapter's waits for an explicit switch (MainDefaultExecution).
+// current out of current's managed private profile to another Claude Code connection. The default is what ApplyModel
+// would run the message on (defaultBinding): the purpose's binding, its execution pool's candidate or a role fallback.
+// Such a conversation keeps current, as ResetLogicalPick keeps a switched conversation's connection. A default of
+// another kind hands off (the root's followHandoff), and a runtime adapter's waits for an explicit switch
+// (MainDefaultExecution).
 func (c *Component) DefaultLeavesProfile(ctx context.Context, machine, purpose, current string) bool {
 	if _, managed := c.ManagedNamed(ctx, current); !managed {
 		return false // only a managed connection keeps a private profile; asks nothing further for the others
 	}
-	b, err := c.ResolveModel(ctx, purpose)
+	b, err := c.defaultBinding(ctx, purpose)
 	def, ok := strings.CutPrefix(b.Provider, "launcher.")
-	return err == nil && ok && current != "" && def != current && AssistantKind(c.LauncherAgent(ctx, machine, def)) == "claude" &&
+	return err == nil && ok && c.defaultLeaves(ctx, machine, current, def)
+}
+
+// defaultLeaves is DefaultLeavesProfile once the default's launcher def is known.
+func (c *Component) defaultLeaves(ctx context.Context, machine, current, def string) bool {
+	return current != "" && def != current && AssistantKind(c.LauncherAgent(ctx, machine, def)) == "claude" &&
 		c.LauncherRuntimeSource(ctx, machine, def) == "" && c.LeavesPrivateProfile(ctx, ModelPick{Launcher: current}, ModelPick{Launcher: def})
 }
 
