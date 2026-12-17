@@ -988,6 +988,40 @@ class CoreUIGovernanceTests(CommandCase):
                 for entry in ("NewWidget", ".Alarm", "archive"):
                     self.assertIn(entry, error)
 
+    def test_shortcut_resources_follow_the_manifest_in_all_modes(self):
+        root = "android/feature/example/src/main/"
+        resource = root + "res/xml-v25/actions.xml"
+        manifest = root + "AndroidManifest.xml"
+        namespace = 'xmlns:a="http://schemas.android.com/apk/res/android"'
+        host = (f'<manifest {namespace}><application><activity-alias a:name=".Home" a:exported="true">'
+                '<meta-data a:name="android.app.shortcuts" a:resource="@xml/actions"/>'
+                '</activity-alias></application></manifest>')
+        xml = (f'<shortcuts {namespace}><shortcut a:shortcutId="open" a:shortcutShortLabel="@string/title"/>'
+               '<shortcut a:shortcutId="archive" a:enabled="false"/></shortcuts>')
+
+        def seed():
+            self.write(manifest, host)
+            self.write(resource, xml)
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.write(root + "res/xml/unlinked.xml", xml)
+        self.edit(resource, "@string/title", "@string/new_title")
+        self.commit("Restyle and stage unlinked shortcuts")
+        for mode in ([], ["--ui-only"], ["--pr-static"]):
+            code, _, error = self.run_main("--head", "change", *mode)
+            self.assertEqual(code, 0, error)
+        self.edit(resource, ' a:enabled="false"', "")
+        self.edit(resource, "</shortcuts>", '<shortcut a:shortcutId="save"/></shortcuts>')
+        self.commit("Publish a second shortcut from an unchanged manifest")
+        (self.repo / manifest).unlink()
+        for mode in ([], ["--ui-only"], ["--pr-static"]):
+            code, _, error = self.run_main("--head", "change", *mode)
+            self.assertEqual(code, 1, error)
+            self.assertIn("archive", error)
+            self.assertIn("save", error)
+            self.assertIn(".Home", error)
+
     def seed_header(self, source=HEADER):
         self.write(HEADER_PATH, source)
         self.write(web.LOCK, (ROOT / web.LOCK).read_text(encoding="utf-8"))
@@ -2110,7 +2144,9 @@ class CoreUIGovernanceTests(CommandCase):
             (checker, "exempt = ui_pages(change, inputs, catalogs, failures)", "exempt = set()"),
             (checker, "native_host_guard.check(", "unrelated.check("),
             (checker, "system_surfaces.failures(", "unrelated.failures("),
-            ("scripts/ci/ui_governance/system_surfaces.py", "entries = android(data)", "entries = []"),
+            ("scripts/ci/ui_governance/system_surfaces.py", "entries = android(path, files)", "entries = []"),
+            ("scripts/ci/ui_governance/system_surfaces.py", "in android_shortcuts(", "in unrelated("),
+            ("scripts/ci/ui_governance/system_surfaces.py", "in profile_entries(", "in unrelated("),
             ("scripts/ci/ui_governance/integrity.py", '"policy.failures"', '"irrelevant"'),
             (workflow, '"$base:scripts/ci"', '"HEAD:scripts/ci"'),
             (workflow, '--base "$base" --head HEAD', '--base HEAD --head HEAD'),

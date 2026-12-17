@@ -14,8 +14,28 @@ TOOLS = "{http://schemas.android.com/tools}"
 COMPONENTS = {"activity", "activity-alias", "service", "receiver", "provider"}
 
 
-def android(data):
-    manifest = ElementTree.fromstring(data)
+def android_shortcuts(path, files, resource):
+    prefix = posixpath.join(posixpath.dirname(path), "res/xml")
+    filename = resource.removeprefix("@xml/") + ".xml" if resource.startswith("@xml/") else None
+    resolved = False
+    for source, data in files.items():
+        folder, name = posixpath.split(source)
+        if name != filename or not (folder == prefix or folder.startswith(prefix + "-")):
+            continue
+        resolved = True
+        root = ElementTree.fromstring(data)
+        if root.tag != "shortcuts":
+            raise ValueError(f"{source}: expected shortcuts")
+        for shortcut in root.findall("shortcut"):
+            if shortcut.get(ANDROID + "enabled") != "false":
+                yield "shortcut", shortcut.attrib[ANDROID + "shortcutId"]
+    if not resolved:
+        # Keep the declaration visible when the source set cannot resolve it.
+        yield "resource", resource
+
+
+def android(path, files):
+    manifest = ElementTree.fromstring(files[path])
     if manifest.tag != "manifest":
         raise ValueError("expected a manifest")
     for app in manifest.findall("application"):
@@ -45,13 +65,17 @@ def android(data):
                     for category in intent.findall("category"):
                         yield *component, name, category.attrib[ANDROID + "name"]
                     for route in intent.findall("data"):
-                        for key in ("scheme", "host", "port", "path", "pathPrefix", "pathPattern", "mimeType"):
+                        for key in ("scheme", "host", "port", "path", "pathPrefix", "pathPattern",
+                                    "pathSuffix", "pathAdvancedPattern", "mimeType"):
                             if value := route.get(ANDROID + key):
                                 yield *component, name, key, value
             for meta in node.findall("meta-data"):
                 name = meta.get(ANDROID + "name")
-                if name == "android.appwidget.provider" or name == "android.app.shortcuts" and exported != "false":
+                if name == "android.appwidget.provider":
                     yield *component, name
+                if name == "android.app.shortcuts" and exported != "false":
+                    for shortcut in android_shortcuts(path, files, meta.get(ANDROID + "resource", "")):
+                        yield *component, name, *shortcut
 
 
 def apple_properties(info):
@@ -180,6 +204,19 @@ def shortcuts(config):
             yield "shortcut", item["shortcutId"]
 
 
+def profile_entries(name, content):
+    if name == "ohos.ability.shortcuts":
+        yield from shortcuts(content)
+    elif name == "ohos.extension.form":
+        for form in content["forms"]:
+            yield "form", form["name"]
+    elif name == "ohos.extension.agent":
+        for card in content["agentCards"]:
+            yield "agent", card["agentId"]
+            for skill in card.get("skills", []):
+                yield "agent", card["agentId"], "skill", skill["id"]
+
+
 def harmony(path, files):
     module = json5(path, files[path])["module"]
     owners = [(("module",), module)]
@@ -210,19 +247,14 @@ def harmony(path, files):
             yield *owner, *entry
         for meta in config.get("metadata", []):
             name = meta["name"]
-            if name not in ("ohos.ability.shortcuts", "ohos.extension.form"):
+            if name not in ("ohos.ability.shortcuts", "ohos.extension.form", "ohos.extension.agent"):
                 continue
             resource = meta.get("resource", "")
             if resource.startswith("$profile:"):
                 profile = posixpath.join(posixpath.dirname(path), "resources/base/profile", resource[9:] + ".json")
                 if profile in files:
-                    content = json5(profile, files[profile])
-                    if name == "ohos.ability.shortcuts":
-                        for entry in shortcuts(content):
-                            yield *owner, *entry
-                    else:
-                        for form in content["forms"]:
-                            yield *owner, "form", form["name"]
+                    for entry in profile_entries(name, json5(profile, files[profile])):
+                        yield *owner, *entry
                     continue
             yield *owner, name, resource
 
@@ -233,7 +265,7 @@ def snapshot(files):
     for path, data in files.items():
         try:
             if path.endswith("/AndroidManifest.xml"):
-                entries = android(data)
+                entries = android(path, files)
             elif path.endswith(("/project.yml", "/project.yaml")):
                 entries = apple_project(path, files, bound)
             elif path.endswith((".plist", ".entitlements")):

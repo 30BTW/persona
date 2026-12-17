@@ -93,6 +93,60 @@ class SystemSurfacesTests(unittest.TestCase):
                 self.assertFalse(surfaces.failures({}, {ANDROID: manifest(node.format(extra).replace(
                     'a:name=".Existing"', 'a:name=".Existing" a:enabled="false"'))}))
 
+    def test_android_new_paths_on_an_existing_view_filter(self):
+        route = '<data a:scheme="example" a:host="open" {}/>'
+        node = ('<activity a:name=".Main" a:exported="true"><intent-filter>'
+                '<action a:name="android.intent.action.VIEW"/>{}</intent-filter></activity>')
+        old = route.format('a:path="/existing"')
+        base = {ANDROID: manifest(node.format(old))}
+        for key in ("pathSuffix", "pathAdvancedPattern"):
+            with self.subTest(key=key):
+                extra = route.format(f'a:{key}="/new"')
+                added = {ANDROID: manifest(node.format(old + extra))}
+                self.assertIn(key, str(surfaces.failures(base, added)))
+                self.assertFalse(surfaces.failures(added, base))
+                self.assertFalse(surfaces.failures(added, {ANDROID: manifest(node.format(extra + old))}))
+
+    def test_android_shortcuts_bind_to_their_public_host(self):
+        source = "android/app/src/main/res/xml/actions.xml"
+        host = ('<activity a:name=".Home" a:exported="true">'
+                '<meta-data a:name="android.app.shortcuts" a:resource="@xml/actions"/></activity>')
+        xml = (b'<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">'
+               b'<shortcut android:shortcutId="archive"/></shortcuts>')
+        base = {ANDROID: manifest(host), source: xml}
+        self.assertIn("archive", str(surfaces.failures({source: xml}, base)))
+        other = {**base, "android/other/src/main/res/xml/actions.xml": xml.replace(b"archive", b"save")}
+        self.assertFalse(surfaces.failures(base, other))
+        disabled = xml.replace(b"/>", b' android:enabled="false"/>')
+        self.assertFalse(surfaces.failures({ANDROID: manifest('<activity a:name=".Home" a:exported="true"/>')},
+                                           {**base, source: disabled}))
+        self.assertFalse(surfaces.failures(base, {**base, source: disabled}))
+        for closed in (host.replace("true", "false"), host.replace("<activity", '<activity a:enabled="false"')):
+            self.assertFalse(surfaces.failures({}, {ANDROID: manifest(closed), source: xml}))
+        with self.assertRaisesRegex(ValueError, "expected shortcuts"):
+            surfaces.failures(base, {**base, source: b"<wrong/>"})
+
+    def test_harmony_linked_agent_cards_and_skills(self):
+        path = "harmony/entry/src/main/resources/base/profile/agent_config.json"
+        original = {p: (ROOT / p).read_bytes() for p in (MODULE, path)}
+        profile = json.loads(original[path])
+        card = profile["agentCards"][0]
+        card.update(version="2.0.0", description="Updated copy")
+        card["skills"].reverse()
+        self.assertFalse(surfaces.failures(original, {**original, path: json.dumps(profile).encode()}))
+        card["skills"].append({"id": "export_notes"})
+        profile["agentCards"].append({"agentId": "other_card", "skills": []})
+        added = {**original, path: json.dumps(profile).encode()}
+        findings = surfaces.failures(original, added)
+        for entry in ("export_notes", "other_card"):
+            self.assertIn(entry, str(findings))
+        self.assertFalse(surfaces.failures(added, original))
+        self.assertFalse(surfaces.failures({path: original[path]}, {path: added[path]}))
+        private = module(extensionAbilities=[{"name": "Internal", "type": "agent", "exported": False,
+                                             "metadata": [{"name": "ohos.extension.agent",
+                                                           "resource": "$profile:agent_config"}]}])
+        self.assertFalse(surfaces.failures({}, {MODULE: private, path: added[path]}))
+
     def test_apple_public_products_includes_and_unrelated_dependencies(self):
         base = {PROJECT: b"targets:\n  App:\n    type: application\n"}
         private = base[PROJECT] + (b"    dependencies: [{package: Helper}]\n    settings: {SWIFT_VERSION: 6}\n"

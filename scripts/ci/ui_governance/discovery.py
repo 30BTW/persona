@@ -25,6 +25,11 @@ def loom_screen(path):
             and not TEST.search(path))
 
 
+def android_xml(path):
+    return (path.startswith("android/") and not TEST.search(path)
+            and re.fullmatch(r".+/src/main/res/xml(?:-[^/]+)?/[^/]+[.]xml", path) is not None)
+
+
 def system_manifest(path):
     if TEST.search(path):
         return False
@@ -85,10 +90,13 @@ class Markup(HTMLParser):
         super().__init__()
         self.ids = set()
         self.entries = Counter()
+        self.shortcut_resource = android_xml(path)
         self.preferences = ({"toggle-selection-btn", "toggle-annotate-btn", "toggle-inpage-hotkeys",
                              "toggle-context-menus"} if path == "browser-extension/popup.html" else set())
 
     def handle_starttag(self, tag, attrs):
+        if tag == "shortcut" and self.shortcut_resource:
+            return  # Only enabled shortcuts linked to a public component ship.
         fields = dict(attrs)
         if fields.get("id"):
             self.ids.add(fields["id"])

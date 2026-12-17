@@ -456,15 +456,18 @@ def ui_pages(change, inputs, catalogs, failures):
 
 
 def system_surface_failures(change):
-    paths = {p for p in change.touched if discovery.system_manifest(p)}
+    def relevant(path):
+        return discovery.system_manifest(path) or discovery.android_xml(path)
+
+    paths = {p for p in change.touched if relevant(p)}
     if not paths:
         return []
-    # Either end of an XcodeGen include or HarmonyOS profile binding may
-    # change alone. Complete those graphs from the base, even in sparse CI.
-    roots = {p.split("/")[0] for p in paths if p.startswith(("apple/", "harmony/"))}
-    if roots:
-        names = change.repo.run(["ls-tree", "-r", "-z", "--name-only", change.base, "--", *sorted(roots)])
-        paths.update(p for p in names.decode("utf-8", "surrogateescape").split("\0") if discovery.system_manifest(p))
+    # Either side of a manifest binding can change alone. Only look up XML
+    # resources within the affected Android source set.
+    roots = {p.partition("/src/main/")[0] + "/src/main" if p.startswith("android/") else p.partition("/")[0]
+             for p in paths}
+    names = change.repo.run(["ls-tree", "-r", "-z", "--name-only", change.base, "--", *sorted(roots)])
+    paths.update(p for p in names.decode("utf-8", "surrogateescape").split("\0") if relevant(p))
     before = change.repo.blobs(change.base, sorted(paths))
     after = ui_merged(change, paths)
     try:

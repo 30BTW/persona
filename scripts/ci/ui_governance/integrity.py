@@ -7,7 +7,7 @@ import ast
 CHECKS = {
     "main": {"ui_governance_failures"},
     "check": {"system_surface_failures"},
-    "system_surface_failures": {"discovery.system_manifest", "system_surfaces.failures"},
+    "system_surface_failures": {"discovery.system_manifest", "discovery.android_xml", "system_surfaces.failures"},
     "ui_governance_failures": {"ui_registry_failures", "ui_pages", "ui_move_failures", "ui_placement_failures",
                                "system_surface_failures", "native_host_guard.check", "web_host_guard.check",
                                "catalogs[0].losses"},
@@ -18,6 +18,8 @@ CHECKS = {
 SYSTEM_CHECKS = {
     "failures": {"snapshot"},
     "snapshot": {"android", "apple_project", "apple_properties", "harmony"},
+    "android": {"android_shortcuts"},
+    "harmony": {"profile_entries"},
 }
 
 
