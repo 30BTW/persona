@@ -180,15 +180,13 @@ func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
 		return policy.safeReadonlyFD(words[1:], cwd)
 	case "go":
 		return policy.safeReadonlyGo(words[1:], cwd)
-	case "sha1sum", "sha256sum", "sha512sum", "md5sum":
-		return policy.safeReadonlyChecksum(words[1:], cwd, false)
-	case "shasum":
-		return policy.safeReadonlyChecksum(words[1:], cwd, true)
+	case "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "shasum", "md5sum", "md5":
+		return policy.safeReadonlyChecksum(words[0], words[1:], cwd)
 	case "basename", "dirname":
 		return safeReadonlyPathNameUtil(words[0], words[1:])
 	case "uname":
 		return safeReadonlyUname(words[1:])
-	case "whoami", "uptime", "nproc":
+	case "whoami", "uptime", "nproc", "free":
 		return safeReadonlySysInfo(words[0], words[1:])
 	case "date":
 		return safeReadonlyDate(words[1:])
@@ -354,7 +352,7 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 		return policy.safeReadonlyGitSubmodule(args[i+1:], curCwd)
 	case "count-objects":
 		return safeReadonlyGitCountObjects(args[i+1:])
-	case "show", "diff", "diff-tree", "diff-index", "diff-files", "range-diff", "log", "status", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "grep", "blame", "describe", "shortlog", "show-ref", "name-rev", "for-each-ref", "cherry":
+	case "show", "diff", "diff-tree", "diff-index", "diff-files", "range-diff", "log", "status", "rev-parse", "rev-list", "merge-base", "ls-files", "ls-tree", "cat-file", "grep", "blame", "annotate", "describe", "shortlog", "show-ref", "name-rev", "for-each-ref", "cherry":
 	default:
 		return false
 	}
@@ -398,7 +396,7 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 						matchesLongFlagPrefix(flag, "--filters", len("--fi")) {
 						return false
 					}
-				case "blame":
+				case "blame", "annotate":
 					if matchesLongFlagPrefix(flag, "--contents", len("--con")) ||
 						(flag != "--ignore-rev" && matchesLongFlagPrefix(flag, "--ignore-revs-file", len("--ignore-r"))) {
 						return false
@@ -591,7 +589,7 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 							break
 						}
 					}
-				case "blame":
+				case "blame", "annotate":
 					bundle := a[1:]
 					for k := 0; k < len(bundle); k++ {
 						ch := bundle[k]
@@ -1588,17 +1586,25 @@ func (policy scope) safeReadonlyFile(args []string, cwd string) bool {
 	}, nil, -1)
 }
 
-func (policy scope) safeReadonlyChecksum(args []string, cwd string, isShasum bool) bool {
+func (policy scope) safeReadonlyChecksum(cmd string, args []string, cwd string) bool {
 	// Hashing workspace files only: rejects -c/--check (which reads paths from inside the checksum file).
-	if isShasum {
+	switch cmd {
+	case "shasum":
 		return policy.safeReadonlyStrictFileTool(args, cwd, "btU0", "a", map[string]bool{
 			"--algorithm": true, "--binary": false, "--text": false,
 			"--UNIVERSAL": false, "--01": false, "--tag": false,
 		}, nil, -1)
+	case "b2sum":
+		return policy.safeReadonlyStrictFileTool(args, cwd, "btz", "l", map[string]bool{
+			"--binary": false, "--text": false, "--tag": false, "--zero": false, "--length": true,
+		}, nil, -1)
+	case "md5":
+		return policy.safeReadonlyStrictFileTool(args, cwd, "qrp", "s", nil, nil, -1)
+	default:
+		return policy.safeReadonlyStrictFileTool(args, cwd, "btz", "", map[string]bool{
+			"--binary": false, "--text": false, "--tag": false, "--zero": false,
+		}, nil, -1)
 	}
-	return policy.safeReadonlyStrictFileTool(args, cwd, "btz", "", map[string]bool{
-		"--binary": false, "--text": false, "--tag": false, "--zero": false,
-	}, nil, -1)
 }
 
 func safeReadonlyPathNameUtil(cmd string, args []string) bool {
@@ -1758,6 +1764,29 @@ func safeReadonlySysInfo(cmd string, args []string) bool {
 				}
 				for j := 0; j < len(val); j++ {
 					if val[j] < '0' || val[j] > '9' {
+						return false
+					}
+				}
+				continue
+			}
+			return false
+		}
+		return true
+	case "free":
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "--") {
+				switch arg {
+				case "--bytes", "--kibi", "--mebi", "--gibi", "--tebi",
+					"--kilo", "--mega", "--giga", "--human", "--si",
+					"--total", "--wide", "--lohi":
+				default:
+					return false
+				}
+				continue
+			}
+			if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+				for j := 1; j < len(arg); j++ {
+					if !strings.ContainsRune("bkmghtwl", rune(arg[j])) {
 						return false
 					}
 				}

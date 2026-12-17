@@ -1830,3 +1830,53 @@ func TestReadonlyPipedGrepRGFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyChecksumFreeAndGitAnnotateFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`sha224sum README.md`,
+		`sha384sum --tag README.md`,
+		`b2sum README.md`,
+		`b2sum -l 256 README.md`,
+		`b2sum --length=256 README.md`,
+		`md5 README.md`,
+		`md5 -qr README.md`,
+		`md5 -s hello`,
+		`md5 -p`,
+		`free`,
+		`free -h`,
+		`free -mw`,
+		`free --mebi --wide --total`,
+		`git annotate README.md`,
+		`git annotate -L 1,10 --ignore-rev abc1234 README.md`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only command to be allowed: %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`sha224sum -c sums.txt`,
+		`sha384sum --check sums.txt`,
+		`b2sum -c sums.txt`,
+		`b2sum -l`,
+		`b2sum -l 256 .env`,
+		`md5 -q .env`,
+		`md5 -s hello .env`,
+		`md5 -s`,
+		`md5 -c sums.txt`,
+		`md5 --tag README.md`,
+		`free -s 5`,
+		`free -c 3`,
+		`free --seconds 5`,
+		`free extra`,
+		`git annotate --contents /etc/passwd README.md`,
+		`git annotate --ignore-revs-file=/etc/passwd README.md`,
+		`git annotate -S /etc/passwd README.md`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}

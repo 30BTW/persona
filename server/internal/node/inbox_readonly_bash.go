@@ -552,7 +552,7 @@ func (n *Node) inboxReadOnlyLocalCommand(cmd string, args []string, baseCwd stri
 		}, false, false, n.inboxReadOnlyPathAllowed)
 	case "realpath", "readlink":
 		return readonlyguard.CheckRealpathReadlink(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
-	case "sha1sum", "sha256sum", "sha512sum", "shasum", "md5sum":
+	case "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "shasum", "md5sum", "md5":
 		return readonlyguard.CheckChecksum(cmd, args, baseCwd, n.inboxReadOnlyPathAllowed)
 	case "diff":
 		return readonlyguard.CheckDiff(args, baseCwd, n.inboxReadOnlyPathAllowed, n.inboxReadOnlyContentSearchPathAllowed)
