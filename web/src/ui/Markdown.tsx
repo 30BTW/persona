@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, memo, startTransition, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { cloneElement, isValidElement, lazy, memo, startTransition, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
 import remarkGfm from "./remark-gfm-parse";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
@@ -54,9 +54,14 @@ import { renderMarkdown } from "./markdown-render";
 import { compileInWorker, markdownWorkerSupported } from "./markdown-worker";
 import { useBlockShare } from "./block-share";
 import { CodeTerminal, isShellLanguage } from "./code-terminal";
+import { LONG_REPLY_BLOCK_VIRTUALIZE_CHARS } from "./long-reply-blocks";
 
 export { trimURL, splitCode, normalizeMath, linkify, hasMath } from "./markdown-syntax";
 export { rehypeTableBreaks } from "./markdown-rehype";
+export { LONG_REPLY_BLOCK_VIRTUALIZE_CHARS, splitVirtualMarkdownBlocks } from "./long-reply-blocks";
+// The oversized-reply block virtualizer (and @tanstack/react-virtual) loads on demand, only for a finished reply past
+// LONG_REPLY_BLOCK_VIRTUALIZE_CHARS.
+const VirtualReplyMarkdown = lazy(() => import("./VirtualReplyMarkdown"));
 
 // App links to a page of Persona's survive (persona://open<path>, persona://session|task|kb…: they open that page,
 // docs/protocol/deep-links.md), and Windows drive paths (`C:\…` / `C:/…`) are preserved for local machine files;
@@ -809,19 +814,37 @@ function componentsFor(mid: string, cwd: string | undefined, readOnly = false): 
 // `outward`: words a card will send for others to read once allowed (a GitHub comment, #24195): drawn so that nothing
 // that goes out is hidden. A link shows where it really goes beside its words, a picture is never loaded (it would
 // tell its host who looked) and shows as a link instead, and raw HTML stays literal text, as everywhere here.
-export type MarkdownProps = { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; skipFade?: boolean; lineBreaks?: boolean; askImages?: boolean; readOnly?: boolean; replyItem?: string; outward?: boolean; sharePreview?: boolean };
+export type MarkdownProps = { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; skipFade?: boolean; lineBreaks?: boolean; askImages?: boolean; readOnly?: boolean; replyItem?: string; outward?: boolean; sharePreview?: boolean;
+  /** Owning conversation + segment identity for block-level virtualization of an oversized finished reply. */
+  virtualSessionKey?: string; virtualSegmentKey?: string; virtualFoldState?: string };
 const MAX_RICH_TEXT_CHARS = 250_000;
 
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const override = useContext(MarkdownOverride);
   const over = override?.source === props.text ? override : null;
   const text = useThrottledText(over?.text ?? props.text, Boolean(props.streaming));
-  if (text.length > MAX_RICH_TEXT_CHARS) {
-    return <LongMarkdown {...props} text={text} over={over} />;
-  }
-  return <RichMarkdown {...props} text={text} over={over} />;
+  return renderMarkdownBody(props, text, (text, fade = props.fade) => {
+    if (text.length > MAX_RICH_TEXT_CHARS) {
+      return <LongMarkdown {...props} text={text} over={over} />;
+    }
+    return <RichMarkdown {...props} text={text} fade={fade} over={over} />;
+  });
 });
 
+// Keep both ordinary messages and virtual blocks on the same renderer, including its oversized-fence limits.
+function renderMarkdownBody(props: MarkdownProps, text: string, render: (text: string, fade?: boolean) => ReactElement) {
+  if (props.virtualSessionKey && props.virtualSegmentKey && !props.streaming && text.length >= LONG_REPLY_BLOCK_VIRTUALIZE_CHARS) {
+    return (
+      <Suspense fallback={null}>
+        <VirtualReplyMarkdown text={text} sessionKey={props.virtualSessionKey} segmentIdentity={props.virtualSegmentKey}
+          foldState={props.virtualFoldState} render={(content, start) => (
+            <MarkdownPartStart.Provider value={start}>{render(content, false)}</MarkdownPartStart.Provider>
+          )} />
+      </Suspense>
+    );
+  }
+  return render(text);
+}
 type RenderProps = MarkdownProps & { over: React.ContextType<typeof MarkdownOverride> };
 type LongPart =
   | { start: number; card: AssistantBlock }

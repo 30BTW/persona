@@ -106,6 +106,15 @@ describe("Markdown stream completion", () => {
     expect(host.querySelector("a")?.textContent).toBe(label);
   });
 
+  it("renders repeated footnote references and a single notes section in a finished oversized chat reply", async () => {
+    const text = ["First[^note].", "Long paragraph. ".repeat(4100), "Again[^note].", "[^note]: Shared detail."].join("\n\n");
+    await act(async () => root.render(<Markdown text={text} virtualSessionKey="chat" virtualSegmentKey="reply" />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.querySelectorAll("sup a")).toHaveLength(2);
+    expect(host.querySelectorAll("[data-footnotes]")).toHaveLength(1);
+    expect(host.querySelector("[data-footnotes]")?.textContent).toContain("Shared detail.");
+  });
+
   it("keeps pictures in adjacent Markdown paragraphs in one run", async () => {
     await loadReplyImages();
     const text = [
