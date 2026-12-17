@@ -1130,7 +1130,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			s.putCacheKeepalive(ctx, device, id, cfg.Main == id && cfg.mainRouteMachine() == device, p)
 		}
 	}
-	if p, ok := params.(map[string]any); ok && (method == DeviceAssistantSend || method == DeviceAssistantWarm || sessionSend) {
+	if p, ok := params.(map[string]any); ok && (method == DeviceAssistantSend || method == DeviceAssistantWarm || sessionSend || method == assistantwire.DeviceAssistantResumeTurn) {
 		// The window the main conversation and each direction's lead are held to (main_compact_window.go), as sendModel
 		// puts it: a start, a relay, an internal message (a lead's supervision digest, #15318) and the spare warmed for
 		// the main conversation's next start carry it, or the node starts the conversation again on its launcher's
@@ -1147,9 +1147,8 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		} else {
 			delete(p, "is_leader")
 		}
-		// Interactive Claude Code (#10058) is part of what a process runs: every send and warm carries it, or the node
-		// restarts a conversation between the two kinds as messages without it come.
-		settings.PutInteractivePolicies(s.claudeInteractive(ctx), settings.SubmitConfirmOn(s.settings(ctx).TUISubmitConfirm), p)
+		// Interactive Claude Code (#10058) and follows_setting key the node's process (settings.PutSendProcessPolicies).
+		settings.PutSendProcessPolicies(id, s.claudeInteractive(ctx), settings.SubmitConfirmOn(s.settings(ctx).TUISubmitConfirm), s.supervisionPolicyOf().FollowsSetting(ctx, id), p)
 	}
 	if p, ok := params.(map[string]any); ok && models.StartScopeMethods[method] {
 		// A Persona-managed provider out of this computer's scope does not run there (models_launchers_scope.go).
