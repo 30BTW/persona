@@ -1,3 +1,246 @@
 {
-  "pages": []
+  "pages": [
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets",
+      "rationale": "Standalone phone Agent settings page; it composes only local settings sections and core/design helpers, with no conversation shell, sidebar or slot-host dependency."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/LabsSettingsPage.ets",
+      "rationale": "Standalone Labs settings page for experimental toggles; it is a leaf settings screen built from core/design primitives and does not assemble the conversation or root shell."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/SshSettingsPage.ets",
+      "rationale": "Standalone SSH settings page; a self-contained form screen that reaches only models, core and design helpers."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/KnowledgeWorkspacePage.ets",
+      "rationale": "Standalone knowledge workspace page for recordings and notes; its imports are data models, core helpers and design primitives (including the import-free KBChatInbox parser), with no conversation UI or shell host."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/TodoKanbanBoard.ets",
+      "rationale": "Standalone todo kanban board; a self-contained board surface using core/design helpers rather than the chat or root shell."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/MeetingTapesPage.ets",
+      "rationale": "Standalone meeting recordings ('tapes') page; a leaf business screen built from core/design helpers without conversation-shell assembly."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/ProjectsPage.ets",
+      "rationale": "Standalone projects page; a leaf business screen that only uses design primitives and core data helpers."
+    }
+  ],
+  "page_roots": [
+    {
+      "client": "web",
+      "root": "web/src/pages/",
+      "rationale": "Canonical directory for new independent Web business pages and secondary settings pages. Files here are pure page bodies locked to the public core/ui-contracts boundary by the ESLint module rule and cannot import shell implementations or register global entries."
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/knowledge/",
+      "rationale": "Knowledge library and document workspace screens; verified as standalone business pages with no registered slot host, protected shell/conversation name or shared symbol. KBList owns a document.body filter popover portal and is carved out as a global-overlay host.",
+      "exclude": [
+        "web/src/views/knowledge/KBList.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/overview/",
+      "rationale": "Overview dashboard sections and pages; verified as independent read-only business surfaces with no shell host, protected name or shared conversation symbol."
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/machines/",
+      "rationale": "Computer and engine management pages and sections; the registered MachineDetail slot host and the protected chat-named OrcaChatStarts switch are carved out explicitly and stay governed.",
+      "exclude": [
+        "web/src/views/machines/MachineDetail.tsx",
+        "web/src/views/machines/OrcaChatStarts.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/execution/",
+      "rationale": "Execution and run monitoring pages; verified standalone with no slot host, protected name or shared symbol."
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/workspace-board/",
+      "rationale": "Workspace board pages; verified as independent business surfaces with no shell coupling or protected name."
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/subscriptions/",
+      "rationale": "Subscription management pages; the registered SubscriptionsPage slot host and the SourcesGraph bottom-sheet portal to document.body are global/overlay surfaces and are carved out, while the remaining graph pages stay independent.",
+      "exclude": [
+        "web/src/views/subscriptions/SubscriptionsPage.tsx",
+        "web/src/views/subscriptions/SourcesGraph.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/artifacts/",
+      "rationale": "Artifact list and published-pages business views; the two registered artifact slot hosts (ArtifactDraftCard and PublishedPages) are carved out and remain governed.",
+      "exclude": [
+        "web/src/views/artifacts/ArtifactDraftCard.tsx",
+        "web/src/views/artifacts/PublishedPages.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/mail/",
+      "rationale": "Mail business module pages; the module descriptor and page bodies are isolated behind the module boundary and contain no shell host or protected conversation name."
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/office/",
+      "rationale": "Office document preview and editing business pages; isolated module pages with no shell host or protected name."
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/personal-todos/",
+      "rationale": "Personal todos business pages; isolated module surfaces with no shell host, protected name or shared symbol."
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/task-workspace/",
+      "rationale": "Task workspace business pages; the module keeps its own descriptor and pages behind the module boundary, with no shell host or protected name. The module descriptor is a registered slot host and stays governed.",
+      "exclude": [
+        "web/src/modules/task-workspace/module.ts"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/weekly-review/",
+      "rationale": "Weekly review business pages; isolated module surfaces with no shell host or protected conversation name."
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/recording/",
+      "rationale": "Recording and meeting-library business pages; the meeting conversation thread (RecordingConversation) is a conversation surface and the module descriptor is a registered slot host, so both are carved out and remain governed.",
+      "exclude": [
+        "web/src/modules/recording/RecordingConversation.tsx",
+        "web/src/modules/recording/module.ts"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/health/",
+      "rationale": "Health dashboard and section pages; Health and HealthWorkspace are registered slot hosts that embed the conversation ChatView surface through useChatSurface and carry the protected ChatView symbol, so they are carved out permanently while the remaining Health pages and sections are independent.",
+      "exclude": [
+        "web/src/modules/health/Health.tsx",
+        "web/src/modules/health/HealthWorkspace.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/settings-v2/",
+      "rationale": "Secondary settings category pages and their helpers; the v2 shell and route entry, the layout workbench (sidebar/chat/messages preview scenes), protected message/sidebar-named cards, the fullscreen workbench portal and the shell/chat preview canvas are carved out and stay governed. The General category page is a clean secondary settings body after the 6C-1 contract cleanup.",
+      "exclude": [
+        "web/src/views/settings-v2/SettingsV2Shell.tsx",
+        "web/src/views/settings-v2/SettingsV2Entry.tsx",
+        "web/src/views/settings-v2/NotificationsMessagesCard.tsx",
+        "web/src/views/settings-v2/InterfaceLayoutPage.tsx",
+        "web/src/views/settings-v2/InterfaceLayoutPreview.tsx",
+        "web/src/views/settings-v2/layout-workbench/"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/settings/",
+      "rationale": "Secondary settings pages for individual categories and integrations; protected chat/message/sidebar/shell-named surfaces, the imperative createRoot dialog/overlay hosts and the shell-named integration detail are carved out and remain governed. The Start page setting is a clean secondary body after the 6C-1 contract cleanup.",
+      "exclude": [
+        "web/src/views/settings/MessagesSettings.tsx",
+        "web/src/views/settings/OutboundMessages.tsx",
+        "web/src/views/settings/SentChatRules.tsx",
+        "web/src/views/settings/SidebarNavVisibility.tsx",
+        "web/src/views/settings/SidebarPages.tsx",
+        "web/src/views/settings/WebShellPicker.tsx",
+        "web/src/views/settings/SavedPromptDialog.tsx",
+        "web/src/views/settings/WhatsNewOverlay.tsx",
+        "web/src/views/settings/integrations/DetailShell.tsx"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/feature/files/",
+      "rationale": "Files feature screens and viewers, isolated as a Gradle feature module; the FilesNavigation scaffold is protected by its navigation name and is carved out.",
+      "exclude": [
+        "android/feature/files/src/main/kotlin/persona/feature/files/FilesNavigation.kt"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/feature/machines/",
+      "rationale": "Machines and computer management screens in an isolated Gradle feature module; the SidebarUsage shell-coupled row is protected by its sidebar name and is carved out.",
+      "exclude": [
+        "android/feature/machines/src/main/kotlin/persona/feature/machines/SidebarUsage.kt"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/feature/settings/",
+      "rationale": "Secondary settings screens and rows in the isolated settings Gradle feature module; the first-level SettingsScreen scaffold, settings home/entries/navigation and chat/message/sidebar-named surfaces are carved out and stay governed.",
+      "exclude": [
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsScreen.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsEntries.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsHomeGroups.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsHomePage.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsNavigation.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/ConversationPlacementSettings.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionConversationPage.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/KnowledgeChatSources.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/MessagesConnector.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/OrcaChatStarts.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarConversationTreeOption.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarDirectionsOption.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarPagesSettingsPage.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarVisibility.kt"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/feature/terminal/",
+      "rationale": "Terminal feature screens in an isolated Gradle module; verified with no protected name, slot host or shared symbol."
+    },
+    {
+      "client": "android",
+      "root": "android/module/knowledge-ui/",
+      "rationale": "Knowledge UI module screens and components; verified as an isolated Gradle module with no protected name, slot host or shared symbol."
+    },
+    {
+      "client": "android",
+      "root": "android/module/task-workspace/",
+      "rationale": "Task workspace module screens; verified as an isolated Gradle module with no protected name, slot host or shared symbol."
+    },
+    {
+      "client": "android",
+      "root": "android/module/weekly-review/",
+      "rationale": "Weekly review module screens; verified as an isolated Gradle module with no protected name, slot host or shared symbol."
+    },
+    {
+      "client": "apple",
+      "root": "apple/Modules/Health/",
+      "rationale": "Health feature module views and sections; HealthView reaches the chat shell's readableWidth layout symbol and is carved out until that coupling is removed, while the remaining Health pages and sections are independent.",
+      "exclude": [
+        "apple/Modules/Health/HealthView.swift"
+      ]
+    },
+    {
+      "client": "apple",
+      "root": "apple/Modules/ScreenShare/",
+      "rationale": "Screen share module views; verified independent with no protected name, slot host or shared symbol."
+    },
+    {
+      "client": "apple",
+      "root": "apple/Modules/WeeklyReview/",
+      "rationale": "Weekly review module views; verified independent with no protected name, slot host or shared symbol."
+    }
+  ]
 }

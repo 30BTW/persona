@@ -68,8 +68,13 @@ class RepositoryCase(unittest.TestCase):
         self.write(WEB, tsx(2))
         self.write(placement.BASELINE_REL, "{}")
         self.write(slots.PATH, (ROOT / slots.PATH).read_text(encoding="utf-8"))
-        for path in (discovery.CLASSIFICATION, web.LOCK, pages.PATH):
+        for path in (discovery.CLASSIFICATION, web.LOCK):
             self.write(path, (ROOT / path).read_text(encoding="utf-8"))
+        # The page policy is audited production data that grows real records and roots whose source
+        # files do not exist in this synthetic repository. Fixtures own their policy through
+        # register()/register_roots(), so seed the neutral empty contract rather than copying the
+        # production manifest and contaminating "new root in this change" scenarios.
+        self.write(pages.PATH, json.dumps({"pages": []}))
         self.baselines(sleeps={GO: 1}, fonts={WEB: 2})
         self.commit("main")
         self.git("checkout", "-q", "-b", "change")
