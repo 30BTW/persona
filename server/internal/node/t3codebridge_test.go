@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/t3codevisit/t3codevisittest"
+	"github.com/nwverse/persona/server/internal/agentexec/t3code/visit/t3codevisittest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -967,9 +967,11 @@ func useFakeT3Code(t *testing.T, f *fakeT3Code) {
 	t3codeRun = f.cli
 	t3codeAlive = func(int) bool { return true }
 	t3codeBridgePoll, t3codeBridgeRestart = 30*time.Millisecond, 30*time.Millisecond
+	syncT3Knobs()
 	t.Cleanup(func() {
 		t3codeBin, t3codeRun, t3codeAlive = oldBin, oldRun, oldAlive
 		t3codeBridgePoll, t3codeBridgeRestart = oldPoll, oldRestart
+		syncT3Knobs()
 	})
 }
 
@@ -1444,17 +1446,17 @@ func TestT3CodeStartsWithPictures(t *testing.T) {
 	f := newFakeT3Code(t)
 	useFakeT3Code(t, f)
 	m := newT3CodeMCP(f.srv.URL+"/mcp", f.token)
-	if err := m.initialize(context.Background()); err != nil {
+	if err := m.InitializeForTest(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	b := newT3CodeBridge(m, nil, t.Logf)
-	b.namesAtLaunch = m.toolTakes(context.Background(), "t3_thread_launch", "generateTitle") // as run
-	b.projects = map[string]t3codeProject{"proj-1": {ID: "proj-1", Title: "Demo App", WorkspaceRoot: "/code/demo"},
-		"proj-2": {ID: "proj-2", Title: "Demo App Docs", WorkspaceRoot: "/code/demo/docs"}}
+	b.SetNamesAtLaunchForTest(m.ToolTakesForTest(context.Background(), "t3_thread_launch", "generateTitle")) // as run
+	b.SetProjectsForTest(map[string]t3codeProject{"proj-1": {ID: "proj-1", Title: "Demo App", WorkspaceRoot: "/code/demo"},
+		"proj-2": {ID: "proj-2", Title: "Demo App Docs", WorkspaceRoot: "/code/demo/docs"}})
 	png := "\x89PNG\r\n\x1a\nred"
 	params, _ := json.Marshal(map[string]any{"cwd": "/code/demo/docs/guide", "prompt": "Read the chart\nthen fix the guide",
 		"images": []map[string]any{{"mime": "image/png", "data": base64.StdEncoding.EncodeToString([]byte(png))}}})
-	res, err := b.request(context.Background(), "session.start", params)
+	res, err := b.RequestForTest(context.Background(), "session.start", params)
 	if err != nil {
 		t.Fatalf("a start with a picture: %v", err)
 	}
@@ -1490,7 +1492,7 @@ func TestT3CodeRefusesPicturesItCannotTake(t *testing.T) {
 		for _, method := range []string{"session.send", "session.start"} {
 			params, _ := json.Marshal(map[string]any{"session_id": "t3code-thr-1", "text": "read this", "prompt": "read this",
 				"cwd": "/code/demo", "images": images})
-			_, err := b.request(context.Background(), method, params)
+			_, err := b.RequestForTest(context.Background(), method, params)
 			var rpcErr *rpc.Error
 			if !errors.As(err, &rpcErr) || rpcErr.Code != "image_input_unsupported" {
 				t.Errorf("%s, %s: %v, want image_input_unsupported", name, method, err)
@@ -1729,25 +1731,25 @@ func TestT3CodeFullAccessThreadAnsweredAndStoppedFromThePhone(t *testing.T) {
 	// The bridge's own session: T3 Code lists and reads the question for it, but refuses its answer and its stop.
 	own := newT3CodeMCP(f.srv.URL+"/mcp", f.token)
 	ctx := context.Background()
-	if err := own.initialize(ctx); err != nil {
+	if err := own.InitializeForTest(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var listedReqs struct {
 		RequestIDs []string `json:"requestIds"`
 	}
-	if err := own.call(ctx, "t3_pending_request", map[string]any{"action": "list", "threadId": "thr-1"}, &listedReqs); err != nil ||
+	if err := own.CallForTest(ctx, "t3_pending_request", map[string]any{"action": "list", "threadId": "thr-1"}, &listedReqs); err != nil ||
 		!slices.Equal(listedReqs.RequestIDs, []string{"req-full"}) {
 		t.Fatalf("listing with the bridge's session: %v %q", err, listedReqs.RequestIDs)
 	}
-	err := own.call(ctx, "t3_pending_request", map[string]any{"action": "respond", "threadId": "thr-1", "requestId": "req-full",
+	err := own.CallForTest(ctx, "t3_pending_request", map[string]any{"action": "respond", "threadId": "thr-1", "requestId": "req-full",
 		"answers": map[string]any{"q1": "new"}}, nil)
 	if !t3codeEscalationDeniedForTest(err) {
 		t.Fatalf("answering with the bridge's session: %v, want runtime_mode_escalation_denied", err)
 	}
-	if err := own.call(ctx, "t3_thread_interrupt", map[string]any{"threadId": "thr-1", "stop": true}, nil); !t3codeEscalationDeniedForTest(err) {
+	if err := own.CallForTest(ctx, "t3_thread_interrupt", map[string]any{"threadId": "thr-1", "stop": true}, nil); !t3codeEscalationDeniedForTest(err) {
 		t.Fatalf("stopping with the bridge's session: %v, want runtime_mode_escalation_denied", err)
 	}
-	own.close()
+	own.CloseForTest()
 
 	n, hub := startT3CodeQuestions(t, f, func(ix proto.Interaction) proto.Resolution {
 		return proto.Resolution{Answers: map[string]string{"Which folder should it scan?": "Default", "Which kinds?": "Audio"}}

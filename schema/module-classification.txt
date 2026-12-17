@@ -3,14 +3,12 @@
 #
 # Checked by scripts/test/test_module_classification.py, which fails when a unit below matches no line (a new package,
 # directory or Gradle project nobody classified) and when a line matches nothing (stale: the unit moved or was removed).
-#
 # Units, one per kind:
 #   go      every Go package directory (a directory with a tracked .go file, testdata left out) under server/ and sdk/go/
 #   apple   every directory apple/<name>, apple/Persona/<name> and apple/Packages/<name>
 #   gradle  every project android/settings.gradle.kts includes
 #   web     every directory under web/src
 #   harmony every directory under harmony/entry/src/main/ets
-#
 # Lines:
 #   module <id>                    declares a module id (#13430 section 2, plus the modules already built)
 #   <kind> <unit> <core|id>        classifies one unit; the most specific line wins
@@ -20,7 +18,6 @@
 #   gradle :module:* *             the same for Gradle projects
 # A line may also name an existing directory deeper than the units (apple/Persona/Views/Mail): it records a module's
 # future home inside a core directory and is stale once that directory is gone.
-#
 # Moving a directory into a module root: delete its line here; the module-root line classifies the new place.
 # Adding a unit: add one line, sorted with its neighbours. A unit that is obviously a module's future home gets the module id even while it still
 # lives in a core path; that is what this file is for.
@@ -54,7 +51,6 @@ module second-opinion
 module web-publishing
 module openai-speech
 module deepseek-speech
-
 # Module roots, standard extensions and portable driver clients.
 go server/extensions/briefing briefing
 go server/extensions/cache-monitor cache-monitor
@@ -76,7 +72,6 @@ go server/internal/modules/all core
 go server/internal/modules/all/node core
 web web/src/modules/*/... *
 gradle :module:* *
-
 # --- Go (server/, sdk/go/) ----------------------------------------------------------------------------------------
 go sdk/go core
 go sdk/go/ext core
@@ -105,6 +100,7 @@ go server/cmd/weekly-review weekly-review
 go server/internal/acceptloop core
 go server/internal/actionbatch core
 go server/internal/agentexec core
+go server/internal/agentexec/agentutil core
 go server/internal/agentexec/agy core
 go server/internal/agentexec/agy/filelinks core
 go server/internal/agentexec/agy/panebind core
@@ -112,6 +108,7 @@ go server/internal/agentexec/agy/profile core
 go server/internal/agentexec/agy/promptnotice core
 go server/internal/agentexec/agy/quota core
 go server/internal/agentexec/agy/usagedir core
+go server/internal/agentexec/cindy core
 go server/internal/agentexec/claude core
 go server/internal/agentexec/claude/desktop core
 go server/internal/agentexec/claude/peer core
@@ -121,6 +118,12 @@ go server/internal/agentexec/codex/codexrewrite core
 go server/internal/agentexec/codex/codexspare core
 go server/internal/agentexec/light core
 go server/internal/agentexec/termhost core
+go server/internal/agentexec/cursor core
+go server/internal/agentexec/t3code core
+go server/internal/agentexec/t3code/status core
+go server/internal/agentexec/t3code/visit core
+go server/internal/agentexec/t3code/visit/t3codevisittest core
+go server/internal/agentjson core
 go server/internal/agentprompt core
 go server/internal/agentref core
 go server/internal/agentref/agentrefadapt core
@@ -832,9 +835,6 @@ go server/internal/node/sessionsearch core
 go server/internal/node/steerrest core
 go server/internal/node/subagentlife core
 go server/internal/node/subagentlife/integration core
-go server/internal/node/t3codestatus core
-go server/internal/node/t3codevisit core
-go server/internal/node/t3codevisit/t3codevisittest core
 go server/internal/node/tailcatnode core
 go server/internal/node/toolpath core
 go server/internal/node/transcriptindex core
@@ -972,13 +972,11 @@ go server/plugins core
 go server/scripts/assistant_extract core
 go server/scripts/fleetsoak core
 go server/scripts/pushrec core
-
 # Module code still in core paths.
 go server/scripts/transcribelive voice
 go server/internal/lark lark
 go server/internal/screen core
 go server/internal/protectedapps computer-use
-
 # --- Apple ------------------------------------------------------------------------------------------------------
 apple apple/AboutVersionAccessibilityHost core
 apple apple/AboutVersionAccessibilityUITests core
@@ -1007,7 +1005,6 @@ apple apple/Shared core
 apple apple/simslim core
 apple apple/verify core
 apple apple/Vision core
-
 apple apple/Persona/App core
 apple apple/Persona/Calls voice
 apple apple/Persona/Code code-viewer
@@ -1026,7 +1023,6 @@ apple apple/Persona/Voice voice
 apple apple/Persona/Views/Feishu lark
 apple apple/Persona/Views/Knowledge knowledge-ui
 apple apple/Persona/Views/Mail mail
-
 apple apple/Packages/BeautifulUI appearance-styles
 apple apple/Packages/PersonaAgentSwitch core
 apple apple/Packages/PersonaCore core
@@ -1042,7 +1038,6 @@ apple apple/Packages/PersonaTerminalVT core
 apple apple/Packages/PersonaWire core
 apple apple/Packages/TasksKernel core
 apple apple/Packages/TasksKernel/Sources/PersonalTodos personal-todos
-
 # --- Android (android/settings.gradle.kts) ----------------------------------------------------------------------
 gradle :app core
 gradle :core:chatlist core
@@ -1073,7 +1068,6 @@ gradle :platform:notify core
 gradle :platform:phonetools core
 gradle :platform:shortcuts core
 gradle :spacepro core
-
 # --- HarmonyOS (harmony/entry/src/main/ets) ---------------------------------------------------------------------
 harmony harmony/entry/src/main/ets/components core
 harmony harmony/entry/src/main/ets/core core
@@ -1095,7 +1089,6 @@ harmony harmony/entry/src/main/ets/workscheduler core
 harmony harmony/entry/src/main/ets/xiaoyi core
 harmony harmony/entry/src/main/ets/xiaoyi/agent core
 harmony harmony/entry/src/main/ets/xiaoyi/intents core
-
 # --- Web (web/src) ----------------------------------------------------------------------------------------------
 web web/src/admin core
 web web/src/admin/pages core
@@ -1158,6 +1151,7 @@ web web/src/views/session core
 web web/src/views/session/files core
 web web/src/views/session/terminal core
 web web/src/views/settings core
+web web/src/views/shell core
 web web/src/views/settings-v2 core
 web web/src/views/settings-v2/layout-workbench core
 web web/src/views/settings-v2/layout-workbench/preview core
@@ -1166,7 +1160,6 @@ web web/src/views/settings-v2/layout-workbench/styles core
 web web/src/views/settings/configuration core
 web web/src/views/settings/integrations core
 web web/src/views/settings/integrations/compat core
-web web/src/views/shell core
 web web/src/views/spaces core
 web web/src/views/spaces/entries core
 web web/src/views/subscriptions core
