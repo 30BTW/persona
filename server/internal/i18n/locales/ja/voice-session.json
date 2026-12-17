@@ -7,5 +7,13 @@
   "call_unverified": "この通話を確認できませんでした。",
   "call_inactive": "この通話はすでに有効ではありません。",
   "call_expired": "この通話の応答期限が切れました。",
-  "call_wrong_conversation": "この通話は別の会話のものです。"
+  "call_wrong_conversation": "この通話は別の会話のものです。",
+  "tool_search_knowledge": "ナレッジを検索",
+  "tool_kb_get": "ナレッジを確認",
+  "tool_todo_list": "タスクを確認",
+  "tool_schedule_list": "リマインダーを確認",
+  "tool_list_agents": "Agent を確認",
+  "tool_send_to_agent": "Agent に送信",
+  "tool_ask_persona": "Persona に依頼",
+  "tool_delegate_task": "会話に依頼"
 }

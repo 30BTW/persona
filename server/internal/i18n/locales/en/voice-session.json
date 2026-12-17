@@ -7,5 +7,13 @@
   "call_unverified": "This call could not be verified.",
   "call_inactive": "This call is no longer active.",
   "call_expired": "This call has expired.",
-  "call_wrong_conversation": "This call belongs to another conversation."
+  "call_wrong_conversation": "This call belongs to another conversation.",
+  "tool_search_knowledge": "Searching knowledge",
+  "tool_kb_get": "Reading knowledge",
+  "tool_todo_list": "Checking tasks",
+  "tool_schedule_list": "Checking reminders",
+  "tool_list_agents": "Checking Agents",
+  "tool_send_to_agent": "Sending to Agent",
+  "tool_ask_persona": "Handing to Persona",
+  "tool_delegate_task": "Handing to conversation"
 }
