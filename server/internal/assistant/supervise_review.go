@@ -271,6 +271,9 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 			park = Parked{Reason: clip(oneLine(a.Reason), 200), WaitingOn: parkCoveredBy}
 		} else {
 			a.Evidence = prepareInternalDateEvidence(a.Reason, a.WaitingOn, a.Evidence)
+			if r := parkMisrouteRefusal(a); r != "" {
+				return taskReviewCall{}, errors.New(r)
+			}
 			p, err := readParkInput(a.Reason, a.Until, a.WaitingOn, a.Evidence, now, true)
 			if err != nil {
 				return taskReviewCall{}, err
