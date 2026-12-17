@@ -34,6 +34,8 @@ func StreamFilter(w []string) bool {
 		return stdinSed(a)
 	case "awk":
 		return stdinAwk(a)
+	case "column":
+		return stdinColumn(a)
 	}
 	return false
 }
@@ -61,6 +63,57 @@ func stdinCat(args []string) bool {
 		default:
 			return false
 		}
+	}
+	return true
+}
+
+func stdinColumn(args []string) bool {
+	// Omit -n fail-closed: BSD column -n is boolean while util-linux column -n takes a table name.
+	const (
+		shortBool = "txeLJd"
+		shortVal  = "socNORTWH"
+	)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "--") {
+			key, _, inline := strings.Cut(a, "=")
+			switch key {
+			case "--table", "--fillrows", "--json", "--table-noheadings", "--table-empty-lines", "--table-header-repeat":
+				if inline {
+					return false
+				}
+			case "--separator", "--output-separator", "--output-width", "--table-columns",
+				"--table-order", "--table-right", "--table-truncate", "--table-hide", "--table-wrap":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+				}
+			default:
+				return false
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			for j := 1; j < len(a); j++ {
+				ch := a[j]
+				if strings.IndexByte(shortVal, ch) >= 0 {
+					if j+1 == len(a) {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+					}
+					j = len(a)
+				} else if strings.IndexByte(shortBool, ch) < 0 {
+					return false
+				}
+			}
+			continue
+		}
+		// Any positional argument is a file operand: rejected for stdin-only StreamFilter.
+		return false
 	}
 	return true
 }

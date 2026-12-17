@@ -75,7 +75,7 @@ func programReads(name string, args []string) bool {
 			!anyLongOption(args, fileShortBool, fileShortVal, fileLongBool, "--compile")
 	case "tree":
 		// -o FILE writes; -R writes an index file into every directory.
-		const treeShortBool = "adlfspugDhxNCncrQvq"
+		const treeShortBool = "adlfspugDhxNCncrQvqFJtUiAS"
 		const treeShortVal = "LPI"
 		return shortOptionsAvoid(args, 'l', treeShortVal, treeShortBool, treeLongBool) && shortOptionsAvoid(args, 'o', treeShortVal, treeShortBool, treeLongBool) &&
 			shortOptionsAvoid(args, 'R', treeShortVal, treeShortBool, treeLongBool) &&

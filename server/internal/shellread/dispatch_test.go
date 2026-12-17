@@ -1340,6 +1340,67 @@ func TestGitHubAndTreeReadOnlyFalsePositives(t *testing.T) {
 			t.Errorf("TreeReads(%q) = true, want false", w)
 		}
 	}
+
+	t.Run("tree formatting and sorting short flags", func(t *testing.T) {
+		for _, w := range [][]string{
+			{"tree", "-F", "src"},
+			{"tree", "-aF", "-L", "2", "src"},
+			{"tree", "-J", "-L", "2", "src"},
+			{"tree", "-t", "src"},
+			{"tree", "-U", "src"},
+			{"tree", "-i", "src"},
+			{"tree", "-A", "src"},
+			{"tree", "-S", "src"},
+			{"tree", "-aFJtUiAS", "src"},
+			{"tree", "-FL", "2", "src"},
+		} {
+			if !TreeReads(w) {
+				t.Errorf("TreeReads(%q) = false, want true", w)
+			}
+			if !programReads(w[0], w[1:]) {
+				t.Errorf("programReads(%q) = false, want true", w)
+			}
+		}
+		for _, w := range [][]string{
+			{"tree", "-Fo", "out.txt", "src"},
+			{"tree", "-Fl", "src"},
+			{"tree", "-FR", "src"},
+		} {
+			if TreeReads(w) {
+				t.Errorf("TreeReads(%q) = true, want false", w)
+			}
+			if programReads(w[0], w[1:]) {
+				t.Errorf("programReads(%q) = true, want false", w)
+			}
+		}
+	})
+
+	t.Run("column stdin stream filter", func(t *testing.T) {
+		for _, w := range [][]string{
+			{"column", "-t"},
+			{"column", "-tx"},
+			{"column", "-t", "-s", ","},
+			{"column", "-ts,"},
+			{"column", "--table", "--separator=:", "--output-separator", " | "},
+			{"column", "--table", "--json", "--table-columns", "A,B"},
+		} {
+			if !StreamFilter(w) {
+				t.Errorf("StreamFilter(%q) = false, want true", w)
+			}
+		}
+		for _, w := range [][]string{
+			{"column", "-t", "data.tsv"},
+			{"column", "-n"},
+			{"column", "-t", "-s"},
+			{"column", "--table=1"},
+			{"column", "--unknown"},
+			{"column", "--", "data.tsv"},
+		} {
+			if StreamFilter(w) {
+				t.Errorf("StreamFilter(%q) = true, want false", w)
+			}
+		}
+	})
 }
 
 func TestCLIQueryJqPsDockerKubeFalsePositives(t *testing.T) {

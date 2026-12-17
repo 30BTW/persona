@@ -1401,7 +1401,7 @@ func LsofQuery(w []string) bool {
 	return true
 }
 
-const treeShortBoolFlags = "adfspugDhxNCncrQvq"
+const treeShortBoolFlags = "adfspugDhxNCncrQvqFJtUiAS"
 
 var treeFlag = lazyre.New("^-[" + treeShortBoolFlags + "]+$")
 

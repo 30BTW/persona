@@ -1644,3 +1644,47 @@ func TestReadonlyCmdJqPsDockerKubeFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyCmdTreeFlagsAndColumnFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`tree -F src`,
+		`tree -aF -L 2 src`,
+		`tree -J -L 2 src`,
+		`tree -t src`,
+		`tree -U -i src`,
+		`tree -A -S src`,
+		`tree -FL 2 src`,
+		`column -t data.tsv`,
+		`column -t -s ',' data.csv`,
+		`column -tx -c 100 data.tsv`,
+		`column --table --separator=: data.txt`,
+		`cat data.tsv | column -t`,
+		`ps -e -o pid,comm | column -t`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`tree -F ../.env`,
+		`tree -Fo out.txt src`,
+		`tree -Fl src`,
+		`column -t .env`,
+		`column -t ../.env`,
+		`column -n data.tsv`,
+		`column -t -s`,
+		`column --table=1 data.tsv`,
+		`cat data.tsv | column -t .env`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
