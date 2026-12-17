@@ -198,9 +198,9 @@ func stdinHeadTail(args []string, allowPlus, allowReverse bool) bool {
 }
 
 func stdinGrep(args []string, isRG bool) bool {
-	shortBool := "iqvncFEwohxsLlHaPbGU"
+	shortBool := "iqvncFEwohxsLlHaPbGUIzT"
 	if isRG {
-		shortBool = "iqvncFwHoxsSNIPaUlb"
+		shortBool = "iqvncFwHoxsSNIPaUlbp0"
 	}
 	readVal := func(i int, val string, inline bool) (int, string, bool) {
 		if inline {
@@ -222,14 +222,15 @@ func stdinGrep(args []string, isRG bool) bool {
 			flag, val, inline := strings.Cut(a, "=")
 			switch flag {
 			case "--ignore-case", "--invert-match", "--line-number", "--count",
-				"--files-with-matches", "--quiet", "--fixed-strings", "--word-regexp",
-				"--line-regexp", "--only-matching", "--no-filename", "--with-filename",
-				"--text", "--line-buffered", "--byte-offset":
+				"--files-with-matches", "--files-without-match", "--quiet", "--no-messages",
+				"--fixed-strings", "--word-regexp", "--line-regexp", "--only-matching",
+				"--no-filename", "--with-filename", "--text", "--binary",
+				"--line-buffered", "--byte-offset", "--null", "--null-data":
 				if inline {
 					return false
 				}
 			case "--silent", "--extended-regexp", "--perl-regexp", "--basic-regexp",
-				"--no-group-separator", "--no-ignore-case", "--binary":
+				"--no-group-separator", "--no-ignore-case", "--initial-tab":
 				if isRG || inline {
 					return false
 				}
@@ -241,13 +242,40 @@ func stdinGrep(args []string, isRG bool) bool {
 				if i, _, ok = readVal(i, val, inline); !ok {
 					return false
 				}
+			case "--binary-files":
+				if isRG {
+					return false
+				}
+				var ok bool
+				if i, val, ok = readVal(i, val, inline); !ok || (val != "binary" && val != "without-match" && val != "text") {
+					return false
+				}
 			case "--case-sensitive", "--smart-case", "--no-line-number", "--count-matches",
-				"--no-heading", "--trim", "--column", "--json", "--pcre2", "--multiline",
-				"--block-buffered", "--no-context-separator", "--passthru", "--passthrough",
-				"--crlf", "--no-crlf", "--no-unicode", "--no-column", "--stop-on-nonmatch",
-				"--no-follow":
+				"--heading", "--no-heading", "--trim", "--column", "--json", "--pcre2",
+				"--multiline", "--multiline-dotall", "--block-buffered", "--no-context-separator",
+				"--passthru", "--passthrough", "--crlf", "--no-crlf", "--no-unicode",
+				"--no-column", "--stop-on-nonmatch", "--no-follow", "--stats", "--no-stats",
+				"--vimgrep", "--include-zero", "--pretty", "--max-columns-preview", "--no-config":
 				if !isRG || inline {
 					return false
+				}
+			case "--max-columns":
+				if !isRG {
+					return false
+				}
+				var ok bool
+				if i, val, ok = readVal(i, val, inline); !ok || !digits(val) {
+					return false
+				}
+			case "--replace", "--context-separator", "--field-context-separator", "--field-match-separator":
+				if !isRG {
+					return false
+				}
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
 				}
 			case "--color", "--colour":
 				if isRG {
@@ -281,6 +309,9 @@ func stdinGrep(args []string, isRG bool) bool {
 			continue
 		}
 		if !afterEnd && strings.HasPrefix(a, "-") && len(a) > 1 {
+			if !isRG && digits(a[1:]) {
+				continue
+			}
 			for j := 1; j < len(a); j++ {
 				ch := a[j]
 				switch ch {
@@ -292,6 +323,27 @@ func stdinGrep(args []string, isRG bool) bool {
 					}
 					if ch == 'e' {
 						patternSeen = true
+					}
+					j = len(a)
+				case 'M':
+					if !isRG {
+						return false
+					}
+					val := a[j+1:]
+					var ok bool
+					if i, val, ok = readVal(i, val, val != ""); !ok || !digits(val) {
+						return false
+					}
+					j = len(a)
+				case 'r':
+					if !isRG {
+						return false
+					}
+					if j+1 == len(a) {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
 					}
 					j = len(a)
 				default:

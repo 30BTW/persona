@@ -1598,3 +1598,66 @@ func TestDateBSDReadOnlyFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamFilterGrepAndRGPipelineFlags(t *testing.T) {
+	allowed := [][]string{
+		{"grep", "-I", "foo"},
+		{"grep", "-iI", "foo"},
+		{"grep", "-z", "foo"},
+		{"grep", "-T", "foo"},
+		{"grep", "-5", "foo"},
+		{"grep", "--null-data", "foo"},
+		{"grep", "--binary-files=without-match", "foo"},
+		{"grep", "--binary-files", "text", "foo"},
+		{"grep", "--files-without-match", "foo"},
+		{"grep", "--no-messages", "foo"},
+		{"grep", "--initial-tab", "foo"},
+		{"grep", "--null", "foo"},
+		{"rg", "-p", "foo"},
+		{"rg", "-0", "foo"},
+		{"rg", "-o", "#([0-9]+)", "-r", "$1"},
+		{"rg", "-o", "foo", "-r", ""},
+		{"rg", "-or$1", "foo"},
+		{"rg", "--replace", "$1", "foo"},
+		{"rg", "--replace=", "foo"},
+		{"rg", "-M", "200", "foo"},
+		{"rg", "-M200", "foo"},
+		{"rg", "--max-columns", "200", "--max-columns-preview", "foo"},
+		{"rg", "--max-columns=120", "foo"},
+		{"rg", "--heading", "--stats", "--multiline-dotall", "foo"},
+		{"rg", "--no-stats", "--vimgrep", "--include-zero", "--pretty", "foo"},
+		{"rg", "--null-data", "--binary", "--files-without-match", "--no-messages", "--null", "--no-config", "foo"},
+		{"rg", "--context-separator", "---", "--field-context-separator", ":", "--field-match-separator", "=", "foo"},
+	}
+	for _, w := range allowed {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+	}
+
+	refused := [][]string{
+		{"grep", "-r", "foo"},
+		{"grep", "-M", "200", "foo"},
+		{"grep", "-Z", "foo"},
+		{"grep", "--binary-files=invalid", "foo"},
+		{"grep", "--binary-files"},
+		{"grep", "--replace", "$1", "foo"},
+		{"grep", "--max-columns", "200", "foo"},
+		{"grep", "-I", "foo", "secret.txt"},
+		{"rg", "-z", "foo"},
+		{"rg", "-5", "foo"},
+		{"rg", "-L", "foo"},
+		{"rg", "-r"},
+		{"rg", "--replace"},
+		{"rg", "-M", "abc", "foo"},
+		{"rg", "--max-columns", "abc", "foo"},
+		{"rg", "--binary-files=text", "foo"},
+		{"rg", "--pre", "cat", "foo"},
+		{"rg", "-r", "$1", "foo", "secret.txt"},
+	}
+	for _, w := range refused {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+}

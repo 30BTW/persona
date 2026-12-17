@@ -1804,3 +1804,29 @@ func TestReadonlyGitBlameLsFilesDuLsFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyPipedGrepRGFlags(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git diff | grep -I foo`,
+		`git log --oneline | grep -5 fix`,
+		`git ls-files --cached -z | grep -z foo`,
+		`git log --oneline | rg -o '#([0-9]+)' -r '$1'`,
+		`cat app.log | rg -M 200 --max-columns-preview error`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only pipeline to be allowed: %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`git diff | grep -r foo`,
+		`git diff | rg -z foo`,
+		`git diff | rg -r '$1' foo .env`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe pipeline to be blocked: %q", cmd)
+		}
+	}
+}
