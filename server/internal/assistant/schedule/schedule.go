@@ -2808,7 +2808,13 @@ func (c *Component) UpdateRunResult(r ScheduleRun, status, errText string, suppr
 // UpdateRunResultMissing can append an unknown outcome when bounded history no longer holds the original run.
 // Ordinary updateRun callers retain the old missing-run behavior.
 func (c *Component) UpdateRunResultMissing(r ScheduleRun, status, errText string, allowMissing bool, suppressPush ...bool) (bool, error) {
-	sc, err := c.LockedSchedule(context.Background())
+	return c.updateRunResult(context.Background(), r, status, errText, allowMissing, nil, suppressPush...)
+}
+
+// A history read can race another observation, a provider retry or a handover.
+// Validate the exact unconfirmed attempt while holding the schedule lock.
+func (c *Component) updateRunResult(ctx context.Context, r ScheduleRun, status, errText string, allowMissing bool, expected *ScheduleRun, suppressPush ...bool) (bool, error) {
+	sc, err := c.LockedSchedule(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -2824,6 +2830,12 @@ func (c *Component) UpdateRunResultMissing(r ScheduleRun, status, errText string
 		i = len(sc.Runs) - 1
 	}
 	previous := sc.Runs[i]
+	if expected != nil && (ctx.Err() != nil || sc.writerEpoch != writerEpoch(c.store()) || previous.Phase != assistantwire.ScheduleUnconfirmed ||
+		previous.DeliveryUnknown || previous.Retried || previous.RefID != expected.RefID || !previous.At.Equal(expected.At) ||
+		previous.MachineID != expected.MachineID || previous.SessionID != expected.SessionID) {
+		sc.Mu.Unlock()
+		return false, nil
+	}
 	if !sc.Runs[i].settle(r, status, errText) {
 		sc.Mu.Unlock()
 		return false, nil

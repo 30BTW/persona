@@ -195,6 +195,7 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 		return
 	}
 	id := runInput(items)
+	defer c.reconcileReceiptHistory(ctx, candidates, id, false)
 	for _, r := range candidates {
 		if r.ID != id {
 			continue

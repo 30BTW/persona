@@ -106,15 +106,14 @@ func (s *Service) nodeOfflineSince(machine string) (time.Time, bool) {
 	return s.nodeRecovery.ledger.OfflineSince(s.canonical(machine))
 }
 
-// NodeConnected is called after the node's configuration and initial session list attempt
-// (devices.Options.OnConnected). If the node was offline longer than
-// nodeRecoveryOfflineAfter or rebooted since it was last online, it runs a
-// recovery sweep for affected tasks.
+// NodeConnected follows configuration and the initial session list attempt.
+// After a reboot or a long outage it also sweeps affected tasks.
 func (s *Service) NodeConnected(ctx context.Context, machine string) {
 	if machine != "" {
 		s.models().InvalidateLauncherListCache(machine)
 		s.startNodeReachable(ctx, machine)
 		go s.reconcileCodexGoalsForMachine(ctx, machine)
+		go s.schedule().ReconcileMachineRuns(ctx, machine)
 		if at := s.models().DeviceConnectedAt(machine); !at.IsZero() && s.todosLoaded() {
 			// Use the initial session event if it arrived; reconnect also wakes the sender when it did not.
 			s.inOrder(func() { s.syncTodoTokens(machine, at, nil) })
