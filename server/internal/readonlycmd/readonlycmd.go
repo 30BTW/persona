@@ -1797,6 +1797,13 @@ func safeReadonlyDate(args []string) bool {
 				case 'u', 'R':
 				case 'j':
 					noSet = true
+				case 'I':
+					switch a[j+1:] {
+					case "", "date", "hours", "minutes", "seconds", "ns":
+					default:
+						return false
+					}
+					j = len(a)
 				case 'v', 'z', 'f':
 					var val string
 					if j+1 < len(a) {

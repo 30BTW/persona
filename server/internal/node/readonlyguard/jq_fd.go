@@ -38,7 +38,7 @@ func CheckJQ(
 			switch key {
 			case "--raw-output", "--raw-input", "--slurp", "--compact-output", "--null-input",
 				"--exit-status", "--ascii-output", "--sort-keys", "--color-output", "--monochrome-output",
-				"--join-output", "--raw-output0", "--tab", "--unbuffered", "--stream", "--seq":
+				"--join-output", "--raw-output0", "--tab", "--unbuffered", "--stream", "--stream-errors", "--seq":
 				if inline {
 					return false
 				}

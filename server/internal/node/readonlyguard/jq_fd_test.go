@@ -23,6 +23,8 @@ func TestCheckJQFDFalsePositives(t *testing.T) {
 			{"-c", "-S"},
 			{"--compact-output", "--sort-keys"},
 			{"--unbuffered", "--indent", "2"},
+			{"--stream-errors"},
+			{"--stream-errors", "."},
 			{"--"},
 			{"--rawfile", "data", "a.txt"},
 		}
@@ -44,6 +46,9 @@ func TestCheckJQFDFalsePositives(t *testing.T) {
 			{"--argfile", "s", ".env"},
 			{"env"},
 			{"--", ".", ".env"},
+			{"--stream-errors=1", "."},
+			{"--stream-errors", "env"},
+			{"--stream-errors", ".", ".env"},
 			{"-f", "script.jq"},
 			{"--from-file", "script.jq"},
 		}
@@ -51,6 +56,9 @@ func TestCheckJQFDFalsePositives(t *testing.T) {
 			if CheckJQ(args, "/work", true, disallowEnv, allowNonSecret) {
 				t.Errorf("CheckJQ(%q, pipedIn=true) = true, want false", args)
 			}
+		}
+		if !CheckJQ([]string{"--stream-errors", ".name", "data.json"}, "/work", false, disallowEnv, allowNonSecret) {
+			t.Error(`CheckJQ(["--stream-errors", ".name", "data.json"], pipedIn=false) = false, want true`)
 		}
 	})
 
