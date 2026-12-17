@@ -19,6 +19,17 @@ func (c *Component) HandleTodoAndTask(todo, task string, fn http.HandlerFunc) {
 	c.HandleTask(task, fn)
 }
 
+// HandleWave0S2 is the narrow handle callback for components that register a set of routes through
+// func(string, http.HandlerFunc) (managedworkspace, reconcile): it installs pattern on its legacy /todos path exactly
+// as the root's handle does, and when Wave 0 S2 maps the pattern to a /tasks twin it installs the same handler there
+// through HandleTask (the Task visibility and kernel wrappers). Unmapped patterns keep one legacy registration.
+func (c *Component) HandleWave0S2(pattern string, fn http.HandlerFunc) {
+	c.host.Handle(pattern, fn)
+	if task, ok := assistantwire.Wave0S2TaskTwin[pattern]; ok {
+		c.HandleTask(task, fn)
+	}
+}
+
 // HandleTask installs fn at pattern behind the kernel's setting, and a task's own route behind an extension's scope
 // too: a task the extension may not see answers as one that does not exist.
 func (c *Component) HandleTask(pattern string, fn http.HandlerFunc) {

@@ -115,8 +115,8 @@ func backendWorkspaceError(w http.ResponseWriter, err error) {
 	namingError(w, err)
 }
 func (s *Service) taskWorkspaceRoutes() {
-	s.handle("POST /api/v1/todos/{id}/backend-workspace/start", s.startOwnerBackendPlan)
-	s.managedWorkspace().RegisterRoutes(s.handle, namingBody, func(w http.ResponseWriter, r *http.Request) (managedworkspace.NamingRequest, bool) {
+	taskRoutesOf(s).HandleWave0S2("POST /api/v1/todos/{id}/backend-workspace/start", s.startOwnerBackendPlan)
+	s.managedWorkspace().RegisterRoutes(taskRoutesOf(s).HandleWave0S2, namingBody, func(w http.ResponseWriter, r *http.Request) (managedworkspace.NamingRequest, bool) {
 		var in namingRequest
 		ok := namingBody(w, r, &in)
 		return in.intent(), ok

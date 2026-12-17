@@ -1254,7 +1254,7 @@ func (s *Service) todoRoutes() {
 	s.criterionEvidenceRefreshRoutes()
 	s.todoCategoryRoutes()
 	s.todoImageRoutes()
-	s.handle("GET /api/v1/todos/{id}/reports/{report}", cardreport.Handler(func() cardreport.Store {
+	s.handleTodoAndTask("GET /api/v1/todos/{id}/reports/{report}", assistantwire.RouteTaskReport, cardreport.Handler(func() cardreport.Store {
 		st, _ := s.store().(cardreport.Store)
 		return st
 	}))
