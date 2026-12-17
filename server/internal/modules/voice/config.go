@@ -101,7 +101,7 @@ type Config struct {
 	Setup string `json:"-"`
 	// Warnings are settings that were not taken (WarnFormIDTaken, WarnFormNoKey, WarnDefaultUnknown, WarnArchiveDir,
 	// WarnSTTURL, WarnSTTModel, WarnPipelineNoSTT, WarnPipelineNoTTS, WarnTTSURL, WarnTTSModel, WarnTTSDefaultVoice,
-	// WarnTTSSampleRate, and the avatar's WarnAvatar…).
+	// WarnTTSSampleRate, WarnChatHeaders, WarnChatExtra, and the avatar's WarnAvatar…).
 	Warnings []string `json:"-"`
 
 	stt    STTEndpoint
@@ -130,6 +130,8 @@ const (
 	WarnSTTFormat      = "stt_format"      // stt_format is not openai or deepseek: openai is used instead
 	WarnPipelineNoSTT  = "pipeline_no_stt" // pipeline dialect lacks a valid stt_url
 	WarnPipelineNoTTS  = "pipeline_no_tts" // pipeline dialect lacks a valid tts_url
+	WarnChatHeaders    = "chat_headers"    // chat_headers has a reserved or invalid header: ignored
+	WarnChatExtra      = "chat_extra"      // chat_extra is not a JSON object: ignored
 )
 
 // FormProvider is the id of the settings form's upstream: its models are "custom/<model>".
@@ -382,6 +384,24 @@ type Provider struct {
 	STTModel  string `json:"stt_model,omitempty"`
 	STTFormat string `json:"stt_format,omitempty"`
 	STTKey    string `json:"-"`
+
+	// TTSURL, TTSModel, TTSFormat, TTSDefaultVoice, TTSSampleRate and TTSKey (secret only) configure this provider's own
+	// streaming TTS endpoint (docs/assistant/voice.md "Streaming TTS"). An empty TTSURL falls back to the global TTS
+	// settings unless ExternalTTS is false: the upstream then speaks with its own audio (Volcengine) and the global
+	// external TTS does not replace it. TTSKey comes only from extension secrets (never JSON).
+	TTSURL          string `json:"tts_url,omitempty"`
+	TTSModel        string `json:"tts_model,omitempty"`
+	TTSFormat       string `json:"tts_format,omitempty"`
+	TTSDefaultVoice string `json:"tts_default_voice,omitempty"`
+	TTSSampleRate   int    `json:"tts_sample_rate,omitempty"`
+	TTSKey          string `json:"-"`
+	ExternalTTS     *bool  `json:"external_tts,omitempty"`
+
+	// ChatHeaders are extra HTTP headers sent on DialectPipeline Chat Completions requests; Authorization, Content-Type
+	// and Accept are never overridden. ChatExtra is a JSON object whose top-level fields are merged into each chat
+	// request body; model, messages, stream and tools are never overridden.
+	ChatHeaders map[string]string `json:"chat_headers,omitempty"`
+	ChatExtra   json.RawMessage   `json:"chat_extra,omitempty"`
 }
 
 var (
@@ -528,7 +548,7 @@ func (c *Config) attachPipelineEndpoints() {
 		if p.STTURL == "" {
 			missingSTT = true
 		}
-		if !c.HasTTS() {
+		if p.TTSURL == "" && !c.HasTTS() {
 			missingTTS = true
 		}
 	}
@@ -601,6 +621,10 @@ func (c *Config) validateProviders() error {
 		if _, ok := normalizeSpeechFormat(p.STTFormat); !ok {
 			c.Warnings = append(c.Warnings, WarnSTTFormat)
 		}
+		if _, ok := normalizeSpeechFormat(p.TTSFormat); !ok {
+			c.Warnings = append(c.Warnings, WarnTTSFormat)
+		}
+		c.validateProviderChat(p)
 		if err := p.validate(); err != nil {
 			return err
 		}
@@ -610,6 +634,83 @@ func (c *Config) validateProviders() error {
 		seen[p.ID] = true
 	}
 	return nil
+}
+
+// validateProviderChat drops reserved or malformed chat_headers and a chat_extra that is not a JSON object, recording
+// a warning when anything was left out.
+func (c *Config) validateProviderChat(p *Provider) {
+	if len(p.ChatHeaders) > 0 {
+		clean := make(map[string]string, len(p.ChatHeaders))
+		skipped := false
+		for k, v := range p.ChatHeaders {
+			if reservedChatHeader(k) || !validHeaderName(k) || !validHeaderValue(v) {
+				skipped = true
+				continue
+			}
+			clean[k] = v
+		}
+		if len(clean) == 0 {
+			p.ChatHeaders = nil
+		} else {
+			p.ChatHeaders = clean
+		}
+		if skipped && !slices.Contains(c.Warnings, WarnChatHeaders) {
+			c.Warnings = append(c.Warnings, WarnChatHeaders)
+		}
+	}
+	if raw := bytes.TrimSpace(p.ChatExtra); len(raw) > 0 {
+		if string(raw) == "null" {
+			p.ChatExtra = nil
+			return
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+			p.ChatExtra = nil
+			if !slices.Contains(c.Warnings, WarnChatExtra) {
+				c.Warnings = append(c.Warnings, WarnChatExtra)
+			}
+			return
+		}
+		p.ChatExtra = append(json.RawMessage(nil), raw...)
+	}
+}
+
+// reservedChatHeader reports whether k is a header the pipeline sets itself and chat_headers may not override.
+func reservedChatHeader(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "authorization", "content-type", "accept":
+		return true
+	}
+	return false
+}
+
+// validHeaderName reports whether s is a non-empty HTTP header field name (RFC 7230 token).
+func validHeaderName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			continue
+		}
+		if strings.ContainsRune("!#$%&'*+-.^_`|~", rune(c)) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// validHeaderValue reports whether s has no character an HTTP header value cannot carry.
+func validHeaderValue(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == 0x7f || (c < 0x20 && c != '\t') {
+			return false
+		}
+	}
+	return true
 }
 
 // validate checks one upstream and fills in its dialect.
@@ -658,6 +759,23 @@ func (p *Provider) validate() error {
 		if err := validateSSHTarget(p.SSH); err != nil {
 			return fmt.Errorf("config: provider %s: %w", p.ID, err)
 		}
+	}
+	if p.TTSFormat != "" {
+		p.TTSFormat, _ = normalizeSpeechFormat(p.TTSFormat)
+	}
+	if p.TTSURL != "" {
+		if _, _, ok := deriveTTSURLs(p.TTSURL, p.TTSFormat); !ok {
+			return fmt.Errorf("config: provider %s: tts_url must be http:// or https://", p.ID)
+		}
+	}
+	if p.TTSModel != "" && !validTTSModel(p.TTSModel) {
+		return fmt.Errorf("config: provider %s: tts_model %q", p.ID, p.TTSModel)
+	}
+	if p.TTSDefaultVoice != "" && !voicePattern.MatchString(p.TTSDefaultVoice) {
+		return fmt.Errorf("config: provider %s: tts_default_voice %q", p.ID, p.TTSDefaultVoice)
+	}
+	if p.TTSSampleRate != 0 && (p.TTSSampleRate < TTSSampleRateMin || p.TTSSampleRate > TTSSampleRateMax) {
+		return fmt.Errorf("config: provider %s: tts_sample_rate %d", p.ID, p.TTSSampleRate)
 	}
 	if p.InputRate != 0 && p.InputRate != 16000 && p.InputRate != 24000 {
 		return fmt.Errorf("config: provider %s: input_rate is 16000 or 24000", p.ID)

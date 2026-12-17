@@ -96,6 +96,14 @@ func voiceConfigSchema() json.RawMessage {
 		"maxLength":   128,
 		"pattern":     `^\S+$`,
 	})
+	sttFormat, _ := json.Marshal(field{
+		"type":        "string",
+		"title":       t("stt_format_title"),
+		"description": t("stt_format_description"),
+		"enum":        []string{"openai", "deepseek"},
+		"default":     "openai",
+		"section":     "advanced",
+	})
 	ttsURL, _ := json.Marshal(field{
 		"type":        "string",
 		"title":       t("tts_url_title"),
@@ -108,6 +116,14 @@ func voiceConfigSchema() json.RawMessage {
 		"description": t("tts_model_description"),
 		"maxLength":   128,
 		"pattern":     `^\S+$`,
+	})
+	ttsFormat, _ := json.Marshal(field{
+		"type":        "string",
+		"title":       t("tts_format_title"),
+		"description": t("tts_format_description"),
+		"enum":        []string{"openai", "deepseek"},
+		"default":     "openai",
+		"section":     "advanced",
 	})
 	ttsDefaultVoice, _ := json.Marshal(field{
 		"type":        "string",
@@ -131,8 +147,10 @@ func voiceConfigSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{` + voiceBasePropertiesSchema() +
 		`,"stt_url":` + string(sttURL) +
 		`,"stt_model":` + string(sttModel) +
+		`,"stt_format":` + string(sttFormat) +
 		`,"tts_url":` + string(ttsURL) +
 		`,"tts_model":` + string(ttsModel) +
+		`,"tts_format":` + string(ttsFormat) +
 		`,"tts_default_voice":` + string(ttsDefaultVoice) +
 		`,"tts_sample_rate":` + string(ttsSampleRate) +
 		`,"tts_send_language":` + string(ttsSendLanguage) +
@@ -196,8 +214,10 @@ func voiceTranslations() extension.Translations {
 				"archive_dir":          {Title: ct("archive_dir_title"), Description: ct("archive_dir_description")},
 				"stt_url":              {Title: t("stt_url_title"), Description: t("stt_url_description")},
 				"stt_model":            {Title: t("stt_model_title"), Description: t("stt_model_description")},
+				"stt_format":           {Title: t("stt_format_title"), Description: t("stt_format_description")},
 				"tts_url":              {Title: t("tts_url_title"), Description: t("tts_url_description")},
 				"tts_model":            {Title: t("tts_model_title"), Description: t("tts_model_description")},
+				"tts_format":           {Title: t("tts_format_title"), Description: t("tts_format_description")},
 				"tts_default_voice":    {Title: t("tts_default_voice_title"), Description: t("tts_default_voice_description")},
 				"tts_sample_rate":      {Title: t("tts_sample_rate_title"), Description: t("tts_sample_rate_description")},
 				"tts_send_language":    {Title: t("tts_send_language_title"), Description: t("tts_send_language_description")},
