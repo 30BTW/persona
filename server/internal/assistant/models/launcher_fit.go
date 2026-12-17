@@ -206,7 +206,7 @@ func (c *Component) RetrySourceAgent(ctx context.Context, machine, launcher stri
 	source := c.resolvedStartAgent(ctx, machine, list, known, assistantwire.ResolvedLaunchWire{LegacyLauncher: launcher})
 	// An unavailable inventory still leaves the canonical built-in names
 	// identifiable. Keep overrides and discovered runtimes ahead of that hint.
-	source.Agent = cmp.Or(source.Agent, source.Snapshot)
+	source.Agent = cmp.Or(source.Agent, source.Snapshot, viewAgent(LauncherView{Name: launcher}))
 	return source
 }
 

@@ -115,7 +115,8 @@ func TestRetrySourceAgentWithoutInventory(t *testing.T) {
 		t.Fatalf("expected no inventory, got %v", list)
 	}
 	for _, tc := range []struct{ launcher, agent string }{
-		{"codex", "codex"}, {"claude", "claude"}, {"agy", "agy"}, {"traex", "traex"}, {"custom-wrap", ""}, {"", ""},
+		{"codex", "codex"}, {"claude", "claude"}, {"agy", "agy"}, {"traex", "traex"},
+		{"cursor", "cursor"}, {"omp", "omp"}, {"pi", "pi"}, {"custom-wrap", ""}, {"", ""},
 	} {
 		if a := c.RetrySourceAgent(ctx, "box", tc.launcher); a.Agent != tc.agent {
 			t.Errorf("%q: runtime = %q, want %q", tc.launcher, a.Agent, tc.agent)

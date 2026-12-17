@@ -15,7 +15,8 @@
 
 - A retry can outlive the machine's launcher inventory (#34009). Take the original runtime from the live
   declaration, overrides or last-seen data first. Only known built-in names remain identifiable without them.
-  An unknown alias cannot establish a same-runtime retry.
+  Use the launcher view’s name fallback for Cursor, OMP and Pi as well (#34023). An unknown alias cannot
+  establish a same-runtime retry.
 
 - Supervisor privacy must cover every projection of the same work (#31969). Redacting only
   `space_supervisors` leaves private tasks, sessions or nested Agents visible through legacy direction,
