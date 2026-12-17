@@ -406,11 +406,18 @@ export function useTranscript(mid: string, sid: string, opts: {
   const cacheScope = opts.cache?.scope;
   const cacheManager = opts.cache?.manager ?? "";
   const cacheMain = opts.cache?.main !== false;
+  const cacheMainRef = useRef(cacheMain);
+  cacheMainRef.current = cacheMain;
+  const cacheMainPrev = useRef(cacheMain);
+  const clearedWhileNonMain = useRef(false);
   const memoryScope = cacheScope ? null : feedCacheScope();
   const discardCached = () => {
     if (!cacheScope) discardMemoryPage(memoryScope, mid, sid);
-    else if (cacheMain) discardFeedCache(cacheScope, mid, sid);
-    else discardMemoryPage(cacheScope, mid, sid);
+    else if (cacheMainRef.current) discardFeedCache(cacheScope, mid, sid);
+    else {
+      clearedWhileNonMain.current = true;
+      discardMemoryPage(cacheScope, mid, sid);
+    }
   };
   // This is only the latest page and its live additions, never older pages or expanded folds.
   const snapshot = useRef<{ scope: string; page: FeedCache } | null>(initial && cacheScope ? { scope: cacheScope, page: initial } : null);
@@ -503,6 +510,7 @@ export function useTranscript(mid: string, sid: string, opts: {
   }, [earlierPage]);
 
   useLayoutEffect(() => {
+    clearedWhileNonMain.current = false;
     let dead = false;
     let pageRequest = 0;
     let firstPageRead = true;
@@ -779,13 +787,14 @@ export function useTranscript(mid: string, sid: string, opts: {
       const assistantState = getState().assistant;
       if (cacheScope) {
         if ((chosenManager() ?? "") !== cacheManager
-          || (cacheMain && assistantState && (assistantState.main !== sid || assistantState.machine_id !== mid))) return;
+          || (cacheMainRef.current && assistantState && (assistantState.main !== sid || assistantState.machine_id !== mid))) return;
         page.manager = cacheManager;
         snapshot.current = { scope: cacheScope, page };
+        if (page.items.length) clearedWhileNonMain.current = false;
       }
       writeMemoryPage(scope, page);
       void feedCacheRunner.run?.(4, scope, page, covered.current, page.rev, stampedAt);
-      if (cacheScope && cacheMain) writeFeedCache(cacheScope, page);
+      if (cacheScope && cacheMainRef.current) writeFeedCache(cacheScope, page);
     };
     const flushSave = () => {
       const pending = savePending;
@@ -2124,6 +2133,25 @@ export function useTranscript(mid: string, sid: string, opts: {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mid, sid, cacheScope, memoryScope, cacheManager, assistant, readOnly, invalidateHistoryReads, updateHasMore]);
+
+  // A direct link resolves the main conversation after ChatView mounted with `main: false`: mirror the kept page into
+  // the main localStorage snapshot once it is known to be main, or drop whatever stale main snapshot stands there.
+  useEffect(() => {
+    const flipped = !cacheMainPrev.current;
+    cacheMainPrev.current = cacheMain;
+    if (!cacheScope || !cacheMain) return;
+    if (clearedWhileNonMain.current) {
+      clearedWhileNonMain.current = false;
+      discardFeedCache(cacheScope, mid, sid);
+      return;
+    }
+    const kept = snapshot.current;
+    if (!flipped || kept?.scope !== cacheScope || kept.page.machineID !== mid || kept.page.sessionID !== sid || !kept.page.items.length) return;
+    const assistantState = getState().assistant;
+    if ((chosenManager() ?? "") !== cacheManager
+      || (assistantState && (assistantState.main !== sid || assistantState.machine_id !== mid))) return;
+    writeFeedCache(cacheScope, kept.page);
+  }, [cacheScope, cacheManager, cacheMain, mid, sid]);
 
   useLayoutEffect(() => { trimVisible.current?.(items); }, [items]);
 

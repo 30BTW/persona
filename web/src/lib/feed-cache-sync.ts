@@ -1,7 +1,7 @@
 // Lazy multi-session IndexedDB feed cache orchestration. This module is loaded on demand (lib/feed-cache.ts and
 // lib/useTranscript.ts use dynamic imports), keeping it out of the first screen's bytes.
 import type { FeedCache } from "./feed-cache";
-import { containsCredential, feedCacheScope, memoryPages, validFeed, validItem, withoutImageBodies, writeMemoryPage } from "./feed-cache";
+import { containsCredential, feedCacheScope, rememberMemoryPage, validFeed, validItem, withoutImageBodies, writeMemoryPage } from "./feed-cache";
 import { conversationDeleted } from "./conversation-deleted";
 import { hasPrivateRefusal } from "./refusal-public";
 import type { Item, ItemsPage } from "./types";
@@ -61,14 +61,6 @@ function loadIDB(): Promise<IDBModule | undefined> {
 
 function currentIDBScope(scope: string): string {
   return scope;
-}
-
-function rememberMemoryPage(scope: string | null, page: FeedCache): void {
-  if (!scope || scope !== feedCacheScope() || conversationDeleted(page.machineID, page.sessionID)) return;
-  const key = JSON.stringify([scope, page.machineID, page.sessionID]);
-  memoryPages.delete(key);
-  memoryPages.set(key, page);
-  if (memoryPages.size > 20) memoryPages.delete(memoryPages.keys().next().value!);
 }
 
 function validPage(value: FeedCache, max: number): boolean {

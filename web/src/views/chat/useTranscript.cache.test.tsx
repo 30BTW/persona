@@ -40,11 +40,13 @@ const item = (id: string, seq: number, text = id, role: Item["role"] = "assistan
 const saved = (patch: Partial<FeedCache> = {}): FeedCache => ({
   machineID: "m", sessionID: "main", items: [item("question", 10, "Question", "user"), item("answer", 11, "Cached answer")], hasMore: true, history: "v1", ...patch,
 });
-function Probe({ sid = "main", main = true, manager = "", isFollowing, readOnly, updatedAt, rev, clearFloorSeq, cachedAssistant }: {
+function Probe({ sid = "main", main = true, manager = "", isFollowing, readOnly, updatedAt, rev, clearFloorSeq, cachedAssistant, cacheMain }: {
   sid?: string; main?: boolean; manager?: string; isFollowing?: () => boolean; readOnly?: boolean;
-  updatedAt?: string; rev?: number; clearFloorSeq?: number; cachedAssistant?: boolean;
+  updatedAt?: string; rev?: number; clearFloorSeq?: number; cachedAssistant?: boolean; cacheMain?: boolean;
 }) {
-  const cache = cachedAssistant ? { scope, manager, main: false } : main ? { scope, manager } : undefined;
+  const cache = cachedAssistant ? { scope, manager, main: false }
+    : cacheMain !== undefined ? { scope, manager, main: cacheMain }
+    : main ? { scope, manager } : undefined;
   shown = useTranscript("m", sid, { cache, isFollowing, readOnly, updatedAt, rev, clearFloorSeq });
   renders.push({ loading: shown.loading, ids: shown.items.map((row) => row.id) });
   return <div>{shown.items.map((row) => row.text).join("|")}</div>;
@@ -1321,5 +1323,52 @@ describe("recovering from a failed first read", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].path).toContain("after_seq=2");
     expect((readMemoryPage(scope, "m", "agent")?.items ?? []).map((row) => row.id)).not.toContain("a3");
+  });
+});
+
+describe("main cache identity resolved after mount", () => {
+  const first = { history: "v1", items: [item("question", 10, "Question", "user"), item("answer", 11, "Answer")], to_seq: 11, has_more: false };
+
+  it("mirrors the page to main localStorage once a linked chat is known to be main", async () => {
+    vi.useFakeTimers();
+    writeFeedCache(scope, saved({ items: [item("stale", 1, "Stale")], history: "v0" }));
+    render({ cacheMain: false });
+    expect(renders[0]).toEqual({ loading: true, ids: [] });
+    await answer(first);
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    expect(readMemoryPage(scope, "m", "main")?.items.map((row) => row.id)).toEqual(["question", "answer"]);
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["stale"]);
+    render({ cacheMain: true });
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["question", "answer"]);
+    push({ items: [item("next", 12)], history: "v1", from_seq: 11, to_seq: 12 });
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["question", "answer", "next"]);
+  });
+
+  it("drops a stale main snapshot cleared before the chat was known to be main", async () => {
+    vi.useFakeTimers();
+    writeFeedCache(scope, saved({ items: [item("stale", 1, "Stale")], history: "v0" }));
+    render({ cacheMain: false });
+    await answer(first);
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    push({ history: "v2", items: [], clear_floor_seq: 50 });
+    expect(readMemoryPage(scope, "m", "main")).toBeNull();
+    render({ cacheMain: true });
+    expect(readFeedCache(scope)).toBeNull();
+    await answer({ history: "v2", items: [], to_seq: 50, has_more: false, clear_floor_seq: 50 });
+  });
+
+  it("drops the main snapshot when a chat already known to be main is cleared", async () => {
+    vi.useFakeTimers();
+    render({ cacheMain: false });
+    await answer(first);
+    await act(async () => void vi.advanceTimersByTime(FEED_CACHE_SAVE_MS + 100));
+    render({ cacheMain: true });
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["question", "answer"]);
+    push({ history: "v2", items: [], clear_floor_seq: 50 });
+    const after = readFeedCache(scope);
+    expect(after?.items ?? []).toEqual([]);
+    expect(after?.clearFloorSeq).toBe(50);
+    await answer({ history: "v2", items: [], to_seq: 50, has_more: false, clear_floor_seq: 50 });
   });
 });
