@@ -408,6 +408,7 @@ go server/internal/assistant/privacy core
 go server/internal/assistant/matter/contract core
 go server/internal/assistant/matter/gate core
 go server/internal/assistant/matter/truth core
+go server/internal/assistant/projectreview core
 go server/internal/assistant/promisecheck core
 go server/internal/assistant/promisecheck/promisecheckadapt core
 go server/internal/assistant/prwait core
