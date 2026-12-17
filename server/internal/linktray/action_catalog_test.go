@@ -1,7 +1,14 @@
 package linktray
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -335,4 +342,194 @@ func containsAny(problems []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestWindowsActionDispatchCoversEveryAction is the source-level exhaustiveness guard for the
+// Windows Link action dispatch. tray_panel_windows.go carries //go:build windows, so its
+// `switch id` is never compiled or run on Linux; parsing the source here is what catches a
+// catalog action that is added without a Win32 handler. The switch cases must be exactly
+// allActionIDs: every catalog action is handled and no case handles an unknown id.
+func TestWindowsActionDispatchCoversEveryAction(t *testing.T) {
+	panelSrc, err := os.ReadFile(filepath.Join(".", "tray_panel_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelSrc, err := os.ReadFile(filepath.Join(".", "model.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := actionDispatchCaseNames(string(panelSrc))
+	if err != nil {
+		t.Fatalf("parse tray_panel_windows.go: %v", err)
+	}
+	constValue, err := actionConstValues(string(modelSrc))
+	if err != nil {
+		t.Fatalf("parse model.go: %v", err)
+	}
+	if problems := dispatchCoverageProblems(cases, constValue, allActionIDs); len(problems) > 0 {
+		t.Fatalf("Windows action dispatch is not exhaustive:\n  %s", strings.Join(problems, "\n  "))
+	}
+}
+
+// TestWindowsActionDispatchCoverageCatchesDrift is the negative half: synthetic dispatch
+// switch sources that drop a case or invent one must be reported, proving the guard detects
+// the drift instead of passing vacuously.
+func TestWindowsActionDispatchCoverageCatchesDrift(t *testing.T) {
+	constValue := map[string]string{ActReconnect: ActReconnect, ActQuit: ActQuit}
+	want := []string{ActReconnect, ActQuit}
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "missing case",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	}
+}
+`,
+			want: `no case for action "quit"`,
+		},
+		{
+			name: "unknown case",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	case ActQuit:
+		a.quit()
+	case ActBogus:
+		a.host.Bogus()
+	}
+}
+`,
+			want: "ActBogus",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			names, err := actionDispatchCaseNames(tc.src)
+			if err != nil {
+				t.Fatalf("parse synthetic switch: %v", err)
+			}
+			if problems := dispatchCoverageProblems(names, constValue, want); !containsAny(problems, tc.want) {
+				t.Fatalf("expected a problem containing %q, got %v", tc.want, problems)
+			}
+		})
+	}
+}
+
+// actionDispatchCaseNames parses src and returns the Act* constant names used as cases in the
+// action dispatch switch (`switch id` inside (*app).action). It scans source because the file
+// is Windows-only and cannot be exercised on Linux.
+func actionDispatchCaseNames(src string) ([]string, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "tray_panel_windows.go", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "action" || fn.Body == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok {
+				return true
+			}
+			tag, ok := sw.Tag.(*ast.Ident)
+			if !ok || tag.Name != "id" {
+				return true
+			}
+			for _, stmt := range sw.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, expr := range cc.List {
+					if id, ok := expr.(*ast.Ident); ok && strings.HasPrefix(id.Name, "Act") {
+						names = append(names, id.Name)
+					}
+				}
+			}
+			return true
+		})
+	}
+	return names, nil
+}
+
+// actionConstValues reads the Act* action id constants declared in model.go and returns their
+// name-to-string-value mapping, so source case names can be compared with allActionIDs.
+func actionConstValues(src string) (map[string]string, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "model.go", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]string{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "Act") || i >= len(vs.Values) {
+					continue
+				}
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				value, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					continue
+				}
+				values[name.Name] = value
+			}
+		}
+	}
+	return values, nil
+}
+
+// dispatchCoverageProblems compares the Act* cases extracted from the dispatch switch with the
+// catalog action ids. It reports every wanted action the switch does not handle and every case
+// that does not map to a wanted id; an empty slice means exact one-to-one coverage.
+func dispatchCoverageProblems(caseNames []string, constValue map[string]string, want []string) []string {
+	var problems []string
+	wanted := make(map[string]bool, len(want))
+	for _, id := range want {
+		wanted[id] = true
+	}
+	handled := map[string]bool{}
+	for _, name := range caseNames {
+		id, ok := constValue[name]
+		if !ok {
+			problems = append(problems, fmt.Sprintf("dispatch case %s is not a declared action constant", name))
+			continue
+		}
+		if !wanted[id] {
+			problems = append(problems, fmt.Sprintf("dispatch case %s handles %q, which is absent from allActionIDs", name, id))
+		}
+		handled[id] = true
+	}
+	for _, id := range want {
+		if !handled[id] {
+			problems = append(problems, fmt.Sprintf("dispatch switch has no case for action %q", id))
+		}
+	}
+	return problems
 }
