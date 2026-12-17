@@ -362,6 +362,7 @@ async function fixture(t, options = {}) {
     stepsTimeout: options.stepsTimeout,
     stepsNotFoundUnlessLoaded: options.stepsNotFoundUnlessLoaded,
     stepsNotFoundAlways: options.stepsNotFoundAlways,
+    rejectAutoMode: options.rejectAutoMode,
     resumeError: options.resumeError,
   }
   writeFileSync(nativeFile, JSON.stringify(snapshot))
@@ -400,7 +401,7 @@ async function fixture(t, options = {}) {
     runtime.start()
     await until('restarted inventory', () => node.all('runtime.sessions').length > before)
   }
-  return { node, row, calls, items, write, state, refresh, restart, transcript, nativeFile, brainDir: join(config, 'brain', RAW), idle: () => runtime.idle() }
+  return { node, row, calls, items, write, state, refresh, restart, transcript, nativeFile, brainDir: join(config, 'brain', RAW), idle: () => runtime.idle(), pollAppend: (id) => runtime.pollAppend(id) }
 }
 
 for (const exported of [false, true]) {
@@ -784,6 +785,42 @@ test('a pending meta-dirty removal is honored by the rolling-tail append calcula
   const removal = await until('rolling tail pushed the meta-dirty removal', () => node.all('session.items').slice(batchCount).find((candidate) =>
     candidate.to_seq === 1 && candidate.from_seq === 1 && candidate.items?.length === 0))
   assert.equal(removal.history, failed.history)
+})
+
+test('a shrinking tail with a pending in-place meta update never emits a non-reset batch with from_seq past to_seq', async (t) => {
+  const { node, items, nativeFile, state, refresh, pollAppend } = await fixture(t, { initialCount: 3, rejectAutoMode: true })
+  // Two omitted native errors (steps 1 and 2) while the export has only the user step.
+  const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  snapshot.trajectory.steps.push(error)
+  writeFileSync(nativeFile, JSON.stringify(snapshot))
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const errors = await items()
+  assert.deepEqual(errors.items.map((item) => [item.seq, item.text]),
+    [[1, input.content], [2, `API Error: ${MESSAGE}`], [3, `API Error: ${MESSAGE}`]])
+  await until('watched native errors pushed', () => node.all('session.items').find((candidate) =>
+    candidate.to_seq === 3 && candidate.items?.some((item) => item.text === `API Error: ${MESSAGE}`)))
+
+  // Drop the native error steps (history unchanged) while the session is unwatched.
+  await node.peer.call('session.unwatch', { session_id: SESSION })
+  state(1)
+  await refresh()
+
+  // Requesting auto mode inserts a transient auto-refusal notice (in-place meta dirty) at seq 2.
+  // The session is unwatched, so the pending meta-dirty set is not cleared yet.
+  await node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'auto' })
+  const notice = await items()
+  assert.ok(notice.items.some((item) => item.kind === 'notice'))
+  assert.equal(notice.history, errors.history, 'the auto-refusal notice must not rotate history')
+
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const batchCount = node.all('session.items').length
+  // Poll the synchronous append path with to_seq (2) below lastPushedSeq (3), unchanged history and an
+  // in-place meta-dirty seq. A non-reset batch with from_seq past to_seq would carry a stale cursor.
+  pollAppend(RAW)
+  await node.peer.call('session.watch', { session_id: SESSION })
+  const malformed = node.all('session.items').slice(batchCount).filter((candidate) =>
+    typeof candidate.from_seq === 'number' && typeof candidate.to_seq === 'number' && candidate.from_seq > candidate.to_seq)
+  assert.deepEqual(malformed, [])
 })
 
 test('rewinding a failed turn removes its recovered error', async (t) => {
