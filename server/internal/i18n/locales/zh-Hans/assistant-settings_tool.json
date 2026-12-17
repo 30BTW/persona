@@ -290,6 +290,8 @@
   "model_profile_unchanged": "模型方案 {profile} 已经完全是这些值，无需保存。",
   "title_terminal_cooldown": "终端模型不可用冷却",
   "change_terminal_cooldown": "终端模型冷却：{changes}。对后续模型不可用暂停生效。",
+  "title_report_lines": "进展汇报摘要",
+  "change_report_lines": "进展汇报摘要：{before} → {after}。从下一次汇报起生效。",
   "title_quota_routing": "额度路由",
   "change_quota_routing": "额度路由：{changes}。对之后的派活生效。",
   "change_model_tier": "{profile} · {tier}：{before} → {after}",

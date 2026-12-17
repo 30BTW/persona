@@ -48,6 +48,9 @@ const (
 	// TerminalCooldownKey is the terminal-model-unavailable cooldown document (#32524); the resolved config and
 	// validation live in internal/assistant/models.
 	TerminalCooldownKey = "assistant.model_terminal_cooldown"
+	// ReportLinesKey paces, or turns off, the one-line paraphrase of a task's progress reports (agent.triage); the
+	// document and its checks live in internal/assistant/reportline, whose Key is this same literal.
+	ReportLinesKey = "assistant.report_lines"
 	// QuotaRoutingKey is the quota routing document (quotaroute.SettingKey): its mode (off, shadow, on) and the
 	// scorer's numbers. The resolved config, defaults and validation live in internal/assistant/quotaroute.
 	QuotaRoutingKey = "assistant.quota_routing"
@@ -424,6 +427,14 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"needs_user stays in force. When off, model choice is unchanged and follows quota/availability only",
 			Value: `{"enabled":bool,"idle_failure":bool,"top_action":"retry_top"|"owner","excluded_kinds":[…],` +
 				`"ladders":{"<tier>":["retry"|"effort+"|"next"|"stay",…]}}; an empty document is the off default`,
+		},
+		ReportLinesKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_report_lines"),
+			About: "The one-line summary a model writes of each progress report a task's Agent sends, shown in Progress. " +
+				"enabled (default true): off writes no summary and the report's own text shows. debounce_seconds " +
+				"(default 60, 0-3600): at most one summary per task per window; the newest report in a window gets it " +
+				"when the window ends. Reports are kept and shown either way",
+			Value: `{"enabled":bool,"debounce_seconds":0-3600}; omitted fields keep the current value`,
 		},
 		TerminalCooldownKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_terminal_cooldown"),
@@ -1343,6 +1354,7 @@ var CardTitleKeys = map[string]string{
 	ScheduleLauncherFallbackKey:                     "title_schedule_launcher_fallback",
 	ReworkEscalationKey:                             "title_rework_escalation",
 	TerminalCooldownKey:                             "title_terminal_cooldown",
+	ReportLinesKey:                                  "title_report_lines",
 	QuotaRoutingKey:                                 "title_quota_routing",
 	"assistant.approval_plain_explain":              "title_approval_plain_explain",
 	"assistant.cross_space_borrow_enabled":          "title_cross_space_borrow",

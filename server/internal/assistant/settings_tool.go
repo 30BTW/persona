@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
+	"github.com/nwverse/persona/server/internal/assistant/reportline"
 	"github.com/nwverse/persona/server/internal/assistant/settingcard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
@@ -403,6 +404,11 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 		{Setting: settings.ManagerEntry(settings.TerminalCooldownKey, getSet),
 			get: s.getTerminalCooldown,
 			set: s.setTerminalCooldown},
+		{Setting: settings.ManagerEntry(settings.ReportLinesKey, getSet),
+			get: func(ctx context.Context) (string, error) { return reportline.Document(ctx, s.store()) },
+			set: func(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+				return adaptSettingsChange(reportline.Set(ctx, s.store(), v))
+			}},
 		{Setting: settings.ManagerEntry(settings.QuotaRoutingKey, getSet), get: s.models().QuotaRoutingDocument, set: s.setQuotaRouting},
 		{Setting: settings.ManagerEntry(autopullIdleDirectionsKey, getSet),
 			get: func(ctx context.Context) (string, error) {

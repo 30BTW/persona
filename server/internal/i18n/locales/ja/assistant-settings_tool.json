@@ -290,6 +290,8 @@
   "model_profile_unchanged": "モデルプロファイル {profile} はすでに指定どおりです。保存する変更はありません。",
   "title_terminal_cooldown": "ターミナルモデル利用不可クールダウン",
   "change_terminal_cooldown": "ターミナルモデルのクールダウン: {changes}。以降のモデル利用不可の停止に適用されます。",
+  "title_report_lines": "進捗報告の要約",
+  "change_report_lines": "進捗報告の要約: {before} → {after}。次の報告から適用されます。",
   "title_quota_routing": "クォータルーティング",
   "change_quota_routing": "クォータルーティング: {changes}。次回以降のディスパッチに適用されます。",
   "change_model_tier": "{profile} · {tier}：{before} → {after}",
