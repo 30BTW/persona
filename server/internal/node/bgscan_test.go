@@ -74,9 +74,7 @@ func TestNodeNamingMetadataSources(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "session.jsonl")
-			if err := os.WriteFile(path, []byte(tc.rows), 0600); err != nil {
-				t.Fatal(err)
-			}
+			writeFile(t, path, tc.rows)
 			st, err := os.Stat(path)
 			if err != nil {
 				t.Fatal(err)
@@ -281,9 +279,7 @@ func TestBackgroundTasksBigFirstReadIsAsync(t *testing.T) {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "s.jsonl")
-	if err := os.WriteFile(path, src, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, path, string(src))
 	n := &Node{bgScans: map[string]*bgScan{}}
 	if _, _, _, pending := n.backgroundTasks(path); !pending {
 		t.Fatal("a big first read should not run on the caller's path")
@@ -314,9 +310,7 @@ func TestSubagentEdgesCached(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent-x.jsonl")
 	write := func(text string) os.FileInfo {
 		line := `{"type":"assistant","timestamp":"2026-10-29T01:00:00Z","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"` + text + `"}]}}` + "\n"
-		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, path, line)
 		st, _ := os.Stat(path)
 		return st
 	}
@@ -344,9 +338,7 @@ func TestBackgroundTasksKeepsGoal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	set := `{"type":"attachment","uuid":"g1","timestamp":"2026-11-05T08:00:00Z","attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"ship it"}}` + "\n"
 	filler := bytes.Repeat([]byte(`{"type":"assistant","uuid":"x","message":{"role":"assistant","content":[{"type":"text","text":"working"}]}}`+"\n"), quickTail/64)
-	if err := os.WriteFile(path, append([]byte(set), filler...), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, path, string(append([]byte(set), filler...)))
 	n := &Node{bgScans: map[string]*bgScan{}}
 	if _, _, g, _ := n.backgroundTasks(path); g == nil || g.Objective != "ship it" || g.Status != "active" {
 		t.Fatalf("goal after the first read: %+v", g)
@@ -377,9 +369,7 @@ func TestBackgroundTasksKeepsPlan(t *testing.T) {
 		`{"content":"e","status":"pending","activeForm":"Doing e"}]}`
 	filler := bytes.Repeat([]byte(`{"type":"assistant","uuid":"x","message":{"role":"assistant","content":[{"type":"text","text":"working"}]}}`+"\n"), quickTail/64)
 	head := call("toolu_1", "TodoWrite", list) + result("toolu_1", "2026-11-06T08:00:01Z")
-	if err := os.WriteFile(path, append([]byte(head), filler...), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, path, string(append([]byte(head), filler...)))
 	n := &Node{bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
 	st, _ := os.Stat(path)
 	m := n.meta(path, st)
@@ -478,9 +468,7 @@ func TestBackgroundTasksKeepsCodexPlans(t *testing.T) {
 		head := `{"timestamp":"2026-11-22T10:00:00Z","type":"session_meta","payload":{"id":"t1","cwd":"/work"}}` + "\n" +
 			`{"timestamp":"2026-11-22T10:00:01Z","type":"response_item","payload":{"type":"function_call","name":"update_plan","call_id":"call_wire_1","arguments":"{\"plan\":[{\"step\":\"Read\",\"status\":\"completed\"},{\"step\":\"Patch\",\"status\":\"in_progress\"}]}"}}` + "\n" +
 			`{"timestamp":"2026-11-22T10:00:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_wire_1","output":"Plan updated"}}` + "\n"
-		if err := os.WriteFile(path, append([]byte(head), filler...), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, path, string(append([]byte(head), filler...)))
 		n := &Node{bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
 		st, err := os.Stat(path)
 		if err != nil {
@@ -522,9 +510,7 @@ func TestBackgroundTasksKeepsCodexPlans(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "rollout-native.jsonl")
 		head := `{"timestamp":"2026-11-22T10:00:00Z","type":"session_meta","payload":{"id":"t2","cwd":"/work"}}` + "\n" +
 			`{"timestamp":"2026-11-22T10:00:01Z","type":"event_msg","payload":{"type":"plan_update","plan":[{"step":"Inspect","status":"completed"},{"step":"Ship","status":"in_progress"}]}}` + "\n"
-		if err := os.WriteFile(path, append([]byte(head), filler...), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, path, string(append([]byte(head), filler...)))
 		n := &Node{bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
 		st, err := os.Stat(path)
 		if err != nil {

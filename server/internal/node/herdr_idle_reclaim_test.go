@@ -245,7 +245,9 @@ func TestBindPaneDropsStaleBinding(t *testing.T) {
 func TestFinishedTerminalsSurviveReconnect(t *testing.T) {
 	old, _ := testNode(t)
 	since := time.Now().Add(-time.Hour)
+	blocked := time.Now().Add(-40 * time.Minute)
 	old.finishedSince = map[string]finishedClock{"w1:p1": {since: since, screen: [32]byte{1}}}
+	old.blockedAt = map[string]time.Time{"w1:p2": blocked}
 	old.agentTerms = map[string]string{"orca:t1": sidA}
 	old.agentRoots = map[string]bool{"w1:p4": true}
 	old.herdrTabMarks = map[string]herdrTabMark{"w1:p5": {server: "7", id: sidB}}
@@ -256,8 +258,11 @@ func TestFinishedTerminalsSurviveReconnect(t *testing.T) {
 	next.finishedSince = map[string]finishedClock{"w1:p9": {since: time.Now()}}
 	next.agentTerms = map[string]string{"orca:t1": sidB}
 	next.adoptFinishedTerminals(carry)
-	if c := next.finishedSince["w1:p1"]; !c.since.Equal(since) || c.screen != [32]byte{1} {
-		t.Fatalf("grace clock not carried: %+v", next.finishedSince)
+	if c := next.finishedSince["w1:p1"]; !c.since.Equal(since) || c.screen != [32]byte{1} || time.Since(c.since) < 30*time.Minute {
+		t.Fatalf("grace clock reset or not carried: %+v", next.finishedSince)
+	}
+	if got := next.blockedAt["w1:p2"]; !got.Equal(blocked) {
+		t.Fatalf("blockedAt clock reset on reconnect: %v want %v", got, blocked)
 	}
 	if _, ok := next.finishedSince["w1:p9"]; !ok {
 		t.Fatal("dropped the new Node's own clock")
