@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -291,12 +292,43 @@ func ValidateDynamic(cfg assistantwire.AdmissionSettings) error {
 			return fmt.Errorf("repo_paths for %q needs at least one computer path", remote)
 		}
 		for machine, path := range machines {
-			if strings.TrimSpace(machine) == "" || strings.TrimSpace(path) == "" {
+			path = strings.TrimSpace(path)
+			if strings.TrimSpace(machine) == "" || path == "" {
 				return fmt.Errorf("repo_paths for %q needs a computer id and a non-empty path", remote)
+			}
+			if !validRepoCheckoutPath(path) {
+				return fmt.Errorf("repo_paths for %q needs absolute checkout paths without .. segments", remote)
 			}
 		}
 	}
 	return nil
+}
+
+// validRepoCheckoutPath accepts POSIX absolute paths, Windows drive paths and UNC shares. The hub
+// stores the path for the target node; it does not expand ~ or resolve symlinks on that node.
+func validRepoCheckoutPath(path string) bool {
+	if strings.ContainsFunc(path, unicode.IsControl) {
+		return false
+	}
+	drive := len(path) >= 3 && path[1] == ':' && (path[2] == '/' || path[2] == '\\') &&
+		(path[0] >= 'A' && path[0] <= 'Z' || path[0] >= 'a' && path[0] <= 'z')
+	unc := strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//")
+	if !strings.HasPrefix(path, "/") && !unc && !drive {
+		return false
+	}
+	normalized := strings.ReplaceAll(path, `\`, "/")
+	if unc {
+		parts := strings.Split(strings.TrimPrefix(normalized, "//"), "/")
+		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+			return false
+		}
+	}
+	for _, part := range strings.Split(normalized, "/") {
+		if part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateSettings rejects negative direction_cap and other explicitly non-positive lines rather than letting the

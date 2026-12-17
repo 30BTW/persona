@@ -354,7 +354,7 @@ func (s *Service) machineViolationWith(p *placement, machineID string, lim admis
 	// The health line (#20496): a problem the node would refuse every start for (a full disk holding Persona's data or
 	// the home directory, processes or open files at their limit) waits or moves the task here instead.
 	for _, pr := range facts.Problems() {
-		if key := admissionProblemKeys[pr.Kind]; key != "" && pr.RefusesStarts() { // a newer node's kind: its own refusal
+		if key := admissionline.ProblemKeys[pr.Kind]; key != "" && pr.RefusesStarts() { // a newer node's kind: its own refusal
 			hit(admissionMessage(key, apierr.MachineProblemArgs(pr)))
 		}
 	}
@@ -379,15 +379,12 @@ func (s *Service) machineViolationWith(p *placement, machineID string, lim admis
 // admissionRuntimePoolFullKey is the refusal of a start whose launcher's runtime pool on the computer is full.
 const admissionRuntimePoolFullKey = "assistant-tasks.admission_runtime_pool_full"
 
-// admissionProblemKeys words the health line by the problem's kind.
-var admissionProblemKeys = admissionline.ProblemKeys
-
 // recommendMachine names the reachable computer best able to take work now: fresh metrics, every machine line
 // passing (including the memory floor), lowest working-to-slot ratio, then more available memory and lower
 // load1-per-core. except and the optional suitable filter narrow the field; shadow ordering keeps the legacy
 // ratio while dynamic slots are enforced only when enabled.
-func (s *Service) recommendMachine(ctx context.Context, except string, suitable func(Device) bool) (Device, bool) {
-	candidates := s.rankedAdmissionCandidates(ctx, except, suitable)
+func (s *Service) recommendMachine(ctx context.Context, except string, suitable func(Device) bool, workload ...string) (Device, bool) {
+	candidates := s.rankedAdmissionCandidates(ctx, except, suitable, workload...)
 	if len(candidates) == 0 {
 		return Device{}, false
 	}
@@ -493,7 +490,7 @@ func (s *Service) reroutePlanTask(ctx context.Context, t *PlanTask, from, alt De
 	if t.scratchWorkspace() {
 		t.Machine, t.Cwd, t.WorkspaceResolved = alt.ID, "", nil
 	} else {
-		t.Machine, t.Cwd = alt.ID, models.Rehome(t.Cwd, from, alt)
+		t.Machine, t.Cwd = alt.ID, s.rerouteCwd(ctx, *t, from, alt)
 	}
 	t.noteWhy(note)
 }

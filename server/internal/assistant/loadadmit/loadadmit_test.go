@@ -134,6 +134,15 @@ func TestSwapPressureFactor(t *testing.T) {
 	if got := SwapPressureFactor("linux", 8*GiB, total, 0, 1, 95, 80); got != 0 {
 		t.Fatalf("95%% swap factor = %v, want 0", got)
 	}
+	if got := SwapPressureFactor("linux", 8*GiB, total, 0, 1, 39, 40); got != 1 {
+		t.Fatalf("39%% swap under a 40%% ceiling = %v, want 1", got)
+	}
+	if got := SwapPressureFactor("linux", 8*GiB, total, 0, 1, 40, 40); got != 0 {
+		t.Fatalf("40%% swap at a 40%% ceiling = %v, want 0", got)
+	}
+	if got := SwapPressureFactor("linux", 8*GiB, total, 0, 1, 50, 50); got != 0 {
+		t.Fatalf("50%% swap at a 50%% ceiling = %v, want 0", got)
+	}
 	// macosName compares used swap against 40% of RAM: 8GiB of 40GiB is 50% effective.
 	if got := SwapPressureFactor("darwin", 1*GiB, 40*GiB, 8*GiB, 0, 0, 80); got != 1 {
 		t.Fatalf("darwin effective 50%% factor = %v, want 1", got)
@@ -254,5 +263,40 @@ func TestRepoPathMapping(t *testing.T) {
 	}
 	if _, ok := RepoPath(paths, "https://github.com/example/app.git", "other-box"); ok {
 		t.Fatal("unmapped machine matched")
+	}
+	shortKey := RepoPaths{"example/app": {"gpu-box": "/srv/repos/app"}}
+	if _, ok := RepoPath(shortKey, "github.com/example/app", "gpu-box"); ok {
+		t.Fatal("short repository key matched a host-qualified remote")
+	}
+	hostKey := RepoPaths{"github.com/example/app": {"gpu-box": "/srv/repos/app"}}
+	if got, ok := RepoPath(hostKey, "example/app", "gpu-box"); !ok || got != "/srv/repos/app" {
+		t.Fatalf("host-qualified key with a path-only remote = %q,%v", got, ok)
+	}
+	if _, ok := RepoPath(hostKey, "", "gpu-box"); ok {
+		t.Fatal("empty remote matched")
+	}
+	if got := NormalizeRemote("GitHub.COM/Example/App.GIT/"); got != "github.com/example/app" {
+		t.Fatalf("NormalizeRemote upper-case .git and slash = %q", got)
+	}
+	shadow := RepoPaths{
+		"a.example/example/app": {"gpu-box": "/srv/host-copy"},
+		"example/app":           {"gpu-box": "/srv/exact-copy"},
+	}
+	if got, ok := RepoPath(shadow, "example/app", "gpu-box"); !ok || got != "/srv/exact-copy" {
+		t.Fatalf("exact key was shadowed by suffix match: %q,%v", got, ok)
+	}
+}
+
+func TestLoadHistoryRejectsOutOfOrderSamples(t *testing.T) {
+	var history LoadHistory
+	history.Observe("box", 100, 1)
+	history.Observe("box", 102, 3)
+	got := history.Observe("box", 101, 2)
+	if len(got) != 2 || got[0] != 1 || got[1] != 3 {
+		t.Fatalf("samples after an older timestamp = %v, want [1 3]", got)
+	}
+	got = history.Observe("box", 102, 9)
+	if len(got) != 2 || got[1] != 3 {
+		t.Fatalf("samples after a duplicate timestamp = %v, want [1 3]", got)
 	}
 }
