@@ -72,8 +72,9 @@ func (s *Service) triageInbox(ctx context.Context) {
 				}
 				continue
 			}
-			p := b.policyTierChange(it) // a policy of the owner's has the last word on the grade: the model sorts what it would change
-			move := triagepace.NewMove(it.Kind, it.Preview, it.Context, it.Last, it.TriagedAt).Lark(it.Lark).MailDirect(it.Mail != nil && it.Mail.Direct).Graded(it.Tier, rules || strings.TrimSpace(it.Rules) != "" || p != nil || b.policyTwin(it) == TwinFirst).Policy(p != nil && p.Tier == TierAction)
+			q := b.policyOf(it) // a policy of the owner's has the last word: the model sorts a tier it would change, and at once Needs you
+			p := tierPolicy(it, q)
+			move := triagepace.NewMove(it.Kind, it.Preview, it.Context, it.Last, it.TriagedAt).Lark(it.Lark).MailDirect(it.Mail != nil && it.Mail.Direct).Graded(it.Tier, rules || strings.TrimSpace(it.Rules) != "" || p != nil && p.Tier != it.Tier || policyTwinOf(it, q) == TwinFirst).Policy(p != nil && p.Tier == TierAction)
 			if step := b.pace.Triage(it.ID, move.Rule(b.ruleTier(it), it.Connector != nil && it.Connector.RuleTier == "").Pending(it.RuleOf != ""), owner, cooldown, now); step.Keeps() {
 				w := beginWrite(it) // a group's FYI or noise: the grade stands by rule, saved as a sort is, with no model
 				it.TriagedAt, it.RuleOf = it.Last, ""

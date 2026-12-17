@@ -438,7 +438,7 @@ a summary up to 40 characters, and a short reason:
     runs to its note, whatever its lines start with, so a pasted log line, a forwarded message or the plugin's older form
     with no time in front stays one message) or a message whose sender carries the @-me note, before the plugin's
     full-width colon or lark-cli's `: ` (a bare `:` may be part of the name; see the tier criteria's markers above); and a
-    message a policy of the owner's puts in Needs you (its newest sender, chat or repository, "Policies" below). Names and
+    message a policy of the owner's puts in Needs you, or holds there (its newest sender, chat or repository, "Policies" below). Names and
     notes are looked for in every line that came since the last sort: the item remembers the hashes of the conversation's
     lines its last sort covered (its newest 1024), in order, and reads them both as edited in place and as a window that
     scrolled, a line either reading finds new being new; so a repeated line does not hide what came between, and an

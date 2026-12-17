@@ -905,7 +905,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"at least this many minutes after the model's last sort before the model is asked again, and everything that " +
 				"came meanwhile is sorted at once. A direct message, an @ of the owner, a message naming the owner or one of " +
 				"their aliases (owner_aliases), a reply to or in the thread of the owner's own message, or a message a policy " +
-				"of the owner's puts in \"Needs you\" is sorted at once. In a group chat whose rules grade the activity FYI " +
+				"of the owner's puts in \"Needs you\", or holds there, is sorted at once. In a group chat whose rules grade the activity FYI " +
 				"or noise, with none of these and no @all, the item keeps its grade by rule with no model call, unless it is " +
 				"in \"Needs you\" or under rules of the owner's own (inbox.rules, its source's, or a policy that would grade " +
 				"it otherwise): those wait out the cooldown and are then sorted. 0 turns this pacing " +
