@@ -395,6 +395,7 @@ go server/internal/assistant/outboundvoice core
 go server/internal/assistant/ownerwords/pasted core
 go server/internal/assistant/pageroutine core
 go server/internal/assistant/parkconsent core
+go server/internal/assistant/parkwaitguard core
 go server/internal/assistant/parkwatch core
 go server/internal/assistant/phonetools core
 # Ranks the computers for every Agent start (automatic placement, the machines list); only the assistant core calls it.
@@ -651,6 +652,7 @@ go server/internal/extmgr/aggregatecursor core
 go server/internal/extmgr/eventbus core
 go server/internal/extmgr/guestdm core
 go server/internal/extmgr/hostmodule core
+go server/internal/extmgr/inboxsettings core
 go server/internal/extmgr/jobrunner core
 go server/internal/extmgr/larkxdm core
 go server/internal/extmgr/mailhost core
@@ -696,6 +698,7 @@ go server/internal/hub/storeguard core
 go server/internal/hub/todocreate core
 go server/internal/hub/todoids core
 go server/internal/hub/transcripttext core
+go server/internal/hub/tunneltest core
 go server/internal/hub/updateprogram core
 go server/internal/hub/upgradetest core
 go server/internal/hubcli core
@@ -768,6 +771,7 @@ go server/internal/node/bgmatch core
 go server/internal/node/checkpointrewind core
 go server/internal/node/claudediscovery core
 go server/internal/node/clipshare core
+go server/internal/node/codexapptest core
 go server/internal/node/codexdesktop core
 go server/internal/node/codexrewrite core
 go server/internal/node/codexspare core
@@ -778,6 +782,7 @@ go server/internal/node/displays core
 go server/internal/node/echomatch core
 go server/internal/node/engineport core
 go server/internal/node/githunk core
+go server/internal/node/goalpause core
 go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
 go server/internal/node/iphoneport core
@@ -797,6 +802,7 @@ go server/internal/node/readonlyguard core
 go server/internal/node/runtimeextras core
 go server/internal/node/screenport core
 go server/internal/node/sessionsearch core
+go server/internal/node/steerrest core
 go server/internal/node/subagentlife core
 go server/internal/node/subagentlife/integration core
 go server/internal/node/t3codestatus core
