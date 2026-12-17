@@ -96,10 +96,10 @@ func TestLarkPathChecksAndCredentialProtection(t *testing.T) {
 	} {
 		t.Run("deny/"+tc.name, func(t *testing.T) {
 			cwd := t.TempDir()
-			if v := classifyLark(tc.command, nil, cwd, nil); v.deny == "" {
+			if v := classifyLark(tc.command, nil, cwd, nil); v.Deny == "" {
 				t.Fatalf("classifyLark did not deny %q: verdict=%+v", tc.command, v)
 			}
-			if v := classifyLarkRelaxed(tc.command, nil, cwd, nil, nil, true); v.deny == "" {
+			if v := classifyLarkRelaxed(tc.command, nil, cwd, nil, nil, true); v.Deny == "" {
 				t.Fatalf("classifyLarkRelaxed did not deny %q: verdict=%+v", tc.command, v)
 			}
 		})
@@ -286,9 +286,9 @@ func TestLarkCommandLookupFlags(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := classifyLark(tc.command, gates, t.TempDir(), fakeRisk)
-			if v.unknown != tc.wantUnknown || len(v.calls) != tc.wantCalls {
+			if v.Unknown != tc.wantUnknown || len(v.Calls) != tc.wantCalls {
 				t.Fatalf("classifyLark(%q): unknown=%v calls=%d (nonCall=%v), want unknown=%v calls=%d",
-					tc.command, v.unknown, len(v.calls), v.nonCallMentionsGateOrCLI, tc.wantUnknown, tc.wantCalls)
+					tc.command, v.Unknown, len(v.Calls), v.NonCallMentionsGateOrCLI, tc.wantUnknown, tc.wantCalls)
 			}
 		})
 	}

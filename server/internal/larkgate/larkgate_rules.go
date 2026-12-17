@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"encoding/json"
@@ -17,17 +17,17 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func larkGateRules() larkgateport.Gate { return larkgateport.Get(nodeModules()) }
+func LarkGateRules() larkgateport.Gate { return larkgateport.Get(NodeModules()) }
 
-// larkDecision is the gate's call on one call: its command gate's rules (the user's first, the hub put them there),
+// LarkDecision is the gate's call on one call: its command gate's rules (the user's first, the hub put them there),
 // or for a lark-cli command the configured rules and then the lark module's CLI risk/method rules (a rule for one:
 // `{"method":"CLI","path":"im/+messages-send","action":"allow"}`).
-func larkDecision(cfg proto.AssistantLark, c larkCall) string {
+func LarkDecision(cfg proto.AssistantLark, c LarkCall) string {
 	if c.CLI {
-		if action, ok := matchLark(cfg.Rules, c); ok {
+		if action, ok := MatchLark(cfg.Rules, c); ok {
 			return action
 		}
-		if r := larkGateRules(); r != nil && r.CLIRead(c.Method, c.Risk) {
+		if r := LarkGateRules(); r != nil && r.CLIRead(c.Method, c.Risk) {
 			return "allow"
 		}
 		return "confirm"
@@ -37,31 +37,31 @@ func larkDecision(cfg proto.AssistantLark, c larkCall) string {
 	}
 	g := cfg.Gates[c.Gate]
 	route := larkgateport.ForRoute(c.Method, c.Path, g.Rules)
-	if !c.opaqueBody && c.fileBody && g.Auth == nil {
-		return route.DecideSnapshot(c.matchesRuleBody, func(want map[string]any) bool {
-			return fileBodyTriggersDeny(want, c)
+	if !c.OpaqueBody && c.FileBody && g.Auth == nil {
+		return route.DecideSnapshot(c.MatchesRuleBody, func(want map[string]any) bool {
+			return FileBodyTriggersDeny(want, c)
 		})
 	}
-	read := larkGateRead(g, c)
-	if c.opaqueBody || hasAmbiguousOrOpaqueRuleBody(g, c) {
-		return route.Decide(read, read && larkDeletionCall(c), nil)
+	read := LarkGateRead(g, c)
+	if c.OpaqueBody || HasAmbiguousOrOpaqueRuleBody(g, c) {
+		return route.Decide(read, read && LarkDeletionCall(c), nil)
 	}
-	return route.Decide(read, read && larkDeletionCall(c), c.matchesRuleBody)
+	return route.Decide(read, read && LarkDeletionCall(c), c.MatchesRuleBody)
 }
 
-func (c larkCall) matchesRuleBody(want map[string]any) bool {
-	return bodyMatches(want, c.Body)
+func (c LarkCall) MatchesRuleBody(want map[string]any) bool {
+	return BodyMatches(want, c.Body)
 }
 
-func fileBodyTriggersDeny(want map[string]any, c larkCall) bool {
-	if c.fileBodyAmbiguous {
+func FileBodyTriggersDeny(want map[string]any, c LarkCall) bool {
+	if c.FileBodyAmbiguous {
 		return true
 	}
-	if c.fileBodyTruncated || strings.TrimSpace(c.Body) == "" ||
+	if c.FileBodyTruncated || strings.TrimSpace(c.Body) == "" ||
 		strings.HasPrefix(c.Body, "（") || strings.HasPrefix(c.Body, "-d ") {
 		return false
 	}
-	v, ok := decodeGateJSON([]byte(c.Body))
+	v, ok := DecodeGateJSON([]byte(c.Body))
 	if !ok {
 		return true
 	}
@@ -69,82 +69,82 @@ func fileBodyTriggersDeny(want map[string]any, c larkCall) bool {
 	if !isObj {
 		return true
 	}
-	return hasCaseVariantRuleKey(want, obj)
+	return HasCaseVariantRuleKey(want, obj)
 }
 
-// larkRead: a call that only reads (lark-cli's own read risk via the lark module, or an HTTP GET / HEAD).
-func larkRead(c larkCall) bool {
+// LarkRead: a call that only reads (lark-cli's own read risk via the lark module, or an HTTP GET / HEAD).
+func LarkRead(c LarkCall) bool {
 	if c.CLI {
-		r := larkGateRules()
+		r := LarkGateRules()
 		return r != nil && r.CLIRead(c.Method, c.Risk)
 	}
-	return c.localQuery || c.Method == "GET" || c.Method == "HEAD"
+	return c.LocalQuery || c.Method == "GET" || c.Method == "HEAD"
 }
 
 // Agent API's NOT_READ_ONLY_GET_ROUTES are shared with the manager's ledger
 // through proto.AgentAPIWriteGET. Ordinary GET/HEAD routes remain card-free.
-func larkGateRead(g proto.CommandGate, c larkCall) bool {
-	if larkRead(c) && (c.Method == http.MethodGet || c.Method == http.MethodHead) {
-		if _, ok := gateAgentToken(g); ok && proto.AgentAPIWriteGET(c.Method, c.Path) {
+func LarkGateRead(g proto.CommandGate, c LarkCall) bool {
+	if LarkRead(c) && (c.Method == http.MethodGet || c.Method == http.MethodHead) {
+		if _, ok := GateAgentToken(g); ok && proto.AgentAPIWriteGET(c.Method, c.Path) {
 			return false
 		}
 	}
-	return larkRead(c)
+	return LarkRead(c)
 }
 
-func larkCallRead(gates []proto.CommandGate, c larkCall) bool {
+func LarkCallRead(gates []proto.CommandGate, c LarkCall) bool {
 	if !c.CLI && c.Gate >= 0 && c.Gate < len(gates) {
-		return larkGateRead(gates[c.Gate], c)
+		return LarkGateRead(gates[c.Gate], c)
 	}
-	return larkRead(c)
+	return LarkRead(c)
 }
 
-// matchLark is the action of the first rule that matches the call.
-func matchLark(rules []proto.LarkRule, c larkCall) (string, bool) {
-	r, ok := firstLark(rules, c)
+// MatchLark is the action of the first rule that matches the call.
+func MatchLark(rules []proto.LarkRule, c LarkCall) (string, bool) {
+	r, ok := FirstLark(rules, c)
 	return r.Action, ok
 }
 
-func firstLarkForGate(g proto.CommandGate, c larkCall) (proto.LarkRule, bool) {
+func FirstLarkForGate(g proto.CommandGate, c LarkCall) (proto.LarkRule, bool) {
 	route := larkgateport.ForRoute(c.Method, c.Path, g.Rules)
-	if c.opaqueBody || hasAmbiguousOrOpaqueRuleBody(g, c) {
+	if c.OpaqueBody || HasAmbiguousOrOpaqueRuleBody(g, c) {
 		return route.First(nil)
 	}
-	return route.First(c.matchesRuleBody)
+	return route.First(c.MatchesRuleBody)
 }
 
-func firstLark(rules []proto.LarkRule, c larkCall) (proto.LarkRule, bool) {
-	return larkgateport.ForRoute(c.Method, c.Path, rules).First(c.matchesRuleBody)
+func FirstLark(rules []proto.LarkRule, c LarkCall) (proto.LarkRule, bool) {
+	return larkgateport.ForRoute(c.Method, c.Path, rules).First(c.MatchesRuleBody)
 }
 
-// hasAmbiguousOrOpaqueRuleBody reports whether c carries a non-empty body on a route with body-scoped rules
+// HasAmbiguousOrOpaqueRuleBody reports whether c carries a non-empty body on a route with body-scoped rules
 // that either cannot be decoded unambiguously (duplicate/case-folded keys, depth limit, invalid UTF-8, non-object)
 // or uses a case-variant top-level key (e.g. "RECEIVE_ID" for a rule on "receive_id") that case-insensitive
 // upstreams (such as Go's encoding/json) can still bind to the restricted field.
-func hasAmbiguousOrOpaqueRuleBody(g proto.CommandGate, c larkCall) bool {
-	if c.fileBody || c.dataInQuery || strings.TrimSpace(c.Body) == "" {
+func HasAmbiguousOrOpaqueRuleBody(g proto.CommandGate, c LarkCall) bool {
+	if c.FileBody || c.DataInQuery || strings.TrimSpace(c.Body) == "" {
 		return false
 	}
 	route := larkgateport.ForRoute(c.Method, c.Path, g.Rules)
 	if !route.HasBodyRule(nil) {
 		return false
 	}
-	v, ok := decodeGateJSON([]byte(c.Body))
+	v, ok := DecodeGateJSON([]byte(c.Body))
 	if !ok {
-		return g.Auth == nil || c.bodyLiteral || !strings.Contains(c.Body, "$")
+		return g.Auth == nil || c.BodyLiteral || !strings.Contains(c.Body, "$")
 	}
 	obj, isObj := v.(map[string]any)
 	if !isObj {
-		return g.Auth == nil || c.bodyLiteral || !strings.Contains(c.Body, "$")
+		return g.Auth == nil || c.BodyLiteral || !strings.Contains(c.Body, "$")
 	}
 	return route.HasBodyRule(func(want map[string]any) bool {
-		return hasCaseVariantRuleKey(want, obj)
+		return HasCaseVariantRuleKey(want, obj)
 	})
 }
 
-// hasCaseVariantRuleKey reports whether got contains a key that matches a required key in want case-insensitively
+// HasCaseVariantRuleKey reports whether got contains a key that matches a required key in want case-insensitively
 // without exact case equality, recursively across nested objects and arrays.
-func hasCaseVariantRuleKey(want, got any) bool {
+func HasCaseVariantRuleKey(want, got any) bool {
 	switch w := want.(type) {
 	case map[string]any:
 		g, ok := got.(map[string]any)
@@ -153,7 +153,7 @@ func hasCaseVariantRuleKey(want, got any) bool {
 		}
 		for wk, wv := range w {
 			if gv, exact := g[wk]; exact {
-				if hasCaseVariantRuleKey(wv, gv) {
+				if HasCaseVariantRuleKey(wv, gv) {
 					return true
 				}
 				continue
@@ -170,7 +170,7 @@ func hasCaseVariantRuleKey(want, got any) bool {
 			return false
 		}
 		for i := 0; i < len(w) && i < len(g); i++ {
-			if hasCaseVariantRuleKey(w[i], g[i]) {
+			if HasCaseVariantRuleKey(w[i], g[i]) {
 				return true
 			}
 		}
@@ -178,11 +178,11 @@ func hasCaseVariantRuleKey(want, got any) bool {
 	return false
 }
 
-func bodyMatches(want map[string]any, body string) bool {
+func BodyMatches(want map[string]any, body string) bool {
 	if len(want) == 0 {
 		return true
 	}
-	v, ok := decodeGateJSON([]byte(body))
+	v, ok := DecodeGateJSON([]byte(body))
 	if !ok {
 		return false
 	}
@@ -192,14 +192,14 @@ func bodyMatches(want map[string]any, body string) bool {
 	}
 	for k, w := range want {
 		gv, exists := got[k]
-		if !exists || !gateRuleValueEqual(w, gv) {
+		if !exists || !GateRuleValueEqual(w, gv) {
 			return false
 		}
 	}
 	return true
 }
 
-func normalizeRuleJSONValue(v any) (any, bool) {
+func NormalizeRuleJSONValue(v any) (any, bool) {
 	switch x := v.(type) {
 	case nil, bool, string, json.Number:
 		return x, true
@@ -217,7 +217,7 @@ func normalizeRuleJSONValue(v any) (any, bool) {
 	case []any:
 		out := make([]any, len(x))
 		for i, elem := range x {
-			nv, ok := normalizeRuleJSONValue(elem)
+			nv, ok := NormalizeRuleJSONValue(elem)
 			if !ok {
 				return nil, false
 			}
@@ -227,7 +227,7 @@ func normalizeRuleJSONValue(v any) (any, bool) {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, elem := range x {
-			nv, ok := normalizeRuleJSONValue(elem)
+			nv, ok := NormalizeRuleJSONValue(elem)
 			if !ok {
 				return nil, false
 			}
@@ -239,17 +239,17 @@ func normalizeRuleJSONValue(v any) (any, bool) {
 		if err != nil {
 			return nil, false
 		}
-		return decodeGateJSON(b)
+		return DecodeGateJSON(b)
 	}
 }
 
-func gateRuleValueEqual(want, got any) bool {
-	nw, ok := normalizeRuleJSONValue(want)
-	return ok && gateJSONEqual(nw, got)
+func GateRuleValueEqual(want, got any) bool {
+	nw, ok := NormalizeRuleJSONValue(want)
+	return ok && GateJSONEqual(nw, got)
 }
 
-// larkPattern: the call's route with its ids blanked, what "Always allow for this session" remembers.
-func larkPattern(c larkCall) string {
+// LarkPattern: the call's route with its ids blanked, what "Always allow for this session" remembers.
+func LarkPattern(c LarkCall) string {
 	segs := strings.Split(strings.Trim(c.Path, "/"), "/")
 	for i, s := range segs {
 		if strings.ContainsAny(s, "0123456789") || len(s) > 24 {
@@ -259,10 +259,10 @@ func larkPattern(c larkCall) string {
 	return c.Method + " /" + strings.Join(segs, "/")
 }
 
-// genericGateActions holds generic HTTP deletion and outbound action patterns shared by all proto.CommandGates.
+// GenericGateActions holds generic HTTP deletion and outbound action patterns shared by all proto.CommandGates.
 // lark-cli patterns come from the lark module via larkgateport, but the OpenAPI IM route stays in core because
 // non-CLI extension gates must still require confirmation when the lark module is excluded or switched off.
-var genericGateActions = []struct {
+var GenericGateActions = []struct {
 	re       *lazyre.Regexp
 	what     string
 	boundary int
@@ -276,19 +276,19 @@ var genericGateActions = []struct {
 	{lazyre.New(`^POST /.*(?:mail|mailboxes).*/(?:send|reply|forward)$`), "发邮件", larkgateport.BoundaryOutbound},
 }
 
-func classifyGateAction(method, path string) (string, int) {
+func ClassifyGateAction(method, path string) (string, int) {
 	target := method + " " + path
-	for _, a := range genericGateActions[:2] {
+	for _, a := range GenericGateActions[:2] {
 		if a.re.MatchString(target) {
 			return a.what, a.boundary
 		}
 	}
-	if r := larkGateRules(); r != nil {
+	if r := LarkGateRules(); r != nil {
 		if what, boundary, ok := r.ClassifyAction(method, path); ok {
 			return what, boundary
 		}
 	}
-	for _, a := range genericGateActions[2:] {
+	for _, a := range GenericGateActions[2:] {
 		if a.re.MatchString(target) {
 			return a.what, a.boundary
 		}
@@ -296,13 +296,13 @@ func classifyGateAction(method, path string) (string, int) {
 	return "", larkgateport.BoundaryOrdinary
 }
 
-// gateRawRouteSuspectsOutbound is the fail-closed net for a gate route the strict parser rejects (dot segments,
+// GateRawRouteSuspectsOutbound is the fail-closed net for a gate route the strict parser rejects (dot segments,
 // encoded separators or other ambiguous encoding) or that decodes to a case variant the canonical table misses. It
 // best-effort unescapes (repeatedly, to see through double encoding) and cleans the route, then asks the outbound
 // taxonomy case-insensitively. Because the route was already rejected as ambiguous, a loose write-plus-keyword check
 // is enough to keep Full access from auto-approving it; it only answers yes for write methods carrying an
 // outward-message keyword, so a rejected read route keeps the ordinary unknown-command flow.
-func gateRawRouteSuspectsOutbound(method, rawRoute string) bool {
+func GateRawRouteSuspectsOutbound(method, rawRoute string) bool {
 	route := rawRoute
 	if i := strings.IndexAny(route, "?#"); i >= 0 {
 		route = route[:i]
@@ -319,7 +319,7 @@ func gateRawRouteSuspectsOutbound(method, rawRoute string) bool {
 		cleaned = "/" + cleaned
 	}
 	upper := strings.ToUpper(method)
-	if _, boundary := classifyGateAction(upper, strings.ToLower(cleaned)); boundary == larkgateport.BoundaryOutbound {
+	if _, boundary := ClassifyGateAction(upper, strings.ToLower(cleaned)); boundary == larkgateport.BoundaryOutbound {
 		return true
 	}
 	if !slices.Contains([]string{http.MethodPost, http.MethodPut, http.MethodPatch}, upper) {
@@ -327,38 +327,38 @@ func gateRawRouteSuspectsOutbound(method, rawRoute string) bool {
 	}
 	// Loose keyword net on both the cleaned and the un-cleaned decoded spelling: a traversal may collapse the
 	// conversation segment away (c1/.. -> /conversations) while still naming a messages/send/comment action.
-	return larkLooseOutboundKeyword.MatchString(strings.ToLower(cleaned)) ||
-		larkLooseOutboundKeyword.MatchString(strings.ToLower(route))
+	return LarkLooseOutboundKeyword.MatchString(strings.ToLower(cleaned)) ||
+		LarkLooseOutboundKeyword.MatchString(strings.ToLower(route))
 }
 
-// larkLooseOutboundKeyword is the broad segment keyword net used only for an already-rejected ambiguous write
+// LarkLooseOutboundKeyword is the broad segment keyword net used only for an already-rejected ambiguous write
 // route, where failing closed (a card) is the safe direction.
-var larkLooseOutboundKeyword = lazyre.New(`/(?:messages?|batch_messages|threads|comments?|replies?|send|reply|forward|urgent)(?:/|$)`)
+var LarkLooseOutboundKeyword = lazyre.New(`/(?:messages?|batch_messages|threads|comments?|replies?|send|reply|forward|urgent)(?:/|$)`)
 
-func larkDeletionCall(c larkCall) bool {
-	_, boundary := classifyGateAction(c.Method, c.Path) // the lark module's rules live in modules/lark/larkgate now
+func LarkDeletionCall(c LarkCall) bool {
+	_, boundary := ClassifyGateAction(c.Method, c.Path) // the lark module's rules live in modules/lark/larkgate now
 	return boundary == larkgateport.BoundaryDeletion
 }
 
-// larkSummary is the phone card's text: what each write does, then its method, path and body.
-func larkSummary(gates []proto.CommandGate, calls []larkCall) string {
-	return larkSummaryWithContext(gates, calls, nil, i18n.Default)
+// LarkSummary is the phone card's text: what each write does, then its method, path and body.
+func LarkSummary(gates []proto.CommandGate, calls []LarkCall) string {
+	return LarkSummaryWithContext(gates, calls, nil, i18n.Default)
 }
 
-// larkSummaryWithContext renders clean human-readable summaries for unambiguous message sends/replies (with
+// LarkSummaryWithContext renders clean human-readable summaries for unambiguous message sends/replies (with
 // resolved conversation/reply context when available, or target id fallback otherwise). Ambiguous, dynamic,
 // query-bearing, extra-field, or non-message calls keep the full method/path/body summary.
-func larkSummaryWithContext(gates []proto.CommandGate, calls []larkCall, contexts []larkCardContext, lang i18n.Lang) string {
+func LarkSummaryWithContext(gates []proto.CommandGate, calls []LarkCall, contexts []LarkCardContext, lang i18n.Lang) string {
 	var b strings.Builder
 	for i, c := range calls {
 		if i > 0 {
 			b.WriteString("\n\n")
 		}
 		what := "写操作"
-		if larkCallRead(gates, c) {
+		if LarkCallRead(gates, c) {
 			what = "读操作"
 		}
-		if action, _ := classifyGateAction(c.Method, c.Path); action != "" {
+		if action, _ := ClassifyGateAction(c.Method, c.Path); action != "" {
 			what = action
 		}
 		if c.Gate >= 0 && c.Gate < len(gates) {
@@ -370,7 +370,7 @@ func larkSummaryWithContext(gates []proto.CommandGate, calls []larkCall, context
 			}
 		}
 		if c.CLI {
-			if r := larkGateRules(); r != nil {
+			if r := LarkGateRules(); r != nil {
 				b.WriteString(r.CLISummary(c.Method, c.Path, c.Risk, c.Args, what))
 				continue
 			}
@@ -378,24 +378,24 @@ func larkSummaryWithContext(gates []proto.CommandGate, calls []larkCall, context
 			continue
 		}
 		if i < len(contexts) {
-			if summary, ok := larkMessageSummary(gates, c, contexts[i], lang); ok {
+			if summary, ok := LarkMessageSummary(gates, c, contexts[i], lang); ok {
 				b.WriteString(summary)
 				continue
 			}
 		}
-		b.WriteString("以你的身份在" + callTitle(gates, c) + "上" + what + "\n" + c.Method + " " + c.Path)
+		b.WriteString("以你的身份在" + CallTitle(gates, c) + "上" + what + "\n" + c.Method + " " + c.Path)
 		if c.Query != "" {
 			b.WriteString("?" + c.Query)
 		}
-		if body := prettyBody(c.Body); body != "" {
+		if body := PrettyBody(c.Body); body != "" {
 			b.WriteString("\n" + body)
 		}
 	}
 	return b.String()
 }
 
-func prettyBody(body string) string {
-	if v, ok := decodeGateJSON([]byte(body)); ok {
+func PrettyBody(body string) string {
+	if v, ok := DecodeGateJSON([]byte(body)); ok {
 		if b, err := json.MarshalIndent(v, "", "  "); err == nil {
 			body = string(b)
 		}
@@ -406,69 +406,69 @@ func prettyBody(body string) string {
 	return body
 }
 
-// larkBypassSafe uses the same action classification as the card. Unknown CLI risk is not an ordinary write.
-func larkBypassSafe(c larkCall) bool {
-	if c.localQuery {
-		return !c.unverified
+// LarkBypassSafe uses the same action classification as the card. Unknown CLI risk is not an ordinary write.
+func LarkBypassSafe(c LarkCall) bool {
+	if c.LocalQuery {
+		return !c.Unverified
 	}
 	if c.CLI {
-		r := larkGateRules()
+		r := LarkGateRules()
 		if r == nil {
 			return false
 		}
 		if c.Method == "CLI" {
 			// Only the scoped output exception makes a download safe to run in bypass mode.
-			if c.isCLIResourceDownload() && !c.cliRead() {
+			if c.IsCLIResourceDownload() && !c.CliRead() {
 				return false
 			}
 			return r.CLIBypassSafe(c.Path, c.Risk, c.Args)
 		}
 	}
-	if _, boundary := classifyGateAction(c.Method, c.Path); boundary != larkgateport.BoundaryOrdinary {
+	if _, boundary := ClassifyGateAction(c.Method, c.Path); boundary != larkgateport.BoundaryOrdinary {
 		return false
 	}
-	return httpMethod.MatchString(c.Method) && !strings.Contains(c.Path, "$")
+	return HttpMethod.MatchString(c.Method) && !strings.Contains(c.Path, "$")
 }
 
-// larkCallCanBypass honors specific extension write confirmation rules even in bypass mode,
+// LarkCallCanBypass honors specific extension write confirmation rules even in bypass mode,
 // failing closed when an opaque or ambiguous body could hide a body-scoped restriction (#23694).
-func larkCallCanBypass(gates []proto.CommandGate, c larkCall) bool {
-	if !larkBypassSafe(c) {
+func LarkCallCanBypass(gates []proto.CommandGate, c LarkCall) bool {
+	if !LarkBypassSafe(c) {
 		return false
 	}
-	if c.CLI || c.Gate < 0 || c.Gate >= len(gates) || larkCallRead(gates, c) {
+	if c.CLI || c.Gate < 0 || c.Gate >= len(gates) || LarkCallRead(gates, c) {
 		return true
 	}
 	g := gates[c.Gate]
 	route := larkgateport.ForRoute(c.Method, c.Path, g.Rules)
-	if c.opaqueBody || hasAmbiguousOrOpaqueRuleBody(g, c) || (c.fileBody && g.Auth == nil) {
+	if c.OpaqueBody || HasAmbiguousOrOpaqueRuleBody(g, c) || (c.FileBody && g.Auth == nil) {
 		return route.CanBypass(nil)
 	}
-	return route.CanBypass(c.matchesRuleBody)
+	return route.CanBypass(c.MatchesRuleBody)
 }
 
-// larkCallOutwardWrite reports whether c is a gated connector write acting as the owner
+// LarkCallOutwardWrite reports whether c is a gated connector write acting as the owner
 // (not a read-only call and not an explicit lark-cli --as bot call).
-func larkCallOutwardWrite(gates []proto.CommandGate, c larkCall) bool {
-	if c.downloadLocal || larkCallRead(gates, c) {
+func LarkCallOutwardWrite(gates []proto.CommandGate, c LarkCall) bool {
+	if c.downloadLocal || LarkCallRead(gates, c) {
 		return false
 	}
 	if c.CLI && c.Method == "CLI" {
-		if r := larkGateRules(); r != nil && r.CLIBotActor(c.Args) {
+		if r := LarkGateRules(); r != nil && r.CLIBotActor(c.Args) {
 			return false
 		}
 	}
 	return true
 }
 
-// wholeCommandOutwardWrite conservatively routes a complex-command card to the owner when it could
+// WholeCommandOutwardWrite conservatively routes a complex-command card to the owner when it could
 // write on their behalf. Its display risk is calculated separately.
-func wholeCommandOutwardWrite(gates []proto.CommandGate, v larkVerdict, write bool, title string) bool {
-	if title == "" || wholeCommandReads(gates, v, write) {
+func WholeCommandOutwardWrite(gates []proto.CommandGate, v LarkVerdict, write bool, title string) bool {
+	if title == "" || WholeCommandReads(gates, v, write) {
 		return false
 	}
-	if write || len(v.calls) == 0 || v.unknown || v.dynamic || v.unparsed {
+	if write || len(v.Calls) == 0 || v.Unknown || v.Dynamic || v.Unparsed {
 		return true
 	}
-	return slices.ContainsFunc(v.calls, func(c larkCall) bool { return larkCallOutwardWrite(gates, c) })
+	return slices.ContainsFunc(v.Calls, func(c LarkCall) bool { return LarkCallOutwardWrite(gates, c) })
 }

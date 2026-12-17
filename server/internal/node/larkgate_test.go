@@ -163,17 +163,17 @@ EOF`, "other"},
 		v := classifyLark(tc.cmd, olGate(host), cwd, nil)
 		got := "allow"
 		switch {
-		case v.deny != "":
+		case v.Deny != "":
 			got = "deny"
-		case v.other:
+		case v.Other:
 			got = "other"
 		default:
-			for _, c := range v.calls {
+			for _, c := range v.Calls {
 				if larkDecision(olCfg(), c) == "confirm" {
 					got = "confirm"
 				}
 			}
-			if got == "allow" && v.unsure {
+			if got == "allow" && v.Unsure {
 				got = "other"
 			}
 		}
@@ -209,18 +209,18 @@ func TestLarkGateZshPrecommandModifiersAndCodeBuiltins(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			v := classifyLark(tc.command, gates, "", nil)
 			if tc.unknown {
-				if !v.other || !v.unknown || len(v.calls) != 0 || v.deny != "" {
+				if !v.Other || !v.Unknown || len(v.Calls) != 0 || v.Deny != "" {
 					t.Fatalf("%s: got %+v, want an opaque whole command", tc.command, v)
 				}
 				return
 			}
-			if v.other || v.unknown || v.unparsed || v.unsure || v.deny != "" || len(v.calls) != 1 {
+			if v.Other || v.Unknown || v.Unparsed || v.Unsure || v.Deny != "" || len(v.Calls) != 1 {
 				t.Fatalf("%s: got %+v, want one classified call", tc.command, v)
 			}
-			if v.calls[0].Method != tc.method {
-				t.Fatalf("%s: method %q, want %q", tc.command, v.calls[0].Method, tc.method)
+			if v.Calls[0].Method != tc.method {
+				t.Fatalf("%s: method %q, want %q", tc.command, v.Calls[0].Method, tc.method)
 			}
-			if got := larkDecision(olCfg(), v.calls[0]); got != "confirm" {
+			if got := larkDecision(olCfg(), v.Calls[0]); got != "confirm" {
 				t.Fatalf("%s: decision %q, want confirm", tc.command, got)
 			}
 			if tc.method == "POST" {
@@ -236,36 +236,36 @@ func TestLarkGateZshPrecommandModifiersAndCodeBuiltins(t *testing.T) {
 func TestLarkGateZshEqualsExpansion(t *testing.T) {
 	gates := olGate("")
 	read := classifyLark(`=ex GET /links/open`, gates, "", nil)
-	if len(read.calls) != 1 || read.calls[0].Method != "GET" || read.other || read.unknown || read.deny != "" {
+	if len(read.Calls) != 1 || read.Calls[0].Method != "GET" || read.Other || read.Unknown || read.Deny != "" {
 		t.Fatalf("=ex read: %+v", read)
 	}
 	write := classifyLark(`=ex POST /messages/99/recall`, gates, "", nil)
-	if len(write.calls) != 1 || write.calls[0].Method != "POST" || write.deny != "" {
+	if len(write.Calls) != 1 || write.Calls[0].Method != "POST" || write.Deny != "" {
 		t.Fatalf("=ex write: %+v", write)
 	}
-	if got := larkDecision(olCfg(), write.calls[0]); got != "confirm" {
+	if got := larkDecision(olCfg(), write.Calls[0]); got != "confirm" {
 		t.Fatalf("=ex write decision %q, want confirm", got)
 	}
 	cli := classifyLark(`=lark-cli im +messages-send --chat-id oc_x --text hi`, gates, "", nil)
-	if !cli.cliWrite && !cli.unknown && !cli.other {
+	if !cli.CliWrite && !cli.Unknown && !cli.Other {
 		t.Fatalf("=lark-cli write was treated as ordinary: %+v", cli)
 	}
 	// The expansion also names the program that runs the carried call: a shell, and a wrapper in front of the gate,
 	// must resolve to the same classification as their plain spelling.
 	for _, command := range []string{`=sh -c "ex POST /messages/99/recall"`, `=zsh -c "ex POST /messages/99/recall"`} {
 		v := classifyLark(command, gates, "", nil)
-		if len(v.calls) != 1 || v.calls[0].Method != "POST" || v.deny != "" || v.unparsed {
+		if len(v.Calls) != 1 || v.Calls[0].Method != "POST" || v.Deny != "" || v.Unparsed {
 			t.Fatalf("%s: got %+v, want the gated write inside the shell", command, v)
 		}
-		if got := larkDecision(olCfg(), v.calls[0]); got != "confirm" {
+		if got := larkDecision(olCfg(), v.Calls[0]); got != "confirm" {
 			t.Fatalf("%s: decision %q, want confirm", command, got)
 		}
 	}
 	wrapped := classifyLark(`=env ex POST /messages/99/recall`, gates, "", nil)
-	if len(wrapped.calls) != 1 || wrapped.calls[0].Method != "POST" || wrapped.deny != "" || wrapped.unparsed {
+	if len(wrapped.Calls) != 1 || wrapped.Calls[0].Method != "POST" || wrapped.Deny != "" || wrapped.Unparsed {
 		t.Fatalf("=env: got %+v, want the gated write behind the wrapper", wrapped)
 	}
-	if got := larkDecision(olCfg(), wrapped.calls[0]); got != "confirm" {
+	if got := larkDecision(olCfg(), wrapped.Calls[0]); got != "confirm" {
 		t.Fatalf("=env: decision %q, want confirm", got)
 	}
 }
@@ -275,7 +275,7 @@ func TestLarkSummary(t *testing.T) {
 	cwd := t.TempDir()
 	_ = os.WriteFile(filepath.Join(cwd, "msg.json"), []byte(`{"text":"来自文件"}`), 0o600)
 	v := classifyLark(`ex POST /conversations/7123/messages @msg.json && ex POST /messages/9/reactions '{"type":"OK"}'`, olGate(""), cwd, nil)
-	s := larkSummary(olGate(""), v.calls)
+	s := larkSummary(olGate(""), v.Calls)
 	for _, want := range []string{"以你的身份在示例上发消息", "POST /conversations/7123/messages", `"text": "来自文件"`, "表情回复", "POST /messages/9/reactions"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("summary lacks %q:\n%s", want, s)
@@ -311,14 +311,14 @@ func TestGatedWriteInComplexCommands(t *testing.T) {
 	} {
 		v := classifyLark(cmd, olGate(""), "", nil)
 		_, write := gateWrite(olGate(""), cmd)
-		got := v.other && write // followed or not, a write is confirmed
-		for _, c := range v.calls {
-			if !v.other && larkDecision(olCfg(), c) == "confirm" {
+		got := v.Other && write // followed or not, a write is confirmed
+		for _, c := range v.Calls {
+			if !v.Other && larkDecision(olCfg(), c) == "confirm" {
 				got = true
 			}
 		}
 		if got != want {
-			t.Errorf("%s: write caught %v, want %v (other %v)", cmd, got, want, v.other)
+			t.Errorf("%s: write caught %v, want %v (other %v)", cmd, got, want, v.Other)
 		}
 	}
 }
@@ -392,13 +392,13 @@ func TestLarkGateLocalQueries(t *testing.T) {
 	gates[0].Command = "ol"
 	for _, line := range []string{"ol status", "ol help", "ol --version", "ol events list | jq .", "ol status | head -n 1", "ol status | head -c 128", "ol status | grep ok"} {
 		v := classifyLark(line, gates, "", nil)
-		if len(v.calls) != 1 || v.other || !larkCallRead(gates, v.calls[0]) || larkDecision(proto.AssistantLark{Gates: gates}, v.calls[0]) != "allow" || wholeCommandOutwardWrite(gates, v, false, "query") {
+		if len(v.Calls) != 1 || v.Other || !larkCallRead(gates, v.Calls[0]) || larkDecision(proto.AssistantLark{Gates: gates}, v.Calls[0]) != "allow" || wholeCommandOutwardWrite(gates, v, false, "query") {
 			t.Errorf("%s: %+v", line, v)
 		}
 	}
 	for _, line := range []string{"ol events delete", "ol POST /messages", "ol status | sh", "ol status | sed -i x f", "ol status | awk 'system(1)'", "ol status | rg --pre=sh x", "ol status | python3", "ol status | head -c 128 doc.json", "ol status | jq . doc.json", "ol status | jq env"} {
 		v := classifyLark(line, gates, "", nil)
-		if !v.other && !v.unknown && len(v.calls) == 1 && larkCallRead(gates, v.calls[0]) {
+		if !v.Other && !v.Unknown && len(v.Calls) == 1 && larkCallRead(gates, v.Calls[0]) {
 			t.Errorf("unsafe: %s", line)
 		}
 	}

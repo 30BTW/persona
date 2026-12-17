@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"os"
@@ -16,44 +16,44 @@ import (
 )
 
 // Where text naming lark-cli matters (#8119). Words only run as a command at a command's own position, which
-// classifyLark reads; text anywhere else (a grep or perl pattern, a here-document written to a file, an echo) is data
+// ClassifyLark reads; text anywhere else (a grep or perl pattern, a here-document written to a file, an echo) is data
 // until a program executes it. That takes code a program is given (`python3 -c`, `awk`, caught by the program's own
 // words), a program reading what is piped or redirected into it (a shell, an interpreter, xargs, ssh), or a file
 // written now and run later in the same command. A script file's contents stay unread, as before (#4613).
 
-// larkFlow is what classifyLark notes of one segment for larkTextRuns.
-type larkFlow struct {
+// LarkFlow is what ClassifyLark notes of one segment for LarkTextRuns.
+type LarkFlow struct {
 	text     string
 	call     bool     // lark-cli's own call (or ssh's, read remotely): its words reach no other program
 	filter   bool     // an output filter: it prints what it is given or told, and runs none of it
 	program  bool     // anything else: a program that may run a file
-	inline   bool     // inline Python that starts, evaluates and loads nothing, pickle included (inertPythonCode), with no shell expansion in its words
+	inline   bool     // inline Python that starts, evaluates and loads nothing, pickle included (InertPythonCode), with no shell expansion in its words
 	opaque   bool     // a program whose code the command does not show (a script, a shell reading its input)
 	writes   bool     // it writes a file
-	notes    []string // the notes it writes (larkNoteFile): run only by a program that names them (#8148)
+	notes    []string // the notes it writes (LarkNoteFile): run only by a program that names them (#8148)
 	resolved bool     // this invocation came from a proven literal command-prefix assignment
 }
 
-// larkTextRuns: the command may run lark-cli where classifyLark cannot see it. That is a program with code the
+// LarkTextRuns: the command may run lark-cli where ClassifyLark cannot see it. That is a program with code the
 // command does not show in a command that names lark-cli (as before #8119, minus inline code that runs nothing
 // else), text naming lark-cli piped through filters into a program, or such text written to a file while a program
 // runs as well. Text naming lark-cli that only filters see or print stays data. In a sequential list (one command
 // after another, as written) only a program after the text was written can run the file, and a note (Markdown,
 // plain text, a log, a table) only a program that names it (#8148).
-func larkTextRuns(cmd string, flow []larkFlow, sequential bool) bool {
-	names := larkCLIRe.MatchString(cmd)
-	pipelineCalls := larkPipelineCallFlags(cmd, flow)
+func LarkTextRuns(cmd string, flow []LarkFlow, sequential bool) bool {
+	names := LarkCLIRe.MatchString(cmd)
+	pipelineCalls := LarkPipelineCallFlags(cmd, flow)
 	tainted, mentioned, writes, program, notesRun, pos := false, false, false, false, false, 0
 	var notes []string
-	runsNote := func(f larkFlow) bool {
+	runsNote := func(f LarkFlow) bool {
 		return f.program && slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(f.text, filepath.Base(n)) })
 	}
 	for i, f := range flow {
-		own := !f.call && larkCLIRe.MatchString(f.text)
+		own := !f.call && LarkCLIRe.MatchString(f.text)
 		piped := true // unless only another separator stands before the segment
 		if at := strings.Index(cmd[pos:], f.text); at >= 0 {
 			gap := cmd[pos : pos+at]
-			piped = pos > 0 && (strings.Trim(gap, " \t\n\\|&;") != "" || larkPipedFrom(gap))
+			piped = pos > 0 && (strings.Trim(gap, " \t\n\\|&;") != "" || LarkPipedFrom(gap))
 			pos += at + len(f.text)
 		}
 		// Provenance relaxes only a program outside a pipeline that actually calls
@@ -63,7 +63,7 @@ func larkTextRuns(cmd string, flow []larkFlow, sequential bool) bool {
 		}
 		tainted = f.filter && (own || piped && tainted)
 		// Inert inline Python cannot run a written file; it may read one as data, as it may read lark-cli's output
-		// from a pipe (#21575). selfContainedCode is not enough here: ruby require, lua dofile or pickle.load would
+		// from a pipe (#21575). SelfContainedCode is not enough here: ruby require, lua dofile or pickle.load would
 		// load the file and run it.
 		program = program || f.program && !f.inline && (!sequential || mentioned && writes)
 		notesRun = notesRun || mentioned && runsNote(f)
@@ -77,10 +77,10 @@ func larkTextRuns(cmd string, flow []larkFlow, sequential bool) bool {
 	return mentioned && (writes && program || notesRun)
 }
 
-// larkPipelineCallFlags marks each segment whose own pipeline contains a classified
+// LarkPipelineCallFlags marks each segment whose own pipeline contains a classified
 // lark-cli call. Semicolon-separated pipelines stay independent: a read in one must
 // not change the provenance boundary of an opaque program in another.
-func larkPipelineCallFlags(cmd string, flow []larkFlow) []bool {
+func LarkPipelineCallFlags(cmd string, flow []LarkFlow) []bool {
 	groups := make([]int, len(flow))
 	calls := map[int]bool{}
 	pos, group := 0, 0
@@ -88,7 +88,7 @@ func larkPipelineCallFlags(cmd string, flow []larkFlow) []bool {
 		connected := false
 		if at := strings.Index(cmd[pos:], f.text); at >= 0 {
 			gap := cmd[pos : pos+at]
-			connected = i > 0 && larkPipedFrom(gap)
+			connected = i > 0 && LarkPipedFrom(gap)
 			pos += at + len(f.text)
 		}
 		if i > 0 && !connected {
@@ -106,24 +106,24 @@ func larkPipelineCallFlags(cmd string, flow []larkFlow) []bool {
 	return out
 }
 
-// larkPipedFrom: the command text before a segment ends in a pipe (`|`, `|&`), not `||`.
-func larkPipedFrom(before string) bool {
+// LarkPipedFrom: the command text before a segment ends in a pipe (`|`, `|&`), not `||`.
+func LarkPipedFrom(before string) bool {
 	before = strings.TrimRight(before, " \t\n\\")
 	before = strings.TrimSuffix(before, "&")
 	return strings.HasSuffix(before, "|") && !strings.HasSuffix(before, "||")
 }
 
-// selfContainedCode: an interpreter given its whole program inline (python -c, node -e, ruby -e, perl -e, awk and
+// SelfContainedCode: an interpreter given its whole program inline (python -c, node -e, ruby -e, perl -e, awk and
 // sed scripts) that starts no program, evaluates no other code and loads none: the program is all in the command,
 // so its own words show whether it names lark-cli. A script file, a module or code read from input is not.
-func selfContainedCode(words []string) bool {
+func SelfContainedCode(words []string) bool {
 	if len(words) < 2 {
 		return false
 	}
 	base := filepath.Base(words[0])
 	switch {
 	case base == "awk" || base == "gawk":
-		scripts, ok := larkAwkScripts(words[1:], base == "gawk")
+		scripts, ok := LarkAwkScripts(words[1:], base == "gawk")
 		if !ok {
 			return false
 		}
@@ -132,7 +132,7 @@ func selfContainedCode(words []string) bool {
 				return false
 			}
 		}
-		return awkScriptReadsOnly(strings.Join(scripts, "\n"))
+		return AwkScriptReadsOnly(strings.Join(scripts, "\n"))
 	case base == "sed":
 		scripts, _, ok := larkgateport.SedScripts(words[1:])
 		if !ok {
@@ -144,13 +144,13 @@ func selfContainedCode(words []string) bool {
 			}
 		}
 		return true
-	case larkInterpreter.MatchString(base):
-		scripts, ok := larkInterpreterScripts(base, words[1:])
+	case LarkInterpreter.MatchString(base):
+		scripts, ok := LarkInterpreterScripts(base, words[1:])
 		if !ok {
 			return false
 		}
 		for _, code := range scripts {
-			if larkCodeRuns.MatchString(code) {
+			if LarkCodeRuns.MatchString(code) {
 				return false
 			}
 		}
@@ -159,10 +159,10 @@ func selfContainedCode(words []string) bool {
 	return false
 }
 
-// larkInterpreterScripts parses inline-code invocations of python/node/perl/ruby/lua/php with per-interpreter
+// LarkInterpreterScripts parses inline-code invocations of python/node/perl/ruby/lua/php with per-interpreter
 // allowlists, rejecting attached preload/module flags (e.g. -c..., -m..., -r..., --require=..., --import=...)
 // and scanning all arguments so trailing -e scripts or preload options cannot bypass validation.
-func larkInterpreterScripts(base string, args []string) ([]string, bool) {
+func LarkInterpreterScripts(base string, args []string) ([]string, bool) {
 	if strings.HasPrefix(base, "python") {
 		for i := 0; i < len(args); i++ {
 			w := args[i]
@@ -177,7 +177,7 @@ func larkInterpreterScripts(base string, args []string) ([]string, bool) {
 				}
 				return []string{args[i+1]}, true
 			}
-			if !larkPythonStdinFlags.MatchString(w) {
+			if !LarkPythonStdinFlags.MatchString(w) {
 				return nil, false
 			}
 		}
@@ -229,7 +229,7 @@ func larkInterpreterScripts(base string, args []string) ([]string, bool) {
 					if isPerl {
 						boolFlags = "nplwa"
 					}
-					script, hasScript, consumedNext, ok := parseShortEvalFlags(w, args, i, boolFlags, isPerl)
+					script, hasScript, consumedNext, ok := ParseShortEvalFlags(w, args, i, boolFlags, isPerl)
 					if !ok {
 						return nil, false
 					}
@@ -266,7 +266,7 @@ func larkInterpreterScripts(base string, args []string) ([]string, bool) {
 	return scripts, true
 }
 
-func parseShortEvalFlags(w string, args []string, idx int, boolFlags string, allowOctalZero bool) (script string, hasScript, consumedNext, ok bool) {
+func ParseShortEvalFlags(w string, args []string, idx int, boolFlags string, allowOctalZero bool) (script string, hasScript, consumedNext, ok bool) {
 	for j := 1; j < len(w); j++ {
 		ch := w[j]
 		switch {
@@ -291,7 +291,7 @@ func parseShortEvalFlags(w string, args []string, idx int, boolFlags string, all
 	return "", false, false, true
 }
 
-func isInertSegmentEnv(name string) bool {
+func IsInertSegmentEnv(name string) bool {
 	switch name {
 	case "LANG", "TZ", "NO_COLOR", "TERM", "COLUMNS", "LINES":
 		return true
@@ -299,29 +299,29 @@ func isInertSegmentEnv(name string) bool {
 	return strings.HasPrefix(name, "LC_")
 }
 
-func wordHasDynamicOrGlobOrBrace(word *syntax.Word) bool {
-	if _, dynamic := executionWord(word); dynamic {
+func WordHasDynamicOrGlobOrBrace(word *syntax.Word) bool {
+	if _, dynamic := ExecutionWord(word); dynamic {
 		return true
 	}
-	if wordExpandsToMany(word) {
+	if WordExpandsToMany(word) {
 		return true
 	}
 	for _, part := range word.Parts {
-		if lit, ok := part.(*syntax.Lit); ok && hasUnescapedShellGlobOrBrace(lit.Value) {
+		if lit, ok := part.(*syntax.Lit); ok && HasUnescapedShellGlobOrBrace(lit.Value) {
 			return true
 		}
 	}
 	return false
 }
 
-// staticSelfContainedSegment reports whether a raw shell segment has no xargs wrapper, no dynamic or
+// StaticSelfContainedSegment reports whether a raw shell segment has no xargs wrapper, no dynamic or
 // non-inert env assignments, and no runtime shell expansions, brace expansions, or unquoted globs in its
 // argument words. Leading control keywords (do/then/else) and time clauses are unwrapped before inspection.
 // stdinProgram says the segment is, word for word, a python program the gate read from a quoted here-document
-// (larkInlineSyntax): then, and only then, its arguments after the program may be double-quoted plain variables
-// (larkQuotedPlainVars). Python reads no option after `-`, so they are sys.argv data: they change neither the program
+// (LarkInlineSyntax): then, and only then, its arguments after the program may be double-quoted plain variables
+// (LarkQuotedPlainVars). Python reads no option after `-`, so they are sys.argv data: they change neither the program
 // the gate read nor the interpreter's options (#23867). Nothing before them may vary.
-func staticSelfContainedSegment(rawText string, rawWords, unwrappedWords []string, stdinProgram bool) bool {
+func StaticSelfContainedSegment(rawText string, rawWords, unwrappedWords []string, stdinProgram bool) bool {
 	prefixLen := len(rawWords) - len(unwrappedWords)
 	if prefixLen < 0 {
 		return false
@@ -331,7 +331,7 @@ func staticSelfContainedSegment(rawText string, rawWords, unwrappedWords []strin
 			return false
 		}
 	}
-	trimmed := larkStripLeadingKeywords(rawText, "do", "then", "else")
+	trimmed := LarkStripLeadingKeywords(rawText, "do", "then", "else")
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(trimmed), "")
 	if err != nil || len(file.Stmts) != 1 {
 		return false
@@ -352,40 +352,40 @@ func staticSelfContainedSegment(rawText string, rawWords, unwrappedWords []strin
 		return false
 	}
 	for _, assign := range call.Assigns {
-		if assign.Name == nil || assign.Array != nil || !isInertSegmentEnv(assign.Name.Value) {
+		if assign.Name == nil || assign.Array != nil || !IsInertSegmentEnv(assign.Name.Value) {
 			return false
 		}
-		if assign.Value != nil && wordHasDynamicOrGlobOrBrace(assign.Value) {
+		if assign.Value != nil && WordHasDynamicOrGlobOrBrace(assign.Value) {
 			return false
 		}
 	}
 	dataFrom := len(call.Args)
 	if stdinProgram && len(call.Args) == len(rawWords) {
-		dataFrom = larkPythonInlineDataFrom(call.Args, prefixLen)
+		dataFrom = LarkPythonInlineDataFrom(call.Args, prefixLen)
 	}
 	for i, arg := range call.Args {
-		if i >= dataFrom && larkQuotedPlainVars(arg) {
+		if i >= dataFrom && LarkQuotedPlainVars(arg) {
 			continue
 		}
-		if wordHasDynamicOrGlobOrBrace(arg) {
+		if WordHasDynamicOrGlobOrBrace(arg) {
 			return false
 		}
 	}
 	return true
 }
 
-// larkPythonInlineDataFrom is the index of the first program argument in args when args[at:] is
+// LarkPythonInlineDataFrom is the index of the first program argument in args when args[at:] is
 // `python [stdin flags] -c CODE …` with every word up to CODE static, else len(args).
-func larkPythonInlineDataFrom(args []*syntax.Word, at int) int {
+func LarkPythonInlineDataFrom(args []*syntax.Word, at int) int {
 	static := func(i int) (string, bool) {
-		if i >= len(args) || wordHasDynamicOrGlobOrBrace(args[i]) {
+		if i >= len(args) || WordHasDynamicOrGlobOrBrace(args[i]) {
 			return "", false
 		}
-		v, _ := executionWord(args[i])
+		v, _ := ExecutionWord(args[i])
 		return v, true
 	}
 	name, ok := static(at)
-	if base := filepath.Base(name); !ok || !strings.HasPrefix(base, "python") || !larkInterpreter.MatchString(base) {
+	if base := filepath.Base(name); !ok || !strings.HasPrefix(base, "python") || !LarkInterpreter.MatchString(base) {
 		return len(args)
 	}
 	i := at + 1
@@ -397,7 +397,7 @@ func larkPythonInlineDataFrom(args []*syntax.Word, at int) int {
 		if w == "-c" {
 			break
 		}
-		if !larkPythonStdinFlags.MatchString(w) {
+		if !LarkPythonStdinFlags.MatchString(w) {
 			return len(args)
 		}
 		i++
@@ -408,25 +408,25 @@ func larkPythonInlineDataFrom(args []*syntax.Word, at int) int {
 	return i + 2
 }
 
-// selfContainedSegment requires both selfContainedCode(words) and staticSelfContainedSegment(rawText, rawWords, words).
-// It is used for substitution filters (larkSubstitutionFilter), which never get the here-document exception.
-func selfContainedSegment(words, rawWords []string, rawText string) bool {
-	return selfContainedCode(words) && staticSelfContainedSegment(rawText, rawWords, words, false)
+// SelfContainedSegment requires both SelfContainedCode(words) and StaticSelfContainedSegment(rawText, rawWords, words).
+// It is used for substitution filters (LarkSubstitutionFilter), which never get the here-document exception.
+func SelfContainedSegment(words, rawWords []string, rawText string) bool {
+	return SelfContainedCode(words) && StaticSelfContainedSegment(rawText, rawWords, words, false)
 }
 
-// larkCodeRuns: what in inline code starts a program, evaluates code or loads it from elsewhere: calls, not words in
+// LarkCodeRuns: what in inline code starts a program, evaluates code or loads it from elsewhere: calls, not words in
 // its data (a message type "system" is no system()), and builtins only undotted (re.compile, json.load are fine).
-var larkCodeRuns = lazyre.New("(?i)(?:^|[^.\\w])(?:eval|exec|compile|__import__|import|require)\\s*\\(" +
+var LarkCodeRuns = lazyre.New("(?i)(?:^|[^.\\w])(?:eval|exec|compile|__import__|import|require)\\s*\\(" +
 	"|\\b(?:system|exec[a-z]+|popen[0-9]*|spawn[a-z]*|fork|getoutput|check_output)\\s*\\(" +
 	"|subprocess|importlib|runpy|child_process|ctypes|getattr|__builtins__|builtins|__dict__|globals\\s*\\(|\\bpty\\.|`|\\bqx\\W|%x[{(\\[]|open\\s*\\(\\s*[\"']\\s*\\|" +
 	"|\\b(?:posix_spawn\\w*|environ|putenv|unsetenv)\\b")
 
-// awkScriptReadsOnly reports whether an inline awk/gawk script contains no output or pipe redirections
+// AwkScriptReadsOnly reports whether an inline awk/gawk script contains no output or pipe redirections
 // (print/printf > / >> / | / |&), no system() or getline calls, no gawk @ directives (@include, @load,
 // indirect @fn calls), and no /inet special-file paths. Unlike a raw substring check, it understands awk
 // strings, comments, regex literals, logical OR (||), and comparison operators (>, >=) outside print/printf
 // redirection position so everyday read-only filters such as `NR > 1 {print $1}` stay allowed.
-func awkScriptReadsOnly(code string) bool {
+func AwkScriptReadsOnly(code string) bool {
 	if strings.TrimSpace(code) == "" || strings.IndexByte(code, 0) >= 0 || strings.Contains(code, "/inet") {
 		return false
 	}
@@ -758,11 +758,11 @@ func awkScriptReadsOnly(code string) bool {
 	return braceDepth == 0 && len(ctrlParens) == 0 && bracketDepth == 0
 }
 
-// larkAwkScripts collects every inline script of `awk|gawk [options] SCRIPT [files…]`, supporting POSIX
+// LarkAwkScripts collects every inline script of `awk|gawk [options] SCRIPT [files…]`, supporting POSIX
 // attached/separate `-F` and `-v` (and gawk-only `-e`, `--field-separator`, `--assign`, `--source` when allowGNU
 // is true; BWK/macOS awk silently ignores unknown `--` options without consuming their argument) while rejecting
 // unknown options and options after operands.
-func larkAwkScripts(args []string, allowGNU bool) ([]string, bool) {
+func LarkAwkScripts(args []string, allowGNU bool) ([]string, bool) {
 	var scripts []string
 	hasE, afterEnd, seenOperand := false, false, false
 	for i := 0; i < len(args); i++ {
@@ -841,22 +841,22 @@ func larkAwkScripts(args []string, allowGNU bool) ([]string, bool) {
 	return scripts, true
 }
 
-// larkWritesFileVars: a segment's redirections write a file (anything but /dev/null or another descriptor); the notes
-// among them (larkNoteFile) are listed apart. vars, when not nil, are the literal values earlier assignments in the
-// command gave (classifyLarkRelaxed): a note's directory may then come from one (larkNotePath, #15860).
-func larkWritesFileVars(redirect string, vars map[string]string) (writes bool, notes []string) {
+// LarkWritesFileVars: a segment's redirections write a file (anything but /dev/null or another descriptor); the notes
+// among them (LarkNoteFile) are listed apart. vars, when not nil, are the literal values earlier assignments in the
+// command gave (ClassifyLarkRelaxed): a note's directory may then come from one (LarkNotePath, #15860).
+func LarkWritesFileVars(redirect string, vars map[string]string) (writes bool, notes []string) {
 	for _, t := range strings.Fields(redirect) {
 		op := strings.TrimLeft(t, "0123456789&")
-		if !strings.HasPrefix(op, ">") || redirectFD.MatchString(t) {
+		if !strings.HasPrefix(op, ">") || RedirectFD.MatchString(t) {
 			continue
 		}
 		target := strings.TrimLeft(op, ">|")
-		if path, ok := larkNotePath(target, vars); ok {
+		if path, ok := LarkNotePath(target, vars); ok {
 			target = path
 		}
 		switch {
 		case target == "/dev/null":
-		case larkNoteFile.MatchString(target):
+		case LarkNoteFile.MatchString(target):
 			notes = append(notes, target)
 		default:
 			writes = true
@@ -865,11 +865,11 @@ func larkWritesFileVars(redirect string, vars map[string]string) (writes bool, n
 	return writes, notes
 }
 
-// larkNotePath is a redirect target whose directory comes from literal variables (`$d/note.md`, `"${d}/note.md"`),
+// LarkNotePath is a redirect target whose directory comes from literal variables (`$d/note.md`, `"${d}/note.md"`),
 // with them filled in. The file's own name has to be written out: a program that runs the note then names it
-// (larkTextRuns), as it would a literal path. ok is false for anything else, a variable this command did not set to a
+// (LarkTextRuns), as it would a literal path. ok is false for anything else, a variable this command did not set to a
 // literal value included; the target then stays a write.
-func larkNotePath(target string, vars map[string]string) (string, bool) {
+func LarkNotePath(target string, vars map[string]string) (string, bool) {
 	slash := strings.LastIndex(target, "/")
 	if len(vars) == 0 || slash < 0 || !strings.Contains(target[:slash], "$") ||
 		strings.ContainsAny(strings.Trim(target[slash+1:], `"'`), "$`\\\"'{}") {
@@ -883,41 +883,41 @@ func larkNotePath(target string, vars map[string]string) (string, bool) {
 	if !ok || len(call.Args) != 2 || len(file.Stmts[0].Redirs) != 0 {
 		return "", false
 	}
-	path, _, ok := literalLoopWord(call.Args[1], vars)
-	return path, ok && larkNoteFile.MatchString(path)
+	path, _, ok := LiteralLoopWord(call.Args[1], vars)
+	return path, ok && LarkNoteFile.MatchString(path)
 }
 
-// larkNoteFile: a literal path to a note (Markdown, plain text, a log, a table). No program runs one unless it is
+// LarkNoteFile: a literal path to a note (Markdown, plain text, a log, a table). No program runs one unless it is
 // told to: by its name.
-var larkNoteFile = lazyre.New(`^[\w./~+-]+\.(?:md|markdown|txt|log|csv|tsv)$`)
+var LarkNoteFile = lazyre.New(`^[\w./~+-]+\.(?:md|markdown|txt|log|csv|tsv)$`)
 
-// larkExecutableAssignment: an assignment that can change which program a command runs or what it loads. A PATH of
-// directories already trusted here (trustedPATH) does not; on another machine PATH names that machine's directories
-// and changes nothing here. extraPATH are the login shell's directories (larkExtraPATH).
-func larkExecutableAssignment(w string, remote bool, extraPATH larkExtraPATH) bool {
+// LarkExecutableAssignment: an assignment that can change which program a command runs or what it loads. A PATH of
+// directories already trusted here (TrustedPATH) does not; on another machine PATH names that machine's directories
+// and changes nothing here. extraPATH are the login shell's directories (LarkExtraPATH).
+func LarkExecutableAssignment(w string, remote bool, extraPATH LarkExtraPATH) bool {
 	k, val, _ := strings.Cut(w, "=")
-	if !larkExecutableEnv[k] {
+	if !LarkExecutableEnv[k] {
 		return false
 	}
-	return k != "PATH" || !remote && !trustedPATH(val, extraPATH)
+	return k != "PATH" || !remote && !TrustedPATH(val, extraPATH)
 }
 
-// larkPolicyExecutableAssignment extends larkExecutableAssignment for opt-in script-relaxation
+// LarkPolicyExecutableAssignment extends LarkExecutableAssignment for opt-in script-relaxation
 // checks by also treating any LD_* or DYLD_* dynamic-linker variable as executable-affecting.
-func larkPolicyExecutableAssignment(w string, remote bool, extraPATH larkExtraPATH) bool {
-	if larkExecutableAssignment(w, remote, extraPATH) {
+func LarkPolicyExecutableAssignment(w string, remote bool, extraPATH LarkExtraPATH) bool {
+	if LarkExecutableAssignment(w, remote, extraPATH) {
 		return true
 	}
 	k, _, ok := strings.Cut(w, "=")
 	return ok && (strings.HasPrefix(k, "LD_") || strings.HasPrefix(k, "DYLD_"))
 }
 
-// gateMentionedRes caches compiled word-boundary regexps for configured gate command/script names.
-var gateMentionedRes sync.Map // string -> *regexp.Regexp
+// GateMentionedRes caches compiled word-boundary regexps for configured gate command/script names.
+var GateMentionedRes sync.Map // string -> *regexp.Regexp
 
-// gateMentionedLiteral reports whether text mentions any configured gate's command name,
-// script path, or script basename as an isolated token (matching larkCLINamed boundaries).
-func gateMentionedLiteral(gates []proto.CommandGate, text string) bool {
+// GateMentionedLiteral reports whether text mentions any configured gate's command name,
+// script path, or script basename as an isolated token (matching LarkCLINamed boundaries).
+func GateMentionedLiteral(gates []proto.CommandGate, text string) bool {
 	if text == "" || len(gates) == 0 {
 		return false
 	}
@@ -942,31 +942,31 @@ func gateMentionedLiteral(gates []proto.CommandGate, text string) bool {
 	}
 	key := strings.Join(names, "|")
 	var re *regexp.Regexp
-	if cached, ok := gateMentionedRes.Load(key); ok {
+	if cached, ok := GateMentionedRes.Load(key); ok {
 		re = cached.(*regexp.Regexp)
 	} else {
 		re = regexp.MustCompile(`(^|[^A-Za-z0-9_.-])(?:` + key + `)([^A-Za-z0-9_.-]|$)`)
-		gateMentionedRes.Store(key, re)
+		GateMentionedRes.Store(key, re)
 	}
 	return re.MatchString(text)
 }
 
-// gateMentionedAnywhere reports whether text mentions any configured command gate
+// GateMentionedAnywhere reports whether text mentions any configured command gate
 // (command name, script path, or script basename) literally or as a parsed shell command.
-func gateMentionedAnywhere(gates []proto.CommandGate, text string) bool {
+func GateMentionedAnywhere(gates []proto.CommandGate, text string) bool {
 	if len(gates) == 0 || text == "" {
 		return false
 	}
-	return gateMentionedLiteral(gates, text) || gateNamed(gates, text)
+	return GateMentionedLiteral(gates, text) || GateNamed(gates, text)
 }
 
-// textMentionsGateOrCLI reports whether text mentions lark-cli or any configured command gate,
+// TextMentionsGateOrCLI reports whether text mentions lark-cli or any configured command gate,
 // either literally (with token boundaries) or after shell quote/escape decoding of parsed words.
-func textMentionsGateOrCLI(gates []proto.CommandGate, text string) bool {
+func TextMentionsGateOrCLI(gates []proto.CommandGate, text string) bool {
 	if text == "" {
 		return false
 	}
-	if larkCLINamed.MatchString(text) || gateMentionedAnywhere(gates, text) {
+	if LarkCLINamed.MatchString(text) || GateMentionedAnywhere(gates, text) {
 		return true
 	}
 	tree, err := syntax.NewParser().Parse(strings.NewReader(text), "")
@@ -982,8 +982,8 @@ func textMentionsGateOrCLI(gates []proto.CommandGate, text string) bool {
 		if !ok {
 			return true
 		}
-		val, _ := executionWord(word)
-		if val != "" && (larkCLINamed.MatchString(val) || gateMentionedLiteral(gates, val)) {
+		val, _ := ExecutionWord(word)
+		if val != "" && (LarkCLINamed.MatchString(val) || GateMentionedLiteral(gates, val)) {
 			found = true
 			return false
 		}
@@ -992,27 +992,27 @@ func textMentionsGateOrCLI(gates []proto.CommandGate, text string) bool {
 	return found
 }
 
-// segmentMentionsGateOrCLI checks a segment's raw text, redirections, and unquoted words
+// SegmentMentionsGateOrCLI checks a segment's raw text, redirections, and unquoted words
 // for any mention of lark-cli or a configured command gate.
-func segmentMentionsGateOrCLI(gates []proto.CommandGate, rawText, redirect string, words []string) bool {
-	if textMentionsGateOrCLI(gates, rawText) || textMentionsGateOrCLI(gates, redirect) {
+func SegmentMentionsGateOrCLI(gates []proto.CommandGate, rawText, redirect string, words []string) bool {
+	if TextMentionsGateOrCLI(gates, rawText) || TextMentionsGateOrCLI(gates, redirect) {
 		return true
 	}
-	if gateNamedFields(gates, words) {
+	if GateNamedFields(gates, words) {
 		return true
 	}
 	for _, w := range words {
-		if larkCLINamed.MatchString(w) || gateMentionedLiteral(gates, w) {
+		if LarkCLINamed.MatchString(w) || GateMentionedLiteral(gates, w) {
 			return true
 		}
 	}
 	return false
 }
 
-// strippedHeredocsMentionGateOrCLI inspects every here-document (and here-string) in rawCommand
-// before normalizeLarkCommandRelaxed can strip it, returning true if any body mentions lark-cli
+// StrippedHeredocsMentionGateOrCLI inspects every here-document (and here-string) in rawCommand
+// before NormalizeLarkCommandRelaxed can strip it, returning true if any body mentions lark-cli
 // or a configured command gate (or if rawCommand contains a heredoc marker that fails to parse).
-func strippedHeredocsMentionGateOrCLI(rawCommand string, gates []proto.CommandGate) bool {
+func StrippedHeredocsMentionGateOrCLI(rawCommand string, gates []proto.CommandGate) bool {
 	if !strings.Contains(rawCommand, "<<") {
 		return false
 	}
@@ -1040,7 +1040,7 @@ func strippedHeredocsMentionGateOrCLI(rawCommand string, gates []proto.CommandGa
 		}
 		var raw strings.Builder
 		if syntax.NewPrinter().Print(&raw, doc) == nil {
-			if textMentionsGateOrCLI(gates, raw.String()) {
+			if TextMentionsGateOrCLI(gates, raw.String()) {
 				mentioned = true
 				return false
 			}
@@ -1048,8 +1048,8 @@ func strippedHeredocsMentionGateOrCLI(rawCommand string, gates []proto.CommandGa
 			mentioned = true // fail closed if heredoc cannot be printed
 			return false
 		}
-		val, _ := executionWord(doc)
-		if val != "" && textMentionsGateOrCLI(gates, val) {
+		val, _ := ExecutionWord(doc)
+		if val != "" && TextMentionsGateOrCLI(gates, val) {
 			mentioned = true
 			return false
 		}
@@ -1058,32 +1058,32 @@ func strippedHeredocsMentionGateOrCLI(rawCommand string, gates []proto.CommandGa
 	return mentioned
 }
 
-// larkSystemPath: where lark-cli and the programs it starts are installed in the usual setups.
-var larkSystemPath = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/opt/homebrew/bin"}
+// LarkSystemPath: where lark-cli and the programs it starts are installed in the usual setups.
+var LarkSystemPath = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/opt/homebrew/bin"}
 
-func addTrustedDir(known map[string]bool, d string) {
+func AddTrustedDir(known map[string]bool, d string) {
 	if !filepath.IsAbs(d) {
 		return
 	}
 	c := filepath.Clean(d)
 	known[c] = true
-	if r := realPath(c); filepath.IsAbs(r) {
+	if r := RealPath(c); filepath.IsAbs(r) {
 		known[filepath.Clean(r)] = true
 	}
 }
 
-// trustedPATH: every directory of a PATH value is one this process's PATH, the login shell's (extraPATH) or the system
+// TrustedPATH: every directory of a PATH value is one this process's PATH, the login shell's (extraPATH) or the system
 // already has, so a command resolves among programs the gate already runs by name (an absolute lark-cli path is taken
 // as lark-cli too). The login shell's directories are where the assistant's own Bash finds an npm global install that
 // this process does not have (larkLoginPATH). $HOME, ~ and $PATH are read as here; any other expansion is not trusted.
-func trustedPATH(val string, extraPATH larkExtraPATH) bool {
+func TrustedPATH(val string, extraPATH LarkExtraPATH) bool {
 	known := map[string]bool{}
-	extra := append([]string(nil), larkSystemPath...)
+	extra := append([]string(nil), LarkSystemPath...)
 	if extraPATH != nil {
 		extra = append(extra, extraPATH()...)
 	}
 	for _, d := range append(filepath.SplitList(os.Getenv("PATH")), extra...) {
-		addTrustedDir(known, d)
+		AddTrustedDir(known, d)
 	}
 	home, _ := os.UserHomeDir()
 	for _, d := range strings.Split(val, ":") {
@@ -1097,17 +1097,17 @@ func trustedPATH(val string, extraPATH larkExtraPATH) bool {
 			}
 		}
 		c := filepath.Clean(d)
-		if strings.ContainsAny(d, "$`~") || (!known[c] && !known[filepath.Clean(realPath(c))]) {
+		if strings.ContainsAny(d, "$`~") || (!known[c] && !known[filepath.Clean(RealPath(c))]) {
 			return false
 		}
 	}
 	return true
 }
 
-// sshRemoteCommand is the command `ssh [options] host [command…]` runs on the other machine, "" for none (a login
+// SshRemoteCommand is the command `ssh [options] host [command…]` runs on the other machine, "" for none (a login
 // shell, or -N). ok is false for what the gate does not follow: an option ssh does not document here, a subsystem
 // (-s), a config file (-F) or an -o that runs a command of its own (ProxyCommand runs here).
-func sshRemoteCommand(args []string) (string, bool) {
+func SshRemoteCommand(args []string) (string, bool) {
 	const flags, values = "46AaCfGgKkMNnqTtVvXxYy", "BbcDEeIiJLlmOoPpQRSWw"
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -1151,10 +1151,10 @@ func sshRemoteCommand(args []string) (string, bool) {
 	return "", false // no host
 }
 
-// perlSubstitution: `perl [-0…] [-p|-n] [-i…] [-l] -e 's/A/B/flags' [files…]` with one substitution that evaluates no
+// PerlSubstitution: `perl [-0…] [-p|-n] [-i…] [-l] -e 's/A/B/flags' [files…]` with one substitution that evaluates no
 // code (no /e, no (?{…}), no @{[…]} or ${\…} in it) over plain file names: it rewrites text and runs nothing,
 // whatever its pattern says.
-func perlSubstitution(args []string) bool {
+func PerlSubstitution(args []string) bool {
 	code := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -1164,10 +1164,10 @@ func perlSubstitution(args []string) bool {
 			if code == "" || strings.ContainsAny(a, "|<>&") || strings.TrimSpace(a) != a {
 				return false // a program file, or a "file" that runs or redirects
 			}
-		case code == "" && perlSwitchesE.MatchString(a) && i+1 < len(args):
+		case code == "" && PerlSwitchesE.MatchString(a) && i+1 < len(args):
 			i++
 			code = args[i]
-		case perlSwitches.MatchString(a):
+		case PerlSwitches.MatchString(a):
 		default:
 			return false
 		}
@@ -1194,6 +1194,6 @@ func perlSubstitution(args []string) bool {
 }
 
 var (
-	perlSwitches  = lazyre.New(`^-(?:0[0-7]*|[pnl])*(?:i\S*)?$`)
-	perlSwitchesE = lazyre.New(`^-(?:0[0-7]*|[pnl])*e$`)
+	PerlSwitches  = lazyre.New(`^-(?:0[0-7]*|[pnl])*(?:i\S*)?$`)
+	PerlSwitchesE = lazyre.New(`^-(?:0[0-7]*|[pnl])*e$`)
 )

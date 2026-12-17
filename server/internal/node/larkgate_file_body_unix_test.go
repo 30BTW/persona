@@ -49,7 +49,7 @@ func TestReadBodyFileRejectsFIFOAndResolvedVirtualFS(t *testing.T) {
 	qDone := make(chan string, 1)
 	go func() {
 		v := classifyLark(`ex GET /health --url-query @`+fifo, olGate(""), dir, nil)
-		qDone <- v.deny
+		qDone <- v.Deny
 	}()
 	select {
 	case deny := <-qDone:

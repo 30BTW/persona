@@ -84,13 +84,13 @@ func TestRouteVariableConstantOverTheCommand(t *testing.T) {
 	} {
 		v := classifyLark(c.cmd, gates, "/tmp", nil)
 		if c.route == "" {
-			if !v.unknown || len(v.calls) != 0 {
-				t.Errorf("%s: route read (unknown=%v, calls=%v), want it unread", c.name, v.unknown, v.calls)
+			if !v.Unknown || len(v.Calls) != 0 {
+				t.Errorf("%s: route read (unknown=%v, calls=%v), want it unread", c.name, v.Unknown, v.Calls)
 			}
 			continue
 		}
-		if v.unknown || len(v.calls) == 0 || v.calls[0].Path != c.route || larkDecision(olCfg(), v.calls[0]) != "allow" {
-			t.Errorf("%s: unknown=%v calls=%v, want an allowed GET %s", c.name, v.unknown, v.calls, c.route)
+		if v.Unknown || len(v.Calls) == 0 || v.Calls[0].Path != c.route || larkDecision(olCfg(), v.Calls[0]) != "allow" {
+			t.Errorf("%s: unknown=%v calls=%v, want an allowed GET %s", c.name, v.Unknown, v.Calls, c.route)
 		}
 	}
 	// A directory not everyone may enter can fail to cd into (another user's home).
@@ -98,12 +98,12 @@ func TestRouteVariableConstantOverTheCommand(t *testing.T) {
 	if err := os.Mkdir(private, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if v := classifyLark(`cd `+private+` && `+f+`; for i in 1; do ex GET "/conversations/$F/messages"; done`, gates, "/tmp", nil); !v.unknown {
-		t.Errorf("cd into a private directory: calls=%v, want the route unread", v.calls)
+	if v := classifyLark(`cd `+private+` && `+f+`; for i in 1; do ex GET "/conversations/$F/messages"; done`, gates, "/tmp", nil); !v.Unknown {
+		t.Errorf("cd into a private directory: calls=%v, want the route unread", v.Calls)
 	}
 	// A write through the constant is read, and still confirmed.
 	v := classifyLark(`cd /tmp && `+f+`; ex POST "/conversations/$F/messages" '{"text":"hi"}'`, gates, "/tmp", nil)
-	if len(v.calls) != 1 || larkDecision(olCfg(), v.calls[0]) != "confirm" {
-		t.Errorf("write: calls=%v, want one confirmed POST", v.calls)
+	if len(v.Calls) != 1 || larkDecision(olCfg(), v.Calls[0]) != "confirm" {
+		t.Errorf("write: calls=%v, want one confirmed POST", v.Calls)
 	}
 }

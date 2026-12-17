@@ -42,14 +42,14 @@ func (n *Node) inboxLocalReadOnlyBash(command, cwd, launchCwd string, cfg proto.
 	if len(command) == 0 || len(command) > inboxReadOnlyMaxBytes || truncatedCommandNoteRe.MatchString(command) {
 		return false
 	}
-	if v.deny != "" || v.cliWrite || len(v.unread) > 0 || v.unparsed || v.dynamic || v.unsure {
+	if v.Deny != "" || v.CliWrite || len(v.Unread) > 0 || v.Unparsed || v.Dynamic || v.Unsure {
 		return false
 	}
-	for _, c := range v.calls {
-		if !larkCallRead(cfg.Gates, c) || larkDecision(cfg, c) != "allow" || !larkCallCanBypass(cfg.Gates, c) || c.isCLIResourceDownload() {
+	for _, c := range v.Calls {
+		if !larkCallRead(cfg.Gates, c) || larkDecision(cfg, c) != "allow" || !larkCallCanBypass(cfg.Gates, c) || c.IsCLIResourceDownload() {
 			return false
 		}
-		if c.fileBody || c.queryUnknown || c.dataInQuery {
+		if c.FileBody || c.QueryUnknown || c.DataInQuery {
 			return false
 		}
 	}
@@ -330,7 +330,7 @@ func inboxReadOnlyLarkCLICall(args []string, v larkVerdict) bool {
 			return false
 		}
 	}
-	for _, c := range v.calls {
+	for _, c := range v.Calls {
 		if c.CLI && slices.Equal(c.Args, args) {
 			return true
 		}
@@ -342,7 +342,7 @@ func inboxReadOnlyGateCall(gateIdx int, words []string, v larkVerdict) bool {
 	if len(words) < 3 || !larkgateport.StaticReadRequest(words[1:]) {
 		return false
 	}
-	return slices.ContainsFunc(v.calls, func(c larkCall) bool {
+return slices.ContainsFunc(v.Calls, func(c larkCall) bool {
 		return !c.CLI && c.Gate == gateIdx
 	})
 }

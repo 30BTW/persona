@@ -1,11 +1,11 @@
 // Code generated from lark-cli 1.0.100 `--help` output across every domain and subcommand; reviewed by hand.
-// The two tables give pflag arity for interspersed command-word recovery (splitLarkCLIArgs): a flag in
-// larkCLIKnownBoolFlags takes no value; a flag in larkCLIKnownValueFlags takes the next argv token; a flag in
+// The two tables give pflag arity for interspersed command-word recovery (SplitLarkCLIArgs): a flag in
+// LarkCLIKnownBoolFlags takes no value; a flag in LarkCLIKnownValueFlags takes the next argv token; a flag in
 // neither set is unknown to this build and is handled fail-closed.
 
-package node
+package larkgate
 
-var larkCLIKnownBoolFlags = map[string]bool{
+var LarkCLIKnownBoolFlags = map[string]bool{
 	"--aggregate-categories":        true,
 	"--ai-only":                     true,
 	"--all":                         true,
@@ -144,7 +144,7 @@ var larkCLIKnownBoolFlags = map[string]bool{
 	"-v":                            true,
 }
 
-var larkCLIKnownValueFlags = map[string]bool{
+var LarkCLIKnownValueFlags = map[string]bool{
 	"--access-scope":              true,
 	"--action":                    true,
 	"--actions":                   true,

@@ -340,7 +340,7 @@ func TestReadBodyFileRejectsUnsafeFiles(t *testing.T) {
 	// --url-query @file must enforce the same regular-file, size, symlink, and virtual-FS guards while
 	// preserving os.DevNull as curl's empty-file sentinel.
 	gates := olGate("")
-	if v := classifyLark(`ex GET /health --url-query @`+os.DevNull, gates, dir, nil); v.deny != "" || len(v.calls) != 1 {
+	if v := classifyLark(`ex GET /health --url-query @`+os.DevNull, gates, dir, nil); v.Deny != "" || len(v.Calls) != 1 {
 		t.Fatalf("--url-query @DevNull rejected: %+v", v)
 	}
 	for _, tc := range []struct {
@@ -351,18 +351,18 @@ func TestReadBodyFileRejectsUnsafeFiles(t *testing.T) {
 		{"directory", "@subdir"},
 		{"oversized file", "@" + overLimit},
 	} {
-		if v := classifyLark(`ex GET /health --url-query `+tc.arg, gates, dir, nil); v.deny == "" {
+		if v := classifyLark(`ex GET /health --url-query `+tc.arg, gates, dir, nil); v.Deny == "" {
 			t.Fatalf("--url-query %s (%q) was not denied: %+v", tc.name, tc.arg, v)
 		}
 	}
 	if _, err := os.Lstat(link); err == nil {
-		if v := classifyLark(`ex GET /health --url-query @`+link, gates, dir, nil); v.deny == "" {
+		if v := classifyLark(`ex GET /health --url-query @`+link, gates, dir, nil); v.Deny == "" {
 			t.Fatalf("--url-query symlink was not denied: %+v", v)
 		}
 	}
 	if runtime.GOOS != "windows" {
 		for _, virtual := range []string{"/dev/zero", "/proc/self/environ", "/sys/kernel/notes"} {
-			if v := classifyLark(`ex GET /health --url-query @`+virtual, gates, dir, nil); v.deny == "" {
+			if v := classifyLark(`ex GET /health --url-query @`+virtual, gates, dir, nil); v.Deny == "" {
 				t.Fatalf("--url-query virtual %q was not denied: %+v", virtual, v)
 			}
 		}
@@ -428,7 +428,7 @@ func TestLarkFiltersRejectWritingAndExecutionFlags(t *testing.T) {
 			t.Run(group+"/"+tc.name, func(t *testing.T) {
 				pipeline := `ex GET /health | ` + tc.cmd
 				v := classifyLark(pipeline, gates, dir, nil)
-				if v.other == safe || safe && len(v.calls) != 1 {
+				if v.Other == safe || safe && len(v.Calls) != 1 {
 					t.Fatalf("pipeline %q: %+v", pipeline, v)
 				}
 				if larkLoneGateCall(pipeline, gates) != safe {
@@ -445,7 +445,7 @@ func TestLarkFiltersRejectWritingAndExecutionFlags(t *testing.T) {
 
 	t.Run("sort --compress-program with lark-cli is opaque", func(t *testing.T) {
 		v := classifyLark(`lark-cli im +chat-messages-list --chat-id oc_a | sort --compress-program=/tmp/helper`, nil, dir, nil)
-		if !v.other || !v.unknown {
+		if !v.Other || !v.Unknown {
 			t.Fatalf("verdict = %+v, want other=true and unknown=true", v)
 		}
 	})
@@ -456,7 +456,7 @@ func TestLarkFiltersRejectWritingAndExecutionFlags(t *testing.T) {
 			`for id in 1111; do ex GET "/messages/$id/thread" | sort --compress-program=sh; done`,
 			`for id in 1111; do date -s '2026-01-01'; ex GET "/messages/$id/thread"; done`,
 		} {
-			if v := classifyLark(cmd, gates, dir, nil); !v.unknown {
+			if v := classifyLark(cmd, gates, dir, nil); !v.Unknown {
 				t.Fatalf("%q: verdict = %+v, want unknown=true", cmd, v)
 			}
 		}

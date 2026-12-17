@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"bytes"
@@ -14,28 +14,28 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// normalizeLarkCommand removes inert here-documents, reads programs handed over in here-documents and one-command
+// NormalizeLarkCommand removes inert here-documents, reads programs handed over in here-documents and one-command
 // groups as written inline (larkgate_inline.go) and resolves immediately preceding literal command assignments
 // solely for classification. It never executes the input.
-func normalizeLarkCommand(cmd, cwd string, gates []proto.CommandGate) string {
-	return normalizeLarkCommandRelaxed(cmd, cwd, gates, nil, nil, false)
+func NormalizeLarkCommand(cmd, cwd string, gates []proto.CommandGate) string {
+	return NormalizeLarkCommandRelaxed(cmd, cwd, gates, nil, nil, false)
 }
 
 // resolved, when non-nil, records the normalized segment positions whose executable came from a proven assignment.
 // The classifier uses that provenance only for the neighboring-opaque-program check; the command itself is still
 // parsed and classified normally. Positions, rather than word content, keep an identical later literal segment distinct.
-// relax (a bypass conversation, classifyLarkRelaxed) also lets a here-document's file be named through a literal
+// relax (a bypass conversation, ClassifyLarkRelaxed) also lets a here-document's file be named through a literal
 // variable set earlier in the list (`d=~/notes; cat > $d/note.md <<'EOF'`) and sit in a directory that does not exist
 // yet (made by mkdir in the same list), #15860.
 // stdinPrograms, when non-nil, records the python here-document programs whose quoted variable arguments may vary
-// (larkInlineSyntax), keyed by the rewritten segment's text: a -c written by hand matches only when the same command
+// (LarkInlineSyntax), keyed by the rewritten segment's text: a -c written by hand matches only when the same command
 // holds that here-document program word for word, which runs the same literal program with the same arguments.
-func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, resolved map[int]bool, stdinPrograms map[string]bool, relax bool) string {
+func NormalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, resolved map[int]bool, stdinPrograms map[string]bool, relax bool) string {
 	tree, err := syntax.NewParser().Parse(strings.NewReader(cmd), "")
 	if err != nil {
 		return cmd
 	}
-	inlined := larkInlineSyntax(tree, gates, stdinPrograms)
+	inlined := LarkInlineSyntax(tree, gates, stdinPrograms)
 	if inlined {
 		var out bytes.Buffer
 		if syntax.NewPrinter().Print(&out, tree) != nil {
@@ -49,16 +49,16 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 	// Only the leading prefix of simple commands, pipelines, clean subshells, and && / || chains takes part in
 	// assignment propagation. An unsupported suffix (loops, blocks, declarations) stops later resolutions without
 	// invalidating earlier ones; flat && / || lists still get heredoc handling below.
-	stmts, flat := larkFlatStmts(tree.Stmts)
-	prefixStmts := larkNormPrefix(tree.Stmts)
+	stmts, flat := LarkFlatStmts(tree.Stmts)
+	prefixStmts := LarkNormPrefix(tree.Stmts)
 	if !flat && len(prefixStmts) == 0 {
 		return cmd
 	}
-	if !larkNormAssignsSafe(prefixStmts, cmd, gates) {
+	if !LarkNormAssignsSafe(prefixStmts, cmd, gates) {
 		return cmd
 	}
-	state := larkNormState{
-		vars:     map[string]string{},
+	state := LarkNormState{
+		Vars:     map[string]string{},
 		varsDir:  map[string]string{},
 		textVars: map[string]string{},
 	}
@@ -69,10 +69,10 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 	segPosReliable := true
 	segmentPosition := 0
 	for i, stmt := range prefixStmts {
-		onTrue, onFalse, canFail := walkNormStmt(stmt, state, i == 0, cmd, gates, resolved, &segmentPosition, &segPosReliable, &changed)
+		onTrue, onFalse, canFail := WalkNormStmt(stmt, state, i == 0, cmd, gates, resolved, &segmentPosition, &segPosReliable, &changed)
 		if b, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
 			if canFail {
-				state = intersectNormState(onTrue, onFalse)
+				state = IntersectNormState(onTrue, onFalse)
 			} else {
 				state = onTrue
 			}
@@ -108,7 +108,7 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 	// path is a target or argument word's value: a literal word as before or, relaxed, one with variables from vars.
 	path := func(word *syntax.Word, value string) string {
 		if value == "" && relax {
-			if resolved, _, ok := literalLoopWord(word, vars); ok {
+			if resolved, _, ok := LiteralLoopWord(word, vars); ok {
 				return resolved
 			}
 		}
@@ -118,7 +118,7 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 		if homeOverridden && (target == "~" || strings.HasPrefix(target, "~/")) {
 			return false
 		}
-		return safeHeredocTarget(target, dir, relax)
+		return SafeHeredocTarget(target, dir, relax)
 	}
 	for _, stmt := range stmts {
 		call := stmt.Cmd.(*syntax.CallExpr)
@@ -137,7 +137,7 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 				}
 				value, ok := "", false
 				if relax && top[stmt] && !a.Append && a.Index == nil && a.Array == nil && a.Value != nil {
-					value, ok = larkLiteralAssignValue(a.Value, cmd)
+					value, ok = LarkLiteralAssignValue(a.Value, cmd)
 				}
 				if ok {
 					vars[a.Name.Value] = value
@@ -147,14 +147,14 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 			}
 			continue
 		}
-		name, dynamic := executionWord(call.Args[0])
+		name, dynamic := ExecutionWord(call.Args[0])
 		base := filepath.Base(name)
 		if name == "cd" && !dynamic && len(call.Args) == 2 && len(call.Assigns) == 0 && len(stmt.Redirs) == 0 {
-			to, expanded := executionWord(call.Args[1])
+			to, expanded := ExecutionWord(call.Args[1])
 			if homeOverridden && (to == "~" || strings.HasPrefix(to, "~/")) {
 				safe = false
 			}
-			if to = larkHomePath(to); !filepath.IsAbs(to) && filepath.IsAbs(dir) {
+			if to = LarkHomePath(to); !filepath.IsAbs(to) && filepath.IsAbs(dir) {
 				to = filepath.Join(dir, to)
 			}
 			if info, err := os.Stat(to); expanded || err != nil || !info.IsDir() || !filepath.IsAbs(to) {
@@ -172,13 +172,13 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 			allowed = true
 			goTest = true
 		}
-		if !allowed || name != base || dynamic || dynamicCommandName(name) || len(call.Assigns) != 0 {
+		if !allowed || name != base || dynamic || DynamicCommandName(name) || len(call.Assigns) != 0 {
 			safe = false
 		}
 		for _, arg := range call.Args[1:] {
-			value, expanded := executionWord(arg)
+			value, expanded := ExecutionWord(arg)
 			if expanded && relax {
-				if resolved, _, ok := literalLoopWord(arg, vars); ok {
+				if resolved, _, ok := LiteralLoopWord(arg, vars); ok {
 					value, expanded = resolved, false
 				}
 			}
@@ -237,7 +237,7 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 	}
 	if goTest {
 		for _, body := range bodies {
-			if !inertGoDocument(body) {
+			if !InertGoDocument(body) {
 				safe = false
 			}
 		}
@@ -255,7 +255,7 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 		changed = true
 	}
 	if !changed {
-		if len(resolved) > 0 && (!segPosReliable || !larkResolvedPrefixMatches(prefixStmts, segmentPosition)) {
+		if len(resolved) > 0 && (!segPosReliable || !LarkResolvedPrefixMatches(prefixStmts, segmentPosition)) {
 			clear(resolved)
 		}
 		return cmd // with the inline rewrites, if any
@@ -268,7 +268,7 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 		return cmd
 	}
 	result := out.String()
-	if len(resolved) > 0 && (!segPosReliable || !larkResolvedPrefixMatches(prefixStmts, segmentPosition)) {
+	if len(resolved) > 0 && (!segPosReliable || !LarkResolvedPrefixMatches(prefixStmts, segmentPosition)) {
 		clear(resolved)
 	}
 	return result
@@ -278,8 +278,8 @@ func normalizeLarkCommandRelaxed(cmd, cwd string, gates []proto.CommandGate, res
 // a running process. An unknown target is not proof of an ordinary file.
 // relax (a bypass conversation) also takes a file in directories that do not exist yet: the write then makes or fails
 // on plain directories under the nearest one that exists, which is checked as the parent would be (#15860).
-func safeHeredocTarget(name, cwd string, relax bool) bool {
-	if name = larkHomePath(name); !safeLiteralCommand(name) {
+func SafeHeredocTarget(name, cwd string, relax bool) bool {
+	if name = LarkHomePath(name); !SafeLiteralCommand(name) {
 		return false
 	}
 	if !filepath.IsAbs(name) {
@@ -294,7 +294,7 @@ func safeHeredocTarget(name, cwd string, relax bool) bool {
 		if !relax {
 			return false
 		}
-		if parent, err = larkMissingParent(filepath.Dir(name)); err != nil {
+		if parent, err = LarkMissingParent(filepath.Dir(name)); err != nil {
 			return false
 		}
 	}
@@ -312,9 +312,9 @@ func safeHeredocTarget(name, cwd string, relax bool) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// larkMissingParent is where a directory that does not exist would be made: the nearest existing ancestor, with its
+// LarkMissingParent is where a directory that does not exist would be made: the nearest existing ancestor, with its
 // symlinks resolved, joined with the missing rest. That ancestor has to be a directory.
-func larkMissingParent(dir string) (string, error) {
+func LarkMissingParent(dir string) (string, error) {
 	for missing := ""; ; {
 		real, err := filepath.EvalSymlinks(dir)
 		if err == nil {
@@ -345,8 +345,8 @@ func larkMissingParent(dir string) (string, error) {
 
 // go test can execute generated tests and package initializers. Only a document
 // containing comments and an optional package clause is inert for this purpose.
-func inertGoDocument(body *syntax.Word) bool {
-	value, dynamic := executionWord(body)
+func InertGoDocument(body *syntax.Word) bool {
+	value, dynamic := ExecutionWord(body)
 	if dynamic {
 		return false
 	}
@@ -379,15 +379,15 @@ func inertGoDocument(body *syntax.Word) bool {
 	}
 }
 
-// larkLiteralDirectory tracks only an explicit literal cd whose destination is a known existing directory. An empty
+// LarkLiteralDirectory tracks only an explicit literal cd whose destination is a known existing directory. An empty
 // result disables relative-prefix expansion until another absolute cd; bare cd, options, previous-directory syntax and
 // other users' home directories stay unknown.
-func larkLiteralDirectory(args []*syntax.Word, currentDir string) string {
+func LarkLiteralDirectory(args []*syntax.Word, currentDir string) string {
 	if len(args) != 2 {
 		return ""
 	}
-	to, _ := executionWord(args[1])
-	to = larkHomePath(to)
+	to, _ := ExecutionWord(args[1])
+	to = LarkHomePath(to)
 	if !filepath.IsAbs(to) && to != "." && to != ".." && !strings.HasPrefix(to, "./") && !strings.HasPrefix(to, "../") {
 		return "" // CDPATH can choose a directory outside currentDir
 	}
@@ -405,9 +405,9 @@ func larkLiteralDirectory(args []*syntax.Word, currentDir string) string {
 	return to
 }
 
-// larkNoParentReference rejects every parent component before a relative executable is joined to a tracked directory.
+// LarkNoParentReference rejects every parent component before a relative executable is joined to a tracked directory.
 // Without it, symlinked directories could make filepath.Clean differ from the kernel's component-by-component lookup.
-func larkNoParentReference(name string) bool {
+func LarkNoParentReference(name string) bool {
 	for _, part := range strings.Split(name, "/") {
 		if part == ".." {
 			return false
@@ -416,10 +416,10 @@ func larkNoParentReference(name string) bool {
 	return true
 }
 
-// larkRelativeGate keeps a newly resolved relative prefix from turning a configured gate command or script into an
+// LarkRelativeGate keeps a newly resolved relative prefix from turning a configured gate command or script into an
 // ordinary program merely because the invocation contains a slash. Basenames cover exact commands and script suffixes
 // after the prefix is joined to its tracked directory, and deliberately remain conservative across directories.
-func larkRelativeGate(gates []proto.CommandGate, name string) bool {
+func LarkRelativeGate(gates []proto.CommandGate, name string) bool {
 	base := filepath.Base(name)
 	for _, gate := range gates {
 		if gate.Command != "" && filepath.Base(gate.Command) == base ||
@@ -433,49 +433,49 @@ func larkRelativeGate(gates []proto.CommandGate, name string) bool {
 // These commands cannot execute another program, write a file through an option, or change shell state. Their output
 // redirections are checked separately. Keep this list narrower than unchanged: wrappers, interpreters, xargs, tee and
 // even general-purpose tools such as find, sed or awk do not belong here.
-var larkIndependentReadCommands = map[string]bool{
+var LarkIndependentReadCommands = map[string]bool{
 	"echo": true, ":": true, "true": true, "false": true, "pwd": true,
 	"ls": true, "cat": true, "head": true, "tail": true, "grep": true,
 	"cut": true, "tr": true, "wc": true, "jq": true,
 }
 
-func larkIndependentRead(args []*syntax.Word, words []string, executable int) bool {
-	if executable != 0 || !larkIndependentReadCommands[words[executable]] {
+func LarkIndependentRead(args []*syntax.Word, words []string, executable int) bool {
+	if executable != 0 || !LarkIndependentReadCommands[words[executable]] {
 		return false
 	}
-	return larkAllReadOnlyArgs(args[1:])
+	return LarkAllReadOnlyArgs(args[1:])
 }
 
 // These common non-builtin external file utilities cannot execute another program or mutate parent shell variables.
 // Keep this list strictly free of shell builtins, interpreters, and command wrappers.
-var larkIndependentExternalCommands = map[string]bool{
+var LarkIndependentExternalCommands = map[string]bool{
 	"rm":    true,
 	"mkdir": true,
 }
 
-func larkIndependentExternal(args []*syntax.Word, words []string, executable int, assigns []*syntax.Assign, redirs []*syntax.Redirect, unitLen int) bool {
-	if executable != 0 || unitLen != 1 || len(assigns) != 0 || !larkBindingRedirects(redirs) || !larkIndependentExternalCommands[words[executable]] {
+func LarkIndependentExternal(args []*syntax.Word, words []string, executable int, assigns []*syntax.Assign, redirs []*syntax.Redirect, unitLen int) bool {
+	if executable != 0 || unitLen != 1 || len(assigns) != 0 || !LarkBindingRedirects(redirs) || !LarkIndependentExternalCommands[words[executable]] {
 		return false
 	}
-	return larkAllReadOnlyArgs(args[1:])
+	return LarkAllReadOnlyArgs(args[1:])
 }
 
-func larkAllReadOnlyArgs(args []*syntax.Word) bool {
+func LarkAllReadOnlyArgs(args []*syntax.Word) bool {
 	for _, arg := range args {
-		if !larkReadOnlyWord(arg) {
+		if !LarkReadOnlyWord(arg) {
 			return false
 		}
 	}
 	return true
 }
 
-// larkReadOnlyWord permits literal glob/brace syntax and side-effect-free scalar parameters (including read-only $?).
+// LarkReadOnlyWord permits literal glob/brace syntax and side-effect-free scalar parameters (including read-only $?).
 // Actual brace expansion only adds read arguments. Command/process substitution, arithmetic, arrays and parameter
 // operators remain opaque. Parsing uses the bash dialect, while execution may use zsh: once a word contains a parameter
 // or literal '$', only pure ASCII $NAME/${NAME}/$? parameters and the literal set [A-Za-z0-9/._,@%-=] (plus spaces
 // inside double quotes, and never a leading unquoted '=') are accepted. This conservatively rejects zsh flags,
 // subscripts, modifiers and glob qualifiers rather than trying to blacklist each spelling.
-func larkReadOnlyWord(word *syntax.Word) bool {
+func LarkReadOnlyWord(word *syntax.Word) bool {
 	if word == nil {
 		return false
 	}
@@ -496,7 +496,7 @@ func larkReadOnlyWord(word *syntax.Word) bool {
 				walk(n.Parts, true, false)
 			case *syntax.Lit:
 				restricted = restricted || strings.Contains(n.Value, "$")
-				literalsSafe = literalsSafe && larkReadOnlyLiteral(n.Value, quoted, leading)
+				literalsSafe = literalsSafe && LarkReadOnlyLiteral(n.Value, quoted, leading)
 			case *syntax.SglQuoted:
 				if n.Dollar {
 					safe = false
@@ -504,7 +504,7 @@ func larkReadOnlyWord(word *syntax.Word) bool {
 				}
 			case *syntax.ParamExp:
 				restricted = true
-				safe = larkReadOnlyParameter(n)
+				safe = LarkReadOnlyParameter(n)
 			default:
 				safe = false
 			}
@@ -514,18 +514,18 @@ func larkReadOnlyWord(word *syntax.Word) bool {
 	return safe && (!restricted || literalsSafe)
 }
 
-func larkReadOnlyParameter(p *syntax.ParamExp) bool {
-	if !scalarParameter(p) {
+func LarkReadOnlyParameter(p *syntax.ParamExp) bool {
+	if !ScalarParameter(p) {
 		return false
 	}
 	name := p.Param.Value
 	if name == "?" {
 		return true
 	}
-	return isPlainShellIdent(name)
+	return IsPlainShellIdent(name)
 }
 
-func isPlainShellIdent(name string) bool {
+func IsPlainShellIdent(name string) bool {
 	if name == "" {
 		return false
 	}
@@ -539,7 +539,7 @@ func isPlainShellIdent(name string) bool {
 	return true
 }
 
-func larkReadOnlyLiteral(value string, quoted, leadingUnquoted bool) bool {
+func LarkReadOnlyLiteral(value string, quoted, leadingUnquoted bool) bool {
 	if leadingUnquoted && strings.HasPrefix(value, "=") {
 		return false // reject zsh =cmd filename expansion at the start of an unquoted word
 	}
@@ -561,15 +561,15 @@ func larkReadOnlyLiteral(value string, quoted, leadingUnquoted bool) bool {
 	return true
 }
 
-// larkBindingRedirects keeps assignments across descriptor duplication and literal /dev/null input/output. Real file
+// LarkBindingRedirects keeps assignments across descriptor duplication and literal /dev/null input/output. Real file
 // output, here-documents, inherited input descriptors and dynamic targets retain the old invalidation behavior.
-func larkBindingRedirects(redirs []*syntax.Redirect) bool {
+func LarkBindingRedirects(redirs []*syntax.Redirect) bool {
 	for _, redirect := range redirs {
 		if redirect == nil || redirect.Word == nil {
 			return false
 		}
-		// executionWord marks every expansion with '$', so a dynamic target cannot equal an accepted literal below.
-		target, _ := executionWord(redirect.Word)
+		// ExecutionWord marks every expansion with '$', so a dynamic target cannot equal an accepted literal below.
+		target, _ := ExecutionWord(redirect.Word)
 		if redirect.N != nil {
 			if redirect.N.Value == "" {
 				return false
@@ -599,23 +599,23 @@ func larkBindingRedirects(redirs []*syntax.Redirect) bool {
 	return true
 }
 
-// literalCommandPrefix is the unquoted field splitting of a statically assigned command prefix. Quotes and shell
+// LiteralCommandPrefix is the unquoted field splitting of a statically assigned command prefix. Quotes and shell
 // metacharacters inside a variable are data at runtime, not syntax to reinterpret; rejecting them here keeps that
 // distinction and prevents a value from smuggling in another command, glob or expansion.
-func literalCommandPrefix(value string) ([]string, bool) {
+func LiteralCommandPrefix(value string) ([]string, bool) {
 	fields := strings.Fields(value)
 	if len(fields) == 0 {
 		return nil, false
 	}
 	for _, field := range fields {
-		if !safeLiteralCommand(field) {
+		if !SafeLiteralCommand(field) {
 			return nil, false
 		}
 	}
 	return fields, true
 }
 
-func safeLiteralCommand(value string) bool {
+func SafeLiteralCommand(value string) bool {
 	if value == "" {
 		return false
 	}
@@ -628,8 +628,8 @@ func safeLiteralCommand(value string) bool {
 	return true
 }
 
-// larkHomePath is a path with a leading ~ (the shell's own home) expanded.
-func larkHomePath(p string) string {
+// LarkHomePath is a path with a leading ~ (the shell's own home) expanded.
+func LarkHomePath(p string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
 			return home + p[1:]
@@ -638,45 +638,45 @@ func larkHomePath(p string) string {
 	return p
 }
 
-type larkNormState struct {
-	vars       map[string]string
+type LarkNormState struct {
+	Vars       map[string]string
 	varsDir    map[string]string
 	textVars   map[string]string
 	currentDir string
 	// moved: a literal cd ran before. It changes nothing an absolute path names, but a relative one, or a bare name with
 	// "." or an empty entry in PATH, is looked up from the new directory: only absolute values resolve after it (#8389).
-	moved  bool
+	Moved  bool
 	unsafe bool
 }
 
-func (s larkNormState) clone() larkNormState {
-	return larkNormState{
-		vars:       maps.Clone(s.vars),
+func (s LarkNormState) Clone() LarkNormState {
+	return LarkNormState{
+		Vars:       maps.Clone(s.Vars),
 		varsDir:    maps.Clone(s.varsDir),
 		textVars:   maps.Clone(s.textVars),
 		currentDir: s.currentDir,
-		moved:      s.moved,
+		Moved:      s.Moved,
 		unsafe:     s.unsafe,
 	}
 }
 
-// intersectNormState keeps only facts guaranteed to hold along both execution paths a and b.
-func intersectNormState(a, b larkNormState) larkNormState {
-	out := larkNormState{
-		vars:     map[string]string{},
+// IntersectNormState keeps only facts guaranteed to hold along both execution paths a and b.
+func IntersectNormState(a, b LarkNormState) LarkNormState {
+	out := LarkNormState{
+		Vars:     map[string]string{},
 		varsDir:  map[string]string{},
 		textVars: map[string]string{},
-		moved:    a.moved || b.moved,
+		Moved:    a.Moved || b.Moved,
 		unsafe:   a.unsafe || b.unsafe,
 	}
 	if a.currentDir != "" && a.currentDir == b.currentDir {
 		out.currentDir = a.currentDir
 	} else if a.currentDir != b.currentDir {
-		out.moved = true
+		out.Moved = true
 	}
-	for k, v := range a.vars {
-		if bv, ok := b.vars[k]; ok && bv == v {
-			out.vars[k] = v
+	for k, v := range a.Vars {
+		if bv, ok := b.Vars[k]; ok && bv == v {
+			out.Vars[k] = v
 			if ad, ok := a.varsDir[k]; ok && ad != "" && b.varsDir[k] == ad {
 				out.varsDir[k] = ad
 			}
@@ -690,12 +690,12 @@ func intersectNormState(a, b larkNormState) larkNormState {
 	return out
 }
 
-// larkNormPrefix returns the leading prefix of statements made solely of simple commands, pipelines, clean subshells,
+// LarkNormPrefix returns the leading prefix of statements made solely of simple commands, pipelines, clean subshells,
 // and && / || chains.
-func larkNormPrefix(in []*syntax.Stmt) []*syntax.Stmt {
+func LarkNormPrefix(in []*syntax.Stmt) []*syntax.Stmt {
 	var out []*syntax.Stmt
 	for _, s := range in {
-		if !larkNormStmtOK(s, false) {
+		if !LarkNormStmtOK(s, false) {
 			break
 		}
 		out = append(out, s)
@@ -703,7 +703,7 @@ func larkNormPrefix(in []*syntax.Stmt) []*syntax.Stmt {
 	return out
 }
 
-func larkNormStmtOK(s *syntax.Stmt, inPipe bool) bool {
+func LarkNormStmtOK(s *syntax.Stmt, inPipe bool) bool {
 	if s.Background || s.Negated || s.Coprocess {
 		return false
 	}
@@ -711,39 +711,39 @@ func larkNormStmtOK(s *syntax.Stmt, inPipe bool) bool {
 	case *syntax.CallExpr:
 		return true
 	case *syntax.DeclClause:
-		return !inPipe && c.Variant != nil && c.Variant.Value == "export" && larkBindingRedirects(s.Redirs)
+		return !inPipe && c.Variant != nil && c.Variant.Value == "export" && LarkBindingRedirects(s.Redirs)
 	case *syntax.Subshell:
-		return larkBindingRedirects(s.Redirs)
+		return LarkBindingRedirects(s.Redirs)
 	case *syntax.BinaryCmd:
 		if len(s.Redirs) != 0 {
 			return false
 		}
 		if c.Op == syntax.Pipe || c.Op == syntax.PipeAll {
-			return larkNormStmtOK(c.X, true) && larkNormStmtOK(c.Y, true)
+			return LarkNormStmtOK(c.X, true) && LarkNormStmtOK(c.Y, true)
 		}
 		if !inPipe && (c.Op == syntax.AndStmt || c.Op == syntax.OrStmt) {
-			return larkNormStmtOK(c.X, false) && larkNormStmtOK(c.Y, false)
+			return LarkNormStmtOK(c.X, false) && LarkNormStmtOK(c.Y, false)
 		}
 	}
 	return false
 }
 
-// larkLiteralAssignValue extracts a static assignment value preserving POSIX double-quote backslash
+// LarkLiteralAssignValue extracts a static assignment value preserving POSIX double-quote backslash
 // semantics and rejecting ANSI-C ($'...') and localized ($"...") quotes as well as all expansions (including $?).
-func larkLiteralAssignValue(word *syntax.Word, cmd string) (string, bool) {
-	if home, ok := larkHomeWord(word, cmd); ok {
+func LarkLiteralAssignValue(word *syntax.Word, cmd string) (string, bool) {
+	if home, ok := LarkHomeWord(word, cmd); ok {
 		return home, true
 	}
-	if _, dynamic := executionWord(word); dynamic {
+	if _, dynamic := ExecutionWord(word); dynamic {
 		return "", false
 	}
-	value, _, ok := literalLoopWord(word, nil)
+	value, _, ok := LiteralLoopWord(word, nil)
 	return value, ok
 }
 
-// larkSingleQuotedParts encodes value as WordParts so syntax.Printer escapes embedded single quotes,
+// LarkSingleQuotedParts encodes value as WordParts so syntax.Printer escapes embedded single quotes,
 // preventing single-quote escape when printing rewritten script arguments.
-func larkSingleQuotedParts(value string) []syntax.WordPart {
+func LarkSingleQuotedParts(value string) []syntax.WordPart {
 	chunks := strings.Split(value, "'")
 	parts := make([]syntax.WordPart, 0, len(chunks)*2-1)
 	for i, chunk := range chunks {
@@ -757,9 +757,9 @@ func larkSingleQuotedParts(value string) []syntax.WordPart {
 	return parts
 }
 
-// larkSimpleRedirectTargets reports whether every redirect target is a plain unquoted word that shellcmd.Split
+// LarkSimpleRedirectTargets reports whether every redirect target is a plain unquoted word that shellcmd.Split
 // reads identically to the shell AST without splitting or truncating on embedded separators or quotes.
-func larkSimpleRedirectTargets(redirs []*syntax.Redirect) bool {
+func LarkSimpleRedirectTargets(redirs []*syntax.Redirect) bool {
 	for _, r := range redirs {
 		if r == nil || r.Word == nil {
 			continue
@@ -774,10 +774,10 @@ func larkSimpleRedirectTargets(redirs []*syntax.Redirect) bool {
 	return true
 }
 
-// larkResolvedPrefixMatches verifies a 1-to-1 bijection between AST CallExpr positions in prefixStmts
+// LarkResolvedPrefixMatches verifies a 1-to-1 bijection between AST CallExpr positions in prefixStmts
 // and shellcmd.Split segments, preventing segment-count shifts (including cross-statement +k/-k cancellation)
 // from assigning resolved-executable provenance to a different segment.
-func larkResolvedPrefixMatches(prefixStmts []*syntax.Stmt, want int) bool {
+func LarkResolvedPrefixMatches(prefixStmts []*syntax.Stmt, want int) bool {
 	var buf bytes.Buffer
 	if syntax.NewPrinter().Print(&buf, &syntax.File{Stmts: prefixStmts}) != nil {
 		return false
@@ -817,10 +817,10 @@ func larkResolvedPrefixMatches(prefixStmts []*syntax.Stmt, want int) bool {
 	return true
 }
 
-// larkScriptWordSafe rejects zsh-only parameter syntax that the bash AST represents as literal parts:
+// LarkScriptWordSafe rejects zsh-only parameter syntax that the bash AST represents as literal parts:
 // any unescaped "$" in a Lit (e.g. $~X, $=X, $+X, $^X, $#, $é) and any Lit starting with ":" or "["
 // immediately following a ParamExp (zsh parameter modifiers and subscripts).
-func larkScriptWordSafe(word *syntax.Word) bool {
+func LarkScriptWordSafe(word *syntax.Word) bool {
 	if word == nil {
 		return false
 	}
@@ -833,7 +833,7 @@ func larkScriptWordSafe(word *syntax.Word) bool {
 				if prevParam && (strings.HasPrefix(p.Value, ":") || strings.HasPrefix(p.Value, "[")) {
 					return false
 				}
-				if larkHasUnescapedDollar(p.Value, quoted) {
+				if LarkHasUnescapedDollar(p.Value, quoted) {
 					return false
 				}
 				prevParam = false
@@ -858,7 +858,7 @@ func larkScriptWordSafe(word *syntax.Word) bool {
 	return checkParts(word.Parts, false)
 }
 
-func larkHasUnescapedDollar(s string, quoted bool) bool {
+func LarkHasUnescapedDollar(s string, quoted bool) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] == '\\' && i+1 < len(s) {
 			if !quoted || strings.ContainsRune("\"\\$`\n", rune(s[i+1])) {
@@ -873,17 +873,17 @@ func larkHasUnescapedDollar(s string, quoted bool) bool {
 	return false
 }
 
-// larkZshIntegerSpecials are zsh integer specials whose assignment evaluates the RHS as arithmetic.
-var larkZshIntegerSpecials = map[string]bool{
+// LarkZshIntegerSpecials are zsh integer specials whose assignment evaluates the RHS as arithmetic.
+var LarkZshIntegerSpecials = map[string]bool{
 	"HISTSIZE": true, "SAVEHIST": true, "TMOUT": true, "MAILCHECK": true, "KEYTIMEOUT": true, "LISTMAX": true,
 }
 
-// larkSafeExportName accepts only ordinary shell identifiers that cannot redirect executable lookup,
+// LarkSafeExportName accepts only ordinary shell identifiers that cannot redirect executable lookup,
 // dynamic linking, field splitting, shell-managed state, zsh arithmetic specials, or gate config/credentials.
-func larkSafeExportName(name string, gates []proto.CommandGate) bool {
-	if !isPlainShellIdent(name) || name == "IFS" || name == "HOME" ||
-		larkExecutableEnv[name] || strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") ||
-		larkShellManaged(name) || larkZshIntegerSpecials[name] {
+func LarkSafeExportName(name string, gates []proto.CommandGate) bool {
+	if !IsPlainShellIdent(name) || name == "IFS" || name == "HOME" ||
+		LarkExecutableEnv[name] || strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") ||
+		LarkShellManaged(name) || LarkZshIntegerSpecials[name] {
 		return false
 	}
 	for _, g := range gates {
@@ -899,9 +899,9 @@ func larkSafeExportName(name string, gates []proto.CommandGate) bool {
 	return true
 }
 
-// larkSafeExportDecl validates `export KEY=literal ...` with no flags, naked names, dynamic values,
+// LarkSafeExportDecl validates `export KEY=literal ...` with no flags, naked names, dynamic values,
 // append/array/indexed syntax, or executable/sensitive environment variables.
-func larkSafeExportDecl(decl *syntax.DeclClause, cmd string, gates []proto.CommandGate) bool {
+func LarkSafeExportDecl(decl *syntax.DeclClause, cmd string, gates []proto.CommandGate) bool {
 	if decl == nil || decl.Variant == nil || decl.Variant.Value != "export" || len(decl.Args) == 0 {
 		return false
 	}
@@ -909,30 +909,30 @@ func larkSafeExportDecl(decl *syntax.DeclClause, cmd string, gates []proto.Comma
 		if a.Name == nil || a.Naked || a.Append || a.Index != nil || a.Array != nil || a.Value == nil {
 			return false
 		}
-		if !larkSafeExportName(a.Name.Value, gates) {
+		if !LarkSafeExportName(a.Name.Value, gates) {
 			return false
 		}
-		if _, ok := larkLiteralAssignValue(a.Value, cmd); !ok {
+		if _, ok := LarkLiteralAssignValue(a.Value, cmd); !ok {
 			return false
 		}
 	}
 	return true
 }
 
-// larkSafeUnsetCall validates plain `unset VAR...` with pure identifiers (no flags like -f, no subscripts,
+// LarkSafeUnsetCall validates plain `unset VAR...` with pure identifiers (no flags like -f, no subscripts,
 // no dynamic args, and no IFS/PATH/executable/shell-managed variables) and returns the target names.
-func larkSafeUnsetCall(call *syntax.CallExpr, redirs []*syntax.Redirect, unitLen int, gates []proto.CommandGate) ([]string, bool) {
-	if call == nil || unitLen != 1 || len(call.Assigns) != 0 || len(call.Args) < 2 || !larkBindingRedirects(redirs) {
+func LarkSafeUnsetCall(call *syntax.CallExpr, redirs []*syntax.Redirect, unitLen int, gates []proto.CommandGate) ([]string, bool) {
+	if call == nil || unitLen != 1 || len(call.Assigns) != 0 || len(call.Args) < 2 || !LarkBindingRedirects(redirs) {
 		return nil, false
 	}
-	cmdName, dyn := executionWord(call.Args[0])
+	cmdName, dyn := ExecutionWord(call.Args[0])
 	if dyn || cmdName != "unset" {
 		return nil, false
 	}
 	names := make([]string, 0, len(call.Args)-1)
 	for _, arg := range call.Args[1:] {
-		val, d := executionWord(arg)
-		if d || wordExpandsToMany(arg) || strings.HasPrefix(val, "-") || !larkSafeExportName(val, gates) {
+		val, d := ExecutionWord(arg)
+		if d || WordExpandsToMany(arg) || strings.HasPrefix(val, "-") || !LarkSafeExportName(val, gates) {
 			return nil, false
 		}
 		names = append(names, val)
@@ -940,9 +940,9 @@ func larkSafeUnsetCall(call *syntax.CallExpr, redirs []*syntax.Redirect, unitLen
 	return names, true
 }
 
-// larkAlwaysSucceeds reports whether stmt is a leading `cd /tmp` (consistent with larkLiteralConstants):
+// LarkAlwaysSucceeds reports whether stmt is a leading `cd /tmp` (consistent with LarkLiteralConstants):
 // only `/tmp`, as the very first statement, when `/tmp` is an existing directory, with no flags/assigns/redirs.
-func larkAlwaysSucceeds(stmt *syntax.Stmt, first bool) bool {
+func LarkAlwaysSucceeds(stmt *syntax.Stmt, first bool) bool {
 	if !first || stmt == nil || stmt.Negated || stmt.Background || stmt.Coprocess || len(stmt.Redirs) != 0 {
 		return false
 	}
@@ -950,9 +950,9 @@ func larkAlwaysSucceeds(stmt *syntax.Stmt, first bool) bool {
 	if !ok || len(call.Assigns) != 0 || len(call.Args) != 2 {
 		return false
 	}
-	cmdName, dyn0 := executionWord(call.Args[0])
-	target, dyn1 := executionWord(call.Args[1])
-	if dyn0 || dyn1 || wordExpandsToMany(call.Args[0]) || wordExpandsToMany(call.Args[1]) {
+	cmdName, dyn0 := ExecutionWord(call.Args[0])
+	target, dyn1 := ExecutionWord(call.Args[1])
+	if dyn0 || dyn1 || WordExpandsToMany(call.Args[0]) || WordExpandsToMany(call.Args[1]) {
 		return false
 	}
 	if cmdName != "cd" || target != "/tmp" {
@@ -962,9 +962,9 @@ func larkAlwaysSucceeds(stmt *syntax.Stmt, first bool) bool {
 	return err == nil && info.IsDir()
 }
 
-// larkNormAssignsSafe rejects any prefix containing dynamic, indexed, append, array, IFS, or executable-environment
+// LarkNormAssignsSafe rejects any prefix containing dynamic, indexed, append, array, IFS, or executable-environment
 // assignments (including unsafe export declarations) so those mutations cannot invalidate earlier variable inferences.
-func larkNormAssignsSafe(stmts []*syntax.Stmt, cmd string, gates []proto.CommandGate) bool {
+func LarkNormAssignsSafe(stmts []*syntax.Stmt, cmd string, gates []proto.CommandGate) bool {
 	safe := true
 	var check func(*syntax.Stmt)
 	check = func(s *syntax.Stmt) {
@@ -978,17 +978,17 @@ func larkNormAssignsSafe(stmts []*syntax.Stmt, cmd string, gates []proto.Command
 					safe = false
 					return
 				}
-				if a.Name.Value == "IFS" || larkExecutableEnv[a.Name.Value] {
+				if a.Name.Value == "IFS" || LarkExecutableEnv[a.Name.Value] {
 					safe = false // executable lookup and field splitting invalidate earlier inferences
 					return
 				}
-				if _, ok := larkLiteralAssignValue(a.Value, cmd); !ok {
+				if _, ok := LarkLiteralAssignValue(a.Value, cmd); !ok {
 					safe = false // expansions or special quote forms can alter shell state or decoded bytes
 					return
 				}
 			}
 		case *syntax.DeclClause:
-			if !larkSafeExportDecl(c, cmd, gates) {
+			if !LarkSafeExportDecl(c, cmd, gates) {
 				safe = false
 				return
 			}
@@ -1006,7 +1006,7 @@ func larkNormAssignsSafe(stmts []*syntax.Stmt, cmd string, gates []proto.Command
 	return true
 }
 
-func larkPipeUnit(s *syntax.Stmt) []*syntax.Stmt {
+func LarkPipeUnit(s *syntax.Stmt) []*syntax.Stmt {
 	var unit []*syntax.Stmt
 	var collect func(*syntax.Stmt)
 	collect = func(s *syntax.Stmt) {
@@ -1022,13 +1022,13 @@ func larkPipeUnit(s *syntax.Stmt) []*syntax.Stmt {
 	return unit
 }
 
-// resolveLiteralExecutableWord expands a concatenated executable word made of static literals and proven scalar
+// ResolveLiteralExecutableWord expands a concatenated executable word made of static literals and proven scalar
 // variables (e.g. "$WT/.venv/bin/python", ${WT}/.venv/bin/python, "/opt/wt/$SUB/python"). It requires at least one
 // scalar parameter expansion, rejects non-scalar/zsh/ANSI-C/locale forms, enforces a single safe path without ".."
 // segments or a leading "-", and cleans redundant slashes/dot segments so downstream gate/CLI matching sees the
 // canonical path.
-func resolveLiteralExecutableWord(word *syntax.Word, vars map[string]string) (combined string, usedVars []string, ok bool) {
-	if word == nil || !larkScriptWordSafe(word) || braceExpansion(word) {
+func ResolveLiteralExecutableWord(word *syntax.Word, vars map[string]string) (combined string, usedVars []string, ok bool) {
+	if word == nil || !LarkScriptWordSafe(word) || BraceExpansion(word) {
 		return "", nil, false
 	}
 	var out strings.Builder
@@ -1041,7 +1041,7 @@ func resolveLiteralExecutableWord(word *syntax.Word, vars map[string]string) (co
 				if !quoted && strings.ContainsAny(p.Value, "*?[{}$`~") {
 					return false
 				}
-				if writeUnescapedLit(&out, p.Value, quoted) {
+				if WriteUnescapedLit(&out, p.Value, quoted) {
 					return false
 				}
 			case *syntax.SglQuoted:
@@ -1054,11 +1054,11 @@ func resolveLiteralExecutableWord(word *syntax.Word, vars map[string]string) (co
 					return false
 				}
 			case *syntax.ParamExp:
-				if !larkReadOnlyParameter(p) || p.Param.Value == "?" {
+				if !LarkReadOnlyParameter(p) || p.Param.Value == "?" {
 					return false
 				}
 				value, exists := vars[p.Param.Value]
-				if !exists || !safeLiteralCommand(value) {
+				if !exists || !SafeLiteralCommand(value) {
 					return false
 				}
 				out.WriteString(value)
@@ -1074,11 +1074,11 @@ func resolveLiteralExecutableWord(word *syntax.Word, vars map[string]string) (co
 		return "", nil, false
 	}
 	raw := out.String()
-	if !safeLiteralCommand(raw) || strings.HasPrefix(raw, "-") || strings.HasSuffix(raw, "/") || !larkNoParentReference(raw) {
+	if !SafeLiteralCommand(raw) || strings.HasPrefix(raw, "-") || strings.HasSuffix(raw, "/") || !LarkNoParentReference(raw) {
 		return "", nil, false
 	}
 	cleaned := filepath.Clean(raw)
-	if cleaned == "." || cleaned == "/" || !safeLiteralCommand(cleaned) || strings.HasPrefix(cleaned, "-") || !larkNoParentReference(cleaned) {
+	if cleaned == "." || cleaned == "/" || !SafeLiteralCommand(cleaned) || strings.HasPrefix(cleaned, "-") || !LarkNoParentReference(cleaned) {
 		return "", nil, false
 	}
 	if strings.HasPrefix(raw, "./") && !strings.HasPrefix(cleaned, "./") {
@@ -1087,24 +1087,24 @@ func resolveLiteralExecutableWord(word *syntax.Word, vars map[string]string) (co
 	return cleaned, usedVars, true
 }
 
-// walkNormSubshell propagates outer proven bindings read-only into a clean subshell without letting inner
+// WalkNormSubshell propagates outer proven bindings read-only into a clean subshell without letting inner
 // assignments or directory changes escape back to the parent shell. Subshells alter shellcmd.Split segmentation,
 // so resolved-segment provenance is conservatively disabled whenever one is encountered.
-func walkNormSubshell(sub *syntax.Subshell, state larkNormState, cmd string, gates []proto.CommandGate, resolved map[int]bool, segPos *int, segPosReliable *bool, changed *bool) {
+func WalkNormSubshell(sub *syntax.Subshell, state LarkNormState, cmd string, gates []proto.CommandGate, resolved map[int]bool, segPos *int, segPosReliable *bool, changed *bool) {
 	*segPosReliable = false
 	if state.unsafe {
 		return
 	}
-	subPrefix := larkNormPrefix(sub.Stmts)
-	if len(subPrefix) == 0 || !larkNormAssignsSafe(subPrefix, cmd, gates) {
+	subPrefix := LarkNormPrefix(sub.Stmts)
+	if len(subPrefix) == 0 || !LarkNormAssignsSafe(subPrefix, cmd, gates) {
 		return
 	}
-	childState := state.clone()
+	childState := state.Clone()
 	for _, inner := range subPrefix {
-		onTrue, onFalse, canFail := walkNormStmt(inner, childState, false, cmd, gates, resolved, segPos, segPosReliable, changed)
+		onTrue, onFalse, canFail := WalkNormStmt(inner, childState, false, cmd, gates, resolved, segPos, segPosReliable, changed)
 		if b, ok := inner.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
 			if canFail {
-				childState = intersectNormState(onTrue, onFalse)
+				childState = IntersectNormState(onTrue, onFalse)
 			} else {
 				childState = onTrue
 			}
@@ -1117,10 +1117,10 @@ func walkNormSubshell(sub *syntax.Subshell, state larkNormState, cmd string, gat
 	}
 }
 
-// literalExecutableParam extracts the variable name when word is a plain scalar parameter expansion ($V, ${V})
+// LiteralExecutableParam extracts the variable name when word is a plain scalar parameter expansion ($V, ${V})
 // or a double-quoted single scalar expansion ("$V", "${V}"). Double-quoted expansions suppress word splitting, so
 // callers must require a single safe token when quoted is true.
-func literalExecutableParam(word *syntax.Word) (name string, quoted, ok bool) {
+func LiteralExecutableParam(word *syntax.Word) (name string, quoted, ok bool) {
 	if word == nil || len(word.Parts) != 1 {
 		return "", false, false
 	}
@@ -1140,76 +1140,76 @@ func literalExecutableParam(word *syntax.Word) (name string, quoted, ok bool) {
 	default:
 		return "", false, false
 	}
-	if !scalarParameter(p) {
+	if !ScalarParameter(p) {
 		return "", false, false
 	}
 	return p.Param.Value, quoted, true
 }
 
-// walkNormStmt propagates proven bindings through && and || using two exit states:
+// WalkNormStmt propagates proven bindings through && and || using two exit states:
 // onTrue holds when stmt succeeds (the only entry to the right side of &&),
 // onFalse holds when stmt fails (the only entry to the right side of ||).
 // canFail is false only when the statement provably always succeeds (leading `cd /tmp`, pure literal
 // assignment, or safe literal export), allowing `cd /tmp && B=/opt/tools/mycli; $B ...` to keep B
 // while keeping conditional/failing chains conservative.
-func walkNormStmt(stmt *syntax.Stmt, state larkNormState, first bool, cmd string, gates []proto.CommandGate, resolved map[int]bool, segPos *int, segPosReliable *bool, changed *bool) (onTrue, onFalse larkNormState, canFail bool) {
+func WalkNormStmt(stmt *syntax.Stmt, state LarkNormState, first bool, cmd string, gates []proto.CommandGate, resolved map[int]bool, segPos *int, segPosReliable *bool, changed *bool) (onTrue, onFalse LarkNormState, canFail bool) {
 	if b, ok := stmt.Cmd.(*syntax.BinaryCmd); ok {
 		switch b.Op {
 		case syntax.AndStmt:
-			xTrue, xFalse, xCanFail := walkNormStmt(b.X, state, first, cmd, gates, resolved, segPos, segPosReliable, changed)
-			yTrue, yFalse, yCanFail := walkNormStmt(b.Y, xTrue, false, cmd, gates, resolved, segPos, segPosReliable, changed)
+			xTrue, xFalse, xCanFail := WalkNormStmt(b.X, state, first, cmd, gates, resolved, segPos, segPosReliable, changed)
+			yTrue, yFalse, yCanFail := WalkNormStmt(b.Y, xTrue, false, cmd, gates, resolved, segPos, segPosReliable, changed)
 			if !xCanFail {
 				return yTrue, yFalse, yCanFail
 			}
-			return yTrue, intersectNormState(xFalse, yFalse), true
+			return yTrue, IntersectNormState(xFalse, yFalse), true
 		case syntax.OrStmt:
-			xTrue, xFalse, _ := walkNormStmt(b.X, state, first, cmd, gates, resolved, segPos, segPosReliable, changed)
-			yTrue, yFalse, _ := walkNormStmt(b.Y, xFalse, false, cmd, gates, resolved, segPos, segPosReliable, changed)
-			return intersectNormState(xTrue, yTrue), yFalse, true
+			xTrue, xFalse, _ := WalkNormStmt(b.X, state, first, cmd, gates, resolved, segPos, segPosReliable, changed)
+			yTrue, yFalse, _ := WalkNormStmt(b.Y, xFalse, false, cmd, gates, resolved, segPos, segPosReliable, changed)
+			return IntersectNormState(xTrue, yTrue), yFalse, true
 		}
 	}
-	before := state.clone()
-	unit := larkPipeUnit(stmt)
-	after, wasCD, unitCanFail := applyNormUnit(unit, state, first, cmd, gates, resolved, segPos, segPosReliable, changed)
+	before := state.Clone()
+	unit := LarkPipeUnit(stmt)
+	after, wasCD, unitCanFail := ApplyNormUnit(unit, state, first, cmd, gates, resolved, segPos, segPosReliable, changed)
 	if wasCD {
 		// If cd failed (entering the right arm of ||), do not assume the target directory was entered.
-		before.moved = true
+		before.Moved = true
 		before.currentDir = ""
 		before.unsafe = after.unsafe
 		return after, before, unitCanFail
 	}
-	return after, after.clone(), unitCanFail
+	return after, after.Clone(), unitCanFail
 }
 
-func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd string, gates []proto.CommandGate, resolved map[int]bool, segPos *int, segPosReliable *bool, changed *bool) (larkNormState, bool, bool) {
+func ApplyNormUnit(unit []*syntax.Stmt, state LarkNormState, first bool, cmd string, gates []proto.CommandGate, resolved map[int]bool, segPos *int, segPosReliable *bool, changed *bool) (LarkNormState, bool, bool) {
 	wasCD := false
 	canFail := true
 	for _, stmt := range unit {
 		if sub, ok := stmt.Cmd.(*syntax.Subshell); ok {
-			walkNormSubshell(sub, state, cmd, gates, resolved, segPos, segPosReliable, changed)
+			WalkNormSubshell(sub, state, cmd, gates, resolved, segPos, segPosReliable, changed)
 			continue
 		}
 		position := *segPos
 		*segPos++
-		if !larkSimpleRedirectTargets(stmt.Redirs) {
+		if !LarkSimpleRedirectTargets(stmt.Redirs) {
 			*segPosReliable = false
 		}
 		if state.unsafe {
 			continue
 		}
 		if decl, ok := stmt.Cmd.(*syntax.DeclClause); ok {
-			if len(unit) > 1 || !larkBindingRedirects(stmt.Redirs) || !larkSafeExportDecl(decl, cmd, gates) {
+			if len(unit) > 1 || !LarkBindingRedirects(stmt.Redirs) || !LarkSafeExportDecl(decl, cmd, gates) {
 				state.unsafe = true
 				continue
 			}
 			for _, a := range decl.Args {
-				delete(state.vars, a.Name.Value)
+				delete(state.Vars, a.Name.Value)
 				delete(state.varsDir, a.Name.Value)
 				delete(state.textVars, a.Name.Value)
-				if value, ok := larkLiteralAssignValue(a.Value, cmd); ok {
+				if value, ok := LarkLiteralAssignValue(a.Value, cmd); ok {
 					state.textVars[a.Name.Value] = value
-					if _, ok := literalCommandPrefix(value); ok {
-						state.vars[a.Name.Value] = value
+					if _, ok := LiteralCommandPrefix(value); ok {
+						state.Vars[a.Name.Value] = value
 						state.varsDir[a.Name.Value] = state.currentDir
 					}
 				}
@@ -1221,7 +1221,7 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 		}
 		call := stmt.Cmd.(*syntax.CallExpr)
 		if len(call.Args) == 0 {
-			if len(unit) > 1 || !larkBindingRedirects(stmt.Redirs) {
+			if len(unit) > 1 || !LarkBindingRedirects(stmt.Redirs) {
 				state.unsafe = true // an assignment in a pipe or with non-binding redirects sets nothing safe for later commands
 				continue
 			}
@@ -1229,16 +1229,16 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 				if a.Name == nil {
 					continue
 				}
-				delete(state.vars, a.Name.Value)
+				delete(state.Vars, a.Name.Value)
 				delete(state.varsDir, a.Name.Value)
 				delete(state.textVars, a.Name.Value)
 				if a.Append || a.Index != nil || a.Array != nil || a.Value == nil {
 					continue
 				}
-				if value, ok := larkLiteralAssignValue(a.Value, cmd); ok {
+				if value, ok := LarkLiteralAssignValue(a.Value, cmd); ok {
 					state.textVars[a.Name.Value] = value
-					if _, ok := literalCommandPrefix(value); ok {
-						state.vars[a.Name.Value] = value
+					if _, ok := LiteralCommandPrefix(value); ok {
+						state.Vars[a.Name.Value] = value
 						state.varsDir[a.Name.Value] = state.currentDir
 					}
 				}
@@ -1250,9 +1250,9 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 		}
 		words := make([]string, len(call.Args))
 		for i, word := range call.Args {
-			words[i], _ = executionWord(word)
+			words[i], _ = ExecutionWord(word)
 		}
-		suffix, ok := unwrapCommand(words)
+		suffix, ok := UnwrapCommand(words)
 		if !ok || len(suffix) == 0 {
 			state.unsafe = true
 			continue // unknown wrapper form or wrapper without target command must not propagate bindings
@@ -1260,7 +1260,7 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 		resolvedAbsolute := false
 		index := len(words) - len(suffix)
 		base := filepath.Base(suffix[0])
-		scriptArguments := commandShells[strings.TrimRight(base, "0123456789.")] || base == "ssh"
+		scriptArguments := CommandShells[strings.TrimRight(base, "0123456789.")] || base == "ssh"
 		type scriptReplacement struct {
 			index int
 			value string
@@ -1270,14 +1270,14 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 		if scriptArguments {
 			for i := index + 1; i < len(call.Args); i++ {
 				arg := call.Args[i]
-				if !larkScriptWordSafe(arg) {
+				if !LarkScriptWordSafe(arg) {
 					continue
 				}
-				value, replaced, literal := literalLoopWord(arg, state.vars)
+				value, replaced, literal := LiteralLoopWord(arg, state.Vars)
 				if !literal || !replaced {
 					// Text bindings also cover literal script fragments. Unquoted field splitting rules still
 					// reject a multiword value; a quoted expansion stays one word.
-					value, replaced, literal = literalLoopWord(arg, state.textVars)
+					value, replaced, literal = LiteralLoopWord(arg, state.textVars)
 				}
 				if !literal || !replaced {
 					continue
@@ -1295,10 +1295,10 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 			if i == index || replacedArgs[i] {
 				continue
 			}
-			_, dynamic := executionWord(arg)
-			if dynamic || wordExpandsToMany(arg) || !larkScriptWordSafe(arg) {
+			_, dynamic := ExecutionWord(arg)
+			if dynamic || WordExpandsToMany(arg) || !LarkScriptWordSafe(arg) {
 				dynamicArgs = true
-				if !larkReadOnlyWord(arg) {
+				if !LarkReadOnlyWord(arg) {
 					argsReadOnly = false
 					break
 				}
@@ -1310,18 +1310,18 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 		}
 		// Commit script argument replacements only after all sibling arguments passed side-effect validation.
 		for _, r := range scriptReplacements {
-			call.Args[r.index].Parts = larkSingleQuotedParts(r.value)
+			call.Args[r.index].Parts = LarkSingleQuotedParts(r.value)
 			words[r.index], *changed = r.value, true
 		}
 		var prefix []string
 		var usedVars []string
 		var literal bool
-		if paramName, quoted, ok := literalExecutableParam(call.Args[index]); ok && !quoted {
-			if value, ok := state.vars[paramName]; ok {
-				prefix, literal = literalCommandPrefix(value)
+		if paramName, quoted, ok := LiteralExecutableParam(call.Args[index]); ok && !quoted {
+			if value, ok := state.Vars[paramName]; ok {
+				prefix, literal = LiteralCommandPrefix(value)
 				usedVars = []string{paramName}
 			}
-		} else if combined, varsUsed, ok := resolveLiteralExecutableWord(call.Args[index], state.vars); ok {
+		} else if combined, varsUsed, ok := ResolveLiteralExecutableWord(call.Args[index], state.Vars); ok {
 			prefix, usedVars, literal = []string{combined}, varsUsed, true
 		}
 		if literal {
@@ -1330,7 +1330,7 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 			if strings.HasPrefix(prefix[0], "-") {
 				literal = false
 			}
-			resolvable := literal && (!state.moved || filepath.IsAbs(prefix[0]))
+			resolvable := literal && (!state.Moved || filepath.IsAbs(prefix[0]))
 			allVarsAtCurrentDir := state.currentDir != "" && len(usedVars) > 0
 			for _, v := range usedVars {
 				if state.varsDir[v] != state.currentDir {
@@ -1339,10 +1339,10 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 				}
 			}
 			// System binary directories have special filter semantics downstream; keep relative prefixes opaque there.
-			if literal && state.moved && !filepath.IsAbs(prefix[0]) && strings.HasPrefix(prefix[0], "./") &&
-				larkNoParentReference(prefix[0]) && allVarsAtCurrentDir &&
+			if literal && state.Moved && !filepath.IsAbs(prefix[0]) && strings.HasPrefix(prefix[0], "./") &&
+				LarkNoParentReference(prefix[0]) && allVarsAtCurrentDir &&
 				filepath.Dir(filepath.Join(state.currentDir, prefix[0])) != "/bin" && filepath.Dir(filepath.Join(state.currentDir, prefix[0])) != "/usr/bin" &&
-				!isLarkCLI(prefix[0]) && !larkRelativeGate(gates, prefix[0]) {
+				!IsLarkCLI(prefix[0]) && !LarkRelativeGate(gates, prefix[0]) {
 				prefix[0] = filepath.Join(state.currentDir, prefix[0])
 				resolvable = true
 			}
@@ -1362,21 +1362,21 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 			}
 		}
 		name := words[0]
-		unsetNames, safeUnset := larkSafeUnsetCall(call, stmt.Redirs, len(unit), gates)
-		independentExternal := larkIndependentExternal(call.Args, words, index, call.Assigns, stmt.Redirs, len(unit))
+		unsetNames, safeUnset := LarkSafeUnsetCall(call, stmt.Redirs, len(unit), gates)
+		independentExternal := LarkIndependentExternal(call.Args, words, index, call.Assigns, stmt.Redirs, len(unit))
 		simpleCD := name == "cd" && len(unit) == 1 && len(call.Args) <= 2 && len(call.Assigns) == 0 && len(stmt.Redirs) == 0
 		literalCD := simpleCD
 		if literalCD {
 			for _, arg := range call.Args {
-				_, dynamic := executionWord(arg)
-				literalCD = literalCD && !dynamic && !wordExpandsToMany(arg)
+				_, dynamic := ExecutionWord(arg)
+				literalCD = literalCD && !dynamic && !WordExpandsToMany(arg)
 			}
 		}
 		provenDynamicCD := false
 		if simpleCD && !literalCD && len(call.Args) == 2 {
-			_, _, provenDynamicCD = resolveLiteralExecutableWord(call.Args[1], state.vars)
+			_, _, provenDynamicCD = ResolveLiteralExecutableWord(call.Args[1], state.Vars)
 		}
-		if dynamicArgs && !larkIndependentRead(call.Args, words, index) && !independentExternal && !provenDynamicCD {
+		if dynamicArgs && !LarkIndependentRead(call.Args, words, index) && !independentExternal && !provenDynamicCD {
 			state.unsafe = true
 			continue // do not propagate bindings past a non-independent dynamic invocation
 		}
@@ -1385,27 +1385,27 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 		// is also state-preserving. Wrappers, single commands, Python file access, assignments and descriptor changes do
 		// not receive this exemption: they can affect later execution in ways the binding proof does not model.
 		inertTail := len(unit) > 1 && stmt == unit[len(unit)-1] && len(words) == len(suffix) && len(call.Assigns) == 0 &&
-			larkBindingRedirects(stmt.Redirs) && inertPythonReadOnlyCode(suffix)
+			LarkBindingRedirects(stmt.Redirs) && InertPythonReadOnlyCode(suffix)
 		unchanged := inertTail || resolvedAbsolute || independentExternal || safeUnset || stmt != unit[len(unit)-1] || map[string]bool{"echo": true, ":": true, "true": true, "false": true, "ls": true, "git": true, "go": true, "pwd": true, "date": true, "sleep": true, "cat": true, "tee": true, "head": true, "tail": true, "cut": true, "sort": true, "uniq": true, "tr": true, "wc": true, "grep": true, "jq": true, "timeout": true, "env": true, "nice": true, "nohup": true, "setsid": true, "stdbuf": true, "xargs": true, "sudo": true, "ssh": true}[name]
 		if safeUnset {
 			for _, u := range unsetNames {
-				delete(state.vars, u)
+				delete(state.Vars, u)
 				delete(state.varsDir, u)
 				delete(state.textVars, u)
 			}
 		}
 		if literalCD || provenDynamicCD {
-			unchanged, state.moved, wasCD = true, true, true
+			unchanged, state.Moved, wasCD = true, true, true
 			if literalCD {
-				state.currentDir = larkLiteralDirectory(call.Args, state.currentDir)
-				if len(unit) == 1 && larkAlwaysSucceeds(stmt, first) {
+				state.currentDir = LarkLiteralDirectory(call.Args, state.currentDir)
+				if len(unit) == 1 && LarkAlwaysSucceeds(stmt, first) {
 					canFail = false
 				}
 			} else {
 				state.currentDir = ""
 			}
 			for _, envVar := range []string{"PWD", "OLDPWD"} {
-				delete(state.vars, envVar)
+				delete(state.Vars, envVar)
 				delete(state.varsDir, envVar)
 				delete(state.textVars, envVar)
 			}
@@ -1414,8 +1414,8 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 			state.unsafe = true
 			continue
 		}
-		if len(call.Assigns) != 0 || !larkBindingRedirects(stmt.Redirs) && !larkKeepBindingsAcrossOutput(stmt.Redirs, &state) {
-			clear(state.vars)
+		if len(call.Assigns) != 0 || !LarkBindingRedirects(stmt.Redirs) && !LarkKeepBindingsAcrossOutput(stmt.Redirs, &state) {
+			clear(state.Vars)
 			clear(state.varsDir)
 			clear(state.textVars)
 		}
@@ -1423,33 +1423,33 @@ func applyNormUnit(unit []*syntax.Stmt, state larkNormState, first bool, cmd str
 	return state, wasCD, canFail
 }
 
-// larkKeepBindingsAcrossOutput reports whether a state-preserving command's redirections only send stdout/stderr to
-// literal absolute files (#21575). Opening such a file changes no shell variable, and larkTextRuns still sees the write
+// LarkKeepBindingsAcrossOutput reports whether a state-preserving command's redirections only send stdout/stderr to
+// literal absolute files (#21575). Opening such a file changes no shell variable, and LarkTextRuns still sees the write
 // in the segment's own text. Any binding whose value names the written path, a path inside it or a directory holding
 // it, or a relative path whose base the command cannot know, is dropped, because the file it runs or reads may have
 // just been replaced. Everything else (dynamic, quoted, relative or special targets, {NAME}> descriptor variables,
 // input and here-documents) returns false so the caller keeps clearing every binding.
-func larkKeepBindingsAcrossOutput(redirs []*syntax.Redirect, state *larkNormState) bool {
+func LarkKeepBindingsAcrossOutput(redirs []*syntax.Redirect, state *LarkNormState) bool {
 	var targets []string
 	for _, redirect := range redirs {
-		if larkBindingRedirects([]*syntax.Redirect{redirect}) {
+		if LarkBindingRedirects([]*syntax.Redirect{redirect}) {
 			continue
 		}
-		target, ok := larkLiteralOutputTarget(redirect)
+		target, ok := LarkLiteralOutputTarget(redirect)
 		if !ok {
 			return false
 		}
 		targets = append(targets, target)
 	}
 	for _, target := range targets {
-		for name, value := range state.vars {
-			if larkValueTouchesPath(value, target) {
-				delete(state.vars, name)
+		for name, value := range state.Vars {
+			if LarkValueTouchesPath(value, target) {
+				delete(state.Vars, name)
 				delete(state.varsDir, name)
 			}
 		}
 		for name, value := range state.textVars {
-			if larkValueTouchesPath(value, target) {
+			if LarkValueTouchesPath(value, target) {
 				delete(state.textVars, name)
 			}
 		}
@@ -1457,10 +1457,10 @@ func larkKeepBindingsAcrossOutput(redirs []*syntax.Redirect, state *larkNormStat
 	return true
 }
 
-// larkLiteralOutputTarget is the cleaned target of `>`, `>>`, `&>` or `&>>` on stdout/stderr when it is one literal
+// LarkLiteralOutputTarget is the cleaned target of `>`, `>>`, `&>` or `&>>` on stdout/stderr when it is one literal
 // absolute path (bare, '…' or "…" without $) with no expansion, glob, tilde or parent reference. Device, process and kernel
 // trees are refused: bash opens network sockets for /dev/tcp, and /proc/<pid>/mem can rewrite the shell itself.
-func larkLiteralOutputTarget(redirect *syntax.Redirect) (string, bool) {
+func LarkLiteralOutputTarget(redirect *syntax.Redirect) (string, bool) {
 	if redirect == nil || redirect.Word == nil || len(redirect.Word.Parts) != 1 {
 		return "", false
 	}
@@ -1497,7 +1497,7 @@ func larkLiteralOutputTarget(redirect *syntax.Redirect) (string, bool) {
 	default:
 		return "", false
 	}
-	if !strings.HasPrefix(path, "/") || !larkNoParentReference(path) {
+	if !strings.HasPrefix(path, "/") || !LarkNoParentReference(path) {
 		return "", false
 	}
 	for i := 0; i < len(path); i++ {
@@ -1516,10 +1516,10 @@ func larkLiteralOutputTarget(redirect *syntax.Redirect) (string, bool) {
 	return target, true
 }
 
-// larkValueTouchesPath: writing target may replace what value names. Absolute fields overlap when either path holds
+// LarkValueTouchesPath: writing target may replace what value names. Absolute fields overlap when either path holds
 // the other; a relative path (resolved against a directory not modeled here) always overlaps; a bare command name
 // overlaps a target with the same base name, which PATH may resolve to.
-func larkValueTouchesPath(value, target string) bool {
+func LarkValueTouchesPath(value, target string) bool {
 	if strings.Contains(value, target) {
 		return true
 	}
@@ -1539,9 +1539,9 @@ func larkValueTouchesPath(value, target string) bool {
 	return false
 }
 
-// larkFlatStmts lists the simple commands of a `;`, `&&` and `||` list, in order; false for anything else (pipes,
+// LarkFlatStmts lists the simple commands of a `;`, `&&` and `||` list, in order; false for anything else (pipes,
 // loops, subshells, background jobs).
-func larkFlatStmts(in []*syntax.Stmt) ([]*syntax.Stmt, bool) {
+func LarkFlatStmts(in []*syntax.Stmt) ([]*syntax.Stmt, bool) {
 	var out []*syntax.Stmt
 	var add func(*syntax.Stmt) bool
 	add = func(s *syntax.Stmt) bool {

@@ -15,7 +15,7 @@ func fileInfoSys(info os.FileInfo, _ string) fileOwner {
 	if !ok {
 		return fileOwner{}
 	}
-	return fileOwner{birth: time.Unix(0, d.CreationTime.Nanoseconds()), birthKnown: true}
+	return fileOwner{Birth: time.Unix(0, d.CreationTime.Nanoseconds()), BirthKnown: true}
 }
 
 func fileChangeTime(os.FileInfo) time.Time { return time.Time{} }

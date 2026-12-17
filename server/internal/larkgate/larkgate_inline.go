@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"bytes"
@@ -18,23 +18,23 @@ import (
 // becomes that command, and a command path assigned with ~ or $HOME resolves like an absolute one. They are for
 // classification only; nothing is run.
 
-// larkInlineSyntax applies the first two rewrites to tree; true when it changed anything. stdinPrograms, when not
+// LarkInlineSyntax applies the first two rewrites to tree; true when it changed anything. stdinPrograms, when not
 // nil, gets the text (as printed, trimmed) of each python program rewritten from a quoted here-document whose only
-// expansions are plain quoted variables among the arguments after `-` (larkStdinDataVars): only those words, and only
-// in a segment with exactly that text, may vary for staticSelfContainedSegment (#23867).
-func larkInlineSyntax(tree *syntax.File, gates []proto.CommandGate, stdinPrograms map[string]bool) bool {
+// expansions are plain quoted variables among the arguments after `-` (LarkStdinDataVars): only those words, and only
+// in a segment with exactly that text, may vary for StaticSelfContainedSegment (#23867).
+func LarkInlineSyntax(tree *syntax.File, gates []proto.CommandGate, stdinPrograms map[string]bool) bool {
 	changed := false
 	syntax.Walk(tree, func(node syntax.Node) bool {
 		stmt, ok := node.(*syntax.Stmt)
 		if !ok {
 			return true
 		}
-		if larkInlineGroup(stmt, gates) {
+		if LarkInlineGroup(stmt, gates) {
 			changed = true
 		}
-		if dataFrom, ok := larkInlineStdinProgram(stmt); ok {
+		if dataFrom, ok := LarkInlineStdinProgram(stmt); ok {
 			changed = true
-			if stdinPrograms != nil && larkStdinDataVars(stmt, dataFrom) {
+			if stdinPrograms != nil && LarkStdinDataVars(stmt, dataFrom) {
 				var text bytes.Buffer
 				if syntax.NewPrinter().Print(&text, stmt) == nil {
 					stdinPrograms[strings.TrimSpace(text.String())] = true
@@ -46,20 +46,20 @@ func larkInlineSyntax(tree *syntax.File, gates []proto.CommandGate, stdinProgram
 	return changed
 }
 
-// larkStdinDataVars: in a python program just rewritten from a quoted here-document, every word with a shell expansion
+// LarkStdinDataVars: in a python program just rewritten from a quoted here-document, every word with a shell expansion
 // is an argument after the program (index dataFrom on, what python reads as sys.argv) and one double-quoted string of
-// literal text and plain variables (larkQuotedPlainVars); and there is at least one.
-func larkStdinDataVars(stmt *syntax.Stmt, dataFrom int) bool {
+// literal text and plain variables (LarkQuotedPlainVars); and there is at least one.
+func LarkStdinDataVars(stmt *syntax.Stmt, dataFrom int) bool {
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || dataFrom < 0 {
 		return false
 	}
 	found := false
 	for i, w := range call.Args {
-		if !wordHasDynamicOrGlobOrBrace(w) {
+		if !WordHasDynamicOrGlobOrBrace(w) {
 			continue
 		}
-		if i < dataFrom || !larkQuotedPlainVars(w) {
+		if i < dataFrom || !LarkQuotedPlainVars(w) {
 			return false
 		}
 		found = true
@@ -67,11 +67,11 @@ func larkStdinDataVars(stmt *syntax.Stmt, dataFrom int) bool {
 	return found
 }
 
-// larkQuotedPlainVars: a word that is one double-quoted string of literal text and plain variables ("$d/a.output",
+// LarkQuotedPlainVars: a word that is one double-quoted string of literal text and plain variables ("$d/a.output",
 // "${name}"). The shell makes it exactly one argument and expands nothing else in it: no command substitution
 // ($(…), `…`), no arithmetic, no glob or brace expansion, no variable with an operator (${x:-y}, ${!x}, ${#x}, ${x/a/b},
 // ${x[0]}, ${x:1}), no positional or special parameter ($1, $@, $*).
-func larkQuotedPlainVars(word *syntax.Word) bool {
+func LarkQuotedPlainVars(word *syntax.Word) bool {
 	if word == nil || len(word.Parts) != 1 {
 		return false
 	}
@@ -83,7 +83,7 @@ func larkQuotedPlainVars(word *syntax.Word) bool {
 		switch p := part.(type) {
 		case *syntax.Lit:
 		case *syntax.ParamExp:
-			if p.Param == nil || !larkShellName(p.Param.Value) || p.Excl || p.Length || p.Width || p.Index != nil ||
+			if p.Param == nil || !LarkShellName(p.Param.Value) || p.Excl || p.Length || p.Width || p.Index != nil ||
 				p.Slice != nil || p.Repl != nil || p.Exp != nil || p.Names != 0 {
 				return false
 			}
@@ -94,8 +94,8 @@ func larkQuotedPlainVars(word *syntax.Word) bool {
 	return true
 }
 
-// larkShellName: a shell variable name (a letter or _, then letters, digits or _).
-func larkShellName(s string) bool {
+// LarkShellName: a shell variable name (a letter or _, then letters, digits or _).
+func LarkShellName(s string) bool {
 	for i, c := range s {
 		if c != '_' && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') && (i == 0 || c < '0' || c > '9') {
 			return false
@@ -104,11 +104,11 @@ func larkShellName(s string) bool {
 	return s != ""
 }
 
-// larkInlineGroup turns `( cmd )` or `{ cmd; }` holding one statement into that statement. Only when the statement
+// LarkInlineGroup turns `( cmd )` or `{ cmd; }` holding one statement into that statement. Only when the statement
 // assigns nothing and runs nothing that changes the shell (cd, export, read…): then what runs, and what each word
 // names, is the same in or out of the group. The group's own redirections and flags stay a group, and so does one
 // that names lark-cli or a gate: their calls are read one by one only outside groups.
-func larkInlineGroup(stmt *syntax.Stmt, gates []proto.CommandGate) bool {
+func LarkInlineGroup(stmt *syntax.Stmt, gates []proto.CommandGate) bool {
 	var inner []*syntax.Stmt
 	switch c := stmt.Cmd.(type) {
 	case *syntax.Subshell:
@@ -122,11 +122,11 @@ func larkInlineGroup(stmt *syntax.Stmt, gates []proto.CommandGate) bool {
 		return false
 	}
 	only := inner[0]
-	if only.Background || only.Coprocess || !larkStatelessStmt(only) {
+	if only.Background || only.Coprocess || !LarkStatelessStmt(only) {
 		return false
 	}
 	var text bytes.Buffer
-	if syntax.NewPrinter().Print(&text, only) != nil || larkCLIRe.MatchString(text.String()) || gateNamed(gates, text.String()) {
+	if syntax.NewPrinter().Print(&text, only) != nil || LarkCLIRe.MatchString(text.String()) || GateNamed(gates, text.String()) {
 		return false
 	}
 	stmt.Cmd, stmt.Redirs = only.Cmd, only.Redirs
@@ -134,9 +134,9 @@ func larkInlineGroup(stmt *syntax.Stmt, gates []proto.CommandGate) bool {
 	return true
 }
 
-// larkStatelessStmt: simple commands, alone or in pipes and lists, that assign nothing and are not builtins that
+// LarkStatelessStmt: simple commands, alone or in pipes and lists, that assign nothing and are not builtins that
 // change the shell running them.
-func larkStatelessStmt(stmt *syntax.Stmt) bool {
+func LarkStatelessStmt(stmt *syntax.Stmt) bool {
 	switch c := stmt.Cmd.(type) {
 	case *syntax.CallExpr:
 		if len(c.Assigns) != 0 || len(c.Args) == 0 {
@@ -144,32 +144,32 @@ func larkStatelessStmt(stmt *syntax.Stmt) bool {
 		}
 		words := make([]string, len(c.Args))
 		for i, w := range c.Args {
-			words[i], _ = executionWord(w)
+			words[i], _ = ExecutionWord(w)
 		}
-		rest, ok := unwrapCommand(words)
-		if !ok || len(rest) == 0 || larkShellState[words[0]] || larkShellState[rest[0]] {
+		rest, ok := UnwrapCommand(words)
+		if !ok || len(rest) == 0 || LarkShellState[words[0]] || LarkShellState[rest[0]] {
 			return false
 		}
 		return rest[0] != "printf" || !slices.Contains(rest, "-v") // printf -v assigns
 	case *syntax.BinaryCmd:
-		return larkStatelessStmt(c.X) && larkStatelessStmt(c.Y)
+		return LarkStatelessStmt(c.X) && LarkStatelessStmt(c.Y)
 	}
 	return false
 }
 
-// larkShellState: builtins that change the shell they run in (its variables, directory, options, traps, functions).
-var larkShellState = map[string]bool{"cd": true, "pushd": true, "popd": true, "export": true, "unset": true, "set": true,
+// LarkShellState: builtins that change the shell they run in (its variables, directory, options, traps, functions).
+var LarkShellState = map[string]bool{"cd": true, "pushd": true, "popd": true, "export": true, "unset": true, "set": true,
 	"shopt": true, "declare": true, "typeset": true, "local": true, "readonly": true, "read": true, "mapfile": true,
 	"readarray": true, "getopts": true, "alias": true, "unalias": true, "eval": true, "source": true,
 	".": true, "trap": true, "exec": true, "hash": true, "enable": true, "umask": true, "let": true, "builtin": true,
 	"command": true, "exit": true, "return": true, "shift": true, "ulimit": true, "wait": true, "fg": true, "bg": true}
 
-// larkInlineStdinProgram turns `[wrappers] python3 [flags] - [args…] <<'EOF' … EOF` (or `node -`) into
+// LarkInlineStdinProgram turns `[wrappers] python3 [flags] - [args…] <<'EOF' … EOF` (or `node -`) into
 // `python3 [flags] -c '…' [args…]`: the program is all in the command either way. Only a here-document whose
 // delimiter is quoted, so the shell expands nothing in it, and only when nothing else feeds the interpreter's input.
 // dataFrom is the index in the rewritten arguments of python's first program argument (after the code; python reads
 // no option after `-`), -1 for node and for a python program with no `-`.
-func larkInlineStdinProgram(stmt *syntax.Stmt) (dataFrom int, ok bool) {
+func LarkInlineStdinProgram(stmt *syntax.Stmt) (dataFrom int, ok bool) {
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
 		return -1, false
@@ -191,28 +191,28 @@ func larkInlineStdinProgram(stmt *syntax.Stmt) (dataFrom int, ok bool) {
 	if doc < 0 {
 		return -1, false
 	}
-	body, ok := larkQuotedHeredoc(stmt.Redirs[doc])
+	body, ok := LarkQuotedHeredoc(stmt.Redirs[doc])
 	if !ok {
 		return -1, false
 	}
 	words := make([]string, len(call.Args))
 	for i, w := range call.Args {
 		var dynamic bool
-		if words[i], dynamic = executionWord(w); dynamic {
+		if words[i], dynamic = ExecutionWord(w); dynamic {
 			words[i] = "$" // a program argument may be anything; the interpreter and its flags may not
 		}
 	}
-	rest, parsed := unwrapCommand(words)
+	rest, parsed := UnwrapCommand(words)
 	if !parsed || len(rest) == 0 {
 		return -1, false
 	}
 	at := len(words) - len(rest) // the interpreter
 	base := filepath.Base(rest[0])
-	flag, flags := "-c", larkPythonStdinFlags
+	flag, flags := "-c", LarkPythonStdinFlags
 	switch {
-	case strings.HasPrefix(base, "python") && larkInterpreter.MatchString(base):
+	case strings.HasPrefix(base, "python") && LarkInterpreter.MatchString(base):
 	case base == "node" || base == "nodejs":
-		flag, flags = "-e", larkNodeStdinFlags
+		flag, flags = "-e", LarkNodeStdinFlags
 	default:
 		return -1, false
 	}
@@ -226,7 +226,7 @@ func larkInlineStdinProgram(stmt *syntax.Stmt) (dataFrom int, ok bool) {
 	default:
 		return -1, false // a script file, a module, inline code already, or a flag read differently
 	}
-	code, err := syntax.NewParser().Parse(strings.NewReader("x "+larkSingleQuote(body)), "")
+	code, err := syntax.NewParser().Parse(strings.NewReader("x "+LarkSingleQuote(body)), "")
 	if err != nil || len(code.Stmts) != 1 {
 		return -1, false
 	}
@@ -248,16 +248,16 @@ func larkInlineStdinProgram(stmt *syntax.Stmt) (dataFrom int, ok bool) {
 	return dataFrom, true
 }
 
-// larkPythonStdinFlags: python options before `-` that take no value and change neither where the program comes
+// LarkPythonStdinFlags: python options before `-` that take no value and change neither where the program comes
 // from nor that it ends when its code does (-i would read more input).
-var larkPythonStdinFlags = lazyre.New(`^-[IEsSBuOqbdvP]+$`)
+var LarkPythonStdinFlags = lazyre.New(`^-[IEsSBuOqbdvP]+$`)
 
-// larkNodeStdinFlags: node options before `-` or a quoted here-document that take no value, suppress warnings only,
-// and match the flags larkInterpreterScripts already accepts for inline node invocations.
-var larkNodeStdinFlags = lazyre.New(`^--no-(?:warnings|deprecation)$`)
+// LarkNodeStdinFlags: node options before `-` or a quoted here-document that take no value, suppress warnings only,
+// and match the flags LarkInterpreterScripts already accepts for inline node invocations.
+var LarkNodeStdinFlags = lazyre.New(`^--no-(?:warnings|deprecation)$`)
 
-// larkQuotedHeredoc is a here-document's text when its delimiter is quoted: the shell expands nothing in it.
-func larkQuotedHeredoc(r *syntax.Redirect) (string, bool) {
+// LarkQuotedHeredoc is a here-document's text when its delimiter is quoted: the shell expands nothing in it.
+func LarkQuotedHeredoc(r *syntax.Redirect) (string, bool) {
 	if r.Word == nil || r.Hdoc == nil {
 		return "", false
 	}
@@ -286,14 +286,14 @@ func larkQuotedHeredoc(r *syntax.Redirect) (string, bool) {
 	return b.String(), true
 }
 
-// larkSingleQuote quotes s as one shell word that the gate's splitter reads back as s.
-func larkSingleQuote(s string) string {
+// LarkSingleQuote quotes s as one shell word that the gate's splitter reads back as s.
+func LarkSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
-// larkHomeWord is a literal path written from the shell's home (`~/…`, `$HOME/…`, `${HOME}/…`) with the home put in,
+// LarkHomeWord is a literal path written from the shell's home (`~/…`, `$HOME/…`, `${HOME}/…`) with the home put in,
 // for a command that does not set HOME itself; ok is false for anything else.
-func larkHomeWord(word *syntax.Word, cmd string) (string, bool) {
+func LarkHomeWord(word *syntax.Word, cmd string) (string, bool) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" || strings.Contains(cmd, "HOME=") || len(word.Parts) == 0 {
 		return "", false
@@ -331,12 +331,12 @@ func larkHomeWord(word *syntax.Word, cmd string) (string, bool) {
 	return v, true
 }
 
-// inertPythonCode: inline Python (python -c, or a here-document program rewritten so) that can start no program,
-// run no other code and reach no module that does: every import is one of larkPythonPure, and outside its string
+// InertPythonCode: inline Python (python -c, or a here-document program rewritten so) that can start no program,
+// run no other code and reach no module that does: every import is one of LarkPythonPure, and outside its string
 // literals and comments it names nothing that reaches a process, the interpreter's internals or dynamic lookup.
 // Text such code holds, lark-cli and backticks included, is data (#8148).
-func inertPythonCode(words []string) bool {
-	if len(words) < 3 || !strings.HasPrefix(filepath.Base(words[0]), "python") || !larkInterpreter.MatchString(filepath.Base(words[0])) {
+func InertPythonCode(words []string) bool {
+	if len(words) < 3 || !strings.HasPrefix(filepath.Base(words[0]), "python") || !LarkInterpreter.MatchString(filepath.Base(words[0])) {
 		return false
 	}
 	code := ""
@@ -346,41 +346,41 @@ func inertPythonCode(words []string) bool {
 			code = words[i+1]
 			for _, a := range words[i+2:] {
 				if strings.ContainsAny(a, "|<>&") {
-					return false // as selfContainedCode
+					return false // as SelfContainedCode
 				}
 			}
-		case !larkPythonStdinFlags.MatchString(w):
+		case !LarkPythonStdinFlags.MatchString(w):
 			return false // a program file, stdin, a module, or an option read differently
 		}
 	}
-	bare, ok := pythonWithoutStrings(code)
+	bare, ok := PythonWithoutStrings(code)
 	if !ok {
 		return false
 	}
-	bare, ok = pythonOnlySafeOSPath(bare)
-	if code == "" || !ok || larkCodeRuns.MatchString(bare) || larkPythonReach.MatchString(bare) || larkCLIRe.MatchString(bare) ||
+	bare, ok = PythonOnlySafeOSPath(bare)
+	if code == "" || !ok || LarkCodeRuns.MatchString(bare) || LarkPythonReach.MatchString(bare) || LarkCLIRe.MatchString(bare) ||
 		strings.Contains(bare, "*") && regexp.MustCompile(`\bimport\s+\*`).MatchString(bare) {
 		return false
 	}
-	// Every function it calls by name is a builtin that runs nothing, or defined or imported (from larkPythonPure) in
+	// Every function it calls by name is a builtin that runs nothing, or defined or imported (from LarkPythonPure) in
 	// the code itself: a name from nowhere (`run([…])`) may stand for something that runs a program.
 	known := map[string]bool{}
-	for _, m := range larkPythonDefined.FindAllStringSubmatch(bare, -1) {
+	for _, m := range LarkPythonDefined.FindAllStringSubmatch(bare, -1) {
 		known[m[1]+m[2]] = true
 	}
-	for _, m := range larkPythonFromImport.FindAllStringSubmatch(bare, -1) {
+	for _, m := range LarkPythonFromImport.FindAllStringSubmatch(bare, -1) {
 		for _, name := range strings.Split(strings.Trim(m[1], "() \t"), ",") {
 			if f := strings.Fields(name); len(f) > 0 {
 				known[f[len(f)-1]] = true // `x as y` names y
 			}
 		}
 	}
-	for _, m := range larkPythonCall.FindAllStringSubmatch(bare, -1) {
-		if !known[m[1]] && !larkPythonBuiltins[m[1]] {
+	for _, m := range LarkPythonCall.FindAllStringSubmatch(bare, -1) {
+		if !known[m[1]] && !LarkPythonBuiltins[m[1]] {
 			return false
 		}
 	}
-	for _, m := range larkPythonImport.FindAllStringSubmatch(bare, -1) {
+	for _, m := range LarkPythonImport.FindAllStringSubmatch(bare, -1) {
 		mods := m[2]
 		if m[3] == "from" {
 			mods = m[4]
@@ -391,28 +391,28 @@ func inertPythonCode(words []string) bool {
 				mod = f[0] // `import x as y`
 			}
 			top, _, _ := strings.Cut(mod, ".")
-			if !larkPythonPure[top] {
+			if !LarkPythonPure[top] {
 				return false
 			}
 		}
 	}
 	// Any other use of the word import (a bare `import`, an import inside a string we could not see) is not proof.
-	return strings.Count(bare, "import") == len(larkPythonImport.FindAllString(bare, -1))
+	return strings.Count(bare, "import") == len(LarkPythonImport.FindAllString(bare, -1))
 }
 
 var (
-	// larkPythonImport: `import a, b.c as d` (2) and `from a.b import c` (3).
-	larkPythonImport = lazyre.New(`(?m)(?:^|;)[ \t]*(?:(import)[ \t]+([\w., \t]+)|(from)[ \t]+([\w.]+)[ \t]+import\b)`)
-	// larkPythonReach: names that reach a process, other code or the interpreter's internals, as words of the code.
-	larkPythonReach = lazyre.New(`\b(?:os|posix|nt|modules|subprocess|system|popen\w*|spawn\w*|exec\w*|fork\w*|eval|` +
+	// LarkPythonImport: `import a, b.c as d` (2) and `from a.b import c` (3).
+	LarkPythonImport = lazyre.New(`(?m)(?:^|;)[ \t]*(?:(import)[ \t]+([\w., \t]+)|(from)[ \t]+([\w.]+)[ \t]+import\b)`)
+	// LarkPythonReach: names that reach a process, other code or the interpreter's internals, as words of the code.
+	LarkPythonReach = lazyre.New(`\b(?:os|posix|nt|modules|subprocess|system|popen\w*|spawn\w*|exec\w*|fork\w*|eval|` +
 		`compile|getattr|setattr|delattr|attrgetter|itemgetter|methodcaller|vars|globals|locals|breakpoint|help|pty|ctypes|importlib|runpy|pickle|marshal|` +
 		`Formatter|get_field|get_value|posix_spawn\w*|environ|putenv|unsetenv|get_type_hints|ForwardRef|_eval_type)\b|(?:^|[^\w])_+[A-Za-z]`)
-	// larkPythonCall: a call by bare name (not a method), and what code defines: `def f`, `class C`, `f = lambda`.
-	larkPythonCall       = lazyre.New(`(?:^|[^.\w])([A-Za-z_]\w*)\s*\(`)
-	larkPythonDefined    = lazyre.New(`(?m)(?:^|;)[ \t]*(?:(?:def|class)[ \t]+(\w+)|(\w+)[ \t]*=[ \t]*lambda\b)`)
-	larkPythonFromImport = lazyre.New(`(?m)(?:^|;)[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]+(\([^)]*\)|[^;\n]+)`)
-	// larkPythonBuiltins: keywords that take parentheses and builtins that start nothing, run no code and load none.
-	larkPythonBuiltins = map[string]bool{"if": true, "elif": true, "while": true, "for": true, "in": true, "not": true,
+	// LarkPythonCall: a call by bare name (not a method), and what code defines: `def f`, `class C`, `f = lambda`.
+	LarkPythonCall       = lazyre.New(`(?:^|[^.\w])([A-Za-z_]\w*)\s*\(`)
+	LarkPythonDefined    = lazyre.New(`(?m)(?:^|;)[ \t]*(?:(?:def|class)[ \t]+(\w+)|(\w+)[ \t]*=[ \t]*lambda\b)`)
+	LarkPythonFromImport = lazyre.New(`(?m)(?:^|;)[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]+(\([^)]*\)|[^;\n]+)`)
+	// LarkPythonBuiltins: keywords that take parentheses and builtins that start nothing, run no code and load none.
+	LarkPythonBuiltins = map[string]bool{"if": true, "elif": true, "while": true, "for": true, "in": true, "not": true,
 		"and": true, "or": true, "return": true, "yield": true, "assert": true, "del": true, "with": true, "as": true,
 		"is": true, "lambda": true, "else": true, "print": true, "open": true, "len": true, "range": true, "sorted": true,
 		"reversed": true, "enumerate": true, "zip": true, "map": true, "filter": true, "min": true, "max": true,
@@ -423,8 +423,8 @@ var (
 		"next": true, "hash": true, "id": true, "slice": true, "type": true, "super": true, "object": true,
 		"Exception": true, "ValueError": true, "KeyError": true, "TypeError": true, "RuntimeError": true,
 		"SystemExit": true, "AssertionError": true, "IndexError": true, "OSError": true, "StopIteration": true}
-	// larkPythonPure: standard modules that start no program and load no code by name.
-	larkPythonPure = map[string]bool{"__future__": true, "json": true, "re": true, "sys": true, "time": true,
+	// LarkPythonPure: standard modules that start no program and load no code by name.
+	LarkPythonPure = map[string]bool{"__future__": true, "json": true, "re": true, "sys": true, "time": true,
 		"datetime": true, "collections": true, "itertools": true, "functools": true, "math": true, "statistics": true,
 		"textwrap": true, "unicodedata": true, "difflib": true, "pathlib": true, "csv": true,
 		"hashlib": true, "base64": true, "glob": true, "fnmatch": true, "operator": true, "dataclasses": true,
@@ -433,23 +433,23 @@ var (
 )
 
 var (
-	pythonOSWord     = lazyre.New(`\bos\b`)
-	pythonOSPathCall = lazyre.New(`^os\.path\.(?:join|exists|isfile|isdir|basename|dirname|splitext|abspath|normpath)[ \t]*\(`)
+	PythonOSWord     = lazyre.New(`\bos\b`)
+	PythonOSPathCall = lazyre.New(`^os\.path\.(?:join|exists|isfile|isdir|basename|dirname|splitext|abspath|normpath)[ \t]*\(`)
 )
 
-// pythonOnlySafeOSPath proves that every os identifier is either a plain import os entry or a direct call to one
+// PythonOnlySafeOSPath proves that every os identifier is either a plain import os entry or a direct call to one
 // closed set of read-only os.path functions. It then substitutes sys solely for the existing analysis: sys is already
 // in the pure-import set, while path and the allowed method names are not process capabilities. Aliases, from-imports,
 // dynamic attributes/subscripts and every other os use are rejected before any replacement occurs.
-func pythonOnlySafeOSPath(bare string) (string, bool) {
-	words := pythonOSWord.FindAllStringIndex(bare, -1)
+func PythonOnlySafeOSPath(bare string) (string, bool) {
+	words := PythonOSWord.FindAllStringIndex(bare, -1)
 	if len(words) == 0 {
 		return bare, true
 	}
-	imports := larkPythonImport.FindAllStringSubmatchIndex(bare, -1)
+	imports := LarkPythonImport.FindAllStringSubmatchIndex(bare, -1)
 	for _, m := range imports {
 		statement := bare[m[0]:m[1]]
-		if !pythonOSWord.MatchString(statement) {
+		if !PythonOSWord.MatchString(statement) {
 			continue
 		}
 		if m[6] >= 0 { // from os import ..., or from another module import os
@@ -482,7 +482,7 @@ func pythonOnlySafeOSPath(bare string) (string, bool) {
 	last := 0
 	for _, word := range words {
 		at := word[0]
-		allowed := pythonOSPathCall.MatchString(bare[at:])
+		allowed := PythonOSPathCall.MatchString(bare[at:])
 		if !allowed {
 			for _, m := range imports {
 				if at >= m[0] && at < m[1] {
@@ -502,10 +502,10 @@ func pythonOnlySafeOSPath(bare string) (string, bool) {
 	return b.String(), true
 }
 
-// pythonFStringWithoutText empties the literal portions of one complete f-string while retaining expressions whose
+// PythonFStringWithoutText empties the literal portions of one complete f-string while retaining expressions whose
 // code the safety checks must still read. Malformed or unsupported input is returned unchanged. The scanner used by
-// pythonWithoutStrings additionally rejects the whole analysis instead of risking a quote-boundary misread.
-func pythonFStringWithoutText(src string) string {
+// PythonWithoutStrings additionally rejects the whole analysis instead of risking a quote-boundary misread.
+func PythonFStringWithoutText(src string) string {
 	if len(src) < 2 {
 		return src
 	}
@@ -516,16 +516,16 @@ func pythonFStringWithoutText(src string) string {
 	if len(src) < 2*len(quote) || !strings.HasSuffix(src, quote) {
 		return src
 	}
-	bare, next, ok := scanPythonFString(src, 0)
+	bare, next, ok := ScanPythonFString(src, 0)
 	if !ok || next != len(src) {
 		return src
 	}
 	return bare
 }
 
-// scanPythonFString scans one f-string starting at its opening quote. Literal text is discarded, simple expressions
+// ScanPythonFString scans one f-string starting at its opening quote. Literal text is discarded, simple expressions
 // are retained, and the returned index is immediately after the closing quote. It never evaluates Python.
-func scanPythonFString(code string, start int) (string, int, bool) {
+func ScanPythonFString(code string, start int) (string, int, bool) {
 	if start >= len(code) || code[start] != '\'' && code[start] != '"' {
 		return "", 0, false
 	}
@@ -561,7 +561,7 @@ func scanPythonFString(code string, start int) (string, int, bool) {
 				i += 2 // an escaped literal brace
 				continue
 			}
-			expression, end, ok := scanPythonFStringExpression(code, i+1, quote[0])
+			expression, end, ok := ScanPythonFStringExpression(code, i+1, quote[0])
 			if !ok {
 				return "", 0, false
 			}
@@ -582,10 +582,10 @@ func scanPythonFString(code string, start int) (string, int, bool) {
 	return "", 0, false
 }
 
-// pythonSimpleFStringExpression validates the closed token subset shared by legacy and extended replacement fields.
+// PythonSimpleFStringExpression validates the closed token subset shared by legacy and extended replacement fields.
 // Newlines and carriage returns cannot inject line-oriented definitions/imports, := cannot rebind a variable, and a
 // colon is accepted only inside a slice. Quotes have already become numeric data placeholders by the time this runs.
-func pythonSimpleFStringExpression(expression string) bool {
+func PythonSimpleFStringExpression(expression string) bool {
 	if strings.TrimSpace(expression) == "" {
 		return false
 	}
@@ -626,11 +626,11 @@ func pythonSimpleFStringExpression(expression string) bool {
 	return parentheses == 0 && brackets == 0
 }
 
-// scanPythonFStringExpression scans up to one replacement field's closing brace. Different-quote string literals are
+// ScanPythonFStringExpression scans up to one replacement field's closing brace. Different-quote string literals are
 // reduced to 0; same-quote nesting is rejected rather than risking PEP 701 boundary confusion. A conversion is accepted
 // only at the end of this extended, string-containing subset. Format specifications, nested fields, comments,
 // backslashes, non-ASCII identifiers and unbalanced delimiters all fail closed.
-func scanPythonFStringExpression(code string, start int, outerQuote byte) (string, int, bool) {
+func ScanPythonFStringExpression(code string, start int, outerQuote byte) (string, int, bool) {
 	var b strings.Builder
 	parentheses, brackets := 0, 0
 	hasQuote := false
@@ -638,7 +638,7 @@ func scanPythonFStringExpression(code string, start int, outerQuote byte) (strin
 		c := code[i]
 		if c == '}' && parentheses == 0 && brackets == 0 {
 			expression := b.String()
-			if !pythonSimpleFStringExpression(expression) {
+			if !PythonSimpleFStringExpression(expression) {
 				return "", 0, false
 			}
 			return expression, i, true
@@ -709,7 +709,7 @@ func scanPythonFStringExpression(code string, start int, outerQuote byte) (strin
 				return "", 0, false
 			}
 			expression := b.String()
-			if !pythonSimpleFStringExpression(expression) {
+			if !PythonSimpleFStringExpression(expression) {
 				return "", 0, false
 			}
 			return expression, j, true
@@ -721,10 +721,10 @@ func scanPythonFStringExpression(code string, start int, outerQuote byte) (strin
 	return "", 0, false
 }
 
-// pythonWithoutStrings is Python code with string literals and comments removed. Supported f-string expressions stay
+// PythonWithoutStrings is Python code with string literals and comments removed. Supported f-string expressions stay
 // visible with their own string data reduced to placeholders. Ambiguous interpolation, PEP 750 templates and non-ASCII
 // source identifiers return false: hiding them would be less safe than declining the whole inline-Python exemption.
-func pythonWithoutStrings(code string) (string, bool) {
+func PythonWithoutStrings(code string) (string, bool) {
 	code = strings.ReplaceAll(code, "\r\n", "\n")
 	if strings.ContainsRune(code, '\r') {
 		return "", false // a bare CR is a Python line boundary; never let it hide a suffix in a comment or literal
@@ -754,7 +754,7 @@ func pythonWithoutStrings(code string) (string, bool) {
 				return "", false
 			}
 			if strings.ContainsAny(prefix, "fF") {
-				bare, next, ok := scanPythonFString(code, i)
+				bare, next, ok := ScanPythonFString(code, i)
 				if !ok {
 					return "", false
 				}
@@ -793,9 +793,9 @@ func pythonWithoutStrings(code string) (string, bool) {
 	return b.String(), true
 }
 
-// pythonWrites lists the notes inert Python code (inertPythonCode) may write: every file it opens is a note
-// (larkNoteFile) named by a literal, or by a name assigned only literals. false when it may write anything else.
-func pythonWrites(words []string) ([]string, bool) {
+// PythonWrites lists the notes inert Python code (InertPythonCode) may write: every file it opens is a note
+// (LarkNoteFile) named by a literal, or by a name assigned only literals. false when it may write anything else.
+func PythonWrites(words []string) ([]string, bool) {
 	code := ""
 	for i, w := range words {
 		if w == "-c" && i+1 < len(words) {
@@ -803,11 +803,11 @@ func pythonWrites(words []string) ([]string, bool) {
 			break
 		}
 	}
-	bare, ok := pythonWithoutStrings(code)
-	if !ok || larkPythonFileAPI.MatchString(bare) {
+	bare, ok := PythonWithoutStrings(code)
+	if !ok || LarkPythonFileAPI.MatchString(bare) {
 		return nil, false
 	}
-	calls := larkPythonOpen.FindAllStringSubmatch(code, -1)
+	calls := LarkPythonOpen.FindAllStringSubmatch(code, -1)
 	if len(calls) != strings.Count(bare, "open") {
 		return nil, false // an open( the pattern does not read, or open named otherwise
 	}
@@ -830,7 +830,7 @@ func pythonWrites(words []string) ([]string, bool) {
 			}
 		}
 		for _, n := range names {
-			if !larkNoteFile.MatchString(n) {
+			if !LarkNoteFile.MatchString(n) {
 				return nil, false
 			}
 			files = append(files, n)
@@ -839,28 +839,28 @@ func pythonWrites(words []string) ([]string, bool) {
 	return files, true
 }
 
-// inertPythonReadOnlyCode is the stronger contract needed for shell-binding propagation: the code must be inert and
+// InertPythonReadOnlyCode is the stronger contract needed for shell-binding propagation: the code must be inert and
 // must not open files or use file APIs at all. Reading pipeline input and formatting it is fine; creating a later script
-// or any other file is not. pythonWrites rejects unreadable open calls and every known file API; a nonempty result means
+// or any other file is not. PythonWrites rejects unreadable open calls and every known file API; a nonempty result means
 // an open call was present even when its mode was read-only.
-func inertPythonReadOnlyCode(words []string) bool {
-	if !inertPythonCode(words) {
+func InertPythonReadOnlyCode(words []string) bool {
+	if !InertPythonCode(words) {
 		return false
 	}
-	files, ok := pythonWrites(words)
+	files, ok := PythonWrites(words)
 	return ok && len(files) == 0
 }
 
 var (
-	// larkPythonOpen: open(NAME, …), open('literal', …) or open("literal", …).
-	larkPythonOpen = lazyre.New(`(?:^|[^.\w])open\s*\(\s*(?:([A-Za-z_]\w*)|'([^'"\\\n]*)'|"([^'"\\\n]*)")\s*[,)]`)
-	// larkPythonFileAPI: other ways inert code could write a file.
-	larkPythonFileAPI = lazyre.New(`\b(?:pathlib|Path|io|write_text|write_bytes|touch|rename|symlink\w*|\w*link\w*|mkdir|makedirs)\b`)
+	// LarkPythonOpen: open(NAME, …), open('literal', …) or open("literal", …).
+	LarkPythonOpen = lazyre.New(`(?:^|[^.\w])open\s*\(\s*(?:([A-Za-z_]\w*)|'([^'"\\\n]*)'|"([^'"\\\n]*)")\s*[,)]`)
+	// LarkPythonFileAPI: other ways inert code could write a file.
+	LarkPythonFileAPI = lazyre.New(`\b(?:pathlib|Path|io|write_text|write_bytes|touch|rename|symlink\w*|\w*link\w*|mkdir|makedirs)\b`)
 )
 
-// larkArithmetic: a substitution the splitter read as `$(…)` (nested, without the outer parentheses) that the shell
+// LarkArithmetic: a substitution the splitter read as `$(…)` (nested, without the outer parentheses) that the shell
 // reads as arithmetic, `$((…))`; inner are the commands of the substitutions inside it.
-func larkArithmetic(nested string) (inner []string, ok bool) {
+func LarkArithmetic(nested string) (inner []string, ok bool) {
 	if !strings.HasPrefix(nested, "(") || !strings.HasSuffix(nested, ")") {
 		return nil, false
 	}

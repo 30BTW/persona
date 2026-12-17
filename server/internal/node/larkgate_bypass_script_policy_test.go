@@ -268,7 +268,7 @@ func TestLarkBypassScriptPolicyMatrix(t *testing.T) {
 		if canRelaxNonGatedBypassScript(
 			proto.CommandGatePolicy{RelaxNonGatedBypassScripts: true},
 			proto.AssistantLark{},
-			larkVerdict{other: true, unknown: true, dynamic: true},
+			larkVerdict{Other: true, Unknown: true, Dynamic: true},
 			`$ADMIN get`, `$ADMIN get`, true, originInbox, false, false,
 		) {
 			t.Fatal("canRelaxNonGatedBypassScript returned true for origin:inbox, want false")

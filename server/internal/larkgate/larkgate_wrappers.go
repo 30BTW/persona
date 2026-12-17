@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"path/filepath"
@@ -10,13 +10,13 @@ import (
 
 // Each wrapper describes options without a value, options with a value, and
 // required positional arguments before the executable. Unknown options stop parsing.
-type commandWrapper struct {
+type CommandWrapper struct {
 	flags, values string
 	positional    int
 	assignments   bool
 }
 
-var commandWrappers = map[string]commandWrapper{
+var CommandWrappers = map[string]CommandWrapper{
 	"env":       {flags: "- -i --ignore-environment -0 --null -v --debug", values: "-u --unset -C --chdir --argv0", assignments: true},
 	"sudo":      {flags: "-A -b -E -H -K -k -n -P -S --askpass --background --preserve-env --set-home --reset-timestamp --non-interactive --stdin", values: "-u --user -g --group -h --host -p --prompt -C --close-from -D --chdir -R --chroot -T --command-timeout -r --role -t --type --other-user", assignments: true},
 	"nice":      {values: "-n --adjustment"},
@@ -35,11 +35,11 @@ var commandWrappers = map[string]commandWrapper{
 	"nocorrect": {},
 }
 
-func wrapperOption(spec commandWrapper, word string) (takes, known bool) {
-	return wrapperHasOption(spec.values, word), wrapperHasOption(spec.values+" "+spec.flags, word)
+func WrapperOption(spec CommandWrapper, word string) (takes, known bool) {
+	return WrapperHasOption(spec.values, word), WrapperHasOption(spec.values+" "+spec.flags, word)
 }
 
-func wrapperHasOption(list, word string) bool {
+func WrapperHasOption(list, word string) bool {
 	for _, item := range strings.Fields(list) {
 		if item == word {
 			return true
@@ -48,10 +48,10 @@ func wrapperHasOption(list, word string) bool {
 	return false
 }
 
-// isCommandLookupFlag reports whether a single short option word passed to POSIX
+// IsCommandLookupFlag reports whether a single short option word passed to POSIX
 // `command` (before `--`) enables lookup-only mode (`-v`/`-V`), optionally
 // bundled with `-p` (e.g. `-v`, `-V`, `-pv`, `-pV`, `-vp`, `-Vp`).
-func isCommandLookupFlag(word string) (lookup, valid bool) {
+func IsCommandLookupFlag(word string) (lookup, valid bool) {
 	if !strings.HasPrefix(word, "-") || len(word) < 2 || strings.HasPrefix(word, "--") {
 		return false, false
 	}
@@ -67,11 +67,11 @@ func isCommandLookupFlag(word string) (lookup, valid bool) {
 	return lookup, true
 }
 
-// unwrapCommand returns a suffix of words, retaining its indexes for syntax metadata.
-func unwrapCommand(words []string) ([]string, bool) {
+// UnwrapCommand returns a suffix of words, retaining its indexes for syntax metadata.
+func UnwrapCommand(words []string) ([]string, bool) {
 	for len(words) > 0 {
 		name := filepath.Base(words[0])
-		spec, wrapper := commandWrappers[name]
+		spec, wrapper := CommandWrappers[name]
 		if !wrapper {
 			return words, true
 		}
@@ -88,7 +88,7 @@ func unwrapCommand(words []string) ([]string, bool) {
 				if !strings.HasPrefix(w, "-") || w == "-" {
 					break
 				}
-				isLookup, valid := isCommandLookupFlag(w)
+				isLookup, valid := IsCommandLookupFlag(w)
 				if !valid {
 					return words, false
 				}
@@ -106,11 +106,11 @@ func unwrapCommand(words []string) ([]string, bool) {
 				words = words[1:]
 				break
 			}
-			if spec.assignments && isAssignment(w) {
+			if spec.assignments && IsAssignment(w) {
 				words = words[1:]
 				continue
 			}
-			if w == "-" && wrapperHasOption(spec.flags, w) {
+			if w == "-" && WrapperHasOption(spec.flags, w) {
 				words = words[1:]
 				continue
 			}
@@ -123,7 +123,7 @@ func unwrapCommand(words []string) ([]string, bool) {
 				continue
 			}
 			option, _, inline := strings.Cut(w, "=")
-			takes, known := wrapperOption(spec, option)
+			takes, known := WrapperOption(spec, option)
 			if strings.HasPrefix(w, "--") {
 				if !known || inline && !takes {
 					return words, false
@@ -133,7 +133,7 @@ func unwrapCommand(words []string) ([]string, bool) {
 				known, takes, inline = true, false, false
 				for j := 1; j < len(w); j++ {
 					var found bool
-					takes, found = wrapperOption(spec, "-"+w[j:j+1])
+					takes, found = WrapperOption(spec, "-"+w[j:j+1])
 					if !found {
 						known = false
 						break
@@ -156,7 +156,7 @@ func unwrapCommand(words []string) ([]string, bool) {
 			}
 		}
 		if spec.assignments {
-			for len(words) > 0 && isAssignment(words[0]) {
+			for len(words) > 0 && IsAssignment(words[0]) {
 				words = words[1:]
 			}
 		}
@@ -169,7 +169,7 @@ func unwrapCommand(words []string) ([]string, bool) {
 }
 
 // Direct invocations and applets exposed by busybox use the same shell table.
-var commandShells = map[string]bool{
+var CommandShells = map[string]bool{
 	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true,
 	"ash": true, "hush": true, "mksh": true, "pdksh": true, "posh": true, "yash": true,
 	"oksh": true, "loksh": true, "csh": true, "tcsh": true, "rbash": true, "rksh": true,
@@ -177,8 +177,8 @@ var commandShells = map[string]bool{
 
 // A shell consumes the word after the option containing c, including -lc and -cl.
 // Match basenames with optional numeric versions, such as ksh93 and bash5.2.
-func shellScriptIndex(words []string) int {
-	if len(words) == 0 || !commandShells[strings.TrimRight(filepath.Base(words[0]), "0123456789.")] {
+func ShellScriptIndex(words []string) int {
+	if len(words) == 0 || !CommandShells[strings.TrimRight(filepath.Base(words[0]), "0123456789.")] {
 		return -1
 	}
 	for i := 1; i < len(words); i++ {
@@ -186,7 +186,7 @@ func shellScriptIndex(words []string) int {
 		if !strings.HasPrefix(option, "-") && !strings.HasPrefix(option, "+") || option == "--" {
 			return -1
 		}
-		if wrapperHasOption("-o -O +o +O --rcfile --init-file", option) {
+		if WrapperHasOption("-o -O +o +O --rcfile --init-file", option) {
 			i++
 			continue
 		}
@@ -200,20 +200,20 @@ func shellScriptIndex(words []string) int {
 	return -1
 }
 
-// executionWord retains whether expansion happens now, rather than when literal
+// ExecutionWord retains whether expansion happens now, rather than when literal
 // shell/eval code is parsed again. Thus sh -c 'echo "$HOME"' remains ordinary.
-func executionWord(word *syntax.Word) (value string, dynamic bool) {
+func ExecutionWord(word *syntax.Word) (value string, dynamic bool) {
 	value, dynamic, _ = shellcmd.DecodeWord(word, nil)
 	return
 }
 
-func writeUnescapedLit(out *strings.Builder, value string, quoted bool) bool {
+func WriteUnescapedLit(out *strings.Builder, value string, quoted bool) bool {
 	return shellcmd.WriteUnescapedLiteral(out, value, quoted)
 }
 
-// dynamicCommandName reports expansions in an executable position. The test
+// DynamicCommandName reports expansions in an executable position. The test
 // command's literal brackets are syntax, not a glob or brace expansion.
-func dynamicCommandName(name string) bool {
+func DynamicCommandName(name string) bool {
 	if name == "[" || name == "[[" {
 		return false
 	}
@@ -222,7 +222,7 @@ func dynamicCommandName(name string) bool {
 
 // Inspect partial syntax trees too: a shell can execute complete statements before
 // reporting a later syntax error. Only executable positions expand the gate's scope.
-func shellCommandUnknown(cmd string, includeCLI bool, depth int) bool {
+func ShellCommandUnknown(cmd string, includeCLI bool, depth int) bool {
 	if depth > 16 {
 		return true
 	}
@@ -239,31 +239,31 @@ func shellCommandUnknown(cmd string, includeCLI bool, depth int) bool {
 		words := make([]string, len(call.Args))
 		dynamic := make([]bool, len(call.Args))
 		for i, word := range call.Args {
-			words[i], dynamic[i] = executionWord(word)
+			words[i], dynamic[i] = ExecutionWord(word)
 		}
-		rest, parsed := unwrapCommand(words)
+		rest, parsed := UnwrapCommand(words)
 		offset := len(words) - len(rest)
 		if !parsed {
 			for i, w := range rest {
-				unknown = unknown || dynamic[offset+i] || strings.ContainsAny(w, "$`*?[]{}") || larkCLIRe.MatchString(w)
+				unknown = unknown || dynamic[offset+i] || strings.ContainsAny(w, "$`*?[]{}") || LarkCLIRe.MatchString(w)
 			}
 			return !unknown
 		}
 		if len(rest) == 0 {
 			return true
 		}
-		unknown = dynamic[offset] || dynamicCommandName(rest[0]) || includeCLI && isLarkCLI(rest[0])
+		unknown = dynamic[offset] || DynamicCommandName(rest[0]) || includeCLI && IsLarkCLI(rest[0])
 		name := filepath.Base(rest[0])
 		if name == "eval" || name == "source" || name == "." {
 			for _, d := range dynamic[offset+1:] {
 				unknown = unknown || d
 			}
 			if name == "eval" && !unknown {
-				unknown = shellCommandUnknown(strings.Join(rest[1:], " "), includeCLI, depth+1)
+				unknown = ShellCommandUnknown(strings.Join(rest[1:], " "), includeCLI, depth+1)
 			}
 		}
-		if i := shellScriptIndex(rest); i >= 0 {
-			// A dynamic script is opaque here. A literal one is classified recursively by classifyLarkAt after its own
+		if i := ShellScriptIndex(rest); i >= 0 {
+			// A dynamic script is opaque here. A literal one is classified recursively by ClassifyLarkAt after its own
 			// assignments have been normalized; checking its expansions again here would lose those literal bindings.
 			unknown = unknown || dynamic[offset+i]
 		}

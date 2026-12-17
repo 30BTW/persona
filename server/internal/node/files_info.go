@@ -2,13 +2,14 @@ package node
 
 import (
 	"errors"
+
+	larkgate "github.com/nwverse/persona/server/internal/larkgate"
 	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"sync"
-	"time"
 )
 
 // The file page's Info sheet (#5827, docs/protocol/protocol.md "File details and links"): fs.stat with detail adds what
@@ -20,14 +21,8 @@ import (
 // maxInfoItems bounds the count of a folder's entries (a folder of millions is "more than 10 000").
 const maxInfoItems = 10000
 
-// fileOwner is the uid, gid and the times only the system's own stat has (fileInfoSys, per platform).
-type fileOwner struct {
-	uid, gid   int
-	ok         bool
-	ctime      time.Time
-	birth      time.Time // zero where the file system or the platform does not keep it
-	birthKnown bool
-}
+// fileOwner is the engine's owner metadata type, shared via the larkgate package.
+type fileOwner = larkgate.FileOwner
 
 func (n *Node) statDetail(asked, cwd string) PathStat {
 	s := PathStat{Path: asked, Kind: "missing"}
@@ -94,15 +89,15 @@ func (n *Node) statDetail(asked, cwd string) PathStat {
 	s.Mode = &mode
 	mt := info.ModTime()
 	s.ModTime = &mt
-	if o := fileInfoSys(info, at); o.ok {
-		s.Owner, s.Group = userName(o.uid), groupName(o.gid)
-		if !o.ctime.IsZero() {
-			s.ChangeTime = &o.ctime
+	if o := fileInfoSys(info, at); o.OK {
+		s.Owner, s.Group = userName(o.UID), groupName(o.GID)
+		if !o.Ctime.IsZero() {
+			s.ChangeTime = &o.Ctime
 		}
-		if o.birthKnown && !o.birth.IsZero() {
-			s.BirthTime = &o.birth
+		if o.BirthKnown && !o.Birth.IsZero() {
+			s.BirthTime = &o.Birth
 		}
-	} else if bt := o.birth; o.birthKnown && !bt.IsZero() { // Windows: no owner here, a creation time
+	} else if bt := o.Birth; o.BirthKnown && !bt.IsZero() { // Windows: no owner here, a creation time
 		s.BirthTime = &bt
 	}
 	return s

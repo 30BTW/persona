@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"context"
@@ -19,29 +19,29 @@ import (
 )
 
 const (
-	// larkCardContextAgent identifies the node's own read-only metadata lookup for approval card summaries,
+	// LarkCardContextAgent identifies the node's own read-only metadata lookup for approval card summaries,
 	// parallel to portProbeAgent.
-	larkCardContextAgent = "persona-card-context"
-	// larkCardContextMaxBytes caps one metadata lookup response body.
-	larkCardContextMaxBytes = 256 << 10
-	// larkCardMaxPathIDLen caps accepted path IDs for clean rendering and metadata lookups.
-	larkCardMaxPathIDLen = 128
+	LarkCardContextAgent = "persona-card-context"
+	// LarkCardContextMaxBytes caps one metadata lookup response body.
+	LarkCardContextMaxBytes = 256 << 10
+	// LarkCardMaxPathIDLen caps accepted path IDs for clean rendering and metadata lookups.
+	LarkCardMaxPathIDLen = 128
 )
 
-// larkCardContextTimeout bounds one call's read-only metadata lookup. It is a variable so slow-environment tests
+// LarkCardContextTimeout bounds one call's read-only metadata lookup. It is a variable so slow-environment tests
 // can widen it for shell subprocess fixtures or tighten it for timeout verification.
-var larkCardContextTimeout = 1500 * time.Millisecond
+var LarkCardContextTimeout = 1500 * time.Millisecond
 
-var larkContextHTTPClient = &http.Client{
+var LarkContextHTTPClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
 }
 
-// larkCardContext is the human context of one gated message write. OK is false when upstream metadata could
-// not be read; larkMessageSummary can still render a clean summary for unambiguous message payloads using the
+// LarkCardContext is the human context of one gated message write. OK is false when upstream metadata could
+// not be read; LarkMessageSummary can still render a clean summary for unambiguous message payloads using the
 // target id, while ambiguous, dynamic, query-bearing, or extra-field calls fall back to the raw summary.
-type larkCardContext struct {
+type LarkCardContext struct {
 	OK          bool
 	Chat        string
 	ReplySender string
@@ -49,59 +49,59 @@ type larkCardContext struct {
 	InTopic     bool
 }
 
-type larkParsedMessage struct {
+type LarkParsedMessage struct {
 	Text     string
 	Mentions []string
 	InTopic  bool
 	ReplyTo  string
 }
 
-// larkContextFromGate reads only the message's own conversation and, for a reply, the message it answers through
+// LarkContextFromGate reads only the message's own conversation and, for a reply, the message it answers through
 // the call's configured command gate (direct authenticated HTTP or hub gate.relay). It is a variable so tests can
 // substitute a fake reader; no gate decision depends on it.
-var larkContextFromGate = func(ctx context.Context, n *Node, cfg proto.AssistantLark, c larkCall) larkCardContext {
+var LarkContextFromGate = func(ctx context.Context, n RelayPeer, cfg proto.AssistantLark, c LarkCall) LarkCardContext {
 	if c.CLI || c.Gate < 0 || c.Gate >= len(cfg.Gates) {
-		return larkCardContext{}
+		return LarkCardContext{}
 	}
 	trimmed := strings.Trim(c.Path, "/")
 	if !strings.HasPrefix(trimmed, "conversations/") && !strings.HasPrefix(trimmed, "messages/") {
-		return larkCardContext{}
+		return LarkCardContext{}
 	}
-	kind, chatID, messageID := larkMessageTarget(c)
+	kind, chatID, messageID := LarkMessageTarget(c)
 	if kind == "" {
-		return larkCardContext{}
+		return LarkCardContext{}
 	}
-	if chatID != "" && !safeGatePathID(chatID) {
-		return larkCardContext{}
+	if chatID != "" && !SafeGatePathID(chatID) {
+		return LarkCardContext{}
 	}
-	if messageID != "" && !safeGatePathID(messageID) {
-		return larkCardContext{}
+	if messageID != "" && !SafeGatePathID(messageID) {
+		return LarkCardContext{}
 	}
 	g := cfg.Gates[c.Gate]
 	if !g.Relay && g.Auth == nil {
-		return larkCardContext{}
+		return LarkCardContext{}
 	}
 	read := func(resource, id string) ([]byte, bool) {
-		if !safeGatePathID(id) {
+		if !SafeGatePathID(id) {
 			return nil, false
 		}
 		logicalPath := "/" + resource + "/" + id
-		call := larkCall{Gate: c.Gate, Method: http.MethodGet, Path: logicalPath}
+		call := LarkCall{Gate: c.Gate, Method: http.MethodGet, Path: logicalPath}
 		// This node-initiated lookup needs an explicit allowing rule; the unmatched
 		// default for ordinary user-initiated reads does not authorize it.
-		if action, ok := matchLark(g.Rules, call); !ok || action != "allow" {
+		if action, ok := MatchLark(g.Rules, call); !ok || action != "allow" {
 			return nil, false
 		}
-		return gateContextRead(ctx, n, g, resource, id, c.Account)
+		return GateContextRead(ctx, n, g, resource, id, c.Account)
 	}
-	return resolveGateCardContext(kind, chatID, messageID, read)
+	return ResolveGateCardContext(kind, chatID, messageID, read)
 }
 
-func gateContextRead(ctx context.Context, n *Node, g proto.CommandGate, resource, id, account string) ([]byte, bool) {
+func GateContextRead(ctx context.Context, n RelayPeer, g proto.CommandGate, resource, id, account string) ([]byte, bool) {
 	prefix := execpolicy.GatePathPrefix(g.PathPrefix)
 	escapedSeg := "/" + resource + "/" + url.PathEscape(id)
 	if g.Relay {
-		if n == nil || n.peer == nil {
+		if n == nil {
 			return nil, false
 		}
 		relayPath := (&url.URL{Path: prefix}).EscapedPath() + escapedSeg
@@ -112,10 +112,10 @@ func gateContextRead(ctx context.Context, n *Node, g proto.CommandGate, resource
 			Header:  map[string][]string{"Accept": {"application/json"}},
 		}
 		var ans proto.GateRelayAnswer
-		if err := n.peer.Call(ctx, proto.MethodGateRelay, params, &ans); err != nil {
+		if err := n.Call(ctx, proto.MethodGateRelay, params, &ans); err != nil {
 			return nil, false
 		}
-		if ans.Status < 200 || ans.Status >= 300 || len(ans.Body) == 0 || len(ans.Body) > larkCardContextMaxBytes {
+		if ans.Status < 200 || ans.Status >= 300 || len(ans.Body) == 0 || len(ans.Body) > LarkCardContextMaxBytes {
 			return nil, false
 		}
 		return ans.Body, true
@@ -153,11 +153,11 @@ func gateContextRead(ctx context.Context, n *Node, g proto.CommandGate, resource
 		return nil, false
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", larkCardContextAgent)
+	req.Header.Set("User-Agent", LarkCardContextAgent)
 	if g.Auth.Header != "" {
-		req.Header.Set(g.Auth.Header, gateAuthValue(g.Auth.Value, g.Env))
+		req.Header.Set(g.Auth.Header, GateAuthValue(g.Auth.Value, g.Env))
 	}
-	res, err := larkContextHTTPClient.Do(req)
+	res, err := LarkContextHTTPClient.Do(req)
 	if err != nil {
 		return nil, false
 	}
@@ -165,25 +165,25 @@ func gateContextRead(ctx context.Context, n *Node, g proto.CommandGate, resource
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, false
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, larkCardContextMaxBytes+1))
-	if err != nil || len(body) == 0 || len(body) > larkCardContextMaxBytes {
+	body, err := io.ReadAll(io.LimitReader(res.Body, LarkCardContextMaxBytes+1))
+	if err != nil || len(body) == 0 || len(body) > LarkCardContextMaxBytes {
 		return nil, false
 	}
 	return body, true
 }
 
-func resolveGateCardContext(kind, chatID, messageID string, read func(resource, id string) ([]byte, bool)) larkCardContext {
+func ResolveGateCardContext(kind, chatID, messageID string, read func(resource, id string) ([]byte, bool)) LarkCardContext {
 	if kind == "reply" {
-		var out larkCardContext
+		var out LarkCardContext
 		chat := chatID
-		if safeGatePathID(messageID) {
+		if SafeGatePathID(messageID) {
 			if data, ok := read("messages", messageID); ok {
-				msgChatID, msgChatName, sender, text, inTopic := parseGateMessageContext(data)
+				msgChatID, msgChatName, sender, text, inTopic := ParseGateMessageContext(data)
 				if chatID != "" && msgChatID != "" && msgChatID != chatID {
 					// Cross-chat mismatch: fail closed and never adopt context from another conversation.
-					return larkCardContext{}
+					return LarkCardContext{}
 				}
-				if chat == "" && safeGatePathID(msgChatID) {
+				if chat == "" && SafeGatePathID(msgChatID) {
 					chat = msgChatID
 				}
 				if msgChatName != "" && (chatID == "" || msgChatID == chatID) {
@@ -191,14 +191,14 @@ func resolveGateCardContext(kind, chatID, messageID string, read func(resource, 
 				}
 				out.ReplySender = sender
 				if text != "" {
-					out.ReplyText = larkExcerpt(text, 160)
+					out.ReplyText = LarkExcerpt(text, 160)
 				}
 				out.InTopic = inTopic
 			}
 		}
-		if out.Chat == "" && safeGatePathID(chat) {
+		if out.Chat == "" && SafeGatePathID(chat) {
 			if data, ok := read("conversations", chat); ok {
-				if name := parseGateConversationName(data); name != "" {
+				if name := ParseGateConversationName(data); name != "" {
 					out.Chat = name
 				}
 			}
@@ -209,36 +209,36 @@ func resolveGateCardContext(kind, chatID, messageID string, read func(resource, 
 		out.OK = out.Chat != "" || out.ReplySender != "" || out.ReplyText != ""
 		return out
 	}
-	if !safeGatePathID(chatID) {
-		return larkCardContext{}
+	if !SafeGatePathID(chatID) {
+		return LarkCardContext{}
 	}
 	if data, ok := read("conversations", chatID); ok {
-		if name := parseGateConversationName(data); name != "" {
-			return larkCardContext{OK: true, Chat: name}
+		if name := ParseGateConversationName(data); name != "" {
+			return LarkCardContext{OK: true, Chat: name}
 		}
 	}
-	return larkCardContext{}
+	return LarkCardContext{}
 }
 
-func parseGateConversationName(data []byte) string {
+func ParseGateConversationName(data []byte) string {
 	var root map[string]any
 	if json.Unmarshal(data, &root) != nil {
 		return ""
 	}
 	for _, key := range []string{"item", "conversation", "chat", "data"} {
 		if sub, ok := root[key].(map[string]any); ok {
-			if name := firstNonEmptyField(sub, "name", "displayName", "display_name", "title"); name != "" {
-				return larkExcerpt(name, 120)
+			if name := FirstNonEmptyField(sub, "name", "displayName", "display_name", "title"); name != "" {
+				return LarkExcerpt(name, 120)
 			}
 		}
 	}
-	if name := firstNonEmptyField(root, "name", "displayName", "display_name", "title"); name != "" {
-		return larkExcerpt(name, 120)
+	if name := FirstNonEmptyField(root, "name", "displayName", "display_name", "title"); name != "" {
+		return LarkExcerpt(name, 120)
 	}
 	return ""
 }
 
-func extractGatePartsText(raw any) string {
+func ExtractGatePartsText(raw any) string {
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
 		return ""
@@ -249,14 +249,14 @@ func extractGatePartsText(raw any) string {
 		if !ok {
 			continue
 		}
-		if s := firstNonEmptyField(part, "text"); s != "" {
+		if s := FirstNonEmptyField(part, "text"); s != "" {
 			chunks = append(chunks, s)
 		}
 	}
 	return strings.Join(chunks, " ")
 }
 
-func parseGateMessageContext(data []byte) (chatID, chatName, sender, text string, inTopic bool) {
+func ParseGateMessageContext(data []byte) (chatID, chatName, sender, text string, inTopic bool) {
 	var root map[string]any
 	if json.Unmarshal(data, &root) != nil {
 		return "", "", "", "", false
@@ -271,35 +271,35 @@ func parseGateMessageContext(data []byte) (chatID, chatName, sender, text string
 	if obj == nil {
 		obj = root
 	}
-	chatID = firstNonEmptyField(obj, "feedId", "feed_id", "chatId", "chat_id", "conversationId", "conversation_id")
-	chatName = firstNonEmptyField(obj, "chatName", "chat_name", "conversationName", "conversation_name", "feedName", "feed_name")
+	chatID = FirstNonEmptyField(obj, "feedId", "feed_id", "chatId", "chat_id", "conversationId", "conversation_id")
+	chatName = FirstNonEmptyField(obj, "chatName", "chat_name", "conversationName", "conversation_name", "feedName", "feed_name")
 	if chatName == "" {
 		for _, key := range []string{"conversation", "chat"} {
 			if sub, ok := obj[key].(map[string]any); ok {
-				if name := firstNonEmptyField(sub, "name", "displayName", "display_name", "title"); name != "" {
+				if name := FirstNonEmptyField(sub, "name", "displayName", "display_name", "title"); name != "" {
 					chatName = name
 					break
 				}
 			}
 		}
 	}
-	chatName = larkExcerpt(chatName, 120)
+	chatName = LarkExcerpt(chatName, 120)
 
 	for _, key := range []string{"sender", "author"} {
 		if sub, ok := obj[key].(map[string]any); ok {
-			sender = firstNonEmptyField(sub, "name", "displayName", "display_name")
+			sender = FirstNonEmptyField(sub, "name", "displayName", "display_name")
 			if sender != "" {
 				break
 			}
 		}
 	}
 	if sender == "" {
-		sender = firstNonEmptyField(obj, "senderName", "sender_name", "authorName", "author_name", "fromName", "from_name")
+		sender = FirstNonEmptyField(obj, "senderName", "sender_name", "authorName", "author_name", "fromName", "from_name")
 	}
 	if sender == "" {
 		for _, key := range []string{"sender", "author"} {
 			if sub, ok := obj[key].(map[string]any); ok {
-				sender = firstNonEmptyField(sub, "id", "userId", "user_id")
+				sender = FirstNonEmptyField(sub, "id", "userId", "user_id")
 				if sender != "" {
 					break
 				}
@@ -307,9 +307,9 @@ func parseGateMessageContext(data []byte) (chatID, chatName, sender, text string
 		}
 	}
 	if sender == "" {
-		sender = firstNonEmptyField(obj, "senderId", "sender_id")
+		sender = FirstNonEmptyField(obj, "senderId", "sender_id")
 	}
-	sender = larkExcerpt(sender, 80)
+	sender = LarkExcerpt(sender, 80)
 
 	deletedOrRecalled := false
 	for _, key := range []string{"isDeleted", "is_deleted", "deleted", "isRecalled", "is_recalled", "recalled"} {
@@ -319,30 +319,30 @@ func parseGateMessageContext(data []byte) (chatID, chatName, sender, text string
 		}
 	}
 	if !deletedOrRecalled {
-		if s := firstNonEmptyField(obj, "text", "textPreview", "text_preview"); s != "" {
+		if s := FirstNonEmptyField(obj, "text", "textPreview", "text_preview"); s != "" {
 			text = s
-		} else if s := extractGatePartsText(obj["parts"]); s != "" {
+		} else if s := ExtractGatePartsText(obj["parts"]); s != "" {
 			text = s
 		} else if body, ok := obj["body"].(map[string]any); ok {
-			if s := firstNonEmptyField(body, "text"); s != "" {
+			if s := FirstNonEmptyField(body, "text"); s != "" {
 				text = s
 			} else if c, ok := body["content"].(string); ok {
-				text = larkNestedText(c)
+				text = LarkNestedText(c)
 			}
 		} else if c, ok := obj["content"].(string); ok {
-			text = larkNestedText(c)
+			text = LarkNestedText(c)
 		} else if cobj, ok := obj["content"].(map[string]any); ok {
-			text = firstNonEmptyField(cobj, "text")
+			text = FirstNonEmptyField(cobj, "text")
 		}
 		if text == "" {
-			text = firstNonEmptyField(obj, "summary", "preview")
+			text = FirstNonEmptyField(obj, "summary", "preview")
 		}
 	}
 
-	if firstNonEmptyField(obj, "threadId", "thread_id", "rootId", "root_id", "topicId", "topic_id") != "" {
+	if FirstNonEmptyField(obj, "threadId", "thread_id", "rootId", "root_id", "topicId", "topic_id") != "" {
 		inTopic = true
 	}
-	if tmt := strings.ToLower(firstNonEmptyField(obj, "threadMessageType", "thread_message_type")); tmt == "root" || tmt == "reply" {
+	if tmt := strings.ToLower(FirstNonEmptyField(obj, "threadMessageType", "thread_message_type")); tmt == "root" || tmt == "reply" {
 		inTopic = true
 	}
 	for _, key := range []string{"inTopic", "in_topic", "isTopic", "is_topic"} {
@@ -357,7 +357,7 @@ func parseGateMessageContext(data []byte) (chatID, chatName, sender, text string
 	return chatID, chatName, sender, text, inTopic
 }
 
-func firstNonEmptyField(m map[string]any, keys ...string) string {
+func FirstNonEmptyField(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if s, ok := m[k].(string); ok {
 			if s = strings.TrimSpace(s); s != "" {
@@ -368,10 +368,10 @@ func firstNonEmptyField(m map[string]any, keys ...string) string {
 	return ""
 }
 
-// safeGatePathID accepts only bounded printable ASCII single-segment IDs with no path traversal,
+// SafeGatePathID accepts only bounded printable ASCII single-segment IDs with no path traversal,
 // control characters, whitespace, or URL/shell metacharacters.
-func safeGatePathID(id string) bool {
-	if id == "" || len(id) > larkCardMaxPathIDLen || id == "." || id == ".." || strings.Contains(id, "..") {
+func SafeGatePathID(id string) bool {
+	if id == "" || len(id) > LarkCardMaxPathIDLen || id == "." || id == ".." || strings.Contains(id, "..") {
 		return false
 	}
 	for _, r := range id {
@@ -386,31 +386,31 @@ func safeGatePathID(id string) bool {
 	return true
 }
 
-func isLarkGateTitle(title string) bool {
+func IsLarkGateTitle(title string) bool {
 	t := strings.TrimSpace(title)
 	return t == "" || t == "飞书" || strings.EqualFold(t, "lark") || strings.EqualFold(t, "feishu")
 }
 
-func isFeishuOpenAPIID(kind, chatID, messageID string) bool {
+func IsFeishuOpenAPIID(kind, chatID, messageID string) bool {
 	if kind == "reply" {
-		if !safeGatePathID(messageID) || !strings.HasPrefix(messageID, "om_") {
+		if !SafeGatePathID(messageID) || !strings.HasPrefix(messageID, "om_") {
 			return false
 		}
-		return chatID == "" || safeGatePathID(chatID)
+		return chatID == "" || SafeGatePathID(chatID)
 	}
-	return safeGatePathID(chatID) && strings.HasPrefix(chatID, "oc_")
+	return SafeGatePathID(chatID) && strings.HasPrefix(chatID, "oc_")
 }
 
-// larkContextFromCLI reads, as the user, only the message's own chat and, for a reply, the message it answers, from
+// LarkContextFromCLI reads, as the user, only the message's own chat and, for a reply, the message it answers, from
 // inside lark-cli's {ok, identity, data} envelope. It is a variable so tests can substitute a fake binary or reader; no
 // gate decision depends on it.
-var larkContextFromCLI = func(ctx context.Context, n *Node, cfg proto.AssistantLark, c larkCall) larkCardContext {
-	if c.Gate >= 0 && c.Gate < len(cfg.Gates) && !isLarkGateTitle(cfg.Gates[c.Gate].Title) {
-		return larkCardContext{}
+var LarkContextFromCLI = func(ctx context.Context, n RelayPeer, cfg proto.AssistantLark, c LarkCall) LarkCardContext {
+	if c.Gate >= 0 && c.Gate < len(cfg.Gates) && !IsLarkGateTitle(cfg.Gates[c.Gate].Title) {
+		return LarkCardContext{}
 	}
-	kind, chatID, messageID := larkMessageTarget(c)
-	if kind == "" || !isFeishuOpenAPIID(kind, chatID, messageID) {
-		return larkCardContext{}
+	kind, chatID, messageID := LarkMessageTarget(c)
+	if kind == "" || !IsFeishuOpenAPIID(kind, chatID, messageID) {
+		return LarkCardContext{}
 	}
 	bin := "lark-cli"
 	if cfg.CLI != nil && cfg.CLI.Bin != "" {
@@ -419,7 +419,7 @@ var larkContextFromCLI = func(ctx context.Context, n *Node, cfg proto.AssistantL
 	if !filepath.IsAbs(bin) {
 		p, err := exec.LookPath(bin)
 		if err != nil {
-			return larkCardContext{}
+			return LarkCardContext{}
 		}
 		bin = p
 	}
@@ -428,11 +428,11 @@ var larkContextFromCLI = func(ctx context.Context, n *Node, cfg proto.AssistantL
 		if cli == nil {
 			cli = &proto.LarkCLI{}
 		}
-		args := append(larkCLIProfile(cli), "api", "GET", path, "--as", "user")
+		args := append(LarkCLIProfile(cli), "api", "GET", path, "--as", "user")
 		cmd := exec.CommandContext(ctx, bin, args...)
-		cmd.Env = larkCLIEnv(bin)
+		cmd.Env = LarkCLIEnv(bin)
 		data, err := cmd.Output()
-		return err == nil && decodeLarkCardCLIData(data, out) == nil
+		return err == nil && DecodeLarkCardCLIData(data, out) == nil
 	}
 	var info struct {
 		Name string `json:"name"`
@@ -451,42 +451,42 @@ var larkContextFromCLI = func(ctx context.Context, n *Node, cfg proto.AssistantL
 			} `json:"items"`
 		}
 		if !read("/open-apis/im/v1/messages/"+messageID, &answer) {
-			return larkCardContext{}
+			return LarkCardContext{}
 		}
 		for _, message := range answer.Items {
 			if message.MessageID != messageID {
 				continue
 			}
 			if message.Deleted {
-				return larkCardContext{}
+				return LarkCardContext{}
 			}
-			text := larkNestedText(message.Body.Content)
+			text := LarkNestedText(message.Body.Content)
 			if text == "" {
-				return larkCardContext{}
+				return LarkCardContext{}
 			}
 			if message.ChatID != "" {
-				if !safeGatePathID(message.ChatID) || (chatID != "" && message.ChatID != chatID) {
-					return larkCardContext{}
+				if !SafeGatePathID(message.ChatID) || (chatID != "" && message.ChatID != chatID) {
+					return LarkCardContext{}
 				}
 				chat = message.ChatID
 			}
-			if safeGatePathID(chat) && read("/open-apis/im/v1/chats/"+chat, &info) && info.Name != "" {
+			if SafeGatePathID(chat) && read("/open-apis/im/v1/chats/"+chat, &info) && info.Name != "" {
 				chat = info.Name
 			}
-			return larkCardContext{OK: chat != "", Chat: chat, ReplyText: larkExcerpt(text, 160), InTopic: message.ThreadID != ""}
+			return LarkCardContext{OK: chat != "", Chat: chat, ReplyText: LarkExcerpt(text, 160), InTopic: message.ThreadID != ""}
 		}
-		return larkCardContext{}
+		return LarkCardContext{}
 	}
-	if !safeGatePathID(chat) || !read("/open-apis/im/v1/chats/"+chat, &info) {
-		return larkCardContext{}
+	if !SafeGatePathID(chat) || !read("/open-apis/im/v1/chats/"+chat, &info) {
+		return LarkCardContext{}
 	}
 	if info.Name != "" {
 		chat = info.Name
 	}
-	return larkCardContext{OK: true, Chat: chat}
+	return LarkCardContext{OK: true, Chat: chat}
 }
 
-func decodeLarkCardCLIData(raw []byte, out any) error {
+func DecodeLarkCardCLIData(raw []byte, out any) error {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return err
@@ -499,32 +499,10 @@ func decodeLarkCardCLIData(raw []byte, out any) error {
 
 // larkCardContexts enriches each message write independently, with a short total budget per call. Any other gated
 // call, or a failed read, never delays or blocks the card; nothing here grants or denies a call.
-func (n *Node) larkCardContexts(ctx context.Context, cfg proto.AssistantLark, calls []larkCall) []larkCardContext {
-	out := make([]larkCardContext, len(calls))
-	for i, c := range calls {
-		if c.CLI {
-			continue
-		}
-		parsed, ok := parseCleanLarkMessage(c)
-		if !ok {
-			continue
-		}
-		if _, _, _, ok := larkEffectiveTarget(c, parsed); !ok {
-			continue
-		}
-		callCtx, cancel := context.WithTimeout(ctx, larkCardContextTimeout)
-		meta := larkContextFromGate(callCtx, n, cfg, c)
-		if !meta.OK {
-			meta = larkContextFromCLI(callCtx, n, cfg, c)
-		}
-		cancel()
-		out[i] = meta
-	}
-	return out
-}
 
-// larkMessageTarget recognizes only the message-send and message-reply routes whose body is user-visible text.
-func larkMessageTarget(c larkCall) (kind, chatID, messageID string) {
+
+// LarkMessageTarget recognizes only the message-send and message-reply routes whose body is user-visible text.
+func LarkMessageTarget(c LarkCall) (kind, chatID, messageID string) {
 	if c.Method != "POST" {
 		return "", "", ""
 	}
@@ -551,38 +529,38 @@ func larkMessageTarget(c larkCall) (kind, chatID, messageID string) {
 	return "", "", ""
 }
 
-const larkInvalidClientIDMsg = "clientId must be a valid UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx) or omitted; fix clientId and retry"
+const LarkInvalidClientIDMsg = "clientId must be a valid UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx) or omitted; fix clientId and retry"
 
-// larkInvalidClientIDReason fails fast before popping an approval card when an HTTP message, reply,
+// LarkInvalidClientIDReason fails fast before popping an approval card when an HTTP message, reply,
 // scheduled-message, upload, or outbox write supplies a non-empty, non-UUID clientId. Omitted, null,
 // empty "", dynamic ($), and valid canonical UUID values pass through, and unrelated routes stay untouched.
-func larkInvalidClientIDReason(c larkCall) string {
-	checkBodyAndQuery, outboxPathID := larkClientIDRoute(c)
-	if outboxPathID != "" && !strings.Contains(outboxPathID, "$") && !isCanonicalUUID(outboxPathID) {
-		return larkInvalidClientIDMsg
+func LarkInvalidClientIDReason(c LarkCall) string {
+	checkBodyAndQuery, outboxPathID := LarkClientIDRoute(c)
+	if outboxPathID != "" && !strings.Contains(outboxPathID, "$") && !IsCanonicalUUID(outboxPathID) {
+		return LarkInvalidClientIDMsg
 	}
 	if !checkBodyAndQuery {
 		return ""
 	}
-	if !c.fileBody && !c.dataInQuery && strings.TrimSpace(c.Body) != "" && larkBodyHasInvalidClientID(c.Body) {
-		return larkInvalidClientIDMsg
+	if !c.FileBody && !c.DataInQuery && strings.TrimSpace(c.Body) != "" && LarkBodyHasInvalidClientID(c.Body) {
+		return LarkInvalidClientIDMsg
 	}
-	if !c.queryUnknown && c.Query != "" {
+	if !c.QueryUnknown && c.Query != "" {
 		q, _ := url.ParseQuery(c.Query)
 		for _, v := range q["clientId"] {
-			if v != "" && !strings.Contains(v, "$") && !isCanonicalUUID(v) {
-				return larkInvalidClientIDMsg
+			if v != "" && !strings.Contains(v, "$") && !IsCanonicalUUID(v) {
+				return LarkInvalidClientIDMsg
 			}
 		}
 	}
 	return ""
 }
 
-func larkClientIDRoute(c larkCall) (checkBodyAndQuery bool, outboxPathID string) {
+func LarkClientIDRoute(c LarkCall) (checkBodyAndQuery bool, outboxPathID string) {
 	if c.CLI || c.Gate < 0 {
 		return false, ""
 	}
-	if kind, _, _ := larkMessageTarget(c); kind != "" {
+	if kind, _, _ := LarkMessageTarget(c); kind != "" {
 		return true, ""
 	}
 	parts := strings.Split(strings.Trim(c.Path, "/"), "/")
@@ -616,7 +594,7 @@ func larkClientIDRoute(c larkCall) (checkBodyAndQuery bool, outboxPathID string)
 	return false, ""
 }
 
-func larkBodyHasInvalidClientID(body string) bool {
+func LarkBodyHasInvalidClientID(body string) bool {
 	dec := json.NewDecoder(strings.NewReader(body))
 	dec.UseNumber()
 	tok, err := dec.Token()
@@ -639,18 +617,18 @@ func larkBodyHasInvalidClientID(body string) bool {
 		if name != "clientId" {
 			continue
 		}
-		s, ok := decodeJSONNullOrString(raw)
+		s, ok := DecodeJSONNullOrString(raw)
 		if !ok {
 			return true
 		}
-		if s != "" && !strings.Contains(s, "$") && !isCanonicalUUID(s) {
+		if s != "" && !strings.Contains(s, "$") && !IsCanonicalUUID(s) {
 			return true
 		}
 	}
 	return false
 }
 
-func isCanonicalUUID(s string) bool {
+func IsCanonicalUUID(s string) bool {
 	if len(s) != 36 {
 		return false
 	}
@@ -669,7 +647,7 @@ func isCanonicalUUID(s string) bool {
 	return true
 }
 
-func larkNestedText(content string) string {
+func LarkNestedText(content string) string {
 	var v struct {
 		Text string `json:"text"`
 	}
@@ -679,16 +657,16 @@ func larkNestedText(content string) string {
 	return strings.TrimSpace(content)
 }
 
-func isUnsafeBidiRune(r rune) bool {
+func IsUnsafeBidiRune(r rune) bool {
 	return r == 0x061C || r == 0x200E || r == 0x200F ||
 		(r >= 0x202A && r <= 0x202E) ||
 		(r >= 0x2066 && r <= 0x2069)
 }
 
-// stripUnsafeDisplay removes ANSI escape sequences, C0/C1 control characters, and Unicode BiDi controls
+// StripUnsafeDisplay removes ANSI escape sequences, C0/C1 control characters, and Unicode BiDi controls
 // from untrusted read-only remote metadata; whitespace controls and line/paragraph separators become spaces
 // for subsequent single-line collapsing. Never use this on outgoing user-approved text or mentions.
-func stripUnsafeDisplay(s string) string {
+func StripUnsafeDisplay(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
@@ -738,7 +716,7 @@ func stripUnsafeDisplay(s string) string {
 			b.WriteByte(' ')
 			continue
 		}
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || isUnsafeBidiRune(r) {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || IsUnsafeBidiRune(r) {
 			continue
 		}
 		b.WriteRune(r)
@@ -746,17 +724,17 @@ func stripUnsafeDisplay(s string) string {
 	return b.String()
 }
 
-// hasUnsafeDisplay reports whether s contains ESC/ANSI, disallowed C0/C1 control characters, Unicode BiDi
+// HasUnsafeDisplay reports whether s contains ESC/ANSI, disallowed C0/C1 control characters, Unicode BiDi
 // controls, Unicode line/paragraph separators, or invalid UTF-8 bytes. Outgoing payloads matching this fall
 // back to the raw JSON summary instead of silently stripping bytes that will actually be transmitted.
-func hasUnsafeDisplay(s string, allowNewlines bool) bool {
+func HasUnsafeDisplay(s string, allowNewlines bool) bool {
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
 			return true
 		}
 		i += size
-		if r == 0x1b || r == 0x7f || (r >= 0x80 && r <= 0x9f) || isUnsafeBidiRune(r) || r == 0x2028 || r == 0x2029 {
+		if r == 0x1b || r == 0x7f || (r >= 0x80 && r <= 0x9f) || IsUnsafeBidiRune(r) || r == 0x2028 || r == 0x2029 {
 			return true
 		}
 		if r < 0x20 {
@@ -769,8 +747,8 @@ func hasUnsafeDisplay(s string, allowNewlines bool) bool {
 	return false
 }
 
-func larkExcerpt(text string, max int) string {
-	text = strings.Join(strings.Fields(stripUnsafeDisplay(text)), " ")
+func LarkExcerpt(text string, max int) string {
+	text = strings.Join(strings.Fields(StripUnsafeDisplay(text)), " ")
 	r := []rune(text)
 	if len(r) > max {
 		return string(r[:max]) + "…"
@@ -778,8 +756,8 @@ func larkExcerpt(text string, max int) string {
 	return text
 }
 
-// larkClip normalizes line endings, trims outer whitespace, and caps outgoing text length without stripping bytes.
-func larkClip(text string, max int) string {
+// LarkClip normalizes line endings, trims outer whitespace, and caps outgoing text length without stripping bytes.
+func LarkClip(text string, max int) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 	text = strings.TrimSpace(text)
@@ -790,9 +768,9 @@ func larkClip(text string, max int) string {
 	return text
 }
 
-// decodeStrictJSONObject decodes one top-level JSON object without duplicate keys (exact or case-folded) or
+// DecodeStrictJSONObject decodes one top-level JSON object without duplicate keys (exact or case-folded) or
 // trailing tokens.
-func decodeStrictJSONObject(raw string) (map[string]json.RawMessage, bool) {
+func DecodeStrictJSONObject(raw string) (map[string]json.RawMessage, bool) {
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.UseNumber()
 	tok, err := dec.Token()
@@ -832,7 +810,7 @@ func decodeStrictJSONObject(raw string) (map[string]json.RawMessage, bool) {
 	return fields, true
 }
 
-func decodeJSONNullOrString(raw json.RawMessage) (string, bool) {
+func DecodeJSONNullOrString(raw json.RawMessage) (string, bool) {
 	if strings.TrimSpace(string(raw)) == "null" {
 		return "", true
 	}
@@ -843,7 +821,7 @@ func decodeJSONNullOrString(raw json.RawMessage) (string, bool) {
 	return s, true
 }
 
-func decodeJSONNullOrBool(raw json.RawMessage) (bool, bool) {
+func DecodeJSONNullOrBool(raw json.RawMessage) (bool, bool) {
 	if strings.TrimSpace(string(raw)) == "null" {
 		return false, true
 	}
@@ -854,13 +832,13 @@ func decodeJSONNullOrBool(raw json.RawMessage) (bool, bool) {
 	return b, true
 }
 
-func parseCleanContentText(raw json.RawMessage) (string, bool) {
+func ParseCleanContentText(raw json.RawMessage) (string, bool) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "null" {
 		return "", true
 	}
 	if strings.HasPrefix(trimmed, "{") {
-		obj, ok := decodeStrictJSONObject(trimmed)
+		obj, ok := DecodeStrictJSONObject(trimmed)
 		if !ok || len(obj) != 1 {
 			return "", false
 		}
@@ -868,7 +846,7 @@ func parseCleanContentText(raw json.RawMessage) (string, bool) {
 		if !exists {
 			return "", false
 		}
-		s, ok := decodeJSONNullOrString(val)
+		s, ok := DecodeJSONNullOrString(val)
 		if !ok {
 			return "", false
 		}
@@ -880,7 +858,7 @@ func parseCleanContentText(raw json.RawMessage) (string, bool) {
 	}
 	inner := strings.TrimSpace(s)
 	if strings.HasPrefix(inner, "{") {
-		obj, ok := decodeStrictJSONObject(inner)
+		obj, ok := DecodeStrictJSONObject(inner)
 		if !ok || len(obj) != 1 {
 			return "", false
 		}
@@ -888,7 +866,7 @@ func parseCleanContentText(raw json.RawMessage) (string, bool) {
 		if !exists {
 			return "", false
 		}
-		text, ok := decodeJSONNullOrString(val)
+		text, ok := DecodeJSONNullOrString(val)
 		if !ok {
 			return "", false
 		}
@@ -900,7 +878,7 @@ func parseCleanContentText(raw json.RawMessage) (string, bool) {
 	return inner, true
 }
 
-func parseCleanMentions(raw json.RawMessage) ([]string, bool) {
+func ParseCleanMentions(raw json.RawMessage) ([]string, bool) {
 	if strings.TrimSpace(string(raw)) == "null" {
 		return nil, true
 	}
@@ -913,7 +891,7 @@ func parseCleanMentions(raw json.RawMessage) ([]string, bool) {
 	}
 	out := make([]string, 0, len(items))
 	for _, item := range items {
-		fields, ok := decodeStrictJSONObject(string(item))
+		fields, ok := DecodeStrictJSONObject(string(item))
 		if !ok {
 			return nil, false
 		}
@@ -927,7 +905,7 @@ func parseCleanMentions(raw json.RawMessage) ([]string, bool) {
 				if allFlagCount > 1 {
 					return nil, false
 				}
-				b, ok := decodeJSONNullOrBool(v)
+				b, ok := DecodeJSONNullOrBool(v)
 				if !ok {
 					return nil, false
 				}
@@ -939,8 +917,8 @@ func parseCleanMentions(raw json.RawMessage) ([]string, bool) {
 				if idCount > 1 {
 					return nil, false
 				}
-				s, ok := decodeJSONNullOrString(v)
-				if !ok || hasUnsafeDisplay(s, false) {
+				s, ok := DecodeJSONNullOrString(v)
+				if !ok || HasUnsafeDisplay(s, false) {
 					return nil, false
 				}
 				vals[k] = strings.TrimSpace(s)
@@ -949,14 +927,14 @@ func parseCleanMentions(raw json.RawMessage) ([]string, bool) {
 				if nameCount > 1 {
 					return nil, false
 				}
-				s, ok := decodeJSONNullOrString(v)
-				if !ok || hasUnsafeDisplay(s, false) {
+				s, ok := DecodeJSONNullOrString(v)
+				if !ok || HasUnsafeDisplay(s, false) {
 					return nil, false
 				}
 				vals[k] = strings.TrimSpace(s)
 			case "key", "type":
-				s, ok := decodeJSONNullOrString(v)
-				if !ok || hasUnsafeDisplay(s, false) {
+				s, ok := DecodeJSONNullOrString(v)
+				if !ok || HasUnsafeDisplay(s, false) {
 					return nil, false
 				}
 				vals[k] = strings.TrimSpace(s)
@@ -1003,7 +981,7 @@ func parseCleanMentions(raw json.RawMessage) ([]string, bool) {
 		if label == "" || utf8.RuneCountInString(label) > 80 {
 			return nil, false
 		}
-		if isAll && !isAllMentionLabel(label) {
+		if isAll && !IsAllMentionLabel(label) {
 			label += " (all)"
 		}
 		out = append(out, "@"+label)
@@ -1011,7 +989,7 @@ func parseCleanMentions(raw json.RawMessage) ([]string, bool) {
 	return out, true
 }
 
-func isAllMentionLabel(label string) bool {
+func IsAllMentionLabel(label string) bool {
 	switch strings.ToLower(strings.TrimSpace(label)) {
 	case "all", "everyone", "所有人", "全体成员", "全員":
 		return true
@@ -1019,155 +997,155 @@ func isAllMentionLabel(label string) bool {
 	return false
 }
 
-// parseCleanLarkMessage validates that c is an unambiguous, query-free, static JSON plain-text send/reply whose
+// ParseCleanLarkMessage validates that c is an unambiguous, query-free, static JSON plain-text send/reply whose
 // fields are all accounted for and valid for its route kind. Any dynamic ($), query-bearing, malformed,
 // duplicate-key, synonym-conflicting, non-text, or extra-field payload returns false so the caller keeps the
 // full transparent method/path/body summary.
-func parseCleanLarkMessage(c larkCall) (larkParsedMessage, bool) {
-	kind, _, _ := larkMessageTarget(c)
+func ParseCleanLarkMessage(c LarkCall) (LarkParsedMessage, bool) {
+	kind, _, _ := LarkMessageTarget(c)
 	if kind == "" || c.Query != "" || strings.Contains(c.Body, "$") {
-		return larkParsedMessage{}, false
+		return LarkParsedMessage{}, false
 	}
-	fields, ok := decodeStrictJSONObject(c.Body)
+	fields, ok := DecodeStrictJSONObject(c.Body)
 	if !ok {
-		return larkParsedMessage{}, false
+		return LarkParsedMessage{}, false
 	}
-	var out larkParsedMessage
+	var out LarkParsedMessage
 	hasText, hasContent := false, false
 	hasMsgType, hasReplyThreadMode, hasReplyTo, hasClientID, hasExpectedSender, hasEditorType := false, false, false, false, false, false
 	for k, raw := range fields {
 		switch k {
 		case "text":
 			if hasContent {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
-			s, ok := decodeJSONNullOrString(raw)
+			s, ok := DecodeJSONNullOrString(raw)
 			if !ok {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			out.Text = strings.TrimSpace(s)
 			hasText = true
 		case "content":
 			if hasText {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
-			s, ok := parseCleanContentText(raw)
+			s, ok := ParseCleanContentText(raw)
 			if !ok {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			out.Text = s
 			hasContent = true
 		case "msg_type", "msgType":
 			if hasMsgType {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			hasMsgType = true
-			s, ok := decodeJSONNullOrString(raw)
+			s, ok := DecodeJSONNullOrString(raw)
 			if !ok {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			if mt := strings.ToLower(strings.TrimSpace(s)); mt != "" && mt != "text" {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 		case "mentions":
-			mentions, ok := parseCleanMentions(raw)
+			mentions, ok := ParseCleanMentions(raw)
 			if !ok {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			out.Mentions = mentions
 		case "replyMode", "reply_mode":
 			if kind != "reply" || hasReplyThreadMode {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			hasReplyThreadMode = true
-			s, ok := decodeJSONNullOrString(raw)
+			s, ok := DecodeJSONNullOrString(raw)
 			if !ok {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			switch strings.ToLower(strings.TrimSpace(s)) {
 			case "", "direct", "reply", "quote", "chat", "normal":
 			case "thread":
 				out.InTopic = true
 			default:
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 		case "thread", "reply_in_thread", "replyInThread":
 			if kind != "reply" || hasReplyThreadMode {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			hasReplyThreadMode = true
-			b, ok := decodeJSONNullOrBool(raw)
+			b, ok := DecodeJSONNullOrBool(raw)
 			if !ok {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			if b {
 				out.InTopic = true
 			}
 		case "replyToMessageId", "reply_to_message_id", "replyTo", "reply_to", "replyId", "reply_id":
 			if kind != "reply" || hasReplyTo {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			hasReplyTo = true
-			s, ok := decodeJSONNullOrString(raw)
+			s, ok := DecodeJSONNullOrString(raw)
 			if !ok {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			s = strings.TrimSpace(s)
 			if s != "" {
-				if !safeGatePathID(s) {
-					return larkParsedMessage{}, false
+				if !SafeGatePathID(s) {
+					return LarkParsedMessage{}, false
 				}
 				out.ReplyTo = s
 			}
 		case "clientId", "client_id", "uuid":
 			if hasClientID {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			hasClientID = true
-			if _, ok := decodeJSONNullOrString(raw); !ok {
-				return larkParsedMessage{}, false
+			if _, ok := DecodeJSONNullOrString(raw); !ok {
+				return LarkParsedMessage{}, false
 			}
 		case "expectedSenderId", "expected_sender_id", "expect_user", "expectUser":
 			if hasExpectedSender {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			hasExpectedSender = true
-			if _, ok := decodeJSONNullOrString(raw); !ok {
-				return larkParsedMessage{}, false
+			if _, ok := DecodeJSONNullOrString(raw); !ok {
+				return LarkParsedMessage{}, false
 			}
 		case "editorType", "editor_type":
 			if hasEditorType {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			hasEditorType = true
-			s, ok := decodeJSONNullOrString(raw)
+			s, ok := DecodeJSONNullOrString(raw)
 			if !ok {
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 			switch strings.ToLower(strings.TrimSpace(s)) {
 			case "", "simple", "plain", "text", "markdown", "md":
 			default:
-				return larkParsedMessage{}, false
+				return LarkParsedMessage{}, false
 			}
 		default:
-			return larkParsedMessage{}, false
+			return LarkParsedMessage{}, false
 		}
 	}
-	if out.Text == "" || hasUnsafeDisplay(out.Text, true) {
-		return larkParsedMessage{}, false
+	if out.Text == "" || HasUnsafeDisplay(out.Text, true) {
+		return LarkParsedMessage{}, false
 	}
 	return out, true
 }
 
-func larkEffectiveTarget(c larkCall, parsed larkParsedMessage) (kind, chatID, messageID string, ok bool) {
-	kind, chatID, messageID = larkMessageTarget(c)
+func LarkEffectiveTarget(c LarkCall, parsed LarkParsedMessage) (kind, chatID, messageID string, ok bool) {
+	kind, chatID, messageID = LarkMessageTarget(c)
 	if kind == "" {
 		return "", "", "", false
 	}
-	if chatID != "" && !safeGatePathID(chatID) {
+	if chatID != "" && !SafeGatePathID(chatID) {
 		return "", "", "", false
 	}
-	if messageID != "" && !safeGatePathID(messageID) {
+	if messageID != "" && !SafeGatePathID(messageID) {
 		return "", "", "", false
 	}
 	if parsed.ReplyTo != "" {
@@ -1184,37 +1162,37 @@ func larkEffectiveTarget(c larkCall, parsed larkParsedMessage) (kind, chatID, me
 	return kind, chatID, messageID, true
 }
 
-func larkSummaryServiceName(gates []proto.CommandGate, c larkCall, lang i18n.Lang) string {
+func LarkSummaryServiceName(gates []proto.CommandGate, c LarkCall, lang i18n.Lang) string {
 	title := ""
 	if c.Gate >= 0 && c.Gate < len(gates) {
-		title = larkExcerpt(gates[c.Gate].Title, 60)
+		title = LarkExcerpt(gates[c.Gate].Title, 60)
 	}
-	if isLarkGateTitle(title) {
+	if IsLarkGateTitle(title) {
 		return i18n.T(lang, "node-larkgate.default_service")
 	}
 	return title
 }
 
-// larkMessageSummary renders a clean send or reply without its HTTP route or internal JSON fields.
+// LarkMessageSummary renders a clean send or reply without its HTTP route or internal JSON fields.
 // Ambiguous, dynamic ($), query-bearing, non-JSON, or extra-field calls return ("", false) so the
 // caller falls back to the full transparent method/path/body summary.
-func larkMessageSummary(gates []proto.CommandGate, c larkCall, meta larkCardContext, lang i18n.Lang) (string, bool) {
-	parsed, ok := parseCleanLarkMessage(c)
+func LarkMessageSummary(gates []proto.CommandGate, c LarkCall, meta LarkCardContext, lang i18n.Lang) (string, bool) {
+	parsed, ok := ParseCleanLarkMessage(c)
 	if !ok {
 		return "", false
 	}
-	kind, chatID, messageID, ok := larkEffectiveTarget(c, parsed)
+	kind, chatID, messageID, ok := LarkEffectiveTarget(c, parsed)
 	if !ok {
 		return "", false
 	}
-	service := larkSummaryServiceName(gates, c, lang)
-	chat := larkExcerpt(meta.Chat, 120)
+	service := LarkSummaryServiceName(gates, c, lang)
+	chat := LarkExcerpt(meta.Chat, 120)
 	if chat == "" {
-		chat = larkExcerpt(chatID, 120)
+		chat = LarkExcerpt(chatID, 120)
 	}
-	msgID := larkExcerpt(messageID, 120)
-	replySender := larkExcerpt(meta.ReplySender, 80)
-	replyText := larkExcerpt(meta.ReplyText, 160)
+	msgID := LarkExcerpt(messageID, 120)
+	replySender := LarkExcerpt(meta.ReplySender, 80)
+	replyText := LarkExcerpt(meta.ReplyText, 160)
 	inTopic := meta.InTopic || parsed.InTopic
 
 	var b strings.Builder
@@ -1238,6 +1216,6 @@ func larkMessageSummary(gates []proto.CommandGate, c larkCall, meta larkCardCont
 	if len(parsed.Mentions) > 0 {
 		b.WriteString("\n" + i18n.T(lang, "node-larkgate.mentions", i18n.Args{"mentions": strings.Join(parsed.Mentions, ", ")}))
 	}
-	b.WriteString("\n" + i18n.T(lang, "node-larkgate.outgoing", i18n.Args{"text": larkClip(parsed.Text, 2000)}))
+	b.WriteString("\n" + i18n.T(lang, "node-larkgate.outgoing", i18n.Args{"text": LarkClip(parsed.Text, 2000)}))
 	return b.String(), true
 }

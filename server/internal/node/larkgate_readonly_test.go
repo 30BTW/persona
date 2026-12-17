@@ -95,7 +95,7 @@ func TestLarkGateReadOnlyCredentialDenials(t *testing.T) {
 		"env FOO=1 ol GET /me -v", "env FOO=1 curl https://api.example.test/api/v1/me",
 		"sh -xc'cat /proc/1/environ'", "bash -lc'cat ~/.lark-cli/config'",
 	} {
-		if v := classifyLark(cmd, []proto.CommandGate{gate}, "", nil); v.deny == "" {
+		if v := classifyLark(cmd, []proto.CommandGate{gate}, "", nil); v.Deny == "" {
 			t.Errorf("missing credential denial for %q", cmd)
 		}
 	}

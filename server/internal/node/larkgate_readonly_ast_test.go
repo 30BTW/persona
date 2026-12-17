@@ -327,8 +327,8 @@ func TestLarkReadOnlyNodeAndSedUnbufferedFalsePositives(t *testing.T) {
 	} {
 		t.Run("classify/"+tc.name, func(t *testing.T) {
 			v := classifyLark(tc.command, nil, cwd, risk)
-			if v.unknown != tc.wantUnknown || v.other != tc.wantOther {
-				t.Errorf("classifyLark(%q) unknown=%v other=%v, want unknown=%v other=%v (verdict=%+v)", tc.command, v.unknown, v.other, tc.wantUnknown, tc.wantOther, v)
+			if v.Unknown != tc.wantUnknown || v.Other != tc.wantOther {
+				t.Errorf("classifyLark(%q) unknown=%v other=%v, want unknown=%v other=%v (verdict=%+v)", tc.command, v.Unknown, v.Other, tc.wantUnknown, tc.wantOther, v)
 			}
 		})
 	}
