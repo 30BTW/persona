@@ -1123,14 +1123,39 @@ describe('antigravity transcript and tool mapping', () => {
     const cpMapped = stepsToItems(withCheckpoint, { turnEnded: true })
     assert.deepEqual(cpMapped.items.map((it) => [it.seq, it.kind]), [[1, 'text'], [2, 'text'], [2, 'turn_duration'], [3, 'notice']])
 
-    // Open tool calls, tool results, and errors never emit turn_duration even with turnEnded: true.
+    // Open tool calls and tool results never emit turn_duration even with turnEnded: true.
     for (const openSteps of [
       [turn1[0], { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'Running', tool_calls: [{ name: 'run_command', args: {} }] }],
       [turn1[0], { step_index: 1, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: at, content: 'Output' }],
-      [turn1[0], { step_index: 1, source: 'MODEL', type: 'ERROR_MESSAGE', status: 'DONE', created_at: at, content: 'Boom' }],
     ]) {
       assert.equal(stepsToItems(openSteps, { turnEnded: true }).items.some((it) => it.kind === 'turn_duration'), false)
     }
+
+    // Error-ended turns emit agy_turn_end when turnEnded: true (and omit it while turnEnded is unset/false).
+    const errTurn = [turn1[0], { step_index: 1, source: 'MODEL', type: 'ERROR_MESSAGE', status: 'DONE', created_at: at, content: 'Boom' }]
+    assert.equal(stepsToItems(errTurn).items.some((it) => it.kind === 'turn_duration'), false)
+    const errEnded = stepsToItems(errTurn, { turnEnded: true })
+    assert.equal(errEnded.items.at(-1).kind, 'turn_duration')
+    assert.equal(errEnded.items.at(-1).turn_duration.source, 'agy_turn_end')
+    assert.equal(errEnded.turnError?.turn_error, 'Boom')
+
+    // Stream interruption after partial assistant text still emits the native "已中断" notice.
+    const interruptedAfterText = stepsToItems([
+      turn1[0],
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'Half done' },
+      { step_index: 2, source: 'MODEL', type: 'ERROR_MESSAGE', status: 'DONE', created_at: at, content: 'The stream was interrupted.' },
+    ], { turnEnded: true })
+    assert.equal(interruptedAfterText.items.at(-1).kind, 'notice')
+    assert.equal(interruptedAfterText.items.at(-1).text, '已中断')
+
+    // Cancelled tool or planner step emits "已中断" when turnEnded: true.
+    const cancelledTool = stepsToItems([
+      turn1[0],
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'Run', tool_calls: [{ name: 'run_command', args: {} }] },
+      { step_index: 2, source: 'MODEL', type: 'RUN_COMMAND', status: 'CORTEX_STEP_STATUS_CANCELLED', created_at: at, content: '' },
+    ], { turnEnded: true })
+    assert.equal(cancelledTool.items.at(-1).kind, 'notice')
+    assert.equal(cancelledTool.items.at(-1).text, '已中断')
 
     // Starting turn 2 keeps turn 1's turn_duration stable while turn 2 stays open until turnEnded: true.
     const turn2Open = [
