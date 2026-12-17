@@ -3566,7 +3566,9 @@ and discoverable; `fold` makes high-sensitivity tools fold-only everywhere. The 
 `server/internal/toolfold/sensitivity.go` (no name heuristics); extensions declare the class through
 `contributes.mcp_tools[].sensitivity` (`normal` default / `outward` / `high`, validated at install).
 
-Compact Assistant discovery uses `with_sota_surface` and the optional `sota_client` limits on `mcp.tools`. Updated
+Compact Assistant discovery uses `with_sota_surface` and the optional `sota_client` limits on `mcp.tools`. Full compact
+replies may also carry `sota_budgets` (`startup_bytes`, `discovery_bytes`), the manager's saved tool budgets for the MCP
+process; an older peer ignores it and keeps the shipped defaults. Updated
 MCP servers also send `with_sota_surface_scene: true` through the node to accept compact declarations in direction
 chats. Full compact replies carry `sota_surface: true` and `sota_scene: "main"` or `"leader"`. A compact reply with
 no scene uses the Main selector. A request without the scene capability keeps the previous Main-only rollout and
@@ -3623,7 +3625,11 @@ boolean only when it is absent. An unreadable policy leaves both fields absent, 
 For a compact Main or Leader loading projection, `budget_projection` identifies the byte unit (`weighted_bytes`), the client
 profiles, and whether they use a recent session's negotiation (`session`) or reference limits (`reference`). The server
 adds 256 bytes per portable tool declaration, including the search and compatibility tools, and uses the MCP selector
-for each scene's own core. Startup uses at most 20,000 weighted bytes. The full client limit applies to discovery. `loading_reason`
+for each scene's own core. Startup uses at most 20,000 weighted bytes. The full client limit applies to discovery. Both limits and the default
+for clients that declare none (40,000 for Claude Code; 20,000 for other undeclared clients; the Antigravity proxy
+declares 26,000) can be adjusted with `assistant.tool_startup_budget_bytes` (1024–128000, default 20000) and
+`assistant.tool_discovery_budget_bytes` (1024–128000, default 40000); a saved startup budget caps startup, and a
+saved discovery budget caps any client declaration and supplies the Claude Code default. Unset keeps the values above. `loading_reason`
 explains the effective loading state, including when a tool cannot load due to budget, required-tool policy, visibility,
 or the high-sensitivity lock. A pin that exceeds the startup budget remains available through search. Legacy mode
 retains the original scene byte measurements and loading states.

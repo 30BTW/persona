@@ -26,7 +26,13 @@ const (
 	CapabilityUsageKey         = "assistant.capability_usage"
 	AgentNotesDispatchKey      = "assistant.agent_notes_dispatch"
 	AgentNotesDispatchBytesKey = "assistant.agent_notes_dispatch_bytes"
-	AgentBackgroundSearchKey   = "assistant.agent_background_search"
+	// ToolStartupBudgetBytesKey, ToolDiscoveryBudgetBytesKey, PinnedSkillSummaryBytesKey and
+	// PinnedSkillSummaryItemBytesKey bound the compact Assistant tool surface and pinned skill summaries (budget.go).
+	ToolStartupBudgetBytesKey      = "assistant.tool_startup_budget_bytes"
+	ToolDiscoveryBudgetBytesKey    = "assistant.tool_discovery_budget_bytes"
+	PinnedSkillSummaryBytesKey     = "assistant.pinned_skill_summary_bytes"
+	PinnedSkillSummaryItemBytesKey = "assistant.pinned_skill_summary_item_bytes"
+	AgentBackgroundSearchKey       = "assistant.agent_background_search"
 	// CrossSpaceBorrowKey lets the main conversation read a private space (spaceborrow.Key). Its on or off value shows on
 	// the approval card, and under Autonomous the card still waits for the owner (autonomy's settings gate).
 	CrossSpaceBorrowKey = "assistant.cross_space_borrow_enabled"
@@ -121,6 +127,10 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		AgentNotesDispatchKey:             LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentNotesDispatchKey}, i18n.En),
 		AgentNotesDispatchBytesKey:        LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentNotesDispatchBytesKey}, i18n.En),
+		ToolStartupBudgetBytesKey:         LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: ToolStartupBudgetBytesKey}, i18n.En),
+		ToolDiscoveryBudgetBytesKey:       LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: ToolDiscoveryBudgetBytesKey}, i18n.En),
+		PinnedSkillSummaryBytesKey:        LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: PinnedSkillSummaryBytesKey}, i18n.En),
+		PinnedSkillSummaryItemBytesKey:    LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: PinnedSkillSummaryItemBytesKey}, i18n.En),
 		AgentBackgroundSearchKey:          LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentBackgroundSearchKey}, i18n.En),
 		UrgentCallOncallEnabledKey:        LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: UrgentCallOncallEnabledKey}, i18n.En),
 		UrgentCallOncallP0BreakQuietKey:   LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: UrgentCallOncallP0BreakQuietKey}, i18n.En),
@@ -1218,6 +1228,10 @@ var CardTitleKeys = map[string]string{
 	"web.fonts.mono":                                "title_web_mono",
 	AgentNotesDispatchKey:                           "title_agent_notes_dispatch",
 	AgentNotesDispatchBytesKey:                      "title_agent_notes_dispatch_bytes",
+	ToolStartupBudgetBytesKey:                       "title_tool_startup_budget_bytes",
+	ToolDiscoveryBudgetBytesKey:                     "title_tool_discovery_budget_bytes",
+	PinnedSkillSummaryBytesKey:                      "title_pinned_skill_summary_bytes",
+	PinnedSkillSummaryItemBytesKey:                  "title_pinned_skill_summary_item_bytes",
 	AgentBackgroundSearchKey:                        "title_agent_background_search",
 	"modules":                                       "title_modules",
 	"assistant.standing_authorizations":             "title_standing_authorizations",
@@ -1364,6 +1378,12 @@ func LocalizeAgentKnowledgeSetting(entry assistantwire.Setting, lang i18n.Lang) 
 		entry.Title = i18n.T(lang, prefix+"title_agent_notes_dispatch_bytes")
 		entry.About = i18n.T(lang, prefix+"about_agent_notes_dispatch_bytes")
 		entry.Value = i18n.T(lang, prefix+"value_agent_notes_dispatch_bytes")
+		return entry
+	case ToolStartupBudgetBytesKey, ToolDiscoveryBudgetBytesKey, PinnedSkillSummaryBytesKey, PinnedSkillSummaryItemBytesKey:
+		suffix := strings.TrimPrefix(entry.Key, "assistant.")
+		entry.Title = i18n.T(lang, prefix+"title_"+suffix)
+		entry.About = i18n.T(lang, prefix+"about_"+suffix)
+		entry.Value = i18n.T(lang, prefix+"value_"+suffix)
 		return entry
 	case AgentBackgroundSearchKey:
 		entry.Title = i18n.T(lang, prefix+"title_agent_background_search")

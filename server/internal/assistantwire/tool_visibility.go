@@ -153,12 +153,20 @@ type MCPToolsReply struct {
 	ToolLanguage string `json:"tool_language,omitempty"`
 	// Folding is true when the scene's loading policy engages. The MCP server advertises the eager tools plus
 	// persona_tools_search and persona_tool_call when it is set.
-	SOTASurface    bool                    `json:"sota_surface,omitempty"`
-	SOTAScene      string                  `json:"sota_scene,omitempty"`
-	SOTALoading    []SOTALoadingHint       `json:"sota_loading,omitempty"`
-	Folding        bool                    `json:"folding,omitempty"`
+	SOTASurface bool              `json:"sota_surface,omitempty"`
+	SOTAScene   string            `json:"sota_scene,omitempty"`
+	SOTALoading []SOTALoadingHint `json:"sota_loading,omitempty"`
+	Folding     bool              `json:"folding,omitempty"`
+	// SOTABudgets carries the manager's saved compact-surface byte budgets; absent keeps the shipped defaults.
+	SOTABudgets    *SOTAToolBudgets        `json:"sota_budgets,omitempty"`
 	Error          MCPDiscoveryFailure     `json:"error,omitempty"`
 	ToolVisibility *ToolVisibilityDecision `json:"tool_visibility,omitempty"`
+}
+
+// SOTAToolBudgets are the configured budgets of the compact Assistant tool surface. Zero keeps today's default.
+type SOTAToolBudgets struct {
+	StartupBytes   int `json:"startup_bytes,omitempty"`
+	DiscoveryBytes int `json:"discovery_bytes,omitempty"`
 }
 
 // SOTAClientBudget identifies the budget negotiated by one MCP connection.

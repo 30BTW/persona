@@ -85,6 +85,18 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.AgentNotesDispatchBudget(nil))),
 		settings.AgentNotesDispatchBytesKey,
 	)
+	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.ToolStartupBudget(nil))),
+		settings.ToolStartupBudgetBytesKey,
+	)
+	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.ToolDiscoveryBudget(nil))),
+		settings.ToolDiscoveryBudgetBytesKey,
+	)
+	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.PinnedSkillSummaryBudget(nil))),
+		settings.PinnedSkillSummaryBytesKey,
+	)
+	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.PinnedSkillSummaryItemBudget(nil))),
+		settings.PinnedSkillSummaryItemBytesKey,
+	)
 	assistant(experimental, high, off,
 		"space_local_review_enabled", "approval_plain_explain", "autopull_idle_directions",
 		"autopull_replenish_idle_directions", "claude_interactive", "memory_dreaming", "chat_reply_relay",

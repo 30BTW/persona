@@ -260,7 +260,7 @@ func (s *Service) allOwnSettings() []ownSetting {
 			v, err := s.agentCommunicationEnabled(ctx)
 			return fmt.Sprint(v), err
 		}, set: s.setAgentCommunication}
-	settings := []ownSetting{
+	own := []ownSetting{
 		{Setting: settings.ManagerEntry(outboundPrivacyKey, getSet),
 			get: s.outboundPrivacyMode, set: s.setOutboundPrivacy,
 			cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-outbound.privacy_title") }},
@@ -682,18 +682,21 @@ func (s *Service) allOwnSettings() []ownSetting {
 			set: s.setMemoryHandoffStanding},
 		s.trustSetting(),
 	}
-	settings = append(settings, urgentCallOwnSettings(s)...)
-	settings = append(settings, s.labsOwnSettings()...)
+	own = append(own, urgentCallOwnSettings(s)...)
+	own = append(own, s.labsOwnSettings()...)
 	if s.managerIdentity() == assistantwire.AssistantID {
-		settings = append(settings, s.webFontSetting("sans"), s.webFontSetting("mono"))
+		own = append(own, s.webFontSetting("sans"), s.webFontSetting("mono"))
 	}
-	settings = append(settings, s.staleTodoOwnSettings()...)
-	settings = append(settings, s.idleAutoRotateSettings(getSet)...)
-	settings = append(settings, s.watchStallSettings(getSet)...)
-	settings = append(settings, intOwnSettings(s, getSet, triagepace.IntNames, triagepace.CatalogKey, triagepace.IntRange, triagepace.IntKeys,
+	own = append(own, s.staleTodoOwnSettings()...)
+	own = append(own, s.idleAutoRotateSettings(getSet)...)
+	own = append(own, s.watchStallSettings(getSet)...)
+	own = append(own, intOwnSettings(s, getSet, triagepace.IntNames, triagepace.CatalogKey, triagepace.IntRange, triagepace.IntKeys,
 		func(v Settings, name string) int { return triagepace.IntValue(v.InboxPaceSettings, name) },
 		func(v *Settings, name string) **int { return triagepace.Field(&v.InboxPaceSettings, name) })...) // the Inbox's pacing
-	return append(settings, communicationSetting)
+	own = append(own, intOwnSettings(s, getSet, settings.BudgetIntNames, settings.BudgetCatalogKey, settings.BudgetIntRange, settings.BudgetIntKeys,
+		func(v Settings, name string) int { return settings.BudgetIntValue(v.ToolBudgets, name) },
+		func(v *Settings, name string) **int { return settings.BudgetIntField(&v.ToolBudgets, name) })...) // compact tool and pinned skill budgets
+	return append(own, communicationSetting)
 }
 
 // intOwnSettings binds a component's bounded whole-number settings by short name: their catalog key, the range they
