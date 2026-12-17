@@ -991,7 +991,7 @@ func (n *Node) echoed(id string, f *transcript.File, items []proto.Item) []proto
 	items = n.echoes.tag(id, echoInTranscript, items)
 	items = n.automaticCompactItems(id, f, items)
 	if f != nil && n.isAssistantSession(id) {
-		items = f.FoldBackgroundPlaceholders(items)
+		items = f.FoldBackgroundPlaceholdersWith(items, func(b []proto.Item) []proto.Item { return n.echoes.tag(id, echoInTranscript, b) })
 	}
 	markTextLang(items) // the reply's language, for the apps (text_lang.go)
 	return items
