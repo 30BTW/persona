@@ -1,4 +1,4 @@
-package node
+package termhost
 
 import (
 	"bytes"
@@ -12,23 +12,23 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func orcaShellMatchesTerminal(pid int, pane string) bool {
+func OrcaShellMatchesTerminal(pid int, pane string) bool {
 	// KERN_PROCARGS2 has no named OID on some macOS versions.
 	const kernProcArgs2 = 49
 	raw, err := unix.SysctlRaw("kern", kernProcArgs2, pid)
 	if err != nil || len(raw) < 4 {
 		return false
 	}
-	env, ok := orcaDarwinProcessEnv(raw)
+	env, ok := OrcaDarwinProcessEnv(raw)
 	// macOS hides the environment of protected system shells, including the
 	// default /bin/zsh. In that case the caller's creation PID, birth stamp,
 	// PTY ancestry and foreground evidence establish the shell's identity.
-	return ok && (len(env) == 0 || orcaCloseEnvMatches(string(env), pane))
+	return ok && (len(env) == 0 || OrcaCloseEnvMatches(string(env), pane))
 }
 
 // KERN_PROCARGS2 returns argc, the executable path, NUL padding, then argc
 // arguments and the environment. Skip the arguments so they cannot act as marks.
-func orcaDarwinProcessEnv(raw []byte) ([]byte, bool) {
+func OrcaDarwinProcessEnv(raw []byte) ([]byte, bool) {
 	if len(raw) < 4 {
 		return nil, false
 	}
@@ -52,14 +52,14 @@ func orcaDarwinProcessEnv(raw []byte) ([]byte, bool) {
 	return env, true
 }
 
-func orcaCloseForeground(pid int) bool {
+func OrcaCloseForeground(pid int) bool {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	// SRUN, SSLEEP or SIDL. In particular, a stopped or zombie process is not
 	// the running foreground job even when the group ids happen to match.
 	return err == nil && kp.Proc.P_stat > 0 && kp.Proc.P_stat <= 3 && kp.Eproc.Pgid > 0 && kp.Eproc.Pgid == kp.Eproc.Tpgid
 }
 
-func orcaCloseCwd(ctx context.Context, pid int) string {
+func OrcaCloseCwd(ctx context.Context, pid int) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn0").Output()

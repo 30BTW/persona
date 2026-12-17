@@ -1,4 +1,4 @@
-package node
+package termhost_test
 
 import (
 	"context"
@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 	"github.com/nwverse/persona/server/internal/tmux"
 )
@@ -21,8 +23,8 @@ func TestTmuxPaneOf(t *testing.T) {
 		{"", "", ""},
 		{"orc:@0", "", ""}, // no pane: window only
 	} {
-		if got := tmuxPaneOf(c.target, c.socket); got != c.want {
-			t.Errorf("tmuxPaneOf(%q, %q) = %q, want %q", c.target, c.socket, got, c.want)
+		if got := termhost.TmuxPaneOf(c.target, c.socket); got != c.want {
+			t.Errorf("TmuxPaneOf(%q, %q) = %q, want %q", c.target, c.socket, got, c.want)
 		}
 	}
 }
@@ -34,8 +36,8 @@ func TestTmuxSocket(t *testing.T) {
 		{"/tmp/tmux-501/work,4242,0", "/tmp/tmux-501/work"},
 		{"", ""},
 	} {
-		if got := tmuxSocket(c.env); got != c.want {
-			t.Errorf("tmuxSocket(%q) = %q, want %q", c.env, got, c.want)
+		if got := termhost.TmuxSocket(c.env); got != c.want {
+			t.Errorf("TmuxSocket(%q) = %q, want %q", c.env, got, c.want)
 		}
 	}
 }
@@ -44,16 +46,16 @@ func TestTmuxSocket(t *testing.T) {
 func TestTmuxHostReadsAndPresses(t *testing.T) {
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
-	script := `#!/bin/sh
-[ "$1" = "-S" ] && { echo "socket:$2" >> ` + shellQuote(calls) + `; shift 2; }
-case "$1" in
--V) echo 'tmux 3.6a' ;;
-capture-pane) echo "$@" >> ` + shellQuote(calls) + `; echo 'Do you want to proceed?' ;;
-send-keys) echo "$@" >> ` + shellQuote(calls) + ` ;;
-esac
-`
+	quote := osproc.ShellQuote(calls)
+	script := "#!/bin/sh\n" +
+		"[ \"$1\" = \"-S\" ] && { echo \"socket:$2\" >> " + quote + "; shift 2; }\n" +
+		"case \"$1\" in\n" +
+		"-V) echo 'tmux 3.6a' ;;\n" +
+		"capture-pane) echo \"$@\" >> " + quote + "; echo 'Do you want to proceed?' ;;\n" +
+		"send-keys) echo \"$@\" >> " + quote + " ;;\n" +
+		"esac\n"
 	bin := fakeexe.Write(t, filepath.Join(dir, "tmux"), script) // tmux.exe on Windows (#32726)
-	h := &tmuxHost{c: tmux.Client{Bin: bin}}
+	h := termhost.NewTmuxHost(tmux.Client{Bin: bin})
 	pane := host.PaneRef{Kind: host.Tmux, ID: "%3"}
 
 	text, err := h.Read(context.Background(), pane, host.ReadOpts{Lines: 30})
@@ -87,12 +89,12 @@ esac
 func TestTmuxClientPaneInfo(t *testing.T) {
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
-	script := `#!/bin/sh
-[ "$1" = "-S" ] && { echo "socket:$2" >> ` + shellQuote(calls) + `; shift 2; }
-case "$1" in
-display-message) echo "$@" >> ` + shellQuote(calls) + `; printf '4242\t/dev/ttys009\t0\t1\n' ;;
-esac
-`
+	quote := osproc.ShellQuote(calls)
+	script := "#!/bin/sh\n" +
+		"[ \"$1\" = \"-S\" ] && { echo \"socket:$2\" >> " + quote + "; shift 2; }\n" +
+		"case \"$1\" in\n" +
+		"display-message) echo \"$@\" >> " + quote + "; printf '4242\\t/dev/ttys009\\t0\\t1\\n' ;;\n" +
+		"esac\n"
 	bin := fakeexe.Write(t, filepath.Join(dir, "tmux"), script) // tmux.exe on Windows (#32726)
 	c := tmux.Client{Bin: bin, Socket: "/tmp/tmux-501/work"}
 	info, err := c.PaneInfo(context.Background(), "%11")

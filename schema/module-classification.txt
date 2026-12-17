@@ -110,6 +110,7 @@ go server/internal/agentexec/agy/promptnotice core
 go server/internal/agentexec/agy/quota core
 go server/internal/agentexec/agy/usagedir core
 go server/internal/agentexec/claude core
+go server/internal/agentexec/termhost core
 go server/internal/agentprompt core
 go server/internal/agentref core
 go server/internal/agentref/agentrefadapt core
