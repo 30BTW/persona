@@ -9,7 +9,7 @@
   "ui/Markdown.tsx",
   "ui/OpenerTile.tsx",
   "ui/toast-lift.tsx",
-  "views/PhoneTabBar.tsx",
+  "views/shell/navigation/PhoneTabBar.tsx",
   "views/SidebarSpaces.tsx",
   "views/SidebarTagGroups.tsx",
   "views/UsageBars.tsx",

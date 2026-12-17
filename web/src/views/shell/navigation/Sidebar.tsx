@@ -1,144 +1,144 @@
-import { useSidebarDerivedNav } from "../lib/labs";
+import { useSidebarDerivedNav } from "../../../lib/labs";
 import {
   resetHighlightsUnsupportedForTest as resetAgentChunkHighlightsUnsupported,
   setAgentReposLoaderForTest as setAgentChunkReposLoader,
   setHighlightsLoaderForTest as setAgentChunkHighlightsLoader,
-} from "./agents/agent-chunk-loaders";
-import { pendingPlanCounts } from "../lib/pending-plan-counts";
-import { loadFeed, useFeed } from "../lib/feed";
-import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, type AgentRowStyle, shareGrouping, useAgentSort, useAgentsDisplay, useBotmuxHidden, useHideAgentIntroducedUnread, useHubGrouping, type AgentSort, type AgentsDisplay } from "../lib/agents-display";
-import { priorityOrder, priorityTrees, useActivityDates, useActivityPhases, useActivityRanks, useStabilizedActivityOrder } from "../lib/agent-sort";
-import { smartAgentOrder, smartPriorityTrees, useSmartFocusRevision } from "../lib/smart-agent-sort";
-import { endSplitDrag, startSplitDrag } from "../lib/split-drag";
-import { useSpaceOrder } from "../lib/space-order";
-import { arrangePageList, SidebarPageList } from "./SidebarPageList";
-import { SidebarRowDisplayButton } from "./SidebarDisplayControls";
-import { keepAgentsSnapshot, useAgentsSnapshot, type AgentsSnapshot } from "../lib/agents-snapshot";
-import { useSidebarEngaged } from "../lib/sidebar-engaged";
-import { setChatList, useChatList } from "../lib/agent-chat-list";
-import { SectionAdd } from "./SectionAdd";
-import { AgentsAdd } from "./agents/AgentsAdd";
-import { isSidebarAgent } from "../lib/sidebar-agent";
-import { launchDisplayEngine } from "../lib/new-agent";
-import { storedValue, storeValue } from "../lib/compatibility";
+} from "../../agents/agent-chunk-loaders";
+import { pendingPlanCounts } from "../../../lib/pending-plan-counts";
+import { loadFeed, useFeed } from "../../../lib/feed";
+import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, type AgentRowStyle, shareGrouping, useAgentSort, useAgentsDisplay, useBotmuxHidden, useHideAgentIntroducedUnread, useHubGrouping, type AgentSort, type AgentsDisplay } from "../../../lib/agents-display";
+import { priorityOrder, priorityTrees, useActivityDates, useActivityPhases, useActivityRanks, useStabilizedActivityOrder } from "../../../lib/agent-sort";
+import { smartAgentOrder, smartPriorityTrees, useSmartFocusRevision } from "../../../lib/smart-agent-sort";
+import { endSplitDrag, startSplitDrag } from "../../../lib/split-drag";
+import { useSpaceOrder } from "../../../lib/space-order";
+import { arrangePageList, SidebarPageList } from "../../SidebarPageList";
+import { SidebarRowDisplayButton } from "../../SidebarDisplayControls";
+import { keepAgentsSnapshot, useAgentsSnapshot, type AgentsSnapshot } from "../../../lib/agents-snapshot";
+import { useSidebarEngaged } from "../../../lib/sidebar-engaged";
+import { setChatList, useChatList } from "../../../lib/agent-chat-list";
+import { SectionAdd } from "../../SectionAdd";
+import { AgentsAdd } from "../../agents/AgentsAdd";
+import { isSidebarAgent } from "../../../lib/sidebar-agent";
+import { launchDisplayEngine } from "../../../lib/new-agent";
+import { storedValue, storeValue } from "../../../lib/compatibility";
 // Beautiful UI's Sidebar Nav: workspace row, quick search, sections, one gliding highlight. Persona's main conversation
 // is the first entry (the app opens on the assistant); a new conversation and a new agent are the "+" of their sections (#1239).
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { t } from "../i18n";
-import { NARROW, useMedia } from "../lib/viewport";
-import { AGENT_FILTERS, agentFilter, applyFilter, arrangeSpaces, extendKept, filterCounts, isAgentIntroduced, isBotmux, isSpaceMuted, matchesFilter, matchingKeys, removeKept, shownFilters, unreadOf, withoutBotmux, type AgentFilter, type FilterCounts } from "../lib/agent-filter";
-import type { AgentDimensionFilters, AgentFacetCounts } from "../lib/agent-chatlist-filter";
-import { DEFAULT_DIMENSION_FILTERS, hasActiveDimensionFilters, pagedFilterOf, setAgentListFilters, useAgentListFilters } from "../lib/agent-list-filters";
-import { activeFilterCount, agentFilterItem, agentFilterLit, AgentFilterMenuHost, chatListParts, filterChipsShown, type AgentFilterMenuControl, useAgentFilterMenu } from "./agents/AgentFilterEntry";
-import { agentGrouping, AGENT_GROUPINGS, HIGHLIGHTS_GROUPING, type AgentGrouping, type OrdinaryAgentGrouping, buildAgentGroups, buildSpaces, heldPlace, hostsOf, isHeldSeen, isQuiet, needsSeenOf, sessionHost, splitAgentSessions, type AgentGroup, type Space } from "../lib/agent-groups";
-import { onCredentialChange } from "../lib/api";
-import { isMuted } from "../lib/session-actions";
-import { engineName } from "../lib/engine-names";
-import { heldOrderFor, holdNotedSeen, noteShownUnseen, releaseAllSeen, releaseSeen, useSeenVisit } from "../lib/seen-rows";
-import { reportBoundary } from "../lib/error-hook";
-import { isChunkError, reloadForStaleChunk, reloadPage } from "./PageBoundary";
-import { useWorkspaceCatalog } from "../lib/workspace-catalog";
-import { buildMachineTree, machineSessionOrder, machineSessionPresentation, type HerdrMachine } from "../lib/herdr-tree";
-import { selectSidebarMachines } from "../lib/sidebar-machines";
-import { machineWithHub } from "../lib/mesh";
-import { backgroundWaiting, baseName, sessionTitle, stateOf, tabLabel } from "../lib/format";
-import { cardState } from "../lib/card-focus";
-import { agentKey, isSpacePinned, pinnedSessions } from "../lib/pins";
-import { firstAndCurrent } from "../lib/persona-nav";
-import { isAside } from "../lib/conversation-origins";
-import { availableConversation } from "../lib/conversation-deleted";
-import { useGroupPreview } from "../lib/conversation-groups";
-import { groupProfileCurrent } from "../lib/conversation-groups-scope";
-import { isBackgroundSupervisor } from "../lib/background-supervisor";
-import { type AlwaysKind, useRecentCount } from "../lib/sidebar-recent";
-import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePinnedOrder } from "../lib/sidebar-directions";
-import { useDirectionsOrder } from "../lib/sidebar-time-sort";
-import { useTagGroupFolds } from "../lib/use-tag-group-folds";
-import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../lib/direction-names";
-import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../lib/direction-tree";
-import { useSidebarConversationTreeEnabled } from "../lib/sidebar-conversation-tree";
-import { DirectionDragGrip, sidebarConversations, SidebarConversationRow, SidebarDirectionRow, SidebarDirectionsSection, SidebarMainChatTasks, type DirectionDragHeaderProps, type SidebarDirectionEntry } from "./SidebarDirections";
-import { conversationPage } from "../lib/conversation-page";
-import { href, navigate, onLinkClick, routePath, showsSession, type Route } from "../lib/router";
-import { useScrollMemory } from "../lib/scroll-memory";
-import { boundedCounts, retryFullAgentSessions, useAgentSessions, useFullAgentSessions } from "../lib/sessions";
-import type { FoldedCounts } from "../lib/folded-counts";
-import { heldAsWorking, rowCards } from "../lib/supervisor-held";
-import { isInFlightLaunch } from "../lib/launch-handoff";
-import { getSession, getState, refresh, refreshTodos, useHubUnreachable, useStore } from "../lib/store";
-import { SESSIONS_SIDE_FOLD_FEATURE } from "../lib/side-fold";
-import { conversationTitle } from "./assistant/conversations";
-import { useSidebarGroups } from "./use-sidebar-groups";
-import { holdArrangeDown, preloadHoldArrange } from "./assistant/hold-arrange-trigger";
-import { sameManager, useShownManager } from "../lib/manager-choice";
-import { agentGroupLabel, agentTreeState, buildTodoTree, shareTree, worstTreeState, type TodoTree } from "../lib/todo-tree";
-import { openTodoFromTag, sortTodos, TODO_STATUS_INFO, TODO_TONE_CLASS, type TodoStatus } from "../lib/todos";
-import type { Machine, Session } from "../lib/types";
-import { Collapse, cx, Menu, SidebarFoldChevron, useMenu, useNow, type MenuItem } from "../ui/atoms";
-import { useReorderGlide } from "../ui/motion";
-import { StateTally, StatusMark } from "../ui/StatusMark";
-import { Icon, type IconName } from "../ui/icons";
-import { HubNoticeLine as HubNoticeLineContent } from "./agents/HubNoticeRow";
-import { DeleteSessionDialog, RenameDialog, RenameSpaceDialog } from "./chat/SessionDialogs";
-import { AGENT_ARCHIVES_FEATURE } from "../lib/agent-archives";
-import { AgentRowMenu, MarkSeenDialog as MarkSeenDialogContent, NodeMenu, SpaceMenu } from "./AgentMenus";
-import { SPACE_CLOSE_FEATURE } from "../lib/close-space-request";
-import type { MenuNode } from "../lib/node-actions";
-import type { MenuAt } from "../ui/menu-model";
-import { useSidebarTerminals } from "../lib/sidebar-terminals";
-import { useShellEntry } from "../lib/shell-entry";
-import { homeSession, noteHomeRows, spaceGroupLabel, spaceLabel } from "../lib/space-name";
-import { usePanes } from "../lib/terminal-panes";
-import { buildTerminalTree, filterTerminalTree, shellsOnly, type TermSpace } from "../lib/terminals";
-import type { LinkTargetSpace } from "./LinkTodoDialog";
-import { lazyDialog } from "./LazyOverlay";
-import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
-import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
-import { useSidewaysRow } from "../ui/use-sideways-row";
-import { FoldScope, LocateGeneration, useFolded } from "../lib/use-folded";
-import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY } from "../lib/sidebar-api";
-import { SidebarLocateContext, useSidebarLocate, useSidebarLocateContext } from "../lib/sidebar-locate";
-import { CODE_PROJECTS_GROUPING, setCodeProjectsView, useCodeProjectsEnabled, useCodeProjectsView } from "../lib/code-projects-preferences";
-import { projectConversations } from "../lib/sidebar-code-projects";
-import { jumpHint, useBindings } from "../lib/shortcuts";
-import { markAllSeenLabel, stateCount } from "../lib/state-labels";
-import { PagedSessionList, type PagedQuickFilters } from "./agents/PagedSessionList";
-import type { HeldSeenGroups } from "./agents/GroupedSessions";
-import { ListError, ListLoading } from "../ui/ListError";
-import { SESSION_LIST_STYLE } from "../ui/list-metrics";
-import { RUNTIME_AGENTS_PATH, supportsPagedAgents, runtimeActiveAt, runtimeAgents, runtimeIdentity, runtimeNeedsYou, runtimeOrder, runtimeParentIdentity, runtimePlace, runtimeRemoval } from "../lib/runtime-list";
-import { heldGroupForSession, JUST_FINISHED_KEY, SESSIONS_AGENT_INTRODUCED_FEATURE, SESSIONS_CATALOG_FEATURE, SESSIONS_JUST_FINISHED_FEATURE, SESSIONS_QUICK_FILTERS_FEATURE, SESSIONS_TODO_FEATURE, type GroupDimension, type TodoNames } from "../lib/session-groups";
-const AgentIntroducedUnreadControl = lazy(() => import("./agents/AgentIntroducedUnreadControl"));
-import { filterQuery, SESSIONS_LIST_FEATURE, type ListCounts, type ListFilters } from "../lib/session-list";
-import { followHinted } from "../lib/hinted-read";
-import { heldCounts } from "../lib/seen-outbox";
-import { heldSidesOf, useHeldVersion } from "../lib/use-child-sessions";
-import { NoComputers, useAddComputer } from "./machines/AddComputerEntry";
-import { BADGE_CLASS, DOT_CLASS, type GoFn, GroupCount, HISTORY_ICON, holdsRow, morePagesLabel, morePagesMenu, type NavPage, type NodeMenuFn, pageIconStyle, pageLabel, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup, useActiveKey, useGo, useGroupFoldItem, useNavPages, useSidebarGlide } from "./SidebarParts";
-import { NavPageIcon } from "./extensions/NavPageIcon";
+import { t } from "../../../i18n";
+import { NARROW, useMedia } from "../../../lib/viewport";
+import { AGENT_FILTERS, agentFilter, applyFilter, arrangeSpaces, extendKept, filterCounts, isAgentIntroduced, isBotmux, isSpaceMuted, matchesFilter, matchingKeys, removeKept, shownFilters, unreadOf, withoutBotmux, type AgentFilter, type FilterCounts } from "../../../lib/agent-filter";
+import type { AgentDimensionFilters, AgentFacetCounts } from "../../../lib/agent-chatlist-filter";
+import { DEFAULT_DIMENSION_FILTERS, hasActiveDimensionFilters, pagedFilterOf, setAgentListFilters, useAgentListFilters } from "../../../lib/agent-list-filters";
+import { activeFilterCount, agentFilterItem, agentFilterLit, AgentFilterMenuHost, chatListParts, filterChipsShown, type AgentFilterMenuControl, useAgentFilterMenu } from "../../agents/AgentFilterEntry";
+import { agentGrouping, AGENT_GROUPINGS, HIGHLIGHTS_GROUPING, type AgentGrouping, type OrdinaryAgentGrouping, buildAgentGroups, buildSpaces, heldPlace, hostsOf, isHeldSeen, isQuiet, needsSeenOf, sessionHost, splitAgentSessions, type AgentGroup, type Space } from "../../../lib/agent-groups";
+import { onCredentialChange } from "../../../lib/api";
+import { isMuted } from "../../../lib/session-actions";
+import { engineName } from "../../../lib/engine-names";
+import { heldOrderFor, holdNotedSeen, noteShownUnseen, releaseAllSeen, releaseSeen, useSeenVisit } from "../../../lib/seen-rows";
+import { reportBoundary } from "../../../lib/error-hook";
+import { isChunkError, reloadForStaleChunk, reloadPage } from "../../PageBoundary";
+import { useWorkspaceCatalog } from "../../../lib/workspace-catalog";
+import { buildMachineTree, machineSessionOrder, machineSessionPresentation, type HerdrMachine } from "../../../lib/herdr-tree";
+import { selectSidebarMachines } from "../../../lib/sidebar-machines";
+import { machineWithHub } from "../../../lib/mesh";
+import { backgroundWaiting, baseName, sessionTitle, stateOf, tabLabel } from "../../../lib/format";
+import { cardState } from "../../../lib/card-focus";
+import { agentKey, isSpacePinned, pinnedSessions } from "../../../lib/pins";
+import { firstAndCurrent } from "../../../lib/persona-nav";
+import { isAside } from "../../../lib/conversation-origins";
+import { availableConversation } from "../../../lib/conversation-deleted";
+import { useGroupPreview } from "../../../lib/conversation-groups";
+import { groupProfileCurrent } from "../../../lib/conversation-groups-scope";
+import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
+import { type AlwaysKind, useRecentCount } from "../../../lib/sidebar-recent";
+import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePinnedOrder } from "../../../lib/sidebar-directions";
+import { useDirectionsOrder } from "../../../lib/sidebar-time-sort";
+import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
+import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../../../lib/direction-names";
+import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../../../lib/direction-tree";
+import { useSidebarConversationTreeEnabled } from "../../../lib/sidebar-conversation-tree";
+import { DirectionDragGrip, sidebarConversations, SidebarConversationRow, SidebarDirectionRow, SidebarDirectionsSection, SidebarMainChatTasks, type DirectionDragHeaderProps, type SidebarDirectionEntry } from "../../SidebarDirections";
+import { conversationPage } from "../../../lib/conversation-page";
+import { href, navigate, onLinkClick, routePath, showsSession, type Route } from "../../../lib/router";
+import { useScrollMemory } from "../../../lib/scroll-memory";
+import { boundedCounts, retryFullAgentSessions, useAgentSessions, useFullAgentSessions } from "../../../lib/sessions";
+import type { FoldedCounts } from "../../../lib/folded-counts";
+import { heldAsWorking, rowCards } from "../../../lib/supervisor-held";
+import { isInFlightLaunch } from "../../../lib/launch-handoff";
+import { getSession, getState, refresh, refreshTodos, useHubUnreachable, useStore } from "../../../lib/store";
+import { SESSIONS_SIDE_FOLD_FEATURE } from "../../../lib/side-fold";
+import { conversationTitle } from "../../assistant/conversations";
+import { useSidebarGroups } from "../../use-sidebar-groups";
+import { holdArrangeDown, preloadHoldArrange } from "../../assistant/hold-arrange-trigger";
+import { sameManager, useShownManager } from "../../../lib/manager-choice";
+import { agentGroupLabel, agentTreeState, buildTodoTree, shareTree, worstTreeState, type TodoTree } from "../../../lib/todo-tree";
+import { openTodoFromTag, sortTodos, TODO_STATUS_INFO, TODO_TONE_CLASS, type TodoStatus } from "../../../lib/todos";
+import type { Machine, Session } from "../../../lib/types";
+import { Collapse, cx, Menu, SidebarFoldChevron, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
+import { useReorderGlide } from "../../../ui/motion";
+import { StateTally, StatusMark } from "../../../ui/StatusMark";
+import { Icon, type IconName } from "../../../ui/icons";
+import { HubNoticeLine as HubNoticeLineContent } from "../../agents/HubNoticeRow";
+import { DeleteSessionDialog, RenameDialog, RenameSpaceDialog } from "../../chat/SessionDialogs";
+import { AGENT_ARCHIVES_FEATURE } from "../../../lib/agent-archives";
+import { AgentRowMenu, MarkSeenDialog as MarkSeenDialogContent, NodeMenu, SpaceMenu } from "../../AgentMenus";
+import { SPACE_CLOSE_FEATURE } from "../../../lib/close-space-request";
+import type { MenuNode } from "../../../lib/node-actions";
+import type { MenuAt } from "../../../ui/menu-model";
+import { useSidebarTerminals } from "../../../lib/sidebar-terminals";
+import { useShellEntry } from "../../../lib/shell-entry";
+import { homeSession, noteHomeRows, spaceGroupLabel, spaceLabel } from "../../../lib/space-name";
+import { usePanes } from "../../../lib/terminal-panes";
+import { buildTerminalTree, filterTerminalTree, shellsOnly, type TermSpace } from "../../../lib/terminals";
+import type { LinkTargetSpace } from "../../LinkTodoDialog";
+import { lazyDialog } from "../../LazyOverlay";
+import { lazyPage, type LazyPageComponent } from "../../../lib/lazy-page";
+import { onSegmentKey, SegmentedTrack } from "../../../ui/Segmented";
+import { useSidewaysRow } from "../../../ui/use-sideways-row";
+import { FoldScope, LocateGeneration, useFolded } from "../../../lib/use-folded";
+import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY } from "../../../lib/sidebar-api";
+import { SidebarLocateContext, useSidebarLocate, useSidebarLocateContext } from "../../../lib/sidebar-locate";
+import { CODE_PROJECTS_GROUPING, setCodeProjectsView, useCodeProjectsEnabled, useCodeProjectsView } from "../../../lib/code-projects-preferences";
+import { projectConversations } from "../../../lib/sidebar-code-projects";
+import { jumpHint, useBindings } from "../../../lib/shortcuts";
+import { markAllSeenLabel, stateCount } from "../../../lib/state-labels";
+import { PagedSessionList, type PagedQuickFilters } from "../../agents/PagedSessionList";
+import type { HeldSeenGroups } from "../../agents/GroupedSessions";
+import { ListError, ListLoading } from "../../../ui/ListError";
+import { SESSION_LIST_STYLE } from "../../../ui/list-metrics";
+import { RUNTIME_AGENTS_PATH, supportsPagedAgents, runtimeActiveAt, runtimeAgents, runtimeIdentity, runtimeNeedsYou, runtimeOrder, runtimeParentIdentity, runtimePlace, runtimeRemoval } from "../../../lib/runtime-list";
+import { heldGroupForSession, JUST_FINISHED_KEY, SESSIONS_AGENT_INTRODUCED_FEATURE, SESSIONS_CATALOG_FEATURE, SESSIONS_JUST_FINISHED_FEATURE, SESSIONS_QUICK_FILTERS_FEATURE, SESSIONS_TODO_FEATURE, type GroupDimension, type TodoNames } from "../../../lib/session-groups";
+const AgentIntroducedUnreadControl = lazy(() => import("../../agents/AgentIntroducedUnreadControl"));
+import { filterQuery, SESSIONS_LIST_FEATURE, type ListCounts, type ListFilters } from "../../../lib/session-list";
+import { followHinted } from "../../../lib/hinted-read";
+import { heldCounts } from "../../../lib/seen-outbox";
+import { heldSidesOf, useHeldVersion } from "../../../lib/use-child-sessions";
+import { NoComputers, useAddComputer } from "../../machines/AddComputerEntry";
+import { BADGE_CLASS, DOT_CLASS, type GoFn, GroupCount, HISTORY_ICON, holdsRow, morePagesLabel, morePagesMenu, type NavPage, type NodeMenuFn, pageIconStyle, pageLabel, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup, useActiveKey, useGo, useGroupFoldItem, useNavPages, useSidebarGlide } from "../../SidebarParts";
+import { NavPageIcon } from "../../extensions/NavPageIcon";
 import { InGroupFill, InSidebarRoot, NavRow, PersonalAgents, PersonaRow, SessionRow, SidebarConversationsPlacementContext, SidebarFooterLink, SubHeading, UnreadTally, unreadShown, unreadShown as conversationUnread } from "./SidebarRows";
-import { SnapshotMenu, SnapshotNote } from "./SidebarSnapshot";
-import { GROUP_FILL, groupFill } from "./SidebarTree";
-import { GroupBranch, LooseSection, MachineSection, OtherConversationsSection, RepoMachineSection, SessionTally, ShellSpaceSection, type SpaceMenuFn, type WorkspaceTreeActions, SpaceSection, TodoTreeView } from "./SidebarTree";
+import { SnapshotMenu, SnapshotNote } from "../../SidebarSnapshot";
+import { GROUP_FILL, groupFill } from "../../SidebarTree";
+import { GroupBranch, LooseSection, MachineSection, OtherConversationsSection, RepoMachineSection, SessionTally, ShellSpaceSection, type SpaceMenuFn, type WorkspaceTreeActions, SpaceSection, TodoTreeView } from "../../SidebarTree";
 import { CollapseButton, PagesTally } from "./SidebarRail";
-import type { PageSection } from "../lib/sidebar-pages";
-import { WindowedRows } from "./WindowedRows";
-import { scoped, useScope, useScoped, useScopedInteractions, useScopedMachines, useScopedTodos } from "../lib/current-assistant";
-import { useTodoRead } from "../lib/todo-owner-needs";
-import { AssistantSwitcher } from "./AssistantSwitcher";
-import { useSidebarTerminalGrace } from "./sidebar-terminal-grace";
-import { sidebarPending } from "./sidebar-pending";
-import { usePendingWorkSessions } from "./sidebar-pending-sessions";
-import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "./assistant/use-main-waiting";
-import { ShellLive } from "../core/ShellSlots";
-import { conversationPinIds, conversationPinsOrthogonal, isConversationPinned, matchesDisplayedPinnedConversation } from "../lib/assistant-conversation-pins";
-import { personaChatOrder, sidebarLeaders } from "./sidebar-persona-order";
-import { useTaskChatFallback } from "../lib/task-chat-origins";
-import { useHeldPersonaChats } from "./use-held-persona-chats";
-import { agentRowOrder } from "../lib/agent-row-order";
-import { orderedReg } from "../lib/sidebar-order";
-import { SidebarOrderMark, SidebarOrderScope } from "./SidebarOrderMark";
-import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../lib/ui-placements-client";
+import type { PageSection } from "../../../lib/sidebar-pages";
+import { WindowedRows } from "../../WindowedRows";
+import { scoped, useScope, useScoped, useScopedInteractions, useScopedMachines, useScopedTodos } from "../../../lib/current-assistant";
+import { useTodoRead } from "../../../lib/todo-owner-needs";
+import { AssistantSwitcher } from "../../AssistantSwitcher";
+import { useSidebarTerminalGrace } from "../../sidebar-terminal-grace";
+import { sidebarPending } from "../../sidebar-pending";
+import { usePendingWorkSessions } from "../../sidebar-pending-sessions";
+import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "../../assistant/use-main-waiting";
+import { ShellLive } from "../../../core/ShellSlots";
+import { conversationPinIds, conversationPinsOrthogonal, isConversationPinned, matchesDisplayedPinnedConversation } from "../../../lib/assistant-conversation-pins";
+import { personaChatOrder, sidebarLeaders } from "../../sidebar-persona-order";
+import { useTaskChatFallback } from "../../../lib/task-chat-origins";
+import { useHeldPersonaChats } from "../../use-held-persona-chats";
+import { agentRowOrder } from "../../../lib/agent-row-order";
+import { orderedReg } from "../../../lib/sidebar-order";
+import { SidebarOrderMark, SidebarOrderScope } from "../../SidebarOrderMark";
+import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../../../lib/ui-placements-client";
 import {
   DEFAULT_SIDEBAR_AGENTS,
   DEFAULT_SIDEBAR_CONVERSATION_INDENT,
@@ -166,10 +166,10 @@ import {
   projectSidebarFooter,
   projectSidebarHeader,
   type ProjectedSidebarAgents,
-} from "./sidebar-placements";
-import { SIDEBAR_HEADER_BTN, SIDEBAR_HEADER_LABELED, SidebarFullscreenButton, SidebarThemeButton } from "./SidebarFullscreenButton";
+} from "../../sidebar-placements";
+import { SIDEBAR_HEADER_BTN, SIDEBAR_HEADER_LABELED, SidebarFullscreenButton, SidebarThemeButton } from "../../SidebarFullscreenButton";
 // Declared in the files split out of this one; re-exported so the files that import them from here stay as they are.
-export { useNavPages, type NavPage } from "./SidebarParts";
+export { useNavPages, type NavPage } from "../../SidebarParts";
 export { AgentRow, PersonaRow, SessionRow, ShellRow } from "./SidebarRows";
 export { SidebarRail } from "./SidebarRail";
 
@@ -177,8 +177,8 @@ export { SidebarRail } from "./SidebarRail";
 // polling and their words are off the first screen and load with the sidebar's first render (#14339). Drawn only once
 // the chunk is in, never suspending: a Suspense here would hold the sidebar's other updates (a navigation) while it
 // loads. A chunk that will not load is reported, and the next mount asks again.
-const HerdrNoticesContent = lazyPage(() => import("./agents/HerdrNotices").then((m) => m.HerdrNotices));
-const SidebarSpacesLazy = lazy(() => import("./SidebarSpaces").then((m) => ({ default: m.SidebarSpaces })));
+const HerdrNoticesContent = lazyPage(() => import("../../agents/HerdrNotices").then((m) => m.HerdrNotices));
+const SidebarSpacesLazy = lazy(() => import("../../SidebarSpaces").then((m) => ({ default: m.SidebarSpaces })));
 /** A lazy part of the sidebar drawn only once its chunk is in, never suspending (see HerdrNotices above). */
 function drawnWhenIn<P extends object>(Content: LazyPageComponent<P>, report: string) {
   return memo(function DrawnWhenIn(props: P) {
@@ -202,12 +202,12 @@ export const HerdrNotices = drawnWhenIn(HerdrNoticesContent, "herdr_notices");
 // Skip parent pushes with unchanged props; each leaf still receives its own state and subscription updates.
 const HubNoticeLine = memo(HubNoticeLineContent);
 // The usage card (#2432) draws nothing until a reading is in, so its code waits off the first screen too (#20767).
-const SidebarUsage = drawnWhenIn(lazyPage(() => import("./UsageBars").then((m) => m.SidebarUsage)), "sidebar_usage");
-const LinkTodoDialog = memo(lazyDialog(() => import("./LinkTodoDialog").then((m) => m.LinkTodoDialog)));
-const MoveToDirectionDialog = memo(lazyDialog(() => import("./MoveToDirectionDialog").then((m) => m.MoveToDirectionDialog)));
+const SidebarUsage = drawnWhenIn(lazyPage(() => import("../../UsageBars").then((m) => m.SidebarUsage)), "sidebar_usage");
+const LinkTodoDialog = memo(lazyDialog(() => import("../../LinkTodoDialog").then((m) => m.LinkTodoDialog)));
+const MoveToDirectionDialog = memo(lazyDialog(() => import("../../MoveToDirectionDialog").then((m) => m.MoveToDirectionDialog)));
 // All Persona chats as a panel beside the sidebar, from its own chunk on the first open
-const AllChatsPopover = lazyDialog(() => import("./assistant/AllChatsPopover").then((m) => m.AllChatsPopover));
-const PinnedQuickChip = lazy(() => import("./agents/PinnedQuickChip"));
+const AllChatsPopover = lazyDialog(() => import("./AllChatsPopover").then((m) => m.AllChatsPopover));
+const PinnedQuickChip = lazy(() => import("../../agents/PinnedQuickChip"));
 /** The pinned Agents a press away, on the Agents title row from the first pin on (its menu: agents/PinnedQuickChip.tsx,
  *  loaded off the first screen). */
 function PinnedAgentsButton({ onNavigate, sessions, placementId }: { onNavigate?: () => void; /** The complete list, where the block has it (PinnedQuickChip). */ sessions?: Session[]; placementId?: string }) {
@@ -217,12 +217,12 @@ function PinnedAgentsButton({ onNavigate, sessions, placementId }: { onNavigate?
 // Menus and edit controls load on intent; the ordinary sidebar keeps its first-screen budget (#12017).
 // A conversation row's menu: its code is fetched once the pointer reaches the rows, so the first ⋯ or right click opens
 // it at once rather than a beat later (#23823); a lazyPage draws it on that click without a round through Suspense.
-const ConversationRowMenu = lazyPage(() => import("./ConversationRowMenu").then((m) => m.default));
+const ConversationRowMenu = lazyPage(() => import("../../ConversationRowMenu").then((m) => m.default));
 const preloadRowMenu = () => void ConversationRowMenu.preload().catch(() => {});
-const SidebarTagGroups = lazy(() => import("./SidebarTagGroups"));
-const ConversationGroupEditor = lazy(() => import("./ConversationGroupEditor"));
+const SidebarTagGroups = lazy(() => import("../../SidebarTagGroups"));
+const ConversationGroupEditor = lazy(() => import("../../ConversationGroupEditor"));
 
-const ClearSeenButton = lazy(() => import("./agents/ClearSeenButton"));
+const ClearSeenButton = lazy(() => import("../../agents/ClearSeenButton"));
 const MarkSeenDialog = memo(MarkSeenDialogContent);
 
 /** Releases held seen rows when the computer filter or assistant scope changes (#12585). */
@@ -558,13 +558,13 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   );
   const directionIds = useMemo(() => directions.map((d) => d.id), [directions]);
   const onReorderDirections = useCallback((visibleOrder: string[]) => {
-    void import("../lib/leader-order-save").then((m) => {
+    void import("../../../lib/leader-order-save").then((m) => {
       const merged = m.mergeHiddenLeaders(visibleOrder, getState().assistant?.leaders);
       return m.saveLeaderOrder(merged);
     }).catch(() => {});
   }, []);
   const onReorderOrthogonalPins = useCallback((visibleOrder: string[]) => {
-    void import("../lib/leader-order-save").then((m) => {
+    void import("../../../lib/leader-order-save").then((m) => {
       m.savePinnedOrder(manager, visibleOrder);
       const dirOnly = visibleOrder.filter((id) => leaders.includes(id));
       if (directionsOrder === "manual" && dirOnly.length > 1) {
@@ -1188,13 +1188,13 @@ function useHighlightsEnabled(): boolean {
   return on && !unsupported;
 }
 
-type HighlightsMod = typeof import("./agents/HighlightsList");
-let highlightsLoader: () => Promise<HighlightsMod> = () => import("./agents/HighlightsList");
+type HighlightsMod = typeof import("../../agents/HighlightsList");
+let highlightsLoader: () => Promise<HighlightsMod> = () => import("../../agents/HighlightsList");
 let loadedHighlights: HighlightsMod | null = null;
 let loadingHighlights: Promise<HighlightsMod> | null = null;
 /** Tests: override the lazy Highlights chunk loader and reset its cache. */
 export function setHighlightsLoaderForTest(loader: (() => Promise<HighlightsMod>) | null) {
-  highlightsLoader = loader ?? (() => import("./agents/HighlightsList"));
+  highlightsLoader = loader ?? (() => import("../../agents/HighlightsList"));
   loadedHighlights = null;
   loadingHighlights = null;
   setAgentChunkHighlightsLoader(loader);
@@ -1984,13 +1984,13 @@ function useShowEmptyWorkspaces(): boolean {
 // By repo's catalog projection lives in its own chunk so cold first screens (which default to By to-do) do not pay for
 // it. Loaded once on demand without Suspense; stale-hash chunk failures reload once via PageBoundary's recovery and offer
 // Reload on repeat failure instead of retrying a deleted hash forever.
-type AgentReposMod = typeof import("../lib/agent-repos");
-let agentReposLoader: () => Promise<AgentReposMod> = () => import("../lib/agent-repos");
+type AgentReposMod = typeof import("../../../lib/agent-repos");
+let agentReposLoader: () => Promise<AgentReposMod> = () => import("../../../lib/agent-repos");
 let loadedAgentRepos: AgentReposMod | null = null;
 let loadingAgentRepos: Promise<AgentReposMod> | null = null;
 /** Tests: override the dynamic chunk loader and reset its cache. */
 export function setAgentReposLoaderForTest(loader: (() => Promise<AgentReposMod>) | null) {
-  agentReposLoader = loader ?? (() => import("../lib/agent-repos"));
+  agentReposLoader = loader ?? (() => import("../../../lib/agent-repos"));
   loadedAgentRepos = null;
   loadingAgentRepos = null;
   setAgentChunkReposLoader(loader);
@@ -2122,11 +2122,11 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const todoScope = useScope("installed");
   const { layout, board: serverBoard, foldChildren } = useTodoRead(todoScope, byTodo);
   const wantsV2Tree = byTodo && layout === true;
-  const [v2Sidebar, setV2Sidebar] = useState<typeof import("../features/tasks/board-sidebar-tree")>();
+  const [v2Sidebar, setV2Sidebar] = useState<typeof import("../../../features/tasks/board-sidebar-tree")>();
   useEffect(() => {
     if (!wantsV2Tree || v2Sidebar) return;
     let active = true;
-    void import("../features/tasks/board-sidebar-tree").then(
+    void import("../../../features/tasks/board-sidebar-tree").then(
       (mod) => { if (active) setV2Sidebar(mod); },
       (err: unknown) => {
         if (active && !reloadForStaleChunk(err)) reportBoundary(err, "sidebar_todo_tree", isChunkError(err));
@@ -2760,7 +2760,7 @@ function PinnedRows({ sessions, movable, render }: { sessions: Session[]; movabl
         }}
         onDrop={(e) => {
           e.preventDefault();
-          if (drop && drop.key !== key) void import("../lib/agent-actions").then((m) => m.movePin(drop.key, key, drop.after));
+          if (drop && drop.key !== key) void import("../../../lib/agent-actions").then((m) => m.movePin(drop.key, key, drop.after));
           setDrop(null);
           endSplitDrag();
         }}

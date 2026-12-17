@@ -511,7 +511,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // when that page is not there (lib/start-page.ts). Its setting is in the Settings chunk. Main's room is kept on top.
 // #9071 groups add 590 B in each language, measured in one environment against main 2b81cbc72, which has the start page
 // (ja 481,286 B to 481,876 B; en 478,168 B to 478,758 B, zh-Hans 478,981 B to 479,571 B): the sidebar draws each group of
-// pages as its own folding section (lib/sidebar-pages.ts arrangeSections, views/Sidebar.tsx PageGroup), and the
+// pages as its own folding section (lib/sidebar-pages.ts arrangeSections, views/shell/navigation/Sidebar.tsx PageGroup), and the
 // arrangement goes to and from the hub with the start page (lib/start-page.ts). The editor is in the Settings chunk.
 // Main's room is kept on top.
 // #9132: a finished reply's Sources row is a chunk of its own (views/chat/TurnSources.tsx with lib/turn-sources.ts and
@@ -634,7 +634,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // #11511: phone fixes add 272 B in ja, measured in one environment against main bb39eb7e10 (ja 482,369 B to 482,641 B;
 // en 479,515 B to 479,787 B, zh-Hans 480,246 B to 480,518 B): Conversation tasks in ⋯ on a phone and the chat's pills'
 // touch targets, with the Loading earlier row drawn over the top padding (views/chat/ChatView.tsx), and the Agents
-// page's scroll kept on Back with its title row's and By to-do rows' touch boxes (views/Sidebar.tsx,
+// page's scroll kept on Back with its title row's and By to-do rows' touch boxes (views/shell/navigation/Sidebar.tsx,
 // views/SidebarTree.tsx). Main had 157 B of room, so the budget is this ja size plus those 157 B (482,798 B).
 // #10822: Colored sidebar icons, an Appearance choice off by default: the choice's store and the built-in pages' colors
 // (lib/sidebar-icons.ts), read where the sidebar draws its pages, and the style a colored icon takes. 172 B in each
@@ -673,7 +673,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // #11801: stable structural sidebar ordering adds 343 B in ja against main 0009fe34d6 (ja 483,664 B to 484,007 B;
 // en 480,757 B to 481,104 B, zh-Hans 481,491 B to 481,816 B). Keep main's 199 B of room above the new ja size.
 // #8236: a conversationless direction stays visible and opens only its actual outside Agent, while a targetless one is
-// a non-link (lib/direction-names.ts, lib/direction-tree.ts, views/Sidebar.tsx and views/SidebarRows.tsx). This adds
+// a non-link (lib/direction-names.ts, lib/direction-tree.ts, views/shell/navigation/Sidebar.tsx and views/shell/navigation/SidebarRows.tsx). This adds
 // 285 B in each language, measured in one environment against main c04291e493 after merging it (ja 484,098 B to
 // 484,383 B; en 481,251 B to 481,536 B, zh-Hans 481,974 B to 482,259 B). Main had 108 B of room, so the budget is
 // main's 484,206 B ceiling plus those 285 B.
@@ -767,6 +767,9 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // hooks bring the rebased branch to en 488,501 B, ja 490,599 B, zh-Hans 489,253 B.
 // Move the ceiling to measured ja + standard 10 B room: 489,670 -> 490,609 (+939).
 // Accounting only; #18108 still owns reclamation.
+// The 6C-2A shell relocation is import/path-only and carries no budget change;
+// resolving this conflict keeps main's 490_609. The merged tree (Node 24.20.0)
+// measures en 486,944 / ja 489,042 / zh-Hans 487,696, under this ceiling.
 export const FIRST_SCREEN_BUDGET = 490_609;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").

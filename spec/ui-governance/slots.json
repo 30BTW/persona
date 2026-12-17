@@ -11,7 +11,7 @@
           "element": "header",
           "shellHeaders": {
             "web/src/views/AgentsPage.tsx": "AgentsPage",
-            "web/src/views/PersonaAssistant.tsx": "Starter",
+            "web/src/views/shell/overlays/PersonaAssistant.tsx": "Starter",
             "web/src/views/assistant/AssistantLoadFailed.tsx": "AssistantLoadFailed",
             "web/src/views/terminal/TerminalPage.tsx": "TerminalPage"
           }
@@ -22,7 +22,7 @@
           "arrays": {
             "web/src/views/ConversationMenuItems.tsx": {"conversationMenuItems": "own"},
             "web/src/views/ConversationRowMenu.tsx": {"ConversationRowMenuBody": "baseItems"},
-            "web/src/views/Sidebar.tsx": {"agentListItems": "items"},
+            "web/src/views/shell/navigation/Sidebar.tsx": {"agentListItems": "items"},
             "web/src/views/agents/LocalAgentsTab.tsx": {"agentListItems": "items"},
             "web/src/views/tasks/TaskDetailView.tsx": {"TaskDetailView": "headerActions"},
             "web/src/views/agent-menu-layout.ts": {
@@ -40,7 +40,7 @@
           "callers": [
             "web/src/modules/health/Health.tsx",
             "web/src/modules/health/HealthWorkspace.tsx",
-            "web/src/views/PersonaAssistant.tsx",
+            "web/src/views/shell/overlays/PersonaAssistant.tsx",
             "web/src/views/assistant/TaskPanel.tsx",
             "web/src/views/spaces/Space.tsx",
             "web/src/views/tasks/TaskSessionPane.tsx"
@@ -84,7 +84,7 @@
           ],
           "renderers": {
             "web/src/views/ConversationRowMenu.tsx": ["ConversationRowMenuView"],
-            "web/src/views/Sidebar.tsx": ["MarkAllSeenButton"],
+            "web/src/views/shell/navigation/Sidebar.tsx": ["MarkAllSeenButton"],
             "web/src/views/agents/LocalAgentsTab.tsx": ["MarkSeenButton"],
             "web/src/views/ShellSwitch.tsx": ["ShellHeaderSlots", "ShellHeaderSlotsView", "ShellSwitchView"],
             "web/src/views/chat/ChatHeaderActions.tsx": ["ChatHeaderActions", "ChatHeaderActionItem"],
@@ -144,18 +144,18 @@
         },
         "web/src/views/shell/root-overlays.ts": {"builders": ["Views", "Globals"]},
         "web/src/core/ShellSlots.tsx": {"containers": ["ShellLive"]},
-        "web/src/views/side-panel-chunks.ts": {"builders": ["SidePanel"]},
+        "web/src/views/shell/overlays/side-panel-chunks.ts": {"builders": ["SidePanel"]},
         "web/src/views/UsageBars.tsx": {"containers": ["UsageBars"], "builders": ["UsagePopover"]},
         "web/src/views/assistant/Tasks.tsx": {"containers": ["AssistantActionBar"], "builders": ["LazyAssistantTray"]},
-        "web/src/views/assistant/IncomingCallHost.tsx": {"containers": ["IncomingCallHost"]},
+        "web/src/views/shell/overlays/IncomingCallHost.tsx": {"containers": ["IncomingCallHost"]},
         "web/src/views/SidebarRowHover.tsx": {"containers": ["SidebarRowHoverHost"]},
-        "web/src/views/NewWorktreeHost.tsx": {"containers": ["NewWorktreeHost"]},
-        "web/src/views/CloseAgentLauncher.tsx": {"containers": ["CloseAgentLauncher"]},
-        "web/src/views/CloseSpaceHost.tsx": {"containers": ["CloseSpaceHost"]},
+        "web/src/views/shell/overlays/NewWorktreeHost.tsx": {"containers": ["NewWorktreeHost"]},
+        "web/src/views/shell/overlays/CloseAgentLauncher.tsx": {"containers": ["CloseAgentLauncher"]},
+        "web/src/views/shell/overlays/CloseSpaceHost.tsx": {"containers": ["CloseSpaceHost"]},
         "web/src/views/chat/ForwardHost.tsx": {"containers": ["ForwardHost"]},
         "web/src/views/WorktreeActions.tsx": {"containers": ["WorktreeActionsHost"]},
-        "web/src/text-lookup/host.tsx": {"containers": ["TextLookupHost"]},
-        "web/src/views/NodePrompt.tsx": {"containers": ["NodePrompt"]}
+        "web/src/views/shell/overlays/TextLookupHost.tsx": {"containers": ["TextLookupHost"]},
+        "web/src/views/shell/overlays/NodePrompt.tsx": {"containers": ["NodePrompt"]}
       }
     },
     {
@@ -163,14 +163,14 @@
       "surface": "navigation",
       "adapter": "react",
       "binding": {
-        "web/src/views/PhoneTabBar.tsx": {"builders": ["middleTabs", "tabs"], "bindings": ["PhoneTabBarView"]},
+        "web/src/views/shell/navigation/PhoneTabBar.tsx": {"builders": ["middleTabs", "tabs"], "bindings": ["PhoneTabBarView"]},
         "web/src/views/WorkspaceTabs.tsx": {"builders": ["AGENT_TABS", "PERSONA_TABS"]},
-        "web/src/views/Sidebar.tsx": {"containers": ["SidebarDefault", "LegacyAgentsBlock", "BoundedAgentsBlock"], "builders": ["items"]},
-        "web/src/views/SidebarDerived.tsx": {"containers": ["SidebarDerived"], "bindings": ["NavGrid"]},
-        "web/src/views/SidebarRail.tsx": {"containers": ["SidebarRail"]},
+        "web/src/views/shell/navigation/Sidebar.tsx": {"containers": ["SidebarDefault", "LegacyAgentsBlock", "BoundedAgentsBlock"], "builders": ["items"]},
+        "web/src/views/shell/navigation/SidebarDerived.tsx": {"containers": ["SidebarDerived"], "bindings": ["NavGrid"]},
+        "web/src/views/shell/navigation/SidebarRail.tsx": {"containers": ["SidebarRail"]},
         "web/src/views/SidebarPageList.tsx": {"containers": ["SidebarPageList"], "builders": ["openPageMenu", "groupMenu"]},
         "web/src/views/SidebarParts.tsx": {"builders": ["morePagesMenu"]},
-        "web/src/views/Palette.tsx": {"containers": ["PaletteView"], "builders": ["commands", "extra"]},
+        "web/src/views/shell/overlays/Palette.tsx": {"containers": ["PaletteView"], "builders": ["commands", "extra"]},
         "web/src/views/palette/TerminalPlaces.ts": {"builders": ["terminalCommands"]},
         "web/src/views/palette/ExtensionDiscoverSection.tsx": {"bindings": ["ExtensionOfferResultRow"]},
         "web/src/views/extensions/ExtensionSlots.tsx": {"containers": ["ExtensionNavPage"]},
@@ -371,9 +371,9 @@
       "surface": "conversation-row",
       "adapter": "react",
       "binding": {
-        "web/src/views/ConversationRowDecorations.tsx": {"bindings": ["renderConversationRowDecorations"]},
-        "web/src/views/SidebarRows.tsx": {"bindings": ["SessionRow", "AgentRow", "PersonaRow"]},
-        "web/src/views/assistant/AllChatsPopover.tsx": {"containers": ["AllChatsPopover"]}
+        "web/src/views/shell/navigation/ConversationRowDecorations.tsx": {"bindings": ["renderConversationRowDecorations"]},
+        "web/src/views/shell/navigation/SidebarRows.tsx": {"bindings": ["SessionRow", "AgentRow", "PersonaRow"]},
+        "web/src/views/shell/navigation/AllChatsPopover.tsx": {"containers": ["AllChatsPopover"]}
       }
     },
     {
@@ -381,8 +381,8 @@
       "surface": "row-actions",
       "adapter": "react",
       "binding": {
-        "web/src/views/SidebarRows.tsx": {"bindings": ["AgentRow", "PersonaRow", "NavRow", "link"]},
-        "web/src/views/assistant/AllChatsPopover.tsx": {"bindings": ["AllChatsPopover"]},
+        "web/src/views/shell/navigation/SidebarRows.tsx": {"bindings": ["AgentRow", "PersonaRow", "NavRow", "link"]},
+        "web/src/views/shell/navigation/AllChatsPopover.tsx": {"bindings": ["AllChatsPopover"]},
         "web/src/views/SidebarTree.tsx": {"bindings": ["ConversationAgentRow", "RepoWorktreeRows", "TreeTodoRows"]},
         "web/src/views/SidebarSpaces.tsx": {"bindings": ["SidebarSpaceItem"]},
         "web/src/views/SidebarRowHoverCard.tsx": {"builders": ["items"]},
@@ -427,7 +427,7 @@
         "web/src/views/Machines.tsx": {"bindings": ["MachineCard"]},
         "web/src/views/WorkspaceBoard.tsx": {"bindings": ["WorkspaceCard", "AutoCard"]},
         "web/src/views/StarredMessages.tsx": {"bindings": ["StarCard"]},
-        "web/src/views/SplitStage.tsx": {"bindings": ["SplitPaneCard"]},
+        "web/src/views/shell/overlays/SplitStage.tsx": {"bindings": ["SplitPaneCard"]},
         "web/src/views/extensions/DiffReview.tsx": {"bindings": ["ThreadCard"]},
         "web/src/views/extensions/ExtensionWebRiskCard.tsx": {"bindings": ["ExtensionWebRiskCard"]}
       }
@@ -1245,5 +1245,24 @@
         "apple/Persona/Views/Settings/AgySchedulingSection.swift": {"containers": ["AgySchedulingSection"]}
       }
     }
+  ],
+  "migrations": [
+    {"from": "web/src/views/Sidebar.tsx", "to": "web/src/views/shell/navigation/Sidebar.tsx"},
+    {"from": "web/src/views/SidebarDerived.tsx", "to": "web/src/views/shell/navigation/SidebarDerived.tsx"},
+    {"from": "web/src/views/SidebarRail.tsx", "to": "web/src/views/shell/navigation/SidebarRail.tsx"},
+    {"from": "web/src/views/SidebarRows.tsx", "to": "web/src/views/shell/navigation/SidebarRows.tsx"},
+    {"from": "web/src/views/ConversationRowDecorations.tsx", "to": "web/src/views/shell/navigation/ConversationRowDecorations.tsx"},
+    {"from": "web/src/views/assistant/AllChatsPopover.tsx", "to": "web/src/views/shell/navigation/AllChatsPopover.tsx"},
+    {"from": "web/src/views/PhoneTabBar.tsx", "to": "web/src/views/shell/navigation/PhoneTabBar.tsx"},
+    {"from": "web/src/views/side-panel-chunks.ts", "to": "web/src/views/shell/overlays/side-panel-chunks.ts"},
+    {"from": "web/src/views/assistant/IncomingCallHost.tsx", "to": "web/src/views/shell/overlays/IncomingCallHost.tsx"},
+    {"from": "web/src/views/NewWorktreeHost.tsx", "to": "web/src/views/shell/overlays/NewWorktreeHost.tsx"},
+    {"from": "web/src/views/CloseAgentLauncher.tsx", "to": "web/src/views/shell/overlays/CloseAgentLauncher.tsx"},
+    {"from": "web/src/views/CloseSpaceHost.tsx", "to": "web/src/views/shell/overlays/CloseSpaceHost.tsx"},
+    {"from": "web/src/views/NodePrompt.tsx", "to": "web/src/views/shell/overlays/NodePrompt.tsx"},
+    {"from": "web/src/views/PersonaAssistant.tsx", "to": "web/src/views/shell/overlays/PersonaAssistant.tsx"},
+    {"from": "web/src/views/SplitStage.tsx", "to": "web/src/views/shell/overlays/SplitStage.tsx"},
+    {"from": "web/src/views/Palette.tsx", "to": "web/src/views/shell/overlays/Palette.tsx"},
+    {"from": "web/src/text-lookup/host.tsx", "to": "web/src/views/shell/overlays/TextLookupHost.tsx"}
   ]
 }

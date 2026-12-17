@@ -33,7 +33,7 @@ import { momentLabel, upcoming, type Task } from "../../lib/routines";
 import { refreshAssistant, useStore } from "../../lib/store";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { Disclosure, Group, Pill, Row, settingsFieldClass, settingsInputClass, Switch, SettingMetaBadge } from "../settings/SettingsParts";
+import { Disclosure, Group, Pill, Row, settingsFieldClass, settingsInputClass, Switch, SettingMetaBadge } from "./SettingsParts";
 import { MeetingGlossaryRow, MeetingServiceRow } from "./MeetingTranscriptionRows";
 import { SettingsChapter } from "./SettingsToc";
 import { SkillsGroup } from "./Skills";

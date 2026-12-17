@@ -3660,7 +3660,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   });
   const [overviewOpen, setOverviewOpen] = useState(false);
   // the right-hand workspace's Overview tab (#30419, D3, Settings › Labs): the overview drawn into the side panel's place
-  // for it (views/SidePanel.tsx OverviewSlot) instead of beside the chat
+  // for it (views/shell/overlays/SidePanel.tsx OverviewSlot) instead of beside the chat
   const overviewTab = panel?.kind === "overview" && panel.mid === mid && panel.sid === sid;
   const overviewSlot = useOverviewSlot(overviewTab, mid, sid);
   const [focusSubagents, setFocusSubagents] = useState(0);
@@ -6790,7 +6790,7 @@ function LoopMark({ session, now, onOpen }: { session: Session; now: number; onO
 }
 
 /** The side panel's place for the session overview while the workspace's Overview tab shows it (#30419): OverviewSlot in
- *  views/SidePanel.tsx tells the window when it comes and goes. */
+ *  views/shell/overlays/SidePanel.tsx tells the window when it comes and goes. */
 function useOverviewSlot(on: boolean, mid: string, sid: string): HTMLElement | null {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {

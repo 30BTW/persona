@@ -321,7 +321,7 @@ class WebHostTests(unittest.TestCase):
         for path, old, new in (
             ("App.tsx", 'narrow && <ShellLive place="top" />', "false"),
             ("App.tsx", "{ idle: true }", "{ idle: false }"),
-            ("views/side-panel-chunks.ts", 'import("./SidePanel")', 'import("./OtherPanel")'),
+            ("views/shell/overlays/side-panel-chunks.ts", 'import("./SidePanel")', 'import("./OtherPanel")'),
             ("views/UsageBars.tsx", "lazyDialog<", "eagerDialog<"),
             ("views/assistant/Tasks.tsx", "activeTray && (", "true && ("),
         ):
@@ -337,7 +337,7 @@ class WebHostTests(unittest.TestCase):
             'export * from "/src/views/./shell/root-overlays.ts";',
             'const load = () => import("../../views/shell/root-overlays");',
             'import { registerContextCommands as add } from "../../lib/palette"; add(commands);',
-            'import { IncomingCallHost as Call } from "../../views/assistant/IncomingCallHost"; const view = <Call />;',
+            'import { IncomingCallHost as Call } from "../../views/shell/overlays/IncomingCallHost"; const view = <Call />;',
             'const entry = { role: "root-overlay", region: "core/shell.side-panel" };',
             'ReactDOM.createPortal(<Reminder />, document.body)',
             'createRoot(document.body).render(<Reminder />)',
@@ -937,7 +937,7 @@ export function TypeSelect({ types, value, onChange }) {
             self.assertFalse(self.page_diff(before, {path: 'const Note = () => <em className="prose">New text</em>'}))
 
     def test_conversation_marks_keep_their_projection_and_multiplicity(self):
-        path = "web/src/views/ConversationRowDecorations.tsx"
+        path = "web/src/views/shell/navigation/ConversationRowDecorations.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
         icon = '<Icon name="target" size={11} stroke={1.9} />'
         self.assertEqual(source.count(icon), 1)
@@ -952,7 +952,7 @@ export function TypeSelect({ types, value, onChange }) {
         self.assertFalse(self.page_diff({path: source}, {path: restyled}))
 
     def test_conversation_row_callers_still_reject_bare_marks(self):
-        for path in ("web/src/views/SidebarRows.tsx", "web/src/views/assistant/AllChatsPopover.tsx"):
+        for path in ("web/src/views/shell/navigation/SidebarRows.tsx", "web/src/views/shell/navigation/AllChatsPopover.tsx"):
             source = (ROOT / path).read_text(encoding="utf-8")
             anchor = "{renderConversationRowDecorations("
             self.assertEqual(source.count(anchor), 1)
@@ -964,13 +964,13 @@ export function TypeSelect({ types, value, onChange }) {
             self.assertFalse(self.page_diff({path: source}, {path: restyled}))
 
     def test_search_and_button_artwork_are_outside_the_conversation_row(self):
-        path = "web/src/views/assistant/AllChatsPopover.tsx"
+        path = "web/src/views/shell/navigation/AllChatsPopover.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
         edited = source.replace('<Icon name="search"', '<Icon name="hint" /><Icon name="search"')
         edited = edited.replace('<Icon name="list"', '<Icon name="other" /><Icon name="list"')
         self.assertNotEqual(source, edited)
         self.assertFalse(self.page_diff({path: source}, {path: edited}))
-        path = "web/src/views/SidebarRows.tsx"
+        path = "web/src/views/shell/navigation/SidebarRows.tsx"
         row = '''function SessionRow() { return <a>{title}%s<button onClick={open}>%s</button></a> }
                  function NavRow() { const link = <a>%s{title}</a>; return link }'''
         icon = '<Icon name="sparkle" />'
@@ -997,11 +997,11 @@ export function TypeSelect({ types, value, onChange }) {
              "id === MESSAGE_ANSWER_BODY || id === MESSAGE_THINKING_BLOCK", "fullOrder.filter"),
             ("web/src/views/inbox/InboxBar.tsx", "onClick={menu.open}", "onClick={exportAll}", "page-toolbar"),
             ("web/src/views/inbox/InboxList.tsx", "markFromRow(it, !done)", "exportItem(it)", "row-actions"),
-            ("web/src/views/ConversationRowDecorations.tsx", "data-direction-indicator",
+            ("web/src/views/shell/navigation/ConversationRowDecorations.tsx", "data-direction-indicator",
              "onClick={openDirection} data-direction-indicator", "conversation-row/react/bindings/renderConversationRowDecorations"),
-            ("web/src/views/SidebarRows.tsx", "{renderConversationRowDecorations(",
+            ("web/src/views/shell/navigation/SidebarRows.tsx", "{renderConversationRowDecorations(",
              "<span onClick={openDirection} />{renderConversationRowDecorations(", "row-actions/react/bindings/link"),
-            ("web/src/views/assistant/AllChatsPopover.tsx", "{renderConversationRowDecorations(",
+            ("web/src/views/shell/navigation/AllChatsPopover.tsx", "{renderConversationRowDecorations(",
              "<span onClick={openDirection} />{renderConversationRowDecorations(", "row-actions/react/bindings/AllChatsPopover"),
             ("web/src/views/AgentRowMenu.tsx", "onSelect: () => onRename(s)", "onSelect: null", "context-menu"),
             ("web/src/views/extensions/ExtensionPlaces.tsx", "onLinkClick(e, to)", "exportCard(e, to)", "bindings/head"),
@@ -1464,7 +1464,7 @@ export function TypeSelect({ types, value, onChange }) {
         self.assertEqual(merged["hookAliases"]["ChatView"], "web/src/views/chat/SeamMergedHost.tsx")
 
     def test_real_callers_remain_roots_when_only_the_supplied_child_changes(self):
-        caller = 'web/src/views/PersonaAssistant.tsx'
+        caller = 'web/src/views/shell/overlays/PersonaAssistant.tsx'
         child = 'web/src/views/StartSessionButton.tsx'
         before = {HOST: header(), caller: (ROOT / caller).read_text(encoding='utf-8'),
                   child: (ROOT / child).read_text(encoding='utf-8')}

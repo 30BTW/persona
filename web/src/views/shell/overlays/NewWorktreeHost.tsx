@@ -1,11 +1,11 @@
 import { Suspense, useEffect, useState } from "react";
-import { t } from "../i18n";
-import { lazyPage } from "../lib/lazy-page";
-import { onOpenNewWorktree, type WorktreeRequest } from "../lib/worktree-request";
-import { Button, Dialog, Loading } from "../ui/atoms";
-import { OverlayBoundary } from "./LazyOverlay";
+import { t } from "../../../i18n";
+import { lazyPage } from "../../../lib/lazy-page";
+import { onOpenNewWorktree, type WorktreeRequest } from "../../../lib/worktree-request";
+import { Button, Dialog, Loading } from "../../../ui/atoms";
+import { OverlayBoundary } from "../../LazyOverlay";
 
-const NewWorktree = lazyPage(() => import("./NewWorktree").then((m) => m.NewWorktree));
+const NewWorktree = lazyPage(() => import("../../NewWorktree").then((m) => m.NewWorktree));
 
 /** Keep the creation composer out of the shell's first-screen download. */
 export function NewWorktreeHost() {

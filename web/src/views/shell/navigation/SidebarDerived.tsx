@@ -1,85 +1,85 @@
-import { pendingPlanCounts } from "../lib/pending-plan-counts";
-import { loadFeed, useFeed } from "../lib/feed";
-import { arrangePageList, SidebarPageList } from "./SidebarPageList";
-import { SidebarRowDisplayButton } from "./SidebarDisplayControls";
-import { storedValue, storeValue } from "../lib/compatibility";
+import { pendingPlanCounts } from "../../../lib/pending-plan-counts";
+import { loadFeed, useFeed } from "../../../lib/feed";
+import { arrangePageList, SidebarPageList } from "../../SidebarPageList";
+import { SidebarRowDisplayButton } from "../../SidebarDisplayControls";
+import { storedValue, storeValue } from "../../../lib/compatibility";
 // Beautiful UI's Sidebar Nav: workspace row, quick search, sections, one gliding highlight. Persona's main conversation
 // is the first entry (the app opens on the assistant); a new conversation and a new agent are the "+" of their sections (#1239).
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { t } from "../i18n";
-import { NARROW, useMedia } from "../lib/viewport";
-import { reportBoundary } from "../lib/error-hook";
-import { isChunkError } from "./PageBoundary";
-import { isBotmux } from "../lib/agent-filter";
-import { useBotmuxHidden } from "../lib/agents-display";
-import { agentKey } from "../lib/pins";
-import { machineWithHub } from "../lib/mesh";
-import { activityOf, baseName, sessionTitle } from "../lib/format";
-import { cardState } from "../lib/card-focus";
-import { firstAndCurrent } from "../lib/persona-nav";
-import { autoOrigin, isContinuation, recentConversations } from "../lib/conversation-origins";
-import { useTaskChatFallback } from "../lib/task-chat-origins";
-import { conversationGroups, groupConversations, useGroupPreview, withPendingTags } from "../lib/conversation-groups";
-import { groupProfileCurrent } from "../lib/conversation-groups-scope";
-import { isBackgroundSupervisor } from "../lib/background-supervisor";
-import { useRecentCount } from "../lib/sidebar-recent";
-import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePinnedOrder } from "../lib/sidebar-directions";
-import { useSidebarEngaged } from "../lib/sidebar-engaged";
-import { useDirectionsOrder } from "../lib/sidebar-time-sort";
-import { useHeldPersonaChats } from "./use-held-persona-chats";
-import { useTagGroupFolds } from "../lib/use-tag-group-folds";
-import { conversationPinsOrthogonal, isConversationPinned, matchesDisplayedPinnedConversation, resolveSidebarPinnedConversations } from "../lib/assistant-conversation-pins";
-import { sidebarLeaders } from "./sidebar-persona-order";
-import { conversationDirectionCounts, directionExternal, directionHint, directionLabel, useDirectionNames, useLeaderCounts } from "../lib/direction-names";
-import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../lib/direction-tree";
-import { useSidebarConversationTreeEnabled } from "../lib/sidebar-conversation-tree";
-import { DirectionDragGrip, resolveSidebarDirections, sidebarConversations, SidebarConversationRow, SidebarDirectionRow, SidebarDirectionsSection, SidebarMainChatTasks, type DirectionDragHeaderProps, type SidebarDirectionEntry } from "./SidebarDirections";
-import { conversationPage } from "../lib/conversation-page";
-import { href, navigate, onLinkClick, routePath, showsSession, type Route } from "../lib/router";
-import { useScrollMemory } from "../lib/scroll-memory";
-import { useAgentSessions, useFullAgentSessions } from "../lib/sessions";
-import { getSession, getState, useHubUnreachable, useStore } from "../lib/store";
-import { conversationTitle, newestFirst } from "./assistant/conversations";
-import { useSidebarGroups } from "./use-sidebar-groups";
-import { holdArrangeDown, preloadHoldArrange } from "./assistant/hold-arrange-trigger";
-import { sameManager, useShownManager } from "../lib/manager-choice";
-import type { Session } from "../lib/types";
-import { Collapse, cx, Menu } from "../ui/atoms";
-import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
-import { Icon } from "../ui/icons";
-import { ListLoading } from "../ui/ListError";
-import { StateTally } from "../ui/StatusMark";
-import { HubNoticeLine as HubNoticeLineContent } from "./agents/HubNoticeRow";
-import { useShellEntry } from "../lib/shell-entry";
-import { lazyDialog } from "./LazyOverlay";
-import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
-import { LocateGeneration, useFolded } from "../lib/use-folded";
-import { SidebarLocateContext, useSidebarLocate } from "../lib/sidebar-locate";
-import { jumpHint, useBindings } from "../lib/shortcuts";
-import { DispatchedTasksPanel } from "./agents/DispatchedTasksPanel";
-import { buildDispatchedTasksModel, type DispatchedTaskItem } from "../lib/agent-task-view";
-import type { DerivedPopoverTarget } from "./assistant/DerivedChatsPopover";
-import { POPOVER_POINTER_LEAVE_MS } from "./assistant/usePopoverPointerLeave";
-import { AgentsAdd } from "./agents/AgentsAdd";
-import { hasActiveDimensionFilters } from "../lib/agent-chatlist-filter";
-import { useAgentListFilters } from "../lib/agent-list-filters";
-import { indexDerivedByConversation } from "../lib/conversation-derived";
-import { NoComputers, useAddComputer } from "./machines/AddComputerEntry";
-import { SectionAdd } from "./SectionAdd";
-import { SidebarFilterSegments } from "./SidebarFilterSegments";
-import { BADGE_CLASS, DOT_CLASS, type GoFn, GROUP_FILL, HISTORY_ICON, morePagesLabel, morePagesMenu, type NavPage, pageIconStyle, pageLabel, type RegFn, Section, TITLE_ICON_TOUCH, useActiveKey, useGo, useNavPages, useSidebarGlide } from "./SidebarParts";
-import { NavPageIcon } from "./extensions/NavPageIcon";
+import { t } from "../../../i18n";
+import { NARROW, useMedia } from "../../../lib/viewport";
+import { reportBoundary } from "../../../lib/error-hook";
+import { isChunkError } from "../../PageBoundary";
+import { isBotmux } from "../../../lib/agent-filter";
+import { useBotmuxHidden } from "../../../lib/agents-display";
+import { agentKey } from "../../../lib/pins";
+import { machineWithHub } from "../../../lib/mesh";
+import { activityOf, baseName, sessionTitle } from "../../../lib/format";
+import { cardState } from "../../../lib/card-focus";
+import { firstAndCurrent } from "../../../lib/persona-nav";
+import { autoOrigin, isContinuation, recentConversations } from "../../../lib/conversation-origins";
+import { useTaskChatFallback } from "../../../lib/task-chat-origins";
+import { conversationGroups, groupConversations, useGroupPreview, withPendingTags } from "../../../lib/conversation-groups";
+import { groupProfileCurrent } from "../../../lib/conversation-groups-scope";
+import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
+import { useRecentCount } from "../../../lib/sidebar-recent";
+import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePinnedOrder } from "../../../lib/sidebar-directions";
+import { useSidebarEngaged } from "../../../lib/sidebar-engaged";
+import { useDirectionsOrder } from "../../../lib/sidebar-time-sort";
+import { useHeldPersonaChats } from "../../use-held-persona-chats";
+import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
+import { conversationPinsOrthogonal, isConversationPinned, matchesDisplayedPinnedConversation, resolveSidebarPinnedConversations } from "../../../lib/assistant-conversation-pins";
+import { sidebarLeaders } from "../../sidebar-persona-order";
+import { conversationDirectionCounts, directionExternal, directionHint, directionLabel, useDirectionNames, useLeaderCounts } from "../../../lib/direction-names";
+import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../../../lib/direction-tree";
+import { useSidebarConversationTreeEnabled } from "../../../lib/sidebar-conversation-tree";
+import { DirectionDragGrip, resolveSidebarDirections, sidebarConversations, SidebarConversationRow, SidebarDirectionRow, SidebarDirectionsSection, SidebarMainChatTasks, type DirectionDragHeaderProps, type SidebarDirectionEntry } from "../../SidebarDirections";
+import { conversationPage } from "../../../lib/conversation-page";
+import { href, navigate, onLinkClick, routePath, showsSession, type Route } from "../../../lib/router";
+import { useScrollMemory } from "../../../lib/scroll-memory";
+import { useAgentSessions, useFullAgentSessions } from "../../../lib/sessions";
+import { getSession, getState, useHubUnreachable, useStore } from "../../../lib/store";
+import { conversationTitle, newestFirst } from "../../assistant/conversations";
+import { useSidebarGroups } from "../../use-sidebar-groups";
+import { holdArrangeDown, preloadHoldArrange } from "../../assistant/hold-arrange-trigger";
+import { sameManager, useShownManager } from "../../../lib/manager-choice";
+import type { Session } from "../../../lib/types";
+import { Collapse, cx, Menu } from "../../../ui/atoms";
+import { onSegmentKey, SegmentedTrack } from "../../../ui/Segmented";
+import { Icon } from "../../../ui/icons";
+import { ListLoading } from "../../../ui/ListError";
+import { StateTally } from "../../../ui/StatusMark";
+import { HubNoticeLine as HubNoticeLineContent } from "../../agents/HubNoticeRow";
+import { useShellEntry } from "../../../lib/shell-entry";
+import { lazyDialog } from "../../LazyOverlay";
+import { lazyPage, type LazyPageComponent } from "../../../lib/lazy-page";
+import { LocateGeneration, useFolded } from "../../../lib/use-folded";
+import { SidebarLocateContext, useSidebarLocate } from "../../../lib/sidebar-locate";
+import { jumpHint, useBindings } from "../../../lib/shortcuts";
+import { DispatchedTasksPanel } from "../../agents/DispatchedTasksPanel";
+import { buildDispatchedTasksModel, type DispatchedTaskItem } from "../../../lib/agent-task-view";
+import type { DerivedPopoverTarget } from "../../assistant/DerivedChatsPopover";
+import { POPOVER_POINTER_LEAVE_MS } from "../../assistant/usePopoverPointerLeave";
+import { AgentsAdd } from "../../agents/AgentsAdd";
+import { hasActiveDimensionFilters } from "../../../lib/agent-chatlist-filter";
+import { useAgentListFilters } from "../../../lib/agent-list-filters";
+import { indexDerivedByConversation } from "../../../lib/conversation-derived";
+import { NoComputers, useAddComputer } from "../../machines/AddComputerEntry";
+import { SectionAdd } from "../../SectionAdd";
+import { SidebarFilterSegments } from "../../SidebarFilterSegments";
+import { BADGE_CLASS, DOT_CLASS, type GoFn, GROUP_FILL, HISTORY_ICON, morePagesLabel, morePagesMenu, type NavPage, pageIconStyle, pageLabel, type RegFn, Section, TITLE_ICON_TOUCH, useActiveKey, useGo, useNavPages, useSidebarGlide } from "../../SidebarParts";
+import { NavPageIcon } from "../../extensions/NavPageIcon";
 import { InGroupFill, InSidebarRoot, NavRow, PersonalAgents, PersonaRow, SessionRow, SidebarConversationsPlacementContext, SubHeading, unreadShown } from "./SidebarRows";
-import type { WorkspaceTreeActions } from "./SidebarTree";
+import type { WorkspaceTreeActions } from "../../SidebarTree";
 import { CollapseButton, PagesTally } from "./SidebarRail";
-import type { PageSection } from "../lib/sidebar-pages";
-import { useScope, useScoped, useScopedInteractions, useScopedMachines, useScopedTodos } from "../lib/current-assistant";
-import { AssistantSwitcher } from "./AssistantSwitcher";
-import { sidebarPending } from "./sidebar-pending";
-import { usePendingWorkSessions } from "./sidebar-pending-sessions";
-import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "./assistant/use-main-waiting";
-import { ShellLive } from "../core/ShellSlots";
-import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../lib/ui-placements-client";
+import type { PageSection } from "../../../lib/sidebar-pages";
+import { useScope, useScoped, useScopedInteractions, useScopedMachines, useScopedTodos } from "../../../lib/current-assistant";
+import { AssistantSwitcher } from "../../AssistantSwitcher";
+import { sidebarPending } from "../../sidebar-pending";
+import { usePendingWorkSessions } from "../../sidebar-pending-sessions";
+import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "../../assistant/use-main-waiting";
+import { ShellLive } from "../../../core/ShellSlots";
+import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../../../lib/ui-placements-client";
 import {
   DEFAULT_SIDEBAR_AGENTS,
   DEFAULT_SIDEBAR_CONVERSATION_INDENT,
@@ -100,11 +100,11 @@ import {
   projectSidebarFooter,
   projectSidebarHeader,
   type ProjectedSidebarAgents,
-} from "./sidebar-placements";
-import { SidebarFullscreenButton, SidebarThemeButton } from "./SidebarFullscreenButton";
+} from "../../sidebar-placements";
+import { SidebarFullscreenButton, SidebarThemeButton } from "../../SidebarFullscreenButton";
 
 // Secondary derived sidebar helpers are lazy-loaded when the Labs flag is active.
-const SidebarSpacesLazy = lazy(() => import("./SidebarSpaces").then((m) => ({ default: m.SidebarSpaces })));
+const SidebarSpacesLazy = lazy(() => import("../../SidebarSpaces").then((m) => ({ default: m.SidebarSpaces })));
 /** A lazy part of the sidebar drawn only once its chunk is in, never suspending (see HerdrNotices above). */
 function drawnWhenIn<P extends object>(Content: LazyPageComponent<P>, report: string) {
   return memo(function DrawnWhenIn(props: P) {
@@ -124,17 +124,17 @@ function drawnWhenIn<P extends object>(Content: LazyPageComponent<P>, report: st
   });
 }
 const HubNoticeLine = memo(HubNoticeLineContent);
-const SidebarUsage = drawnWhenIn(lazyPage(() => import("./UsageBars").then((m) => m.SidebarUsage)), "sidebar_usage");
+const SidebarUsage = drawnWhenIn(lazyPage(() => import("../../UsageBars").then((m) => m.SidebarUsage)), "sidebar_usage");
 
-const AllChatsPopover = lazyDialog(() => import("./assistant/AllChatsPopover").then((m) => m.AllChatsPopover));
-const DerivedChatsPopover = lazyDialog(() => import("./assistant/DerivedChatsPopover").then((m) => m.DerivedChatsPopover));
-const LocalAgentsTab = lazy(() => import("./agents/LocalAgentsTab").then((m) => ({ default: m.LocalAgentsTab })));
+const AllChatsPopover = lazyDialog(() => import("./AllChatsPopover").then((m) => m.AllChatsPopover));
+const DerivedChatsPopover = lazyDialog(() => import("../../assistant/DerivedChatsPopover").then((m) => m.DerivedChatsPopover));
+const LocalAgentsTab = lazy(() => import("../../agents/LocalAgentsTab").then((m) => ({ default: m.LocalAgentsTab })));
 // A conversation row's menu: its code is fetched once the pointer reaches the rows, so the first ⋯ or right click opens
 // it at once rather than a beat later (#23823); a lazyPage draws it on that click without a round through Suspense.
-const ConversationRowMenu = lazyPage(() => import("./ConversationRowMenu").then((m) => m.default));
+const ConversationRowMenu = lazyPage(() => import("../../ConversationRowMenu").then((m) => m.default));
 const preloadRowMenu = () => void ConversationRowMenu.preload().catch(() => {});
-const SidebarTagGroups = lazy(() => import("./SidebarTagGroups"));
-const ConversationGroupEditor = lazy(() => import("./ConversationGroupEditor"));
+const SidebarTagGroups = lazy(() => import("../../SidebarTagGroups"));
+const ConversationGroupEditor = lazy(() => import("../../ConversationGroupEditor"));
 
 
 const NO_CONVERSATIONS: Session[] = [];
@@ -613,13 +613,13 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
 
   const canReorderDirections = directionsOrder === "manual" && directions.length > 1;
   const onReorderDirections = useCallback((visibleOrder: string[]) => {
-    void import("../lib/leader-order-save").then((m) => {
+    void import("../../../lib/leader-order-save").then((m) => {
       const merged = m.mergeHiddenLeaders(visibleOrder, getState().assistant?.leaders);
       return m.saveLeaderOrder(merged);
     }).catch(() => {});
   }, []);
   const onReorderOrthogonalPins = useCallback((visibleOrder: string[]) => {
-    void import("../lib/leader-order-save").then((m) => {
+    void import("../../../lib/leader-order-save").then((m) => {
       m.savePinnedOrder(manager, visibleOrder);
       const dirOnly = visibleOrder.filter((id) => leaders.includes(id));
       if (directionsOrder === "manual" && dirOnly.length > 1) {

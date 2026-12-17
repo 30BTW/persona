@@ -587,7 +587,7 @@ page one setting away (#5424):
   - **Side panel** (the default): a task opens `TaskPanel` (its Agent's chat, ⌄ to switch between several Agents, ⋯ with
     Open in new window and Remove task…; the task's starting or failed state while no Agent is up), an Agent `AgentPanel`.
     The chat stays beside it on a wide window; a phone-sized one has the panel over the chat, and Back closes it. Both are
-    a lazy chunk (`views/SidePanel.tsx`). Leaving a Persona chat keeps its panel for when you come back (`lib/panel-memory.ts`).
+    a lazy chunk (`views/shell/overlays/SidePanel.tsx`). Leaving a Persona chat keeps its panel for when you come back (`lib/panel-memory.ts`).
     The header's chat bubble before × (**Open Agent page**, `PanelChrome.page`) opens the Agent the panel shows (the one ⌄
     picked) as its own page, the page the Agents list opens, and closes the panel; a task with no Agent up has no bubble.
     That page has the way back below, and returning opens the panel again.

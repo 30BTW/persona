@@ -1270,7 +1270,7 @@ export function useExit(open: boolean, ms: number, play: () => (Animation | unde
 }
 
 /** A menu panel's exit (#23823): its entrance played back, toward the edge it grew from (pop-in's `--pop-dy`), as the
- *  all-chats panel leaves (views/assistant/AllChatsPopover.tsx). */
+ *  all-chats panel leaves (views/shell/navigation/AllChatsPopover.tsx). */
 export const MENU_OUT_MS = 140;
 
 /** Plays a closed menu panel's exit on a copy of it. Menus are dropped by their callers the moment they close (about

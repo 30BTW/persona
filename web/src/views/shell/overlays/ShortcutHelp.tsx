@@ -1,13 +1,13 @@
 // ⌘/: every shortcut with the chord it has now (the user's own, if rebound), grouped by where it works.
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
-import { errorText } from "../lib/api";
-import { closeHelp, openShortcutSettings, useHelpOpen } from "../lib/shortcut-help";
-import { chordParts, currentPlatform, useBindings, useShortcutPrefs, type Bindings, type LabeledLocalShortcut, type LabeledShortcutDef, type Platform, type ShortcutPrefs, type ShortcutScope } from "../lib/shortcuts";
-import { LOCAL_SHORTCUTS, SCOPE_LABEL, SHORTCUTS } from "../lib/shortcut-catalog";
-import { navigate } from "../lib/router";
-import { sameValue } from "../lib/stable-lines";
-import { Button, Dialog, Kbd } from "../ui/atoms";
-import { t } from "../i18n";
+import { errorText } from "../../../lib/api";
+import { closeHelp, openShortcutSettings, useHelpOpen } from "../../../lib/shortcut-help";
+import { chordParts, currentPlatform, useBindings, useShortcutPrefs, type Bindings, type LabeledLocalShortcut, type LabeledShortcutDef, type Platform, type ShortcutPrefs, type ShortcutScope } from "../../../lib/shortcuts";
+import { LOCAL_SHORTCUTS, SCOPE_LABEL, SHORTCUTS } from "../../../lib/shortcut-catalog";
+import { navigate } from "../../../lib/router";
+import { sameValue } from "../../../lib/stable-lines";
+import { Button, Dialog, Kbd } from "../../../ui/atoms";
+import { t } from "../../../i18n";
 
 const SCOPES: readonly ShortcutScope[] = ["global", "session", "sidebar"];
 const noopSubscribe = () => () => {};

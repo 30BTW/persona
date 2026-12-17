@@ -14,22 +14,22 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { t } from "../i18n";
-import { useHerdrTabName } from "../lib/agents-display";
-import { isBackgroundSupervisor } from "../lib/background-supervisor";
-import { ComposerSurfaceContext } from "../lib/composer-collapse";
-import { conversationRoute } from "../lib/conversation-page";
-import { conversationTitle, newestFirst } from "../lib/conversations";
-import { ago, sessionTitle, shortPath, stateOf } from "../lib/format";
-import { toggleSidebarColumn } from "../lib/layout";
-import { useShownManager } from "../lib/manager-choice";
-import { machineWithHub } from "../lib/mesh";
-import { agentKey } from "../lib/pins";
-import { navigate } from "../lib/router";
-import { composing } from "../lib/send-history";
-import { useAgentSessions } from "../lib/sessions";
-import { recordSmartSessionFocus, smartAgentOrder } from "../lib/smart-agent-sort";
-import { NARROW, useMedia } from "../lib/viewport";
+import { t } from "../../../i18n";
+import { useHerdrTabName } from "../../../lib/agents-display";
+import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
+import { ComposerSurfaceContext } from "../../../lib/composer-collapse";
+import { conversationRoute } from "../../../lib/conversation-page";
+import { conversationTitle, newestFirst } from "../../../lib/conversations";
+import { ago, sessionTitle, shortPath, stateOf } from "../../../lib/format";
+import { toggleSidebarColumn } from "../../../lib/layout";
+import { useShownManager } from "../../../lib/manager-choice";
+import { machineWithHub } from "../../../lib/mesh";
+import { agentKey } from "../../../lib/pins";
+import { navigate } from "../../../lib/router";
+import { composing } from "../../../lib/send-history";
+import { useAgentSessions } from "../../../lib/sessions";
+import { recordSmartSessionFocus, smartAgentOrder } from "../../../lib/smart-agent-sort";
+import { NARROW, useMedia } from "../../../lib/viewport";
 import {
   addSplitPane,
   applySplitPreset,
@@ -58,7 +58,7 @@ import {
   type SplitPresetId,
   type SplitSessionTarget,
   type SplitStageNode,
-} from "../lib/split-stage";
+} from "../../../lib/split-stage";
 import {
   endSplitDrag,
   hasSplitDragData,
@@ -66,17 +66,17 @@ import {
   startSplitDrag,
   useActiveSplitDrag,
   type SplitDragPayload,
-} from "../lib/split-drag";
-import { getState, useStore } from "../lib/store";
-import type { Machine, Session } from "../lib/types";
-import { Button, cx, IconButton, Menu, useMenu } from "../ui/atoms";
-import { Icon } from "../ui/icons";
-import { SEARCH_FOCUS } from "../ui/SearchField";
-import { StatusMark } from "../ui/StatusMark";
-import { ChatView } from "./chat/ChatView";
-import { SwarmBoardSlot } from "./chat/SwarmBoardSlot";
-import { spaceLabel } from "../lib/space-name";
-import { sidebarConversations } from "./SidebarDirections";
+} from "../../../lib/split-drag";
+import { getState, useStore } from "../../../lib/store";
+import type { Machine, Session } from "../../../lib/types";
+import { Button, cx, IconButton, Menu, useMenu } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
+import { SEARCH_FOCUS } from "../../../ui/SearchField";
+import { StatusMark } from "../../../ui/StatusMark";
+import { ChatView } from "../../chat/ChatView";
+import { SwarmBoardSlot } from "../../chat/SwarmBoardSlot";
+import { spaceLabel } from "../../../lib/space-name";
+import { sidebarConversations } from "../../SidebarDirections";
 
 const PRESETS: readonly { id: SplitPresetId; key: string }[] = [
   { id: "auto", key: "split-stage.preset_auto" },

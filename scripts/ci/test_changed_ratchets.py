@@ -1111,7 +1111,7 @@ class CoreUIGovernanceTests(CommandCase):
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_global_entries_stay_in_the_shell_even_for_exempt_pages(self):
         app = "web/src/App.tsx"
-        host = "web/src/views/assistant/IncomingCallHost.tsx"
+        host = "web/src/views/shell/overlays/IncomingCallHost.tsx"
         page = "web/src/pages/mail/Report.tsx"
         exempt = "web/src/views/reports/Detail.tsx"
 
@@ -1391,9 +1391,9 @@ class CoreUIGovernanceTests(CommandCase):
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_conversation_row_marks_in_the_merge_tree(self):
         hosts = {
-            "web/src/views/ConversationRowDecorations.tsx": 'function renderConversationRowDecorations() { return <>%s</> }',
-            "web/src/views/SidebarRows.tsx": 'function SessionRow() { const link = <RowTag>{title}%s</RowTag>; return link }',
-            "web/src/views/assistant/AllChatsPopover.tsx":
+            "web/src/views/shell/navigation/ConversationRowDecorations.tsx": 'function renderConversationRowDecorations() { return <>%s</> }',
+            "web/src/views/shell/navigation/SidebarRows.tsx": 'function SessionRow() { const link = <RowTag>{title}%s</RowTag>; return link }',
+            "web/src/views/shell/navigation/AllChatsPopover.tsx":
                 'function AllChatsPopover() { return <a role="option">{title}%s</a> }',
         }
         binding = "web/src/views/sidebar-placements.ts"
@@ -1403,8 +1403,8 @@ class CoreUIGovernanceTests(CommandCase):
 
         def render(content):
             for path, row in hosts.items():
-                prefix = ".." if "/assistant/" in path else "."
-                self.write(path, f'import {{ {placement_id} }} from "{prefix}/sidebar-placements";\n' + row % content)
+                # Every host now lives in views/shell/navigation; the shared binding is views/.
+                self.write(path, f'import {{ {placement_id} }} from "../../sidebar-placements";\n' + row % content)
 
         def seed():
             for path in (binding, placement.parity.WEB):
@@ -1430,7 +1430,7 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_registered_text_marks_keep_their_binding_and_visibility(self):
-        path = "web/src/views/SidebarRows.tsx"
+        path = "web/src/views/shell/navigation/SidebarRows.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
 
         def seed():
@@ -1456,9 +1456,9 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_moved_row_mark_must_still_import_the_sidebar_placement(self):
-        old = "web/src/views/assistant/AllChatsPopover.tsx"
-        new = "web/src/views/assistant/history/AllChatsPopover.tsx"
-        source = '''import { NAV_CONVERSATION_ROW_DIRECTION_BADGE as mark } from "../sidebar-placements";
+        old = "web/src/views/shell/navigation/AllChatsPopover.tsx"
+        new = "web/src/views/shell/navigation/history/AllChatsPopover.tsx"
+        source = '''import { NAV_CONVERSATION_ROW_DIRECTION_BADGE as mark } from "../../sidebar-placements";
             function AllChatsPopover() {
               return <a role="option">{visible && <span data-ui-placement={mark}><Icon /></span>}</a>
             }'''
@@ -1467,7 +1467,7 @@ class CoreUIGovernanceTests(CommandCase):
             self.write(old, source)
             for path in (web.SIDEBAR, placement.parity.WEB):
                 self.write(path, (ROOT / path).read_text(encoding="utf-8"))
-            self.write("web/src/views/assistant/sidebar-placements.ts",
+            self.write("web/src/views/shell/sidebar-placements.ts",
                        'export const NAV_CONVERSATION_ROW_DIRECTION_BADGE = "unrelated";')
 
         self.on_main(seed)
@@ -1476,7 +1476,7 @@ class CoreUIGovernanceTests(CommandCase):
         data["migrations"] = [{"from": old, "to": new}]
         self.write(slots.PATH, json.dumps(data))
         (self.repo / old).unlink()
-        self.write(new, source.replace("../sidebar-placements", "../../sidebar-placements"))
+        self.write(new, source.replace("../../sidebar-placements", "../../../sidebar-placements"))
         self.commit("Move the conversation renderer and update its relative import")
         code, _, error = self.ui()
         self.assertEqual(code, 0, error)
@@ -1615,9 +1615,9 @@ class CoreUIGovernanceTests(CommandCase):
         swift = native.VIEWS + "Assistant/"
         call = "{renderConversationRowDecorations("
         cases = {
-            "web/src/views/ConversationRowDecorations.tsx": ("rowDisplay.directionBadge && ", ""),
-            "web/src/views/SidebarRows.tsx": (call, "<PrioritySignal />" + call),
-            "web/src/views/assistant/AllChatsPopover.tsx": (call, "<PrioritySignal />" + call),
+            "web/src/views/shell/navigation/ConversationRowDecorations.tsx": ("rowDisplay.directionBadge && ", ""),
+            "web/src/views/shell/navigation/SidebarRows.tsx": (call, "<PrioritySignal />" + call),
+            "web/src/views/shell/navigation/AllChatsPopover.tsx": (call, "<PrioritySignal />" + call),
             swift + "AssistantSidebar.swift": ("if directionMarkVisible {", "if isDirection {"),
             swift + "AutoConversationsView.swift":
                 ("DirectionRowIndicator.isVisible(in: model, isDirection: isDirection)", "isDirection"),

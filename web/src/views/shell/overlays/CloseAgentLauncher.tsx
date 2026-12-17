@@ -1,13 +1,13 @@
 // Lightweight runtime launcher for CloseAgentDialog (#7125): keeps CloseAgentHost's controlled-DI harness off the
 // first screen while listening to onOpenCloseAgent and loading CloseAgentDialog only when an action opens it.
 import { useEffect, useState } from "react";
-import { onOpenCloseAgent } from "../lib/close-agent";
-import { machineWithHub } from "../lib/mesh";
-import { useStore } from "../lib/store";
-import type { Session } from "../lib/types";
-import { lazyDialog } from "./LazyOverlay";
+import { onOpenCloseAgent } from "../../../lib/close-agent";
+import { machineWithHub } from "../../../lib/mesh";
+import { useStore } from "../../../lib/store";
+import type { Session } from "../../../lib/types";
+import { lazyDialog } from "../../LazyOverlay";
 
-const CloseAgentDialog = lazyDialog(() => import("./chat/CloseAgentDialog").then((m) => m.CloseAgentDialog));
+const CloseAgentDialog = lazyDialog(() => import("../../chat/CloseAgentDialog").then((m) => m.CloseAgentDialog));
 
 function CloseAgentOpen({ session, onClose }: { session: Session; onClose: () => void }) {
   const machines = useStore((st) => st.machines);

@@ -1,69 +1,69 @@
-import { conversationDeleted, conversationDeletionRevision, conversationDeletionScope } from "../lib/conversation-deleted";
-import { isAside } from "../lib/conversation-origins";
-import { shownManager, useShownManager } from "../lib/manager-choice";
+import { conversationDeleted, conversationDeletionRevision, conversationDeletionScope } from "../../../lib/conversation-deleted";
+import { isAside } from "../../../lib/conversation-origins";
+import { shownManager, useShownManager } from "../../../lib/manager-choice";
 // ⌘K: Beautiful UI's Search, over every agent and Persona conversation — and the terminal panes of the computers
 // (lib/terminals.ts, the /terminal page's data). `>` first (or ⌘⇧P) is command mode: the registered commands with their
 // shortcuts, and whatever other modules add through registerContextCommands (lib/palette.ts). docs/web/web.md"Keyboard shortcuts".
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { credentialOwner, subscribeCredentialOwner, enc, api } from "../lib/api";
-import { executionMachineId, isSwitchedMachine, machineWithHub } from "../lib/mesh";
+import { credentialOwner, subscribeCredentialOwner, enc, api } from "../../../lib/api";
+import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../../lib/mesh";
 import { createPortal } from "react-dom";
-import { ago, sessionDisplayTab, sessionTitle, sessionTitleDetail, shortPath, activityOf, tabLabel } from "../lib/format";
-import { useHerdrTabName } from "../lib/agents-display";
-import { appCommands, commandKeys, contextCommands, filterCommands, inboxHits, matchPaletteWords, orderGroups, palettePages, palettePlaces, parseQuery, placeHits, openPaletteWith, setPaletteQuery, terminalHits, usePalette, type InboxHit, type MachinePanes, type PaletteCommand, type PaletteContext, type PaletteNavPage, type PlaceHit, type PlaceInput, type TerminalHit } from "../lib/palette";
-import { isDone, itemRoute, needFullInbox, useInbox, type InboxItem } from "../lib/inbox";
-import type { SidebarPrefs } from "../lib/sidebar-pages";
-import { useNavPages } from "./Sidebar";
-import type { UIPlace } from "../lib/extension-ui-slots";
-import { toggleExtensionPanel } from "../lib/panel";
-import { NavPageIcon } from "./extensions/NavPageIcon";
-import type { EvidenceSnippet } from "../lib/agent-chatlist-filter";
-import { storedValue } from "../lib/compatibility";
-import { useScope } from "../lib/current-assistant";
-import { SESSIONS_LIST_FEATURE } from "../lib/session-list";
-import { supportsPagedAgents } from "../lib/runtime-list";
-import { SESSIONS_TODO_FEATURE } from "../lib/session-groups";
-import { GROUPING_KEY, pagedAgentList } from "../lib/sidebar-api";
-import { filterAgentList } from "../lib/agent-list-filters";
-import { noteArchived } from "../lib/agent-archives";
-import { conversationPage } from "../lib/conversation-page";
-import { conversationTitle } from "./assistant/conversations";
-import { href, navigate, type Route } from "../lib/router";
-import { HOME_FEATURE } from "../lib/shell-entry";
-import { composing } from "../lib/send-history";
-import { useAgentSessions } from "../lib/sessions";
-import { PALETTE_RECENT_CHATS, shownChats, useRecentChats } from "../lib/recent-chats";
-import { chordParts, handlerOf, runShortcut, useBindings, type Bindings } from "../lib/shortcuts";
-import { SCOPE_LABEL, SHORTCUTS } from "../lib/shortcut-labels";
-import { useStore } from "../lib/store";
-import { buildTerminalTree, type PanesResponse } from "../lib/terminals";
-import { NO_PINS, type AgentPins } from "../lib/pins";
-import type { AssistantInfo, Interaction, Machine, Session } from "../lib/types";
-import { AgentMark, SessionMark } from "../ui/AgentMark";
-import { CARD_OUT, EASE, EXIT_MS, IconButton, Kbd, toast, useExit } from "../ui/atoms";
-import { StatusMark } from "../ui/StatusMark";
-import { Icon } from "../ui/icons";
-import { useEscapeClose, useModalFocus } from "../ui/overlay";
-import { useCloseOnBack } from "../lib/back-close";
-import { copyFileMention, FilesHeading, FilesNotice, FileResultRow, openFileHit, usePaletteFiles, type FileRow, type PaletteFiles } from "./palette/FilesSection";
-import { AgentConditions } from "./palette/AgentConditions";
-import { onDemand } from "../lib/on-demand";
-import type { PaletteAiSearchState } from "./palette/AiSearchSection";
-import { useSavedSearches, type SavedSearchPanel } from "./palette/SavedSearches";
+import { ago, sessionDisplayTab, sessionTitle, sessionTitleDetail, shortPath, activityOf, tabLabel } from "../../../lib/format";
+import { useHerdrTabName } from "../../../lib/agents-display";
+import { appCommands, commandKeys, contextCommands, filterCommands, inboxHits, matchPaletteWords, orderGroups, palettePages, palettePlaces, parseQuery, placeHits, openPaletteWith, setPaletteQuery, terminalHits, usePalette, type InboxHit, type MachinePanes, type PaletteCommand, type PaletteContext, type PaletteNavPage, type PlaceHit, type PlaceInput, type TerminalHit } from "../../../lib/palette";
+import { isDone, itemRoute, needFullInbox, useInbox, type InboxItem } from "../../../lib/inbox";
+import type { SidebarPrefs } from "../../../lib/sidebar-pages";
+import { useNavPages } from "../navigation/Sidebar";
+import type { UIPlace } from "../../../lib/extension-ui-slots";
+import { toggleExtensionPanel } from "../../../lib/panel";
+import { NavPageIcon } from "../../extensions/NavPageIcon";
+import type { EvidenceSnippet } from "../../../lib/agent-chatlist-filter";
+import { storedValue } from "../../../lib/compatibility";
+import { useScope } from "../../../lib/current-assistant";
+import { SESSIONS_LIST_FEATURE } from "../../../lib/session-list";
+import { supportsPagedAgents } from "../../../lib/runtime-list";
+import { SESSIONS_TODO_FEATURE } from "../../../lib/session-groups";
+import { GROUPING_KEY, pagedAgentList } from "../../../lib/sidebar-api";
+import { filterAgentList } from "../../../lib/agent-list-filters";
+import { noteArchived } from "../../../lib/agent-archives";
+import { conversationPage } from "../../../lib/conversation-page";
+import { conversationTitle } from "../../assistant/conversations";
+import { href, navigate, type Route } from "../../../lib/router";
+import { HOME_FEATURE } from "../../../lib/shell-entry";
+import { composing } from "../../../lib/send-history";
+import { useAgentSessions } from "../../../lib/sessions";
+import { PALETTE_RECENT_CHATS, shownChats, useRecentChats } from "../../../lib/recent-chats";
+import { chordParts, handlerOf, runShortcut, useBindings, type Bindings } from "../../../lib/shortcuts";
+import { SCOPE_LABEL, SHORTCUTS } from "../../../lib/shortcut-labels";
+import { useStore } from "../../../lib/store";
+import { buildTerminalTree, type PanesResponse } from "../../../lib/terminals";
+import { NO_PINS, type AgentPins } from "../../../lib/pins";
+import type { AssistantInfo, Interaction, Machine, Session } from "../../../lib/types";
+import { AgentMark, SessionMark } from "../../../ui/AgentMark";
+import { CARD_OUT, EASE, EXIT_MS, IconButton, Kbd, toast, useExit } from "../../../ui/atoms";
+import { StatusMark } from "../../../ui/StatusMark";
+import { Icon } from "../../../ui/icons";
+import { useEscapeClose, useModalFocus } from "../../../ui/overlay";
+import { useCloseOnBack } from "../../../lib/back-close";
+import { copyFileMention, FilesHeading, FilesNotice, FileResultRow, openFileHit, usePaletteFiles, type FileRow, type PaletteFiles } from "../../palette/FilesSection";
+import { AgentConditions } from "../../palette/AgentConditions";
+import { onDemand } from "../../../lib/on-demand";
+import type { PaletteAiSearchState } from "../../palette/AiSearchSection";
+import { useSavedSearches, type SavedSearchPanel } from "../../palette/SavedSearches";
 
-const aiSearchParts = onDemand(() => import("./palette/AiSearchSection"));
-const extensionDiscoverParts = onDemand(() => import("./palette/ExtensionDiscoverSection"));
-import type { ExtensionOfferRow } from "./palette/ExtensionDiscoverSection";
-import type { OfferNavigationTarget, TaskOffer } from "../lib/extension-discover";
-import type { SavedAgentSearch } from "../lib/saved-agent-searches";
-import { runtimeSearchKey, useRuntimeSearch } from "./palette/RuntimeSearch";
-import { t } from "../i18n";
-import { byTime } from "../lib/times";
-import { STATE_LABEL } from "../lib/state-labels";
-import { plainMarkdown } from "../lib/plain-markdown";
-import { NARROW, PHONE, useMedia } from "../lib/viewport";
-import type { AssistantSearchAnswer, AssistantSearchHit } from "../lib/assistant-search";
-import { noteHomeListing, spaceLabel } from "../lib/space-name";
+const aiSearchParts = onDemand(() => import("../../palette/AiSearchSection"));
+const extensionDiscoverParts = onDemand(() => import("../../palette/ExtensionDiscoverSection"));
+import type { ExtensionOfferRow } from "../../palette/ExtensionDiscoverSection";
+import type { OfferNavigationTarget, TaskOffer } from "../../../lib/extension-discover";
+import type { SavedAgentSearch } from "../../../lib/saved-agent-searches";
+import { runtimeSearchKey, useRuntimeSearch } from "../../palette/RuntimeSearch";
+import { t } from "../../../i18n";
+import { byTime } from "../../../lib/times";
+import { STATE_LABEL } from "../../../lib/state-labels";
+import { plainMarkdown } from "../../../lib/plain-markdown";
+import { NARROW, PHONE, useMedia } from "../../../lib/viewport";
+import type { AssistantSearchAnswer, AssistantSearchHit } from "../../../lib/assistant-search";
+import { noteHomeListing, spaceLabel } from "../../../lib/space-name";
 
 interface Hit {
   key: string;
@@ -181,7 +181,7 @@ function markSnippetParts(snippet: string, ranges: readonly [number, number][]):
   return out.length ? out : [[snippet, false]];
 }
 
-export type { PaletteNavPage } from "../lib/palette";
+export type { PaletteNavPage } from "../../../lib/palette";
 export type PaletteRecentChats = { entries: string[]; current: string };
 export type PaletteSavedSearches = ReturnType<typeof useSavedSearches>;
 export type PaletteRuntimeSearch = ReturnType<typeof useRuntimeSearch>;
@@ -256,7 +256,7 @@ export interface PaletteProps {
   /** Controlled assistant chat search replacing `searchAssistantChats`. */
   searchAssistant?: (query: string, signal: AbortSignal) => Promise<AssistantSearchAnswer | null | undefined>;
   /** Controlled assistant snippet highlighter paired with `searchAssistant`. */
-  markAssistantSnippet?: typeof import("../lib/assistant-search").markParts;
+  markAssistantSnippet?: typeof import("../../../lib/assistant-search").markParts;
   /** Controlled extension discovery replacing `discoverExtensions`. */
   discoverExtensions?: (query: string, signal: AbortSignal) => Promise<TaskOffer[]>;
   /** Controlled extension offer activation callback replacing default offer navigation. */
@@ -669,7 +669,7 @@ function PaletteView({
         return;
       }
     } else {
-      req = import("../lib/node-palette");
+      req = import("../../../lib/node-palette");
     }
     void req.then(
       () => {
@@ -757,7 +757,7 @@ function PaletteView({
   const markSnippetRef = useRef(markAssistantSnippet);
   markSnippetRef.current = markAssistantSnippet;
   const searchSeqRef = useRef(0);
-  const [found, setFound] = useState<{ q: string; scope?: string; token: number; answer?: AssistantSearchAnswer; marks?: typeof import("../lib/assistant-search").markParts }>({ q: "", token: 0 });
+  const [found, setFound] = useState<{ q: string; scope?: string; token: number; answer?: AssistantSearchAnswer; marks?: typeof import("../../../lib/assistant-search").markParts }>({ q: "", token: 0 });
   // a found chat's line starts just before its match, as much of a lead-in as the row's width holds (#7045)
   const phone = useMedia(PHONE);
   const asked = open && !managing && mode === "jump" && !operators && searchOn && Boolean(assistant) ? text.trim() : "";
@@ -780,7 +780,7 @@ function PaletteView({
           .catch(() => {});
         return;
       }
-      void import("../lib/assistant-search")
+      void import("../../../lib/assistant-search")
         .then((m) => {
           if (ctrl.signal.aborted || searchSeqRef.current !== token || !currentScope()) return;
           return m.searchAssistantChats(asked, ctrl.signal).then((answer) => {
@@ -972,7 +972,7 @@ function PaletteView({
     (mid: string, sid: string) => {
       if (!currentScope() || isDeleted(mid, sid)) return;
       onClose();
-      void import("../lib/split-stage")
+      void import("../../../lib/split-stage")
         .then((m) => {
           m.openSessionInSplitStage({ mid, sid });
           go({ name: "split" });

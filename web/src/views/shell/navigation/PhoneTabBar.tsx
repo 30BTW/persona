@@ -4,22 +4,22 @@
 // keeps its own header and its way back, as with the switch. Agents carries how many agents are waiting for you, as
 // the switch does. Hidden while the phone's keyboard is up (styles.css, `data-kb`), so the composer keeps its room.
 import { useMemo, type MouseEvent } from "react";
-import { t } from "../i18n";
-import { externalOrigin } from "../lib/conversation-origins";
-import { useScopedCounts } from "../lib/current-assistant";
-import { useMessagesHome } from "../lib/messages-home";
-import { href, onLinkClick, type Route } from "../lib/router";
-import { useStore } from "../lib/store";
-import { usePublicUIPlacements } from "../lib/ui-placements-client";
-import { cx } from "../ui/atoms";
-import { Icon, type IconName } from "../ui/icons";
-import { WaitingBadge } from "./ShellSwitch";
+import { t } from "../../../i18n";
+import { externalOrigin } from "../../../lib/conversation-origins";
+import { useScopedCounts } from "../../../lib/current-assistant";
+import { useMessagesHome } from "../../../lib/messages-home";
+import { href, onLinkClick, type Route } from "../../../lib/router";
+import { useStore } from "../../../lib/store";
+import { usePublicUIPlacements } from "../../../lib/ui-placements-client";
+import { cx } from "../../../ui/atoms";
+import { Icon, type IconName } from "../../../ui/icons";
+import { WaitingBadge } from "../../ShellSwitch";
 import {
   PHONE_EXTERNAL_CHATS_TAB,
   PHONE_MESSAGES_TAB,
   projectMobileTabBar,
   type OptionalPhoneTab,
-} from "./phone-tab-bar-placements";
+} from "../../phone-tab-bar-placements";
 
 export type PhoneTab = "assistant" | "agents" | "messages" | "external" | "settings";
 

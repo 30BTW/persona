@@ -1,10 +1,10 @@
 import { Suspense } from "react";
-import { dismissCloseSpace, useSpaceCloseRequest } from "../lib/close-space-request";
-import { lazyPage } from "../lib/lazy-page";
-import { Dialog, Loading } from "../ui/atoms";
-import { OverlayBoundary } from "./LazyOverlay";
+import { dismissCloseSpace, useSpaceCloseRequest } from "../../../lib/close-space-request";
+import { lazyPage } from "../../../lib/lazy-page";
+import { Dialog, Loading } from "../../../ui/atoms";
+import { OverlayBoundary } from "../../LazyOverlay";
 
-const CloseSpaceDialog = lazyPage(() => import("./CloseSpaceDialog").then((m) => m.CloseSpaceDialog));
+const CloseSpaceDialog = lazyPage(() => import("../../CloseSpaceDialog").then((m) => m.CloseSpaceDialog));
 
 export function CloseSpaceHost() {
   const request = useSpaceCloseRequest();

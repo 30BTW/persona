@@ -1,13 +1,13 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
-import { t } from "../i18n";
-import { setSidebarCollapsed, toggleMaximized } from "../lib/layout";
-import { appleG2Contour, appleG2ContourAt } from "../lib/mac-chrome";
-import { jumpHint, useBindings } from "../lib/shortcuts";
-import type { MacContourDriver } from "../lib/sidebar-transition";
-export type { MacContourDriver } from "../lib/sidebar-transition";
-import { cx } from "../ui/atoms";
-import { Icon } from "../ui/icons";
-import { CollapseButton, SIDEBAR_CONTROL } from "./SidebarRail";
+import { t } from "../../../i18n";
+import { setSidebarCollapsed, toggleMaximized } from "../../../lib/layout";
+import { appleG2Contour, appleG2ContourAt } from "../../../lib/mac-chrome";
+import { jumpHint, useBindings } from "../../../lib/shortcuts";
+import type { MacContourDriver } from "../../../lib/sidebar-transition";
+export type { MacContourDriver } from "../../../lib/sidebar-transition";
+import { cx } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
+import { CollapseButton, SIDEBAR_CONTROL } from "../navigation/SidebarRail";
 
 /** Controls parked inside the 44 px Apple G2 bay beside the macOS traffic lights across expanded, rail, and hidden sidebar states. */
 export function MacBayTools({ bay, onSearch }: { bay: "expanded" | "rail" | "hidden"; onSearch: () => void }) {

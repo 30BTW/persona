@@ -1,47 +1,47 @@
-import { storeValue } from "../lib/compatibility";
-import { api, errorText } from "../lib/api";
+import { storeValue } from "../../../lib/compatibility";
+import { api, errorText } from "../../../lib/api";
 // The Persona tab: the headless assistant on the hub's machine (docs/assistant/assistant.md). `/` (and the old `/persona`) is the main
 // conversation, `/persona/<id>` one of them, `/persona/new` a new one-off conversation. With no main conversation yet, the first
 // message on `/` starts it.
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { MentionSource } from "./chat/ComposerPanel";
-import type { StartRetry } from "../lib/assistant-start";
-import { feedCacheScope, mainConversationMachine, readFeedCache } from "../lib/feed-cache";
-import { openFirstScreenGate, startFirstScreenItemsCap } from "../lib/first-screen-gate";
-import { codedFailure, helpTopic, refreshReadiness, type CodedFailure } from "../lib/readiness";
-import { spacePage } from "../lib/conversation-page";
-import { healthModuleOff, healthReadOnly } from "../lib/health-archive";
-import { navigate } from "../lib/router";
-import { lazyPage } from "../lib/lazy-page";
-import { hubHas, refreshAssistant, useStore } from "../lib/store";
-import { NEW_CONVERSATION, usePickedLauncher, usePickedStartMachine } from "../lib/assistant-chat";
-import { adoptedConversation } from "../lib/outbox";
-import { CLEAR_MAIN_FEATURE, isClearCommand, mainCommands, useMainCleared } from "../lib/main-clear";
-import { cx, EASE, IconButton, Loading } from "../ui/atoms";
-import { Icon } from "../ui/icons";
-import { warmMarkdown } from "../ui/MarkdownOnDemand";
-import { whenIdle } from "../ui/stream/idle";
-import { ChatView, Header } from "./chat/ChatView";
-import { MainRotationSlot, MainRuntimeSlot } from "./assistant/MainRuntimeSlot";
-import { Composer, type Outgoing } from "./chat/Composer";
-import { collaborationRolesEnabled } from "./chat/chat-context";
-import { AssistantModelPill } from "./chat/ModelPill";
-import { PersonaAvatar, usePersona } from "./assistant/Persona";
-import { ChatOnlyNote, FailureCard, ReadinessCard, useReadinessGate } from "./assistant/Readiness";
-import { ShellHeaderSlots, ShellSwitch } from "./ShellSwitch";
-import { OverlayBoundary } from "./LazyOverlay";
-import { useComposerAction } from "../core/ChatSlots";
-import { StartSessionButton } from "./StartSessionButton";
-import { conversationTitle } from "./assistant/conversations";
-import { t } from "../i18n";
-import { useAssistantTitle, useShownOffline } from "./ManagerParts";
-import { chosenManager, defaultManager, noteRoutedConversation, ownerHeaders, sameManager, shownManager, useShownManager } from "../lib/manager-choice";
-import { rosterMain, useRoster } from "../lib/managers";
-import type { AssistantInfo, Session } from "../lib/types";
+import type { MentionSource } from "../../chat/ComposerPanel";
+import type { StartRetry } from "../../../lib/assistant-start";
+import { feedCacheScope, mainConversationMachine, readFeedCache } from "../../../lib/feed-cache";
+import { openFirstScreenGate, startFirstScreenItemsCap } from "../../../lib/first-screen-gate";
+import { codedFailure, helpTopic, refreshReadiness, type CodedFailure } from "../../../lib/readiness";
+import { spacePage } from "../../../lib/conversation-page";
+import { healthModuleOff, healthReadOnly } from "../../../lib/health-archive";
+import { navigate } from "../../../lib/router";
+import { lazyPage } from "../../../lib/lazy-page";
+import { hubHas, refreshAssistant, useStore } from "../../../lib/store";
+import { NEW_CONVERSATION, usePickedLauncher, usePickedStartMachine } from "../../../lib/assistant-chat";
+import { adoptedConversation } from "../../../lib/outbox";
+import { CLEAR_MAIN_FEATURE, isClearCommand, mainCommands, useMainCleared } from "../../../lib/main-clear";
+import { cx, EASE, IconButton, Loading } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
+import { warmMarkdown } from "../../../ui/MarkdownOnDemand";
+import { whenIdle } from "../../../ui/stream/idle";
+import { ChatView, Header } from "../../chat/ChatView";
+import { MainRotationSlot, MainRuntimeSlot } from "../../assistant/MainRuntimeSlot";
+import { Composer, type Outgoing } from "../../chat/Composer";
+import { collaborationRolesEnabled } from "../../chat/chat-context";
+import { AssistantModelPill } from "../../chat/ModelPill";
+import { PersonaAvatar, usePersona } from "../../assistant/Persona";
+import { ChatOnlyNote, FailureCard, ReadinessCard, useReadinessGate } from "../../assistant/Readiness";
+import { ShellHeaderSlots, ShellSwitch } from "../../ShellSwitch";
+import { OverlayBoundary } from "../../LazyOverlay";
+import { useComposerAction } from "../../../core/ChatSlots";
+import { StartSessionButton } from "../../StartSessionButton";
+import { conversationTitle } from "../../assistant/conversations";
+import { t } from "../../../i18n";
+import { useAssistantTitle, useShownOffline } from "../../ManagerParts";
+import { chosenManager, defaultManager, noteRoutedConversation, ownerHeaders, sameManager, shownManager, useShownManager } from "../../../lib/manager-choice";
+import { rosterMain, useRoster } from "../../../lib/managers";
+import type { AssistantInfo, Session } from "../../../lib/types";
 
 /** Every computer's tokens a day under the things to ask (#9506): a lazy chunk, not on the first screen. */
-const TokenCalendar = lazy(() => import("./assistant/TokenCalendar"));
-const LoadFailed = lazy(() => import("./assistant/AssistantLoadFailed"));
+const TokenCalendar = lazy(() => import("../../assistant/TokenCalendar"));
+const LoadFailed = lazy(() => import("../../assistant/AssistantLoadFailed"));
 
 /** The example questions of a hub without readiness (its `suggestions` replace them, docs/assistant/onboarding.md 4.7). */
 const SUGGESTIONS = [t("personaassistant.suggestion_meetings"), t("personaassistant.suggestion_agents"), t("personaassistant.suggestion_lark"), t("personaassistant.suggestion_projects")];
@@ -50,7 +50,7 @@ const starting = new Set<string>();
 
 /** A new conversation's start: its own chunk, asked for as the page shows (it brings the wire request in turn), with
  *  what the page shows while a first message's start is on its way. */
-const loadStart = () => import("./assistant/start-conversation");
+const loadStart = () => import("../../assistant/start-conversation");
 const StartPending = lazyPage(() => loadStart().then((m) => m.StartPending));
 
 /** The input box's move between the page's middle and the bottom, and the conversation coming in (#1697). */
@@ -141,7 +141,7 @@ function useAssistantMachine(manager: string | undefined): { machine: string; er
 function useLinkText(key: string | null) {
   const search = typeof location !== "undefined" ? location.search : "";
   useEffect(() => {
-    if (key !== null && search.includes("text=")) import("./assistant/link-text-apply").then((m) => m.applyLinkText(key)).catch(() => {});
+    if (key !== null && search.includes("text=")) import("../../assistant/link-text-apply").then((m) => m.applyLinkText(key)).catch(() => {});
   }, [search, key]);
 }
 

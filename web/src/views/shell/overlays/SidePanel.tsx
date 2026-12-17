@@ -1,55 +1,55 @@
 // The right-hand panel next to the page (docs/web/web.md "Side panels"): one at a time, chosen in lib/panel.ts.
 // Wide screens (lg+) get a resizable column that pushes the page; narrower ones an overlay over the page.
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type KeyboardEventHandler, type ReactNode, type Ref } from "react";
-import { closePanel, directoryPanelKey, openPanel, panelOpener, popPanel, SidePanelHeaderContext, usePanel, usePanelCanGoBack, type Panel } from "../lib/panel";
+import { closePanel, directoryPanelKey, openPanel, panelOpener, popPanel, SidePanelHeaderContext, usePanel, usePanelCanGoBack, type Panel } from "../../../lib/panel";
 import { SidesPanel } from "./side-panel-chunks";
-import { ComposerSurfaceContext } from "../lib/composer-collapse";
-import { activeComposer } from "../lib/links";
-import { returnFocus } from "../ui/overlay";
-import { CHAT_MIN, PANEL_MIN, useLayout, type Layout } from "../lib/layout";
-import { navigate } from "../lib/router";
-import { sameValue } from "../lib/stable-lines";
-import { cx, IconButton, Loading } from "../ui/atoms";
-import { usePanelMotion } from "../ui/use-panel-motion";
-import { ResizeHandle } from "../ui/ResizeHandle";
-import { useCloseOnBack } from "../lib/back-close";
-import { mediaMatches, NARROW, PHONE, useMedia } from "../lib/viewport";
-import { t } from "../i18n";
-import { KeptPanelShownContext } from "./KeptPanelShown";
-import { PageBoundary } from "./PageBoundary";
-import { ConversationTasksPanel } from "./chat/ConversationTasksPanel";
-import { panelLabel, useWorkspaceRow, type WorkspaceView } from "./WorkspaceTabs";
+import { ComposerSurfaceContext } from "../../../lib/composer-collapse";
+import { activeComposer } from "../../../lib/links";
+import { returnFocus } from "../../../ui/overlay";
+import { CHAT_MIN, PANEL_MIN, useLayout, type Layout } from "../../../lib/layout";
+import { navigate } from "../../../lib/router";
+import { sameValue } from "../../../lib/stable-lines";
+import { cx, IconButton, Loading } from "../../../ui/atoms";
+import { usePanelMotion } from "../../../ui/use-panel-motion";
+import { ResizeHandle } from "../../../ui/ResizeHandle";
+import { useCloseOnBack } from "../../../lib/back-close";
+import { mediaMatches, NARROW, PHONE, useMedia } from "../../../lib/viewport";
+import { t } from "../../../i18n";
+import { KeptPanelShownContext } from "../../KeptPanelShown";
+import { PageBoundary } from "../../PageBoundary";
+import { ConversationTasksPanel } from "../../chat/ConversationTasksPanel";
+import { panelLabel, useWorkspaceRow, type WorkspaceView } from "../../WorkspaceTabs";
 import "./SidePanel.css";
 
 // Files, Git, the file viewer and a link load when one is first opened (#2673): with their viewers (sheets, Office,
 // compare, documents) they are a large part of the main bundle no first screen needs. So do a task's and an Agent's
 // panels (#5424), opened from a conversation while Agents open in the side panel (lib/agent-open.ts).
-const FilesPanel = lazy(() => import("./session/FilesPanel").then((m) => ({ default: m.FilesPanel })));
-const FileViewerPanel = lazy(() => import("./session/FileViewer").then((m) => ({ default: m.FileViewerPanel })));
-const GitPanel = lazy(() => import("./session/GitPanel").then((m) => ({ default: m.GitPanel })));
-const PreviewPanel = lazy(() => import("./session/PreviewPanel").then((m) => ({ default: m.PreviewPanel })));
-const ReviewPanel = lazy(() => import("./session/ReviewPanel").then((m) => ({ default: m.ReviewPanel })));
-const ChangesPanel = lazy(() => import("./session/ChangesPanel").then((m) => ({ default: m.ChangesPanel })));
-const LinkPanel = lazy(() => import("./link/LinkPanel").then((m) => ({ default: m.LinkPanel })));
-const ScreenPanel = lazy(() => import("./machines/ScreenPanel").then((m) => ({ default: m.ScreenPanel })));
-const TaskPanel = lazy(() => import("./assistant/TaskPanel").then((m) => ({ default: m.TaskPanel })));
-const AgentPanel = lazy(() => import("./assistant/TaskPanel").then((m) => ({ default: m.AgentPanel })));
-const TerminalPanel = lazy(() => import("./session/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
+const FilesPanel = lazy(() => import("../../session/FilesPanel").then((m) => ({ default: m.FilesPanel })));
+const FileViewerPanel = lazy(() => import("../../session/FileViewer").then((m) => ({ default: m.FileViewerPanel })));
+const GitPanel = lazy(() => import("../../session/GitPanel").then((m) => ({ default: m.GitPanel })));
+const PreviewPanel = lazy(() => import("../../session/PreviewPanel").then((m) => ({ default: m.PreviewPanel })));
+const ReviewPanel = lazy(() => import("../../session/ReviewPanel").then((m) => ({ default: m.ReviewPanel })));
+const ChangesPanel = lazy(() => import("../../session/ChangesPanel").then((m) => ({ default: m.ChangesPanel })));
+const LinkPanel = lazy(() => import("../../link/LinkPanel").then((m) => ({ default: m.LinkPanel })));
+const ScreenPanel = lazy(() => import("../../machines/ScreenPanel").then((m) => ({ default: m.ScreenPanel })));
+const TaskPanel = lazy(() => import("../../assistant/TaskPanel").then((m) => ({ default: m.TaskPanel })));
+const AgentPanel = lazy(() => import("../../assistant/TaskPanel").then((m) => ({ default: m.AgentPanel })));
+const TerminalPanel = lazy(() => import("../../session/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 // a lead's Team (#5180): only on a lead's page, outside the first screen
-const TeamPanel = lazy(() => import("./chat/TeamPanel").then((m) => ({ default: m.TeamPanel })));
+const TeamPanel = lazy(() => import("../../chat/TeamPanel").then((m) => ({ default: m.TeamPanel })));
 // an Agent's Background tasks (#5421): opened by hand, outside the first screen
-const BackgroundPanel = lazy(() => import("./chat/BackgroundPanel").then((m) => ({ default: m.BackgroundPanel })));
+const BackgroundPanel = lazy(() => import("../../chat/BackgroundPanel").then((m) => ({ default: m.BackgroundPanel })));
 // a subagent's full conversation (#14323): shares SessionOverview's lazy chunk so overview -> detail needs no extra load
-const SubagentPanel = lazy(() => import("./chat/SessionOverview").then((m) => ({ default: m.SubagentPanel })));
+const SubagentPanel = lazy(() => import("../../chat/SessionOverview").then((m) => ({ default: m.SubagentPanel })));
 // subscription usage limits and unconnected providers (#19348): stays outside FIRST_SCREEN_BUDGET in the lazy UsagePopover chunk
-const ExtensionSidePanel = lazy(() => import("./extensions/ExtensionSidePanel").then((m) => ({ default: m.ExtensionSidePanel })));
-const UsagePanel = lazy(() => import("./UsagePopover").then((m) => ({ default: m.UsagePanel })));
+const ExtensionSidePanel = lazy(() => import("../../extensions/ExtensionSidePanel").then((m) => ({ default: m.ExtensionSidePanel })));
+const UsagePanel = lazy(() => import("../../UsagePopover").then((m) => ({ default: m.UsagePanel })));
 // an Inbox chat item's conversation, beside the item (views/inbox/chat-panel.ts)
-const InboxChatPanel = lazy(() => import("./inbox/InboxChatPanel").then((m) => ({ default: m.InboxChatPanel })));
-const ExtensionConversationPanel = lazy(() => import("./chat/ExtensionConversationPanel"));
-const CardDetailsPanel = lazy(() => import("./chat/CardDetailsPanel").then((m) => ({ default: m.CardDetailsPanel })));
+const InboxChatPanel = lazy(() => import("../../inbox/InboxChatPanel").then((m) => ({ default: m.InboxChatPanel })));
+const ExtensionConversationPanel = lazy(() => import("../../chat/ExtensionConversationPanel"));
+const CardDetailsPanel = lazy(() => import("../../chat/CardDetailsPanel").then((m) => ({ default: m.CardDetailsPanel })));
 // a pinned or referenced message opened beside the chat for side-by-side reading (#25420)
-const PinnedMessagePanel = lazy(() => import("./chat/PinnedMessagePanel"));
+const PinnedMessagePanel = lazy(() => import("../../chat/PinnedMessagePanel"));
 
 const WIDTH_KEY = "persona.panelWidth";
 const DEFAULT_WIDTH = 600;

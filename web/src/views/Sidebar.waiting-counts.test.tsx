@@ -21,8 +21,8 @@ import { refresh, refreshTodos, reset, useStore } from "../lib/store";
 import type { Todo } from "../lib/todos";
 import type { OwnerAsk } from "../lib/todo-view-wire";
 import type { Interaction, Session } from "../lib/types";
-import { Sidebar } from "./Sidebar";
-import { SidebarRail } from "./SidebarRail";
+import { Sidebar } from "./shell/navigation/Sidebar";
+import { SidebarRail } from "./shell/navigation/SidebarRail";
 import { AssistantActionBar } from "./assistant/Tasks";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

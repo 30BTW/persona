@@ -3,10 +3,10 @@
 // watch of lib/node-ask.ts is on every first screen; the dialogs (views/NodeAskDialog.tsx) load when a command first asks
 // (#17142).
 import { useSyncExternalStore } from "react";
-import { answerAsk, getAsk, subscribeAsk, type NodeAsk } from "../lib/node-ask";
-import { lazyOverlay } from "./LazyOverlay";
+import { answerAsk, getAsk, subscribeAsk, type NodeAsk } from "../../../lib/node-ask";
+import { lazyOverlay } from "../../LazyOverlay";
 
-const NodeAskDialog = lazyOverlay(() => import("./NodeAskDialog").then((m) => m.NodeAskDialog));
+const NodeAskDialog = lazyOverlay(() => import("../../NodeAskDialog").then((m) => m.NodeAskDialog));
 
 /** A question whose dialog could not load (offline, a redeploy) is answered as cancelled, so its command goes on. */
 function cancel(ask: NodeAsk) {

@@ -1,15 +1,15 @@
 import { createContext, useContext } from "react";
-import { t } from "../i18n";
-import { useSidebarRowDisplay, type SidebarRowDisplayPrefs } from "../lib/sidebar-display";
-import type { Session } from "../lib/types";
-import { cx } from "../ui/atoms";
-import { Icon } from "../ui/icons";
+import { t } from "../../../i18n";
+import { useSidebarRowDisplay, type SidebarRowDisplayPrefs } from "../../../lib/sidebar-display";
+import type { Session } from "../../../lib/types";
+import { cx } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
 import {
   DEFAULT_SIDEBAR_CONVERSATIONS,
   NAV_CONVERSATION_ROW_DIRECTION_BADGE,
   NAV_CONVERSATION_ROW_TODO_TAG,
   type ProjectedSidebarConversations,
-} from "./sidebar-placements";
+} from "../../sidebar-placements";
 
 export const SidebarConversationsPlacementContext = createContext<ProjectedSidebarConversations>(DEFAULT_SIDEBAR_CONVERSATIONS);
 

@@ -20,7 +20,7 @@ import { parseAPIError } from "../../lib/api-errors";
 import { ErrorBanner } from "./Lines";
 import { setSideFold } from "../../lib/side-fold";
 import { loadPages } from "../../lib/lazy-page";
-import { SidePanelView } from "../SidePanel";
+import { SidePanelView } from "../shell/overlays/SidePanel";
 
 await loadPages();
 

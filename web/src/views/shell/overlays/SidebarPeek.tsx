@@ -9,9 +9,9 @@
 // fields), on a press outside, and on Esc (which then reaches nothing else, not the chat's Interrupt); its fold button
 // unfolds the column for good. Loaded off the first screen (App.tsx); the rail asks for it (SidebarRail `onPeek`).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { getSidebarWidth } from "../lib/layout";
-import { CLOSE_EASE, OPEN_EASE } from "../ui/follow";
-import { prefersReducedMotion } from "../ui/stream/motion";
+import { getSidebarWidth } from "../../../lib/layout";
+import { CLOSE_EASE, OPEN_EASE } from "../../../ui/follow";
+import { prefersReducedMotion } from "../../../ui/stream/motion";
 
 /** How long the pointer rests on the rail before it unfolds (a pass on the way to an icon unfolds nothing). */
 export const PEEK_OPEN_MS = 250;

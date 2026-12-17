@@ -3,12 +3,12 @@
 // and the manager says so (urgent_call, state ringing). The host only waits for that, or for a call notification's
 // ?call=<id>, and loads the card (IncomingCall.tsx) then.
 import { Suspense, useEffect, useState } from "react";
-import { lazyPage } from "../../lib/lazy-page";
-import { onHubEvent } from "../../lib/store";
-import type { IncomingCallView } from "./IncomingCall";
+import { lazyPage } from "../../../lib/lazy-page";
+import { onHubEvent } from "../../../lib/store";
+import type { IncomingCallView } from "../../assistant/IncomingCall";
 
-const IncomingCall = lazyPage(() => import("./IncomingCall").then((m) => m.IncomingCall));
-const UrgentCallFallback = lazyPage(() => import("./UrgentCallFallback").then((m) => m.UrgentCallFallback));
+const IncomingCall = lazyPage(() => import("../../assistant/IncomingCall").then((m) => m.IncomingCall));
+const UrgentCallFallback = lazyPage(() => import("../../assistant/UrgentCallFallback").then((m) => m.UrgentCallFallback));
 
 /** The call a notification's click opened (?call=<id>), taken out of the address. */
 function linked(): string | null {

@@ -117,7 +117,7 @@ describe("the Web shell boundary", () => {
       'import type { Props } from "../../views/chat/ChatView";',
       'export * from "../../modules";',
       'export * from "../ShellSlots";',
-      'type View = import("/src/views/Sidebar").View;',
+      'type View = import("/src/views/shell/navigation/Sidebar").View;',
       'const load = () => import(`../../views/${view}`);',
     ]) expect(await problems("src/core/ui-contracts/index.ts", code), code).toBeGreaterThan(0);
   });
@@ -138,7 +138,7 @@ describe("the Web shell boundary", () => {
         'export * from "../../views/chat/StoppedAgentLine";',
         'import "../../views/chat/QueueStrip";',
         'import("../../views/chat/QueuePanel");',
-        'import("/src/views/SidebarRows.tsx?raw");',
+        'import("/src/views/shell/navigation/SidebarRows.tsx?raw");',
         'import "../../views/chat/MessageStream";',
         'import "../../views/chat/message-action-model";',
         'import "../../views/chat/message-display-mode";',
@@ -148,7 +148,7 @@ describe("the Web shell boundary", () => {
         'import("../../views/chat/ExportImage");',
         'import("../../views/chat/ExportDialog");',
         'import { ConversationFrame } from "../../views/chat/ConversationFrame";',
-        'import { renderConversationRowDecorations } from "../../views/ConversationRowDecorations";',
+        'import { renderConversationRowDecorations } from "../../views/shell/navigation/ConversationRowDecorations";',
         'import(`../../views/chat/${name}`);',
         'import("../../App");',
         'import("../../core/" + name);',
@@ -164,8 +164,8 @@ describe("the Web shell boundary", () => {
         'import type { RootOverlay } from "../../views/shell/root-overlays";',
         'export * from "/src/views/shell/./root-overlays.ts";',
         'import("../../views/shell/root-overlays");',
-        'import "../../views/assistant/AssistantTrayContents";',
-        'import "../../views/assistant/IncomingCallHost";',
+        'import "../../views/shell/overlays/AssistantTrayContents";',
+        'import "../../views/shell/overlays/IncomingCallHost";',
         'import { registerContextCommands as add } from "../../lib/palette";',
         'import { useSidePanelHost } from "../../lib/panel";',
       ]) expect(await problems(file, code), code).toBe(1);

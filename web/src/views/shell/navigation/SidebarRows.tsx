@@ -1,86 +1,86 @@
-import { useRpgRoleIcons } from "../ui/RpgRoleIcon";
+import { useRpgRoleIcons } from "../../../ui/RpgRoleIcon";
 // The sidebar's rows: Persona's main conversation, the pinned heading, a page's row, an agent's row and the personal
 // agents. Imports only SidebarParts among the sidebar's files.
 import { lazy, Suspense, createContext, memo, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ComponentPropsWithRef, type ReactNode } from "react";
-import { formatList, t } from "../i18n";
-import { awaitsReply, justFinished, sessionSource, sourceName } from "../lib/agent-groups";
-import { arrangeSessions, isDefaultView, refreshAgentSessions, removeSection, togglePin, totalUnread, updateAgentPrefs, useAgentList, useAgentPrefs, type AgentSession } from "../lib/agents";
-import { stateCount, stateName } from "../lib/state-labels";
-import { useAgentRowStyle } from "../lib/agents-display";
-import { useAgentNaming } from "../lib/agent-naming";
-import { activityOf, backgroundWaiting, baseName, externalLink, sessionDisplayTab, sessionTitle, sessionTitleDetail, stateOf, tabLabel } from "../lib/format";
-import { useHerdrTabName } from "../lib/agents-display";
-import { useSidebarConversationTreeEnabled } from "../lib/sidebar-conversation-tree";
-import { firstAndCurrent } from "../lib/persona-nav";
-import { executionMachineId, isSwitchedMachine, machineWithHub } from "../lib/mesh";
-import { pickMainChat } from "../lib/handoff";
-import { stripBase } from "../lib/base";
-import { href, mainChatHref, parse, routePath, type Route } from "../lib/router";
-import { recordSmartSessionFocus } from "../lib/smart-agent-sort";
-import { endSplitDrag, startSplitDrag } from "../lib/split-drag";
-import { rememberSessionRow, useStore } from "../lib/store";
-import { draftLine, rowLine } from "../lib/row-line";
-import { usageLimitLabel } from "../lib/usage-limit";
-import { unreadShown } from "../lib/session-unread";
-import { useLeftDraft } from "../lib/drafts";
-import { planInRow, planLabel, planLine } from "../lib/plan";
-import { answeredSession, answerPending, lastAnsweredAt } from "./assistant/answered-lookup";
-import { PersonaAvatar } from "./assistant/Persona";
-import type { AgentState, Session } from "../lib/types";
-import { cx, EASE, SidebarFoldChevron, useMenu, useNow } from "../ui/atoms";
-import { askConfirm } from "../ui/confirm";
-import { PersonaProgressOrbit, StateTally, StatusMark } from "../ui/StatusMark";
-import { When } from "../ui/When";
-import { runningWorkflows, workflowLine, workflowShortLine } from "../lib/workflow-reads";
-import { ultracodeMarkShown } from "../lib/ultracode-reads";
-import { Rolling } from "../ui/Rolling";
-import { BrandMark } from "../ui/BrandMark";
-import { OriginMark } from "../ui/ChannelMark";
-import { autoOrigin, type TaskChatFallback } from "../lib/conversation-origins";
-import { InfoTip } from "../ui/InfoTip";
-import { Icon, type IconName } from "../ui/icons";
-import { UltraMark } from "./chat/Ultracode";
-import { contextMenuProps } from "../ui/context-menu";
-import type { MenuAt } from "../ui/menu-model";
-import { rowDetail, useAgentDetails } from "../lib/context-usage";
-import { ContextUsageBar } from "../ui/ContextUsageBar";
-import { AgentMark } from "../ui/AgentMark";
-import { CodingAgentAvatar } from "../ui/CodingAgentAvatar";
-import { AgentAvatar } from "./agents/AgentAvatar";
-import { useFolded } from "../lib/use-folded";
-import { ariaKeyshortcuts, formatChord } from "../lib/shortcuts";
-import { PagedSessionList } from "./agents/PagedSessionList";
-import { useAccountGroups } from "./agents/account-groups";
-import { runtimeIdentity } from "../lib/runtime-list";
-import { heldSeen } from "../lib/seen-outbox";
-import { heldLaunchWorking, launchForSession } from "../lib/launch-handoff";
-import { childRollup } from "../lib/child-sessions";
-import { foldedRow, ownRow } from "../lib/folded-rows";
-import { rowCards } from "../lib/supervisor-held";
-import { countSides, foldedStateWith, hubSides, unreadSides } from "../lib/side-fold";
-import { useChildSessions, useHeldSides } from "../lib/use-child-sessions";
-import { askSide } from "../lib/side-panel";
-import { askOverviewSubagents } from "../lib/subagent-link";
-import { backgroundStall } from "../lib/background-work";
-import { SESSIONS_LIST_FEATURE } from "../lib/session-list";
-import { personalOrder, personalSessions, useGoingIds } from "../lib/agents";
-import { BADGE_CLASS, CURRENT_ROW, type GoFn, GroupCount, pageIconStyle, type RegFn, ROW_TITLE_MIN, type RowMenuFn, Section, useRowMenuSource } from "./SidebarParts";
-import { NavPageIcon } from "./extensions/NavPageIcon";
-import { sidebarRowHover } from "./SidebarRowHover";
-import { requestDirectWaiting } from "../lib/direct-waiting";
-import { needsYouAutoOpen } from "../lib/needs-you-auto-open";
-import type { UIColor } from "../lib/extension-ui-v6";
-import { deliverySummary } from "../lib/undelivered";
-import { ListLoading } from "../ui/ListError";
-import { spaceLabel } from "../lib/space-name";
-import { directionHint, type LeaderCounts } from "../lib/direction-names";
+import { formatList, t } from "../../../i18n";
+import { awaitsReply, justFinished, sessionSource, sourceName } from "../../../lib/agent-groups";
+import { arrangeSessions, isDefaultView, refreshAgentSessions, removeSection, togglePin, totalUnread, updateAgentPrefs, useAgentList, useAgentPrefs, type AgentSession } from "../../../lib/agents";
+import { stateCount, stateName } from "../../../lib/state-labels";
+import { useAgentRowStyle } from "../../../lib/agents-display";
+import { useAgentNaming } from "../../../lib/agent-naming";
+import { activityOf, backgroundWaiting, baseName, externalLink, sessionDisplayTab, sessionTitle, sessionTitleDetail, stateOf, tabLabel } from "../../../lib/format";
+import { useHerdrTabName } from "../../../lib/agents-display";
+import { useSidebarConversationTreeEnabled } from "../../../lib/sidebar-conversation-tree";
+import { firstAndCurrent } from "../../../lib/persona-nav";
+import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../../lib/mesh";
+import { pickMainChat } from "../../../lib/handoff";
+import { stripBase } from "../../../lib/base";
+import { href, mainChatHref, parse, routePath, type Route } from "../../../lib/router";
+import { recordSmartSessionFocus } from "../../../lib/smart-agent-sort";
+import { endSplitDrag, startSplitDrag } from "../../../lib/split-drag";
+import { rememberSessionRow, useStore } from "../../../lib/store";
+import { draftLine, rowLine } from "../../../lib/row-line";
+import { usageLimitLabel } from "../../../lib/usage-limit";
+import { unreadShown } from "../../../lib/session-unread";
+import { useLeftDraft } from "../../../lib/drafts";
+import { planInRow, planLabel, planLine } from "../../../lib/plan";
+import { answeredSession, answerPending, lastAnsweredAt } from "../../assistant/answered-lookup";
+import { PersonaAvatar } from "../../assistant/Persona";
+import type { AgentState, Session } from "../../../lib/types";
+import { cx, EASE, SidebarFoldChevron, useMenu, useNow } from "../../../ui/atoms";
+import { askConfirm } from "../../../ui/confirm";
+import { PersonaProgressOrbit, StateTally, StatusMark } from "../../../ui/StatusMark";
+import { When } from "../../../ui/When";
+import { runningWorkflows, workflowLine, workflowShortLine } from "../../../lib/workflow-reads";
+import { ultracodeMarkShown } from "../../../lib/ultracode-reads";
+import { Rolling } from "../../../ui/Rolling";
+import { BrandMark } from "../../../ui/BrandMark";
+import { OriginMark } from "../../../ui/ChannelMark";
+import { autoOrigin, type TaskChatFallback } from "../../../lib/conversation-origins";
+import { InfoTip } from "../../../ui/InfoTip";
+import { Icon, type IconName } from "../../../ui/icons";
+import { UltraMark } from "../../chat/Ultracode";
+import { contextMenuProps } from "../../../ui/context-menu";
+import type { MenuAt } from "../../../ui/menu-model";
+import { rowDetail, useAgentDetails } from "../../../lib/context-usage";
+import { ContextUsageBar } from "../../../ui/ContextUsageBar";
+import { AgentMark } from "../../../ui/AgentMark";
+import { CodingAgentAvatar } from "../../../ui/CodingAgentAvatar";
+import { AgentAvatar } from "../../agents/AgentAvatar";
+import { useFolded } from "../../../lib/use-folded";
+import { ariaKeyshortcuts, formatChord } from "../../../lib/shortcuts";
+import { PagedSessionList } from "../../agents/PagedSessionList";
+import { useAccountGroups } from "../../agents/account-groups";
+import { runtimeIdentity } from "../../../lib/runtime-list";
+import { heldSeen } from "../../../lib/seen-outbox";
+import { heldLaunchWorking, launchForSession } from "../../../lib/launch-handoff";
+import { childRollup } from "../../../lib/child-sessions";
+import { foldedRow, ownRow } from "../../../lib/folded-rows";
+import { rowCards } from "../../../lib/supervisor-held";
+import { countSides, foldedStateWith, hubSides, unreadSides } from "../../../lib/side-fold";
+import { useChildSessions, useHeldSides } from "../../../lib/use-child-sessions";
+import { askSide } from "../../../lib/side-panel";
+import { askOverviewSubagents } from "../../../lib/subagent-link";
+import { backgroundStall } from "../../../lib/background-work";
+import { SESSIONS_LIST_FEATURE } from "../../../lib/session-list";
+import { personalOrder, personalSessions, useGoingIds } from "../../../lib/agents";
+import { BADGE_CLASS, CURRENT_ROW, type GoFn, GroupCount, pageIconStyle, type RegFn, ROW_TITLE_MIN, type RowMenuFn, Section, useRowMenuSource } from "../../SidebarParts";
+import { NavPageIcon } from "../../extensions/NavPageIcon";
+import { sidebarRowHover } from "../../SidebarRowHover";
+import { requestDirectWaiting } from "../../../lib/direct-waiting";
+import { needsYouAutoOpen } from "../../../lib/needs-you-auto-open";
+import type { UIColor } from "../../../lib/extension-ui-v6";
+import { deliverySummary } from "../../../lib/undelivered";
+import { ListLoading } from "../../../ui/ListError";
+import { spaceLabel } from "../../../lib/space-name";
+import { directionHint, type LeaderCounts } from "../../../lib/direction-names";
 import { conversationMachineProps, renderConversationRowDecorations, useConversationRowDisplay } from "./ConversationRowDecorations";
 import {
   NAV_CONVERSATION_ROW_MACHINE,
   NAV_CONVERSATION_ROW_ORIGIN,
   NAV_CONVERSATION_ROW_SECONDARY_HINTS,
   NAV_CONVERSATION_ROW_TIMESTAMP,
-} from "./sidebar-placements";
+} from "../../sidebar-placements";
 
 export { SidebarConversationsPlacementContext, useSidebarConversationsPlacement } from "./ConversationRowDecorations";
 
@@ -773,7 +773,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         isSplitStagePath(window.location.pathname)
       ) {
         go(to, () => {
-          void import("../lib/split-stage").then((m) =>
+          void import("../../../lib/split-stage").then((m) =>
             m.openInFocusedOrEmptySplitPane({ mid: row.machine_id, sid: row.session_id }),
           );
           return true;
@@ -1067,7 +1067,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
 
 // Personal agents: the Lark gateway's personal agents with a view menu (group / sort / show), a search field, pins and custom
 // sections — the prefs live on the hub so iOS sees the same pins.
-const PersonalAgentMenu = lazy(() => import("./PersonalAgentMenu"));
+const PersonalAgentMenu = lazy(() => import("../../PersonalAgentMenu"));
 
 // memoized: its props are stable (reg, hover, go) or a string, and it reads the agents from their own store, so a
 // sessions push does not reach it
