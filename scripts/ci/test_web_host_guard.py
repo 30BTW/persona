@@ -1,6 +1,8 @@
 """Conversation header entry ratchet, including the lazy mount from #31234."""
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,8 +60,25 @@ class WebHostTests(unittest.TestCase):
 
     def check(self, before, after, *expected):
         candidate = {**before, **after}
-        failures = guard.violations(guard.snapshot(lambda paths: before, self.parse, after),
-                                    guard.snapshot(lambda paths: candidate, self.parse, after))
+
+        def reader(tree):
+            # A snapshot reader must resolve arbitrary imported seam modules from the reviewed tree. The synthetic
+            # fixture map wins; any path it omits is read from this checkout so seam chains resolve (the dedicated
+            # temp-dir test proves the parser itself needs no disk tree).
+            def read(paths):
+                sources = dict(tree)
+                for path in paths:
+                    if path in sources:
+                        continue
+                    on_disk = ROOT / path
+                    if on_disk.is_file():
+                        sources[path] = on_disk.read_text(encoding="utf-8")
+                return sources
+
+            return read
+
+        failures = guard.violations(guard.snapshot(reader(before), self.parse, after),
+                                    guard.snapshot(reader(candidate), self.parse, after))
         self.assertEqual(len(failures), len(expected), failures)
         for name in expected:
             self.assertIn(name, "\n".join(failures))
@@ -958,10 +977,14 @@ export function TypeSelect({ types, value, onChange }) {
             return files
 
         guard.snapshot(read, self.parse)
+        # The parser is snapshot-fed (it never reads disk), so the guard must additionally load the typed-seam
+        # module that defines the host alias; its ChatView target is HOST and is already excluded above.
+        seam_sources = {"web/src/views/chat/chat-surface.tsx"}
         self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
                          WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
                          WEB["builders"]["arrays"].keys() |
-                         (WEB["container"]["shellHeaders"].keys() - set(WEB["builders"]["callers"])))
+                         (WEB["container"]["shellHeaders"].keys() - set(WEB["builders"]["callers"])) |
+                         seam_sources)
 
     def test_fragments_conditions_and_duplicate_mounts(self):
         before = {HOST: header('<FooToggle />')}
@@ -1096,6 +1119,80 @@ export function TypeSelect({ types, value, onChange }) {
                 at = source.index('\n', source.index(f'function {name}('))
                 extra = source[:at] + '\n  if (extra) return <button onClick={launch} />;' + source[at:]
                 self.check({HOST: header(), path: source}, {path: extra}, 'launch')
+
+    @unittest.skipUnless(TYPESCRIPT.is_file(), "requires npm ci in web (the scripts-only lane has no Web install)")
+    def test_seam_aliases_resolve_from_snapshot_without_disk_tree(self):
+        # Reproduce the CI layout: the guard package is archived into $RUNNER_TEMP and run with cwd there, with no
+        # adjacent web/src tree. The parser must resolve seam aliases purely from the inline snapshot files.
+        catalog = slots.local()
+        config = guard.host_config(catalog.web, catalog)
+        config.update({"sidebarPlacements": guard.SIDEBAR, "chromePlacements": guard.CHROME})
+        caller = "web/src/views/SeamCaller.tsx"
+        seam = "web/src/views/chat/chat-surface.tsx"
+        caller_source = (
+            'import { useChatSurface } from "./chat/chat-surface";\n'
+            "export function Screen() { const { ChatView } = useChatSurface(); return <ChatView />; }\n")
+
+        def request(target):
+            host = f"web/src/views/chat/{target}.tsx"
+            files = {
+                caller: caller_source,
+                seam: f'export {{ ChatView }} from "./{target}";\n',
+                host: "export function ChatView() { return null; }\n",
+            }
+            return {"config": config, "path": caller, "files": files, "optional": False}
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package_dir = root / "scripts/ci/ui_governance"
+            package_dir.mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/ci/ui_governance/web_ast.mjs", package_dir / "web_ast.mjs")
+            self.assertFalse((root / "web/src").exists())
+            process = subprocess.Popen(
+                ["node", str(package_dir / "web_ast.mjs"), str(TYPESCRIPT), ""],
+                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                aliases = {}
+                for target in ("SeamBaseHost", "SeamMergedHost"):
+                    process.stdin.write(json.dumps(request(target)) + "\n")
+                    process.stdin.flush()
+                    response = json.loads(process.stdout.readline())
+                    self.assertNotIn("error", response, response)
+                    summary = response["files"][caller]
+                    self.assertEqual(summary["missingSeams"], [])
+                    aliases[target] = summary["hookAliases"]["ChatView"]
+            finally:
+                process.stdin.close()
+                process.wait(timeout=10)
+                process.stdout.close()
+            # One long-lived process serves both snapshots; a process-global path cache would leak base into merged.
+            self.assertEqual(aliases["SeamBaseHost"], "web/src/views/chat/SeamBaseHost.tsx")
+            self.assertEqual(aliases["SeamMergedHost"], "web/src/views/chat/SeamMergedHost.tsx")
+            self.assertNotEqual(aliases["SeamBaseHost"], aliases["SeamMergedHost"])
+
+    def test_seam_enrichment_keeps_base_and_merged_snapshots_isolated(self):
+        caller = "web/src/views/SeamCaller.tsx"
+        seam = "web/src/views/chat/chat-surface.tsx"
+        caller_source = (
+            'import { useChatSurface } from "./chat/chat-surface";\n'
+            "export function Screen() { const { ChatView } = useChatSurface(); return <ChatView />; }\n")
+
+        def resolve(target):
+            host = f"web/src/views/chat/{target}.tsx"
+            tree = {
+                seam: f'export {{ ChatView }} from "./{target}";\n',
+                host: "export function ChatView() { return null; }\n",
+            }
+
+            def read(paths):
+                return {path: tree[path] for path in paths if path in tree}
+
+            return guard.enrich_seam_module(self.parse, read, caller, caller_source)
+
+        base = resolve("SeamBaseHost")
+        merged = resolve("SeamMergedHost")
+        self.assertEqual(base["hookAliases"]["ChatView"], "web/src/views/chat/SeamBaseHost.tsx")
+        self.assertEqual(merged["hookAliases"]["ChatView"], "web/src/views/chat/SeamMergedHost.tsx")
 
     def test_real_callers_remain_roots_when_only_the_supplied_child_changes(self):
         caller = 'web/src/views/PersonaAssistant.tsx'

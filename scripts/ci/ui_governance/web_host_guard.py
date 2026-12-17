@@ -153,8 +153,11 @@ def parser(compiler=TYPESCRIPT, version="", config=None):
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
         @lru_cache(maxsize=None)
-        def parse(path, text, optional=False):
-            request = {"config": config, "files": {path: text}, "optional": optional}
+        def parse(path, text, optional=False, deps=()):
+            # `deps` is a hashable tuple of (repo-relative path, source) seam files loaded from the SAME snapshot.
+            files = {path: text}
+            files.update(dict(deps))
+            request = {"config": config, "path": path, "files": files, "optional": optional}
             print(json.dumps(request), file=process.stdin, flush=True)
             response = process.stdout.readline()
             if not response:
@@ -216,6 +219,38 @@ def relevant(before, changed, config):
                 if any(host in candidates(path, specifier) for specifier in imports):
                     return True
     return False
+
+
+MAX_SEAM_ROUNDS = 6
+
+
+def enrich_seam_module(parse, read, path, text, optional=False):
+    """Resolve typed-seam aliases entirely from the current reviewed snapshot.
+
+    The AST parser never reads disk: it reports the relative candidate modules its import/export walk could not
+    find in the supplied `files` map. Load exactly those candidates through this snapshot's own reader (the base
+    or merged tree) and retry, so the two trees stay strictly isolated even though one Node process serves both.
+    """
+    deps: dict[str, str] = {}
+    tried: set[str] = set()
+    module = parse(path, text, optional)
+    for _ in range(MAX_SEAM_ROUNDS):
+        missing = [candidate for candidate in (module.get("missingSeams") or ()) if candidate not in tried]
+        if not missing:
+            return module
+        tried.update(missing)
+        loaded = read(missing) or {}
+        added = False
+        for candidate in missing:
+            content = loaded.get(candidate)
+            if content is None or candidate in deps:
+                continue
+            deps[candidate] = content
+            added = True
+        if not added:
+            return module
+        module = parse(path, text, optional, tuple(sorted(deps.items())))
+    return module
 
 
 def snapshot(read, parse, touched=(), config=None, optional=False, *, locate=candidates):
@@ -338,7 +373,7 @@ def snapshot(read, parse, touched=(), config=None, optional=False, *, locate=can
         # nor the local import alias has to survive a host move.
         if not text:
             continue
-        module = parse(path, text)
+        module = enrich_seam_module(parse, read, path, text)
         hook_aliases = module.get("hookAliases") or {}
         for supplied in module["supplied"]:
             binding = module["imports"].get(supplied["local"])
@@ -807,7 +842,7 @@ def check(change, config, discover=(), owners=None, catalog=None, *, exact=True,
                 old, new = (parse(binding, read([binding], merged)[binding])["registered"] for merged in (False, True))
                 if not old or old != new:
                     failures.append(f"{binding}: migration changes header placement bindings")
-            original = (lambda p, t: parse(p, t, True)) if extended else parse
+            original = (lambda p, t, optional=False, deps=(): parse(p, t, True, deps)) if extended else parse
             before = snapshot(read, original, callers, config, optional=extended, locate=prior_locate)
             after = snapshot(lambda paths: read(paths, merged=True), parse, callers, config, locate=locate)
             failures.extend(violations(before, after, moved))

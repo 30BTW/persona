@@ -1,14 +1,13 @@
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
-import { posix, resolve as pathResolve, dirname, relative, sep } from "node:path";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { posix } from "node:path";
 
 const [, , compiler, version] = process.argv;
 const ts = createRequire(import.meta.url)(compiler);
 
-// web_ast.mjs lives at <repo>/scripts/ci/ui_governance/, so the repository root is three levels up.
-const REPO_ROOT = pathResolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+// This parser is a pure function of the snapshot `files` map sent on each request. It must never read the working
+// tree: CI runs a copy of this script from a temporary directory against Git blobs of two different trees, so a
+// disk read would both miss seam modules and mix base/merged contents. All repo paths are posix-style.
 
 const functionNode = node => ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
 const jsx = node => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
@@ -108,68 +107,65 @@ function bindings(source) {
 // Business views consume shell components through typed seams such as `const { ChatView } = useChatSurface()`
 // (views/chat/chat-surface.tsx) or a registry accessor. The host guard must keep tracing the real host component so
 // its control reachability stays sound. These helpers follow the static import/export chain from the seam to the
-// defining module on disk; they never execute the parsed code.
-const moduleBindingsCache = new Map();
-
-function resolveModuleFile(fromRepoPath, spec) {
-  if (!spec || !spec.startsWith(".")) return null;
-  const fromAbs = pathResolve(REPO_ROOT, fromRepoPath);
-  const base = pathResolve(dirname(fromAbs), spec);
-  const candidates = [
+// defining module using ONLY the snapshot `files` map supplied for the current request; they never read disk or
+// execute parsed code. A fresh binding cache is created per request so two snapshots analysed in one long-lived
+// process (base then merged) can never share module contents.
+function candidatePaths(fromRepoPath, spec) {
+  const base = posix.normalize(posix.join(posix.dirname(fromRepoPath), spec));
+  return [
     base,
     ...[".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs"].map((ext) => base + ext),
-    ...[".tsx", ".ts", ".js", ".mjs"].map((ext) => pathResolve(base, "index" + ext)),
+    ...[".tsx", ".ts", ".js", ".mjs"].map((ext) => posix.join(base, "index" + ext)),
   ];
+}
+
+function resolveModuleFile(files, fromRepoPath, spec, missing) {
+  if (!spec || !spec.startsWith(".")) return null;
+  const candidates = candidatePaths(fromRepoPath, spec);
   for (const candidate of candidates) {
-    try {
-      if (!candidate.startsWith(REPO_ROOT)) continue;
-      readFileSync(candidate);
-      return relative(REPO_ROOT, candidate).split(sep).join("/");
-    } catch {
-      // try the next extension/index candidate
-    }
+    if (Object.prototype.hasOwnProperty.call(files, candidate)) return candidate;
   }
+  // Report every probe so the caller can load the one module this snapshot actually contains.
+  if (missing) for (const candidate of candidates) missing.add(candidate);
   return null;
 }
 
-function diskBindings(repoPath) {
-  if (moduleBindingsCache.has(repoPath)) return moduleBindingsCache.get(repoPath);
+function moduleBindings(files, cache, repoPath) {
+  if (cache.has(repoPath)) return cache.get(repoPath);
   let parsed = null;
-  try {
-    const text = readFileSync(pathResolve(REPO_ROOT, repoPath), "utf8");
+  const text = files[repoPath];
+  if (typeof text === "string") {
     const sf = ts.createSourceFile(repoPath, text, ts.ScriptTarget.Latest, true);
     parsed = bindings(sf);
-  } catch {
-    parsed = null;
   }
-  moduleBindingsCache.set(repoPath, parsed);
+  cache.set(repoPath, parsed);
   return parsed;
 }
 
-function followBinding(repoPath, name, depth = 0) {
+function followBinding(files, cache, repoPath, name, depth = 0, missing = new Set()) {
   if (depth > 4 || !repoPath || !name) return null;
-  const info = diskBindings(repoPath);
+  const info = moduleBindings(files, cache, repoPath);
   if (!info) return repoPath;
   const imported = info.imports[name];
   if (imported) {
-    const target = resolveModuleFile(repoPath, imported[0]);
+    const target = resolveModuleFile(files, repoPath, imported[0], missing);
     if (!target) return null;
-    return followBinding(target, imported[1] || name, depth + 1) || target;
+    return followBinding(files, cache, target, imported[1] || name, depth + 1, missing) || target;
   }
   const exported = info.exports[name];
   if (exported && exported[0]) {
-    const target = resolveModuleFile(repoPath, exported[0]);
+    const target = resolveModuleFile(files, repoPath, exported[0], missing);
     if (!target) return null;
-    return followBinding(target, exported[1] || name, depth + 1) || target;
+    return followBinding(files, cache, target, exported[1] || name, depth + 1, missing) || target;
   }
   // The name is declared in this module (e.g. an exported function component): this file is the defining module.
   return repoPath;
 }
 
-/** Map local destructured hook aliases (`const { ChatView } = useChatSurface()`) to the repo-relative module that
- *  ultimately defines the component, so the Python guard can verify a supplied JSX binding reaches the host. */
-function hookAliasesFor(path, source, imports) {
-  const aliases = {};
+/** Collect `const { ChatView: Renamed } = useChatSurface()` descriptors without touching the module graph.
+ *  Returns local binding name -> { specifier of the hook module, exported member name }. */
+function hookDescriptors(source, imports) {
+  const descriptors = Object.create(null);
   const visit = (node) => {
     if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) &&
         node.initializer && ts.isCallExpression(node.initializer)) {
@@ -177,22 +173,18 @@ function hookAliasesFor(path, source, imports) {
       const calleeName = ts.isIdentifier(callee) ? callee.text : null;
       const bound = calleeName ? imports[calleeName] : null;
       if (bound) {
-        const hookModule = resolveModuleFile(path, bound[0]);
-        if (hookModule) {
-          for (const element of node.name.elements) {
-            if (!ts.isBindingElement(element)) continue;
-            const local = element.name.getText(source);
-            const exportedName = element.propertyName ? element.propertyName.getText(source) : local;
-            const resolved = followBinding(hookModule, exportedName);
-            if (resolved) aliases[local] = resolved;
-          }
+        for (const element of node.name.elements) {
+          if (!ts.isBindingElement(element)) continue;
+          const local = element.name.getText(source);
+          const exportedName = element.propertyName ? element.propertyName.getText(source) : local;
+          descriptors[local] = { spec: bound[0], exportedName };
         }
       }
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return aliases;
+  return descriptors;
 }
 
 function scope(body, offers) {
@@ -1024,7 +1016,7 @@ function discover(source, imports, line, offers, config, facts = {}) {
   return { entries, filters, overlays, contributions };
 }
 
-function analyze(path, text, config, optional) {
+function analyze(path, text, config, optional, files = { [path]: text }, cache = new Map()) {
   const offers = new Set();
   const { container = { shellHeaders: {} }, builders = { menu: [], arrays: {} }, bindings: display = {} } = config;
   const host = path === container.path;
@@ -1033,7 +1025,22 @@ function analyze(path, text, config, optional) {
   const line = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   if (error) throw new Error(`${path}:${source.getLineAndCharacterOfPosition(error.start).line + 1}: ${error.messageText}`);
   const { imports, exports, stars, functions } = bindings(source);
-  const hookAliases = hookAliasesFor(path, source, imports);
+  // Resolve a seam alias only when a JSX binding actually queries it, memoised per analysis, so the snapshot
+  // loader fetches just the hook chains the trace uses rather than every hook in a host file.
+  const hookDescs = hookDescriptors(source, imports);
+  const aliasCache = new Map();
+  const seamMissing = new Set();
+  function aliasFor(local) {
+    if (aliasCache.has(local)) return aliasCache.get(local);
+    const descriptor = hookDescs[local];
+    let resolved = null;
+    if (descriptor) {
+      const hookModule = resolveModuleFile(files, path, descriptor.spec, seamMissing);
+      if (hookModule) resolved = followBinding(files, cache, hookModule, descriptor.exportedName, 0, seamMissing);
+    }
+    aliasCache.set(local, resolved);
+    return resolved;
+  }
   const components = Object.create(null), supplied = [];
   function tag(node) {
     const local = ref(opening(node).tagName);
@@ -1094,8 +1101,8 @@ function analyze(path, text, config, optional) {
         const local = ref(opening(node).tagName);
         const knownHost = name === "ChatView" || name === container.component;
         // A component reached through a typed seam (`const { ChatView } = useChatSurface()`) resolves to the host
-        // module via hookAliases; treat that binding like the literal host import for supplied-prop tracing.
-        const seamHost = hookAliases[local] === container.path;
+        // module via the snapshot map; treat that binding like the literal host import for supplied-prop tracing.
+        const seamHost = aliasFor(local) === container.path;
         const suppliedProps = fields.headerActions || fields.actions || fields.panel;
         const embedded = fields.embedded;
         const hidden = (name === "ChatView" || fields.headerActions) && embedded &&
@@ -1198,7 +1205,9 @@ function analyze(path, text, config, optional) {
   const projectionBindings = placementBindings(source, constants);
   const gateInfo = projectionGates(source);
   const projectionVars = projectionVariables(source);
-  return { imports, exports, stars, components, slot, supplied, registered, constants, hookAliases,
+  const hookAliases = Object.fromEntries([...aliasCache].filter(([, target]) => target));
+  const missingSeams = [...seamMissing];
+  return { imports, exports, stars, components, slot, supplied, registered, constants, hookAliases, missingSeams,
     projectionBindings, projectionGates: gateInfo.gates, projectionBuilders: gateInfo.builders,
     projectionVars,
     ...discover(source, imports, line, offers, config, { projectionVars }) };
@@ -1207,9 +1216,13 @@ function analyze(path, text, config, optional) {
 for await (const line of createInterface({ input: process.stdin })) {
   try {
     if (version && ts.version !== version) throw new Error(`Expected TypeScript ${version}, found ${ts.version}; reinstall in the trusted web directory`);
-    const { config, files, optional } = JSON.parse(line);
-    const summaries = Object.entries(files).map(([path, text]) => [path, analyze(path, text, config, optional)]);
-    console.log(JSON.stringify({ files: Object.fromEntries(summaries) }));
+    const request = JSON.parse(line);
+    const { config, files = {}, optional } = request;
+    // `files` is the current snapshot: the primary file plus any seam dependencies loaded from the same tree.
+    // Only the primary is analysed as a root; the rest are resolution sources.
+    const target = request.path || Object.keys(files)[0];
+    const summary = analyze(target, files[target], config, optional, files, new Map());
+    console.log(JSON.stringify({ files: { [target]: summary } }));
   } catch (error) {
     console.log(JSON.stringify({ error: error.message }));
   }
