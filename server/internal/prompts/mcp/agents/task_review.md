@@ -148,6 +148,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
           "label": {"type": "string"},
           "leads_to": {"type": "string", "maxLength": 80},
           "grants_execute": {"type": "boolean"},
+          "attests_delivery": {"type": "boolean", "description": "acceptance only: owner confirms an external release is live; not for options authorizing work."},
           "follow_up_message": {
             "type": "object",
             "required": ["channel", "identity", "target", "text"],
