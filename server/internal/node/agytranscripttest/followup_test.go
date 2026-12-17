@@ -482,3 +482,64 @@ func TestAgyDirectReadSteeredClearsWakeAndCompactStateFixes(t *testing.T) {
 		}
 	})
 }
+
+// A non-401 ERROR_MESSAGE between the owner prompt and its verified automatic retry must not stop the
+// retry scan (companion withoutRetriedInputs, integrations/antigravity/src/prompt-session.ts): the error
+// stays visible while the retried duplicate and any transient-401 step are still hidden.
+func TestAgyDirectReadRetryScanSkipsNonTransientError(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ts := func(d time.Duration) string { return at.Add(d).Format(time.RFC3339) }
+	for _, tc := range []struct {
+		name       string
+		rawID      string
+		transcript []string
+	}{
+		{
+			name:  "non-401 error alone",
+			rawID: "44444444-5555-4666-8777-888888888826",
+			transcript: []string{
+				`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(0) + `","content":"Retry me."}`,
+				`{"step_index":1,"type":"ERROR_MESSAGE","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(time.Second) + `","error":"Request failed"}`,
+				`{"step_index":2,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(2*time.Second) + `","content":"Retry me."}`,
+				`{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"` + ts(3*time.Second) + `","content":"Recovered."}`,
+			},
+		},
+		{
+			name:  "non-401 error after transient 401",
+			rawID: "44444444-5555-4666-8777-888888888827",
+			transcript: []string{
+				`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(0) + `","content":"Retry me."}`,
+				`{"step_index":1,"type":"ERROR_MESSAGE","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(time.Second) + `","error":"UNAUTHENTICATED (code 401): Request is missing required authentication credential."}`,
+				`{"step_index":2,"type":"ERROR_MESSAGE","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(1500*time.Millisecond) + `","error":"Request failed"}`,
+				`{"step_index":3,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + ts(2*time.Second) + `","content":"Retry me."}`,
+				`{"step_index":4,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"` + ts(3*time.Second) + `","content":"Recovered."}`,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDirectAgyFixture(t, tc.rawID)
+			f.writeTranscript(tc.transcript...)
+			f.writeRetries(retryMarkerJSON(-1, 1, "Retry me.", at, at.Add(1500*time.Millisecond), at.Add(10*time.Second)))
+			items := f.items()
+			var resends int
+			for _, item := range items {
+				if item.Role == "user" && item.Text == "Retry me." {
+					resends++
+				}
+			}
+			if resends != 1 {
+				t.Fatalf("automatic retry duplicate was not hidden past a non-401 error: got %d copies in %+v", resends, items)
+			}
+			failure := itemIndex(items, func(it proto.Item) bool { return it.Text == "API Error: Request failed" })
+			recovered := itemIndex(items, func(it proto.Item) bool { return it.Text == "Recovered." })
+			if failure < 0 || recovered < 0 || failure > recovered {
+				t.Fatalf("non-401 error did not stay visible before the recovered reply: failure=%d recovered=%d items=%+v", failure, recovered, items)
+			}
+			for _, item := range items {
+				if strings.Contains(item.Text, "UNAUTHENTICATED") {
+					t.Fatalf("transient 401 step was not hidden with its automatic retry: %+v", item)
+				}
+			}
+		})
+	}
+}

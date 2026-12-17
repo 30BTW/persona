@@ -515,12 +515,10 @@ func agyFilterRetriedInputs(steps []agyStep, retries *agyinput.Retries) []agySte
 			if agyExportedWork(step) {
 				break
 			}
-			if step.Type == "ERROR_MESSAGE" {
-				if hasAt && atMs <= marker.RetriedAt() && agyinput.Transient401(step.Error, step.Content) {
-					hidden[i] = true
-				} else {
-					break
-				}
+			// As in the companion's withoutRetriedInputs: a non-401 error between the owner and the retried
+			// input stays visible; only exported work, an out-of-window step or another explicit input stops the scan.
+			if step.Type == "ERROR_MESSAGE" && hasAt && atMs <= marker.RetriedAt() && agyinput.Transient401(step.Error, step.Content) {
+				hidden[i] = true
 			}
 		}
 	}
