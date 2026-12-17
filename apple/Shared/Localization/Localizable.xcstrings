@@ -45150,6 +45150,28 @@
         }
       }
     },
+    "Choose another destination or try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose another destination or try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引き継ぎ先を選び直すか、もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请重新选择交接目标，或重试。"
+          }
+        }
+      }
+    },
     "Clear [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -138367,6 +138389,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "边看边聊"
+          }
+        }
+      }
+    },
+    "Some messages may be missing from search.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some messages may be missing from search."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のメッセージが検索結果に表示されない場合があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分历史消息可能未出现在搜索结果中。"
           }
         }
       }

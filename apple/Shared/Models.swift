@@ -1471,6 +1471,9 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
     /// Antigravity CLI pane says false although its queue takes Send Now. Nil from an older node, or a value this app
     /// cannot read: the app keeps the web's fallback (`Session.canEditQueue`).
     var queueEdit: Bool?
+    #if os(iOS)
+    var stopCause: String?
+    #endif
 
     enum CodingKeys: String, CodingKey {
         case read, send, interrupt, approve, terminal, attach, modes, takeover, close, rename, model, rewind
@@ -1480,6 +1483,9 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         case permissionModes = "permission_modes"
         case queueSendNow = "queue_send_now"
         case queueEdit = "queue_edit"
+        #if os(iOS)
+        case stopCause = "stop_cause"
+        #endif
     }
 
     init(from decoder: Decoder) throws {
@@ -1502,6 +1508,9 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         permissionModes = try? c.decodeIfPresent([String].self, forKey: .permissionModes)
         queueSendNow = try? c.decodeIfPresent(Bool.self, forKey: .queueSendNow)
         queueEdit = try? c.decodeIfPresent(Bool.self, forKey: .queueEdit)
+        #if os(iOS)
+        stopCause = try c.decodeIfPresent(String.self, forKey: .stopCause)
+        #endif
     }
 }
 
