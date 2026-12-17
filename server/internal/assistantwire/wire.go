@@ -228,6 +228,7 @@ const (
 	// The node's (docs/protocol/protocol.md "hub ↔ node").
 	DeviceSessionItems              = "session.items"                 // {session_id, turns} → {items}
 	DeviceSessionRename             = "session.rename"                // {session_id, title?, tab_name?} → {ok}
+	DeviceAssistantCodexTitle       = "session.name_codex_assistant"  // {session_id, title} → {ok}, only on the creating connection
 	DeviceSessionRenameTabIfCurrent = "session.rename_tab_if_current" // {session_id, tab_id, expected_tab_name, tab_name} → {ok}
 	DeviceAssistantSend             = "assistant.send"                // {session_id, text, resume_only?, permission_mode?, …model} → {session_id}
 	DeviceSessionSend               = "session.send"                  // {session_id, text} → {}
