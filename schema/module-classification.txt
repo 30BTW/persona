@@ -162,6 +162,7 @@ go server/internal/assistant/acceptexpiry core
 go server/internal/assistant/acceptexpiry/integration core
 go server/internal/assistant/admissionline core
 go server/internal/assistant/admissionline/integration core
+go server/internal/assistant/loadadmit core
 go server/internal/assistant/agentdays core
 go server/internal/assistant/agentdelivery core
 go server/internal/assistant/agenthighlights core

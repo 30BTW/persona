@@ -192,6 +192,7 @@ internal/assistant/limitwait legacy
 internal/assistant/linkroles legacy
 internal/assistant/livecalls legacy
 internal/assistant/livesnapshot legacy
+internal/assistant/loadadmit refactor-split resource admission calculations extracted from the assistant root package
 internal/assistant/localimage legacy
 internal/assistant/localreport legacy
 internal/assistant/logicalhistory legacy
