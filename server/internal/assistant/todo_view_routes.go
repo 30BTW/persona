@@ -417,8 +417,7 @@ func (s *Service) todoViewRoutes() {
 	// (todoScoped).
 	s.handle("GET /api/v1/todos/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		if err := s.ensureTodosLoaded(r.Context()); err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		if !s.todosReadable(r.Context(), w) {
 			return
 		}
 		s.todos.mu.RLock()

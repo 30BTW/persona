@@ -371,6 +371,15 @@ func (s *Service) ensureTodosLoaded(ctx context.Context) error {
 	return err
 }
 
+// todosReadable is ensureTodosLoaded for a route: false once it answered that the to-dos cannot be read.
+func (s *Service) todosReadable(ctx context.Context, w http.ResponseWriter) bool {
+	err := s.ensureTodosLoaded(ctx)
+	if err != nil {
+		apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+	}
+	return err == nil
+}
+
 // loadTodoInventory reads durable state without publishing session lists.
 func (s *Service) loadTodoInventory(ctx context.Context) (bool, error) {
 	b := &s.todos
@@ -1487,8 +1496,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
 			return
 		}
-		if err := s.ensureTodosLoaded(r.Context()); err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		if !s.todosReadable(r.Context(), w) {
 			return
 		}
 		var in struct {
@@ -1621,8 +1629,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
 			return
 		}
-		if err := s.ensureTodosLoaded(r.Context()); err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		if !s.todosReadable(r.Context(), w) {
 			return
 		}
 		id := r.PathValue("id")
@@ -1810,8 +1817,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
 			return
 		}
-		if err := s.ensureTodosLoaded(r.Context()); err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		if !s.todosReadable(r.Context(), w) {
 			return
 		}
 		id := r.PathValue("id")
@@ -1854,8 +1860,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
 			return
 		}
-		if err := s.ensureTodosLoaded(r.Context()); err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		if !s.todosReadable(r.Context(), w) {
 			return
 		}
 		todoID := r.PathValue("id")
@@ -1895,8 +1900,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
 			return
 		}
-		if err := s.ensureTodosLoaded(r.Context()); err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		if !s.todosReadable(r.Context(), w) {
 			return
 		}
 		todoID := r.PathValue("id")
@@ -1917,8 +1921,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
 			return
 		}
-		if err := s.ensureTodosLoaded(r.Context()); err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		if !s.todosReadable(r.Context(), w) {
 			return
 		}
 		todoID := r.PathValue("id")
@@ -1993,8 +1996,7 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
 			return
 		}
-		if err := s.ensureTodosLoaded(r.Context()); err != nil {
-			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+		if !s.todosReadable(r.Context(), w) {
 			return
 		}
 		todoID := r.PathValue("id")

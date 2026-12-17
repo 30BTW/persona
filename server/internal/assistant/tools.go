@@ -172,7 +172,7 @@ func (s *Service) tool(ctx context.Context, call ToolCall) (ret proto.ToolResult
 	case "persona_settings":
 		return s.toolPersonaSettings(ctx, call, args) // settings_tool.go
 	case exttools.DiscoverTool:
-		if !s.extensionDiscoveryCaller(ctx, call.MachineID, call.SessionID) || s.callerRestrictions(ctx, s.canonical(call.MachineID), call.SessionID) != (callerRestrictions{}) {
+		if !s.ownerTurnCaller(ctx, call.MachineID, call.SessionID) {
 			return exttools.NotOfferedResult(call.Name)
 		}
 		reader, _ := s.ext.(exttools.TaskOfferReader)
