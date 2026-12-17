@@ -129,7 +129,7 @@ struct ContextPickRow: Identifiable, Hashable {
                     rows = found.map { ContextPickRow(source: .note($0.entry)) }
                 }
             case .todo:
-                if todos == nil { todos = try await api.todos() }
+                if todos == nil { todos = try await api.contextTodos(viaPersonalTodosModule: deps.singleManagerHub()) }
                 rows = Self.todos(todos ?? [], matching: q).map { ContextPickRow(source: .todo($0)) }
             case .inbox:
                 if inbox == nil { inbox = try await api.inbox(connectors: true) }

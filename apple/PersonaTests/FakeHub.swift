@@ -35,8 +35,12 @@ final class FakeHub: @unchecked Sendable {
         lock.withLock { asyncRoutes["\(method) \(path)"] = make }
     }
 
+    /// Task/module route capabilities this fake hub advertises in its hello, deciding canonical versus legacy routes.
+    var taskRouteFeatures: Set<String> = []
+
     var client: APIClient {
         var c = APIClient(config: ServerConfig(url: url, token: "t"))
+        TaskRouteCapabilities.apply(taskRouteFeatures, to: &c)
         c.transport = { [self] req in try await self.answer(req) }
         return c
     }

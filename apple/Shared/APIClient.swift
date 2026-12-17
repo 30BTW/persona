@@ -249,6 +249,13 @@ nonisolated struct APIClient: Sendable {
     var extensionsAPI = false
     /// Explicitly advertised by this hub's hello; absent/unknown stays compatible with pre-rename hubs.
     var personaNaming = false
+    /// The hub's authenticated hello lists `tasks_write_routes_v1`: Core Task write routes are available. Writes choose
+    /// their path from this before sending and are never replayed after a failure.
+    var taskWriteRoutes = false
+    /// The hub's hello lists `module.personal-todos`: the personal-todos module routes are served.
+    var personalTodosModule = false
+    /// The hub's hello lists `module.task-workspace`: the task-workspace module routes are served.
+    var taskWorkspaceModule = false
     /// The hub's hello has `sessions_lookup`: one session's complete row can be asked for by machine and id.
     var sessionLookup = false
     /// The hub tracks archived Agents and supports opting them into exact reads and ranked search.

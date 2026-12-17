@@ -169,6 +169,7 @@ final class HubLink: Identifiable {
         c.requestRoute = { [weak live] in try await live?.waitForRoute() }
         c.extensionsAPI = hello.features.isEmpty ? Self.remembersExtensions(group) : features.contains("extensions")
         c.personaNaming = live.personaContracts
+        TaskRouteCapabilities.apply(features, to: &c)
         c.sessionLookup = features.contains("sessions_lookup")
         c.agentSessionArchives = features.contains("agent_session_archives")
         c.sessionsSearch = features.contains("sessions_search")
@@ -246,6 +247,7 @@ final class HubLink: Identifiable {
         let ext = f.contains("extensions")
         if !f.isEmpty, ext != Self.remembersExtensions(group) { UserDefaults.standard.set(ext, forKey: "hubExtensionsAPI." + group) }
         if !f.isEmpty { SideFold.remember(f.contains(SideFold.feature), group: group) }
+        if !f.isEmpty { TaskRouteCapabilities.remember(hello: f, group: group) }
         if !f.isEmpty { TodosV1.shared.heard(TodoFeatures(f), from: group) }
     }
 }

@@ -41,7 +41,9 @@ struct AgentEngineSwitchTests {
     }
 
     private func fakeClient(handler: @escaping @Sendable (LocalRequest) async throws -> Data) -> APIClient {
-        APIClient(config: ServerConfig(url: URL(string: "http://127.0.0.1:9")!, token: "test"), transport: handler)
+        var api = APIClient(config: ServerConfig(url: URL(string: "http://127.0.0.1:9")!, token: "test"), transport: handler)
+        api.taskWriteRoutes = true
+        return api
     }
 
     // MARK: - Session wire decoding & summary preservation
@@ -378,7 +380,7 @@ struct AgentEngineSwitchTests {
         #expect(preview?.summary == "Original task")
         #expect(result?.deliveryStatus == .accepted)
         #expect(requests.requests.count == 2)
-        #expect(requests.requests.allSatisfy { $0.path == "/api/v1/todos/todo-example/handoff" })
+        #expect(requests.requests.allSatisfy { $0.path == "/api/v1/tasks/todo-example/handoffs" })
         let previewBody = try #require(requests.requests.first?.body)
         let finalBody = try #require(requests.requests.last?.body)
         #expect(previewBody["preview"] == .bool(true))
