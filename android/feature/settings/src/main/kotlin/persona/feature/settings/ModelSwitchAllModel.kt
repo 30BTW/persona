@@ -298,7 +298,8 @@ internal class ModelSwitchAllModel(
                             }
                         }
                         reload()
-                        current
+                        // Checked again after the reload: the page may have been closed and reopened while it ran.
+                        requestGeneration == generation
                     }
                 ModelSwitchAllOutcome.Conflict -> {
                     if (requestGeneration != generation) return false

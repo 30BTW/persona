@@ -540,4 +540,31 @@ class ModelSwitchAllModelTest {
         assertEquals("launcher.codex", m.state.value.choice.provider)
         assertNull(m.state.value.busy)
     }
+
+    // #34598 review: the page can also be closed and reopened while the catalog reloads after the write.
+    @Test fun aCloseAndReopenDuringTheCatalogReloadKeepsThePageOpen() = runTest {
+        val hub = SwitchAllFakeHub()
+        var holdReload = false
+        val reloadStarted = CompletableDeferred<Unit>()
+        val reloadGate = CompletableDeferred<Unit>()
+        val m = ModelSwitchAllModel(hub, { hub.revision }, {
+            if (holdReload) {
+                reloadStarted.complete(Unit)
+                reloadGate.await()
+            }
+        })
+        m.loadSources()
+        m.pickSource("launcher.claude")
+        m.preview()
+        holdReload = true
+
+        val pending = async { m.apply() }
+        reloadStarted.await()
+        m.close()
+        m.loadSources(force = true)
+        reloadGate.complete(Unit)
+
+        assertFalse(pending.await())
+        assertEquals(ModelOverrideUndoReceipt("receipt-1"), m.state.value.applied?.undoReceipt)
+    }
 }
