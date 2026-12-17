@@ -9,9 +9,34 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// rawArgs builds the typed RawMessage argument map from the same dynamic literals
+// the wire decoder produces.
+func rawArgs(t *testing.T, v any) map[string]json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// outMap decodes a MapTool result for assertions.
+func outMap(t *testing.T, raw json.RawMessage) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 func TestMapToolUpdateStepsAndArtifactRequestFeedback(t *testing.T) {
 	// Native array steps
-	name, out, ok := MapTool("update_steps", map[string]any{
+	name, out, ok := MapTool("update_steps", rawArgs(t, map[string]any{
 		"steps": []any{
 			map[string]any{"title": "Inspect code", "status": "done"},
 			map[string]any{"title": "Implement fix", "status": "in_progress"},
@@ -19,18 +44,17 @@ func TestMapToolUpdateStepsAndArtifactRequestFeedback(t *testing.T) {
 			map[string]any{"title": "Initial probe", "status": "failed"},
 			map[string]any{"title": "Verify checks", "status": "pending"},
 		},
-	})
+	}))
 	if !ok || name != "TodoWrite" {
 		t.Fatalf("MapTool(update_steps) = (%q, %v), want TodoWrite", name, ok)
 	}
-	raw, _ := json.Marshal(out)
 	var decoded struct {
 		Todos []struct {
 			Content string `json:"content"`
 			Status  string `json:"status"`
 		} `json:"todos"`
 	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	if err := json.Unmarshal(out, &decoded); err != nil {
 		t.Fatal(err)
 	}
 	wantStatuses := []string{"completed", "in_progress", "pending", "pending", "pending"}
@@ -45,42 +69,46 @@ func TestMapToolUpdateStepsAndArtifactRequestFeedback(t *testing.T) {
 
 	// JSON-stringified steps + default_api: prefix
 	encodedSteps := `[{"title":"Build","status":"done"},{"title":"Test","status":"in_progress"}]`
-	if name, _, ok := MapTool("default_api:update_steps", map[string]any{"steps": encodedSteps}); !ok || name != "TodoWrite" {
+	if name, _, ok := MapTool("default_api:update_steps", rawArgs(t, map[string]any{"steps": encodedSteps})); !ok || name != "TodoWrite" {
 		t.Fatalf("MapTool(default_api:update_steps) = (%q, %v), want TodoWrite", name, ok)
 	}
 
 	// Malformed update_steps stays unmapped
-	if _, _, ok := MapTool("update_steps", map[string]any{"steps": []any{map[string]any{"title": "Bad", "status": "bogus"}}}); ok {
+	if _, _, ok := MapTool("update_steps", rawArgs(t, map[string]any{"steps": []any{map[string]any{"title": "Bad", "status": "bogus"}}})); ok {
 		t.Fatal("malformed status should not map to TodoWrite")
 	}
 
 	// Artifact write with RequestFeedback: true -> ExitPlanMode
-	name, out, ok = MapTool("write_file", map[string]any{
+	name, out, ok = MapTool("write_file", rawArgs(t, map[string]any{
 		"Path":             "/tmp/implementation_plan.md",
 		"Content":          "# Plan\n\n1. Fix parser",
 		"ArtifactMetadata": map[string]any{"RequestFeedback": true, "Summary": "Plan", "UserFacing": true},
-	})
-	if !ok || name != "ExitPlanMode" || out["plan"] != "# Plan\n\n1. Fix parser" || out["file_path"] != "/tmp/implementation_plan.md" {
-		t.Fatalf("MapTool(write_file RequestFeedback) = (%q, %+v, %v)", name, out, ok)
+	}))
+	if !ok || name != "ExitPlanMode" {
+		t.Fatalf("MapTool(write_file RequestFeedback) = (%q, %v, %v)", name, out, ok)
+	}
+	om := outMap(t, out)
+	if om["plan"] != "# Plan\n\n1. Fix parser" || om["file_path"] != "/tmp/implementation_plan.md" {
+		t.Fatalf("MapTool(write_file RequestFeedback) = (%q, %+v, %v)", name, om, ok)
 	}
 
 	// Compact-export JSON-encoded ArtifactMetadata string
-	name, out, ok = MapTool("default_api:edit_file", map[string]any{
+	name, out, ok = MapTool("default_api:edit_file", rawArgs(t, map[string]any{
 		"TargetFile":       "/tmp/plan.md",
 		"Replacement":      "## Updated Plan",
 		"new_string":       "## Updated Plan",
 		"ArtifactMetadata": `{"RequestFeedback":true}`,
-	})
-	if !ok || name != "ExitPlanMode" || out["plan"] != "## Updated Plan" {
-		t.Fatalf("MapTool(edit_file string ArtifactMetadata) = (%q, %+v, %v)", name, out, ok)
+	}))
+	if !ok || name != "ExitPlanMode" || outMap(t, out)["plan"] != "## Updated Plan" {
+		t.Fatalf("MapTool(edit_file string ArtifactMetadata) = (%q, %v, %v)", name, out, ok)
 	}
 
 	// RequestFeedback: false stays unmapped
-	if _, _, ok := MapTool("write_file", map[string]any{
+	if _, _, ok := MapTool("write_file", rawArgs(t, map[string]any{
 		"Path":             "/tmp/walkthrough.md",
 		"Content":          "# Walkthrough",
 		"ArtifactMetadata": map[string]any{"RequestFeedback": false},
-	}); ok {
+	})); ok {
 		t.Fatal("RequestFeedback: false should not map to ExitPlanMode")
 	}
 }
@@ -172,15 +200,16 @@ func TestMapToolArtifactEditPlanExtraction(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			name, out, ok := MapTool(tc.tool, tc.args)
+			name, out, ok := MapTool(tc.tool, rawArgs(t, tc.args))
 			if !ok || name != "ExitPlanMode" {
 				t.Fatalf("MapTool(%q) = (%q, %v), want ExitPlanMode", tc.tool, name, ok)
 			}
-			if got, _ := out["plan"].(string); got != tc.wantPlan {
-				t.Fatalf("plan = %q, want %q", got, tc.wantPlan)
+			got := outMap(t, out)
+			if got["plan"] != tc.wantPlan {
+				t.Fatalf("plan = %q, want %q", got["plan"], tc.wantPlan)
 			}
-			if got, _ := out["file_path"].(string); got != tc.wantPath {
-				t.Fatalf("file_path = %q, want %q", got, tc.wantPath)
+			if got["file_path"] != tc.wantPath {
+				t.Fatalf("file_path = %q, want %q", got["file_path"], tc.wantPath)
 			}
 		})
 	}
@@ -268,7 +297,7 @@ func TestSnapshotAndLineBounds(t *testing.T) {
 		}
 		steps = append(steps, map[string]any{"title": title, "status": status})
 	}
-	parsed, ok := ParseArgs(map[string]any{"steps": steps})
+	parsed, ok := ParseRaw(mustJSON(t, map[string]any{"steps": steps}))
 	if !ok {
 		t.Fatal("ParseArgs failed")
 	}
@@ -282,6 +311,15 @@ func TestSnapshotAndLineBounds(t *testing.T) {
 	if r := []rune(snap.Current); len(r) != proto.PlanCurrentMaxRunes || r[len(r)-1] != '…' {
 		t.Fatalf("current rune len = %d, last = %q", len(r), r[len(r)-1])
 	}
+}
+
+func mustJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func TestFresherPicksMissingOrNewerPlan(t *testing.T) {

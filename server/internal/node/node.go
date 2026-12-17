@@ -3548,7 +3548,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 						if h, _, aerr := n.agyRead(root, filepath.Join(dir, conv), conv, nil); aerr == nil {
 							var ap agyPageParams
 							_ = json.Unmarshal(params, &ap)
-							return h.pageWith(ap, p.SessionID, &n.toolViews), nil
+							return agyHistoryPageWith(h, ap, p.SessionID, &n.toolViews), nil
 						}
 					}
 				}

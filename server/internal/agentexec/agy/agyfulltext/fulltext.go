@@ -58,15 +58,31 @@ func MarshalArg(v any) (string, bool) {
 	return strings.TrimSuffix(buf.String(), "\n"), true
 }
 
-// DecodeToolArgs decodes a JSON object argument map preserving numbers as json.Number.
-func DecodeToolArgs(raw json.RawMessage) (map[string]any, bool) {
-	var args map[string]any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if dec.Decode(&args) != nil || args == nil {
+// DecodeToolArgs decodes a JSON object argument map, keeping each value as its
+// raw JSON token so nested numbers and key order survive comparison.
+func DecodeToolArgs(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	var args map[string]json.RawMessage
+	if json.Unmarshal(bytes.TrimSpace(raw), &args) != nil || args == nil {
 		return nil, false
 	}
 	return args, true
+}
+
+// canonicalArg re-encodes one JSON value the way encoding/json's default
+// Marshal does (HTML escaping on, numbers preserved), matching the legacy
+// decode-into-any then marshal pipeline.
+func canonicalArg(raw json.RawMessage) (json.RawMessage, bool) {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return nil, false
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
 }
 
 const maxArgMatchDepth = 64
@@ -101,72 +117,105 @@ func decodeSingleJSON(s string) (any, bool) {
 }
 
 // MatchingFullArg says a compact argument value matches its full-export value,
-// including through a truncation marker or a fuller JSON encoding.
-func MatchingFullArg(compactVal, fullVal any) bool {
-	return matchingFullArg(compactVal, fullVal, nil, true, 0)
+// including through a truncation marker or a fuller JSON encoding. Both sides are
+// raw JSON tokens; a compact side that is a JSON string may carry the serialized
+// form of the value.
+func MatchingFullArg(compactVal, fullVal json.RawMessage) bool {
+	return matchingFullArg(compactVal, fullVal, true, 0)
 }
 
-func matchingFullArg(compactVal, fullVal any, rawFull json.RawMessage, allowStringJSON bool, depth int) bool {
+func matchingFullArg(compactRaw, fullRaw json.RawMessage, allowStringJSON bool, depth int) bool {
 	if depth > maxArgMatchDepth {
 		return false
 	}
-	switch cv := compactVal.(type) {
-	case string:
-		if fullStr, ok := fullVal.(string); ok && matchesStringOrTruncation(cv, fullStr) {
-			return true
+	compactRaw = bytes.TrimSpace(compactRaw)
+	fullRaw = bytes.TrimSpace(fullRaw)
+	if len(compactRaw) == 0 {
+		return false
+	}
+	switch compactRaw[0] {
+	case '"':
+		var cv string
+		if json.Unmarshal(compactRaw, &cv) != nil {
+			return false
+		}
+		if len(fullRaw) > 0 && fullRaw[0] == '"' {
+			var fullStr string
+			if json.Unmarshal(fullRaw, &fullStr) == nil && matchesStringOrTruncation(cv, fullStr) {
+				return true
+			}
 		}
 		if !allowStringJSON {
 			return false
 		}
-		if rawCompact, ok := compactRawJSON(rawFull); ok && matchesStringOrTruncation(cv, rawCompact) {
+		if compactJSON, ok := compactRawJSON(fullRaw); ok && matchesStringOrTruncation(cv, compactJSON) {
 			return true
 		}
-		if rawTrimmed := strings.TrimSpace(string(rawFull)); rawTrimmed != "" && matchesStringOrTruncation(cv, rawTrimmed) {
+		if rawTrimmed := strings.TrimSpace(string(fullRaw)); rawTrimmed != "" && matchesStringOrTruncation(cv, rawTrimmed) {
 			return true
 		}
-		fullJSON, hasFullJSON := MarshalArg(fullVal)
-		if hasFullJSON && matchesStringOrTruncation(cv, fullJSON) {
-			return true
+		if fullJSON, ok := canonicalArg(fullRaw); ok {
+			if matchesStringOrTruncation(cv, string(fullJSON)) {
+				return true
+			}
 		}
 		if decoded, ok := decodeSingleJSON(cv); ok {
-			if hasFullJSON {
-				if decodedJSON, ok := MarshalArg(decoded); ok && decodedJSON == fullJSON {
+			if decodedJSON, err := json.Marshal(decoded); err == nil {
+				if fullJSON, ok := canonicalArg(fullRaw); ok && bytes.Equal(decodedJSON, fullJSON) {
 					return true
 				}
 			}
-			switch decoded.(type) {
-			case map[string]any, []any:
-				return matchingFullArg(decoded, fullVal, rawFull, false, depth+1)
+			if inner, ok := compactRawJSON(json.RawMessage(mustMarshalAny(decoded))); ok && (inner[0] == '{' || inner[0] == '[') {
+				if matchingFullArg(json.RawMessage(inner), fullRaw, false, depth+1) {
+					return true
+				}
 			}
 		}
 		return false
-	case []any:
-		fSlice, ok := fullVal.([]any)
-		if !ok || len(cv) != len(fSlice) {
+	case '[':
+		var cSlice []json.RawMessage
+		if json.Unmarshal(compactRaw, &cSlice) != nil {
 			return false
 		}
-		for i := range cv {
-			if !matchingFullArg(cv[i], fSlice[i], nil, false, depth+1) {
+		var fSlice []json.RawMessage
+		if json.Unmarshal(fullRaw, &fSlice) != nil || len(cSlice) != len(fSlice) {
+			return false
+		}
+		for i := range cSlice {
+			if !matchingFullArg(cSlice[i], fSlice[i], false, depth+1) {
 				return false
 			}
 		}
 		return true
-	case map[string]any:
-		fMap, ok := fullVal.(map[string]any)
-		if !ok || len(cv) != len(fMap) {
+	case '{':
+		var cMap map[string]json.RawMessage
+		if json.Unmarshal(compactRaw, &cMap) != nil {
 			return false
 		}
-		for k, val := range cv {
+		var fMap map[string]json.RawMessage
+		if json.Unmarshal(fullRaw, &fMap) != nil || len(cMap) != len(fMap) {
+			return false
+		}
+		for k, cv := range cMap {
 			fv, ok := fMap[k]
-			if !ok || !matchingFullArg(val, fv, nil, false, depth+1) {
+			if !ok || !matchingFullArg(cv, fv, false, depth+1) {
 				return false
 			}
 		}
 		return true
 	}
-	compactJSON, ok1 := MarshalArg(compactVal)
-	fullJSON, ok2 := MarshalArg(fullVal)
-	return ok1 && ok2 && compactJSON == fullJSON
+	compactJSON, ok1 := canonicalArg(compactRaw)
+	fullJSON, ok2 := canonicalArg(fullRaw)
+	return ok1 && ok2 && bytes.Equal(compactJSON, fullJSON)
+}
+
+// mustMarshalAny re-encodes a decoded generic value for a structural retry.
+func mustMarshalAny(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // ReadAt reads [start, end) of f in one bounded allocation.
@@ -212,11 +261,9 @@ func MatchingFullToolCalls(compact, full []ToolCall) bool {
 		if len(cArgs) != len(fArgs) {
 			return false
 		}
-		var fRaw map[string]json.RawMessage
-		_ = json.Unmarshal(f.args, &fRaw)
 		for k, cv := range cArgs {
 			fv, ok := fArgs[k]
-			if !ok || !matchingFullArg(cv, fv, fRaw[k], true, 0) {
+			if !ok || !matchingFullArg(cv, fv, true, 0) {
 				return false
 			}
 		}

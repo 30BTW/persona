@@ -463,9 +463,7 @@ internal/netproxy legacy
 internal/netshape legacy
 internal/node legacy
 internal/node/actionbatchgate legacy
-internal/node/agyfulltext legacy
 internal/node/agygeminidir legacy
-internal/node/agyinput legacy
 internal/node/agyplan legacy
 internal/node/agysubagent legacy
 internal/node/bgmatch legacy

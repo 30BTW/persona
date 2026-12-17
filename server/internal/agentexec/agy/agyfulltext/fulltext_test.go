@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	agytext "github.com/nwverse/persona/server/internal/agentexec/agy/agyfulltext"
 	"github.com/nwverse/persona/server/internal/compat"
-	agytext "github.com/nwverse/persona/server/internal/node/agyfulltext"
 )
 
 func TestMatchingFullToolCallsStructuredAndNestedArgs(t *testing.T) {
@@ -99,16 +99,23 @@ func TestMatchingFullToolCallsStructuredAndNestedArgs(t *testing.T) {
 	})
 
 	t.Run("direct MatchingFullArg handles non-alphabetical JSON string and nested maps/slices", func(t *testing.T) {
-		if !agytext.MatchingFullArg(
-			`{"Summary":"Plan","RequestFeedback":true}`,
-			map[string]any{"Summary": "Plan", "RequestFeedback": true},
-		) {
+		// A compact side that is a JSON string carrying serialized object text.
+		compactString, err := json.Marshal(`{"Summary":"Plan","RequestFeedback":true}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !agytext.MatchingFullArg(compactString, json.RawMessage(`{"Summary": "Plan", "RequestFeedback": true}`)) {
 			t.Fatal("MatchingFullArg failed on non-alphabetical JSON string")
 		}
-		if !agytext.MatchingFullArg(
-			[]any{map[string]any{"body": "head\n<truncated 5 bytes>"}},
-			[]any{map[string]any{"body": "head12345"}},
-		) {
+		compactNested, err := json.Marshal([]any{map[string]any{"body": "head\n<truncated 5 bytes>"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fullNested, err := json.Marshal([]any{map[string]any{"body": "head12345"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !agytext.MatchingFullArg(compactNested, fullNested) {
 			t.Fatal("MatchingFullArg failed on nested slice/map with truncated string")
 		}
 	})
