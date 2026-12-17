@@ -169,9 +169,14 @@ func (d *Dispatcher) prepare(parent context.Context, req outboundhookwire.Prepar
 }
 
 // prepareOutcome carries one provider call's result across the worker boundary.
+//
+// fault is the sanitized, fixed classification computed inside the worker. It
+// is a plain string so the caller goroutine never invokes provider-controlled
+// error methods (errors.Is/Unwrap) that could block or panic outside the
+// worker's timeout and recovery. An empty fault means the call succeeded.
 type prepareOutcome struct {
 	res      outboundhookwire.PrepareResult
-	err      error
+	fault    string
 	panicked bool
 }
 
@@ -194,7 +199,15 @@ func (d *Dispatcher) callPrepare(parent context.Context, entry registeredProvide
 		if err == nil && res.ProviderID == "" {
 			res.ProviderID = entry.id
 		}
-		outcomeCh <- prepareOutcome{res: res, err: err}
+		// Classify inside the worker: faultClass calls errors.Is, which can
+		// invoke provider-controlled Is/Unwrap. Computing it here keeps a
+		// blocking or panicking classifier inside the timeout/recovery
+		// boundary rather than on the caller goroutine.
+		fault := ""
+		if err != nil {
+			fault = faultClass(err)
+		}
+		outcomeCh <- prepareOutcome{res: res, fault: fault}
 	}()
 
 	timer := time.NewTimer(timeout)
@@ -205,8 +218,10 @@ func (d *Dispatcher) callPrepare(parent context.Context, entry registeredProvide
 		if out.panicked {
 			return outboundhookwire.PrepareResult{}, false
 		}
-		if out.err != nil {
-			d.logf("outboundhook: provider %q prepare failed: %s", string(entry.id), faultClass(out.err))
+		if out.fault != "" {
+			// out.fault is already a pure, sanitized string; the caller never
+			// touches the provider error object or its Is/Unwrap methods.
+			d.logf("outboundhook: provider %q prepare failed: %s", string(entry.id), out.fault)
 			return outboundhookwire.PrepareResult{}, false
 		}
 		return out.res, true

@@ -51,6 +51,8 @@ module second-opinion
 module web-publishing
 module openai-speech
 module deepseek-speech
+module outbound-style
+module proposal-brief
 # Module roots, standard extensions and portable driver clients.
 go server/extensions/briefing briefing
 go server/extensions/cache-monitor cache-monitor
@@ -63,6 +65,8 @@ go server/extensions/lark/... lark
 go server/extensions/mail/... mail
 go server/extensions/office/... office
 go server/extensions/openai-speech openai-speech
+go server/extensions/outbound-style outbound-style
+go server/extensions/proposal-brief proposal-brief
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
 go server/extensions/web-publishing web-publishing

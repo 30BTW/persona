@@ -326,6 +326,10 @@ func (s *Component) attemptModel(ctx context.Context, client *ai.Client, c Check
 	defer cancel()
 	req.CacheSystem = p.CacheSystem
 	req.System, req.Messages, req.MessageParts, req.MaxTokens = c.system, c.Turns, c.messageParts, p.MaxTokens
+	// Forward the optional sampling temperature as-is. The ai layer owns the
+	// per-protocol range and thinking-compatibility filtering, so an out-of-range
+	// or incompatible value is omitted there rather than rejected or forced.
+	req.Temperature = p.Temperature
 	add := func(u ai.Usage) {
 		usage.InputTokens += u.InputTokens
 		usage.OutputTokens += u.OutputTokens
