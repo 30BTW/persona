@@ -22,8 +22,8 @@ entries must be hidden. Existing defaults cannot gain exposure, and protected en
 It preserves legacy exposure limits, Settings category registration and navigation ownership.
 The Web and native host guards compare new mounts and actions at the controlled boundaries.
 Unlike the other ratchets, a conflict in a UI input is a check error. Use --ui-only for Core UI Governance.
---pr-static checks the other ratchets, reporting copy and review-round guesses as warnings. Raising a baseline
-still fails, including a baseline for an advisory check.
+All modes compare native system declarations. --pr-static skips the other UI checks and reports copy and
+review-round guesses as warnings. Raising a baseline still fails, including a baseline for an advisory check.
 
 Every other count baseline the change edits is held to never rising (#22564): any file with "baseline" in its name
 (.json or .txt), the internal_temp inventory, prompt sizes and Android lint's baseline. No entry may rise and no new
@@ -71,7 +71,8 @@ import everyday_copy_ratchet  # noqa: E402
 import docs_english_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
 import ui_placement_ratchet as placement
-from ui_governance import discovery, integrity, native_host_guard, pages, policy, registry, slots, web_host_guard
+from ui_governance import (discovery, integrity, native_host_guard, pages, policy, registry, slots,
+                           system_surfaces, web_host_guard)
 
 GIT_TIMEOUT = 120  # seconds for one git command; a large change lists and reads its files in a few
 LS_TREE_CHUNK = 500  # paths per git ls-tree call, well under any command-line limit
@@ -454,13 +455,32 @@ def ui_pages(change, inputs, catalogs, failures):
     return prior & current
 
 
+def system_surface_failures(change):
+    paths = {p for p in change.touched if discovery.system_manifest(p)}
+    if not paths:
+        return []
+    # Either end of an XcodeGen include or HarmonyOS profile binding may
+    # change alone. Complete those graphs from the base, even in sparse CI.
+    roots = {p.split("/")[0] for p in paths if p.startswith(("apple/", "harmony/"))}
+    if roots:
+        names = change.repo.run(["ls-tree", "-r", "-z", "--name-only", change.base, "--", *sorted(roots)])
+        paths.update(p for p in names.decode("utf-8", "surrogateescape").split("\0") if discovery.system_manifest(p))
+    before = change.repo.blobs(change.base, sorted(paths))
+    after = ui_merged(change, paths)
+    try:
+        return system_surfaces.failures(before, after)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise CheckError(f"Core UI Governance: cannot verify native system declarations ({error})") from error
+
+
 def ui_governance_failures(change):
     web = {path for path in change.touched if path.startswith("web/src/")}
-    clients = {path for path in change.touched if discovery.production(path)}
+    clients = {path for path in change.touched if discovery.production(path) and not discovery.system_manifest(path)}
     paths = web | clients
     changed = ui_merged(change, paths) if paths else {}
     before = change.repo.blobs(change.base, paths) if paths else {}
-    failures = ui_registry_failures(change, before, {p: changed[p] for p in web})
+    failures = system_surface_failures(change)
+    failures.extend(ui_registry_failures(change, before, {p: changed[p] for p in web}))
     if not clients and not {slots.PATH, pages.PATH}.intersection(change.touched):
         placement_errors, notes = ui_placement_failures(change)
         return failures + placement_errors, notes
@@ -1083,6 +1103,7 @@ def check(root, base, head, *, pr_static=False):
     failures, notes, checked = [], [], set()
     for gate in (global_failures, ui_governance_failures, baseline_raises, round_files):
         if pr_static and gate is ui_governance_failures:
+            failures.extend(system_surface_failures(change))
             continue
         found, skipped = gate(change)
         (notes if pr_static and gate is round_files else failures).extend(found)
@@ -1102,7 +1123,7 @@ def main(argv=None):
     parser.add_argument("--root", default=".", help="repository with both commits (default: the working directory)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--ui-only", action="store_true", help="run only incremental Core UI Governance")
-    mode.add_argument("--pr-static", action="store_true", help="non-UI PR checks with advisory heuristics")
+    mode.add_argument("--pr-static", action="store_true", help="static PR checks including native system declarations")
     args = parser.parse_args(argv)
     try:
         if args.ui_only:

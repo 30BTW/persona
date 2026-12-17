@@ -25,10 +25,23 @@ def loom_screen(path):
             and not TEST.search(path))
 
 
+def system_manifest(path):
+    if TEST.search(path):
+        return False
+    if path.startswith("apple/"):
+        return path.endswith((".yml", ".yaml", "/Info.plist", "-Info.plist", ".entitlements"))
+    if path.startswith("android/"):
+        return path.endswith("/src/main/AndroidManifest.xml")
+    if path.startswith("harmony/"):
+        return (path.endswith("/module.json5") or
+                "/resources/base/profile/" in path and path.endswith((".json", ".json5")))
+    return False
+
+
 def production(path):
     return (path.startswith(ROOTS) and not TEST.search(path) and
             (path.endswith(SCRIPTS + (".swift", ".kt", ".ets", ".html", ".xml")) or
-             loom_screen(path) or path == "browser-extension/manifest.json"))
+             loom_screen(path) or path == "browser-extension/manifest.json" or system_manifest(path)))
 
 
 class Ownership:

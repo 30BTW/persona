@@ -108,6 +108,18 @@ for older sidebar, Overview and manifest defaults can only decrease.
    mounts, links, functional badges, menu and filter collections, conditional appends and wider visibility.
    TypeScript syntax trees and native tokens describe local structure. Reviewers follow indirect dispatch
    and runtime conditions that static analysis cannot prove.
+3. **Native system registrations.** All three modes of the change checker run the
+   [system surface guard](../../scripts/ci/ui_governance/system_surfaces.py). It compares public identities
+   in the base and proposed merge. Removing an entry retires its allowance. Changing a label, version,
+   signing setting or permission description keeps the same identity.
+
+   - Apple contributors should check the default XcodeGen includes, embedded products, entitlements and
+     plist properties together. Keep opt-in products behind their build option. Review the extracted
+     App Shortcuts and WidgetKit registrations separately.
+   - Android contributors can declare a component with `android:enabled="false"` and enable or revoke
+     it at runtime. Adding a launcher, widget, tile or shortcut to an existing component also counts.
+   - HarmonyOS contributors should check the exported abilities, skills and linked profiles. A shortcut
+     with `visible: false` stays out of the initial set. A profile edit alone can publish it.
 
 The `conversation-row` surface also covers marks without a click handler. Register each row renderer
 as a binding. A Web container with a listbox contributes only its options. A Web mark can use the
