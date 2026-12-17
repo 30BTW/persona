@@ -203,7 +203,11 @@ func (c *Component) RetrySourceAgent(ctx context.Context, machine, launcher stri
 		return StartAgent{}
 	}
 	list, known := c.LaunchersHere(WithUnhidden(WithLauncherStartRead(ctx), launcher), machine)
-	return c.resolvedStartAgent(ctx, machine, list, known, assistantwire.ResolvedLaunchWire{LegacyLauncher: launcher})
+	source := c.resolvedStartAgent(ctx, machine, list, known, assistantwire.ResolvedLaunchWire{LegacyLauncher: launcher})
+	// An unavailable inventory still leaves the canonical built-in names
+	// identifiable. Keep overrides and discovered runtimes ahead of that hint.
+	source.Agent = cmp.Or(source.Agent, source.Snapshot)
+	return source
 }
 
 // LastSeenAgent is what launcher name runs on machine by the last launcher list the hub saw there (the persisted

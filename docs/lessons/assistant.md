@@ -13,6 +13,10 @@
   launcher once before retrying so an intervening probe cannot change the permission decision. A fixed task
   has a dedicated dispatch health check. Refusing its plan earlier can exhaust the task before its next retry.
 
+- A retry can outlive the machine's launcher inventory (#34009). Take the original runtime from the live
+  declaration, overrides or last-seen data first. Only known built-in names remain identifiable without them.
+  An unknown alias cannot establish a same-runtime retry.
+
 - Supervisor privacy must cover every projection of the same work (#31969). Redacting only
   `space_supervisors` leaves private tasks, sessions or nested Agents visible through legacy direction,
   conversation and secretary groups. Filter those groups before deriving the legacy response and recompute
