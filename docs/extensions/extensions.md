@@ -1,5 +1,11 @@
 # Extensions
 
+> **Looking for the right extension point?** Start with the compact
+> [extension capability map](capability-map.md): all 48 contribution points, permissions,
+> storage, local `personad` mount commands and marketplace publishing on one page. New
+> vertical features default to the official marketplace; see
+> [Extension admission](#extension-admission).
+
 Persona's extension foundation (#1101): the open-source repository holds only general capabilities and **extension points**. Anything that only makes sense for one company or one service is built as an extension: install it and you have it; without it, everything still runs.
 The skeleton follows VS Code (manifest + `contributes` + on-demand activation + separate process), permissions follow Chrome (declared explicitly, shown at install time), and from WordPress we borrow only event notifications, not filters.
 Design trade-offs, the step plan and what is not done yet are in `docs/plans/plan-extensions.md`. Code: manifest, schema subset, permissions and registry in `server/internal/extension`, process host in `extension/host`,
@@ -24,12 +30,15 @@ Three forms: **declarative only** (just a manifest, no code runs), **process ext
 
 Contributors and Core reviewers use these questions to decide where a feature belongs and what evidence it needs.
 
-The implementation surface follows this ladder; take the first rung that fits and do not skip to Core:
+The implementation surface follows this ladder; take the first rung that fits and do not skip to Core. The rungs are
+bullets on purpose so the numbered questions that follow stay their own list and restart at 1:
 
-1. **Official marketplace extension (`nwverse/persona-extensions`) — default first choice.** Every new vertical business feature ships here as an external package using the existing extension points and granted scopes. The main repository is not the default home for new plugins.
-2. **Thin Core seam + marketplace extension.** When no extension point covers the need, Core adds the smallest domain-neutral hook (an explicitly marked *experimental thin seam* is allowed for a single domain; see question 3 below), and the business rules, data and vendor specifics stay in the marketplace extension.
-3. **Bundled extension (`server/extensions/<id>`) — exception only.** Permitted solely for a hard requirement an external package cannot meet, such as offline first use, startup before installation is possible, or migration of an existing installation. Bundling needs Core approval and an entry on the `builtin_standard` allowlist. It is not the default place for a new plugin.
-4. **Persona Core change — last resort.** Only when rungs 1–3 cannot work. The PR carries `core-change` and answers the three falsifiable questions in the PR template (`## Why this must change the core`).
+- **Rung 1 — Official marketplace extension (`nwverse/persona-extensions`), default first choice.** Every new vertical business feature ships here as an external package using the existing extension points and granted scopes. The main repository is not the default home for new plugins.
+- **Rung 2 — Thin Core seam + marketplace extension.** When no extension point covers the need, Core adds the smallest domain-neutral hook (a single-domain hook is allowed only under the controlled *experimental thin seam* rules in the "Is a public capability missing?" question below), and the business rules, data and vendor specifics stay in the marketplace extension.
+- **Rung 3 — Bundled extension (`server/extensions/<id>`), exception only.** Permitted solely for a hard requirement an external package cannot meet, such as offline first use, startup before installation is possible, or migration of an existing installation. Bundling needs Core approval and an entry on the `builtin_standard` allowlist. It is not the default place for a new plugin.
+- **Rung 4 — Persona Core change, last resort.** Only when rungs 1–3 cannot work. The PR carries `core-change` and answers the three falsifiable questions in the PR template (`## Why this must change the core`).
+
+The questions below are the detailed version of the same decision; answer them in order.
 
 1. **Can an external package deliver the feature?** Develop new vertical features in the
    [official external extension repository](#official-marketplace) (`nwverse/persona-extensions`) by default.
@@ -43,16 +52,25 @@ The implementation surface follows this ladder; take the first rung that fits an
    The `internal_temp` inventory can only shrink. Both lists govern review and have no role in runtime routing.
 3. **Is a public capability missing?** Before adding a *stable* SDK method, hub RPC, permission or contribution capability,
    cite a production call site or manifest from each of two independent business domains. Expose only their
-   shared, domain-neutral operation. With one consumer, keep the logic local to its extension.
+   shared, domain-neutral operation. The contract guard
+   [`TestPublicContractTwoDomains`](../../server/internal/archguard/public_contract_two_domain_test.go) enumerates every
+   such public contract and requires the two consumers in
+   [`two_domain.txt`](../../server/internal/archguard/testdata/two_domain.txt); it has no experimental waiver, and the
+   same rule is stated for SDK authors in [`sdk/go/AGENTS.md`](../../sdk/go/AGENTS.md). With one consumer, keep the logic
+   local to its extension and first reuse an existing generic extension point or granted scope from the table above.
 
-   **Experimental thin seam (single domain).** The two-domain rule gates promotion into the stable public SDK; it is not a
-   reason to move a whole vertical feature into Core. When one domain needs a hook and no second independent domain exists
-   yet, Core may add the minimal generic seam as an explicitly experimental, unstable capability: mark the SDK surface and
-   its documentation as experimental, keep the hook domain-neutral (no channel-, vendor- or vertical-specific vocabulary,
-   parameters or storage), name the owning extension and the promotion-or-removal plan, and keep all business logic in the
-   marketplace extension. Promotion to the stable public SDK still requires the second independent domain; an experimental
-   seam that never earns one is removed rather than allowed to grow into Core. The PR that adds such a seam answers the
-   three Core questions and is reviewed as a Core change.
+   **Experimental thin seam (single domain) is a review status, not a gate exemption.** Marking a hook experimental or
+   unstable does not let it add a new stable public contract ID on one domain: an exported SDK method, hub RPC, permission
+   scope or contribution key is scanned by `TestPublicContractTwoDomains` and fails without production evidence from two
+   independent domains. The supported single-domain paths are, in order: (a) reuse an existing generic extension point,
+   RPC or granted scope; (b) keep the behavior entirely in the marketplace extension with no new Core contract; or (c) with
+   explicit Core maintainer approval, add the smallest controlled, domain-neutral hook that does not introduce a new
+   guarded stable contract (for example one carried by an existing generic surface), with no channel-, vendor- or
+   vertical-specific vocabulary, parameters or storage, naming the owning extension and a promotion-or-removal plan, and
+   keeping all business logic and data in the extension. If the hook must expose a new SDK/RPC/permission/contribution
+   surface, the two-domain evidence is mandatory before it merges; until a second independent domain exists, it stays
+   behind an existing contract or inside the extension. A seam that never earns a second domain is removed rather than
+   allowed to grow into Core. Any such Core addition answers the three Core questions and is reviewed as a Core change.
 4. **Will an existing provider or interface change?** During [handoff and rollback](#moving-a-built-in-provider-to-the-official-marketplace),
    use the verified installation and host policy in `extension.Registry` to select one active provider.
    Keep one writer per dataset. A manifest cannot transfer another installation's data or credentials.

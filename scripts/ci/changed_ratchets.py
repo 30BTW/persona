@@ -26,7 +26,7 @@ All modes compare native system declarations. --pr-static skips the other UI che
 review-round guesses as warnings. Raising a baseline still fails, including a baseline for an advisory check.
 
 Every other count baseline the change edits is held to never rising (#22564): any file with "baseline" in its name
-(.json or .txt), the internal_temp inventory, prompt sizes and Android lint's baseline. No entry may rise and no new
+(.json or .txt), the internal_temp inventory and its per-module size caps, prompt sizes and Android lint's baseline. No entry may rise and no new
 entry, line or list item may appear; a renamed source file keeps its entry, and new entries keyed by a
 path may take only what other paths' entries of the same metric gave up in the same change (a split or a move). A
 metric the file never had (a new count kept per path, {"<path>": {"<new metric>": n}}) is a new ratchet and starts free. The
@@ -743,6 +743,7 @@ LINT_BASELINE = re.compile(r"(^|/)lint-baseline\.xml$")
 BASELINE_NAME = re.compile(r"(^|/)[^/]*baseline[^/]*\.(json|txt)$", re.IGNORECASE)
 DOMAIN_LAYERS = "server/internal/archguard/testdata/domain_layers/baseline.txt"
 INTERNAL_TEMP = "server/internal/archguard/testdata/internal_temp.txt"
+INTERNAL_TEMP_SIZE = "server/internal/archguard/testdata/internal_temp_size.txt"
 LIST_ITEM = "[]"  # the key under which a leaf stands for an item of a list (or a line of a text baseline)
 
 
@@ -750,7 +751,8 @@ def is_baseline(path):
     """Whether a path is a count baseline the generic never-raise check reads."""
     if path in OWN_CHECK or NOT_COUNTS.search(path):
         return False
-    return path in (PROMPT_SIZES, INTERNAL_TEMP) or bool(LINT_BASELINE.search(path) or BASELINE_NAME.search(path))
+    return path in (PROMPT_SIZES, INTERNAL_TEMP, INTERNAL_TEMP_SIZE) or bool(
+        LINT_BASELINE.search(path) or BASELINE_NAME.search(path))
 
 
 def domain_counts(text):
@@ -772,9 +774,35 @@ def domain_counts(text):
     return counts
 
 
+def internal_temp_size_counts(text):
+    """The internal_temp size caps as {"<id>": {"files": n, "lines": n}}, matching archguard's
+    parseInternalTempSize: each row is "<id> <dir> <production_go_files> <production_go_lines>". The dir is identity
+    checked by the Go guard against internal_temp.txt; the merge check compares only the two numeric caps, which may
+    only fall, so a module that shrinks merges while a raised cap or a newly added module row is refused."""
+    counts = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if not fields or fields[0].startswith("#"):
+            continue
+        if len(fields) != 4:
+            raise ValueError(
+                'internal_temp_size row must be "<id> <dir> <files> <lines>": ' + line)
+        try:
+            files, lines = int(fields[2]), int(fields[3])
+        except ValueError as error:
+            raise ValueError("internal_temp_size counts must be non-negative integers: " + line) from error
+        if files < 0 or lines < 0:
+            raise ValueError("internal_temp_size counts must be non-negative integers: " + line)
+        if fields[0] in counts:
+            raise ValueError("internal_temp_size lists %s twice" % fields[0])
+        counts[fields[0]] = {"files": files, "lines": lines}
+    return counts
+
+
 def baseline_counts(path, data):
     """A baseline file as nested counts: JSON as it is; Android lint's baseline as its number of issues; the domain
-    rules' counts; any other text file as the list of its lines, comments and blank lines left out."""
+    rules' counts; the internal_temp size caps as per-module numeric counts; any other text file as the list of its
+    lines, comments and blank lines left out."""
     text = data.decode("utf-8")
     if path.endswith(".json"):
         return json.loads(text)
@@ -782,6 +810,8 @@ def baseline_counts(path, data):
         return {"issues": len(re.findall(r"<issue\b", text))}
     if path == DOMAIN_LAYERS:
         return domain_counts(text)
+    if path == INTERNAL_TEMP_SIZE:
+        return internal_temp_size_counts(text)
     return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
 
 
