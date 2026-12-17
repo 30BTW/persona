@@ -1,4 +1,4 @@
-package tokenuse_test
+package usageparse
 
 import (
 	"encoding/json"
@@ -101,7 +101,7 @@ func TestFastJSONEdgeCasesClaude(t *testing.T) {
 		{line: `{"type":"assistant","timestamp":"2026-11-17T08:00:00Z","message":null}`, ok: false},
 	}
 	for i, c := range cases {
-		ts, id, model, tok, fast, ok := tokenuse.ClaudeReply([]byte(c.line))
+		ts, id, model, tok, fast, ok := claudeReply([]byte(c.line))
 		if ok != c.ok || id != c.id || model != c.model || !sameTok(tok, c.tok) || fast != c.fast || !ts.Equal(c.ts) {
 			t.Errorf("case %d: got (%v,%q,%q,%+v,%v,%v), want (%v,%q,%q,%+v,%v,%v)",
 				i, ts, id, model, tok, fast, ok, c.ts, c.id, c.model, c.tok, c.fast, c.ok)
@@ -111,7 +111,7 @@ func TestFastJSONEdgeCasesClaude(t *testing.T) {
 
 func TestFastJSONEdgeCasesCodexAgyPi(t *testing.T) {
 	// Codex: skipped complex objects, escaped model fallback, null payload, truncated JSON.
-	cp := tokenuse.CodexParser(tokenuse.Codex)
+	cp := CodexParser(tokenuse.Codex)
 	if _, ok := cp.Line([]byte(`{"timestamp":"2026-11-17T08:00:00Z","type":"turn_context","payload":{"model":"gpt\/escaped","extra":[1,-2.5e+1,true,false,null]}}`)); ok {
 		t.Fatal("turn_context must return false")
 	}
@@ -123,7 +123,7 @@ func TestFastJSONEdgeCasesCodexAgyPi(t *testing.T) {
 	}
 
 	// AGY: null step_index, offset timestamp, escaped model fallback, truncated JSON.
-	ap := tokenuse.NewAgyParser()
+	ap := NewAgyParser()
 	if r, ok := ap.Line([]byte(`{"step_index":null,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-28T16:54:18+08:00","model":"gemini\/escaped","thinking":"quote \"here\"","input_tokens":10,"output_tokens":5}`)); !ok || r.Model != "gemini/escaped" || r.Key != "agy:PLANNER_RESPONSE:-:2026-11-28T16:54:18+08:00:10:0:0:5" {
 		t.Fatalf("agy = (%+v, %v)", r, ok)
 	}
@@ -132,7 +132,7 @@ func TestFastJSONEdgeCasesCodexAgyPi(t *testing.T) {
 	}
 
 	// Pi: integer timestamp, string timestamp, orchestration, null orchestration, escaped model, truncated JSON.
-	pp := tokenuse.PiParser(tokenuse.Omp)
+	pp := PiParser(tokenuse.Omp)
 	if r, ok := pp.Line([]byte(`{"type":"model_usage","id":"u1","timestamp":1763366404000,"model":"m\/escaped","usage":{"input":7,"output":2,"reasoningTokens":1,"orchestration":{"input":5,"cacheRead":3,"output":1}}}`)); !ok || r.Model != "m/escaped" || !sameTok(r.Tokens, wantTok{in: 12, cr: 3, out: 3, reas: 1}) {
 		t.Fatalf("pi = (%+v, %v)", r, ok)
 	}
@@ -148,7 +148,7 @@ func BenchmarkClaudeReplyLargeLine(b *testing.B) {
 	b.Run("FastScanner", func(b *testing.B) {
 		b.ReportAllocs()
 		for range b.N {
-			_, _, _, _, _, ok := tokenuse.ClaudeReply(line)
+			_, _, _, _, _, ok := claudeReply(line)
 			if !ok {
 				b.Fatal("expected ok")
 			}
@@ -179,7 +179,7 @@ func BenchmarkAgyLineLargeStep(b *testing.B) {
 	line := []byte(fmt.Sprintf(`{"step_index":42,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-28T08:54:18.250Z","model":"gemini-4-neon-medium","thinking":%q,"content":%q,"tool_calls":[{"name":"read_file","args":{"Path":"a.go","StartLine":1,"EndLine":200}}],"input_tokens":23514,"cache_read_tokens":41000,"output_tokens":795}`, payload, payload))
 
 	b.Run("FastScanner", func(b *testing.B) {
-		p := tokenuse.NewAgyParser()
+		p := NewAgyParser()
 		b.ReportAllocs()
 		for range b.N {
 			if _, ok := p.Line(line); !ok {
@@ -211,7 +211,7 @@ func BenchmarkCodexTokenCount(b *testing.B) {
 	b.Run("FastScanner", func(b *testing.B) {
 		b.ReportAllocs()
 		for range b.N {
-			p := tokenuse.CodexParser(tokenuse.Codex)
+			p := CodexParser(tokenuse.Codex)
 			if _, ok := p.Line(line); !ok {
 				b.Fatal("expected ok")
 			}

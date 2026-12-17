@@ -1,4 +1,4 @@
-package tokenuse
+package usageparse
 
 import (
 	"bytes"
@@ -6,23 +6,25 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/tokenuse"
 )
 
 // Antigravity (agy) keeps each conversation as JSONL steps under
 // <config dir>/brain/<id>/.system_generated/logs/transcript.jsonl (or transcript_full.jsonl).
 // Terminal PLANNER_RESPONSE steps carry the model and per-request token counts (input_tokens is
-// exclusive of cache_read_tokens, matching Tokens); terminal CHECKPOINT steps carry compaction
+// exclusive of cache_read_tokens, matching tokenuse.Tokens); terminal CHECKPOINT steps carry compaction
 // call token counts (inheriting the session's latest model when omitted).
 
 const agyAgent = "agy"
 
-// lineParser adapts a line-reading function to Parser.
-type lineParser func([]byte) (Record, bool)
+// lineParser adapts a line-reading function to tokenuse.Parser.
+type lineParser func([]byte) (tokenuse.Record, bool)
 
-func (f lineParser) Line(line []byte) (Record, bool) { return f(line) }
+func (f lineParser) Line(line []byte) (tokenuse.Record, bool) { return f(line) }
 
 // NewAgyParser reads an Antigravity transcript (transcript.jsonl or transcript_full.jsonl).
-func NewAgyParser() Parser {
+func NewAgyParser() tokenuse.Parser {
 	var model string
 	return lineParser((agyParser{model: &model}).line)
 }
@@ -33,7 +35,7 @@ type agyParser struct {
 
 const (
 	agyPlannerMark    = `PLANNER_RESPONSE"`
-	agyCheckpointMark = `CHECKPOINT"`
+	agyCheckpointMark = `CHECKPOINT`
 )
 
 const (
@@ -47,9 +49,9 @@ const (
 	agyTokFields
 )
 
-func (p agyParser) line(line []byte) (Record, bool) {
+func (p agyParser) line(line []byte) (tokenuse.Record, bool) {
 	if !bytes.Contains(line, []byte(agyPlannerMark)) && !bytes.Contains(line, []byte(agyCheckpointMark)) {
-		return Record{}, false
+		return tokenuse.NewRecord(), false
 	}
 	if rec, ok, handled := p.lineFast(line); handled {
 		return rec, ok
@@ -57,7 +59,7 @@ func (p agyParser) line(line []byte) (Record, bool) {
 	return p.lineSlow(line)
 }
 
-func (p agyParser) lineSlow(line []byte) (Record, bool) {
+func (p agyParser) lineSlow(line []byte) (tokenuse.Record, bool) {
 	type stepUsage struct {
 		InputTokens              int64 `json:"input_tokens"`
 		OutputTokens             int64 `json:"output_tokens"`
@@ -84,7 +86,7 @@ func (p agyParser) lineSlow(line []byte) (Record, bool) {
 		Usage                    *stepUsage `json:"usage"`
 	}
 	if json.Unmarshal(line, &e) != nil {
-		return Record{}, false
+		return tokenuse.NewRecord(), false
 	}
 	top := [agyTokFields]int64{
 		e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheReadInputTokens,
@@ -104,14 +106,14 @@ func (p agyParser) lineSlow(line []byte) (Record, bool) {
 	return p.finishAgy(hasIndex, idxVal, e.Type, e.Status, e.CreatedAt, e.UpdatedAt, e.Model, top, nested)
 }
 
-func (p agyParser) finishAgy(hasIndex bool, idxVal int, stepType, status, createdAt, updatedAt, rawModel string, top, nested [agyTokFields]int64) (Record, bool) {
+func (p agyParser) finishAgy(hasIndex bool, idxVal int, stepType, status, createdAt, updatedAt, rawModel string, top, nested [agyTokFields]int64) (tokenuse.Record, bool) {
 	stepType = strings.TrimPrefix(stepType, "CORTEX_STEP_TYPE_")
 	if stepType != "PLANNER_RESPONSE" && stepType != "CHECKPOINT" {
-		return Record{}, false
+		return tokenuse.NewRecord(), false
 	}
 	switch strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(status)), "CORTEX_STEP_STATUS_") {
 	case "RUNNING", "PENDING", "IN_PROGRESS", "QUEUED":
-		return Record{}, false
+		return tokenuse.NewRecord(), false
 	}
 	model := strings.TrimSpace(rawModel)
 	if strings.HasPrefix(model, "<") && strings.HasSuffix(model, ">") {
@@ -132,18 +134,21 @@ func (p agyParser) finishAgy(hasIndex bool, idxVal int, stepType, status, create
 	if cacheWrite1h > cacheWrite {
 		cacheWrite = cacheWrite1h
 	}
-	t := Tokens{
-		Input:        in,
-		Output:       out,
-		CacheRead:    cacheRead,
-		CacheWrite:   cacheWrite,
-		CacheWrite1h: cacheWrite1h,
-	}
+	t := tokenuse.NewTokens()
+	t.Input = in
+	t.Output = out
+	t.CacheRead = cacheRead
+	t.CacheWrite = cacheWrite
+	t.CacheWrite1h = cacheWrite1h
 	if t.Zero() {
-		return Record{}, false
+		return tokenuse.NewRecord(), false
 	}
 	ts, rawTime := agyTime(createdAt, updatedAt)
-	r := Record{Time: ts, Agent: agyAgent, Model: model, Tokens: t}
+	r := tokenuse.NewRecord()
+	r.TimeNanos = timeNanos(ts)
+	r.Agent = agyAgent
+	r.Model = model
+	r.Tokens = t
 	if rawTime != "" {
 		var buf [160]byte
 		kb := append(buf[:0], "agy:"...)
@@ -169,10 +174,10 @@ func (p agyParser) finishAgy(hasIndex bool, idxVal int, stepType, status, create
 	return r, true
 }
 
-func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
+func (p agyParser) lineFast(line []byte) (tokenuse.Record, bool, bool) {
 	i, okObj := jsonEnterObject(line, 0)
 	if !okObj {
-		return Record{}, false, false
+		return tokenuse.NewRecord(), false, false
 	}
 	var (
 		hasIndex  bool
@@ -189,7 +194,7 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 	for {
 		key, next, more, okKey := jsonNextKey(line, i, &first)
 		if !okKey {
-			return Record{}, false, false
+			return tokenuse.NewRecord(), false, false
 		}
 		i = next
 		if !more {
@@ -199,7 +204,7 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 		case "step_index":
 			v, n, isNull, ok := jsonReadInt64(line, i)
 			if !ok {
-				return Record{}, false, false
+				return tokenuse.NewRecord(), false, false
 			}
 			i = n
 			if isNull {
@@ -210,7 +215,7 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 		case "type":
 			raw, n, isNull, ok := jsonReadPlainString(line, i)
 			if !ok {
-				return Record{}, false, false
+				return tokenuse.NewRecord(), false, false
 			}
 			i = n
 			if !isNull {
@@ -219,7 +224,7 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 		case "status":
 			raw, n, isNull, ok := jsonReadPlainString(line, i)
 			if !ok {
-				return Record{}, false, false
+				return tokenuse.NewRecord(), false, false
 			}
 			i = n
 			if !isNull {
@@ -228,7 +233,7 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 		case "created_at":
 			raw, n, isNull, ok := jsonReadPlainString(line, i)
 			if !ok {
-				return Record{}, false, false
+				return tokenuse.NewRecord(), false, false
 			}
 			i = n
 			if !isNull {
@@ -237,7 +242,7 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 		case "updated_at":
 			raw, n, isNull, ok := jsonReadPlainString(line, i)
 			if !ok {
-				return Record{}, false, false
+				return tokenuse.NewRecord(), false, false
 			}
 			i = n
 			if !isNull {
@@ -246,7 +251,7 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 		case "model":
 			raw, n, isNull, ok := jsonReadPlainString(line, i)
 			if !ok {
-				return Record{}, false, false
+				return tokenuse.NewRecord(), false, false
 			}
 			i = n
 			if !isNull {
@@ -256,7 +261,7 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 			"cache_write_tokens", "cache_creation_input_tokens", "cache_write_1h_tokens":
 			n, ok := readAgyUsageField(line, i, string(key), &top)
 			if !ok {
-				return Record{}, false, false
+				return tokenuse.NewRecord(), false, false
 			}
 			i = n
 		case "usage":
@@ -267,19 +272,19 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 			}
 			n, ok := scanAgyUsage(line, i, &nested)
 			if !ok {
-				return Record{}, false, false
+				return tokenuse.NewRecord(), false, false
 			}
 			i = n
 		default:
 			n, ok := jsonSkipValue(line, i)
 			if !ok {
-				return Record{}, false, false
+				return tokenuse.NewRecord(), false, false
 			}
 			i = n
 		}
 	}
 	if !jsonFinish(line, i) {
-		return Record{}, false, false
+		return tokenuse.NewRecord(), false, false
 	}
 	var stepType string
 	switch string(typeRaw) {
@@ -288,7 +293,7 @@ func (p agyParser) lineFast(line []byte) (Record, bool, bool) {
 	case "CHECKPOINT", "CORTEX_STEP_TYPE_CHECKPOINT":
 		stepType = "CHECKPOINT"
 	default:
-		return Record{}, false, true
+		return tokenuse.NewRecord(), false, true
 	}
 	rec, ok := p.finishAgy(hasIndex, idxVal, stepType, string(statusRaw), string(created), string(updated), string(modelRaw), top, nested)
 	return rec, ok, true

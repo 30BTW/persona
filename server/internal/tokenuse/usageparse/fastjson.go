@@ -1,4 +1,4 @@
-package tokenuse
+package usageparse
 
 import (
 	"bytes"
