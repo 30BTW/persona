@@ -1023,6 +1023,61 @@ func TestVoiceHubJSONTTSWarnings(t *testing.T) {
 	}
 }
 
+// The form schema leaves stt_format and tts_format out when the form does not set them, so the filled-in form does
+// not override a hub.json deepseek format with openai; an explicit form value is kept (#34189 review).
+func TestReview34216VoiceConfigSchemaFormatDefaults(t *testing.T) {
+	schema, err := extension.ParseSchema(voiceConfigSchema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(raw string) {
+		t.Helper()
+		if err := schema.Check(json.RawMessage(raw)); err != nil {
+			t.Fatalf("schema.Check(%s): %v", raw, err)
+		}
+	}
+	check(`{}`)
+	check(`{"stt_format":"openai"}`)
+	check(`{"stt_format":"deepseek","tts_format":"deepseek"}`)
+
+	var effective map[string]json.RawMessage
+	raw := schema.Effective(json.RawMessage(`{"url":"http://127.0.0.1:11434/v1","dialect":"pipeline"}`))
+	if err := json.Unmarshal(raw, &effective); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"stt_format", "tts_format"} {
+		if v, ok := effective[name]; ok {
+			t.Fatalf("Effective form filled %s=%s, want absent so hub.json's format stays", name, v)
+		}
+	}
+	effective = nil
+	if err := json.Unmarshal(schema.Effective(json.RawMessage(`{"stt_format":"openai","tts_format":"openai"}`)), &effective); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"stt_format", "tts_format"} {
+		if v, ok := effective[name]; !ok || string(v) != `"openai"` {
+			t.Fatalf("explicit form %s = %s (present=%v), want openai", name, v, ok)
+		}
+	}
+}
+
+// Non-string chat_headers entries in hub.json no longer stop the built-in voice extension from running: it starts
+// and shows the chat_headers warning (#34189 review).
+func TestReview34216ChatHeaders(t *testing.T) {
+	entry := voiceEntry("talk")
+	entry.Config = json.RawMessage(`{"providers":[{"id":"rt","url":"wss://rt.example.com/v1/live","models":["m1"],` +
+		`"chat_headers":{"x-session":123,"x-ok":"yes"}}]}`)
+	h := voiceHub(t, newExtensionStore(), entry)
+	v := waitVoiceStatus(t, h, "talk", host.StateRunning)
+	if !slices.Contains(v.Warnings, i18n.T(i18n.Default, "hub-voice_extension.warn_chat_headers")) {
+		t.Fatalf("view warnings missing chat_headers: %v", v.Warnings)
+	}
+	setup, warnings, err := needsVoiceModule(t).State(builtinext.VoiceSources{Form: h.extensions.reg.Config(h.extensions.reg.Get("talk")), HubJSON: h.extensions.voiceHubJSON()})
+	if err != nil || setup != "" || !slices.Contains(warnings, "chat_headers") {
+		t.Fatalf("State = %q %v %v, want chat_headers warning", setup, warnings, err)
+	}
+}
+
 func TestVoiceDialDisabledAndEnabled(t *testing.T) {
 	// Disabled / absent voice extension returns ErrNoVoice.
 	hOff := newTestManager(t)

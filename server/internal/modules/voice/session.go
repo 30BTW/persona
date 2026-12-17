@@ -420,7 +420,10 @@ func (c *conversation) begin() error {
 	var resolvedVoice string
 	var tts TTSEndpoint
 	if !c.dictation {
-		tts = c.pl.cfg.TTSFor(p)
+		tts, err = c.pl.cfg.TTSFor(c.ctx, p)
+		if err != nil {
+			return err
+		}
 	}
 	useTTS := tts.Configured()
 	if useTTS {

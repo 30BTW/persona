@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"context"
 	"net/url"
 	"slices"
 	"strconv"
@@ -77,19 +78,24 @@ func (e TTSEndpoint) Key() string { return e.key }
 func (c *Config) HasTTS() bool { return c != nil && c.TTS().Configured() }
 
 // TTSFor returns the streaming TTS endpoint a call on provider p uses: p's own TTS settings when it declares a
-// tts_url; none when the provider's external_tts is false (the upstream speaks with its own audio, as Volcengine
-// does); otherwise the global Config TTS endpoint (TTS). The zero TTSEndpoint means the call keeps the upstream's audio.
-func (c *Config) TTSFor(p *Provider) TTSEndpoint {
+// tts_url, authenticated with p's own credential (Key, KeyFile or KeyCommand, as its upstream uses); none when the
+// provider's external_tts is false (the upstream speaks with its own audio, as Volcengine does); otherwise the
+// global Config TTS endpoint (TTS). The zero TTSEndpoint means the call keeps the upstream's audio.
+func (c *Config) TTSFor(ctx context.Context, p *Provider) (TTSEndpoint, error) {
 	if p != nil {
 		if strings.TrimSpace(p.TTSURL) != "" {
-			ep, _ := resolveTTS(p.TTSURL, p.TTSModel, p.TTSDefaultVoice, p.TTSSampleRate, nil, p.TTSKey, p.TTSFormat)
-			return ep
+			key, err := p.credential(ctx)
+			if err != nil {
+				return TTSEndpoint{}, err
+			}
+			ep, _ := resolveTTS(p.TTSURL, p.TTSModel, p.TTSDefaultVoice, p.TTSSampleRate, nil, key, p.TTSFormat)
+			return ep, nil
 		}
 		if p.ExternalTTS != nil && !*p.ExternalTTS {
-			return TTSEndpoint{}
+			return TTSEndpoint{}, nil
 		}
 	}
-	return c.TTS()
+	return c.TTS(), nil
 }
 
 // TTS returns the resolved streaming TTS endpoint, or the zero TTSEndpoint when TTS is not configured.

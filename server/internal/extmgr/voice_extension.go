@@ -96,12 +96,13 @@ func voiceConfigSchema() json.RawMessage {
 		"maxLength":   128,
 		"pattern":     `^\S+$`,
 	})
+	// No default: an empty field keeps the format hub.json sets (openai when neither sets one), so a schema
+	// default would override a hub.json deepseek with openai (#34189 review).
 	sttFormat, _ := json.Marshal(field{
 		"type":        "string",
 		"title":       t("stt_format_title"),
 		"description": t("stt_format_description"),
 		"enum":        []string{"openai", "deepseek"},
-		"default":     "openai",
 		"section":     "advanced",
 	})
 	ttsURL, _ := json.Marshal(field{
@@ -117,12 +118,12 @@ func voiceConfigSchema() json.RawMessage {
 		"maxLength":   128,
 		"pattern":     `^\S+$`,
 	})
+	// No default, as stt_format.
 	ttsFormat, _ := json.Marshal(field{
 		"type":        "string",
 		"title":       t("tts_format_title"),
 		"description": t("tts_format_description"),
 		"enum":        []string{"openai", "deepseek"},
-		"default":     "openai",
 		"section":     "advanced",
 	})
 	ttsDefaultVoice, _ := json.Marshal(field{

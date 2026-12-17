@@ -322,7 +322,10 @@ func (c *catalog) voices(ctx context.Context, id string) (voiceList, error) {
 			return stale(builtinVoices(p.Dialect)), nil
 		}
 	}
-	if tts := c.cfg.TTSFor(p); tts.Configured() {
+	tts, err := c.cfg.TTSFor(ctx, p)
+	if err != nil {
+		c.logf("voices: provider %s: %s", p.ID, fetchFailure(fmt.Errorf("%w: %w", errCredential, err)))
+	} else if tts.Configured() {
 		return c.ttsVoices(ctx, tts), nil
 	}
 	switch p.Dialect {
