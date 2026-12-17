@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -76,6 +78,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import persona.core.contracts.AgentState
 import persona.core.contracts.ImagePayload
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
@@ -242,7 +245,10 @@ fun ConversationPane(
     val itemsLoad = state.itemsLoadBySession[session.key]
     val optimistic = state.optimisticMessages[session.key].orEmpty()
     val rows = remember(rawItems, optimistic) { projectTranscriptRows(rawItems, optimistic) }
-    val timelineItems = remember(rows) { flattenTimelineItems(rows) }
+    val isStreamingSession = session.agentState == AgentState.Working
+    val timelineItems = remember(rows, isStreamingSession) {
+        flattenTimelineItems(rows, isStreamingTail = isStreamingSession)
+    }
     var lightboxBitmap by remember(session.key) { mutableStateOf<ImageBitmap?>(null) }
     val draft = state.drafts[session.key].orEmpty()
     val photos = state.pendingPhotos[session.key].orEmpty()
@@ -260,9 +266,13 @@ fun ConversationPane(
     val listState = rememberLazyListState()
     val pinnedToBottom by remember(listState, timelineItems.size) {
         derivedStateOf {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()
             SpatialFollowBottomPolicy.isNearBottom(
                 totalCount = timelineItems.size,
-                lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                lastVisibleIndex = lastVisible?.index,
+                lastVisibleBottomPx = lastVisible?.let { it.offset + it.size },
+                viewportEndPx = layout.viewportEndOffset,
             )
         }
     }
@@ -284,7 +294,20 @@ fun ConversationPane(
 
     LaunchedEffect(currentTail) {
         if (SpatialFollowBottomPolicy.shouldAutoScroll(pinnedToBottom, previousTail, currentTail)) {
-            listState.scrollToItem((timelineItems.size - 1).coerceAtLeast(0))
+            val lastIdx = (timelineItems.size - 1).coerceAtLeast(0)
+            listState.scrollToItem(lastIdx)
+            withFrameNanos {}
+            val layout = listState.layoutInfo
+            val lastInfo = layout.visibleItemsInfo.lastOrNull { it.index == lastIdx }
+            if (lastInfo != null) {
+                val overflow = SpatialFollowBottomPolicy.bottomOverflowPx(
+                    lastItemBottomPx = lastInfo.offset + lastInfo.size,
+                    viewportEndPx = layout.viewportEndOffset,
+                )
+                if (overflow > 0) {
+                    listState.scrollBy(overflow.toFloat())
+                }
+            }
         }
         previousTail = currentTail
     }
@@ -624,17 +647,22 @@ private sealed interface TimelineListItem {
     }
 }
 
-private fun flattenTimelineItems(rows: List<TranscriptRow>): List<TimelineListItem> {
+private fun flattenTimelineItems(
+    rows: List<TranscriptRow>,
+    isStreamingTail: Boolean = false,
+): List<TimelineListItem> {
     if (rows.isEmpty()) return emptyList()
+    val lastIdx = rows.lastIndex
     val out = ArrayList<TimelineListItem>(rows.size)
-    for (row in rows) {
+    rows.forEachIndexed { rowIdx, row ->
         when (row) {
             is TranscriptRow.ToolGroupRow -> out += TimelineListItem.ToolGroup(row)
             is TranscriptRow.MessageRow -> {
                 if (row.isUser || row.text.isBlank()) {
                     out += TimelineListItem.MessageSlice(row, blocks = null, chunkIndex = 0, totalChunks = 1)
                 } else {
-                    val parsed = SpatialMarkdownParser.parseCached(row.text)
+                    val streaming = isStreamingTail && rowIdx == lastIdx
+                    val parsed = SpatialMarkdownParser.parseForDisplay(row.text, streaming = streaming)
                     val chunks = SpatialMarkdownChunker.chunk(parsed)
                     if (chunks.size <= 1) {
                         out += TimelineListItem.MessageSlice(row, blocks = chunks.firstOrNull(), chunkIndex = 0, totalChunks = 1)
@@ -787,11 +815,22 @@ private fun SpatialChatImageThumbnail(
     LaunchedEffect(sessionKey, itemId, inlinePayload, retryNonce) {
         if (bitmap != null) return@LaunchedEffect
         failed = false
+        val cacheGeneration = SpatialImageCache.currentGeneration()
         val decoded = withContext(Dispatchers.IO) {
             SpatialImageCache.peek(sessionKey, itemId)
-                ?: SpatialImageCache.decodeInlinePayload(sessionKey, itemId, inlinePayload)
+                ?: SpatialImageCache.decodeInlinePayload(
+                    sessionKey = sessionKey,
+                    itemId = itemId,
+                    payload = inlinePayload,
+                    expectedGeneration = cacheGeneration,
+                )
                 ?: onLoadChatImage?.invoke(sessionKey, itemId)?.let { bytes ->
-                    SpatialImageCache.decodeAndCache(sessionKey, itemId, bytes)
+                    SpatialImageCache.decodeAndCache(
+                        sessionKey = sessionKey,
+                        itemId = itemId,
+                        bytes = bytes,
+                        expectedGeneration = cacheGeneration,
+                    )
                 }
         }
         if (decoded != null) {
@@ -887,6 +926,8 @@ private fun SpatialImageLightbox(
             zoom = zoom,
             viewportWidthPx = viewportSize.width.toFloat(),
             viewportHeightPx = viewportSize.height.toFloat(),
+            imageWidthPx = bitmap.width.toFloat(),
+            imageHeightPx = bitmap.height.toFloat(),
         )
         panX = nx
         panY = ny
@@ -960,6 +1001,8 @@ private fun SpatialImageLightbox(
                         zoom = zoom,
                         viewportWidthPx = measured.width.toFloat(),
                         viewportHeightPx = measured.height.toFloat(),
+                        imageWidthPx = bitmap.width.toFloat(),
+                        imageHeightPx = bitmap.height.toFloat(),
                     )
                     panX = nx
                     panY = ny
@@ -974,6 +1017,8 @@ private fun SpatialImageLightbox(
                             zoom = zoom,
                             viewportWidthPx = viewportSize.width.toFloat(),
                             viewportHeightPx = viewportSize.height.toFloat(),
+                            imageWidthPx = bitmap.width.toFloat(),
+                            imageHeightPx = bitmap.height.toFloat(),
                         )
                         panX = nx
                         panY = ny
@@ -1087,10 +1132,11 @@ private fun CollapsedToolsRow(
             style = spatialBodyStyle(),
             color = PicoTheme.colorScheme.labelSecondary,
         )
+        val reduceMotion = LocalSpatialReduceMotion.current
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = SpatialMotion.revealEnter(reduceMotion),
+            exit = SpatialMotion.revealExit(reduceMotion),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.steps.forEach { step ->

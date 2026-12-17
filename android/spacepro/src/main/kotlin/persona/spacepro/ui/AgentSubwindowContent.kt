@@ -394,11 +394,16 @@ fun LiveTerminalPanel(
         snapshot?.styledLines?.takeIf { it.isNotEmpty() }
             ?: snapshot?.lines.orEmpty().map { TerminalStyledLine(it) }
     }
+    val firstLineSeq = snapshot?.droppedScrollbackCount ?: 0
     val pinnedToBottom by remember(listState, styledLines.size) {
         derivedStateOf {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()
             SpatialFollowBottomPolicy.isNearBottom(
                 totalCount = styledLines.size,
-                lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                lastVisibleIndex = lastVisible?.index,
+                lastVisibleBottomPx = lastVisible?.let { it.offset + it.size },
+                viewportEndPx = layout.viewportEndOffset,
             )
         }
     }
@@ -554,7 +559,7 @@ fun LiveTerminalPanel(
                 .padding(TerminalPanelPadding),
             verticalArrangement = Arrangement.spacedBy(TerminalLineSpacing),
         ) {
-            items(count = styledLines.size) { idx ->
+            items(count = styledLines.size, key = { idx -> firstLineSeq + idx }) { idx ->
                 val line = styledLines[idx]
                 if (line.spans.isEmpty()) {
                     Text(

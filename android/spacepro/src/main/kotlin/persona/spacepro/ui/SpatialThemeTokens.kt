@@ -1,17 +1,24 @@
 package persona.spacepro.ui
 
+import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -128,7 +135,38 @@ object SpatialMotion {
         fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)) +
             slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = OrnamentSlideSpring) +
             scaleOut(targetScale = 0.94f, animationSpec = SnappySpring)
+
+    fun ornamentEnter(reduceMotion: Boolean): EnterTransition =
+        if (reduceMotion) EnterTransition.None else OrnamentEnter
+
+    fun ornamentExit(reduceMotion: Boolean): ExitTransition =
+        if (reduceMotion) ExitTransition.None else OrnamentExit
+
+    fun fadeEnter(reduceMotion: Boolean, durationMillis: Int = 150): EnterTransition =
+        if (reduceMotion) EnterTransition.None else fadeIn(tween(durationMillis))
+
+    fun fadeExit(reduceMotion: Boolean, durationMillis: Int = 120): ExitTransition =
+        if (reduceMotion) ExitTransition.None else fadeOut(tween(durationMillis))
+
+    fun sidebarEnter(reduceMotion: Boolean): EnterTransition =
+        if (reduceMotion) EnterTransition.None else fadeIn(tween(180)) + expandHorizontally(tween(220))
+
+    fun sidebarExit(reduceMotion: Boolean): ExitTransition =
+        if (reduceMotion) ExitTransition.None else fadeOut(tween(150)) + shrinkHorizontally(tween(200))
+
+    fun revealEnter(reduceMotion: Boolean): EnterTransition =
+        if (reduceMotion) EnterTransition.None else expandVertically() + fadeIn()
+
+    fun revealExit(reduceMotion: Boolean): ExitTransition =
+        if (reduceMotion) ExitTransition.None else shrinkVertically() + fadeOut()
+
+    fun floatSpec(reduceMotion: Boolean): AnimationSpec<Float> =
+        if (reduceMotion) snap() else SnappySpring
 }
+
+/** Pure JVM helper for Android `Settings.Global.ANIMATOR_DURATION_SCALE` Reduce Motion detection. */
+internal fun isSpatialReduceMotionEnabled(animatorDurationScale: Float): Boolean =
+    animatorDurationScale.isFinite() && animatorDurationScale <= 0f
 
 fun Modifier.spatialHitTarget(): Modifier =
     defaultMinSize(minWidth = SpatialTokens.HitMin, minHeight = SpatialTokens.HitMin)
@@ -366,7 +404,53 @@ object SpatialPalettes {
     }
 }
 
+/** Calibrated ANSI-16 terminal palette tokens centralized alongside [SpatialPalettes]. */
+internal object SpatialTerminalAnsiTokens {
+    val Dark = longArrayOf(
+        0xFF1F2329, // 0 Black
+        0xFFFF6B6B, // 1 Red
+        0xFF4CC38A, // 2 Green
+        0xFFFFB224, // 3 Yellow
+        0xFF4DA3FF, // 4 Blue
+        0xFFD28CFF, // 5 Magenta
+        0xFF56D4DD, // 6 Cyan
+        0xFFE6E9EE, // 7 White
+        0xFF7D8590, // 8 Bright Black (Gray)
+        0xFFFF8A80, // 9 Bright Red
+        0xFF6FE3A8, // 10 Bright Green
+        0xFFFFD166, // 11 Bright Yellow
+        0xFF79B8FF, // 12 Bright Blue
+        0xFFE2AEFF, // 13 Bright Magenta
+        0xFF7CE8F0, // 14 Bright Cyan
+        0xFFFFFFFF, // 15 Bright White
+    )
+
+    val Light = longArrayOf(
+        0xFF1A1D21, // 0 Black
+        0xFFC62828, // 1 Red
+        0xFF1B7A43, // 2 Green
+        0xFF9A5B00, // 3 Yellow
+        0xFF005CC5, // 4 Blue
+        0xFF7B2CBF, // 5 Magenta
+        0xFF006F7A, // 6 Cyan
+        0xFF4A5058, // 7 White (muted slate on light card)
+        0xFF6A737D, // 8 Bright Black
+        0xFFD32F2F, // 9 Bright Red
+        0xFF22863A, // 10 Bright Green
+        0xFFB06500, // 11 Bright Yellow
+        0xFF0366D6, // 12 Bright Blue
+        0xFF8B35C9, // 13 Bright Magenta
+        0xFF00838F, // 14 Bright Cyan
+        0xFF24292E, // 15 Bright White (ink contrast on light surface)
+    )
+
+    fun forTheme(isDark: Boolean): LongArray = if (isDark) Dark else Light
+}
+
 val LocalSpatialPalette = staticCompositionLocalOf { SpatialPalettes.Light }
+
+/** Reflects system Reduce Motion (`Settings.Global.ANIMATOR_DURATION_SCALE == 0f`) across all spatial windows. */
+val LocalSpatialReduceMotion = staticCompositionLocalOf { false }
 
 /**
  * Single theme + locale root shared by all 5 Space Pro WindowContainers in `Main.kt`.
@@ -383,6 +467,16 @@ fun SpatialWindowTheme(
     val palette = remember(appearance, systemDark) { SpatialPalettes.resolve(appearance, systemDark) }
     val baseContext = LocalContext.current
     val baseConfig = LocalConfiguration.current
+    val reduceMotion = remember(baseContext, baseConfig) {
+        val scale = runCatching {
+            Settings.Global.getFloat(
+                baseContext.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        }.getOrDefault(1f)
+        isSpatialReduceMotionEnabled(scale)
+    }
     val localizedContext = remember(baseContext, baseConfig, languageTag) {
         SpatialLocale.wrapContext(baseContext, languageTag, baseConfig)
     }
@@ -390,6 +484,7 @@ fun SpatialWindowTheme(
         LocalContext provides localizedContext,
         LocalConfiguration provides localizedContext.resources.configuration,
         LocalSpatialPalette provides palette,
+        LocalSpatialReduceMotion provides reduceMotion,
     ) {
         PicoTheme(colorScheme = palette.picoColorScheme) {
             content()

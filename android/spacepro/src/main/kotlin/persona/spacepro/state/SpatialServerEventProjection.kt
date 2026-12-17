@@ -77,19 +77,21 @@ internal object SpatialServerEventProjection {
         }
     }
 
-    /** Bumps acknowledgement reset generation when an interaction is re-answered on another client. */
+    /** Bumps acknowledgement reset generation for every matching pending occurrence when re-answered elsewhere. */
     fun applyInteractionReanswered(
         state: SpatialUiState,
         event: InteractionReansweredEvent,
     ): SpatialUiState {
         val id = event.id.trim()
         if (id.isEmpty()) return state
-        val present = state.pendingInteractions.any { it.id == id }
-        if (!present) return state
-        val nextGen = (state.interactionAckResetGenerations[id] ?: 0) + 1
-        return state.copy(
-            interactionAckResetGenerations = state.interactionAckResetGenerations + (id to nextGen),
-        )
+        val matching = state.pendingInteractions.filter { it.id == id }
+        if (matching.isEmpty()) return state
+        val updated = state.interactionAckResetGenerations.toMutableMap()
+        for (interaction in matching) {
+            val key = persona.core.domain.tasks.SessionReviewPresentation.occurrenceKey(interaction)
+            updated[key] = (updated[key] ?: 0) + 1
+        }
+        return state.copy(interactionAckResetGenerations = updated)
     }
 
     /** Classifies content-free invalidation events into coalesced Hub refresh triggers. */

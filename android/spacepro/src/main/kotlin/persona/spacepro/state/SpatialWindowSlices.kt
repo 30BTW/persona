@@ -135,6 +135,9 @@ internal fun SpatialUiState.toDetachedAgentWindowSlice(targetKey: SessionKey?): 
     val computer = session?.let { s -> machines.firstOrNull { it.id == s.machineId } }
     val pending = if (targetKey != null) actionableInteractions.filter { it.sessionKey == targetKey } else emptyList()
     val pendingIds = pending.mapTo(HashSet(pending.size)) { it.id }
+    val pendingOccurrenceKeys = pending.mapTo(HashSet(pending.size)) {
+        persona.core.domain.tasks.SessionReviewPresentation.occurrenceKey(it)
+    }
     val dictatingHere = targetKey != null && activeDictationSessionKey == targetKey
     val scopedReceipt = approvalReceipt?.takeIf { targetKey != null && it.sessionKey == targetKey }
     return DetachedAgentWindowSlice(
@@ -151,12 +154,16 @@ internal fun SpatialUiState.toDetachedAgentWindowSlice(targetKey: SessionKey?): 
         resolvingInteractionIds = if (pendingIds.isEmpty()) {
             emptySet()
         } else {
-            resolvingInteractionIds.filterTo(HashSet()) { key -> pendingIds.any { id -> key == id || key.startsWith("$id@") } }
+            resolvingInteractionIds.filterTo(HashSet()) { key ->
+                key in pendingOccurrenceKeys || key in pendingIds
+            }
         },
         interactionAckResetGenerations = if (pendingIds.isEmpty()) {
             emptyMap()
         } else {
-            interactionAckResetGenerations.filterKeys { it in pendingIds }
+            interactionAckResetGenerations.filterKeys { key ->
+                key in pendingOccurrenceKeys || key in pendingIds
+            }
         },
         sessionReview = targetKey?.let { sessionReviews[it] },
         items = targetKey?.let { itemsBySession[it] }.orEmpty(),

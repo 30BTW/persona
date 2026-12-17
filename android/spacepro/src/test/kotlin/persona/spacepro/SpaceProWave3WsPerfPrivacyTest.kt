@@ -218,7 +218,8 @@ class SpaceProWave3WsPerfPrivacyTest {
             InteractionReansweredEvent(id = "int-1"),
             expectedHubGen = currentGen,
         )
-        assertEquals(1, controller.state.value.interactionAckResetGenerations["int-1"])
+        val pendingOccurrenceKey = persona.core.domain.tasks.SessionReviewPresentation.occurrenceKey(pending)
+        assertEquals(1, controller.state.value.interactionAckResetGenerations[pendingOccurrenceKey])
     }
 
     // -------------------------------------------------------------------------
