@@ -785,7 +785,7 @@ func (s *Service) findingsTakeoverSupervisor(ctx context.Context, self string, t
 		invMachine, invID, invRuntime = m, id, rt
 	}
 	if c, ok := s.session(ctx, machine, sup); ok {
-		if listedSideStatus(c) != "" {
+		if taskapp.SideConversationListedStatus(c) != "" {
 			return origSup, true
 		}
 		ns, nsOK := s.nodeSession(machine, sup)

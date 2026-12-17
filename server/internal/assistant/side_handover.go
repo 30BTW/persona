@@ -48,7 +48,7 @@ func (s *Service) handOverUnreviewed(ctx context.Context, now time.Time) {
 		}
 		status, checked := statuses[side]
 		if !checked {
-			status, originKnown[side] = s.sideConversationStatusKnown(ctx, cfg, side)
+			status, originKnown[side], _ = s.sideConversationRead(ctx, cfg, side)
 			statuses[side] = status
 		}
 		if !originKnown[side] {
@@ -125,15 +125,9 @@ func (s *Service) sideConversationStatus(ctx context.Context, cfg Settings, id s
 	return status
 }
 
-// sideConversationStatusKnown additionally reports whether the origin book was read. Unknown holds both handover kinds.
-func (s *Service) sideConversationStatusKnown(ctx context.Context, cfg Settings, id string) (status string, known bool) {
-	status, known, _ = s.sideConversationRead(ctx, cfg, id)
-	return status, known
-}
-
-// sideConversationRead is sideConversationStatusKnown, additionally reporting missing: "gone" rests only on id being
-// absent from a session list complete enough to show it, with no record that it was deleted. That is enough to hand
-// its tasks over, but it is not a fact about the conversation that a digest's routing may wait on.
+// sideConversationRead reports status plus whether the origin book was read and whether "gone"
+// rests only on id being absent from a complete list (missing): that may hand tasks over but is
+// not a fact a digest's routing waits on.
 func (s *Service) sideConversationRead(ctx context.Context, cfg Settings, id string) (status string, known, missing bool) {
 	machine := s.directionMachine(ctx, cfg, id)
 	inbox, known := s.inboxOrigin(ctx, machine, id)
@@ -150,7 +144,7 @@ func (s *Service) sideConversationRead(ctx context.Context, cfg Settings, id str
 		return "", true, false
 	}
 	if c, ok := s.session(ctx, machine, id); ok {
-		return listedSideStatus(c), true, false
+		return taskapp.SideConversationListedStatus(c), true, false
 	}
 	if d, ok := s.device(ctx, machine); !ok || !d.Online || !d.Reachable {
 		return "", true, false
@@ -161,21 +155,18 @@ func (s *Service) sideConversationRead(ctx context.Context, cfg Settings, id str
 	}
 	for _, c := range list {
 		if c.SessionID == id {
-			return listedSideStatus(c), true, false
+			return taskapp.SideConversationListedStatus(c), true, false
 		}
 	}
 	if _, deleted, err := s.deletedConversation(ctx, machine, id); err == nil && deleted {
 		return "gone", true, false
 	}
-	if sideRuntimeInventoryReady(id, list) {
+	list2, _ := s.sessions(ctx, machine) // second consecutive fresh complete list (#33509)
+	if taskapp.ConfirmRepeatedAbsence(id, list, list2, s.probeUnlistedSession(ctx, machine, id, false) == sessionPresenceMissing) {
 		return "gone", true, true
 	}
 	return "", true, false
 }
-
-// listedSideStatus is the status of a side conversation the machine returned: "gone" when it is deleted or no longer
-// an assistant conversation, "archived" when it is archived, "" when it is live.
-func listedSideStatus(c proto.Session) string { return taskapp.ListedSideStatus(c) }
 
 // conversationAway: conversation id on its computer is not in a turn, as far as that computer can say: it is
 // listed and neither working nor starting (a turn may be the review itself, and what is queued behind a turn goes in
@@ -189,6 +180,9 @@ func (s *Service) conversationAway(ctx context.Context, cfg Settings, id string)
 	}
 	inTurn := func(c proto.Session) bool { return c.Assistant && (c.Status == proto.StatusWorking || c.Starting) }
 	if c, ok := s.session(ctx, machine, id); ok {
+		if taskapp.UnconfirmedSideRow(c) {
+			return false // scan-gap degraded row: cannot prove away (#33509)
+		}
 		return !inTurn(c)
 	}
 	if d, ok := s.device(ctx, machine); !ok || !d.Online || !d.Reachable {
@@ -198,22 +192,20 @@ func (s *Service) conversationAway(ctx context.Context, cfg Settings, id string)
 	if err != nil {
 		return false
 	}
-	for _, c := range list {
-		if c.SessionID == id {
-			return !inTurn(c)
-		}
+	if found, away := taskapp.AwayFromList(list, id); found {
+		return away
 	}
 	if _, deleted, err := s.deletedConversation(ctx, machine, id); err == nil && deleted {
 		return true
 	}
-	return sideRuntimeInventoryReady(id, list)
+	return taskapp.SideRuntimeInventoryReady(id, "", list)
 }
 
-// sideRuntimeInventoryReady reports whether list is complete enough to prove that absent side conversation id is gone.
-// File-backed Claude conversations are listed independently from the Antigravity runtime, so seeing only Claude
-// assistant sessions cannot prove an agy-* side conversation is gone while zero agy assistant sessions are listed.
-func sideRuntimeInventoryReady(id string, list []proto.Session) bool {
-	return taskapp.SideRuntimeInventoryReady(id, "", list)
+func (s *Service) restoreOriginAllowed(ctx context.Context, self string, t Todo, target string) bool {
+	cfg := s.settings(ctx)
+	c, ok := s.session(ctx, s.directionMachine(ctx, cfg, target), target)
+	r := s.supervisionRoleOf(ctx, target)
+	return taskapp.PlanRestore(s.isMain(ctx, self), target != "", !t.closedForGood(), !r.IsLeader() && !r.IsBackground(), ok && c.Assistant && !c.IsDeleted() && !c.Archived, t.Supervision != nil && t.Supervision.Supervisor == cfg.Main, target == t.Origin) == taskapp.RestoreAllowed // #33509
 }
 
 func (s *Service) moveHandoverAsks(ctx context.Context, t Todo, side, to string) {
