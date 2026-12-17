@@ -13,8 +13,8 @@ import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
 import type { RootOverlay } from "./views/shell/root-overlays";
 import { SidePanel } from "./views/side-panel-chunks";
 import { navigationCrumb } from "./lib/error-hook";
-import { isMainFirstScreenPending, openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
-import { needFullInbox } from "./lib/inbox";
+import { openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
+import { needInboxPage } from "./lib/inbox";
 import { lazyPage, preloadPages } from "./lib/lazy-page";
 import type { ToastLiftProps } from "./ui/toast-lift";
 import { drawerA11y, focusBack, useDrawerDrag } from "./lib/drawer";
@@ -786,7 +786,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
     if (offline) openFirstScreenGate();
     else {
       // Selecting Inbox needs its full list even while the page's code is loading.
-      if (route.name === "inbox" && isMainFirstScreenPending()) needFullInbox();
+      if (route.name === "inbox") needInboxPage();
       openFirstScreenGateForRoute(route);
     }
   }, [offline, route]);

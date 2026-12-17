@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxtranslate"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -35,21 +36,21 @@ type inboxBook struct {
 	filing                map[string]*inboxFiling // pending filing ownership, independent of an unrelated parent change
 	epoch                 string                  // the hub's run and its last round applied (InboxRound.Epoch, Seq), under running
 	seq                   uint64
-	triaging              sync.Mutex     // one triage pass at a time (inbox_triage.go)
-	titling               sync.WaitGroup // merged rows' titles being written (inbox_merge_title.go; tests wait for it)
-	handing               sync.Mutex     // one judge / agent pass at a time (inbox_agent.go)
-	handAgain             atomic.Bool    // a pass is asked for: the goroutine holding handing runs it (handInbox)
-	passHook              func()         // tests: runs as each pass starts
-	waitHook              func()         // tests: replaces the poll sleep while suggestFrom waits for startup
-	workbenchDraftHook    func()         // tests: runs after Workbench generation and before its card item is reloaded
-	onDemandDraftSaveHook func()         // tests: runs after an on-demand draft save attempt, before its failure tombstone
-	translating           sync.Mutex     // one translation pass at a time (inboxtranslate_wire.go)
-	replies               sync.Map       // item id -> *inboxReply: replies to one item, one at a time (inbox_triage.go)
-	handingOff            sync.Map       // item id -> *sync.Mutex: hand-offs of one item, one at a time (inbox_handoff.go)
-	botHandoff            sync.Mutex     // one pass forwarding explicit owner bot mentions to the main conversation
-	telling               sync.Map       // item id -> *sync.Mutex: deliveries to one item's conversation, one at a time (deliverNotes)
-	watchWakes            sync.Map       // session id -> externalWatchWakeMark: active same-chat or dedicated external watch wake (inbox_external_watch.go)
-	snapshots             inboxSnapshots // the lists answered with a cursor, for GET /api/v1/inbox?since (inbox_delta.go)
+	triaging              sync.Mutex          // one triage pass at a time (inbox_triage.go)
+	titling               sync.WaitGroup      // merged rows' titles being written (inbox_merge_title.go; tests wait for it)
+	handing               sync.Mutex          // one judge / agent pass at a time (inbox_agent.go)
+	handAgain             atomic.Bool         // a pass is asked for: the goroutine holding handing runs it (handInbox)
+	passHook              func()              // tests: runs as each pass starts
+	waitHook              func()              // tests: replaces the poll sleep while suggestFrom waits for startup
+	workbenchDraftHook    func()              // tests: runs after Workbench generation and before its card item is reloaded
+	onDemandDraftSaveHook func()              // tests: runs after an on-demand draft save attempt, before its failure tombstone
+	translating           sync.Mutex          // one translation pass at a time (inboxtranslate_wire.go)
+	replies               sync.Map            // item id -> *inboxReply: replies to one item, one at a time (inbox_triage.go)
+	handingOff            sync.Map            // item id -> *sync.Mutex: hand-offs of one item, one at a time (inbox_handoff.go)
+	botHandoff            sync.Mutex          // one pass forwarding explicit owner bot mentions to the main conversation
+	telling               sync.Map            // item id -> *sync.Mutex: deliveries to one item's conversation, one at a time (deliverNotes)
+	watchWakes            sync.Map            // session id -> externalWatchWakeMark: active same-chat or dedicated external watch wake (inbox_external_watch.go)
+	snapshots             inboxview.Snapshots // the lists answered with a cursor, for GET /api/v1/inbox?since (inbox_delta.go)
 	mutes                 []InboxMute
 	mutesMu               sync.Mutex // one read-change-save of the kept mutes at a time
 	policies              []InboxPolicy

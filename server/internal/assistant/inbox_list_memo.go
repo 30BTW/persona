@@ -102,16 +102,19 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 	m := &b.listMemo
 	b.mu.Lock()
 	now := time.Now()
+	shape.read.Acquired(now)
 	cutoff := now.Add(-inboxKeepDone)
 	cut := b.listedDoneCut(cutoff, all)
 	duplicates := b.larkDuplicates(cutoff, cut, all)
 	if m.kept == nil {
 		m.kept = make(map[string]inboxListed, len(b.items))
 	}
-	rows := make([]inboxListRow, 0, len(b.items))
+	visible := func(it *InboxItem) bool { return !duplicates.hidden[it.ID] && inboxShows(it, cutoff, cut, all) }
+	items := inboxview.SelectInitial(shape.read, b.items, visible, func(it *InboxItem) (time.Time, bool) { return it.UpdatedAt, it.status() == StatusAction })
+	rows := make([]inboxListRow, 0, len(items))
 	misses := 0
-	for _, it := range b.items {
-		if duplicates.hidden[it.ID] || !inboxShows(it, cutoff, cut, all) {
+	for _, it := range items {
+		if !visible(it) {
 			continue
 		}
 		it.arrived(now)
@@ -152,6 +155,7 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 		}
 	}
 	b.mu.Unlock()
+	shape.read.Released()
 	slices.SortFunc(rows, func(x, y inboxListRow) int { return inboxview.CompareListRows(x.at, x.it.ID, y.at, y.it.ID) })
 	out := make([][]byte, len(rows))
 	var encoded []inboxListed // the misses' bytes, both shapes, to keep (tok is the row's)

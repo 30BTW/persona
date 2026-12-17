@@ -2,11 +2,14 @@ package hub
 
 import (
 	"cmp"
-	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/hub/inboxdelta"
 )
 
 // The merged GET /api/v1/inbox?since=<cursor> (#4740, docs/protocol/protocol.md "Inbox delta"). The cursor the apps
@@ -17,60 +20,8 @@ import (
 // answered as without `since`: the whole list, no cursor, so the app asks the same way again. Items and removed ids
 // are stamped with their manager, as the merge stamps items (writeMerged); items are localized there too.
 
-const inboxCursorPrefix = "m1."
-
 func inboxOmitsFolded(q url.Values) bool {
 	return q.Get("scope") == "" && q.Get("folded") == "omit"
-}
-
-func inboxCursorHead(omitFolded bool) string {
-	if omitFolded {
-		// A dot cannot occur in the old base64 payload. Bind the shape even if a manager ignores folded.
-		return inboxCursorPrefix + "folded-omit."
-	}
-	return inboxCursorPrefix
-}
-
-// inboxCursors returns the parts only for the same shape and ordered managers.
-// No remaining manager can remove a departed manager's rows or change their order.
-func inboxCursors(s string, omitFolded bool, ids []string) map[string]string {
-	rest, ok := strings.CutPrefix(s, inboxCursorHead(omitFolded))
-	if !ok {
-		return nil
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(rest)
-	if err != nil {
-		return nil
-	}
-	var pairs [][]string
-	if json.Unmarshal(raw, &pairs) != nil || len(pairs) != len(ids) {
-		return nil
-	}
-	out := make(map[string]string, len(pairs))
-	for i, p := range pairs {
-		if len(p) != 2 || p[0] != ids[i] || p[1] == "" {
-			return nil
-		}
-		out[p[0]] = p[1]
-	}
-	return out
-}
-
-// inboxCursor is the merged cursor of the managers' cursors, in the managers' order.
-func inboxCursor(ids, cursors []string, omitFolded bool) string {
-	pairs := make([][2]string, len(ids))
-	for i := range ids {
-		pairs[i] = [2]string{ids[i], cursors[i]}
-	}
-	raw, _ := json.Marshal(pairs)
-	return inboxCursorHead(omitFolded) + base64.RawURLEncoding.EncodeToString(raw)
-}
-
-// inboxSinceHead is what a manager's answer to `since` says besides its items.
-type inboxSinceHead struct {
-	Cursor  string            `json:"cursor"`
-	Delta   bool              `json:"delta"`
-	Removed []json.RawMessage `json:"removed"`
 }
 
 // sinceAsked says whether r is a merged inbox request with `since`: no manager named, not an extension's, no body.
@@ -108,19 +59,42 @@ func sinceSet(r *http.Request, since *string) *http.Request {
 func answerSince(w http.ResponseWriter, r *http.Request, key string, ids []string, ask func(w http.ResponseWriter, r *http.Request, id string)) bool {
 	q := r.URL.Query()
 	omitFolded := inboxOmitsFolded(q)
-	held := inboxCursors(q.Get("since"), omitFolded, ids)
-	askOne := func(id, since string) (listAnswer, inboxSinceHead, *bufferedWriter) {
+	held := inboxdelta.Split(q.Get("since"), omitFolded, ids)
+	// An older Hub forwards the empty cursor on a cold read. Preserve the explicit
+	// zero only for a single manager, so a merged list cannot hide a partial peer.
+	if q.Has("first") {
+		if len(ids) == 1 && q.Get("first") == "50" && q.Get("since") == "0" && q.Get("sources") == "all" && q.Get("scope") == "" && !omitFolded && q.Get("chain") == "" {
+			held = map[string]string{ids[0]: "0"}
+		} else {
+			q.Del("first")
+			r = withBody(r, nil)
+			r.URL.RawQuery = q.Encode()
+		}
+	}
+	started := time.Now()
+	var relay time.Duration
+	askOne := func(id, since string) (listAnswer, assistantwire.InboxSinceHead, *bufferedWriter) {
 		bw := newBufferedWriter()
+		start := time.Now()
 		ask(bw, sinceSet(r, &since), id)
+		relay += time.Since(start)
 		a := listAnswer{id: id, status: cmp.Or(bw.status, http.StatusOK), header: bw.header, body: bw.body.Bytes(), localize: bw.localize}
-		var head inboxSinceHead
+		var head assistantwire.InboxSinceHead
 		if !a.ok() || json.Unmarshal(a.body, &head) != nil || head.Cursor == "" {
-			return listAnswer{}, inboxSinceHead{}, bw
+			return listAnswer{}, assistantwire.InboxSinceHead{}, bw
+		}
+		if head.Partial {
+			if len(ids) != 1 || since != "0" || q.Get("first") != "50" || head.Delta {
+				return listAnswer{}, assistantwire.InboxSinceHead{}, bw
+			}
+			if a.localize != nil {
+				a.localize.slot.initial = true
+			}
 		}
 		return a, head, nil
 	}
 	answers := make([]listAnswer, len(ids))
-	heads := make([]inboxSinceHead, len(ids))
+	heads := make([]assistantwire.InboxSinceHead, len(ids))
 	delta := true
 	for i, id := range ids {
 		a, head, failed := askOne(id, held[id])
@@ -148,33 +122,17 @@ func answerSince(w http.ResponseWriter, r *http.Request, key string, ids []strin
 	if cmp.Or(merged.status, http.StatusOK) != http.StatusOK || json.Unmarshal(merged.body.Bytes(), &top) != nil {
 		return false
 	}
-	cursors := make([]string, len(ids))
-	for i := range heads {
-		cursors[i] = heads[i].Cursor
-	}
-	top["cursor"], _ = json.Marshal(inboxCursor(ids, cursors, omitFolded))
-	delete(top, "delta")
-	delete(top, "removed")
-	if delta {
-		top["delta"] = json.RawMessage("true")
-		removed := []json.RawMessage{}
-		for i, id := range ids {
-			for _, rm := range heads[i].Removed {
-				var o map[string]json.RawMessage
-				if json.Unmarshal(rm, &o) != nil {
-					continue
-				}
-				o["manager"], _ = json.Marshal(id)
-				b, _ := json.Marshal(o)
-				removed = append(removed, b)
-			}
-		}
-		top["removed"], _ = json.Marshal(removed)
-	}
+	inboxdelta.Stamp(top, ids, heads, omitFolded, delta)
 	out, err := json.Marshal(top)
 	if err != nil {
 		return false
 	}
+	if len(answers) == 1 {
+		for _, v := range answers[0].header.Values("Server-Timing") {
+			w.Header().Add("Server-Timing", v)
+		}
+	}
+	w.Header().Add("Server-Timing", fmt.Sprintf("inbox_relay;dur=%.3f, inbox_merge;dur=%.3f", float64(relay.Microseconds())/1000, float64((time.Since(started)-relay).Microseconds())/1000))
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(append(out, '\n'))

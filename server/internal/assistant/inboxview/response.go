@@ -85,10 +85,22 @@ func Difference(before, current map[string]uint64, ids []string, raws [][]byte) 
 	return changed, removed
 }
 
-// WriteSince writes a list answered for `since`, its keys ordered as encoding/json orders the response: as_of,
+// Answer stores the exact delta base only after the row projections have succeeded.
+func (r *Read) Answer(w http.ResponseWriter, k *Snapshots, shape Shape, since string, ids []string, raws [][]byte, asOf time.Time, triage json.RawMessage, stored *assistantwire.InboxStoredSources) {
+	ids, raws = r.Fit(ids, raws)
+	old := k.Find(since, shape, asOf)
+	now := k.Note(shape, ids, raws, asOf)
+	var removed []string
+	if old != nil {
+		raws, removed = Difference(old.Items(), now.Items(), ids, raws)
+	}
+	r.writeSince(w, raws, removed, k.Cursor(now), old != nil, asOf, triage, stored)
+}
+
+// writeSince writes a list answered for `since`, its keys ordered as encoding/json orders the response: as_of,
 // cursor, delta (a delta only), items, removed (a delta only: {"id"} objects, so the hub stamps their manager as it
 // stamps the items'), stored_sources when known, triage.
-func WriteSince(w http.ResponseWriter, items [][]byte, removed []string, cursor string, delta bool, asOf time.Time, triage json.RawMessage, stored *assistantwire.InboxStoredSources) {
+func (r *Read) writeSince(w http.ResponseWriter, items [][]byte, removed []string, cursor string, delta bool, asOf time.Time, triage json.RawMessage, stored *assistantwire.InboxStoredSources) {
 	at, atErr := json.Marshal(asOf)
 	cur, _ := json.Marshal(cursor)
 	var sr []byte
@@ -116,6 +128,9 @@ func WriteSince(w http.ResponseWriter, items [][]byte, removed []string, cursor 
 		b.Write(raw)
 	}
 	b.WriteByte(']')
+	if r.partial {
+		b.WriteString(`,"partial":true`)
+	}
 	if delta {
 		b.WriteString(`,"removed":[`)
 		for i, id := range removed {
@@ -137,6 +152,7 @@ func WriteSince(w http.ResponseWriter, items [][]byte, removed []string, cursor 
 	b.Write(triage)
 	b.WriteString("}\n")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	r.timings(w)
 	_, _ = w.Write(b.Bytes())
 }
 

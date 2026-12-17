@@ -444,7 +444,12 @@ var (
 // supersededCutoffs maps the to-do book to fleetstate's cutoff rule (read-only,
 // never loads the book). The cutoff is the close/release time; waits after it are
 // fresh activity and stay visible.
-func (s *Service) supersededCutoffs() map[[2]string]time.Time {
+func (s *Service) supersededCutoffs(opts ...inventoryOption) map[[2]string]time.Time {
+	for _, opt := range opts {
+		if opt.round != nil {
+			return opt.round.cutoffs
+		}
+	}
 	s.todos.mu.RLock()
 	tasks := make([]fleetstate.OwnedTask, 0, len(s.todos.todos))
 	for _, t := range s.todos.todos {
@@ -453,20 +458,9 @@ func (s *Service) supersededCutoffs() map[[2]string]time.Time {
 		}
 		agents := make([]fleetstate.OwnedAgent, 0, len(t.Agents))
 		for _, a := range t.Agents {
-			active := a.ReleasedAt == nil && a.DismissedAt == nil
-			var releasedAt time.Time
-			if a.ReleasedAt != nil {
-				releasedAt = *a.ReleasedAt
-			} else if a.DismissedAt != nil {
-				releasedAt = *a.DismissedAt
-			}
-			agents = append(agents, fleetstate.NewOwnedAgentAt(a.MachineID, a.SessionID, active, releasedAt))
+			agents = append(agents, fleetstate.NewOwnedAgentAt(a.MachineID, a.SessionID, a.ReleasedAt, a.DismissedAt))
 		}
-		var closedAt time.Time
-		if t.DoneAt != nil {
-			closedAt = *t.DoneAt
-		}
-		tasks = append(tasks, fleetstate.NewOwnedTaskAt(t.DoneAt != nil && !t.failedStart(), closedAt, agents))
+		tasks = append(tasks, fleetstate.NewOwnedTaskAt(t.closedForGood(), t.DoneAt, agents))
 	}
 	s.todos.mu.RUnlock()
 	return fleetstate.SupersededCutoffs(tasks)

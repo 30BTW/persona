@@ -36,6 +36,7 @@ const (
 type inboxSlot struct {
 	route, manager string
 	lang           i18n.Lang
+	initial        bool // a preview must not evict the much larger catch-up response
 }
 
 // inboxLocalize is a 2xx inbox list answer to be localized as it is merged.
