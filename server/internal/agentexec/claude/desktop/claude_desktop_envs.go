@@ -1,4 +1,4 @@
-package node
+package desktop
 
 import (
 	"encoding/json"
@@ -12,10 +12,10 @@ import (
 	"strings"
 )
 
-// claudeDesktopEnvironment is a saved local environment from Claude's native
+// ClaudeDesktopEnvironment is a saved local environment from Claude's native
 // catalog. Machine environments are scoped to an account, not an organization;
 // OrgID remains empty for this source.
-type claudeDesktopEnvironment struct {
+type ClaudeDesktopEnvironment struct {
 	ID, Name, AccountID, OrgID string
 	Cwd                        string
 	AdditionalFolders          []string
@@ -28,7 +28,7 @@ const maxClaudeDesktopEnvironmentBytes = 4 << 20
 // A missing file returns nil; a valid empty catalog returns a non-nil slice.
 // The mirror is suitable for discovery, but is not a safe write interface: the
 // running renderer owns the catalog and can replace the complete mirror.
-func readClaudeDesktopEnvironments(dataDir string) ([]claudeDesktopEnvironment, error) {
+func readClaudeDesktopEnvironments(dataDir string) ([]ClaudeDesktopEnvironment, error) {
 	if !filepath.IsAbs(dataDir) {
 		return nil, errors.New("Claude desktop data directory must be absolute")
 	}
@@ -50,7 +50,7 @@ func readClaudeDesktopEnvironments(dataDir string) ([]claudeDesktopEnvironment, 
 	return parseClaudeDesktopEnvironments(b)
 }
 
-func parseClaudeDesktopEnvironments(b []byte) ([]claudeDesktopEnvironment, error) {
+func parseClaudeDesktopEnvironments(b []byte) ([]ClaudeDesktopEnvironment, error) {
 	// Electron's mirror uses {byAccount:{accountUuid:{presets:[...]}}}; the
 	// renderer's versioned {state:...} localStorage envelope is a different source.
 	var raw map[string]json.RawMessage
@@ -58,7 +58,7 @@ func parseClaudeDesktopEnvironments(b []byte) ([]claudeDesktopEnvironment, error
 		return nil, fmt.Errorf("parse Claude desktop environments: %w", err)
 	}
 	if raw != nil && len(raw) == 0 {
-		return make([]claudeDesktopEnvironment, 0), nil // newly initialized Electron store
+		return make([]ClaudeDesktopEnvironment, 0), nil // newly initialized Electron store
 	}
 	var byAccount map[string]json.RawMessage
 	if json.Unmarshal(raw["byAccount"], &byAccount) != nil || byAccount == nil {
@@ -69,7 +69,7 @@ func parseClaudeDesktopEnvironments(b []byte) ([]claudeDesktopEnvironment, error
 		accounts = append(accounts, account)
 	}
 	sort.Strings(accounts)
-	out := make([]claudeDesktopEnvironment, 0)
+	out := make([]ClaudeDesktopEnvironment, 0)
 	for _, account := range accounts {
 		if strings.TrimSpace(account) == "" {
 			continue
@@ -104,7 +104,7 @@ func parseClaudeDesktopEnvironments(b []byte) ([]claudeDesktopEnvironment, error
 				continue
 			}
 			seen[preset.ID] = true
-			env := claudeDesktopEnvironment{ID: preset.ID, Name: name, AccountID: account, Cwd: filepath.Clean(preset.Target.Cwd)}
+			env := ClaudeDesktopEnvironment{ID: preset.ID, Name: name, AccountID: account, Cwd: filepath.Clean(preset.Target.Cwd)}
 			folders := map[string]bool{claudeDesktopEnvironmentPathKey(env.Cwd): true}
 			for _, folder := range preset.Target.AdditionalFolders {
 				if !filepath.IsAbs(folder) {

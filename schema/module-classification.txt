@@ -113,6 +113,8 @@ go server/internal/agentexec/agy/promptnotice core
 go server/internal/agentexec/agy/quota core
 go server/internal/agentexec/agy/usagedir core
 go server/internal/agentexec/claude core
+go server/internal/agentexec/claude/desktop core
+go server/internal/agentexec/claude/peer core
 go server/internal/agentexec/codex core
 go server/internal/agentexec/codex/codexdesktop core
 go server/internal/agentexec/codex/codexrewrite core
