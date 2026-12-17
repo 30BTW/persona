@@ -14,7 +14,8 @@ import (
 var toolNames = map[string]string{
 	"exit_plan_mode": "ExitPlanMode",
 	"run_command":    "Bash", "view_file": "Read", "read_file": "Read", "write_to_file": "Write", "write_file": "Write",
-	"replace_file_content": "Edit", "edit_file": "Edit", "grep_search": "Grep", "find_by_name": "Glob",
+	"replace_file_content": "Edit", "multi_replace_file_content": "MultiEdit", "edit_file": "Edit", "notebook_edit": "NotebookEdit",
+	"grep_search": "Grep", "find_by_name": "Glob",
 	"search_web": "WebSearch", "read_url_content": "WebFetch", "ask_question": "AskUserQuestion", "invoke_subagent": "Agent",
 	"bash": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "multi_edit": "MultiEdit", "ls": "LS", "grep": "Grep", "glob": "Glob",
 	"web_fetch": "WebFetch", "web_search": "WebSearch", "todo_write": "TodoWrite",
@@ -103,7 +104,8 @@ func ToolInput(name string, raw json.RawMessage, truncated bool) (string, json.R
 	if name == "" {
 		name = "tool"
 	}
-	appName := toolNames[name]
+	base := strings.TrimPrefix(strings.TrimSpace(name), "default_api:")
+	appName := toolNames[base]
 	if appName == "" {
 		appName = name
 	}
@@ -146,7 +148,7 @@ func ToolInput(name string, raw json.RawMessage, truncated bool) (string, json.R
 		}
 		return value
 	}
-	switch name {
+	switch base {
 	case "run_command":
 		args["command"] = take("CommandLine", "command")
 		legacyDescription := args["Cwd"]
@@ -169,6 +171,10 @@ func ToolInput(name string, raw json.RawMessage, truncated bool) (string, json.R
 		args["file_path"] = take("TargetFile", "Path", "file_path")
 		args["old_string"] = take("TargetContent", "Target", "old_string")
 		args["new_string"] = take("ReplacementContent", "Replacement", "new_string")
+	case "multi_replace_file_content":
+		args["file_path"] = take("TargetFile", "Path", "file_path")
+	case "notebook_edit":
+		args["notebook_path"] = take("notebook_path", "NotebookPath", "TargetFile", "Path", "file_path")
 	case "grep_search":
 		args["pattern"] = take("Query", "Pattern", "pattern")
 		args["path"] = take("SearchPath", "Path", "path")
@@ -181,10 +187,12 @@ func ToolInput(name string, raw json.RawMessage, truncated bool) (string, json.R
 		args["url"] = take("Url", "url")
 	case "invoke_subagent":
 		description := args["toolSummary"]
-		if description == nil {
-			description = args["description"]
+		for _, key := range []string{"description", "Role", "TypeName"} {
+			if description == nil || description == "" {
+				description = args[key]
+			}
 		}
-		if description == nil {
+		if description == nil || description == "" {
 			description = "subagent"
 		}
 		// An absent Subagents field renders as an empty prompt. The companion JSON-encodes its empty fallback.
