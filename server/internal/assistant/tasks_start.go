@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
@@ -1116,12 +1117,16 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 		s.releaseTakenTodo(id)
 		return Todo{}, err
 	}
+	var carriedSourceAt time.Time
 	for _, p := range plans {
 		if p.ID == planID {
 			continue
 		}
-		for i, task := range p.Tasks {
-			if task.TodoID == id {
+		for i, old := range p.Tasks {
+			if old.TodoID == id {
+				if task.DueSource != dueExplicit && p.CreatedAt.After(carriedSourceAt) {
+					task.DueSource, carriedSourceAt = stallpolicy.CarryDueSource(old.DueSource), p.CreatedAt
+				}
 				if err := s.patchPlanTask(ctx, p.ID, i, func(t *PlanTask) { t.TodoID = "" }); err != nil {
 					s.releaseTakenTodo(id)
 					return Todo{}, err
