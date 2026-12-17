@@ -814,7 +814,8 @@ func readOnlyGH(words []shellWord) bool {
 	}
 	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 		switch args[0] {
-		case "pr", "issue", "repo", "run", "workflow", "release", "search", "auth", "label", "gist", "status":
+		case "pr", "issue", "repo", "run", "workflow", "release", "search", "auth", "label", "gist", "status",
+			"project", "ruleset", "cache", "alias", "extension":
 			return true
 		}
 	}
@@ -836,7 +837,10 @@ func readOnlyGH(words []shellWord) bool {
 		"issue view", "issue list", "issue status", "repo view", "repo list",
 		"run view", "run list", "workflow view", "workflow list", "release view", "release list",
 		"search issues", "search prs", "search code", "search repos", "search commits",
-		"auth status", "label list", "gist list", "gist view":
+		"auth status", "label list", "gist list", "gist view",
+		"project list", "project view", "project item-list", "project field-list",
+		"ruleset list", "ruleset view", "ruleset check",
+		"cache list", "alias list", "extension list":
 		return true
 	}
 	return false
@@ -863,12 +867,7 @@ func readOnlyUtility(command string, args []shellWord) bool {
 	case "rg":
 		return readOnlyGrepArgs(values)
 	case "sort":
-		_, ok := fileOperandsWithArgs(args, "bCcdfghiMmnRrsuVz", "ktS", []string{
-			"--reverse", "--unique", "--numeric-sort", "--version-sort", "--human-numeric-sort",
-			"--general-numeric-sort", "--ignore-case", "--ignore-leading-blanks", "--ignore-nonprinting", "--dictionary-order",
-			"--month-sort", "--stable", "--zero-terminated", "--check", "--merge", "--debug",
-		}, []string{"--key", "--field-separator", "--parallel", "--buffer-size", "--batch-size", "--sort"})
-		return ok
+		return sortReadOnlyArgs(args)
 	case "uniq":
 		paths, ok := uniqReadOnlyOperands(args)
 		return ok && len(paths) <= 1
@@ -879,10 +878,10 @@ func readOnlyUtility(command string, args []shellWord) bool {
 	case "jq":
 		return lacksOptionPrefix(values, "--run-tests")
 	case "tree":
-		_, ok := fileOperandsWithShortArgs(args, "aAcCdDfFhiJlnNpqQrstuUvx", "LIP", []string{
+		_, ok := fileOperandsWithArgs(args, "aAcCdDfFhiJlnNpqQrstuUvx", "LIP", []string{
 			"--dirsfirst", "--filesfirst", "--noreport", "--gitignore", "--prune", "--si", "--du",
 			"--ignore-case", "--matchdirs", "--inodes", "--device", "--nolinks",
-		})
+		}, []string{"--filelimit", "--sort", "--timefmt", "--charset"})
 		return ok
 	case "awk":
 		return shellread.AwkReads(values)
@@ -894,6 +893,61 @@ func readOnlyUtility(command string, args []shellWord) bool {
 		return shellread.HostnameReads(values)
 	}
 	return false
+}
+
+func sortReadOnlyArgs(args []shellWord) bool {
+	const (
+		sortShortBool = "bCcdfghiMmnRrsuVz"
+		sortShortVal  = "ktS"
+	)
+	sortLongVal := []string{"--key", "--field-separator", "--parallel", "--buffer-size", "--batch-size", "--sort"}
+	normalized := make([]shellWord, 0, len(args))
+	options := true
+	expectVal := false
+	for _, w := range args {
+		if w.dynamic {
+			return false
+		}
+		if expectVal {
+			expectVal = false
+			normalized = append(normalized, w)
+			continue
+		}
+		if options && w.text == "--" {
+			options = false
+		} else if options && strings.HasPrefix(w.text, "--") {
+			flag, val, inline := strings.Cut(w.text, "=")
+			if flag == "--check" && inline {
+				switch val {
+				case "quiet", "silent", "diagnose-first":
+					normalized = append(normalized, shellWord{text: "--check"})
+					continue
+				default:
+					return false
+				}
+			}
+			if !inline && slices.Contains(sortLongVal, flag) {
+				expectVal = true
+			}
+		} else if options && strings.HasPrefix(w.text, "-") && len(w.text) > 1 {
+			flags := w.text[1:]
+			for j := 0; j < len(flags); j++ {
+				if strings.IndexByte(sortShortVal, flags[j]) >= 0 {
+					if j+1 == len(flags) {
+						expectVal = true
+					}
+					break
+				}
+			}
+		}
+		normalized = append(normalized, w)
+	}
+	_, ok := fileOperandsWithArgs(normalized, sortShortBool, sortShortVal, []string{
+		"--reverse", "--unique", "--numeric-sort", "--version-sort", "--human-numeric-sort",
+		"--general-numeric-sort", "--ignore-case", "--ignore-leading-blanks", "--ignore-nonprinting", "--dictionary-order",
+		"--month-sort", "--stable", "--zero-terminated", "--check", "--merge", "--debug", "--random-sort",
+	}, sortLongVal)
+	return ok
 }
 
 func uniqReadOnlyOperands(args []shellWord) ([]shellWord, bool) {

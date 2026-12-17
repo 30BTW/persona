@@ -49,12 +49,6 @@ func fileCommandOptions(command string) (short, valuedShort string, long, valued
 	}
 }
 
-// fileOperandsWithShortArgs additionally accepts valued short options in valuedShort
-// (either attached, e.g. -k2,2n / -t: / -L2, or consuming the next argument).
-func fileOperandsWithShortArgs(args []shellWord, short, valuedShort string, long []string) ([]shellWord, bool) {
-	return fileOperandsWithArgs(args, short, valuedShort, long, nil)
-}
-
 // fileOperandsWithArgs additionally accepts valued long options in valuedLong
 // (either inline, e.g. --key=2,2, or consuming the next argument).
 func fileOperandsWithArgs(args []shellWord, short, valuedShort string, long, valuedLong []string) ([]shellWord, bool) {

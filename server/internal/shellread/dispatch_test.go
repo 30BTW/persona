@@ -1248,3 +1248,96 @@ func TestStreamHeadTailReadOnlyFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHubAndTreeReadOnlyFalsePositives(t *testing.T) {
+	allowedGH := [][]string{
+		{"version"},
+		{"--version"},
+		{"auth", "status"},
+		{"auth", "status", "-a", "-h", "github.com"},
+		{"auth", "status", "--hostname", "github.com", "--no-refresh"},
+		{"gist", "list", "-L", "20", "--public"},
+		{"gist", "view", "abc123", "-f", "note.md", "--raw"},
+		{"project", "list", "--owner", "@me", "--format", "json"},
+		{"project", "view", "1", "--owner", "@me", "--format", "json"},
+		{"project", "item-list", "1", "--owner", "@me", "-L", "50", "--query", "is:open"},
+		{"project", "field-list", "1", "--owner", "@me"},
+		{"ruleset", "list", "-R", "owner/repo", "-L", "20"},
+		{"ruleset", "list", "-o", "nwverse", "--parents"},
+		{"ruleset", "view", "42", "-o", "nwverse"},
+		{"ruleset", "check", "main", "-R", "owner/repo", "--default"},
+		{"cache", "list", "-R", "owner/repo", "-L", "20", "-k", "go-", "-S", "size_in_bytes", "-O", "desc"},
+		{"alias", "list"},
+		{"extension", "list"},
+		{"api", "repos/o/r/pulls/1", "-H", "Accept: application/vnd.github.diff"},
+		{"api", "repos/o/r/issues", "--header=X-GitHub-Api-Version: 2022-11-28", "--jq", ".[0].number"},
+	}
+	for _, args := range allowedGH {
+		if !GitHubQuery(args) {
+			t.Errorf("GitHubQuery(%q) = false, want true", args)
+		}
+	}
+
+	refusedGH := [][]string{
+		{"auth", "status", "--show-token"},
+		{"auth", "status", "-t"},
+		{"auth", "status", "-at"},
+		{"auth", "status", "--show-token=true"},
+		{"auth", "token"},
+		{"auth", "login"},
+		{"gist", "view", "abc123", "--web"},
+		{"gist", "view", "abc123", "-w"},
+		{"gist", "create", "note.md"},
+		{"project", "list", "--web"},
+		{"project", "view", "1", "-w"},
+		{"project", "create", "--owner", "@me"},
+		{"ruleset", "list", "--web"},
+		{"ruleset", "view", "42", "-w"},
+		{"ruleset", "check", "main", "-w"},
+		{"cache", "delete", "123"},
+		{"alias", "set", "pv", "pr view"},
+		{"extension", "install", "owner/gh-ext"},
+		{"api", "repos/o/r", "-H", "Authorization: Bearer secret"},
+		{"api", "repos/o/r", "--header", "Cookie: session=abc"},
+		{"api", "repos/o/r", "--header=Proxy-Authorization: Basic x"},
+		{"api", "repos/o/r", "-H", "@headers.txt"},
+		{"api", "repos/o/r", "-H", "no-colon-header"},
+	}
+	for _, args := range refusedGH {
+		if GitHubQuery(args) {
+			t.Errorf("GitHubQuery(%q) = true, want false", args)
+		}
+	}
+
+	allowedTree := [][]string{
+		{"tree", "--sort", "mtime", "src"},
+		{"tree", "--sort=size", "src"},
+		{"tree", "--filelimit", "50", "src"},
+		{"tree", "--filelimit=50", "src"},
+		{"tree", "--timefmt", "%Y-%m-%d", "src"},
+		{"tree", "--timefmt=%Y-%m-%d", "src"},
+		{"tree", "--charset", "ascii", "src"},
+		{"tree", "--charset=utf-8", "src"},
+	}
+	for _, w := range allowedTree {
+		if !TreeReads(w) {
+			t.Errorf("TreeReads(%q) = false, want true", w)
+		}
+	}
+
+	refusedTree := [][]string{
+		{"tree", "--sort", "--", "-o", "out.txt", "."},
+		{"tree", "--sort", "-o", "out.txt", "."},
+		{"tree", "--sort=", "."},
+		{"tree", "--filelimit", "abc", "."},
+		{"tree", "--filelimit=abc", "."},
+		{"tree", "--filelimit"},
+		{"tree", "--charset", "-o", "out.txt", "."},
+		{"tree", "--timefmt", ""},
+	}
+	for _, w := range refusedTree {
+		if TreeReads(w) {
+			t.Errorf("TreeReads(%q) = true, want false", w)
+		}
+	}
+}

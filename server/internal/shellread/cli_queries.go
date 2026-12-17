@@ -1214,11 +1214,18 @@ const treeShortBoolFlags = "adfspugDhxNCncrQvq"
 
 var treeFlag = lazyre.New("^-[" + treeShortBoolFlags + "]+$")
 
-// TreeFlagTakesNext reports whether arg is a single-dash short-flag bundle
-// accepted by TreeReads whose final character ('L', 'I', or 'P') consumes the
-// following argument.
+// TreeFlagTakesNext reports whether arg is a tree option accepted by TreeReads
+// that consumes the following argument (single-dash short-flag bundles ending in
+// 'L', 'I', or 'P', or space-separated valued long options).
 func TreeFlagTakesNext(arg string) bool {
-	return treeShortValueFlag(arg) != 0
+	if treeShortValueFlag(arg) != 0 {
+		return true
+	}
+	switch arg {
+	case "--sort", "--filelimit", "--timefmt", "--charset":
+		return true
+	}
+	return false
 }
 
 func treeShortValueFlag(arg string) byte {
@@ -1268,9 +1275,37 @@ func TreeReads(w []string) bool {
 			continue
 		}
 		if strings.HasPrefix(w[i], "--") {
-			switch w[i] {
+			flag, val, inline := strings.Cut(w[i], "=")
+			switch flag {
 			case "--dirsfirst", "--filesfirst", "--noreport", "--gitignore", "--prune",
 				"--si", "--du", "--ignore-case", "--matchdirs", "--inodes", "--device", "--nolinks":
+				if inline {
+					return false
+				}
+				continue
+			case "--filelimit":
+				if !inline {
+					if i+1 >= len(w) {
+						return false
+					}
+					i++
+					val = w[i]
+				}
+				if !digits(val) {
+					return false
+				}
+				continue
+			case "--sort", "--timefmt", "--charset":
+				if !inline {
+					if i+1 >= len(w) {
+						return false
+					}
+					i++
+					val = w[i]
+				}
+				if val == "" || strings.HasPrefix(val, "-") {
+					return false
+				}
 				continue
 			default:
 				return false
