@@ -795,15 +795,17 @@ private fun SpatialCodeCard(
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
+            val copyText = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("code", ShareRedact.stripHubCredentialsInText(code)))
+                confirmHaptic()
+                playSound(SpatialSoundCue.Success)
+                copied = true
+            }
             Button(
-                onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("code", ShareRedact.stripHubCredentialsInText(code)))
-                    confirmHaptic()
-                    playSound(SpatialSoundCue.Success)
-                    copied = true
-                },
-                size = ButtonDefaults.Small,
+                onClick = copyText,
+                size = ButtonDefaults.Regular,
+                modifier = Modifier.spatialCompactHitTarget(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.controlFill,
                     contentColor = palette.primaryInk,

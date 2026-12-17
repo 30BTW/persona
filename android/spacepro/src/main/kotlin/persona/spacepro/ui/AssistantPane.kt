@@ -10,9 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,6 +35,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,7 +50,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
@@ -87,6 +89,9 @@ import persona.spacepro.photo.PhotoState
 import persona.spacepro.photo.SendGate
 import persona.spacepro.state.OptimisticStatus
 import persona.spacepro.state.PairingStatus
+import persona.spacepro.state.ScrollTailFingerprint
+import persona.spacepro.state.SpatialFollowBottomPolicy
+import persona.spacepro.state.SpatialLightboxPan
 import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.VoiceMeterFrame
 import persona.spacepro.state.WorkspaceMode
@@ -253,11 +258,35 @@ fun ConversationPane(
     val computerName = state.machines.firstOrNull { it.id == session.machineId }?.displayName
     val dictatingHere = state.activeDictationSessionKey == session.key
     val listState = rememberLazyListState()
-
-    LaunchedEffect(session.key, timelineItems.size) {
-        if (timelineItems.isNotEmpty()) {
-            listState.animateScrollToItem(timelineItems.lastIndex)
+    val pinnedToBottom by remember(listState, timelineItems.size) {
+        derivedStateOf {
+            SpatialFollowBottomPolicy.isNearBottom(
+                totalCount = timelineItems.size,
+                lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+            )
         }
+    }
+    var previousTail by remember { mutableStateOf<ScrollTailFingerprint?>(null) }
+    val currentTail = remember(session.key, timelineItems, rows) {
+        val lastRow = rows.lastOrNull()
+        val tailLength = when (lastRow) {
+            is TranscriptRow.MessageRow -> lastRow.text.length
+            is TranscriptRow.ToolGroupRow -> lastRow.steps.size
+            null -> 0
+        }
+        ScrollTailFingerprint(
+            sessionKey = session.key,
+            itemCount = timelineItems.size,
+            tailLength = tailLength,
+            tailId = timelineItems.lastOrNull()?.key.orEmpty(),
+        )
+    }
+
+    LaunchedEffect(currentTail) {
+        if (SpatialFollowBottomPolicy.shouldAutoScroll(pinnedToBottom, previousTail, currentTail)) {
+            listState.scrollToItem((timelineItems.size - 1).coerceAtLeast(0))
+        }
+        previousTail = currentTail
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -808,9 +837,11 @@ private fun SpatialChatImageThumbnail(
                 color = PicoTheme.colorScheme.labelSecondary,
             )
             if (onLoadChatImage != null) {
+                val retry: () -> Unit = { retryNonce++ }
                 Button(
-                    onClick = { retryNonce++ },
-                    size = ButtonDefaults.Small,
+                    onClick = retry,
+                    size = ButtonDefaults.Regular,
+                    modifier = Modifier.spatialCompactHitTarget(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.controlFill,
                         contentColor = palette.primaryInk,
@@ -845,7 +876,21 @@ private fun SpatialImageLightbox(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
-    var zoom by remember(bitmap) { mutableFloatStateOf(1f) }
+    var zoom by remember(bitmap) { mutableFloatStateOf(SpatialLightboxPan.MIN_ZOOM) }
+    var panX by remember(bitmap) { mutableFloatStateOf(0f) }
+    var panY by remember(bitmap) { mutableFloatStateOf(0f) }
+    var viewportSize by remember(bitmap) { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(zoom, viewportSize) {
+        val (nx, ny) = SpatialLightboxPan.clampOffset(
+            offsetX = panX,
+            offsetY = panY,
+            zoom = zoom,
+            viewportWidthPx = viewportSize.width.toFloat(),
+            viewportHeightPx = viewportSize.height.toFloat(),
+        )
+        panX = nx
+        panY = ny
+    }
     val secondaryColors = ButtonDefaults.buttonColors(
         containerColor = palette.controlFill,
         contentColor = palette.primaryInk,
@@ -874,22 +919,22 @@ private fun SpatialImageLightbox(
                 modifier = Modifier.weight(1f),
             )
             Button(
-                onClick = { zoom = (zoom - 0.5f).coerceAtLeast(1f) },
-                enabled = zoom > 1f,
+                onClick = { zoom = (zoom - SpatialLightboxPan.ZOOM_STEP).coerceAtLeast(SpatialLightboxPan.MIN_ZOOM) },
+                enabled = zoom > SpatialLightboxPan.MIN_ZOOM,
                 size = ButtonDefaults.Regular,
                 modifier = Modifier.spatialCompactHitTarget(),
                 colors = secondaryColors,
             ) { Text(stringResource(R.string.spacepro_image_zoom_out), style = spatialMetaStyle(), maxLines = 1) }
             Button(
-                onClick = { zoom = 1f },
-                enabled = zoom != 1f,
+                onClick = { zoom = SpatialLightboxPan.MIN_ZOOM },
+                enabled = zoom != SpatialLightboxPan.MIN_ZOOM,
                 size = ButtonDefaults.Regular,
                 modifier = Modifier.spatialCompactHitTarget(),
                 colors = secondaryColors,
             ) { Text(stringResource(R.string.spacepro_image_zoom_reset), style = spatialMetaStyle(), maxLines = 1) }
             Button(
-                onClick = { zoom = (zoom + 0.5f).coerceAtMost(2.5f) },
-                enabled = zoom < 2.5f,
+                onClick = { zoom = (zoom + SpatialLightboxPan.ZOOM_STEP).coerceAtMost(SpatialLightboxPan.MAX_ZOOM) },
+                enabled = zoom < SpatialLightboxPan.MAX_ZOOM,
                 size = ButtonDefaults.Regular,
                 modifier = Modifier.spatialCompactHitTarget(),
                 colors = secondaryColors,
@@ -907,8 +952,33 @@ private fun SpatialImageLightbox(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(SpatialTokens.ControlRadius))
                 .background(palette.canvasSurface)
-                .horizontalScroll(rememberScrollState())
-                .verticalScroll(rememberScrollState())
+                .onSizeChanged { measured ->
+                    viewportSize = measured
+                    val (nx, ny) = SpatialLightboxPan.clampOffset(
+                        offsetX = panX,
+                        offsetY = panY,
+                        zoom = zoom,
+                        viewportWidthPx = measured.width.toFloat(),
+                        viewportHeightPx = measured.height.toFloat(),
+                    )
+                    panX = nx
+                    panY = ny
+                }
+                .pointerInput(zoom, viewportSize) {
+                    if (zoom <= SpatialLightboxPan.MIN_ZOOM) return@pointerInput
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        val (nx, ny) = SpatialLightboxPan.clampOffset(
+                            offsetX = panX + dragAmount.x,
+                            offsetY = panY + dragAmount.y,
+                            zoom = zoom,
+                            viewportWidthPx = viewportSize.width.toFloat(),
+                            viewportHeightPx = viewportSize.height.toFloat(),
+                        )
+                        panX = nx
+                        panY = ny
+                    }
+                }
                 .padding(12.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -918,7 +988,12 @@ private fun SpatialImageLightbox(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer(scaleX = zoom, scaleY = zoom),
+                    .graphicsLayer(
+                        scaleX = zoom,
+                        scaleY = zoom,
+                        translationX = panX,
+                        translationY = panY,
+                    ),
             )
         }
     }
