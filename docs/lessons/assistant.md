@@ -602,6 +602,11 @@ Pitfalls, unusual behavior, and decisions at the time (formerly `CLAUDE.md`; ind
   tries once more before the answer falls back to a card of its own; another refusal still falls back at once. Waiting
   synchronously is the whole fix here: the run is over, so no tick can write that card later.
 
+- **A live input can outlive its projection.** A runtime may accept an input into a native queue, show it in the
+  conversation and then drop the projection when the foreground wait expires. A missing answer cannot prove the worker
+  refused the input. Preserve its ID for readback. A busy session can already be on its next request, so check the
+  original turn's closing marker before declaring the result unknown.
+
 - **A quiet ending says nothing when the run has no card left, so a timeout must carry a note** (#3930). `channel.Run.Check`
   returned the 2-hour held timeout (`HeldMost`) with no note, and `checkChannelRun` turns an empty note into `Quiet`; the
   Lark sink answers a quiet ending only by rewriting the card it still has (`server/internal/modules/lark/turn.go`), and a held run has none —

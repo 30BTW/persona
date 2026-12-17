@@ -40,6 +40,8 @@
   "tools_called_one": "ツールを {count} 回呼び出し",
   "tools_called_other": "ツールを {count} 回呼び出し",
   "state_working": "処理中",
+  "state_received": "受信済み・実行待ち",
+  "state_unconfirmed": "実行結果を確認できません",
   "state_queued": "待機中",
   "state_preparing": "準備中",
   "preparing_summary": "準備中…",

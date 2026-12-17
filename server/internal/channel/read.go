@@ -180,6 +180,12 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 		out = append(out, TrimAnswer(text))
 	}
 	words := endsInWords(tail)
+	completed := words && lastTurnCompleted(tail)
+	// An idle session can vouch for an unmarked reply only at its current
+	// tail. A later turn or a conflicting duration needs positive proof.
+	if r.ReceiptPending && words && !completed && (bounded || hasTurnDuration(tail)) {
+		return Reading{Last: after, History: history, Rescanned: rescan}, firstTo, allFound, nil
+	}
 	return Reading{
 		Answer:     strings.Join(out, "\n\n"),
 		Found:      true,
@@ -188,7 +194,7 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 		Rescanned:  rescan,
 		Stopped:    Stopped(tail),
 		Words:      words,
-		Completed:  words && lastTurnCompleted(tail),
+		Completed:  completed,
 		InFlight:   inFlight(tail),
 		LastItemAt: lastItemAt(tail),
 	}, firstTo, true, nil

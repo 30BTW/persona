@@ -40,6 +40,8 @@
   "tools_called_one": "调用了 {count} 次工具",
   "tools_called_other": "调用了 {count} 次工具",
   "state_working": "处理中",
+  "state_received": "已收到，等待执行",
+  "state_unconfirmed": "执行结果未确认",
   "state_queued": "排队中",
   "state_preparing": "准备中",
   "preparing_summary": "准备中…",
