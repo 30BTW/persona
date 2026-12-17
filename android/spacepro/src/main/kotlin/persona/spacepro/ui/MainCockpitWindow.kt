@@ -377,6 +377,16 @@ private fun CockpitContent(
                                         onKnowledgeSearchChange = controller::updateKnowledgeSearch,
                                         onOpenKnowledgeEntry = controller::openKnowledgeEntry,
                                         onCloseKnowledgeEntry = controller::closeKnowledgeEntry,
+                                        onLoadInboxThread = controller::loadInboxThread,
+                                        onReplyInboxItem = controller::replyToInboxItem,
+                                        onLoadInboxDoneHistory = controller::loadInboxDoneHistory,
+                                        onAnswerTodoAsk = controller::answerTodoAsk,
+                                        onStartTodoPlan = controller::startTodoPlan,
+                                        onDismissTodoPlan = controller::dismissTodoPlan,
+                                        onAcceptTodoDelivery = controller::acceptTodoDelivery,
+                                        onRequestSecondOpinion = { targetKey, req ->
+                                            controller.requestSecondOpinion(targetKey, req)
+                                        },
                                     )
                                 } else {
                                     HubParityWebPane(

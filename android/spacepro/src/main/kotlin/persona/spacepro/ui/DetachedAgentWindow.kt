@@ -13,9 +13,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -79,6 +82,7 @@ fun DetachedAgentWindow(
     }
     val session = slice.session
     val computer = slice.computer
+    var terminalFocused by remember(targetKey) { mutableStateOf(false) }
 
     DisposableEffect(targetKey) {
         if (targetKey != null) {
@@ -105,7 +109,7 @@ fun DetachedAgentWindow(
                     ctrlPressed = native.isCtrlPressed,
                     altPressed = native.isAltPressed,
                     shiftPressed = native.isShiftPressed,
-                    terminalActive = false,
+                    terminalActive = terminalFocused,
                     canDismissLayer = canDismiss,
                 ) ?: return@onPreviewKeyEvent false
                 when (action) {
@@ -287,7 +291,12 @@ fun DetachedAgentWindow(
                 }
             }
 
-            Box(modifier = Modifier.weight(0.95f).fillMaxHeight()) {
+            Box(
+                modifier = Modifier
+                    .weight(0.95f)
+                    .fillMaxHeight()
+                    .onFocusChanged { terminalFocused = it.hasFocus },
+            ) {
                 LiveTerminalPanel(
                     sessionKey = session.key,
                     role = TerminalPanelRole.Detached,

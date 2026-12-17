@@ -29,6 +29,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,7 +84,7 @@ object SpatialAgentsGrouping {
                     if (wt.sessions.isEmpty()) return@forEach
                     add(
                         AgentTreeSection(
-                            groupKey = "${machine.machineId}::${repo.repoLabel}::${wt.cwd.ifBlank { wt.worktreeLabel }}",
+                            groupKey = "${machine.machineId}::${repo.repoLabel}::${wt.cwd}::${wt.worktreeLabel}",
                             machineId = machine.machineId,
                             machineName = machine.machineName,
                             repoLabel = repo.repoLabel,
@@ -315,6 +317,9 @@ private fun AgentRepoGroupHeader(
     toggleExpanded: () -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
+    val expandedStateLabel = stringResource(
+        if (expanded) R.string.spacepro_state_expanded else R.string.spacepro_state_collapsed,
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -323,6 +328,7 @@ private fun AgentRepoGroupHeader(
             .background(palette.readingInset)
             .spatialControlFocus()
             .spatialHoverEffect()
+            .semantics { stateDescription = expandedStateLabel }
             .clickable(role = Role.Button, onClick = toggleExpanded)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -6,6 +6,8 @@ import persona.core.contracts.Interaction
 import persona.core.contracts.Item
 import persona.core.contracts.Machine
 import persona.core.contracts.MetricSample
+import persona.core.contracts.SecondOpinionResponse
+import persona.core.contracts.SecondOpinionStatus
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionReviewStateResponse
@@ -182,6 +184,7 @@ data class VoiceOrbState(
     val partialTranscript: String = "",
     val finalTranscript: String = "",
     val errorMessage: String? = null,
+    val inputRouteLabel: String = "",
 ) {
     val activeTranscript: String
         get() = listOf(finalTranscript.trim(), partialTranscript.trim())
@@ -220,6 +223,36 @@ data class InboxItemSummary(
     val linkedStatusLine: String? = null,
     val linkedLeaderName: String? = null,
     val linkedProgressState: String? = null,
+    val feedId: String? = null,
+    val hubId: String = id,
+    val mailReplyTarget: persona.core.contracts.api.MailReplyTarget? = null,
+)
+
+data class InboxThreadMessage(
+    val id: String,
+    val sender: String,
+    val text: String,
+    val ts: String? = null,
+)
+
+data class SpatialInboxThreadState(
+    val messages: List<InboxThreadMessage> = emptyList(),
+    val loading: Boolean = false,
+    val replying: Boolean = false,
+    val loadError: String? = null,
+    val replyError: String? = null,
+    val failedReplyText: String? = null,
+    val mailReplyTarget: persona.core.contracts.api.MailReplyTarget? = null,
+) {
+    val error: String? get() = replyError ?: loadError
+}
+
+data class SpatialSecondOpinionState(
+    val status: SecondOpinionStatus? = null,
+    val loading: Boolean = false,
+    val requesting: Boolean = false,
+    val response: SecondOpinionResponse? = null,
+    val error: String? = null,
 )
 
 data class DirectionSummary(
@@ -352,6 +385,7 @@ data class SpatialKnowledgeState(
     val searchQuery: String = "",
     val searchHits: List<KnowledgeHit> = emptyList(),
     val searching: Boolean = false,
+    val searchError: String? = null,
     val selectedEntryKey: String? = null,
     val selectedDetail: KnowledgeDetailResponse? = null,
     val detailLoading: Boolean = false,
@@ -363,6 +397,7 @@ data class SpatialSessionFilesState(
     val status: SessionGitStatus? = null,
     val commits: List<SessionGitCommit> = emptyList(),
     val selectedDiffPath: String? = null,
+    val selectedDiffStaged: Boolean = false,
     val selectedDiff: SessionGitDiff? = null,
     val loading: Boolean = false,
     val diffLoading: Boolean = false,
@@ -403,8 +438,12 @@ data class SpatialUiState(
     val mutatingTodoIds: Set<String> = emptySet(),
     val creatingTodo: Boolean = false,
     val hubParity: HubParitySnapshot = HubParitySnapshot(),
+    val inboxThreads: Map<String, SpatialInboxThreadState> = emptyMap(),
+    val inboxDoneHistory: List<InboxItemSummary> = emptyList(),
+    val inboxDoneHistoryLoading: Boolean = false,
     val knowledge: SpatialKnowledgeState = SpatialKnowledgeState(),
     val sessionFilesBySession: Map<SessionKey, SpatialSessionFilesState> = emptyMap(),
+    val secondOpinions: Map<String, SpatialSecondOpinionState> = emptyMap(),
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
     val pendingPhotos: Map<SessionKey, List<PendingPhoto>> = emptyMap(),

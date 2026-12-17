@@ -61,12 +61,16 @@ object SpatialKnowledgeFilesModel {
         return ShareRedact.stripHubCredentialsInText(sections.joinToString("\n\n"))
     }
 
-    /** Parses a search hit's `kind/id` path (e.g. `projects/spacepro/summary.md` -> `Projects to "spacepro"`). */
+    /** Parses a search hit path mirroring `KnowledgeHit.reference()` (strips `.json` only on 2-part paths). */
     fun parseHitTarget(path: String): Pair<KnowledgeKind, String>? {
         val parts = path.trim().removePrefix("/").split('/').filter(String::isNotBlank)
-        if (parts.size < 2) return null
+        if (parts.size < 2 || parts.any { it == "." || it == ".." }) return null
         val kind = KnowledgeKind.fromWire(parts[0]) ?: return null
-        val rawId = parts[1].removeSuffix(".md")
+        val rawId = if (parts.size == 2 && parts[1].endsWith(".json")) {
+            parts[1].removeSuffix(".json")
+        } else {
+            parts[1]
+        }
         if (rawId.isBlank()) return null
         return kind to rawId
     }
@@ -228,8 +232,12 @@ object SpatialKnowledgeFilesModel {
                     entry.tags.orEmpty().any { it.lowercase().contains(q) }
             }
             .map { entry ->
+                val hitPath = when (KnowledgeKind.fromWire(entry.kind)) {
+                    KnowledgeKind.Docs, KnowledgeKind.Recordings -> "${entry.kind}/${entry.id}.json"
+                    else -> "${entry.kind}/${entry.id}/summary.md"
+                }
                 KnowledgeHit(
-                    path = "${entry.kind}/${entry.id}.md",
+                    path = hitPath,
                     line = "${entry.name} — ${entry.oneLine.orEmpty()}",
                 )
             }
@@ -329,6 +337,7 @@ internal class SpatialKnowledgeAndFilesCoordinator(
     private var knowledgeDetailJob: Job? = null
     private val sessionFilesJobs = mutableMapOf<SessionKey, Job>()
     private val sessionDiffJobs = mutableMapOf<SessionKey, Job>()
+    private val sessionDiffSeq = mutableMapOf<SessionKey, Long>()
 
     /** Cancels all in-flight jobs on hub teardown; caller MUST hold [hubStorageLock]. */
     fun clearLocked() {
@@ -342,18 +351,33 @@ internal class SpatialKnowledgeAndFilesCoordinator(
         sessionFilesJobs.clear()
         sessionDiffJobs.values.forEach { it.cancel() }
         sessionDiffJobs.clear()
+        sessionDiffSeq.clear()
     }
 
     fun selectKnowledgeKind(kind: KnowledgeKind) {
-        state.update {
-            it.copy(
-                knowledge = it.knowledge.copy(
-                    selectedKind = kind,
-                    selectedEntryKey = null,
-                    selectedDetail = null,
-                    error = null,
-                ),
-            )
+        synchronized(hubStorageLock) {
+            knowledgeDetailJob?.cancel()
+            knowledgeDetailJob = null
+            knowledgeListJob?.cancel()
+            knowledgeListJob = null
+            knowledgeSearchJob?.cancel()
+            knowledgeSearchJob = null
+            state.update {
+                it.copy(
+                    knowledge = it.knowledge.copy(
+                        selectedKind = kind,
+                        entries = emptyList(),
+                        searchQuery = "",
+                        searchHits = emptyList(),
+                        searching = false,
+                        searchError = null,
+                        selectedEntryKey = null,
+                        selectedDetail = null,
+                        detailLoading = false,
+                        error = null,
+                    ),
+                )
+            }
         }
         refreshKnowledge(kind)
     }
@@ -467,8 +491,9 @@ internal class SpatialKnowledgeAndFilesCoordinator(
                 it.copy(
                     knowledge = it.knowledge.copy(
                         searchQuery = query,
-                        searchHits = if (trimmed.isEmpty()) emptyList() else it.knowledge.searchHits,
+                        searchHits = emptyList(),
                         searching = trimmed.isNotEmpty() && connection != null,
+                        searchError = null,
                     ),
                 )
             }
@@ -481,6 +506,7 @@ internal class SpatialKnowledgeAndFilesCoordinator(
                     knowledge = it.knowledge.copy(
                         searchHits = SpatialKnowledgeFilesModel.demoSearch(trimmed),
                         searching = false,
+                        searchError = null,
                     ),
                 )
             }
@@ -488,7 +514,7 @@ internal class SpatialKnowledgeAndFilesCoordinator(
         }
 
         if (connection == null || hubScope == null || token == null || baseUrl == null) {
-            state.update { it.copy(knowledge = it.knowledge.copy(searching = false)) }
+            state.update { it.copy(knowledge = it.knowledge.copy(searching = false, searchError = null)) }
             return
         }
 
@@ -504,16 +530,32 @@ internal class SpatialKnowledgeAndFilesCoordinator(
                 )
                 repo.search(trimmed)
             }
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
             synchronized(hubStorageLock) {
                 if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) return@launch
                 state.update { current ->
                     if (current.knowledge.searchQuery.trim() != trimmed) return@update current
-                    current.copy(
-                        knowledge = current.knowledge.copy(
-                            searchHits = result.getOrDefault(emptyList()),
-                            searching = false,
-                        ),
-                    )
+                    if (result.isSuccess) {
+                        current.copy(
+                            knowledge = current.knowledge.copy(
+                                searchHits = result.getOrThrow(),
+                                searching = false,
+                                searchError = null,
+                            ),
+                        )
+                    } else {
+                        current.copy(
+                            knowledge = current.knowledge.copy(
+                                searchHits = emptyList(),
+                                searching = false,
+                                searchError = SpatialErrorFormatting.formatUserFacingError(
+                                    err!!,
+                                    current.selectedLanguageTag,
+                                ),
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -741,17 +783,23 @@ internal class SpatialKnowledgeAndFilesCoordinator(
     fun toggleSessionFileDiff(sessionKey: SessionKey, path: String, staged: Boolean) {
         if (path.isBlank()) return
         val existing = state.value.sessionFilesBySession[sessionKey]
-        if (existing?.selectedDiffPath == path) {
+        if (existing?.selectedDiffPath == path && existing.selectedDiffStaged == staged) {
             synchronized(hubStorageLock) {
                 sessionDiffJobs.remove(sessionKey)?.cancel()
-            }
-            state.update { current ->
-                val prev = current.sessionFilesBySession[sessionKey] ?: return@update current
-                current.copy(
-                    sessionFilesBySession = current.sessionFilesBySession + (
-                        sessionKey to prev.copy(selectedDiffPath = null, selectedDiff = null, diffLoading = false)
-                    ),
-                )
+                sessionDiffSeq[sessionKey] = (sessionDiffSeq[sessionKey] ?: 0L) + 1L
+                state.update { current ->
+                    val prev = current.sessionFilesBySession[sessionKey] ?: return@update current
+                    current.copy(
+                        sessionFilesBySession = current.sessionFilesBySession + (
+                            sessionKey to prev.copy(
+                                selectedDiffPath = null,
+                                selectedDiffStaged = false,
+                                selectedDiff = null,
+                                diffLoading = false,
+                            )
+                        ),
+                    )
+                }
             }
             return
         }
@@ -761,6 +809,7 @@ internal class SpatialKnowledgeAndFilesCoordinator(
         val demo: DemoHub?
         val scope: CoroutineScope
         val cwd: String
+        val diffSeq: Long
         synchronized(hubStorageLock) {
             hubGen = currentGenLocked()
             connection = activeLiveConnectionLocked()
@@ -768,12 +817,15 @@ internal class SpatialKnowledgeAndFilesCoordinator(
             scope = activeScopeLocked() ?: defaultScope
             cwd = state.value.sessions.firstOrNull { it.key == sessionKey }?.cwd.orEmpty()
             sessionDiffJobs.remove(sessionKey)?.cancel()
+            diffSeq = (sessionDiffSeq[sessionKey] ?: 0L) + 1L
+            sessionDiffSeq[sessionKey] = diffSeq
             state.update { current ->
                 val prev = current.sessionFilesBySession[sessionKey] ?: SpatialSessionFilesState()
                 current.copy(
                     sessionFilesBySession = current.sessionFilesBySession + (
                         sessionKey to prev.copy(
                             selectedDiffPath = path,
+                            selectedDiffStaged = staged,
                             selectedDiff = null,
                             diffLoading = true,
                         )
@@ -789,6 +841,7 @@ internal class SpatialKnowledgeAndFilesCoordinator(
                     sessionFilesBySession = current.sessionFilesBySession + (
                         sessionKey to prev.copy(
                             selectedDiffPath = path,
+                            selectedDiffStaged = staged,
                             selectedDiff = SpatialKnowledgeFilesModel.demoDiffFor(path),
                             diffLoading = false,
                         )
@@ -814,17 +867,20 @@ internal class SpatialKnowledgeAndFilesCoordinator(
             val result = runCatching {
                 HubSessionFiles(connection).diff(sessionKey.machineId, cwd, path, staged)
             }
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
             synchronized(hubStorageLock) {
                 if (currentGenLocked() != hubGen || activeLiveConnectionLocked() !== connection) return@launch
+                if (sessionDiffSeq[sessionKey] != diffSeq) return@launch
                 state.update { current ->
                     val prev = current.sessionFilesBySession[sessionKey] ?: return@update current
-                    if (prev.selectedDiffPath != path) return@update current
+                    if (prev.selectedDiffPath != path || prev.selectedDiffStaged != staged) return@update current
                     current.copy(
                         sessionFilesBySession = current.sessionFilesBySession + (
                             sessionKey to prev.copy(
                                 selectedDiff = result.getOrNull(),
                                 diffLoading = false,
-                                error = result.exceptionOrNull()?.takeIf { it !is CancellationException }?.let {
+                                error = err?.let {
                                     SpatialErrorFormatting.formatUserFacingError(it, current.selectedLanguageTag)
                                 },
                             )
@@ -834,7 +890,7 @@ internal class SpatialKnowledgeAndFilesCoordinator(
             }
         }
         synchronized(hubStorageLock) {
-            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection) {
+            if (currentGenLocked() == hubGen && activeLiveConnectionLocked() === connection && sessionDiffSeq[sessionKey] == diffSeq) {
                 sessionDiffJobs[sessionKey] = job
             } else {
                 job.cancel()

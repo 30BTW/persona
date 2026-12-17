@@ -315,22 +315,28 @@ fun SpatialQuickSwitcherOverlay(
     var query by remember { mutableStateOf("") }
     var highlightedIndex by remember { mutableIntStateOf(0) }
     var remoteHits by remember { mutableStateOf<List<AssistantSearchResult>>(emptyList()) }
+    var remoteHitsQuery by remember { mutableStateOf("") }
     val queryFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(query, onSearchChats) {
         val searchFn = onSearchChats
         val trimmed = query.trim()
+        remoteHits = emptyList()
+        remoteHitsQuery = ""
         if (searchFn == null || trimmed.length < 2) {
-            remoteHits = emptyList()
             return@LaunchedEffect
         }
         delay(250)
-        remoteHits = try {
+        val fetched = try {
             searchFn(trimmed)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             emptyList()
+        }
+        if (query.trim() == trimmed) {
+            remoteHits = fetched
+            remoteHitsQuery = trimmed
         }
     }
 
@@ -378,9 +384,10 @@ fun SpatialQuickSwitcherOverlay(
             },
         )
     }
-    val visibleMatches = remember(allEntries, query, remoteHits, mainChatTitle) {
+    val visibleMatches = remember(allEntries, query, remoteHits, remoteHitsQuery, mainChatTitle) {
         val local = SpatialQuickSwitcherModel.visibleEntries(allEntries, query)
-        if (query.trim().length < 2 || remoteHits.isEmpty()) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2 || remoteHits.isEmpty() || remoteHitsQuery != trimmed) {
             local
         } else {
             SpatialQuickSwitcherModel.mergeRemoteChatHits(

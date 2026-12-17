@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -188,8 +189,37 @@ internal fun SpatialKnowledgeWorkbench(
 
         val searching = knowledge.searchQuery.trim().isNotEmpty()
         if (searching) {
+            val searchErr = knowledge.searchError
             if (knowledge.searching) {
                 WorkbenchEmptyCard(message = stringResource(R.string.spacepro_knowledge_searching))
+            } else if (!searchErr.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .readingSurface(fill = palette.dangerContainer)
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = searchErr,
+                        style = spatialMetaStyle(),
+                        color = palette.dangerAccent,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val retry: () -> Unit = { onSearchQueryChange(knowledge.searchQuery) }
+                    Button(
+                        onClick = retry,
+                        size = ButtonDefaults.Regular,
+                        modifier = Modifier.spatialCompactHitTarget(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.controlFill,
+                            contentColor = palette.primaryInk,
+                        ),
+                    ) {
+                        Text(stringResource(R.string.spacepro_retry), style = spatialMetaStyle(), maxLines = 1)
+                    }
+                }
             } else if (knowledge.searchHits.isEmpty()) {
                 WorkbenchEmptyCard(message = stringResource(R.string.spacepro_knowledge_search_empty))
             } else {
@@ -198,7 +228,7 @@ internal fun SpatialKnowledgeWorkbench(
                     verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
                     contentPadding = PaddingValues(bottom = 72.dp),
                 ) {
-                    items(knowledge.searchHits, key = { "${it.path}#${it.line.hashCode()}" }) { hit ->
+                    itemsIndexed(knowledge.searchHits, key = { idx, hit -> "hit:$idx:${hit.path}" }) { _, hit ->
                         val target = remember(hit.path) { SpatialKnowledgeFilesModel.parseHitTarget(hit.path) }
                         val expand: () -> Unit = {
                             if (target != null) onOpenEntry(target.first, target.second)

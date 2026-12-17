@@ -31,8 +31,13 @@ class SpaceProWave7KnowledgeFilesTest {
         )
         assertEquals(
             KnowledgeKind.Recordings to "weekly-sync",
+            SpatialKnowledgeFilesModel.parseHitTarget("/recordings/weekly-sync.json"),
+        )
+        assertEquals(
+            KnowledgeKind.Recordings to "weekly-sync.md",
             SpatialKnowledgeFilesModel.parseHitTarget("/recordings/weekly-sync.md"),
         )
+        assertNull(SpatialKnowledgeFilesModel.parseHitTarget("projects/../secret/summary.md"))
         assertNull(SpatialKnowledgeFilesModel.parseHitTarget(""))
         assertNull(SpatialKnowledgeFilesModel.parseHitTarget("unknown_kind/item.md"))
         assertNull(SpatialKnowledgeFilesModel.parseHitTarget("projects"))

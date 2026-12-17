@@ -40,6 +40,7 @@ import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.SubscriptionSummaryLine
 import persona.core.contracts.api.UsageDay
 import persona.core.contracts.api.UsageProject
+import persona.core.contracts.api.subscriptionCounts
 import persona.spacepro.R
 import persona.spacepro.state.TokenUsageSummary
 import kotlin.math.roundToInt
@@ -66,6 +67,7 @@ data class UsageShareBar(
     val fraction: Float,
     val percent: Int,
     val subtitle: String? = null,
+    val specialKind: String? = null,
 )
 
 data class UsageRangeViewModel(
@@ -76,7 +78,13 @@ data class UsageRangeViewModel(
     val cacheWriteTokens: Long,
     val outputTokens: Long,
     val cacheHitPercent: Int,
+    val cacheHitPercentOrNull: Int? = null,
+    val cacheHitPercent7d: Int? = null,
+    val requests30d: Int = totalRequests,
     val peakDayTokens: Long,
+    val displayedPeakDayTokens: Long = peakDayTokens,
+    val hasData: Boolean = totalTokens > 0L,
+    val projectWindowDays: Int = 0,
     val dailyBars: List<UsageDayBar>,
     val machineShares: List<UsageShareBar>,
     val agentShares: List<UsageShareBar>,
@@ -84,30 +92,90 @@ data class UsageRangeViewModel(
 )
 
 /**
- * Pure Kotlin projections for native Cloud Crystal Token Usage & Extensions workbenches (Wave 6).
- * Strictly JVM-testable with zero division-by-zero risks and canonical status severity ordering.
+ * Pure Kotlin projections for native Cloud Crystal Token Usage & Extensions workbenches (Wave 6 + Wave 10 hardening).
+ * Strictly JVM-testable with zero division-by-zero risks, prompt-token cache-hit denominator, and canonical severity order.
  */
 object SpatialUsageExtensionsModel {
+    const val AGENT_HISTORICAL_KIND = "__historical_agent__"
+    const val MAX_VISIBLE_CHART_DAYS = 14
+
+    /** Cache hit rate defined strictly over prompt tokens (`docs/server/machines.md`): cacheRead / (input + cacheWrite + cacheRead). */
+    fun computeCacheHitPercent(input: Long, cacheWrite: Long, cacheRead: Long): Int? {
+        val safeIn = input.coerceAtLeast(0L)
+        val safeWrite = cacheWrite.coerceAtLeast(0L)
+        val safeRead = cacheRead.coerceAtLeast(0L)
+        val promptTokens = safeIn + safeWrite + safeRead
+        if (promptTokens <= 0L) return null
+        return ((safeRead * 100.0) / promptTokens).roundToInt().coerceIn(0, 100)
+    }
+
     fun summarizeUsage(
         usage: TokenUsageSummary,
         range: UsageWorkbenchRange,
     ): UsageRangeViewModel {
+        val days7 = usage.recentDays.takeLast(7)
+        val days30 = usage.recentDays.takeLast(30)
+        val cacheHit7d = computeCacheHitPercent(
+            input = days7.sumOf { it.input.coerceAtLeast(0L) },
+            cacheWrite = days7.sumOf { it.cacheWrite.coerceAtLeast(0L) },
+            cacheRead = days7.sumOf { it.cacheRead.coerceAtLeast(0L) },
+        )
+        val requests30d = days30.sumOf { it.requests.coerceAtLeast(0) }
+
+        val selectedProjectRange = usage.projectUsage?.ranges
+            ?.let { ranges ->
+                when (range) {
+                    UsageWorkbenchRange.Days7 -> ranges.firstOrNull { it.days == 7 } ?: ranges.firstOrNull()
+                    else -> ranges.firstOrNull { it.days == 30 } ?: ranges.maxByOrNull { it.days }
+                }
+            }
+
         val windowDays: List<UsageDay> = when (range) {
-            UsageWorkbenchRange.Days7 -> usage.recentDays.takeLast(7)
-            UsageWorkbenchRange.Days30, UsageWorkbenchRange.Projects -> usage.recentDays.takeLast(30)
+            UsageWorkbenchRange.Days7 -> days7
+            UsageWorkbenchRange.Days30, UsageWorkbenchRange.Projects -> days30
         }
-        val input = windowDays.sumOf { it.input.coerceAtLeast(0L) }
-        val cacheRead = windowDays.sumOf { it.cacheRead.coerceAtLeast(0L) }
-        val cacheWrite = windowDays.sumOf { it.cacheWrite.coerceAtLeast(0L) }
-        val output = windowDays.sumOf { it.output.coerceAtLeast(0L) }
+
+        val useProjectTotals = range == UsageWorkbenchRange.Projects && selectedProjectRange != null
+        val input = if (useProjectTotals) {
+            selectedProjectRange!!.total.input.coerceAtLeast(0L)
+        } else {
+            windowDays.sumOf { it.input.coerceAtLeast(0L) }
+        }
+        val cacheRead = if (useProjectTotals) {
+            selectedProjectRange!!.total.cacheRead.coerceAtLeast(0L)
+        } else {
+            windowDays.sumOf { it.cacheRead.coerceAtLeast(0L) }
+        }
+        val cacheWrite = if (useProjectTotals) {
+            selectedProjectRange!!.total.cacheWrite.coerceAtLeast(0L)
+        } else {
+            windowDays.sumOf { it.cacheWrite.coerceAtLeast(0L) }
+        }
+        val output = if (useProjectTotals) {
+            selectedProjectRange!!.total.output.coerceAtLeast(0L)
+        } else {
+            windowDays.sumOf { it.output.coerceAtLeast(0L) }
+        }
         val total = (input + cacheRead + cacheWrite + output).coerceAtLeast(0L)
-        val requests = windowDays.sumOf { it.requests.coerceAtLeast(0) }
-        val cacheHit = if (total > 0L) ((cacheRead * 100.0) / total).roundToInt().coerceIn(0, 100) else 0
+        val requests = if (useProjectTotals) {
+            selectedProjectRange!!.total.requests.coerceAtLeast(0)
+        } else {
+            windowDays.sumOf { it.requests.coerceAtLeast(0) }
+        }
+        val cacheHitOrNull = computeCacheHitPercent(input, cacheWrite, cacheRead)
+        val cacheHit = cacheHitOrNull ?: 0
         val peak = windowDays.maxOfOrNull { it.total.coerceAtLeast(0L) } ?: 0L
+        val visibleWindow = if (windowDays.size > MAX_VISIBLE_CHART_DAYS) {
+            windowDays.takeLast(MAX_VISIBLE_CHART_DAYS)
+        } else {
+            windowDays
+        }
+        val displayedPeak = visibleWindow.maxOfOrNull { it.total.coerceAtLeast(0L) } ?: 0L
 
         val bars = windowDays.map { day ->
             val dayTotal = day.total.coerceAtLeast(0L)
-            val frac = if (peak > 0L) (dayTotal.toFloat() / peak.toFloat()).coerceIn(0f, 1f) else 0f
+            val denom = if (windowDays.size > MAX_VISIBLE_CHART_DAYS) displayedPeak else peak
+            val frac = if (denom > 0L) (dayTotal.toFloat() / denom.toFloat()).coerceIn(0f, 1f) else 0f
             UsageDayBar(
                 date = day.date,
                 shortLabel = day.date.takeLast(5).ifBlank { day.date },
@@ -118,7 +186,7 @@ object SpatialUsageExtensionsModel {
         }
 
         val hourly = usage.hourlyUsage
-        val machineRaw = hourly?.machines.orEmpty().sortedByDescending { it.total }
+        val machineRaw = hourly?.machines.orEmpty().filter { it.total > 0L }.sortedByDescending { it.total }
         val machineDenom = machineRaw.sumOf { it.total.coerceAtLeast(0L) }.coerceAtLeast(1L)
         val machineShares = machineRaw.map { m ->
             val t = m.total.coerceAtLeast(0L)
@@ -133,29 +201,25 @@ object SpatialUsageExtensionsModel {
             )
         }
 
-        val agentRaw = hourly?.agents.orEmpty().sortedByDescending { it.total }
+        val agentRaw = hourly?.agents.orEmpty().filter { it.total > 0L }.sortedByDescending { it.total }
         val agentDenom = agentRaw.sumOf { it.total.coerceAtLeast(0L) }.coerceAtLeast(1L)
         val agentShares = agentRaw.map { a ->
             val t = a.total.coerceAtLeast(0L)
             val frac = (t.toFloat() / agentDenom.toFloat()).coerceIn(0f, 1f)
+            val isHistorical = a.agent.isBlank()
             UsageShareBar(
-                key = a.agent.ifBlank { "other" },
-                label = a.agent.ifBlank { "other" },
+                key = if (isHistorical) AGENT_HISTORICAL_KIND else a.agent,
+                label = a.agent,
                 totalTokens = t,
                 requests = a.requests.coerceAtLeast(0),
                 fraction = frac,
                 percent = (frac * 100f).roundToInt().coerceIn(0, 100),
+                specialKind = if (isHistorical) AGENT_HISTORICAL_KIND else null,
             )
         }
 
-        val selectedProjectRange = usage.projectUsage?.ranges
-            ?.let { ranges ->
-                when (range) {
-                    UsageWorkbenchRange.Days7 -> ranges.firstOrNull { it.days == 7 } ?: ranges.firstOrNull()
-                    else -> ranges.firstOrNull { it.days == 30 } ?: ranges.maxByOrNull { it.days }
-                }
-            }
         val projectsRaw: List<UsageProject> = selectedProjectRange?.projects.orEmpty()
+            .filter { it.tokens.total > 0L }
             .sortedByDescending { it.tokens.total }
         val projectDenom = selectedProjectRange?.total?.total?.takeIf { it > 0L }
             ?: projectsRaw.sumOf { it.tokens.total.coerceAtLeast(0L) }.coerceAtLeast(1L)
@@ -166,16 +230,33 @@ object SpatialUsageExtensionsModel {
             } else {
                 (t.toFloat() / projectDenom.toFloat()).coerceIn(0f, 1f)
             }
+            val cleanName = p.name.trim()
+            val specialKind = if (cleanName.isEmpty()) {
+                p.kind.trim().lowercase().ifEmpty { p.key.trim().lowercase() }
+            } else {
+                null
+            }
             UsageShareBar(
-                key = p.key.ifBlank { p.name },
-                label = p.name.ifBlank { p.key },
+                key = p.key.ifBlank { cleanName.ifBlank { p.kind } },
+                label = cleanName.ifEmpty { p.key },
                 totalTokens = t,
                 requests = p.tokens.requests.coerceAtLeast(0),
                 fraction = shareFrac,
                 percent = (shareFrac * 100f).roundToInt().coerceIn(0, 100),
                 subtitle = p.group.takeIf { it.isNotBlank() && it != "unknown" },
+                specialKind = specialKind,
             )
         }
+
+        val hasData = usage.todayTokens > 0L ||
+            usage.last7DaysTokens > 0L ||
+            usage.last30DaysTokens > 0L ||
+            usage.todayRequests > 0 ||
+            requests30d > 0 ||
+            total > 0L ||
+            machineShares.isNotEmpty() ||
+            agentShares.isNotEmpty() ||
+            projectShares.isNotEmpty()
 
         return UsageRangeViewModel(
             totalTokens = total,
@@ -185,7 +266,13 @@ object SpatialUsageExtensionsModel {
             cacheWriteTokens = cacheWrite,
             outputTokens = output,
             cacheHitPercent = cacheHit,
+            cacheHitPercentOrNull = cacheHitOrNull,
+            cacheHitPercent7d = cacheHit7d,
+            requests30d = requests30d,
             peakDayTokens = peak,
+            displayedPeakDayTokens = displayedPeak,
+            hasData = hasData,
+            projectWindowDays = selectedProjectRange?.days ?: 0,
             dailyBars = bars,
             machineShares = machineShares,
             agentShares = agentShares,
@@ -277,7 +364,7 @@ internal fun SpatialTokenUsageWorkbench(
             )
         }
 
-        if (usage.recentDays.isEmpty() && model.projectShares.isEmpty() && model.machineShares.isEmpty()) {
+        if (!model.hasData) {
             WorkbenchEmptyCard(message = stringResource(R.string.spacepro_usage_empty))
             return
         }
@@ -302,14 +389,16 @@ internal fun SpatialTokenUsageWorkbench(
                     UsageKpiCard(
                         label = stringResource(R.string.spacepro_usage_kpi_7d),
                         value = formatCompactTokens(usage.last7DaysTokens),
-                        meta = stringResource(R.string.spacepro_usage_cache_hit, model.cacheHitPercent),
+                        meta = model.cacheHitPercent7d?.let { pct ->
+                            stringResource(R.string.spacepro_usage_cache_hit, pct)
+                        } ?: stringResource(R.string.spacepro_usage_cache_hit_unavailable),
                         accent = palette.unreadText,
                         modifier = Modifier.weight(1f),
                     )
                     UsageKpiCard(
                         label = stringResource(R.string.spacepro_usage_kpi_30d),
                         value = formatCompactTokens(usage.last30DaysTokens),
-                        meta = stringResource(R.string.spacepro_usage_requests_count, model.totalRequests),
+                        meta = stringResource(R.string.spacepro_usage_requests_count, model.requests30d),
                         accent = palette.workingText,
                         modifier = Modifier.weight(1f),
                     )
@@ -320,7 +409,7 @@ internal fun SpatialTokenUsageWorkbench(
                 item(key = "usage_daily_chart") {
                     UsageDailyTrendCard(
                         bars = model.dailyBars,
-                        peakTokens = model.peakDayTokens,
+                        peakTokens = model.displayedPeakDayTokens,
                     )
                 }
             }
@@ -338,8 +427,13 @@ internal fun SpatialTokenUsageWorkbench(
                     }
                 } else {
                     item(key = "usage_projects_card") {
+                        val projectTitle = when (model.projectWindowDays) {
+                            7 -> "${stringResource(R.string.spacepro_usage_by_project)} · ${stringResource(R.string.spacepro_usage_range_7d)}"
+                            30 -> "${stringResource(R.string.spacepro_usage_by_project)} · ${stringResource(R.string.spacepro_usage_range_30d)}"
+                            else -> stringResource(R.string.spacepro_usage_by_project)
+                        }
                         UsageShareListCard(
-                            title = stringResource(R.string.spacepro_usage_by_project),
+                            title = projectTitle,
                             rows = model.projectShares,
                             barColor = palette.accent,
                         )
@@ -348,8 +442,13 @@ internal fun SpatialTokenUsageWorkbench(
             } else {
                 if (model.machineShares.isNotEmpty()) {
                     item(key = "usage_machines_card") {
+                        val suffix = if (range == UsageWorkbenchRange.Days30) {
+                            " · ${stringResource(R.string.spacepro_usage_range_7d)}"
+                        } else {
+                            ""
+                        }
                         UsageShareListCard(
-                            title = stringResource(R.string.spacepro_usage_by_computer),
+                            title = stringResource(R.string.spacepro_usage_by_computer) + suffix,
                             rows = model.machineShares,
                             barColor = palette.accent,
                         )
@@ -357,8 +456,13 @@ internal fun SpatialTokenUsageWorkbench(
                 }
                 if (model.agentShares.isNotEmpty()) {
                     item(key = "usage_agents_card") {
+                        val suffix = if (range == UsageWorkbenchRange.Days30) {
+                            " · ${stringResource(R.string.spacepro_usage_range_7d)}"
+                        } else {
+                            ""
+                        }
                         UsageShareListCard(
-                            title = stringResource(R.string.spacepro_usage_by_agent),
+                            title = stringResource(R.string.spacepro_usage_by_agent) + suffix,
                             rows = model.agentShares,
                             barColor = palette.unreadDot,
                         )
@@ -550,8 +654,17 @@ private fun UsageShareListCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val resolvedLabel = when (row.specialKind) {
+                        SpatialUsageExtensionsModel.AGENT_HISTORICAL_KIND ->
+                            stringResource(R.string.spacepro_usage_agent_historical)
+                        "home" -> stringResource(R.string.spacepro_usage_project_home)
+                        "temp", "tmp", "temporary" -> stringResource(R.string.spacepro_usage_project_temporary)
+                        "assistant" -> stringResource(R.string.spacepro_usage_project_assistant)
+                        "unknown" -> stringResource(R.string.spacepro_usage_project_unknown)
+                        else -> row.label
+                    }
                     Text(
-                        text = row.label,
+                        text = resolvedLabel,
                         style = spatialBodyStyle(),
                         color = PicoTheme.colorScheme.labelPrimary,
                         maxLines = 1,
@@ -657,9 +770,9 @@ internal fun SpatialExtensionsWorkbench(
                         label = stringResource(R.string.spacepro_extensions_summary_active, activeCount, extensions.size),
                         accent = palette.unreadText,
                     )
-                    val activeSubs = subscriptions.sumOf { it.on }
-                    val failingSubs = subscriptions.sumOf { it.failing }
-                    if (subscriptions.isNotEmpty()) {
+                    val totalSubCounts = remember(subscriptions) { subscriptions.subscriptionCounts { true } }
+                    if (totalSubCounts != null) {
+                        val (activeSubs, failingSubs) = totalSubCounts
                         WorkbenchTag(
                             label = if (failingSubs > 0) {
                                 stringResource(R.string.spacepro_extensions_subs_failing, activeSubs, failingSubs)
@@ -696,8 +809,8 @@ internal fun SpatialExtensionsWorkbench(
                         ExtensionStatusTone.Danger -> palette.dangerAccent
                         ExtensionStatusTone.Muted -> PicoTheme.colorScheme.labelTertiary
                     }
-                    val extSubs = remember(subscriptions, ext.id) {
-                        subscriptions.filter { it.extension == ext.id }
+                    val extSubCounts = remember(subscriptions, ext.id) {
+                        subscriptions.subscriptionCounts { it.extension == ext.id }
                     }
 
                     Column(
@@ -705,9 +818,13 @@ internal fun SpatialExtensionsWorkbench(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = SpatialTokens.HitMin)
                             .readingSurface(fill = palette.readingInset)
-                            .border(1.dp, palette.subtleBorder, RoundedCornerShape(SpatialTokens.CardRadius))
+                            .border(
+                                1.dp,
+                                if (expanded) palette.accent.copy(alpha = 0.5f) else palette.subtleBorder,
+                                RoundedCornerShape(SpatialTokens.CardRadius),
+                            )
                             .spatialControlFocus(SpatialTokens.CardRadius)
-                            .spatialHoverEffect()
+                            .then(if (!expanded && !palette.isDark) Modifier.spatialHoverEffect() else Modifier)
                             .clickable(role = Role.Button, onClick = toggleExpanded)
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -739,13 +856,13 @@ internal fun SpatialExtensionsWorkbench(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             if (ext.kind.isNotBlank()) {
-                                WorkbenchTag(label = ext.kind, accent = palette.accent)
+                                WorkbenchTag(label = extensionKindLabel(ext.kind), accent = palette.accent)
                             }
                             if (!ext.version.isNullOrBlank()) {
                                 WorkbenchTag(label = "v${ext.version}", accent = PicoTheme.colorScheme.labelSecondary)
                             }
                             if (!ext.source.isNullOrBlank()) {
-                                WorkbenchTag(label = ext.source!!, accent = PicoTheme.colorScheme.labelTertiary)
+                                WorkbenchTag(label = extensionSourceLabel(ext.source!!), accent = PicoTheme.colorScheme.labelTertiary)
                             }
                             ext.nodeStatus?.takeIf { it.total > 0 }?.let { ns ->
                                 WorkbenchTag(
@@ -799,9 +916,8 @@ internal fun SpatialExtensionsWorkbench(
                                     color = PicoTheme.colorScheme.labelTertiary,
                                 )
                             }
-                            if (extSubs.isNotEmpty()) {
-                                val subOn = extSubs.sumOf { it.on }
-                                val subFail = extSubs.sumOf { it.failing }
+                            if (extSubCounts != null) {
+                                val (subOn, subFail) = extSubCounts
                                 Text(
                                     text = if (subFail > 0) {
                                         stringResource(R.string.spacepro_extensions_subs_failing, subOn, subFail)
@@ -840,3 +956,23 @@ private fun extensionStatusLabel(status: String): String = stringResource(
         else -> R.string.spacepro_state_unknown
     },
 )
+
+@Composable
+private fun extensionKindLabel(kind: String): String = when (kind.trim().lowercase()) {
+    "connectors", "connector" -> stringResource(R.string.spacepro_extensions_kind_connectors)
+    "voice" -> stringResource(R.string.spacepro_extensions_kind_voice)
+    "knowledge" -> stringResource(R.string.spacepro_extensions_kind_knowledge)
+    "tools", "tool" -> stringResource(R.string.spacepro_extensions_kind_tools)
+    "channels", "channel" -> stringResource(R.string.spacepro_extensions_kind_channels)
+    "models", "model" -> stringResource(R.string.spacepro_extensions_kind_models)
+    else -> kind
+}
+
+@Composable
+private fun extensionSourceLabel(source: String): String = when (source.trim().lowercase()) {
+    "builtin", "built-in", "built_in" -> stringResource(R.string.spacepro_extensions_source_builtin)
+    "installed" -> stringResource(R.string.spacepro_extensions_source_installed)
+    "local" -> stringResource(R.string.spacepro_extensions_source_local)
+    "market", "marketplace" -> stringResource(R.string.spacepro_extensions_source_market)
+    else -> source
+}

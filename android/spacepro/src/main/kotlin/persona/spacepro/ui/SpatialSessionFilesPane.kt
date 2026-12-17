@@ -146,16 +146,19 @@ internal fun SpatialSessionFilesPane(
             } else {
                 items(sortedFiles, key = { it.path }) { file ->
                     val expanded = filesState.selectedDiffPath == file.path
+                    val currentStaged = if (expanded) filesState.selectedDiffStaged else (file.staged && !file.unstaged)
                     val toggleExpanded: () -> Unit = {
-                        onToggleDiff(file.path, file.staged && !file.unstaged)
+                        onToggleDiff(file.path, currentStaged)
                     }
                     GitChangedFileCard(
                         file = file,
                         expanded = expanded,
+                        stagedSelected = currentStaged,
                         diffLoading = expanded && filesState.diffLoading,
                         diffText = if (expanded) filesState.selectedDiff?.diff else null,
                         truncated = expanded && filesState.selectedDiff?.truncated == true,
                         onToggleExpanded = toggleExpanded,
+                        onSelectStagedSide = { staged -> onToggleDiff(file.path, staged) },
                     )
                 }
             }
@@ -220,10 +223,12 @@ internal fun SpatialSessionFilesPane(
 private fun GitChangedFileCard(
     file: SessionGitFile,
     expanded: Boolean,
+    stagedSelected: Boolean,
     diffLoading: Boolean,
     diffText: String?,
     truncated: Boolean,
     onToggleExpanded: () -> Unit,
+    onSelectStagedSide: (Boolean) -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
     val toggleExpanded: () -> Unit = onToggleExpanded
@@ -298,6 +303,25 @@ private fun GitChangedFileCard(
         }
 
         if (expanded) {
+            if (file.staged && file.unstaged) {
+                Row(
+                    modifier = Modifier
+                        .adaptiveGlassSurface(fill = palette.controlFill, rim = palette.rimLight, radius = SpatialTokens.PillRadius)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SpatialSegment(
+                        label = stringResource(R.string.spacepro_files_diff_unstaged),
+                        selected = !stagedSelected,
+                        onClick = { if (stagedSelected) onSelectStagedSide(false) },
+                    )
+                    SpatialSegment(
+                        label = stringResource(R.string.spacepro_files_diff_staged),
+                        selected = stagedSelected,
+                        onClick = { if (!stagedSelected) onSelectStagedSide(true) },
+                    )
+                }
+            }
             when {
                 diffLoading -> Text(
                     text = stringResource(R.string.spacepro_files_diff_loading),

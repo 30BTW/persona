@@ -326,9 +326,28 @@ class SpatialAppController(
 
     fun refreshHubParity() = parityCoordinator.refreshHubParity()
     fun setInboxItemDone(itemId: String, done: Boolean) = parityCoordinator.setInboxItemDone(itemId, done)
+    fun loadInboxThread(itemId: String, feedId: String? = null) = parityCoordinator.loadInboxThread(itemId, feedId)
+    fun replyToInboxItem(itemId: String, feedId: String? = null, text: String) =
+        parityCoordinator.replyToInboxItem(itemId, feedId, text)
+    fun loadInboxDoneHistory(limit: Int = 30) = parityCoordinator.loadInboxDoneHistory(limit)
     fun createTodo(title: String) = parityCoordinator.createTodo(title)
     fun setTodoDone(todoId: String, done: Boolean) = parityCoordinator.setTodoDone(todoId, done)
     fun retryTodoTask(todoId: String) = parityCoordinator.retryTodoTask(todoId)
+    fun answerTodoAsk(todoId: String, askedAt: String, optionLabel: String) =
+        parityCoordinator.answerTodoAsk(todoId, askedAt, optionLabel)
+    fun startTodoPlan(planId: String, todoId: String) =
+        parityCoordinator.resolveTodoPlan(planId = planId, todoId = todoId, start = true)
+    fun dismissTodoPlan(planId: String, todoId: String) =
+        parityCoordinator.resolveTodoPlan(planId = planId, todoId = todoId, start = false)
+    fun acceptTodoDelivery(todoId: String, askedAt: String) =
+        parityCoordinator.acceptTodoDelivery(todoId, askedAt)
+    fun refreshSecondOpinionStatus(targetKey: String, manager: String? = null) =
+        approvalCoordinator.refreshSecondOpinionStatus(targetKey, manager)
+    fun requestSecondOpinion(
+        targetKey: String,
+        request: persona.core.contracts.SecondOpinionRequest,
+        manager: String? = null,
+    ) = approvalCoordinator.requestSecondOpinion(targetKey, request, manager)
     fun createNewAssistantChat() = parityCoordinator.createNewAssistantChat()
     suspend fun loadChatImage(sessionKey: SessionKey, itemId: String): ByteArray? =
         parityCoordinator.loadChatImage(sessionKey, itemId)
