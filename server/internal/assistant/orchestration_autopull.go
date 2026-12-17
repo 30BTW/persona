@@ -731,7 +731,7 @@ func (s *Service) autopullDirectionActive(ctx context.Context, dirID string, ses
 		agents      []linkedAgent
 	}
 	var entries []todoEntry
-	leaders := s.settings(ctx).Leaders
+	leaders, _ := s.directionLeadIDs(ctx)
 	s.todos.mu.RLock()
 	for _, t := range s.todos.todos {
 		if t == nil || t.DoneAt != nil || t.Cancelled() || !todoMatchesSupervisorDirection(*t, dirID, dirID, leaders) {
