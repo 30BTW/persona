@@ -1,4 +1,4 @@
-package node
+package nodekit
 
 import "testing"
 
@@ -15,9 +15,9 @@ func TestMarkedLineDropsCarriageReturn(t *testing.T) {
 		{m + "old\n" + m + "new\n", "new", true},
 		{"nothing here\r\n", "", false},
 	} {
-		got, found := markedLine(tc.out, m)
+		got, found := MarkedLine(tc.out, m)
 		if got != tc.want || found != tc.found {
-			t.Errorf("markedLine(%q) = %q, %v; want %q, %v", tc.out, got, found, tc.want, tc.found)
+			t.Errorf("MarkedLine(%q) = %q, %v; want %q, %v", tc.out, got, found, tc.want, tc.found)
 		}
 	}
 }
