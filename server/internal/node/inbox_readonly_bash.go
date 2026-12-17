@@ -339,39 +339,8 @@ func inboxReadOnlyLarkCLICall(args []string, v larkVerdict) bool {
 }
 
 func inboxReadOnlyGateCall(gateIdx int, words []string, v larkVerdict) bool {
-	if len(words) < 3 {
+	if len(words) < 3 || !larkgateport.StaticReadRequest(words[1:]) {
 		return false
-	}
-	method := strings.ToUpper(words[1])
-	if method != "GET" && method != "HEAD" {
-		return false
-	}
-	if !strings.HasPrefix(words[2], "/") {
-		return false
-	}
-	// Reject output/file-writing or local-file-reading curl flags on gate calls.
-	for i := 3; i < len(words); i++ {
-		arg := words[i]
-		key, val, inline := strings.Cut(arg, "=")
-		switch key {
-		case "-s", "--silent", "-S", "--show-error", "-i", "--include":
-			if inline {
-				return false
-			}
-		case "-m", "--max-time", "--url-query", "-H", "--header":
-			if !inline {
-				if i+1 >= len(words) {
-					return false
-				}
-				i++
-				val = words[i]
-			}
-			if strings.HasPrefix(val, "@") {
-				return false
-			}
-		default:
-			return false
-		}
 	}
 	return slices.ContainsFunc(v.calls, func(c larkCall) bool {
 		return !c.CLI && c.Gate == gateIdx

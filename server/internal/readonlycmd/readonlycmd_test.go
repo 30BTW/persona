@@ -1880,3 +1880,32 @@ func TestReadonlyChecksumFreeAndGitAnnotateFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyPipedExtraChecksumsAndClusteredHeadTail(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`cat README.md | sha224sum`,
+		`cat README.md | sha384sum --tag`,
+		`cat README.md | b2sum -l 256`,
+		`echo hi | md5 -q`,
+		`echo hi | md5 -p`,
+		`git log --oneline | tail -rn 10`,
+		`cat README.md | head -qn 20`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only pipeline to be allowed: %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`cat README.md | sha224sum -c sums.txt`,
+		`cat README.md | b2sum README.md`,
+		`echo hi | md5 .env`,
+		`cat README.md | tail -rf`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe pipeline to be blocked: %q", cmd)
+		}
+	}
+}

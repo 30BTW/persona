@@ -156,43 +156,74 @@ func StdinHeadTailArgs(args []string) bool { return stdinHeadTail(args, true, fa
 func stdinHeadTail(args []string, allowPlus, allowReverse bool) bool {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		switch a {
-		case "-q", "--quiet", "--silent", "-v", "--verbose", "-z", "--zero-terminated":
-			continue
-		case "-r":
-			if !allowReverse {
+		if strings.HasPrefix(a, "--") {
+			flag, val, inline := strings.Cut(a, "=")
+			switch flag {
+			case "--quiet", "--silent", "--verbose", "--zero-terminated":
+				if inline {
+					return false
+				}
+			case "--lines":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if !validHeadTailCount(val, allowPlus) {
+					return false
+				}
+			case "--bytes":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if !validHeadTailByteCount(val, allowPlus) {
+					return false
+				}
+			default:
 				return false
 			}
 			continue
-		case "-n", "--lines":
-			if i+1 >= len(args) || !validHeadTailCount(args[i+1], allowPlus) {
+		}
+		if !strings.HasPrefix(a, "-") || len(a) < 2 {
+			return false
+		}
+		if digits(a[1:]) {
+			continue
+		}
+		for j := 1; j < len(a); j++ {
+			switch a[j] {
+			case 'q', 'v', 'z':
+			case 'r':
+				if !allowReverse {
+					return false
+				}
+			case 'n', 'c':
+				val := a[j+1:]
+				if val == "" {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if a[j] == 'n' {
+					if !validHeadTailCount(val, allowPlus) {
+						return false
+					}
+				} else if !validHeadTailByteCount(val, allowPlus) {
+					return false
+				}
+				j = len(a)
+			default:
 				return false
 			}
-			i++
-			continue
-		case "-c", "--bytes":
-			if i+1 >= len(args) || !validHeadTailByteCount(args[i+1], allowPlus) {
-				return false
-			}
-			i++
-			continue
 		}
-		if v, ok := strings.CutPrefix(a, "-n"); ok && validHeadTailCount(v, allowPlus) {
-			continue
-		}
-		if v, ok := strings.CutPrefix(a, "-c"); ok && validHeadTailByteCount(v, allowPlus) {
-			continue
-		}
-		if v, ok := strings.CutPrefix(a, "--lines="); ok && validHeadTailCount(v, allowPlus) {
-			continue
-		}
-		if v, ok := strings.CutPrefix(a, "--bytes="); ok && validHeadTailByteCount(v, allowPlus) {
-			continue
-		}
-		if strings.HasPrefix(a, "-") && len(a) > 1 && digits(a[1:]) {
-			continue
-		}
-		return false
 	}
 	return true
 }

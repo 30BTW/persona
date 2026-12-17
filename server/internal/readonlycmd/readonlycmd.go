@@ -2220,7 +2220,7 @@ func stdinStage(w []string) bool {
 	case "yq":
 		return shellread.YqQuery(w)
 	case "paste", "expand", "unexpand", "strings", "column", "sort", "uniq", "cut", "nl", "tac", "fold", "fmt",
-		"sha1sum", "sha256sum", "sha512sum", "md5sum", "shasum":
+		"sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "md5sum", "md5", "shasum":
 		return scope{stdinOnly: true}.safeReadonlySegment(w, "")
 	}
 	return shellread.StreamFilter(w)
