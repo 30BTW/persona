@@ -1,6 +1,7 @@
 package nodekit
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strconv"
 	"strings"
@@ -76,6 +77,11 @@ func ListKey(list []proto.Session, size int) string {
 		writeUltracodeKey(&w, s)
 		if s.ServiceTier != "" || len(s.ServiceTiers) > 0 {
 			fmt.Fprintf(&w.b, "speed:%q/%v\n", s.ServiceTier, s.ServiceTiers)
+		}
+		// A late runtime probe can classify an idle turn without a new revision
+		// or a known code. Keep diagnostics out of this long-lived comparison key.
+		if s.TurnError != "" || s.TurnErrorKind != "" {
+			fmt.Fprintf(&w.b, "turn-error:%x/%q/%t/%d\n", sha256.Sum256([]byte(s.TurnError)), s.TurnErrorKind, s.TurnErrorAfterWork, unixOf(s.TurnErrorResetsAt))
 		}
 		// A completed background scan can discover a fallback without a new transcript revision or status.
 		if s.ModelFallback != nil || s.TurnErrorCode != "" {

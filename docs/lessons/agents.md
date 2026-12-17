@@ -2949,3 +2949,13 @@ global hooks, MCP servers, `~/.gemini/config` skills or `~/.agents/skills`, and 
 
 A marker MCP server for such checks has to exit or answer at once: one that only reads stdin holds `agy -p` before the
 model call ("MCP: 1 server(s) still connecting after 2m0s") until the caller's time runs out.
+
+## A missing Desktop error can look like an unanswered request (#33960)
+
+An idle Desktop trajectory can contain an error immediately after the last exported user input while both local
+transcripts still end at the input. A blank answer does not establish whether that request ran. Check the missing
+step against the native count and the original input before classifying the failure. Keep the check off the session
+list's critical path and discard the result as soon as the transcript, trajectory or session state changes.
+
+Follow the result through the node as well. A native read can change only the diagnosis on a previously
+published idle row. Include that change in the session list key even when no recognized error code is available.

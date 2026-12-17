@@ -1097,3 +1097,18 @@ test('runtime preserves completed live tool outputs when session/prompt fails wi
   assert.equal(page.items.some((item) => item.kind === 'tool_use' && item.tool_name === 'Bash'), true)
   assert.equal(page.items.some((item) => item.kind === 'tool_result'), true)
 })
+
+test('an execution failure prefers a specific native cause and recognises a standalone warning', () => {
+  const generic = 'Agent execution terminated due to error.'
+  const specific = 'No capacity available'
+  const error = { errorCode: 503, userErrorMessage: generic, shortError: generic, modelErrorMessage: specific }
+  const step = nativeErrorStep({ type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', errorMessage: { error } }, 8)
+  assert.equal(step.turn_error.turn_error, specific)
+  assert.equal(step.turn_error.turn_error_code, 'capacity_unavailable')
+  for (const prefix of ['⚠ ', '⚠️ ']) {
+    assert.deepEqual(streamedErrorInfo(prefix + generic), { turn_error: generic, turn_error_kind: 'user' })
+    assert.equal(streamedErrorInfo('The log says ' + prefix + generic), null)
+    assert.equal(streamedErrorInfo(prefix + generic + '\nNext steps'), null)
+  }
+  assert.equal(streamedErrorInfo(generic), null)
+})

@@ -24,10 +24,15 @@
       "out": "lib/cold-history.js",
       "outSha256": "34274cdd6fbe509510bf64fe826c85692b269043f7586f36c49f27277f4d9e80"
     },
+    "src/desktop-errors.ts": {
+      "srcSha256": "abe5c4e07d913937cd54ed5f2d33b08f469beeba92268ca18b95e76f5b8baa8a",
+      "out": "lib/desktop-errors.js",
+      "outSha256": "c1fe0b5af7800951866b26b41335dceea7193e45fea989ad872ee9b6c0a7e395"
+    },
     "src/errors.ts": {
-      "srcSha256": "69b2be6cd276d9913ab007eccbce98031d7d73dbf02788a7395194b91e2fd2b7",
+      "srcSha256": "8df51b7d2b5660c34d9c21ee287e90f723cf0635e4a49b73437001031e1408ab",
       "out": "lib/errors.js",
-      "outSha256": "aa13b6138beb8d146110f3f6cc318e75a4f9509b9400c0a585ea1fbde191df52"
+      "outSha256": "73caefbcb2b5b38455c89cc65861582822e957376ab94d4e4a7783ec03e36c44"
     },
     "src/file-links.ts": {
       "srcSha256": "cf7de4d7000fa95d034094102c3e796893266546fe2e270a70a0be80e63149b2",
