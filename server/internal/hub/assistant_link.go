@@ -166,7 +166,7 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 			by = h.bySession
 		case strings.Contains(pattern, "/assistant/conversations/{id}"):
 			by = h.byConversation
-		case strings.Contains(pattern, "/todos/{id}"):
+		case routeowner.TodoOwnerRoute(pattern):
 			by = h.byTodo
 		}
 		if kind := clientop.GroupKind(pattern); kind != "" {

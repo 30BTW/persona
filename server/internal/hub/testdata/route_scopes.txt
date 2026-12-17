@@ -163,6 +163,7 @@ todos.write          DELETE /api/v1/tasks/{id}/external-run
 -                    DELETE /api/v1/tasks/{id}/seen
 todos.write          DELETE /api/v1/tasks/{id}/spaces/{mid}/{space...}
 -                    DELETE /api/v1/tasks/{id}/terminal-cleanup
+-                    DELETE /api/v1/tasks/{id}/thread
 -                    DELETE /api/v1/text-lookup/words/{word}
 -                    DELETE /api/v1/todos/{id}
 todos.write          DELETE /api/v1/todos/{id}/agents/{mid}/{sid}
@@ -1528,6 +1529,7 @@ todos.write          PUT /api/v1/tasks/{id}/external-run
 -                    PUT /api/v1/tasks/{id}/quiet
 -                    PUT /api/v1/tasks/{id}/seen
 todos.write          PUT /api/v1/tasks/{id}/spaces/{mid}/{space...}
+-                    PUT /api/v1/tasks/{id}/thread
 -                    PUT /api/v1/tasks/{id}/visual
 -                    PUT /api/v1/todos/categories
 todos.write          PUT /api/v1/todos/{id}/agents/{mid}/{sid}
