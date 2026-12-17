@@ -1,6 +1,8 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
-import { parseQueued } from "../../lib/queue";
+import { matchesQueuedEntry } from "./queue-match";
 import type { Session } from "../../lib/types";
+
+export { matchesQueuedEntry };
 
 export interface QueueEntry {
   id: string;
@@ -11,33 +13,6 @@ export interface QueueEntry {
 export interface QueueCandidate extends QueueEntry {
   /** Own queue at dispatch. Undefined while waiting behind another POST. */
   before?: string[];
-}
-
-function content(raw: string, images = 0) {
-  const { text, photos, files, contexts } = parseQueued(raw, images);
-  const norm = text.replace(/\s+/g, " ").trim();
-  return {
-    text: norm,
-    words: JSON.stringify([norm, files.map(({ kind, path }) => [kind, path]), contexts]),
-    photos: photos.length + images,
-  };
-}
-
-function previewPrefix(text: string): string | undefined {
-  const m = text.match(/^(.*?)(?:\.{3}|…)$/);
-  const base = m?.[1]?.trim();
-  return base && base.length >= 4 ? base : undefined;
-}
-
-export function matchesQueuedEntry(raw: string, local: Pick<QueueEntry, "raw" | "images">): boolean {
-  const sent = content(local.raw, local.images?.length);
-  const queued = content(raw);
-  if (!sent.text && !queued.photos) return false;
-  if (queued.photos && sent.photos !== queued.photos) return false;
-  if (sent.words === queued.words) return true;
-  // An agy TUI screen preview may truncate a longer queued prompt with "..." or "…".
-  const prefix = previewPrefix(queued.text);
-  return Boolean(prefix && sent.text.toLowerCase().startsWith(prefix.toLowerCase()));
 }
 
 function matches(raw: string, local: QueueCandidate): boolean {
