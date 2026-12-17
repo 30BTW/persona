@@ -5,7 +5,7 @@
 // panels (lib/workspace.ts chooseSubject). Both have one temporary tab with × for what was opened from a message.
 // lib/workspace.ts files each panel under its tab and keeps every tab's back stack; ⌥⌘1–9 (Ctrl+Alt elsewhere) choose
 // the row's tabs while it is shown.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { standaloneOn } from "../core/module-host";
 import { t } from "../i18n";
 import type { AgentPhase } from "../lib/agent-view-wire";
@@ -13,7 +13,7 @@ import { stateOf } from "../lib/format";
 import { taskChatAgents } from "../lib/handoff";
 import { executionMachineId } from "../lib/mesh";
 import { outboxKey } from "../lib/outbox";
-import type { Panel } from "../lib/panel";
+import { getPanel, type Panel } from "../lib/panel";
 import { useRoute } from "../lib/router";
 import { SCREEN_PAGE, showsScreen } from "../lib/screen-offer";
 import { canShowTerminal, terminalWaits } from "../lib/session-view";
@@ -21,7 +21,7 @@ import { chordOfEvent } from "../lib/shortcuts";
 import { getSession, getState, useStore, type State } from "../lib/store";
 import type { Todo } from "../lib/todos";
 import type { Session } from "../lib/types";
-import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, pageOfRoute, subscribeWorkspace, useWorkspaceLab, watchWorkspace, workspaceOf, workspaceVersion, type WorkspaceSubject, type WorkspaceTab } from "../lib/workspace";
+import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, pageOfRoute, replacementSubject, subscribeWorkspace, useWorkspaceLab, watchWorkspace, workspaceOf, workspaceVersion, type WorkspacePage, type WorkspaceSubject, type WorkspaceTab } from "../lib/workspace";
 import type { IconName } from "../ui/icons";
 import type { TabItem } from "../ui/Tabs";
 
@@ -133,6 +133,12 @@ function subjectPanels(subject: WorkspaceSubject | undefined, session: Session |
   return out;
 }
 
+function followWorker(page: WorkspacePage, next: WorkspaceSubject) {
+  const session = next.mid && next.sid ? getSession(next.mid, next.sid) : undefined;
+  const panels = subjectPanels(next, session, Boolean(session && offersScreen(getState(), executionMachineId(session))));
+  chooseSubject(page, next, (tab) => panels[tab as Fixed]);
+}
+
 function NeedsDot({ label, testId }: { label: string; testId?: string }) {
   return (
     <span data-needs-dot={testId} className="flex shrink-0">
@@ -187,6 +193,16 @@ export function useWorkspaceRow(panel: Panel | null, narrow = false): WorkspaceV
   const subject: WorkspaceSubject | undefined = persona
     ? ws?.subject ?? (first && { todo: first.todo.id, manager: first.todo.manager, mid: first.mid, sid: first.sid })
     : page ?? undefined;
+
+  // A task can gain or replace a worker without opening a panel. Retarget the stacks before painting the picker.
+  useLayoutEffect(() => {
+    if (!page?.persona || !panel || panel !== getPanel() || !ws?.subject?.todo) return;
+    const { todo, manager } = ws.subject;
+    const task = todos.find((t) => t.id === todo && (!manager || (t.manager ?? fallbackManager) === manager));
+    if (!task) return;
+    const next = replacementSubject(page, task);
+    if (next) followWorker(page, next);
+  }, [page, panel, ws?.subject, todos, fallbackManager]);
 
   // the Agent the tabs are about: an Agent chat's own, a Persona chat's subject
   const session = useStore((s) => (subject?.mid && subject.sid ? (s.sessions[subject.mid] ?? []).find((x) => x.session_id === subject.sid) : undefined));
@@ -263,10 +279,7 @@ export function useWorkspaceRow(panel: Panel | null, narrow = false): WorkspaceV
     </Suspense>
   );
   const pick = (a: ChatAgent) => {
-    const next: WorkspaceSubject = { todo: a.todo.id, manager: a.todo.manager, mid: a.mid, sid: a.sid };
-    const st = getState();
-    const sess = getSession(a.mid, a.sid);
-    chooseSubject(page, next, (tab) => subjectPanels(next, sess, Boolean(sess && offersScreen(st, executionMachineId(sess))))[tab as Fixed]);
+    followWorker(page, { todo: a.todo.id, manager: a.todo.manager, mid: a.mid, sid: a.sid });
   };
   const belongs = (p: Panel) => Boolean(subject && (
     (p.kind === "task" && p.todo === subject.todo) ||

@@ -14,11 +14,12 @@
 // that Agent; the picker (views/WorkspaceTabs.tsx) changes the subject and stays on the tab shown.
 import { useSyncExternalStore } from "react";
 import { executionMachineId } from "./mesh";
-import { taskRoute } from "./handoff";
+import { taskChatAgents, taskRoute } from "./handoff";
 import { canGoBack, closePanel, getPanel, openPanel, popPanel, subscribePanel, type Panel } from "./panel";
 import { routeAt, type Route } from "./router";
 import { getSession } from "./store";
 import { splitSubagentLink } from "./subagent-link";
+import type { Todo, TodoAgent } from "./todos";
 
 // The trial's switch as the side panel reads it; Settings › Labs writes it (lib/labs-workspace.ts spells the same key, a
 // test holds them equal). Neither the chat's first screen nor a module the two lazy parts share carries it: a shared one
@@ -309,6 +310,20 @@ export function chooseTab(page: WorkspacePage, tab: WorkspaceTab, fallback?: Pan
   remember(m, tab, stack);
   apply(stack);
   changed();
+}
+
+/** Keep the selected worker until it leaves. Only then use the same task route as a newly opened Chat. */
+export function replacementSubject(page: WorkspacePage, todo: Todo): WorkspaceSubject | undefined {
+  const m = memoryOf(page);
+  const current = m.subject;
+  if (!current || current.todo !== todo.id) return;
+  const matches = (a: TodoAgent) => a.machine_id === current.mid && a.session_id === current.sid;
+  if (taskChatAgents(todo).some(matches)) return;
+  // Clear Context selects a new session before its link is published. Do not restore the old one in that gap.
+  const chat = m.stacks.chat?.at(-1);
+  if (chat?.kind === "task" && chat.agent?.awaitingLink && !todo.agents?.some(matches)) return;
+  const next = subjectOf({ kind: "task", todo: todo.id, manager: todo.manager ?? current.manager });
+  if (next && (next.mid !== current.mid || next.sid !== current.sid)) return next;
 }
 
 /** Makes `subject` the Agent a Persona chat's workspace follows (the picker): its Chat, Files, Terminal and Screen tabs forget

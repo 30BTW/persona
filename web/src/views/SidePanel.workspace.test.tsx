@@ -278,6 +278,59 @@ it("beside a Persona chat: Files follows the picker and Terminal appears on dema
   }
 });
 
+it("replaces an open Git stack only when the followed task loses its worker", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  history.replaceState(null, "", "/persona/main");
+  const first = { machine_id: "m1", session_id: "s1" };
+  const next = { machine_id: "m2", session_id: "s2" };
+  const todo = { id: "t1", title: "Trip", origin: "main", manager: "home", agents: [first, next] };
+  try {
+    Object.assign(getState(), {
+      assistant: { machine_id: "hub", main: "main", manager: "home", conversations: [] },
+      todos: [todo],
+      sessions: { m1: [{ ...first, cwd: "/code" }], m2: [{ ...next, cwd: "/trip", state: "needs_you" }] },
+    });
+    act(() => openPanel({ kind: "task", todo: "t1", manager: "home", agent: { mid: "m1", sid: "s1" } }));
+    await render();
+    act(() => tab("files").click());
+    const git = { ...files, kind: "git" } as const;
+    act(() => openPanel(git, { push: true }));
+    Object.assign(getState(), { todos: [{ ...todo, agents: [next, first] }] });
+    await render();
+    expect(getPanel()).toEqual(git);
+
+    Object.assign(getState(), { todos: [{ ...todo, agents: [next] }] });
+    await render();
+    expect(getPanel()).toEqual({ kind: "files", mid: "m2", sid: "s2", cwd: "/trip" });
+    expect(tab("files").getAttribute("aria-selected")).toBe("true");
+    act(() => tab("chat").click());
+    expect(getPanel()).toMatchObject({ kind: "task", todo: "t1", agent: { mid: "m2", sid: "s2" } });
+    act(() => tab("files").click());
+    Object.assign(getState(), { todos: [{ ...todo, agents: [] }] });
+    await render();
+    expect(tab("chat").getAttribute("aria-selected")).toBe("true");
+    expect(tab("files")).toBeUndefined();
+  } finally {
+    Object.assign(getState(), { assistant: null, todos: [] });
+  }
+});
+
+it("keeps the Clear Context replacement while its task link is pending", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  history.replaceState(null, "", "/persona/main");
+  const agent = { mid: "m1", sid: "s1", awaitingLink: true };
+  try {
+    Object.assign(getState(), { todos: [{ id: "t1", origin: "main", title: "Trip", agents: [{ machine_id: "m1", session_id: "old" }] }] });
+    act(() => openPanel({ kind: "task", todo: "t1", agent }));
+    await render();
+    expect(getPanel()).toMatchObject({ kind: "task", agent });
+    act(() => tab("files").click());
+    expect(getPanel()).toEqual(files);
+  } finally {
+    Object.assign(getState(), { todos: [] });
+  }
+});
+
 it("freezes hidden TerminalPanel rows and layout, catches up on return and releases the feed after 30 seconds", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   localStorage.setItem("persona.terminal.keyBar", "0");
