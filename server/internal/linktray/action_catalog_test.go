@@ -358,7 +358,7 @@ func TestWindowsActionDispatchCoversEveryAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases, err := actionDispatchCaseNames(string(panelSrc))
+	cases, err := actionDispatchCases(string(panelSrc))
 	if err != nil {
 		t.Fatalf("parse tray_panel_windows.go: %v", err)
 	}
@@ -372,8 +372,8 @@ func TestWindowsActionDispatchCoversEveryAction(t *testing.T) {
 }
 
 // TestWindowsActionDispatchCoverageCatchesDrift is the negative half: synthetic dispatch
-// switch sources that drop a case or invent one must be reported, proving the guard detects
-// the drift instead of passing vacuously.
+// switch sources that drop a case, invent one, or use an expression the checker cannot
+// resolve must be reported, proving the guard detects the drift instead of passing vacuously.
 func TestWindowsActionDispatchCoverageCatchesDrift(t *testing.T) {
 	constValue := map[string]string{ActReconnect: ActReconnect, ActQuit: ActQuit}
 	want := []string{ActReconnect, ActQuit}
@@ -396,7 +396,7 @@ func (a *app) action(id string, on bool, done func(error, string)) {
 			want: `no case for action "quit"`,
 		},
 		{
-			name: "unknown case",
+			name: "unknown act constant",
 			src: `package linktray
 
 func (a *app) action(id string, on bool, done func(error, string)) {
@@ -412,30 +412,91 @@ func (a *app) action(id string, on bool, done func(error, string)) {
 `,
 			want: "ActBogus",
 		},
+		{
+			name: "string literal case",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	case ActQuit:
+		a.quit()
+	case "mystery":
+		a.host.Mystery()
+	}
+}
+`,
+			want: `"mystery"`,
+		},
+		{
+			name: "non-action alias",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	case ActQuit:
+		a.quit()
+	case someAlias:
+		a.host.Alias()
+	}
+}
+`,
+			want: "someAlias",
+		},
+		{
+			name: "unsupported selector expression",
+			src: `package linktray
+
+func (a *app) action(id string, on bool, done func(error, string)) {
+	switch id {
+	case ActReconnect:
+		a.host.Reconnect()
+	case ActQuit:
+		a.quit()
+	case other.ActX:
+		a.host.Other()
+	}
+}
+`,
+			want: "unsupported dispatch case expression",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			names, err := actionDispatchCaseNames(tc.src)
+			parsed, err := actionDispatchCases(tc.src)
 			if err != nil {
 				t.Fatalf("parse synthetic switch: %v", err)
 			}
-			if problems := dispatchCoverageProblems(names, constValue, want); !containsAny(problems, tc.want) {
+			if problems := dispatchCoverageProblems(parsed, constValue, want); !containsAny(problems, tc.want) {
 				t.Fatalf("expected a problem containing %q, got %v", tc.want, problems)
 			}
 		})
 	}
 }
 
-// actionDispatchCaseNames parses src and returns the Act* constant names used as cases in the
-// action dispatch switch (`switch id` inside (*app).action). It scans source because the file
-// is Windows-only and cannot be exercised on Linux.
-func actionDispatchCaseNames(src string) ([]string, error) {
+// dispatchCase is one expression of a case clause in the action dispatch switch. Every
+// expression is accounted for: a bare identifier resolves through the Act constants, a
+// string literal is an action id directly, and any other form is reported as unsupported
+// rather than silently skipped.
+type dispatchCase struct {
+	ident   string // bare constant identifier (e.g. ActQuit); empty unless the expression is an identifier
+	literal string // unquoted string literal value; empty unless the expression is a string literal
+	line    int    // source line, for diagnostics on unsupported forms
+}
+
+// actionDispatchCases parses src and returns every case expression in the action dispatch
+// switch (`switch id` inside (*app).action). It scans source because the file is
+// Windows-only and cannot be exercised on Linux.
+func actionDispatchCases(src string) ([]dispatchCase, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "tray_panel_windows.go", src, 0)
 	if err != nil {
 		return nil, err
 	}
-	var names []string
+	var cases []dispatchCase
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Name.Name != "action" || fn.Body == nil {
@@ -456,15 +517,24 @@ func actionDispatchCaseNames(src string) ([]string, error) {
 					continue
 				}
 				for _, expr := range cc.List {
-					if id, ok := expr.(*ast.Ident); ok && strings.HasPrefix(id.Name, "Act") {
-						names = append(names, id.Name)
+					dc := dispatchCase{line: fset.Position(expr.Pos()).Line}
+					switch e := expr.(type) {
+					case *ast.Ident:
+						dc.ident = e.Name
+					case *ast.BasicLit:
+						if e.Kind == token.STRING {
+							if value, err := strconv.Unquote(e.Value); err == nil {
+								dc.literal = value
+							}
+						}
 					}
+					cases = append(cases, dc)
 				}
 			}
 			return true
 		})
 	}
-	return names, nil
+	return cases, nil
 }
 
 // actionConstValues reads the Act* action id constants declared in model.go and returns their
@@ -505,26 +575,37 @@ func actionConstValues(src string) (map[string]string, error) {
 	return values, nil
 }
 
-// dispatchCoverageProblems compares the Act* cases extracted from the dispatch switch with the
-// catalog action ids. It reports every wanted action the switch does not handle and every case
-// that does not map to a wanted id; an empty slice means exact one-to-one coverage.
-func dispatchCoverageProblems(caseNames []string, constValue map[string]string, want []string) []string {
+// dispatchCoverageProblems compares every case expression extracted from the dispatch
+// switch with the catalog action ids. It reports every wanted action the switch does not
+// handle, every case that does not map to a wanted id, and every expression form the check
+// cannot resolve; an empty slice means exact one-to-one coverage.
+func dispatchCoverageProblems(cases []dispatchCase, constValue map[string]string, want []string) []string {
 	var problems []string
 	wanted := make(map[string]bool, len(want))
 	for _, id := range want {
 		wanted[id] = true
 	}
 	handled := map[string]bool{}
-	for _, name := range caseNames {
-		id, ok := constValue[name]
-		if !ok {
-			problems = append(problems, fmt.Sprintf("dispatch case %s is not a declared action constant", name))
-			continue
+	for _, c := range cases {
+		switch {
+		case c.ident != "":
+			id, ok := constValue[c.ident]
+			if !ok {
+				problems = append(problems, fmt.Sprintf("dispatch case %s is not a declared action constant", c.ident))
+				continue
+			}
+			if !wanted[id] {
+				problems = append(problems, fmt.Sprintf("dispatch case %s handles %q, which is absent from allActionIDs", c.ident, id))
+			}
+			handled[id] = true
+		case c.literal != "":
+			if !wanted[c.literal] {
+				problems = append(problems, fmt.Sprintf("dispatch case %q is absent from allActionIDs", c.literal))
+			}
+			handled[c.literal] = true
+		default:
+			problems = append(problems, fmt.Sprintf("unsupported dispatch case expression at line %d; use an Act action constant or a plain action id", c.line))
 		}
-		if !wanted[id] {
-			problems = append(problems, fmt.Sprintf("dispatch case %s handles %q, which is absent from allActionIDs", name, id))
-		}
-		handled[id] = true
 	}
 	for _, id := range want {
 		if !handled[id] {
