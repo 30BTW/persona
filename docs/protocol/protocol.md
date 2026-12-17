@@ -9898,11 +9898,15 @@ this operation; older clients retain the existing cross-engine refusal.
 
 For an explicit multi-conversation operation, a full-access client sends
 `POST /api/v1/assistant/conversation-switches` with `{conversation_ids, machine_id?, launcher, model?, effort?,
-permission_mode?, fresh_segment?, preview?}`. `fresh_segment: true` selects a clean handoff segment even when the target
-execution is unchanged; it is valid on a forward request and as an explicit restore override. A fresh item is refused
-with `code: "busy"` rather than queued unless active work, queued input, background work, compaction and pending
-interactions have all settled. The item retains the flag, so restoring a fresh batch always starts another real segment
-toward its before-image. A preview is read-only and creates no batch, operation or confirmation. Execution returns a
+permission_mode?, fresh_segment?, preview?}`. `machine_id` and `target_machine_id` accept a computer id, display name
+or ssh alias and are normalized to the stable id before planning; an ambiguous name is rejected with the competing
+computers rather than resolved to the first one. `fresh_segment: true` selects a clean handoff segment even when the target execution is unchanged; it is valid on a forward request and as an explicit restore override. A
+fresh item whose source is offline but settled is ready: the new segment does not depend on the old process. It queues
+behind an active turn and is otherwise refused with a precise `code` (`needs_you`, `pending_switch`, `unknown`,
+`blocked` or `state_unavailable`) when a pending decision or switch, background work, queued input, compaction or an
+unknown state makes a safe handoff impossible; `busy` remains the code for durable database contention. The item
+retains the flag, so restoring a fresh batch always starts another real segment toward its before-image. A preview is
+read-only and creates no batch, operation or confirmation. Execution returns a
 batch ID, read-only `settled` (`true` when no item is `ready`, `queued` or `switching`) with an optional status `note`,
 and per-item before/target images, expected epochs, operation IDs, outcomes and read-only `phase` (projected from the
 underlying switch operation or `"accepted"`/`"rejected"` for synchronously settled non-preview items; plus optional

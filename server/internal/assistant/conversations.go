@@ -1659,7 +1659,7 @@ func (s *Service) toolConversationRead(ctx context.Context, self string, args js
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
-	if err := s.call(ctx, c.MachineID, DeviceSessionItems, map[string]any{"session_id": c.SessionID, "turns": min(a.Turns, 10)}, &res); err != nil {
+	if err := s.call(ctx, c.MachineID, DeviceSessionItems, map[string]any{"session_id": c.SessionID, "turns": min(a.Turns, 10), "lazy_images": true}, &res); err != nil {
 		return "", err
 	}
 	head := fmt.Sprintf("「%s」 %s (%s)", conversationName(c, s.settings(ctx).Main), c.SessionID, stateNames[c.State])

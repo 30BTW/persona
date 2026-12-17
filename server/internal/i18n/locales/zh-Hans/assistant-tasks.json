@@ -26,6 +26,7 @@
   "placeholder_reply_unresumable": "任务还没做完，它的 Agent 有 {turns} 轮只回了「No response requested.」这类占位话就停下，且 Persona 无法自动恢复或送达续跑指令。请看它停在哪里，再手动恢复、换人接手或决定它还缺什么。",
   "investigation_findings_open": "请先为这些调研发现安排后续待办、请你决定，或补充完成证据：{findings}",
   "investigation_findings_open_by_supervisor": "请到「{supervisor}」处理以下调研发现，安排后续待办、记录你的决定或补充完成证据：{findings}",
+  "investigation_closeout_acceptance_prefix": "主管结项时补入验收标准：",
   "handoff_wait": "等「{task}」回传「{check}」的结果",
   "decision_review_changed": "这条决定已更新或已处理，请刷新后再试。",
   "decision_review_fields": "请求缺少有效的审核时间或撤销凭据。",

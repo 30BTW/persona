@@ -2273,17 +2273,7 @@ func (s *Service) machineByName(ctx context.Context, id string) (Device, bool) {
 
 // machineNamed is machineByName in a machine list already read.
 func machineNamed(devices []Device, id string) (Device, bool) {
-	for _, m := range devices {
-		if m.ID == id {
-			return m, true
-		}
-	}
-	for _, m := range devices {
-		if strings.EqualFold(m.Name, id) || strings.EqualFold(m.SSHHost, id) {
-			return m, true
-		}
-	}
-	return Device{}, false
+	return assistantwire.FindMachine(devices, id)
 }
 
 func (s *Service) machineIDs(ctx context.Context) string {
