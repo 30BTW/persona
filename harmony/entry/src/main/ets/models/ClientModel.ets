@@ -2369,9 +2369,12 @@ export class ClientModel {
   reportError(error: Error | HttpFailure): void { this.failure(error as Error); }
   operationBlocked(path: string): boolean {
     // Compare through canonicalMutationPath so a journal record persisted under /todos before the
-    // prefix upgrade still blocks the equivalent /tasks write afterwards (#34278 W1b).
-    const canonical = canonicalMutationPath(path);
-    return this.unresolvedWrites.some((record: MutationRecord) => canonicalMutationPath(record.path, record.method) === canonical);
+    // prefix upgrade still blocks the equivalent /tasks write afterwards (#34278). The active
+    // profile manager is the journal scope manager, so a redundant ?manager=<self> is folded with
+    // a legacy no-query record while an explicit other-manager query stays distinct.
+    const scopeManager = (this.profile?.manager || '').trim();
+    const canonical = canonicalMutationPath(path, '', scopeManager);
+    return this.unresolvedWrites.some((record: MutationRecord) => canonicalMutationPath(record.path, record.method, scopeManager) === canonical);
   }
   private failure(error: Error): void {
     // Reads cancelled by a rejected socket must not replace the reason already shown for this connection.

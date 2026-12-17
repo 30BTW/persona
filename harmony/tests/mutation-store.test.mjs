@@ -1203,3 +1203,24 @@ test('W1b: a canonical /tasks journal still blocks the matching legacy /todos wr
     e => e.code === 'pending_action'
   );
 });
+
+test('W2: old no-query widget journal blocks new ?manager=<scope> /tasks PATCH', async () => {
+  const local = new MemoryStore();
+  const scope = JSON.stringify(['hub-1', 'work']);
+  await local.put('mutations:' + scope, JSON.stringify({ records: [
+    { id: 'w-old', path: '/api/v1/todos/t1', method: 'PATCH', state: 'unknown', requiresReceipt: true }
+  ] }));
+  const store = new MutationStore(local, scope);
+  await store.load();
+  assert.equal(store.blocked()[0].path, '/api/v1/tasks/t1');
+  // The post-upgrade widget path carries the scope manager query; admit must reject the duplicate.
+  await assert.rejects(
+    store.begin('/api/v1/tasks/t1?manager=work', 'PATCH', '{"done":true}', 'w-new'),
+    e => e.code === 'pending_action'
+  );
+  assert.equal(store.blocked().length, 1);
+  // A different manager is genuinely separate and still admitted inside this store's comparison.
+  // (Physical scoping means this is a defensive check of canonical key semantics.)
+  const other = await store.begin('/api/v1/tasks/t1?manager=other', 'PATCH', '{}', 'w-other');
+  assert.ok(other.id);
+});
