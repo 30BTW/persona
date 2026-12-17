@@ -9,7 +9,8 @@ import (
 // recordType reads just the outer type, skipping nested values without decoding
 // conversation history. A partial first fragment may not have reached it yet.
 func recordType(line []byte) string {
-	d := jsontext.NewDecoder(bytes.NewBuffer(line), jsontext.AllowDuplicateNames(true))
+	// Match the transcript decoder when a tool result contains invalid UTF-8.
+	d := jsontext.NewDecoder(bytes.NewBuffer(line), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 	if t, err := d.ReadToken(); err != nil || t.Kind() != '{' {
 		return ""
 	}

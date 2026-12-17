@@ -45,3 +45,28 @@ func TestSkipLargeRows(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidUTF8BeforeRecordType(t *testing.T) {
+	for _, size := range []int{96 << 10, 600 << 10} {
+		// Raw result bytes precede the outer type, as in truncated command output.
+		prefix := `{"message":{"content":"<task-notification><task-id>job</task-id><status>completed</status><result>` +
+			strings.Repeat("x", size) + "\xff\xfe" + `</result></task-notification>"},"type":"`
+		for _, tc := range []struct {
+			kind   string
+			notify bool
+		}{
+			{"user", true}, {"attachment", true}, {"queue-operation", true},
+			{"api-request-blob", false}, {"api-request-shape", false}, {"api-request", false}, {"tools-used", false},
+		} {
+			row := prefix + tc.kind + "\"}\n"
+			var lines Lines
+			line, n, err := lines.Read(bufio.NewReaderSize(strings.NewReader(row), 256<<10))
+			if err != nil || n != int64(len(row)) || (line != nil) != tc.notify || tc.notify && string(line) != row {
+				t.Errorf("%s (%d bytes): returned %d bytes, consumed %d, err %v", tc.kind, size, len(line), n, err)
+			}
+			if ParseEligible([]byte(row), true, false) != tc.notify {
+				t.Errorf("%s (%d bytes): unexpected parse eligibility", tc.kind, size)
+			}
+		}
+	}
+}
