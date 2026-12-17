@@ -249,20 +249,19 @@ func TestBusForwardWorkspaceTimeouts(t *testing.T) {
 	mux := http.NewServeMux()
 	(&Hub{}).assistantRoutesRelayed(mux)
 	perRepo := repositorywire.MirrorEnsureTimeout + taskworkspace.GitTimeout + taskworkspace.ColdFetchTimeout
-	for _, tc := range []struct {
-		path string
-		want time.Duration
-	}{
-		{"/api/v1/task-plans/p1/start", 5 * time.Minute},
-		{"/api/v1/assistant/repositories/repo_web/mirrors/node1/sync", repositorywire.MirrorEnsureTimeout + time.Minute},
-		{"/api/v1/todos/t1/backend-workspace/prepare", repositorywire.MaxTaskRepositories*perRepo + taskworkspace.RPCTimeout + time.Minute},
+	prepare := repositorywire.MaxTaskRepositories*perRepo + taskworkspace.RPCTimeout + time.Minute
+	for path, want := range map[string]time.Duration{
+		"/api/v1/task-plans/p1/start":                                5 * time.Minute,
+		"/api/v1/assistant/repositories/repo_web/mirrors/node1/sync": repositorywire.MirrorEnsureTimeout + time.Minute,
+		"/api/v1/todos/t1/backend-workspace/prepare":                 prepare,
+		"/api/v1/tasks/t1/backend-workspace/prepare":                 prepare,
 	} {
-		req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		req := httptest.NewRequest(http.MethodPost, path, nil)
 		_, pattern := mux.Handler(req)
 		if pattern == "" {
-			t.Fatalf("no route registered for %s", tc.path)
+			t.Fatalf("no route registered for %s", path)
 		}
-		checkEqual(t, relayHTTPTimeout(pattern), tc.want, "response")
+		checkEqual(t, relayHTTPTimeout(pattern), want, "response")
 	}
 }
 
