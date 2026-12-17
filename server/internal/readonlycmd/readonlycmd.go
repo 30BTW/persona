@@ -216,7 +216,8 @@ func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
 		// Do not include --color (optional =WHEN only, never consumes the next token) or -w / -I
 		// (take no argument on BSD/macOS ls). Reject -L/-H/--dereference symlink following.
 		return policy.safeReadonlyFileTool(words[1:], cwd, false, false, true, map[string]bool{
-			"--ignore": true, "--time-style": true, "--sort": true, "--format": true, "--width": true,
+			"--ignore": true, "--hide": true, "--time": true, "--time-style": true,
+			"--sort": true, "--format": true, "--indicator-style": true, "--quoting-style": true, "--width": true,
 		})
 	case "wc":
 		return policy.safeReadonlyFileTool(words[1:], cwd, false, true, false, nil)
@@ -399,13 +400,19 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 					}
 				case "blame":
 					if matchesLongFlagPrefix(flag, "--contents", len("--con")) ||
-						matchesLongFlagPrefix(flag, "--ignore-revs-file", len("--ignore-r")) {
+						(flag != "--ignore-rev" && matchesLongFlagPrefix(flag, "--ignore-revs-file", len("--ignore-r"))) {
 						return false
 					}
 				case "ls-files":
 					if matchesLongFlagPrefix(flag, "--exclude-from", len("--exclude-f")) ||
 						matchesLongFlagPrefix(flag, "--exclude-per-directory", len("--exclude-p")) {
 						return false
+					}
+					if (flag == "--format" || flag == "--exclude") && !hasVal {
+						if j+1 >= len(rest) {
+							return false
+						}
+						j++
 					}
 				case "rev-parse":
 					if matchesLongFlagPrefix(flag, "--resolve-git-dir", len("--resolve-g")) {
@@ -542,7 +549,8 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 				continue
 			}
 			if strings.HasPrefix(a, "-") && len(a) > 1 {
-				if (sub != "grep" && strings.HasPrefix(a, "-o")) || strings.HasPrefix(a, "-x") {
+				if (sub != "grep" && sub != "ls-files" && strings.HasPrefix(a, "-o")) ||
+					(sub != "ls-files" && strings.HasPrefix(a, "-x")) {
 					return false
 				}
 				switch sub {
@@ -570,8 +578,17 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 					bundle := a[1:]
 					for k := 0; k < len(bundle); k++ {
 						ch := bundle[k]
-						if ch == 'o' || ch == 'x' || ch == 'X' {
+						if ch == 'X' {
 							return false
+						}
+						if ch == 'x' {
+							if k == len(bundle)-1 {
+								if j+1 >= len(rest) {
+									return false
+								}
+								j++
+							}
+							break
 						}
 					}
 				case "blame":
@@ -2258,6 +2275,19 @@ func (policy scope) safeReadonlyDu(args []string, cwd string) bool {
 						val = args[i]
 					}
 					if !isUnsignedDigits(val) {
+						return false
+					}
+					j = len(a)
+				case 'B', 't', 'I':
+					val := a[j+1:]
+					if val == "" {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+						val = args[i]
+					}
+					if val == "" || (a[j] != 't' && strings.HasPrefix(val, "-")) {
 						return false
 					}
 					j = len(a)

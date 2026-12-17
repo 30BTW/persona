@@ -1740,3 +1740,67 @@ func TestReadonlyCmdFdStringsGoTreeColumnFalsePositives(t *testing.T) {
 		t.Error("expected fd --base-directory . --search-path /etc with empty cwd to be blocked")
 	}
 }
+
+func TestReadonlyGitBlameLsFilesDuLsFlags(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git blame --ignore-rev HEAD README.md`,
+		`git blame --ignore-rev=abc1234 README.md`,
+		`git blame --no-ignore-rev README.md`,
+		`git ls-files -o --exclude-standard`,
+		`git ls-files -co --exclude-standard`,
+		`git ls-files -x '*.md'`,
+		`git ls-files -ox '*.md'`,
+		`git ls-files '-x*.X'`,
+		`git ls-files --exclude '/dist' --others`,
+		`git ls-files --format '%(objectmode)\t%(path)'`,
+		`du -B 1M .`,
+		`du -BM .`,
+		`du -sB1M src`,
+		`du -t 10M .`,
+		`du -t -10M .`,
+		`du -t-10M .`,
+		`du -I '.git' -d 1 .`,
+		`du -I.git .`,
+		`ls --hide '*.o' src`,
+		`ls --time birth src`,
+		`ls --indicator-style classify src`,
+		`ls --quoting-style escape src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only command to be allowed: %q", cmd)
+		}
+	}
+
+	for _, cmd := range []string{
+		`git blame --ignore-revs-file=/etc/passwd README.md`,
+		`git blame --ignore-revs-file /etc/passwd README.md`,
+		`git blame --ignore-r /etc/passwd README.md`,
+		`git blame --ignore-revs /etc/passwd README.md`,
+		`git ls-files -X /etc/passwd`,
+		`git ls-files -oX /etc/passwd`,
+		`git ls-files -x`,
+		`git ls-files --exclude`,
+		`git ls-files --format`,
+		`git ls-files --exclude-from=/etc/passwd`,
+		`git ls-files --exclude-per-directory=.env`,
+		`git diff -o /tmp/out`,
+		`git diff -x /etc/passwd`,
+		`du -B`,
+		`du -B -L .`,
+		`du -I`,
+		`du -I -L .`,
+		`du -t`,
+		`du -L .`,
+		`du -X /etc/passwd .`,
+		`ls --hide`,
+		`ls -L src`,
+		`ls --hide '*.o' ../.env`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
