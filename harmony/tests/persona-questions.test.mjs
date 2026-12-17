@@ -13,6 +13,8 @@ registerHooks({
       return {url:new URL('../core/ChatForwardWire.ts',context.parentURL).href,shortCircuit:true};
     if (context.parentURL?.endsWith('/ClientModel.ets') && specifier === '../core/Markdown')
       return {url:new URL('../core/Markdown.ts',context.parentURL).href,shortCircuit:true};
+    if (context.parentURL?.endsWith('/ClientModel.ets') && specifier === './TaskRouteCompat')
+      return {url:new URL('./TaskRouteCompat.ets',context.parentURL).href,shortCircuit:true};
     if (specifier === '@kit.ArkTS') return { url: 'persona-question-test:arkts', shortCircuit: true };
     if (specifier === '../core/SessionSnapshot' || context.parentURL?.endsWith('/SessionSnapshot.ts') && specifier === './TranscriptCache') return {url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true};
     if (specifier === '@kit.ArkTS') return { url: 'persona-question-test:arkts', shortCircuit: true };

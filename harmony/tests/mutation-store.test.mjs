@@ -1147,3 +1147,59 @@ test('editing and toggling existing schedules preserve push unless explicitly ch
     }
   }
 });
+
+test('W1b: legacy /todos journal records dedupe against post-upgrade /tasks writes', async () => {
+  const local = new MemoryStore();
+  const legacyCases = [
+    { id: 'j-accept', path: '/api/v1/todos/t1/accept?manager=work', method: 'POST' },
+    { id: 'j-retry', path: '/api/v1/todos/t2/retry', method: 'POST' },
+    { id: 'j-handoff', path: '/api/v1/todos/t3/handoff', method: 'POST' },
+    { id: 'j-patch', path: '/api/v1/todos/t4?manager=work', method: 'PATCH' }
+  ];
+  // Persist the old single-record index format plus per-record rows exactly as the upgrade-era store did.
+  await local.put('mutations:w1b', JSON.stringify({ records: legacyCases.map(c => ({ ...c, state: 'unknown', requiresReceipt: true })) }));
+  const restored = new MutationStore(local, 'w1b');
+  await restored.load();
+  const blocked = restored.blocked();
+  assert.equal(blocked.length, 4);
+  const byId = Object.fromEntries(blocked.map(r => [r.id, r]));
+  assert.equal(byId['j-accept'].path, '/api/v1/tasks/t1/accept?manager=work');
+  assert.equal(byId['j-retry'].path, '/api/v1/tasks/t2/retry');
+  assert.equal(byId['j-handoff'].path, '/api/v1/tasks/t3/handoffs');
+  assert.equal(byId['j-patch'].path, '/api/v1/tasks/t4?manager=work');
+
+  // The corresponding new-prefix write is rejected by admit() (pending_action), not enqueued twice.
+  await assert.rejects(
+    restored.begin('/api/v1/tasks/t1/accept?manager=work', 'POST', '{}', 'new-accept'),
+    e => e.code === 'pending_action'
+  );
+  await assert.rejects(
+    restored.begin('/api/v1/tasks/t3/handoffs', 'POST', '{}', 'new-handoff'),
+    e => e.code === 'pending_action'
+  );
+  await assert.rejects(
+    restored.begin('/api/v1/tasks/t4?manager=work', 'PATCH', '{"done":true}', 'new-patch'),
+    e => e.code === 'pending_action'
+  );
+  assert.equal(restored.blocked().length, 4);
+
+  // A genuinely different task / unrelated path is still admissible.
+  const other = await restored.begin('/api/v1/tasks/t99/accept', 'POST', '{}', 'other-accept');
+  assert.ok(other.id);
+  const unrelated = await restored.begin('/api/v1/sessions/m1/s1/messages', 'POST', '{}', 'other-msg');
+  assert.ok(unrelated.id);
+});
+
+test('W1b: a canonical /tasks journal still blocks the matching legacy /todos write after restore', async () => {
+  const local = new MemoryStore();
+  await local.put('mutations:w1b-rev', JSON.stringify({ ids: ['j-new'] }));
+  await local.put('mutations:w1b-rev:j-new', JSON.stringify({
+    id: 'j-new', path: '/api/v1/tasks/t7/retry', method: 'POST', state: 'pending', requiresReceipt: true
+  }));
+  const restored = new MutationStore(local, 'w1b-rev');
+  await restored.load();
+  await assert.rejects(
+    restored.begin('/api/v1/todos/t7/retry', 'POST', '{}', 'legacy-retry'),
+    e => e.code === 'pending_action'
+  );
+});

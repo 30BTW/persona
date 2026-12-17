@@ -270,6 +270,38 @@ export function taskPathForTodoPath(legacyPath: string): string | undefined {
 }
 
 /**
+ * Canonicalize a mutation journal path so an unresolved write recorded under the legacy
+ * `/api/v1/todos/...` prefix before the upgrade matches the corresponding `/api/v1/tasks/...`
+ * action after the upgrade (and vice versa). This prevents the same write from being admitted
+ * twice across the prefix migration (rolling-upgrade replay rule).
+ *
+ * Covers every migrated action/sub-resource twin, the singular→plural POST handoff adaptation and
+ * bare write `PATCH/PUT/DELETE/POST /todos/{id}`. Query strings (for example `?manager=`) are
+ * preserved. Already-canonical `/tasks` paths and non-migrated paths (sessions, the wide `/todos`
+ * collection create, unmapped sub-resources) are returned unchanged.
+ */
+export function canonicalMutationPath(path: string, method: string = ''): string {
+  if (!path) return path;
+  const canonicalTwin = taskPathForTodoPath(path);
+  if (canonicalTwin) return canonicalTwin;
+  const split = splitPath(path);
+  const verb = (method || '').toUpperCase();
+  // Mutation journals only contain writes (GET bypasses the journal), so a bare /todos/{id}
+  // record is always a PATCH/PUT/DELETE/POST even when the caller omits the method. An explicit
+  // GET/HEAD must not be remapped.
+  if (split.pathname.startsWith(TODO_PREFIX) && verb !== 'GET' && verb !== 'HEAD') {
+    const tail = split.pathname.slice(TODO_PREFIX.length);
+    const segments = tail.split('/').filter((segment: string): boolean => segment.length > 0);
+    // Bare /todos/{id} write (no sub-resource): map to /tasks/{id}. The collection itself has an
+    // empty segment list and stays on /todos because create classification is not migrated.
+    if (segments.length === 1) {
+      return TASK_PREFIX + '/' + segments[0] + split.query;
+    }
+  }
+  return path;
+}
+
+/**
  * Normalize a write acknowledgement that may arrive under either envelope key. The Core `/tasks`
  * write API answers `{"task": TaskWritten}` while the legacy `/todos` handler answers the wide
  * `{"todo": Todo}`. Callers that only need the committed row's identity/timestamps accept either.
