@@ -1471,11 +1471,11 @@ func (s *Service) currentHub() Hub {
 }
 
 func (s *Service) broadcastEvent(ctx context.Context, ev any) {
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return
+	if hub := s.currentHub(); hub != nil {
+		if raw, err := json.Marshal(ev); err == nil {
+			hub.Broadcast(ctx, Broadcast{Message: raw})
+		}
 	}
-	s.currentHub().Broadcast(ctx, Broadcast{Message: raw})
 }
 
 // publish reports the whole snapshot (manager.snapshot) after a change.
