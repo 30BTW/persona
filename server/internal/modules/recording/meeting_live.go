@@ -533,7 +533,7 @@ func (s *Recordings) liveView(ctx context.Context, l recordingwire.Live, rec rec
 // as it is now (false when there is none); main says it is the main chat.
 func (s *Recordings) meetingAttendee(ctx context.Context, rec recordingwire.Recording) (ref recordingwire.SessionRef, main, ok bool) {
 	if a := rec.AttendingSession; a != nil {
-		return *a, s.isMainOn(ctx, a.MachineID, a.SessionID), true
+		return *a, s.h.IsMainOn(ctx, a.MachineID, a.SessionID), true
 	}
 	set := s.settings(ctx)
 	if set.Main == "" || set.MachineID == "" {

@@ -152,7 +152,7 @@ func (s *Recordings) answerRoomTurn(ctx context.Context, w *writers.Writers, id 
 		if !s.roomWaitFree(ctx, w, id, machine, session) {
 			return failAsk(a, askInterrupted)
 		}
-		attempt.Base = s.lastSeq(ctx, machine, session)
+		attempt.Base = s.h.LastSeq(ctx, machine, session)
 		text, src, failed := s.roomAskMessage(ctx, w, id, r, &a)
 		if failed != "" {
 			return failAsk(a, failed)

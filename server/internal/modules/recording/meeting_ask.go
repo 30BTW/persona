@@ -630,7 +630,7 @@ func (s *Recordings) answerInput(ctx context.Context, m recordingwire.MeetingMat
 		}
 		for _, act := range mm.Actions {
 			pe.Actions = append(pe.Actions, prompts.MeetingAction{Who: oneLine(act.Who), What: oneLine(act.What), By: oneLine(act.By),
-				DueDate: act.DueDate, Todo: s.actionTodo(ctx, act.TodoID)})
+				DueDate: act.DueDate, Todo: s.h.ActionTodo(ctx, act.TodoID)})
 		}
 		for _, o := range mm.Open {
 			pe.Open = append(pe.Open, oneLine(o.Text))

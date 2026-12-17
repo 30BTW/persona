@@ -215,7 +215,7 @@ func (s *Recordings) dayRecapWritten(ctx context.Context, otherRecaps recordingw
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(ctx, dayPushWait)
 			defer cancel()
-			sent(channel.Feishu, s.feishuPushKeyed(ctx, "", "", title, body, id+"_")) // as minutesWritten: not as the main conversation's
+			sent(channel.Feishu, s.h.FeishuPushKeyed(ctx, "", "", title, body, id+"_")) // as minutesWritten: not as the main conversation's
 		})
 	}
 	wg.Go(func() {

@@ -18,10 +18,42 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/modules/recording"
 	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/recordinghost"
 	"github.com/nwverse/persona/server/internal/recordingwire"
+)
+
+// Wave A PR-A5 (#34532): the module's and the core seam's Host must stay the same wide interface, segmented into the
+// same domain ports. These bidirectional compile-time assertions fail the build if a port gains, loses or changes a
+// method on only one side.
+var (
+	_ recordinghost.Host = recording.Host(nil)
+	_ recording.Host     = recordinghost.Host(nil)
+
+	_ recordinghost.RuntimePort       = recording.RuntimePort(nil)
+	_ recording.RuntimePort           = recordinghost.RuntimePort(nil)
+	_ recordinghost.ContextPort       = recording.ContextPort(nil)
+	_ recording.ContextPort           = recordinghost.ContextPort(nil)
+	_ recordinghost.KBPort            = recording.KBPort(nil)
+	_ recording.KBPort                = recordinghost.KBPort(nil)
+	_ recordinghost.SettingsPort      = recording.SettingsPort(nil)
+	_ recording.SettingsPort          = recordinghost.SettingsPort(nil)
+	_ recordinghost.NotifyPort        = recording.NotifyPort(nil)
+	_ recording.NotifyPort            = recordinghost.NotifyPort(nil)
+	_ recordinghost.TodoPort          = recording.TodoPort(nil)
+	_ recording.TodoPort              = recordinghost.TodoPort(nil)
+	_ recordinghost.ModelPort         = recording.ModelPort(nil)
+	_ recording.ModelPort             = recordinghost.ModelPort(nil)
+	_ recordinghost.FleetPort         = recording.FleetPort(nil)
+	_ recording.FleetPort             = recordinghost.FleetPort(nil)
+	_ recordinghost.GuestOriginPort   = recording.GuestOriginPort(nil)
+	_ recording.GuestOriginPort       = recordinghost.GuestOriginPort(nil)
+	_ recordinghost.TranscriptionPort = recording.TranscriptionPort(nil)
+	_ recording.TranscriptionPort     = recordinghost.TranscriptionPort(nil)
+	_ recordinghost.SpacePort         = recording.SpacePort(nil)
+	_ recording.SpacePort             = recordinghost.SpacePort(nil)
 )
 
 const (
