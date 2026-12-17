@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"unicode/utf8"
@@ -110,17 +111,23 @@ func TestIsWindowsReservedName(t *testing.T) {
 }
 
 func TestWithinCanonicalRoot(t *testing.T) {
-	root := filepath.Clean("/home/alice/workspace")
+	// These are pure path-string fixtures, but filepath.IsAbs rejects the drive-less
+	// "/home/..." form on Windows; root the same tree on a drive there.
+	home := "/home/alice"
+	if runtime.GOOS == "windows" {
+		home = `C:\home\alice`
+	}
+	root := filepath.Clean(filepath.Join(home, "workspace"))
 	if !machinefile.WithinCanonicalRoot(root, root) {
 		t.Fatal("root itself must be within root")
 	}
 	if !machinefile.WithinCanonicalRoot(filepath.Join(root, "sub", "f"), root) {
 		t.Fatal("child must be within root")
 	}
-	if machinefile.WithinCanonicalRoot("/home/alice/workspace2/secret", root) {
+	if machinefile.WithinCanonicalRoot(filepath.Join(home, "workspace2", "secret"), root) {
 		t.Fatal("prefix-colliding sibling must be outside")
 	}
-	if machinefile.WithinCanonicalRoot("/home/alice/outside", root) {
+	if machinefile.WithinCanonicalRoot(filepath.Join(home, "outside"), root) {
 		t.Fatal("sibling must be outside")
 	}
 	if machinefile.WithinCanonicalRoot("relative/child", root) {

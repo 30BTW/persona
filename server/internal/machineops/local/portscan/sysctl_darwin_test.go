@@ -55,10 +55,10 @@ func TestProcNamesTable(t *testing.T) {
 	}
 	procs := c.table(kps, now, r.read, func() map[int32]string { return map[int32]string{3: "ttys003"} })
 	want := map[int]Proc{
-		1:   {PPID: 0, TTY: "", Cmd: "launchd"},
-		900: {PPID: 1, TTY: "ttys003", Cmd: "-zsh"},
-		950: {PPID: 900, TTY: "ttys003", Cmd: "claude"},
-		960: {PPID: 950, TTY: "ttys003", Cmd: "npm exec vite --port 5173"},
+		1:   {ppid: 0, tty: "", cmd: "launchd"},
+		900: {ppid: 1, tty: "ttys003", cmd: "-zsh"},
+		950: {ppid: 900, tty: "ttys003", cmd: "claude"},
+		960: {ppid: 950, tty: "ttys003", cmd: "npm exec vite --port 5173"},
 	}
 	if len(procs) != len(want) {
 		t.Fatalf("listed %d processes, want %d: %+v", len(procs), len(want), procs)
@@ -87,12 +87,12 @@ func TestProcNamesKeptPerProcess(t *testing.T) {
 	}
 
 	r.argv[20] = []string{"npm exec vite"}
-	if got := list(kinfoOne(10, 1, old, "zsh", -1), kinfoOne(20, 1, young, "node", -1))[20].Cmd; got != "npm exec vite" {
+	if got := list(kinfoOne(10, 1, old, "zsh", -1), kinfoOne(20, 1, young, "node", -1))[20].Cmd(); got != "npm exec vite" {
 		t.Fatalf("renamed young process = %q", got)
 	}
 
 	r.argv[10] = []string{"/Users/me/.local/bin/claude"}
-	if got := list(kinfoOne(10, 1, old, "2.1.330", -1))[10].Cmd; got != "claude" {
+	if got := list(kinfoOne(10, 1, old, "2.1.330", -1))[10].Cmd(); got != "claude" {
 		t.Fatalf("after exec = %q", got)
 	}
 	if _, kept := c.byPID[20]; kept {
@@ -100,12 +100,12 @@ func TestProcNamesKeptPerProcess(t *testing.T) {
 	}
 
 	r.argv[10] = []string{"/bin/sleep"}
-	if got := list(kinfoOne(10, 1, now-40*sec, "2.1.330", -1))[10].Cmd; got != "sleep" {
+	if got := list(kinfoOne(10, 1, now-40*sec, "2.1.330", -1))[10].Cmd(); got != "sleep" {
 		t.Fatalf("reused pid = %q", got)
 	}
 
 	delete(r.argv, 10)
-	if got := list(kinfoOne(10, 1, now-50*sec, "launchd", -1))[10].Cmd; got != "launchd" {
+	if got := list(kinfoOne(10, 1, now-50*sec, "launchd", -1))[10].Cmd(); got != "launchd" {
 		t.Fatalf("unreadable arguments = %q", got)
 	}
 
@@ -114,7 +114,7 @@ func TestProcNamesKeptPerProcess(t *testing.T) {
 	list(live)
 	zombie := live
 	zombie.Proc.P_stat = DarwinZombie
-	if got := list(zombie)[30].Cmd; got != "<defunct>" {
+	if got := list(zombie)[30].Cmd(); got != "<defunct>" {
 		t.Fatalf("zombie = %q", got)
 	}
 }
@@ -137,7 +137,7 @@ func TestProcNamesTerminals(t *testing.T) {
 	list := func(kps ...unix.KinfoProc) map[int]Proc { return c.table(kps, now, r.read, readTTYs) }
 
 	got := list(kinfoOne(10, 1, 0, "a", 3), kinfoOne(11, 1, 0, "b", 99), kinfoOne(12, 1, 0, "c", 98), kinfoOne(13, 1, 0, "d", -1))
-	if got[10].TTY != "ttys003" || got[11].TTY != "" || got[12].TTY != "" || got[13].TTY != "" || scans != 1 {
+	if got[10].TTY() != "ttys003" || got[11].TTY() != "" || got[12].TTY() != "" || got[13].TTY() != "" || scans != 1 {
 		t.Fatalf("ttys %+v after %d /dev scans", got, scans)
 	}
 	list(kinfoOne(11, 1, 0, "b", 99))
@@ -145,7 +145,7 @@ func TestProcNamesTerminals(t *testing.T) {
 		t.Fatalf("a device already looked for rescanned /dev (%d scans)", scans)
 	}
 	dev[7] = "ttys007"
-	if got := list(kinfoOne(14, 1, 0, "e", 7)); got[14].TTY != "ttys007" || scans != 2 {
+	if got := list(kinfoOne(14, 1, 0, "e", 7)); got[14].TTY() != "ttys007" || scans != 2 {
 		t.Fatalf("new terminal %+v after %d scans", got[14], scans)
 	}
 }
