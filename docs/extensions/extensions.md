@@ -24,6 +24,13 @@ Three forms: **declarative only** (just a manifest, no code runs), **process ext
 
 Contributors and Core reviewers use these questions to decide where a feature belongs and what evidence it needs.
 
+The implementation surface follows this ladder; take the first rung that fits and do not skip to Core:
+
+1. **Official marketplace extension (`nwverse/persona-extensions`) — default first choice.** Every new vertical business feature ships here as an external package using the existing extension points and granted scopes. The main repository is not the default home for new plugins.
+2. **Thin Core seam + marketplace extension.** When no extension point covers the need, Core adds the smallest domain-neutral hook (an explicitly marked *experimental thin seam* is allowed for a single domain; see question 3 below), and the business rules, data and vendor specifics stay in the marketplace extension.
+3. **Bundled extension (`server/extensions/<id>`) — exception only.** Permitted solely for a hard requirement an external package cannot meet, such as offline first use, startup before installation is possible, or migration of an existing installation. Bundling needs Core approval and an entry on the `builtin_standard` allowlist. It is not the default place for a new plugin.
+4. **Persona Core change — last resort.** Only when rungs 1–3 cannot work. The PR carries `core-change` and answers the three falsifiable questions in the PR template (`## Why this must change the core`).
+
 1. **Can an external package deliver the feature?** Develop new vertical features in the
    [official external extension repository](#official-marketplace) (`nwverse/persona-extensions`) by default.
    Use existing extension points and granted scopes. Keep business rules in the extension.
@@ -34,9 +41,18 @@ Contributors and Core reviewers use these questions to decide where a feature be
    code free of `server/internal` imports. [Register it once](../architecture/core-and-modules.md#provider-seams)
    with `builtinext.RegisterStandard` in `server/internal/modules/all`. Never add a temporary Core implementation.
    The `internal_temp` inventory can only shrink. Both lists govern review and have no role in runtime routing.
-3. **Is a public capability missing?** Before adding an SDK method, hub RPC, permission or contribution capability,
+3. **Is a public capability missing?** Before adding a *stable* SDK method, hub RPC, permission or contribution capability,
    cite a production call site or manifest from each of two independent business domains. Expose only their
    shared, domain-neutral operation. With one consumer, keep the logic local to its extension.
+
+   **Experimental thin seam (single domain).** The two-domain rule gates promotion into the stable public SDK; it is not a
+   reason to move a whole vertical feature into Core. When one domain needs a hook and no second independent domain exists
+   yet, Core may add the minimal generic seam as an explicitly experimental, unstable capability: mark the SDK surface and
+   its documentation as experimental, keep the hook domain-neutral (no channel-, vendor- or vertical-specific vocabulary,
+   parameters or storage), name the owning extension and the promotion-or-removal plan, and keep all business logic in the
+   marketplace extension. Promotion to the stable public SDK still requires the second independent domain; an experimental
+   seam that never earns one is removed rather than allowed to grow into Core. The PR that adds such a seam answers the
+   three Core questions and is reviewed as a Core change.
 4. **Will an existing provider or interface change?** During [handoff and rollback](#moving-a-built-in-provider-to-the-official-marketplace),
    use the verified installation and host policy in `extension.Registry` to select one active provider.
    Keep one writer per dataset. A manifest cannot transfer another installation's data or credentials.
