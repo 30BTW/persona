@@ -288,6 +288,7 @@ go server/internal/assistant/devicelist core
 go server/internal/assistant/devicelist/integration core
 go server/internal/assistant/devupdate core
 go server/internal/assistant/dictationsocket core
+go server/internal/assistant/directionwake core
 go server/internal/assistant/dispatchcap core
 go server/internal/assistant/dispatchguard core
 go server/internal/assistant/dispatchlimit core
@@ -544,6 +545,7 @@ go server/internal/assistant/supervisionrole/supervisionroleadapt core
 go server/internal/assistant/supervisors core
 go server/internal/assistant/supervisors/supervisionstore core
 go server/internal/assistant/supervisors/supervisorsadapt core
+go server/internal/assistant/swarmboard core
 go server/internal/assistant/task core
 go server/internal/assistant/task/events core
 go server/internal/assistant/task/events/eventsadapt core
