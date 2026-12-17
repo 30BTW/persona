@@ -1408,6 +1408,9 @@ func (s *Service) resolvePlanTask(ctx context.Context, t *PlanTask, draftFn func
 	}
 	var agent models.StartAgent
 	req := s.planTaskLaunchReq(ctx, t)
+	if t.MachinePolicy == machineFixed {
+		req = req.WithPlacementHealth()
+	}
 	req.DraftFn, req.Keep, req.DescribePreset, req.Target, req.OutAgent = draftFn, keep, true, tgt, &agent
 	req.FailClosedReadonly, req.Caller = true, assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"}
 	if spawn, ok := ctx.Value(taskSpawnLaunchKey{}).(assistantwire.LaunchCallerInput); ok {

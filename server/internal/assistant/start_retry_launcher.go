@@ -219,7 +219,7 @@ func (s *Service) launcherAlternatives(ctx context.Context, m Device, t PlanTask
 // when it was what Allow all made it; its why says what changed. No launcher is a bare retry and changes nothing here.
 // A launcher-only override always selects that launcher's native model default, even when it is the plan's launcher.
 func (s *Service) rememberRetryFrom(ctx context.Context, t *PlanTask, m Device, launcher string) {
-	a := s.launcherAgentOn(ctx, m, launcher)
+	a := s.models().RetrySourceAgent(ctx, m.ID, launcher)
 	t.RetryFromAgent, t.RetryFromAllowAll = a.Agent, a.AllowAll()
 }
 
@@ -246,10 +246,9 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 	resolved, _, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
 		Draft:   assistantwire.LaunchDraftInput{Machine: m.ID, Host: t.Host, Launcher: name, Model: model, ReadonlyWork: t.Readonly, LegacyPermissionMode: t.Permission, Todo: t.TodoID},
 		DraftFn: launchadapt.DraftFromTaskPlan, SkipModelDefaults: model == "", FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
-	})
+	}.WithPlacementHealth())
 	if err != nil {
-		var lr *assistantwire.LaunchRefusalError
-		if errors.As(err, &lr) && lr.Code == assistantwire.LaunchFailInvalid {
+		if lr, ok := errors.AsType[*assistantwire.LaunchRefusalError](err); ok && lr.Code == assistantwire.LaunchFailInvalid {
 			return planInvalid{err}
 		}
 		return retryRefused{err}
@@ -275,7 +274,7 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 		} else {
 			// Settled again, as task_plan settles it, only for another agent than the one that failed, or when the
 			// mode is what Allow all gave that one (Claude Code's, Auto Accept's): the same agent keeps the task's own.
-			if was := s.launcherAgentOn(ctx, m, from); was.Agent != agent.Agent || was.AllowAll() {
+			if t.RetryFromAgent != agent.Agent || t.RetryFromAllowAll {
 				t.Permission = ""
 			}
 			t.normalizeReadonlyPermission(readonlyModeOf(s.settings(ctx)))
@@ -290,16 +289,6 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 		s.logf("task %s: retrying its start on %s with launcher %s instead of %s", t.TodoID, m.ID, name, from)
 	}
 	return nil
-}
-
-// launcherAgentOn is what launcher name runs on computer m, as fitLauncher reads it for a start; nothing when it
-// can't be told (the computer does not have it).
-func (s *Service) launcherAgentOn(ctx context.Context, m Device, name string) models.StartAgent {
-	_, agent, err := s.models().FitLauncher(ctx, m, models.StartPick{Launcher: name}, map[string]any{"launcher": name})
-	if err != nil {
-		return models.StartAgent{}
-	}
-	return agent
 }
 
 // isRunbookOpsTask reports whether a task's tier or text explicitly describes

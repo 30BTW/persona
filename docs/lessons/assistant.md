@@ -9,6 +9,10 @@
   the connection at dial time. Looking up the current connection when an old reply runs gives it the new
   connection's authority.
 
+- A launch failure leaves the original runtime identity intact (#33580). Resolve the original
+  launcher once before retrying so an intervening probe cannot change the permission decision. A fixed task
+  has a dedicated dispatch health check. Refusing its plan earlier can exhaust the task before its next retry.
+
 - Supervisor privacy must cover every projection of the same work (#31969). Redacting only
   `space_supervisors` leaves private tasks, sessions or nested Agents visible through legacy direction,
   conversation and secretary groups. Filter those groups before deriving the legacy response and recompute

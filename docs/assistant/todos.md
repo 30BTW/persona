@@ -740,6 +740,11 @@ Since #10365 (`assistant/start_retry_launcher.go`):
   launchers, and managed launchers while the terminal could not run `personad` itself are excluded. The supervision
   message's failed entry lists them, and the task notice names the first. Any other failure (offline, a dropped link, a
   stalled tab) suggests none.
+- **Checking the original launcher (#33580).** A fixed placement can preview its own named launcher while
+  a previous start failure is still visible. The dispatch check owns the existing limited timeout retries and
+  the explicit retry of a missing terminal command. It rechecks other failures and can still refuse the start.
+  A retry reads the original runtime and permission policy from launcher metadata, even if that launcher is
+  currently unhealthy. A new target still has to pass its own health, capability and model checks.
 - **Asked for**: `task_retry` with `launcher` (and `model`), or the apps' **Use <launcher> instead** (`POST
   /api/v1/todos/{id}/retry` with `{"launcher","model"?}`, hello feature `task_retry_launcher`). The launcher is checked
   before anything is reopened: it must be on that computer, usable there now, and hold a read-only task read-only. A

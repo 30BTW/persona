@@ -479,7 +479,7 @@ func (s *Service) startChatAgent(ctx context.Context, machine string, params map
 			Model: str("model"), Effort: str("effort"), Speed: str("speed"),
 			Capability: str("capability"), LegacyPermissionMode: str("permission_mode"),
 		},
-		DraftFn: launchadapt.DraftFromLarkStart, KeepLegacyDefaults: true,
+		DraftFn: launchadapt.DraftFromLarkStart, EntryPoint: "agent_start", KeepLegacyDefaults: true,
 		Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	})
 	if err != nil {

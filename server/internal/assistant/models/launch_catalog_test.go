@@ -960,3 +960,33 @@ func TestPreflightInboxAgentEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestPlacementHealthIsScopedToTheNamedLauncher(t *testing.T) {
+	ctx := t.Context()
+	c, _ := newRoleLaunchComponent(t, proto.Launcher{Name: "work", Agent: "claude", Source: "zshrc"})
+	c.RecordHealth(ctx, "box", "work", HealthResult{Err: "start timed out", Kind: ErrKindTimeout, Source: HealthSourceCheck})
+	req := LaunchResolveReq{
+		Draft:   assistantwire.LaunchDraftInput{Machine: "box", Launcher: "work"},
+		DraftFn: launchadapt.DraftFromTaskPlan,
+		Caller:  assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+	}
+	refused := func(r LaunchResolveReq) {
+		t.Helper()
+		_, _, err := c.ResolveLaunch(ctx, r)
+		if refusal, ok := errors.AsType[*assistantwire.LaunchRefusalError](err); !ok || refusal.Code != assistantwire.LaunchFailChannelUnavailable {
+			t.Fatalf("expected unavailable channel, got %v", err)
+		}
+	}
+	refused(req)
+	recheck := req.WithPlacementHealth()
+	wire, _, err := c.ResolveLaunch(ctx, recheck)
+	if err != nil || wire.Runtime != "claude" || wire.Channel != "shell:work" {
+		t.Fatalf("the original launcher must reach its dispatch health gate: %+v, %v", wire, err)
+	}
+	if _, bad := c.LauncherUnusable(ctx, "box", "work"); !bad {
+		t.Fatal("a preview changed the health record")
+	}
+	refused(req) // the second pass did not change the shared declaration
+	recheck.Draft = assistantwire.LaunchDraftInput{Machine: "box", Runtime: "claude", Channel: "shell:work"}
+	refused(recheck) // an explicit pair remains pinned
+}

@@ -195,6 +195,17 @@ func (c *Component) FitLauncher(ctx context.Context, m assistantwire.Device, own
 	return FormatLaunchNotices(resolved, c.host.Lang(ctx)), agent, nil
 }
 
+// RetrySourceAgent identifies what ran on the original machine. A failed
+// launcher can still identify its runtime and permission policy. This lookup
+// does not decide whether the source or destination is healthy enough to start.
+func (c *Component) RetrySourceAgent(ctx context.Context, machine, launcher string) StartAgent {
+	if launcher == "" || proto.IsExternalLauncher(launcher) {
+		return StartAgent{}
+	}
+	list, known := c.LaunchersHere(WithUnhidden(WithLauncherStartRead(ctx), launcher), machine)
+	return c.resolvedStartAgent(ctx, machine, list, known, assistantwire.ResolvedLaunchWire{LegacyLauncher: launcher})
+}
+
 // LastSeenAgent is what launcher name runs on machine by the last launcher list the hub saw there (the persisted
 // snapshot, zshrcLaunchersLastSeen), with hub.json's launchers applied, for a start whose live list could not be read
 // (a slow or busy computer). Without it a Claude wrapper such as a relay script counted as an unknown agent: its task
