@@ -904,6 +904,7 @@ go server/internal/osproc/osproctest core
 go server/internal/outboxcli core
 go server/internal/outboundcompose core
 go server/internal/outboundhook core
+go server/internal/outboundhookwire core
 go server/internal/pageruntime core
 go server/internal/passwordpake core
 go server/internal/pgdocker core

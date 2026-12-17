@@ -530,7 +530,8 @@ internal/nodeupdate legacy
 internal/orcart legacy
 internal/osproc legacy
 internal/outboundcompose legacy
-internal/outboundhook core-capability neutral outbound hook seam approved in #34534
+internal/outboundhook core-capability neutral bounded fail-open dispatcher for the outbound hook seam approved in #34534
+internal/outboundhookwire core-capability pure outbound hook DTOs, enums and Provider contract split from the dispatcher in #34534 PR-1.5
 internal/outboxcli legacy
 internal/pageruntime legacy
 internal/passwordpake legacy

@@ -44,7 +44,7 @@ internal/modapi
 internal/nodegraphwire
 internal/nodeproto
 internal/noderunner/runnerproto
-internal/outboundhook
+internal/outboundhookwire
 internal/proto
 internal/readonlycmd/readonlywire
 internal/recordingwire

@@ -1,4 +1,4 @@
-package outboundhook_test
+package outboundhookwire_test
 
 import (
 	"testing"

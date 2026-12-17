@@ -1,4 +1,35 @@
-package outboundhook
+// Package outboundhookwire defines the domain-neutral contract through which
+// Core asks independent providers to prepare outbound text and to observe
+// delivery.
+//
+// The contract is deliberately small and carries no channel, vendor or
+// product-specific vocabulary: Core callers map their own surface concepts onto
+// the neutral enums here, and providers never see a Core-specific name. It holds
+// only DTOs, enumerations, the Provider interface and trivial pure helpers; the
+// bounded, fail-open dispatcher that fans calls out lives in
+// internal/outboundhook (application layer).
+//
+// Invariants of the contract:
+//
+//   - Prepare returns candidates only. The caller decides whether a candidate
+//     is adopted through the existing visible-write validation; neither this
+//     package nor a provider writes, sends or mutates anything.
+//   - Observe is best effort and carries only non-sensitive metadata.
+//
+// This package imports only the standard library so both Core and extensions can
+// depend on it. It is listed in archguard/testdata/contracts.txt.
+//
+// # Design note on exported fields
+//
+// The contract deliberately exposes exported record fields (the strongly typed
+// request and result DTOs below). The domain ratchets count exported-field
+// records and named primitives only for application/library/seam packages,
+// where a new package starts at a zero baseline that cannot be raised. The
+// contract layer is the repository's designated home for these wire-facing
+// records.
+//
+//persona:layer contract
+package outboundhookwire
 
 import (
 	"context"
@@ -194,7 +225,9 @@ type ObserveEvent struct {
 // the supplied context.
 type Provider interface {
 	// ID returns the stable, unique provider identifier used in logs and
-	// result attribution.
+	// result attribution. The dispatcher calls it exactly once, at
+	// registration, and caches the result; it is never re-entered on a
+	// timeout or failure path.
 	ID() string
 	// Prepare produces a candidate result for the request. It must respect ctx.
 	Prepare(ctx context.Context, req PrepareRequest) (PrepareResult, error)
