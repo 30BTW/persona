@@ -109,7 +109,7 @@ func provePsArgs(args []string) bool {
 		if strings.HasPrefix(a, "--") {
 			flag, val, inline := strings.Cut(a, "=")
 			switch flag {
-			case "--no-headers", "--forest":
+			case "--no-headers", "--no-header", "--forest":
 				if inline {
 					return false
 				}
@@ -175,7 +175,7 @@ func provePsArgs(args []string) bool {
 			// POSIX dashed flags only: reject macOS/BSD -E (environment dump) and unknown flags.
 			for j := 1; j < len(a); j++ {
 				switch a[j] {
-				case 'e', 'f', 'A', 'a', 'x', 'w', 'H', 'L':
+				case 'e', 'f', 'A', 'a', 'x', 'w', 'H', 'L', 'l':
 				case 'o':
 					val := a[j+1:]
 					if val == "" {
@@ -216,8 +216,11 @@ func provePsArgs(args []string) bool {
 			}
 			i++
 		default:
-			// Reject BSD `e` (environment dump, e.g., `ps auxe`, `ps eww`, `ps e`) and all other unknown flags.
-			return false
+			// Accept purely numeric positional PIDs (e.g., `ps -o pid,comm 1234`, `ps 1234`);
+			// reject BSD `e` (environment dump, e.g., `ps auxe`, `ps eww`, `ps e`) and all other unknown flags.
+			if !digits(a) {
+				return false
+			}
 		}
 	}
 	return true

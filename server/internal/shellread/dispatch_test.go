@@ -1745,3 +1745,84 @@ func TestStreamHeadTailClusteredShortFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestAwkRangeFieldAndPsReadOnlyFalsePositives(t *testing.T) {
+	allowedAwk := [][]string{
+		{"awk", "{print}"},
+		{"awk", "{print;}"},
+		{"awk", "NF"},
+		{"awk", "NF {print $1}"},
+		{"awk", "NF>0 {print $1, $NF}"},
+		{"awk", "NR>=10 && NR<=20"},
+		{"awk", "NR>=10 && NR<=20 {print}"},
+		{"awk", "NR>1 && NR<=50 {print $1, $2}"},
+		{"awk", "NR==1 || NR==5 {print $0}"},
+		{"awk", "NR==10,NR==20"},
+		{"awk", "NR==10,NR==20 {print $1}"},
+		{"awk", "{print $1, $(NF-1), $NF}"},
+		{"awk", "-F:", "NR>=1 && NR<=5 {print $(NF - 1)}"},
+	}
+	for _, w := range allowedAwk {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+		if !AwkReads(w[1:]) {
+			t.Errorf("AwkReads(%q) = false, want true", w[1:])
+		}
+	}
+	if !AwkReads([]string{"NR>=10 && NR<=20 {print}", "app.log"}) {
+		t.Error("AwkReads(NR>=10 && NR<=20 {print} app.log) = false, want true")
+	}
+
+	refusedAwk := [][]string{
+		{"awk", "{print > \"out\"}"},
+		{"awk", "{print | \"sh\"}"},
+		{"awk", "{print $1 > out}"},
+		{"awk", "NR>=10 && NR<=20 {print > out}"},
+		{"awk", "NR==1 {system(\"id\")}"},
+		{"awk", "{print ENVIRON[\"HOME\"]}"},
+		{"awk", "{print $(NF+1)}"},
+		{"awk", "{print $(1-1)}"},
+		{"awk", "BEGIN {print}"},
+		{"awk", "END {print}"},
+		{"awk", "NR=1 {print}"},
+		{"awk", "NR>=1 && NR<=2 && NR!=3 {print}"},
+		{"awk", "{print}", "file.txt"},
+		{"awk", "NR==10,NR==20", "file.txt"},
+	}
+	for _, w := range refusedAwk {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+
+	allowedPs := [][]string{
+		{"ps", "-l"},
+		{"ps", "-el"},
+		{"ps", "-l", "-p", "1234"},
+		{"ps", "-ef", "--no-header"},
+		{"ps", "-o", "pid,comm", "1234"},
+		{"ps", "1234"},
+		{"ps", "-o", "pid,comm", "1234", "5678"},
+	}
+	for _, w := range allowedPs {
+		if !ProcessQuery(w) {
+			t.Errorf("ProcessQuery(%q) = false, want true", w)
+		}
+	}
+
+	refusedPs := [][]string{
+		{"ps", "-lE"},
+		{"ps", "--no-header=true"},
+		{"ps", "1234e"},
+		{"ps", "auxe"},
+		{"ps", "e"},
+		{"ps", "eww"},
+		{"ps", "1234,5678"},
+	}
+	for _, w := range refusedPs {
+		if ProcessQuery(w) {
+			t.Errorf("ProcessQuery(%q) = true, want false", w)
+		}
+	}
+}

@@ -6,7 +6,14 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-var awkSafePrintRe = lazyre.New(`^(?:NR *(?:==|!=|<=|>=|<|>) *[0-9]+ *)?\{ *print +(?:\$(?:[0-9]+|NF)|NR|NF)(?: *, *(?:\$(?:[0-9]+|NF)|NR|NF))* *;? *\}$`)
+const (
+	awkSafeCond   = `(?:(?:NR|NF) *(?:==|!=|<=|>=|<|>) *[0-9]+|NF)`
+	awkSafePat    = awkSafeCond + `(?: *(?:&&|\|\||,) *` + awkSafeCond + `)?`
+	awkSafeField  = `(?:\$(?:[0-9]+|NF|\( *NF *- *[0-9]+ *\))|NR|NF)`
+	awkSafeAction = `\{ *print(?: +` + awkSafeField + `(?: *, *` + awkSafeField + `)*)? *;? *\}`
+)
+
+var awkSafePrintRe = lazyre.New(`^ *(?:` + awkSafePat + `(?: *` + awkSafeAction + `)?|` + awkSafeAction + `) *$`)
 
 // StreamFilter accepts only projections over stdin. No file operands, programs,
 // module imports, environment lookups or options taking external inputs.

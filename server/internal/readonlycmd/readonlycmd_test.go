@@ -2,6 +2,8 @@ package readonlycmd
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -216,7 +218,7 @@ func TestSafeClassifier(t *testing.T) {
 		{"gh api write", `gh api -X POST repos/nwverse/persona`},
 		{"rm", `rm -rf build`},
 		{"sed inplace", `sed -i 's/a/b/' file.go`},
-		{"awk", `awk '{print}' file.go`},
+		{"awk", `awk '{system("id")}' file.go`},
 		{"rg pre hook", `rg --pre sh foo .`},
 		{"rg hostname-bin", `rg --hostname-bin=env --hyperlink-format=default . .`},
 		{"rg -z", `rg -z foo .`},
@@ -1906,6 +1908,74 @@ func TestReadonlyPipedExtraChecksumsAndClusteredHeadTail(t *testing.T) {
 		raw, _ := json.Marshal(map[string]string{"command": cmd})
 		if Safe(raw, cwd) {
 			t.Errorf("expected unsafe pipeline to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyAwkPsAndGitLineLogDiffFilterFalsePositives(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "README.md"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cwd, "server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "server", "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		`awk '{print}' README.md`,
+		`awk 'NF {print $1, $(NF-1)}' README.md`,
+		`awk 'NR>=10 && NR<=20 {print}' README.md`,
+		`awk 'NR==10,NR==20' README.md`,
+		`cat README.md | awk 'NR>1 && NR<=5 {print}'`,
+		`ps -l -p 1234`,
+		`ps -eo pid,comm --no-header`,
+		`ps -o pid,comm 1234`,
+		`git diff --diff-filter M HEAD~1 HEAD`,
+		`git diff --src-prefix "" --dst-prefix "" HEAD~1 HEAD`,
+		`git diff --src-prefix /a/ --dst-prefix /b/ HEAD~1 HEAD`,
+		`git diff-tree --diff-filter AM --no-commit-id -r HEAD`,
+		`git log --diff-filter M -n 5 --oneline`,
+		`git show --diff-filter M --stat HEAD`,
+		`git log -n 3 -L 1,10:README.md`,
+		`git log -L '/^func main/,/^}/:server/main.go'`,
+		`git log -L'/^func main/,/^}/:server/main.go'`,
+		`git log -n 2 -L :Run:server/main.go`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+	for _, cmd := range []string{
+		`awk '{print > "out"}' README.md`,
+		`awk 'NR>=10 && NR<=20 {print}' .env`,
+		`awk 'NR>=10 && NR<=20 {print}' /etc/passwd`,
+		`ps -lE`,
+		`ps 1234e`,
+		`git diff --diff-filter`,
+		`git diff --src-prefix`,
+		`git diff --dst-prefix`,
+		`git diff --diff-filter M --ext-diff HEAD`,
+		`git log -L 1,10:/etc/passwd`,
+		`git log -L 1,10:../secret.txt`,
+		`git log -L 1,10:.env`,
+		`git log -L 1,10:~/.ssh/id_rsa`,
+		`git log -L 1,10:`,
+		`git log -L 1,10`,
+		`git log -L`,
+		`git log -L1,10:/etc/passwd`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to block %q", cmd)
 		}
 	}
 }
