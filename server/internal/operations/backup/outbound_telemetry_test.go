@@ -50,12 +50,13 @@ func TestCreateExcludesOutboundComposeTelemetryAcrossKnowledgeBaseLayouts(t *tes
 			fixture := newBackupFixture(t, "persona_manager")
 			kb := layout.configureKB(t, fixture)
 
-			for _, rel := range []string{"outbound_compose.jsonl", "outbound_compose.jsonl.1"} {
+			for _, rel := range []string{"outbound_compose.jsonl", "outbound_compose.jsonl.1", "outbound_doc_writes.jsonl", "outbound_doc_writes.jsonl.1"} {
 				writeFixtureFile(t, filepath.Join(kb, rel), []byte(`{"mode":"shadow","outcome":"composed"}`+"\n"))
 			}
 			kept := map[string][]byte{
-				filepath.Join("notes", "outbound_compose.jsonl"): []byte("user note kept\n"),
-				filepath.Join("projects", "demo", "summary.md"):  []byte("# Demo\n"),
+				filepath.Join("notes", "outbound_compose.jsonl"):    []byte("user note kept\n"),
+				filepath.Join("notes", "outbound_doc_writes.jsonl"): []byte("user doc note kept\n"),
+				filepath.Join("projects", "demo", "summary.md"):     []byte("# Demo\n"),
 			}
 			for rel, body := range kept {
 				writeFixtureFile(t, filepath.Join(kb, rel), body)
@@ -70,13 +71,15 @@ func TestCreateExcludesOutboundComposeTelemetryAcrossKnowledgeBaseLayouts(t *tes
 				fatal(t, err)
 			}
 			for _, name := range listArchiveMembers(t, fixture.output) {
-				if name == "kb/outbound_compose.jsonl" || strings.HasPrefix(name, "kb/outbound_compose.jsonl.") {
-					errorf(t, "bundle archive contains excluded outbound composer telemetry %s", name)
+				if name == "kb/outbound_compose.jsonl" || strings.HasPrefix(name, "kb/outbound_compose.jsonl.") ||
+					name == "kb/outbound_doc_writes.jsonl" || strings.HasPrefix(name, "kb/outbound_doc_writes.jsonl.") {
+					errorf(t, "bundle archive contains excluded outbound transient file %s", name)
 				}
 			}
 			for _, entry := range manifest.Files {
-				if entry.Path == "kb/outbound_compose.jsonl" || strings.HasPrefix(entry.Path, "kb/outbound_compose.jsonl.") {
-					errorf(t, "manifest lists excluded outbound composer telemetry %s", entry.Path)
+				if entry.Path == "kb/outbound_compose.jsonl" || strings.HasPrefix(entry.Path, "kb/outbound_compose.jsonl.") ||
+					entry.Path == "kb/outbound_doc_writes.jsonl" || strings.HasPrefix(entry.Path, "kb/outbound_doc_writes.jsonl.") {
+					errorf(t, "manifest lists excluded outbound transient file %s", entry.Path)
 				}
 			}
 			for rel := range kept {
@@ -98,7 +101,7 @@ func TestCreateExcludesOutboundComposeTelemetryAcrossKnowledgeBaseLayouts(t *tes
 			for rel, body := range kept {
 				assertFile(t, filepath.Join(kb, rel), body)
 			}
-			for _, rel := range []string{"outbound_compose.jsonl", "outbound_compose.jsonl.1"} {
+			for _, rel := range []string{"outbound_compose.jsonl", "outbound_compose.jsonl.1", "outbound_doc_writes.jsonl", "outbound_doc_writes.jsonl.1"} {
 				if _, err := os.Lstat(filepath.Join(kb, rel)); !os.IsNotExist(err) {
 					errorf(t, "restored knowledge base unexpectedly contains %s (err=%v)", rel, err)
 				}

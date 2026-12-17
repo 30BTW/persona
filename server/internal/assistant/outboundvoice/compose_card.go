@@ -35,7 +35,7 @@ func ValidateMessageSendPurpose(raw string) (visiblewrite.IntentPurpose, error) 
 		return visiblewrite.IntentPurpose{}, nil
 	}
 	p, ok := visiblewrite.ParseIntentPurpose(trimmed)
-	if !ok {
+	if !ok || p == visiblewrite.PurposeProposalReview {
 		return visiblewrite.IntentPurpose{}, fmt.Errorf("invalid purpose %q: must be one of inform, ask, review, signoff", trimmed)
 	}
 	return p, nil
@@ -162,6 +162,24 @@ func AttachComposeCardAnnotations(
 		return outReport, hintBlock
 	}
 	return outReport, hintBlock + "\n\n" + summary
+}
+
+// PrependSummaryHint inserts a single non-blocking hint line into a message_send approval card's
+// Summary positioned above the message body without mutating EditableText, WireText,
+// ApprovedPayloadHash, or TelemetryLintReport.
+func PrependSummaryHint(lang i18n.Lang, summary, hint string) string {
+	hint = strings.TrimSpace(hint)
+	if hint == "" || strings.Contains(summary, hint) {
+		return summary
+	}
+	bodyMarker := "\n\n" + i18n.T(lang, "assistant-outbound.send_body", i18n.Args{"text": ""})
+	if idx := strings.Index(summary, bodyMarker); idx >= 0 {
+		return summary[:idx] + "\n" + hint + summary[idx:]
+	}
+	if strings.TrimSpace(summary) == "" {
+		return hint
+	}
+	return hint + "\n\n" + summary
 }
 
 // AttachComposeInboxAnnotations clones wireReport (NEVER mutating TelemetryLintReport) and attaches

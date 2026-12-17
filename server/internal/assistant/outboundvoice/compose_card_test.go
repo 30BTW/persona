@@ -186,8 +186,24 @@ func TestValidateMessageSendPurpose(t *testing.T) {
 	if p, err := ValidateMessageSendPurpose("signoff"); err != nil || p != visiblewrite.PurposeSignoff {
 		t.Fatalf("signoff purpose = (%v, %v), want PurposeSignoff", p, err)
 	}
+	if _, err := ValidateMessageSendPurpose("proposal_review"); err == nil {
+		t.Fatal("expected doc-only proposal_review purpose to fail IM message_send validation")
+	}
 	if _, err := ValidateMessageSendPurpose("unknown_purpose"); err == nil {
 		t.Fatal("expected invalid purpose to fail validation")
+	}
+}
+
+func TestPrependSummaryHintPlacesHintAboveBodyIdempotently(t *testing.T) {
+	hint := i18n.T(i18n.En, "assistant-outbound.doc_stale_local_hint")
+	body := i18n.T(i18n.En, "assistant-outbound.send_body", i18n.Args{"text": "Check https://team.feishu.cn/docx/doxcn1"})
+	summary := "Send this message?\n\n" + body
+	got := PrependSummaryHint(i18n.En, summary, hint)
+	if !strings.Contains(got, hint+"\n\n"+body) {
+		t.Fatalf("expected hint directly above send_body, got:\n%s", got)
+	}
+	if again := PrependSummaryHint(i18n.En, got, hint); again != got {
+		t.Fatalf("PrependSummaryHint was not idempotent:\n%s", again)
 	}
 }
 

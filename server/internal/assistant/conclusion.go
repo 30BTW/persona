@@ -392,7 +392,7 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptAs
 		todoBtn, todoURL := s.todoPageButton(ctx, t.ID)
 		dst.AppendToLinks(todoBtn)
 		for _, link := range normalizedCardLinks(a.Link, a.Links) {
-			if !sameWebURL(link.URL, todoURL) {
+			if !outboundtext.SameWebURL(link.URL, todoURL) {
 				label := link.Label
 				if len(a.Links) == 0 {
 					label = i18n.T(l, "assistant-reports.accept_open")

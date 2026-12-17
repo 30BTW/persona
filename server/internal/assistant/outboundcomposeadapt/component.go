@@ -562,6 +562,8 @@ type inFlightPublishEntry struct {
 type Component struct {
 	host            Host
 	composer        *outboundcompose.Composer
+	docBrief        *outboundcompose.DocBriefGenerator
+	docLedger       *DocWriteLedger
 	sink            outboundcompose.TelemetrySink
 	now             func() time.Time
 	shadowCap       int
@@ -591,9 +593,10 @@ func NewWithCompleter(host Host, completer outboundcompose.Completer, opts ...Co
 		asyncCap:        defaultMaxConcurrentAsync,
 		inFlightPublish: make(map[string]*inFlightPublishEntry),
 	}
+	kbDir := ""
 	if host != nil {
-		_, dir := host.Knowledge()
-		c.sink = NewLogAndFileSink(dir, host.Logf)
+		_, kbDir = host.Knowledge()
+		c.sink = NewLogAndFileSink(kbDir, host.Logf)
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -607,6 +610,16 @@ func NewWithCompleter(host Host, completer outboundcompose.Completer, opts ...Co
 		outboundcompose.WithTelemetrySink(c.sink),
 		outboundcompose.WithClock(c.now),
 	)
+	var docSink outboundcompose.DocBriefTelemetrySink
+	if ds, ok := c.sink.(outboundcompose.DocBriefTelemetrySink); ok {
+		docSink = ds
+	}
+	c.docBrief = outboundcompose.NewDocBriefGenerator(
+		completer,
+		outboundcompose.WithDocBriefTelemetrySink(docSink),
+		outboundcompose.WithDocBriefClock(c.now),
+	)
+	c.docLedger = NewDocWriteLedger(kbDir, c.now)
 	return c
 }
 

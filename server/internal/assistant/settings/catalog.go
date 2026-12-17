@@ -160,6 +160,13 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"enforce: enables composed outbound drafts subject to deterministic integrity guards and automatic fallback to baseline",
 			Value: `"off", "shadow" or "enforce" (default "off")`,
 		},
+		"assistant.outbound_doc_brief_mode": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_outbound_doc_brief_mode"),
+			About: "off (the default, or follows manager.json's assistant.outbound_doc_brief_mode until changed here): disables proposal Decision Brief insertion and local doc link freshness hints. " +
+				"shadow: runs deterministic local doc prechecks and single-pass Decision Brief generation for telemetry without modifying documents or approval cards. " +
+				"enforce: prepends a guarded Decision Brief to explicit proposal_review new/full drafts while keeping the body untouched, and shows non-blocking stale-doc hints from local write logs",
+			Value: `"off", "shadow" or "enforce" (default "off")`,
+		},
 		"modules": {
 			Title: "Built-in modules",
 			About: "built-in feature modules switched off, and the opt-in ones switched on; a change applies when the manager next starts, not to the running process",
@@ -1228,6 +1235,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.memory_dreaming":                     "title_memory_dreaming",
 	"assistant.outbound_voice_gate":                 "title_outbound_voice_gate",
 	"assistant.outbound_compose_mode":               "title_outbound_compose_mode",
+	"assistant.outbound_doc_brief_mode":             "title_outbound_doc_brief_mode",
 	"assistant.memory_entity_non_main":              "title_memory_entity_non_main",
 	"assistant.memory_applicability":                "title_memory_applicability",
 	"assistant.memory_handoff_standing":             "title_memory_handoff_standing",

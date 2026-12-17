@@ -651,56 +651,44 @@ func TestMCPGateToolEditableApprovalRewritesViaGateProxy(t *testing.T) {
 
 	t.Run("multi-account query and header bind rewrite grant to routed account", func(t *testing.T) {
 		r := newMCPGateProxyRig(t, "/agent/v1")
-		r.setResolve(func(ix proto.Interaction) proto.Resolution {
-			return proto.Resolution{Allow: boolp(true), EditedText: "account 2 edited"}
-		})
-		res := r.callMCP("POST", "/conversations/c1/messages?ol_account=2", `{"text":"account 2 draft"}`)
-		if res["is_error"] == true {
-			t.Fatalf("ol_account query edit = %v", res)
+		steps := []struct {
+			name, path, draft, edited, wantQuery, wantAccount, envAcct string
+			extraArgs                                                  []string
+		}{
+			{"ol_account", "/conversations/c1/messages?ol_account=2", "account 2 draft", "account 2 edited", "ol_account=2", "2", "", nil},
+			{"header", "/conversations/c1/messages", "header account 3 draft", "header account 3 edited", "", "3", "", []string{"-H", "x-example-account: 3"}},
+			{"env", "/conversations/c1/messages", "env account 4 draft", "env account 4 edited", "", "4", "4", nil},
 		}
-		if cards := r.askedCards(); len(cards) != 1 || cards[0].EditableText != "account 2 draft" {
-			t.Fatalf("ol_account card = %+v", cards)
-		}
-		reqs := r.api.requests()
-		if len(reqs) != 1 || reqs[0].Query != "ol_account=2" {
-			t.Fatalf("ol_account upstream = %+v", reqs)
-		}
-		if _, gotText, ok := editableTextFields(reqs[0].Body); !ok || gotText != "account 2 edited" {
-			t.Fatalf("ol_account upstream body = %s", reqs[0].Body)
-		}
-
-		r.setResolve(func(ix proto.Interaction) proto.Resolution {
-			return proto.Resolution{Allow: boolp(true), EditedText: "header account 3 edited"}
-		})
-		res = r.callMCP("POST", "/conversations/c1/messages", `{"text":"header account 3 draft"}`, "-H", "x-example-account: 3")
-		if res["is_error"] == true {
-			t.Fatalf("header account edit = %v", res)
-		}
-		reqs = r.api.requests()
-		if len(reqs) != 2 || reqs[1].Account != "3" {
-			t.Fatalf("header account upstream = %+v", reqs)
-		}
-		if _, gotText, ok := editableTextFields(reqs[1].Body); !ok || gotText != "header account 3 edited" {
-			t.Fatalf("header account upstream body = %s", reqs[1].Body)
-		}
-
-		// Configured default account via EXAMPLE_ACCOUNT env var.
-		r.n.mu.Lock()
-		r.n.editPolicy(func(c *proto.AssistantLark) { c.Gates[0].Env["EXAMPLE_ACCOUNT"] = "4" })
-		r.n.mu.Unlock()
-		r.setResolve(func(ix proto.Interaction) proto.Resolution {
-			return proto.Resolution{Allow: boolp(true), EditedText: "env account 4 edited"}
-		})
-		res = r.callMCP("POST", "/conversations/c1/messages", `{"text":"env account 4 draft"}`)
-		if res["is_error"] == true {
-			t.Fatalf("configured default account edit = %v", res)
-		}
-		reqs = r.api.requests()
-		if len(reqs) != 3 || reqs[2].Account != "4" {
-			t.Fatalf("configured default account upstream = %+v", reqs)
-		}
-		if _, gotText, ok := editableTextFields(reqs[2].Body); !ok || gotText != "env account 4 edited" {
-			t.Fatalf("configured default account upstream body = %s", reqs[2].Body)
+		for i, tc := range steps {
+			if tc.envAcct != "" {
+				r.n.mu.Lock()
+				r.n.editPolicy(func(c *proto.AssistantLark) { c.Gates[0].Env["EXAMPLE_ACCOUNT"] = tc.envAcct })
+				r.n.mu.Unlock()
+			}
+			r.setResolve(func(ix proto.Interaction) proto.Resolution {
+				return proto.Resolution{Allow: boolp(true), EditedText: tc.edited}
+			})
+			callArgs := append([]string{"POST", tc.path, `{"text":"` + tc.draft + `"}`}, tc.extraArgs...)
+			res := r.callMCP(callArgs...)
+			if res["is_error"] == true {
+				t.Fatalf("%s edit = %v", tc.name, res)
+			}
+			if i == 0 {
+				if cards := r.askedCards(); len(cards) != 1 || cards[0].EditableText != tc.draft {
+					t.Fatalf("%s card = %+v", tc.name, cards)
+				}
+			}
+			reqs := r.api.requests()
+			if len(reqs) != i+1 || (tc.wantQuery != "" && reqs[i].Query != tc.wantQuery) || (tc.wantQuery == "" && reqs[i].Account != tc.wantAccount) {
+				t.Fatalf("%s upstream = %+v", tc.name, reqs)
+			}
+			if _, gotText, ok := editableTextFields(reqs[i].Body); !ok || gotText != tc.edited {
+				t.Fatalf("%s upstream body = %s", tc.name, reqs[i].Body)
+			}
+			waitFor(t, tc.name+" LarkSent report", func() bool { return r.sentCount() == i+1 })
+			if got := r.lastSent().Account; got != tc.wantAccount {
+				t.Fatalf("%s LarkSent.Account = %q, want %q", tc.name, got, tc.wantAccount)
+			}
 		}
 	})
 

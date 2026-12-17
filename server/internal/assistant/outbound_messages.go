@@ -27,12 +27,14 @@ import (
 	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
 
 const (
-	outboundIdentityKey    = "assistant.outbound_identity"
-	outboundVoiceGateKey   = "assistant.outbound_voice_gate"
-	outboundComposeModeKey = "assistant.outbound_compose_mode"
+	outboundIdentityKey     = "assistant.outbound_identity"
+	outboundVoiceGateKey    = "assistant.outbound_voice_gate"
+	outboundComposeModeKey  = "assistant.outbound_compose_mode"
+	outboundDocBriefModeKey = "assistant.outbound_doc_brief_mode"
 )
 
 func outboundVoiceGateMode(s *Service, ctx context.Context) proto.OutboundVoiceGateMode {
@@ -41,6 +43,10 @@ func outboundVoiceGateMode(s *Service, ctx context.Context) proto.OutboundVoiceG
 
 func outboundComposeMode(s *Service, ctx context.Context) outboundcompose.Mode {
 	return outboundcompose.ResolveMode(s.settings(ctx).OutboundComposeMode, s.hello(ctx).Assistant.OutboundComposeMode)
+}
+
+func outboundDocBriefMode(s *Service, ctx context.Context) outboundcompose.Mode {
+	return outboundcompose.ResolveMode(s.settings(ctx).OutboundDocBriefMode, s.hello(ctx).Assistant.OutboundDocBriefMode)
 }
 
 type outboundComposeHost struct {
@@ -56,6 +62,9 @@ func (h outboundComposeHost) ComposeModel(ctx context.Context) *ai.Client {
 }
 func (h outboundComposeHost) ComposeMode(ctx context.Context) outboundcompose.Mode {
 	return outboundComposeMode(h.s, ctx)
+}
+func (h outboundComposeHost) DocBriefMode(ctx context.Context) outboundcompose.Mode {
+	return outboundDocBriefMode(h.s, ctx)
 }
 func (h outboundComposeHost) Knowledge() (*kb.Engine, string) {
 	if h.s.knowledge == nil {
@@ -105,6 +114,25 @@ func (s *Service) outboundComposers() *outboundcomposeadapt.Component {
 func (s *Service) outboundShadowPrivacyBlocked(ctx context.Context, text string) bool {
 	privMode, err := s.outboundPrivacyMode(ctx)
 	return err != nil || privMode == privacyModel || outboundtext.PrivacySignal(text)
+}
+
+func (s *Service) recordNodeDocWrite(ctx context.Context, machine string, params json.RawMessage) {
+	if outboundDocBriefMode(s, ctx) == outboundcompose.ModeOff {
+		return
+	}
+	sessionID, _, _ := outboundvoice.ParseNodeSentMeta(params)
+	if sessionID != "" {
+		if s.justMeNow(machine, sessionID) || s.selfPolicy(ctx, sessionID).strictness() > 0 || s.outboundSendBlocked(ctx, machine, sessionID) {
+			return
+		}
+		if c, ok := s.session(ctx, machine, sessionID); ok && s.trackPolicy(ctx, runSpace(c)).strictness() > 0 {
+			return
+		}
+		if t, open := s.openTodoOfAgent(machine, sessionID); open && s.todoRestrictedForOutbound(ctx, machine, t) {
+			return
+		}
+	}
+	s.outboundComposers().RecordNodeDocWrite(params)
 }
 
 func (s *Service) snapshotInboxShadowLocked(it *InboxItem, owner string, from *SessionRef, version int, draft, ask string) outboundcomposeadapt.InboxShadowSnapshot {
@@ -982,6 +1010,11 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 			lintSource, inCard.MsgType, inCard.AllowLong, needsPrivacyReview, autoFixes,
 			composed, baselineText, missingDecision, dialectResidual,
 		)
+		if docBriefMode := outboundDocBriefMode(s, cardCtx); docBriefMode != outboundcompose.ModeOff {
+			if _, docHint := s.outboundComposers().CheckLocalDocLinks(cardCtx, docBriefMode, prepCard.EditableText, inCard.SourceAccount, visiblewrite.PrivacyExternalShared, lang); docHint != "" {
+				summary = outboundvoice.PrependSummaryHint(lang, summary, docHint)
+			}
+		}
 		durableMeta := messageSendDurableMeta{
 			SendID: sendID, Identity: identity, Scenario: a.Scenario, PlainBotGroupRequest: plainBotGroupRequest,
 			NeedsPrivacyReview: needsPrivacyReview, PrepHasCapOutbound: prepHasCapOutbound, PrepErr: prepErr != nil,

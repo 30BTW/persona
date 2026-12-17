@@ -271,6 +271,9 @@ func (s *Service) allOwnSettings() []ownSetting {
 		{Setting: settings.ManagerEntry(outboundComposeModeKey, getSet),
 			get: func(ctx context.Context) (string, error) { return outboundComposeMode(s, ctx).String(), nil },
 			set: s.setOutboundComposeMode},
+		{Setting: settings.ManagerEntry(outboundDocBriefModeKey, getSet),
+			get: func(ctx context.Context) (string, error) { return outboundDocBriefMode(s, ctx).String(), nil },
+			set: s.setOutboundDocBriefMode},
 		s.hiddenDirSetting(),
 		s.blockedHerdrSessionsSetting(),
 		{Setting: settings.ManagerEntry(modulesKey, getSet),
@@ -2113,6 +2116,13 @@ func (s *Service) setOutboundComposeMode(ctx context.Context, v json.RawMessage)
 		"value must be off, shadow or enforce", outboundComposeMode(s, ctx).String(),
 		func(r string) (string, bool) { m, ok := outboundcompose.ParseMode(r); return m.String(), ok },
 		func(st *Settings, val string) { st.OutboundComposeMode = &val }, false)
+}
+
+func (s *Service) setOutboundDocBriefMode(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	return s.setOutboundChoice(ctx, v, outboundDocBriefModeKey, "assistant-settings_tool.change_outbound_doc_brief_mode",
+		"value must be off, shadow or enforce", outboundDocBriefMode(s, ctx).String(),
+		func(r string) (string, bool) { m, ok := outboundcompose.ParseMode(r); return m.String(), ok },
+		func(st *Settings, val string) { st.OutboundDocBriefMode = &val }, false)
 }
 
 // setMemoryEntityNonMain opens entity-mentioned memory outside the main chat.

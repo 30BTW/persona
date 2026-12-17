@@ -683,6 +683,7 @@ pathlib.Path({str(resumed)!r}).touch()
         self.assertIn("finished-terminal-tails/", manifest["backup_scope"]["runtime_exclusions"])
         self.assertIn(".search/", manifest["backup_scope"]["knowledge_exclusions"])
         self.assertIn("outbound_compose.jsonl*", manifest["backup_scope"]["knowledge_exclusions"])
+        self.assertIn("outbound_doc_writes.jsonl*", manifest["backup_scope"]["knowledge_exclusions"])
         with tarfile.open(snapshot / "files.tar.gz") as archive:
             names = set(archive.getnames())
             self.assertEqual(archive.extractfile("root-0/uploads/image").read(), b"stored upload")
@@ -697,6 +698,7 @@ pathlib.Path({str(resumed)!r}).touch()
                  "task-workspaces/task/pack", "new-workspace/note", "docker/db-password",
                  "docker/unrelated/state", "data/.search/index", "uploads/terminal/paste",
                  "data/outbound_compose.jsonl", "data/outbound_compose.jsonl.1",
+                 "data/outbound_doc_writes.jsonl", "data/outbound_doc_writes.jsonl.1",
                  "data/recordings/meeting/attachments/audio/segment", "tls/hub.key")
         for name in files:
             file = runtime / name
@@ -754,6 +756,10 @@ pathlib.Path({str(resumed)!r}).touch()
             self.assertEqual(data_entries["outbound_compose.jsonl"]["purpose_key"], "outbound_compose_telemetry")
             self.assertFalse(data_entries["outbound_compose.jsonl.1"]["included"])
             self.assertEqual(data_entries["outbound_compose.jsonl.1"]["purpose_key"], "outbound_compose_telemetry")
+            self.assertFalse(data_entries["outbound_doc_writes.jsonl"]["included"])
+            self.assertEqual(data_entries["outbound_doc_writes.jsonl"]["purpose_key"], "outbound_doc_write_ledger")
+            self.assertFalse(data_entries["outbound_doc_writes.jsonl.1"]["included"])
+            self.assertEqual(data_entries["outbound_doc_writes.jsonl.1"]["purpose_key"], "outbound_doc_write_ledger")
             tree, meeting = browse("data/recordings/meeting/attachments")
             self.assertEqual(tree["parent"], "data/recordings/meeting")
             self.assertEqual(tree["breadcrumbs"][-1], {"name": "attachments", "path": tree["path"]})
@@ -1399,30 +1405,39 @@ else: raise SystemExit(3)
                         root_prefix = "root-0/managers/m-extra/data"
 
                     kb.mkdir(parents=True, exist_ok=True)
-                    for name in ("outbound_compose.jsonl", "outbound_compose.jsonl.1"):
+                    for name in ("outbound_compose.jsonl", "outbound_compose.jsonl.1", "outbound_doc_writes.jsonl", "outbound_doc_writes.jsonl.1"):
                         (kb / name).write_text('{"mode":"shadow","outcome":"composed"}\n')
                     nested = kb / "notes/outbound_compose.jsonl"
                     nested.parent.mkdir(parents=True, exist_ok=True)
                     nested.write_bytes(b"user note with matching basename")
+                    nested_doc = kb / "notes/outbound_doc_writes.jsonl"
+                    nested_doc.write_bytes(b"user doc ledger note kept")
 
                     receipt = webdev.snapshot(request)
                     snapshot = runtime / "update/development-backups" / receipt["id"]
                     manifest = webdev.verify(snapshot)
                     self.assertIn("outbound_compose.jsonl*", manifest["backup_scope"]["knowledge_exclusions"])
+                    self.assertIn("outbound_doc_writes.jsonl*", manifest["backup_scope"]["knowledge_exclusions"])
                     with tarfile.open(snapshot / "files.tar.gz") as archive:
                         names = set(archive.getnames())
                     if root_prefix is None:
                         root_prefix = f"root-{manifest['roots'].index(str(kb.resolve()))}"
                     self.assertNotIn(f"{root_prefix}/outbound_compose.jsonl", names)
                     self.assertNotIn(f"{root_prefix}/outbound_compose.jsonl.1", names)
+                    self.assertNotIn(f"{root_prefix}/outbound_doc_writes.jsonl", names)
+                    self.assertNotIn(f"{root_prefix}/outbound_doc_writes.jsonl.1", names)
                     self.assertIn(f"{root_prefix}/notes/outbound_compose.jsonl", names)
+                    self.assertIn(f"{root_prefix}/notes/outbound_doc_writes.jsonl", names)
 
                     destination = self.root / "extracted"
                     webdev.extract_history(snapshot, destination)
                     restored_kb = destination / root_prefix
                     self.assertFalse((restored_kb / "outbound_compose.jsonl").exists())
                     self.assertFalse((restored_kb / "outbound_compose.jsonl.1").exists())
+                    self.assertFalse((restored_kb / "outbound_doc_writes.jsonl").exists())
+                    self.assertFalse((restored_kb / "outbound_doc_writes.jsonl.1").exists())
                     self.assertEqual((restored_kb / "notes/outbound_compose.jsonl").read_bytes(), b"user note with matching basename")
+                    self.assertEqual((restored_kb / "notes/outbound_doc_writes.jsonl").read_bytes(), b"user doc ledger note kept")
                 finally:
                     self.root = previous_root
 

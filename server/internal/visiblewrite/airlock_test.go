@@ -239,6 +239,23 @@ func TestAirlockClosedEnumsAndLengthBudget(t *testing.T) {
 		if got, ok := ParseIntentPurpose(ip.String()); !ok || got != ip {
 			t.Fatalf("ParseIntentPurpose(%q) = (%v, %v)", ip.String(), got, ok)
 		}
+		if !ip.Valid() {
+			t.Fatalf("IntentPurpose %q reported invalid", ip.String())
+		}
+		raw, err := json.Marshal(ip)
+		if err != nil {
+			t.Fatalf("marshal IntentPurpose %q: %v", ip.String(), err)
+		}
+		var dec IntentPurpose
+		if err := json.Unmarshal(raw, &dec); err != nil || dec != ip {
+			t.Fatalf("IntentPurpose JSON roundtrip failed for %q: got (%v, %v)", ip.String(), dec, err)
+		}
+	}
+	if got, ok := ParseIntentPurpose("proposal_review"); !ok || got != PurposeProposalReview || got.String() != "proposal_review" {
+		t.Fatalf("ParseIntentPurpose(proposal_review) = (%v, %v)", got, ok)
+	}
+	if !slices.Contains(AllIntentPurposes(), PurposeProposalReview) {
+		t.Fatalf("AllIntentPurposes() missing PurposeProposalReview")
 	}
 	for _, es := range AllEpistemicStatuses() {
 		if got, ok := ParseEpistemicStatus(es.String()); !ok || got != es {

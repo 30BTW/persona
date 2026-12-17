@@ -78,9 +78,10 @@ func excluded(name string) bool {
 	return strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "token") || strings.Contains(lower, ".key.")
 }
 
-func isOutboundComposeTelemetryPath(kbRelPath string) bool {
+func isExcludedOutboundKBPath(kbRelPath string) bool {
 	clean := path.Clean(strings.TrimPrefix(kbRelPath, "/"))
-	return !strings.Contains(clean, "/") && strings.HasPrefix(clean, "outbound_compose.jsonl")
+	return !strings.Contains(clean, "/") &&
+		(strings.HasPrefix(clean, "outbound_compose.jsonl") || strings.HasPrefix(clean, "outbound_doc_writes.jsonl"))
 }
 
 func (out *bundle) walk(ctx context.Context, dir, start, section string, visit func(fs.FS, string) error) error {
@@ -112,7 +113,7 @@ func (out *bundle) walk(ctx context.Context, dir, start, section string, visit f
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if name != start && (excluded(entry.Name()) || recordingwire.IsMeetingAudioPath(name) || (section == "kb/data" && isOutboundComposeTelemetryPath(name)) || start != "." && sensitive(entry.Name())) {
+		if name != start && (excluded(entry.Name()) || recordingwire.IsMeetingAudioPath(name) || (section == "kb/data" && isExcludedOutboundKBPath(name)) || start != "." && sensitive(entry.Name())) {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}

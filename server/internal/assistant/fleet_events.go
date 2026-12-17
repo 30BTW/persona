@@ -440,6 +440,9 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			return nil, true, errors.New("lark.sent: no extensions, there is no ledger")
 		}
 		out, err := s.ext.RecordNodeSent(nodeSentCtx(s, ctx, machine, params), machine, params)
+		if err == nil {
+			s.recordNodeDocWrite(ctx, machine, params)
+		}
 		return out, true, err
 	case proto.MethodGateRelay: // a relayed command gate's call, for the extension's socket here (#12904)
 		r, ok := s.ext.(interface {

@@ -682,6 +682,18 @@ func TestGateProxyTellsTheManagerOfWritesTheAPITook(t *testing.T) {
 	if len(n2) != 2 || kinds[proto.LarkThroughCard] != "s-proc" || kinds[proto.LarkThroughRule] != "s-proc" {
 		t.Fatalf("the writes a card and a rule both cover: %+v", n2)
 	}
+	// Agent API gates carry the resolved routed account selector onto proto.LarkSent.Account.
+	n.editPolicy(func(c *proto.AssistantLark) { c.Gates[0].PathPrefix = "/agent/v1" })
+	if code, _ := send(t, "POST", base+"/agent/v1/notes/n3", `{"text":"hdr"}`, "X-Example-Account", "acct-work"); code != http.StatusOK {
+		t.Fatalf("header-routed agent write: %d", code)
+	}
+	if code, _ := send(t, "POST", base+"/agent/v1/notes/n4?ol_account=2", `{"text":"qry"}`); code != http.StatusOK {
+		t.Fatalf("query-routed agent write: %d", code)
+	}
+	gotAcct := hub.reports(t, 7)
+	if gotAcct["/notes/n3"].Account != "acct-work" || gotAcct["/notes/n4"].Account != "2" {
+		t.Fatalf("routed LarkSent.Account = (%q, %q), want (acct-work, 2)", gotAcct["/notes/n3"].Account, gotAcct["/notes/n4"].Account)
+	}
 }
 
 // What the report says it wrote is the body's words cut to 4000 characters, and reading the body for it does not

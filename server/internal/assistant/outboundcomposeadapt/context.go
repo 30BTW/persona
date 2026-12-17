@@ -154,6 +154,11 @@ func ResolveAudienceRegister(chatTitle, ask string) visiblewrite.AudienceRegiste
 // AssembleContextPack builds a PrivacyScope-filtered ContextPack using strictly local runtime state
 // (ZERO network RPCs, NEVER reads people/*/summary.md, NEVER reads other chats).
 func (c *Component) AssembleContextPack(ctx context.Context, req ContextRequest) outboundcompose.ContextPack {
+	pack, _ := c.assembleContextPackWithCorpus(ctx, req)
+	return pack
+}
+
+func (c *Component) assembleContextPackWithCorpus(ctx context.Context, req ContextRequest) (outboundcompose.ContextPack, []string) {
 	now := c.now()
 	rawSnippets := make([]outboundcompose.ContextSnippet, 0, len(req.explicitSnippets)+16)
 	rawSnippets = append(rawSnippets, req.explicitSnippets...)
@@ -237,7 +242,7 @@ func (c *Component) AssembleContextPack(ctx context.Context, req ContextRequest)
 	}
 
 	register := ResolveAudienceRegister(chatTitle, req.ask)
-	return outboundcompose.BuildContextPack(
+	pack := outboundcompose.BuildContextPack(
 		req.draft,
 		req.targetScope,
 		req.accountScope,
@@ -248,6 +253,7 @@ func (c *Component) AssembleContextPack(ctx context.Context, req ContextRequest)
 		outboundcompose.WithIsGroup(isGroup),
 		outboundcompose.WithContextAudienceRegister(register),
 	)
+	return pack, humanCorpus
 }
 
 // lookupSameChatLocal resolves the same chat by exact direct key lookup only (zero full-disk
