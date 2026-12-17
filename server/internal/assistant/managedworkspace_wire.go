@@ -231,7 +231,7 @@ func namingBody(w http.ResponseWriter, r *http.Request, out any) bool {
 }
 
 func (s *Service) workspaceNamingRoutes() {
-	s.handle("GET /api/v1/todos/{id}/workspace-rules", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWorkspaceWave0("GET /api/v1/todos/{id}/workspace-rules", func(w http.ResponseWriter, r *http.Request) {
 		st, ok := s.store().(managedworkspace.PlanStore)
 		if !ok {
 			namingError(w, repository.Problem("store_unavailable"))
@@ -244,7 +244,7 @@ func (s *Service) workspaceNamingRoutes() {
 		}
 		apierr.WriteJSON(w, record)
 	})
-	s.handle("PUT /api/v1/todos/{id}/workspace-rules", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWorkspaceWave0("PUT /api/v1/todos/{id}/workspace-rules", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			ExpectedRevision *int64          `json:"expected_revision"`
 			Rules            json.RawMessage `json:"workspace_rules"`
@@ -273,7 +273,7 @@ func (s *Service) workspaceNamingRoutes() {
 		if sample {
 			pattern = "POST /api/v1/assistant/workspace-naming/preview"
 		}
-		s.handle(pattern, func(w http.ResponseWriter, r *http.Request) {
+		taskRoutesOf(s).HandleWorkspaceWave0(pattern, func(w http.ResponseWriter, r *http.Request) {
 			var in namingRequest
 			if !namingBody(w, r, &in) {
 				return
@@ -286,7 +286,7 @@ func (s *Service) workspaceNamingRoutes() {
 			apierr.WriteJSON(w, preview)
 		})
 	}
-	s.handle("GET /api/v1/todos/{id}/workspace-naming/plans/{operation_id}", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWorkspaceWave0("GET /api/v1/todos/{id}/workspace-naming/plans/{operation_id}", func(w http.ResponseWriter, r *http.Request) {
 		st, ok := s.store().(managedworkspace.PlanStore)
 		if !ok {
 			namingError(w, repository.Problem("store_unavailable"))
@@ -303,7 +303,7 @@ func (s *Service) workspaceNamingRoutes() {
 		}
 		apierr.WriteJSON(w, p)
 	})
-	s.handle("POST /api/v1/todos/{id}/workspace-naming/plans", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWorkspaceWave0("POST /api/v1/todos/{id}/workspace-naming/plans", func(w http.ResponseWriter, r *http.Request) {
 		var in namingRequest
 		if !namingBody(w, r, &in) {
 			return

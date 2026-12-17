@@ -599,7 +599,11 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/modules/task-workspace/hierarchy/{task_id}
 -                    GET /api/v1/modules/task-workspace/history
 -                    GET /api/v1/modules/task-workspace/mergetrain
+-                    GET /api/v1/modules/task-workspace/places
+-                    GET /api/v1/modules/task-workspace/tasks/{id}/repositories
 -                    GET /api/v1/modules/task-workspace/tasks/{id}/trace
+-                    GET /api/v1/modules/task-workspace/tasks/{id}/workspace-naming/plans/{operation_id}
+-                    GET /api/v1/modules/task-workspace/tasks/{id}/workspace-rules
 -                    GET /api/v1/modules/task-workspace/triage/window
 -                    GET /api/v1/modules/task-workspace/workspace-profiles
 -                    GET /api/v1/modules/task-workspace/write-conflicts
@@ -1172,6 +1176,8 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/modules/task-workspace/retitle
 -                    POST /api/v1/modules/task-workspace/tasks/{id}/merge
 -                    POST /api/v1/modules/task-workspace/tasks/{id}/split
+-                    POST /api/v1/modules/task-workspace/tasks/{id}/workspace-naming/plans
+-                    POST /api/v1/modules/task-workspace/tasks/{id}/workspace-naming/preview
 -                    POST /api/v1/modules/task-workspace/triage/corrections
 -                    POST /api/v1/modules/task-workspace/triage/window
 notify               POST /api/v1/notify
@@ -1482,6 +1488,9 @@ kb.write             PUT /api/v1/kb/{kind}/{id}
 -                    PUT /api/v1/modules/task-workspace/directions/{id}/name
 -                    PUT /api/v1/modules/task-workspace/directions/{id}/notes
 -                    PUT /api/v1/modules/task-workspace/hierarchy/{task_id}
+-                    PUT /api/v1/modules/task-workspace/tasks/{id}/repositories
+-                    PUT /api/v1/modules/task-workspace/tasks/{id}/repositories/{repo_id}/links
+-                    PUT /api/v1/modules/task-workspace/tasks/{id}/workspace-rules
 -                    PUT /api/v1/modules/task-workspace/workspace-profiles
 -                    PUT /api/v1/mutes
 -                    PUT /api/v1/navigation
