@@ -58,19 +58,23 @@
     {
       "client": "web",
       "root": "web/src/views/machines/",
-      "rationale": "Computer and engine management pages and sections. The registered MachineDetail slot host and the protected chat-named OrcaChatStarts switch are carved out; AddComputerEntry is the add-computer launcher/empty-state shared by Sidebar, SidebarDerived, the terminal ShellPage and NewAgent, so it stays governed as a shell/launcher surface. The remaining machine screens are independent page bodies.",
+      "rationale": "Computer and engine management pages and sections. The registered MachineDetail slot host and the protected chat-named OrcaChatStarts switch are carved out. AddComputerEntry is the add-computer launcher/empty-state shared by Sidebar, SidebarDerived, the terminal ShellPage and NewAgent; it opens the shared AddComputer dialog (also mounted directly by assistant Readiness), whose SSHSetup disclosure lazily renders SSHSetupForm. The whole add-computer launcher flow is shell/launcher UI rather than a standalone page, so AddComputerEntry, AddComputer, SSHSetup and SSHSetupForm stay governed. The remaining machine screens are independent page bodies.",
       "exclude": [
         "web/src/views/machines/MachineDetail.tsx",
         "web/src/views/machines/OrcaChatStarts.tsx",
-        "web/src/views/machines/AddComputerEntry.tsx"
+        "web/src/views/machines/AddComputerEntry.tsx",
+        "web/src/views/machines/AddComputer.tsx",
+        "web/src/views/machines/SSHSetup.tsx",
+        "web/src/views/machines/SSHSetupForm.tsx"
       ]
     },
     {
       "client": "web",
       "root": "web/src/views/execution/",
-      "rationale": "Execution and run monitoring pages. ExecutionCheck is embedded in NewAgent and VerdictNote in the chat AssistantModelPanel; execution/hooks.ts supplies the shared catalog and verdict logic those chat and launcher controls use. These model/effort/runtime controls are mounted outside an execution page, so all three stay governed; the remaining execution screens are standalone.",
+      "rationale": "Execution and run monitoring pages. ExecutionCheck is embedded in NewAgent and its route editor renders RouteFields; VerdictNote is embedded in the chat AssistantModelPanel; execution/hooks.ts supplies the shared catalog and verdict logic those chat and launcher controls use. These model/effort/runtime controls are mounted outside an execution page, so all four stay governed; the remaining execution screens are standalone.",
       "exclude": [
         "web/src/views/execution/ExecutionCheck.tsx",
+        "web/src/views/execution/RouteFields.tsx",
         "web/src/views/execution/VerdictNote.tsx",
         "web/src/views/execution/hooks.ts"
       ]
@@ -126,11 +130,12 @@
     {
       "client": "web",
       "root": "web/src/modules/task-workspace/",
-      "rationale": "Task workspace business pages. The module descriptor is a registered slot host; code.tsx is the ModuleCode registrar for tasks.page/tasks.detail/settings, and TaskWorkspaceDetailContext is the tasks.detail implementation mounted inside the Core TaskDetailView with header and orchestration controls. All three registration/detail-host surfaces stay governed; the board and settings page bodies remain exempt.",
+      "rationale": "Task workspace business pages. The module descriptor is a registered slot host; code.tsx is the ModuleCode registrar for tasks.page/tasks.detail/settings, and TaskWorkspaceDetailContext is the tasks.detail implementation mounted inside the Core TaskDetailView. That host renders TaskWorkspaceOrchestration, the orchestration control panel, so the detail host and its orchestration controls are shell/detail surfaces. All four stay governed; the board and settings page bodies remain exempt. WorkspaceScopeContext is a render-free context and store bridge shared with the board and is not an interactive component, so it stays covered.",
       "exclude": [
         "web/src/modules/task-workspace/module.ts",
         "web/src/modules/task-workspace/code.tsx",
-        "web/src/modules/task-workspace/TaskWorkspaceDetailContext.tsx"
+        "web/src/modules/task-workspace/TaskWorkspaceDetailContext.tsx",
+        "web/src/modules/task-workspace/TaskWorkspaceOrchestration.tsx"
       ]
     },
     {
@@ -144,11 +149,12 @@
     {
       "client": "web",
       "root": "web/src/modules/recording/",
-      "rationale": "Recording and meeting-library business pages. The meeting conversation thread (RecordingConversation) is a conversation surface and the module descriptor is a registered slot host; meetings/LiveRecording implements the shell.live panel mounted by the sidebar foot, folded rail and narrow strip, so it is a shell surface too. Shared meeting helpers (MeetingReminder, meeting-parts, LiveAsk, LivePhotos, Elsewhere) are also used by the MeetingsPage body and stay covered. The remaining recording pages are independent.",
+      "rationale": "Recording and meeting-library business pages. The meeting conversation thread (RecordingConversation) is a conversation surface and the module descriptor is a registered slot host; meetings/LiveRecording implements the shell.live panel mounted by the sidebar foot, folded rail and narrow strip, and it renders meetings/MeetingReminder (the quiet/long-recording prompt with End/Keep controls) inside that panel, so the reminder is a shared shell control even though the Meetings page also draws it. The remaining meeting helpers are non-JSX logic (recorder, meeting-parts) or page components reached only through the MeetingsPage body and its useRecording hook, not rendered by the shell panel; they stay covered. The remaining recording pages are independent.",
       "exclude": [
         "web/src/modules/recording/RecordingConversation.tsx",
         "web/src/modules/recording/module.ts",
-        "web/src/modules/recording/meetings/LiveRecording.tsx"
+        "web/src/modules/recording/meetings/LiveRecording.tsx",
+        "web/src/modules/recording/meetings/MeetingReminder.tsx"
       ]
     },
     {
@@ -180,7 +186,7 @@
     {
       "client": "web",
       "root": "web/src/views/settings/",
-      "rationale": "Secondary settings pages for individual categories and integrations. Protected chat/message/sidebar/shell-named surfaces, the imperative createRoot dialog/overlay hosts and the shell-named integration detail are carved out; AgentCommunicationScopes is mounted by chat SessionInfoDialog and TaskDetailView, OrchestratorPickers by NewAgent, and SettingsParts supplies RowConfirm used by the chat Permission and CommandScreen cards, so these shared chat/launcher controls stay governed. The Start page setting is a clean secondary body after the 6C-1 contract cleanup.",
+      "rationale": "Secondary settings pages for individual categories and integrations. Protected chat/message/sidebar/shell-named surfaces, the imperative createRoot dialog/overlay hosts and the shell-named integration detail are carved out; the WhatsNewOverlay is the global createRoot host that lazy-renders the interactive WhatsNewDialog changelog, so both stay governed. AgentCommunicationScopes is mounted by chat SessionInfoDialog and TaskDetailView and lazy-loads StandingAuthorizations, the authorization editor it renders inside those chat/detail surfaces; OrchestratorPickers is mounted by NewAgent; and SettingsParts supplies Group/RowConfirm used by the chat Permission and CommandScreen cards. SettingsToc is the adaptive in-page table-of-contents navigation (layout plus chapter/context primitives) rendered by the SettingsV2 shell and consumed through SettingsParts, so it is navigation chrome rather than a category page. These shared chat/launcher/navigation/global-overlay controls stay governed. The Start page setting is a clean secondary body after the 6C-1 contract cleanup.",
       "exclude": [
         "web/src/views/settings/MessagesSettings.tsx",
         "web/src/views/settings/OutboundMessages.tsx",
@@ -190,10 +196,13 @@
         "web/src/views/settings/WebShellPicker.tsx",
         "web/src/views/settings/SavedPromptDialog.tsx",
         "web/src/views/settings/WhatsNewOverlay.tsx",
+        "web/src/views/settings/WhatsNewDialog.tsx",
         "web/src/views/settings/integrations/DetailShell.tsx",
         "web/src/views/settings/AgentCommunicationScopes.tsx",
+        "web/src/views/settings/StandingAuthorizations.tsx",
         "web/src/views/settings/OrchestratorPickers.tsx",
-        "web/src/views/settings/SettingsParts.tsx"
+        "web/src/views/settings/SettingsParts.tsx",
+        "web/src/views/settings/SettingsToc.tsx"
       ]
     },
     {
@@ -246,10 +255,12 @@
     {
       "client": "android",
       "root": "android/module/knowledge-ui/",
-      "rationale": "Knowledge UI module screens and components in an isolated Gradle module. KnowledgeModule is the PersonaModule registrar (places/navEntries) and KnowledgeEntries is the navigation3 provider for the Knowledge/Kind/Map/Detail routes; both registration surfaces are carved out, while the knowledge screens and components remain exempt.",
+      "rationale": "Knowledge UI module screens and components in an isolated Gradle module. KnowledgeModule is the PersonaModule registrar (places/navEntries) and KnowledgeEntries is the navigation3 provider for the Knowledge/Kind/Map/Detail routes; both registration surfaces are carved out. The recording package's MeetingRecordTileService is the system Quick Settings tile and MeetingRecordShortcuts publishes the dynamic home-screen shortcut together with its co-located MeetingRecordLaunchActivity trampoline, so these are system launcher entry points rather than knowledge pages and are carved out too. Their runtime collaborators are a foreground Service and coordinator logic rather than rendered UI, and the tile opens the clean recordings route through a deep link; the knowledge screens and composables remain exempt.",
       "exclude": [
         "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/KnowledgeModule.kt",
-        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/KnowledgeEntries.kt"
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/KnowledgeEntries.kt",
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/recording/MeetingRecordTileService.kt",
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/recording/MeetingRecordShortcuts.kt"
       ]
     },
     {
