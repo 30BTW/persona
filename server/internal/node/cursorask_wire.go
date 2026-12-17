@@ -8,6 +8,7 @@ import (
 
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -125,7 +126,7 @@ func (n *Node) cursorAnswer(ctx context.Context, session, id string, createdAt t
 		return err
 	}
 	gone := false
-	for deadline := time.Now().Add(cursorApprovalWait); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(cursor.ApprovalWaitDuration()); time.Now().Before(deadline); {
 		time.Sleep(codexStep)
 		if now, err := n.cursorApprovalOn(ctx, a.PaneID); err == nil && (now == nil || now.Rev() != d.Rev()) {
 			gone = true

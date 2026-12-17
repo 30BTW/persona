@@ -9,6 +9,7 @@ import (
 
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionhistory"
@@ -272,7 +273,7 @@ func (n *Node) cursorWatchWith(parent context.Context, id string, snap func() (*
 			c.wmu.Unlock()
 			cancel()
 		}()
-		t := time.NewTicker(cursorWatchEvery)
+		t := time.NewTicker(cursor.WatchInterval())
 		defer t.Stop()
 		for {
 			select {

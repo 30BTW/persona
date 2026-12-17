@@ -18,8 +18,9 @@ import (
 
 const t3codeRuntimeID = t3code.RuntimeID
 
-// Test/lifecycle knobs. Tests override these; syncT3Knobs propagates them into the
-// adapter package before a bridge or engine probe runs.
+// Test/lifecycle knobs. Tests override these node-owned copies and call
+// syncT3Knobs once in setup/teardown. Production hot paths must not rewrite the
+// adapter globals (the unsynchronized writes raced with bridge reads).
 var (
 	t3codeBridgePoll    = t3code.PollInterval
 	t3codeBridgeRestart = t3code.RestartInterval
@@ -31,7 +32,8 @@ var (
 	t3codeAlive         = t3code.Alive
 )
 
-// syncT3Knobs copies the node-owned (possibly test-overridden) knobs into the adapter.
+// syncT3Knobs pushes test-overridden node knobs into the adapter package.
+// Test setup/teardown only; never call from a running bridge/engine hot path.
 func syncT3Knobs() {
 	t3code.PollInterval = t3codeBridgePoll
 	t3code.RestartInterval = t3codeBridgeRestart
@@ -176,7 +178,6 @@ func (rh *RuntimeHost) setT3CodeStatus(s string) {
 func (rh *RuntimeHost) t3codeBridgeLoop(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	for ctx.Err() == nil {
-		syncT3Knobs()
 		if st, ok := t3code.ServerOf(t3code.Home()); ok {
 			err := rh.runT3CodeBridge(ctx, st)
 			if ctx.Err() != nil {
@@ -198,7 +199,6 @@ func (rh *RuntimeHost) t3codeBridgeLoop(ctx context.Context, done chan struct{})
 }
 
 func (rh *RuntimeHost) runT3CodeBridge(ctx context.Context, st t3code.ServerState) error {
-	syncT3Knobs()
 	// If an external runtime connection already owns "t3code", yield until it leaves.
 	if rh.reg != nil {
 		rh.reg.mu.Lock()
@@ -242,7 +242,6 @@ func issueT3CodeSession(ctx context.Context) (id, token string, err error) {
 
 // t3codeEngine is T3 Code as found on this machine.
 func (n *Node) t3codeEngine(ctx context.Context) proto.Engine {
-	syncT3Knobs()
 	e := proto.Engine{ID: proto.EngineT3Code, Name: proto.EngineNames[proto.EngineT3Code]}
 	if n.runtimes != nil {
 		n.runtimes.mu.Lock()
@@ -274,10 +273,10 @@ func (n *Node) t3codeEngine(ctx context.Context) proto.Engine {
 }
 
 // t3codeHome / t3codeServerOf are node-root wrappers used by the transcript and usage
-// adapters; they keep the node package's overridable knobs in sync with the adapter.
+// adapters. The adapter globals keep their defaults in production; tests propagate
+// their overrides once via syncT3Knobs in setup.
 func t3codeHome() string { return t3code.Home() }
 
 func t3codeServerOf(home string) (t3code.ServerState, bool) {
-	syncT3Knobs()
 	return t3code.ServerOf(home)
 }

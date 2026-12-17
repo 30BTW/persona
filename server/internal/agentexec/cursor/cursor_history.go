@@ -55,6 +55,11 @@ const (
 
 var cursorWatchEvery = 2 * time.Second
 
+// WatchInterval is the history watch poll interval. Read through an accessor so
+// test overrides of the package global reach the node-side watch ticker instead
+// of a copied alias.
+func WatchInterval() time.Duration { return cursorWatchEvery }
+
 var cursorUUID = lazyre.New(`(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$`)
 
 func cursorRoot(home string) string {

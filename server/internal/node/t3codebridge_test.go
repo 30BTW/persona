@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/agentexec/t3code/visit/t3codevisittest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -979,7 +980,7 @@ func TestT3CodeEngineDetected(t *testing.T) {
 	n, _ := runtimeNode(t)
 	t.Setenv("T3CODE_HOME", t.TempDir())
 	oldBin := t3codeBin
-	t.Cleanup(func() { t3codeBin = oldBin })
+	t.Cleanup(func() { t3codeBin = oldBin; syncT3Knobs() })
 	t3codeBin = func() string { return "" }
 	if e := n.t3codeEngine(context.Background()); e.ID != proto.EngineT3Code || e.Name != "T3 Code" || e.Available {
 		t.Fatalf("without T3 Code: %+v", e)
@@ -1004,7 +1005,6 @@ func TestT3CodeEngineDetected(t *testing.T) {
 		t.Fatal("node.info's engines leave T3 Code out")
 	}
 }
-
 func TestT3CodeServerStateNeedsLoopbackAndALiveProcess(t *testing.T) {
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, "userdata"), 0o755); err != nil {
@@ -1016,9 +1016,9 @@ func TestT3CodeServerStateNeedsLoopbackAndALiveProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	oldAlive := t3codeAlive
-	t.Cleanup(func() { t3codeAlive = oldAlive })
-	t3codeAlive = func(int) bool { return true }
+	oldAlive := t3code.Alive
+	t.Cleanup(func() { t3code.Alive = oldAlive })
+	t3code.Alive = func(int) bool { return true }
 	for origin, want := range map[string]bool{
 		"http://127.0.0.1:3773": true,
 		"http://localhost:3773": true,
@@ -1038,7 +1038,7 @@ func TestT3CodeServerStateNeedsLoopbackAndALiveProcess(t *testing.T) {
 		}
 	}
 	write("http://127.0.0.1:3773")
-	t3codeAlive = func(int) bool { return false }
+	t3code.Alive = func(int) bool { return false }
 	if _, ok := t3codeServerOf(home); ok {
 		t.Error("a server whose process is gone is still found")
 	}

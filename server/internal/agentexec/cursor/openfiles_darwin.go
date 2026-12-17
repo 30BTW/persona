@@ -9,8 +9,10 @@ import (
 	"strings"
 )
 
-func agyOpenFiles(_ context.Context, pid int) ([]string, bool) {
-	out, err := exec.Command("lsof", "-n", "-P", "-p", strconv.Itoa(pid), "-Fn").Output()
+func agyOpenFiles(ctx context.Context, pid int) ([]string, bool) {
+	// Use the absolute /usr/sbin path and honor ctx: a minimal launchd PATH may
+	// not contain lsof, and a hung probe must be canceled by the caller timeout.
+	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-n", "-P", "-p", strconv.Itoa(pid), "-Fn").Output()
 	if err != nil {
 		return nil, false
 	}

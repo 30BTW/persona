@@ -18,6 +18,11 @@ const cursorApprovalPrefix = "cra_"
 
 var cursorApprovalWait = 5 * time.Second
 
+// ApprovalWaitDuration is the poll window the node-side approval loop waits for
+// the card to clear. Read through an accessor so test overrides of the package
+// global reach the node loop instead of a copied alias.
+func ApprovalWaitDuration() time.Duration { return cursorApprovalWait }
+
 func cursorApprovalID(session, rev string) string {
 	return cursorApprovalPrefix + shortHash(session+"\x00"+rev)
 }
