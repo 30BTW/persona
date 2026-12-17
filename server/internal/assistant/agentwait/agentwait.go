@@ -205,24 +205,27 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 	if inputID == "" {
 		return "", "", "", false
 	}
-	seen, active, ended := false, false, false
+	seen, active, ended, hasEvidence := false, false, false, false
 	var replyItem proto.Item
-	var evidenceTS time.Time
-	noteEvidence := func(it proto.Item) {
-		if it.ID != "" && !it.TS.IsZero() && it.TS.After(evidenceTS) {
-			evidenceTS = it.TS
+	var activityTS time.Time
+	noteAssistant := func(it proto.Item) {
+		if it.ID != "" && !it.TS.IsZero() {
+			hasEvidence = true
+			if it.TS.After(activityTS) {
+				activityTS = it.TS
+			}
 		}
 	}
 	for _, it := range items {
 		switch {
 		case it.Role == "user" && it.ClientMsgID == inputID:
-			seen, replyItem, evidenceTS, active, ended = true, proto.Item{}, time.Time{}, false, false
+			seen, replyItem, hasEvidence, activityTS, active, ended = true, proto.Item{}, false, it.TS, false, false
 		case !seen:
 			continue
 		case it.Role == "user" && it.Kind == proto.KindText:
 			return "", "", "", false
 		case it.Role == "assistant" && it.Kind == proto.KindText && !it.Narration && strings.TrimSpace(it.Text) != "":
-			noteEvidence(it)
+			noteAssistant(it)
 			if it.IsError || it.ModelRefusal != nil || it.CodexHeartbeatQuiet ||
 				assistantwire.CutOff(it.Text) || (it.FullSize == 0 && transcript.ReplyPlaceholder(it.Text)) {
 				active = true
@@ -239,7 +242,9 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 			continue
 		default:
 			if it.Kind == proto.KindNotice && (it.IsError || it.ModelRefusal != nil || strings.HasPrefix(it.Text, transcript.APIErrorPrefix) || assistantwire.CutOff(it.Text)) {
-				noteEvidence(it)
+				// System notices do not advance Meta.LastActivity (observeActivity skips Role=="system"),
+				// so record turn failure evidence without advancing activityTS beyond non-system items.
+				hasEvidence = true
 			}
 			active = true
 		}
@@ -260,7 +265,7 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 			return "completed", textfmt.Clip(replyItem.Text, 40000), "", true
 		}
 	case proto.StatusInterrupted, proto.StatusOffline:
-		if !evidenceTS.IsZero() && !c.UpdatedAt.Before(evidenceTS) {
+		if hasEvidence && !activityTS.IsZero() && !c.UpdatedAt.Before(activityTS) {
 			return "interrupted", "", "The agent stopped; its latest text is not confirmed as a completed reply.", true
 		}
 	}
