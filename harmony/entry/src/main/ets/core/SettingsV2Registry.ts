@@ -269,7 +269,7 @@ const ENTRIES: SettingsV2EntryMeta[] = [
   { id: 'triage', category: 'automation', titleKey: 'triage', assistantScoped: true, requiresPairedHub: true,
     searchTerms: ['triage', 'session triage', '会话分流', 'トリアージ'] },
   { id: 'phone_agent_followup', category: 'automation', titleKey: 'phone_agent_followup', assistantScoped: true, requiresPairedHub: true,
-    searchTerms: ['follow-up', 'followup', 'orchestration', 'autonomous', 'manual mark as read', '跟进', '编排', '全自主', '手动标为已读', 'フォローアップ', 'オーケストレーション'] },
+    searchTerms: ['follow-up', 'followup', 'orchestration', 'autonomous', 'manual mark as read', 'command watches', 'park watch', 'auto approve', 'landing check', 'structured handoff', '跟进', '编排', '全自主', '手动标为已读', '命令监控', '免审批', '验收落地', '结构化交接', 'フォローアップ', 'オーケストレーション', 'コマンド監視', '引き継ぎ'] },
   { id: 'assistant_watches', category: 'automation', titleKey: 'assistant_watches_title', assistantScoped: true, requiresPairedHub: true,
     searchTerms: ['watches', 'watching for you', '盯事', '持续关注', '監視'] },
 

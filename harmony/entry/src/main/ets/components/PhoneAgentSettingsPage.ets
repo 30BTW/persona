@@ -7,6 +7,10 @@ import {
   resolveAutopullIdleDirections
 } from '../core/AutonomyAudit';
 import {
+  isAssistantProfileOwnerEditable,
+  isGovernanceGuardField
+} from '../core/AutomationGovernanceGuards';
+import {
   assistantProfilePathForManager,
   buildOrchestrationPolicyPayload,
   buildPromptSlimPayload,
@@ -38,7 +42,14 @@ import { PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
 import { tr, trError } from '../design/Strings';
 import { ClientModel } from '../models/ClientModel';
 import { HubRepository } from '../models/HubRepository';
-import { PhoneAgentSettings, AgentSettingTextDraft, agentSettingValue, cleanAgentFolder, FOLLOW_FIELDS } from '../models/PhoneAgentSettings';
+import {
+  PhoneAgentSettings,
+  AgentSettingTextDraft,
+  agentSettingValue,
+  cleanAgentFolder,
+  FOLLOW_FIELD_HINTS,
+  FOLLOW_FIELDS
+} from '../models/PhoneAgentSettings';
 import { settingsV2StateStore } from '../models/SettingsV2State';
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -376,9 +387,21 @@ export struct PhoneAgentSettingsPage {
   @Computed get machines():ResourceRow[] { return this.form.machines(this.model); }
   @Computed get options():Record<string,Object>[] { return Wire.rows(this.form.data,'settings'); }
   @Computed get rules():Record<string,Object>[] { return Wire.rows(this.form.data,'rules'); }
-  @Computed get follow():string[] { return Object.keys(FOLLOW_FIELDS).filter((key:string) => typeof this.form.data[key] === 'boolean'); }
+  @Computed get follow():string[] { return Object.keys(FOLLOW_FIELDS).filter((key:string) => typeof this.form.data[key] === 'boolean' && (!this.model.demo || !isGovernanceGuardField(key))); }
   private canEdit():boolean { return this.model.connected && !this.form.saving && !this.form.loading && !this.form.error && (this.page!=='phone_agent_folders' || Wire.bool(this.form.data,'supports_expected_rules')); }
-  private save(key:string,value:Object):void { this.form.setOption(key,value).catch(() => undefined); }
+  private canEditFollowKey(key:string):boolean {
+    return this.canEdit() && (!isGovernanceGuardField(key) || (!this.model.demo && isAssistantProfileOwnerEditable(this.form.data, this.activeManager())));
+  }
+  private save(key:string,value:Object):void {
+    void this.form.setOption(key,value).then((ok:boolean) => {
+      if (!ok || !this.govMounted || this.page !== 'phone_agent_followup') return;
+      if (isGovernanceGuardField(key)) {
+        settingsV2StateStore.ingestAssistantRecord(this.model, this.form.data);
+        this.model.refreshAssistantSettings().catch(() => undefined);
+        toastCenter.success(tr('saved'));
+      }
+    }).catch(() => undefined);
+  }
 
   @Builder separator() { Divider().strokeWidth(0.5).color(Colors.divider).margin({left:15}) }
   private inputHeight():number { return Math.max(40,Math.ceil(24*Math.min(this.environment.fontScale,Tokens.interfaceScaleFor(17)))+10); }
@@ -562,12 +585,22 @@ export struct PhoneAgentSettingsPage {
         else if (this.page==='phone_agent_followup') Column() {
           ForEach(this.follow,(key:string,index:number) => {
             Row({space:8}) {
-              Text(tr(FOLLOW_FIELDS[key])).layoutWeight(1)
-                .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('bodyUi'))
-                .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                .fontColor(Colors.ink)
-              Toggle({type:ToggleType.Switch,isOn:Wire.bool(this.form.data,key)}).enabled(this.canEdit()).selectedColor(Colors.action)
+              Column({space:2}) {
+                Text(tr(FOLLOW_FIELDS[key]))
+                  .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('bodyUi'))
+                  .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                  .fontColor(Colors.ink)
+                if (FOLLOW_FIELD_HINTS[key]) {
+                  Text(tr(FOLLOW_FIELD_HINTS[key]))
+                    .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('caption'))
+                    .maxFontScale(Tokens.typeMaxScale('caption'))
+                    .fontColor(Colors.secondary)
+                }
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Toggle({type:ToggleType.Switch,isOn:Wire.bool(this.form.data,key)}).enabled(this.canEditFollowKey(key)).selectedColor(Colors.action)
+                .accessibilityText(tr(FOLLOW_FIELDS[key]))
                 .onChange((v:boolean) => this.save(key,v)).id('settings.agent.option.'+key)
             }.width('100%').constraintSize({minHeight:48}).padding({left:15,right:12,top:5,bottom:5})
             if (index<this.follow.length-1) this.separator()
