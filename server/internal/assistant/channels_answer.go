@@ -53,8 +53,8 @@ func (s *Service) pendingIDs(ctx context.Context) map[string]time.Time {
 	return out
 }
 
-// checkChannelRun answers a run whose turn ended (channel.Run.Check and Decide), reporting a completed unrelated end.
-func (s *Service) checkChannelRun(id string) (unrelated bool) {
+// checkChannelRun answers a run whose turn ended (channel.Run.Check and Decide), reporting when the current turn may need a mirror.
+func (s *Service) checkChannelRun(id string) (mayMirror bool) {
 	r, prog := s.channelRunByID(id)
 	if r == nil || prog == nil {
 		return
@@ -102,7 +102,7 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 	named := len(snap.MsgIDs) > 0 && !snap.Head && !snap.Asked() && !snap.Held
 	if snap.ReceiptPending || named && step.Do == channel.Finish && step.End == channel.EndGaveUp {
 		s.checkChannelReceipt(ctx, r, prog, snap, look, step)
-		return
+		return true
 	}
 	switch step.Do {
 	case channel.Wait:
@@ -147,10 +147,14 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 			c.mu.Lock()
 			if c.live[id] == prog && !r.Recalled {
 				r.ReceiptPending = true
+				mayMirror = true
 				prog.live, prog.updated = "", time.Time{}
 				s.saveChannelStateLocked()
 			}
 			c.mu.Unlock()
+			if mayMirror {
+				s.channelsChanged()
+			}
 			s.logf("channels: %s: result unconfirmed (input seen=%v, session failed=%v); watching original message IDs", id, located, look.Failed)
 			return
 		}
@@ -392,11 +396,11 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 			}
 		}
 		// An unrelated end closes an older wait; it did not answer the conversation's new turn.
-		if res.End != channel.EndUnrelated {
+		if res.End != channel.EndUnrelated && !res.ReceiptOnly {
 			c.answered[[2]string{r.MachineID, r.SessionID}] = now
 		}
 	}
-	others := slices.ContainsFunc(c.st.Runs, func(o *channel.Run) bool { return o.Channel == r.Channel })
+	others := channel.ActiveAnswers(c.st.Runs, r.Channel) > 0
 	s.saveChannelStateLocked()
 	c.mu.Unlock()
 	if res.Held {
@@ -441,7 +445,7 @@ func (s *Service) channelAnswered(ctx context.Context, machine, session string) 
 	defer c.mu.Unlock()
 	s.loadChannelStateLocked(ctx)
 	for _, r := range c.st.Runs {
-		if r.SessionID == session {
+		if !r.ReceiptPending && r.MachineID == machine && r.SessionID == session {
 			return true
 		}
 	}
@@ -467,6 +471,7 @@ func (s *Service) channelTurnEnded(ctx context.Context, machine, session string)
 	c.mu.Lock()
 	s.loadChannelStateLocked(ctx)
 	var ids []string
+	active := false
 	for _, r := range c.st.Runs {
 		if r.MachineID == machine && r.SessionID == session {
 			r.Seen = true
@@ -474,17 +479,16 @@ func (s *Service) channelTurnEnded(ctx context.Context, machine, session string)
 				p.checked = time.Time{} // a turn ended: look now, whatever the last look found
 			}
 			ids = append(ids, r.ID)
+			active = active || !r.ReceiptPending
 		}
 	}
 	c.mu.Unlock()
-	unrelated := false
+	// Poll passive receipts too. Only live runs and confirmed current answers own this turn.
+	mirror := !active
 	for _, id := range ids {
-		if s.checkChannelRun(id) {
-			unrelated = true
-		}
+		mirror = s.checkChannelRun(id) || mirror
 	}
-	// Only a confirmed unrelated end reopens the mirrors: a remaining run or an answer sent still suppresses them (channelAnswered).
-	if (len(ids) == 0 || unrelated) && !s.quietTaskTurn(ctx, machine, session) && !s.channelAnswered(ctx, machine, session) {
+	if mirror && !s.quietTaskTurn(ctx, machine, session) && !s.channelAnswered(ctx, machine, session) {
 		s.feishuMirrorChecked(ctx, machine, session, true)
 		s.extensionMirrorChecked(ctx, machine, session, true)
 	}

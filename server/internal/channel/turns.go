@@ -372,9 +372,11 @@ func (r *Run) Check(l Look) Step {
 
 // Reading is what reading the conversation found.
 type Reading struct {
-	Answer string // the turn's answer ("" when it has no words)
-	Found  bool   // the run's message is in the conversation
-	Last   int    // the last line read
+	// receiptTail identifies the watched input at the end of this transcript, even if its answer is not yet confirmed.
+	receiptTail bool
+	Answer      string // the turn's answer ("" when it has no words)
+	Found       bool   // the run's message is in the conversation
+	Last        int    // the last line read
 	// History is the transcript history generation observed while reading ("" when the source reports none).
 	History string
 	// Rescanned reports that ReadTurn recovered the turn by scanning from the start after a history change or seq shrink.
@@ -397,11 +399,13 @@ type Reading struct {
 
 // Result is what to send when a run is over (or held: answered once, waiting on its background work).
 type Result struct {
-	Answer string
-	Note   string
-	Held   bool
-	End    End // how a final one ended
-	Last   int
+	// ReceiptOnly closes an earlier watch without claiming the conversation's current turn.
+	ReceiptOnly bool
+	Answer      string
+	Note        string
+	Held        bool
+	End         End // how a final one ended
+	Last        int
 	// History is the transcript history generation the read ended in ("" when unknown).
 	History string
 	// Rescanned reports that the read recovered from a renumbered or shrunk transcript.

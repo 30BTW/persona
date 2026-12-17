@@ -112,12 +112,15 @@ func (s *Service) channelProgressTick(id string) {
 			c.mu.Lock()
 			due := !prog.notified && !prog.finished && !r.Recalled && c.clock().Sub(prog.updated) >= channel.TypingEvery
 			replyTo := r.ReplyTo
+			stopTyping := due && channel.ActiveAnswers(c.st.Runs, r.Channel) == 0
 			if due {
 				prog.updated = c.clock()
 			}
 			c.mu.Unlock()
-			if due {
+			if stopTyping {
 				ts.typing(ctx, false)
+			}
+			if due {
 				err := s.channelSend(ctx, r.Channel, id+":pending", i18n.T(s.botLang(ctx), "assistant-channels_runs.checking"), channel.OutNote, replyTo)
 				prog.notified = err == nil
 			}

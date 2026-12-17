@@ -18,10 +18,14 @@ func ReadReceipt(ctx context.Context, src ItemSource, run Run, look Look, step S
 	rd, err := ReadTurn(ctx, src, &run)
 	if err == nil && rd.Found && len(run.MsgIDs) > 0 {
 		words := rd.Words && strings.TrimSpace(rd.Answer) != "" && !Placeholder(rd.Answer)
-		idle := step.Do == Read && !look.Failed && !look.Offline
+		// Check applies the deadline before inspecting session activity.
+		// A clean, idle tail can still confirm the answer on that last read.
+		deadline := step.Do == Finish && step.End == EndGaveUp
+		idle := (step.Do == Read || deadline) && look.Exists && !look.Working && !look.Waiting && !look.Failed && !look.Offline
 		if words && (rd.Completed || idle) || rd.Stopped != "" && step.Do == Read {
 			look.Failed, look.Background = false, 0
 			if result := run.Decide(rd, look); result != nil {
+				result.ReceiptOnly = !rd.receiptTail
 				return result, nil
 			}
 		}
@@ -32,7 +36,7 @@ func ReadReceipt(ctx context.Context, src ItemSource, run Run, look Look, step S
 	if step.End == EndGaveUp {
 		step.Note = i18n.T(look.Lang, "assistant-channels_runs.not_delivered")
 	}
-	return &Result{Note: step.Note, End: step.End}, err
+	return &Result{Note: step.Note, End: step.End, ReceiptOnly: !rd.receiptTail}, err
 }
 
 // LocateItemsByMsgID scans from seq 0 for the first item carrying one of msgIDs and returns the slice from that item
@@ -72,4 +76,53 @@ func LocateItemsByMsgID(ctx context.Context, src ItemSource, msgIDs []string) []
 		}
 	}
 	return kept
+}
+
+// Drives reports which run may receive approvals. Hub approvals with no
+// session can be attributed only to a live run on the same machine.
+func (r *Run) Drives(machine, session string) bool {
+	return !r.ReceiptPending && r.MachineID == machine && (session == "" || r.SessionID == session)
+}
+
+// ApprovalReplyTo selects the original chat message only for a live run
+// on this conversation. An explicit subscription can also receive an ask.
+func ApprovalReplyTo(runs []Run, machine, session string) string {
+	for i := len(runs) - 1; i >= 0; i-- {
+		if r := &runs[i]; r.Drives(machine, session) && r.SessionID == session {
+			return r.ReplyTo
+		}
+	}
+	return ""
+}
+
+// WatchedInput keeps an unconfirmed answer on its original route, without
+// suppressing a later app turn just because it uses the same conversation.
+func WatchedInput(items []proto.Item, runs []Run, machine, session string) bool {
+	start, end := lastTurnInputGroup(items)
+	if start < 0 {
+		return false
+	}
+	for i := range runs {
+		r := &runs[i]
+		if r.ReceiptPending && r.MachineID == machine && r.SessionID == session {
+			for _, it := range items[start:end] {
+				if it.ClientMsgID != "" && slices.Contains(r.MsgIDs, it.ClientMsgID) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// ActiveAnswers counts only runs that can still drive the channel's typing
+// indicator. A passive watch may later deliver a receipt on its own route.
+func ActiveAnswers(runs []*Run, id string) int {
+	n := 0
+	for _, r := range runs {
+		if r.Channel == id && !r.ReceiptPending {
+			n++
+		}
+	}
+	return n
 }

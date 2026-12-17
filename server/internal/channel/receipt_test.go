@@ -18,6 +18,12 @@ func TestReadReceiptIsBoundToTheOriginalInput(t *testing.T) {
 		later, working, waiting, failed, expired, deliver bool
 	}{
 		{name: "idle", deliver: true},
+		{name: "idle at deadline", expired: true, deliver: true},
+		{name: "working at deadline", working: true, expired: true},
+		{name: "waiting at deadline", waiting: true, expired: true},
+		{name: "failed at deadline", failed: true, expired: true},
+		{name: "superseded at deadline", later: true, expired: true},
+		{name: "inconsistent at deadline", marker: "another", expired: true},
 		{name: "late answer", marker: "ours", failed: true, deliver: true},
 		{name: "next turn working", marker: "ours", later: true, working: true, deliver: true},
 		{name: "waiting on someone else", marker: "ours", later: true, waiting: true, deliver: true},
@@ -92,5 +98,73 @@ func TestReadReceiptMissingSourceAndStop(t *testing.T) {
 	look.Now = now.Add(RunMost)
 	if got, err := ReadReceipt(t.Context(), source, r, look, r.Check(look)); got == nil || got.End != EndGaveUp || err == nil {
 		t.Fatalf("unbounded wait at deadline: %+v %v", got, err)
+	}
+}
+
+func TestReceiptApprovalRouting(t *testing.T) {
+	live := Run{MachineID: "box", SessionID: "s", ReplyTo: "live"}
+	watch := Run{MachineID: "box", SessionID: "s", ReplyTo: "old", ReceiptPending: true}
+	for _, session := range []string{"s", ""} {
+		if watch.Drives("box", session) || !live.Drives("box", session) || live.Drives("elsewhere", session) {
+			t.Errorf("wrong approval route for session %q", session)
+		}
+	}
+	if got := ApprovalReplyTo([]Run{live, watch}, "box", "s"); got != "live" {
+		t.Errorf("approval reply to %q", got)
+	}
+	for _, runs := range [][]Run{{watch}, {live, watch}} {
+		if got := ApprovalReplyTo(runs, "box", ""); got != "" {
+			t.Errorf("sessionless approval used reply %q", got)
+		}
+	}
+	if got := ApprovalReplyTo([]Run{watch}, "box", "s"); got != "" {
+		t.Errorf("subscription inherited old reply %q", got)
+	}
+}
+
+func TestReceiptOnlyOwnsItsOriginalTurn(t *testing.T) {
+	watch := Run{MachineID: "box", SessionID: "s", MsgIDs: []string{"request"}, ReceiptPending: true}
+	items := []proto.Item{
+		{Seq: 1, ID: "u", Role: "user", Kind: proto.KindText, Text: "same question", ClientMsgID: "request"},
+		{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "original answer"},
+		{Seq: 3, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{UserItemID: "u", DurationMS: 180}},
+		{Seq: 4, Role: "user", Kind: proto.KindText, Text: "same question", ClientMsgID: "different"},
+		{Seq: 5, Role: "assistant", Kind: proto.KindText, Text: "later answer"},
+	}
+	if !WatchedInput(items[:3], []Run{watch}, "box", "s") || WatchedInput(items, []Run{watch}, "box", "s") ||
+		WatchedInput(items[:3], []Run{watch}, "other", "s") || WatchedInput(items[:3], []Run{watch}, "box", "other") {
+		t.Fatal("pending receipt must match the current input and conversation")
+	}
+	now := time.Now()
+	watch.Started = now.Add(-RunMost - time.Second)
+	look := Look{Now: now, Exists: true, Online: true}
+	for _, tc := range []struct {
+		name    string
+		items   []proto.Item
+		earlier bool
+		answer  string
+	}{
+		{"current", items[:3], false, "original answer"},
+		{"bounded", items, true, "original answer"},
+		{"not found", items[3:], true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ReadReceipt(t.Context(), &pagedSource{page: 1, items: tc.items}, watch, look, watch.Check(look))
+			if err != nil || got == nil || got.ReceiptOnly != tc.earlier || got.Answer != tc.answer {
+				t.Fatalf("wrong receipt ownership: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestReceiptDoesNotDriveTypingOrWaitingCounts(t *testing.T) {
+	watch := &Run{Channel: "chat", ReceiptPending: true}
+	live := &Run{Channel: "chat"}
+	other := &Run{Channel: "another"}
+	if n := ActiveAnswers([]*Run{watch, live, other}, "chat"); n != 1 {
+		t.Fatalf("a passive status must not stop a live typing indicator: %d", n)
+	}
+	if n := ActiveAnswers([]*Run{watch, other}, "chat"); n != 0 {
+		t.Fatalf("typing must stop with the last live answer: %d", n)
 	}
 }

@@ -302,7 +302,7 @@ func (h larkHost) SessionLink(web, machine, session string, assistant bool) stri
 	return sessionLink(web, machine, session, assistant)
 }
 
-func (h larkHost) FeishuRuns() int                             { return len(h.s.channelRuns(channel.Feishu)) }
+func (h larkHost) FeishuRuns() int                             { return h.s.channelWaiting(channel.Feishu).Answers }
 func (h larkHost) VisiblePending() []proto.Interaction         { return h.s.visiblePendingInteractions() }
 func (h larkHost) PendingQuestion(ix proto.Interaction) string { return pendingQuestion(ix) }
 

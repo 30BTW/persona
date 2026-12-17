@@ -355,12 +355,7 @@ func (s *Service) channelWaiting(id string) channel.Waiting {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.loadChannelStateLocked(context.Background())
-	var w channel.Waiting
-	for _, r := range c.st.Runs {
-		if r.Channel == id {
-			w.Answers++
-		}
-	}
+	w := channel.Waiting{Answers: channel.ActiveAnswers(c.st.Runs, id)}
 	for _, a := range c.st.Asks {
 		if a.Channel == id {
 			w.Asks++

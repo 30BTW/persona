@@ -152,6 +152,7 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 	if !found || !all {
 		return Reading{Last: after, History: history, Rescanned: rescan}, firstTo, false, nil
 	}
+	receiptTail := r.ReceiptPending && !bounded
 	if named && len(answer) == 0 && !slices.ContainsFunc(tail, func(it proto.Item) bool { return it.Role == "assistant" }) {
 		// Its message is in, nothing after it yet: its turn has not answered (the session's status can come before its
 		// lines, two messages one right after the other): as one still waiting. Unless the turn was stopped before it
@@ -167,10 +168,10 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 		}
 		if (bounded || why != "" || hasTurnDuration(lastTurn)) && !retrying(lastTurn) && !tail[0].Queued {
 			if _, _, all, _ := runAnswerTail(r, notQueued(kept)); all {
-				return Reading{Found: true, Last: after, History: history, Rescanned: rescan, Stopped: why}, firstTo, true, nil
+				return Reading{Found: true, Last: after, History: history, Rescanned: rescan, Stopped: why, receiptTail: receiptTail}, firstTo, true, nil
 			}
 		}
-		return Reading{Last: after, History: history, Rescanned: rescan}, firstTo, allFound, nil
+		return Reading{Last: after, History: history, Rescanned: rescan, receiptTail: receiptTail}, firstTo, allFound, nil
 	}
 	var out []string
 	for _, it := range answer {
@@ -187,19 +188,20 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 	// An idle session can vouch for an unmarked reply only at its current
 	// tail. A later turn or a conflicting duration needs positive proof.
 	if r.ReceiptPending && words && !completed && (bounded || hasTurnDuration(tail)) {
-		return Reading{Last: after, History: history, Rescanned: rescan}, firstTo, allFound, nil
+		return Reading{Last: after, History: history, Rescanned: rescan, receiptTail: receiptTail}, firstTo, allFound, nil
 	}
 	return Reading{
-		Answer:     strings.Join(out, "\n\n"),
-		Found:      true,
-		Last:       after,
-		History:    history,
-		Rescanned:  rescan,
-		Stopped:    Stopped(tail),
-		Words:      words,
-		Completed:  completed,
-		InFlight:   inFlight(tail),
-		LastItemAt: lastItemAt(tail),
+		receiptTail: receiptTail,
+		Answer:      strings.Join(out, "\n\n"),
+		Found:       true,
+		Last:        after,
+		History:     history,
+		Rescanned:   rescan,
+		Stopped:     Stopped(tail),
+		Words:       words,
+		Completed:   completed,
+		InFlight:    inFlight(tail),
+		LastItemAt:  lastItemAt(tail),
 	}, firstTo, true, nil
 }
 
