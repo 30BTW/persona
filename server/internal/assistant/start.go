@@ -1954,12 +1954,12 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	} else {
 		delete(p, "is_leader")
 	}
-	if role == "main" || role == "leader" {
+	if role != "" {
 		p["idle_compaction"] = s.idleCompactionPolicy(ctx)
 	}
 	s.putCacheKeepalive(ctx, machine, sid, p["is_main"] == true, p)
 	leader := s.supervisionRoleOf(ctx, sid).IsLeader()
-	putMainCompactWindow(cfg, p, leader) // a direction's lead is held to it too (#15318)
+	putMainCompactWindow(cfg, p, leader || role == "space")
 	supervisor := leader || s.isBackground(ctx, sid)
 	if err := s.resolveSendModel(ctx, machine, sid, p, lang, supervisor); err != nil {
 		return err

@@ -390,7 +390,7 @@ func TestRunHookNegotiatesResultContext(t *testing.T) {
 }
 
 func TestResultHooksDialOnce(t *testing.T) {
-	for _, event := range []string{"PostToolUse", "PostToolUseFailure", "PreCompact"} {
+	for _, event := range []string{"PostToolUse", "PostToolUseFailure", "SubagentStop", "PreCompact"} {
 		attempts := 0
 		_, err := dialHook(t.Context(), event, Request{}, func(ctx context.Context, _ any) ([]byte, error) {
 			attempts++

@@ -32,24 +32,8 @@ type hookInput = hookwire.Input
 
 var errNodeGone = hooks.ErrDisconnected
 
-// questionInteraction reads the AskUserQuestion call shared by PreToolUse and PermissionRequest.
 func questionInteraction(in hookInput, ix *proto.Interaction) bool {
-	var q struct {
-		Questions []struct {
-			Question    string                 `json:"question"`
-			Header      string                 `json:"header"`
-			MultiSelect bool                   `json:"multiSelect"`
-			Options     []proto.QuestionOption `json:"options"`
-		} `json:"questions"`
-	}
-	if json.Unmarshal(in.ToolInput, &q) != nil || len(q.Questions) == 0 {
-		return false
-	}
-	ix.Kind, ix.CanCancel = proto.IxQuestion, true
-	for _, qq := range q.Questions {
-		ix.Questions = append(ix.Questions, proto.Question{Question: qq.Question, Header: qq.Header, MultiSelect: qq.MultiSelect, Options: qq.Options})
-	}
-	return true
+	return hooks.QuestionInteraction(in, ix)
 }
 
 // handleHook returns the JSON Claude Code should read from the hook's stdout, or nil to let the TUI decide;
@@ -103,8 +87,13 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 				}
 			}
 			return nil, nil
-		case "Stop", "SessionStart":
-			n.receipts.Boundary(in.HookEventName, sid, string(in.AgentID), req.Resume)
+		case "SubagentStop":
+			if !req.Resume {
+				return n.receipts.Observe(in, nil, nil), nil
+			}
+			return nil, nil
+		case "Stop", "SessionStart", "UserPromptSubmit":
+			n.receipts.Boundary(in.HookEventName, sid, string(in.AgentID), in.Source, req.Resume)
 		case "PostToolUse", "PostToolUseFailure":
 			if in.ToolName == askTool && in.HookEventName == "PostToolUse" {
 				n.questions.Complete(in, time.Now())
@@ -114,6 +103,15 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 				n.notifyHookEvent(ctx, req, in, stopSig)
 			}
 			out := n.receipts.Result(in.HookEventName, hooks.PermissionScope(in), string(in.ToolUseID), hooks.PermissionKey(in))
+			if !req.Resume && in.HookEventName == "PostToolUse" {
+				n.mu.Lock()
+				rows, at := n.sessionProbeList, n.sessionProbeAt
+				n.mu.Unlock()
+				if time.Since(at) > sessionProbeInventoryMaxAge {
+					rows = nil
+				}
+				out = n.receipts.Observe(in, rows, out)
+			}
 			if attach != nil && in.HookEventName == "PostToolUse" && in.AgentID == "" && !req.Resume && n.peer != nil {
 				out = attach(sid, in.ToolName, out)
 			}

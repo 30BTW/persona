@@ -29,6 +29,7 @@ type Input struct {
 	PermissionMode       string    `json:"permission_mode"`
 	ToolName             string    `json:"tool_name"`
 	ToolInput            Payload   `json:"tool_input"`
+	ToolResponse         Payload   `json:"tool_response,omitempty"`
 	ToolUseID            ToolUseID `json:"tool_use_id"`
 	Message              string    `json:"message"`
 	LastAssistantMessage string    `json:"last_assistant_message"`

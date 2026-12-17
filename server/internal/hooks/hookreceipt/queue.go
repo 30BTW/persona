@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -23,6 +24,7 @@ type Queue struct {
 	mu      sync.Mutex
 	pending []entry
 	signals map[string]*signal
+	history map[scope]*history
 }
 
 type entry struct {
@@ -61,7 +63,10 @@ func (q *Queue) expire(now time.Time) {
 
 // Boundary ignores replayed events and queued prompts. Only a fresh main
 // session invalidates all agents. A stop belongs to the agent that emitted it.
-func (q *Queue) Boundary(event, session, agent string, resume bool) {
+func (q *Queue) Boundary(event, session, agent, source string, resume bool) {
+	if !resume {
+		q.resetHistory(scope{hookwire.SessionID(session), hookwire.AgentID(agent)}, event, source)
+	}
 	reset := event == "SessionStart" && agent == ""
 	if resume || (!reset && event != "Stop") {
 		return
@@ -74,8 +79,9 @@ func (q *Queue) Boundary(event, session, agent string, resume bool) {
 }
 
 type contextText struct {
-	Event string `json:"hookEventName"`
-	Text  string `json:"additionalContext"`
+	Event   string          `json:"hookEventName"`
+	Text    string          `json:"additionalContext,omitempty"`
+	Updated json.RawMessage `json:"updatedToolOutput,omitempty"`
 }
 type result struct {
 	Output contextText `json:"hookSpecificOutput"`
@@ -95,7 +101,7 @@ func (q *Queue) Result(event, scope, call, key string) any {
 			continue
 		}
 		q.pending = slices.Delete(q.pending, i, i+1)
-		return result{contextText{event, e.text}}
+		return result{contextText{Event: event, Text: e.text}}
 	}
 	return nil
 }

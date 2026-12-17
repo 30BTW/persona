@@ -662,6 +662,7 @@ go server/internal/herdrcore core
 go server/internal/hooks core
 go server/internal/hooks/hookreceipt core
 go server/internal/hooks/hookwire core
+go server/internal/hooks/reportindex core
 go server/internal/host core
 go server/internal/hub core
 go server/internal/hub/clientop core
