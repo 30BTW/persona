@@ -20,7 +20,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
           },
           "url": {
             "type": "string",
-            "description": "Public HTTP(S) or abs .md/.markdown/.txt (file://) in manager scratch/artifact root/owner .scratch"
+            "description": "HTTP(S) or file:// .md/.txt in scratch/artifact roots"
           }
         }
       }
@@ -148,7 +148,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
           "label": {"type": "string"},
           "leads_to": {"type": "string", "maxLength": 80},
           "grants_execute": {"type": "boolean"},
-          "attests_delivery": {"type": "boolean", "description": "acceptance only: owner confirms an external release is live; not for options authorizing work."},
+          "attests_delivery": {"type": "boolean"},
           "follow_up_message": {
             "type": "object",
             "required": ["channel", "identity", "target", "text"],
