@@ -342,9 +342,13 @@ const ttsVoicesCacheKey = "voices:tts"
 var ttsVoicesTimeout = 5 * time.Second
 
 // ttsVoices reads the configured TTS endpoint's optional GET .../v1/audio/voices list (#17843), cached for catalogTTL
-// (10 minutes). A 404/405/501 means the endpoint has no voice list (default voice only, not stale); any other failure
+// (10 minutes). DeepSeek's format has no voices endpoint: its fixed voice list is returned without any network
+// request. A 404/405/501 means the endpoint has no voice list (default voice only, not stale); any other failure
 // serves the last good list marked stale, or the default voice alone marked stale when no list was ever read.
 func (c *catalog) ttsVoices(ctx context.Context, tts TTSEndpoint) voiceList {
+	if tts.Format() == SpeechFormatDeepSeek {
+		return deepSeekVoiceList(tts.DefaultVoice())
+	}
 	v, wasStale, err := c.getOrLast(ttsVoicesCacheKey, func() (any, error) {
 		raw, err := getTTSVoices(ctx, tts)
 		if err != nil {
@@ -371,6 +375,20 @@ func ttsDefaultOnly(defaultVoice string) voiceList {
 		return voiceList{Voices: []VoiceChoice{}}
 	}
 	return voiceList{Voices: []VoiceChoice{{ID: defaultVoice}}, Default: defaultVoice}
+}
+
+// deepSeekVoiceList is DeepSeek's fixed voice list: stella (default, female) and tide (male).
+func deepSeekVoiceList(defaultVoice string) voiceList {
+	if defaultVoice != deepSeekDefaultVoice && defaultVoice != deepSeekTideVoice {
+		defaultVoice = deepSeekDefaultVoice
+	}
+	return voiceList{
+		Default: defaultVoice,
+		Voices: []VoiceChoice{
+			{ID: deepSeekDefaultVoice, Name: "Stella", Gender: "female"},
+			{ID: deepSeekTideVoice, Name: "Tide", Gender: "male"},
+		},
+	}
 }
 
 func getTTSVoices(ctx context.Context, tts TTSEndpoint) ([]byte, error) {

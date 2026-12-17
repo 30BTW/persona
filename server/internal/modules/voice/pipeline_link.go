@@ -243,7 +243,7 @@ func newPipelineLink(ctx context.Context, p *Provider, model string) (upLink, er
 	if !ok {
 		return nil, errors.New("pipeline: invalid chat URL")
 	}
-	sttURL, ok := DeriveSTTURL(p.STTURL)
+	sttURL, ok := deriveSTTURL(p.STTURL, p.STTFormat)
 	if !ok {
 		return nil, errors.New("pipeline: stt_url is required")
 	}

@@ -83,6 +83,7 @@ func (c *conversation) newCallTTSBridge(tts TTSEndpoint, outRate int) *ttsBridge
 		speechURL:   tts.SpeechURL(),
 		apiKey:      tts.Key(),
 		model:       tts.Model(),
+		format:      tts.Format(),
 		voice:       tts.DefaultVoice(),
 		defaultRate: tts.SampleRate(),
 		noLanguage:  !tts.SendLanguage(),

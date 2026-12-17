@@ -63,13 +63,15 @@ type Config struct {
 	ArchiveDir     string `json:"archive_dir,omitempty"`
 	// STT endpoint settings for DialectPipeline (#32085): OpenAI-compatible /v1/audio/transcriptions.
 	// STTKey comes only from extension secrets (never JSON).
-	STTURL   string `json:"stt_url,omitempty"`
-	STTModel string `json:"stt_model,omitempty"`
-	STTKey   string `json:"-"`
+	STTURL    string `json:"stt_url,omitempty"`
+	STTModel  string `json:"stt_model,omitempty"`
+	STTFormat string `json:"stt_format,omitempty"`
+	STTKey    string `json:"-"`
 	// Streaming TTS endpoint settings (#17843, tts_config.go): empty TTSURL leaves calls on the upstream's own audio.
 	// TTSKey comes only from extension secrets (never JSON).
 	TTSURL          string `json:"tts_url,omitempty"`
 	TTSModel        string `json:"tts_model,omitempty"`
+	TTSFormat       string `json:"tts_format,omitempty"`
 	TTSDefaultVoice string `json:"tts_default_voice,omitempty"`
 	TTSSampleRate   int    `json:"tts_sample_rate,omitempty"`
 	TTSSendLanguage *bool  `json:"tts_send_language,omitempty"`
@@ -125,6 +127,7 @@ const (
 	WarnArchiveDir     = "archive_dir"     // archive_dir is neither ~/… nor absolute: calls are not archived
 	WarnSTTURL         = "stt_url"         // stt_url is not a valid http(s) URL: pipeline STT is disabled
 	WarnSTTModel       = "stt_model"       // stt_model is malformed: "whisper-1" is used instead
+	WarnSTTFormat      = "stt_format"      // stt_format is not openai or deepseek: openai is used instead
 	WarnPipelineNoSTT  = "pipeline_no_stt" // pipeline dialect lacks a valid stt_url
 	WarnPipelineNoTTS  = "pipeline_no_tts" // pipeline dialect lacks a valid tts_url
 )
@@ -150,11 +153,13 @@ type Form struct {
 	ArchiveMachine string `json:"archive_machine"`
 	ArchiveDir     string `json:"archive_dir"`
 	// STT endpoint settings for DialectPipeline (#32085).
-	STTURL   string `json:"stt_url"`
-	STTModel string `json:"stt_model"`
+	STTURL    string `json:"stt_url"`
+	STTModel  string `json:"stt_model"`
+	STTFormat string `json:"stt_format"`
 	// Streaming TTS endpoint settings (#17843, tts_config.go).
 	TTSURL          string `json:"tts_url"`
 	TTSModel        string `json:"tts_model"`
+	TTSFormat       string `json:"tts_format"`
 	TTSDefaultVoice string `json:"tts_default_voice"`
 	TTSSampleRate   int    `json:"tts_sample_rate"`
 	TTSSendLanguage *bool  `json:"tts_send_language,omitempty"`
@@ -236,6 +241,7 @@ func Merge(s Sources) (Config, error) {
 	formSTTURL := strings.TrimSpace(f.STTURL)
 	c.STTURL = firstNonEmpty(formSTTURL, strings.TrimSpace(c.STTURL))
 	c.STTModel = firstNonEmpty(strings.TrimSpace(f.STTModel), strings.TrimSpace(c.STTModel))
+	c.STTFormat = firstNonEmpty(strings.TrimSpace(f.STTFormat), strings.TrimSpace(c.STTFormat))
 	// The stt_key secret is bound to the settings form's stt_url origin; only attach it when the form supplies stt_url.
 	if formSTTURL != "" {
 		c.STTKey = strings.TrimSpace(s.STTKey)
@@ -244,6 +250,7 @@ func Merge(s Sources) (Config, error) {
 	formTTSURL := strings.TrimSpace(f.TTSURL)
 	c.TTSURL = firstNonEmpty(formTTSURL, strings.TrimSpace(c.TTSURL))
 	c.TTSModel = firstNonEmpty(strings.TrimSpace(f.TTSModel), strings.TrimSpace(c.TTSModel))
+	c.TTSFormat = firstNonEmpty(strings.TrimSpace(f.TTSFormat), strings.TrimSpace(c.TTSFormat))
 	c.TTSDefaultVoice = firstNonEmpty(strings.TrimSpace(f.TTSDefaultVoice), strings.TrimSpace(c.TTSDefaultVoice))
 	if f.TTSSampleRate != 0 {
 		c.TTSSampleRate = f.TTSSampleRate
@@ -278,7 +285,7 @@ func Merge(s Sources) (Config, error) {
 			DefaultModel: f.DefaultModel, InputRate: f.InputRate}
 		if f.Dialect == DialectPipeline && c.HasSTT() {
 			stt := c.STT()
-			p.STTURL, p.STTModel, p.STTKey = stt.URL(), stt.Model(), stt.Key()
+			p.STTURL, p.STTModel, p.STTFormat, p.STTKey = stt.URL(), stt.Model(), stt.Format(), stt.Key()
 		}
 		if err := p.validate(); err != nil {
 			return Config{}, fmt.Errorf("settings form: %w", err)
@@ -370,10 +377,11 @@ type Provider struct {
 	Tools *bool `json:"tools,omitempty"`
 	// InputRate is the microphone's sample rate (16000 or 24000); 0 is the dialect's (live 16000, codex 24000).
 	InputRate int `json:"input_rate,omitempty"`
-	// STTURL, STTModel and STTKey (secret only) configure the OpenAI-compatible transcription endpoint for DialectPipeline.
-	STTURL   string `json:"stt_url,omitempty"`
-	STTModel string `json:"stt_model,omitempty"`
-	STTKey   string `json:"-"`
+	// STTURL, STTModel, STTFormat and STTKey (secret only) configure the transcription endpoint for DialectPipeline.
+	STTURL    string `json:"stt_url,omitempty"`
+	STTModel  string `json:"stt_model,omitempty"`
+	STTFormat string `json:"stt_format,omitempty"`
+	STTKey    string `json:"-"`
 }
 
 var (
@@ -514,6 +522,7 @@ func (c *Config) attachPipelineEndpoints() {
 			if p.STTModel == "" {
 				p.STTModel = stt.Model()
 			}
+			p.STTFormat = stt.Format()
 			p.STTKey = stt.Key()
 		}
 		if p.STTURL == "" {
@@ -589,6 +598,9 @@ func (c *Config) validateProviders() error {
 	seen := map[string]bool{}
 	for i := range c.Providers {
 		p := &c.Providers[i]
+		if _, ok := normalizeSpeechFormat(p.STTFormat); !ok {
+			c.Warnings = append(c.Warnings, WarnSTTFormat)
+		}
 		if err := p.validate(); err != nil {
 			return err
 		}
@@ -626,8 +638,9 @@ func (p *Provider) validate() error {
 			return fmt.Errorf("config: provider %s: url must be http:// or https://", p.ID)
 		}
 		p.URL = chatURL
+		p.STTFormat, _ = normalizeSpeechFormat(p.STTFormat)
 		if p.STTURL != "" {
-			sttURL, ok := DeriveSTTURL(p.STTURL)
+			sttURL, ok := deriveSTTURL(p.STTURL, p.STTFormat)
 			if !ok {
 				return fmt.Errorf("config: provider %s: stt_url must be http:// or https://", p.ID)
 			}
