@@ -60,6 +60,7 @@ internal/assistant/archiverecovery legacy
 internal/assistant/aside legacy
 internal/assistant/asidepolicy legacy
 internal/assistant/askround legacy
+internal/assistant/askvalidation refactor-split extracted ask_user argument aggregation and validation from the assistant root package tools.go
 internal/assistant/asktimeout legacy
 internal/assistant/attachments legacy
 internal/assistant/attentiondecay legacy
