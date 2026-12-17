@@ -1436,6 +1436,8 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e Assets, w hist
 		if err := d.saveState(ctx, e, w, st); err != nil {
 			return false, err
 		}
+		// The proof page is deliberately empty; it is still a page this chat answered.
+		d.observeYield(w.id, 0)
 		done := searching && !hasUnreadWindow(ps.Have, windows)
 		return done, d.after(ctx, c)
 	}
@@ -1642,6 +1644,7 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e Assets, w hist
 	if err := d.saveState(ctx, e, w, st); err != nil {
 		return false, err
 	}
+	d.observeYield(w.id, len(page.Messages))
 	if h := d.takeHalt(); h != nil {
 		return false, h
 	}
@@ -1897,6 +1900,7 @@ func (d *historyDriver) probeStart(ctx context.Context, e Assets, w historyWork,
 	if err := d.saveState(ctx, e, w, st); err != nil {
 		return false, err
 	}
+	d.observeYield(w.id, len(page.Messages))
 	return false, d.after(ctx, c)
 }
 
@@ -2003,6 +2007,7 @@ func (d *historyDriver) stepFallback(ctx context.Context, e Assets, w historyWor
 	if err := d.saveState(ctx, e, w, st); err != nil {
 		return false, err
 	}
+	d.observeYield(w.id, len(msgs))
 	if h := d.takeHalt(); h != nil {
 		return false, h
 	}
