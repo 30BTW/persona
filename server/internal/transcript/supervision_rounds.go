@@ -137,34 +137,134 @@ func isSupervisionInputItem(it proto.Item) bool {
 	return it.Kind == proto.KindText || it.Kind == proto.KindImage || it.Wake
 }
 
-func sameSupervisionInputRecord(prev, cur proto.Item) bool {
-	if !isSupervisionInputItem(prev) || !isSupervisionInputItem(cur) || prev.Queued != cur.Queued {
+func sameSupervisionInputBase(prev, cur proto.Item) bool {
+	if !isSupervisionInputItem(prev) || !isSupervisionInputItem(cur) ||
+		prev.Queued != cur.Queued || prev.Wake != cur.Wake || prev.ClientMsgID != cur.ClientMsgID {
+		return false
+	}
+	pp, cp := settledInputPrefix(prev.ID), settledInputPrefix(cur.ID)
+	if pp != "" && cp != "" && pp != cp {
 		return false
 	}
 	if cur.Seq > 0 || prev.Seq > 0 {
 		return cur.Seq > 0 && cur.Seq == prev.Seq
 	}
-	prefix := settledInputPrefix(cur.ID)
-	return prefix != "" && prefix == settledInputPrefix(prev.ID) && cur.ID != prev.ID
+	return pp != "" && pp == cp && cur.ID != prev.ID
 }
 
-func supervisionRoundInput(items []proto.Item, i int) bool {
-	if !isSupervisionInputItem(items[i]) {
-		return false
+func sameSupervisionInputSource(groupSrc *proto.MessageSource, groupRelayID string, groupHasNonImage bool, cur proto.Item) bool {
+	curRelayID := prompts.RelayMessageID(cur.Text)
+	if groupRelayID != "" && curRelayID != "" {
+		if groupRelayID != curRelayID {
+			return false
+		}
+	} else if cur.ClientMsgID == "" {
+		if groupRelayID != "" && cur.Kind != proto.KindImage {
+			return false
+		}
+		if curRelayID != "" && groupHasNonImage {
+			return false
+		}
 	}
-	if i > 0 && sameSupervisionInputRecord(items[i-1], items[i]) {
-		return false
+	curSrc := prompts.ItemSource(cur)
+	if groupSrc != nil && curSrc != nil {
+		return *groupSrc == *curSrc
+	}
+	if cur.ClientMsgID != "" {
+		return true
+	}
+	if groupSrc != nil {
+		return cur.Kind == proto.KindImage
+	}
+	if curSrc != nil {
+		return !groupHasNonImage
 	}
 	return true
 }
 
-func supervisionRoundOpeningInput(round []proto.Item) []proto.Item {
-	if len(round) == 0 || !isSupervisionInputItem(round[0]) {
+// supervisionRoundOpeningEnd returns the exclusive end index of the opening input group
+// starting at items[start], keeping distinct sends on a coalesced transcript line separate.
+func supervisionRoundOpeningEnd(items []proto.Item, start int) int {
+	if start < 0 || start >= len(items) || !isSupervisionInputItem(items[start]) {
+		return start
+	}
+	groupSrc := prompts.ItemSource(items[start])
+	groupRelayID := prompts.RelayMessageID(items[start].Text)
+	groupHasNonImage := items[start].Kind != proto.KindImage
+	end := start + 1
+	for end < len(items) && sameSupervisionInputBase(items[end-1], items[end]) &&
+		sameSupervisionInputSource(groupSrc, groupRelayID, groupHasNonImage, items[end]) {
+		if groupSrc == nil {
+			groupSrc = prompts.ItemSource(items[end])
+		}
+		if groupRelayID == "" {
+			groupRelayID = prompts.RelayMessageID(items[end].Text)
+		}
+		if items[end].Kind != proto.KindImage {
+			groupHasNonImage = true
+		}
+		end++
+	}
+	return end
+}
+
+func supervisionRoundInput(items []proto.Item, i int) bool {
+	if i < 0 || i >= len(items) || !isSupervisionInputItem(items[i]) {
+		return false
+	}
+	start := i
+	for start > 0 && sameSupervisionInputBase(items[start-1], items[start]) {
+		start--
+	}
+	for pos := start; pos < i; {
+		next := supervisionRoundOpeningEnd(items, pos)
+		if next <= pos {
+			break
+		}
+		pos = next
+		if pos == i {
+			return true
+		}
+	}
+	return start == i
+}
+
+// SupervisionRoundOpeningInput returns the opening user input group starting at items[i]
+// when items[i] opens a supervision round, or nil otherwise.
+func SupervisionRoundOpeningInput(items []proto.Item, i int) []proto.Item {
+	if !supervisionRoundInput(items, i) {
 		return nil
 	}
-	end := 1
-	for end < len(round) && sameSupervisionInputRecord(round[end-1], round[end]) {
-		end++
+	return items[i:supervisionRoundOpeningEnd(items, i)]
+}
+
+// SupervisionRoundRelayID returns the supervision relay ID for an opening input group
+// when the group represents a non-queued, non-wake supervision round.
+func SupervisionRoundRelayID(opening []proto.Item) (string, bool) {
+	if len(opening) == 0 {
+		return "", false
+	}
+	for _, it := range opening {
+		if it.Queued || it.Wake {
+			return "", false
+		}
+	}
+	src := supervisionRoundSource(opening)
+	if src == nil || src.Kind != proto.SourceSupervision {
+		return "", false
+	}
+	for _, it := range opening {
+		if id := prompts.RelayMessageID(it.Text); id != "" {
+			return id, true
+		}
+	}
+	return "", true
+}
+
+func supervisionRoundOpeningInput(round []proto.Item) []proto.Item {
+	end := supervisionRoundOpeningEnd(round, 0)
+	if end == 0 {
+		return nil
 	}
 	return round[:end]
 }

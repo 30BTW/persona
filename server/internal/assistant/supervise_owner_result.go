@@ -576,8 +576,10 @@ func (s *Service) ownerResultRoundReply(ctx context.Context, machine, conversati
 					if accumulated[i].Seq > wakeSeq {
 						break
 					}
-					if accumulated[i].Seq == wakeSeq && transcript.IsSupervisionRoundInput(accumulated, i) &&
-						ownerResultMatchesWakeItem(accumulated[i], conversation, after, turn) {
+					if accumulated[i].Seq == wakeSeq &&
+						slices.ContainsFunc(transcript.SupervisionRoundOpeningInput(accumulated, i), func(part proto.Item) bool {
+							return ownerResultMatchesWakeItem(part, conversation, after, turn)
+						}) {
 						wakeIdx = i
 						break
 					}
