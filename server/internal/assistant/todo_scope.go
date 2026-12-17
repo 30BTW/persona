@@ -391,6 +391,7 @@ func (s *Service) extensionRows(ctx context.Context, list []listedTodo, p todoPr
 			partial = true
 		default:
 			t.DecisionLater = nil
+			t.EffectiveDirectionID, t.EffectiveDirectionName = "", "" // extensions never receive the owner's direction topology
 			out = append(out, t)
 		}
 	}

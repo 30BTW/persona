@@ -300,6 +300,7 @@ func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapsh
 	if err != nil {
 		return todoListSnapshot{}, err
 	}
+	s.populateTodoEffectiveDirections(list, s.todoDirectionLabels(ctx, cfg)) // keep todoViewsSeen fingerprints equal to the Core list
 	p := s.viewedWithSettings(ctx, list, s.todoViewNow(), cfg)
 	if p.err != nil {
 		return todoListSnapshot{}, p.err

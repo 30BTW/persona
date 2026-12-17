@@ -230,7 +230,7 @@ func TestCoreTaskMCPWritesShareTheTodoLedger(t *testing.T) {
 	if err := <-answered; err != nil {
 		t.Fatal(err)
 	}
-	if reopened.IsError || get().DoneAt != nil {
+	if reopened.IsError || !get().DoneAt.IsZero() {
 		t.Fatalf("reopen: %+v", reopened)
 	}
 	answered = answerTaskMCPCard(ctx, e.s, true)
