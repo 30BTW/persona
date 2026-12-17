@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -122,10 +121,14 @@ func (n *Node) watchFor(parent context.Context, id string, since int) error {
 				}
 				mu := n.pushLock(id)
 				mu.Lock()
+				var catchErr error
 				if _, err := f.Refresh(); err == nil {
-					since = n.catchUp(id, f, since)
+					since, catchErr = n.catchUp(id, f, since)
 				}
 				mu.Unlock()
+				if catchErr != nil {
+					return // replaced generation fenced it; the cleanup defer runs
+				}
 				// Under wctx: an unwatch that comes before this goroutine is done still cancels the watch it installs.
 				_ = n.watchFor(wctx, id, since)
 				return
@@ -170,7 +173,7 @@ func (n *Node) watchFor(parent context.Context, id string, since int) error {
 		defer mu.Unlock()
 		if err == nil && ctx.Err() == nil {
 			if since > 0 {
-				n.catchUp(id, f, since)
+				_, _ = n.catchUp(id, f, since)
 			} else if readBefore && span.To > span.From {
 				n.pushItems(id, fresh, span)
 			}
@@ -185,17 +188,19 @@ func (n *Node) watchFor(parent context.Context, id string, since int) error {
 	return nil
 }
 
-// catchUp pushes every item after since, a page at a time (one page used to be all: after 500 the rest was lost), and
-// returns the last seq sent. Its images go as placeholders, as every page does: the apps subscribe with lazy_images and
-// fetch an image when they show it (…/items/{iid}/image), and putting the data back in made the catch-up of a session
-// with screenshots several megabytes that a slow link carried ahead of its heartbeat (#13677).
-func (n *Node) catchUp(id string, f *transcript.File, since int) int {
+// catchUp pushes every item after since in 500-item pages (one page used to be all: after 500 the rest was lost) and
+// returns the last seq sent. Images are placeholders (apps fetch them via …/items/{iid}/image): inline data once made a
+// screenshot catch-up several megabytes that a slow link carried ahead of its heartbeat (#13677). A fence error stops
+// at once and is returned: paging a replaced generation's backlog only holds the shared output order.
+func (n *Node) catchUp(id string, f *transcript.File, since int) (int, error) {
 	for {
 		items, more, span := f.After(since, 500)
-		n.pushItems(id, items, span)
+		if err := n.pushItems(id, items, span); err != nil {
+			return since, err
+		}
 		since = span.To
 		if !more {
-			return since
+			return since, nil
 		}
 	}
 }
@@ -307,14 +312,9 @@ func itemSize(it proto.Item) int {
 	return n
 }
 
-// pushLock returns the session's resident output order. The mutex lives in the
-// sessionexec Directory (process-long and shared by every connection
-// generation), not on this per-connection Node, so a reconnect and the old
-// generation's late refresh serialize on the same lock instead of two maps
-// drifting. It must never be called while holding n.mu: the order is output
-// order then n.mu inside a push, never the reverse.
-func (n *Node) pushLock(id string) *sync.Mutex {
-	return n.execution().Output().Lock(id)
+// pushLock is the sessionexec output order labelled with this Node's generation; never call while holding n.mu.
+func (n *Node) pushLock(id string) *sessionexec.Lock {
+	return n.execution().Output().LockFor(id, n.logical.Generation())
 }
 
 // fenceOutputPush rejects a push whose connection generation a newer
@@ -380,7 +380,7 @@ func (n *Node) refreshExport(id string, f *transcript.File) error {
 func (n *Node) refreshForPage(id string, f *transcript.File) error {
 	mu := n.pushLock(id)
 	if !mu.TryLock() {
-		if f.LastSeq() > 0 { // read by whoever holds it: a page of what it read
+		if mu.SameOwner() && f.LastSeq() > 0 { // same generation already read a page; else wait for the stale holder
 			return nil
 		}
 		mu.Lock() // never read: the page needs the read

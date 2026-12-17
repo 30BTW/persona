@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 // ErrStaleGeneration is the fail-closed fence rejection for output that a
@@ -33,9 +34,9 @@ type Output struct {
 
 type outputSession struct {
 	// order serializes read-new-lines then push for one session across every
-	// connection generation. Its mutex is handed out directly so callers keep
-	// the same TryLock/Lock/Unlock discipline as the former pushLocks.
-	order sync.Mutex
+	// connection generation. It is also labelled with its holder's generation so
+	// a non-blocking page read can scope its fast path to the same owner.
+	order Order
 	items Cursor
 	// runner is the applied cursor of the runner lineage currently attached to
 	// this session. A new runner process lineage starts its event sequence over,
@@ -43,6 +44,82 @@ type outputSession struct {
 	// prior lineage's high-water mark.
 	runner *Cursor
 }
+
+// Order is the resident per-session serial output lock shared by every Node
+// generation. owner labels the current holder's ConnectionRef generation. The
+// label is read atomically: a transient zero while a labelled holder is between
+// acquiring the mutex and storing its label is safe, because callers treat a
+// non-matching label as "different owner" and take the blocking path.
+type Order struct {
+	mu    sync.Mutex
+	owner atomic.Uint64
+}
+
+// Lock acquires the order without labelling an owner generation (generic/direct
+// use). Node generations use LockFor so their acquisitions are labelled.
+func (o *Order) Lock() { o.mu.Lock() }
+
+// Unlock releases the order and clears the owner label.
+func (o *Order) Unlock() {
+	o.owner.Store(0)
+	o.mu.Unlock()
+}
+
+// TryLock acquires the order when it is free, without labelling it.
+func (o *Order) TryLock() bool { return o.mu.TryLock() }
+
+// LockAs acquires the order and labels the holder with gen.
+func (o *Order) LockAs(gen uint64) {
+	o.mu.Lock()
+	o.owner.Store(gen)
+}
+
+// TryLockAs acquires and labels the holder with gen when the order is free.
+func (o *Order) TryLockAs(gen uint64) bool {
+	if !o.mu.TryLock() {
+		return false
+	}
+	o.owner.Store(gen)
+	return true
+}
+
+// OwnerGeneration is the label of the current holder (zero when unlabelled).
+func (o *Order) OwnerGeneration() uint64 { return o.owner.Load() }
+
+// Lock is the resident per-session serial order. The caller must not hold a
+// Node lock while acquiring it (the established order is output order then the
+// node lock inside a push, never the reverse). Node paths use LockFor to label
+// the acquisition with their connection generation.
+func (o *Output) Lock(id string) *Order { return &o.session(id).order }
+
+// LockFor returns a generation-labelled handle to id's resident order. The
+// handle keeps the usual Lock/Unlock/TryLock discipline; its label lets a page
+// read distinguish a same-generation refresh from a replaced generation's late
+// catch-up.
+func (o *Output) LockFor(id string, gen uint64) *Lock {
+	return &Lock{order: &o.session(id).order, gen: gen}
+}
+
+// Lock is a connection-generation-bound acquisition handle to an Order.
+type Lock struct {
+	order *Order
+	gen   uint64
+}
+
+func (l *Lock) Lock() { l.order.LockAs(l.gen) }
+
+// Unlock releases the shared order.
+func (l *Lock) Unlock() { l.order.Unlock() }
+
+// TryLock acquires the order for this generation when it is free.
+func (l *Lock) TryLock() bool { return l.order.TryLockAs(l.gen) }
+
+// OwnerGeneration reports the current holder's generation label.
+func (l *Lock) OwnerGeneration() uint64 { return l.order.OwnerGeneration() }
+
+// SameOwner reports whether the current holder carries this handle's label. A
+// false result means a replaced generation (or an unlabelled holder) owns it.
+func (l *Lock) SameOwner() bool { return l.order.OwnerGeneration() == l.gen }
 
 func (o *Output) session(id string) *outputSession {
 	o.mu.Lock()
@@ -61,11 +138,6 @@ func (o *Output) ensureLocked(id string) *outputSession {
 	}
 	return st
 }
-
-// Lock returns the resident per-session serial order mutex. The caller must not
-// hold a Node lock while acquiring it (the established order is output order
-// then the node lock inside a push, never the reverse).
-func (o *Output) Lock(id string) *sync.Mutex { return &o.session(id).order }
 
 // Items is the generation-fenced transcript-item cursor lane for id.
 func (o *Output) Items(id string) *Cursor { return &o.session(id).items }

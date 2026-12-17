@@ -1,10 +1,14 @@
 package node
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionexec"
@@ -103,5 +107,77 @@ func TestPushItemsFencesStaleGeneration(t *testing.T) {
 	n.commitOutputCursor(sid, 99) // stale commit must not move the cursor
 	if got := dir.Output().Items(sid).Value(); got != 10 {
 		t.Fatalf("cursor after stale commit = %d, want 10", got)
+	}
+}
+
+// TestCatchUpStopsOnStaleGeneration: the first fenced page stops catchUp at once instead of paging the backlog.
+func TestCatchUpStopsOnStaleGeneration(t *testing.T) {
+	n, hub := runtimeNode(t)
+	var logs bytes.Buffer
+	n.logger = log.New(&logs, "", 0)
+	dir := n.execution()
+	n.logical = dir.Connect(context.Background()) // gen 1
+	dir.Connect(context.Background())             // gen 2 replaces it
+
+	sid := "s-catchup-fence"
+	path := filepath.Join(t.TempDir(), sid+".jsonl")
+	lines := make([]string, 501) // two 500-item pages
+	for i := range lines {
+		lines[i] = fmt.Sprintf(`{"type":"user","uuid":"u%05d","timestamp":"2026-12-18T00:00:00Z","message":{"role":"user","content":"m%d"}}`, i, i)
+	}
+	appendLines(t, path, lines...)
+	f := transcript.NewFile(path)
+	if _, err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+
+	mu := n.pushLock(sid)
+	mu.Lock()
+	_, err := n.catchUp(sid, f, 0)
+	mu.Unlock()
+	if err != sessionexec.ErrStaleGeneration {
+		t.Fatalf("catchUp error = %v, want ErrStaleGeneration", err)
+	}
+	if got := bytes.Count(logs.Bytes(), []byte("session output push fenced")); got != 1 {
+		t.Fatalf("fence rejections = %d, want 1", got)
+	}
+	if len(hub.items) != 0 {
+		t.Fatalf("stale catchUp wrote %d batches, want 0", len(hub.items))
+	}
+}
+
+// TestRefreshForPageScopesTryLockByGeneration: a stale-generation holder does not take the same-owner TryLock fast path.
+func TestRefreshForPageScopesTryLockByGeneration(t *testing.T) {
+	n, _ := runtimeNode(t)
+	dir := n.execution()
+	stale := dir.Connect(context.Background())    // gen 1
+	n.logical = dir.Connect(context.Background()) // gen 2 is current
+
+	sid := "s-page-owner"
+	path := filepath.Join(t.TempDir(), sid+".jsonl")
+	appendLines(t, path, `{"type":"user","uuid":"u0","timestamp":"2026-12-18T00:00:00Z","message":{"role":"user","content":"before"}}`)
+	f := transcript.NewFile(path)
+	if _, err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	before := f.LastSeq()
+
+	holder := dir.Output().LockFor(sid, stale.Generation())
+	holder.Lock() // the replaced generation is mid-catch-up
+	appendLines(t, path, `{"type":"user","uuid":"u1","timestamp":"2026-12-18T00:00:01Z","message":{"role":"user","content":"after"}}`)
+	done := make(chan any, 1)
+	go func() { done <- n.refreshForPage(sid, f) }()
+	requireFullItemBlocked(t, done) // must not take the owner-less warm fast path
+	holder.Unlock()
+	select {
+	case res := <-done:
+		if err, ok := res.(error); ok && err != nil {
+			t.Fatalf("refreshForPage: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("refreshForPage deadlocked behind the stale holder")
+	}
+	if f.LastSeq() <= before {
+		t.Fatalf("page stayed stale: LastSeq=%d, want > %d", f.LastSeq(), before)
 	}
 }

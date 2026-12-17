@@ -311,3 +311,49 @@ func TestOutputConcurrentReconnectHeartbeatTakeover(t *testing.T) {
 		t.Fatal("concurrent reconnect/heartbeat/takeover deadlocked")
 	}
 }
+
+// TestOrderTryLockScopedByGeneration proves the resident order labels its
+// holder's ConnectionRef generation. A failed TryLock can then tell a
+// same-generation refresh (safe to coalesce) from a replaced generation's late
+// catch-up (which must not be treated as the new owner's own read).
+func TestOrderTryLockScopedByGeneration(t *testing.T) {
+	var d Directory
+	out := d.Output()
+	const sid = "owner-scoped"
+
+	old := out.LockFor(sid, 1)
+	old.Lock()
+	if got := old.OwnerGeneration(); got != 1 {
+		t.Fatalf("holder label = %d, want 1", got)
+	}
+
+	cur := out.LockFor(sid, 2)
+	if cur.TryLock() {
+		cur.Unlock()
+		t.Fatal("new-generation TryLock succeeded while the old generation holds the order")
+	}
+	if got := cur.OwnerGeneration(); got != 1 {
+		t.Fatalf("held owner = %d, want stale generation 1", got)
+	}
+
+	same := out.LockFor(sid, 1)
+	if same.TryLock() {
+		same.Unlock()
+		t.Fatal("same-generation TryLock succeeded while the holder is active")
+	}
+	if got := same.OwnerGeneration(); got != 1 {
+		t.Fatalf("same-generation owner = %d, want 1", got)
+	}
+
+	old.Unlock()
+	if !cur.TryLock() {
+		t.Fatal("TryLock failed after the old holder released")
+	}
+	if got := cur.OwnerGeneration(); got != 2 {
+		t.Fatalf("new holder label = %d, want 2", got)
+	}
+	cur.Unlock()
+	if got := out.Lock(sid).OwnerGeneration(); got != 0 {
+		t.Fatalf("owner label after unlock = %d, want 0", got)
+	}
+}
