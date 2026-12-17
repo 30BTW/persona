@@ -15,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/orcahost"
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
@@ -103,7 +103,7 @@ func (n *Node) prepareCodexWriterQuit(ctx context.Context, writer codexWriter) (
 		h := n.takeoverScreenHost(host.Herdr)
 		paneID := proc.pane
 		if hh, ok := h.(*herdrHost); ok {
-			paneID = herdr.PaneOf(proc.pane, proc.herdrSession, hh.ownSession())
+			paneID = herdr.PaneOf(proc.pane, proc.herdrSession, hh.OwnSession())
 		} else if n != nil && n.hosts != nil {
 			paneID = n.herdrPaneIn(proc.pane, proc.herdrSession)
 		} else if proc.herdrSession != "" {
@@ -174,7 +174,7 @@ func (n *Node) takeoverScreenHost(kind string) host.Host {
 	case host.Herdr:
 		return newHerdrHost(herdr.New(), nil)
 	case host.HerdrCore:
-		return &herdrCoreHost{c: herdrcore.New()}
+		return newHerdrCoreHost(herdrcore.New())
 	case host.Tern:
 		return engineDrivers.host(kind, nil)
 	}
