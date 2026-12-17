@@ -92,7 +92,7 @@ func linkSideSessions(list []proto.Session, parents map[string]string) {
 }
 
 func placeClaudeDesktop(list []proto.Session, origins map[string]string, home string) {
-	desktop.PlaceClaudeDesktop(list, origins, home)
+	desktop.PlaceClaudeDesktopWithResolver(list, origins, home, func(dir string) string { return physicalDirs.lookup(dir).root })
 }
 
 func loopsBack(id string, parents map[string]string) bool { return desktop.LoopsBack(id, parents) }

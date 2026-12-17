@@ -61,7 +61,15 @@ func LinkSideSessions(list []proto.Session, parents map[string]string) {
 
 // PlaceClaudeDesktop assigns desktop sessions to their project spaces.
 func PlaceClaudeDesktop(list []proto.Session, origins map[string]string, home string) {
-	placeClaudeDesktop(list, origins, home)
+	placeClaudeDesktop(list, origins, home, nil)
+}
+
+// PlaceClaudeDesktopWithResolver assigns desktop sessions to their project
+// spaces, resolving each physical home through resolvePhysicalDir. The node
+// kernel passes its TTL-guarded physicalDirs cache so repeated placement reuses
+// it instead of a synchronous EvalSymlinks; nil uses the default resolver.
+func PlaceClaudeDesktopWithResolver(list []proto.Session, origins map[string]string, home string, resolvePhysicalDir func(string) string) {
+	placeClaudeDesktop(list, origins, home, resolvePhysicalDir)
 }
 
 // LoopsBack reports whether id's parent chain loops.

@@ -641,7 +641,7 @@ func claudeSettingsDefaultMode(args []string, cwd, configDir, home string) strin
 		files = append(files, s)
 	}
 	if cwd != "" {
-		files = append(files, filepath.Join(cwd, ".claude", "settings.Local.json"), filepath.Join(cwd, ".claude", "settings.json"))
+		files = append(files, filepath.Join(cwd, ".claude", "settings.local.json"), filepath.Join(cwd, ".claude", "settings.json"))
 	}
 	if configDir != "" {
 		files = append(files, filepath.Join(configDir, "settings.json"))

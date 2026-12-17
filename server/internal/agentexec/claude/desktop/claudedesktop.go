@@ -803,12 +803,15 @@ func linkSideSessions(list []proto.Session, parents map[string]string) {
 // computer whichever app works in it. Nothing here runs git: repo_root comes from the list's own cache of Git places.
 // The app's sessions are the ones a claude of the app runs (claude_desktop) and the transcripts it ran that nothing
 // runs now (the desktop surface, no source, no pane); a session some host placed keeps its place.
-func placeClaudeDesktop(list []proto.Session, origins map[string]string, home string) {
+func placeClaudeDesktop(list []proto.Session, origins map[string]string, home string, resolvePhysicalDir func(string) string) {
+	if resolvePhysicalDir == nil {
+		resolvePhysicalDir = physicalDirs.lookup
+	}
 	homes := []string{} // the home folder as written and by its physical path: a root may name it either way
 	if home != "" {
 		home = filepath.Clean(home)
 		homes = append(homes, home)
-		if real := physicalDirs.lookup(home).root; real != "" && real != home {
+		if real := resolvePhysicalDir(home); real != "" && real != home {
 			homes = append(homes, real)
 		}
 	}

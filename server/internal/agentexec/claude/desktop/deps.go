@@ -26,12 +26,17 @@ const projectSpace = "codex-project:"
 // pathWithin reports whether dir is root or below it.
 func pathWithin(dir, root string) bool { return localpath.Within(dir, root) }
 
-// physicalDirs resolves a directory's physical path via the shared helper.
+// physicalDirs is the default physical-directory resolver: it resolves a
+// directory's physical path via the shared helper. The node kernel injects its
+// TTL-guarded physicalDirs cache at the PlaceClaudeDesktop call site instead,
+// so repeated project placement reuses the cache rather than issuing a
+// synchronous EvalSymlinks on a mount that may be stalled. The desktop package
+// must not import node, hence the resolver arrives as a function adapter.
 var physicalDirs = struct {
-	lookup func(string) struct{ root string }
+	lookup func(string) string
 }{
-	lookup: func(dir string) struct{ root string } {
-		return struct{ root string }{root: localpath.ResolveExisting(dir, filepath.EvalSymlinks)}
+	lookup: func(dir string) string {
+		return localpath.ResolveExisting(dir, filepath.EvalSymlinks)
 	},
 }
 
