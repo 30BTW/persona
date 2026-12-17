@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -243,22 +244,18 @@ func TestToolTaskRetryWithLauncher(t *testing.T) {
 	}
 }
 
-// A retry on another launcher must not carry the failed launcher's reasoning level, speed, runtime/channel pin or
-// host: each belongs to the old engine (an Antigravity xhigh level, the agy companion host, a codex speed) and makes
-// the replacement start refuse as incompatible. A same-launcher retry keeps the task's choices as before.
 func TestRetryOnSwitchClearsStaleLauncherChoices(t *testing.T) {
 	s, _ := launcherRetryHub(t)
 	m := Device{ID: "box", Name: "box", Reachable: true, ClaudeVersion: "2.1.300"}
 	stale := func() PlanTask {
-		return PlanTask{Machine: "box", Cwd: "/code/app", Launcher: "agy", Model: "gemini-4-neon-xhigh",
-			Effort: "xhigh", Speed: "fast", Runtime: "agy", Channel: "native", Host: "agy", TodoID: "todo_x"}
+		return PlanTask{Machine: "box", Cwd: "/code/app", Launcher: "agy", Model: "gemini-4-neon-xhigh", Effort: "xhigh", Speed: "fast", Runtime: "agy", Channel: "native", Host: "agy", TodoID: "todo_x", Resolved: &assistantwire.ResolvedLaunchWire{Runtime: "agy", Effort: "xhigh"}}
 	}
 	t.Run("switch drops the old engine binding", func(t *testing.T) {
 		task := stale()
 		if err := s.retryOn(context.Background(), &task, m, retryWith{launcher: "claude"}); err != nil {
 			t.Fatal(err)
 		}
-		if task.Effort != "" || task.Speed != "" || task.Runtime != "" || task.Channel != "" || task.Host != "" {
+		if task.Effort != "" || task.Speed != "" || task.Runtime != "" || task.Channel != "" || task.Host != "" || task.Resolved != nil {
 			t.Fatalf("a launcher switch kept the stale binding: %+v", task)
 		}
 		if task.Launcher != "claude" || task.Model != "" || task.Tier != "" || !task.LauncherDefaultModel {
@@ -267,18 +264,21 @@ func TestRetryOnSwitchClearsStaleLauncherChoices(t *testing.T) {
 	})
 	t.Run("same launcher keeps the choices", func(t *testing.T) {
 		task := stale()
-		task.Model = "" // a launcher-only same-launcher retry takes the early return
+		task.Model = ""
 		if err := s.retryOn(context.Background(), &task, m, retryWith{launcher: "agy"}); err != nil {
 			t.Fatal(err)
 		}
-		if task.Effort != "xhigh" || task.Speed != "fast" || task.Runtime != "agy" || task.Host != "agy" {
+		if task.Effort != "xhigh" || task.Speed != "fast" || task.Runtime != "agy" || task.Host != "agy" || task.Resolved == nil {
 			t.Fatalf("a same-launcher retry must keep the choices: %+v", task)
+		}
+		task.ErrorArgs = map[string]string{"launcher": "work"}
+		if err := s.retryOn(context.Background(), &task, m, retryWith{launcher: "agy"}); err != nil || task.Effort != "" || task.Resolved != nil {
+			t.Fatalf("early return kept the snapshot after an implicit switch: %v %+v", err, task)
 		}
 	})
 }
 
-// The stale binding must not only be cleared on the task: the retry's actual session.start reaches the node without
-// the old effort/host, so the replacement launcher starts on its own default instead of a coded incompatibility.
+// The retry's actual session.start must omit the old effort/host so the replacement launcher starts by default.
 func TestTaskRetrySwitchStartOmitsStaleEffortAndHost(t *testing.T) {
 	s, f := launcherRetryHub(t)
 	f.mu.Lock()
