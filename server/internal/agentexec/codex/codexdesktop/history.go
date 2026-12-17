@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/codexrewrite"
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexrewrite"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
