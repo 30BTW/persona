@@ -2923,7 +2923,9 @@ export struct InteractionDecisionForm {
           .fontWeight(600).fontColor(Colors.ink).id('interaction.permission.tool')
       }.width('100%')
       this.permissionVoiceLintSection()
-      this.permissionPlainExplanationSection()
+      if (!this.actionBatchView()) {
+        this.permissionPlainExplanationSection()
+      }
       if (this.actionBatchView()) {
         ActionBatchApprovalCard({
           view: this.actionBatchView()!,

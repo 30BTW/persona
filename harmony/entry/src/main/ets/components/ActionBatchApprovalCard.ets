@@ -1,4 +1,5 @@
 import type { ActionBatchCardView, ActionBatchDisplayItem } from '../core/OutboundSenders';
+import { formatActionBatchExpiresLabel } from '../core/OutboundSenders';
 import { Colors } from '../design/Colors';
 import { PersonaStatusPill } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
@@ -22,7 +23,7 @@ export struct ActionBatchApprovalCard {
   private expirySummary(): string {
     if (!this.view.expiresAt) return '';
     if (this.view.expired) return tr('action_batch_expired_notice');
-    return tr('action_batch_expires_at').replace('{when}', this.view.expiresAt);
+    return tr('action_batch_expires_at').replace('{when}', formatActionBatchExpiresLabel(this.view.expiresAt));
   }
 
   build() {

@@ -74,6 +74,24 @@ export function isActionBatchProposalInteraction(raw: Record<string, Object> | u
     ix['owner_proposal'] === true;
 }
 
+function padTwoDigits(n: number): string {
+  return n < 10 ? '0' + String(n) : String(n);
+}
+
+/** Formats an RFC3339 batch `expires_at` timestamp cleanly as `YYYY-MM-DD HH:MM UTC` (falling back to trimmed raw input). */
+export function formatActionBatchExpiresLabel(expiresAtIso: string): string {
+  const clean = (expiresAtIso || '').trim();
+  if (!clean) return '';
+  const ms = Date.parse(clean);
+  if (!Number.isFinite(ms)) return clean;
+  const d = new Date(ms);
+  return String(d.getUTCFullYear()) + '-' +
+    padTwoDigits(d.getUTCMonth() + 1) + '-' +
+    padTwoDigits(d.getUTCDate()) + ' ' +
+    padTwoDigits(d.getUTCHours()) + ':' +
+    padTwoDigits(d.getUTCMinutes()) + ' UTC';
+}
+
 /** True only when an explicit RFC3339 expires_at timestamp is finite and has been reached or passed. */
 export function isActionBatchExpired(expiresAtIso: string, nowMs: number = Date.now()): boolean {
   const clean = (expiresAtIso || '').trim();

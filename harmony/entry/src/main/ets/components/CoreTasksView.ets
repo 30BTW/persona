@@ -2235,7 +2235,7 @@ export struct CoreTasksView {
         }
       }
       .width('100%')
-      .padding(Tokens.page)
+      .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.page, bottom: Tokens.section + Tokens.spaceL })
     }
     .width('100%')
     .layoutWeight(1)
