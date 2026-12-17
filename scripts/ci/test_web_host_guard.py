@@ -980,11 +980,14 @@ export function TypeSelect({ types, value, onChange }) {
         # The parser is snapshot-fed (it never reads disk), so the guard must additionally load the typed-seam
         # module that defines the host alias; its ChatView target is HOST and is already excluded above.
         seam_sources = {"web/src/views/chat/chat-surface.tsx"}
+        # ChatView statically mounts SwarmBoardSlot, which lazy-mounts SwarmBoardBar; the lazy edge is resolved
+        # from the same snapshot and both modules are part of the real header reachability graph (#34453).
+        lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx"}
         self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
                          WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
                          WEB["builders"]["arrays"].keys() |
                          (WEB["container"]["shellHeaders"].keys() - set(WEB["builders"]["callers"])) |
-                         seam_sources)
+                         seam_sources | lazy_sources)
 
     def test_fragments_conditions_and_duplicate_mounts(self):
         before = {HOST: header('<FooToggle />')}
@@ -1006,6 +1009,85 @@ export function TypeSelect({ types, value, onChange }) {
         }
         self.check(before, {CHILD: '''export const Shell = () => <><IconButton icon="pin" />
             <div onClick={openPanel} /></>;'''}, "IconButton", "openPanel")
+
+    def test_shell_rejects_renamed_callback_wash(self):
+        # Managed shell graph uses the narrow dismiss-only name rule: the broad verb family can no
+        # longer launder a new business action by naming the callback onConfirm/onStop/expand.
+        for action in ("onConfirm", "onStop", "expand", "onRetry", "sendMessage", "onCancel"):
+            with self.subTest(action=action):
+                self.check({HOST: header()}, {HOST: header(f"<button onClick={{{action}}} />")}, action)
+        # Only close/dismiss remain name-atomic inside the shell.
+        for action in ("close", "onDismiss"):
+            with self.subTest(action=action):
+                self.check({HOST: header()}, {HOST: header(f"<button onClick={{{action}}} />")})
+
+    def test_lazy_action_bar_alias_wash_is_reached_from_the_snapshot(self):
+        # An already-mounted lazy bar gaining a new verb-named action must be inspected through the
+        # lazy edge and blocked, not hidden by the atomic name exemption. The reader is the pure
+        # in-memory snapshot (guard.compare never falls back to disk).
+        lazy = 'const ExtraBar = lazy(() => import("./ExtraBar").then((m) => ({ default: m.ExtraBar })));'
+        host = header("<Suspense><ExtraBar /></Suspense>", imports=lazy)
+        bar = 'export function ExtraBar() { return <div><button onClick={already}>Old</button></div>; }'
+        for added in ("onConfirm", "onStop", "expand"):
+            with self.subTest(added=added):
+                after_bar = bar.replace(
+                    "</div>", f'<button onClick={{{added}}}>New</button></div>')
+                failures = guard.compare({HOST: host, CHAT + "ExtraBar.tsx": bar},
+                                         {HOST: host, CHAT + "ExtraBar.tsx": after_bar})
+                self.assertTrue(any(added in failure for failure in failures), failures)
+        # A genuine dismiss action added inside the same lazy bar stays exempt.
+        dismiss_bar = bar.replace("</div>", '<button onClick={close}>X</button></div>')
+        self.assertEqual(guard.compare({HOST: host, CHAT + "ExtraBar.tsx": bar},
+                                       {HOST: host, CHAT + "ExtraBar.tsx": dismiss_bar}), [])
+
+    def test_new_lazy_action_bar_and_direct_named_return_are_caught(self):
+        base = {HOST: header()}
+        # Bare lazy() with a default export mounts an unregistered control bar.
+        bare = 'const ExtraBar = lazy(() => import("./ExtraBar"));'
+        default_bar = 'export default function ExtraBar() { return <button onClick={exportAll} />; }'
+        failures = guard.compare(base, {HOST: header("<ExtraBar />", imports=bare),
+                                        CHAT + "ExtraBar.tsx": default_bar})
+        self.assertTrue(any("ExtraBar" in f for f in failures), failures)
+        self.assertTrue(any("exportAll" in f for f in failures), failures)
+        # The direct `.then(m => m.ExtraBar)` named-return form must resolve the named child too.
+        named = 'const ExtraBar = lazy(() => import("./ExtraBar").then((m) => m.ExtraBar));'
+        named_bar = 'export function ExtraBar() { return <button onClick={exportAll} />; }'
+        failures = guard.compare(base, {HOST: header("<ExtraBar />", imports=named),
+                                        CHAT + "ExtraBar.tsx": named_bar})
+        self.assertTrue(any("exportAll" in f for f in failures), failures)
+
+    def test_lazy_import_edge_is_parsed_without_a_disk_tree(self):
+        # CI archives only the guard package into $RUNNER_TEMP and runs the parser with cwd there and
+        # no adjacent web/src tree. The lazy dynamic import edge must still be reported from the
+        # inline snapshot so the Python host reachability can resolve its target.
+        host = "web/src/views/chat/ShellHost.tsx"
+        host_source = (
+            'import React from "react";\n'
+            'const ExtraBar = React.lazy(() => import("./ExtraBar").then((m) => ({ default: m.ExtraBar })));\n'
+            "export function ShellHost() { return <ExtraBar />; }\n")
+        config = guard.host_config(slots.local().web, slots.local())
+        config.update({"sidebarPlacements": guard.SIDEBAR, "chromePlacements": guard.CHROME})
+        request = {"config": config, "path": host, "files": {host: host_source}, "optional": False}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package_dir = root / "scripts/ci/ui_governance"
+            package_dir.mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/ci/ui_governance/web_ast.mjs", package_dir / "web_ast.mjs")
+            self.assertFalse((root / "web/src").exists())
+            process = subprocess.Popen(
+                ["node", str(package_dir / "web_ast.mjs"), str(TYPESCRIPT), ""],
+                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                process.stdin.write(json.dumps(request) + "\n")
+                process.stdin.flush()
+                response = json.loads(process.stdout.readline())
+                self.assertNotIn("error", response, response)
+                summary = response["files"][host]
+                self.assertEqual(summary["imports"]["ExtraBar"], ["./ExtraBar", "ExtraBar"])
+            finally:
+                process.stdin.close()
+                process.wait(timeout=10)
+                process.stdout.close()
 
     def test_nested_reexport_and_reachable_component_only(self):
         before = {

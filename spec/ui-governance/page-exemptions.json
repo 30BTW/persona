@@ -255,12 +255,13 @@
     {
       "client": "android",
       "root": "android/module/knowledge-ui/",
-      "rationale": "Knowledge UI module screens and components in an isolated Gradle module. KnowledgeModule is the PersonaModule registrar (places/navEntries) and KnowledgeEntries is the navigation3 provider for the Knowledge/Kind/Map/Detail routes; both registration surfaces are carved out. The recording package's MeetingRecordTileService is the system Quick Settings tile and MeetingRecordShortcuts publishes the dynamic home-screen shortcut together with its co-located MeetingRecordLaunchActivity trampoline, so these are system launcher entry points rather than knowledge pages and are carved out too. Their runtime collaborators are a foreground Service and coordinator logic rather than rendered UI, and the tile opens the clean recordings route through a deep link; the knowledge screens and composables remain exempt.",
+      "rationale": "Knowledge UI module screens and components in an isolated Gradle module. KnowledgeModule is the PersonaModule registrar (places/navEntries) and KnowledgeEntries is the navigation3 provider for the Knowledge/Kind/Map/Detail routes; both registration surfaces are carved out. The recording package's MeetingRecordTileService is the system Quick Settings tile and MeetingRecordShortcuts publishes the dynamic home-screen shortcut together with its co-located MeetingRecordLaunchActivity trampoline, so these are system launcher entry points rather than knowledge pages and are carved out too. MeetingRecordingService is the foreground recording service; its buildNotification installs the system notification content Intent and a one-tap Stop action through a PendingIntent, a system interaction surface rather than an in-app knowledge page, so it is carved out as well. Their runtime collaborators are a foreground Service and coordinator logic rather than rendered UI, and the tile opens the clean recordings route through a deep link; the knowledge screens and composables remain exempt.",
       "exclude": [
         "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/KnowledgeModule.kt",
         "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/KnowledgeEntries.kt",
         "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/recording/MeetingRecordTileService.kt",
-        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/recording/MeetingRecordShortcuts.kt"
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/recording/MeetingRecordShortcuts.kt",
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/recording/MeetingRecordingService.kt"
       ]
     },
     {

@@ -338,7 +338,9 @@ def snapshot(read, parse, touched=(), config=None, optional=False, *, locate=can
                 if owner:
                     surface += " via " + owner
                 target = mount.get("target", "")
-                if not discovery.atomic(target or name):
+                # The shell graph is a managed core host: use the narrow shell-only name rule so a
+                # renamed callback (`onConfirm`/`onStop`/`expand`) cannot wash a new business action.
+                if not discovery.shell_atomic(target or name):
                     entries.append(Entry(surface, identity, guarded, path, mount["line"], bool(registered),
                                          mount.get("hint", ""), target,
                                          mount.get("condition", "") if name != bindings["menu"] else "", via=via))

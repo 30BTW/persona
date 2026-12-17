@@ -60,7 +60,12 @@ function lazyImport(node, imports) {
   let name = "default";
   if (load && ts.isCallExpression(load) && load.expression.name?.text === "then") {
     const result = unwrap(load.arguments[0]?.body);
-    if (result && ts.isObjectLiteralExpression(result)) name = props(result).default?.name?.text ?? name;
+    if (result && ts.isObjectLiteralExpression(result)) {
+      name = props(result).default?.name?.text ?? name;
+    } else if (result && ts.isPropertyAccessExpression(result) && ts.isIdentifier(result.expression)) {
+      // `lazy(() => import("./Bar").then(m => m.Bar))`: the direct named-module return.
+      name = result.name.text;
+    }
     load = load.expression.expression;
   }
   if (load && ts.isCallExpression(load) && load.expression.kind === ts.SyntaxKind.ImportKeyword &&
