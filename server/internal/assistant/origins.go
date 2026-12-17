@@ -292,14 +292,7 @@ func (s *Service) gatherOriginEvidence(ctx context.Context) originEvidence {
 	b := &s.inbox
 	if b.loaded.Load() {
 		b.mu.Lock()
-		for _, it := range b.items {
-			if it.Agent != nil && it.Agent.SessionID != "" {
-				cp := *it
-				ag := *it.Agent
-				cp.Agent = &ag
-				ev.inbox[it.Agent.SessionID] = &cp
-			}
-		}
+		ev.inbox = b.originAgentCopiesLocked()
 		b.mu.Unlock()
 	}
 	if sc, err := s.schedule().LockedSchedule(ctx); err == nil {
