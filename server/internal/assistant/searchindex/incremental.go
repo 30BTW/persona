@@ -180,8 +180,10 @@ type verifyOutcome struct {
 	chain      string
 	// rawTail is the highest raw source seq (searchable rows included, non-searchable tool/turn rows too) of the
 	// fully verified source stream on an identical completion. It lets a rewind that removed only non-searchable
-	// tail rows move the source cursor back to the new real tail instead of leaving it past it.
-	rawTail int
+	// tail rows move the source cursor back to the new real tail instead of leaving it past it. rawTailKnown
+	// distinguishes a verified zero tail (an emptied source) from the early return that leaves rawTail unset.
+	rawTail      int
+	rawTailKnown bool
 	// page, when non-nil, is a source page already fetched from seq divergeSeq-1 that can be written next without
 	// another source read.
 	page *searchPage
@@ -257,7 +259,8 @@ func (s *Component) verifyPrefix(ctx context.Context, st indexStore, machine, se
 					continue
 				}
 				if len(state.stored) == 0 {
-					return &verifyOutcome{identical: true, history: state.newHistory, chain: state.chain, rawTail: state.srcAfter}, nil, nil
+					return &verifyOutcome{identical: true, history: state.newHistory, chain: state.chain,
+						rawTail: state.srcAfter, rawTailKnown: true}, nil, nil
 				}
 				return divergenceOutcome(state, state.stored[0].Seq), nil, nil
 			}
@@ -577,9 +580,10 @@ func (s *Component) searchReadIncremental(ctx context.Context, st searchStore, i
 				cur.history = outcome.history
 				s.setCursorPrefix(k, outcome.chain)
 				// The indexed (searchable) prefix is unchanged, but the verified raw source tail can be lower: a
-				// rewind removed only non-searchable rows (tool calls). Move the source cursor back to that real tail
-				// so a later searchable append reusing a freed seq is not skipped by a cursor past the source end.
-				if outcome.rawTail > 0 && outcome.rawTail < cur.afterSeq {
+				// rewind removed only non-searchable rows (tool calls), or the source emptied completely. Move the
+				// source cursor back to that real tail (including zero) so a later searchable append reusing a freed
+				// sequence is not skipped by a cursor past the source end.
+				if outcome.rawTailKnown && outcome.rawTail < cur.afterSeq {
 					cur.afterSeq = outcome.rawTail
 				}
 				if page.History != "" && page.History != outcome.history {

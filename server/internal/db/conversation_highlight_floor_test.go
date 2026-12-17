@@ -79,3 +79,30 @@ func TestConversationHighlightsAppliesClearFloorOnFallback(t *testing.T) {
 		}
 	}
 }
+
+// TestConversationHighlightsPreservesExplicitZeroFloor pins the wire-presence contract: a clear committed at seq 0 is
+// a non-nil boundary the projection path reports; the highlight fallback must report it too rather than dropping it.
+func TestConversationHighlightsPreservesExplicitZeroFloor(t *testing.T) {
+	ctx := context.Background()
+	d, _ := historyDB(t)
+	const m, s, h = "box", "hl-zero-floor", "h1"
+	if err := d.PutConversationPage(ctx, ConversationPage{
+		MachineID: m, SessionID: s, History: h, Revision: 1, ThroughSeq: 3, Tail: true,
+		Items: navBoundaryItems()[:3],
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.pool.Exec(ctx, `UPDATE conversation_histories SET nav_clear_floor=0, nav_history='' WHERE machine_id=$1 AND session_id=$2`, m, s); err != nil {
+		t.Fatal(err)
+	}
+	out, err := d.ConversationHighlights(ctx, m, s, h, 3, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.ClearFloorSeq == nil {
+		t.Fatal("highlight fallback dropped an explicit zero clear floor")
+	}
+	if *out.ClearFloorSeq != 0 {
+		t.Fatalf("clear floor = %d, want 0", *out.ClearFloorSeq)
+	}
+}

@@ -521,9 +521,10 @@ func (d *DB) ConversationHighlights(ctx context.Context, machine, session, histo
 		return proto.UserInputIndex{}, err
 	}
 	out := index.Index(history)
-	// Report the floor on the fallback result exactly as the projection-hit path does, and keep the bounds consistent
-	// across backfilling, incomplete-row and covered reads. The SQL already excluded seq <= floor.
-	if clearFloor != nil && *clearFloor > 0 {
+	// Report the floor on the fallback result exactly as the projection-hit path does, including an explicit zero
+	// boundary, so presence semantics match across backfilling, incomplete-row and covered reads. The SQL already
+	// excluded seq <= floor (zero excludes nothing).
+	if clearFloor != nil {
 		floor := *clearFloor
 		out.ClearFloorSeq = &floor
 	}
