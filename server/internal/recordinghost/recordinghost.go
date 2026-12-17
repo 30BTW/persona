@@ -189,8 +189,6 @@ type Host interface {
 	PutSpaceRecordingRoute(w http.ResponseWriter, r *http.Request, u recordingwire.RecordingUpload, clean recordingwire.UploadCleaner)
 	DeleteSpaceRecording(w http.ResponseWriter, r *http.Request, id string) bool
 	SpaceRecordingStates(ctx context.Context) (kept []recordingwire.RecordingState, deleted []string)
-
-	DecodeLargeBody(w http.ResponseWriter, r *http.Request, v any, limit int64) error
 }
 
 var port = moduleswitch.NewPort[func(Host) Layer]("recordinghost")

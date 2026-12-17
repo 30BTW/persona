@@ -343,9 +343,5 @@ func (h recordingHost) SpaceRecordingStates(ctx context.Context) (kept []recordi
 	return h.s.spaceRecordingStates(ctx)
 }
 
-func (h recordingHost) DecodeLargeBody(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
-	return decodeLargeBody(w, r, v, limit)
-}
-
 // todosOfRecap names a day recap's action items to ActionTodos (the module's todosOfRecap).
 const todosOfRecap = "recap"

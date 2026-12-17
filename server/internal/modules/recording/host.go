@@ -115,9 +115,6 @@ type Host interface {
 	PutSpaceRecordingRoute(w http.ResponseWriter, r *http.Request, u recordingwire.RecordingUpload, clean recordingwire.UploadCleaner)
 	DeleteSpaceRecording(w http.ResponseWriter, r *http.Request, id string) bool
 	SpaceRecordingStates(ctx context.Context) (kept []recordingwire.RecordingState, deleted []string)
-
-	// Requests.
-	DecodeLargeBody(w http.ResponseWriter, r *http.Request, v any, limit int64) error
 }
 
 // Origin is a conversation's origin as the core keeps it (ConversationOrigins, OriginsOf).
@@ -288,8 +285,4 @@ func (s *Recordings) putSpaceRecordingRoute(w http.ResponseWriter, r *http.Reque
 }
 func (s *Recordings) spaceRecordingStates(ctx context.Context) (kept []recordingwire.RecordingState, deleted []string) {
 	return s.h.SpaceRecordingStates(ctx)
-}
-
-func (s *Recordings) decodeLargeBody(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
-	return s.h.DecodeLargeBody(w, r, v, limit)
 }

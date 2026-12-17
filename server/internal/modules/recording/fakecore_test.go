@@ -696,8 +696,5 @@ func (s *Service) DeleteSpaceRecording(http.ResponseWriter, *http.Request, strin
 func (s *Service) SpaceRecordingStates(context.Context) ([]recordingwire.RecordingState, []string) {
 	return nil, nil
 }
-func (s *Service) DecodeLargeBody(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
-	return json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v)
-}
 
 var _ Host = (*Service)(nil)

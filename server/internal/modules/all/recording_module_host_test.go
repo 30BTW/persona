@@ -129,10 +129,6 @@ func (m *recordingModule) DeleteSpaceRecording(http.ResponseWriter, *http.Reques
 	return false
 }
 
-func (m *recordingModule) DecodeLargeBody(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
-	return json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v)
-}
-
 func (m *recordingModule) TranscriptionReadyAwait() bool { return true }
 func (m *recordingModule) MeetingGuard(context.Context) (time.Duration, time.Duration, bool) {
 	return 0, 0, false

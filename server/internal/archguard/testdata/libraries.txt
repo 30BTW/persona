@@ -40,3 +40,4 @@ internal/assistant/startfailure
 internal/assistant/turnrecovery
 internal/pushrefuse
 internal/turnerr
+internal/assistant/reqbody
