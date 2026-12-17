@@ -1158,6 +1158,7 @@ Reject (ii), "add realtime type to model providers": it would need a new API ret
 | `PERSONA_VOICE_HUB_CONFIG` (new) | Adopted entry's original `config` (`providers`, `default`, `owner`, `notes`, `archive_*`, `stt_*` except `stt_key`, `tts_*` except `tts_key`); entry `env` also retained |
 | `PERSONA_VOICE_GATEWAY_CONFIG` | The upstream a quota gateway extension's `gateway_url` and API key give (id `gateway`, codex dialect) |
 | `PERSONA_VOICE_VOLC_CONFIG` | The upstream the built-in Volcengine Speech extension's key gives (id `volc`, volc dialect, #1229, 5.11): only while that extension is on with a new-console key (an old console's App ID gives none). A change of it restarts the voice extension |
+| `PERSONA_VOICE_DEEPSEEK_CONFIG` | The pipeline upstream the built-in DeepSeek Speech extension's settings and key give (id `deepseek`, pipeline dialect; [deepseek-speech.md](../extensions/deepseek-speech.md)): only while that extension is on with a key. A change of it restarts the voice extension |
 | `PERSONA_HUB_URL` / `PERSONA_HUB_TOKEN` | Unchanged |
 
 ### 5.5 Merge (`voice.LoadConfig`)
@@ -1884,7 +1885,7 @@ The `pipeline` dialect (`server/internal/modules/voice/pipeline_config.go`, `pip
 
 - **Per-provider streaming TTS**: a pipeline provider inherits the global streaming TTS endpoint when it declares no `tts_url` of its own; with its own `tts_url` it uses that endpoint and its own `tts_*` fields instead, even if a different global `tts_url` is configured, and authenticates its speech and voices requests with the provider's own key (`key`, `key_file` or `key_command`). The missing-TTS warning (`pipeline_no_tts`) is emitted only when a pipeline provider has no `tts_url` of its own and no global streaming TTS is configured either (unless the provider sets `external_tts: false`). Calls and `GET /voices` resolve the endpoint per selected provider (`Config.TTSFor`).
 - **Chat headers and extra body fields**: each Chat Completions request carries the provider's `chat_headers` (except the reserved headers, which are skipped) and merges `chat_extra`'s top-level fields into the body (except the reserved fields, which are skipped), so an OpenAI-compatible gateway that needs a session header or a reasoning switch works without changing the call protocol. For example, `hub.json`:
-  - DeepSeek's official API (STT and DeepSeek-format streaming TTS alongside chat):
+  - DeepSeek's official API (STT and DeepSeek-format streaming TTS alongside chat; `PERSONA_VOICE_DEEPSEEK_CONFIG` builds this provider automatically from the built-in DeepSeek Speech extension's settings and key, [deepseek-speech.md](../extensions/deepseek-speech.md)):
     ```json
     {
       "providers": [{

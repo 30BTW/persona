@@ -193,6 +193,9 @@ type Sources struct {
 	Gateway json.RawMessage
 	// Volc is the upstream the Volcengine Speech extension's key gives (PERSONA_VOICE_VOLC_CONFIG, VolcProvider).
 	Volc json.RawMessage
+	// DeepSeek is the upstream the DeepSeek Speech extension's settings and key give
+	// (PERSONA_VOICE_DEEPSEEK_CONFIG, DeepSeekProviderFromConfig).
+	DeepSeek json.RawMessage
 }
 
 // Merge makes one configuration of the sources: hub.json's upstreams first, then the form's (id custom) once it has
@@ -318,6 +321,15 @@ func Merge(s Sources) (Config, error) {
 			c.Providers = append(c.Providers, up)
 		}
 	}
+	if raw := bytes.TrimSpace(s.DeepSeek); len(raw) > 0 {
+		up, err := DeepSeekProviderFromConfig(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("deepseek %w", err)
+		}
+		if !slices.ContainsFunc(c.Providers, func(p Provider) bool { return p.ID == up.ID }) {
+			c.Providers = append(c.Providers, up)
+		}
+	}
 	if len(c.Providers) > 0 {
 		if pipelineMissingSTT && !slices.Contains(c.Warnings, WarnPipelineNoSTT) {
 			c.Warnings = append(c.Warnings, WarnPipelineNoSTT)
@@ -403,12 +415,19 @@ type Provider struct {
 	ChatHeaders map[string]string `json:"chat_headers,omitempty"`
 	ChatExtra   json.RawMessage   `json:"chat_extra,omitempty"`
 
-	// chatHeadersDropped records that decoded chat_headers held a non-string entry, so validation warns.
+	// ttsCredential is the Bearer credential for this provider's own streaming TTS when it differs from the upstream's
+	// credential (Key, KeyFile or KeyCommand): code sets it for the DeepSeek Speech upstream, whose STT and TTS use
+	// the main DeepSeek key even when chat_key names another chat key. Never read from or written to JSON.
+	ttsCredential string
+
+	// chatHeadersDropped records that decoded chat_headers held a non-string, null or empty entry, so validation
+	// warns.
 	chatHeadersDropped bool
 }
 
-// UnmarshalJSON decodes a provider, reading chat_headers leniently: an entry whose value is not a JSON string is
-// dropped and validation records WarnChatHeaders, instead of a decode error stopping the extension.
+// UnmarshalJSON decodes a provider, reading chat_headers leniently: an entry whose value is not a JSON string, is
+// null, or is empty is dropped and validation records WarnChatHeaders, instead of a decode error stopping the
+// extension.
 func (p *Provider) UnmarshalJSON(data []byte) error {
 	type plain Provider
 	raw := struct {
@@ -430,7 +449,7 @@ func (p *Provider) UnmarshalJSON(data []byte) error {
 	headers := make(map[string]string, len(entries))
 	for k, v := range entries {
 		var s string
-		if err := json.Unmarshal(v, &s); err != nil {
+		if string(bytes.TrimSpace(v)) == "null" || json.Unmarshal(v, &s) != nil || s == "" {
 			p.chatHeadersDropped = true
 			continue
 		}
@@ -463,7 +482,8 @@ func LoadConfig() (Config, error) {
 		AvatarRoomAPISecret: secrets["avatar_room_api_secret"],
 		HubJSON:             json.RawMessage(identity.Getenv("PERSONA_VOICE_HUB_CONFIG")),
 		Gateway:             json.RawMessage(identity.Getenv("PERSONA_VOICE_GATEWAY_CONFIG")),
-		Volc:                json.RawMessage(identity.Getenv("PERSONA_VOICE_VOLC_CONFIG"))})
+		Volc:                json.RawMessage(identity.Getenv("PERSONA_VOICE_VOLC_CONFIG")),
+		DeepSeek:            json.RawMessage(identity.Getenv("PERSONA_VOICE_DEEPSEEK_CONFIG"))})
 	cfg.DataDir = extensionEnv("DATA")
 	return cfg, err
 }

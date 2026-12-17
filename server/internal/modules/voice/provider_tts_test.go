@@ -576,6 +576,51 @@ func TestReview34216ChatHeadersNonStringTolerated(t *testing.T) {
 	}
 }
 
+// Null and empty chat_headers entries are dropped with a warning; valid headers still go on Chat Completions
+// requests (#34256 review).
+func TestReview34256NullChatHeader(t *testing.T) {
+	type captured struct{ header http.Header }
+	gotCh := make(chan captured, 1)
+	chatSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCh <- captured{header: r.Header.Clone()}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(chatSrv.Close)
+
+	cfg, err := Merge(Sources{HubJSON: json.RawMessage(fmt.Sprintf(`{
+		"providers": [{
+			"id": "pipe", "url": %q, "dialect": "pipeline", "models": ["m1"], "key": "sk-llm",
+			"stt_url": %q,
+			"chat_headers": {"x-a":null,"x-b":"","x-c":"ok"}
+		}]
+	}`, chatSrv.URL+"/v1", chatSrv.URL+"/v1/audio/transcriptions"))})
+	if err != nil {
+		t.Fatalf("Merge chat_headers with null and empty values: %v", err)
+	}
+	if !slices.Contains(cfg.Warnings, WarnChatHeaders) {
+		t.Fatalf("warnings = %v, want %s", cfg.Warnings, WarnChatHeaders)
+	}
+	if !slices.Equal(mapKeys(cfg.Providers[0].ChatHeaders), []string{"x-c"}) || cfg.Providers[0].ChatHeaders["x-c"] != "ok" {
+		t.Fatalf("chat_headers = %v, want only x-c", cfg.Providers[0].ChatHeaders)
+	}
+	up, err := newPipelineLink(t.Context(), &cfg.Providers[0], "m1")
+	if err != nil {
+		t.Fatalf("newPipelineLink: %v", err)
+	}
+	defer up.CloseNow()
+	res, err := up.(*pipelineLink).doChatRequest(t.Context(), "m1",
+		[]pipelineChatMessage{{Role: "user", Content: "hi"}}, nil)
+	if err != nil {
+		t.Fatalf("doChatRequest: %v", err)
+	}
+	_ = res.Body.Close()
+	got := <-gotCh
+	if got.header.Get("X-C") != "ok" || got.header.Get("X-A") != "" || got.header.Get("X-B") != "" {
+		t.Fatalf("chat headers = %v, want only x-c sent", got.header)
+	}
+}
+
 // A pipeline provider with external_tts false speaks with its own audio, so missing external TTS is not warned
 // (#34189 review).
 func TestReview34216ExternalTTSFalseNoMissingTTSWarning(t *testing.T) {
