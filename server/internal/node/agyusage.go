@@ -644,7 +644,7 @@ func (n *Node) agyTranscriptMetaIn(dir, conversation string, now time.Time, rel 
 		n.forgetMissingAgyMeta(key, cached, os.ErrNotExist)
 		return agySessionMeta{}, false
 	}
-	if cached.reusable(files.path, files.file, now) && files.dirs.matches(cached.dirs) && sameAgyExport(cached.notices, files.notices) {
+	if cached.reusable(files.path, files.file, now) && files.dirs.matches(cached.dirs) && sameAgyExport(cached.notices, files.notices) && sameAgyExport(cached.steered, files.steered) && sameAgyExport(cached.retries, files.retries) {
 		return cached.meta, true
 	}
 	return n.readAgyTranscriptMeta(dir, conversation, now, rel, key, cached, files)
