@@ -108,7 +108,7 @@ func (s *Service) attestationForAnswer(ctx context.Context, t Todo, a *acceptAsk
 		return nil
 	}
 	i := slices.IndexFunc(a.Options, func(o DecisionOption) bool { return o.Label == label })
-	if i < 0 || !taskapp.IsAttestationOption(a.WhyOwner, a.Options[i]) {
+	if i < 0 || !taskapp.AnswerAttests(ctx.Value(ownerDecisionCardKey{}) == true, a.ByDefault, a.WhyOwner, a.Options[i]) {
 		return nil
 	}
 	p, err := s.currentRecheckDelivery(ctx, t)

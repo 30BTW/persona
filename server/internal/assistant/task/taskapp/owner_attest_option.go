@@ -66,6 +66,13 @@ func IsAttestationOption(whyOwner string, option assistantwire.TodoDecisionOptio
 	return ok
 }
 
+// AnswerAttests reports whether an answer records a delivery attestation (#33743): only the owner's own press on the
+// card (ownerPress), as for GrantsExecute, never a default or an answer a conversation records for them with
+// task_decided, and only on an attestation option.
+func AnswerAttests(ownerPress, byDefault bool, whyOwner string, option assistantwire.TodoDecisionOption) bool {
+	return ownerPress && !byDefault && IsAttestationOption(whyOwner, option)
+}
+
 var attestationPositiveLabels = map[string]struct{}{
 	"approve": {}, "approved": {}, "accept": {}, "accepted": {}, "confirm": {},
 	"confirmed": {}, "approve and close": {}, "approve & close": {},

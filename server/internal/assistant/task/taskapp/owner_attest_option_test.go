@@ -79,6 +79,15 @@ func TestIsAttestationOption(t *testing.T) {
 	}
 }
 
+func TestOnlyTheOwnersPressAttests(t *testing.T) {
+	approve := assistantwire.TodoDecisionOption{Label: "Approve and close"}
+	for _, c := range []struct{ press, byDefault, want bool }{{true, false, true}, {false, false, false}, {true, true, false}, {false, true, false}} {
+		if got := AnswerAttests(c.press, c.byDefault, WhyOwnerAcceptance, approve); got != c.want {
+			t.Errorf("owner press %v, default %v: attests %v, want %v", c.press, c.byDefault, got, c.want)
+		}
+	}
+}
+
 func TestDeliveryChangeReason(t *testing.T) {
 	mode := assistantwire.CompletionModeVerified
 	base := func() (assistantwire.CompletionMode, string, bool, []string, []string, map[string]string, *int64, bool, string, []string) {
