@@ -154,7 +154,6 @@ func (n *Node) larkCardContexts(ctx context.Context, cfg proto.AssistantLark, ca
 	return out
 }
 
-
 func larkShellOutput(ctx context.Context, script string) []byte {
 	cmd := loginShell(ctx, script)
 	cmd.WaitDelay = time.Second

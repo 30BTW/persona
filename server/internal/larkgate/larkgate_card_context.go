@@ -500,7 +500,6 @@ func DecodeLarkCardCLIData(raw []byte, out any) error {
 // larkCardContexts enriches each message write independently, with a short total budget per call. Any other gated
 // call, or a failed read, never delays or blocks the card; nothing here grants or denies a call.
 
-
 // LarkMessageTarget recognizes only the message-send and message-reply routes whose body is user-visible text.
 func LarkMessageTarget(c LarkCall) (kind, chatID, messageID string) {
 	if c.Method != "POST" {

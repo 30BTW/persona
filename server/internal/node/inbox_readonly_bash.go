@@ -342,7 +342,7 @@ func inboxReadOnlyGateCall(gateIdx int, words []string, v larkVerdict) bool {
 	if len(words) < 3 || !larkgateport.StaticReadRequest(words[1:]) {
 		return false
 	}
-return slices.ContainsFunc(v.Calls, func(c larkCall) bool {
+	return slices.ContainsFunc(v.Calls, func(c larkCall) bool {
 		return !c.CLI && c.Gate == gateIdx
 	})
 }

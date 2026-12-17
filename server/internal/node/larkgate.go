@@ -46,9 +46,7 @@ import (
 
 // larkCall is one gated command's or lark-cli's invocation read off a Bash command.
 
-
 // larkVerdict: what the gate makes of a whole Bash command.
-
 
 // larkGate decides an assistant Bash call (see the top of the file); nil leaves it to the usual permission flow.
 func (n *Node) larkGate(ctx context.Context, in hookInput, ix proto.Interaction) (any, error) {

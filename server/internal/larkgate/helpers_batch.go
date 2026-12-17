@@ -190,4 +190,3 @@ func CredentialName(name string) bool {
 	}
 	return false
 }
-
