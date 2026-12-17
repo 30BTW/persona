@@ -1,5 +1,11 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Reconnect a fresh node when testing the first message (#34460)
+
+A runtime can remember the first input ID in memory. A test that reads the same process twice will miss a lost Hub record.
+Start with a new client message ID, then reconnect with an empty runtime cache. Read the same user line with its ID omitted.
+Check the expected and matched records in both arrival orders and verify that the ordinary send ledger still accepts a fresh claim.
+
 ## Check approval again at the proxy (#33387)
 
 A confirmation can outlive a connection, and reading a request body can outlive a policy update.

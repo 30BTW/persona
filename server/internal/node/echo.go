@@ -24,6 +24,7 @@ import (
 // the client_msg_id, in pushes and pages alike. The hub keeps what the node expects and found (sent_messages.echo,
 // told with session.echo) and hands it back to a node that started again (session.echoes): the link outlives the node
 // process, and a message the node was still waiting for is found after the restart too.
+// A session.start input uses the same matching protocol without claiming a send (session_start_echoes).
 //
 // A session's items can come from somewhere else than when the message was sent (#8358). A runtime's session reads its
 // runtime's own items until its row names a Claude transcript here (a new session before its first turn, a takeover
@@ -42,10 +43,11 @@ type echoRecord struct {
 	Literal     string               `json:"literal,omitempty"` // its raw start when clipping a text-only send left Text empty
 	Images      int                  `json:"images,omitempty"`
 	SentAt      time.Time            `json:"sent_at"`
-	AfterSeq    int                  `json:"after_seq"`          // the session's last item before it was typed (counted in In)
-	Line        string               `json:"line,omitempty"`     // the line found: its items' id before "#" (one of In's)
-	History     string               `json:"history,omitempty"`  // the transcript version AfterSeq counts in
-	Accepted    bool                 `json:"accepted,omitempty"` // acknowledged by the send path, including queued input
+	AfterSeq    int                  `json:"after_seq"`               // the session's last item before it was typed (counted in In)
+	Line        string               `json:"line,omitempty"`          // the line found: its items' id before "#" (one of In's)
+	History     string               `json:"history,omitempty"`       // the transcript version AfterSeq counts in
+	Accepted    bool                 `json:"accepted,omitempty"`      // acknowledged by the send path, including queued input
+	StartInput  bool                 `json:"session_start,omitempty"` // initial input, independent of send claims
 	// In is where AfterSeq and Line count: echoInTranscript or echoInRuntime. A record sent after nothing (a start's
 	// first message) or handed back by a hub from before #8358 has none: it is looked for and tagged wherever the
 	// items come from, as before, and counts where it is found from then on.
@@ -121,7 +123,7 @@ func (r *echoRecord) clip() {
 }
 
 func (r echoRecord) recordStart(n *Node, id, text string) {
-	r.SessionID, r.Text = id, text
+	r.SessionID, r.Text, r.StartInput = id, text, true
 	if n.echoes.expect(r) {
 		n.notifyEcho(r)
 	}
@@ -177,7 +179,7 @@ func (l *echoLog) retry(previous, next echoRecord) proto.SessionEchoState {
 		if r.Line != "" {
 			return proto.EchoSeen
 		}
-		if r.Accepted || !r.Withdrawn.IsZero() || !r.SentAt.Equal(previous.SentAt) || time.Since(r.SentAt) > echoWithin || next.History != r.History {
+		if r.StartInput || r.Accepted || !r.Withdrawn.IsZero() || !r.SentAt.Equal(previous.SentAt) || time.Since(r.SentAt) > echoWithin || next.History != r.History {
 			break
 		}
 		copy(list[i:], list[i+1:])
@@ -411,60 +413,15 @@ func (l *echoLog) match(id, in string, items []proto.Item) []echoRecord {
 // line it ties lose T3 Code's sender note (transcript/t3code.go), once, as the line is tied: the note says only that
 // a tool sent the message, and the send's record says which (#31309). The transcript keeps it.
 func (l *echoLog) tag(id, in string, items []proto.Item) []proto.Item {
+	var tags echomatch.Bindings
 	l.mu.Lock()
-	type metadata struct {
-		id     string
-		source *proto.MessageSource
-	}
-	var byLine, byItem map[string]metadata
 	for _, r := range l.recs[id] {
-		if !r.foundIn(in) {
-			continue
-		}
-		if byLine == nil {
-			byLine, byItem = map[string]metadata{}, map[string]metadata{}
-		}
-		if len(r.Parts) == 0 {
-			byLine[r.Line] = metadata{r.ClientMsgID, r.Source}
-			continue
-		}
-		for _, part := range r.Parts {
-			byItem[part] = metadata{r.ClientMsgID, r.Source}
+		if r.foundIn(in) {
+			tags.Bind(r.Line, r.Parts, r.ClientMsgID, r.Source, r.StartInput)
 		}
 	}
 	l.mu.Unlock()
-	if byLine == nil {
-		return items
-	}
-	var out []proto.Item
-	for i, it := range items {
-		r, ok := byItem[it.ID]
-		if !ok {
-			r, ok = byLine[echoLineKey(it.ID)]
-		}
-		if !ok {
-			continue
-		}
-		source := it.Source
-		if it.Role == "user" && r.source != nil && (source == nil || *source != *r.source) {
-			source = r.source
-		}
-		text := it.Text
-		if it.ClientMsgID != r.id && it.Role == "user" && it.Kind == proto.KindText {
-			text, _ = transcript.CutT3CodeNote(text)
-		}
-		if it.ClientMsgID == r.id && it.Source == source && it.Text == text {
-			continue
-		}
-		if out == nil {
-			out = slices.Clone(items)
-		}
-		out[i].ClientMsgID, out[i].Source, out[i].Text = r.id, source, text
-	}
-	if out == nil {
-		return items
-	}
-	return out
+	return tags.Apply(items)
 }
 
 // tagReadOnly applies already-bound echo metadata (identical to tag) and, for user items that
@@ -712,7 +669,7 @@ func (n *Node) readEcho(ctx context.Context, id, clientMsgID string) echoCheck {
 	if current.Line != "" {
 		return echoCheck{state: proto.EchoSeen}
 	}
-	if !current.Withdrawn.IsZero() {
+	if current.StartInput || !current.Withdrawn.IsZero() {
 		return unknown
 	}
 	// Runtime and terminal-only sends can take paths that do not write to this transcript. Commands can succeed
