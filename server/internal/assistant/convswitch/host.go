@@ -40,18 +40,21 @@ type SwitchModels interface {
 	LimitFallbackStillAllowed(context.Context, models.ConversationExecution, models.ConversationExecution, proto.Session) (allowed, known bool)
 }
 
+// RotationPolicy checks a queued rotation and records only committed results.
+type RotationPolicy interface {
+	Valid(context.Context, ConversationSwitchState, ConversationSwitchItem, ConversationSwitchAutoFresh) bool
+	Committed(ConversationSwitchBatch)
+}
+
 // Host is what the switch book takes from the rest of the assistant: the platform's base and routes, and what it asks
 // of the other parts, each the root Service's member it names (docs/server/architecture.md "The assistant root
 // package"). The root's convswitch_wire.go implements it.
 type Host interface {
 	platform.Base
 	platform.Routes
+	AutoFresh() RotationPolicy
 
-	// AccessibleConversation is Service.accessibleConversation: conversation id as the tool's caller self may see
-	// it (1 uses).
-	AccessibleConversation(ctx context.Context, self string, id string) (proto.Session, error)
-	// AccessibleConversationOnMachine is Service.accessibleConversationOnMachine: the same, on a machine the caller
-	// named (1 uses).
+	// AccessibleConversationOnMachine checks caller access, searching configured machines when none is named.
 	AccessibleConversationOnMachine(ctx context.Context, machine string, self string, id string) (proto.Session, error)
 	// ConversationSwitch is unavailable when the store does not support logical conversations.
 	ConversationSwitch() ConversationSwitch

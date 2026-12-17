@@ -19,10 +19,6 @@ type fakeHost struct {
 
 var errNoFake = errors.New("convswitch test: not faked")
 
-func (fakeHost) AccessibleConversation(context.Context, string, string) (proto.Session, error) {
-	return proto.Session{}, errNoFake
-}
-
 func (fakeHost) AccessibleConversationOnMachine(context.Context, string, string, string) (proto.Session, error) {
 	return proto.Session{}, errNoFake
 }
@@ -41,7 +37,12 @@ func (fakeHost) LimitFallbackStatus(context.Context, ConversationSwitchItem, pro
 	return false, false
 }
 
-func (fakeHost) HistoryWake() {}
+func (h fakeHost) AutoFresh() RotationPolicy { return h }
+func (fakeHost) Valid(context.Context, ConversationSwitchState, ConversationSwitchItem, ConversationSwitchAutoFresh) bool {
+	return true
+}
+func (fakeHost) Committed(ConversationSwitchBatch) {}
+func (fakeHost) HistoryWake()                      {}
 
 func (fakeHost) KnownSpace(context.Context, string) (string, error) { return "", nil }
 

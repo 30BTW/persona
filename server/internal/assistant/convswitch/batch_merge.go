@@ -188,7 +188,13 @@ func (c *Component) Advance(ctx context.Context, state *ConversationSwitchState)
 	if len(changes.items) == 0 && len(changes.policies) == 0 {
 		return nil
 	}
-	return c.update(ctx, state, changes.merge)
+	if err := c.update(ctx, state, changes.merge); err != nil {
+		return err
+	}
+	for _, b := range changes.rotations {
+		c.host.AutoFresh().Committed(b)
+	}
+	return nil
 }
 
 func samePolicy(a, b ConversationSwitchBatch) bool {
@@ -211,8 +217,9 @@ func (p policyChange) matches(b ConversationSwitchBatch) bool {
 }
 
 type progress struct {
-	items    map[itemStep]ConversationSwitchItem
-	policies map[string]policyChange
+	rotations []ConversationSwitchBatch
+	items     map[itemStep]ConversationSwitchItem
+	policies  map[string]policyChange
 }
 
 // Advance preserves item order within a batch. Only the private working
@@ -223,7 +230,7 @@ func progressEdit(before, after ConversationSwitchState) progress {
 		b := &after.Batches[i]
 		next[b.ID] = b
 	}
-	p := progress{make(map[itemStep]ConversationSwitchItem), make(map[string]policyChange)}
+	p := progress{items: make(map[itemStep]ConversationSwitchItem), policies: make(map[string]policyChange)}
 	for i := range before.Batches {
 		b := &before.Batches[i]
 		n := next[b.ID]
@@ -251,7 +258,8 @@ func progressEdit(before, after ConversationSwitchState) progress {
 	return p
 }
 
-func (p progress) merge(current *ConversationSwitchState) (bool, error) {
+func (p *progress) merge(current *ConversationSwitchState) (bool, error) {
+	p.rotations = nil
 	// Check linked changes before applying any results from this pass.
 	var returns []ConversationSwitchBatch
 	prune := make(map[string]bool)
@@ -272,6 +280,9 @@ func (p progress) merge(current *ConversationSwitchState) (bool, error) {
 			returns = append(returns, *change.restore)
 		}
 		settle[b.ID] = change.after
+		if af := change.after.AutoFresh; af != nil && af.Settled && !b.AutoFresh.Settled {
+			p.rotations = append(p.rotations, *change.after)
+		}
 	}
 	// A concurrently submitted return still needs its original batch.
 	for _, b := range current.Batches {

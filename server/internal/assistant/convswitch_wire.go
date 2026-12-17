@@ -31,12 +31,6 @@ type convswitchHost struct {
 	s *Service
 }
 
-var _ convswitch.Host = convswitchHost{}
-
-func (h convswitchHost) AccessibleConversation(ctx context.Context, self string, id string) (proto.Session, error) {
-	return h.s.accessibleConversation(ctx, self, id)
-}
-
 func (h convswitchHost) AccessibleConversationOnMachine(ctx context.Context, machine string, self string, id string) (proto.Session, error) {
 	return h.s.accessibleConversationOnMachine(ctx, machine, self, id)
 }
@@ -60,6 +54,8 @@ func (h convswitchHost) ConversationSwitchBlocked(machine string, id string, row
 func (h convswitchHost) DirectionMachine(ctx context.Context, id string) string {
 	return h.s.directionMachineNow(ctx, id)
 }
+
+func (h convswitchHost) AutoFresh() convswitch.RotationPolicy { return h.s.autoFresh() }
 
 func (h convswitchHost) LimitFallbackStatus(ctx context.Context, item convswitch.ConversationSwitchItem, row proto.Session, fb convswitch.ConversationSwitchFallback) (valid, held bool) {
 	machine, id := item.Machine, item.ConversationID

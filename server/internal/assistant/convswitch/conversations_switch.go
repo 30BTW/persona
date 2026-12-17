@@ -695,7 +695,12 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, switches Conv
 		item.Outcome, item.Phase = Refused, "rejected"
 		return true
 	}
-	if item.FreshSegment && batch.AutoFresh == nil {
+	if af := batch.AutoFresh; af != nil {
+		if !s.host.AutoFresh().Valid(ctx, *state, *item, *af) {
+			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the conversation is no longer eligible for automatic rotation"
+			return true
+		}
+	} else if item.FreshSegment {
 		if row.Archived || source.pending.id != "" {
 			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the conversation is no longer available for a fresh segment"
 			return true
@@ -1065,20 +1070,15 @@ func (c *Component) Tool(ctx context.Context, machine, self string, raw json.Raw
 	defaultMachine := cmp.Or(explicitMachine, c.host.MachineID(ctx))
 	a.Machine = defaultMachine
 	resolve := func(ctx context.Context, targetMachine, id string) (proto.Session, error) {
-		if explicitMachine == "" && (targetMachine == "" || targetMachine == defaultMachine) {
-			row, err := c.host.AccessibleConversation(ctx, self, id)
-			if err != nil {
-				return proto.Session{}, err
-			}
-			row.MachineID = cmp.Or(row.MachineID, defaultMachine)
-			return row, nil
-		}
 		target := cmp.Or(targetMachine, defaultMachine)
+		if explicitMachine == "" && target == defaultMachine {
+			target = ""
+		}
 		row, err := c.host.AccessibleConversationOnMachine(ctx, target, self, id)
 		if err != nil {
 			return proto.Session{}, err
 		}
-		row.MachineID = cmp.Or(row.MachineID, target)
+		row.MachineID = cmp.Or(row.MachineID, target, defaultMachine)
 		return row, nil
 	}
 	if a.Preview {

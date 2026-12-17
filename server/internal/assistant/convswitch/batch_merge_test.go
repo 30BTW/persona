@@ -67,7 +67,8 @@ func TestBatchLateProgressAndSummary(t *testing.T) {
 	next := current.workingCopy()
 	item := &next.batch("a").Items[1]
 	item.Outcome, item.Phase = Switched, "accepted"
-	if err := c.update(ctx, &current, progressEdit(current, next).merge); err != nil {
+	advance := progressEdit(current, next)
+	if err := c.update(ctx, &current, advance.merge); err != nil {
 		t.Fatal(err)
 	}
 	puts = base.MemStore().Puts()

@@ -602,11 +602,12 @@ func (d *DB) activateConversationSegment(ctx context.Context, machine, session, 
 		}
 		var source, target, phase string
 		var opEpoch int64
-		var clear bool
+		var clear, rotation bool
 		var pickRevision *int64
 		if err := tx.QueryRow(ctx, `SELECT source_segment,target_segment,phase,expected_epoch,expected_pick_revision,
-		 coalesce(jsonb_typeof(convert_from(request,'UTF8')::jsonb->'direction_clear')='object',false)
-		 FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&source, &target, &phase, &opEpoch, &pickRevision, &clear); err != nil {
+		 coalesce(jsonb_typeof(convert_from(request,'UTF8')::jsonb->'direction_clear')='object',false),
+		 coalesce(convert_from(request,'UTF8')::jsonb->'auto_fresh_segment'='true'::jsonb,false)
+		 FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&source, &target, &phase, &opEpoch, &pickRevision, &clear, &rotation); err != nil {
 			return err
 		}
 		if phase != "prepared" || opEpoch != expected {
@@ -614,6 +615,17 @@ func (d *DB) activateConversationSegment(ctx context.Context, machine, session, 
 		}
 		if err := requireNoUnresolvedConversationInput(ctx, tx, machine, session); err != nil {
 			return err
+		}
+		// Enqueue takes the same root lock. Input that won before automatic rotation stays on its source.
+		if rotation {
+			pending, err := conversationInputPending(ctx, tx, machine, session)
+			if err != nil {
+				return err
+			}
+			if pending {
+				superseded = true
+				return resolveConversationSwitchTx(ctx, tx, machine, session, operation, "rejected", "input arrived before automatic rotation")
+			}
 		}
 		// SetConversationPick and SetConversationSegmentModes lock the segment
 		// before its pick version. A guarded return must do the same before
