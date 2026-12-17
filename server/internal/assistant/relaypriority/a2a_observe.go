@@ -45,7 +45,15 @@ func sameA2AInputPart(opening, cur proto.Item) bool {
 	if cur.ClientMsgID != "" {
 		return cur.ClientMsgID == opening.ClientMsgID
 	}
-	return cur.Kind == proto.KindImage && prompts.ItemSource(cur) == nil && prompts.RelayMessageID(cur.Text) == ""
+	if cur.Kind != proto.KindImage || prompts.RelayMessageID(cur.Text) != "" {
+		return false
+	}
+	curSrc := prompts.ItemSource(cur)
+	if curSrc == nil {
+		return true
+	}
+	openingSrc := prompts.ItemSource(opening)
+	return openingSrc != nil && *curSrc == *openingSrc
 }
 
 // a2aTurn binds only the exchange after the exact input. A completed older exchange can be recovered after restart

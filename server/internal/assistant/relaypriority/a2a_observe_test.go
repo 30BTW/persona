@@ -345,6 +345,19 @@ func TestA2AObserveToolResultImageAndMultipartInputs(t *testing.T) {
 		if reply, ok := TurnAnswer(taggedItems, "input-1"); !ok || reply != "Tagged multipart ok." {
 			t.Fatalf("tagged multipart TurnAnswer = (%q, %v), want (Tagged multipart ok., true)", reply, ok)
 		}
+		propagatedSrc := &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer"}
+		propagatedRelay := []proto.Item{
+			{ID: "u3#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: prompts.RelayMessageText("inspect screenshot", convSrc, "relay-2")},
+			{ID: "u3#1", Seq: 10, Role: "user", Kind: proto.KindImage, Source: propagatedSrc},
+			{ID: "a3", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Propagated source ok."},
+			{ID: "end3", Seq: 12, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{TurnID: "t3", UserItemID: "u3#0"}},
+		}
+		if reply, ok := TurnAnswer(propagatedRelay, "relay-2"); !ok || reply != "Propagated source ok." {
+			t.Fatalf("propagated source TurnAnswer = (%q, %v), want (Propagated source ok., true)", reply, ok)
+		}
+		if !a2aEpisodeCurrent(propagatedRelay, "relay-2") {
+			t.Fatal("same-record image with matching propagated Source must stay in episode")
+		}
 	})
 
 	t.Run("distinct_user_image_still_splits_boundary", func(t *testing.T) {
@@ -366,6 +379,25 @@ func TestA2AObserveToolResultImageAndMultipartInputs(t *testing.T) {
 		}
 		if a2aEpisodeCurrent(laterTurn, "input-1") {
 			t.Fatal("later human image without ToolUseID must end episode")
+		}
+		mismatchedSrc := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: prompts.RelayMessageText("first", &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer-a"}, "relay-a")},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage, Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer-b"}},
+			{ID: "a1", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Other peer reply."},
+		}
+		if a2aEpisodeCurrent(mismatchedSrc, "relay-a") {
+			t.Fatal("coalesced image with different Source must end episode")
+		}
+		if _, ok := TurnAnswer(mismatchedSrc, "relay-a"); ok {
+			t.Fatal("coalesced image with different Source must split turn")
+		}
+		openingNoSrc := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, ClientMsgID: "input-1", Text: "first"},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage, Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer-b"}},
+			{ID: "a1", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Other peer reply."},
+		}
+		if a2aEpisodeCurrent(openingNoSrc, "input-1") {
+			t.Fatal("coalesced image with Source when opening has none must end episode")
 		}
 	})
 }
