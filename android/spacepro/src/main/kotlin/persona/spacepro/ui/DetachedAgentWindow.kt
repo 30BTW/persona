@@ -27,11 +27,14 @@ import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TitleBar
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import persona.core.contracts.AgentState
 import persona.spacepro.R
 import persona.spacepro.state.DetachedWindowBinding
 import persona.spacepro.state.SpatialAppController
 import persona.spacepro.state.TerminalPanelRole
+import persona.spacepro.state.toDetachedAgentWindowSlice
 
 /**
  * Independent pop-out spatial WindowContainer (`persona_agent_window`) for a single live Agent:
@@ -45,12 +48,19 @@ fun DetachedAgentWindow(
     bundleSessionId: String?,
     modifier: Modifier = Modifier,
 ) {
-    val state by controller.state.collectAsState()
     // Resolved once per window: later pop-outs or selection changes must never retarget this window (#21529).
     val binding = remember(controller, bundleMachineId, bundleSessionId) {
         DetachedWindowBinding.resolve(bundleMachineId, bundleSessionId, controller.state.value.poppedAgentWindowKey)
     }
     val targetKey = binding.key
+    val initialSlice = remember(controller, targetKey) {
+        controller.state.value.toDetachedAgentWindowSlice(targetKey)
+    }
+    val sliceFlow = remember(controller, targetKey) {
+        controller.state.map { it.toDetachedAgentWindowSlice(targetKey) }.distinctUntilChanged()
+    }
+    val slice by sliceFlow.collectAsState(initial = initialSlice)
+    val state = remember(slice) { slice.toScopedUiState() }
     val palette = LocalSpatialPalette.current
     val context = LocalContext.current
     val photoActions = remember(controller, context) {
@@ -60,8 +70,8 @@ fun DetachedAgentWindow(
             onRetry = { key, id -> controller.retryPendingPhoto(context, key, id) },
         )
     }
-    val session = targetKey?.let { key -> state.sessions.firstOrNull { it.key == key } }
-    val computer = session?.let { s -> state.machines.firstOrNull { it.id == s.machineId } }
+    val session = slice.session
+    val computer = slice.computer
 
     DisposableEffect(targetKey) {
         if (targetKey != null) {

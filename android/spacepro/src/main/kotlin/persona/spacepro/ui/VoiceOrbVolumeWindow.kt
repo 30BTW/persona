@@ -52,13 +52,17 @@ import com.pico.spatial.ui.foundation.layout.DepthAlignment
 import com.pico.spatial.ui.foundation.layout.offset
 import com.pico.spatial.ui.foundation.layout.requiredDepth
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import persona.spacepro.R
 import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.state.SpatialAppController
+import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.VoiceCaptureStatus
 import persona.spacepro.state.VoiceEngineSource
 import persona.spacepro.state.VoiceMeterFrame
 import persona.spacepro.state.VoiceOrbState
+import persona.spacepro.state.toVoiceOrbWindowSlice
 import persona.spacepro.voice.VoiceOrbState as RecognitionState
 import persona.spacepro.voice.VoiceOrbVisuals
 import kotlin.math.roundToInt
@@ -75,7 +79,11 @@ fun VoiceOrbVolumeWindow(
     controller: SpatialAppController,
     modifier: Modifier = Modifier,
 ) {
-    val state by controller.state.collectAsState()
+    val initialSlice = remember(controller) { controller.state.value.toVoiceOrbWindowSlice() }
+    val sliceFlow = remember(controller) {
+        controller.state.map(SpatialUiState::toVoiceOrbWindowSlice).distinctUntilChanged()
+    }
+    val slice by sliceFlow.collectAsState(initial = initialSlice)
     val palette = LocalSpatialPalette.current
     val context = LocalContext.current
 
@@ -88,8 +96,8 @@ fun VoiceOrbVolumeWindow(
         }
     }
 
-    val voice = state.voiceState
-    val recognition = state.voiceOrb
+    val voice = slice.voiceState
+    val recognition = slice.voiceOrb
     val confirmHaptic = rememberSpatialConfirmHaptic()
     val playSound = rememberSpatialAudioFeedback()
 

@@ -44,21 +44,26 @@ import persona.core.contracts.ImageLimits
 import persona.core.contracts.ImageLimitsTable
 import persona.core.contracts.Interaction
 import persona.core.contracts.InteractionEvent
+import persona.core.contracts.InteractionReansweredEvent
 import persona.core.contracts.InteractionResolvedEvent
 import persona.core.contracts.Item
 import persona.core.contracts.ItemsEvent
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.Machine
 import persona.core.contracts.MachinesEvent
+import persona.core.contracts.MessageSendStateEvent
 import persona.core.contracts.MetricSample
 import persona.core.contracts.Resolution
+import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionReviewRequest
 import persona.core.contracts.SessionReviewStateResponse
+import persona.core.contracts.SessionRowEvent
 import persona.core.contracts.SessionsEvent
 import persona.core.contracts.TerminalEvent
 import persona.core.contracts.Todo
+import persona.core.contracts.TodoSendStateEvent
 import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.AgentStartRequest
 import persona.core.contracts.api.AgentStartResult
@@ -144,6 +149,7 @@ import persona.spacepro.tunnel.SpaceProTunnelStore
 import persona.spacepro.tunnel.SshTunnelForm
 import persona.spacepro.ui.NativeSpatialWorkbenchDestinations
 import persona.spacepro.ui.SpatialDictationHold
+import persona.spacepro.ui.SpatialImageCache
 import persona.spacepro.voice.HubDictationConfig
 import persona.spacepro.voice.ImeVoiceTriggerOutcome
 import persona.spacepro.voice.PicoImeVoiceBridge
@@ -205,6 +211,8 @@ class SpatialAppController(
     private var routeStateJob: Job? = null
     private var featureStateJob: Job? = null
     private var tunnelStatusJob: Job? = null
+    private var wsSnapshotRefreshJob: Job? = null
+    private var wsParityRefreshJob: Job? = null
     private val terminalGridsLock = Any()
     private val hubStorageLock = Any()
     private val pairing = PairingJobs(hubStorageLock)
@@ -2867,68 +2875,196 @@ class SpatialAppController(
         eventCollectorJob = activeScope.launch {
             connection.events.collect { event ->
                 if (!isCurrentHubGen(hubGen)) return@collect
-                when (event) {
-                    is MachinesEvent -> synchronized(hubStorageLock) {
-                        if (lifecycleGen != hubGen) return@collect
-                        _state.update { it.copy(machines = event.machines) }
-                    }
-                    is SessionsEvent -> synchronized(hubStorageLock) {
-                        if (lifecycleGen != hubGen) return@collect
-                        _state.update { current ->
-                            val others = current.sessions.filterNot { it.machineId == event.machineId }
-                            current.copy(sessions = others + event.sessions)
-                        }
-                    }
-                    is ItemsEvent -> synchronized(hubStorageLock) {
-                        if (lifecycleGen != hubGen) return@collect
-                        val key = SessionKey(event.machineId, event.sessionId)
-                        val authoritativeBacklog = event.backlog && !event.fallback
-                        if (authoritativeBacklog) {
-                            itemsAutoRetryJobs.remove(key)?.cancel()
-                            itemsAutoRetryAttempts.remove(key)
-                        }
-                        _state.update { current ->
-                            val merged = mergeSessionItems(current.itemsBySession[key].orEmpty(), event.items)
-                            val nextLoads = if (authoritativeBacklog) {
-                                current.itemsLoadBySession + (
-                                    key to SessionItemsLoadState(
-                                        anchored = true,
-                                        partial = false,
-                                        errorKind = null,
-                                        errorMessage = null,
-                                        retrying = false,
-                                        autoRetryPending = false,
-                                    )
-                                )
-                            } else {
-                                // Incremental WS push must NEVER clear an unanchored `/items` error or mark anchored.
-                                current.itemsLoadBySession
-                            }
-                            current.copy(
-                                itemsBySession = current.itemsBySession + (key to merged),
-                                itemsLoadBySession = nextLoads,
-                            )
-                        }
-                    }
-                    is InteractionEvent -> updatePendingInteraction(
-                        interactionId = event.interaction.id,
-                        replacement = event.interaction,
-                        expectedHubGen = hubGen,
-                        expectedHubScope = hubScope,
-                        chatTransport = chatTransport,
-                        childScope = activeScope,
-                    )
-                    is InteractionResolvedEvent -> updatePendingInteraction(
-                        interactionId = event.id,
-                        expectedHubGen = hubGen,
-                        expectedHubScope = hubScope,
-                        chatTransport = chatTransport,
-                        childScope = activeScope,
-                        reloadResolvedSession = false,
-                    )
-                    is TerminalEvent -> applyTerminalEvent(event, expectedHubGen = hubGen)
-                    else -> Unit
+                applyServerEvent(
+                    event = event,
+                    hubGen = hubGen,
+                    hubScope = hubScope,
+                    chatTransport = chatTransport,
+                    activeScope = activeScope,
+                    liveConnection = connection as? OkHttpHubConnection,
+                )
+            }
+        }
+    }
+
+    internal fun applyServerEventForTest(event: ServerEvent, expectedHubGen: Long? = null) {
+        val hubGen: Long
+        val hubScope: HubScope
+        val transport: ChatTransport?
+        val activeScope: CoroutineScope
+        val liveConn: OkHttpHubConnection?
+        synchronized(hubStorageLock) {
+            hubGen = expectedHubGen ?: lifecycleGen
+            hubScope = activeHubScope ?: HubScope("test-hub", "gen-$hubGen")
+            transport = activeChatTransport
+            activeScope = hubCoroutineScope ?: scope
+            liveConn = activeLiveConnection
+        }
+        applyServerEvent(
+            event = event,
+            hubGen = hubGen,
+            hubScope = hubScope,
+            chatTransport = transport,
+            activeScope = activeScope,
+            liveConnection = liveConn,
+        )
+    }
+
+    private fun applyServerEvent(
+        event: ServerEvent,
+        hubGen: Long,
+        hubScope: HubScope,
+        chatTransport: ChatTransport?,
+        activeScope: CoroutineScope,
+        liveConnection: OkHttpHubConnection?,
+    ) {
+        if (!isCurrentHubGen(hubGen)) return
+        when (event) {
+            is MachinesEvent -> synchronized(hubStorageLock) {
+                if (lifecycleGen != hubGen) return
+                _state.update { it.copy(machines = event.machines) }
+            }
+            is SessionsEvent -> synchronized(hubStorageLock) {
+                if (lifecycleGen != hubGen) return
+                _state.update { current ->
+                    val others = current.sessions.filterNot { it.machineId == event.machineId }
+                    current.copy(sessions = others + event.sessions)
                 }
+            }
+            is SessionRowEvent -> synchronized(hubStorageLock) {
+                if (lifecycleGen != hubGen) return
+                _state.update { current ->
+                    val nextSessions = SpatialServerEventProjection.upsertSessionRow(current.sessions, event.session)
+                    if (nextSessions === current.sessions) current else current.copy(sessions = nextSessions)
+                }
+            }
+            is ItemsEvent -> synchronized(hubStorageLock) {
+                if (lifecycleGen != hubGen) return
+                val key = SessionKey(event.machineId, event.sessionId)
+                val authoritativeBacklog = event.backlog && !event.fallback
+                if (authoritativeBacklog) {
+                    itemsAutoRetryJobs.remove(key)?.cancel()
+                    itemsAutoRetryAttempts.remove(key)
+                }
+                _state.update { current ->
+                    val merged = mergeSessionItems(current.itemsBySession[key].orEmpty(), event.items)
+                    val nextLoads = if (authoritativeBacklog) {
+                        current.itemsLoadBySession + (
+                            key to SessionItemsLoadState(
+                                anchored = true,
+                                partial = false,
+                                errorKind = null,
+                                errorMessage = null,
+                                retrying = false,
+                                autoRetryPending = false,
+                            )
+                        )
+                    } else {
+                        // Incremental WS push must NEVER clear an unanchored `/items` error or mark anchored.
+                        current.itemsLoadBySession
+                    }
+                    current.copy(
+                        itemsBySession = current.itemsBySession + (key to merged),
+                        itemsLoadBySession = nextLoads,
+                    )
+                }
+            }
+            is MessageSendStateEvent -> synchronized(hubStorageLock) {
+                if (lifecycleGen != hubGen) return
+                _state.update { current ->
+                    val nextOptimistic = SpatialServerEventProjection.applyMessageSendState(current.optimisticMessages, event)
+                    if (nextOptimistic === current.optimisticMessages) current
+                    else current.copy(optimisticMessages = nextOptimistic)
+                }
+            }
+            is TodoSendStateEvent -> {
+                var shouldRefresh = false
+                synchronized(hubStorageLock) {
+                    if (lifecycleGen != hubGen) return
+                    val (nextMutating, refresh) = SpatialServerEventProjection.applyTodoSendState(_state.value.mutatingTodoIds, event)
+                    shouldRefresh = refresh
+                    if (nextMutating != _state.value.mutatingTodoIds) {
+                        _state.update { it.copy(mutatingTodoIds = nextMutating) }
+                    }
+                }
+                if (shouldRefresh && liveConnection != null) {
+                    scheduleCoalescedParityRefresh(hubGen, liveConnection, activeScope)
+                }
+            }
+            is InteractionEvent -> updatePendingInteraction(
+                interactionId = event.interaction.id,
+                replacement = event.interaction,
+                expectedHubGen = hubGen,
+                expectedHubScope = hubScope,
+                chatTransport = chatTransport,
+                childScope = activeScope,
+            )
+            is InteractionResolvedEvent -> updatePendingInteraction(
+                interactionId = event.id,
+                expectedHubGen = hubGen,
+                expectedHubScope = hubScope,
+                chatTransport = chatTransport,
+                childScope = activeScope,
+                reloadResolvedSession = false,
+            )
+            is InteractionReansweredEvent -> synchronized(hubStorageLock) {
+                if (lifecycleGen != hubGen) return
+                _state.update { current -> SpatialServerEventProjection.applyInteractionReanswered(current, event) }
+            }
+            is TerminalEvent -> applyTerminalEvent(event, expectedHubGen = hubGen)
+            else -> {
+                if (liveConnection == null) return
+                when (SpatialServerEventProjection.classifyRefreshSignal(event)) {
+                    ServerEventRefreshSignal.LiveSnapshot ->
+                        scheduleCoalescedLiveSnapshotRefresh(hubGen, liveConnection, activeScope)
+                    ServerEventRefreshSignal.HubParity ->
+                        scheduleCoalescedParityRefresh(hubGen, liveConnection, activeScope)
+                    ServerEventRefreshSignal.None -> Unit
+                }
+            }
+        }
+    }
+
+    private fun scheduleCoalescedLiveSnapshotRefresh(
+        hubGen: Long,
+        connection: OkHttpHubConnection,
+        childScope: CoroutineScope,
+    ) {
+        synchronized(hubStorageLock) {
+            if (lifecycleGen != hubGen || activeLiveConnection !== connection) return
+            val chat = activeChatTransport ?: return
+            val msg = activeMessageTransport as? HttpMessageTransport ?: return
+            val inbox = activeInboxTransport as? HttpInboxAssistantTransport ?: return
+            val terminal = activeTerminalTransport ?: return
+            val scopeObj = activeHubScope ?: return
+            wsSnapshotRefreshJob?.cancel()
+            wsSnapshotRefreshJob = childScope.launch {
+                delay(WS_REFRESH_COALESCE_MS)
+                refreshLiveSnapshot(
+                    hubGen = hubGen,
+                    connection = connection,
+                    chatTransport = chat,
+                    messageTransport = msg,
+                    inboxTransport = inbox,
+                    terminalTransport = terminal,
+                    hubScope = scopeObj,
+                    childScope = childScope,
+                )
+            }
+        }
+    }
+
+    private fun scheduleCoalescedParityRefresh(
+        hubGen: Long,
+        connection: OkHttpHubConnection,
+        childScope: CoroutineScope,
+    ) {
+        synchronized(hubStorageLock) {
+            if (lifecycleGen != hubGen || activeLiveConnection !== connection) return
+            wsParityRefreshJob?.cancel()
+            wsParityRefreshJob = childScope.launch {
+                delay(WS_REFRESH_COALESCE_MS)
+                refreshHubParityFor(hubGen, connection, childScope)
             }
         }
     }
@@ -2939,6 +3075,10 @@ class SpatialAppController(
         if (cancelPairing) pairing.cancel()
         localProbeJob?.cancel()
         localProbeJob = null
+        wsSnapshotRefreshJob?.cancel()
+        wsSnapshotRefreshJob = null
+        wsParityRefreshJob?.cancel()
+        wsParityRefreshJob = null
         parityCoordinator.clearLocked()
         eventCollectorJob?.cancel()
         noticeCollectorJob?.cancel()
@@ -2958,6 +3098,8 @@ class SpatialAppController(
         hubCoroutineScope = null
         val previousDemo = activeDemoHub
         activeDemoHub = null
+        // Clear decoded chat images so prior hub media never persists in RAM across disconnect/switch/demo exit.
+        SpatialImageCache.clear()
         // The rebuilt workspace starts with an empty composer: drop the photos this one was holding or sending.
         (_state.value.pendingPhotos.values.flatten() + _state.value.sendingPhotos.values.flatten())
             .forEach(photoCoordinator::deleteLocalPhoto)
@@ -3101,6 +3243,7 @@ class SpatialAppController(
     }
 
     companion object {
+        private const val WS_REFRESH_COALESCE_MS = 250L
         const val DEFAULT_LOCAL_HUB_URL = SpatialHubEndpoints.DEFAULT_LOCAL_HUB_URL
         /** Pairing's stage while it goes through the SSH tunnel. */
         internal const val SSH_TUNNEL_STAGE = SpatialErrorFormatting.SSH_TUNNEL_STAGE

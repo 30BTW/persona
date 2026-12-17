@@ -44,6 +44,8 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
 import com.pico.spatial.ui.design.TitleBar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import persona.spacepro.R
 import persona.spacepro.remote.HubScreenPage
@@ -54,6 +56,7 @@ import persona.spacepro.remote.ScreenPageScripts
 import persona.spacepro.remote.ScreenPhase
 import persona.spacepro.state.RemoteScreenTarget
 import persona.spacepro.state.SpatialAppController
+import persona.spacepro.state.toRemoteScreenWindowSlice
 
 /** Pure clamped zoom policy for comfortable 1.75 m spatial Remote Screen inspection. */
 object RemoteScreenZoom {
@@ -77,14 +80,16 @@ fun RemoteScreenWindow(
     boundMachineId: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    val state by controller.state.collectAsState()
+    val initialSlice = remember(controller, boundMachineId) {
+        controller.state.value.toRemoteScreenWindowSlice(boundMachineId)
+    }
+    val sliceFlow = remember(controller, boundMachineId) {
+        controller.state.map { it.toRemoteScreenWindowSlice(boundMachineId) }.distinctUntilChanged()
+    }
+    val slice by sliceFlow.collectAsState(initial = initialSlice)
     val palette = LocalSpatialPalette.current
     // Keep boundMachineId strict so switching hubs never retargets machine A's window to machine B.
-    val target = if (boundMachineId != null) {
-        state.remoteScreenTargetFor(boundMachineId)
-    } else {
-        state.remoteScreenTarget
-    }
+    val target = slice.target
     var reloadNonce by remember { mutableIntStateOf(0) }
     var zoom by remember(boundMachineId) { mutableFloatStateOf(RemoteScreenZoom.MIN) }
     val page = remember { ScreenPageHandle() }
@@ -244,8 +249,8 @@ fun RemoteScreenWindow(
                 Text(
                     text = stringResource(
                         when {
-                            boundMachineId == null || state.remoteScreenCredentials == null -> R.string.spacepro_remote_screen_empty
-                            state.machines.isEmpty() -> R.string.spacepro_remote_screen_waiting_machine
+                            boundMachineId == null || !slice.hasCredentials -> R.string.spacepro_remote_screen_empty
+                            slice.machinesEmpty -> R.string.spacepro_remote_screen_waiting_machine
                             else -> R.string.spacepro_remote_screen_unknown_machine
                         },
                     ),

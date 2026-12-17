@@ -73,6 +73,13 @@ internal object SpatialImageCache {
     fun peek(sessionKey: SessionKey, itemId: String): ImageBitmap? =
         cache.get(cacheKey(sessionKey, itemId))
 
+    /** Clears all decoded images on disconnect, hub replacement, or demo exit so prior hub media never lingers in RAM. */
+    fun clear() {
+        cache.clear()
+    }
+
+    internal fun sizeForTest(): Int = cache.size()
+
     fun decodeAndCache(sessionKey: SessionKey, itemId: String, bytes: ByteArray): ImageBitmap? {
         if (bytes.isEmpty()) return null
         val bitmap = decodeSampledBitmap(bytes, MAX_DIMENSION_PX) ?: return null
