@@ -1,4 +1,4 @@
-package node
+package portscan
 
 import (
 	"encoding/binary"
@@ -44,9 +44,9 @@ func TestParseWinTCP4(t *testing.T) {
 		winTCP4Row(winTCPListen, "0.0.0.0", 8000, 4300),
 		winTCP4Row(5, "127.0.0.1", 50000, 4242), // ESTABLISHED
 	)
-	want := []listener{{pid: 4242, port: 5173, addr: "127.0.0.1"}, {pid: 4300, port: 8000, addr: "0.0.0.0"}}
-	if got := parseWinTCP4(b); !slices.Equal(got, want) {
-		t.Fatalf("parseWinTCP4:\n got %+v\nwant %+v", got, want)
+	want := []Listener{{pid: 4242, port: 5173, addr: "127.0.0.1"}, {pid: 4300, port: 8000, addr: "0.0.0.0"}}
+	if got := ParseWinTCP4(b); !slices.Equal(got, want) {
+		t.Fatalf("ParseWinTCP4:\n got %+v\nwant %+v", got, want)
 	}
 }
 
@@ -57,39 +57,38 @@ func TestParseWinTCP6(t *testing.T) {
 		winTCP6Row(winTCPListen, "::", 0, 3000, 4401),
 		winTCP6Row(winTCPListen, "fe80::1", 7, 9229, 4500),
 	)
-	want := []listener{{pid: 4401, port: 3000, addr: "::1"}, {pid: 4401, port: 3000, addr: "::"}, {pid: 4500, port: 9229, addr: "fe80::1"}}
-	if got := parseWinTCP6(b); !slices.Equal(got, want) {
-		t.Fatalf("parseWinTCP6:\n got %+v\nwant %+v", got, want)
+	want := []Listener{{pid: 4401, port: 3000, addr: "::1"}, {pid: 4401, port: 3000, addr: "::"}, {pid: 4500, port: 9229, addr: "fe80::1"}}
+	if got := ParseWinTCP6(b); !slices.Equal(got, want) {
+		t.Fatalf("ParseWinTCP6:\n got %+v\nwant %+v", got, want)
 	}
 }
 
 // A table cut short (or empty) gives the whole rows it has, never a read past the end.
 func TestParseWinTCPShort(t *testing.T) {
 	b := winTable(winTCP4Row(winTCPListen, "127.0.0.1", 5173, 1), winTCP4Row(winTCPListen, "127.0.0.1", 5174, 2))
-	if got := parseWinTCP4(b[:len(b)-1]); len(got) != 1 || got[0].port != 5173 {
+	if got := ParseWinTCP4(b[:len(b)-1]); len(got) != 1 || got[0].port != 5173 {
 		t.Fatalf("cut short: %+v", got)
 	}
-	if got := parseWinTCP4(nil); got != nil {
+	if got := ParseWinTCP4(nil); got != nil {
 		t.Fatalf("empty: %+v", got)
 	}
-	if got := parseWinTCP6([]byte{9, 0, 0, 0}); got != nil {
+	if got := ParseWinTCP6([]byte{9, 0, 0, 0}); got != nil {
 		t.Fatalf("a count with no rows: %+v", got)
 	}
 }
 
-// The process table from a snapshot: no terminals; a parent link only to a parent that started no later (an exited
-// parent's pid taken by a newer process does not adopt its children), and none when a start is unknown.
+// The process table from a snapshot: no terminals; a parent link only to a parent that started no later.
 func TestWinProcTable(t *testing.T) {
 	t0 := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
-	procs := winProcTable([]winEntry{
+	procs := WinProcTable([]winEntry{
 		{pid: 4, ppid: 0, name: "System"},
 		{pid: 900, ppid: 4, name: "bash.exe", start: t0},
 		{pid: 950, ppid: 900, name: "claude.exe", start: t0.Add(time.Second)},
 		{pid: 960, ppid: 950, name: "node.exe", start: t0.Add(2 * time.Second)},
 		{pid: 970, ppid: 980, name: "python.exe", start: t0.Add(3 * time.Second)}, // 980 is newer: not its parent
 		{pid: 980, ppid: 4, name: "notepad.exe", start: t0.Add(time.Hour)},
-		{pid: 990, ppid: 900, name: "svc.exe"},      // start unknown
-		{pid: 0, ppid: 0, name: "[System Process]"}, // its own parent
+		{pid: 990, ppid: 900, name: "svc.exe"}, // start unknown
+		{pid: 0, ppid: 0, name: "[System Process]"},
 	})
 	for pid, ppid := range map[int]int{950: 900, 960: 950, 970: 0, 990: 0, 0: 0, 4: 0} {
 		if got := procs[pid].ppid; got != ppid {
@@ -104,33 +103,32 @@ func TestWinProcTable(t *testing.T) {
 	if procs[960].cmd != "node.exe" {
 		t.Errorf("960 = %+v", procs[960])
 	}
-	got := owned([]int{950}, procs)
+	got := Owned([]int{950}, procs)
 	if !got[950] || !got[960] || got[970] || got[900] {
 		t.Fatalf("owned = %v", got)
 	}
 }
 
-// Git Bash breaks Windows' process tree (#9815): a dev server whose tree lost the agent is still the pane's when its
-// environment names the pane, and only then. The agent's own sockets stay out, a pane not scanned gets nothing, a
-// process with two sockets is read once, and without an environment reader only the tree counts.
+// Git Bash breaks Windows' process tree: a dev server whose tree lost the agent is still the pane's
+// when its environment names the pane, and only then.
 func TestPaneListenersFindWhatTheTreeLost(t *testing.T) {
 	roots := map[string][]int{"orca:t1:l1": {100, 101}, "w1:p1": {200}}
-	all := []listener{
-		{pid: 101, port: 3000, addr: "127.0.0.1"}, // under the agent: the tree has it
-		{pid: 300, port: 5173, addr: "127.0.0.1"}, // its parent chain broke; ORCA_PANE_KEY names t1:l1
+	all := []Listener{
+		{pid: 101, port: 3000, addr: "127.0.0.1"},
+		{pid: 300, port: 5173, addr: "127.0.0.1"},
 		{pid: 300, port: 5173, addr: "::1"},
-		{pid: 100, port: 41000, addr: "127.0.0.1"}, // the agent itself: its IDE bridge
-		{pid: 400, port: 8080, addr: "0.0.0.0"},    // another Orca pane, not an agent's here
-		{pid: 500, port: 9000, addr: "127.0.0.1"},  // no engine variables (a system service)
-		{pid: 600, port: 4000, addr: "127.0.0.1"},  // herdr inside an Orca terminal: the herdr pane, the first one scanned
+		{pid: 100, port: 41000, addr: "127.0.0.1"},
+		{pid: 400, port: 8080, addr: "0.0.0.0"},
+		{pid: 500, port: 9000, addr: "127.0.0.1"},
+		{pid: 600, port: 4000, addr: "127.0.0.1"},
 	}
 	env := map[int][]string{100: {"orca:t1:l1"}, 300: {"orca:t1:l1"}, 400: {"orca:t9:l9"}, 600: {"w1:p1", "orca:t1:l1"}}
 	asked := map[int]int{}
 	panesOf := func(pid int) []string { asked[pid]++; return env[pid] }
 
 	owners := map[int]string{101: "orca:t1:l1"}
-	got := paneListeners(all, owners, roots, panesOf)
-	want := []listener{all[0], all[1], all[2], all[6]}
+	got := PaneListeners(all, owners, roots, panesOf)
+	want := []Listener{all[0], all[1], all[2], all[6]}
 	if !slices.Equal(got, want) {
 		t.Errorf("listeners:\n got %+v\nwant %+v", got, want)
 	}
@@ -146,7 +144,7 @@ func TestPaneListenersFindWhatTheTreeLost(t *testing.T) {
 		t.Errorf("environment read %v; want none for an owned process and one per process", asked)
 	}
 
-	if got := paneListeners(all, map[int]string{101: "orca:t1:l1"}, roots, nil); !slices.Equal(got, all[:1]) {
+	if got := PaneListeners(all, map[int]string{101: "orca:t1:l1"}, roots, nil); !slices.Equal(got, all[:1]) {
 		t.Errorf("without a reader: %+v", got)
 	}
 }

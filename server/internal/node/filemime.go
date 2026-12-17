@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/filemime"
+	"github.com/nwverse/persona/server/internal/machineops/local/machinefile"
 )
 
 // sniffBytes is how much of a file's start decides its type (what http.DetectContentType looks at).
@@ -49,21 +49,7 @@ func mimeAt(name, path string) string {
 
 // streamedMime: a type whose bytes are never shown as text, so file.read with stream skips reading a page of it.
 func streamedMime(m string) bool {
-	switch {
-	case strings.HasPrefix(m, "image/svg"):
-		return false
-	case strings.HasPrefix(m, "image/"), strings.HasPrefix(m, "video/"), strings.HasPrefix(m, "audio/"):
-		return true
-	}
-	for _, p := range []string{"application/pdf", "application/zip", "application/x-tar", "application/gzip",
-		"application/x-bzip2", "application/x-xz", "application/zstd", "application/x-7z-compressed", "application/vnd.rar",
-		"application/x-rar-compressed", "application/msword", "application/vnd.ms-",
-		"application/vnd.openxmlformats", "application/vnd.oasis", "application/vnd.apple."} {
-		if strings.HasPrefix(m, p) {
-			return true
-		}
-	}
-	return false
+	return machinefile.StreamedMIME(m)
 }
 
 // fileRevision names one version of a file (size and modification time): a download's chunks, a thumbnail and

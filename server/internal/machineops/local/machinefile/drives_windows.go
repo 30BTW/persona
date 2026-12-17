@@ -1,6 +1,6 @@
 //go:build windows
 
-package node
+package machinefile
 
 import "golang.org/x/sys/windows"
 
@@ -12,5 +12,5 @@ func enumerateLogicalDriveRoots() []string {
 	if err != nil || n == 0 || int(n) > len(buf) {
 		return nil
 	}
-	return machineDriveRootsFromUTF16(buf[:n])
+	return DriveRootsFromUTF16(buf[:n])
 }

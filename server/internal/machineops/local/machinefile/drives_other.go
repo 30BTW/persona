@@ -1,5 +1,5 @@
 //go:build !windows
 
-package node
+package machinefile
 
 func enumerateLogicalDriveRoots() []string { return nil }
