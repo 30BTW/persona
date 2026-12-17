@@ -137,7 +137,6 @@ function bundledHeaderVisibility(id: PlacementID, formFactor: UIPlacementFormFac
   switch (id) {
     case CONVERSATION_DIRECTION_HANDOFF:
     case CONVERSATION_CHAT_WIDTH:
-    case CONVERSATION_NEW_SEGMENT:
     case CONVERSATION_AUTO_RENAME:
       return "hidden";
     case CONVERSATION_TASKS:
@@ -157,6 +156,7 @@ function bundledHeaderVisibility(id: PlacementID, formFactor: UIPlacementFormFac
     case CONVERSATION_ARCHIVE:
     case CONVERSATION_TERMINAL:
     case CONVERSATION_COMPACT:
+    case CONVERSATION_NEW_SEGMENT:
     case CONVERSATION_CLEAR:
     case CONVERSATION_NEW_MAIN:
     case CONVERSATION_PIN:

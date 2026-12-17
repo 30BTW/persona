@@ -128,7 +128,7 @@ const SERVER_GLOBAL_ENTRIES: readonly [PlacementID, UIPlacementVisibility][] = [
   ...PHASE3_GLOBAL_ENTRIES,
   [CONVERSATION_TERMINAL, "more"],
   [CONVERSATION_COMPACT, "more"],
-  [CONVERSATION_NEW_SEGMENT, "hidden"],
+  [CONVERSATION_NEW_SEGMENT, "more"],
   [CONVERSATION_CLEAR, "more"],
   [CONVERSATION_NEW_MAIN, "more"],
   [CONVERSATION_PIN, "more"],
@@ -842,21 +842,24 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     }
   });
 
-  it.each([500, 900])("keeps new segments hidden until placed after Compact at width %i", (width) => {
+  it.each([500, 900])("shows New segment after Compact by default and respects a hidden override at width %i", (width) => {
     const offered = [
       { id: CONVERSATION_COMPACT, menuKey: "compact", onSelect: vi.fn() },
       { id: CONVERSATION_NEW_SEGMENT, menuKey: "new-segment", onSelect: vi.fn() },
     ] as const;
-    expect(resolveConversationHeaderPlacements(width, offered).hiddenIds.has(CONVERSATION_NEW_SEGMENT)).toBe(true);
-    const snapshot = makeSnapshot([{
-      scope: uIPlacementScope(width === 500 ? "web:compact" : "web:regular"), region_id: REGION,
-      entries: [{ id: uIPlacementID(CONVERSATION_NEW_SEGMENT), visibility: "more" }],
-    }]);
-    const projected = projectConversationHeaderPlacements(snapshot.layout, snapshot.recommendation);
+    expect(resolveConversationHeaderPlacements(width, offered).overflowIds.has(CONVERSATION_NEW_SEGMENT)).toBe(true);
+    const defaults = makeSnapshot();
+    const projected = projectConversationHeaderPlacements(defaults.layout, defaults.recommendation);
     const { overflow } = resolveConversationHeaderPlacements(width, offered, projected);
     const menu = groupAssistantMenu(overflow.map((action) => ({ ...action, key: action.menuKey! })));
     const children = menu.find((item) => item.key === "context")?.children;
     expect(Array.isArray(children) && children.map((item) => item.key)).toEqual(["compact", "new-segment"]);
+    const snapshot = makeSnapshot([{
+      scope: uIPlacementScope(width === 500 ? "web:compact" : "web:regular"), region_id: REGION,
+      entries: [{ id: uIPlacementID(CONVERSATION_NEW_SEGMENT), visibility: "hidden" }],
+    }]);
+    const customized = projectConversationHeaderPlacements(snapshot.layout, snapshot.recommendation);
+    expect(resolveConversationHeaderPlacements(width, offered, customized).hiddenIds.has(CONVERSATION_NEW_SEGMENT)).toBe(true);
   });
 
   it("controls Assistant main chat context actions (compact, clear, new-main) in real time", async () => {
