@@ -67,7 +67,6 @@ var ECursorACPIdleTimeout = cursorACPIdleTimeout
 var ECursorACPAskTimeout = cursorACPAskTimeout
 var ECursorACPPermissionModes = cursorACPPermissionModes
 var EErrCursorACPProcUnavailable = errCursorACPProcUnavailable
-var ECursorACPExternalOpenMu = cursorACPExternalOpenMu
 var ECursorACPExternalOpenFn = cursorACPExternalOpenFn
 var ECursorACPExternalOpenCustom = cursorACPExternalOpenCustom
 var EErrCursorACPUnavailable = errCursorACPUnavailable

@@ -2911,7 +2911,7 @@ Once every conversation ran in a runner, the node's test fixtures had to change 
 ## Cursor CLI panes: hooks, approvals and what herdr sees
 
 Checked against cursor-agent 2026.12.04 and herdr 0.9.5 while linking Persona's Cursor panes to their conversations
-(`server/internal/node/cursor_pane.go`, `cursorask.go`, `cursorhooks.go`).
+(`server/internal/agentexec/cursor/cursor_pane.go`, `cursorask.go`, `cursorhooks.go`).
 
 - **A `beforeShellExecution` hook that answers `allow` does not skip Cursor's own allowlist.** Only `skipApproval`
   skips it; `allow` just adds no requirement, `ask` forces the box and `deny` refuses. A hook can be the only gate only

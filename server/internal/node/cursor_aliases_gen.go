@@ -95,7 +95,6 @@ var cursorACPBridgeRestart = cursor.ECursorACPBridgeRestart
 var cursorACPCommand = cursor.ECursorACPCommand
 var cursorACPExternalOpenCustom = cursor.ECursorACPExternalOpenCustom
 var cursorACPExternalOpenFn = cursor.ECursorACPExternalOpenFn
-var cursorACPExternalOpenMu = cursor.ECursorACPExternalOpenMu
 var cursorACPIdleTimeout = cursor.ECursorACPIdleTimeout
 var cursorACPPermissionModes = cursor.ECursorACPPermissionModes
 var cursorACPScanEvery = cursor.ECursorACPScanEvery

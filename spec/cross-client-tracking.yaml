@@ -2211,7 +2211,7 @@ items:
       issues: [27102, 30859]
       paths:
         - server/internal/proto/interaction.go
-        - server/internal/node/t3codebridge_questions.go
+        - server/internal/agentexec/t3code/t3codebridge_questions.go
         - web/src/views/chat/Interactions.tsx
         - docs/protocol/protocol.md
         - harmony/entry/src/main/ets/models/InteractionDecision.ets
@@ -2368,9 +2368,9 @@ items:
     evidence:
       issues: [199, 20082]
       paths:
-        - server/internal/node/cursoracp_bridge.go
-        - server/internal/node/cursoracp_protocol.go
-        - server/internal/node/cursoracp_route.go
+        - server/internal/agentexec/cursor/cursoracp_bridge.go
+        - server/internal/agentexec/cursor/cursoracp_protocol.go
+        - server/internal/agentexec/cursor/cursoracp_route.go
         - android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt
         - apple/Shared/Models.swift
         - harmony/entry/src/main/ets/core/LauncherFleetHealth.ts

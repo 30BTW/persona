@@ -103,7 +103,7 @@ func TestADesktopSessionWithStaleCopiesIsListedOnce(t *testing.T) {
 		t.Errorf("about = %+v", x.About[now])
 	}
 	for _, id := range []string{last, oldest} {
-		if got := x.Earlier[id]; len(got) != 1 || got[0] != (claudeDesktopNow{now, false}) {
+		if got := x.Earlier[id]; len(got) != 1 || got[0] != (claudeDesktopNow{Transcript: now}) {
 			t.Errorf("earlier[%s] = %v", id, got)
 		}
 	}
@@ -262,7 +262,7 @@ func TestFoldDesktopEarlierKeepsWhatItDoesNotOwn(t *testing.T) {
 		missing       = "0d0d0d0d-0000-4000-8000-000000000005"
 	)
 	folds := desktopFolds{
-		earlier: map[string][]claudeDesktopNow{old: {{now, false}}, gap: {{missing, false}}, archivedOld: {{missing, true}}},
+		earlier: map[string][]claudeDesktopNow{old: {{Transcript: now}}, gap: {{Transcript: missing}}, archivedOld: {{Transcript: missing, Archived: true}}},
 		before:  map[string][]string{now: {old}},
 	}
 	rest := func(id string) proto.Session {
