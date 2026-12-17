@@ -1,4 +1,4 @@
-package agyquota
+package quota
 
 import (
 	"encoding/json"

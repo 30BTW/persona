@@ -2,4 +2,4 @@
 // plain machine paths, mirroring the companion's file-links rules.
 //
 //persona:layer library
-package agyfilelinks
+package filelinks

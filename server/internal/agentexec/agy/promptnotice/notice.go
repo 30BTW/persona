@@ -2,7 +2,7 @@
 // and classifies planner response failures shared by the companion and node.
 //
 //persona:layer library
-package agypromptnotice
+package promptnotice
 
 import (
 	"crypto/sha256"

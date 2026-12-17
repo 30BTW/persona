@@ -1,4 +1,4 @@
-package agyprofile_test
+package profile_test
 
 import (
 	"context"
@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/node/agyprofile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -22,16 +22,16 @@ func TestValidateChangeRejectsMissingID(t *testing.T) {
 		assistantwire.AgyProfilesPatchRPC,
 		assistantwire.AgyProfilesDeleteRPC,
 	} {
-		err := agyprofile.ValidateChange(method, assistantwire.AgyProfileChange{}, validID)
+		err := profile.ValidateChange(method, assistantwire.AgyProfileChange{}, validID)
 		var rpcErr *rpc.Error
 		if !errors.As(err, &rpcErr) || rpcErr.Code != "invalid_request" {
 			t.Fatalf("%s with empty ID = %v, want invalid_request", method, err)
 		}
 	}
-	if err := agyprofile.ValidateChange(assistantwire.AgyProfilesPatchRPC, assistantwire.AgyProfileChange{PoolMode: assistantwire.AgyPoolExplicit}, validID); err != nil {
+	if err := profile.ValidateChange(assistantwire.AgyProfilesPatchRPC, assistantwire.AgyProfileChange{PoolMode: assistantwire.AgyPoolExplicit}, validID); err != nil {
 		t.Fatalf("explicit pool_mode patch rejected: %v", err)
 	}
-	err := agyprofile.ValidateChange(assistantwire.AgyProfilesPatchRPC, assistantwire.AgyProfileChange{PoolMode: assistantwire.AgyPoolPooled}, validID)
+	err := profile.ValidateChange(assistantwire.AgyProfilesPatchRPC, assistantwire.AgyProfileChange{PoolMode: assistantwire.AgyPoolPooled}, validID)
 	var rpcErr *rpc.Error
 	if !errors.As(err, &rpcErr) || rpcErr.Code != "confirmation_required" {
 		t.Fatalf("unconfirmed pooled patch = %v, want confirmation_required", err)
@@ -40,19 +40,19 @@ func TestValidateChangeRejectsMissingID(t *testing.T) {
 
 func TestMapError(t *testing.T) {
 	var rpcErr *rpc.Error
-	if err := agyprofile.MapError(agyprofile.ErrExists); !errors.As(err, &rpcErr) || rpcErr.Code != "already_exists" {
+	if err := profile.MapError(profile.ErrExists); !errors.As(err, &rpcErr) || rpcErr.Code != "already_exists" {
 		t.Fatalf("MapError(ErrExists) = %v, want already_exists", err)
 	}
-	if err := agyprofile.MapError(agyprofile.ErrNotFound); !errors.As(err, &rpcErr) || rpcErr.Code != "not_found" {
+	if err := profile.MapError(profile.ErrNotFound); !errors.As(err, &rpcErr) || rpcErr.Code != "not_found" {
 		t.Fatalf("MapError(ErrNotFound) = %v, want not_found", err)
 	}
 	other := errors.New("other error")
-	if err := agyprofile.MapError(other); !errors.Is(err, other) {
+	if err := profile.MapError(other); !errors.Is(err, other) {
 		t.Fatalf("MapError(other) = %v, want %v", err, other)
 	}
 	// Post-commit drain failures must keep ErrDrainAfterCommit even if wrapping a domain sentinel.
-	postCommit := agyprofile.WrapDrainAfterCommit(agyprofile.ErrNotFound)
-	if err := agyprofile.MapError(postCommit); !errors.Is(err, agyprofile.ErrDrainAfterCommit) {
+	postCommit := profile.WrapDrainAfterCommit(profile.ErrNotFound)
+	if err := profile.MapError(postCommit); !errors.Is(err, profile.ErrDrainAfterCommit) {
 		t.Fatalf("MapError(WrapDrainAfterCommit(ErrNotFound)) = %v, want ErrDrainAfterCommit preserved", err)
 	}
 }
@@ -69,19 +69,19 @@ func TestApplyRemoveExistenceAndLockOrder(t *testing.T) {
 	writeFn := func([]entry) error { return nil }
 
 	// Unregistered profile with allowUnregistered=false returns ErrNotFound without locking or draining.
-	err := agyprofile.ApplyRemove(
+	err := profile.ApplyRemove(
 		[]entry{{id: "other", enabled: true}}, "missing", false,
 		func() (bool, error) { return true, nil }, lockFn,
 		func(e entry) string { return e.id }, func(e entry) bool { return e.enabled }, func(e *entry) { e.enabled = false },
 		writeFn, drainFn, cleanFn,
 	)
-	if !errors.Is(err, agyprofile.ErrNotFound) || locked || drained || cleaned {
+	if !errors.Is(err, profile.ErrNotFound) || locked || drained || cleaned {
 		t.Fatalf("unregistered disallow = %v (locked=%v drained=%v cleaned=%v), want ErrNotFound with no side effects", err, locked, drained, cleaned)
 	}
 
 	// Non-ErrNotExist error from exists propagates instead of draining or returning ErrNotFound.
 	permErr := errors.New("permission denied")
-	err = agyprofile.ApplyRemove(
+	err = profile.ApplyRemove(
 		[]entry{{id: "other", enabled: true}}, "unreadable", true,
 		func() (bool, error) { return false, permErr }, lockFn,
 		func(e entry) string { return e.id }, func(e entry) bool { return e.enabled }, func(e *entry) { e.enabled = false },
@@ -92,7 +92,7 @@ func TestApplyRemoveExistenceAndLockOrder(t *testing.T) {
 	}
 
 	// Unregistered profile with allowUnregistered=true and exists=true acquires lock and runs cleanup.
-	err = agyprofile.ApplyRemove(
+	err = profile.ApplyRemove(
 		[]entry{{id: "other", enabled: true}}, "leftover", true,
 		func() (bool, error) { return true, nil }, lockFn,
 		func(e entry) string { return e.id }, func(e entry) bool { return e.enabled }, func(e *entry) { e.enabled = false },
@@ -116,14 +116,14 @@ func TestApplyRemovePreservesDrainAfterCommitOnCleanupAndFinalWriteFailure(t *te
 	t.Run("enabled profile cleanup failure wraps ErrDrainAfterCommit", func(t *testing.T) {
 		cleanErr := errors.New("cleanup permission denied")
 		writes := 0
-		err := agyprofile.ApplyRemove(
+		err := profile.ApplyRemove(
 			[]entry{{id: "work", enabled: true}}, "work", false,
 			nil, nil, idOf, isEnabled, disable,
 			func([]entry) error { writes++; return nil },
 			noopDrain,
 			func() error { return cleanErr },
 		)
-		if writes != 1 || !errors.Is(err, agyprofile.ErrDrainAfterCommit) || !errors.Is(err, cleanErr) {
+		if writes != 1 || !errors.Is(err, profile.ErrDrainAfterCommit) || !errors.Is(err, cleanErr) {
 			t.Fatalf("cleanup failure after disable = %v (writes=%d), want ErrDrainAfterCommit wrapping %v", err, writes, cleanErr)
 		}
 	})
@@ -131,7 +131,7 @@ func TestApplyRemovePreservesDrainAfterCommitOnCleanupAndFinalWriteFailure(t *te
 	t.Run("enabled profile final write failure wraps ErrDrainAfterCommit", func(t *testing.T) {
 		finalErr := errors.New("disk full")
 		writes := 0
-		err := agyprofile.ApplyRemove(
+		err := profile.ApplyRemove(
 			[]entry{{id: "work", enabled: true}}, "work", false,
 			nil, nil, idOf, isEnabled, disable,
 			func([]entry) error {
@@ -144,33 +144,33 @@ func TestApplyRemovePreservesDrainAfterCommitOnCleanupAndFinalWriteFailure(t *te
 			noopDrain,
 			func() error { return nil },
 		)
-		if writes != 2 || !errors.Is(err, agyprofile.ErrDrainAfterCommit) || !errors.Is(err, finalErr) {
+		if writes != 2 || !errors.Is(err, profile.ErrDrainAfterCommit) || !errors.Is(err, finalErr) {
 			t.Fatalf("final write failure after disable = %v (writes=%d), want ErrDrainAfterCommit wrapping %v", err, writes, finalErr)
 		}
 	})
 
 	t.Run("already-disabled profile errors stay unwrapped", func(t *testing.T) {
 		cleanErr := errors.New("cleanup failed")
-		err := agyprofile.ApplyRemove(
+		err := profile.ApplyRemove(
 			[]entry{{id: "work", enabled: false}}, "work", false,
 			nil, nil, idOf, isEnabled, disable,
 			func([]entry) error { return nil },
 			noopDrain,
 			func() error { return cleanErr },
 		)
-		if !errors.Is(err, cleanErr) || errors.Is(err, agyprofile.ErrDrainAfterCommit) {
+		if !errors.Is(err, cleanErr) || errors.Is(err, profile.ErrDrainAfterCommit) {
 			t.Fatalf("already-disabled cleanup failure = %v, want bare %v without ErrDrainAfterCommit", err, cleanErr)
 		}
 
 		finalErr := errors.New("final write failed")
-		err = agyprofile.ApplyRemove(
+		err = profile.ApplyRemove(
 			[]entry{{id: "work", enabled: false}}, "work", false,
 			nil, nil, idOf, isEnabled, disable,
 			func([]entry) error { return finalErr },
 			noopDrain,
 			func() error { return nil },
 		)
-		if !errors.Is(err, finalErr) || errors.Is(err, agyprofile.ErrDrainAfterCommit) {
+		if !errors.Is(err, finalErr) || errors.Is(err, profile.ErrDrainAfterCommit) {
 			t.Fatalf("already-disabled final write failure = %v, want bare %v without ErrDrainAfterCommit", err, finalErr)
 		}
 	})
@@ -205,7 +205,7 @@ func TestApplyPatchDrainsAfterPersistingDisabled(t *testing.T) {
 		return nil
 	}
 
-	err := agyprofile.ApplyPatch(
+	err := profile.ApplyPatch(
 		stored,
 		assistantwire.AgyProfileChange{ID: "work", Enabled: proto.BoolFalse},
 		func(e entry) string { return e.id },
@@ -214,13 +214,13 @@ func TestApplyPatchDrainsAfterPersistingDisabled(t *testing.T) {
 		write,
 		drain,
 	)
-	if !errors.Is(err, failed) || !errors.Is(err, agyprofile.ErrDrainAfterCommit) {
+	if !errors.Is(err, failed) || !errors.Is(err, profile.ErrDrainAfterCommit) {
 		t.Fatalf("first disable err = %v, want %v wrapped with ErrDrainAfterCommit", err, failed)
 	}
 	if persistedEnabled {
 		t.Fatal("disable patch did not persist enabled=false before draining")
 	}
-	if err := agyprofile.ApplyPatch(
+	if err := profile.ApplyPatch(
 		stored,
 		assistantwire.AgyProfileChange{ID: "work", Enabled: proto.BoolFalse},
 		func(e entry) string { return e.id },
@@ -237,7 +237,7 @@ func TestApplyPatchDrainsAfterPersistingDisabled(t *testing.T) {
 
 	// Renaming or re-enabling must not invoke drain.
 	renamed := "Renamed"
-	if err := agyprofile.ApplyPatch(
+	if err := profile.ApplyPatch(
 		stored,
 		assistantwire.AgyProfileChange{ID: "work", DisplayName: &renamed, Enabled: proto.BoolTrue},
 		func(e entry) string { return e.id },
@@ -292,7 +292,7 @@ func TestDrainPeersAttemptsAllLocalRuntimes(t *testing.T) {
 	peers := []*rpc.Peer{nil, badClient, healthyClient}
 	const rounds = 16
 	for range rounds {
-		if err := agyprofile.DrainPeers(ctx, peers, "agy@work"); err == nil {
+		if err := profile.DrainPeers(ctx, peers, "agy@work"); err == nil {
 			t.Fatal("expected drain error when sibling runtimes fail")
 		}
 	}

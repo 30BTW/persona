@@ -1,13 +1,14 @@
 //go:build !windows
 
-package node
+package agy
 
 import (
 	"os"
 	"syscall"
 )
 
-type agyFileStamp struct {
+// FileStamp is the size/mtime/identity of a token file at one read.
+type FileStamp struct {
 	exists bool
 	size   int64
 	mtime  int64
@@ -15,12 +16,14 @@ type agyFileStamp struct {
 	ino    uint64
 }
 
-func statAgyFileStamp(path string) agyFileStamp {
+// StatFileStamp records the token file's stamp. A missing path yields the zero
+// stamp with exists=false.
+func StatFileStamp(path string) FileStamp {
 	info, err := os.Stat(path)
 	if err != nil {
-		return agyFileStamp{}
+		return FileStamp{}
 	}
-	stamp := agyFileStamp{
+	stamp := FileStamp{
 		exists: true,
 		size:   info.Size(),
 		mtime:  info.ModTime().UnixNano(),

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/promptnotice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelretry"
-	"github.com/nwverse/persona/server/internal/node/agypromptnotice"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -138,9 +138,9 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 			}
 		case "PLANNER_RESPONSE":
 			final, turnErrStep, turnErrAfterWork, cancelledSeq = nil, nil, false, 0
-			if failure := agypromptnotice.PlannerFailure(step.Status, step.Error, step.Content); failure.Kind() != "" {
+			if failure := promptnotice.PlannerFailure(step.Status, step.Error, step.Content); failure.Kind() != "" {
 				clearActivity()
-				if failure.Kind() == agypromptnotice.FailureError {
+				if failure.Kind() == promptnotice.FailureError {
 					turnErrStep, turnErrAfterWork = step, afterWork
 				} else {
 					cancelledSeq = step.seq

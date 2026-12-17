@@ -1,4 +1,4 @@
-package agyquota_test
+package usagedir_test
 
 import (
 	"testing"

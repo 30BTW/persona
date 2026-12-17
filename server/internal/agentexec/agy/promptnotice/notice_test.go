@@ -1,4 +1,4 @@
-package agypromptnotice
+package promptnotice
 
 import (
 	"encoding/json"

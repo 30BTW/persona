@@ -2,7 +2,7 @@
 // managed Antigravity profiles.
 //
 //persona:layer library
-package agyprofile
+package profile
 
 import (
 	"cmp"

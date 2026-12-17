@@ -1,4 +1,4 @@
-package agyfilelinks
+package filelinks
 
 import (
 	"path"

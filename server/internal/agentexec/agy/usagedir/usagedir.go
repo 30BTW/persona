@@ -2,7 +2,7 @@
 // source ~/.gemini, holding links to its sign-in, settings and installation files and none of its conversations.
 //
 //persona:layer library
-package agyusagedir
+package usagedir
 
 import (
 	"bytes"

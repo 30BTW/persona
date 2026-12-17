@@ -1,4 +1,4 @@
-package agyprofile_test
+package panebind_test
 
 import (
 	"testing"

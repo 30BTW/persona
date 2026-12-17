@@ -1,4 +1,4 @@
-package agypanebind
+package panebind
 
 import (
 	"fmt"

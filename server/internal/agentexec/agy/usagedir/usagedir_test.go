@@ -1,4 +1,4 @@
-package agyusagedir
+package usagedir
 
 import (
 	"errors"

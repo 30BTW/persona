@@ -2,7 +2,7 @@
 // quota window.
 //
 //persona:layer library
-package agyquota
+package quota
 
 import (
 	"bytes"

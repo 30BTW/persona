@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/promptnotice"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/agyfulltext"
 	"github.com/nwverse/persona/server/internal/node/agyinput"
-	"github.com/nwverse/persona/server/internal/node/agypromptnotice"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/transcript/diskindex"
 )
@@ -111,7 +111,7 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 	if receiptsFile != nil && !receiptsFile.Mode().IsRegular() {
 		receiptsFile = nil
 	}
-	noticesFile, steeredFile, retriesFile := agypromptnotice.Stat(root), agyinput.StatSteered(root), agyinput.StatRetries(root)
+	noticesFile, steeredFile, retriesFile := promptnotice.Stat(root), agyinput.StatSteered(root), agyinput.StatRetries(root)
 	if fullFile != nil && !fullFile.Mode().IsRegular() {
 		fullFile = nil
 	}
@@ -629,11 +629,11 @@ func agySaveCheckpoint(root *os.Root, key, source, conversation string, info os.
 }
 
 func withAgyPromptNotices(root *os.Root, steps []agyStep) []agyStep {
-	receipts := agypromptnotice.Read(root)
+	receipts := promptnotice.Read(root)
 	if len(receipts) == 0 {
 		return steps
 	}
-	index := agypromptnotice.NewIndex(receipts)
+	index := promptnotice.NewIndex(receipts)
 	inputs := 0
 	var out []agyStep
 	for i := range steps {
@@ -642,7 +642,7 @@ func withAgyPromptNotices(root *os.Root, steps []agyStep) []agyStep {
 			continue
 		}
 		inputs++
-		notice := index.Match(inputs, step.CreatedAt, agypromptnotice.ComparableText(agyUserText(step.Content)))
+		notice := index.Match(inputs, step.CreatedAt, promptnotice.ComparableText(agyUserText(step.Content)))
 		if notice == nil {
 			continue
 		}

@@ -3,7 +3,7 @@
 // clobber their owning parent conversation.
 //
 //persona:layer library
-package agypanebind
+package panebind
 
 import (
 	"bufio"
