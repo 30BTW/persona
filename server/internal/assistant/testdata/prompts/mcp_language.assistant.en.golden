@@ -6342,7 +6342,7 @@
   },
   {
     "name": "task_list",
-    "description": "List by latest update (open by default). query searches titles and notes; pass next_cursor as cursor for the next page. Counts cover all visible tasks.",
+    "description": "List by latest update (open by default). query searches titles and notes case-insensitively; pass next_cursor as cursor for the next page.",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,

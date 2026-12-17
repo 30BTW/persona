@@ -129,7 +129,7 @@
   "mcp_tools.assistant#task_gates": 602,
   "mcp_tools.assistant#task_get": 255,
   "mcp_tools.assistant#task_links": 794,
-  "mcp_tools.assistant#task_list": 431,
+  "mcp_tools.assistant#task_list": 430,
   "mcp_tools.assistant#task_plan": 6437,
   "mcp_tools.assistant#task_plan_withdraw": 941,
   "mcp_tools.assistant#task_reopen": 431,

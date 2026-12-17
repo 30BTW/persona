@@ -6342,7 +6342,7 @@
   },
   {
     "name": "task_list",
-    "description": "更新順に一覧表示（既定は未完了）。query でタイトルとメモを検索し、next_cursor で次へ。件数は全表示タスクの集計。",
+    "description": "更新順に一覧表示（既定は未完了）。query はタイトルとメモを大文字小文字を区別せず検索し、next_cursor を cursor に渡して次へ。",
     "input_schema": {
       "type": "object",
       "additionalProperties": false,
