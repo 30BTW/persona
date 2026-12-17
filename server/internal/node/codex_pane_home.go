@@ -48,7 +48,7 @@ func (n *Node) codexPaneOwner(a host.Agent, reported, bound string) (home string
 	}
 	_, _, titleNamed := codexTitleName(a.Title)
 	decision := codexhome.ResolveHerdrOwner(codexhome.NewHerdrOwnerFacts(
-		paneHome, boundHome, boundOK, boundUsable, matches,
+		paneHome, boundHome, boundOK, boundUsable, matches, reported == "",
 		len(r.config.Homes) > 1, titleNamed, n.codexHome()))
 	return decision.Home(), decision.Verified()
 }
