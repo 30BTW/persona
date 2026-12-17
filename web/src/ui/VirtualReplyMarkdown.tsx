@@ -4,6 +4,7 @@
 // pinned blocks (selection, focus, open menu/form) and the measured-height cache keep the reply's height and reading
 // position stable.
 import { useMemo, type ReactNode } from "react";
+import { MarkdownPartStart } from "./markdown-context";
 import { splitVirtualMarkdownBlocks } from "./long-reply-blocks";
 import { VirtualBlockList } from "../views/chat/virtual/VirtualBlockList";
 
@@ -12,17 +13,20 @@ export default function VirtualReplyMarkdown({ text, sessionKey, segmentIdentity
   sessionKey: string;
   segmentIdentity: string;
   foldState?: string;
-  render: (content: string, start: number) => ReactNode;
+  render: (content: string, fade: boolean) => ReactNode;
 }) {
   const split = useMemo(() => splitVirtualMarkdownBlocks(text), [text]);
-  if (!split) return render(text, 0);
+  const part = (content: string, start: number) => (
+    <MarkdownPartStart.Provider value={start}>{render(content, false)}</MarkdownPartStart.Provider>
+  );
+  if (!split) return part(text, 0);
   return (
     <VirtualBlockList
       sessionKey={sessionKey}
       segmentIdentity={segmentIdentity}
       foldState={foldState}
       blocks={split.blocks}
-      renderBlock={(index) => render(split.contents[index]!, split.blocks[index]!.start)}
+      renderBlock={(index) => part(split.contents[index]!, split.blocks[index]!.start)}
     />
   );
 }

@@ -1,7 +1,8 @@
 // The oversized-reply reader splits a finished reply at stream/chunks.ts top-level blocks (Android long-reply parity):
 // fences, lists, quotes, tables, math and reference definitions stay inside one block.
 import { describe, expect, it } from "vitest";
-import { LONG_REPLY_BLOCK_VIRTUALIZE_CHARS, splitVirtualMarkdownBlocks } from "./Markdown";
+import { LONG_REPLY_BLOCK_VIRTUALIZE_CHARS } from "./Markdown";
+import { splitVirtualMarkdownBlocks } from "./long-reply-blocks";
 
 describe("long reply block split", () => {
   it("uses 64 KiB as the oversized threshold (Android's long-reply reader)", () => {
@@ -36,6 +37,14 @@ describe("long reply block split", () => {
     expect(splitVirtualMarkdownBlocks("Reference[^note].\n\n> " + definition)).toBeNull();
     const example = ["See [guide].", prose, "    [^code]: Literal.", "```md\n" + definition + "\n```", "[guide]: https://example.com"].join("\n\n");
     expect(splitVirtualMarkdownBlocks(example)?.blocks.length).toBeGreaterThan(2);
+  });
+
+  it("keeps adjacent picture paragraphs together without losing source offsets or merging across prose", () => {
+    const photo = (i: number) => `![photo ${i}](https://example.com/${i}.jpg)`;
+    const text = [photo(1), photo(2), photo(3), "A separate place.", photo(4)].join("\n\n");
+    const split = splitVirtualMarkdownBlocks(text)!;
+    expect(split.blocks.map((b) => b.start)).toEqual([0, text.indexOf("A separate"), text.indexOf(photo(4))]);
+    expect(split.contents.join("")).toBe(text);
   });
 
   it("leaves a single top-level block on the normal rich path", () => {

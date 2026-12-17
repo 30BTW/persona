@@ -54,11 +54,10 @@ import { renderMarkdown } from "./markdown-render";
 import { compileInWorker, markdownWorkerSupported } from "./markdown-worker";
 import { useBlockShare } from "./block-share";
 import { CodeTerminal, isShellLanguage } from "./code-terminal";
-import { LONG_REPLY_BLOCK_VIRTUALIZE_CHARS } from "./long-reply-blocks";
 
 export { trimURL, splitCode, normalizeMath, linkify, hasMath } from "./markdown-syntax";
 export { rehypeTableBreaks } from "./markdown-rehype";
-export { LONG_REPLY_BLOCK_VIRTUALIZE_CHARS, splitVirtualMarkdownBlocks } from "./long-reply-blocks";
+export const LONG_REPLY_BLOCK_VIRTUALIZE_CHARS = 64 * 1024;
 // The oversized-reply block virtualizer (and @tanstack/react-virtual) loads on demand, only for a finished reply past
 // LONG_REPLY_BLOCK_VIRTUALIZE_CHARS.
 const VirtualReplyMarkdown = lazy(() => import("./VirtualReplyMarkdown"));
@@ -822,12 +821,12 @@ const MAX_RICH_TEXT_CHARS = 250_000;
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const override = useContext(MarkdownOverride);
   const over = override?.source === props.text ? override : null;
-  const text = useThrottledText(over?.text ?? props.text, Boolean(props.streaming));
-  return renderMarkdownBody(props, text, (text, fade = props.fade) => {
+  const replyText = useThrottledText(over?.text ?? props.text, Boolean(props.streaming));
+  return renderMarkdownBody(props, replyText, (text, fade = props.fade) => {
     if (text.length > MAX_RICH_TEXT_CHARS) {
-      return <LongMarkdown {...props} text={text} over={over} />;
+      return <LongMarkdown {...props} text={text} pictureText={replyText} over={over} />;
     }
-    return <RichMarkdown {...props} text={text} fade={fade} over={over} />;
+    return <RichMarkdown {...props} text={text} pictureText={replyText} fade={fade} over={over} />;
   });
 });
 
@@ -837,15 +836,13 @@ function renderMarkdownBody(props: MarkdownProps, text: string, render: (text: s
     return (
       <Suspense fallback={null}>
         <VirtualReplyMarkdown text={text} sessionKey={props.virtualSessionKey} segmentIdentity={props.virtualSegmentKey}
-          foldState={props.virtualFoldState} render={(content, start) => (
-            <MarkdownPartStart.Provider value={start}>{render(content, false)}</MarkdownPartStart.Provider>
-          )} />
+          foldState={props.virtualFoldState} render={render} />
       </Suspense>
     );
   }
   return render(text);
 }
-type RenderProps = MarkdownProps & { over: React.ContextType<typeof MarkdownOverride> };
+type RenderProps = MarkdownProps & { pictureText: string; over: React.ContextType<typeof MarkdownOverride> };
 type LongPart =
   | { start: number; card: AssistantBlock }
   | { start: number; code: { lang: string; content: string } }
@@ -946,7 +943,7 @@ function prepareChunkMarkdown(text: string, streaming: boolean, lineBreaks: bool
   return linkify(normalizeMath(streaming ? repairStreamingMarkdown(lines) : lines), { math: true });
 }
 
-function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, skipFade, lineBreaks, askImages, readOnly, replyItem, outward, sharePreview, over }: RenderProps) {
+function RichMarkdown({ text, pictureText, small, compact, mid, cwd, streaming, fade, skipFade, lineBreaks, askImages, readOnly, replyItem, outward, sharePreview, over }: RenderProps) {
   const inheritedReadOnly = useReadOnlyFile();
   const openFile = useContext(MarkdownFileLinks);
   const ro = Boolean(readOnly || inheritedReadOnly);
@@ -999,7 +996,8 @@ function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, skipFad
   const wantsReplyImages = useMemo(() => !sharePreview && !outward && (mid ? /!\[[^\]\n]*\]\(/.test(text) : /!\[[^\]\n]*\]\(\s*<?https?:/i.test(text)), [text, mid, outward, sharePreview]);
   const images = useReplyImages(wantsReplyImages)?.rehypeReplyImages;
   const wantsAgentEmbed = useMemo(() => !sharePreview && !outward && Boolean(mid) && /<agent-embed\b/i.test(text), [text, mid, outward, sharePreview]);
-  const picturesContext = useMemo(() => ({ text, ask: Boolean(askImages), mid, cwd, replyItem }), [text, askImages, mid, cwd, replyItem]);
+  // Keep the viewer scoped to the entire reply even when other blocks are unmounted.
+  const picturesContext = useMemo(() => ({ text: pictureText, ask: Boolean(askImages), mid, cwd, replyItem }), [pictureText, askImages, mid, cwd, replyItem]);
   // Keep file labels intact while the message is being written. Reuse the plugin list when there are no paths.
   const compactFileLinks = Boolean(key && !streaming);
   const rehypePlugins = useMemo<PluggableList>(

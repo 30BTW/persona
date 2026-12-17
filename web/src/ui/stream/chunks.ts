@@ -95,9 +95,9 @@ export type LongMarkdownBlock = {
 };
 
 const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-// Unlike link references, GFM footnotes require document-wide numbering and backlinks.
-// Look through list and quote markers, including a definition nested in a list item.
-const FOOTNOTE_DEFINITION = /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*\[\^(?:\\.|[^\s[\]\\]){1,999}\]:/;
+// Labels can span lines or appear in containers. A definition the top-level scanner
+// cannot copy safely (including a footnote) keeps the document in one parse.
+const DOCUMENT_DEFINITION = /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*\[(?:\\[^\r\n]|[^[\]\\]){1,999}\]:/;
 const REFERENCE_DEFINITION = /^ {0,3}\[(?!\^)(?:\\[^\r\n]|[^\][\\\r\n]){1,999}\]:[ \t]*(?:\n[ \t]*)?(?:<[^<>\n]*>|[^ \t\n]+)(?:[ \t]+(?=["'(])|\n[ \t]*(?=["'(]))?(?:(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*(?=\n|$)/;
 
 // HTML block contents are literal in chat. A blank line or heading inside one is not a Markdown boundary.
@@ -114,14 +114,15 @@ function htmlBlockEnd(line: string, afterBlank: boolean): RegExp | null {
 
 /** Find safe cuts in settled prose, and copy link definitions in document order for references across those cuts.
  * Streaming keeps its original blank-line policy so a growing chunk can settle without moving earlier content. */
-export function longMarkdownBlocks(md: string, maxChars: number): { blocks: LongMarkdownBlock[]; definitions: string[]; hasFootnotes: boolean } {
+export function longMarkdownBlocks(md: string, maxChars: number): { blocks: LongMarkdownBlock[]; definitions: string[]; needsDocument: boolean } {
   const blocks: LongMarkdownBlock[] = [];
   const definitions: string[] = [];
   let at = 0;
   let afterBlank = true;
   let container: "list" | "quote" | "code" | null = null;
   let definitionEnd = 0;
-  let hasFootnotes = false;
+  const mayDefine = md.includes("]:");
+  let needsDocument = false;
   let math = false;
   let html: RegExp | null = null;
   let open: { fence: Fence; content: number; indent: number; lang: string } | null = null;
@@ -185,15 +186,16 @@ export function longMarkdownBlocks(md: string, maxChars: number): { blocks: Long
         html = htmlBlockEnd(line, afterBlank);
         if (html?.test(line.trim())) html = null;
         math = /^ {0,3}(?:\$\$|\\\$\\\$|\\\[)[\t ]*$/.test(line);
-        if (!html && !math && (!indentedCode || container === "list") && line.includes("[^") && FOOTNOTE_DEFINITION.test(line)) {
-          hasFootnotes = true;
-        }
         if ((afterBlank || start === at || start === definitionEnd) && !(container === "list" && indented) && !html && !math && /^ {0,3}\[/.test(line)) {
           const definition = REFERENCE_DEFINITION.exec(md.slice(start))?.[0];
           if (definition) {
             definitions.push(definition);
             definitionEnd = start + definition.length + 1;
           }
+        }
+        if (mayDefine && !needsDocument && definitionEnd <= start && !html && !math &&
+            (!indentedCode || container === "list") && line.includes("[") && DOCUMENT_DEFINITION.test(md.slice(start))) {
+          needsDocument = true;
         }
         if (heading) cut(end);
         if (listItem) container = "list";
@@ -206,5 +208,5 @@ export function longMarkdownBlocks(md: string, maxChars: number): { blocks: Long
   }
   if (open) closeCode(md.length, md.length);
   cut(md.length);
-  return { blocks, definitions, hasFootnotes };
+  return { blocks, definitions, needsDocument };
 }
