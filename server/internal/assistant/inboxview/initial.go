@@ -5,12 +5,17 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // Read belongs to one list request. Only a cold, unfiltered request can opt in
 // to a subset. Its cursor names exactly the rows sent, so a normal delta can
 // finish the list even if items change between requests.
 type Read struct {
+	edit                                *edit
+	building                            *listing
+	projected                           map[string]assistantwire.InboxItemProjection
 	actions                             map[string]bool
 	first, partial                      bool
 	started, acquired, released, listed time.Time

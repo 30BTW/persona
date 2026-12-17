@@ -221,7 +221,7 @@ func (b *inboxBook) sourceName(source string) string {
 // hub. A delivery holding or waiting for the lock finds the item gone and stops (deliverNotes).
 func (b *inboxBook) drop(id string) {
 	delete(b.items, id)
-	delete(b.listMemo.kept, id)
+	b.listMemo.forget(id)
 	delete(b.filing, id)
 	delete(b.autoStarting, id)
 	b.draftAgentStarting.Drop(id)
@@ -235,7 +235,7 @@ func (b *inboxBook) drop(id string) {
 // own write apart from a concurrent same-valued one (two reopens, two unlinks), which value equality cannot. The item
 // changed, so GET /api/v1/inbox encodes it again (inbox_list_memo.go).
 func (b *inboxBook) touched(id string) uint64 {
-	delete(b.listMemo.kept, id)
+	b.listMemo.forget(id)
 	if b.mark == nil {
 		b.mark = map[string]uint64{}
 	}
@@ -335,7 +335,7 @@ func (b *inboxBook) has(id string) bool {
 // Explicit recovery saves its selected items first so the scoped triage and handoff can find them.
 func (b *inboxBook) add(from string, it *InboxItem) {
 	if b.batch == nil || b.batch.only != nil || !b.fromExtension(from) {
-		b.items[it.ID] = it
+		b.publishItem(it.ID, it)
 		return
 	}
 	b.batch.items[it.ID] = it

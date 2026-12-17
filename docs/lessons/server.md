@@ -1,5 +1,9 @@
 # Lessons: hub / node and networking
 
+## Compare an applied Inbox delta with a fresh read (#34634)
+
+A tiny reply can still involve sorting the entire list, hashing each row and encoding the result twice at the Hub. Measure the first page, catch-up, idle refresh and edits separately. Check both bytes and CPU. Test a task change without an Inbox write, an item aging out without a write, and an edit between the first page and catch-up. Compare the resulting rows with a fresh list, including removals and manager identity. A fast empty reply can otherwise hide a missed update.
+
 ## Exercise upgrades with rows older than their checks (#33772)
 
 A PostgreSQL check added with `NOT VALID` can reject an update to an unrelated column on an older row.

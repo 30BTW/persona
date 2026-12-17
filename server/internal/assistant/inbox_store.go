@@ -128,7 +128,7 @@ func (s *Service) loadInbox(ctx context.Context) bool {
 			continue // newer in memory than in the database
 		}
 		b.stored(it)
-		b.items[it.ID] = it
+		b.publishItem(it.ID, it)
 	}
 	return true
 }

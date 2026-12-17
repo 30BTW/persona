@@ -72,7 +72,7 @@ func Stamp(top map[string]json.RawMessage, ids []string, heads []assistantwire.I
 		for i, id := range ids {
 			for _, rm := range heads[i].Removed {
 				var o map[string]json.RawMessage
-				if json.Unmarshal(rm, &o) != nil {
+				if json.Unmarshal(rm, &o) != nil || o == nil {
 					continue
 				}
 				o["manager"], _ = json.Marshal(id)

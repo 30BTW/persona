@@ -4,7 +4,6 @@ import (
 	"net/http"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -34,13 +33,9 @@ func (s *Service) writeInboxSince(w http.ResponseWriter, r *http.Request, shape 
 		return
 	}
 	shape.read.Listed()
-	if !s.projectInboxBytes(w, r, ids, hints, raws) {
+	if shape.owner && len(ids) != 0 && !shape.read.Projected(s.readInboxProjection(w, r, ids, hints)) {
 		return
 	}
-	stored, known := s.inboxStoredSources(r.Context())
-	var presence *assistantwire.InboxStoredSources
-	if known {
-		presence = &stored
-	}
+	presence := s.inboxPresence(r)
 	shape.read.Answer(w, &s.inbox.snapshots, shape.view(), since, ids, raws, asOf, s.inboxTriageJSON(), presence)
 }

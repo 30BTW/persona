@@ -3,10 +3,8 @@ package inboxview
 import (
 	"bytes"
 	"encoding/json"
-	"hash/maphash"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -69,10 +67,10 @@ func WriteList(w http.ResponseWriter, items [][]byte, asOf time.Time, triage jso
 
 var comma = []byte{','}
 
-// Difference returns changed items in list order and the sorted IDs that left the list.
-func Difference(before, current map[string]uint64, ids []string, raws [][]byte) (changed [][]byte, removed []string) {
+// difference returns changed items in list order and the sorted IDs that left the list.
+func difference(before, current map[string]rowHash, ids []string, raws [][]byte) (changed [][]byte, removed []string) {
 	for i, id := range ids {
-		if sum, ok := before[id]; !ok || sum != current[id] {
+		if row, ok := before[id]; !ok || row.sum != current[id].sum {
 			changed = append(changed, raws[i])
 		}
 	}
@@ -87,12 +85,15 @@ func Difference(before, current map[string]uint64, ids []string, raws [][]byte) 
 
 // Answer stores the exact delta base only after the row projections have succeeded.
 func (r *Read) Answer(w http.ResponseWriter, k *Snapshots, shape Shape, since string, ids []string, raws [][]byte, asOf time.Time, triage json.RawMessage, stored *assistantwire.InboxStoredSources) {
-	ids, raws = r.Fit(ids, raws)
 	old := k.Find(since, shape, asOf)
-	now := k.Note(shape, ids, raws, asOf)
+	var now *Snapshot
 	var removed []string
-	if old != nil {
-		raws, removed = Difference(old.Items(), now.Items(), ids, raws)
+	if r.first {
+		AppendProjections(raws, ids, r.projected)
+		ids, raws = r.Fit(ids, raws)
+		now = k.Note(shape, ids, raws, asOf)
+	} else {
+		now, raws, removed = k.complete(r, old, shape, ids, raws, asOf)
 	}
 	r.writeSince(w, raws, removed, k.Cursor(now), old != nil, asOf, triage, stored)
 }
@@ -163,21 +164,4 @@ func DoneOrder(at1 *time.Time, id1 string, at2 *time.Time, id2 string) int {
 		return c
 	}
 	return strings.Compare(id2, id1)
-}
-
-// HashItems hashes each item and the list as a whole in list order.
-func HashItems(seed maphash.Seed, ids []string, raw [][]byte) (map[string]uint64, uint64) {
-	items := make(map[string]uint64, len(ids))
-	var whole maphash.Hash
-	whole.SetSeed(seed)
-	var num [8]byte
-	for i, id := range ids {
-		sum := maphash.Bytes(seed, raw[i])
-		items[id] = sum
-		_, _ = whole.WriteString(id)
-		_ = whole.WriteByte(0)
-		_, _ = whole.Write(strconv.AppendUint(num[:0], sum, 16))
-		_ = whole.WriteByte(0)
-	}
-	return items, whole.Sum64()
 }

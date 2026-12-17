@@ -710,6 +710,16 @@ On owner Inbox reads, the manager supplies optional projections for clients that
 
 The manager reads links in batches and attaches the projection at response time, before computing the Inbox delta. Task-only changes can therefore update a row on the next delta read.
 
+### Reusing a complete list during refresh (#34634)
+
+A cursor still names the rows the client actually received. The manager keeps one complete ordered list for reuse and a bounded set of older cursor hashes. A first page never replaces that complete list. List shape includes language, access role, sources, folded visibility and chain detail. A different shape or an expired cursor cannot recover another view.
+
+The manager records list changes under the Inbox lock. It can reuse the list until the next completed item ages out. A single edit to a visible open row can move that row within the previous order when its source and visibility hold and no duplicate resolution is involved. The reader copies the affected indexes and reuses the other row bytes. Other changes rebuild membership and reuse unchanged row encodings where possible. A reader that finishes encoding after a newer edit cannot publish its earlier list as current.
+
+Task links, external bindings, task summaries, stored source history and triage have their own lifetimes. Each read still checks the relevant dependencies. The manager compares fresh projections before reusing projected bytes. Unchanged refreshes therefore still pay for live lookups. A new list order can also require a linear copy of the indexes.
+
+The Hub scans a normal manager response once for its list and metadata. It localizes rows, stamps manager identity and writes the merged cursor and removals in the same response. Unusual JSON shapes keep the decoded path. Mixed manager versions retain their full-read fallback, and a partial first page is only valid for a single manager.
+
 ## Muting (2026-11-03, connector v2 · V3, #670)
 
 All sources work alike. Long-press an Inbox row for Done / Reopen plus available mute targets: Mute repository (GitHub), Mute chat

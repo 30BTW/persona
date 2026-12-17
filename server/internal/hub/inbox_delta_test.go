@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/hub/inboxdelta"
 	"github.com/nwverse/persona/server/internal/hub/inboxdelta/deltatest"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 type sinceAnswer struct {
@@ -198,38 +199,33 @@ func TestMergedInboxFoldedOmitCursor(t *testing.T) {
 }
 
 func TestMergedInboxInitialSubset(t *testing.T) {
-	for _, tc := range []struct {
-		query   string
-		ids     []string
-		initial bool
-	}{
-		{"sources=all&since=0&first=50", []string{"one"}, true},
-		{"sources=all&since=0&first=50", []string{"one", "two"}, false},
-		{"sources=all&since=0", []string{"one"}, false},
-		{"sources=all&since=invalid&first=50", []string{"one"}, false},
-		{"sources=all&since=0&first=50&folded=omit", []string{"one"}, false},
-	} {
-		r := httptest.NewRequest("GET", "/api/v1/inbox?"+tc.query, nil)
-		w := httptest.NewRecorder()
-		ok := answerSince(w, r, "items", tc.ids, func(w http.ResponseWriter, r *http.Request, id string) {
-			first := r.URL.Query().Get("first") == "50" && r.URL.Query().Get("since") == "0"
-			if tc.initial != first {
-				t.Fatalf("initial=%v for %v", first, tc)
-			}
-			w.Header().Set("Server-Timing", "inbox_wait;dur=1.125")
-			_ = json.NewEncoder(w).Encode(map[string]any{"cursor": "a", "partial": first, "items": []map[string]string{{"id": "x"}}})
-		})
-		var got struct {
-			Partial bool
-			Cursor  string
-			Items   []struct{ Manager string }
-		}
-		if !ok || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Partial != tc.initial || len(got.Items) != len(tc.ids) || got.Items[0].Manager != "one" || inboxdelta.Split(got.Cursor, inboxOmitsFolded(r.URL.Query()), tc.ids)["one"] != "a" {
-			t.Fatalf("%v: %s", tc, w.Body.String())
-		}
-		timing := strings.Join(w.Header().Values("Server-Timing"), ",")
-		if !strings.Contains(timing, "inbox_merge;dur=") || tc.initial && !strings.Contains(timing, "inbox_wait;dur=1.125") {
-			t.Fatalf("timing: %s", timing)
+	deltatest.CheckInitialSubset(t, answerSince)
+}
+
+func FuzzMergedInboxSince(f *testing.F) {
+	for _, c := range mergeCases(f) {
+		if c.key == "items" {
+			f.Add(c.answers[0].body)
 		}
 	}
+	f.Add([]byte(`{"items":[],"CURSOR":"later","note":"<&>"}`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		var forms inboxForms
+		deltatest.Compare(t, raw, func(ids []string, bodies [][]byte) ([]byte, []byte) {
+			answers := make([]listAnswer, len(ids))
+			for i, id := range ids {
+				answers[i] = listOf(id, 200, string(bodies[i]))
+			}
+			got := httptest.NewRecorder()
+			r := httptest.NewRequest("GET", "/api/v1/inbox?sources=all&since=0", nil)
+			if !answerSince(got, r, "items", ids, func(w http.ResponseWriter, r *http.Request, id string) {
+				w.(*bufferedWriter).localize = &inboxLocalize{forms: &forms, slot: inboxSlot{route: r.URL.Path, manager: id, lang: i18n.En}}
+				_, _ = w.Write(bodies[slices.Index(ids, id)])
+			}) {
+				t.Fatal("unexpected fallback")
+			}
+			want := inboxMerge(&inboxForms{}, i18n.En, r.URL.Path, "items", answers)
+			return got.Body.Bytes(), want.Body.Bytes()
+		})
+	})
 }

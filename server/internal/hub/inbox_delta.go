@@ -1,11 +1,12 @@
 package hub
 
 import (
-	"cmp"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -73,58 +74,67 @@ func answerSince(w http.ResponseWriter, r *http.Request, key string, ids []strin
 	}
 	started := time.Now()
 	var relay time.Duration
-	askOne := func(id, since string) (listAnswer, assistantwire.InboxSinceHead, *bufferedWriter) {
-		bw := newBufferedWriter()
+	answers := make([]listAnswer, len(ids))
+	var bw *bufferedWriter
+	heads, delta := inboxdelta.Collect(ids, held, func(i int, since string) (assistantwire.InboxSinceHead, bool) {
+		id := ids[i]
+		bw = newBufferedWriter()
 		start := time.Now()
 		ask(bw, sinceSet(r, &since), id)
 		relay += time.Since(start)
-		a := listAnswer{id: id, status: cmp.Or(bw.status, http.StatusOK), header: bw.header, body: bw.body.Bytes(), localize: bw.localize}
+		a := bw.listAnswer(id)
 		var head assistantwire.InboxSinceHead
-		if !a.ok() || json.Unmarshal(a.body, &head) != nil || head.Cursor == "" {
-			return listAnswer{}, assistantwire.InboxSinceHead{}, bw
+		if !a.ok() || json.Unmarshal(a.sinceMetadata(key), &head) != nil || head.Cursor == "" {
+			return head, false
 		}
 		if head.Partial {
 			if len(ids) != 1 || since != "0" || q.Get("first") != "50" || head.Delta {
-				return listAnswer{}, assistantwire.InboxSinceHead{}, bw
+				return head, false
 			}
 			if a.localize != nil {
 				a.localize.slot.initial = true
 			}
 		}
-		return a, head, nil
+		answers[i] = a
+		return head, true
+	})
+	if heads == nil {
+		return bw.writeBusDecodeFailure(w)
 	}
-	answers := make([]listAnswer, len(ids))
-	heads := make([]assistantwire.InboxSinceHead, len(ids))
-	delta := true
-	for i, id := range ids {
-		a, head, failed := askOne(id, held[id])
-		if failed != nil {
-			return failed.writeBusDecodeFailure(w)
+	stamp := func(top map[string]json.RawMessage) {
+		inboxdelta.Stamp(top, ids, heads, omitFolded, delta)
+	}
+	set := inboxStoredSourceMerge(key, answers)
+	base, out := mergeScanned(key, answers, set, func(members []jsonMember) []jsonMember {
+		// Stamp only localized metadata. Rows already have the same escaping
+		// as json.Marshal, so never encode the list a second time.
+		top := make(map[string]json.RawMessage, len(members))
+		for _, m := range members {
+			top[string(m.key)] = m.val
 		}
-		answers[i], heads[i] = a, head
-		delta = delta && head.Delta
-	}
-	if !delta {
-		for i, id := range ids {
-			if !heads[i].Delta {
-				continue
-			}
-			a, head, failed := askOne(id, "")
-			if failed != nil {
-				return failed.writeBusDecodeFailure(w)
-			}
-			answers[i], heads[i] = a, head
+		stamp(top)
+		raw, err := json.Marshal(top)
+		if err != nil {
+			return nil
 		}
-	}
-	merged := newBufferedWriter()
-	writeMerged(merged, key, answers)
-	var top map[string]json.RawMessage
-	if cmp.Or(merged.status, http.StatusOK) != http.StatusOK || json.Unmarshal(merged.body.Bytes(), &top) != nil {
-		return false
-	}
-	inboxdelta.Stamp(top, ids, heads, omitFolded, delta)
-	out, err := json.Marshal(top)
-	if err != nil {
+		sorted, _, _ := jsonMembers(raw, 0, nil)
+		return sorted
+	})
+	if base == nil {
+		// Unusual keys or list shapes need the original decoding semantics.
+		merged := newBufferedWriter()
+		writeDecoded(merged, key, answers, set)
+		var top map[string]json.RawMessage
+		if merged.status != http.StatusOK || json.Unmarshal(merged.body.Bytes(), &top) != nil || top == nil {
+			return false
+		}
+		stamp(top)
+		raw, err := json.Marshal(top)
+		if err != nil {
+			return false
+		}
+		out = append(raw, '\n')
+	} else if base.status != http.StatusOK {
 		return false
 	}
 	if len(answers) == 1 {
@@ -135,6 +145,19 @@ func answerSince(w http.ResponseWriter, r *http.Request, key string, ids []strin
 	w.Header().Add("Server-Timing", fmt.Sprintf("inbox_relay;dur=%.3f, inbox_merge;dur=%.3f", float64(relay.Microseconds())/1000, float64((time.Since(started)-relay).Microseconds())/1000))
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(append(out, '\n'))
+	_, _ = w.Write(out)
 	return true
+}
+
+// sinceMetadata leaves out the rows when the scan preserves the head.
+// A struct decoder folds case, so e.g. CURSOR and cursor must be read
+// in their original order, before the scan's key sort.
+func (a *listAnswer) sinceMetadata(key string) []byte {
+	s, use := a.rawScan(key)
+	if use != scanMerge || slices.ContainsFunc(s.members, func(m jsonMember) bool {
+		return bytes.ContainsAny(m.key, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	}) {
+		return a.body
+	}
+	return s.topJSON()
 }
