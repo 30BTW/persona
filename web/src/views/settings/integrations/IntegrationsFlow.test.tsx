@@ -24,7 +24,7 @@ vi.mock("../../../lib/store", async (original) => {
         ...real.getState(),
         features: state.features,
         todos: [],
-        assistant: { manager: "assistant", machine_id: "", conversations: [], integrations_v2: true },
+        assistant: { manager: "assistant", machine_id: "", conversations: [] },
       });
     },
     useLarkOn: () => {
