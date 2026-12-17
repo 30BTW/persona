@@ -362,3 +362,54 @@ func TestScheduledAntigravityReceipt(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduledReceiptCompactionTail(t *testing.T) {
+	notice := func(text string) proto.Item {
+		return proto.Item{ID: "checkpoint", Kind: proto.KindNotice, Role: "system", Text: text}
+	}
+	boundary, summary := notice(transcript.CompactedNotice), notice(transcript.CompactSummaryNotice)
+	summary.ID = "continuation"
+	metadata := notice("")
+	metadata.Compact = &proto.Compact{Trigger: "auto"}
+	for _, tc := range []struct {
+		name string
+		tail []proto.Item
+		ok   bool
+	}{
+		{"boundary and summary", []proto.Item{boundary, summary}, true},
+		{"continuation only", []proto.Item{summary}, true},
+		{"command", []proto.Item{notice(transcript.CompactNotice)}, true},
+		{"structured", []proto.Item{metadata}, true},
+		{"new task", []proto.Item{{Role: "system", Kind: proto.KindNotice, Text: summary.Text, Task: &proto.TaskNote{}}}, false},
+		{"injected", []proto.Item{{Role: "system", Kind: proto.KindNotice, Text: summary.Text, Injected: &proto.Injected{}}}, false},
+		{"wake", []proto.Item{{Role: "system", Kind: proto.KindNotice, Text: summary.Text, Wake: true}}, false},
+		{"user notice", []proto.Item{{Role: "user", Kind: proto.KindNotice, Text: summary.Text}}, false},
+		{"text", []proto.Item{{Role: "assistant", Kind: proto.KindText, Text: summary.Text}}, false},
+		{"interrupted", []proto.Item{notice(transcript.InterruptedNotice), summary}, false},
+		{"error metadata", []proto.Item{{Role: "system", Kind: proto.KindNotice, Text: transcript.APIErrorPrefix + "503", Compact: metadata.Compact}}, false},
+		{"unrelated before summary", []proto.Item{notice("Other activity"), summary}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, a := priorRunFixture(time.Now().UTC().Add(-3 * time.Hour))
+			a[1].ID = "reply#0"
+			a[2].TurnDuration = &proto.TurnDuration{Source: "claude_turn_duration", ParentUUID: "reply", DurationMS: 1300}
+			withTail := append(a[:3:3], tc.tail...)
+			for _, prior := range []bool{false, true} {
+				items := withTail
+				if prior {
+					items = append(items, a[3:]...)
+				}
+				turn, current := receiptTurn(items, r)
+				if (len(turn) > 0) != tc.ok {
+					t.Fatalf("recognized %d items, prior %v", len(turn), prior)
+				}
+				if tc.ok && (current == prior || len(turn) != len(withTail) || turn[len(turn)-1].ID != tc.tail[len(tc.tail)-1].ID) {
+					t.Fatal("lost the visible tail or ownership")
+				}
+			}
+			if turn, _ := receiptTurn(append(a[:2:2], tc.tail...), r); len(turn) > 0 {
+				t.Fatal("a notice replaced the native end")
+			}
+		})
+	}
+}

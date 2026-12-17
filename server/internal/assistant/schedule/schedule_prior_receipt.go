@@ -70,8 +70,8 @@ func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current 
 	proof := turn
 	for len(proof) > 0 {
 		it := &proof[len(proof)-1]
-		if it.Kind != proto.KindNotice || it.Role != "system" || it.Text != transcript.CompactedNotice ||
-			it.Task != nil || it.Wake || it.Injected != nil {
+		if it.Role != "system" || it.Wake || it.Injected != nil || !schedulewatch.IsCompactionNotice(*it) ||
+			strings.HasPrefix(it.Text, transcript.APIErrorPrefix) {
 			break
 		}
 		proof = proof[:len(proof)-1]

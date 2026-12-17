@@ -8,7 +8,8 @@
   envelope. Claude identifies the final message by parent UUID. A suppressed failure alert can still be
   due, so preserve its eligibility separately from the record of what was sent.
   Antigravity supplies both the opening item and the reply line (#34083). Check both. A compaction
-  notice can follow the end and remains the actual tail for the live-session check.
+  notice can follow the end and remains the actual tail for the live-session check. Use the watcher's
+  compaction predicate (#34103) for the whole suffix. A continuation summary can follow the boundary.
 
 - A passive receipt owns its input, not a whole conversation (#34018). Check for active ownership separately
   when routing approvals, selecting an anchor, mirroring a turn and publishing completion markers. A delayed answer
