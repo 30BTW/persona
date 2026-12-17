@@ -390,7 +390,8 @@ export async function runConversationMutateQueued(
 ): Promise<void> {
   if (!row || !row.machine || !(row.session || row.id)) return;
   if (!canMutateQueueIndex(queueState.ownCount, index)) return;
-  if (action === 'move' && (!queueState.steersQueue || queueState.ownCount <= 1)) return;
+  if ((action === 'edit' || action === 'delete') && !queueState.editableQueue) return;
+  if (action === 'move' && (!queueState.reordersQueue || queueState.ownCount <= 1)) return;
   const keep = action === 'move' ? queueKeepSwapped(queueState.ownCount, index, delta) : queueKeepWithout(queueState.ownCount, index);
   if (action === 'move' && !keep.length) return;
   const path = '/api/v1/sessions/' + encodeURIComponent(row.machine) + '/' + encodeURIComponent(row.session || row.id) + '/queue';

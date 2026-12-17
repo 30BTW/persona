@@ -20,6 +20,8 @@ import { nativeNotifications, NativeNotifications } from '../platform/NativeNoti
 import { listScheduleTemplates } from '../core/ScheduleTemplates';
 import type { ScheduleTemplate } from '../core/ScheduleTemplates';
 import { DeviceLook, deviceLook } from '../models/DeviceLook';
+import { evaluateDefaultLauncherHealth } from '../core/LauncherFleetHealth';
+import type { DefaultLauncherHealthReport } from '../core/LauncherFleetHealth';
 import { SpeedOption, speedOptionsForSession } from '../core/ModelSpeed';
 import {
   applyTriageSwitch,
@@ -880,6 +882,14 @@ export struct SettingsPage {
     return this.management.modelCatalogRows().find((row: Record<string, Object>): boolean => Wire.text(row, 'id') === 'agent.new');
   }
 
+  private defaultLauncherHealth(): DefaultLauncherHealthReport {
+    return evaluateDefaultLauncherHealth(
+      this.management.catalogPurposes,
+      this.management.providers,
+      this.management.data
+    );
+  }
+
   @Builder modelCatalogPage() {
     List({space:8}) {
       if (this.management.loading) ListItem() { LoadingProgress().height(30).width(30) }
@@ -896,6 +906,57 @@ export struct SettingsPage {
           .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
           .onClick(()=>{this.loadSettingsPage();})
       } }
+      if (this.defaultLauncherHealth().state !== 'healthy') {
+        ListItem() {
+          Column({ space: Tokens.spaceXs }) {
+            Row({ space: Tokens.spaceS }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                .fontSize('18vp')
+                .fontColor([this.defaultLauncherHealth().state === 'all_blocked' ? Colors.danger : Colors.needs])
+                .accessibilityLevel('no')
+              Text(tr(this.defaultLauncherHealth().state === 'all_blocked'
+                ? 'launcher_health_all_blocked_title'
+                : 'launcher_health_partial_blocked_title').replace('{launcher}', this.defaultLauncherHealth().launcher))
+                .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('cardTitle'))
+                .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.defaultLauncherHealth().state === 'all_blocked' ? Colors.danger : Colors.needs)
+                .layoutWeight(1)
+            }.width('100%')
+            if (this.defaultLauncherHealth().affectedPurposes.length > 0) {
+              Text(tr('launcher_health_affected_purposes').replace('{purposes}', this.defaultLauncherHealth().affectedPurposes.join(', ')))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+                .width('100%')
+            }
+            if (this.defaultLauncherHealth().blockedSummary?.error) {
+              Text(this.defaultLauncherHealth().blockedSummary?.error || '')
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            }
+            if (this.defaultLauncherHealth().recommendedFallback) {
+              Text(tr('launcher_health_recommended_fallback').replace('{fallback}', this.defaultLauncherHealth().recommendedFallback))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.ink)
+                .width('100%')
+            }
+          }
+          .width('100%')
+          .padding(Tokens.spaceM)
+          .backgroundColor(this.defaultLauncherHealth().state === 'all_blocked' ? Colors.dangerWash : Colors.needsWash)
+          .borderRadius(PhoneStyle.cardRadius)
+        }.id('models.launcher_health_banner')
+      }
       if (this.dailyModelRows.length) {
         ListItem() { PhoneSectionTitle({text:tr('collaboration_daily_models')}) }
         ForEach(this.dailyModelRows,(row:Record<string,Object>)=>{

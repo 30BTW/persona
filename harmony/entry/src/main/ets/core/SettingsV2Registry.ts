@@ -269,7 +269,7 @@ const ENTRIES: SettingsV2EntryMeta[] = [
   { id: 'triage', category: 'automation', titleKey: 'triage', assistantScoped: true, requiresPairedHub: true,
     searchTerms: ['triage', 'session triage', '会话分流', 'トリアージ'] },
   { id: 'phone_agent_followup', category: 'automation', titleKey: 'phone_agent_followup', assistantScoped: true, requiresPairedHub: true,
-    searchTerms: ['follow-up', 'followup', 'orchestration', 'autonomous', 'manual mark as read', 'command watches', 'park watch', 'auto approve', 'landing check', 'structured handoff', '跟进', '编排', '全自主', '手动标为已读', '命令监控', '免审批', '验收落地', '结构化交接', 'フォローアップ', 'オーケストレーション', 'コマンド監視', '引き継ぎ'] },
+    searchTerms: ['follow-up', 'followup', 'orchestration', 'autonomous', 'manual mark as read', 'command watches', 'park watch', 'auto approve', 'landing check', 'structured handoff', 'cursor', 'cursor-agent', 'discovered tools', '跟进', '编排', '全自主', '手动标为已读', '命令监控', '免审批', '验收落地', '结构化交接', '发现的工具', 'フォローアップ', 'オーケストレーション', 'コマンド監視', '引き継ぎ', '検出されたツール'] },
   { id: 'assistant_watches', category: 'automation', titleKey: 'assistant_watches_title', assistantScoped: true, requiresPairedHub: true,
     searchTerms: ['watches', 'watching for you', '盯事', '持续关注', '監視'] },
 
@@ -291,7 +291,7 @@ const ENTRIES: SettingsV2EntryMeta[] = [
   { id: 'models', category: 'models', titleKey: 'phone_settings_models', assistantScoped: true, requiresPairedHub: true,
     searchTerms: ['models', 'providers', 'model', '模型', 'モデル'] },
   { id: 'launchers', category: 'models', titleKey: 'admin_launchers', assistantScoped: true, requiresPairedHub: true,
-    searchTerms: ['launchers', 'runtime', '启动器', 'ランチャー'] },
+    searchTerms: ['launchers', 'runtime', 'cursor', 'cursor-agent', 'discovered tools', '启动器', '发现的工具', 'ランチャー', '検出されたツール'] },
 
   // Capabilities > Agents
   { id: 'phone_agent_options', category: 'agents', titleKey: 'settings_agent_options_title', assistantScoped: true, requiresPairedHub: true,

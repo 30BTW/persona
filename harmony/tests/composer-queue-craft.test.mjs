@@ -75,7 +75,9 @@ test('extractComposerQueue aligns with Hub queued_relayed, capabilities.queue_se
       ownCount: 0,
       relayedCount: 0,
       preview: '',
-      steersQueue: false
+      steersQueue: false,
+      editableQueue: true,
+      reordersQueue: false
     });
   }
 
