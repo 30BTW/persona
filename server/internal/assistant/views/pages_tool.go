@@ -421,6 +421,9 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 	if err != nil {
 		return "", err
 	}
+	// The write expects the version it started from: the page read again after its keys are filled may already carry
+	// a routine's patch, which this update must not overwrite unseen.
+	read := p.Version
 	if p, err = s.keyedRoutinePage(ctx, st, p); err != nil {
 		return "", err
 	}
@@ -463,7 +466,7 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 	case !hasWatch:
 		return "", errors.New("view is required: the whole page as a View (or watch)")
 	}
-	u := db.AssistantPageUpdate{ID: p.ID, Expected: cmp.Or(in.Version, p.Version), View: storedView, Watch: storedWatch, ClearWatch: clearWatch,
+	u := db.AssistantPageUpdate{ID: p.ID, Expected: cmp.Or(in.Version, read), View: storedView, Watch: storedWatch, ClearWatch: clearWatch,
 		By: db.AssistantPageWriter{Kind: db.AssistantPageByAgent, Machine: c.machine, Session: c.session, Note: note}, At: time.Now()}
 	if in.Title != "" || in.Icon != "" {
 		if p.Status != db.AssistantPageDraft {
@@ -509,9 +512,10 @@ func (s *Component) keyedRoutinePage(ctx context.Context, st PageStore, p *db.As
 	return st.AssistantPage(ctx, p.ID)
 }
 
-// routineKeysKept refuses an update of kept page p to view when a key its routine's grant names is gone while a
-// component of that key's type came without a key (fresh: the keys view was given anew): most likely the same
-// component, sent back without its key, which would end the owner's grant. Removing a component is not refused.
+// routineKeysKept refuses an update of kept page p to view when a key its routine's grant names, on a component p has
+// now, is gone while a component of that key's type came without a key (fresh: the keys view was given anew): most
+// likely the same component, sent back without its key, which would end the owner's grant. Removing a component is
+// not refused, and a granted key whose component an earlier update removed is not this update's to keep.
 func (s *Component) routineKeysKept(ctx context.Context, st PageStore, p *db.AssistantPageRow, view json.RawMessage, fresh map[string]string) error {
 	if p.Status != db.AssistantPageActive || p.RoutineID == "" || len(fresh) == 0 {
 		return nil
@@ -526,17 +530,21 @@ func (s *Component) routineKeysKept(ctx context.Context, st PageStore, p *db.Ass
 			_ = json.Unmarshal(g.Slots, &granted)
 		}
 	}
-	present := map[string]bool{}
+	present, stored := map[string]bool{}, map[string]bool{}
 	_, items := pageViewItems(view)
 	for _, item := range items {
 		present[item.key()] = true
+	}
+	_, items = pageViewItems(p.View)
+	for _, item := range items {
+		stored[item.key()] = true
 	}
 	freshKinds := map[string]bool{}
 	for _, kind := range fresh {
 		freshKinds[kind] = true
 	}
 	for key, kind := range granted.Items {
-		if !present[key] && freshKinds[kind] {
+		if stored[key] && !present[key] && freshKinds[kind] {
 			return fmt.Errorf("keys_lost: the page's scheduled task may refresh the %s with key %q, which this update drops while sending a %s without a key; read the page with page get and send each component back with its key (leave out only components you mean to remove)", kind, key, kind)
 		}
 	}
