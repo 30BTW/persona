@@ -850,6 +850,7 @@ assistant.ask        POST /api/v1/assistant/conversations
 -                    POST /api/v1/assistant/conversations/{id}/compact
 -                    POST /api/v1/assistant/conversations/{id}/inputs/resolve
 -                    POST /api/v1/assistant/conversations/{id}/model/restore
+-                    POST /api/v1/assistant/conversations/{id}/new-segment
 -                    POST /api/v1/assistant/conversations/{id}/pin
 conversations.quiet_write POST /api/v1/assistant/conversations/{id}/quiet-messages
 -                    POST /api/v1/assistant/conversations/{id}/relays/deliver

@@ -208,7 +208,7 @@ export function groupAssistantMenu(items: MenuItem[], options?: AssistantMenuLay
   const last = take("archive", "restore", "close", "delete");
   const developer = take("info", "cwd", "copyinfo", "sid", "resume");
   const context = take("side-chat");
-  const controls = take("compact", "clear", "new-segment", "newmain").map((item) => ({ ...item, divider: false }));
+  const controls = take("compact", "new-segment", "clear", "newmain").map((item) => ({ ...item, divider: false }));
   const submenu = mainContextItem(controls, options?.priorMains, options?.priorMainsLoading);
   if (submenu) context.push(submenu);
   const session = take("rename", "export", "stop");

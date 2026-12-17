@@ -124,6 +124,7 @@ import {
   CONVERSATION_DIRECTION_HANDOFF,
   CONVERSATION_CLEAR,
   CONVERSATION_COMPACT,
+  CONVERSATION_NEW_SEGMENT,
   CONVERSATION_COPY_SESSION_ID,
   CONVERSATION_DELETE,
   CONVERSATION_EXPORT,
@@ -5783,7 +5784,7 @@ export const Header = memo(function Header({
       checked: s.session_id === session?.session_id,
       onSelect: () => navigate({ name: "session", mid: s.machine_id, sid: s.session_id }),
     }));
-  const { items: assistantItems, dialogs: assistantDialogs } = useAssistantMenu(assistant ? session : undefined);
+  const { items: assistantItems, dialogs: assistantDialogs, newSegment } = useAssistantMenu(assistant ? session : undefined);
   const assistantKnowledgeItem = assistantItems.find((item) => item.key === "kb");
   const assistantArchiveItem = assistantItems.find((item) => item.key === "archive");
   const assistantCompactItem = assistantItems.find((item) => item.key === "compact");
@@ -5990,6 +5991,14 @@ export const Header = memo(function Header({
       icon: assistantCompactItem.icon ?? "layers",
       disabled: assistantCompactItem.disabled,
       onSelect: assistantCompactItem.onSelect,
+    });
+  }
+  if (newSegment) {
+    offeredHeaderActions.push({
+      id: CONVERSATION_NEW_SEGMENT,
+      menuKey: "new-segment",
+      disabled: newSegment.disabled,
+      onSelect: newSegment.open,
     });
   }
   if (clearAction) {

@@ -1359,14 +1359,15 @@ function applyCountsView(event: CountsViewEvent) {
   set({ countsViews });
 }
 
+const conversationCapabilities = ["assistant_segments", "assistant_direction_clear", "assistant_new_segment"] as const;
+
 // The socket may get its hello before the default manager connects (#30069).
-// Only the live roster can refresh these two flags. An older hub omits them.
-export function syncConversationFeatures(expected: string[], manager?: {
-  online: boolean; assistant_segments?: boolean; assistant_direction_clear?: boolean;
-}) {
+// Only the live roster can refresh these conversation flags. An older hub omits them.
+export function syncConversationFeatures(expected: string[], manager?: { online: boolean } &
+  Partial<Record<typeof conversationCapabilities[number], boolean>>) {
   if (!manager || expected !== state.features || !appSocketReady()) return;
   let features = expected;
-  for (const key of ["assistant_segments", "assistant_direction_clear"] as const) {
+  for (const key of conversationCapabilities) {
     if (typeof manager[key] !== "boolean") continue;
     const supported = manager.online && manager[key];
     if (supported === features.includes(key)) continue;

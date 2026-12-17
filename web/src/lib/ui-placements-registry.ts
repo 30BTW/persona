@@ -237,6 +237,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/conversation.archive",
         "core/conversation.terminal",
         "core/conversation.compact",
+        "core/conversation.new-segment",
         "core/conversation.clear",
         "core/conversation.new-main",
         "core/conversation.pin",

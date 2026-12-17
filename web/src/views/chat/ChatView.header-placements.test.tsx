@@ -6,6 +6,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { groupAssistantMenu } from "../agent-menu-layout";
 import { ChatHeaderContribution } from "./ChatHeaderActions";
 import { openAgentMore } from "../../test/agent-menu";
 import { AGENT_ARCHIVES_FEATURE } from "../../lib/agent-archives";
@@ -28,6 +29,7 @@ import {
   CONVERSATION_ASK_ON_SIDE,
   CONVERSATION_CLEAR,
   CONVERSATION_COMPACT,
+  CONVERSATION_NEW_SEGMENT,
   CONVERSATION_COPY_SESSION_ID,
   CONVERSATION_DELETE,
   CONVERSATION_DIRECTION_HANDOFF,
@@ -126,6 +128,7 @@ const SERVER_GLOBAL_ENTRIES: readonly [PlacementID, UIPlacementVisibility][] = [
   ...PHASE3_GLOBAL_ENTRIES,
   [CONVERSATION_TERMINAL, "more"],
   [CONVERSATION_COMPACT, "more"],
+  [CONVERSATION_NEW_SEGMENT, "hidden"],
   [CONVERSATION_CLEAR, "more"],
   [CONVERSATION_NEW_MAIN, "more"],
   [CONVERSATION_PIN, "more"],
@@ -837,6 +840,23 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
       act(() => context!.click());
       expect(allMenuLabels()).toContain(t("assistant-assistantchat.compact"));
     }
+  });
+
+  it.each([500, 900])("keeps new segments hidden until placed after Compact at width %i", (width) => {
+    const offered = [
+      { id: CONVERSATION_COMPACT, menuKey: "compact", onSelect: vi.fn() },
+      { id: CONVERSATION_NEW_SEGMENT, menuKey: "new-segment", onSelect: vi.fn() },
+    ] as const;
+    expect(resolveConversationHeaderPlacements(width, offered).hiddenIds.has(CONVERSATION_NEW_SEGMENT)).toBe(true);
+    const snapshot = makeSnapshot([{
+      scope: uIPlacementScope(width === 500 ? "web:compact" : "web:regular"), region_id: REGION,
+      entries: [{ id: uIPlacementID(CONVERSATION_NEW_SEGMENT), visibility: "more" }],
+    }]);
+    const projected = projectConversationHeaderPlacements(snapshot.layout, snapshot.recommendation);
+    const { overflow } = resolveConversationHeaderPlacements(width, offered, projected);
+    const menu = groupAssistantMenu(overflow.map((action) => ({ ...action, key: action.menuKey! })));
+    const children = menu.find((item) => item.key === "context")?.children;
+    expect(Array.isArray(children) && children.map((item) => item.key)).toEqual(["compact", "new-segment"]);
   });
 
   it("controls Assistant main chat context actions (compact, clear, new-main) in real time", async () => {
