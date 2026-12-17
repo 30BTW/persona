@@ -174,6 +174,12 @@ func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
 		return policy.safeReadonlyStat(words[1:], cwd)
 	case "file":
 		return policy.safeReadonlyFile(words[1:], cwd)
+	case "strings":
+		return policy.safeReadonlyStrings(words[1:], cwd)
+	case "fd", "fdfind":
+		return policy.safeReadonlyFD(words[1:], cwd)
+	case "go":
+		return policy.safeReadonlyGo(words[1:], cwd)
 	case "sha1sum", "sha256sum", "sha512sum", "md5sum":
 		return policy.safeReadonlyChecksum(words[1:], cwd, false)
 	case "shasum":
@@ -2167,7 +2173,7 @@ func stdinStage(w []string) bool {
 		return w[0] == "tr" || len(a) == 0
 	case "yq":
 		return shellread.YqQuery(w)
-	case "paste", "expand", "unexpand", "column", "sort", "uniq", "cut", "nl", "tac", "fold", "fmt",
+	case "paste", "expand", "unexpand", "strings", "column", "sort", "uniq", "cut", "nl", "tac", "fold", "fmt",
 		"sha1sum", "sha256sum", "sha512sum", "md5sum", "shasum":
 		return scope{stdinOnly: true}.safeReadonlySegment(w, "")
 	}
