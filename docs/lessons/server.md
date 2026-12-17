@@ -9,6 +9,12 @@ Keep the recovery inside the original transaction and confirm that a second, ind
 Check the cursor again after subsequent migrations and one incremental write. A newer backfill can reset a stored
 hash when its last row is outside the roles eligible for indexing.
 
+## Include an offline conversation in the next rebuild (#34490)
+
+Exercise the first staged swap after a migration. Copying a valid historical row into a new table is a new write
+and can fail a newer constraint. Compare uncovered live rows and cursors directly, including any historical rows
+hidden by the search API. A covered empty conversation still needs to replace its previous index.
+
 ## An empty first handshake still decides source delivery (2026-12-16, #33387)
 
 Waiting for a non-empty feature list lets the manager announce session list patches after a probe. Applying that

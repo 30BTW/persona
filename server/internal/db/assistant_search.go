@@ -379,106 +379,75 @@ func (d *DB) SwapSearchStage(ctx context.Context, generation string, targetReset
 		if err != nil {
 			return err
 		}
-		staged, err := searchConversationKeys(ctx, tx, "assistant_search_stage_cursors", "assistant_search_stage_items")
+		live, err := liveSearchConversationKeys(ctx, tx)
 		if err != nil {
 			return err
 		}
-		live, err := searchConversationKeys(ctx, tx, "assistant_search_cursors", "assistant_search_items")
-		if err != nil {
-			return err
+		covered := make(map[SearchConversationKey]bool, len(live)+len(caughtUp))
+		for _, k := range live {
+			covered[k] = false
 		}
-		covered := map[searchConvKey]bool{}
 		for _, k := range caughtUp {
-			covered[searchConvKey{k.MachineID, k.SessionID}] = true
+			covered[k] = true
 		}
-		all := map[searchConvKey]bool{}
-		for _, k := range staged {
-			all[k] = true
-		}
-		for _, k := range live {
-			all[k] = true
-		}
-		for k := range covered {
-			all[k] = true
-		}
-		deleted := map[searchConvKey]bool{}
-		for k := range all {
-			err := conversationAvailableTx(ctx, tx, k.machine, k.session)
-			if err == nil {
-				continue
-			}
-			if errors.Is(err, ErrConversationDeleted) {
-				deleted[k] = true
-				continue
-			}
-			return err
-		}
-		// Only conversations explicitly caught up in this staged rebuild are covered. A partial staged read of a
-		// conversation that left the inventory (or was deleted) is discarded, and a live conversation not covered is
-		// carried over whole from the live generation.
-		for _, k := range staged {
-			if deleted[k] || !covered[k] {
-				if _, err := tx.Exec(ctx, `DELETE FROM assistant_search_stage_items WHERE machine_id = $1 AND session_id = $2`, k.machine, k.session); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, `DELETE FROM assistant_search_stage_cursors WHERE machine_id = $1 AND session_id = $2`, k.machine, k.session); err != nil {
-					return err
-				}
+
+		// Keep uncovered live rows in place. Reinserting a historical role
+		// into either table would check it as a new write (#34490).
+		var remove, publish searchSwapKeys
+		for k, ready := range covered {
+			err := conversationAvailableTx(ctx, tx, k.MachineID, k.SessionID)
+			switch {
+			case errors.Is(err, ErrConversationDeleted):
+				remove.add(k)
+			case err != nil:
+				return err
+			case ready:
+				// An empty caught-up chat must clear its old rows too.
+				remove.add(k)
+				publish.add(k)
 			}
 		}
-		for _, k := range live {
-			if deleted[k] || covered[k] {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO assistant_search_stage_items (machine_id, session_id, seq, item_id, role, ts, body, folded, checksum, prefix_hash)
+		// Filter the rows at publication, even if a partial conversation
+		// appeared in staging after the coverage snapshot.
+		const pairs = ` WHERE (machine_id, session_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))`
+		b := &pgx.Batch{}
+		if len(remove.machines) > 0 {
+			b.Queue(`DELETE FROM assistant_search_items`+pairs, remove.machines, remove.sessions)
+			b.Queue(`DELETE FROM assistant_search_cursors`+pairs, remove.machines, remove.sessions)
+		}
+		if len(publish.machines) > 0 {
+			b.Queue(`INSERT INTO assistant_search_items (machine_id, session_id, seq, item_id, role, ts, body, folded, checksum, prefix_hash)
 				SELECT machine_id, session_id, seq, item_id, role, ts, body, folded, checksum, prefix_hash
-				FROM assistant_search_items WHERE machine_id = $1 AND session_id = $2
-				ON CONFLICT (machine_id, session_id, seq, item_id) DO NOTHING`, k.machine, k.session); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO assistant_search_stage_cursors (machine_id, session_id, history, after_seq, indexed_at, prefix_hash)
+				FROM assistant_search_stage_items`+pairs, publish.machines, publish.sessions)
+			b.Queue(`INSERT INTO assistant_search_cursors (machine_id, session_id, history, after_seq, indexed_at, prefix_hash)
 				SELECT machine_id, session_id, history, after_seq, indexed_at, prefix_hash
-				FROM assistant_search_cursors WHERE machine_id = $1 AND session_id = $2
-				ON CONFLICT (machine_id, session_id) DO NOTHING`, k.machine, k.session); err != nil {
-				return err
-			}
+				FROM assistant_search_stage_cursors`+pairs, publish.machines, publish.sessions)
 		}
-		steps := []string{
-			`DELETE FROM assistant_search_items`,
-			`INSERT INTO assistant_search_items (machine_id, session_id, seq, item_id, role, ts, body, folded, checksum, prefix_hash)
-				SELECT machine_id, session_id, seq, item_id, role, ts, body, folded, checksum, prefix_hash
-				FROM assistant_search_stage_items`,
-			`DELETE FROM assistant_search_cursors`,
-			`INSERT INTO assistant_search_cursors (machine_id, session_id, history, after_seq, indexed_at, prefix_hash)
-				SELECT machine_id, session_id, history, after_seq, indexed_at, prefix_hash
-				FROM assistant_search_stage_cursors`,
-			`DELETE FROM assistant_search_stage_items`,
-			`DELETE FROM assistant_search_stage_cursors`,
-			`DELETE FROM assistant_search_rebuild`,
-		}
-		for _, q := range steps {
-			if _, err := tx.Exec(ctx, q); err != nil {
-				return err
-			}
-		}
-		return nil
+		b.Queue(`DELETE FROM assistant_search_stage_items`)
+		b.Queue(`DELETE FROM assistant_search_stage_cursors`)
+		b.Queue(`DELETE FROM assistant_search_rebuild`)
+		return tx.SendBatch(ctx, b).Close()
 	})
 }
 
-type searchConvKey struct{ machine, session string }
+type searchSwapKeys struct{ machines, sessions []string }
 
-func searchConversationKeys(ctx context.Context, tx pgx.Tx, cursorsTable, itemsTable string) ([]searchConvKey, error) {
-	rows, err := tx.Query(ctx, `SELECT machine_id, session_id FROM `+cursorsTable+`
-		UNION SELECT DISTINCT machine_id, session_id FROM `+itemsTable+`
-		ORDER BY machine_id, session_id`)
+func (s *searchSwapKeys) add(k SearchConversationKey) {
+	s.machines = append(s.machines, k.MachineID)
+	s.sessions = append(s.sessions, k.SessionID)
+}
+
+func liveSearchConversationKeys(ctx context.Context, tx pgx.Tx) ([]SearchConversationKey, error) {
+	rows, err := tx.Query(ctx, `SELECT machine_id, session_id FROM assistant_search_cursors
+		UNION SELECT machine_id, session_id FROM assistant_search_items`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []searchConvKey
+	var out []SearchConversationKey
 	for rows.Next() {
-		var k searchConvKey
-		if err := rows.Scan(&k.machine, &k.session); err != nil {
+		var k SearchConversationKey
+		if err := rows.Scan(&k.MachineID, &k.SessionID); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
