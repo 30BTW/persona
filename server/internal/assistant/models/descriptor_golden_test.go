@@ -207,6 +207,66 @@ func TestBuiltinDescriptorAliasesResolve(t *testing.T) {
 	}
 }
 
+// TestInferAgentFromLauncherNameUsesDescriptors pins the W7-1f central switch
+// convergence: launcher names canonicalize through the descriptor table
+// (including traex and its aliases), the external omp launcher stays exact,
+// and an unknown wrapper infers no agent.
+func TestInferAgentFromLauncherNameUsesDescriptors(t *testing.T) {
+	want := map[string]string{
+		"claude":      "claude",
+		"codex":       "codex",
+		"agy":         "agy",
+		"traex":       "traex",
+		"trae-cli":    "traex",
+		"trae_cli":    "traex",
+		"antigravity": "agy",
+		"omp":         "omp",
+		"pi":          "",
+		"cursor":      "",
+		"my-wrapper":  "",
+		"":            "",
+	}
+	for name, wantAgent := range want {
+		if got := InferAgentFromLauncherName(name); got != wantAgent {
+			t.Errorf("InferAgentFromLauncherName(%q) = %q, want %q", name, got, wantAgent)
+		}
+	}
+}
+
+// TestAgentDisplayNameUsesDescriptors pins branded names from the descriptor
+// table while external/unknown agents keep their raw label.
+func TestAgentDisplayNameUsesDescriptors(t *testing.T) {
+	want := map[string]string{
+		"claude": "Claude Code",
+		"codex":  "Codex",
+		"agy":    "Antigravity",
+		"traex":  "TRAE CLI",
+		"omp":    "omp",
+		"cursor": "cursor",
+		"weird":  "weird",
+	}
+	for agent, wantName := range want {
+		if got := AgentDisplayName(agent); got != wantName {
+			t.Errorf("AgentDisplayName(%q) = %q, want %q", agent, got, wantName)
+		}
+	}
+}
+
+// TestModelRunAgentSupportedUsesDescriptorBehavior pins the model.run gate to
+// the descriptor Behaviors.ModelRun fact: empty agent is decided by source
+// checks, claude/codex/agy are supported, and traex/external families are not.
+func TestModelRunAgentSupportedUsesDescriptorBehavior(t *testing.T) {
+	supported := map[string]bool{
+		"": true, "claude": true, "codex": true, "agy": true,
+		"traex": false, "omp": false, "pi": false, "cursor": false, "weird": false,
+	}
+	for agent, want := range supported {
+		if got := modelRunAgentSupported(agent); got != want {
+			t.Errorf("modelRunAgentSupported(%q) = %v, want %v", agent, got, want)
+		}
+	}
+}
+
 // TestBuiltinTakeoverCapabilityIsUnified pins w7-f5: the descriptor carries a
 // single strongly typed takeover kind per driver, matching the routes that
 // exist today (Claude and Codex); Antigravity and TRAE have no takeover route.

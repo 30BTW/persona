@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/builtin"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -156,7 +157,7 @@ func validModesFor(launcher, mode, effort string) error {
 	if mode != "" && !slices.Contains(permissionModes, mode) {
 		return fmt.Errorf("unknown permission mode %q", mode)
 	}
-	if !proto.ValidModelRunEffort(launcherAgentType(launcher), effort) {
+	if !builtin.EffortSupported(launcherAgentType(launcher), effort) {
 		return fmt.Errorf("unknown effort level %q", effort)
 	}
 	return nil

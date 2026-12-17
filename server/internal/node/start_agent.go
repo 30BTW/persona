@@ -1,12 +1,14 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/agentexec/builtin"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -88,6 +90,7 @@ func typedLaunchers(list []proto.Launcher) []agentLauncher {
 			if t == "" {
 				t = launcherAgentType(l.Name)
 			}
+			l.Driver = builtin.WireForFamily(cmp.Or(l.Agent, l.Name)) // strict family, not the Claude-defaulted t
 			out = append(out, agentLauncher{Launcher: l, AgentType: t})
 			seen[l.Name] = true
 		}

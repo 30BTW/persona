@@ -10,15 +10,15 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The name→family table (including "only exact omp") is golden-tested in
-// agentexec; here the node wrapper and typedLaunchers projection stay.
+// The name→family table is golden-tested in agentexec; typedLaunchers projects AgentType and Driver.
 func TestLauncherAgentTypeOmp(t *testing.T) {
-	if got := launcherAgentType(ompAgent); got != ompAgent {
-		t.Fatalf("launcherAgentType(%q) = %q, want %q", ompAgent, got, ompAgent)
-	}
-	list := typedLaunchers([]proto.Launcher{{Name: "omp"}, {Name: "claude"}})
-	if list[0].AgentType != ompAgent || list[1].AgentType != "claude" {
-		t.Fatalf("typed launchers %+v", list)
+	list := typedLaunchers([]proto.Launcher{{Name: "omp"}, {Name: "claude"}, {Name: "codex"}, {Name: "traex"}, {Name: "mystery"}})
+	wantType := []string{ompAgent, "claude", "codex", traexAgent, "claude"}
+	wantDriver := []bool{false, true, true, true, false}
+	for i, l := range list {
+		if l.AgentType != wantType[i] || (l.Driver != nil) != wantDriver[i] {
+			t.Fatalf("%s: type=%q driver=%v, want %q/%v: %+v", l.Name, l.AgentType, l.Driver != nil, wantType[i], wantDriver[i], l)
+		}
 	}
 }
 

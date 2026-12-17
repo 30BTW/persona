@@ -51,6 +51,19 @@ func typedEfforts(in []string) []agentexec.EffortLevel {
 	return out
 }
 
+// effortLevels projects the canonical per-family effort word list from the
+// proto model.run vocabulary table into the descriptor's closed EffortLevel
+// type. proto is the dependency-free vocabulary layer; the descriptor aligns
+// to it one-way rather than keeping a second word list.
+func effortLevels(family agentexec.Family) []agentexec.EffortLevel {
+	return typedEfforts(proto.ModelRunEffortVocabulary(string(family)).Levels)
+}
+
+// effortAllowAuto projects the per-family "auto" selection bit.
+func effortAllowAuto(family agentexec.Family) bool {
+	return proto.ModelRunEffortVocabulary(string(family)).AllowAuto
+}
+
 // inboxModesAgent is the effective inbox.agent set shared by Claude, Codex and
 // TRAE: the full start vocabulary minus the universally rejected plan mode
 // (dispatchcap matrix PurposeAgent rule). Order follows proto.PermissionModes.
@@ -78,8 +91,8 @@ var Claude = agentexec.DriverDescriptor{
 	Vocabulary: agentexec.Vocabulary{
 		PermissionModes:      typedModes(proto.PermissionModes),
 		InboxPermissionModes: slices.Clone(inboxModesAgent),
-		EffortLevels:         typedEfforts(proto.EffortLevels),
-		AllowAutoEffort:      true,
+		EffortLevels:         effortLevels(FamilyClaude),
+		AllowAutoEffort:      effortAllowAuto(FamilyClaude),
 	},
 	Uses: agentexec.Uses{
 		InteractiveSession: true,
@@ -131,8 +144,8 @@ var Codex = agentexec.DriverDescriptor{
 	Vocabulary: agentexec.Vocabulary{
 		PermissionModes:      typedModes(proto.PermissionModes),
 		InboxPermissionModes: slices.Clone(inboxModesAgent),
-		EffortLevels:         typedEfforts(proto.CodexEffortLevels),
-		AllowAutoEffort:      true,
+		EffortLevels:         effortLevels(FamilyCodex),
+		AllowAutoEffort:      effortAllowAuto(FamilyCodex),
 	},
 	Uses: agentexec.Uses{
 		InteractiveSession: true,
@@ -188,8 +201,8 @@ var AGY = agentexec.DriverDescriptor{
 	},
 	Vocabulary: agentexec.Vocabulary{
 		PermissionModes: typedModes(proto.PermissionModes),
-		EffortLevels:    typedEfforts(proto.EffortLevels),
-		AllowAutoEffort: false,
+		EffortLevels:    effortLevels(FamilyAGY),
+		AllowAutoEffort: effortAllowAuto(FamilyAGY),
 		// dispatchcap agy inboxModes mask: default, acceptEdits,
 		// bypassPermissions; plan is universally rejected and auto is masked out.
 		InboxPermissionModes: []agentexec.PermissionMode{
@@ -256,8 +269,8 @@ var TraeX = agentexec.DriverDescriptor{
 		// inbox.agent reaches traex through the chat-mode branch, which accepts
 		// every canonical mode except the universal plan rejection.
 		InboxPermissionModes: slices.Clone(inboxModesAgent),
-		EffortLevels:         typedEfforts(proto.CodexEffortLevels),
-		AllowAutoEffort:      false,
+		EffortLevels:         effortLevels(FamilyTraex),
+		AllowAutoEffort:      effortAllowAuto(FamilyTraex),
 	},
 	Uses: agentexec.Uses{
 		InteractiveSession: true,
