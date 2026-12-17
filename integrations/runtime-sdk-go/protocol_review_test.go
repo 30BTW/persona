@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -44,7 +45,15 @@ const nodeSendPayload = `{
   "context": "Previous turn context",
   "supervision_instructions": "Keep answers short.",
   "a2a_wake_on_send": true,
-  "channel": "default",
+  "channel": {
+    "id": "agy-acct-a",
+    "auth_mode": "gemini-api-key",
+    "rev": "r7",
+    "env": {
+      "PERSONA_AGY_MODEL_PROVIDER": "gemini",
+      "GOOGLE_GEMINI_BASE_URL": "https://gemini.example.invalid"
+    }
+  },
   "native_channel": false,
   "orchestrator": {"planner": "planner-model", "executor": "executor-model"},
   "assistant_write_boundary": true,
@@ -110,9 +119,16 @@ func TestSendRequestDecodesAllNodeForwardedFields(t *testing.T) {
 	if req.GuestToken != "fedcba9876543210fedcba9876543210" {
 		t.Fatalf("guest_token = %q", req.GuestToken)
 	}
-	if req.Channel != "default" || req.Orchestrator == nil ||
+	if req.Channel == nil || req.Channel.ID != "agy-acct-a" ||
+		req.Channel.AuthMode != "gemini-api-key" || req.Channel.Rev != "r7" ||
+		len(req.Channel.Env) != 2 ||
+		req.Channel.Env["PERSONA_AGY_MODEL_PROVIDER"] != "gemini" ||
+		req.Channel.Env["GOOGLE_GEMINI_BASE_URL"] != "https://gemini.example.invalid" {
+		t.Fatalf("channel object not decoded: %+v", req.Channel)
+	}
+	if req.Orchestrator == nil ||
 		req.Orchestrator.Planner != "planner-model" || req.Orchestrator.Executor != "executor-model" {
-		t.Fatalf("agent-specific turn fields wrong: channel=%q orchestrator=%+v", req.Channel, req.Orchestrator)
+		t.Fatalf("orchestrator field wrong: %+v", req.Orchestrator)
 	}
 	if !req.AssistantWriteBoundary || len(req.AssistantSandbox) != 1 || req.AssistantWriteGeneration != 7 {
 		t.Fatalf("write profile fields wrong: boundary=%v sandbox=%#v gen=%d",
@@ -166,6 +182,139 @@ func TestSendRequestOverWireReachesOnSend(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("OnSend was not invoked")
+	}
+}
+
+// TestChannelSpecRoundTripsNodeAgyWire verifies ChannelSpec uses the exact
+// server/internal/node.agyChannelSpec JSON keys and survives a
+// marshal -> node-shaped decode -> SDK decode round trip.
+func TestChannelSpecRoundTripsNodeAgyWire(t *testing.T) {
+	original := ChannelSpec{
+		ID:       "agy-profile-work",
+		AuthMode: "gemini-api-key",
+		Rev:      "r7",
+		Env:      map[string]string{"PERSONA_AGY_MODEL_PROVIDER": "gemini"},
+	}
+	raw, err := json.Marshal(original)
+	if err != nil {
+		t.Fatalf("marshal ChannelSpec: %v", err)
+	}
+
+	// Decode with the node's exact agyChannelSpec tags as the cross-check.
+	var nodeShape struct {
+		ID       string            `json:"id"`
+		AuthMode string            `json:"auth_mode"`
+		Rev      string            `json:"rev,omitempty"`
+		Env      map[string]string `json:"env,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &nodeShape); err != nil {
+		t.Fatalf("node-shaped decode of channel: %v", err)
+	}
+	if nodeShape.ID != original.ID || nodeShape.AuthMode != original.AuthMode ||
+		nodeShape.Rev != original.Rev || nodeShape.Env["PERSONA_AGY_MODEL_PROVIDER"] != "gemini" {
+		t.Fatalf("channel wire shape mismatch: %+v", nodeShape)
+	}
+
+	var decoded ChannelSpec
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("decode ChannelSpec: %v", err)
+	}
+	if decoded.ID != original.ID || decoded.AuthMode != original.AuthMode ||
+		decoded.Rev != original.Rev || len(decoded.Env) != 1 ||
+		decoded.Env["PERSONA_AGY_MODEL_PROVIDER"] != "gemini" {
+		t.Fatalf("channel round trip mismatch: %+v", decoded)
+	}
+
+	// A native OAuth channel with no rev/env omits both keys.
+	minimal, err := json.Marshal(ChannelSpec{ID: "agy", AuthMode: "oauth"})
+	if err != nil {
+		t.Fatalf("marshal minimal channel: %v", err)
+	}
+	if string(minimal) != `{"id":"agy","auth_mode":"oauth"}` {
+		t.Fatalf("minimal channel wire = %s", minimal)
+	}
+	var minimalDecoded ChannelSpec
+	if err := json.Unmarshal(minimal, &minimalDecoded); err != nil {
+		t.Fatalf("decode minimal channel: %v", err)
+	}
+	if minimalDecoded.Rev != "" || minimalDecoded.Env != nil {
+		t.Fatalf("omitted rev/env should stay zero: %+v", minimalDecoded)
+	}
+}
+
+// TestSendRequestChannelSpecWireForSendAndSendUnseen drives the real client +
+// fake node for both session.send and session.send_unseen. The node sends
+// channel as an agyChannelSpec object; a string-typed field would fail
+// json.Unmarshal, the call would return invalid params, and OnSend would not run.
+func TestSendRequestChannelSpecWireForSendAndSendUnseen(t *testing.T) {
+	ctx := testCtx(t)
+	node := startFakeNode(t, fakeNodeOptions{})
+
+	got := make(chan SendRequest, 2)
+	client, err := NewClient(Config{
+		Runtime:    "channel-spec-driver",
+		SocketPath: node.socketPath,
+		OnSend: func(_ context.Context, req SendRequest) (SendResult, error) {
+			got <- req
+			return SendResult{OK: true}, nil
+		},
+		BaseRetry: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	if err := client.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := client.WaitReady(ctx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+
+	cases := []struct {
+		method string
+		msgID  string
+	}{
+		{MethodSessionSend, "channel-send-0001"},
+		{MethodSessionSendUnseen, "channel-unseen-0001"},
+	}
+	for _, tc := range cases {
+		// Distinct client_msg_id per method so the send dedup cache does not
+		// collapse the second call into the first completed result.
+		payload := fmt.Sprintf(`{
+  "session_id": "runtime-sess-channel",
+  "text": "Run with the isolated account channel",
+  "client_msg_id": %q,
+  "channel": {
+    "id": "agy-profile-work",
+    "auth_mode": "oauth",
+    "rev": "channel-rev-1",
+    "env": {"AGY_ACCOUNT": "work", "HTTPS_PROXY": "http://127.0.0.1:7890"}
+  }
+}`, tc.msgID)
+		var result SendResult
+		if err := node.CallClient(ctx, tc.method, json.RawMessage(payload), &result); err != nil {
+			t.Fatalf("%s with channel object: %v", tc.method, err)
+		}
+	}
+
+	for i, tc := range cases {
+		select {
+		case req := <-got:
+			ch := req.Channel
+			if ch == nil {
+				t.Fatalf("case %d %s: channel object not decoded", i, tc.method)
+			}
+			if ch.ID != "agy-profile-work" || ch.AuthMode != "oauth" || ch.Rev != "channel-rev-1" {
+				t.Fatalf("case %d %s: channel scalars wrong: %+v", i, tc.method, ch)
+			}
+			if len(ch.Env) != 2 || ch.Env["AGY_ACCOUNT"] != "work" ||
+				ch.Env["HTTPS_PROXY"] != "http://127.0.0.1:7890" {
+				t.Fatalf("case %d %s: channel env wrong: %#v", i, tc.method, ch.Env)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("case %d %s: OnSend was not invoked", i, tc.method)
+		}
 	}
 }
 

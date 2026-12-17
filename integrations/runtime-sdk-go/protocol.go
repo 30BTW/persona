@@ -410,8 +410,10 @@ type SendRequest struct {
 	// re-attested before the turn runs (origin change, policy rotation).
 	RestartWorker bool `json:"restart_worker,omitempty"`
 
-	// Agent-specific Antigravity turn fields.
-	Channel       string            `json:"channel,omitempty"`
+	// Agent-specific Antigravity turn fields. Channel is the per-account
+	// isolated pool spec the node builds in agyChannelSpec; it is an object on
+	// the wire, never a bare string.
+	Channel       *ChannelSpec      `json:"channel,omitempty"`
 	NativeChannel bool              `json:"native_channel,omitempty"`
 	Orchestrator  *SendOrchestrator `json:"orchestrator,omitempty"`
 
@@ -454,6 +456,19 @@ type GuestPolicy struct {
 	Cwd               string   `json:"cwd"`
 	StripBuiltinTools bool     `json:"strip_builtin_tools"`
 	IsolateOwnerSetup bool     `json:"isolate_owner_setup"`
+}
+
+// ChannelSpec is the isolated Antigravity channel routing and credential
+// descriptor the node forwards as "channel" on session.send (and session.start).
+// It mirrors server/internal/node.agyChannelSpec exactly: each
+// (id, auth_mode, rev) runs in its own isolated ACP process pool, and Env
+// carries that channel's environment. The node always emits an object; a
+// native OAuth pool with no spec omits the key and sets native_channel instead.
+type ChannelSpec struct {
+	ID       string            `json:"id"`
+	AuthMode string            `json:"auth_mode"`
+	Rev      string            `json:"rev,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
 }
 
 // SendOrchestrator is the Antigravity orchestrator configuration forwarded on

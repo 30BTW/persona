@@ -31,7 +31,7 @@ func TestDefaultSocketPathOverridePrecedence(t *testing.T) {
 
 func TestDefaultSocketPathFallsBackToDotPersona(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("PERSONA_HOME", "")
 	t.Setenv("PERSONA_RUNTIME_SOCKET", "")
 
@@ -42,9 +42,19 @@ func TestDefaultSocketPathFallsBackToDotPersona(t *testing.T) {
 	}
 }
 
+// setTestHome pins the directory that os.UserHomeDir resolves on each GOOS.
+// Unix reads HOME while Windows reads USERPROFILE; setting only HOME leaves
+// the Windows test pointing at the real profile. HOMEDRIVE/HOMEPATH are not
+// consulted by os.UserHomeDir, so they need no override.
+func setTestHome(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
 func TestNormalizePersonaHomeMatchesNodeResolver(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	if got := normalizePersonaHome("~"); got != home {
 		t.Fatalf("~ => %q, want %q", got, home)
