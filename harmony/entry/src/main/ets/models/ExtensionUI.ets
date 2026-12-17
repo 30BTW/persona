@@ -12,7 +12,7 @@ import { tr } from '../design/Strings';
 import type { ExtensionPresentation } from '../core/ExtensionPresentation';
 import type { ExtensionConversation, ExtensionConversationHost, ExtensionConversationOrigin } from '../core/ExtensionConversation';
 import { parseConversationIntent, validConversationOrigin } from '../core/ExtensionConversation';
-import { HARMONY_VIEW_UI_VERSION } from '../core/SurfaceStream';
+import { HARMONY_STREAM_V1_UI_VERSION, HARMONY_VIEW_UI_VERSION } from '../core/SurfaceStream';
 import { ViewDataModelStore } from '../core/ViewExpr';
 import {
   actionForStreamEvent, extensionUIActionSlotsForView, extensionUIFieldValues, parseExtensionUIFrame, parseExtensionUIEvent,
@@ -289,7 +289,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
   }
   private pageByKey(key: string): ExtensionUIPageState | undefined { return this.stack.find((page: ExtensionUIPageState) => page.key === key); }
   static readonly ASSISTANT_CARD_UI_VERSION: number = HARMONY_VIEW_UI_VERSION;
-  static readonly STREAM_UI_VERSION: number = HARMONY_VIEW_UI_VERSION;
+  static readonly STREAM_UI_VERSION: number = HARMONY_STREAM_V1_UI_VERSION;
   static readonly STREAM_PROTOCOL_V2: number = 2;
   private conversationOrigin(): ExtensionConversationOrigin | undefined {
     const host = this.conversationHost;
@@ -350,6 +350,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
   }
   private contextForStream(): ExtensionViewRecord {
     const context = this.requestContext();
+    context['ui_version'] = ExtensionUIModel.STREAM_UI_VERSION;
     const stream: ExtensionViewRecord = { protocol: 1, components: ExtensionUIModel.streamComponents() };
     context['stream'] = stream;
     return context;
