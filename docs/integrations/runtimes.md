@@ -1083,6 +1083,10 @@ publishes the foreground turn as done. A task completion message starts a new fo
 reply can settle that round, and the companion can deliver the head of the queue through the loaded worker when its
 options match. The tasks keep running and the hub can deliver relays during this background wait.
 
+A task can also finish by changing the status of an earlier exported step without sending a message (#33980).
+While the native prompt stays open, the companion compares the running and finished tasks on each changed export.
+A change refreshes the session list without reopening the foreground turn or replaying the input.
+
 The companion includes `agy_acp_pid` in its local session update when the foreground is done and background work
 remains. The node checks that the worker belongs to the companion, then samples its command processes and each
 remaining shell's task log. A quiet shell-only session can report `background_waiting`. After ten minutes without

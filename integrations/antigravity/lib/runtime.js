@@ -1443,6 +1443,22 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     });
     return true;
   }
+  // A native prompt may stay open after its foreground reply. Finishing a
+  // background task can rewrite an earlier step without appending any items.
+  // Reuse the prompt poll's export and the existing task cache. Never retain
+  // the transcript, task descriptions or command output in the comparison key.
+  function observeSettledBackground(rawId, turn, steps) {
+    if (turn.bgSettledIndex === undefined || turn.cancelled) return;
+    const tasks = backgroundTasks(rawId, steps);
+    const previous = turn.settledBackground;
+    if (previous?.ref.deref() === tasks) return;
+    const key = JSON.stringify([
+      tasks.running.map(t => t.id),
+      tasks.ended.map(t => [t.id, t.status, t.ended_at]),
+    ]);
+    turn.settledBackground = { ref: new WeakRef(tasks), key };
+    if (previous && previous.key !== key) rt.sessionsChanged(0);
+  }
   function pollForegroundTurn(rawId, pid, turn, acp, exported, now) {
     const runner = activeTurns.get(pid), native = runner.nativePrompt;
     if (turn.cancelled || turn.compactStopping) {
@@ -4945,6 +4961,7 @@ function prepareLiveTurn(rawId, turn) {
       turn.streamingText = "";
       turn.lastBgReplyIndex = turn.bgSettledIndex;
       turn.bgSettledIndex = undefined;
+      turn.settledBackground = undefined;
       settledTurns.delete(rawId);
       writePrivate(brainDirOf(rawId), TURN_COMPLETION, "");
     }
@@ -5270,6 +5287,7 @@ const runPromptPollTick = (snapshotOverride) => {
     if (due && snapshot.raw || now >= turn.cancelDeadline) {
       pollForegroundTurn(rawId, pid, turn, acp, snapshot.exported, now);
     }
+    observeSettledBackground(rawId, turn, steps);
     syncTranscriptAppend(rawId, undefined, snapshot.raw ? snapshot : undefined);
   };
 const prepare = () => {

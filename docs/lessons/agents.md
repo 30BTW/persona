@@ -8,6 +8,12 @@ Exercise both a changed target and an invalidation followed by identical rules. 
 Normalize the configured route prefix before issuing a grant, then compare the full path the proxy will forward.
 When an approval is edited, check the relay's socket selector too. Remote nodes can receive an empty environment for two different relays.
 
+## Observe background work after the foreground reply (#33980)
+
+An exported step can change from running to finished without advancing the last sequence. Verify the running
+task on the first published row before changing its status in a test. Otherwise the first list can race ahead
+and include the result, hiding a missing update. Disable periodic refresh for this check.
+
 ## Keep follow-ups behind a pending decision (#32511)
 
 The manager may already show a card when the node still sees a running turn. A local approval can also arrive

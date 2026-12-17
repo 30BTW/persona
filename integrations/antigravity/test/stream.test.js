@@ -421,9 +421,10 @@ test('an exported subagent report stays visible without renewing the foreground 
 })
 
 test('foreground completion survives a silent background finish while the native prompt remains open', async (t) => {
-  let elapsed = 0
+  let elapsed = 0, polls = 0
   const { node, directory, chunk, promptCount, runtime } = await fixture(t, {
-    exportPollMs: 20, bgWaitGraceMs: 0, workClock: () => elapsed,
+    refreshMs: 0, exportPollMs: 20, bgWaitGraceMs: 0,
+    workClock: () => { polls++; return elapsed },
   })
   const send = 'Start a background check.'
   await node.peer.call('session.send', { session_id: SESSION, text: send })
@@ -441,10 +442,19 @@ test('foreground completion survives a silent background finish while the native
   await until('the foreground reply has settled', () => readFileSync(marker, 'utf8').trim())
   assert.equal(runtime.idle(), false, 'foreground settlement must leave ACP prompt pending')
 
+  const row = () => node.last('runtime.sessions')?.sessions.find((session) => session.session_id === SESSION)
+  // Let the first list finish. Otherwise its in-flight read may include the edit,
+  // hiding a missed notification when only the task status changes in place.
+  await until('the foreground result lists the running task', () =>
+    row()?.status === 'done' && row()?.background?.length === 1)
   steps[2] = { ...steps[2], status: 'DONE', updated_at: new Date().toISOString() }
   transcripts(directory, steps, steps)
-  const row = () => node.last('runtime.sessions')?.sessions.find((session) => session.session_id === SESSION)
   await until('background completion appears on the session', () => row()?.background_ended?.length)
+  assert.equal(row().background_ended[0].status, 'completed')
+  assert.equal(row().background?.length ?? 0, 0)
+  const published = node.all('runtime.sessions').length, atPoll = polls
+  await until('several unchanged polls', () => polls >= atPoll + 4)
+  assert.equal(node.all('runtime.sessions').length, published, 'unchanged work must not push the list again')
   elapsed = 16 * 60_000
   await node.peer.call('session.send', { session_id: SESSION, text: 'Next foreground input.' })
   await promptCount(2)
