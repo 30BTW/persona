@@ -10,6 +10,7 @@ import type { HttpCallHeadersResponse } from './HubRepository';
 import { DemoTransport } from './DemoTransport';
 import { clientLocale } from '../core/ClientLocale';
 import {
+  DEMO_ACTION_BATCH_SUMMARY,
   DEMO_ASIDE_ORIGIN,
   DEMO_BENCHMARKS_TSV,
   DEMO_DIAGRAM_SVG,
@@ -28,6 +29,7 @@ import {
   DEMO_TODOS_V2_CAN_WAIT_SLA,
   DEMO_TODOS_V2_DIGEST_WINDOW,
   DEMO_TODOS_V2_REVIEW_SLA,
+  DEMO_V17_HEALTH_CHART_BLOCK,
   DEMO_WAV_BASE64,
   demoAsideSupportedEngine,
   demoManagedBlocks,
@@ -315,6 +317,8 @@ export class DemoRepository extends HubRepository {
   private demoCollabGroups: DemoRecord[] = [];
   private demoCollabLarkRequests: DemoRecord[] = [];
   private demoCollabLarkBindings: DemoRecord[] = [];
+  private demoMemoryDreamsData: DemoRecord = {};
+  private todoLinksData: Map<string, DemoRecord[]> = new Map();
   private transcriptHistory: Map<string, string> = new Map();
   private demoTailBranches: Map<string, DemoRecord[]> = new Map();
   private demoBranches: Map<string, DemoRecord> = new Map();
@@ -1022,10 +1026,14 @@ export class DemoRepository extends HubRepository {
     const htmlCardItem = this.item('assistant', htmlCardMessage);
     this.demoMainHtmlItemId = Wire.text(htmlCardItem, 'id');
     this.demoMainHtmlBlockKey = this.demoMainHtmlItemId + '/0';
+    const v17ChartMessage = 'Weekly HarmonyOS Health summary with UI v16 thumbnail and UI v17 dual-axis chart.\n\n```persona-view\n' +
+      JSON.stringify(DEMO_V17_HEALTH_CHART_BLOCK) + '\n```';
+    const v17ChartItem = this.item('assistant', v17ChartMessage);
     this.transcripts.set(this.transcriptKey(DEMO_MACHINE, this.mainId), [
       this.item('assistant', 'Ready to explore the local Persona demo. Messages stay on this device and do not reach an agent or service.'),
       this.item('assistant', '### What you can preview offline\n- **Agents & Live Workbench** — inspect rich Markdown reports, code blocks, diffs, files, and terminal output\n- **Needs You Queue** — approve or decline the open release plan in *Review release checks*\n- **Machines & Quota** — browse live-shaped CPU, memory, per-core load, and subscription windows\n- **Inbox & To-Dos** — reply to sample threads, hand off items, or complete tasks'),
-      htmlCardItem
+      htmlCardItem,
+      v17ChartItem
     ]);
     const mainItems = this.transcripts.get(this.transcriptKey(DEMO_MACHINE, this.mainId)) || [];
     if (mainItems.length >= 2) {
@@ -1357,6 +1365,17 @@ export class DemoRepository extends HubRepository {
         demoRecord(['id', 'kind', 'tool_name', 'status', 'created_at', 'summary'], [
           'demo-perm-answered-via-1', 'permission', 'Bash', 'resolved', askedAtDemo, 'Run release verification script'
         ])
+      ]),
+      demoRecord(['id', 'machine_id', 'session_id', 'manager', 'status', 'revision', 'created_at', 'expires_at', 'interaction'], [
+        'demo-action-batch-lark-1', DEMO_MACHINE, 'demo-agent-changelog', DEMO_MANAGER, 'open', 'demo-rev-batch-1', askedAtDemo,
+        new Date(Date.now() + 10 * 60000).toISOString(),
+        demoRecord(
+          ['id', 'kind', 'tool_name', 'status', 'created_at', 'expires_at', 'owner_proposal', 'private', 'write_operation', 'outward_write', 'decision_class', 'always_honored', 'no_hand_back', 'summary'],
+          [
+            'demo-action-batch-lark-1', 'permission', 'propose_external_actions', 'open', askedAtDemo,
+            new Date(Date.now() + 10 * 60000).toISOString(), true, true, true, true, 'outward', false, true, DEMO_ACTION_BATCH_SUMMARY
+          ]
+        )
       ])
     ];
     this.demoExtensionDetails = new Map();
@@ -1467,6 +1486,58 @@ export class DemoRepository extends HubRepository {
         ['demo-dec-docs-1', 'demo-todo-docs', 'Target devices for changelog notes?', 'Phone, Foldable, and Mate XT 2', 'Cover all adaptive breakpoints', 'outcome', '', '', '', '', '', '2026-11-27T08:50:00Z']
       )
     ]);
+    this.todoLinksData = new Map();
+    this.todoLinksData.set('demo-todo-release', [
+      demoRecord(['id', 'kind', 'role', 'label', 'url', 'delivery_state'], [
+        'demo-link-rel-1', 'preview', 'deliverable', 'Release Desk Preview', 'https://preview.example.com/releasedesk/v2-4', 'ready'
+      ]),
+      demoRecord(['id', 'kind', 'role', 'label', 'url', 'delivery_state'], [
+        'demo-link-rel-2', 'report', 'deliverable', 'Wave 54 Verification Report', 'https://reports.example.com/harmony/wave54', 'ready'
+      ]),
+      demoRecord(['id', 'kind', 'role', 'label', 'url', 'delivery_state'], [
+        'demo-link-rel-3', 'diff', 'deliverable', 'HarmonyOS Parity Diff', 'https://github.com/example/releasedesk/pull/142/files', 'ready'
+      ])
+    ]);
+    this.todoLinksData.set('demo-todo-docs', [
+      demoRecord(['id', 'kind', 'role', 'label', 'url', 'delivery_state'], [
+        'demo-link-doc-1', 'report', 'deliverable', 'Release Notes Draft', 'https://reports.example.com/harmony/release-notes', 'ready'
+      ])
+    ]);
+    const dreamRun2 = demoRecord(
+      ['id', 'kind', 'state', 'started_at', 'finished_at', 'change'],
+      [
+        'dream-run-2',
+        'preferences',
+        'changed',
+        '2026-11-27T02:00:00Z',
+        '2026-11-27T02:00:18Z',
+        demoRecord(
+          ['summary', 'before', 'after', 'sources', 'undo'],
+          [
+            'Consolidated release verification preferences from main conversation',
+            '- Report build status.',
+            '- Report build status.\n- Prefer direct diffs and exact test counts over high-level summaries.',
+            [demoRecord(
+              ['href', 'kind', 'label'],
+              ['/persona/' + encodeURIComponent(this.mainId) + '?machine=' + encodeURIComponent(DEMO_MACHINE) + '&manager=' + encodeURIComponent(DEMO_MANAGER), 'conversation', 'Main conversation']
+            )],
+            'available'
+          ]
+        )
+      ]
+    );
+    const dreamRun1 = demoRecord(
+      ['id', 'kind', 'state', 'reason', 'started_at', 'finished_at'],
+      ['dream-run-1', 'communication_style', 'no_change', 'no_input', '2026-11-26T02:00:00Z', '2026-11-26T02:00:04Z']
+    );
+    this.demoMemoryDreamsData = demoRecord(
+      ['current', 'last', 'history'],
+      [
+        demoRecord(['state', 'next_at'], ['waiting', '2026-11-28T02:00:00Z']),
+        cloneRecord(dreamRun2),
+        [dreamRun2, dreamRun1]
+      ]
+    );
     this.demoRolePipelines.set('demo-todo-release', demoRecord(
       ['todo_id', 'title', 'max_rework_rounds', 'state', 'current', 'rework_rounds', 'stages', 'attempts', 'reworks', 'stage_heads', 'stage_sessions', 'created_at', 'updated_at', 'revision'],
       [
@@ -3084,6 +3155,26 @@ export class DemoRepository extends HubRepository {
   }
 
   private demoMemoryRoute(parts: string[], query: Record<string, string>, method: string, body: DemoRecord): DemoRecord {
+    if (parts.length === 3 && parts[2] === 'dreams' && method === 'GET') {
+      return cloneRecord(this.demoMemoryDreamsData);
+    }
+    if (parts.length === 5 && parts[2] === 'dreams' && parts[4] === 'undo' && method === 'POST') {
+      const targetId = parts[3];
+      const historyRows = Wire.rows(this.demoMemoryDreamsData, 'history');
+      const match = historyRows.find((r: DemoRecord) => Wire.text(r, 'id') === targetId);
+      if (!match) throw new HttpFailure(404, 'memory_dream_not_found');
+      const change = Wire.object(match, 'change');
+      if (Wire.text(change, 'undo') !== 'available') {
+        throw new HttpFailure(409, 'memory_dream_undo_conflict');
+      }
+      change['undo'] = 'undone';
+      const lastObj = Wire.object(this.demoMemoryDreamsData, 'last');
+      if (Wire.text(lastObj, 'id') === targetId) {
+        const lastChange = Wire.object(lastObj, 'change');
+        lastChange['undo'] = 'undone';
+      }
+      return cloneRecord(this.demoMemoryDreamsData);
+    }
     if (parts.length === 2 && method === 'GET') {
       const cards = query['view'] === 'cards';
       const files = this.memoryFilesData.map((item: DemoRecord): DemoRecord =>
@@ -7330,7 +7421,7 @@ export class DemoRepository extends HubRepository {
       if (pipelineSummary) detailTask['role_pipeline'] = pipelineSummary;
       return demoRecord(
         ['task', 'criteria', 'rounds', 'decisions', 'links', 'gates', 'handoffs'],
-        [detailTask, [], [], cloneRecords(this.todoDecisionsData.get(id) || []), [], [], []]
+        [detailTask, [], [], cloneRecords(this.todoDecisionsData.get(id) || []), cloneRecords(this.todoLinksData.get(id) || []), [], []]
       );
     }
     if (parts.length === 2 && method === 'PATCH') {
