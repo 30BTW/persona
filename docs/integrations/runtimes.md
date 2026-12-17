@@ -1288,7 +1288,8 @@ command matched to its call, a workflow, a subagent, never a `schedule`, and onl
 (#17138), since stopping the process stops them all; an unreadable summary database counts as work, as in the
 stalled-prompt recovery. `updateDrainMaxMs` (10 minutes by default) still bounds that wait. The same work keeps the
 process when it would be replaced for being stale (such as after agy reported a quota or sign-in error; a new sign-in still
-replaces it once `signInGraceMs` ends) or when an Assistant switches
+replaces it once `signInGraceMs` ends — 10 minutes by default, configurable via `PERSONA_AGY_SIGNIN_GRACE_MS` — so healthy
+running turns finish cleanly while idle old-account workers recycle immediately) or when an Assistant switches
 channel, and the next turn runs on the old process until the work ends (#17200). The companion connects to the node's runtime
 socket, lists CLI transcripts, and uses `agy acp` for terminal-less session creation, sending and interruption. It can also
 serve as an assistant backend through the optional assistant contract above. It requires an installed, authenticated `agy`
@@ -1379,8 +1380,9 @@ from `antigravity-oauth-token` and, on macOS, the login-keychain item (`-s gemin
 account, not the write: agy rewrites the token at every hourly access-token refresh, which changes the file's metadata
 and the keychain item's dates for the same account, and stamping those replaced every process each hour (#20670). The
 companion reads the item's dates without its secret, and reads the secret (`-w`) only after the dates changed; it keeps
-only the hash. A secret that cannot be read falls back to the dates. The warm model.run worker's key uses the same
-identity (`server/internal/node/modelrun_agy_account.go`). The
+only the hash. A secret that cannot be read falls back to `cdat` initially and recovers once `-w` succeeds; while `cdat`
+is unchanged, transient `-w` read failures preserve an already-resolved identity without advancing the cached dates and retry `-w` after a bounded cooldown (60 seconds). The warm model.run worker's key uses the same
+identity (`server/internal/agentexec/agy/account.go`, delegated by `server/internal/node/modelrun_agy_account.go`). The
 companion compares the stamp every 15 seconds while a process runs and before each call; a change makes the processes
 that started under the old stamp stale. A turn that fails with a quota or sign-in error (`RESOURCE_EXHAUSTED`,
 `usage_limit`, "please sign in") makes every running process stale too, at most once every five minutes, so a fresh

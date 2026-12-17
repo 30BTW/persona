@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAccountTrouble(t *testing.T) {
@@ -455,5 +456,89 @@ func TestEffectiveSignInStampCanonical(t *testing.T) {
 	}
 	if kcCalls != callsBeforeForce {
 		t.Fatalf("force mode must not query keychain")
+	}
+}
+
+func TestKeychainStampPreservesResolvedIdentityAndRetriesAfterCooldown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake")
+	}
+	dir := t.TempDir()
+	stateFile := filepath.Join(dir, "state")
+	secretFile := filepath.Join(dir, "secret")
+	readsFile := filepath.Join(dir, "reads")
+	program := filepath.Join(dir, "security")
+	script := `#!/bin/sh
+mode=$(sed -n 1p "` + stateFile + `")
+cdat=$(sed -n 2p "` + stateFile + `")
+mdat=$(sed -n 3p "` + stateFile + `")
+if [ "$mode" = "none" ]; then exit 44; fi
+for a; do
+  if [ "$a" = -w ]; then
+    echo x >> "` + readsFile + `"
+    if [ "$mode" = "unreadable" ]; then exit 1; fi
+    cat "` + secretFile + `"
+    exit 0
+  fi
+done
+echo "    \"cdat\"<timedate>=0x00  \"${cdat}\\000\""
+echo "    \"mdat\"<timedate>=0x00  \"${mdat}\\000\""
+`
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setState := func(mode, cdat, mdat, secret string) {
+		t.Helper()
+		if secret != "" {
+			if err := os.WriteFile(secretFile, []byte(secret), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(stateFile, []byte(mode+"\n"+cdat+"\n"+mdat+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := func() int {
+		data, _ := os.ReadFile(readsFile)
+		return strings.Count(string(data), "x")
+	}
+
+	now := time.Unix(1_700_000_000, 0)
+	prevNow := keychainNow
+	keychainNow = func() time.Time { return now }
+	t.Cleanup(func() { keychainNow = prevNow })
+
+	var c keychainCache
+	setState("readable", "20261210072229Z", "20261217043033Z", keyringToken("me@example.com", "rt-a", "at-1"))
+	first := c.read(program)
+	if !strings.HasPrefix(first, "keychain:account:") || reads() != 1 {
+		t.Fatalf("initial readable = %q (%d reads), want keychain:account:* (1 read)", first, reads())
+	}
+
+	// Temporary -w failure on an mdat write with same cdat preserves first and skips retries within cooldown.
+	setState("unreadable", "20261210072229Z", "20261217053033Z", "")
+	if got := c.read(program); got != first || reads() != 2 {
+		t.Fatalf("transient unreadable secret = %q (%d reads), want %q (2 reads)", got, reads(), first)
+	}
+	now = now.Add(15 * time.Second)
+	if got := c.read(program); got != first || reads() != 2 {
+		t.Fatalf("within cooldown = %q (%d reads), want %q (2 reads)", got, reads(), first)
+	}
+
+	// Concurrent account switch on that same mdat is discovered once cooldown expires.
+	setState("readable", "20261210072229Z", "20261217053033Z", keyringToken("other@example.com", "rt-b", "at-2"))
+	now = now.Add(keychainRetryWait)
+	if got := c.read(program); got == first || !strings.HasPrefix(got, "keychain:account:") || reads() != 3 {
+		t.Fatalf("post-cooldown switch = %q (%d reads), want new account (3 reads)", got, reads())
+	}
+
+	// Recreated item (new cdat) with unreadable -w falls back; sign-out returns keychain:none.
+	setState("unreadable", "20261218010000Z", "20261218010000Z", "")
+	if got, want := c.read(program), "keychain:cdat:20261218010000Z"; got != want {
+		t.Fatalf("new cdat while unreadable = %q, want %q", got, want)
+	}
+	setState("none", "", "", "")
+	if got := c.read(program); got != "keychain:none" {
+		t.Fatalf("sign-out = %q, want keychain:none", got)
 	}
 }

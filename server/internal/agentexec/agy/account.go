@@ -113,11 +113,18 @@ var KeychainStampFn = KeychainStamp
 
 // keychainCache remembers the item's dates and the identity read for them, so the secret is read only after the
 // item was written, about once an hour, not at every model.run.
+var (
+	keychainNow       = time.Now
+	keychainRetryWait = time.Minute
+)
+
 type keychainCache struct {
 	sync.Mutex
-	stamp    string // the last answer
-	dates    string // the dates the identity (or cdat fallback) was read for
-	identity string // non-empty while stamp is cached for dates
+	stamp      string // the last answer
+	dates      string // the dates the identity (or cdat fallback) was read for
+	identity   string // non-empty while stamp is cached for dates
+	failedDate string // last dates whose -w read failed while preserving a resolved identity
+	failedAt   time.Time
 }
 
 var keychainLast keychainCache
@@ -140,13 +147,16 @@ func (c *keychainCache) read(program string) string {
 	c.Lock()
 	switch {
 	case missing:
-		c.stamp, c.dates, c.identity = "keychain:none", "", ""
+		c.stamp, c.dates, c.identity, c.failedDate, c.failedAt = "keychain:none", "", "", "", time.Time{}
 		c.Unlock()
 		return "keychain:none"
 	case dates == "":
 		defer c.Unlock()
 		return c.stamp
 	case dates == c.dates && c.identity != "":
+		defer c.Unlock()
+		return c.stamp
+	case dates == c.failedDate && keychainHasResolvedIdentity(c.identity) && keychainNow().Sub(c.failedAt) < keychainRetryWait:
 		defer c.Unlock()
 		return c.stamp
 	}
@@ -157,22 +167,38 @@ func (c *keychainCache) read(program string) string {
 	defer c.Unlock()
 	switch {
 	case missing:
-		c.stamp, c.dates, c.identity = "keychain:none", "", ""
+		c.stamp, c.dates, c.identity, c.failedDate, c.failedAt = "keychain:none", "", "", "", time.Time{}
 	case ok:
 		c.dates, c.identity = dates, SignInIdentity(string(secret))
 		c.stamp = "keychain:" + c.identity
+		c.failedDate, c.failedAt = "", time.Time{}
 	default:
-		// Unreadable secret (e.g. non-interactive launchd): use cdat only when available so hourly mdat access-token
-		// refreshes do not invalidate the warm worker; retry -w only when dates change again (#22245).
+		// Unreadable secret (e.g. non-interactive launchd or locked Keychain): keep an already-resolved identity when
+		// cdat matches without advancing c.dates, retrying after keychainRetryWait so a switch is not hidden (#22245).
+		if cdat := keychainCdat(dates); cdat != "" && cdat == keychainCdat(c.dates) && keychainHasResolvedIdentity(c.identity) {
+			c.failedDate, c.failedAt = dates, keychainNow()
+			return c.stamp
+		}
 		fallback := keychainCdatFallback(dates)
-		c.stamp, c.dates, c.identity = fallback, dates, fallback
+		c.stamp, c.dates, c.identity, c.failedDate, c.failedAt = fallback, dates, fallback, "", time.Time{}
 	}
 	return c.stamp
 }
 
-func keychainCdatFallback(dates string) string {
+func keychainHasResolvedIdentity(id string) bool {
+	return strings.HasPrefix(id, "account:") || strings.HasPrefix(id, "content:")
+}
+
+func keychainCdat(dates string) string {
 	if parts := strings.Split(dates, ":"); len(parts) >= 2 && parts[1] != "" {
-		return "keychain:cdat:" + parts[1]
+		return parts[1]
+	}
+	return ""
+}
+
+func keychainCdatFallback(dates string) string {
+	if cdat := keychainCdat(dates); cdat != "" {
+		return "keychain:cdat:" + cdat
 	}
 	return dates
 }
