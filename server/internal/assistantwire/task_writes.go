@@ -64,7 +64,8 @@ var TaskWriteRoutes = []string{
 func init() {
 	TaskWriteRoutes = append(TaskWriteRoutes, TaskInboxRoutes...)
 	// Domain files may extend TaskWriteRoutes from their own init and already have appended those patterns to
-	// Routes (task_wave0_s2_routes.go); dedupe so no pattern is registered twice with the hub's ServeMux.
+	// Routes (task_wave0_routes.go, task_wave0_s2_routes.go); dedupe so no pattern is registered twice with the
+	// hub's ServeMux.
 	Routes = appendRoutesUnique(Routes, TaskWriteRoutes...)
 }
 

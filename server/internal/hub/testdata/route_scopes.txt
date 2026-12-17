@@ -161,6 +161,8 @@ todos.write          DELETE /api/v1/tasks/{id}/external-run
 -                    DELETE /api/v1/tasks/{id}/inbox-items/{inbox_id}
 -                    DELETE /api/v1/tasks/{id}/links
 -                    DELETE /api/v1/tasks/{id}/seen
+todos.write          DELETE /api/v1/tasks/{id}/spaces/{mid}/{space...}
+-                    DELETE /api/v1/tasks/{id}/terminal-cleanup
 -                    DELETE /api/v1/text-lookup/words/{word}
 -                    DELETE /api/v1/todos/{id}
 todos.write          DELETE /api/v1/todos/{id}/agents/{mid}/{sid}
@@ -678,9 +680,11 @@ todos.read           GET /api/v1/tasks/{id}
 -                    GET /api/v1/tasks/{id}/backend-workspace/operations/{operation_id}
 -                    GET /api/v1/tasks/{id}/condition
 todos.read           GET /api/v1/tasks/{id}/decisions
+-                    GET /api/v1/tasks/{id}/deliverables
 -                    GET /api/v1/tasks/{id}/gates
 -                    GET /api/v1/tasks/{id}/handoffs
 -                    GET /api/v1/tasks/{id}/images/{image}
+-                    GET /api/v1/tasks/{id}/journey
 -                    GET /api/v1/tasks/{id}/links
 -                    GET /api/v1/tasks/{id}/pipeline
 tasks.plan           GET /api/v1/tasks/{id}/plans/{plan_id}
@@ -1238,7 +1242,9 @@ agents.control       POST /api/v1/sessions/{mid}/{sid}/seen
 -                    POST /api/v1/task-plans/{id}/start
 -                    POST /api/v1/task-plans/{id}/workspace-preview
 todos.write          POST /api/v1/tasks
+-                    POST /api/v1/tasks/accept-verifications
 -                    POST /api/v1/tasks/from-inbox
+todos.write          POST /api/v1/tasks/from-source
 -                    POST /api/v1/tasks/{id}/accept
 -                    POST /api/v1/tasks/{id}/asks/{ask}/answer
 -                    POST /api/v1/tasks/{id}/backend-workspace/cancel
@@ -1250,6 +1256,7 @@ todos.write          POST /api/v1/tasks
 -                    POST /api/v1/tasks/{id}/decision-undo-dismiss
 todos.write          POST /api/v1/tasks/{id}/decisions
 -                    POST /api/v1/tasks/{id}/done-check
+-                    POST /api/v1/tasks/{id}/evidence/refresh
 -                    POST /api/v1/tasks/{id}/gates
 -                    POST /api/v1/tasks/{id}/gates/{gid}/satisfy
 -                    POST /api/v1/tasks/{id}/handoffs
@@ -1265,8 +1272,13 @@ todos.write          POST /api/v1/tasks/{id}/decisions
 -                    POST /api/v1/tasks/{id}/pipeline/hot-swap
 -                    POST /api/v1/tasks/{id}/pipeline/receipt
 tasks.plan           POST /api/v1/tasks/{id}/plans
+-                    POST /api/v1/tasks/{id}/reconcile/confirm
+-                    POST /api/v1/tasks/{id}/reconcile/dismiss
 -                    POST /api/v1/tasks/{id}/retry
+-                    POST /api/v1/tasks/{id}/send-result
 -                    POST /api/v1/tasks/{id}/start/answer
+-                    POST /api/v1/tasks/{id}/watch/check
+-                    POST /api/v1/tasks/{id}/watch/stop
 -                    POST /api/v1/text-lookup/lookup
 -                    POST /api/v1/text-lookup/words
 todos.write          POST /api/v1/todos
@@ -1503,6 +1515,8 @@ todos.write          PUT /api/v1/tasks/{id}/external-run
 -                    PUT /api/v1/tasks/{id}/links
 -                    PUT /api/v1/tasks/{id}/quiet
 -                    PUT /api/v1/tasks/{id}/seen
+todos.write          PUT /api/v1/tasks/{id}/spaces/{mid}/{space...}
+-                    PUT /api/v1/tasks/{id}/visual
 -                    PUT /api/v1/todos/categories
 todos.write          PUT /api/v1/todos/{id}/agents/{mid}/{sid}
 -                    PUT /api/v1/todos/{id}/category
