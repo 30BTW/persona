@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -210,9 +211,14 @@ var (
 	pushBytesMax  = 256 << 10
 )
 
-func (n *Node) pushItems(id string, items []proto.Item, span transcript.Span) {
+func (n *Node) pushItems(id string, items []proto.Item, span transcript.Span) error {
 	if n.peer == nil {
-		return
+		return nil
+	}
+	// Fail-closed generation fence before any wire write: a late batch from a
+	// replaced connection is dropped and never advances the cursor.
+	if err := n.fenceOutputPush(id); err != nil {
+		return err
 	}
 	n.mu.Lock()
 	f := n.files[id]
@@ -228,8 +234,10 @@ func (n *Node) pushItems(id string, items []proto.Item, span transcript.Span) {
 	for _, part := range pushParts(pushImages(items), span) {
 		_ = n.peer.NotifyBulk(context.Background(), "session.items", withSpan(map[string]any{"session_id": id, "items": nonNil(part.items)}, part.span, true))
 	}
+	n.commitOutputCursor(id, span.To)
 	n.refreshWatchedBotmux(w)
 	n.liveRecheck(id) // the words these items brought replace their live copy, right after them (livereply.go)
+	return nil
 }
 
 // pushImages returns items whose images carry at most pushImageMax bytes of data inline each and pushImagesMax
@@ -299,19 +307,44 @@ func itemSize(it proto.Item) int {
 	return n
 }
 
-// pushLock serializes reading a session's new lines with pushing them, so its batches reach the hub in order.
+// pushLock returns the session's resident output order. The mutex lives in the
+// sessionexec Directory (process-long and shared by every connection
+// generation), not on this per-connection Node, so a reconnect and the old
+// generation's late refresh serialize on the same lock instead of two maps
+// drifting. It must never be called while holding n.mu: the order is output
+// order then n.mu inside a push, never the reverse.
 func (n *Node) pushLock(id string) *sync.Mutex {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.pushLocks == nil {
-		n.pushLocks = map[string]*sync.Mutex{}
+	return n.execution().Output().Lock(id)
+}
+
+// fenceOutputPush rejects a push whose connection generation a newer
+// connection has replaced. A Node driven directly without Serve (no logical
+// binding) is not generation-fenced, as before.
+func (n *Node) fenceOutputPush(id string) error {
+	b := n.logical
+	if b == nil {
+		return nil
 	}
-	mu := n.pushLocks[id]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		n.pushLocks[id] = mu
+	if b.Current() {
+		return nil
 	}
-	return mu
+	n.logf("session output push fenced: session=%s generation=%d current=%d",
+		short(id), b.Generation(), n.execution().Generation())
+	return sessionexec.ErrStaleGeneration
+}
+
+// commitOutputCursor records the batch's end sequence in the resident item
+// cursor. A bound generation commits only while current; a direct drive with
+// no binding advances the cursor without a fence.
+func (n *Node) commitOutputCursor(id string, to int) {
+	if to <= 0 {
+		return
+	}
+	if b := n.logical; b != nil {
+		_ = n.execution().Output().CommitItems(id, uint64(to), b)
+		return
+	}
+	n.execution().Output().Items(id).Advance(uint64(to))
 }
 
 func (n *Node) unwatch(id string) {
@@ -373,7 +406,7 @@ func (n *Node) refreshLocked(id string, read func() ([]proto.Item, transcript.Sp
 	_, watched := n.watches[id]
 	n.mu.Unlock()
 	if watched {
-		n.pushItems(id, fresh, span)
+		return n.pushItems(id, fresh, span)
 	}
 	return nil
 }
