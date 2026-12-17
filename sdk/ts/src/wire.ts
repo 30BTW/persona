@@ -10594,9 +10594,10 @@ export interface ModelCompleteParams {
   max_tokens?: number;
   /**
    * Optional sampling temperature, aligned with the hub's ai.Request.Temperature: higher values make the answer more
-   * random, 0 is the most deterministic. Omit it to keep the model/provider default. The hub forwards it only when
-   * the chosen protocol and model accept it and it is in that protocol's range; protocols that require temperature 1
-   * with extended thinking, or that enable non-off reasoning, omit it per their existing compatibility rules.
+   * random, 0 is the most deterministic. Omit it to keep the model/provider default; an explicit 0 is preserved and
+   * means fully deterministic. The hub forwards it only when the chosen protocol and model accept it and it is in
+   * that protocol's range; protocols that require temperature 1 with extended thinking, or that enable non-off
+   * reasoning, omit it per their existing compatibility rules.
    */
   temperature?: number;
   /**

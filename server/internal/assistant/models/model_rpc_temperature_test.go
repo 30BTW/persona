@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -125,5 +126,46 @@ func TestExtensionCompleteTemperatureOutsideProtocolRangeIsDropped(t *testing.T)
 	}
 	if _, present := bodies[0]["temperature"]; present {
 		t.Fatalf("Messages protocol must omit temperature 1.5 (range 0..1), body=%v", bodies[0])
+	}
+}
+
+// TestCheckModelCallTemperatureRange pins the global contract boundary [0, 2]
+// at the hub. Values inside the contract (including the endpoints and 1.5) pass
+// and are left to the ai layer's per-protocol rules; non-finite or out-of-range
+// values are rejected as invalid_params before anything is resolved or sent.
+func TestCheckModelCallTemperatureRange(t *testing.T) {
+	params := func(temp *float64) assistantwire.ModelCompleteParams {
+		return assistantwire.ModelCompleteParams{
+			Messages:    []assistantwire.ModelMessage{{Role: "user", Content: "hi"}},
+			Temperature: temp,
+		}
+	}
+
+	for name, temp := range map[string]*float64{
+		"nil":  nil,
+		"zero": floatPtr(0),
+		"mid":  floatPtr(1.5),
+		"max":  floatPtr(2),
+	} {
+		t.Run("valid/"+name, func(t *testing.T) {
+			if _, err := CheckModelCall(params(temp)); err != nil {
+				t.Fatalf("CheckModelCall(%s): %v", name, err)
+			}
+		})
+	}
+
+	for name, value := range map[string]float64{
+		"negative":     -0.1,
+		"above max":    2.5,
+		"nan":          math.NaN(),
+		"positive inf": math.Inf(1),
+		"negative inf": math.Inf(-1),
+	} {
+		t.Run("invalid/"+name, func(t *testing.T) {
+			_, err := CheckModelCall(params(floatPtr(value)))
+			if rpcCode(err) != "invalid_params" {
+				t.Fatalf("CheckModelCall(%s) err = %v, want invalid_params", name, err)
+			}
+		})
 	}
 }
