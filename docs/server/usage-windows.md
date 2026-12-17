@@ -1,6 +1,7 @@
 # Subscription usage windows (#2432)
 
 Subscriptions like Codex and Claude Code have "5-hour" and "weekly" usage windows. This page explains how Persona collects, merges and draws them, and why some sources are not used.
+The assistant also reads them: its live snapshot carries one coarse line of every account's windows (`docs/assistant/assistant.md` ("Live snapshots and prefix caching"), #34143).
 The UI is at the bottom of the web sidebar (`docs/web/web.md` ("Subscription usage")), on the iOS Machines page and at the bottom of the Mac section column ("UI (iOS / Mac)" below). The data comes from the node on each computer, and from account-pool gateways the manager queries (such as relay gateways, see "Account-pool gateways" below, #2595).
 Collection, merging and the gateways all belong to the **manager** (the one that connects computers, the assistant process `personad assistant`, see "Who owns this" below); the hub only forwards the API.
 
