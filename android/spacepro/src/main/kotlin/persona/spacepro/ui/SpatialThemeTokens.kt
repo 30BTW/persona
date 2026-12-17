@@ -1,5 +1,8 @@
 package persona.spacepro.ui
 
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -33,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,9 +108,12 @@ object SpatialTokens {
     val ReadingWidth = 780.dp
     val BodyFontSize = 17.sp
     val MetaFontSize = 14.sp
+    val Heading5FontSize = 15.sp
     val SubTitleFontSize = 18.sp
+    val Heading2FontSize = 19.sp
     val TitleFontSize = 22.sp
     val HeroTitleFontSize = 28.sp
+    val NestedListIndent = 16.dp
     val WindowContentInset = 24.dp
     val OrbSlot = 180.dp
     val OrbStage = 160.dp
@@ -167,6 +174,17 @@ object SpatialMotion {
 /** Pure JVM helper for Android `Settings.Global.ANIMATOR_DURATION_SCALE` Reduce Motion detection. */
 internal fun isSpatialReduceMotionEnabled(animatorDurationScale: Float): Boolean =
     animatorDurationScale.isFinite() && animatorDurationScale <= 0f
+
+private fun readSpatialReduceMotion(context: android.content.Context): Boolean {
+    val scale = runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+    }.getOrDefault(1f)
+    return isSpatialReduceMotionEnabled(scale)
+}
 
 fun Modifier.spatialHitTarget(): Modifier =
     defaultMinSize(minWidth = SpatialTokens.HitMin, minHeight = SpatialTokens.HitMin)
@@ -467,15 +485,31 @@ fun SpatialWindowTheme(
     val palette = remember(appearance, systemDark) { SpatialPalettes.resolve(appearance, systemDark) }
     val baseContext = LocalContext.current
     val baseConfig = LocalConfiguration.current
-    val reduceMotion = remember(baseContext, baseConfig) {
-        val scale = runCatching {
-            Settings.Global.getFloat(
-                baseContext.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            )
-        }.getOrDefault(1f)
-        isSpatialReduceMotionEnabled(scale)
+    var reduceMotion by remember(baseContext) {
+        mutableStateOf(readSpatialReduceMotion(baseContext))
+    }
+    DisposableEffect(baseContext) {
+        reduceMotion = readSpatialReduceMotion(baseContext)
+        val resolver = baseContext.contentResolver
+        val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reduceMotion = readSpatialReduceMotion(baseContext)
+            }
+        }
+        val registered = runCatching {
+            if (uri != null) {
+                resolver.registerContentObserver(uri, false, observer)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        onDispose {
+            if (registered) {
+                val _ = runCatching { resolver.unregisterContentObserver(observer) }
+            }
+        }
     }
     val localizedContext = remember(baseContext, baseConfig, languageTag) {
         SpatialLocale.wrapContext(baseContext, languageTag, baseConfig)

@@ -33,6 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -54,8 +57,10 @@ import persona.spacepro.remote.ScreenPageEvent
 import persona.spacepro.remote.ScreenPageEvents
 import persona.spacepro.remote.ScreenPageScripts
 import persona.spacepro.remote.ScreenPhase
+import persona.spacepro.state.RemoteScreenShortcutAction
 import persona.spacepro.state.RemoteScreenTarget
 import persona.spacepro.state.SpatialAppController
+import persona.spacepro.state.SpatialKeyboardShortcuts
 import persona.spacepro.state.toRemoteScreenWindowSlice
 
 /** Pure clamped zoom policy for comfortable 1.75 m spatial Remote Screen inspection. */
@@ -128,7 +133,26 @@ fun RemoteScreenWindow(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .adaptiveGlassSurface(fill = palette.windowGlass, rim = palette.rimLight, radius = SpatialTokens.WindowRadius),
+            .adaptiveGlassSurface(fill = palette.windowGlass, rim = palette.rimLight, radius = SpatialTokens.WindowRadius)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val native = event.nativeKeyEvent
+                val action = SpatialKeyboardShortcuts.resolveRemoteScreen(
+                    keyCode = native.keyCode,
+                    metaPressed = native.isMetaPressed,
+                    ctrlPressed = native.isCtrlPressed,
+                    altPressed = native.isAltPressed,
+                    typingBarOpen = typing,
+                ) ?: return@onPreviewKeyEvent false
+                when (action) {
+                    RemoteScreenShortcutAction.ZoomIn -> zoom = RemoteScreenZoom.zoomIn(zoom)
+                    RemoteScreenShortcutAction.ZoomOut -> zoom = RemoteScreenZoom.zoomOut(zoom)
+                    RemoteScreenShortcutAction.ZoomReset -> zoom = RemoteScreenZoom.MIN
+                    RemoteScreenShortcutAction.Reload -> reloadNonce++
+                    RemoteScreenShortcutAction.DismissTopLayer -> typing = false
+                }
+                true
+            },
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
     ) {
         TitleBar(

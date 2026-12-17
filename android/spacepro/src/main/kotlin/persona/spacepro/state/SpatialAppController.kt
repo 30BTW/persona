@@ -454,6 +454,13 @@ class SpatialAppController(
     suspend fun loadChatImage(sessionKey: SessionKey, itemId: String): ByteArray? =
         parityCoordinator.loadChatImage(sessionKey, itemId)
 
+    /** Searches assistant chat history via the active Hub (or Demo fallback) for Quick Switcher live hits. */
+    suspend fun searchAssistantChats(
+        query: String,
+        limit: Int = 20,
+    ): List<persona.core.contracts.api.AssistantSearchResult> =
+        parityCoordinator.searchAssistantChats(query, limit)
+
     fun openSettings(section: SettingsSection = SettingsSection.Connection) {
         if (_state.value.subwindowMode is SubwindowMode.AgentInspector) closeSubwindow()
         _state.update { it.copy(settingsOpen = true, settingsSection = section, activeWebDestination = null) }
@@ -491,11 +498,11 @@ class SpatialAppController(
         }
     }
 
-    /** Reopens previously saved companion windows that are still valid in the active session/machine list. */
+    /** Reopens previously saved companion windows and per-hub desk preferences still valid in live state. */
     fun restoreSavedWorkspace(context: Context): Boolean {
         val current = _state.value
         val resolved = SpatialWorkspacePrefs.resolveAvailable(current.savedWorkspace, current) ?: return false
-        resolved.detachedAgentKey?.let { key -> popOutAgentWindow(context, key) }
+        resolved.normalizedDetachedKeys.forEach { key -> popOutAgentWindow(context, key) }
         resolved.remoteScreenMachineId?.let { id ->
             current.machines.firstOrNull { it.id == id && it.online }?.let { machine ->
                 openRemoteScreenWindow(context, machine)
@@ -505,23 +512,33 @@ class SpatialAppController(
             if (current.overviewWindowOpen) PicoOsHooks.recallOverviewWindow(context)
             else PicoOsHooks.openOverviewWindow(context)
         }
+        resolved.activeAssistantSessionKey?.let(::selectAssistantSession)
+        resolved.selectedMachineId?.let(::selectMachineFilter)
+        resolved.agentFilter?.let(::selectAgentFilter)
+        resolved.sidebarCollapsed?.let { collapsed ->
+            _state.update { it.copy(sidebarCollapsed = collapsed) }
+        }
         closeQuickSwitcher()
         return true
     }
+
+    private fun currentWorkspaceHubIdLocked(): String? =
+        activeHubId ?: if (activeDemoHub != null) DEMO_WORKSPACE_HUB_ID else null
 
     private fun recordWorkspaceUpdate(
         context: Context? = appContext,
         transform: (SpatialWorkspaceSnapshot) -> SpatialWorkspaceSnapshot,
     ) {
+        val hubId = synchronized(hubStorageLock) { currentWorkspaceHubIdLocked() }
         var nextSnapshot: SpatialWorkspaceSnapshot? = null
         _state.update { current ->
             val updated = transform(current.savedWorkspace ?: SpatialWorkspaceSnapshot())
-                .takeIf { it.hasCompanionTarget }
+                .takeIf { it.hasAnyPreference }
             nextSnapshot = updated
             current.copy(savedWorkspace = updated)
         }
         val targetContext = context ?: return
-        SpatialWorkspacePrefs.save(targetContext, nextSnapshot ?: SpatialWorkspaceSnapshot())
+        SpatialWorkspacePrefs.save(targetContext, nextSnapshot ?: SpatialWorkspaceSnapshot(), hubId = hubId)
     }
 
     /**
@@ -737,15 +754,46 @@ class SpatialAppController(
         }
         dispatchWireDelta(delta)
         loadSessionItems(sessionKey)
+        recordWorkspaceUpdate { it.copy(activeAssistantSessionKey = sessionKey) }
+    }
+
+    /** Opens an assistant conversation returned by Hub chat search, adding a lightweight row if archived/unlisted. */
+    fun openAssistantSearchResult(
+        sessionKey: SessionKey,
+        title: String,
+        updatedAt: String? = null,
+    ) {
+        if (sessionKey.machineId.isBlank() || sessionKey.sessionId.isBlank()) return
+        _state.update { current ->
+            if (current.sessions.any { it.key == sessionKey }) {
+                current.copy(primaryDestination = PrimaryDestination.Assistant)
+            } else {
+                val stub = Session(
+                    machineId = sessionKey.machineId,
+                    sessionId = sessionKey.sessionId,
+                    title = title,
+                    status = "idle",
+                    assistant = true,
+                    updatedAt = updatedAt,
+                )
+                current.copy(
+                    primaryDestination = PrimaryDestination.Assistant,
+                    sessions = current.sessions + stub,
+                )
+            }
+        }
+        selectAssistantSession(sessionKey)
     }
 
     fun selectMachineFilter(machineId: String?) {
         if (_state.value.subwindowMode is SubwindowMode.AgentInspector) closeSubwindow()
         _state.update { it.copy(selectedMachineFilterId = machineId) }
+        recordWorkspaceUpdate { it.copy(selectedMachineId = machineId) }
     }
 
     fun selectAgentFilter(filter: AgentQuickFilter) {
         _state.update { it.copy(agentFilter = filter) }
+        recordWorkspaceUpdate { it.copy(agentFilter = filter) }
     }
 
     fun updateDraft(sessionKey: SessionKey, draft: String) {
@@ -871,7 +919,11 @@ class SpatialAppController(
         dispatchWireDelta(delta)
         loadSessionItems(sessionKey)
         ensureTerminalPreview(sessionKey)
-        recordWorkspaceUpdate(context) { it.copy(detachedAgentKey = sessionKey) }
+        recordWorkspaceUpdate(context) { snap ->
+            val merged = (listOf(sessionKey) + snap.normalizedDetachedKeys.filterNot { it == sessionKey })
+                .take(SpatialWorkspaceSnapshot.MAX_DETACHED_AGENTS)
+            snap.copy(detachedAgentKey = merged.firstOrNull(), detachedAgentKeys = merged)
+        }
         PicoOsHooks.openDetachedAgentWindow(context, sessionKey.machineId, sessionKey.sessionId)
     }
 
@@ -950,7 +1002,11 @@ class SpatialAppController(
     fun toggleSidebarCollapsed(context: Context? = null) {
         val nextCollapsed = !_state.value.sidebarCollapsed
         _state.update { it.copy(sidebarCollapsed = nextCollapsed) }
-        (context ?: appContext)?.let { SpatialLocale.saveSidebarCollapsed(it.applicationContext, nextCollapsed) }
+        val app = (context ?: appContext)?.applicationContext
+        if (app != null) {
+            SpatialLocale.saveSidebarCollapsed(app, nextCollapsed)
+        }
+        recordWorkspaceUpdate(app) { it.copy(sidebarCollapsed = nextCollapsed) }
     }
 
     fun setSpatialAppearance(context: Context, appearance: SpatialAppearance) {
@@ -1321,6 +1377,7 @@ class SpatialAppController(
                 )
             }
 
+            val savedDemoWorkspace = appContext?.let { SpatialWorkspacePrefs.load(it, DEMO_WORKSPACE_HUB_ID) }
             synchronized(hubStorageLock) {
                 if (lifecycleGen != demoGen || activeDemoHub !== demo) return@launch
                 _state.update { current ->
@@ -1329,9 +1386,9 @@ class SpatialAppController(
                         primaryDestination = current.primaryDestination,
                         selectedLanguageTag = current.selectedLanguageTag,
                         spatialAppearance = current.spatialAppearance,
-                        sidebarCollapsed = current.sidebarCollapsed,
+                        sidebarCollapsed = savedDemoWorkspace?.sidebarCollapsed ?: current.sidebarCollapsed,
                         overviewWindowOpen = current.overviewWindowOpen,
-                        savedWorkspace = current.savedWorkspace,
+                        savedWorkspace = savedDemoWorkspace,
                         machines = machines,
                         sessions = sessions,
                         mainAssistantSessionId = mainId,
@@ -1396,7 +1453,7 @@ class SpatialAppController(
                     spatialAppearance = it.spatialAppearance,
                     sidebarCollapsed = it.sidebarCollapsed,
                     overviewWindowOpen = it.overviewWindowOpen,
-                    savedWorkspace = it.savedWorkspace,
+                    savedWorkspace = null,
                     workspaceMode = WorkspaceMode.Unpaired,
                 )
             }
@@ -1666,7 +1723,7 @@ class SpatialAppController(
                     spatialAppearance = it.spatialAppearance,
                     sidebarCollapsed = it.sidebarCollapsed,
                     overviewWindowOpen = it.overviewWindowOpen,
-                    savedWorkspace = it.savedWorkspace,
+                    savedWorkspace = null,
                     workspaceMode = WorkspaceMode.Unpaired,
                 )
             }
@@ -2662,6 +2719,7 @@ class SpatialAppController(
         activeSystemOrigins = systemOrigins
 
         val initialWebAccess = resolveHubWebAccessLocked()
+        val savedHubWorkspace = appContext?.let { SpatialWorkspacePrefs.load(it, hubId) }
 
         _state.update { current ->
             SpatialUiState(
@@ -2669,9 +2727,9 @@ class SpatialAppController(
                 primaryDestination = if (landOnAssistant) PrimaryDestination.Assistant else current.primaryDestination,
                 selectedLanguageTag = current.selectedLanguageTag,
                 spatialAppearance = current.spatialAppearance,
-                sidebarCollapsed = current.sidebarCollapsed,
+                sidebarCollapsed = savedHubWorkspace?.sidebarCollapsed ?: current.sidebarCollapsed,
                 overviewWindowOpen = current.overviewWindowOpen,
-                savedWorkspace = current.savedWorkspace,
+                savedWorkspace = savedHubWorkspace,
                 hubWebAccess = initialWebAccess,
                 localHubProbe = current.localHubProbe.copy(probing = false),
                 remoteScreenCredentials = RemoteScreenTargets.credentialsFor(activeAddress, token, fingerprint, systemOrigins),
@@ -3293,6 +3351,7 @@ class SpatialAppController(
 
     companion object {
         private const val WS_REFRESH_COALESCE_MS = 250L
+        internal const val DEMO_WORKSPACE_HUB_ID = "demo"
         const val DEFAULT_LOCAL_HUB_URL = SpatialHubEndpoints.DEFAULT_LOCAL_HUB_URL
         /** Pairing's stage while it goes through the SSH tunnel. */
         internal const val SSH_TUNNEL_STAGE = SpatialErrorFormatting.SSH_TUNNEL_STAGE

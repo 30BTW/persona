@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -888,13 +889,21 @@ fun SpatialMarkdownBlocks(
                 is FormattedMarkdownBlock.Heading -> {
                     val style = when (block.level) {
                         1 -> spatialTitleStyle()
-                        2 -> spatialSubtitleStyle().copy(fontSize = 19.sp)
+                        2 -> spatialSubtitleStyle().copy(fontSize = SpatialTokens.Heading2FontSize)
                         3 -> spatialSubtitleStyle()
                         4 -> spatialBodyStyle().copy(fontWeight = FontWeight.SemiBold)
-                        else -> spatialMetaStyle().copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        else -> spatialMetaStyle().copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = SpatialTokens.Heading5FontSize,
+                        )
                     }
                     val color = if (block.level >= 5) PicoTheme.colorScheme.labelSecondary else textColor
-                    Text(text = block.text, style = style, color = color)
+                    Text(
+                        text = block.text,
+                        style = style,
+                        color = color,
+                        modifier = Modifier.semantics { heading() },
+                    )
                 }
 
                 is FormattedMarkdownBlock.Paragraph -> {
@@ -909,7 +918,7 @@ fun SpatialMarkdownBlocks(
                         block.items.forEachIndexed { idx, item ->
                             val indent = block.indents.getOrNull(idx) ?: 0
                             Row(
-                                modifier = if (indent > 0) Modifier.padding(start = (indent * 16).dp) else Modifier,
+                                modifier = if (indent > 0) Modifier.padding(start = SpatialTokens.NestedListIndent * indent) else Modifier,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.Top,
                             ) {
@@ -931,7 +940,7 @@ fun SpatialMarkdownBlocks(
                                 spatialBodyStyle()
                             }
                             Row(
-                                modifier = if (indent > 0) Modifier.padding(start = (indent * 16).dp) else Modifier,
+                                modifier = if (indent > 0) Modifier.padding(start = SpatialTokens.NestedListIndent * indent) else Modifier,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.Top,
                             ) {
@@ -957,7 +966,7 @@ fun SpatialMarkdownBlocks(
                         block.items.forEachIndexed { idx, (marker, item) ->
                             val indent = block.indents.getOrNull(idx) ?: 0
                             Row(
-                                modifier = if (indent > 0) Modifier.padding(start = (indent * 16).dp) else Modifier,
+                                modifier = if (indent > 0) Modifier.padding(start = SpatialTokens.NestedListIndent * indent) else Modifier,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.Top,
                             ) {

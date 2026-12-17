@@ -527,4 +527,64 @@ internal class SpatialParityCoordinator(
         if (!isCurrentHubGen(hubGen)) return null
         return bytes.takeIf { it.isNotEmpty() }
     }
+
+    /**
+     * Searches assistant conversation history via `HttpAssistantManagement.searchChats` on Live hubs,
+     * falling back cleanly to local assistant session search in Demo mode.
+     */
+    suspend fun searchAssistantChats(
+        query: String,
+        limit: Int = 20,
+    ): List<persona.core.contracts.api.AssistantSearchResult> {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return emptyList()
+        val hubGen: Long
+        val connection: OkHttpHubConnection?
+        val token: String?
+        val baseUrl: String?
+        val isDemo: Boolean
+        synchronized(hubStorageLock) {
+            hubGen = currentGenLocked()
+            connection = activeLiveConnectionLocked()
+            token = activeTokenLocked()
+            baseUrl = connection?.route?.value?.endpoint?.url ?: activeHubUrlLocked()
+            isDemo = activeDemoHubLocked() != null && connection == null
+        }
+        if (isDemo) {
+            val needle = trimmed.lowercase()
+            return state.value.assistantSessions.mapNotNull { session ->
+                val titleHit = session.displayTitle.lowercase().contains(needle)
+                val bodyHit = session.lastText?.lowercase()?.contains(needle) == true
+                if (!titleHit && !bodyHit) return@mapNotNull null
+                persona.core.contracts.api.AssistantSearchResult(
+                    sessionId = session.sessionId,
+                    machineId = session.machineId,
+                    title = session.displayTitle,
+                    main = session.sessionId == state.value.mainAssistantSessionId,
+                    updatedAt = session.updatedAt,
+                    titleMatch = titleHit,
+                    hits = if (bodyHit && !titleHit) {
+                        listOf(
+                            persona.core.contracts.api.AssistantSearchHit(
+                                snippet = session.lastText.orEmpty().trim().take(120),
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    },
+                )
+            }.take(limit.coerceIn(1, 50))
+        }
+        if (connection == null || token == null || baseUrl == null) return emptyList()
+        val answer = runCatching {
+            HttpAssistantManagement(
+                baseUrl = baseUrl,
+                token = token,
+                client = connection.http.client,
+                isCurrent = { isCurrentLiveConnection(hubGen, connection) },
+            ).searchChats(trimmed, limit)
+        }.getOrNull() ?: return emptyList()
+        if (!isCurrentLiveConnection(hubGen, connection)) return emptyList()
+        return answer.results
+    }
 }
