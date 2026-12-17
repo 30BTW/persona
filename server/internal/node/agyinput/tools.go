@@ -100,6 +100,79 @@ func normalizeArgValue(v any, truncated, encoded bool) (any, bool) {
 	return v, true
 }
 
+func hasNonNilKey(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if v, ok := m[k]; ok && v != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func firstStringField(m map[string]any, keys ...string) (string, bool) {
+	for _, k := range keys {
+		if s, ok := m[k].(string); ok {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+func normalizeMultiEdits(raw any) ([]any, bool) {
+	v := raw
+	for i := 0; i < 3; i++ {
+		s, ok := v.(string)
+		if !ok {
+			break
+		}
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			return nil, false
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+			return nil, false
+		}
+		v = parsed
+	}
+	items, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]any, 0, len(items))
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		oldStr, hasOld := firstStringField(m, "TargetContent", "Target", "old_string")
+		newStr, hasNew := firstStringField(m, "ReplacementContent", "Replacement", "new_string")
+		if !hasOld && !hasNew {
+			return nil, false
+		}
+		out = append(out, map[string]any{
+			"old_string": oldStr,
+			"new_string": newStr,
+		})
+	}
+	return out, true
+}
+
+func normalizeMultiEditArgs(args map[string]any) {
+	for _, key := range []string{"edits", "Edits", "ReplacementChunks"} {
+		v, ok := args[key]
+		if !ok || v == nil {
+			continue
+		}
+		if edits, ok := normalizeMultiEdits(v); ok {
+			delete(args, "ReplacementChunks")
+			delete(args, "Edits")
+			args["edits"] = edits
+		}
+		return
+	}
+}
+
 func ToolInput(name string, raw json.RawMessage, truncated bool) (string, json.RawMessage) {
 	if name == "" {
 		name = "tool"
@@ -169,10 +242,21 @@ func ToolInput(name string, raw json.RawMessage, truncated bool) (string, json.R
 		args["content"] = take("CodeContent", "Content", "content")
 	case "replace_file_content", "edit_file":
 		args["file_path"] = take("TargetFile", "Path", "file_path")
-		args["old_string"] = take("TargetContent", "Target", "old_string")
-		args["new_string"] = take("ReplacementContent", "Replacement", "new_string")
+		if base == "edit_file" &&
+			!hasNonNilKey(args, "TargetContent", "Target", "old_string", "ReplacementContent", "Replacement", "new_string") &&
+			hasNonNilKey(args, "Edits", "edits") {
+			for _, k := range []string{"TargetContent", "Target", "old_string", "ReplacementContent", "Replacement", "new_string"} {
+				delete(args, k)
+			}
+			appName = "MultiEdit"
+			normalizeMultiEditArgs(args)
+		} else {
+			args["old_string"] = take("TargetContent", "Target", "old_string")
+			args["new_string"] = take("ReplacementContent", "Replacement", "new_string")
+		}
 	case "multi_replace_file_content":
 		args["file_path"] = take("TargetFile", "Path", "file_path")
+		normalizeMultiEditArgs(args)
 	case "notebook_edit":
 		args["notebook_path"] = take("notebook_path", "NotebookPath", "TargetFile", "Path", "file_path")
 	case "grep_search":

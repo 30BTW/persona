@@ -1199,7 +1199,8 @@ describe('antigravity transcript and tool mapping', () => {
     })
     assert.equal(multi.toolName, 'MultiEdit')
     assert.equal(multi.toolInput.file_path, '/tmp/work/app.go')
-    assert.deepEqual(multi.toolInput.ReplacementChunks, [{ TargetContent: 'a', ReplacementContent: 'b' }])
+    assert.deepEqual(multi.toolInput.edits, [{ old_string: 'a', new_string: 'b' }])
+    assert.equal(multi.toolInput.ReplacementChunks, undefined)
 
     const multiTitle = mapPermissionToolCall({
       name: 'multi_replace_file_content',
@@ -1795,7 +1796,7 @@ describe('antigravity transcript and tool mapping', () => {
         toolName: 'MultiEdit',
         toolInput: {
           file_path: '/repo/b.go',
-          ReplacementChunks: [{ TargetContent: 'a', ReplacementContent: 'b' }],
+          edits: [{ old_string: 'a', new_string: 'b' }],
         },
       },
     )
@@ -1859,6 +1860,125 @@ describe('antigravity transcript and tool mapping', () => {
         ['Bash', { command: 'echo ok', description: '' }],
         ['Read', { file_path: '/repo/main.go' }],
       ],
+    )
+  })
+
+  it('normalizes multi_replace_file_content ReplacementChunks and edit_file batch Edits to canonical MultiEdit edits', () => {
+    assert.deepEqual(
+      mapToolCall('multi_replace_file_content', {
+        TargetFile: '/repo/app.go',
+        ReplacementChunks: [
+          { TargetContent: 'old1\nline2', ReplacementContent: 'new1', StartLine: 1, EndLine: 2 },
+          { TargetContent: '', ReplacementContent: 'added' },
+        ],
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          edits: [
+            { old_string: 'old1\nline2', new_string: 'new1' },
+            { old_string: '', new_string: 'added' },
+          ],
+        },
+      },
+    )
+    assert.deepEqual(
+      mapToolCall('multi_replace_file_content', {
+        TargetFile: '/repo/app.go',
+        ReplacementChunks: JSON.stringify([{ TargetContent: 'x', ReplacementContent: 'y' }]),
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          edits: [{ old_string: 'x', new_string: 'y' }],
+        },
+      },
+    )
+    // Unparseable / truncated ReplacementChunks stays intact so downstream clipped() marks counts inexact.
+    assert.deepEqual(
+      mapToolCall('multi_replace_file_content', {
+        TargetFile: '/repo/app.go',
+        ReplacementChunks: '[{"TargetContent":"x","ReplacementContent":"long\n…（已截断，共 40 字节）',
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          ReplacementChunks: '[{"TargetContent":"x","ReplacementContent":"long\n…（已截断，共 40 字节）',
+        },
+      },
+    )
+    // edit_file with batch Edits becomes MultiEdit with canonical edits; single edit_file stays Edit.
+    assert.deepEqual(
+      mapToolCall('edit_file', {
+        Path: '/repo/app.go',
+        Edits: [
+          { Target: 'foo', Replacement: 'bar' },
+          { Target: 'baz', Replacement: '' },
+        ],
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          edits: [
+            { old_string: 'foo', new_string: 'bar' },
+            { old_string: 'baz', new_string: '' },
+          ],
+        },
+      },
+    )
+    assert.deepEqual(
+      mapPermissionToolCall({
+        name: 'default_api:edit_file',
+        rawInput: {
+          Path: '/repo/app.go',
+          Edits: JSON.stringify([{ Target: 'a', Replacement: 'b' }]),
+        },
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          edits: [{ old_string: 'a', new_string: 'b' }],
+        },
+      },
+    )
+    assert.deepEqual(
+      mapPermissionToolCall({
+        rawInput: {
+          Path: '/repo/inferred.go',
+          Edits: [{ Target: 'a', Replacement: 'b' }],
+        },
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/inferred.go',
+          edits: [{ old_string: 'a', new_string: 'b' }],
+        },
+      },
+    )
+    assert.deepEqual(
+      mapToolCall('edit_file', { Path: '/repo/single.go', Target: 'old', Replacement: 'new' }),
+      {
+        toolName: 'Edit',
+        toolInput: { file_path: '/repo/single.go', old_string: 'old', new_string: 'new' },
+      },
+    )
+    assert.deepEqual(
+      mapToolCall('edit_file', {
+        Path: '/repo/nullable.go',
+        Target: null,
+        Replacement: null,
+        Edits: [{ Target: 'old', Replacement: 'new' }],
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: { file_path: '/repo/nullable.go', edits: [{ old_string: 'old', new_string: 'new' }] },
+      },
     )
   })
 })

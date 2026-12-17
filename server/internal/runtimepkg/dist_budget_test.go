@@ -707,7 +707,10 @@ func TestDistBudget(t *testing.T) {
 	// `integrations/antigravity/lib/runtime.js`) add 93 B packed (523,170 B -> 523,263 B, exact
 	// measured size with Go 1.27.4).
 	// The merged tree includes both increases, for a combined budget of 523,434 B.
-	const budget = 523_434
+	// Normalizing Antigravity `multi_replace_file_content` ReplacementChunks and batch `edit_file` Edits
+	// to canonical `MultiEdit` `edits` in `integrations/antigravity/lib/map.js` (#34307) raises the packed
+	// total to 523,555 B (+121 B over 523,434 B, exact measured size with Go 1.27.4).
+	const budget = 523_555
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
