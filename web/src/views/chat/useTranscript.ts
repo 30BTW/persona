@@ -11,6 +11,7 @@ import { foldsNeedingBoundaryRecovery, insideFold, isUserInput, mergeItems, segm
 import { isEcho, type Sent } from "../../lib/echo";
 import { chosenManager } from "../../lib/manager-choice";
 import { discardFeedCache, discardMemoryPage, feedCacheAfterClear, feedCacheRunner, feedCacheScope, feedCacheStale, readFeedCache, readMemoryPage, writeFeedCache, writeMemoryPage, type FeedCache, type FeedCacheLive } from "../../lib/feed-cache";
+import type { CachedDeltaVerdict } from "../../lib/feed-cache-sync";
 import type { BranchSummary, Item, ItemsPage } from "../../lib/types";
 import { createTextThrottle, type TextThrottle } from "../../ui/stream/throttle";
 import { unlandedLive } from "../../lib/live-text";
@@ -1779,6 +1780,10 @@ export function useTranscript(mid: string, sid: string, opts: {
         ? resolveSpans(Math.max(replace ? 0 : covered.current, pageTo), spans)
         : { nextCovered: Math.max(replace ? 0 : covered.current, pageTo), pendingGap: false };
       let pendingGap = resolvedPendingGap;
+      // A cached cold delta can name more_after even when its spans are contiguous. That continuation is part of the
+      // unified commit result: the normal branch must not clear pendingGapFill or save this partial window as the last
+      // complete snapshot before the follow-up fetch closes the backlog.
+      const continuesAfter = !isFallback && Boolean(p.more_after);
       if (replace) {
         prefixReplay = pendingReplayNext !== undefined && pendingReplayNext < nextCovered
           ? { through: nextCovered, nextFrom: pendingReplayNext }
@@ -1792,7 +1797,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         cancelSave();
         covered.current = nextCovered;
         if (covered.current > 0) queueGapFill();
-      } else if (gap || pendingGap) {
+      } else if (gap || pendingGap || continuesAfter) {
         if (!gap) covered.current = nextCovered;
         cancelSave();
         queueGapFill();
@@ -1914,18 +1919,32 @@ export function useTranscript(mid: string, sid: string, opts: {
         let p = await page;
         if (dead || version !== pageRequest) return;
         if (reconciling && cachedCursor) {
-          const next = await feedCacheRunner.run!(6, cachedCursor, p, clearFloor.current, latest, latestMore) as 0 | ItemsPage | null;
-          if (next === 0) {
-            // History reset, clear boundary or a skipped range: drop the cached page and take a full page.
-            forgetCachedPage();
-            seedItems = []; latest = []; latestMore = false;
-            history.current = ""; clearFloor.current = undefined; covered.current = 0;
-            setItems([]); updateHasMore(false);
+          // Null is a durable fallback page; undefined means the lazy reconcile chunk failed to load.
+          const verdict = await feedCacheRunner.run!(6, cachedCursor, p, clearFloor.current, latest, latestMore) as
+            CachedDeltaVerdict | null | undefined;
+          if (dead || version !== pageRequest) return;
+          if (verdict === null) {
+            // Keep the fallback delta and let commitPage apply its partial semantics.
+          } else if (verdict?.status === "merged") {
+            p = verdict.page;
+            // Fold the continuation into the commit result: commitPage keeps pendingGapFill set and does not save a
+            // partial snapshot before more_after catch-up closes.
+            if (p.more_after) queueGapFill();
+          } else {
+            const hardReset = verdict?.status === "authoritative" && (verdict.reason === "history" || verdict.reason === "clear");
+            if (hardReset) {
+              // History rotated or the clear boundary advanced: hide the stale frame immediately and take a full page.
+              forgetCachedPage();
+              seedItems = []; latest = []; latestMore = false;
+              history.current = ""; clearFloor.current = undefined; covered.current = 0;
+              setItems([]); updateHasMore(false);
+            } else {
+              // Untrusted range, same-generation shrink, impossible cursor or a failed lazy module: keep the rendered
+              // frame visible and replace it once the authoritative newest page commits.
+              setReplacing(true);
+            }
             p = await read();
             if (dead || version !== pageRequest) return;
-          } else if (next) {
-            p = next;
-            if (p.more_after) queueGapFill();
           }
         }
         if (ticket <= pageHub.invalidThrough) {
