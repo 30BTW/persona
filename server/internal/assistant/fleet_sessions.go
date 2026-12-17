@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/convwork/convworkapply"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -683,8 +684,11 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	} else {
 		mainSession, mainMachine = s.conversationAttention().MainRoute()
 	}
+	cutoffs := s.supersededCutoffs()
+	cutoffMachine := s.canonical(machine)
 	s.fleet.mu.Lock()
 	counts := map[string]int{}
+	freshCounts := map[string]int{} // NeedsAnswer cards created after the supersession cutoff
 	waiting := map[string]bool{}
 	asking := map[string]proto.Interaction{} // a session's card: its own before the manager's
 	for _, p := range s.fleet.interactions {
@@ -696,6 +700,10 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			continue
 		}
 		counts[p.ix.SessionID]++
+		if cutoff, superseded := cutoffs[[2]string{cutoffMachine, p.ix.SessionID}]; superseded &&
+			!fleetstate.StaleWait(cutoff, p.ix.CreatedAt) {
+			freshCounts[p.ix.SessionID]++
+		}
 		if cur, ok := asking[p.ix.SessionID]; !ok || cur.ToolName == assistantwire.WorkCardTool {
 			asking[p.ix.SessionID] = p.ix
 		}
@@ -729,6 +737,13 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	for i := range list {
 		list[i].MachineID = machine
 		list[i].PendingInteractions = counts[list[i].SessionID]
+		cutoff, supersededWait := cutoffs[[2]string{cutoffMachine, list[i].SessionID}]
+		freshCards := freshCounts[list[i].SessionID]
+		if supersededWait {
+			// Only waits created at/before the close/release are stale; a card the
+			// old session asked after that is live and keeps the full count.
+			list[i].PendingInteractions = freshCards
+		}
 		if !list[i].LogicalPlaceholder {
 			list[i].Assistant = isAssistantSession(&list[i], dir, m.manager) || startedMatch.Matches(&list[i])
 		}
@@ -793,7 +808,16 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		if launcherFailure && list[i].Status == proto.StatusBlocked {
 			list[i].Status = proto.StatusDone
 		}
-		list[i].State, list[i].BackgroundWorking = stateWithBackground(agentState(list[i], list[i].SeenAt), list[i])
+		state := agentState(list[i], list[i].SeenAt)
+		if supersededWait && freshCards == 0 && state == proto.StateNeedsYou {
+			// A blocked terminal the node reported after the close/release is new
+			// activity on the resumed old session, not the stale confirmation.
+			freshBlocked := list[i].Status == proto.StatusBlocked && fleetstate.FreshActivity(cutoff, list[i].UpdatedAt)
+			if !freshBlocked {
+				state = fleetstate.DowngradeState(list[i], list[i].SeenAt)
+			}
+		}
+		list[i].State, list[i].BackgroundWorking = stateWithBackground(state, list[i])
 		if waiting[list[i].SessionID] && list[i].PendingInteractions == 0 && list[i].State == proto.StateNeedsYou {
 			list[i].State = proto.StateWorking
 		}
