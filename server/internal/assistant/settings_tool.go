@@ -76,7 +76,8 @@ type ownChange struct {
 	applyChecksProposal bool
 	// reversible is present only on the audited, exactly restorable settings. Its raw before-image distinguishes an
 	// unset pointer from an explicitly saved default; applyAutomatic checks it again under the settings write lock.
-	reversible *reversibleSetting
+	reversible    *reversibleSetting
+	layoutRestore json.RawMessage
 	// decisionClass optionally overrides proto.SettingDecisionClass when a setting's decision class depends on its
 	// payload (e.g. standing authorizations adding an outward message or spending grant).
 	decisionClass proto.DecisionClass
@@ -185,7 +186,7 @@ func (c *ownChange) card(l i18n.Lang) string {
 
 func (s *Service) ownSettings(ctx context.Context) []ownSetting {
 	values := moduleValues(s, ctx)
-	return slices.DeleteFunc(s.allOwnSettings(), func(o ownSetting) bool {
+	return slices.DeleteFunc(s.allOwnSettings(ctx), func(o ownSetting) bool {
 		return values.Hidden(ctx, o.Key)
 	})
 }
@@ -250,25 +251,14 @@ func (s *Service) layoutSetting() uiplacementshttp.Setting {
 	return uiplacementshttp.NewSetting(s.managerIdentity(), s.hello, s.uiPlacementsStore, s.publishPlacements)
 }
 
-func (s *Service) allOwnSettings() []ownSetting {
+func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 	getSet := []string{"get", "set"}
 	communicationSetting := ownSetting{Setting: settings.ManagerEntry(agentCommunicationKey, getSet),
 		get: func(ctx context.Context) (string, error) {
 			v, err := s.agentCommunicationEnabled(ctx)
 			return fmt.Sprint(v), err
 		}, set: s.setAgentCommunication}
-	layout := s.layoutSetting()
 	own := []ownSetting{
-		{Setting: settings.ManagerEntry(settings.UIPlacementsKey, []string{"get", "set", "reset"}), get: layout.Get,
-			change: func(ctx context.Context, action string, v json.RawMessage) (*ownChange, error) {
-				edit, err := layout.Prepare(ctx, action, v)
-				if err != nil || edit == nil {
-					return &ownChange{summary: settings.UIPlacementsKey + " is unchanged"}, err
-				}
-				before, after, undo := edit.Audit()
-				return &ownChange{applyChecksProposal: true, cardText: edit.Card, apply: edit.Apply, proposalDigest: edit.Digest(),
-					reversible: &reversibleSetting{before: before, after: after, restoreArgs: undo, customSave: edit.Apply}}, nil
-			}},
 		{Setting: settings.ManagerEntry(outboundPrivacyKey, getSet),
 			get: s.outboundPrivacyMode, set: s.setOutboundPrivacy,
 			cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-outbound.privacy_title") }},
@@ -690,6 +680,18 @@ func (s *Service) allOwnSettings() []ownSetting {
 			set: s.setMemoryHandoffStanding},
 		s.trustSetting(),
 	}
+	if layout := s.layoutSetting(); layout.Available(ctx) {
+		own = append(own, ownSetting{Setting: settings.ManagerEntry(settings.UIPlacementsKey, []string{"get", "set", "reset"}), get: layout.Get,
+			change: func(ctx context.Context, action string, v json.RawMessage) (*ownChange, error) {
+				edit, err := layout.Prepare(ctx, action, v)
+				if err != nil || edit == nil {
+					return &ownChange{summary: settings.UIPlacementsKey + " is unchanged"}, err
+				}
+				before, after, undo := edit.Audit()
+				return &ownChange{applyChecksProposal: true, cardText: edit.Card, apply: edit.Apply, proposalDigest: edit.Digest(), layoutRestore: undo,
+					reversible: &reversibleSetting{before: before, after: after, restoreArgs: undo, customSave: edit.Apply}}, nil
+			}})
+	}
 	own = append(own, urgentCallOwnSettings(s)...)
 	own = append(own, s.labsOwnSettings()...)
 	if s.managerIdentity() == assistantwire.AssistantID {
@@ -897,6 +899,9 @@ func (s *Service) batchSettingsHooks(call ToolCall) settings.BatchHooks {
 }
 
 func missingManagedSettingErr(key string) error {
+	if key == settings.UIPlacementsKey {
+		return uiplacementshttp.ErrUnavailable
+	}
 	if key == settings.RetiredModelLedBundleKey {
 		return settings.ErrModelLedBundleRetired
 	}
@@ -948,11 +953,8 @@ func (s *Service) prepareManagedSettingForBatch(ctx context.Context, action, key
 		cardSummary = settings.RedactSensitiveSummary(title, action)
 	}
 	prev := ch.approvalPreview(l, title, "", sensitive)
-	class := ch.decisionClass
-	if !class.Valid() {
-		class = proto.SettingDecisionClass(o.Key, action, false)
-	}
-	return settings.NewPreparedSetting(settings.NewBatchCardEntry(title, o.Key, action, cardSummary, value, prev, sensitive, digest), class, ch.applyChecksProposal, ch.apply), nil
+	entry := settings.NewBatchCardEntry(title, o.Key, action, cardSummary, value, prev, sensitive, digest)
+	return settings.NewPreparedSetting(entry, ch.decisionClass, ch.applyChecksProposal, ch.apply).WithLayoutRestore(ch.layoutRestore), nil
 }
 
 func (s *Service) runBatchPersonaSettings(ctx context.Context, call ToolCall, req settings.BatchRequest) proto.ToolResult {
@@ -1091,10 +1093,11 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 	deniedText := "The user declined the change: nothing changed."
 	unansweredText := prompts.RenderSettingUnanswered()
 	op := approvalops.Operation{
-		Replacement: replacement,
-		Denied:      deniedText,
-		Unanswered:  unansweredText,
-		Durable:     s.buildAssistantSettingDurable(call, toolName, action, o.Key, value, l, proposal, expectedDigest, sensitive, change.applyChecksProposal, card, replacement, deniedText, unansweredText),
+		LayoutRestore: change.layoutRestore,
+		Replacement:   replacement,
+		Denied:        deniedText,
+		Unanswered:    unansweredText,
+		Durable:       s.buildAssistantSettingDurable(call, toolName, action, o.Key, value, l, proposal, expectedDigest, sensitive, change.applyChecksProposal, card, replacement, deniedText, unansweredText),
 		Apply: func(ctx context.Context, _ proto.Resolution) (string, error) {
 			if change.applyChecksProposal {
 				// This apply already re-reads and compares the approved revision
@@ -1118,9 +1121,6 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 			}
 			return fresh.apply(ctx)
 		},
-	}
-	if o.Key == settings.UIPlacementsKey && change.reversible != nil {
-		op.LayoutRestore = change.reversible.restoreArgs
 	}
 	return settings.Confirm(ctx, settingsHost{s, s}, card, op)
 }

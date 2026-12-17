@@ -15,7 +15,7 @@ import (
 )
 
 const headerTarget = `{"scope":"web:regular","region_id":"core/conversation.header","id":"core/conversation.new-segment"}`
-const showSegment = `{"op":"set_visibility","target":` + headerTarget + `,"visibility":"more"}`
+const pinSegment = `{"op":"set_visibility","target":` + headerTarget + `,"visibility":"pinned"}`
 const composerTarget = `{"scope":"web:compact","region_id":"core/composer.actions","id":"core/composer.model"}`
 
 func editValue(ops ...string) json.RawMessage {
@@ -67,7 +67,7 @@ func TestLayoutSettingReadEditReset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	patch := editValue(showSegment, `{"op":"set_slot","target":`+composerTarget+`,"slot":"bottom-bar"}`, `{"op":"set_entry_variant","target":`+composerTarget+`,"variant":"compact"}`,
+	patch := editValue(pinSegment, `{"op":"set_slot","target":`+composerTarget+`,"slot":"bottom-bar"}`, `{"op":"set_entry_variant","target":`+composerTarget+`,"variant":"compact"}`,
 		`{"op":"move_before","target":`+headerTarget+`,"before_id":"core/conversation.tasks"}`)
 	p := prepare("set", patch)
 	if p == nil {
@@ -97,7 +97,7 @@ func TestLayoutSettingReadEditReset(t *testing.T) {
 	read := func() w.UIPlacementState {
 		return response[w.UIPlacementState](t, uiPlacementRequest(mux, "GET", presentationPath, owner.HubScope, "full", nil), 200)
 	}
-	check := func(vis w.UIPlacementVisibility) {
+	check := func(vis w.UIPlacementVisibility, first w.UIPlacementID) {
 		t.Helper()
 		got := read()
 		b := composerBucket(got.Effective, "web:regular", ConversationHeader)
@@ -105,11 +105,11 @@ func TestLayoutSettingReadEditReset(t *testing.T) {
 		if e.Visibility != vis {
 			t.Fatalf("wrong visibility %+v", e)
 		}
-		if vis == more && b.Entries[0].ID != e.ID {
-			t.Fatal("wrong order")
+		if b.Entries[0].ID != first {
+			t.Fatalf("first entry = %s, want %s", b.Entries[0].ID, first)
 		}
 	}
-	check(more)
+	check(pinned, "core/conversation.new-segment")
 	model := composerEntry(composerBucket(read().Effective, "web:compact", "core/composer.actions"), "core/composer.model")
 	if model.Slot != "bottom-bar" || model.Variant != "compact" {
 		t.Fatal(model)
@@ -121,7 +121,7 @@ func TestLayoutSettingReadEditReset(t *testing.T) {
 		t.Fatal("stale proposal")
 	}
 	apply(prepare("reset", json.RawMessage(headerTarget)))
-	check(hidden)
+	check(more, ConversationTasks)
 	if prepare("reset", json.RawMessage(headerTarget)) != nil {
 		t.Fatal("second reset")
 	}
@@ -131,8 +131,9 @@ func TestLayoutSettingReadEditReset(t *testing.T) {
 		t.Fatalf("reset defaults: %+v", model)
 	}
 	apply(prepare("set", patch))
+	check(pinned, "core/conversation.new-segment")
 	apply(prepare("reset", json.RawMessage(`{"all":true}`)))
-	check(hidden)
+	check(more, ConversationTasks)
 	if prepare("reset", json.RawMessage(`{"all":true}`)) != nil || len(events) != 5 {
 		t.Fatal(events)
 	}
@@ -143,18 +144,18 @@ func TestLayoutSettingRejectsInvalidBatch(t *testing.T) {
 	owner := w.UIPlacementOwnerRef{Kind: w.UIPlacementOwnerKindHubPublic, HubScope: "test-hub", ManagerID: "layouts"}
 	s := NewSetting("layouts", func(context.Context) w.Hello { return w.Hello{UIPlacementsOwner: owner} }, func() Store { return st }, func(context.Context, w.UIPlacementInvalidation) { t.Fatal("unexpected broadcast") })
 	for _, bad := range []string{
-		strings.Replace(showSegment, "web:regular", "other:regular", 1),
-		strings.Replace(showSegment, "conversation.header", "nonexistent", 1),
-		strings.Replace(showSegment, "new-segment", "unknown", 1),
-		strings.Replace(showSegment, "more", "other", 1),
-		strings.Replace(showSegment, "set_visibility", "set_other", 1),
-		strings.Replace(showSegment, `"more"`, `"more","slot":"x"`, 1),
+		strings.Replace(pinSegment, "web:regular", "other:regular", 1),
+		strings.Replace(pinSegment, "conversation.header", "nonexistent", 1),
+		strings.Replace(pinSegment, "new-segment", "unknown", 1),
+		strings.Replace(pinSegment, "pinned", "other", 1),
+		strings.Replace(pinSegment, "set_visibility", "set_other", 1),
+		strings.Replace(pinSegment, `"pinned"`, `"pinned","slot":"x"`, 1),
 		`{"op":"set_slot","target":` + composerTarget + `,"slot":"elsewhere"}`,
 		`{"op":"set_entry_variant","target":` + composerTarget + `,"variant":"invalid"}`,
 		`{"op":"move_before","target":` + headerTarget + `,"before_id":"core/no-such-entry"}`,
 		`{"op":"set_visibility","target":{"scope":"web:compact","region_id":"core/navigation.sidebar-header","id":"core/navigation.search-chats"},"visibility":"more"}`,
 	} {
-		if _, err := s.Prepare(t.Context(), "set", editValue(showSegment, bad)); err == nil {
+		if _, err := s.Prepare(t.Context(), "set", editValue(pinSegment, bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}

@@ -20,17 +20,33 @@ type Setting struct {
 	publish func(context.Context, w.UIPlacementInvalidation)
 }
 
-// NewSetting binds the same store and publisher as Routes. Discovery does no IO.
+// NewSetting binds the same store and publisher as Routes. Discovery never reads the layout row.
 func NewSetting(manager string, hello func(context.Context) w.Hello, store func() Store, publish func(context.Context, w.UIPlacementInvalidation)) Setting {
 	return Setting{w.UIPlacementManagerID(manager), hello, store, publish}
 }
 
 var errLayoutChanged = errors.New("Interface Layout changed. Get the current layout and try again")
 
+var ErrUnavailable = errors.New("shared Interface Layout is unavailable on this manager")
+
+func (s Setting) source(ctx context.Context) (w.UIPlacementOwnerRef, Store) {
+	owner := s.hello(ctx).UIPlacementsOwner
+	if owner.Kind != w.UIPlacementOwnerKindHubPublic || owner.HubScope == "" || owner.ManagerID != s.manager {
+		return owner, nil
+	}
+	return owner, s.store()
+}
+
+// Available reports whether this manager can serve the public layout.
+func (s Setting) Available(ctx context.Context) bool {
+	_, st := s.source(ctx)
+	return st != nil
+}
+
 func (s Setting) read(ctx context.Context) (w.UIPlacementState, json.RawMessage, error) {
-	owner, st := s.hello(ctx).UIPlacementsOwner, s.store()
-	if owner.Kind != w.UIPlacementOwnerKindHubPublic || owner.HubScope == "" || owner.ManagerID != s.manager || st == nil {
-		return w.UIPlacementState{}, nil, errors.New("shared Interface Layout is unavailable on this manager")
+	owner, st := s.source(ctx)
+	if st == nil {
+		return w.UIPlacementState{}, nil, ErrUnavailable
 	}
 	var raw json.RawMessage
 	found, err := st.Setting(ctx, settingKey(owner), &raw)
@@ -160,25 +176,33 @@ func (p *proposal) Audit() (json.RawMessage, json.RawMessage, json.RawMessage) {
 	return a, b, undo
 }
 
-// Restore replays only the previous version recorded by an autonomous edit.
-func (s Setting) Restore(ctx context.Context, args json.RawMessage) (string, error) {
+// PrepareRestore validates the revision-bound inverse before any row is written.
+func (s Setting) PrepareRestore(ctx context.Context, args json.RawMessage) (*proposal, error) {
 	var call struct {
 		Value struct {
 			Restore *undoLayout `json:"restore"`
 		} `json:"value"`
 	}
 	if json.Unmarshal(args, &call) != nil || call.Value.Restore == nil {
-		return "", errLayoutChanged
+		return nil, errLayoutChanged
 	}
 	raw, _ := json.Marshal(call.Value)
 	p, err := s.Prepare(ctx, "set", raw)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if p == nil {
-		return "", errLayoutChanged
+		return nil, errLayoutChanged
 	}
-	return p.Apply(ctx)
+	return p, nil
+}
+
+// Stage supplies the exact row precondition and replacement for a guarded batch write.
+func (p *proposal) Stage(ctx context.Context, stage func(string, json.RawMessage, json.RawMessage) error) error {
+	if p.setting.hello(ctx).UIPlacementsOwner != p.owner {
+		return errLayoutChanged
+	}
+	return stage(settingKey(p.owner), p.undo.Previous, p.stored)
 }
 
 // Apply compares the approved revision under the same row lock as HTTP edits.
@@ -196,6 +220,11 @@ func (p *proposal) Apply(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	notify(ctx, p.setting.publish, w.UIPlacementInvalidation{Owner: p.owner, Revision: p.next, Scopes: p.scopes})
+	p.Publish(ctx)
 	return "Interface Layout saved.", nil
+}
+
+// Publish invalidates affected scopes only after a successful commit.
+func (p *proposal) Publish(ctx context.Context) {
+	notify(ctx, p.setting.publish, w.UIPlacementInvalidation{Owner: p.owner, Revision: p.next, Scopes: p.scopes})
 }
