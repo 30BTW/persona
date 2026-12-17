@@ -464,7 +464,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 				gv, gk, handback = g.Version, g.Kind, g.Handback
 			}
 			v := inboxsend.CheckDraftVersion(inboxsend.NewDraftVersion(
-				g != nil, gv, gk, handback, expectedVersion, false))
+				g != nil, gv, gk, handback, expectedVersion, false).WithHandbackAllowed())
 			if v.Stale() {
 				b.mu.Unlock()
 				return "", errSuggestionStale
@@ -854,26 +854,13 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 	return text, nil
 }
 
-// inboxReply serializes the replies to one inbox item and remembers the last one that went out.
-type inboxReply struct {
-	mu sync.Mutex
-	// beforeLock is a test synchronization point before this reply waits for the per-item send mutex.
-	beforeLock func()
-	clientID   string
-	// keptOpen: the last reply went out but the item stayed open, for what came into it while the reply was out.
-	keptOpen bool
-	// unsaved: the last reply filed the item but its row could not be written; a repeat of it writes it again.
-	unsaved bool
-}
+// inboxReply is the per-item send coordinator. Its mutex and repeat/ledger state
+// live in inboxsend.Lease (I2b); this alias keeps the root registry, request and
+// white-box tests on one strongly typed coordinator without a second state model.
+type inboxReply = inboxsend.Lease
 
-// repeated reports whether a reply with key went out last and still stands, so this one is a repeat (pressed on
-// phone and watch, a timed-out request retried): the item filed as replied, or kept open by that reply. Without the
-// second, a retry after new messages came in would go out again (#1828). Under b.mu, with r.mu held. The predicate
-// lives in inboxsend; this adapts the root item/record.
-func (r *inboxReply) repeated(live *InboxItem, key string) bool {
-	return inboxsend.IsRepeat(inboxsend.NewRepeatState(r.clientID, key,
-		live.DoneBy == "replied", r.keptOpen, live.open()))
-}
+// newInboxReply builds a coordinator with an optional test synchronization hook.
+func newInboxReply(beforeLock func()) *inboxReply { return inboxsend.NewLease(beforeLock) }
 
 // inboxReplyReq is one reply: the item as it is in the inbox (live, under b.mu) and a copy taken for the reply, the
 // text, the documents' status moves, and the item's replies (held for the whole reply).
@@ -1195,14 +1182,12 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 		beforePolicy, beforePolicyRead = beforeCfg.ReplyPolicy, true
 	}
 	// Phone and watch can both press send, and a timed-out request gets retried: one reply of an item at a time,
-	// held until the item is filed (the check for "already sent" relies on it).
-	r, _ := b.replies.LoadOrStore(id, &inboxReply{})
+	// held until the item is filed (the check for "already sent" relies on it). The coordinator (mutex + repeat
+	// ledger) is inboxsend.Lease; the registry stays on the book.
+	r, _ := b.replies.LoadOrStore(id, inboxsend.NewLease(nil))
 	once := r.(*inboxReply)
-	if once.beforeLock != nil {
-		once.beforeLock()
-	}
-	once.mu.Lock()
-	defer once.mu.Unlock()
+	once.Acquire()
+	defer once.Release()
 	if attempt != nil || legacyMirrorVersion != 0 || workbenchSend {
 		// The per-item send mutex and an edit veto may both wait. Reauthorize both schemas and visibility against fresh
 		// configuration immediately before the outward call; a display-cache or pre-wait snapshot is not sufficient.
@@ -1346,7 +1331,7 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 	}
 	now := time.Now()
 	if already {
-		if once.unsaved { // the reply's item was not written: a repeat writes it (#4627)
+		if once.Unsaved() { // the reply's item was not written: a repeat writes it (#4627)
 			s.saveReplied(ctx, it, once)
 		}
 		b.mu.Lock()
@@ -1372,9 +1357,9 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 	}
 	wait := followDirect && !fromCard && file && !kept && it.open() && it.Agent != nil && it.Agent.SessionID != ""
 	kept = kept || wait
-	once.keptOpen = kept
+	once.SetKeptOpen(kept)
 	if c.Mail != nil {
-		once.clientID = text
+		once.SetClientID(text)
 	}
 	b.noteSent(it, now)
 	tell := false
@@ -1409,8 +1394,8 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 // replies: a repeat writes it then, instead of the item returning to its pre-reply state after a restart. With once.mu held.
 func (s *Service) saveReplied(ctx context.Context, it *InboxItem, once *inboxReply) {
 	failed := s.saveInbox(ctx, []*InboxItem{it})
-	once.unsaved = failed[it.ID]
-	if once.unsaved {
+	once.SetUnsaved(failed[it.ID])
+	if once.Unsaved() {
 		s.logf("inbox: %s was replied to but its resulting state could not be saved", it.ID)
 	}
 }
@@ -1423,7 +1408,7 @@ func (s *Service) replyMail(ctx context.Context, r inboxReplyReq) (bool, error) 
 	}
 	b := &s.inbox
 	b.mu.Lock()
-	repeated := !suggestionSendOnly(ctx) && r.once.repeated(r.live, r.text)
+	repeated := !suggestionSendOnly(ctx) && r.once.Repeated(r.text, r.live.DoneBy == "replied", r.live.open())
 	b.mu.Unlock()
 	if repeated {
 		return true, nil

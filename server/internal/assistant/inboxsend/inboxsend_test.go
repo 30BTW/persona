@@ -21,7 +21,8 @@ func TestCheckDraftVersion(t *testing.T) {
 		{"missing card", NewDraftVersion(false, 0, "", false, 1, false)},
 		{"wrong version", NewDraftVersion(true, 4, "reply", false, 3, false)},
 		{"non reply kind", NewDraftVersion(true, 1, "agent", false, 1, false)},
-		{"handback", NewDraftVersion(true, 1, "reply", true, 1, false)},
+		// Send-preparation callers that do not opt into handback keep rejecting it.
+		{"handback rejected by default", NewDraftVersion(true, 1, "reply", true, 1, false)},
 		{"strict unversioned rejected", NewDraftVersion(false, 0, "", false, 0, true)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -29,6 +30,16 @@ func TestCheckDraftVersion(t *testing.T) {
 				t.Fatal("expected stale")
 			}
 		})
+	}
+	// The draft-generation fence historically accepted a matching Handback reply
+	// card (only presence/kind/version were checked); the root opts in explicitly.
+	handbackDraft := NewDraftVersion(true, 2, "reply", true, 2, false).WithHandbackAllowed()
+	if v := CheckDraftVersion(handbackDraft); v.Stale() {
+		t.Fatal("draft generation must preserve handback reply-card compatibility")
+	}
+	// The default strict send fence must still reject the same card.
+	if !CheckDraftVersion(NewDraftVersion(true, 2, "reply", true, 2, false)).Stale() {
+		t.Fatal("send preparation must still reject handback by default")
 	}
 	if v := CheckDraftVersion(NewDraftVersion(false, 0, "", false, 0, false)); v.Stale() {
 		t.Fatal("plain unversioned draft allowed")

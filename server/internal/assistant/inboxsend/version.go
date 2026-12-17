@@ -9,6 +9,7 @@ type DraftVersion struct {
 	suggestionVersion int
 	kind              string
 	handback          bool
+	allowHandback     bool
 
 	expectedVersion int
 	strict          bool
@@ -23,6 +24,14 @@ func NewDraftVersion(present bool, suggestionVersion int, kind string, handback 
 		present: present, suggestionVersion: suggestionVersion, kind: kind, handback: handback,
 		expectedVersion: expectedVersion, strict: strict,
 	}
+}
+
+// WithHandbackAllowed permits a matching Handback reply card to pass. The draft
+// generation fence historically only checked presence/kind/version and therefore
+// accepted Handback cards; send confirmation separately rejects Handback.
+func (d DraftVersion) WithHandbackAllowed() DraftVersion {
+	d.allowHandback = true
+	return d
 }
 
 // WithWorkbenchZero marks the legacy unversioned Workbench retry and records whether
@@ -48,13 +57,16 @@ func (v VersionVerdict) UnversionedOK() bool { return v.unversionedOK }
 // CheckDraftVersion encodes the version fences shared by draft generation and send
 // preparation:
 //
-//   - a positive expected version must name the current non-handback reply card;
+//   - a positive expected version must name the current reply card; Handback cards
+//     are rejected unless the caller explicitly allows them (the draft-generation
+//     fence historically accepted them; send confirmation rejects Handback itself);
 //   - a strict policy-scoped draft must name a positive version;
 //   - the legacy Workbench unversioned retry (expected 0) proceeds only after the
 //     root proves the durable attempt matches and is not a known failure.
 func CheckDraftVersion(d DraftVersion) VersionVerdict {
 	if d.expectedVersion > 0 {
-		if !d.present || d.kind != "reply" || d.suggestionVersion != d.expectedVersion || d.handback {
+		if !d.present || d.kind != "reply" || d.suggestionVersion != d.expectedVersion ||
+			d.handback && !d.allowHandback {
 			return VersionVerdict{stale: true}
 		}
 		return VersionVerdict{}

@@ -383,7 +383,7 @@ func (s *Service) replyMigrated(ctx context.Context, r inboxReplyReq) (bool, err
 			clientID = namedClientID(r.id + "\n" + r.text)
 		}
 		b.mu.Lock()
-		sent := !suggestionSendOnly(ctx) && r.once.repeated(r.live, clientID)
+		sent := !suggestionSendOnly(ctx) && r.once.Repeated(clientID, r.live.DoneBy == "replied", r.live.open())
 		b.mu.Unlock()
 		if sent {
 			return true, nil
@@ -404,7 +404,7 @@ func (s *Service) replyMigrated(ctx context.Context, r inboxReplyReq) (bool, err
 		return false, err
 	}
 	if clientID != "" {
-		r.once.clientID = clientID
+		r.once.SetClientID(clientID)
 	}
 	return false, nil
 }

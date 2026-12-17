@@ -493,7 +493,7 @@ func (s *Service) replyConnectorItem(ctx context.Context, r inboxReplyReq) (alre
 	c := r.item
 	b := &s.inbox
 	b.mu.Lock()
-	sent := !suggestionSendOnly(ctx) && r.once.repeated(r.live, r.text)
+	sent := !suggestionSendOnly(ctx) && r.once.Repeated(r.text, r.live.DoneBy == "replied", r.live.open())
 	b.mu.Unlock()
 	if sent {
 		return true, nil
@@ -509,7 +509,7 @@ func (s *Service) replyConnectorItem(ctx context.Context, r inboxReplyReq) (alre
 	}); err != nil {
 		return false, err
 	}
-	r.once.clientID = r.text
+	r.once.SetClientID(r.text)
 	return false, nil
 }
 
