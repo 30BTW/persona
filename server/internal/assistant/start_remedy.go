@@ -325,6 +325,7 @@ func (s *Service) toolTaskRetry(ctx context.Context, self string, args json.RawM
 				if with.launcher != "" {
 					t.Launcher, t.Model, t.Tier = with.launcher, with.model, ""
 					t.LauncherDefaultModel = with.model == ""
+					t.Effort, t.Speed, t.Runtime, t.Channel, t.Host = models.RetrySwitchBinding(t.Effort, t.Speed, t.Runtime, t.Channel, t.Host, from, with.launcher)
 				}
 				t.Queue = &q
 				t.Placement = nil
@@ -409,10 +410,13 @@ func (s *Service) toolTaskRetry(ctx context.Context, self string, args json.RawM
 	}
 	if err := s.patchPlanTask(ctx, p.ID, i, func(t *PlanTask) {
 		if moved {
-			t.Launcher, t.Model, t.Tier, t.Effort, t.Permission, t.Why = pt.Launcher, pt.Model, pt.Tier, pt.Effort, pt.Permission, pt.Why
+			t.Launcher, t.Model, t.Tier, t.Effort, t.Speed, t.Runtime, t.Channel, t.Host, t.Permission, t.Why = pt.Launcher, pt.Model, pt.Tier, pt.Effort, pt.Speed, pt.Runtime, pt.Channel, pt.Host, pt.Permission, pt.Why
 		}
 		if with.launcher != "" {
 			t.LauncherDefaultModel = pt.LauncherDefaultModel
+			// retryOn may shed the old engine's binding even when the plan launcher did not move (a policy/tier
+			// had run another launcher): persist the settled binding, not just the immediate in-memory start.
+			t.Effort, t.Speed, t.Runtime, t.Channel, t.Host = pt.Effort, pt.Speed, pt.Runtime, pt.Channel, pt.Host
 		}
 		t.RetryFromAgent, t.RetryFromAllowAll = pt.RetryFromAgent, pt.RetryFromAllowAll
 		t.Start.Attempt, t.Start.By, t.Start.At = attempt, "assistant", time.Now().UTC()

@@ -243,6 +243,84 @@ func TestToolTaskRetryWithLauncher(t *testing.T) {
 	}
 }
 
+// A retry on another launcher must not carry the failed launcher's reasoning level, speed, runtime/channel pin or
+// host: each belongs to the old engine (an Antigravity xhigh level, the agy companion host, a codex speed) and makes
+// the replacement start refuse as incompatible. A same-launcher retry keeps the task's choices as before.
+func TestRetryOnSwitchClearsStaleLauncherChoices(t *testing.T) {
+	s, _ := launcherRetryHub(t)
+	m := Device{ID: "box", Name: "box", Reachable: true, ClaudeVersion: "2.1.300"}
+	stale := func() PlanTask {
+		return PlanTask{Machine: "box", Cwd: "/code/app", Launcher: "agy", Model: "gemini-4-neon-xhigh",
+			Effort: "xhigh", Speed: "fast", Runtime: "agy", Channel: "native", Host: "agy", TodoID: "todo_x"}
+	}
+	t.Run("switch drops the old engine binding", func(t *testing.T) {
+		task := stale()
+		if err := s.retryOn(context.Background(), &task, m, retryWith{launcher: "claude"}); err != nil {
+			t.Fatal(err)
+		}
+		if task.Effort != "" || task.Speed != "" || task.Runtime != "" || task.Channel != "" || task.Host != "" {
+			t.Fatalf("a launcher switch kept the stale binding: %+v", task)
+		}
+		if task.Launcher != "claude" || task.Model != "" || task.Tier != "" || !task.LauncherDefaultModel {
+			t.Fatalf("the switch did not pin the replacement default: %+v", task)
+		}
+	})
+	t.Run("same launcher keeps the choices", func(t *testing.T) {
+		task := stale()
+		task.Model = "" // a launcher-only same-launcher retry takes the early return
+		if err := s.retryOn(context.Background(), &task, m, retryWith{launcher: "agy"}); err != nil {
+			t.Fatal(err)
+		}
+		if task.Effort != "xhigh" || task.Speed != "fast" || task.Runtime != "agy" || task.Host != "agy" {
+			t.Fatalf("a same-launcher retry must keep the choices: %+v", task)
+		}
+	})
+}
+
+// The stale binding must not only be cleared on the task: the retry's actual session.start reaches the node without
+// the old effort/host, so the replacement launcher starts on its own default instead of a coded incompatibility.
+func TestTaskRetrySwitchStartOmitsStaleEffortAndHost(t *testing.T) {
+	s, f := launcherRetryHub(t)
+	f.mu.Lock()
+	f.launcherList = []proto.Launcher{
+		{Name: "agy", Agent: "agy"},
+		{Name: "claude-kuka", Agent: "claude"},
+	}
+	f.mu.Unlock()
+	f.setFailStart(terminalRefusal(proto.CodeLauncherMissing, "agy"))
+	task := map[string]any{"title": "Inspect", "prompt": "Inspect the logs", "machine": "box", "cwd": "/code/app",
+		"launcher": "agy", "model": "gemini-4-neon-xhigh", "effort": "xhigh", "host": "agy",
+		"readonly": false, "permission": "bypassPermissions"}
+	args, _ := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
+	res, err := s.toolTaskPlan(context.Background(), "conv1", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.startPlan(ownerStart(context.Background()), planID(t, res), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agy start to fail", func() bool { return onlyTodo(s).StartError != "" && s.taskStarting.Load() == 0 })
+	f.setFailStart(nil)
+	todo := onlyTodo(s)
+	status, body := serveJSON(t, s, "POST", "/api/v1/todos/"+todo.ID+"/retry", "en", `{"launcher":"claude-kuka"}`)
+	if status != 200 {
+		t.Fatalf("retry status %d: %v", status, body)
+	}
+	waitFor(t, "the replacement start", func() bool { return len(f.starts) >= 2 })
+	f.mu.Lock()
+	last := f.starts[len(f.starts)-1]
+	f.mu.Unlock()
+	if last["launcher"] != "claude-kuka" {
+		t.Fatalf("retry started %v", last)
+	}
+	if e, ok := last["effort"].(string); ok && e != "" {
+		t.Fatalf("the old effort reached the replacement start: %q", e)
+	}
+	if h, ok := last["host"].(string); ok && h != "" {
+		t.Fatalf("the agy companion host reached the claude start: %q", h)
+	}
+}
+
 // A Retry of a start whose shell stopped on a question goes back to the tab its computer still keeps (in_pane), so an
 // answer given there is not lost to a new tab that asks again; once the tab is no longer kept, a new tab.
 func TestRetryTaskReusesTheKeptTab(t *testing.T) {
