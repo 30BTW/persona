@@ -762,6 +762,7 @@ go server/internal/node/codexspare core
 go server/internal/node/compactbeforeinput core
 go server/internal/node/diskmap core
 go server/internal/node/displays core
+go server/internal/node/echomatch core
 go server/internal/node/engineport core
 go server/internal/node/githunk core
 go server/internal/node/hubwatch core
