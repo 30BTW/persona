@@ -14,6 +14,13 @@ import persona.core.contracts.api.ComputerOs
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.ItemsErrorKind
+import persona.core.contracts.api.KnowledgeDetailResponse
+import persona.core.contracts.api.KnowledgeEntry
+import persona.core.contracts.api.KnowledgeHit
+import persona.core.contracts.api.KnowledgeKind
+import persona.core.contracts.api.SessionGitCommit
+import persona.core.contracts.api.SessionGitDiff
+import persona.core.contracts.api.SessionGitStatus
 import persona.core.contracts.api.SubscriptionSummaryLine
 import persona.core.contracts.api.UsageDay
 import persona.core.contracts.api.UsageHours
@@ -34,7 +41,7 @@ enum class AgentQuickFilter(val shownByDefault: Boolean = false) {
     All(true), NeedsYou(true), Working(true)
 }
 
-enum class SubwindowTab { Terminal, Chat, Approvals }
+enum class SubwindowTab { Terminal, Chat, Approvals, Changes }
 
 /** Curated Hub web UI destinations for 1:1 full-parity embedded views. */
 enum class HubWebDestination(val routePath: String) {
@@ -339,6 +346,29 @@ data class SpatialSessionReviewState(
     val pickerOpen: Boolean = false,
 )
 
+data class SpatialKnowledgeState(
+    val selectedKind: KnowledgeKind = KnowledgeKind.Projects,
+    val entries: List<KnowledgeEntry> = emptyList(),
+    val searchQuery: String = "",
+    val searchHits: List<KnowledgeHit> = emptyList(),
+    val searching: Boolean = false,
+    val selectedEntryKey: String? = null,
+    val selectedDetail: KnowledgeDetailResponse? = null,
+    val detailLoading: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class SpatialSessionFilesState(
+    val status: SessionGitStatus? = null,
+    val commits: List<SessionGitCommit> = emptyList(),
+    val selectedDiffPath: String? = null,
+    val selectedDiff: SessionGitDiff? = null,
+    val loading: Boolean = false,
+    val diffLoading: Boolean = false,
+    val error: String? = null,
+)
+
 data class SpatialUiState(
     val workspaceMode: WorkspaceMode = WorkspaceMode.Unpaired,
     val primaryDestination: PrimaryDestination = PrimaryDestination.Assistant,
@@ -373,6 +403,8 @@ data class SpatialUiState(
     val mutatingTodoIds: Set<String> = emptySet(),
     val creatingTodo: Boolean = false,
     val hubParity: HubParitySnapshot = HubParitySnapshot(),
+    val knowledge: SpatialKnowledgeState = SpatialKnowledgeState(),
+    val sessionFilesBySession: Map<SessionKey, SpatialSessionFilesState> = emptyMap(),
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
     val pendingPhotos: Map<SessionKey, List<PendingPhoto>> = emptyMap(),

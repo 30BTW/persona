@@ -130,6 +130,8 @@ fun CompanionSubwindowContent(
     onRefreshSessionReview: ((SessionKey) -> Unit)? = null,
     onStartSessionReview: ((SessionKey, SessionReviewRequest) -> Unit)? = null,
     onCloseSessionReviewPicker: ((SessionKey) -> Unit)? = null,
+    onRefreshSessionFiles: ((SessionKey) -> Unit)? = null,
+    onToggleSessionFileDiff: ((SessionKey, String, Boolean) -> Unit)? = null,
 ) {
     val palette = LocalSpatialPalette.current
     Column(
@@ -234,6 +236,8 @@ fun CompanionSubwindowContent(
                 onRefreshSessionReview = onRefreshSessionReview,
                 onStartSessionReview = onStartSessionReview,
                 onCloseSessionReviewPicker = onCloseSessionReviewPicker,
+                onRefreshSessionFiles = onRefreshSessionFiles,
+                onToggleSessionFileDiff = onToggleSessionFileDiff,
             )
             is SubwindowMode.NeedsYouReviewer -> NeedsYouSubwindow(
                 state = state,
@@ -271,6 +275,8 @@ private fun ColumnScope.AgentInspectorSubwindow(
     onRefreshSessionReview: ((SessionKey) -> Unit)? = null,
     onStartSessionReview: ((SessionKey, SessionReviewRequest) -> Unit)? = null,
     onCloseSessionReviewPicker: ((SessionKey) -> Unit)? = null,
+    onRefreshSessionFiles: ((SessionKey) -> Unit)? = null,
+    onToggleSessionFileDiff: ((SessionKey, String, Boolean) -> Unit)? = null,
 ) {
     val palette = LocalSpatialPalette.current
     val session = state.sessions.firstOrNull { it.key == mode.sessionKey }
@@ -302,6 +308,9 @@ private fun ColumnScope.AgentInspectorSubwindow(
             }
             SpatialSegment(stringResource(R.string.spacepro_subwindow_approvals_tab), mode.tab == SubwindowTab.Approvals) {
                 onSwitchTab(SubwindowTab.Approvals)
+            }
+            SpatialSegment(stringResource(R.string.spacepro_subwindow_changes_tab), mode.tab == SubwindowTab.Changes) {
+                onSwitchTab(SubwindowTab.Changes)
             }
         }
     }
@@ -356,6 +365,14 @@ private fun ColumnScope.AgentInspectorSubwindow(
                         onMarkPlanRead = onMarkPlanRead,
                         onResolve = onResolveInteraction,
                         onQuickReply = onSendQuickPrompt,
+                    )
+                }
+                SubwindowTab.Changes -> {
+                    SpatialSessionFilesPane(
+                        sessionKey = mode.sessionKey,
+                        filesState = state.sessionFilesBySession[mode.sessionKey],
+                        onRefresh = { onRefreshSessionFiles?.invoke(mode.sessionKey) },
+                        onToggleDiff = { path, staged -> onToggleSessionFileDiff?.invoke(mode.sessionKey, path, staged) },
                     )
                 }
             }

@@ -80,6 +80,7 @@ val NativeSpatialWorkbenchDestinations: Set<HubWebDestination> = setOf(
     HubWebDestination.Machines,
     HubWebDestination.TokenUsage,
     HubWebDestination.Extensions,
+    HubWebDestination.Knowledge,
 )
 
 enum class InboxWorkbenchFilter { Open, Done, All }
@@ -223,6 +224,11 @@ fun SpatialWorkbenchPane(
     onOpenComputerSessions: (machineId: String) -> Unit,
     onOpenRemoteScreen: (Machine) -> Unit,
     onStartQuickAgentOnMachine: (machineId: String) -> Unit,
+    onSelectKnowledgeKind: (persona.core.contracts.api.KnowledgeKind) -> Unit = {},
+    onRefreshKnowledge: () -> Unit = {},
+    onKnowledgeSearchChange: (String) -> Unit = {},
+    onOpenKnowledgeEntry: (persona.core.contracts.api.KnowledgeKind, String) -> Unit = { _, _ -> },
+    onCloseKnowledgeEntry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val canOpenWeb = state.hubWebAccess != null && state.workspaceMode is WorkspaceMode.Live
@@ -289,6 +295,18 @@ fun SpatialWorkbenchPane(
                 loading = state.hubParity.loading,
                 canOpenWeb = canOpenWeb,
                 onRefresh = onRefresh,
+                onOpenWebView = onOpenWebView,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            HubWebDestination.Knowledge -> SpatialKnowledgeWorkbench(
+                knowledge = state.knowledge,
+                badge = badge,
+                canOpenWeb = canOpenWeb,
+                onSelectKind = onSelectKnowledgeKind,
+                onRefresh = onRefreshKnowledge,
+                onSearchQueryChange = onKnowledgeSearchChange,
+                onOpenEntry = onOpenKnowledgeEntry,
+                onCloseEntry = onCloseKnowledgeEntry,
                 onOpenWebView = onOpenWebView,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )

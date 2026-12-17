@@ -261,6 +261,20 @@ class SpatialAppController(
         onSelectAssistantSession = ::selectAssistantSession,
     )
 
+    private val knowledgeAndFilesCoordinator = SpatialKnowledgeAndFilesCoordinator(
+        hubStorageLock = hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { lifecycleGen },
+        activeScopeLocked = { hubCoroutineScope },
+        activeLiveConnectionLocked = { activeLiveConnection },
+        activeDemoHubLocked = { activeDemoHub },
+        activeHubScopeLocked = { activeHubScope },
+        activeTokenLocked = { activeToken },
+        activeHubUrlLocked = { activeHubUrl },
+        isCurrentLiveConnection = ::isCurrentLiveConnection,
+    )
+
     private val dictationCoordinator = SpatialDictationCoordinator(
         scope = scope,
         state = _state,
@@ -391,9 +405,32 @@ class SpatialAppController(
             )
         }
         if (destination != null && !forceWeb && destination in NativeSpatialWorkbenchDestinations) {
-            refreshHubParity()
+            if (destination == HubWebDestination.Knowledge) {
+                knowledgeAndFilesCoordinator.refreshKnowledge()
+            } else {
+                refreshHubParity()
+            }
         }
     }
+
+    fun selectKnowledgeKind(kind: persona.core.contracts.api.KnowledgeKind) =
+        knowledgeAndFilesCoordinator.selectKnowledgeKind(kind)
+
+    fun refreshKnowledge() = knowledgeAndFilesCoordinator.refreshKnowledge()
+
+    fun updateKnowledgeSearch(query: String) =
+        knowledgeAndFilesCoordinator.updateKnowledgeSearch(query)
+
+    fun openKnowledgeEntry(kind: persona.core.contracts.api.KnowledgeKind, id: String) =
+        knowledgeAndFilesCoordinator.openKnowledgeEntry(kind, id)
+
+    fun closeKnowledgeEntry() = knowledgeAndFilesCoordinator.closeKnowledgeEntry()
+
+    fun refreshSessionFiles(sessionKey: SessionKey) =
+        knowledgeAndFilesCoordinator.refreshSessionFiles(sessionKey)
+
+    fun toggleSessionFileDiff(sessionKey: SessionKey, path: String, staged: Boolean) =
+        knowledgeAndFilesCoordinator.toggleSessionFileDiff(sessionKey, path, staged)
 
     /** Refreshes Hub parity snapshot (Inbox, To-dos, Machine loads, Usage, Extensions) for native workbenches. */
     fun refreshHubParity() = parityCoordinator.refreshHubParity()
@@ -760,6 +797,7 @@ class SpatialAppController(
         dispatchWireDelta(delta)
         loadSessionItems(sessionKey)
         if (tab == SubwindowTab.Terminal) ensureTerminalPreview(sessionKey)
+        if (tab == SubwindowTab.Changes) knowledgeAndFilesCoordinator.refreshSessionFiles(sessionKey)
     }
 
     fun switchSubwindowTab(tab: SubwindowTab) {
@@ -773,6 +811,7 @@ class SpatialAppController(
         }
         dispatchWireDelta(delta)
         if (tab == SubwindowTab.Terminal) ensureTerminalPreview(sessionKey)
+        if (tab == SubwindowTab.Changes) knowledgeAndFilesCoordinator.refreshSessionFiles(sessionKey)
     }
 
     fun closeSubwindow() {
@@ -1309,6 +1348,10 @@ class SpatialAppController(
                             extensions = SpatialParityCodecs.demoExtensions(),
                             subscriptions = SpatialParityCodecs.demoSubscriptions(),
                             machineLoads = demoLoads,
+                        ),
+                        knowledge = SpatialKnowledgeState(
+                            selectedKind = persona.core.contracts.api.KnowledgeKind.Projects,
+                            entries = SpatialKnowledgeFilesModel.demoEntries(persona.core.contracts.api.KnowledgeKind.Projects),
                         ),
                     )
                 }
@@ -3119,6 +3162,7 @@ class SpatialAppController(
         activeTasksApi = null
         activeReviewApi = null
         approvalCoordinator.clearForTeardownLocked()
+        knowledgeAndFilesCoordinator.clearLocked()
         activeExtensionManagement = null
         activeHubScope = null
         activeHubId = null
@@ -3135,6 +3179,8 @@ class SpatialAppController(
                 approvalReceipt = null,
                 hubFeatures = emptySet(),
                 sessionReviews = emptyMap(),
+                knowledge = SpatialKnowledgeState(),
+                sessionFilesBySession = emptyMap(),
                 resolvingInteractionIds = emptySet(),
                 interactionAckResetGenerations = emptyMap(),
             )
