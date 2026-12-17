@@ -641,6 +641,56 @@ export function DetailDialog({ taskId }) {
         new, _ = guard.page_entries({path: source_action}, self.parse, owners, catalog)
         self.assertTrue(guard.violations(old, new))
 
+    def test_registered_conversation_host_uses_shell_only_atomic_rule(self):
+        # A slot-registered conversation host such as MessageStream is a managed core shell host:
+        # the broad callback-name exemption must not hide a retry action, either directly or through
+        # a same-file or imported child component. Only close/dismiss stay name-atomic there.
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        host = "web/src/views/chat/MessageStream.tsx"
+        ordinary = "web/src/views/assistant/DetailBody.tsx"
+
+        def violations_for(path, source, read=None):
+            old, _ = guard.page_entries({}, self.parse, owners, catalog, read=read)
+            new, _ = guard.page_entries({path: source}, self.parse, owners, catalog, read=read)
+            return guard.violations(old, new)
+
+        direct_retry = 'export function MessageStream({ onRetry }) {\n  return <Button onClick={onRetry}>Retry</Button>;\n}\n'
+        failures = violations_for(host, direct_retry)
+        self.assertTrue(any("onRetry" in f for f in failures), failures)
+
+        # A retry owned by a same-file local component reached through a mount is a sub-action too.
+        local_child = (
+            'function RetryBar({ onRetry }) {\n  return <Button onClick={onRetry}>Retry</Button>;\n}\n'
+            'export function MessageStream() {\n  return <div><RetryBar /></div>;\n}\n')
+        self.assertTrue(violations_for(host, local_child))
+
+        # The imported-child reachability check must apply the same narrow rule to the managed host.
+        child = "web/src/views/chat/RetryControl.tsx"
+        imported = ('import { RetryControl } from "./RetryControl";\n'
+                    'export function MessageStream() { return <RetryControl />; }\n')
+        child_retry = 'export function RetryControl({ onRetry }) {\n  return <Button onClick={onRetry}>Retry</Button>;\n}\n'
+
+        def read_retry(paths):
+            return {child: child_retry} if child in paths else {}
+
+        failures = violations_for(host, imported, read=read_retry)
+        self.assertTrue(any("RetryControl" in f for f in failures), failures)
+
+        # close/dismiss remain the sole name-atomic operations inside the managed host.
+        direct_close = 'export function MessageStream({ onClose }) {\n  return <Button onClick={onClose}>Close</Button>;\n}\n'
+        self.assertEqual(violations_for(host, direct_close), [])
+        child_close = 'export function RetryControl({ onDismiss }) {\n  return <Button onClick={onDismiss}>Dismiss</Button>;\n}\n'
+
+        def read_close(paths):
+            return {child: child_close} if child in paths else {}
+
+        self.assertEqual(violations_for(host, imported, read=read_close), [])
+
+        # An ordinary unregistered page keeps the broad verb-name exemption for retry.
+        ordinary_retry = 'export function DetailBody({ retry }) {\n  return <Button onClick={retry}>Retry</Button>;\n}\n'
+        self.assertEqual(violations_for(ordinary, ordinary_retry), [])
+
     def test_options_of_credentialed_select_are_enumeration_data(self):
         catalog = slots.local()
         owners = guard.discovery.Ownership("")

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ui_governance import discovery, native_host_guard as guard, parity, slots
+from ui_governance import discovery, loom, native_host_guard as guard, parity, slots
 
 
 CATALOG = slots.local()
@@ -120,6 +120,35 @@ class NativeHosts(unittest.TestCase):
         reformatted = 'HStack { Button("New title") { app.openWeb("/settings") }.padding(8) }'
         atomic = 'Button("Send") { emit("send") } Button(title) { app.copy(value) }'
         self.assertEqual(guard.compare({path: button}, {path: reformatted + atomic}), [])
+
+    def test_registered_loom_shell_uses_shell_only_atomic_rule(self):
+        # sidebar.loom is a registered core Loom shell host (catalog.native_paths). A new retry
+        # button/tap must be reported under the narrow rule instead of the broad callback-name
+        # exemption; only close/dismiss stay name-atomic there.
+        sidebar = LOOM + 'sidebar.loom'
+        retry_button = 'Button("Retry") { emit("retry") }'
+        failures = guard.compare({}, {sidebar: retry_button})
+        self.assertTrue(any('retry' in f and sidebar in f for f in failures), failures)
+
+        retry_tap = 'Row(title: title).onTap { emit("retry") }'
+        failures = guard.compare({}, {sidebar: retry_tap})
+        self.assertTrue(any('retry' in f for f in failures), failures)
+
+        for dismiss in ('Button("Close") { emit("close") }', 'Button("Dismiss") { emit("dismiss") }'):
+            self.assertEqual(guard.compare({}, {sidebar: dismiss}), [], dismiss)
+
+        # An unregistered Loom screen keeps the historical broad verb exemption (retry omitted).
+        unregistered = LOOM + 'UnregisteredProbe.loom'
+        self.assertNotIn(unregistered, CATALOG.native_paths)
+        self.assertEqual(guard.compare({}, {unregistered: retry_button}), [])
+        self.assertEqual(guard.compare({}, {LOOM + 'settings.loom': retry_button}), [])
+
+        # The predicate is injectable and defaults to the broad matcher for backward compatibility.
+        source = guard.Source(retry_button, 'loom')
+        self.assertEqual(list(loom.actions(source)), [])
+        self.assertEqual(list(loom.actions(source, is_atomic=discovery.shell_atomic)), [('Button', 'retry')])
+        close_source = guard.Source('Button("Close") { emit("close") }', 'loom')
+        self.assertEqual(list(loom.actions(close_source, is_atomic=discovery.shell_atomic)), [])
 
     def test_all_native_slot_declarations_are_live(self):
         for path, scopes in CATALOG.builders.items():

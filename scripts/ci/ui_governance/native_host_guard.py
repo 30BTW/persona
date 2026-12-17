@@ -776,11 +776,16 @@ def snapshot(files, catalog, parse, discover):
         platform = next((client for client, hosts in consumers.items() if path in hosts), None)
         try:
             source = parse(files[path], path.rsplit('.', 1)[1])
+            # Registered core shell hosts reject the broad verb-name exemption; ordinary discover
+            # pages keep it because their bodies are covered by the page policy/page_roots. Compute
+            # this before every language branch, including Loom, which otherwise `continue`s early.
+            strict = path in catalog.native_paths
             if path in catalog.row_hosts:
                 for owner, view, guard in row_entries(path, source, set(catalog.row_hosts[path])):
                     entries[path, catalog.location(path, owner), 'row mark', view, guard] += 1
             if source.language == 'loom':
-                for kind, name in loom.actions(source):
+                is_atomic = discovery.shell_atomic if strict else discovery.atomic
+                for kind, name in loom.actions(source, is_atomic=is_atomic):
                     entries[path, 'macos/screen/loom', kind, name, ''] += 1
                 continue
             if path in catalog.placements.values():
@@ -802,9 +807,6 @@ def snapshot(files, catalog, parse, discover):
                     entries[path, 'display', kind, name, ''] += 1
             covered = 0
             inspected = set()
-            # Registered core shell hosts reject the broad verb-name exemption; ordinary discover
-            # pages keep it because their bodies are covered by the page policy/page_roots.
-            strict = path in catalog.native_paths
             for start, end, scope in regions(path, source, builders.get(path, set())):
                 if start < covered:
                     continue
