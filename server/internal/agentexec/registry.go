@@ -59,4 +59,9 @@ type Registry struct {
 	ModelInvokers  Table[ModelInvoker]
 	Checkpointers  Table[Checkpointer]
 	Restorers      Table[Restorer]
+	// Descriptors indexes the read-only DriverDescriptor facts by AdapterKey.
+	// Like the other tables it is registered during assembly and read
+	// concurrently afterwards; dynamic registration/locking arrives with the
+	// remote-driver bridge slice.
+	Descriptors Table[DriverDescriptor]
 }

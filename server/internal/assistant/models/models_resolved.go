@@ -170,6 +170,8 @@ func AgentDisplayName(agent string) string {
 		return "Claude Code"
 	case "agy":
 		return "Antigravity"
+	case "traex":
+		return "TRAE CLI"
 	case "omp":
 		return "omp"
 	default:
