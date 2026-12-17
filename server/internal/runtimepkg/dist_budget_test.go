@@ -706,7 +706,10 @@ func TestDistBudget(t *testing.T) {
 	// pending meta-dirty set in the rolling-tail append calculation (#34140 review;
 	// `integrations/antigravity/lib/runtime.js`) add 93 B packed (523,170 B -> 523,263 B, exact
 	// measured size with Go 1.27.4).
-	const budget = 524_350
+	// Keeping the last OpenCode session list when a read of opencode.db fails, in the companion and the plugin host
+	// (`integrations/opencode/lib/{companion,db,opencode}.js`, #34549), adds 230 B packed (524,350 B -> 524,580 B,
+	// exact measured size with Go 1.27.1).
+	const budget = 524_580
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
