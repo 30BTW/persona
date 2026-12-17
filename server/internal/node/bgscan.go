@@ -227,7 +227,7 @@ func scanBackground(f *os.File, off *int64, m *transcript.Meta, size int64) {
 		// Plan and Stop result lines do not name the tool: they hold the call's id.
 		if !long {
 			mask := metaMatch.Mask(line)
-			if len(line) <= 64<<10 && (match.Match(line) || containsAny(line, m.PlanPending()) || containsAny(line, m.BackgroundPending())) {
+			if bgmatch.ParseEligible(line, match.Match(line), containsAny(line, m.PlanPending()) || containsAny(line, m.BackgroundPending())) {
 				// A copy: m outlives this scan, and the parser keeps the line it was given (the tree's raw record, #8407),
 				// which here would be the pooled buffer, holding another transcript's lines by the next look (#8440).
 				transcript.ParseLine(0, bytes.Clone(bytes.TrimSuffix(line, []byte("\n"))), m)
