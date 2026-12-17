@@ -13,6 +13,8 @@ When an approval is edited, check the relay's socket selector too. Remote nodes 
 A slow error probe and a late file write can overlap. A test that always releases the probe before requesting
 the page only covers normal completion. Hold the probe until the page returns and verify that it includes the
 reply already present on disk. A fake worker should also read an existing completion marker when a retry starts.
+A new reader can join a probe with no remaining wait (#34045). Advance the file after a reader captures its first
+bytes to exercise that window without relying on a timer.
 
 ## Observe background work after the foreground reply (#33980)
 

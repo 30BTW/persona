@@ -1192,6 +1192,7 @@ message from Persona get the same check: a broken one is left out of the prompt 
 A foreground read waits up to 500 ms for an in-flight native error lookup. A reply can reach the export during
 that wait even if the lookup has not returned. At the deadline, reuse the snapshot only if it still matches
 the settled export. Otherwise reload the page without waiting for the native service again (#33999).
+The check also applies when joining an expired probe or when the wait is set to zero (#34045).
 
 Native model errors can be omitted from the JSONL export even when ACP reports a completed prompt. When an idle
 summary has unexported steps among its final eight, the companion reads them with `GetCascadeTrajectorySteps`, starting

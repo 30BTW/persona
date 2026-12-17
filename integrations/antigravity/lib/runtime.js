@@ -4001,11 +4001,9 @@ function prepareTranscript(rawId, { checkError = true, signal, priority = "norma
       if (errFlight) {
         errFlight.catch(() => {});
         const remaining = Math.max(0, nativeErrorWaitMs - (Date.now() - (errFlight._at || 0)));
-        // The export may advance even if the native read is still pending when
-        // our wait ends. Reuse a verified snapshot, otherwise read the new page
-        // without extending the native deadline or starting a second probe.
-        if (remaining > 0 && (await waitBounded(errFlight, remaining) ||
-            !verifiedTranscriptVersion(raw, transcriptVersion(bDir, true)))) {
+        // A zero wait still requires evidence that the captured export is current.
+        if (await waitBounded(errFlight, remaining) ||
+            !verifiedTranscriptVersion(raw, transcriptVersion(bDir, true))) {
           if (ctrl.signal.aborted) throw abortErr(ctrl.signal);
           native = nativeStateOf(rawId);
           raw = await readTranscriptAsync(bDir, true, readOpts());

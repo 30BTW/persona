@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -7,7 +8,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
 import { nativeErrorStep, streamedErrorInfo } from '../lib/errors.js'
-import { stepsToItems, transcriptState } from '../lib/map.js'
+import { stepsToItems, transcriptState, releaseColdTranscriptCaches } from '../lib/map.js'
 import { createAgyRuntime } from '../lib/runtime.js'
 import { readPromptRetries } from '../lib/prompt-notice.js'
 
@@ -933,6 +934,44 @@ test('a pending native error probe does not hold a completed prompt active', asy
   }
   await items()
 })
+
+for (const wait of [0, 60]) {
+  test(`a changed AGY export is read with ${wait ? 'an expired shared probe' : 'a zero wait'}`, { timeout: 10_000 }, async (t) => {
+    const { calls, items, write, transcript, brainDir, nativeFile } = await fixture(t, { holdErrors: true, nativeErrorWaitMs: wait })
+    const probes = () => calls().filter((call) => call.method === 'GetCascadeTrajectorySteps').length
+    const readFile = fs.promises.readFile
+    let advanced = false
+    try {
+      if (wait) {
+        await items()
+        await until('the first probe is still running', () => probes() === 1)
+      }
+      releaseColdTranscriptCaches(brainDir, 0)
+      // Simulate an export update just after the reader captured
+      // the old bytes. The pending native response cannot reveal this change.
+      fs.promises.readFile = async function (file, ...args) {
+        const bytes = await readFile.call(this, file, ...args)
+        if (!advanced && String(file) === transcript) {
+          advanced = true
+          write([input, { step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-01-02T12:00:05Z', content: 'Newly exported answer' }])
+        }
+        return bytes
+      }
+      syncBuiltinESMExports()
+      const page = await items()
+      assert.ok(advanced, 'the initial transcript read was intercepted')
+      assert.ok(page.items.some((item) => item.text === 'Newly exported answer'), 'the first page must include the fresh export')
+      await until('one probe shared by both snapshots', () => probes() > 0)
+      assert.equal(probes(), 1)
+    } finally {
+      fs.promises.readFile = readFile
+      syncBuiltinESMExports()
+      const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+      snapshot.holdErrors = false
+      writeFileSync(nativeFile, JSON.stringify(snapshot))
+    }
+  })
+}
 
 for (const held of [false, true]) {
   test(`prepareTranscript refreshes the exported transcript after a native error probe ${held ? 'times out' : 'finishes'}`, { timeout: 10_000 }, async (t) => {
