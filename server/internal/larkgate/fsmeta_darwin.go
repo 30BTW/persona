@@ -15,6 +15,19 @@ func Dataless(st os.FileInfo) bool {
 	return ok && s.Flags&SfDataless != 0
 }
 
-func FileInfoSys(info os.FileInfo, _ string) FileOwner { return FileOwner{} }
+// FileInfoSys: the owner, the status change time and the creation time macOS keeps for every file.
+func FileInfoSys(info os.FileInfo, _ string) FileOwner {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return FileOwner{}
+	}
+	return FileOwner{UID: int(st.Uid), GID: int(st.Gid), OK: true,
+		Ctime: FileChangeTime(info), Birth: time.Unix(st.Birthtimespec.Unix()), BirthKnown: true}
+}
 
-func FileChangeTime(info os.FileInfo) time.Time { return time.Time{} }
+func FileChangeTime(info os.FileInfo) time.Time {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return time.Unix(st.Ctimespec.Unix())
+	}
+	return time.Time{}
+}

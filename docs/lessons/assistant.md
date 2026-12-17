@@ -1196,6 +1196,13 @@ Before #5732, a side conversation supervised the tasks it handed out, and "waits
 
 Telling the same review to another conversation is not a new signal to the deduplication window (`superviseDedupWindow`): its fingerprint is the task, the kind and the agent's last words, not who was told. A hand-over inside the window is dropped as "said the same" unless its fingerprint is forgotten first (`forgetSupervision`, as a gone background supervisor's queue does). Check "is this conversation in a turn" against the machine's list the way `backgroundThere` does: a manager that has just started has an empty list, which says nothing about a conversation being gone.
 
+## File ownership in the Lark gate on macOS (#34298)
+
+A gate extraction left the Darwin adapter without its native stat implementation. That made a private directory
+look like an unknown destination, so even a local QR code could require a write confirmation. Share the adapter
+with file details and test it with a real private file on macOS. Also check a different caller and missing native
+metadata. Unknown ownership must still fail the local output check.
+
 ## A lark-cli risk lookup can fail quietly, and then every read is a write (#8389)
 
 The node asks `lark-cli <command> --help` for each command's risk. When the hub config has no `lark.cli.bin`, the binary
