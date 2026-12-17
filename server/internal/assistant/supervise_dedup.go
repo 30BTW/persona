@@ -638,6 +638,18 @@ func (s *Service) retractStaleSupervisePending(id string) (superviseSignal, bool
 	return cur, true, true
 }
 
+// restoreDeferred is restoreDigest for signals that cannot go at now, each held (supervisequeue.Hold) for its backoff
+// or until busyTo's turn ends. It reports whether a hold is worth a log line (Hold.Notable).
+func (s *Service) restoreDeferred(signals []superviseSignal, now, prev time.Time, busyTo string) (notable bool) {
+	signals = slices.Clone(signals)
+	for i := range signals {
+		signals[i].hold = signals[i].hold.Defer(now, time.Time{}, busyTo)
+		notable = notable || signals[i].hold.Notable()
+	}
+	s.restoreDigest(signals, now, prev)
+	return notable
+}
+
 func (s *Service) restoreDigest(signals []superviseSignal, at, prev time.Time) {
 	mode := s.supervisionMode(context.Background())
 	if mode == supervisionModeOff {
@@ -668,12 +680,17 @@ func (s *Service) restoreDigest(signals []superviseSignal, at, prev time.Time) {
 		if !s.agentSendReplyWakeCurrent(g) {
 			continue
 		}
-		if cur, newer := b.pending[g.id()]; !newer {
+		cur, newer := b.pending[g.id()]
+		if !newer {
 			b.pending[g.id()] = g
 		} else if g.Kind == sigInbox && cur.Key != g.Key {
 			b.pending[g.id()] = joinInbox(g, cur) // the newer item, with the messages of both
 		} else if g.Kind == sigOutageRecovery {
 			b.pending[g.id()] = joinOutageRecovery(g, cur)
+		}
+		if p := b.pending[g.id()]; newer && p.Key == g.Key {
+			p.hold = p.hold.Later(g.hold) // the same stretch raised meanwhile keeps the longer hold
+			b.pending[g.id()] = p
 		}
 	}
 	s.updateSupervisePending(func(pending map[string]superviseSignal) {
