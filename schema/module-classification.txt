@@ -1119,6 +1119,7 @@ web web/src/lib/html-runtime core
 web web/src/lib/settings core
 web web/src/lib/testdata core
 web web/src/modules core
+web web/src/pages core
 web web/src/sharing core
 web web/src/showcase core
 web web/src/showcase/images core

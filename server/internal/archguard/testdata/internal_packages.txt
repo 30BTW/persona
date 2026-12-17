@@ -494,7 +494,6 @@ internal/node/mcpcatalog legacy
 internal/node/memoryselect legacy
 internal/node/nodekit legacy
 internal/node/opencodeusage legacy
-internal/node/orcahost legacy
 internal/node/readonlyguard legacy
 internal/node/runtimeextras legacy
 internal/node/screenport legacy
