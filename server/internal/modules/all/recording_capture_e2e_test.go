@@ -118,9 +118,8 @@ func (h *captureE2EHost) MainSession(context.Context) (string, string) {
 	return "box", "main"
 }
 func (h *captureE2EHost) AttendeeMachine(context.Context, string) (bool, bool) { return false, false }
-func (h *captureE2EHost) MeetingGlossary(context.Context) []string             { return nil }
-func (h *captureE2EHost) MeetingGuard(context.Context) (time.Duration, time.Duration, bool) {
-	return 0, 0, false
+func (h *captureE2EHost) MeetingPolicy(context.Context) recordingwire.MeetingPolicy {
+	return recordingwire.MeetingPolicy{}
 }
 func (h *captureE2EHost) MeetingStore(context.Context) (recordingwire.MeetingStore, error) {
 	return h.eng, nil
@@ -133,7 +132,6 @@ func (h *captureE2EHost) KBWake() {
 }
 func (h *captureE2EHost) KBReadOnly(context.Context) bool { return false }
 func (h *captureE2EHost) KBConnected() bool               { return true }
-func (h *captureE2EHost) SpeakerTurnsImport() bool        { return false }
 func (h *captureE2EHost) Setting(context.Context, string, any) (bool, error) {
 	return false, nil
 }

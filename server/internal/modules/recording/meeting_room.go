@@ -233,7 +233,7 @@ func (s *Recordings) roomStart(ctx context.Context, w *writers.Writers, id strin
 func (s *Recordings) roomCreate(ctx context.Context, machine, sid string, r recordingwire.Recording) (string, string, error) {
 	lang := cmp.Or(strings.TrimSpace(r.Language), string(s.lang(ctx)))
 	lean := r.Conv != nil && r.Conv.Room != nil && r.Conv.Room.Batching >= recordingwire.RoomBatchingLean // an older room keeps its own
-	wantWebRead := s.meetingRoomWebRead(ctx)
+	wantWebRead := s.meetingPolicy(ctx).RoomWebRead
 	owner := s.owner(ctx)
 	assistantName := s.hello(ctx).AssistantName
 	renderMD := func(webSearch, webRead bool) string {

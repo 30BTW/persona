@@ -32,12 +32,10 @@ type Host interface {
 	Owner(ctx context.Context) string
 	WebBase(ctx context.Context) string
 	MainSession(ctx context.Context) (machine, session string)
-	MeetingGlossary(ctx context.Context) []string
-	// MeetingGuard is the owner's reminders while a meeting records (meeting_guard.go, #22603): after quiet with no
-	// speech, at limit of recording (0: never), and whether a quiet meeting nobody answered ends by itself.
-	MeetingGuard(ctx context.Context) (quiet, limit time.Duration, autoEnd bool)
-	// MeetingRoomWebRead reports whether live meeting rooms may use WebFetch in addition to WebSearch (default false).
-	MeetingRoomWebRead(ctx context.Context) bool
+	// MeetingPolicy is the owner's meeting policy in one read: the glossary, the guard reminders (meeting_guard.go,
+	// #22603: quiet delay, limit, and whether a quiet meeting nobody answered ends by itself), live-room WebFetch and
+	// the speaker-turns import switch.
+	MeetingPolicy(ctx context.Context) recordingwire.MeetingPolicy
 	// RoomWorkTools returns the authoritative list of extra non-meeting work tools permitted for a meeting room.
 	RoomWorkTools() []recordingwire.RoomWorkTool
 
@@ -46,7 +44,6 @@ type Host interface {
 	KBWake()
 	KBReadOnly(ctx context.Context) bool
 	KBConnected() bool
-	SpeakerTurnsImport() bool
 
 	// The manager's settings rows (nil store: none written, none read).
 	Setting(ctx context.Context, key string, out any) (bool, error)
@@ -143,11 +140,12 @@ func (s *Recordings) settings(ctx context.Context) mainRef {
 func (s *Recordings) kbGet(ctx context.Context) (recordingwire.MeetingStore, error) {
 	return s.h.MeetingStore(ctx)
 }
-func (s *Recordings) kbWake()                                     { s.h.KBWake() }
-func (s *Recordings) kbReadOnly(ctx context.Context) bool         { return s.h.KBReadOnly(ctx) }
-func (s *Recordings) kbConnected() bool                           { return s.h.KBConnected() }
-func (s *Recordings) speakerTurnsImport() bool                    { return s.h.SpeakerTurnsImport() }
-func (s *Recordings) meetingRoomWebRead(ctx context.Context) bool { return s.h.MeetingRoomWebRead(ctx) }
+func (s *Recordings) kbWake()                             { s.h.KBWake() }
+func (s *Recordings) kbReadOnly(ctx context.Context) bool { return s.h.KBReadOnly(ctx) }
+func (s *Recordings) kbConnected() bool                   { return s.h.KBConnected() }
+func (s *Recordings) meetingPolicy(ctx context.Context) recordingwire.MeetingPolicy {
+	return s.h.MeetingPolicy(ctx)
+}
 func (s *Recordings) roomWorkTools() []recordingwire.RoomWorkTool { return s.h.RoomWorkTools() }
 
 // settingStore is the manager's settings rows.

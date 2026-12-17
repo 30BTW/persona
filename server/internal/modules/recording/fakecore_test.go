@@ -255,15 +255,19 @@ func (s *Service) MainSession(context.Context) (string, string) {
 	defer s.mu.Unlock()
 	return s.set.MachineID, s.set.Main
 }
-func (s *Service) MeetingGuard(context.Context) (time.Duration, time.Duration, bool) {
+func (s *Service) MeetingPolicy(context.Context) recordingwire.MeetingPolicy {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.set.MeetingQuiet, s.set.MeetingLimit, s.set.MeetingQuietAutoEnd
-}
-func (s *Service) MeetingRoomWebRead(context.Context) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.set.MeetingRoomWebRead
+	policy := recordingwire.MeetingPolicy{
+		GuardQuiet:   s.set.MeetingQuiet,
+		GuardLimit:   s.set.MeetingLimit,
+		GuardAutoEnd: s.set.MeetingQuietAutoEnd,
+		RoomWebRead:  s.set.MeetingRoomWebRead,
+	}
+	if s.set.MeetingGlossary != nil {
+		policy.Glossary = slices.Clone(*s.set.MeetingGlossary)
+	}
+	return policy
 }
 func (s *Service) RoomWorkTools() []recordingwire.RoomWorkTool {
 	return []recordingwire.RoomWorkTool{
@@ -273,14 +277,6 @@ func (s *Service) RoomWorkTools() []recordingwire.RoomWorkTool {
 		{Name: "phone_calendar_events", Legacy: true},
 		{Name: "phone_calendar_create_event", Write: true},
 	}
-}
-func (s *Service) MeetingGlossary(context.Context) []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.set.MeetingGlossary == nil {
-		return nil
-	}
-	return slices.Clone(*s.set.MeetingGlossary)
 }
 
 func (s *Service) MeetingStore(ctx context.Context) (recordingwire.MeetingStore, error) {
@@ -315,8 +311,7 @@ func (s *Service) KBReadOnly(ctx context.Context) bool {
 	h := s.Hello(ctx)
 	return h.KB != nil && h.KB.ReadOnly
 }
-func (s *Service) KBConnected() bool        { return true }
-func (s *Service) SpeakerTurnsImport() bool { return false }
+func (s *Service) KBConnected() bool { return true }
 
 func (s *Service) Setting(_ context.Context, key string, out any) (bool, error) {
 	s.st.mu.Lock()

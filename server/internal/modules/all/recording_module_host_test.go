@@ -129,10 +129,12 @@ func (m *recordingModule) MeetingStore(context.Context) (recordingwire.MeetingSt
 	return m.engine(), nil
 }
 
-func (m *recordingModule) KBWake()                                            {}
-func (m *recordingModule) KBConnected() bool                                  { return true }
-func (m *recordingModule) KBReadOnly(context.Context) bool                    { return m.readOnly }
-func (m *recordingModule) SpeakerTurnsImport() bool                           { return m.speakerTurnsImport }
+func (m *recordingModule) KBWake()                         {}
+func (m *recordingModule) KBConnected() bool               { return true }
+func (m *recordingModule) KBReadOnly(context.Context) bool { return m.readOnly }
+func (m *recordingModule) MeetingPolicy(context.Context) recordingwire.MeetingPolicy {
+	return recordingwire.MeetingPolicy{SpeakerTurnsImport: m.speakerTurnsImport}
+}
 func (m *recordingModule) InSpaceRecording(_ context.Context, id string) bool { return m.track == id }
 func (m *recordingModule) SpaceRecordingStates(context.Context) ([]recordingwire.RecordingState, []string) {
 	return nil, nil
@@ -143,11 +145,7 @@ func (m *recordingModule) DeleteSpaceRecording(http.ResponseWriter, *http.Reques
 }
 
 func (m *recordingModule) TranscriptionReadyAwait() bool { return true }
-func (m *recordingModule) MeetingGuard(context.Context) (time.Duration, time.Duration, bool) {
-	return 0, 0, false
-}
 
-func (m *recordingModule) MeetingGlossary(context.Context) []string     { return nil }
 func (m *recordingModule) MainSession(context.Context) (string, string) { return "server", "main" }
 func (m *recordingModule) WebBase(context.Context) string               { return "" }
 func (m *recordingModule) Owner(context.Context) string                 { return m.owner }

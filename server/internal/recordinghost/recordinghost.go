@@ -117,16 +117,13 @@ type Host interface {
 	Owner(ctx context.Context) string
 	WebBase(ctx context.Context) string
 	MainSession(ctx context.Context) (machine, session string)
-	MeetingGlossary(ctx context.Context) []string
-	MeetingGuard(ctx context.Context) (quiet, limit time.Duration, autoEnd bool)
-	MeetingRoomWebRead(ctx context.Context) bool
+	MeetingPolicy(ctx context.Context) recordingwire.MeetingPolicy
 	RoomWorkTools() []RoomWorkTool
 
 	MeetingStore(ctx context.Context) (recordingwire.MeetingStore, error)
 	KBWake()
 	KBReadOnly(ctx context.Context) bool
 	KBConnected() bool
-	SpeakerTurnsImport() bool
 
 	Setting(ctx context.Context, key string, out any) (bool, error)
 	PutSetting(ctx context.Context, key string, v any) error

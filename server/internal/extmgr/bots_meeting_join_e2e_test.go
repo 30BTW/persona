@@ -65,9 +65,8 @@ func (h *joinE2ERecordingHost) MainSession(context.Context) (string, string) {
 func (h *joinE2ERecordingHost) AttendeeMachine(context.Context, string) (bool, bool) {
 	return false, false
 }
-func (h *joinE2ERecordingHost) MeetingGlossary(context.Context) []string { return nil }
-func (h *joinE2ERecordingHost) MeetingGuard(context.Context) (time.Duration, time.Duration, bool) {
-	return 0, 0, false
+func (h *joinE2ERecordingHost) MeetingPolicy(context.Context) recordingwire.MeetingPolicy {
+	return recordingwire.MeetingPolicy{}
 }
 func (h *joinE2ERecordingHost) MeetingStore(context.Context) (recordingwire.MeetingStore, error) {
 	return h.eng, nil
@@ -75,7 +74,6 @@ func (h *joinE2ERecordingHost) MeetingStore(context.Context) (recordingwire.Meet
 func (h *joinE2ERecordingHost) KBWake()                                            {}
 func (h *joinE2ERecordingHost) KBReadOnly(context.Context) bool                    { return false }
 func (h *joinE2ERecordingHost) KBConnected() bool                                  { return true }
-func (h *joinE2ERecordingHost) SpeakerTurnsImport() bool                           { return false }
 func (h *joinE2ERecordingHost) Setting(context.Context, string, any) (bool, error) { return false, nil }
 func (h *joinE2ERecordingHost) PutSetting(context.Context, string, any) error      { return nil }
 func (h *joinE2ERecordingHost) Notify(context.Context, assistantwire.Notification) error {
