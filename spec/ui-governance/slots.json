@@ -827,7 +827,10 @@
       "adapter": "compose",
       "binding": {
         "android/core/moduleapi/src/main/kotlin/persona/core/moduleapi/ModuleActions.kt": {"builders": ["sessionActions", "messageActions", "composerActions"]},
-        "android/feature/chat/src/main/kotlin/persona/feature/chat/ConversationShell.kt": {"bindings": ["rememberConversationShell", "currentConversationShell"]},
+        "android/feature/chat/src/main/kotlin/persona/feature/chat/ConversationShell.kt": {
+          "builders": ["ConversationShell"],
+          "bindings": ["rememberConversationShell", "currentConversationShell"]
+        },
         "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatScreen.kt": {
           "containers": ["JPage.bottomBar", "ChatPageBottomBar", "ChatPageActiveFooter"],
           "bindings": ["ChatPagePendingCards", "ChatPageOverlaysHost"]

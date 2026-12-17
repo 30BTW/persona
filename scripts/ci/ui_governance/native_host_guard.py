@@ -225,6 +225,7 @@ def regions(path, source, builders):
             continue
         previous = words[index - 1] if index else ''
         if word in builders and (previous in ('struct', 'enum', 'func', 'fun', 'var', 'get', 'function', 'component') or
+                                 language == 'kt' and previous == 'class' or
                                  previous == '.' and index >= 3 and words[index - 3] == 'fun' or
                                  language == 'ets' and previous != '.' and words[index + 1] == '('):
             if word == 'navigationItems':
@@ -336,6 +337,17 @@ HOST_CONTROLS = {'MenuRow', 'SidebarPageEntry', 'SidebarPageRow', 'SidebarMoreTo
                  'selectable', 'AssistPickerChip', 'startActivityAndCollapse', 'setContentIntent', 'addAction'}
 
 
+def kotlin_argument(source, start, name, position):
+    """Kotlin callers can name and reorder arguments after the positional ones."""
+    for number, (first, end) in enumerate(source.arguments(start)):
+        if source.words[first + 1] == '=':
+            if source.words[first] == name:
+                return source.words[first + 2:end]
+        elif number == position:
+            return source.words[first:end]
+    return []
+
+
 def actions(path, source, start, end, scope, binding=''):
     words = source.words
     index = start
@@ -436,6 +448,19 @@ def actions(path, source, start, end, scope, binding=''):
             _, name = control(source, index)
             if name is not None:
                 yield scope, word, name, binding
+        elif source.language == 'kt' and words[index + 1] == '(':
+            # These suppliers forward existing actions. Compare the dispatch key even at equal counts.
+            if word == 'SidebarOrganizerPage':
+                yield scope, word, operation(kotlin_argument(source, index + 1, 'key', 0)), binding
+            elif word == 'actions' and words[index - 4:index] == ['LocalModuleActions', '.', 'current', '.']:
+                yield scope, word, identity(kotlin_argument(source, index + 1, 'slot', 0)), binding
+            elif word == 'StatusLine':
+                click = kotlin_argument(source, index + 1, 'onClick', 2)
+                if click and click != ['null']:
+                    yield scope, word, operation(click), binding
+            elif scope == 'ConversationShell' and word in ('ChatActionPlacement', 'SecondaryPlacement'):
+                field = 'region' if word == 'ChatActionPlacement' else 'surface'
+                yield scope, word, identity(kotlin_argument(source, index + 1, field, 2)), binding
         index += 1
 
 
