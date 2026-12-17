@@ -6,7 +6,10 @@ The guard and its positive/negative suite live beside the Apple sources at
 keeps one authoritative assertion set and pulls it into the shared Python
 scripts discovery (``scripts/ci/python-tests.py`` -> ``scripts/ci/scripts.sh``),
 the same pattern ``test_apple_rename.py`` uses for ``apple/PersonaTests``.
-The Apple native lane also runs the suite directly via ``scripts/ci/apple.sh``.
+The suite is pure Python and can also be run directly as
+``python3 apple/verify/test_shell_boundaries.py``. It is intentionally not
+invoked from ``scripts/ci/apple.sh``: ``test_apple_ci.py`` pins that script to
+a fixed historical baseline, so this bridge is the supported CI entry point.
 """
 import importlib.util
 import unittest
