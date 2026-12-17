@@ -142,8 +142,11 @@ sealed interface DriverEffortLevel {
     data class Unknown(override val raw: String) : DriverEffortLevel
 
     companion object {
-        val CLAUDE_DEFAULTS: List<DriverEffortLevel> = listOf(Low, Medium, High, XHigh, Max)
-        val CODEX_DEFAULTS: List<DriverEffortLevel> = listOf(Minimal, Low, Medium, High, XHigh, Max, Ultra)
+        // Build lazily: these lists reference the nested singleton levels. Eager construction in the companion's
+        // <clinit> can run re-entrantly while a level touched first (e.g. Low) is still initializing, capturing its
+        // INSTANCE as null in the list. Lazy defers the build until the type is fully initialized.
+        val CLAUDE_DEFAULTS: List<DriverEffortLevel> by lazy { listOf(Low, Medium, High, XHigh, Max) }
+        val CODEX_DEFAULTS: List<DriverEffortLevel> by lazy { listOf(Minimal, Low, Medium, High, XHigh, Max, Ultra) }
 
         fun of(raw: String?): DriverEffortLevel = when (raw) {
             "minimal" -> Minimal

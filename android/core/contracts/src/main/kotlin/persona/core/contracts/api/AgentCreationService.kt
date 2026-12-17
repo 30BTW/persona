@@ -286,8 +286,12 @@ data class AgentLauncher(
      * runtime gives its provider (Paseo's "Grok" for `grok`, #8261); null for the others.
      */
     @SerialName("display_name") val displayName: String? = null,
-    /** This computer can open Codex before its first message; absent on older nodes. */
-    @SerialName("prompt_optional") val promptOptional: Boolean = false,
+    /**
+     * This computer can open Codex before its first message; absent on older nodes.
+     * Null means the field was not advertised, so the family descriptor may supply a default; an explicit false
+     * (for example the Codex App) is the launcher's own requirement and wins over that family default.
+     */
+    @SerialName("prompt_optional") val promptOptional: Boolean? = null,
     /**
      * The permission modes a start on it takes when its agent is not Claude Code (#8261, the node's `permission_modes`:
      * Paseo's Grok, OpenCode or Codex): `default`, its own approval, sent as no mode, and `bypassPermissions` where it has
@@ -298,8 +302,12 @@ data class AgentLauncher(
     val source: String? = null,
     /** Whether a runtime launcher can receive separate task follow-up supervision instructions. */
     @SerialName("supervision_policy") val supervisionPolicy: Boolean = false,
-    /** Whether the node can start this launcher inside an existing shell pane (`panes.agent`, #5504). */
-    @SerialName("run_here") val runHere: Boolean = false,
+    /**
+     * Whether the node can start this launcher inside an existing shell pane (`panes.agent`, #5504).
+     * Null means the field was not advertised, so the family descriptor / legacy Claude rule supplies the default;
+     * an explicit false is the per-launcher and host capability and wins over a descriptor `run_here=true`.
+     */
+    @SerialName("run_here") val runHere: Boolean? = null,
     /** Effective permission mode when a new agent starts with "Launcher default"; absent on older hubs. */
     @SerialName("default_permission_mode") val defaultPermissionMode: String? = null,
     /** Optional driver capability descriptor for this launcher's family (`proto.Launcher.Driver`); absent on older hubs. */
@@ -313,14 +321,15 @@ data class AgentLauncher(
 
     /**
      * Whether this launcher can be started in an existing plain shell pane (`web/src/lib/node-actions.ts`
-     * `launchableHere`): excludes desktop-app launchers, honors launcher `run_here`, then `driver.behaviors.run_here`
-     * (never misclassifying an unknown driver family as Claude), and falls back to legacy Claude-only when no
-     * descriptor is supplied.
+     * `launchableHere`): excludes desktop-app launchers, honors the launcher's own `run_here` when advertised
+     * (including an explicit false), then `driver.behaviors.run_here` family default (never misclassifying an
+     * unknown driver family as Claude), and falls back to legacy Claude-only when no descriptor is supplied.
      */
     val canRunHere: Boolean
         get() {
             if (source == "claude_desktop" || source == "codex_app") return false
-            if (runHere) return true
+            // The per-launcher/host advertisement is authoritative; only an absent field defers to the family descriptor.
+            if (runHere != null) return runHere
             val d = driver
             if (d != null) {
                 d.behaviors?.let { return it.runHere }

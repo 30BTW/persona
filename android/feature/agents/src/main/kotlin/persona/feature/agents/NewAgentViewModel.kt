@@ -205,12 +205,18 @@ internal data class NewAgentState(
     val listHost: String get() = if (space != null) "" else NewAgentHost.listed(workspace?.source, startMachine)
     /**
      * Its first message goes as an ordinary message once the start is answered, so it takes attachments: Claude Code, and
-     * Paseo's other providers ([PaseoAgent], #8143) as iOS and the web send theirs. Codex, unknown drivers and other CLIs
-     * take theirs with the start as text, and take none (iOS `FirstMessage.hold`, web `launcher_no_attachments`).
+     * Paseo's other providers ([PaseoAgent], #8143) as iOS and the web send theirs. A Paseo launcher keeps this even
+     * when its provider-specific descriptor family is unknown or not Claude; the descriptor only decides for non-Paseo
+     * launchers. Codex, unknown drivers and other CLIs take theirs with the start as text, and take none (iOS
+     * `FirstMessage.hold`, web `launcher_no_attachments`).
      */
     val firstMessageAfterStart: Boolean
-        get() = runningDriver?.let { it.family == DriverFamily.Claude }
-            ?: (agentType == "claude" || agentType == PaseoAgent)
+        get() {
+            val launcher = runningLauncher
+            if (launcher?.agentType == PaseoAgent || agentType == PaseoAgent) return true
+            val d = runningDriver
+            return if (d != null) d.family == DriverFamily.Claude else agentType == "claude"
+        }
     val takesAttachments: Boolean get() = firstMessageAfterStart
     /** What the attachments hold Start back for, said under it (iOS `FirstMessage.hold`); null: nothing. */
     val attachmentsHold: AgentText? get() = when {
@@ -323,11 +329,17 @@ internal data class NewAgentState(
     val claudeModes: Boolean
         get() = (runningDriver?.let { it.family == DriverFamily.Claude && !it.refusesStartPermissionModes }
             ?: (agentType == "claude")) && providerModes == null
-    /** Older computers still require Codex's first message unless `prompt_optional` or descriptor `first_message_direct_start` says otherwise. */
+    /**
+     * Older computers still require Codex's first message unless `prompt_optional` is advertised. The launcher's own
+     * advertisement is authoritative: an explicit `prompt_optional=false` (for example the Codex App) keeps the
+     * requirement even when the family descriptor's `first_message_direct_start` default is true; only an absent
+     * per-launcher field defers to that descriptor default, then to the legacy Codex rule.
+     */
     val promptRequired: Boolean
         get() {
             val launcher = runningLauncher
-            if (launcher?.promptOptional == true) return false
+            val promptOptional = launcher?.promptOptional
+            if (promptOptional != null) return !promptOptional
             val d = launcher?.driver
             val behaviors = d?.behaviors
             if (d != null && behaviors != null) {

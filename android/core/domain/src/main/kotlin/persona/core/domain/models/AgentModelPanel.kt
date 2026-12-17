@@ -85,8 +85,11 @@ object AgentModelPanel {
     /** Whether [s] advertises live speed switching right now (#14495). */
     fun canSwitchSpeed(s: Session): Boolean = SessionSpeed.canSwitch(s)
 
-    /** The engine a session runs, as the marks name it: descriptor wins, else built-in / Paseo provider fallback. */
+    /** The engine a session runs, as the marks name it: Paseo keeps each provider its own, else descriptor wins, then built-in fallback. */
     fun engine(s: Session): String {
+        // Paseo's catch-all agent is not an engine: every provider (grok, …) is its own engine by launcher id, even
+        // when the descriptor shares a runtime_id such as "paseo" (#8143); otherwise the panel merges providers.
+        if (engineId(s.agent) == PaseoAgent) return launcherEngine(s.launcher.orEmpty(), s.agent)
         s.driver?.let { d ->
             return when {
                 d.family.known -> d.family.raw
@@ -104,6 +107,9 @@ object AgentModelPanel {
 
     /** Resolves a launcher's engine from its descriptor when supplied, else [launcherEngine]. */
     internal fun launcherEngine(name: String, agent: String?, driver: DriverDescriptorWire?): String {
+        // A Paseo launcher is one provider engine by its own name; the descriptor's shared runtime id must not fold
+        // distinct providers together (#8143).
+        if (engineId(agent) == PaseoAgent) return launcherEngine(name, agent)
         driver?.let { d ->
             return when {
                 d.family.known -> d.family.raw

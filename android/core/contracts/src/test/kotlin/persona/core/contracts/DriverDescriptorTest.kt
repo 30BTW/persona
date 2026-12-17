@@ -8,6 +8,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.api.AgentLauncher
+import java.io.File
+import java.net.URLClassLoader
 
 /**
  * Contract tests for [DriverDescriptorWire], [BuiltinDrivers], [resolveDriver], [TakeoverCapability],
@@ -36,7 +38,9 @@ class DriverDescriptorTest {
         assertNull(launcher.driver)
         assertEquals("claude", launcher.name)
         assertEquals("claude", launcher.agentType)
-        assertTrue(launcher.runHere)
+        // An explicit false is retained as false (distinct from an absent field), and true decodes non-null.
+        assertEquals(false, launcher.promptOptional)
+        assertTrue(launcher.runHere == true)
         assertTrue(launcher.assistant)
         assertEquals(5, launcher.permissionModes?.size)
         assertTrue(launcher.canRunHere)
@@ -203,6 +207,31 @@ class DriverDescriptorTest {
         assertFalse(traex.takeoverCapability.available)
     }
 
+    // The default lists live in the sealed interface's companion and reference its nested singleton levels. When a
+    // level such as Low is the first type touched, eager companion <clinit> can read that level's INSTANCE re-entrantly
+    // before it is assigned, leaving a null element in CODEX_DEFAULTS. A fresh loader forces that first-touch order.
+    @Test fun defaultEffortListsDoNotCaptureNullWhenANestedLevelIsTouchedFirst() {
+        val urls = System.getProperty("java.class.path")
+            .split(File.pathSeparatorChar)
+            .filter { it.isNotBlank() }
+            .map { File(it).absoluteFile.toURI().toURL() }
+            .toTypedArray()
+        val loader = URLClassLoader(urls, ClassLoader.getPlatformClassLoader())
+        try {
+            val level = loader.loadClass("persona.core.contracts.DriverEffortLevel")
+            val low = loader.loadClass("persona.core.contracts.DriverEffortLevel\$Low")
+            low.getField("INSTANCE").get(null)
+            val companion = level.getField("Companion").get(null)
+            val defaults = companion.javaClass.getMethod("getCODEX_DEFAULTS").invoke(companion) as List<*>
+            assertTrue(defaults.isNotEmpty())
+            assertTrue("default effort list must contain no null level: $defaults", defaults.none { it == null })
+            val raws = defaults.map { it!!.javaClass.getMethod("getRaw").invoke(it) }
+            assertEquals(listOf("minimal", "low", "medium", "high", "xhigh", "max", "ultra"), raws)
+        } finally {
+            loader.close()
+        }
+    }
+
     @Test fun aliasFoldingAndResolveDriverHandlePresentAbsentAndUnknownStates() {
         assertEquals("traecli", normalizeDriverId(" Trae-CLI "))
         assertEquals("traecli", normalizeDriverId("trae_cli"))
@@ -323,5 +352,37 @@ class DriverDescriptorTest {
         assertEquals("codex", malformed.agentType)
         assertEquals("Codex", malformed.title)
         assertFalse(malformed.canRunHere)
+    }
+
+    // #33387 review P2: an explicit per-launcher run_here=false is a per-launcher/host capability and must not be
+    // flipped to true by the family descriptor's global behaviors.run_here=true.
+    @Test fun explicitRunHereFalseWinsOverDescriptorRunHereTrue() {
+        val launcher = AgentLauncher(
+            name = "codex",
+            agentType = "codex",
+            runHere = false,
+            driver = BuiltinDrivers.Codex,
+        )
+        assertFalse(launcher.canRunHere)
+
+        // An explicit true still opens Run Agent Here even if the descriptor omits the behavior.
+        val explicitHere = AgentLauncher(
+            name = "codex",
+            agentType = "codex",
+            runHere = true,
+            driver = DriverDescriptorWire(family = DriverFamily.Codex),
+        )
+        assertTrue(explicitHere.canRunHere)
+
+        // An absent run_here still defers to the descriptor family default.
+        val descriptorDefault = AgentLauncher(name = "codex", agentType = "codex", driver = BuiltinDrivers.Codex)
+        assertTrue(descriptorDefault.canRunHere)
+
+        // Explicit false survives JSON round-tripping (present false decodes to false, not null).
+        val decoded = JsonCodec.decodeFromString<AgentLauncher>(
+            """{"name":"codex","agent":"codex","run_here":false,"driver":{"family":"codex","behaviors":{"run_here":true}}}""",
+        )
+        assertEquals(false, decoded.runHere)
+        assertFalse(decoded.canRunHere)
     }
 }

@@ -1105,11 +1105,20 @@ data class Session(
         }
 
     /**
-     * Who the user talks to: descriptor display name when supplied, else Claude, Codex, a compatible CLI, what the hub
-     * calls a runtime's agent ("DSH"), or a Paseo provider by its own name ("Grok", [unknownAgentName]), never the engine's.
+     * Who the user talks to: a Paseo provider by its own name ("My Grok", its launcher id, [unknownAgentName]) even when
+     * a descriptor brands the family; the descriptor display name is only the fallback when the row names no provider.
+     * Otherwise descriptor display name, then Claude, Codex, a compatible CLI, what the hub calls a runtime's agent
+     * ("DSH"), or a Paseo provider by its own name, never the engine's.
      */
     val agentLabel: String
         get() {
+            if (agent == PaseoAgent) {
+                val provider = unknownAgentName(agent, agentLabelHint, launcher)
+                val namesProvider = launcher?.trim()?.isNotEmpty() == true ||
+                    agentLabelHint?.trim()?.takeIf { it.isNotEmpty() && !it.equals(PaseoAgent, ignoreCase = true) } != null
+                if (namesProvider || driver == null) return provider
+                return driver.displayName?.trim()?.takeIf(String::isNotEmpty) ?: provider
+            }
             driver?.let { d ->
                 d.displayName?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
                 return when (d.family) {

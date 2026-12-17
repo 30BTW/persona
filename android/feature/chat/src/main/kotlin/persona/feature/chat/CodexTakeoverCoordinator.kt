@@ -45,9 +45,12 @@ import java.util.UUID
 
 /** Transport adapter for explicit driver takeover and continuation (w7-f5), shared by Chat and Agents surfaces. */
 interface CodexTakeoverClient {
-    /** Whether this client handles takeover for [kind]; defaults to Codex and generic driver takeover. */
-    fun supports(kind: DriverTakeoverKind): Boolean =
-        kind == DriverTakeoverKind.Codex || kind == DriverTakeoverKind.Driver
+    /**
+     * Whether this client implements the transport for [kind]. The shipped clients call only the Codex takeover and
+     * continuation endpoints, so generic `driver` takeover is fail-closed here until a matching driver transport lands
+     * (Wave 7-2); a client with that transport overrides this to opt in.
+     */
+    fun supports(kind: DriverTakeoverKind): Boolean = kind == DriverTakeoverKind.Codex
     /** Pairing scope of the hub that owns [session], used to isolate persisted continuation receipts per pairing. */
     fun receiptScope(session: Session): String = ""
     suspend fun takeoverInfo(session: Session): CodexTakeoverInfo
@@ -343,13 +346,14 @@ class CodexTakeoverCoordinator(
 
     /**
      * Resolves the unified [TakeoverCapability] (w7-f5) for [session] if this coordinator's client can handle it.
-     * When [client] is null, preserves Codex/driver eligibility so callers still surface the unavailable failure path.
+     * When [client] is null, only Codex eligibility is preserved so callers still surface the unavailable failure
+     * path; generic driver takeover stays unsupported without a transport.
      */
     fun takeoverFor(session: Session): TakeoverCapability? {
         val cap = session.takeoverCapability ?: return null
         if (!cap.available) return null
         val supportedByClient = client?.supports(cap.kind)
-            ?: (cap.kind == DriverTakeoverKind.Codex || cap.kind == DriverTakeoverKind.Driver)
+            ?: (cap.kind == DriverTakeoverKind.Codex)
         return cap.takeIf { supportedByClient }
     }
 
