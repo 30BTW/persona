@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/a2acontinuation"
 	"github.com/nwverse/persona/server/internal/assistant/a2adirectory"
+	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
@@ -86,27 +87,7 @@ type a2aToolArgs struct {
 	transcriptReadOptions
 }
 
-type a2aTaskView struct {
-	ID              string                           `json:"task_id"`
-	Context         string                           `json:"context_id"`
-	Source          a2aRef                           `json:"source"`
-	Target          a2aRef                           `json:"target"`
-	State           string                           `json:"state"`
-	Queued          bool                             `json:"queued,omitempty"`
-	Priority        string                           `json:"priority,omitempty"`
-	OwnerAuthorized bool                             `json:"owner_authorized,omitempty"`
-	Interrupt       bool                             `json:"interrupt,omitempty"`
-	QueueAlerted    bool                             `json:"queue_alerted,omitempty"`
-	Events          []a2aEvent                       `json:"events"`
-	Disconnected    bool                             `json:"target_disconnected,omitempty"`
-	WaitingSince    time.Time                        `json:"waiting_since,omitzero"`
-	WaitingSeconds  int64                            `json:"waiting_seconds,omitempty"`
-	WaitingReason   string                           `json:"waiting_reason,omitempty"`
-	Notices         []assistantwire.LaunchNoticeWire `json:"notices,omitempty"`
-	LaunchNote      string                           `json:"launch_note,omitempty"`
-	Capability      string                           `json:"capability,omitempty"`
-	PermissionMode  string                           `json:"permission_mode,omitempty"`
-}
+type a2aTaskView = assistantwire.A2ATaskView
 
 func (t *a2aTask) view() a2aTaskView {
 	out := a2aTaskView{ID: t.ID, Context: t.Context, Source: t.source(), Target: t.target(), State: t.State, Queued: t.State == a2aQueued,
@@ -116,25 +97,7 @@ func (t *a2aTask) view() a2aTaskView {
 		out.Capability = dispatchcap.DisplayCapability(r.Resolved.Capability, r.Resolved.LegacyMode)
 		out.PermissionMode, out.Notices = r.Resolved.LegacyMode, r.Resolved.Notices
 	}
-	if !relaypriority.A2ATerminal(t.State) {
-		for i := len(t.Events) - 1; i >= 0; i-- {
-			e := t.Events[i]
-			if e.Kind != "message" {
-				continue
-			}
-			if e.Delivery == a2aQueued {
-				out.WaitingSince, out.WaitingReason = e.At, a2aWaitingReason(e)
-				if t.State == a2aQueued {
-					out.WaitingReason = "Waiting behind an earlier task in the receiving session's FIFO."
-					if e.DeliveryReason != "" {
-						out.WaitingReason += " " + e.DeliveryReason
-					}
-				}
-				out.WaitingSeconds = max(0, int64(time.Since(e.At).Seconds()))
-			}
-			break
-		}
-	}
+	relaypriority.SetWaiting(&out, time.Now())
 	return out
 }
 
@@ -296,7 +259,7 @@ func (s *Service) a2aCancelTool(ctx context.Context, st a2aStore, cfg assistantw
 		return t, err
 	}
 	existing, loadErr := decodeA2A(st.A2AGet(ctx, taskID))
-	if loadErr != nil || existing == nil {
+	if loadErr != nil || existing == nil || a2ahop.GroupOwner(existing.Owner) {
 		return nil, err
 	}
 	if existing.State == a2aCanceled {

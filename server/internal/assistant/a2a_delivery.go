@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -91,7 +92,19 @@ func (s *Service) a2aItems(ctx context.Context, ref a2aRef) ([]proto.Item, error
 	return res.Items, err
 }
 
+// A queued request needs a live permit, including after worker restart.
+// Fail only its task record. Never stop the receiving session.
+func (s *Service) collabLease(ctx context.Context, t *a2aTask) bool {
+	return !a2ahop.GroupOwner(t.Owner) || len(t.Events) > 0 && t.Events[0].ID == t.Request &&
+		t.source() == (a2aRef{}) && t.Launch == nil && !t.Interrupt && !t.OwnerAuthorized &&
+		s.a2aWakes.groups.Live(ctx, t.Owner, t.ID, t.Request, t.target(), t.Events[0].Text)
+}
+
 func (s *Service) a2aProcess(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, t *a2aTask) error {
+	if !relaypriority.A2ATerminal(t.State) && !s.collabLease(ctx, t) {
+		t.fail("The collaboration turn is no longer authorized.", false)
+		return s.a2aSave(ctx, st, t)
+	}
 	if t.SourceSession != "" && !s.a2aTaskEndpointAllowed(ctx, cfg, t.source(), t) {
 		if !relaypriority.A2ATerminal(t.State) && s.a2aEndpointClosed(ctx, cfg, t.source()) {
 			t.fail("The sending session was closed.", false)
@@ -513,7 +526,7 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 			}
 			return deferOrExpire()
 		}
-		_, params := relaypriority.A2AParams(to.Session, text, id, a2aMessageSource(from), true, true)
+		_, params := relaypriority.A2AParams(to.Session, text, id, t.messageSource(from), true, true)
 		s.putConversationCategories(ctx, to.Machine, to.Session, params)
 		if err := s.a2aAssistantWakeModel(ctx, to.Machine, to.Session, params); err != nil {
 			s.a2aWakes.finish(to, senderKey, now, true, a2aWakeModelWaitingReason)
@@ -527,7 +540,11 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 			s.a2aWakes.abort(to, senderKey, now)
 			return false, err
 		}
-		more, wakeClaim := s.takeInTurnForWake(ctx, st, to.Session)
+		var more string
+		var wakeClaim wakeInTurnClaim
+		if !a2ahop.GroupOwner(t.Owner) {
+			more, wakeClaim = s.takeInTurnForWake(ctx, st, to.Session)
+		}
 		if more != "" {
 			params["text"] = text + "\n\n" + more // M3: what else is kept for it goes in this one wake
 		}
@@ -535,6 +552,11 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 		go func() {
 			wakeCtx, cancel := context.WithTimeout(s.runCtx(), agentStartTimeout)
 			defer cancel()
+			if !s.collabLease(wakeCtx, t) {
+				s.a2aWakes.abort(to, senderKey, now)
+				s.a2aSignal()
+				return
+			}
 			receipt, reason, noDelivery, sendErr := s.a2aSendNodeWithOutcome(wakeCtx, st, taskID, seq, to, "session.a2a.send", params, true)
 			if !wakeClaim.empty() {
 				keep, keepCancel := context.WithTimeout(context.WithoutCancel(wakeCtx), 3*time.Second)
@@ -557,7 +579,7 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 	if err := s.a2aSave(ctx, st, t); err != nil {
 		return false, err
 	}
-	method, params := relaypriority.A2AParams(to.Session, text, id, a2aMessageSource(from), resume, sess.Capabilities != nil && sess.Capabilities.A2AWakeOnSend)
+	method, params := relaypriority.A2AParams(to.Session, text, id, t.messageSource(from), resume, sess.Capabilities != nil && sess.Capabilities.A2AWakeOnSend)
 	if e.Kind == "message" && urgent && (cfg.PriorityQueueEnabled() || cfg.UrgentInterruptEnabled()) {
 		params["a2a_priority"] = cmp.Or(t.Priority, relaypriority.Urgent)
 	}
@@ -576,6 +598,10 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 			s.a2aSignal()
 		}()
 		return true, nil
+	}
+	if !s.collabLease(ctx, t) {
+		t.fail("The collaboration turn is no longer authorized.", false)
+		return true, s.a2aSave(ctx, st, t)
 	}
 	return true, s.a2aSendNode(ctx, st, t.ID, e.Seq, to, method, params)
 }
@@ -605,8 +631,15 @@ func a2aMessageSource(from a2aRef) *proto.MessageSource {
 	return relaypriority.A2AMessageSource(from.Machine, from.Session)
 }
 
+func (t *a2aTask) messageSource(from a2aRef) *proto.MessageSource {
+	if a2ahop.GroupOwner(t.Owner) {
+		return a2ahop.GroupSource(t.Owner)
+	}
+	return a2aMessageSource(from)
+}
+
 func a2aPrompt(t *a2aTask, e *a2aEvent, from a2aRef, language, executable string) string {
-	source := a2aMessageSource(from)
+	source := t.messageSource(from)
 	state := e.State
 	if state == "" {
 		state = t.State
@@ -855,18 +888,10 @@ func a2aNoDelivery(err error) bool { return callerror.A2ANoDelivery(err) }
 func a2aIdle(sess proto.Session) bool { return relaypriority.A2AIdle(sess) }
 
 func a2aEventIndex(t *a2aTask, seq int) int {
-	if t == nil || seq <= 0 {
+	if t == nil {
 		return -1
 	}
-	if idx := seq - 1; idx < len(t.Events) && t.Events[idx].Seq == seq {
-		return idx
-	}
-	for i := range t.Events {
-		if t.Events[i].Seq == seq {
-			return i
-		}
-	}
-	return -1
+	return relaypriority.EventIndex(t.Events, seq)
 }
 
 func (s *Service) a2aReceipt(ctx context.Context, st a2aStore, id string, seq int, receipt string, reasons ...string) error {

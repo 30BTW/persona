@@ -620,58 +620,56 @@ A group message never changes where the owner's pushes go: the DM's chat id (`ow
 
 ### Roundtables from a topic
 
-(#24839, RFC #18605) The owner can seat several Agents at one table without giving each a bot: the hub's one bot is
-the liaison. It is off by default; Settings › Messages › Group collaboration turns it on and picks the template group
-whose Agents (a chair and at least one other) sit at every table opened from Feishu.
+The hub's paired Feishu bot can bring a group question to a private collaboration group in Messages
+(#24839, RFC #18605). This option starts off. Turning it on lets the bot receive requests. The owner
+approves each destination and run separately.
 
-- **What the hub takes** (`botCollabRoundtable`, `extmgr/collab_lark.go`, before the topic and `/ai` gates of
-  `botGroupMessage`): the paired owner's text or rich-text message (not a merged forward) in a group chat that is not
-  blocked, which @-mentions the bot (told by its open id) and whose words, the bot's @ taken off, start with
-  `/roundtable <topic>` or `/圆桌 <topic>` as a word. Anything else goes on exactly as before: ordinary chat, an @ of <!-- i18n-ignore -->
-  the bot without the command, the command without the @, someone else's message.
-- **Two kinds of group chat.** The chat's kind is read from Feishu (`GET /open-apis/im/v1/chats/:chat_id`,
-  `ChatKind` in `botport.Client`; `im:chat:readonly`, or the bot being in the chat) once per chat and cached for an
-  hour; a chat whose kind cannot be read counts as an ordinary group chat (asked again after five minutes).
-  - **Topic group chat** (`chat_mode` `topic` or `group_message_type` `thread`): one topic, one table. The topic is
-    the chat and its root message (`root_id`, else the message itself). The first trigger makes a collab group from
-    the template and binds the topic to it; every later trigger in the topic opens the next roundtable in the same
-    group. Every line goes into the topic as a reply in thread.
-  - **Ordinary group chat**: the chat itself is bound, to one collab group kept from table to table, and the chat
-    has one table at a time: the binding's root is the message that opened the current one. Every line goes into
-    the chat's main stream as a reply quoting that message (no `reply_in_thread`), so the chat sees the discussion
-    and each line shows which table it belongs to. A new `/roundtable` while one is in flight ends it first (`EndRun`;
-    a closing line under the message that opened it), then opens the next in the same group, anchored at its own
-    message. The group is kept rather than made anew because the chat's tables are one history: its Messages
-    conversation shows them all in order, the members are seated once, and the engine runs one table after another
-    in a group. Stop, summary and ask act on the current table from anywhere in the chat; any other words are a
-    takeover only while a round is in flight, so the owner's other @s of the bot there go on as before.
+1. On the web, open Settings › Notifications › Message sources and enable Messages in the sidebar
+   and Group collaboration. In Messages create a template group with a chair
+   and at least one other Agent eligible to speak. A seat that requires manual forwarding stays out of a
+   Feishu roundtable. Choose the template under Group collaboration and enable Feishu requests.
+2. As the paired owner, mention the bot in the intended group or topic with
+   `@bot /roundtable <topic>` or `@bot /圆桌 <topic>`. <!-- i18n-ignore -->
+   To include only particular speakers plus the chair, add `members: Fable, Carbon` or
+   `成员：Fable、Carbon`. Names or IDs are matched case-insensitively. A missing speaker, <!-- i18n-ignore -->
+   an unknown name or an unverifiable destination leaves the chat silent.
+3. Under Group collaboration check the chat ID, root message ID, topic and member list, then approve or
+   reject the request. Nothing runs or posts before approval. Each new table needs its own approval,
+   including one in a previously approved chat. A template or paired owner change invalidates stale
+   requests. This step grants no additional tool or Agent permissions.
+4. After confirmation, the bot replies with fixed status notices. When the speakers finish, the owner
+   can mention the bot with `/summary` to prepare a private summary or `/stop` to end the round.
+   Review the proposed summary and destination under Group collaboration before choosing to share or discard it.
+   Only the exact preview can be shared. It includes the chair's name and at most 6000 characters of
+   summary text. An edit invalidates the previous preview. No raw statement, tool output, evidence,
+   private message, review link, error detail or late reply is automatically forwarded.
 
-  Bindings are saved in `collab.lark` in the settings table (the last 500). Audited as `bot_collab_roundtable`
-  (chat, group, whether it was made now, the kind; never the words).
-- **Who sits**: the whole template, or only the members named at the end of the command,
-  `/圆桌 <topic> 成员：Fable、Carbon` (`members: Fable, Carbon`; a display name or id, any case). The chair always sits. <!-- i18n-ignore -->
-  A name that matches nobody gets a line listing who can be named, and no table is opened and no group made. The run's
-  `ParticipantOrder` holds the named members, so only they speak.
-- **The owner at the table** (`collabLarkInterject`): where a table is bound (a topic, or an ordinary group chat's
-  current table) the owner's @ of the bot is read as
-  - `停` or `/stop`: the round in flight ends (`EndRun`); a member still working is cancelled and its late answer stays in the hub; <!-- i18n-ignore -->
-  - `总结` or `/summary`: the chair writes the closing summary (`Executor.Summarize`, `prompts/agents/collab_chair_summary.md`, in the owner's language). A member still speaking is stopped first (a takeover). A roundtable waiting for its chair is closed by the summary as converged; after a takeover it is a `chair_summary` message of its own that changes no run; <!-- i18n-ignore -->
-  - `让 <name> 再看一下` or `/ask <name> <what to add>`: the owner's explicit @ of that member, posted to the group, takes the next turn (a running roundtable is taken over first, so its order does not also go on); <!-- i18n-ignore -->
-  - any other words: a takeover (the epoch goes up, whoever speaks stops) with the words kept in the group as the owner's message. Nobody answers until the owner @s someone. Another of the hub's slash commands (`/ai`, `/read`, `/topics`) is never read as one.
+**Destinations.** Topic replies stay under the topic root with `reply_in_thread`. In an ordinary group,
+the bot quotes the opening message without creating a thread. An explicit thread ID takes precedence
+over a cached chat type. The bot uses the existing `ChatKind` lookup and never falls back to a standalone
+message when the root disappears. Approving a replacement table in an ordinary group ends that
+group's previous Feishu round. An unchanged audience reuses the private group's history. A different
+set of participants gets a separate private group.
 
-  A short note under each says what was done. Someone else's message in a bound topic is never read as one of these:
-  it goes to the group access policy as before, and at most is data. The owner's words without the bot's @ are not
-  read either.
-- **What the bot writes there**: a note under the trigger, then each Agent's statement and the chair's summary, one
-  at a time in the order said, as replies to the table's root (in a topic, in its thread), prefixed `【name】` and clipped to 6000 <!-- i18n-ignore -->
-  characters. After the chair's summary, one more line links to the group in Persona's Messages
-  (`<public_url>/messages/source/collab/<group>`, from the hub's `public_url` / `PERSONA_PUBLIC_URL`; with none set
-  no link is sent, and no host is guessed). A reply whose root is gone is dropped, never sent into the chat
-  (`no_detour`). The owner's own messages, system lines, relay drafts, replies that came back after a takeover and
-  edits stay in the hub, and nothing at all leaves while the liaison is off, for a group no topic is bound to, or for
-  a chat on the blocklist.
-- **Authorisation**: turning the liaison on is the owner's authorisation for this bot to speak in every topic bound
-  this way, in place of a confirmation on the phone before the first post. Turning it off stops every post at once.
+**Controls.** Only the paired owner's explicit mention of the bot is a command. Other senders keep
+the existing group access policy. Bot messages and merged forwards cannot issue commands. The group
+blocklist, current pairing and grant are checked again before sending.
+
+- `/stop` or `停` ends the round and cancels an active turn. <!-- i18n-ignore -->
+- `/summary` or `总结` asks the chair for a summary. The command is available in the <!-- i18n-ignore -->
+  feedback phase, once all speakers have finished. The chair's answer closes the round.
+- `/ask <name> <question>` or `让 <name> 再看一下` hands the next turn to one approved member. <!-- i18n-ignore -->
+  Other mentions inside the question carry no authority.
+- Other words take over and are kept as the owner's message. In an ordinary chat this applies only
+  while a turn or discussion is active. Existing commands such as `/ai`, `/read` and `/topics` are separate.
+
+**Storage and recovery.** The hub stores the latest 50 requests, 500 bindings and 4096 recent incoming
+message IDs in `collab.lark`. The grant ties a single run and destination to the bot app and pairing.
+Each decision is consumed before execution. A restart reconciles status against the saved run.
+A write with unknown delivery is flagged for review and never automatically retried. Revoking the grant,
+turning off the liaison or changing the template ends affected rounds and removes posting access.
+Disabling group collaboration also disables the liaison. Legacy blanket grants do not migrate.
+The owner's private group history remains in Messages.
 
 ### Reading a group with /read
 

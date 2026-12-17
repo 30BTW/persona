@@ -1379,7 +1379,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     items: [
       { id: "core/messages.pin", titleKey: "settings-ui-layout.item_messages_pin", descKey: "settings-ui-layout.item_messages_pin_desc", icon: "pin", defaultVisibility: "pinned" },
       { id: "core/messages.refresh", titleKey: "settings-ui-layout.item_messages_refresh", descKey: "settings-ui-layout.item_messages_refresh_desc", icon: "retry", defaultVisibility: "pinned" },
-      { id: "core/messages.new-collaboration", titleKey: "settings-ui-layout.item_messages_new_collab", descKey: "settings-ui-layout.item_messages_new_collab_desc", icon: "users", defaultVisibility: "pinned" },
+      { id: "core/messages.new-collaboration", titleKey: "settings-ui-layout.item_messages_new_collab", descKey: "settings-ui-layout.item_messages_new_collab_desc", icon: "plus", defaultVisibility: "pinned" },
       {
         id: "core/messages.settings",
         titleKey: "settings-ui-layout.item_messages_settings",

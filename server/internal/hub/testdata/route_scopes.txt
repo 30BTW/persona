@@ -946,6 +946,7 @@ decisions.raise      POST /api/v1/bots/feishu/todo-confirmations
 -                    POST /api/v1/collab/groups/{id}/roundtable
 -                    POST /api/v1/collab/groups/{id}/runs/{run}/pause
 -                    POST /api/v1/collab/groups/{id}/runs/{run}/stop
+-                    POST /api/v1/collab/groups/{id}/runs/{run}/summary
 -                    POST /api/v1/collab/groups/{id}/takeover
 -                    POST /api/v1/connectors/sent/auto-allow-rules
 -                    POST /api/v1/connectors/sent/chat-rules

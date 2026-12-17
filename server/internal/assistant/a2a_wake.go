@@ -47,6 +47,7 @@ type a2aWakeFailure struct {
 // a2aWakeBook coordinates coalescing, failure cooldowns, and rate limits for A2A wakes of
 // idle-released assistant conversations. Zero value is ready to use.
 type a2aWakeBook struct {
+	groups     a2ahop.GroupTurns
 	mu         sync.Mutex
 	nowFn      func() time.Time
 	book       relaypriority.WakeBook
