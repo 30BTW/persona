@@ -1019,7 +1019,7 @@ export struct KnowledgeWorkspacePage {
           .padding({left:12,right:12,top:6,bottom:6})
           .backgroundColor(Colors.surface)
           .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:Tokens.radiusCapsule})
-          .responseRegion(ButtonStyles.touchRegion(36))
+          .responseRegion(ButtonStyles.barTouchRegion(36))
           .accessibilityText(tr('admin_memory'))
           .onClick(() => { Haptics.tap(); this.onOpenMemory(); })
           .id('knowledge.open_memory')

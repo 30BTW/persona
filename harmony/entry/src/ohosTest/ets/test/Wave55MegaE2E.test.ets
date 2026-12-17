@@ -103,11 +103,13 @@ export default function wave55MegaE2ETests(): void {
 
       const watchPayload = buildParkWatchAutoApprovePayload(true);
       expect(watchPayload['park_watch_auto_approve'] === true).assertTrue();
-      expect(verifyParkWatchAutoApproveEcho({ park_watch_auto_approve: true }, true)).assertTrue();
+      const watchEcho = Wire.payload(['park_watch_auto_approve', 'manager'], [true, 'demo']);
+      expect(verifyParkWatchAutoApproveEcho(watchEcho, 'demo', true)).assertTrue();
 
       const landingPayload = buildLandingGuardPayload('handoff_requires_structure', true);
       expect(landingPayload['handoff_requires_structure'] === true).assertTrue();
-      expect(verifyLandingGuardEcho({ handoff_requires_structure: true }, 'handoff_requires_structure', true)).assertTrue();
+      const landingEcho = Wire.payload(['handoff_requires_structure', 'manager'], [true, 'demo']);
+      expect(verifyLandingGuardEcho(landingEcho, 'handoff_requires_structure', 'demo', true)).assertTrue();
     });
 
     it('wave48_extension_uploads_and_side_panel', 0, (): void => {
@@ -133,33 +135,45 @@ export default function wave55MegaE2ETests(): void {
 
     it('wave49_52_starter_call_and_urgent_duplex_demo', 0, async (): Promise<void> => {
       const avail = evaluateStarterVoiceAvailability({
-        canReadChat: true,
-        voiceExtensionRunning: true,
-        hasVoiceConfig: true,
-        isLiveSpeaking: false
+        hubConnected: true,
+        demo: false,
+        starting: false,
+        hasSetupGate: false,
+        activeVoiceLabel: '',
+        activeUrgentCall: false,
+        requiresProtocol2: true,
+        extensionId: 'voice-ext',
+        protocol: 2,
+        voiceStatus: 'voice_ready',
+        callsOfferPresent: true
       });
-      expect(avail.available).assertTrue();
-      const body = buildCallFirstStartBody({ conversationId: 'conv-demo-1' });
-      expect(typeof body['conversation_id']).assertEqual('string');
+      expect(avail.kind).assertEqual('available');
+      expect(avail.canStart).assertTrue();
+      const body = buildCallFirstStartBody({ main: true, machineId: 'demo-mac' });
+      expect(body['main'] === true).assertTrue();
+      expect(body['machine_id']).assertEqual('demo-mac');
+      expect(body['prompt']).assertEqual('');
 
       const repo = new DemoRepository();
       const urgentRaw = await repo.call('/api/v1/assistant/urgent-call', 'GET');
       const parsed = parseUrgentCallSettingsAnswer(urgentRaw);
       expect(parsed !== undefined).assertTrue();
 
-      const callsRaw = await repo.call('/api/v1/assistant/calls', 'GET');
+      const callsRaw = await repo.call('/api/v1/assistant/calls?conversation=demo-agent-review', 'GET');
       expect(Array.isArray(callsRaw['calls'])).assertTrue();
     });
 
     it('wave50_51_lark_bot_token_source_and_review_markdown', 0, (): void => {
-      const view = parseLarkTokenSourceView({
-        source: 'extension',
-        extension_id: 'feishu-ext',
-        providers: [{ id: 'feishu-ext', name: 'Feishu Ext', configured: true }]
-      });
+      const view = parseLarkTokenSourceView(Wire.payload(
+        ['token_source', 'token_provider', 'token_providers'],
+        ['extension', 'feishu-ext', [Wire.payload(['id', 'name', 'extension'], ['feishu-ext', 'Feishu Ext', 'feishu-ext'])]]
+      ));
       expect(view.source).assertEqual('extension');
-      const payload = buildSwitchTokenSourcePayload('secret', '', 'cli_demo', 'sec_demo');
-      expect(payload['source']).assertEqual('secret');
+      expect(view.provider).assertEqual('feishu-ext');
+      const payload = buildSwitchTokenSourcePayload('feishu-ext', 'cli_demo', 'feishu');
+      expect(payload !== null).assertTrue();
+      expect(payload!['provider']).assertEqual('feishu-ext');
+      expect(payload!['app_id']).assertEqual('cli_demo');
       expect(isLarkTokenSwitchAgain(view, 'feishu-ext')).assertTrue();
 
       const md = '# Title\n\n- Alpha\n- Beta\n';
@@ -176,9 +190,12 @@ export default function wave55MegaE2ETests(): void {
       const queued = await repo.call(
         inboxHandoffQueuePath('demo-inbox-github'),
         'POST',
-        { target: 'conversation', machine_id: 'demo-mac', session_id: 'demo-agent-review', client_id: 'w55-e2e-1' }
+        Wire.payload(
+          ['text', 'session', 'client_id'],
+          ['Follow up on CI check', Wire.payload(['machine_id', 'session_id'], ['demo-mac', 'demo-agent-review']), 'w55-e2e-1']
+        )
       );
-      expect(Wire.text(queued, 'status').length > 0).assertTrue();
+      expect(Wire.text(queued, 'state')).assertEqual('done');
 
       const detailRaw = await repo.call('/api/v1/tasks/demo-todo-release', 'GET');
       const parsedTask = parseCoreTaskDetailResponse(detailRaw);
@@ -188,7 +205,7 @@ export default function wave55MegaE2ETests(): void {
       const doc = parseRolePipelineDocument(pipeRaw);
       expect(doc !== undefined).assertTrue();
       const rows = buildRolePipelineWorkflowRows(doc!, parsedTask?.task.role_pipeline);
-      expect(rows.length).assertEqual(3);
+      expect(rows.length).assertEqual(5);
 
       const segs: InternalCardReviewSegment[] = [
         { id: 'r1', source: 'GitHub', completedClean: true },
