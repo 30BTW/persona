@@ -103,8 +103,8 @@ type scheduledDispatchTracker struct {
 	// busyDeferrable marks the DelayedScheduledDispatch path (dispatchClaimedScheduledRun); the usage-limit retry
 	// tracker has its own recovery and must not take the busy-defer branch.
 	busyDeferrable bool
-	// busyDeferred is set when the send ended in a confirmed-undelivered busy refusal; the remaining fields carry
-	// the refusal and its target for the durable release/re-arm.
+	// busyDeferred is set for a confirmed unsent occurrence. The remaining fields
+	// carry the busy reason and its target for the durable release and retry.
 	busyDeferred bool
 	busyErr      error
 	busyMachine  string

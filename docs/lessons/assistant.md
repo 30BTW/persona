@@ -1,5 +1,10 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- A runtime can accept a scheduled follow-up as steering for a user's ongoing turn (#34089).
+  Recheck the target after preparation and on a restored dispatch. When the initial hold expires,
+  keep a still-busy one-off in the durable retry path. Only an unsent occurrence can take this path.
+  The next idle edge can wake it. Its original due time and dispatch identity stay intact.
+
 - A delayed session list can deliver a task's end after the owner has sent another message (#34036).
   The most recent row's error belongs to the newer turn. Use the original injected run ID and an end
   tied to its user item, then check the pending record and writer again under the schedule lock.
