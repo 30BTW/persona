@@ -1500,3 +1500,40 @@ func TestCLIQueryJqPsDockerKubeFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestDateBSDReadOnlyFalsePositives(t *testing.T) {
+	allowed := [][]string{
+		{"date", "-j", "-f", "%Y-%m-%d", "2026-12-17", "+%s"},
+		{"date", "-jf", "%Y-%m-%d", "2026-12-17", "+%s"},
+		{"date", "-u", "-j", "-f", "%Y-%m-%dT%H:%M:%SZ", "2026-12-17T00:00:00Z", "+%s"},
+		{"date", "-ujf", "%Y-%m-%dT%H:%M:%SZ", "2026-12-17T00:00:00Z", "+%s"},
+		{"date", "-j", "-v-1d", "-f", "%Y-%m-%d", "2026-12-17", "+%Y-%m-%d"},
+		{"date", "-j", "202612170000", "+%s"},
+		{"date", "-z", "UTC", "+%Y-%m-%d"},
+		{"date", "-zUTC", "+%Y-%m-%d"},
+	}
+	for _, w := range allowed {
+		if !programReads(w[0], w[1:]) {
+			t.Errorf("programReads(%q) = false, want true", w)
+		}
+	}
+
+	refused := [][]string{
+		{"date", "-f", "/etc/passwd"},
+		{"date", "-f", "%Y-%m-%d", "2026-12-17", "+%s"},
+		{"date", "-j", "-f"},
+		{"date", "-j", "-f", "", "2026-12-17", "+%s"},
+		{"date", "-j", "-f", "%Y-%m-%d", "+%s"},
+		{"date", "-j", "-f", "%Y-%m-%d", "2026-12-17", "extra", "+%s"},
+		{"date", "-j", "--file", "/etc/passwd"},
+		{"date", "-z"},
+		{"date", "-z", "", "+%s"},
+		{"date", "-js", "2026-01-01"},
+		{"date", "202612170000"},
+	}
+	for _, w := range refused {
+		if programReads(w[0], w[1:]) {
+			t.Errorf("programReads(%q) = true, want false", w)
+		}
+	}
+}

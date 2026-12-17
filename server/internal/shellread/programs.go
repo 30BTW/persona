@@ -414,6 +414,9 @@ func uniqReads(args []string) bool {
 // dateReads allows only output formats and options that change how the date is printed: an operand, -s or --set
 // sets the clock, and BSD's -d and -f differ from GNU's.
 func dateReads(args []string) bool {
+	noSet := false
+	hasInputFormat := false
+	nonFormatPos := 0
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -439,8 +442,12 @@ func dateReads(args []string) bool {
 		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1:
 			for j := 1; j < len(a); j++ {
 				switch a[j] {
-				case 'u', 'R', 'j':
-				case 'v':
+				case 'u', 'R':
+				case 'j':
+					noSet = true
+				case 'I':
+					j = len(a)
+				case 'v', 'z', 'f':
 					var val string
 					if j+1 < len(a) {
 						val = a[j+1:]
@@ -454,14 +461,22 @@ func dateReads(args []string) bool {
 					if val == "" {
 						return false
 					}
+					if a[j] == 'f' {
+						hasInputFormat = true
+					}
 					j = len(a)
 				default:
 					return false
 				}
 			}
+		case !strings.HasPrefix(a, "-") && a != "":
+			nonFormatPos++
 		default:
 			return false
 		}
+	}
+	if hasInputFormat || nonFormatPos > 0 {
+		return noSet && nonFormatPos == 1
 	}
 	return true
 }

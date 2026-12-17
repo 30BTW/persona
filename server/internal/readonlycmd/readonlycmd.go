@@ -1738,6 +1738,9 @@ func safeReadonlySysInfo(cmd string, args []string) bool {
 
 func safeReadonlyDate(args []string) bool {
 	seenFormat := false
+	noSet := false
+	hasInputFormat := false
+	nonFormatPos := 0
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if strings.ContainsRune(a, '\x00') {
@@ -1791,8 +1794,10 @@ func safeReadonlyDate(args []string) bool {
 		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1:
 			for j := 1; j < len(a); j++ {
 				switch a[j] {
-				case 'u', 'R', 'j':
-				case 'v':
+				case 'u', 'R':
+				case 'j':
+					noSet = true
+				case 'v', 'z', 'f':
 					var val string
 					if j+1 < len(a) {
 						val = a[j+1:]
@@ -1806,14 +1811,22 @@ func safeReadonlyDate(args []string) bool {
 					if val == "" || strings.ContainsRune(val, '\x00') {
 						return false
 					}
+					if a[j] == 'f' {
+						hasInputFormat = true
+					}
 					j = len(a)
 				default:
 					return false
 				}
 			}
+		case !strings.HasPrefix(a, "-") && a != "":
+			nonFormatPos++
 		default:
 			return false
 		}
+	}
+	if hasInputFormat || nonFormatPos > 0 {
+		return noSet && nonFormatPos == 1
 	}
 	return true
 }

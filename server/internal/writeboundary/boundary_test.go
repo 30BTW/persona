@@ -684,6 +684,11 @@ func TestCheckCommandGrepGitGhAndDateReadOnlyForms(t *testing.T) {
 		`date -z UTC +%Y-%m-%d`,
 		`date -j -f "%Y-%m-%d" "2026-01-01" +%s`,
 		`date -ju -f "%Y-%m-%d" "2026-01-01" +%s`,
+		`date -jf "%Y-%m-%d" "2026-01-01" +%s`,
+		`date -ujf "%Y-%m-%dT%H:%M:%SZ" "2026-01-01T00:00:00Z" +%s`,
+		`date -jv-1d +%Y-%m-%d`,
+		`date -uR`,
+		`date -uIseconds`,
 	}
 	for _, cmd := range allowed {
 		t.Run("allow/"+cmd, func(t *testing.T) {
@@ -716,6 +721,9 @@ func TestCheckCommandGrepGitGhAndDateReadOnlyForms(t *testing.T) {
 		`date --set="2026-01-01"`,
 		`date 010100002026`,
 		`date -f "%Y-%m-%d" "2026-01-01" +%s`,
+		`date -j -f "%Y-%m-%d" +%s`,
+		`date -js "2026-01-01"`,
+		`date -j -f "%Y-%m-%d" "2026-01-01" extra +%s`,
 		`date -d`,
 		`date --date=`,
 		`date -r`,

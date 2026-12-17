@@ -1103,18 +1103,10 @@ func safeDate(args []shellWord) bool {
 			return false
 		}
 		switch {
-		case arg.text == "-u", arg.text == "--utc", arg.text == "--universal",
-			arg.text == "-R", arg.text == "--rfc-email", arg.text == "--rfc-2822",
+		case arg.text == "--utc", arg.text == "--universal",
+			arg.text == "--rfc-email", arg.text == "--rfc-2822",
 			strings.HasPrefix(arg.text, "+"):
 			continue
-		case arg.text == "-j", arg.text == "-ju", arg.text == "-uj":
-			noSet = true
-			continue
-		case strings.HasPrefix(arg.text, "-I"):
-			if validDateISOFormat(strings.TrimPrefix(arg.text, "-I")) {
-				continue
-			}
-			return false
 		case arg.text == "--iso-8601":
 			continue
 		case strings.HasPrefix(arg.text, "--iso-8601="):
@@ -1138,8 +1130,7 @@ func safeDate(args []shellWord) bool {
 				continue
 			}
 			return false
-		case arg.text == "-d", arg.text == "--date", arg.text == "-r", arg.text == "--reference",
-			arg.text == "-v", arg.text == "-z":
+		case arg.text == "--date", arg.text == "--reference":
 			if i+1 >= len(args) || args[i+1].dynamic || args[i+1].text == "" {
 				return false
 			}
@@ -1151,18 +1142,39 @@ func safeDate(args []shellWord) bool {
 				return false
 			}
 			continue
-		case (strings.HasPrefix(arg.text, "-d") || strings.HasPrefix(arg.text, "-r") ||
-			strings.HasPrefix(arg.text, "-v") || strings.HasPrefix(arg.text, "-z")) && len(arg.text) > 2:
-			continue
-		case arg.text == "-f":
-			if i+1 >= len(args) || args[i+1].dynamic || args[i+1].text == "" {
-				return false
+		case strings.HasPrefix(arg.text, "-") && !strings.HasPrefix(arg.text, "--") && len(arg.text) > 1:
+			for j := 1; j < len(arg.text); j++ {
+				switch arg.text[j] {
+				case 'u', 'R':
+				case 'j':
+					noSet = true
+				case 'I':
+					if !validDateISOFormat(arg.text[j+1:]) {
+						return false
+					}
+					j = len(arg.text)
+				case 'd', 'r', 'v', 'z', 'f':
+					var val string
+					if j+1 < len(arg.text) {
+						val = arg.text[j+1:]
+					} else {
+						if i+1 >= len(args) || args[i+1].dynamic {
+							return false
+						}
+						i++
+						val = args[i].text
+					}
+					if val == "" {
+						return false
+					}
+					if arg.text[j] == 'f' {
+						hasInputFormat = true
+					}
+					j = len(arg.text)
+				default:
+					return false
+				}
 			}
-			hasInputFormat = true
-			i++
-			continue
-		case strings.HasPrefix(arg.text, "-f") && len(arg.text) > 2:
-			hasInputFormat = true
 			continue
 		case !strings.HasPrefix(arg.text, "-"):
 			nonFormatPositionals++
@@ -1171,11 +1183,8 @@ func safeDate(args []shellWord) bool {
 			return false
 		}
 	}
-	if nonFormatPositionals > 0 {
+	if hasInputFormat || nonFormatPositionals > 0 {
 		return noSet && nonFormatPositionals == 1
-	}
-	if hasInputFormat {
-		return noSet
 	}
 	return true
 }

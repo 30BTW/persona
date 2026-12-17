@@ -18,6 +18,15 @@ func TestCheckDateDUSortUniqFalsePositives(t *testing.T) {
 			{"-jv-1d", "+%s"},
 			{"--date=yesterday", "+%Y-%m-%d"},
 			{"-r", "README.md", "+%s"},
+			{"-j", "-f", "%Y-%m-%d", "2026-12-17", "+%s"},
+			{"-jf", "%Y-%m-%d", "2026-12-17", "+%s"},
+			{"-u", "-j", "-f", "%Y-%m-%dT%H:%M:%SZ", "2026-12-17T00:00:00Z", "+%s"},
+			{"-ujf", "%Y-%m-%dT%H:%M:%SZ", "2026-12-17T00:00:00Z", "+%s"},
+			{"-j", "-f", "%Y/%m/%d", "2026/12/17", "+%s"},
+			{"-j", "-v-1d", "-f", "%Y-%m-%d", "2026-12-17", "+%Y-%m-%d"},
+			{"-j", "202612170000", "+%s"},
+			{"-z", "UTC", "+%Y-%m-%d"},
+			{"-zUTC", "+%Y-%m-%d"},
 		}
 		for _, args := range allowed {
 			if !SafeDateArgs(args) {
@@ -30,6 +39,15 @@ func TestCheckDateDUSortUniqFalsePositives(t *testing.T) {
 		refused := [][]string{
 			{"-v"},
 			{"-v", "", "+%s"},
+			{"-z"},
+			{"-z", "", "+%s"},
+			{"-j", "-f"},
+			{"-j", "-f", "", "2026-12-17", "+%s"},
+			{"-j", "-f", "%Y-%m-%d", "+%s"},
+			{"-j", "-f", "%Y-%m-%d", "2026-12-17", "extra", "+%s"},
+			{"-f", "%Y-%m-%d", "2026-12-17", "+%s"},
+			{"-f", ".env"},
+			{"-j", "--file", ".env"},
 			{"-s", "2026-01-01"},
 			{"-js", "2026-01-01"},
 			{"--set=2026-01-01"},
@@ -45,6 +63,12 @@ func TestCheckDateDUSortUniqFalsePositives(t *testing.T) {
 		}
 		for _, args := range [][]string{
 			{"-v"},
+			{"-z"},
+			{"-j", "-f"},
+			{"-j", "-f", "", "2026-12-17", "+%s"},
+			{"-j", "-f", "%Y-%m-%d", "+%s"},
+			{"-j", "-f", "%Y-%m-%d", "2026-12-17", "extra", "+%s"},
+			{"-f", "%Y-%m-%d", "2026-12-17", "+%s"},
 			{"-s", "2026-01-01"},
 			{"-js", "2026-01-01"},
 			{"--set=2026-01-01"},

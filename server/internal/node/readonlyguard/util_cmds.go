@@ -10,6 +10,9 @@ func isLongFlagPrefix(flag, full string, minPrefix int) bool {
 // SafeDateArgs reports whether `date` arguments cannot set the system clock.
 func SafeDateArgs(args []string) bool {
 	afterEnd := false
+	noSet := false
+	hasShortF := false
+	nonFormatPos := 0
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !afterEnd && arg == "--" {
@@ -33,19 +36,44 @@ func SafeDateArgs(args []string) bool {
 				switch arg[j] {
 				case 's':
 					return false
-				case 'd', 'f', 'r':
+				case 'j':
+					noSet = true
+				case 'd', 'r':
 					if j+1 == len(arg) {
 						i++
 					}
 					j = len(arg)
-				case 'v':
-					// BSD date -v adjusts the displayed date; consume its adjustment value so
-					// values like `-1s` or `1d` are not misread as `-s` or a clock-setting timestamp.
-					if j+1 == len(arg) {
+				case 'f':
+					var val string
+					if j+1 < len(arg) {
+						val = arg[j+1:]
+					} else {
 						if i+1 >= len(args) {
 							return false
 						}
 						i++
+						val = args[i]
+					}
+					if val == "" {
+						return false
+					}
+					hasShortF = true
+					j = len(arg)
+				case 'v', 'z':
+					// BSD date -v adjusts the displayed date and -z selects the output zone; consume their
+					// values so arguments like `-1s` or `UTC` are not misread as `-s` or a clock-setting timestamp.
+					var val string
+					if j+1 < len(arg) {
+						val = arg[j+1:]
+					} else {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+						val = args[i]
+					}
+					if val == "" {
+						return false
 					}
 					j = len(arg)
 				case 'I':
@@ -56,10 +84,17 @@ func SafeDateArgs(args []string) bool {
 			}
 			continue
 		}
-		// GNU and BSD date treat any positional operand not starting with '+' as a clock-setting timestamp.
+		// Without BSD -j (do not set clock), GNU and BSD date treat any positional operand not
+		// starting with '+' as a clock-setting timestamp.
 		if !strings.HasPrefix(arg, "+") {
-			return false
+			nonFormatPos++
 		}
+	}
+	if nonFormatPos > 0 {
+		return noSet && nonFormatPos == 1
+	}
+	if noSet && hasShortF {
+		return false
 	}
 	return true
 }
@@ -70,6 +105,9 @@ func CheckDate(args []string, baseCwd string, pathAllowed func(arg, baseCwd stri
 		return false
 	}
 	afterEnd := false
+	noSet := false
+	nonFormatPos := 0
+	var shortFileArgs []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !afterEnd && arg == "--" {
@@ -112,7 +150,9 @@ func CheckDate(args []string, baseCwd string, pathAllowed func(arg, baseCwd stri
 		if !afterEnd && strings.HasPrefix(arg, "-") && len(arg) > 1 {
 			for j := 1; j < len(arg); j++ {
 				switch arg[j] {
-				case 'u', 'R', 'j':
+				case 'u', 'R':
+				case 'j':
+					noSet = true
 				case 'I':
 					j = len(arg)
 				case 'd':
@@ -123,7 +163,7 @@ func CheckDate(args []string, baseCwd string, pathAllowed func(arg, baseCwd stri
 						i++
 					}
 					j = len(arg)
-				case 'v':
+				case 'v', 'z':
 					var val string
 					if j+1 < len(arg) {
 						val = arg[j+1:]
@@ -138,7 +178,23 @@ func CheckDate(args []string, baseCwd string, pathAllowed func(arg, baseCwd stri
 						return false
 					}
 					j = len(arg)
-				case 'f', 'r':
+				case 'f':
+					var val string
+					if j+1 < len(arg) {
+						val = arg[j+1:]
+					} else {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+						val = args[i]
+					}
+					if val == "" {
+						return false
+					}
+					shortFileArgs = append(shortFileArgs, val)
+					j = len(arg)
+				case 'r':
 					var val string
 					if j+1 < len(arg) {
 						val = arg[j+1:]
@@ -160,7 +216,22 @@ func CheckDate(args []string, baseCwd string, pathAllowed func(arg, baseCwd stri
 			continue
 		}
 		if !strings.HasPrefix(arg, "+") {
-			return false
+			nonFormatPos++
+		}
+	}
+	if nonFormatPos > 0 && (!noSet || nonFormatPos != 1) {
+		return false
+	}
+	if noSet && len(shortFileArgs) > 0 && nonFormatPos != 1 {
+		return false
+	}
+	// With BSD -j, -f specifies a strptime input format (not a file), and GNU date rejects -j during
+	// option parsing before opening any -f batch file. Without -j, GNU -f reads a file path.
+	if !noSet {
+		for _, val := range shortFileArgs {
+			if val != "-" && !pathAllowed(val, baseCwd, false) {
+				return false
+			}
 		}
 	}
 	return true
