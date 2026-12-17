@@ -96,13 +96,13 @@ function UnseenResultMark({ small = false }: { small?: boolean }) {
 // its waiting count a badge on it, its state a mark when nothing waits. The shortcut is in its tooltip, not on the row.
 // Its menu (Copy session ID, End…: iOS's long press on the main row) opens on a right click or the menu key.
 // Memoized like SessionRow: a push that leaves the main conversation as it was does not render it again.
-export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, waiting, background, onMenu: menuOf, row = false, leading, unarchivedCount, allChatsOpen = false, onToggleAllChats, reg }: { active: boolean; go: GoFn; main?: Session; /** The "Open Persona" shortcut as bound now ("": none). */ chord?: string; /** The main conversation's exact direct-user waiting count. */ waiting?: number; /** The merged tally while the conversation tree is enabled. */ background?: LeaderCounts; /** The conversation rows' menu, opened on `main`: none without it. */ onMenu?: RowMenuFn; /** The pinned row in Persona chats. The drawer uses the compact icon. */ row?: boolean; /** Optional disclosure inside the row highlight container. */ leading?: ReactNode; unarchivedCount?: number; allChatsOpen?: boolean; onToggleAllChats?: (anchor: HTMLElement) => void; reg?: RegFn }) {
+export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, waiting, badge, background, onMenu: menuOf, row = false, leading, unarchivedCount, allChatsOpen = false, onToggleAllChats, reg }: { active: boolean; go: GoFn; main?: Session; /** The "Open Persona" shortcut as bound now ("": none). */ chord?: string; /** The main conversation's exact direct-user waiting count. */ waiting?: number; /** Sidebar-only count, independent of the aggregate tray opened on click. */ badge?: number; /** The merged tally while the conversation tree is enabled. */ background?: LeaderCounts; /** The conversation rows' menu, opened on `main`: none without it. */ onMenu?: RowMenuFn; /** The pinned row in Persona chats. The drawer uses the compact icon. */ row?: boolean; /** Optional disclosure inside the row highlight container. */ leading?: ReactNode; unarchivedCount?: number; allChatsOpen?: boolean; onToggleAllChats?: (anchor: HTMLElement) => void; reg?: RegFn }) {
   const rpgIcons = useRpgRoleIcons();
   const to: Route = { name: "persona" };
   const st = main ? activityOf(main) : undefined;
   const ownMark = st === "working" || st === "needs_you" || st === "unread" ? st : undefined;
   const directPending = waiting ?? main?.pending_interactions ?? 0;
-  const pending = background?.needs_you ?? directPending;
+  const pending = badge ?? background?.needs_you ?? directPending;
   const busy = st === "working" || background?.running === true;
   const treeEnabled = background !== undefined;
   const hint = directionHint(background, t);
