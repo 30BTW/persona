@@ -10,13 +10,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// An omp launcher is omp, and only a launcher named exactly omp is (a wrapper of it is not guessed).
+// The name→family table (including "only exact omp") is golden-tested in
+// agentexec; here the node wrapper and typedLaunchers projection stay.
 func TestLauncherAgentTypeOmp(t *testing.T) {
-	for name, want := range map[string]string{"omp": ompAgent, "claude": "claude", "codex": "codex",
-		"traex": traexAgent, "omp-wrapper": "claude", "my-omp": "claude"} {
-		if got := launcherAgentType(name); got != want {
-			t.Errorf("launcherAgentType(%s) = %q, want %q", name, got, want)
-		}
+	if got := launcherAgentType(ompAgent); got != ompAgent {
+		t.Fatalf("launcherAgentType(%q) = %q, want %q", ompAgent, got, ompAgent)
 	}
 	list := typedLaunchers([]proto.Launcher{{Name: "omp"}, {Name: "claude"}})
 	if list[0].AgentType != ompAgent || list[1].AgentType != "claude" {

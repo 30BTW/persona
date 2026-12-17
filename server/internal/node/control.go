@@ -150,7 +150,7 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 		return nil, err
 	}
 	if kind != "claude" && kind != "codex" && kind != traexAgent && kind != ompAgent && workAgentKind(launcher, kind) == "" {
-		return nil, fmt.Errorf("unsupported agent type %q", kind)
+		return nil, unsupportedAgentTypeError(kind)
 	}
 	if runtime.GOOS == "windows" && kind == "claude" {
 		home, homeErr := os.UserHomeDir()

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -68,7 +69,7 @@ func engineHistoryOf(ctx context.Context) ([]proto.EngineLeg, bool) {
 
 // isSwitchEngine reports whether engine participates in terminal Agent cross-engine switching.
 func isSwitchEngine(engine string) bool {
-	return engine == "claude" || engine == "codex" || engine == agyAgent
+	return agentexec.SupportsEngineSwitch(agentexec.Family(engine))
 }
 
 // agentEngine is the engine a live agent runs: "claude", "codex", or "agy"; "" for any other.
@@ -132,7 +133,26 @@ func (n *Node) launcherEngine(ctx context.Context, launcher string) (string, err
 			return "", refusal(proto.CodeSwitchOtherAgent, fmt.Sprintf("launcher %s belongs to a runtime", launcher), nil)
 		}
 	}
-	return n.launcherModelsAgent(ctx, launcher, ""), nil
+	plan, err := n.resolveInteractivePlan(ctx, launcher)
+	if err != nil {
+		return "", err
+	}
+	return string(plan.Adapter.Family), nil
+}
+
+// resolveInteractivePlan classifies an interactive terminal launcher through
+// agentexec.Rules.Resolve. The node keeps its full interactive evidence chain
+// (launcherModelsAgent: explicit type, built-in names, a managed row, work-agent
+// kind, the Codex/runtime catalog, the cached probe, then the Claude default) as
+// the probe, so its precedence and its never-fail Claude fallback are unchanged;
+// agentexec owns the purpose and the adapter key the start path converges on.
+func (n *Node) resolveInteractivePlan(ctx context.Context, launcher string) (agentexec.LaunchPlan, error) {
+	rules := agentexec.Rules{
+		Probe: func(ctx context.Context, _ agentexec.LaunchPurpose, l proto.Launcher) (agentexec.AdapterKey, error) {
+			return agentexec.AsAdapterKey(agentexec.Family(n.launcherModelsAgent(ctx, l.Name, ""))), nil
+		},
+	}
+	return rules.Resolve(ctx, agentexec.LaunchRequest{Purpose: agentexec.InteractiveSession, Launcher: proto.Launcher{Name: launcher}})
 }
 
 // enginePlan is what carrying out a switch to the other engine needs, all of it worked out before the agent is quit.

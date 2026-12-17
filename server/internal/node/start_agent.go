@@ -53,6 +53,18 @@ func launcherAgentType(name string) string {
 	return string(agentexec.FamilyForName(name))
 }
 
+// unsupportedAgentTypeError keeps the historical start refusal for a kind no
+// start path handles. For a kind outside the closed family set it also wraps
+// the typed agentexec miss so callers can errors.Is(err, agentexec.ErrUnknownLauncher)
+// instead of matching the message; a known family that merely has no work-agent
+// path keeps the exact original error.
+func unsupportedAgentTypeError(kind string) error {
+	if _, err := agentexec.ParseFamily(kind); err != nil {
+		return fmt.Errorf("unsupported agent type %q: %w", kind, err)
+	}
+	return fmt.Errorf("unsupported agent type %q", kind)
+}
+
 // Managed wrappers need not be named after the CLI they run. An explicit type wins.
 func (n *Node) startAgentType(launcher, declared string) string {
 	if declared != "" {
