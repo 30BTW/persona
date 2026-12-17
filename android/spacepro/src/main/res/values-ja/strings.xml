@@ -404,4 +404,44 @@
     <string name="spacepro_remote_screen_key_down">↓</string>
     <string name="spacepro_remote_screen_key_right">→</string>
     <string name="spacepro_remote_screen_sessions">エージェント</string>
+
+    <string name="spacepro_usage_range_7d">7日間</string>
+    <string name="spacepro_usage_range_30d">30日間</string>
+    <string name="spacepro_usage_range_projects">プロジェクト</string>
+    <string name="spacepro_usage_empty">Persona サーバーにトークン使用量の記録はまだありません。</string>
+    <string name="spacepro_usage_projects_empty">プロジェクト別のトークン使用量はまだありません。</string>
+    <string name="spacepro_usage_kpi_today">今日</string>
+    <string name="spacepro_usage_kpi_7d">過去7日間</string>
+    <string name="spacepro_usage_kpi_30d">過去30日間</string>
+    <string name="spacepro_usage_requests_count">%1$d 件のリクエスト</string>
+    <string name="spacepro_usage_cache_hit">キャッシュ読取 %1$d%%</string>
+    <string name="spacepro_usage_daily_trend">日別の使用量</string>
+    <string name="spacepro_usage_peak_day">最大 %1$s</string>
+    <string name="spacepro_usage_token_breakdown">トークン内訳</string>
+    <string name="spacepro_usage_kind_input">入力 %1$s</string>
+    <string name="spacepro_usage_kind_cache_read">キャッシュ読取 %1$s</string>
+    <string name="spacepro_usage_kind_cache_write">キャッシュ書込 %1$s</string>
+    <string name="spacepro_usage_kind_output">出力 %1$s</string>
+    <string name="spacepro_usage_by_computer">コンピューター別</string>
+    <string name="spacepro_usage_by_agent">エージェント別</string>
+    <string name="spacepro_usage_by_project">プロジェクト別</string>
+
+    <string name="spacepro_extensions_filter_all">すべて</string>
+    <string name="spacepro_extensions_filter_active">稼働中</string>
+    <string name="spacepro_extensions_filter_inactive">停止中</string>
+    <string name="spacepro_extensions_empty">Persona サーバーに拡張機能はインストールされていません。</string>
+    <string name="spacepro_extensions_filter_empty">この条件に一致する拡張機能はありません。</string>
+    <string name="spacepro_extensions_summary_active">%2$d 件中 %1$d 件稼働中</string>
+    <string name="spacepro_extensions_subs_active">%1$d 件のサブスクリプションが有効</string>
+    <string name="spacepro_extensions_subs_failing">%1$d 件有効 · %2$d 件エラー</string>
+    <string name="spacepro_extensions_nodes_running">%1$d/%2$d 台のコンピューター</string>
+    <string name="spacepro_extensions_needs_setup_title">設定が必要</string>
+    <string name="spacepro_extensions_contributes">提供機能: %1$s</string>
+    <string name="spacepro_extensions_status_running">稼働中</string>
+    <string name="spacepro_extensions_status_starting">起動中</string>
+    <string name="spacepro_extensions_status_needs_setup">設定待ち</string>
+    <string name="spacepro_extensions_status_incompatible">非互換</string>
+    <string name="spacepro_extensions_status_error">エラー</string>
+    <string name="spacepro_extensions_status_stopped">停止</string>
+    <string name="spacepro_extensions_status_disabled">無効</string>
 </resources>

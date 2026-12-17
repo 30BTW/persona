@@ -14,7 +14,10 @@ import persona.core.contracts.api.ComputerOs
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.ItemsErrorKind
+import persona.core.contracts.api.SubscriptionSummaryLine
 import persona.core.contracts.api.UsageDay
+import persona.core.contracts.api.UsageHours
+import persona.core.contracts.api.UsageProjects
 import persona.core.contracts.parseTime
 import persona.spacepro.photo.PendingPhoto
 import persona.spacepro.photo.PhotoFailure
@@ -229,6 +232,8 @@ data class TokenUsageSummary(
     val todayRequests: Int = 0,
     val recentDays: List<UsageDay> = emptyList(),
     val activeWindowsCount: Int = 0,
+    val hourlyUsage: UsageHours? = null,
+    val projectUsage: UsageProjects? = null,
 )
 
 data class HubParitySnapshot(
@@ -237,6 +242,7 @@ data class HubParitySnapshot(
     val directions: List<DirectionSummary> = emptyList(),
     val tokenUsage: TokenUsageSummary = TokenUsageSummary(),
     val extensions: List<HubExtension> = emptyList(),
+    val subscriptions: List<SubscriptionSummaryLine> = emptyList(),
     val machineLoads: Map<String, MetricSample> = emptyMap(),
     val loading: Boolean = false,
 ) {

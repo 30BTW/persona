@@ -129,12 +129,27 @@ internal class SpatialParityCoordinator(
                             client = connection.http.client,
                             isCurrent = { isCurrentLiveConnection(hubGen, connection) },
                         )
-                        SpatialParityCodecs.summarizeTokenUsage(assistantMgmt.usageDays(30).days, 0)
+                        coroutineScope {
+                            val daysReq = async { runCatching { assistantMgmt.usageDays(30).days }.getOrNull() }
+                            val hoursReq = async { runCatching { assistantMgmt.usageHours(7) }.getOrNull() }
+                            val projectsReq = async { runCatching { assistantMgmt.usageProjects() }.getOrNull() }
+                            val days = daysReq.await() ?: return@coroutineScope null
+                            SpatialParityCodecs.summarizeTokenUsage(
+                                days = days,
+                                activeWindowsCount = 0,
+                                hourlyUsage = hoursReq.await(),
+                                projectUsage = projectsReq.await(),
+                            )
+                        }
                     }.getOrNull()
                 }
                 val extensionsDeferred = async {
                     if (extMgmt == null) null
                     else runCatching { extMgmt.listing().extensions }.getOrNull()
+                }
+                val subscriptionsDeferred = async {
+                    if (extMgmt == null) null
+                    else runCatching { extMgmt.subscriptionSummary() }.getOrNull()
                 }
                 val loadsDeferred = async {
                     if (token == null || baseUrl == null) null
@@ -152,6 +167,7 @@ internal class SpatialParityCoordinator(
                 val todos = todosDeferred.await()
                 val usage = usageDeferred.await()
                 val extensions = extensionsDeferred.await()
+                val subscriptions = subscriptionsDeferred.await()
                 val loads = loadsDeferred.await()
 
                 synchronized(hubStorageLock) {
@@ -165,6 +181,7 @@ internal class SpatialParityCoordinator(
                                 directions = prev.directions,
                                 tokenUsage = usage ?: prev.tokenUsage,
                                 extensions = extensions ?: prev.extensions,
+                                subscriptions = subscriptions ?: prev.subscriptions,
                                 machineLoads = loads ?: prev.machineLoads,
                                 loading = false,
                             ),

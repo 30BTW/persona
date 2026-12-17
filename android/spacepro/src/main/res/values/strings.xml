@@ -422,4 +422,44 @@
     <string name="spacepro_remote_screen_key_down">↓</string>
     <string name="spacepro_remote_screen_key_right">→</string>
     <string name="spacepro_remote_screen_sessions">Agents</string>
+
+    <string name="spacepro_usage_range_7d">7 days</string>
+    <string name="spacepro_usage_range_30d">30 days</string>
+    <string name="spacepro_usage_range_projects">Projects</string>
+    <string name="spacepro_usage_empty">No token usage recorded on your Persona server yet.</string>
+    <string name="spacepro_usage_projects_empty">No per-project token usage recorded yet.</string>
+    <string name="spacepro_usage_kpi_today">Today</string>
+    <string name="spacepro_usage_kpi_7d">Last 7 days</string>
+    <string name="spacepro_usage_kpi_30d">Last 30 days</string>
+    <string name="spacepro_usage_requests_count">%1$d requests</string>
+    <string name="spacepro_usage_cache_hit">%1$d%% cache read</string>
+    <string name="spacepro_usage_daily_trend">Daily usage</string>
+    <string name="spacepro_usage_peak_day">Peak %1$s</string>
+    <string name="spacepro_usage_token_breakdown">Token mix</string>
+    <string name="spacepro_usage_kind_input">Input %1$s</string>
+    <string name="spacepro_usage_kind_cache_read">Cache read %1$s</string>
+    <string name="spacepro_usage_kind_cache_write">Cache write %1$s</string>
+    <string name="spacepro_usage_kind_output">Output %1$s</string>
+    <string name="spacepro_usage_by_computer">By computer</string>
+    <string name="spacepro_usage_by_agent">By agent</string>
+    <string name="spacepro_usage_by_project">By project</string>
+
+    <string name="spacepro_extensions_filter_all">All</string>
+    <string name="spacepro_extensions_filter_active">Active</string>
+    <string name="spacepro_extensions_filter_inactive">Inactive</string>
+    <string name="spacepro_extensions_empty">No extensions installed on your Persona server.</string>
+    <string name="spacepro_extensions_filter_empty">No extensions match this filter.</string>
+    <string name="spacepro_extensions_summary_active">%1$d of %2$d active</string>
+    <string name="spacepro_extensions_subs_active">%1$d subscriptions active</string>
+    <string name="spacepro_extensions_subs_failing">%1$d active · %2$d failing</string>
+    <string name="spacepro_extensions_nodes_running">%1$d/%2$d computers</string>
+    <string name="spacepro_extensions_needs_setup_title">Setup required</string>
+    <string name="spacepro_extensions_contributes">Provides: %1$s</string>
+    <string name="spacepro_extensions_status_running">Running</string>
+    <string name="spacepro_extensions_status_starting">Starting</string>
+    <string name="spacepro_extensions_status_needs_setup">Needs setup</string>
+    <string name="spacepro_extensions_status_incompatible">Incompatible</string>
+    <string name="spacepro_extensions_status_error">Error</string>
+    <string name="spacepro_extensions_status_stopped">Stopped</string>
+    <string name="spacepro_extensions_status_disabled">Disabled</string>
 </resources>

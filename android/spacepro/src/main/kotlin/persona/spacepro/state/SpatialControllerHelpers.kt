@@ -287,7 +287,12 @@ internal object SpatialParityCodecs {
         }
     }
 
-    fun summarizeTokenUsage(days: List<UsageDay>, activeWindowsCount: Int = 0): TokenUsageSummary {
+    fun summarizeTokenUsage(
+        days: List<UsageDay>,
+        activeWindowsCount: Int = 0,
+        hourlyUsage: persona.core.contracts.api.UsageHours? = null,
+        projectUsage: persona.core.contracts.api.UsageProjects? = null,
+    ): TokenUsageSummary {
         val today = days.lastOrNull()
         val last7 = days.takeLast(7)
         val last30 = days.takeLast(30)
@@ -298,8 +303,194 @@ internal object SpatialParityCodecs {
             todayRequests = today?.requests ?: 0,
             recentDays = last30,
             activeWindowsCount = activeWindowsCount,
+            hourlyUsage = hourlyUsage,
+            projectUsage = projectUsage,
         )
     }
+
+    /** Representative Demo-mode Token Usage fixture matching Persona's usage contract. */
+    fun demoTokenUsage(today: java.time.LocalDate): TokenUsageSummary {
+        val days = (13 downTo 0).map { offset ->
+            val d = today.minusDays(offset.toLong())
+            val wave = ((14 - offset) * 37_500L) + if (offset % 3 == 0) 95_000L else 0L
+            val input = 82_000L + wave
+            val cacheRead = input * 2L
+            val cacheWrite = input / 4L
+            val output = 28_000L + (14 - offset) * 9_000L
+            UsageDay(
+                date = d.toString(),
+                input = input,
+                cacheWrite = cacheWrite,
+                cacheRead = cacheRead,
+                output = output,
+                requests = 18 + (14 - offset) * 3,
+            )
+        }
+        val last7 = days.takeLast(7)
+        val total7 = persona.core.contracts.api.UsageTokens(
+            input = last7.sumOf { it.input },
+            cacheWrite = last7.sumOf { it.cacheWrite },
+            cacheRead = last7.sumOf { it.cacheRead },
+            output = last7.sumOf { it.output },
+            requests = last7.sumOf { it.requests },
+        )
+        val hourly = persona.core.contracts.api.UsageHours(
+            zone = "UTC",
+            machines = listOf(
+                persona.core.contracts.api.UsageMachineShare(
+                    id = "studio-1",
+                    name = "Mac Studio",
+                    input = (total7.input * 68L) / 100L,
+                    cacheWrite = (total7.cacheWrite * 68L) / 100L,
+                    cacheRead = (total7.cacheRead * 68L) / 100L,
+                    output = (total7.output * 68L) / 100L,
+                    requests = (total7.requests * 68) / 100,
+                ),
+                persona.core.contracts.api.UsageMachineShare(
+                    id = "laptop-1",
+                    name = "MacBook Pro",
+                    input = (total7.input * 32L) / 100L,
+                    cacheWrite = (total7.cacheWrite * 32L) / 100L,
+                    cacheRead = (total7.cacheRead * 32L) / 100L,
+                    output = (total7.output * 32L) / 100L,
+                    requests = (total7.requests * 32) / 100,
+                ),
+            ),
+            agents = listOf(
+                persona.core.contracts.api.UsageAgentShare(
+                    agent = "codex",
+                    input = (total7.input * 58L) / 100L,
+                    cacheWrite = (total7.cacheWrite * 58L) / 100L,
+                    cacheRead = (total7.cacheRead * 58L) / 100L,
+                    output = (total7.output * 58L) / 100L,
+                    requests = (total7.requests * 58) / 100,
+                ),
+                persona.core.contracts.api.UsageAgentShare(
+                    agent = "claude",
+                    input = (total7.input * 42L) / 100L,
+                    cacheWrite = (total7.cacheWrite * 42L) / 100L,
+                    cacheRead = (total7.cacheRead * 42L) / 100L,
+                    output = (total7.output * 42L) / 100L,
+                    requests = (total7.requests * 42) / 100,
+                ),
+            ),
+            total = total7,
+            stored = true,
+        )
+        val projects = persona.core.contracts.api.UsageProjects(
+            zone = "UTC",
+            ranges = listOf(
+                persona.core.contracts.api.UsageProjectRange(
+                    days = 7,
+                    total = total7,
+                    projects = listOf(
+                        persona.core.contracts.api.UsageProject(
+                            key = "persona-spacepro",
+                            kind = "repo",
+                            group = "nwverse",
+                            name = "nwverse/persona",
+                            machines = 2,
+                            share = 0.64,
+                            tokens = persona.core.contracts.api.UsageTokens(
+                                input = (total7.input * 64L) / 100L,
+                                cacheWrite = (total7.cacheWrite * 64L) / 100L,
+                                cacheRead = (total7.cacheRead * 64L) / 100L,
+                                output = (total7.output * 64L) / 100L,
+                                requests = (total7.requests * 64) / 100,
+                            ),
+                        ),
+                        persona.core.contracts.api.UsageProject(
+                            key = "spatial-design",
+                            kind = "repo",
+                            group = "nwverse",
+                            name = "spatial-design-kit",
+                            machines = 1,
+                            share = 0.36,
+                            tokens = persona.core.contracts.api.UsageTokens(
+                                input = (total7.input * 36L) / 100L,
+                                cacheWrite = (total7.cacheWrite * 36L) / 100L,
+                                cacheRead = (total7.cacheRead * 36L) / 100L,
+                                output = (total7.output * 36L) / 100L,
+                                requests = (total7.requests * 36) / 100,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            stored = true,
+        )
+        return summarizeTokenUsage(
+            days = days,
+            activeWindowsCount = 2,
+            hourlyUsage = hourly,
+            projectUsage = projects,
+        )
+    }
+
+    /** Representative Demo-mode Extensions fixture covering running, setup-needed, and disabled states. */
+    fun demoExtensions(): List<persona.core.contracts.api.HubExtension> = listOf(
+        persona.core.contracts.api.HubExtension(
+            id = "voice-realtime",
+            name = "Voice Transcription",
+            kind = "voice",
+            status = "running",
+            version = "1.4.2",
+            source = "builtin",
+            enabled = true,
+            description = "Streams headset microphone audio to the Persona server for low-latency dictation.",
+            contributes = mapOf("voice" to listOf("stt", "dictation")),
+            nodeStatus = persona.core.contracts.api.NodeStatusSummary(total = 2, running = 2),
+        ),
+        persona.core.contracts.api.HubExtension(
+            id = "feishu-connector",
+            name = "Feishu Connector",
+            kind = "connectors",
+            status = "running",
+            version = "2.1.0",
+            source = "installed",
+            enabled = true,
+            description = "Bridges team inbox messages, calendar summaries, and review threads.",
+            contributes = mapOf("connectors" to listOf("inbox", "calendar")),
+        ),
+        persona.core.contracts.api.HubExtension(
+            id = "github-connector",
+            name = "GitHub Review Sync",
+            kind = "connectors",
+            status = "needs_setup",
+            version = "1.2.0",
+            source = "installed",
+            enabled = null,
+            description = "Monitors pull requests, CI checks, and review threads across your repositories.",
+            needsSetup = listOf("Sign in with GitHub account in web settings"),
+        ),
+        persona.core.contracts.api.HubExtension(
+            id = "local-notes",
+            name = "Markdown Notes Bridge",
+            kind = "knowledge",
+            status = "disabled",
+            version = "0.9.4",
+            source = "installed",
+            enabled = false,
+            description = "Indexes local markdown vaults into the Persona knowledge base.",
+        ),
+    )
+
+    fun demoSubscriptions(): List<persona.core.contracts.api.SubscriptionSummaryLine> = listOf(
+        persona.core.contracts.api.SubscriptionSummaryLine(
+            connector = "feishu-inbox",
+            extension = "feishu-connector",
+            subscribable = true,
+            on = 3,
+            failing = 0,
+        ),
+        persona.core.contracts.api.SubscriptionSummaryLine(
+            connector = "github-pr",
+            extension = "github-connector",
+            subscribable = true,
+            on = 1,
+            failing = 0,
+        ),
+    )
 
     fun normalizeQuickAgentId(rawAgent: String): String = when (rawAgent.trim().lowercase()) {
         "antigravity", "agy", "antigravity-cli" -> "agy"

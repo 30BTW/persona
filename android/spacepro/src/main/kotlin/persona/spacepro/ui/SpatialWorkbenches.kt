@@ -78,6 +78,8 @@ val NativeSpatialWorkbenchDestinations: Set<HubWebDestination> = setOf(
     HubWebDestination.Inbox,
     HubWebDestination.Todos,
     HubWebDestination.Machines,
+    HubWebDestination.TokenUsage,
+    HubWebDestination.Extensions,
 )
 
 enum class InboxWorkbenchFilter { Open, Done, All }
@@ -271,13 +273,32 @@ fun SpatialWorkbenchPane(
                 onStartQuickAgentOnMachine = onStartQuickAgentOnMachine,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
+            HubWebDestination.TokenUsage -> SpatialTokenUsageWorkbench(
+                usage = state.hubParity.tokenUsage,
+                badge = badge,
+                loading = state.hubParity.loading,
+                canOpenWeb = canOpenWeb,
+                onRefresh = onRefresh,
+                onOpenWebView = onOpenWebView,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            HubWebDestination.Extensions -> SpatialExtensionsWorkbench(
+                extensions = state.hubParity.extensions,
+                subscriptions = state.hubParity.subscriptions,
+                badge = badge,
+                loading = state.hubParity.loading,
+                canOpenWeb = canOpenWeb,
+                onRefresh = onRefresh,
+                onOpenWebView = onOpenWebView,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
             else -> Unit
         }
     }
 }
 
 @Composable
-private fun WorkbenchActionToolbar(
+internal fun WorkbenchActionToolbar(
     badge: String?,
     loading: Boolean,
     canOpenWeb: Boolean,
@@ -337,7 +358,7 @@ private fun WorkbenchActionToolbar(
 }
 
 @Composable
-private fun WorkbenchFilterRow(
+internal fun WorkbenchFilterRow(
     labels: List<Pair<String, Boolean>>,
     onSelectIndex: (Int) -> Unit,
 ) {
@@ -1015,7 +1036,7 @@ private fun MachineMetricGauge(
 }
 
 @Composable
-private fun WorkbenchTag(
+internal fun WorkbenchTag(
     label: String,
     accent: Color,
 ) {
@@ -1033,7 +1054,7 @@ private fun WorkbenchTag(
 }
 
 @Composable
-private fun WorkbenchEmptyCard(
+internal fun WorkbenchEmptyCard(
     message: String,
 ) {
     val palette = LocalSpatialPalette.current

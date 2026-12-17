@@ -404,4 +404,44 @@
     <string name="spacepro_remote_screen_key_down">↓</string>
     <string name="spacepro_remote_screen_key_right">→</string>
     <string name="spacepro_remote_screen_sessions">会话</string>
+
+    <string name="spacepro_usage_range_7d">近 7 天</string>
+    <string name="spacepro_usage_range_30d">近 30 天</string>
+    <string name="spacepro_usage_range_projects">按项目</string>
+    <string name="spacepro_usage_empty">Persona 服务器上暂无 Token 用量记录。</string>
+    <string name="spacepro_usage_projects_empty">暂无按项目统计的 Token 用量记录。</string>
+    <string name="spacepro_usage_kpi_today">今日</string>
+    <string name="spacepro_usage_kpi_7d">近 7 天</string>
+    <string name="spacepro_usage_kpi_30d">近 30 天</string>
+    <string name="spacepro_usage_requests_count">%1$d 次请求</string>
+    <string name="spacepro_usage_cache_hit">缓存命中 %1$d%%</string>
+    <string name="spacepro_usage_daily_trend">每日用量</string>
+    <string name="spacepro_usage_peak_day">峰值 %1$s</string>
+    <string name="spacepro_usage_token_breakdown">Token 构成</string>
+    <string name="spacepro_usage_kind_input">输入 %1$s</string>
+    <string name="spacepro_usage_kind_cache_read">缓存读取 %1$s</string>
+    <string name="spacepro_usage_kind_cache_write">缓存写入 %1$s</string>
+    <string name="spacepro_usage_kind_output">输出 %1$s</string>
+    <string name="spacepro_usage_by_computer">按电脑</string>
+    <string name="spacepro_usage_by_agent">按 Agent</string>
+    <string name="spacepro_usage_by_project">按项目</string>
+
+    <string name="spacepro_extensions_filter_all">全部</string>
+    <string name="spacepro_extensions_filter_active">运行中</string>
+    <string name="spacepro_extensions_filter_inactive">未启用</string>
+    <string name="spacepro_extensions_empty">Persona 服务器上暂未安装扩展。</string>
+    <string name="spacepro_extensions_filter_empty">当前筛选下没有匹配的扩展。</string>
+    <string name="spacepro_extensions_summary_active">%1$d / %2$d 运行中</string>
+    <string name="spacepro_extensions_subs_active">%1$d 个订阅生效</string>
+    <string name="spacepro_extensions_subs_failing">%1$d 个生效 · %2$d 个异常</string>
+    <string name="spacepro_extensions_nodes_running">%1$d/%2$d 台电脑</string>
+    <string name="spacepro_extensions_needs_setup_title">需要配置</string>
+    <string name="spacepro_extensions_contributes">提供能力：%1$s</string>
+    <string name="spacepro_extensions_status_running">运行中</string>
+    <string name="spacepro_extensions_status_starting">启动中</string>
+    <string name="spacepro_extensions_status_needs_setup">待配置</string>
+    <string name="spacepro_extensions_status_incompatible">不兼容</string>
+    <string name="spacepro_extensions_status_error">异常</string>
+    <string name="spacepro_extensions_status_stopped">已停止</string>
+    <string name="spacepro_extensions_status_disabled">已停用</string>
 </resources>
