@@ -476,6 +476,7 @@ go server/internal/assistant/saved core
 go server/internal/assistant/savedplaces core
 go server/internal/assistant/sceneuse core
 go server/internal/assistant/schedule core
+go server/internal/assistant/schedule/scheduletest core
 go server/internal/assistant/schedulebackoff core
 go server/internal/assistant/scheduledrun core
 go server/internal/assistant/schedulewatch core

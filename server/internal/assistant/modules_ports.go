@@ -767,7 +767,7 @@ func (h webPublishHost) RoutineConversation(ctx context.Context, machine, sessio
 			return true, nil
 		}
 	}
-	_, isTask := h.s.originTaskRef(ctx, "", session)
+	_, isTask, _ := h.s.originTaskRefChecked(ctx, "", session)
 	return isTask, nil
 }
 

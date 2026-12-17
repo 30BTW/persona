@@ -157,6 +157,17 @@ func (h scheduleHost) LastTurnItems(ctx context.Context, machine string, sid str
 	return h.s.lastTurnItems(ctx, machine, sid)
 }
 
+func (h scheduleHost) PageRoutineRunEvidence(ctx context.Context, task schedule.Task, run schedule.ScheduleRun) (string, db.AssistantPageWriter, time.Time, int64) {
+	run.MachineID = h.s.canonical(run.MachineID)
+	task.RunMachineID = h.s.canonical(task.RunMachineID)
+	return h.s.schedule().PageRoutineRunEvidence(ctx, task, run)
+}
+
+func (h scheduleHost) PageRoutineRunStore() schedule.PageRoutineRunStore {
+	store, _ := h.s.viewsComp().PageStore()
+	return store
+}
+
 func (h scheduleHost) LoadWork(ctx context.Context) bool { return h.s.loadWork(ctx) }
 
 func (h scheduleHost) MachineFallbackScheduleMachine(ctx context.Context, defMachine string, now time.Time) string {
@@ -306,6 +317,11 @@ func (h scheduleHost) CheckSpaceTaskCwd(ctx context.Context, machine, space, cwd
 
 func (h scheduleHost) StartTaskConversation(ctx context.Context, t schedule.Task, text string, ex schedule.TaskExecution, newSessionID string) (proto.Session, error) {
 	return h.s.startTaskConversation(ctx, t, text, ex, newSessionID)
+}
+
+// PageRoutineRunRecorded finalizes a pending startup grant after the initial durable run record exists.
+func (h scheduleHost) PageRoutineRunRecorded(ctx context.Context, routine, runID, machine, session string) {
+	h.s.pageRoutineRunRecorded(ctx, routine, runID, machine, session)
 }
 
 func (h scheduleHost) StoreInstalled() bool { return h.s.storeInstalled() }

@@ -140,6 +140,10 @@ type MCPToolsQuery struct {
 	SOTAClient           *SOTAClientBudget `json:"sota_client,omitempty"`
 	WithVisibility       bool              `json:"with_visibility,omitempty"`
 	VisibilityOnly       bool              `json:"visibility_only,omitempty"`
+	// ModelSourceKnown and ModelSourceRoutine are the node's attestation of its own start/session metadata.
+	// New nodes overwrite both from local state before sending; neither a runtime nor a model tool argument supplies them.
+	ModelSourceKnown   bool   `json:"model_source_known,omitempty"`
+	ModelSourceRoutine string `json:"model_source_routine,omitempty"`
 }
 
 type MCPToolsReply struct {

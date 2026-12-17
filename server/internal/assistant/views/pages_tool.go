@@ -110,8 +110,17 @@ func (s *Component) PageCallerOf(ctx context.Context, machine, session string, l
 //   - any other conversation gets page only if it may write dashboards, and web_publish only if it is not an excluded conversation
 //     (meeting/group guest, outward reader such as Inbox AI twin / Lark /agent / extension, or non-built-in manager).
 func (c *Component) PageToolListed(ctx context.Context, machine, session string, tools []proto.Tool) []proto.Tool {
-	if routine, routinePage, ok, err := c.host.PageRoutineOf(ctx, machine, session); err == nil && ok {
-		_, _, _, allowedErr := c.host.PageRoutineGrant(ctx, machine, session, routine, routinePage, "", "", true)
+	out, _ := c.PageToolListedChecked(ctx, machine, session, tools)
+	return out
+}
+
+// PageToolListedChecked also returns identity-read failures. Discovery must not turn those into a cacheable ordinary
+// assistant list; ToolsFor's legacy no-error wrapper fails closed instead.
+func (c *Component) PageToolListedChecked(ctx context.Context, machine, session string, tools []proto.Tool) ([]proto.Tool, error) {
+	if routine, routinePage, ok, err := c.host.PageRoutineOf(ctx, machine, session); err != nil {
+		return nil, err
+	} else if ok {
+		_, _, _, _, allowedErr := c.host.PageRoutineGrant(ctx, machine, session, routine, routinePage, "", "", true)
 		out := make([]proto.Tool, 0, len(tools))
 		for _, t := range tools {
 			switch t.Name {
@@ -125,7 +134,7 @@ func (c *Component) PageToolListed(ctx context.Context, machine, session string,
 				out = append(out, t)
 			}
 		}
-		return out
+		return out, nil
 	}
 	dropPage := slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == PageToolName })
 	if dropPage {
@@ -135,11 +144,11 @@ func (c *Component) PageToolListed(ctx context.Context, machine, session string,
 	dropPublish := slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == assistantwire.ArtifactToolName }) &&
 		!c.WebPublishListed(ctx, machine, session)
 	if !dropPage && !dropPublish {
-		return tools
+		return tools, nil
 	}
 	return slices.DeleteFunc(slices.Clone(tools), func(t proto.Tool) bool {
 		return (dropPage && t.Name == PageToolName) || (dropPublish && t.Name == assistantwire.ArtifactToolName)
-	})
+	}), nil
 }
 
 // WebPublishListed reports whether conversation session on machine may see the web_publish drafting tool.
@@ -252,11 +261,11 @@ func (s *Component) ToolPage(ctx context.Context, machine, self string, args jso
 	if routine, routinePage, ok, err := s.host.PageRoutineOf(ctx, machine, self); err != nil {
 		return "", err
 	} else if ok {
-		_, runMachine, runSession, err := s.host.PageRoutineGrant(ctx, machine, self, routine, routinePage, in.Action, in.ID, false)
+		_, runMachine, runSession, runID, err := s.host.PageRoutineGrant(ctx, machine, self, routine, routinePage, in.Action, in.ID, false)
 		if err != nil {
 			return "", err
 		}
-		writer := db.AssistantPageWriter{Kind: db.AssistantPageByRoutine, Machine: runMachine, Session: runSession}
+		writer := db.AssistantPageWriter{Kind: db.AssistantPageByRoutine, Machine: runMachine, Session: runSession, RunID: runID}
 		return s.usePageSlots(ctx, routine, writer, in, args)
 	}
 	c, err := s.PageCallerOf(ctx, machine, self, false)
