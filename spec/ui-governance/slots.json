@@ -1190,6 +1190,18 @@
         "browser-extension/lib/hotkeys.js": {"bindings": ["resolveHotkeyAction"]},
         "browser-extension/lib/storage.js": {"bindings": ["readState"]}
       }
+    },
+    {
+      "client": "persona-link",
+      "surface": "windows-tray-menu",
+      "adapter": "go",
+      "binding": {
+        "server/internal/linktray/action_catalog.go": {"builders": ["catalogActions", "menuModel", "menuConsistencyProblems"]},
+        "server/internal/linktray/model.go": {"builders": ["Build"]},
+        "server/internal/linktray/tray_panel_windows.go": {"builders": ["openPanel", "showMenu", "action"]},
+        "server/internal/linktray/tray_pair_windows.go": {"builders": ["openPair", "pairMessage"]},
+        "server/internal/linktray/web/panel.js": {"bindings": ["render", "run"]}
+      }
     }
   ]
 }

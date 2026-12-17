@@ -44,9 +44,25 @@ def system_manifest(path):
 
 
 def production(path):
+    if go_ui_host(path):
+        return True
     return (path.startswith(ROOTS) and not TEST.search(path) and
             (path.endswith(SCRIPTS + (".swift", ".kt", ".ets", ".html", ".xml")) or
              loom_screen(path) or path == "browser-extension/manifest.json" or system_manifest(path)))
+
+
+# Go-hosted companion UI surfaces do not live under a client root, but they are still managed UI hosts. The Windows
+# Link tray (server/internal/linktray) projects one Go action catalog into both its native Win32 menu and its embedded
+# WebView2 panel. Recognition stays narrow to that package's production UI sources so ordinary server Go stays out of
+# the client guards.
+GO_UI_HOST_PREFIX = "server/internal/linktray/"
+GO_UI_SUFFIXES = (".go", ".js", ".html", ".css")
+
+
+def go_ui_host(path):
+    """A production source of the Go-hosted Windows Link UI surface."""
+    return (path.startswith(GO_UI_HOST_PREFIX) and path.endswith(GO_UI_SUFFIXES)
+            and not TEST.search(path))
 
 
 class Ownership:

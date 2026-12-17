@@ -25,9 +25,7 @@ func (a *app) togglePanel() {
 
 func (a *app) openPanel() {
 	if !webViewInstalled() {
-		showMessage(a.hwnd, "Persona Link", i18n.T(a.lang, "link-tray.no_webview"))
-		r, _ := a.icon.rect()
-		a.showMenu(r.Left, r.Top)
+		a.panelWithoutWebView()
 		return
 	}
 	a.refresh(true)
@@ -35,12 +33,14 @@ func (a *app) openPanel() {
 		html, err := Page("panel", a.lang, Boot{Theme: themeFor(systemDark(), backdropAvailable()), Version: a.host.Version(), View: &a.view})
 		if err != nil {
 			log.Printf("tray: panel: %v", err)
+			a.panelWithoutWebView()
 			return
 		}
 		a.panel, err = newWebWindow(a.class, a.hwnd, true, "Persona Link", panelWidth, panelGuess, html, a.fromPage(a.panelMessage))
 		if err != nil {
 			log.Printf("tray: panel: %v", err)
 			a.panel = nil
+			a.panelWithoutWebView()
 			return
 		}
 		a.panelPending = true
@@ -50,6 +50,14 @@ func (a *app) openPanel() {
 	}
 	a.pushView()
 	a.showPanelNow()
+}
+
+// panelWithoutWebView is the embedded-browser-free path: say so in a message box (never a silent log-and-return) and
+// open the native menu, whose catalog projection keeps reconnect, pairing entry, recovery and quit reachable.
+func (a *app) panelWithoutWebView() {
+	showMessage(a.hwnd, "Persona Link", webViewFallbackText(a.lang))
+	r, _ := a.icon.rect()
+	a.showMenu(r.Left, r.Top)
 }
 
 func (a *app) showPanelNow() {
@@ -192,44 +200,39 @@ func (a *app) action(id string, on bool, done func(error)) {
 	}
 }
 
-// showMenu is the icon's context menu at (x, y): the native menu works without WebView2.
+// showMenu is the icon's context menu at (x, y): the native menu works without WebView2. Its rows are projected from
+// the single Go action catalog (menuModel), the same records the embedded panel draws, so the menu never drifts.
 func (a *app) showMenu(x, y int32) {
 	menu, _, _ := procCreatePopupMenu.Call()
 	if menu == 0 {
 		return
 	}
 	defer procDestroyMenu.Call(menu)
-	labels := MenuLabels(a.lang)
+	rows := menuModel(a.lang, a.snap)
+	// ids maps a click's Win32 item id (the 1-based position among add()ed rows) back to its action id. Separators
+	// have Win32 id 0 and are not in ids.
 	ids := []string{}
 	add := func(flags uint32, text string, id string) {
 		ids = append(ids, id)
 		procAppendMenuW.Call(menu, uintptr(flags), uintptr(len(ids)), uintptr(unsafe.Pointer(utf16Ptr(text))))
 	}
-	add(mfString|mfGrayed, "Persona Link · "+a.view.Pill, "")
-	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
-	add(mfString, labels[ActPanel], ActPanel)
-	for _, act := range a.view.Actions {
-		if act.ID == ActReconnect {
+	for _, row := range rows {
+		switch row.Kind {
+		case menuSeparator:
+			procAppendMenuW.Call(menu, mfSeparator, 0, 0)
+		case menuHeader:
+			add(mfString|mfGrayed, row.Label, "")
+		case menuAction:
 			flags := uint32(mfString)
-			if act.Disabled {
+			if row.Disabled {
 				flags |= mfGrayed
 			}
-			add(flags, labels[ActReconnect], ActReconnect)
+			if row.Checked {
+				flags |= mfChecked
+			}
+			add(flags, row.Label, row.ID)
 		}
 	}
-	add(mfString, labels[ActPair], ActPair)
-	for _, act := range a.view.Actions {
-		if act.ID == ActRename {
-			add(mfString, labels[ActRename], ActRename)
-		}
-	}
-	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
-	auto := uint32(mfString)
-	if a.snap.Autostart {
-		auto |= mfChecked
-	}
-	add(auto, labels[ActAutostart], ActAutostart)
-	add(mfString, labels[ActQuit], ActQuit)
 
 	procSetForegroundWindow.Call(a.hwnd) // or the menu does not close when the user clicks elsewhere
 	chosen, _, _ := procTrackPopupMenuEx.Call(menu, tpmReturn|tpmRightBtn, uintptr(x), uintptr(y), a.hwnd, 0)
