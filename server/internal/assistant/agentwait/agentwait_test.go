@@ -305,3 +305,82 @@ func TestObserveRuntimeTurnEnds(t *testing.T) {
 		}
 	}
 }
+
+func TestObserveRejectsErrorCutoffRefusalPlaceholderAndErrorNotices(t *testing.T) {
+	t0 := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
+	ask := proto.Item{ID: "in", Role: "user", Kind: proto.KindText, ClientMsgID: "m1", TS: t0}
+	partial := proto.Item{ID: "r1", Role: "assistant", Kind: proto.KindText, Text: "Working on it", TS: t0.Add(time.Second)}
+	done := proto.Session{Status: proto.StatusDone, UpdatedAt: t0.Add(3 * time.Second)}
+
+	for _, tc := range []struct {
+		name  string
+		items []proto.Item
+	}{
+		{
+			name:  "assistant IsError",
+			items: []proto.Item{ask, {ID: "e1", Role: "assistant", Kind: proto.KindText, IsError: true, Text: "Connection reset", TS: t0.Add(time.Second)}},
+		},
+		{
+			name:  "clipped assistant IsError",
+			items: []proto.Item{ask, {ID: "e1", Role: "assistant", Kind: proto.KindText, IsError: true, Text: "Long error...", FullSize: 50000, TS: t0.Add(time.Second)}},
+		},
+		{
+			name:  "API error cutoff text",
+			items: []proto.Item{ask, {ID: "e1", Role: "assistant", Kind: proto.KindText, Text: "API Error: 529 overloaded", TS: t0.Add(time.Second)}},
+		},
+		{
+			name:  "login refusal cutoff text",
+			items: []proto.Item{ask, {ID: "e1", Role: "assistant", Kind: proto.KindText, Text: "Please run /login · API Error: 403", TS: t0.Add(time.Second)}},
+		},
+		{
+			name:  "model refusal assistant text",
+			items: []proto.Item{ask, {ID: "e1", Role: "assistant", Kind: proto.KindText, Text: "Refused", ModelRefusal: &proto.ModelRefusal{Subtype: "model_refusal_fallback"}, TS: t0.Add(time.Second)}},
+		},
+		{
+			name:  "codex quiet heartbeat",
+			items: []proto.Item{ask, {ID: "e1", Role: "assistant", Kind: proto.KindText, Text: "No alert to report.", CodexHeartbeatQuiet: true, TS: t0.Add(time.Second)}},
+		},
+		{
+			name:  "unclipped placeholder reply",
+			items: []proto.Item{ask, {ID: "e1", Role: "assistant", Kind: proto.KindText, Text: "No response requested.", TS: t0.Add(time.Second)}},
+		},
+		{
+			name:  "partial reply followed by API Error assistant text",
+			items: []proto.Item{ask, partial, {ID: "e1", Role: "assistant", Kind: proto.KindText, Text: "API Error: 529 overloaded", TS: t0.Add(2 * time.Second)}},
+		},
+		{
+			name:  "partial reply followed by IsError notice",
+			items: []proto.Item{ask, partial, {ID: "n1", Role: "system", Kind: proto.KindNotice, IsError: true, Text: "Request failed", TS: t0.Add(2 * time.Second)}},
+		},
+		{
+			name:  "partial reply followed by API Error notice",
+			items: []proto.Item{ask, partial, {ID: "n1", Role: "system", Kind: proto.KindNotice, Text: "API Error: 503 Service Unavailable", TS: t0.Add(2 * time.Second)}},
+		},
+		{
+			name:  "partial reply followed by APIErrorPrefix notice",
+			items: []proto.Item{ask, partial, {ID: "n1", Role: "system", Kind: proto.KindNotice, Text: transcript.APIErrorPrefix + "503", TS: t0.Add(2 * time.Second)}},
+		},
+		{
+			name:  "partial reply followed by ModelRefusal notice",
+			items: []proto.Item{ask, partial, {ID: "n1", Role: "system", Kind: proto.KindNotice, Text: "Upstream refused", ModelRefusal: &proto.ModelRefusal{Subtype: "model_refusal_fallback"}, TS: t0.Add(2 * time.Second)}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if state, reply, _, ok := Observe(tc.items, "m1", done); ok {
+				t.Fatalf("%s: unexpectedly confirmed state=%q reply=%q", tc.name, state, reply)
+			}
+		})
+	}
+
+	t.Run("later genuine answer after error notice confirms recovery reply", func(t *testing.T) {
+		items := []proto.Item{
+			ask,
+			{ID: "n1", Role: "system", Kind: proto.KindNotice, IsError: true, Text: "API Error: 503 retrying", TS: t0.Add(time.Second)},
+			{ID: "r2", Role: "assistant", Kind: proto.KindText, Text: "Recovered after API Error: 503.", TS: t0.Add(2 * time.Second)},
+		}
+		state, reply, _, ok := Observe(items, "m1", done)
+		if !ok || state != "completed" || reply != "Recovered after API Error: 503." {
+			t.Fatalf("recovery reply: ok=%v state=%q reply=%q", ok, state, reply)
+		}
+	})
+}

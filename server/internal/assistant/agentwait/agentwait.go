@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -214,13 +215,18 @@ func Observe(items []proto.Item, inputID string, c proto.Session) (state, reply,
 			continue
 		case it.Role == "user" && it.Kind == proto.KindText:
 			return "", "", "", false
-		case it.Role == "assistant" && it.Kind == proto.KindText && !it.Narration && strings.TrimSpace(it.Text) != "":
+		case it.Role == "assistant" && it.Kind == proto.KindText && !it.Narration &&
+			!it.IsError && it.ModelRefusal == nil && !it.CodexHeartbeatQuiet &&
+			strings.TrimSpace(it.Text) != "" && !assistantwire.CutOff(it.Text) &&
+			(it.FullSize > 0 || !transcript.ReplyPlaceholder(it.Text)):
 			replyItem, active, ended = it, false, false
 		case it.Kind == proto.KindVisualization, it.Kind == proto.KindRecap, it.Role == "system" && it.Kind == "model_change":
 			continue
 		case it.Kind == "turn_duration":
 			ended = true
-		case it.Kind == proto.KindNotice && it.Text != transcript.InterruptedNotice && !it.Wake && it.Task == nil && it.Injected == nil:
+		case it.Kind == proto.KindNotice && !it.IsError && it.ModelRefusal == nil &&
+			it.Text != transcript.InterruptedNotice && !strings.HasPrefix(it.Text, transcript.APIErrorPrefix) && !assistantwire.CutOff(it.Text) &&
+			!it.Wake && it.Task == nil && it.Injected == nil:
 			continue
 		default:
 			active = true
