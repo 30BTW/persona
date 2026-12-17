@@ -780,13 +780,18 @@ def internal_temp_size_counts(text):
     checked by the Go guard against internal_temp.txt; the merge check compares only the two numeric caps, which may
     only fall, so a module that shrinks merges while a raised cap or a newly added module row is refused."""
     counts = {}
-    for line in text.splitlines():
+    for raw_line in text.splitlines():
+        # Match archguard's listLine: everything from the first '#' on is a comment, inline included.
+        line = raw_line
+        hash_at = line.find("#")
+        if hash_at >= 0:
+            line = line[:hash_at]
         fields = line.split()
-        if not fields or fields[0].startswith("#"):
+        if not fields:
             continue
         if len(fields) != 4:
             raise ValueError(
-                'internal_temp_size row must be "<id> <dir> <files> <lines>": ' + line)
+                'internal_temp_size row must be "<id> <dir> <files> <lines>": ' + raw_line)
         try:
             files, lines = int(fields[2]), int(fields[3])
         except ValueError as error:
