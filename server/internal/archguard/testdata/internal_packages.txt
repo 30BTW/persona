@@ -546,6 +546,7 @@ internal/proto legacy
 internal/proxyproto legacy
 internal/publicpage legacy
 internal/pushcrypto legacy
+internal/pushrefuse refactor-split push and channel refusal classification extracted from the assistant root recording host
 internal/quota legacy
 internal/quotacli legacy
 internal/readonlycmd legacy
@@ -604,6 +605,7 @@ internal/toolschema legacy
 internal/transcribejob legacy
 internal/transcript legacy
 internal/tunnel legacy
+internal/turnerr refactor-split turn-error transient/code classification extracted from assistant/models turn_error.go
 internal/update legacy
 internal/updatelayers legacy
 internal/upgrade legacy

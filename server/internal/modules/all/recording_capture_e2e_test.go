@@ -124,7 +124,6 @@ func (h *captureE2EHost) MeetingGuard(context.Context) (time.Duration, time.Dura
 func (h *captureE2EHost) MeetingStore(context.Context) (recordingwire.MeetingStore, error) {
 	return h.eng, nil
 }
-func (h *captureE2EHost) KBOff(error) bool { return false }
 func (h *captureE2EHost) KBWake() {
 	select {
 	case h.wakeCh <- struct{}{}:
@@ -142,8 +141,6 @@ func (h *captureE2EHost) Notify(context.Context, assistantwire.Notification) err
 	return nil
 }
 func (h *captureE2EHost) NoteCard(context.Context, string, assistantwire.Notification) {}
-func (h *captureE2EHost) Answered(error) bool                                          { return false }
-func (h *captureE2EHost) PushRefused(error) bool                                       { return false }
 func (h *captureE2EHost) ChannelsPushed(string, string, string, string) {
 	h.mu.Lock()
 	h.channelsPushedCnt++
@@ -160,7 +157,6 @@ func (h *captureE2EHost) ActionTodos(context.Context, []recordingwire.MinutesAct
 }
 func (h *captureE2EHost) ActionTodo(context.Context, string) string { return "" }
 func (h *captureE2EHost) MeetingAnswerModel() recordingwire.Model   { return h.model }
-func (h *captureE2EHost) ModelUnavailable(error) bool               { return false }
 
 func (h *captureE2EHost) TranscriptionTarget(context.Context) (string, string, error) {
 	return "voice/" + voice.TranscriptionContribution, "voice/" + voice.TranscriptionContribution, nil

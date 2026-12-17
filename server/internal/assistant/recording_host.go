@@ -11,17 +11,13 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
-	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordinghost"
 	"github.com/nwverse/persona/server/internal/recordingwire"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcribejob"
 )
 
@@ -80,14 +76,6 @@ func (t *turnTracker) endedAt(key string) (time.Time, bool) {
 		return tr.endedAt, true
 	}
 	return time.Time{}, false
-}
-
-// channelRefused: a channel answered a send with a refusal of its own (a coded error, after the hub's tries), which
-// sending it again would get too; not a send that got no answer (no code: a time-out, its program not running), the
-// hub's own (a link that dropped) or one the hub asks to be sent again.
-func channelRefused(err error) bool {
-	var re *rpc.Error
-	return errors.As(err, &re) && re.Code != "" && re.Code != bus.CodeStaleConnection && re.Code != CodeTryAgain
 }
 
 // kbOwnerLanguage is the owner's language (kb.Engine.OwnerLanguage): what the minutes, summary and recap of a
@@ -153,7 +141,6 @@ func (h recordingHost) MeetingStore(ctx context.Context) (recordingwire.MeetingS
 	}
 	return e, nil
 }
-func (h recordingHost) KBOff(err error) bool                { return errors.Is(err, knowledge.ErrKBOff) }
 func (h recordingHost) KBWake()                             { h.s.knowledge.Wake() }
 func (h recordingHost) KBReadOnly(ctx context.Context) bool { return h.s.knowledge.ReadOnly(ctx) }
 func (h recordingHost) KBConnected() bool                   { return h.s.knowledge.Connected() }
@@ -183,12 +170,7 @@ func (h recordingHost) Notify(ctx context.Context, n Notification) error {
 func (h recordingHost) NoteCard(ctx context.Context, source string, n Notification) {
 	h.s.noteCardResult(ctx, source, n, h.s.consumeNotifyHeld(n.ID))
 }
-func (h recordingHost) Answered(err error) bool { return answered(err) }
 
-// PushRefused: a channel's push will be refused again if sent again (nowhere to send it, or its own refusal).
-func (h recordingHost) PushRefused(err error) bool {
-	return errors.Is(err, errCannotSend) || errors.Is(err, errNoChannel) || channelRefused(err)
-}
 func (h recordingHost) ChannelsPushed(machine, session, title, body string) {
 	h.s.channelsPushed(machine, session, title, body)
 }
@@ -226,9 +208,6 @@ func (h recordingHost) MeetingAnswerModel() recordingwire.Model {
 		return h.s.meetingModel
 	}
 	return h.s.models().PurposeModel(purposeMeetingAnswer)
-}
-func (h recordingHost) ModelUnavailable(err error) bool {
-	return ai.IsNotConfigured(err) || ai.IsPaused(err)
 }
 func (h recordingHost) ApplyModel(ctx context.Context, purpose string, params map[string]any) error {
 	return h.s.models().ApplyModel(ctx, purpose, params)
@@ -287,7 +266,6 @@ func (h recordingHost) IsMainOn(ctx context.Context, machine, session string) bo
 func (h recordingHost) LastSeq(ctx context.Context, machine, sid string) int {
 	return h.s.lastSeq(ctx, machine, sid)
 }
-func (h recordingHost) TurnErrorTransient(sess proto.Session) bool { return turnErrorTransient(sess) }
 
 func (h recordingHost) GuestOf(ctx context.Context, machine, session string) ([]string, bool, error) {
 	return h.s.guestOf(ctx, machine, session)

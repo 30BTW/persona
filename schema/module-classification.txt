@@ -916,6 +916,7 @@ go server/internal/proto core
 go server/internal/proxyproto core
 go server/internal/publicpage core
 go server/internal/pushcrypto core
+go server/internal/pushrefuse core
 go server/internal/quota core
 go server/internal/quotacli core
 go server/internal/readonlycmd core
@@ -987,6 +988,7 @@ go server/internal/transcribejob core
 go server/internal/transcript core
 go server/internal/transcript/diskindex core
 go server/internal/tunnel core
+go server/internal/turnerr core
 go server/internal/tzguard core
 go server/internal/update core
 go server/internal/update/updatetest core

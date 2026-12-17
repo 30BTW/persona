@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -88,8 +89,6 @@ type Service struct {
 	stop         context.CancelFunc
 	logs         []string
 }
-
-var errKBOff = errors.New("the knowledge base is off")
 
 // newCore installs the module on a fresh host with scratch space for the writers.
 func newCore(t testing.TB, f *fakeHub) *Service {
@@ -316,7 +315,7 @@ func (s *Service) KB(ctx context.Context) (*memoryKB, error) {
 	defer s.mu.Unlock()
 	h := s.Hello(ctx)
 	if s.kbOff || h.KB != nil && h.KB.Off {
-		return nil, errKBOff
+		return nil, kbwire.ErrKBOff
 	}
 	ro := h.KB != nil && h.KB.ReadOnly
 	if s.eng == nil || s.eng.ReadOnly() != ro {
@@ -329,8 +328,7 @@ func (s *Service) KB(ctx context.Context) (*memoryKB, error) {
 	return s.eng, nil
 }
 
-func (s *Service) KBOff(err error) bool { return errors.Is(err, errKBOff) }
-func (s *Service) KBWake()              {}
+func (s *Service) KBWake() {}
 func (s *Service) KBReadOnly(ctx context.Context) bool {
 	h := s.Hello(ctx)
 	return h.KB != nil && h.KB.ReadOnly
@@ -367,8 +365,6 @@ func (s *Service) NoteCard(_ context.Context, source string, _ assistantwire.Not
 	s.cards = append(s.cards, source)
 	s.mu.Unlock()
 }
-func (s *Service) Answered(error) bool    { return false }
-func (s *Service) PushRefused(error) bool { return false }
 func (s *Service) ChannelsPushed(machine, session, title, body string) {
 	s.mu.Lock()
 	s.channelsPushedCnt++
@@ -420,13 +416,9 @@ func (s *Service) MeetingAnswerModel() recordingwire.Model {
 	defer s.mu.Unlock()
 	return s.meetingModel
 }
-func (s *Service) ModelUnavailable(err error) bool { return errors.Is(err, errModelUnavailable) }
 func (s *Service) ApplyModel(context.Context, string, map[string]any) error {
 	return nil
 }
-
-// errModelUnavailable is a model that is not configured or paused (the core's ai errors).
-var errModelUnavailable = errors.New("no model configured")
 
 // Call is a call to a computer, through the fake hub (the core's call, without its conversation guards).
 func (s *Service) Call(ctx context.Context, device, method string, params, out any) error {
@@ -577,9 +569,6 @@ func (s *Service) LastSeq(context.Context, string, string) int {
 		n = max(n, it.Seq)
 	}
 	return n
-}
-func (s *Service) TurnErrorTransient(sess proto.Session) bool {
-	return sess.TurnErrorKind == proto.TurnErrorTransient
 }
 
 func (s *Service) GuestOf(_ context.Context, _, session string) ([]string, bool, error) {

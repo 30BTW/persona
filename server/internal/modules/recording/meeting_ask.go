@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -532,7 +533,7 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, w *writers.Writers, i
 	case err == nil:
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return failAsk(a, askModelTimeout)
-	case s.h.ModelUnavailable(err):
+	case aiwire.ModelUnavailable(err):
 		return failAsk(a, askModelUnavailable)
 	default:
 		s.logf("recording %s: question %s: %v", id, a.ID, err)

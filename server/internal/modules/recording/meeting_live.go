@@ -169,7 +169,7 @@ func (s *Recordings) meetingEngine(w http.ResponseWriter, r *http.Request) recor
 }
 
 func (s *Recordings) writeMeetingOpenError(w http.ResponseWriter, err error) {
-	if s.h.KBOff(err) {
+	if errors.Is(err, kbwire.ErrKBOff) {
 		apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeKBDisabled, errKBRouteOff)
 	} else {
 		apierr.WriteCode(w, http.StatusServiceUnavailable, assistantwire.CodeKBUnavailable, errKBRouteNotOpen)

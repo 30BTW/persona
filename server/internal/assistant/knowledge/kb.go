@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -54,7 +55,9 @@ const (
 )
 
 var (
-	ErrKBOff = errors.New("the knowledge base is off (manager.json kb.enabled)")
+	// ErrKBOff is the kbwire sentinel under the knowledge package's old name: the same object, so errors.Is keeps
+	// working across the two names.
+	ErrKBOff = kbwire.ErrKBOff
 	// ErrKBNotOpen: it is on but not open yet (no word from the hub yet, the user's time zone not readable, the data
 	// directory another process's).
 	ErrKBNotOpen = errors.New("the knowledge base is not open yet; try again in a moment")

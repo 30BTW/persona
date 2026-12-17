@@ -70,7 +70,6 @@ func (h *joinE2ERecordingHost) MeetingGuard(context.Context) (time.Duration, tim
 func (h *joinE2ERecordingHost) MeetingStore(context.Context) (recordingwire.MeetingStore, error) {
 	return h.eng, nil
 }
-func (h *joinE2ERecordingHost) KBOff(error) bool                                   { return false }
 func (h *joinE2ERecordingHost) KBWake()                                            {}
 func (h *joinE2ERecordingHost) KBReadOnly(context.Context) bool                    { return false }
 func (h *joinE2ERecordingHost) KBConnected() bool                                  { return true }
@@ -81,14 +80,11 @@ func (h *joinE2ERecordingHost) Notify(context.Context, assistantwire.Notificatio
 	return nil
 }
 func (h *joinE2ERecordingHost) NoteCard(context.Context, string, assistantwire.Notification) {}
-func (h *joinE2ERecordingHost) Answered(error) bool                                          { return false }
-func (h *joinE2ERecordingHost) PushRefused(error) bool                                       { return false }
 func (h *joinE2ERecordingHost) ChannelsPushed(string, string, string, string)                {}
 func (h *joinE2ERecordingHost) FeishuPushKeyed(context.Context, string, string, string, string, string) error {
 	return nil
 }
 func (h *joinE2ERecordingHost) MeetingAnswerModel() recordingwire.Model   { return nil }
-func (h *joinE2ERecordingHost) ModelUnavailable(error) bool               { return false }
 func (h *joinE2ERecordingHost) ActionTodo(context.Context, string) string { return "" }
 func (h *joinE2ERecordingHost) TranscriptionReadyAwait() bool             { return false }
 func (h *joinE2ERecordingHost) TranscriptionInfo(context.Context, string) (extwire.TranscriptionInfo, error) {

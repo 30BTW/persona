@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modules/recording/writers"
+	"github.com/nwverse/persona/server/internal/pushrefuse"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -199,7 +200,7 @@ func (s *Recordings) dayRecapWritten(ctx context.Context, otherRecaps recordingw
 			ctx, cancel := context.WithTimeout(ctx, dayPushWait)
 			defer cancel()
 			err := s.h.Notify(ctx, n) // kept in the outbox while the hub is away
-			refused := err != nil && s.h.Answered(err)
+			refused := err != nil && pushrefuse.Answered(err)
 			if refused {
 				s.logf("assistant: day recap push: the hub refused it: %v", err)
 				err = nil
@@ -223,7 +224,7 @@ func (s *Recordings) dayRecapWritten(ctx context.Context, otherRecaps recordingw
 			sent("channels", err)
 		}
 		for ch, err := range out {
-			if s.h.PushRefused(err) { // not again (logged)
+			if pushrefuse.PushRefused(err) { // not again (logged)
 				err = nil
 			}
 			sent(ch, err)

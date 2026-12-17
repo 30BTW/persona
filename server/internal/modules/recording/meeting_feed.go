@@ -189,7 +189,7 @@ func (s *Recordings) attendLook(ctx context.Context, id string) time.Time {
 	}
 	e, err := s.kbGet(ctx)
 	switch {
-	case s.h.KBOff(err):
+	case errors.Is(err, kbwire.ErrKBOff):
 		return time.Time{}
 	case err != nil:
 		return now.Add(feedRetry)

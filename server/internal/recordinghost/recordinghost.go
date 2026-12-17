@@ -128,7 +128,6 @@ type Host interface {
 	RoomWorkTools() []RoomWorkTool
 
 	MeetingStore(ctx context.Context) (recordingwire.MeetingStore, error)
-	KBOff(err error) bool
 	KBWake()
 	KBReadOnly(ctx context.Context) bool
 	KBConnected() bool
@@ -139,8 +138,6 @@ type Host interface {
 
 	Notify(ctx context.Context, n assistantwire.Notification) error
 	NoteCard(ctx context.Context, source string, n assistantwire.Notification)
-	Answered(err error) bool
-	PushRefused(err error) bool
 	ChannelsPushed(machine, session, title, body string)
 	FeishuPushKeyed(ctx context.Context, machine, session, title, body, key string) error
 	ChannelPushTo(ctx context.Context, machine, session, title, body, ref string, took func(id string) bool) (map[string]error, error)
@@ -150,7 +147,6 @@ type Host interface {
 	ActionTodo(ctx context.Context, todoID string) string
 
 	MeetingAnswerModel() recordingwire.Model
-	ModelUnavailable(err error) bool
 	ApplyModel(ctx context.Context, purpose string, params map[string]any) error
 
 	Call(ctx context.Context, device, method string, params, out any) error
@@ -171,7 +167,6 @@ type Host interface {
 	SessionsChanged(machine string)
 	IsMainOn(ctx context.Context, machine, session string) bool
 	LastSeq(ctx context.Context, machine, sid string) int
-	TurnErrorTransient(sess proto.Session) bool
 
 	GuestOf(ctx context.Context, machine, session string) ([]string, bool, error)
 	RoomOf(ctx context.Context, machine, session string) (string, bool, error)

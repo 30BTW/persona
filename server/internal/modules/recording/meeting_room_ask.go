@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordingwire"
+	"github.com/nwverse/persona/server/internal/turnerr"
 )
 
 // Asking the room (docs/assistant/meeting-minutes.md "Asking the room"): in a room meeting POST …/ask is answered by
@@ -184,7 +185,7 @@ func (s *Recordings) answerRoomTurn(ctx context.Context, w *writers.Writers, id 
 			// own words for a failed request ("Not logged in · Please run /login") are no answer.
 			if failed := roomTurnError(row, found, attempt.SentAt, reading.Answer); failed != "" {
 				s.logf("recording %s: question %s: its room's turn failed: %s", short(id), a.ID, failed)
-				if te, _ := latestTurnError(row); te != "" && !s.h.TurnErrorTransient(row) {
+				if te, _ := latestTurnError(row); te != "" && !turnerr.TurnErrorTransient(row) {
 					s.roomCannotAnswer(w, id)
 				}
 				return failAsk(a, askModelError)
