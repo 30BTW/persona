@@ -35,6 +35,14 @@ type joinE2ERecordingHost struct {
 	runCtx context.Context
 	eng    *kb.Engine
 	mux    *http.ServeMux
+	knobs  *recordingwire.Knobs
+}
+
+func newJoinE2ERecordingHost(t *testing.T, runCtx context.Context, mux *http.ServeMux) *joinE2ERecordingHost {
+	return &joinE2ERecordingHost{
+		t: t, runCtx: runCtx, mux: mux,
+		knobs: recordingwire.NewKnobs(map[string]time.Duration{"stopGrace": 150 * time.Millisecond}, nil, nil, nil),
+	}
 }
 
 func (h *joinE2ERecordingHost) Logf(format string, args ...any) { h.t.Logf(format, args...) }
@@ -45,13 +53,7 @@ func (h *joinE2ERecordingHost) RunCtx() context.Context { return h.runCtx }
 func (h *joinE2ERecordingHost) Hello(context.Context) assistantwire.Hello {
 	return assistantwire.Hello{}
 }
-func (h *joinE2ERecordingHost) Event(context.Context, map[string]any) {}
-func (h *joinE2ERecordingHost) Timings() (map[string]time.Duration, map[string][]time.Duration) {
-	return map[string]time.Duration{"stopGrace": 150 * time.Millisecond}, nil
-}
-func (h *joinE2ERecordingHost) FeedClock() (func() time.Time, func(time.Duration, func()) func() bool) {
-	return nil, nil
-}
+func (h *joinE2ERecordingHost) Event(context.Context, map[string]any)     {}
 func (h *joinE2ERecordingHost) Lang(context.Context) i18n.Lang            { return i18n.En }
 func (h *joinE2ERecordingHost) AppLang(context.Context, string) i18n.Lang { return i18n.En }
 func (h *joinE2ERecordingHost) Location(context.Context) *time.Location   { return time.UTC }
@@ -271,8 +273,8 @@ func TestLarkMeetingJoinEndToEndWithPostgresAndKeyRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	recMux := http.NewServeMux()
-	recHost := &joinE2ERecordingHost{t: t, runCtx: runCtx, mux: recMux}
-	layer, ok := recordinghost.New(moduleswitch.Set{}, recHost)
+	recHost := newJoinE2ERecordingHost(t, runCtx, recMux)
+	layer, ok := recordinghost.New(moduleswitch.Set{}, recHost, recHost.knobs)
 	if !ok {
 		t.Skip("the recording module is not in this build")
 	}

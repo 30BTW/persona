@@ -7,7 +7,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
 	"time"
 
@@ -93,21 +92,6 @@ func (h recordingHost) RunCtx() context.Context                    { return h.s.
 func (h recordingHost) Hello(ctx context.Context) Hello            { return h.s.hello(ctx) }
 func (h recordingHost) Event(ctx context.Context, ev map[string]any) {
 	h.s.event(ctx, ev)
-}
-func (h recordingHost) Timings() (map[string]time.Duration, map[string][]time.Duration) {
-	o := &h.s.recOpts
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if len(o.timings) == 0 && len(o.lists) == 0 {
-		return nil, nil
-	}
-	return maps.Clone(o.timings), maps.Clone(o.lists)
-}
-func (h recordingHost) FeedClock() (func() time.Time, func(time.Duration, func()) func() bool) {
-	o := &h.s.recOpts
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.now, o.after
 }
 func (h recordingHost) Lang(ctx context.Context) i18n.Lang { return h.s.lang(ctx) }
 func (h recordingHost) AppLang(ctx context.Context, lang string) i18n.Lang {

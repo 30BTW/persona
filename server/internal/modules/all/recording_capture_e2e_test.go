@@ -74,7 +74,7 @@ type captureE2EHost struct {
 	readyKnown        bool
 	readyOK           bool
 	channelsPushedCnt int
-	finalGapWait      time.Duration
+	knobs             *recordingwire.Knobs
 }
 
 func (h *captureE2EHost) Logf(format string, args ...any) { h.t.Logf(format, args...) }
@@ -84,29 +84,30 @@ func (h *captureE2EHost) Hello(context.Context) assistantwire.Hello {
 	return assistantwire.Hello{}
 }
 func (h *captureE2EHost) Event(context.Context, map[string]any) {}
-func (h *captureE2EHost) Timings() (map[string]time.Duration, map[string][]time.Duration) {
-	return map[string]time.Duration{
-		"audioStartWait":   2 * time.Second,
-		"audioAckEvery":    30 * time.Millisecond,
-		"audioPingEvery":   time.Minute,
-		"audioEndWait":     5 * time.Second,
-		"fallbackAfter":    300 * time.Millisecond,
-		"jobRetry":         200 * time.Millisecond,
-		"jobReadyWait":     3 * time.Second,
-		"jobIdle":          time.Minute,
-		"jobDoneWait":      5 * time.Second,
-		"jobAwayIdle":      10 * time.Second,
-		"echoHoldMost":     time.Minute,
-		"hubSegmentsEvery": 50 * time.Millisecond,
-		"hubTick":          10 * time.Millisecond,
-		"interimShown":     10 * time.Second,
-		"finalEvery":       time.Hour,
-		"finalGapWait":     h.finalGapWait,
-		"stopGrace":        150 * time.Millisecond,
-	}, map[string][]time.Duration{"finalRetries": {0, 0}, "finalUnreachableRetries": {0, 0}}
-}
-func (h *captureE2EHost) FeedClock() (func() time.Time, func(time.Duration, func()) func() bool) {
-	return nil, nil
+
+// captureE2EKnobs are the short timings the capture/transcription e2e tests run with. finalGapWait starts at zero and
+// TestLarkMeetingEndToEndAutoLeaveAloneNoAudioMinutesPromptly raises it to the real 30 minutes through the knobs.
+func captureE2EKnobs() *recordingwire.Knobs {
+	return recordingwire.NewKnobs(
+		map[string]time.Duration{
+			"audioStartWait":   2 * time.Second,
+			"audioAckEvery":    30 * time.Millisecond,
+			"audioPingEvery":   time.Minute,
+			"audioEndWait":     5 * time.Second,
+			"fallbackAfter":    300 * time.Millisecond,
+			"jobRetry":         200 * time.Millisecond,
+			"jobReadyWait":     3 * time.Second,
+			"jobIdle":          time.Minute,
+			"jobDoneWait":      5 * time.Second,
+			"jobAwayIdle":      10 * time.Second,
+			"echoHoldMost":     time.Minute,
+			"hubSegmentsEvery": 50 * time.Millisecond,
+			"hubTick":          10 * time.Millisecond,
+			"interimShown":     10 * time.Second,
+			"finalEvery":       time.Hour,
+			"finalGapWait":     0,
+			"stopGrace":        150 * time.Millisecond,
+		}, map[string][]time.Duration{"finalRetries": {0, 0}, "finalUnreachableRetries": {0, 0}}, nil, nil)
 }
 func (h *captureE2EHost) Lang(context.Context) i18n.Lang            { return i18n.En }
 func (h *captureE2EHost) AppLang(context.Context, string) i18n.Lang { return i18n.En }
@@ -241,8 +242,9 @@ func newCaptureE2EEnv(t *testing.T, voiceCfg voice.Config, minutesJSON string) *
 		voiceURL: voiceSrv.URL,
 		model:    model,
 		wakeCh:   make(chan struct{}, 16),
+		knobs:    captureE2EKnobs(),
 	}
-	layer, ok := recordinghost.New(moduleswitch.Set{}, host)
+	layer, ok := recordinghost.New(moduleswitch.Set{}, host, host.knobs)
 	if !ok {
 		t.Fatal("recordinghost.New returned false with recording module built in")
 	}

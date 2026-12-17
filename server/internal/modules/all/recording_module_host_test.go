@@ -55,11 +55,24 @@ func newRecordingModule(t *testing.T) *recordingModule {
 	return openRecordingModule(t, t.TempDir())
 }
 
+// recordingModuleKnobs are the short timings and counting timer the module tests run with.
+func recordingModuleKnobs(m *recordingModule) *recordingwire.Knobs {
+	return recordingwire.NewKnobs(
+		map[string]time.Duration{
+			"replayAhead": time.Second, "audioAckEvery": 30 * time.Millisecond, "liveEvery": time.Millisecond,
+			"finalEvery": 10 * time.Millisecond, "finalGapWait": 0, "hubTick": 10 * time.Millisecond, "fallbackAfter": 300 * time.Millisecond,
+		}, map[string][]time.Duration{"finalRetries": {0, 0}},
+		time.Now, func(time.Duration, func()) func() bool {
+			m.feedTimers.Add(1)
+			return func() bool { return true }
+		})
+}
+
 func openRecordingModule(t *testing.T, dir string) *recordingModule {
 	t.Helper()
 	ctx, stop := context.WithCancel(t.Context())
 	m := &recordingModule{t: t, ctx: ctx, dir: dir, mux: http.NewServeMux()}
-	layer, ok := recordinghost.New(moduleswitch.Set{}, m)
+	layer, ok := recordinghost.New(moduleswitch.Set{}, m, recordingModuleKnobs(m))
 	if !ok {
 		t.Fatal("recording module missing")
 	}
@@ -160,20 +173,6 @@ func (m *recordingModule) Event(_ context.Context, ev map[string]any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.liveEvents = append(m.liveEvents, ev)
-}
-
-func (m *recordingModule) Timings() (map[string]time.Duration, map[string][]time.Duration) {
-	return map[string]time.Duration{
-		"replayAhead": time.Second, "audioAckEvery": 30 * time.Millisecond, "liveEvery": time.Millisecond,
-		"finalEvery": 10 * time.Millisecond, "finalGapWait": 0, "hubTick": 10 * time.Millisecond, "fallbackAfter": 300 * time.Millisecond,
-	}, map[string][]time.Duration{"finalRetries": {0, 0}}
-}
-
-func (m *recordingModule) FeedClock() (func() time.Time, func(time.Duration, func()) func() bool) {
-	return time.Now, func(time.Duration, func()) func() bool {
-		m.feedTimers.Add(1)
-		return func() bool { return true }
-	}
 }
 
 func (m *recordingModule) request(method, path, role string, data []byte) *httptest.ResponseRecorder {
