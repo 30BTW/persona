@@ -4,6 +4,7 @@
 // device may call (server/internal/hub/panes.go); copying and folding are local.
 import { t } from "../i18n";
 import { api, enc, errorText, sessionPath } from "./api";
+import { ingestLauncherDrivers } from "./driver-store";
 import type { Launcher } from "./types";
 import { copyText, toast } from "../ui/atoms";
 import { openNewAgent } from "./new-agent";
@@ -49,7 +50,11 @@ export function defaultNodeDeps(changed: () => void = () => {}): NodeActionDeps 
       node.tabSessionId
         ? api(`${sessionPath(node.mid, node.tabSessionId)}/rename`, { method: "POST", json: { tab_name: name } })
         : api(`/machines/${enc(node.mid)}/tabs/rename`, { method: "POST", json: { tab_id: node.tabId, label: name, ...(node.host ? { kind: node.host } : {}) } }),
-    launchers: (mid) => api<{ launchers: Launcher[] }>(`/machines/${enc(mid)}/launchers`).then((r) => r.launchers ?? []),
+    launchers: (mid) => api<{ launchers: Launcher[] }>(`/machines/${enc(mid)}/launchers`).then((r) => {
+      const list = r.launchers ?? [];
+      ingestLauncherDrivers(mid, list);
+      return list;
+    }),
     newAgent: (mid, cwd) => openNewAgent({ machineId: mid, cwd }),
     newWorktree: (node) => openNewWorktree(node, changed),
     openSession: (mid, sid) => navigate({ name: "session", mid, sid }),
@@ -74,8 +79,12 @@ export const nodeAbilities = (node: Pick<MenuNode, "mid" | "host" | "abilities">
  *  user's own shell (#5275): there Codex starts from "New agent" in a tab of its own. Never one that starts the session
  *  in a desktop app (#5480, lib/desktop-start.ts's sources, spelled out here so that module stays off the first screen):
  *  typed into a shell it would run nothing, and the computer refuses it. */
-export const launchableHere = (l: Launcher) =>
-  l.source !== "claude_desktop" && l.source !== "codex_app" && (l.run_here || (l.agent_type || l.agent || "claude") === "claude");
+export const launchableHere = (l: Launcher) => {
+  if (l.source === "claude_desktop" || l.source === "codex_app") return false;
+  if (typeof l.run_here === "boolean") return l.run_here;
+  if (l.driver?.behaviors && typeof l.driver.behaviors.run_here === "boolean") return l.driver.behaviors.run_here;
+  return (l.agent_type || l.agent || "claude") === "claude";
+};
 
 export const GIT_OPS = [
   { op: "pull", label: t("lib-node-actions.git_pull"), accel: "p", done: "lib-node-actions.git_pull_done" },

@@ -760,7 +760,14 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // zh-Hans 488,344 B. Move the ceiling to the branch's measured ja plus the
 // standard 10 B room: 488,583 -> 489,670 (+1,087). Accounting only; the
 // counting rule/generator are unchanged and #18108 still owns reclamation.
-export const FIRST_SCREEN_BUDGET = 489_670;
+// 2026-12-18 Wave7-1b driver descriptor consumption layer (Refs #33387, Node
+// 24.20.0): BUILTIN_DRIVER_DESCRIPTORS, resolveDriver and resolveTakeover stay
+// off the first screen in lazy driver-descriptor.ts, while the slim first-screen
+// runtime store (driver-store.ts, ~423 B br) and B-cluster / brand descriptor
+// hooks bring the rebased branch to en 488,501 B, ja 490,599 B, zh-Hans 489,253 B.
+// Move the ceiling to measured ja + standard 10 B room: 489,670 -> 490,609 (+939).
+// Accounting only; #18108 still owns reclamation.
+export const FIRST_SCREEN_BUDGET = 490_609;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").
 const NAME_HASH = /-([A-Za-z0-9_-]{8})\.[^./]+$/;
