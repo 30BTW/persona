@@ -300,8 +300,8 @@ func (h scheduleHost) SpaceCwd(ctx context.Context, d Device, space string) stri
 	return h.s.spaceCwd(ctx, d, space)
 }
 
-func (h scheduleHost) SpaceTracked(ctx context.Context, space string) bool {
-	return h.s.spaceTracked(ctx, space)
+func (h scheduleHost) CheckSpaceTaskCwd(ctx context.Context, machine, space, cwd string) error {
+	return h.s.checkSpaceTaskCwd(ctx, machine, space, cwd)
 }
 
 func (h scheduleHost) StartTaskConversation(ctx context.Context, t schedule.Task, text string, ex schedule.TaskExecution, newSessionID string) (proto.Session, error) {
@@ -594,12 +594,6 @@ func (s *Service) defaultPermissionMode(ctx context.Context) string {
 // transientTriageOn: the triage retries a turn that failed for a transient reason.
 func (s *Service) transientTriageOn(ctx context.Context) bool {
 	return s.triageSwitches(ctx).transientOn()
-}
-
-// spaceTracked: space is a space the tracks know.
-func (s *Service) spaceTracked(ctx context.Context, space string) bool {
-	_, ok := s.spaceTrack(ctx, space)
-	return ok
 }
 
 // exitRedact: text, leaving the assistant from conversation sid in space, must not show on the lock screen.

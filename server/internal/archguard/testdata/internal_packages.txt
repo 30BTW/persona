@@ -309,6 +309,7 @@ internal/assistant/spaceprofile legacy
 internal/assistant/spaceretain legacy
 internal/assistant/spacereview legacy
 internal/assistant/spacestore legacy
+internal/assistant/spacework refactor-split assistant root: shared Space placement, path and deletion aggregation moved out of the assistant root
 internal/assistant/startdefaults legacy
 internal/assistant/startfailure legacy
 internal/assistant/startops legacy

@@ -163,8 +163,11 @@ type Task struct {
 
 	RunExecution *TaskExecution `json:"run_execution,omitempty"`
 	// ExecutionMachineID is independent of MachineID, which belongs to the source conversation.
-	ExecutionMachineID string         `json:"execution_machine_id,omitempty"`
-	Cwd                string         `json:"cwd,omitempty"`
+	ExecutionMachineID string `json:"execution_machine_id,omitempty"`
+	Cwd                string `json:"cwd,omitempty"`
+	// SpaceTargetWorkdir is this run's validated optional working directory for a Space task. It is resolved from Cwd
+	// and never stored or accepted from a client; TaskPrompt uses it only as a working-directory convention.
+	SpaceTargetWorkdir string         `json:"-"`
 	Execution          *TaskExecution `json:"execution,omitempty"` // resolved view, never trusted from clients
 	ExecutionError     string         `json:"execution_error,omitempty"`
 	// How claude runs, chosen in the app only (the assistant can't raise its own permissions): "" = the assistant's
@@ -4105,7 +4108,8 @@ func TaskPrompt(t Task, due, now time.Time, loc *time.Location, manual, kb, cont
 	r := prompts.TaskRun{Label: t.Label(), TodoID: t.TodoID, Once: t.Repeat == RepeatOnce, Interval: t.Repeat == RepeatInterval, Due: due.In(loc),
 		Prompt: body, KBHint: kb && t.Calendar() && t.PageID == "", KnowledgeDir: t.kbDir, Continued: continued,
 		PushAsked: t.PushesOnlyAsked() && t.PageID == "", QuietOK: t.QuietOK, InboxWorthy: t.inboxWorthy(), InboxEvery: t.InboxEvery(),
-		Facts: t.FactsText, DirectionTodos: t.DirectionTodos, State: TaskStatePrompt(t), PageHeader: t.PageHeader, Wake: t.WakeText}
+		Facts: t.FactsText, DirectionTodos: t.DirectionTodos, State: TaskStatePrompt(t), PageHeader: t.PageHeader, Wake: t.WakeText,
+		SpaceTargetWorkdir: t.SpaceTargetWorkdir}
 	if r.Interval {
 		r.Every = EveryText(t.EveryMinutes)
 	}
