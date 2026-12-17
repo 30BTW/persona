@@ -2854,6 +2854,15 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 				if !busy {
 					s.UpdatedAt = lastUsed(m, st)
 					record = m.turnErr
+				} else if !recovering[p.id] && !m.turnClosed && (m.turnOpen || m.claudeTurn) {
+					// Tools can advance the transcript without a text delta. A newer
+					// live message wins, even before the rollout catches up.
+					if !m.doingAt.IsZero() && !m.doingAt.Before(updated) {
+						m.putActivity(&s)
+					}
+					if m.activity.After(updated) {
+						s.UpdatedAt = m.activity.UTC()
+					}
 				}
 			}
 		}

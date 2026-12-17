@@ -471,6 +471,13 @@ A view that fetches once per id cannot recover when the store puts the same id b
   instructions in a constrained preview. The quiet decision is an answer with no updates, not protocol text or a signal
   to close a turn early; `task_complete` still determines completion and recorded duration.
 
+## Progress while an Assistant process is busy (#34274)
+
+A managed process can go on using tools between text deltas. Its last live update and the transcript's last real
+exchange can each be the newer one. Use the later time on the working row. Keep a tool's own start time for its
+activity, and let a newer live message take precedence. A file timestamp alone does not show progress. Check an
+open turn, the gap before the next prompt reaches disk, a recovery handoff and a late command after completion.
+
 ## Late Codex completions are not new turns
 
 Codex can append a command completion after `task_complete`. It remains visible in the transcript but must not
