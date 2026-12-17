@@ -676,7 +676,7 @@ export function TypeSelect({ types, value, onChange }) {
                       facts["core/usage.task-outcomes.filters"]["hosts"])
 
     def test_declared_script_owners_have_live_actions(self):
-        from test_ui_binding_anchors import binding_anchor_is_live
+        from test_ui_binding_anchors import NON_SURFACE_BINDING_ANCHORS, binding_anchor_is_live
 
         catalog = slots.local()
         owners = guard.discovery.Ownership((ROOT / guard.discovery.CLASSIFICATION).read_text(encoding="utf-8"))
@@ -685,13 +685,10 @@ export function TypeSelect({ types, value, onChange }) {
                 continue
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
-                parsed = self.parse(path, source)
                 entries, filters = guard.page_entries({path: source}, self.parse, owners, catalog)
                 surfaces = {entry.surface for entry in entries}
                 # Message renderers can compose content without owning an action. Require a real JSX mount.
-                mounts = {e["owner"] for e in parsed["entries"] if e["kind"] == "mount"}
-                # Declared JSX components stay on the strict surface assertion and never use the anchor branch.
-                components = set(parsed.get("components", {}))
+                mounts = {e["owner"] for e in self.parse(path, source)["entries"] if e["kind"] == "mount"}
                 for name in set.union(*roles.values()):
                     root = catalog.root_hosts.get(path, {})
                     module = catalog.module_hosts.get(path, {})
@@ -717,10 +714,11 @@ export function TypeSelect({ types, value, onChange }) {
                         self.assertTrue(any(value.startswith(name + ":") for _, value in filters), name)
                     else:
                         location = catalog.location(path, name)
-                        if (location not in surfaces and name not in components
+                        if (location not in surfaces
+                                and (path, name) in NON_SURFACE_BINDING_ANCHORS
                                 and binding_anchor_is_live(source, name)):
-                            # Plain handler/resolver anchors have no JSX/DOM surface. Strict
-                            # declaration plus a reference outside the declaration is liveness.
+                            # Explicitly classified handler/resolver anchors have no JSX/DOM
+                            # surface; a declaration plus a value reference is their liveness proof.
                             continue
                         self.assertIn(location, surfaces)
 
