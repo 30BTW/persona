@@ -1175,6 +1175,8 @@ A missing client header does not identify a platform: infer only bounded UA/head
 markers plus enrollment evidence, keep the inference basis, and separate diagnostic
 clients sharing a phone credential. Native-default App labels are not proof that a
 widget extension did not use the same UA. Never log raw UAs to solve attribution.
+Keep the traffic report's platform filter in sync with the Hub's `trafficPlatform`. Omitting `harmony` folded
+HarmonyOS requests into the unknown count both across clients and for a single device (#34043).
 
 Foreground suppression must cover the push-to-start branch as well as updates,
 without consuming the start episode before the phone goes to the background.
