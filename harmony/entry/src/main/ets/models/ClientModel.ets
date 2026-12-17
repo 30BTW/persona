@@ -1,3 +1,4 @@
+import type { CallFirstStartOptions, StartGateLock } from '../core/StarterCallCoordinator';
 import {
   canAcknowledgeMissingReceiptFields,
   canReleaseUnconfirmedWriteFields
@@ -1716,6 +1717,27 @@ export class ClientModel {
   private generation: number = 0;
   private selectionGeneration: number = 0;
   private newConversationSelection: number = -1;
+  private startLockLeases: Map<string, number> = new Map();
+  private nextStartLockToken: number = 1;
+  readonly startGate: StartGateLock = {
+    tryAcquire: (scopeKey: string, _kind: 'typed' | 'call'): number => {
+      const key = scopeKey.trim() || 'default';
+      if (this.startLockLeases.has(key)) return 0;
+      const token = this.nextStartLockToken++;
+      this.startLockLeases.set(key, token);
+      return token;
+    },
+    release: (scopeKey: string, token: number): void => {
+      const key = scopeKey.trim() || 'default';
+      if (this.startLockLeases.get(key) === token) {
+        this.startLockLeases.delete(key);
+      }
+    },
+    isLocked: (scopeKey: string): boolean => {
+      const key = scopeKey.trim() || 'default';
+      return this.startLockLeases.has(key);
+    }
+  };
   @Trace unresolvedWrites: MutationRecord[] = [];
 
   private forgettingProfiles: Set<string> = new Set();
@@ -4801,10 +4823,16 @@ export class ClientModel {
     if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
     let row = this.conversations.find((item: ResourceRow) => item.id === this.mainId && (!this.mainMachineId || item.machine === this.mainMachineId));
     if (!row) {
-      row = await this.repo().newConversation(true, util.generateRandomUUID());
-      if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
-      row.group = this.profile.id;
-      await this.refresh();
+      const token = this.startGate.tryAcquire(scope, 'typed');
+      if (token === 0) throw new Error('start_in_progress');
+      try {
+        row = await this.repo().newConversation(true, util.generateRandomUUID());
+        if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
+        row.group = this.profile.id;
+        await this.refresh();
+      } finally {
+        this.startGate.release(scope, token);
+      }
     }
     if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
     if (!row.title) row.title = tr('main_chat'); await this.select(row);
@@ -4832,13 +4860,47 @@ export class ClientModel {
   }
   async newConversation(machineId: string = ''): Promise<ResourceRow> {
     const generation = this.generation, scope = this.scope(), repository = this.repo();
-    const row = await repository.newConversation(false, util.generateRandomUUID(), machineId);
-    if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
-    if (!row.title) row.title = tr('new_chat'); row.group = this.profile.id; await this.refresh();
+    const token = this.startGate.tryAcquire(scope, 'typed');
+    if (token === 0) throw new Error('start_in_progress');
+    let row: ResourceRow;
+    try {
+      row = await repository.newConversation(false, util.generateRandomUUID(), machineId);
+      if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
+      if (!row.title) row.title = tr('new_chat'); row.group = this.profile.id; await this.refresh();
+    } finally {
+      this.startGate.release(scope, token);
+    }
     if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
     await this.select(row);
     if (!this.owns(generation, scope) || this.selected.key() !== row.key()) throw new Error('request_updated');
     this.newConversationSelection = this.selectionGeneration;
+    return row;
+  }
+
+  /**
+   * Opens an idle assistant conversation via call-first start (`{ prompt: "" }`),
+   * adopting it into the session list while selecting it only if `wanted()` still holds.
+   */
+  async openConversationForCall(
+    main: boolean,
+    machineId: string = '',
+    options?: CallFirstStartOptions,
+    wanted?: () => boolean
+  ): Promise<ResourceRow | undefined> {
+    const generation = this.generation, scope = this.scope(), repository = this.repo();
+    const opId = (options?.deferStartId || '').trim() || util.generateRandomUUID();
+    const row = await repository.newConversation(main, opId, machineId, options);
+    if (!this.owns(generation, scope) || this.repository !== repository) return undefined;
+    if (!row.title) row.title = tr(main ? 'main_chat' : 'new_chat');
+    row.group = this.profile.id;
+    await this.refresh();
+    if (!this.owns(generation, scope) || this.repository !== repository) return undefined;
+    if (wanted && !wanted()) {
+      return row;
+    }
+    await this.select(row);
+    if (!this.owns(generation, scope) || this.selected.key() !== row.key()) return row;
+    if (!main) this.newConversationSelection = this.selectionGeneration;
     return row;
   }
   async fetchAssistantLeaders(): Promise<AssistantLeaderInfo[]> {

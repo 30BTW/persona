@@ -289,6 +289,10 @@ export class DemoRepository extends HubRepository {
   private memoryCardSeq: number = 0;
   private urgentCallSettingsData: DemoRecord = {};
   private urgentCallsData: Map<string, DemoRecord> = new Map();
+  private urgentCallAutoTightens: DemoRecord[] = [];
+  private urgentCallCandidates: DemoRecord[] = [];
+  private urgentCallFeedbacks: Map<string, string> = new Map();
+  private urgentCallFeedbackStreaks: Map<string, number> = new Map();
   private liveCallsData: DemoRecord[] = [];
   private weeklyReviewsData: Map<string, DemoRecord> = new Map();
   private weeklyReviewOrder: string[] = [];
@@ -504,8 +508,18 @@ export class DemoRepository extends HubRepository {
         ])
       ])
     ];
+    this.urgentCallAutoTightens = [];
+    this.urgentCallFeedbacks = new Map();
+    this.urgentCallFeedbackStreaks = new Map();
+    this.urgentCallCandidates = [
+      demoRecord(
+        ['app_id', 'name', 'chat_id', 'chat_name', 'last_seen'],
+        ['cli_oncall_bot_1', 'ReleaseOncallBot', 'oc_prod_oncall', '#prod-oncall', new Date().toISOString()]
+      )
+    ];
     this.urgentCallSettingsData = demoRecord(
-      ['enabled', 'rules', 'daily_cap', 'quiet', 'retry_minutes', 'ring_computers'],
+      ['enabled', 'rules', 'daily_cap', 'quiet', 'retry_minutes', 'ring_computers',
+        'triggers', 'oncall_p0_break_quiet', 'auto_tightenings'],
       [
         false,
         [
@@ -516,7 +530,18 @@ export class DemoRepository extends HubRepository {
         3,
         Wire.parse('{"v":null}')['v'],
         3,
-        true
+        true,
+        demoRecord(
+          ['oncall'],
+          [
+            demoRecord(
+              ['enabled', 'push_window_minutes', 'min_severity', 'trusted_senders', 'trusted_chats'],
+              [false, 3, 'P1', [], []]
+            )
+          ]
+        ),
+        false,
+        []
       ]
     );
     this.seedDemoCallsAndWeeklyReviews();
@@ -3021,9 +3046,56 @@ export class DemoRepository extends HubRepository {
       this.urgentCallsData.set(id, cloneRecord(call));
       return demoRecord(['call', 'devices', 'reason'], [call, 1, '']);
     }
+    if (parts.length === 3 && parts[2] === 'undo-tighten' && method === 'POST') {
+      const entryId = Wire.text(body, 'id').trim();
+      const ruleId = Wire.text(body, 'rule_id').trim();
+      let idx = -1;
+      if (entryId) {
+        idx = this.urgentCallAutoTightens.findIndex((t: DemoRecord) => Wire.text(t, 'id') === entryId);
+      } else {
+        for (let i = this.urgentCallAutoTightens.length - 1; i >= 0; i--) {
+          if (!ruleId || Wire.text(this.urgentCallAutoTightens[i], 'rule_id') === ruleId) {
+            idx = i;
+            break;
+          }
+        }
+      }
+      if (idx < 0) throw new HttpFailure(404, 'urgent_call_not_found');
+      const rec = this.urgentCallAutoTightens[idx];
+      this.urgentCallAutoTightens.splice(idx, 1);
+      const change = Wire.text(rec, 'change');
+      const recRule = Wire.text(rec, 'rule_id');
+      const triggersObj = Wire.object(this.urgentCallSettingsData, 'triggers');
+      const oncallObj = Wire.object(triggersObj, 'oncall');
+      if (change === 'severity_p0_only') {
+        oncallObj['min_severity'] = Wire.text(rec, 'previous_min_severity') || 'P1';
+      } else if (change === 'push_window_extended') {
+        const prevWin = Wire.number(rec, 'previous_push_window_minutes', 3);
+        oncallObj['push_window_minutes'] = prevWin >= 2 && prevWin <= 5 ? prevWin : 3;
+      } else if (change === 'quiet_override_off') {
+        this.urgentCallSettingsData['oncall_p0_break_quiet'] = true;
+      } else if (change === 'trigger_disabled') {
+        oncallObj['enabled'] = true;
+      } else if (change === 'rule_disabled') {
+        const curRules = Wire.rows(this.urgentCallSettingsData, 'rules');
+        const foundRule = curRules.find((r: DemoRecord) => Wire.text(r, 'id') === recRule);
+        if (foundRule) foundRule['disabled'] = false;
+      }
+      if (Object.keys(oncallObj).length > 0) triggersObj['oncall'] = oncallObj;
+      this.urgentCallSettingsData['triggers'] = triggersObj;
+      this.urgentCallSettingsData['auto_tightenings'] = this.urgentCallAutoTightens.map((t: DemoRecord) => cloneRecord(t));
+      this.urgentCallFeedbackStreaks.delete(recRule);
+      return demoRecord(
+        ['settings', 'builtin', 'today', 'can_write', 'oncall_candidates'],
+        [cloneRecord(this.urgentCallSettingsData), builtins, 0, true, this.urgentCallCandidates.map((c: DemoRecord) => cloneRecord(c))]
+      );
+    }
     if (parts.length !== 2) throw new HttpFailure(404, 'demo_unsupported');
     if (method === 'GET') {
-      return demoRecord(['settings', 'builtin', 'today', 'can_write'], [cloneRecord(this.urgentCallSettingsData), builtins, 0, true]);
+      return demoRecord(
+        ['settings', 'builtin', 'today', 'can_write', 'oncall_candidates'],
+        [cloneRecord(this.urgentCallSettingsData), builtins, 0, true, this.urgentCallCandidates.map((c: DemoRecord) => cloneRecord(c))]
+      );
     }
     if (method === 'PUT') {
       const cap = Wire.has(body, 'daily_cap') ? Number(body['daily_cap']) : 3;
@@ -3058,16 +3130,47 @@ export class DemoRepository extends HubRepository {
         seen.add(id);
         const row: DemoRecord = demoRecord(['id', 'builtin'], [id, isBuiltin]);
         if (text) row['text'] = text;
+        if (rRec['disabled'] === true) row['disabled'] = true;
         rules.push(row);
       }
       const ringComputers = typeof body['ring_computers'] === 'boolean'
         ? body['ring_computers'] === true
         : Wire.bool(this.urgentCallSettingsData, 'ring_computers', true);
+      const nextP0Break = typeof body['oncall_p0_break_quiet'] === 'boolean'
+        ? body['oncall_p0_break_quiet'] === true
+        : Wire.bool(this.urgentCallSettingsData, 'oncall_p0_break_quiet', false);
+      let nextTriggers: DemoRecord = cloneRecord(Wire.object(this.urgentCallSettingsData, 'triggers'));
+      if (body['triggers'] && typeof body['triggers'] === 'object' && !Array.isArray(body['triggers'])) {
+        const inTriggers = Wire.record(body['triggers']);
+        if (inTriggers['oncall'] && typeof inTriggers['oncall'] === 'object' && !Array.isArray(inTriggers['oncall'])) {
+          const oncallIn = Wire.record(inTriggers['oncall']);
+          const pushWin = Wire.has(oncallIn, 'push_window_minutes') ? Number(oncallIn['push_window_minutes']) : 3;
+          const minSev = Wire.text(oncallIn, 'min_severity').trim().toUpperCase() || 'P1';
+          if (!Number.isInteger(pushWin) || pushWin < 2 || pushWin > 5 || (minSev !== 'P0' && minSev !== 'P1')) {
+            throw new HttpFailure(400, 'urgent_call_invalid');
+          }
+          const senders = Wire.strings(oncallIn, 'trusted_senders');
+          const chats = Wire.strings(oncallIn, 'trusted_chats');
+          if (senders.length > 32 || chats.length > 32 || senders.some((s: string) => s.startsWith('ou_'))) {
+            throw new HttpFailure(400, 'urgent_call_invalid');
+          }
+          inTriggers['oncall'] = demoRecord(
+            ['enabled', 'push_window_minutes', 'min_severity', 'trusted_senders', 'trusted_chats'],
+            [oncallIn['enabled'] === true, pushWin, minSev, senders, chats]
+          );
+        }
+        nextTriggers = inTriggers;
+      }
       this.urgentCallSettingsData = demoRecord(
-        ['enabled', 'rules', 'daily_cap', 'quiet', 'retry_minutes', 'ring_computers'],
-        [body['enabled'] === true, rules, cap, quietVal, retry, ringComputers]
+        ['enabled', 'rules', 'daily_cap', 'quiet', 'retry_minutes', 'ring_computers',
+          'triggers', 'oncall_p0_break_quiet', 'auto_tightenings'],
+        [body['enabled'] === true, rules, cap, quietVal, retry, ringComputers,
+          nextTriggers, nextP0Break, this.urgentCallAutoTightens.map((t: DemoRecord) => cloneRecord(t))]
       );
-      return demoRecord(['settings', 'builtin', 'today', 'can_write'], [cloneRecord(this.urgentCallSettingsData), builtins, 0, true]);
+      return demoRecord(
+        ['settings', 'builtin', 'today', 'can_write', 'oncall_candidates'],
+        [cloneRecord(this.urgentCallSettingsData), builtins, 0, true, this.urgentCallCandidates.map((c: DemoRecord) => cloneRecord(c))]
+      );
     }
     throw new HttpFailure(405, 'demo_unsupported');
   }
@@ -3076,7 +3179,7 @@ export class DemoRepository extends HubRepository {
     this.urgentCallsData = new Map();
     const urgent1 = demoRecord(
       ['id', 'title', 'body', 'why', 'happening', 'machine_id', 'conversation_id', 'interaction_id',
-        'state', 'attempt', 'created_at', 'seconds', 'outcome', 'transcript', 'rule', 'rang_at'],
+        'state', 'attempt', 'created_at', 'seconds', 'outcome', 'transcript', 'rule', 'rang_at', 'context_packet'],
       [
         'call_demo_urgent_1',
         'Release v2.4 production approval',
@@ -3088,12 +3191,26 @@ export class DemoRepository extends HubRepository {
         'demo-plan-1',
         'ringing',
         1,
-        '2026-12-04T09:15:00Z',
+        new Date(Date.now() - 45000).toISOString(),
         0,
         '',
         '',
-        demoRecord(['id', 'text'], ['agent_disaster', 'Call before risky production release actions']),
-        '2026-12-04T09:15:02Z'
+        demoRecord(['id', 'text'], ['agent_disaster', 'Call before major production deploys']),
+        new Date(Date.now() - 40000).toISOString(),
+        demoRecord(
+          ['call_id', 'kind', 'purpose', 'rule_id', 'title', 'opening_line', 'severity', 'source_ref', 'fallback_after_ms'],
+          [
+            'call_demo_urgent_1',
+            'urgent',
+            'urgent',
+            'agent_disaster',
+            'Release v2.4 production approval',
+            'ReleaseDesk finished checks and is waiting for your sign-off on release v2.4.',
+            'P1',
+            'plan:demo-plan-1',
+            2000
+          ]
+        )
       ]
     );
     const reviewCall1 = demoRecord(
@@ -3313,7 +3430,15 @@ export class DemoRepository extends HubRepository {
       const matched: DemoRecord[] = [];
       this.urgentCallsData.forEach((call: DemoRecord) => {
         if (Wire.text(call, 'conversation_id') === conv && Wire.text(call, 'why') !== 'test') {
-          matched.push(cloneRecord(call));
+          const item = cloneRecord(call);
+          const cid = Wire.text(item, 'id');
+          if (this.urgentCallFeedbacks.has(cid)) {
+            item['feedback'] = this.urgentCallFeedbacks.get(cid)!;
+          }
+          if (Wire.text(item, 'state') === 'ended') {
+            item['feedback_prompted'] = true;
+          }
+          matched.push(item);
         }
       });
       return demoRecord(['calls'], [matched]);
@@ -3323,7 +3448,61 @@ export class DemoRepository extends HubRepository {
       const id = parts[2];
       const found = this.urgentCallsData.get(id);
       if (!found) throw new HttpFailure(404, 'urgent_call_not_found');
-      return cloneRecord(found);
+      const copy = cloneRecord(found);
+      if (this.urgentCallFeedbacks.has(id)) {
+        copy['feedback'] = this.urgentCallFeedbacks.get(id)!;
+      }
+      if (Wire.text(copy, 'state') === 'ended' && Wire.text(copy, 'why') !== 'test') {
+        copy['feedback_prompted'] = true;
+      }
+      return copy;
+    }
+    // POST /api/v1/assistant/calls/{id}/feedback
+    if (parts.length === 4 && parts[3] === 'feedback' && method === 'POST') {
+      const id = parts[2];
+      const existing = this.urgentCallsData.get(id);
+      if (!existing) throw new HttpFailure(404, 'urgent_call_not_found');
+      const verdict = Wire.text(body, 'verdict').trim();
+      if (verdict !== 'worth_it' && verdict !== 'push_enough') {
+        throw new HttpFailure(400, 'urgent_call_invalid');
+      }
+      if (Wire.text(existing, 'state') !== 'ended') {
+        throw new HttpFailure(409, 'urgent_call_state');
+      }
+      const already = this.urgentCallFeedbacks.get(id);
+      if (already) {
+        return demoRecord(['call_id', 'feedback'], [id, already]);
+      }
+      this.urgentCallFeedbacks.set(id, verdict);
+      const ruleObj = Wire.object(existing, 'rule');
+      const ruleKey = Wire.text(ruleObj, 'id').trim() || Wire.text(existing, 'why').trim();
+      let autoTighten: DemoRecord | undefined = undefined;
+      if (ruleKey && Wire.text(existing, 'why') !== 'test') {
+        if (verdict === 'worth_it') {
+          this.urgentCallFeedbackStreaks.set(ruleKey, 0);
+        } else {
+          const nextStreak = (this.urgentCallFeedbackStreaks.get(ruleKey) || 0) + 1;
+          if (nextStreak >= 2) {
+            this.urgentCallFeedbackStreaks.set(ruleKey, 0);
+            const curRules = Wire.rows(this.urgentCallSettingsData, 'rules');
+            const ruleEntry = curRules.find((r: DemoRecord) => Wire.text(r, 'id') === ruleKey && !Wire.bool(r, 'disabled'));
+            if (ruleEntry) {
+              ruleEntry['disabled'] = true;
+              autoTighten = demoRecord(
+                ['id', 'rule_id', 'change', 'applied_at'],
+                ['t_demo_' + (++this.counter), ruleKey, 'rule_disabled', new Date().toISOString()]
+              );
+              this.urgentCallAutoTightens.push(autoTighten);
+              this.urgentCallSettingsData['auto_tightenings'] = this.urgentCallAutoTightens.map((t: DemoRecord) => cloneRecord(t));
+            }
+          } else {
+            this.urgentCallFeedbackStreaks.set(ruleKey, nextStreak);
+          }
+        }
+      }
+      const res = demoRecord(['call_id', 'feedback'], [id, verdict]);
+      if (autoTighten) res['auto_tightened'] = cloneRecord(autoTighten);
+      return res;
     }
     // POST /api/v1/assistant/calls/{id}/state
     if (parts.length === 4 && parts[3] === 'state' && method === 'POST') {

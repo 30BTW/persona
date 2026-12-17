@@ -5,6 +5,7 @@ import { util } from '@kit.ArkTS';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { detectBarcode, scanBarcode, scanCore } from '@kit.ScanKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import type { OutboundVoiceStartRequest } from '../core/UrgentCallSession';
 import { ClientModel } from '../models/ClientModel';
 import { ResourceRow, Wire } from '../models/Wire';
 import { ProjectCatalog, ProjectWorktree } from '../models/ProjectCatalog';
@@ -473,6 +474,10 @@ export function bindIndexDeviceAndUrgentCalls(
       if (deviceFeatures.voiceActive) {
         deviceFeatures.endVoice().catch(() => {});
       }
+    },
+    (mid: string, sid: string, outbound: OutboundVoiceStartRequest, onEnded: (seconds: number, transcript: string) => void): void => {
+      const title = outbound.contextPacket?.title || tr('urgent_call_badge');
+      deviceFeatures.startVoiceForTarget(model, mid, sid, title, 'conversation', outbound, onEnded).catch(() => {});
     }
   );
   model.setCallEvents((type: string, data: Record<string, Object>): void => {
