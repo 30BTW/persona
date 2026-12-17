@@ -222,6 +222,7 @@ import {
   resolveNewAgentPermissionModes,
   sentNewAgentPermissionMode,
   supportsFirstMessageAttachments,
+  supportsFirstMessageDirectStart,
   usableProjectFolder,
   validAbsoluteFolder
 } from '../core/NewAgentStart';
@@ -4917,7 +4918,8 @@ struct Index {
       agentType: Wire.text(chosen, 'agent_type'),
       source: Wire.text(chosen, 'source'),
       permissionModes: Wire.strings(chosen, 'permission_modes'),
-      promptOptional: Wire.bool(chosen, 'prompt_optional'),
+      // Keep absence distinguishable so explicit prompt_optional=false is not overridden by the descriptor.
+      promptOptional: Wire.has(chosen, 'prompt_optional') ? Wire.bool(chosen, 'prompt_optional') : undefined,
       driver: Object.keys(Wire.object(chosen, 'driver')).length > 0 ? Wire.object(chosen, 'driver') : undefined
     };
   }
@@ -4936,7 +4938,9 @@ struct Index {
   }
   private promptOptional(): boolean {
     const choice = this.chosenLauncher();
-    if (Wire.bool(choice,'prompt_optional')) return true;
+    // Explicit prompt_optional (false for codex-app) is authoritative and beats the descriptor.
+    if (Wire.has(choice, 'prompt_optional')) return Wire.bool(choice, 'prompt_optional');
+    if (supportsFirstMessageDirectStart(this.newAgentLauncherMeta())) return true;
     // Only known Codex launchers without the optional-prompt capability need a first message.
     const agent = Wire.text(choice,'agent') || Wire.text(choice,'agent_type') || Wire.text(choice,'name');
     return !!agent && agent !== 'codex';

@@ -34,6 +34,7 @@ const {
   resolveNewAgentPermissionModes,
   sentNewAgentPermissionMode,
   supportsFirstMessageAttachments,
+  supportsFirstMessageDirectStart,
   usableProjectFolder,
   validAbsoluteFolder
 }=await import('../entry/src/main/ets/core/NewAgentStart.ts');
@@ -122,6 +123,22 @@ test('All Chats leaves the presenting drawer in place until a conversation is se
     assert.equal(host.spacesShown,false);
   }
   assert.match(shell,/private openPickedChat\([^}]+this\.spacesShown = false; this\.drawerSearching = false; this\.chatSearchShown = false/);
+});
+
+test('New Agent promptOptional is wired to the descriptor-aware decision with explicit-false priority', () => {
+  const shell = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const promptMethod = shell.match(/private promptOptional\(\): boolean \{([\s\S]*?)\n  \}/)[1];
+  // Explicit prompt_optional must be read first and returned verbatim, so false wins.
+  assert.ok(promptMethod.includes("Wire.has(choice, 'prompt_optional')"));
+  assert.match(promptMethod, /if \(Wire\.has\(choice, 'prompt_optional'\)\) return Wire\.bool\(choice, 'prompt_optional'\)/);
+  // The descriptor-aware helper is consulted for the absent-declaration case.
+  assert.match(promptMethod, /supportsFirstMessageDirectStart\(this\.newAgentLauncherMeta\(\)\)/);
+  // The legacy agent fallback remains as the final decision.
+  assert.match(promptMethod, /const agent = Wire\.text\(choice,'agent'\)/);
+  // The meta parser must preserve prompt_optional absence so an explicit false is
+  // distinguishable and cannot be overridden by the family descriptor.
+  const metaMethod = shell.match(/private newAgentLauncherMeta\(\): NewAgentLauncherMeta \| undefined \{([\s\S]*?)\n  \}/)[1];
+  assert.match(metaMethod, /promptOptional: Wire\.has\(chosen, 'prompt_optional'\) \? Wire\.bool\(chosen, 'prompt_optional'\) : undefined/);
 });
 
 test('the sidebar and full list use the same source and state marks', () => {
@@ -304,7 +321,7 @@ for (const name of required) {
 const nativeFormDependencies = { Wire, LaunchChoice, RecentAgentSetup, rememberAgentSetup, recentLaunchDirectories, providerStartModes, builtinLauncherTitle,
   normalizeDirectoryInput, usableProjectFolder, validAbsoluteFolder, resolveDefaultAgentFolder,
   resolveNewAgentPermissionModes, sentNewAgentPermissionMode, newAgentPermissionDetailKey,
-  supportsFirstMessageAttachments, buildFirstMessageText, normalizeSubmittedDirectory, resolveAgentStartBlocker,
+  supportsFirstMessageAttachments, supportsFirstMessageDirectStart, buildFirstMessageText, normalizeSubmittedDirectory, resolveAgentStartBlocker,
   tr: key => ({ flow_start_model_terminal_hint:'{about} /model', phone_start_configured_model:'Model Settings: {model}',
     phone_start_typed_model_id:'Typed model ID: {id}' }[key] ?? key) };
 const NativeAgentForm = new Function(...Object.keys(nativeFormDependencies), 'return ' + stripTypeScriptTypes(

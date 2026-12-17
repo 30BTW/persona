@@ -403,6 +403,29 @@ test('NewAgentStart, AgentLaunchChoices, AssistantModelSwitchLogic, SessionCompo
   }), true);
   assert.equal(newAgentStart.supportsFirstMessageDirectStart({ name: 'codex', agent: 'codex' }), false);
 
+  // Explicit launcher prompt_optional=false is authoritative and must not be
+  // overridden by a family descriptor that advertises first_message_direct_start.
+  const codexDesc = dd.builtinDriverDescriptor('codex');
+  assert.equal(codexDesc.behaviors.first_message_direct_start, true);
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'codex-app', agent: 'codex', promptOptional: false, driver: codexDesc
+  }), false);
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'codex-app', agent: 'codex', promptOptional: true, driver: codexDesc
+  }), true);
+  // Absent prompt_optional falls back to the descriptor behavior, then codex family.
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'codex-app', agent: 'codex', driver: codexDesc
+  }), true);
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'custom-codex-wrap', agent: 'custom-codex-wrap',
+    driver: { family: 'codex', behaviors: { first_message_direct_start: false } }
+  }), false);
+  assert.equal(newAgentStart.supportsFirstMessageDirectStart({
+    name: 'custom-direct', agent: 'acme/bot',
+    driver: { family: 'acme/bot', behaviors: { first_message_direct_start: true } }
+  }), true);
+
   // AgentLaunchChoices title & efforts
   assert.equal(builtinLauncherTitle('agy', '', dd.builtinDriverDescriptor('agy')), 'Antigravity');
   assert.equal(builtinLauncherTitle('agy'), 'Antigravity CLI');
