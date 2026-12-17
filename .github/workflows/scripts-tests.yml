@@ -20,6 +20,9 @@ jobs:
     env:
       CI_PYTHON_SHARD_INDEX: ${{ matrix.shard }}
       CI_PYTHON_SHARD_COUNT: '2'
+      # The lockfile-pinned TypeScript activates the heavier governance/ratchet suites; give them more than the
+      # 180s default per-suite cap on a loaded four-vCPU runner (the launcher still bounds the whole shard).
+      CI_PYTHON_SUITE_SECONDS: '300'
     steps:
       # Full history so a branch dispatch can merge-base origin/main (#11489); file contents only at the tip
       # (blob:none), with the few base files a suite reads fetched on demand from the public repository.
@@ -46,9 +49,9 @@ jobs:
           cache-dependency-path: scripts/ci/requirements.txt
       - name: Install script validation dependencies
         run: python3 -m pip install -r scripts/ci/requirements.txt
-      # The UI governance Python guards parse TSX with the lockfile-pinned TypeScript compiler. Without
-      # web/node_modules their TS-gated cases skip and the fail-closed suites error, so the shard installs
-      # the locked Web dependencies once; --ignore-scripts keeps the install to the compiler packages.
+      # The scripts lane contract runs every Python script test, including the TS-gated UI governance suites.
+      # Supply the lockfile-pinned compiler so they execute instead of skipping or failing closed; the dedicated
+      # ui-governance-ts job additionally asserts the named suites finish with zero skips.
       - name: Install pinned Web TypeScript
         working-directory: web
         run: npm ci --ignore-scripts
@@ -114,15 +117,17 @@ jobs:
             local dir="$1" suite="$2" log rc ran
             log="$(mktemp)"
             echo "::group::$dir/$suite"
-            (cd "$dir" && python3 -B -m unittest -v "$suite" >"$log" 2>&1)
-            rc=$?
+            # GitHub runs bash with -e; keep the failure code instead of aborting so the log is printed
+            # and the remaining suites still run for full failure aggregation.
+            rc=0
+            (cd "$dir" && python3 -B -m unittest -v "$suite" >"$log" 2>&1) || rc=$?
             cat "$log"
             echo "::endgroup::"
             if [ "$rc" -ne 0 ] || grep -Eq 'FAILED|ERROR|skipped=[1-9]' "$log" || ! grep -Eq '^OK$' "$log"; then
               echo "::error::$dir/$suite did not pass with every TS-gated test active (exit $rc)" >&2
               failed=1
             else
-              ran="$(sed -n 's/^Ran \([0-9][0-9]*\) tests.*/\1/p' "$log" | tail -1)"
+              ran="$(sed -n 's/^Ran \([0-9][0-9]*\) test.*/\1/p' "$log" | tail -1)"
               echo "$dir/$suite: ${ran:-?} tests ran, 0 skipped"
             fi
             rm -f "$log"
