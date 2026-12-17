@@ -529,6 +529,7 @@ internal/nodeupdate legacy
 internal/orcart legacy
 internal/osproc legacy
 internal/outboundcompose legacy
+internal/outboundhook core-capability neutral outbound hook seam approved in #34534
 internal/outboxcli legacy
 internal/pageruntime legacy
 internal/passwordpake legacy
