@@ -1189,6 +1189,10 @@ quoted that checks Node.js and the installed scripts with `if exist` and answers
 the program prints no JSON at all). Pictures attached to a
 message from Persona get the same check: a broken one is left out of the prompt with a line saying so.
 
+A foreground read waits up to 500 ms for an in-flight native error lookup. A reply can reach the export during
+that wait even if the lookup has not returned. At the deadline, reuse the snapshot only if it still matches
+the settled export. Otherwise reload the page without waiting for the native service again (#33999).
+
 Native model errors can be omitted from the JSONL export even when ACP reports a completed prompt. When an idle
 summary has unexported steps among its final eight, the companion reads them with `GetCascadeTrajectorySteps`, starting
 at the first unexported index, and puts every `ERROR_MESSAGE` back at its own index (#14627). A conversation another agy

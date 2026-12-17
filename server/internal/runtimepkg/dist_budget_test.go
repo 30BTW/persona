@@ -685,7 +685,9 @@ func TestDistBudget(t *testing.T) {
 	// adds 753 B packed (517,119 B -> 517,872 B, exact measured size with Go 1.27.4).
 	// Recovering terminal errors missing from AGY Desktop exports (#33960)
 	// adds 784 B packed (517,872 B -> 518,656 B, exact measured size).
-	const budget = 518_656
+	// Reading a changed AGY export at the native error wait boundary (#33999)
+	// adds 12 B packed (518,656 B -> 518,668 B, exact measured size).
+	const budget = 518_668
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -374,7 +374,10 @@ async function fixture(t, options = {}) {
   chmodSync(binary, 0o700)
   const node = await startFakeNode(t)
   const runtimeOptions = { home, agyDir: config, agyBin: binary, personadBin: binary, socketPath: node.path, log: () => {},
-    transient401RetryDelayMs: options.retryDelay ?? 10, exportPollMs: options.exportPollMs ?? 20, nativeErrorRetryMs: options.nativeErrorRetryMs }
+    transient401RetryDelayMs: options.retryDelay ?? 10, exportPollMs: options.exportPollMs ?? 20, nativeErrorRetryMs: options.nativeErrorRetryMs,
+    // These tests check what the fake native response contains. Allow for its
+    // process startup. The latency suite separately sets a short wait budget.
+    nativeErrorWaitMs: options.nativeErrorWaitMs ?? 1_500 }
   let runtime = createAgyRuntime(runtimeOptions)
   t.after(async () => { await runtime.stop(); db.close(); rmSync(home, { recursive: true, force: true }) })
   runtime.start()
@@ -931,30 +934,36 @@ test('a pending native error probe does not hold a completed prompt active', asy
   await items()
 })
 
-test('prepareTranscript refreshes the exported transcript after awaiting a native error probe', async (t) => {
-  const { calls, items, write, state, nativeFile } = await fixture(t, { holdErrors: true })
-  const release = () => {
-    const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
-    snapshot.holdErrors = false
-    writeFileSync(nativeFile, JSON.stringify(snapshot))
-  }
-  const pending = items()
-  await until('native error probe started', () => calls().some((call) => call.method === 'GetCascadeTrajectorySteps'))
-  try {
-    write([
-      input,
-      { step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-01-02T12:00:05Z', content: 'Fresh reply during error probe' },
-    ])
-    state(2)
-  } finally {
-    release()
-  }
-  const page = await pending
-  assert.ok(
-    page.items.some((item) => item.text === 'Fresh reply during error probe'),
-    'session.items must include steps written while awaiting errFlight',
-  )
-})
+for (const held of [false, true]) {
+  test(`prepareTranscript refreshes the exported transcript after a native error probe ${held ? 'times out' : 'finishes'}`, { timeout: 10_000 }, async (t) => {
+    const { calls, items, write, state, nativeFile } = await fixture(t, { holdErrors: true, nativeErrorWaitMs: 1_500 })
+    const release = () => {
+      const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+      snapshot.holdErrors = false
+      writeFileSync(nativeFile, JSON.stringify(snapshot))
+    }
+    let page
+    const pending = items()
+    await until('native error probe started', () => calls().some((call) => call.method === 'GetCascadeTrajectorySteps'))
+    try {
+      write([
+        input,
+        { step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-01-02T12:00:05Z', content: 'Fresh reply during error probe' },
+      ])
+      state(2)
+      // Hold the fake RPC open until the bounded page returns. Releasing it
+      // first would let the normal completion path hide a stale timeout page.
+      if (held) page = await pending
+    } finally {
+      release()
+    }
+    page ??= await pending
+    assert.ok(
+      page.items.some((item) => item.text === 'Fresh reply during error probe'),
+      'session.items must include steps written while awaiting errFlight',
+    )
+  })
+}
 
 test('native read reloads via session/resume when GetCascadeTrajectorySteps returns 404 not_found for an unloaded session', async (t) => {
   const { row, calls, items } = await fixture(t, { stepsNotFoundUnlessLoaded: true, nativeErrorRetryMs: 0 })

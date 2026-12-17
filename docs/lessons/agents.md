@@ -8,6 +8,12 @@ Exercise both a changed target and an invalidation followed by identical rules. 
 Normalize the configured route prefix before issuing a grant, then compare the full path the proxy will forward.
 When an approval is edited, check the relay's socket selector too. Remote nodes can receive an empty environment for two different relays.
 
+## Read the export at the native wait boundary (#33999)
+
+A slow error probe and a late file write can overlap. A test that always releases the probe before requesting
+the page only covers normal completion. Hold the probe until the page returns and verify that it includes the
+reply already present on disk. A fake worker should also read an existing completion marker when a retry starts.
+
 ## Observe background work after the foreground reply (#33980)
 
 An exported step can change from running to finished without advancing the last sequence. Verify the running
