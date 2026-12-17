@@ -395,8 +395,7 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 				delete(c.answered, k)
 			}
 		}
-		// An unrelated end closes an older wait; it did not answer the conversation's new turn.
-		if res.End != channel.EndUnrelated && !res.ReceiptOnly {
+		if r.MarksAnswered(res) {
 			c.answered[[2]string{r.MachineID, r.SessionID}] = now
 		}
 	}

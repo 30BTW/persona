@@ -152,7 +152,10 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 	if !found || !all {
 		return Reading{Last: after, History: history, Rescanned: rescan}, firstTo, false, nil
 	}
-	receiptTail := r.ReceiptPending && !bounded
+	rd := Reading{Last: after, History: history, Rescanned: rescan, receiptTail: r.ReceiptPending && !bounded}
+	if rd.receiptTail && len(tail) > 0 {
+		rd.receiptLastID = tail[len(tail)-1].ID
+	}
 	if named && len(answer) == 0 && !slices.ContainsFunc(tail, func(it proto.Item) bool { return it.Role == "assistant" }) {
 		// Its message is in, nothing after it yet: its turn has not answered (the session's status can come before its
 		// lines, two messages one right after the other): as one still waiting. Unless the turn was stopped before it
@@ -168,10 +171,11 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 		}
 		if (bounded || why != "" || hasTurnDuration(lastTurn)) && !retrying(lastTurn) && !tail[0].Queued {
 			if _, _, all, _ := runAnswerTail(r, notQueued(kept)); all {
-				return Reading{Found: true, Last: after, History: history, Rescanned: rescan, Stopped: why, receiptTail: receiptTail}, firstTo, true, nil
+				rd.Found, rd.Stopped = true, why
+				return rd, firstTo, true, nil
 			}
 		}
-		return Reading{Last: after, History: history, Rescanned: rescan, receiptTail: receiptTail}, firstTo, allFound, nil
+		return rd, firstTo, allFound, nil
 	}
 	var out []string
 	for _, it := range answer {
@@ -188,21 +192,12 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 	// An idle session can vouch for an unmarked reply only at its current
 	// tail. A later turn or a conflicting duration needs positive proof.
 	if r.ReceiptPending && words && !completed && (bounded || hasTurnDuration(tail)) {
-		return Reading{Last: after, History: history, Rescanned: rescan, receiptTail: receiptTail}, firstTo, allFound, nil
+		return rd, firstTo, allFound, nil
 	}
-	return Reading{
-		receiptTail: receiptTail,
-		Answer:      strings.Join(out, "\n\n"),
-		Found:       true,
-		Last:        after,
-		History:     history,
-		Rescanned:   rescan,
-		Stopped:     Stopped(tail),
-		Words:       words,
-		Completed:   completed,
-		InFlight:    inFlight(tail),
-		LastItemAt:  lastItemAt(tail),
-	}, firstTo, true, nil
+	rd.Found, rd.Answer = true, strings.Join(out, "\n\n")
+	rd.Stopped, rd.Words, rd.Completed = Stopped(tail), words, completed
+	rd.InFlight, rd.LastItemAt = inFlight(tail), lastItemAt(tail)
+	return rd, firstTo, true, nil
 }
 
 // findRescan locates a named run's message during a full rescan from seq 0 after a history change or seq shrink.
@@ -306,8 +301,8 @@ func isCIWakeID(id string) bool {
 
 // trimRunPart ends a run's transcript span before the next request. A standalone run can also be separated by an
 // untagged user input unless the run is following continuation turns. Explicit manager continuations and wakes
-// remain within the current span, while supervision turns and separate requests bound it. Folded parts retain the
-// legacy handling of untagged inputs within a known part.
+// remain within the current span, while supervision turns and separate requests bound it. A passive receipt needs
+// the same boundary for every folded part. Live folds keep their legacy handling of untagged inputs.
 //
 // A message the agent took into the turn while it worked (Queued: another sender's, a supervision digest) is no next
 // request: the turn goes on and its last words answer the run's message too, so the span runs through it. Bounding
@@ -417,7 +412,7 @@ func runAnswerTail(r *Run, items []proto.Item) (answer, tail []proto.Item, all, 
 		return nil, nil, false, false // one of its messages is not in the conversation yet
 	}
 	for i, p := range parts {
-		tail = trimRunPart(p, false)
+		tail = trimRunPart(p, r.ReceiptPending)
 		bounded = len(tail) < len(p)
 		if i < len(parts)-1 && !endsInWords(tail) {
 			continue

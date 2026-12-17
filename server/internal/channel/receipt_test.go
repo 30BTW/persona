@@ -168,3 +168,131 @@ func TestReceiptDoesNotDriveTypingOrWaitingCounts(t *testing.T) {
 		t.Fatalf("typing must stop with the last live answer: %d", n)
 	}
 }
+
+func TestFoldedReceiptStopsAtAnUntaggedRequest(t *testing.T) {
+	for _, kind := range []string{proto.KindText, proto.KindImage} {
+		for _, marked := range []bool{false, true} {
+			name := kind
+			if marked {
+				name += "/completed"
+			}
+			t.Run(name, func(t *testing.T) {
+				now := time.Now()
+				r := Run{MachineID: "machine", SessionID: "chat", MsgIDs: []string{"a", "b"}, ReceiptPending: true, Started: now.Add(-20 * time.Minute)}
+				look := Look{Now: now, Exists: true, Online: true}
+				items := []proto.Item{
+					{ID: "a-user", Seq: 1, Role: "user", Kind: proto.KindText, Text: "one", ClientMsgID: "a"},
+					{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "first reply"},
+					{ID: "b-user", Seq: 3, Role: "user", Kind: proto.KindText, Text: "two", ClientMsgID: "b"},
+					{Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "second reply"},
+				}
+				if marked {
+					items = append(items, proto.Item{Seq: 5, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{UserItemID: "b-user", DurationMS: 150}})
+				}
+				items = append(items,
+					proto.Item{ID: "owner", Seq: 6, Role: "user", Kind: kind, Text: "another"},
+					proto.Item{Seq: 7, Role: "assistant", Kind: proto.KindText, Text: "other app reply"},
+					proto.Item{Seq: 8, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{UserItemID: "owner", DurationMS: 150}},
+				)
+				got, err := ReadReceipt(t.Context(), &pagedSource{page: 1, items: items}, r, look, r.Check(look))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !marked {
+					if got != nil {
+						t.Fatalf("used later evidence: %+v", got)
+					}
+				} else if got == nil || got.Answer != "first reply\n\nsecond reply" || !got.ReceiptOnly {
+					t.Fatalf("wrong folded result: %+v", got)
+				}
+				if WatchedInput(items, []Run{r}, "machine", "chat") {
+					t.Fatal("a watch masked the app turn")
+				}
+			})
+		}
+	}
+}
+
+func TestWatchedInputFollowsOnlyAnchoredContinuations(t *testing.T) {
+	watch := Run{MachineID: "machine", SessionID: "chat", ReceiptPending: true, MsgIDs: []string{"a", "b"}}
+	input := proto.Item{Seq: 1, ID: "open", Role: "user", Kind: proto.KindText, ClientMsgID: "b", Text: "check"}
+	answer := proto.Item{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "progress"}
+	retry := proto.Item{Seq: 3, Role: "user", Kind: proto.KindText, Source: &proto.MessageSource{Kind: proto.SourceAutoContinue}, Text: "continue"}
+	wake := proto.Item{Seq: 5, Role: "user", Kind: proto.KindText, ClientMsgID: "work-wake:next", Text: "wake"}
+	own := proto.Item{Seq: 4, Role: "user", Kind: proto.KindText, Text: "ordinary app turn"}
+	supervised := proto.Item{Seq: 4, Role: "user", Kind: proto.KindText, Text: "supervised", Source: &proto.MessageSource{Kind: proto.SourceSupervision}}
+	for _, tc := range []struct {
+		name  string
+		items []proto.Item
+		owned bool
+	}{
+		{"automatic", []proto.Item{input, answer, retry, answer}, true},
+		{"wake", []proto.Item{input, answer, wake, answer}, true},
+		{"chain", []proto.Item{input, answer, retry, answer, wake, answer}, true},
+		{"ordinary", []proto.Item{input, answer, retry, own, answer}, false},
+		{"other wake", []proto.Item{input, answer, own, answer, wake, answer}, false},
+		{"supervisor", []proto.Item{input, answer, supervised, wake, answer}, false},
+		{"unknown parent", []proto.Item{retry, answer, wake, answer}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WatchedInput(tc.items, []Run{watch}, "machine", "chat"); got != tc.owned {
+				t.Fatalf("owned=%v, want %v", got, tc.owned)
+			}
+		})
+	}
+}
+
+func TestWatchRequiresTheSameTailBeyondAWakePage(t *testing.T) {
+	original := proto.Item{ID: "request", Role: "user", Seq: 1, Kind: proto.KindText, Text: "run", ClientMsgID: "id"}
+	wake := proto.Item{ID: "wake", Role: "user", Seq: 3, Kind: proto.KindText, Text: "continue", ClientMsgID: "work-wake:2"}
+	answer := proto.Item{ID: "answer", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "late"}
+	page := []proto.Item{wake, answer}
+	watch := Run{MachineID: "box", SessionID: "task", MsgIDs: []string{"id"}, ReceiptPending: true}
+	for _, tc := range []string{"match", "changed history", "different input", "newer reply", "not pending", "unreadable", "different machine", "different session", "visible anchor"} {
+		t.Run(tc, func(t *testing.T) {
+			run := watch
+			src := &pagedSource{page: 1, items: []proto.Item{original, wake, answer}}
+			shown := page
+			switch tc {
+			case "changed history":
+				src.items[2].ID = "renumbered"
+			case "different input":
+				src.items = []proto.Item{original, {ID: "new", Seq: 2, Role: "user", Kind: proto.KindText, Text: "different"}, wake, answer}
+			case "newer reply":
+				src.items[2].Seq++
+			case "not pending":
+				run.ReceiptPending = false
+			case "unreadable":
+				src.fail = errors.New("temporary")
+			case "different machine":
+				run.MachineID = "elsewhere"
+			case "different session":
+				run.SessionID = "another"
+			case "visible anchor":
+				shown = src.items
+			}
+			got := WatchedMirror(t.Context(), src, shown, []Run{run}, "box", "task")
+			if got != (tc == "match" || tc == "visible anchor") {
+				t.Fatalf("watched=%v", got)
+			}
+			switch tc {
+			case "visible anchor", "not pending", "different machine", "different session":
+				if len(src.after) > 0 {
+					t.Errorf("unnecessary transcript reads: %v", src.after)
+				}
+			}
+		})
+	}
+}
+
+func TestRecalledReceiptDoesNotRefreshTheAnsweredMarker(t *testing.T) {
+	r := Run{ReceiptPending: true}
+	if r.MarksAnswered(&Result{Quiet: true, End: EndRecalled}) || r.MarksAnswered(&Result{ReceiptOnly: true, End: EndDone}) ||
+		!r.MarksAnswered(&Result{End: EndDone, Answer: "current result"}) {
+		t.Fatal("passive receipt accounted for the wrong turn")
+	}
+	r.ReceiptPending = false
+	if !r.MarksAnswered(&Result{End: EndRecalled}) || r.MarksAnswered(&Result{End: EndUnrelated}) {
+		t.Fatal("active run lost its normal completion rules")
+	}
+}

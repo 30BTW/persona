@@ -95,21 +95,71 @@ func ApprovalReplyTo(runs []Run, machine, session string) string {
 	return ""
 }
 
-// WatchedInput keeps an unconfirmed answer on its original route, without
-// suppressing a later app turn just because it uses the same conversation.
-func WatchedInput(items []proto.Item, runs []Run, machine, session string) bool {
-	start, end := lastTurnInputGroup(items)
-	if start < 0 {
-		return false
+// MarksAnswered reports whether a finished run should suppress mirrors and
+// phone completion notices for the conversation's current turn.
+func (r *Run) MarksAnswered(res *Result) bool {
+	return res.End != EndUnrelated && !res.ReceiptOnly && !(r.ReceiptPending && res.End == EndRecalled)
+}
+
+// watchedAnchor walks back through explicit manager continuations to the
+// request they belong to. A separate app or supervision input ends the walk.
+func watchedAnchor(items []proto.Item) (anchor []proto.Item, truncated bool) {
+	for {
+		start, end := lastTurnInputGroup(items)
+		if start < 0 {
+			return nil, truncated
+		}
+		group := items[start:end]
+		if slices.ContainsFunc(group, isSupervisionTurnStart) || !slices.ContainsFunc(group, isContinuationTurnStart) {
+			return group, false
+		}
+		items, truncated = items[:start], true
 	}
+}
+
+// WatchedInput needs a matching original message, including a tag on
+// another block of the same input. A continuation alone is not evidence.
+func WatchedInput(items []proto.Item, runs []Run, machine, session string) bool {
+	anchor, _ := watchedAnchor(items)
+	return watchedMessage(anchor, runs, machine, session)
+}
+
+func watchedMessage(anchor []proto.Item, runs []Run, machine, session string) bool {
 	for i := range runs {
 		r := &runs[i]
 		if r.ReceiptPending && r.MachineID == machine && r.SessionID == session {
-			for _, it := range items[start:end] {
+			for _, it := range anchor {
 				if it.ClientMsgID != "" && slices.Contains(r.MsgIDs, it.ClientMsgID) {
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+// WatchedMirror handles a last-turn page that starts at a wake. Only
+// re-read in that case, and require the original IDs and the very same tail.
+func WatchedMirror(ctx context.Context, src ItemSource, items []proto.Item, runs []Run, machine, session string) bool {
+	if len(runs) == 0 || len(items) == 0 {
+		return false
+	}
+	anchor, more := watchedAnchor(items)
+	if !more {
+		return watchedMessage(anchor, runs, machine, session)
+	}
+	last := items[len(items)-1]
+	if last.ID == "" || last.Seq <= 0 {
+		return false
+	}
+	for _, r := range runs {
+		if !r.ReceiptPending || r.MachineID != machine || r.SessionID != session || len(r.MsgIDs) == 0 {
+			continue
+		}
+		r.Probe, r.FollowContinuations = "", false
+		rd, err := ReadTurn(ctx, src, &r)
+		if err == nil && rd.receiptTail && rd.Last == last.Seq && rd.receiptLastID == last.ID {
+			return true
 		}
 	}
 	return false

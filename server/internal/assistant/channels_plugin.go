@@ -1091,7 +1091,7 @@ func (s *Service) channelLastTurnOf(ctx context.Context, machine, session string
 	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": 1, "lazy_images": true}, &res); err != nil {
 		return "", "", "", false
 	}
-	if channel.WatchedInput(res.Items, s.channelRuns(""), machine, session) {
+	if channel.WatchedMirror(ctx, busTranscript{s: s, machine: machine, session: session}, res.Items, s.channelRuns(""), machine, session) {
 		return "", "", "", false
 	}
 	asked := ""

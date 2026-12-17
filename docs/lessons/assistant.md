@@ -8,6 +8,9 @@
 - A passive receipt owns its input, not a whole conversation (#34018). Check for active ownership separately
   when routing approvals, selecting an anchor, mirroring a turn and publishing completion markers. A delayed answer
   can arrive in the same read as the next turn. Only a current answer may suppress that turn's mirror.
+  Keep the same boundary for each folded part (#34047), including an untagged app input. Trace explicit
+  continuations back to an original message before suppressing their mirror. If a page starts at a wake,
+  require the same final item and sequence on the bounded transcript read.
 
 - A completed send and an observed turn are separate facts (#33974). The session list and the delayed settlement
   callback can present the same idle conversation twice. Keep a bounded wait after a queued send, release on a
