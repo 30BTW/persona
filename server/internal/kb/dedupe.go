@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/kb/kblexicon"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -141,16 +142,13 @@ func nameWords(p *Project) []string {
 	var out []string
 	for _, n := range append([]string{p.Name}, p.Aliases...) {
 		for _, w := range strings.Split(Slug(n), "-") {
-			if len([]rune(w)) >= 2 && !genericWord[w] {
+			if len([]rune(w)) >= 2 && !kblexicon.IsGenericWord(w) {
 				out = addUnique(out, w)
 			}
 		}
 	}
 	return out
 }
-
-var genericWord = map[string]bool{"项目": true, "方案": true, "需求": true, "支持": true, "优化": true, "改版": true, "上线": true,
-	"迭代": true, "联调": true, "接入": true, "agent": true, "ai": true, "the": true, "and": true}
 
 // DedupeProjects asks about at most max candidate pairs not judged yet (or judged different a while ago) and merges
 // the ones the model calls the same. Returns how many were merged.

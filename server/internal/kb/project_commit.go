@@ -54,6 +54,12 @@ func (e *Engine) commitProject(snapshot *Project, input projectInput, d projectD
 	if d.Goal != "" && !taggingFieldLocked(&current.Tagging, "goal") {
 		current.Goal = oneLine(d.Goal)
 	}
+	if role := []rune(oneLine(d.MyRole)); len(role) > 0 && !taggingFieldLocked(&current.Tagging, "my_role") {
+		if len(role) > 80 {
+			role = role[:80]
+		}
+		current.MyRole = string(role)
+	}
 	if (d.Kind == "short" || d.Kind == "long") && !taggingFieldLocked(&current.Tagging, "project_kind") {
 		current.Kind = d.Kind
 	}

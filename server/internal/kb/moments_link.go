@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/kb/kblexicon"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -43,7 +44,7 @@ func cleanKeywords(in []string) []string {
 
 func usefulKeyword(k string) bool {
 	r := []rune(k)
-	if len(r) == 0 || genericWord[strings.ToLower(k)] {
+	if len(r) == 0 || kblexicon.IsGenericWord(strings.ToLower(k)) {
 		return false
 	}
 	for _, c := range r {

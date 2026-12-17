@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/kb/kblexicon"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -56,6 +57,12 @@ type Engine struct {
 	// ExtraDirs are directories outside the data dir that Search also reads (Markdown files, read only): notes the
 	// user keeps elsewhere, e.g. a git repository of facts. Absolute paths.
 	ExtraDirs []string
+	// LexiconDir is the primary knowledge-base directory whose .lexicon.json supplies aliases and domains. Empty
+	// uses Store.Dir for a writable primary store; a read-only shared archive then uses no lexicon unless the primary
+	// directory is supplied explicitly.
+	LexiconDir string
+	// AliasExpand enables single-scan synonymous OR groups in kb_search. It is off by default.
+	AliasExpand bool
 	// Index mirrors an entity into the hub's Postgres index (optional).
 	Index func(kind, id, name string, t Tagging, oneLine string, updated time.Time)
 	// Unindex removes index rows (recordings deleted or past their retention; optional).
@@ -129,6 +136,9 @@ type Engine struct {
 	failed atomic.Int32
 
 	find findCache // what Find read last time, kept while the files are unchanged (find_cache.go)
+
+	lexiconOnce   sync.Once
+	lexiconLoader *kblexicon.Loader
 
 	extraDirProbeMu sync.Mutex
 	extraDirProbes  map[string]*extraDirProbe // probes still reading, keyed by directory path

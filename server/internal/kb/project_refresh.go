@@ -105,6 +105,7 @@ type projectDigest struct {
 	Summary    string     `json:"summary"`
 	OneLine    string     `json:"one_line"`
 	Goal       string     `json:"goal"`
+	MyRole     string     `json:"my_role"`
 	Kind       string     `json:"kind"`
 	Status     string     `json:"status"`
 	Importance string     `json:"importance"`
