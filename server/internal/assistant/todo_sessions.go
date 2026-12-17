@@ -393,6 +393,11 @@ func (s *Service) autoLinkTodos(machine string, sessions []proto.Session) bool {
 			}
 		}
 	}
+	if doneLinked || len(pending) > 0 {
+		// The automatic SpawnFrom/membership link changes card ownership exactly like the manual link: advance the
+		// generation so an in-flight gone-reviewer migration re-resolves instead of committing a stale route.
+		s.bumpCardOwnershipGen()
+	}
 	return doneLinked || len(pending) > 0
 }
 

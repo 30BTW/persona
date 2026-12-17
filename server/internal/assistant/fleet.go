@@ -51,8 +51,11 @@ type interactionAdmission struct {
 
 // fleetBook is what the manager keeps of it.
 type fleetBook struct {
-	batchDelivery    actionbatchhost.Deliveries
-	mu               sync.Mutex
+	batchDelivery actionbatchhost.Deliveries
+	mu            sync.Mutex
+	// cardOwnershipGen monotonic card supervisor/route-ownership changes (transfer, reviewer replacement); migrations
+	// resolve ownership off-lock and re-read it in the commit section to abort a destination that moved meanwhile.
+	cardOwnershipGen atomic.Uint64
 	interactions     map[string]*pending
 	admissions       map[string]*interactionAdmission
 	cardBurst        *cardburst.Tracker

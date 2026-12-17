@@ -2532,6 +2532,9 @@ func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid,
 	if err != nil {
 		return err
 	}
+	// Linking an agent session to a task can change which to-do owns its cards/supervisor. Advance the ownership
+	// generation so an in-flight card migration re-resolves instead of committing a stale route.
+	s.bumpCardOwnershipGen()
 	s.linksChanged(ctx)
 	s.todosChanged(ctx)
 	// A plan-created pipeline waits for its Agent: this is where its current stage's prompt goes out.
