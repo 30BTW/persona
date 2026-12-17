@@ -65,7 +65,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		"main_auto_compact_turn_end", "prioritize_owner_requests", "main_background_holds_turn",
 		"agent_tasks", "task_lessons", "accept_goal_landing_check", "accept_unlanded_followup_required",
 		"handoff_requires_structure", "supervision_triage", "pr_events_route_to_agent", "urgent_relay",
-		"dashboards",
+		"relay_no_interrupt_owner_turn", "dashboards",
 	)
 	add(account, experimental, medium, off,
 		settings.PromptRuntimeSlimKey, settings.PromptDirectKey, settings.PromptWorkerSlimKey,

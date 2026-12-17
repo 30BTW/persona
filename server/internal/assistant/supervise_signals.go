@@ -186,10 +186,11 @@ type superviseSignal struct {
 	Machine, Session string
 	// Launcher is the actual launcher a failed start used. Recipient is the final conversation or task-leader
 	// destination, and NotBefore holds a repeated failure until its persistent deduplication window expires.
-	Launcher  string
-	Recipient string
-	NotBefore time.Time
-	Remedying bool
+	Launcher           string
+	Recipient          string
+	NotBefore          time.Time
+	Remedying          bool
+	InterruptAttempted bool `json:"interrupt_attempted,omitempty"`
 	// Generation identifies a failed-start event independently of its queue position. failedClaim is the local
 	// manager's delivery claim; Claims in the durable batch document carries it between managers.
 	Generation  time.Time `json:"generation,omitzero"`

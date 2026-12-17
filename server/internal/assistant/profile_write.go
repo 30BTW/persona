@@ -967,6 +967,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.RelayQueueAlertMinutes != nil {
 			v.RelayQueueAlertMinutes = in.RelayQueueAlertMinutes
 		}
+		relaypriority.ApplyBoolPtr(&v.RelayNoInterruptOwnerTurn, in.RelayNoInterruptOwnerTurn)
 		if in.SupervisionTriage != nil {
 			v.SupervisionTriage = in.SupervisionTriage
 		}

@@ -935,6 +935,14 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"busy non-owner turns while keeping active owner turns protected. Applies from the next send",
 			Value: "true or false",
 		},
+		"assistant.relay_no_interrupt_owner_turn": {
+			Title: "Relay messages wait behind the owner's turn",
+			About: "off (the default): urgent relay and supervision messages may interrupt a running turn with the existing steer policy. " +
+				"on: machine-generated relay, supervision and task-callback messages never press Escape or interrupt an active owner turn; " +
+				"they queue and are delivered at the turn boundary. The owner's own explicit Steer / Send now still interrupts. " +
+				"Applies from the next relay delivery",
+			Value: "true or false",
+		},
 		"assistant.relay_queue_alert_minutes": {
 			Title: "Queue-wait timeout reminder for conversation messages",
 			About: "0 (the default): queued wake-intended conversation_send messages wait silently until delivered. " +
@@ -1256,6 +1264,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.question_timeout_minutes":            "title_question_timeout_minutes",
 	ParkWatchAutoApproveKey:                         "title_park_watch_auto_approve",
 	"assistant.urgent_relay":                        "title_urgent_relay",
+	"assistant.relay_no_interrupt_owner_turn":       "title_relay_no_interrupt_owner_turn",
 	"assistant.relay_queue_alert_minutes":           "title_relay_queue_alert_minutes",
 	"model_profiles.bindings":                       "title_model_bindings",
 	"model_profiles.tiers":                          "title_model_tiers",

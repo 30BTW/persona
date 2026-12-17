@@ -832,6 +832,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			var permBackoff time.Duration
 			if err != nil && !keep {
 				failure = relayFailureOf(err)
+				msg.InterruptAttempted = msg.InterruptAttempted || supervisequeue.IsSteerTimeout(err) // persist for dequeue retry (#33624 R2-Q6)
 				if failure == relayFailedRefused {
 					refused = true
 					stays, then = s.relayRefused(machine, id, msg, err)
@@ -1310,7 +1311,7 @@ func (s *Service) drainHeldRelays(ctx context.Context, now time.Time) {
 
 func (s *Service) sweepRelayQueueAlerts(ctx context.Context, now time.Time) {
 	here := s.settings(ctx)
-	mins := relayQueueAlertMinutesOf(here)
+	mins := relaypriority.AlertMinutesOf(here.RelayQueueAlertMinutes)
 	if mins <= 0 {
 		return
 	}
