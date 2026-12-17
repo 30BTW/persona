@@ -16,6 +16,7 @@ import {
   buildCoreTaskDoneCheckRequest,
   buildCoreTaskEditRequest,
   buildCoreTaskHandOffMessage,
+  buildCoreTaskPipelineRequest,
   buildCoreTaskQuietRequest,
   buildCoreTaskRemoveGateRequest,
   buildCoreTaskRetryRequest,
@@ -51,6 +52,7 @@ import {
   parseCoreTaskDetailResponse,
   parseCoreTasksListResponse,
   parseProgressEntryCount,
+  parseRolePipelineDocument,
   projectCoreTaskCriterion,
   resolveProgressNoNewKey,
   resolveTasksCapability,
@@ -61,6 +63,7 @@ import {
 } from '../core/TasksKernel';
 import type {
   CoreTasksTabFilter,
+  RolePipelineDocument,
   TasksKernelAgentRef,
   TasksKernelAskOption,
   TasksKernelCounts,
@@ -100,6 +103,7 @@ import { AgentCommunicationScopesCard } from './AgentCommunicationScopesCard';
 import { CardLinksView } from './CardLinksView';
 import { SecondOpinionPanel } from './SecondOpinionPanel';
 import { TodoDecisionsSection } from './TodoDecisionsSection';
+import { RolePipelineWorkflowCard } from './RolePipelineWorkflowCard';
 import { decisionContentHash, supportsSecondOpinion } from '../core/CrossModelReview';
 import type { SecondOpinionDecisionInput, SecondOpinionDecisionOption } from '../core/CrossModelReview';
 import type { CardDeliverableInput, CardDeliverableLink } from '../core/CardLinks';
@@ -196,6 +200,7 @@ export struct CoreTasksView {
   @Local private selectedTaskId: string = '';
   @Local private selectedTaskManager: string = '';
   @Local private detail: TasksKernelDetailResponse | undefined = undefined;
+  @Local private rolePipeline: RolePipelineDocument | undefined = undefined;
   @Local private detailLoading: boolean = false;
   @Local private detailError: string = '';
   @Local private detailNotFound: boolean = false;
@@ -510,6 +515,7 @@ export struct CoreTasksView {
     this.selectedTaskId = '';
     this.selectedTaskManager = '';
     this.detail = undefined;
+    this.rolePipeline = undefined;
     this.detailLoading = false;
     this.detailError = '';
     this.detailNotFound = false;
@@ -993,6 +999,9 @@ export struct CoreTasksView {
     this.detailLoading = true;
     this.detailError = '';
     this.detailNotFound = false;
+    if (this.detail?.task.id !== taskId) {
+      this.rolePipeline = undefined;
+    }
 
     const req = buildCoreTaskDetailRequest(taskId, manager);
     try {
@@ -1003,6 +1012,11 @@ export struct CoreTasksView {
         this.detail = parsed;
         if (parsed.task.title) {
           this.onTitle(parsed.task.title);
+        }
+        if (parsed.task.role_pipeline !== undefined) {
+          void this.loadRolePipeline(parsed.task.id, parsed.task.manager, seq);
+        } else {
+          this.rolePipeline = undefined;
         }
       } else {
         this.detailError = 'failed';
@@ -1027,6 +1041,23 @@ export struct CoreTasksView {
         this.detailError = err.code || 'failed';
       } else {
         this.detailError = 'failed';
+      }
+    }
+  }
+
+  private async loadRolePipeline(taskId: string, manager: string, expectedDetailSeq: number): Promise<void> {
+    if (!taskId || (!this.model.connected && !this.model.demo)) return;
+    const owner = this.model;
+    const gen = owner.connectionGeneration();
+    const scope = owner.scope();
+    const req = buildCoreTaskPipelineRequest(taskId, manager);
+    try {
+      const raw = await owner.repo().call(req.path, req.method, {}, '', undefined, false, undefined, false, undefined, req.headers);
+      if (!this.mounted || expectedDetailSeq !== this.detailSeq || owner !== this.model || !owner.owns(gen, scope)) return;
+      this.rolePipeline = parseRolePipelineDocument(raw);
+    } catch (_) {
+      if (this.mounted && expectedDetailSeq === this.detailSeq && owner === this.model && owner.owns(gen, scope)) {
+        this.rolePipeline = undefined;
       }
     }
   }
@@ -2039,6 +2070,15 @@ export struct CoreTasksView {
           onChanged: () => { void this.loadTaskDetail(d.task.id, d.task.manager); },
           onLink: (address: string) => { this.openTaskLink(address, d.task.manager); }
         })
+
+        if (this.rolePipeline) {
+          RolePipelineWorkflowCard({
+            pipeline: this.rolePipeline,
+            summary: d.task.role_pipeline,
+            taskRawPhase: d.task.rawPhase,
+            compact: this.isCompact
+          })
+        }
 
         AgentCommunicationScopesCard({
           model: this.model, showSwitch: false, collapsible: true, todoId: d.task.id, managerOverride: d.task.manager || this.selectedTaskManager
