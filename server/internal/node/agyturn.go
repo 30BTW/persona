@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelretry"
 	"github.com/nwverse/persona/server/internal/node/agypromptnotice"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -152,7 +153,7 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 				}
 				afterWork = true
 				clearActivity() // the reply's words came after the tool call
-				if !inCompactTurn && step.Status == "DONE" && len(step.ToolCalls) == 0 {
+				if !inCompactTurn && nodekit.AgyStepIsDone(step.Status) && len(step.ToolCalls) == 0 {
 					final = step
 				}
 			}
@@ -177,7 +178,7 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 			}
 			turnErrStep = step
 			turnErrAfterWork = afterWork
-		case "SYSTEM_MESSAGE":
+		case "SYSTEM_MESSAGE", "CORTEX_STEP_TYPE_SYSTEM_MESSAGE":
 			final = nil
 		case "CHECKPOINT":
 			if final != nil {

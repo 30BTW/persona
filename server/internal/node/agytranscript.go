@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agyinput"
 	"github.com/nwverse/persona/server/internal/node/agyplan"
 	"github.com/nwverse/persona/server/internal/node/agypromptnotice"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
@@ -140,15 +141,6 @@ type agyRevision struct {
 	branch, native, rewrite string
 	steps                   []agyStepMemo
 	full                    os.FileInfo // snapshot that supplied restored text
-}
-
-func isAgyStepRunning(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "RUNNING", "PENDING", "IN_PROGRESS", "QUEUED":
-		return true
-	default:
-		return false
-	}
 }
 
 // renderedHash hashes only the fields projected into transcript items so
@@ -346,7 +338,7 @@ func (f *agyFold) addWithMode(raw []byte, metaOnly bool) {
 			if floor >= 0 {
 				prev := steps[floor]
 				if prev.seq == step.seq && step.Type == prev.Type && prev.CreatedAt == step.CreatedAt {
-					updatesRunning = isAgyStepRunning(prev.Status)
+					updatesRunning = nodekit.AgyLiveStatus(prev.Status)
 					if prev.Type == "GENERIC" {
 						step.backgroundStart = prev.backgroundStart
 						if step.backgroundStart == "" && updatesRunning && agyBackgroundNotice(prev.Content) != "" {
@@ -372,7 +364,7 @@ func (f *agyFold) addWithMode(raw []byte, metaOnly bool) {
 				if step.seq < last.seq || step.Type != last.Type || step.CreatedAt != last.CreatedAt {
 					rev.branch = agyDigest(rev.branch + "\n" + string(line))
 					rev.native = ""
-				} else if !metaOnly && !isAgyStepRunning(last.Status) && step.rendered != last.rendered {
+				} else if !metaOnly && !nodekit.AgyLiveStatus(last.Status) && step.rendered != last.rendered {
 					sum := sha256.Sum256(line)
 					rev.native = fmt.Sprintf("%x", sum[:10])
 				}
@@ -401,7 +393,7 @@ func (f *agyFold) revision(length int, hash [32]byte) agyRevision {
 			seq:      s.seq,
 			key:      s.key,
 			rendered: s.rendered,
-			running:  isAgyStepRunning(s.Status),
+			running:  nodekit.AgyLiveStatus(s.Status),
 		}
 	}
 	return rev
@@ -644,7 +636,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 					Role: "system", Kind: proto.KindNotice, Wake: true, Text: transcript.BackgroundTaskUpdate})
 			}
 			delivered, notified = "", false
-			if step.Type == "PLANNER_RESPONSE" && step.Status == "DONE" && step.Error == "" && strings.TrimSpace(step.Content) != "" && len(step.ToolCalls) == 0 {
+			if step.Type == "PLANNER_RESPONSE" && nodekit.AgyStepIsDone(step.Status) && step.Error == "" && strings.TrimSpace(step.Content) != "" && len(step.ToolCalls) == 0 {
 				delivered = step.key
 				if len(receipts) > 0 {
 					priorWakeKey = step.wakeKey()
@@ -655,7 +647,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 		// to take the next result, which would shift every later result onto the wrong call.
 		pairing.ObserveType(step.Type)
 		switch step.Type {
-		case "SYSTEM_MESSAGE":
+		case "SYSTEM_MESSAGE", "CORTEX_STEP_TYPE_SYSTEM_MESSAGE":
 			notified = delivered != ""
 		case "USER_INPUT":
 			if step.Source == "" || step.Source == "USER_EXPLICIT" {
@@ -765,7 +757,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 			}
 			callID, planSnap := pairing.Resolve(step.seq, step.Index, "call_"+step.key+"_0", step.Error, step.Status, text, at)
 			it := add("0", "user", proto.KindToolResult, text)
-			it.ToolUseID, it.IsError, it.PlanSnapshot = callID, step.Error != "" || step.Status == "ERROR", planSnap
+			it.ToolUseID, it.IsError, it.PlanSnapshot = callID, step.Error != "" || nodekit.AgyStepStatus(step.Status) == "ERROR", planSnap
 			if step.Error == "" && (slices.Contains(step.TruncatedFields, "content") || transcript.IsAntigravityExternalOutputNotice(text)) {
 				if history.outputs == nil {
 					history.outputs = make(map[string]int)
