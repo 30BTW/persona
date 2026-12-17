@@ -1,5 +1,9 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- A completed send and an observed turn are separate facts (#33974). The session list and the delayed settlement
+  callback can present the same idle conversation twice. Keep a bounded wait after a queued send, release on a
+  working update, and retain working-to-idle changes seen while the send is still in flight.
+
 - Keep the origin of a default alongside its value before replacing a manager hello (#33378). A local launcher
   can match the hub's choice today and mask a different one tomorrow. Bind both the reply and the updates to
   the connection at dial time. Looking up the current connection when an old reply runs gives it the new

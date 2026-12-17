@@ -2339,6 +2339,11 @@ other conversations) goes through one per-conversation queue (`assistant.relay`,
   shape is otherwise unchanged. A previous version reads the queue as before and drops the fields on its next save, after
   which those messages rank and wait as ordinary ones and no hold applies; a hand-over then stays `queued` until it
   expires, and the one a reply answered stays `delivered`. A message queued before `queued_at` existed counts its queue age from its own time (`at`).
+- **One queued message per turn (#33974).** An idle list and the delayed settlement of the same turn can both
+  wake delivery. When the node accepts the head with more messages waiting, a repeated idle row cannot release
+  the next one until the new turn starts. A working or starting row hands back to the usual busy check. A whole
+  turn observed during the send releases the next message immediately. If the start update is lost, the existing
+  retry gap bounds the wait to 30 seconds. This wait is in memory only. A refusal or stale head does not arm it.
 - **The owner's whole round comes first (#6394).** The owner-turn gate (`relayBook.ownerTurns`, in memory only). When the owner sends a message to a conversation, the gate arms for
   it and every queued message waits for the whole of the round that starts for them, whatever its rank — including a
   late `ask_user` answer that the five-minute decision cap would otherwise let through. The owner's own message never

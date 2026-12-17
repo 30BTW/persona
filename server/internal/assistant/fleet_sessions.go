@@ -202,6 +202,12 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 
 // turnEndSeen is what a working → stopped edge of sess starts: its finished push, the next message's suggestion and the turn's end for the conversations and tasks (TurnEnded). The caller ends a "just me" mark after it (justMeEnded).
 func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time) {
+	b := &s.relays
+	b.mu.Lock()
+	if len(b.st.Queue[sess.SessionID]) != 0 {
+		b.drainTurns.Settling(sess.SessionID, b.clock(), relayRetryGap)
+	}
+	b.mu.Unlock()
 	ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
 	if s.meetingTurnEnded(machine, sess.SessionID) { // no finished push, and the other turns' stay as they were
 		s.inOrder(func() { go s.turnEnded(context.Background(), ref, true) })
