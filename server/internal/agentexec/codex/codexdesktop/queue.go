@@ -131,3 +131,90 @@ func CheckSettings(found bool, model, effort, savedModel, savedEffort string) er
 	}
 	return nil
 }
+
+type queueInputItem struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// QueueEntry is one entry of a Codex app-server thread's persistent queue (`thread/queue/list`).
+type QueueEntry struct {
+	id    string
+	input []queueInputItem
+}
+
+// UnmarshalJSON decodes a single `thread/queue/list` entry.
+func (e *QueueEntry) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		ID    string           `json:"id"`
+		Input []queueInputItem `json:"input"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	e.id, e.input = raw.ID, raw.Input
+	return nil
+}
+
+// ID returns the queued submission ID.
+func (e QueueEntry) ID() string { return e.id }
+
+// HasID reports whether the entry carries a submission ID.
+func (e QueueEntry) HasID() bool { return e.id != "" }
+
+// Text returns the concatenated text inputs of the entry.
+func (e QueueEntry) Text() string {
+	out := ""
+	for _, in := range e.input {
+		if in.Type == "text" && in.Text != "" {
+			if out != "" {
+				out += "\n"
+			}
+			out += in.Text
+		}
+	}
+	return out
+}
+
+// TextOnly reports whether the entry contains only text inputs.
+func (e QueueEntry) TextOnly() bool {
+	if len(e.input) == 0 {
+		return false
+	}
+	for _, in := range e.input {
+		if in.Type != "text" {
+			return false
+		}
+	}
+	return true
+}
+
+// QueueEntryTexts extracts non-empty text projections from queue entries.
+func QueueEntryTexts(entries []QueueEntry) []string {
+	texts := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if tx := e.Text(); tx != "" {
+			texts = append(texts, tx)
+		}
+	}
+	return texts
+}
+
+// SteerTextInput is one typed text element in a Codex app-server `turn/steer` input slice.
+type SteerTextInput struct {
+	text string
+}
+
+// MarshalJSON encodes the `turn/steer` text item with an empty `text_elements` array.
+func (s SteerTextInput) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Type         string     `json:"type"`
+		Text         string     `json:"text"`
+		TextElements []struct{} `json:"text_elements"`
+	}{Type: "text", Text: s.text, TextElements: []struct{}{}})
+}
+
+// SteerInput builds a single-text app-server turn input slice.
+func SteerInput(text string) []SteerTextInput {
+	return []SteerTextInput{{text: text}}
+}
