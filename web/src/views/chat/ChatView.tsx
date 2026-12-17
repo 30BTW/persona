@@ -4200,8 +4200,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const showConversationTasks = Boolean((assistant || inPage) && !embedded && !chrome && session?.space !== "health");
   const conversationTasksOpen = panel?.kind === "conversation-tasks" && panel.mid === mid && panel.sid === sid;
   const conversationTasks = useMemo<ChatHeaderPlacement | undefined>(() => (showConversationTasks
-    ? { id: CONVERSATION_TASKS, checked: conversationTasksOpen, onSelect: () => togglePanel({ kind: "conversation-tasks", manager: skillManager, mid, sid }) }
-    : undefined), [showConversationTasks, conversationTasksOpen, mid, sid, skillManager]);
+    ? {
+      id: CONVERSATION_TASKS, checked: conversationTasksOpen,
+      onSelect: () => togglePanel({ kind: "conversation-tasks", manager: skillManager, mid, sid, workspaceDefault: assistant && workspaceLab() }),
+    }
+    : undefined), [showConversationTasks, conversationTasksOpen, mid, sid, skillManager, assistant]);
   // the header's Team button (#5180): on a lead with workers, at every width (a phone has no other way to the panel); its dot
   // says a worker needs you while the panel is shut
   const teamCount = leads ? workerCount(session) : 0;
@@ -5693,8 +5696,8 @@ export const Header = memo(function Header({
   const showFiles = Boolean(session && !assistant && session.cwd);
   // Settings › Labs › "Right-hand workspace" (#30419): the side panel's own buttons fold into one Workspace button, in an
   // Agent chat Session overview's place (its first tab, D3), in a Persona chat Tasks'; Files, Screen and Terminal are its
-  // tabs (⌘J and ⋯ still switch the middle). As ⌘B it closes the panel or brings back the one closed last, else the
-  // overview or the tasks.
+  // tabs (⌘J and ⋯ still switch the middle). Main Chat and Directions resume their own worker instead of the
+  // shortcut's last panel, which can belong to another conversation.
   const workspaceAgent = !chrome && Boolean(overview) && workspaceLab();
   const workspace = workspaceAgent || Boolean(!chrome && assistant && placement && workspaceLab());
   const toWorkspace = (first: () => void) => ({
@@ -5702,7 +5705,7 @@ export const Header = memo(function Header({
     icon: "workspace" as const,
     pressed: Boolean(panel),
     checked: Boolean(panel),
-    onSelect: () => { if (!runShortcut("right-panel")) first(); },
+    onSelect: () => { if ((assistant && (main || direction) && !panel) || !runShortcut("right-panel")) first(); },
   });
   const flipView = () => view && onView?.(otherView(view));
   const openFiles = () => session && togglePanel({ kind: "files", mid: session.machine_id, sid: session.session_id, cwd: session.cwd });
