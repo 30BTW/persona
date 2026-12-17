@@ -31,6 +31,9 @@ final class HubLink: Identifiable {
     @ObservationIgnored let agentsDisplay: AgentsDisplayStore
     /// The last good workspace snapshot for this group's @ menus; replaced, never accumulated, and dropped with the link.
     @ObservationIgnored let workspaceMentions = MentionWorkspaceCache()
+    /// The group's manager roster as AppModel last read it (`GET /api/v1/managers`), gating task/module routes by the
+    /// target Manager's own advertised capability (#34278); nil before it is read or from a hub without one.
+    @ObservationIgnored var managerRoster: @MainActor () -> ManagerRoster? = { nil }
     static var placementScope: AppleUIPlacementScope {
         #if os(iOS)
         UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone
@@ -169,7 +172,12 @@ final class HubLink: Identifiable {
         c.requestRoute = { [weak live] in try await live?.waitForRoute() }
         c.extensionsAPI = hello.features.isEmpty ? Self.remembersExtensions(group) : features.contains("extensions")
         c.personaNaming = live.personaContracts
-        TaskRouteCapabilities.apply(features, to: &c)
+        let helloRoutes = TaskRouteFeatures(features)
+        c.helloTaskRouteFeatures = helloRoutes
+        if let roster = managerRoster() {
+            let routes = roster.taskRouteFeatures(hello: helloRoutes)
+            TaskRouteCapabilities.apply(managers: routes.managers, defaultManager: routes.defaultManager, to: &c)
+        }
         c.sessionLookup = features.contains("sessions_lookup")
         c.agentSessionArchives = features.contains("agent_session_archives")
         c.sessionsSearch = features.contains("sessions_search")

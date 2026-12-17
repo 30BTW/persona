@@ -129,7 +129,9 @@ struct ContextPickRow: Identifiable, Hashable {
                     rows = found.map { ContextPickRow(source: .note($0.entry)) }
                 }
             case .todo:
-                if todos == nil { todos = try await api.contextTodos(viaPersonalTodosModule: deps.singleManagerHub()) }
+                // The merged to-do list: it carries personal to-dos and supervised Agent tasks alike. The
+                // personal-todos module list filters out `schedule_only` rows, so it cannot stand in here (#34278).
+                if todos == nil { todos = try await api.todos() }
                 rows = Self.todos(todos ?? [], matching: q).map { ContextPickRow(source: .todo($0)) }
             case .inbox:
                 if inbox == nil { inbox = try await api.inbox(connectors: true) }

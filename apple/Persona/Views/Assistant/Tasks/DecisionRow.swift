@@ -100,6 +100,7 @@ import SwiftUI
     /// The hub of the conversation the row is in.
     @ObservationIgnored private let api: (String) -> APIClient?
     /// The manager a request about the to-do names on the task routes (`TodoStore.named`); nil with one manager.
+    private static let defaultManager: @MainActor (String) -> String? = { TodoStore.shared.named($0) }
     @ObservationIgnored private let manager: @MainActor (String) -> String?
     /// Says why an answer did not go; the buttons work again.
     @ObservationIgnored private let failed: (String) -> Void
@@ -121,7 +122,7 @@ import SwiftUI
         self.failed = failed
         self.taken = taken
         self.hold = hold
-        self.manager = manager ?? { TodoStore.shared.named($0) }
+        self.manager = manager ?? Self.defaultManager
         self.expect = expect
     }
 

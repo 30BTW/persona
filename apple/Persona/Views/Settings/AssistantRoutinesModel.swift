@@ -11,16 +11,12 @@ struct AssistantDeps {
     /// A successful local intake change; tests keep this side effect isolated.
     var intakeChanged: () -> Void = {}
     var conversationIsDeleted: (SessionKey) -> Bool = { _ in false }
-    /// Whether the hub has one manager and its roster was read: only then may a single-manager module route stand in
-    /// for a list the hub used to merge over every manager (#34278).
-    var singleManagerHub: () -> Bool = { false }
 
     static var live: AssistantDeps {
         let model = AppModel.shared
         var deps = AssistantDeps(api: { model.api }, report: { model.show($0) }, toast: { model.toast = $0 },
                              open: { model.openAssistantConversation($0) })
         deps.conversationIsDeleted = { model.isDeletedConversation($0) }
-        deps.singleManagerHub = { model.rosterAsked && model.assistantScope == nil }
         #if os(iOS)
         deps.intakeChanged = { Task { await HealthIntakeSync.shared.refresh(model: model) } }
         #endif

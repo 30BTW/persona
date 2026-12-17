@@ -118,18 +118,6 @@ nonisolated extension APIClient {
         }
     }
 
-    /// The composer's To-do context list. On a single-manager Hub the personal-todos module's list is the Personal
-    /// To-dos the picker offers (#34278); a Hub without the module route falls back to the legacy to-do list, and a
-    /// multi-manager Hub keeps the legacy list because it is the hub's merged read.
-    func contextTodos(viaPersonalTodosModule: Bool) async throws -> [TodoItem] {
-        struct Reply: Decodable, Sendable { var items: [TodoItem]? }
-        return try await TaskRouteFallback.read(canonical: viaPersonalTodosModule && personalTodosModule) {
-            try await getDecodedOffMain("/api/v1/modules/personal-todos/items", as: Reply.self).items ?? []
-        } legacy: {
-            try await todos()
-        }
-    }
-
     /// Someday (`PUT …/someday`): back on `until`, or with none on no set day. The hub answers the to-do; its `view`
     /// comes with the next read of the list. A closed to-do is refused (409 `todo_closed`). `opID`: the list's held
     /// write's (`TodoOutbox`), the same on every send of it.

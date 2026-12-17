@@ -241,11 +241,130 @@ struct TaskRouteMigrationTests {
     /// Decision rows name the task's manager on the task route, where the legacy route found it by the to-do id.
     @Test func decisionAnswerNamesTheTasksManager() async throws {
         let hub = capableHub([write])
+        hub.taskRouteManagers = ["assistant": TaskRouteFeatures(), "work": TaskRouteFeatures([write])]
+        hub.taskRouteDefaultManager = "assistant"
         hub.on("POST", "/api/v1/tasks/t1/accept", json: #"{"ok":true}"#)
         let answers = DecisionAnswers(api: { _ in hub.client }, failed: { _ in }, taken: {})
         let ask = TodoAsk(outcome: "decide", askedAt: round, options: [.init(label: "A"), .init(label: "B")])
         await answers.choose(0, of: ask, todo: "t1", group: "", manager: "work")
         let sent = try #require(hub.sent("POST", "/api/v1/tasks/t1/accept").first)
         #expect(sent.headers[APIClient.managerHeader] == "work")
+    }
+
+    private func roster(_ managers: [(id: String, write: Bool?, modules: [String]?)]) throws -> ManagerRoster {
+        let rows: [[String: Any]] = managers.map { m in
+            var row: [String: Any] = ["id": m.id, "name": m.id, "online": true]
+            if let write = m.write { row["tasks_write_routes_v1"] = write }
+            if let modules = m.modules { row["module_features"] = ["modules"] + modules }
+            return row
+        }
+        let object: [String: Any] = ["managers": rows, "default": managers.first?.id ?? "assistant"]
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return ManagerRoster(try JSON.decoder.decode(APIClient.ManagerList.self, from: data))
+    }
+
+    /// A request targeting a Manager is gated by that Manager's roster capability, not the hub hello aggregate, in
+    /// both mismatch directions; an explicit Manager without a roster entry stays legacy (#34278).
+    @Test func targetManagerCapabilityOverridesHelloAggregate() async throws {
+        // Hello advertises writes and modules, but only the default Manager does.
+        let hub = capableHub([write, personal])
+        let r = try roster([
+            (id: "home", write: true, modules: ["module.personal-todos"]),
+            (id: "work", write: false, modules: []),
+        ])
+        let mapped = r.taskRouteFeatures(hello: TaskRouteFeatures(hub.taskRouteFeatures))
+        hub.taskRouteManagers = mapped.managers
+        hub.taskRouteDefaultManager = mapped.defaultManager
+        hub.on("POST", "/api/v1/tasks/t1/accept", json: #"{"ok":true}"#)
+        hub.on("POST", "/api/v1/todos/t1/accept", json: #"{"ok":true}"#)
+
+        _ = try await hub.client.acceptTodo("t1", askedAt: round)
+        _ = try await hub.client.manager("home").acceptTodo("t1", askedAt: round)
+        _ = try await hub.client.manager("work").acceptTodo("t1", askedAt: round)
+        _ = try await hub.client.manager("ghost").acceptTodo("t1", askedAt: round)
+        #expect(hub.sent("POST", "/api/v1/tasks/t1/accept").count == 2)
+        #expect(hub.sent("POST", "/api/v1/todos/t1/accept").count == 2,
+                "work and an unknown manager never send writes to /tasks")
+        #expect(hub.client.taskWriteRoutes && hub.client.manager("home").taskWriteRoutes)
+        #expect(!hub.client.manager("work").taskWriteRoutes && !hub.client.manager("ghost").taskWriteRoutes)
+        #expect(hub.client.personalTodosModule && hub.client.manager("home").personalTodosModule)
+        #expect(!hub.client.manager("work").personalTodosModule)
+
+        // Hello advertises nothing, but the non-default Manager advertises writes and modules: its requests use them.
+        let oldHello = FakeHub()
+        let r2 = try roster([
+            (id: "home", write: false, modules: []),
+            (id: "work", write: true, modules: ["module.personal-todos"]),
+        ])
+        let mapped2 = r2.taskRouteFeatures(hello: TaskRouteFeatures(oldHello.taskRouteFeatures))
+        oldHello.taskRouteManagers = mapped2.managers
+        oldHello.taskRouteDefaultManager = mapped2.defaultManager
+        oldHello.on("POST", "/api/v1/tasks/t1/accept", json: #"{"ok":true}"#)
+        oldHello.on("POST", "/api/v1/todos/t1/accept", json: #"{"ok":true}"#)
+        _ = try await oldHello.client.acceptTodo("t1", askedAt: round)
+        _ = try await oldHello.client.manager("work").acceptTodo("t1", askedAt: round)
+        #expect(oldHello.sent("POST", "/api/v1/todos/t1/accept").count == 1)
+        #expect(oldHello.sent("POST", "/api/v1/tasks/t1/accept").count == 1)
+        #expect(oldHello.client.manager("work").personalTodosModule)
+        #expect(!oldHello.client.personalTodosModule)
+    }
+
+    /// A Manager reconnecting with a changed capability (the roster refreshes) changes the route of its next request:
+    /// adding writes moves them to `/tasks`, losing them moves them back to the legacy route.
+    @Test func managerReconnectCapabilityChangeUpdatesRouting() async throws {
+        let hub = capableHub([write])
+        let offline = try roster([(id: "home", write: true, modules: nil), (id: "work", write: false, modules: nil)])
+        let mapped = offline.taskRouteFeatures(hello: TaskRouteFeatures(hub.taskRouteFeatures))
+        hub.taskRouteManagers = mapped.managers
+        hub.taskRouteDefaultManager = mapped.defaultManager
+        hub.on("POST", "/api/v1/todos/t1/accept", json: #"{"ok":true}"#)
+        hub.on("POST", "/api/v1/tasks/t1/accept", json: #"{"ok":true}"#)
+        _ = try await hub.client.manager("work").acceptTodo("t1", askedAt: round)
+        #expect(hub.sent("POST", "/api/v1/todos/t1/accept").count == 1)
+        #expect(hub.sent("POST", "/api/v1/tasks/t1/accept").isEmpty)
+
+        // It reconnects with Core Task write routes, while the old hello aggregate still says nothing for it.
+        let online = try roster([(id: "home", write: true, modules: nil), (id: "work", write: true, modules: nil)])
+        let refreshed = online.taskRouteFeatures(hello: TaskRouteFeatures(hub.taskRouteFeatures))
+        hub.taskRouteManagers = refreshed.managers
+        hub.taskRouteDefaultManager = refreshed.defaultManager
+        _ = try await hub.client.manager("work").acceptTodo("t1", askedAt: round)
+        #expect(hub.sent("POST", "/api/v1/tasks/t1/accept").count == 1)
+        #expect(hub.sent("POST", "/api/v1/todos/t1/accept").count == 1)
+
+        // It reconnects without them again: its next write stays legacy instead of hitting a 409 on /tasks.
+        let dropped = try roster([(id: "home", write: true, modules: nil), (id: "work", write: false, modules: nil)])
+        let remapped = dropped.taskRouteFeatures(hello: TaskRouteFeatures(hub.taskRouteFeatures))
+        hub.taskRouteManagers = remapped.managers
+        hub.taskRouteDefaultManager = remapped.defaultManager
+        _ = try await hub.client.manager("work").acceptTodo("t1", askedAt: round)
+        #expect(hub.sent("POST", "/api/v1/tasks/t1/accept").count == 1)
+        #expect(hub.sent("POST", "/api/v1/todos/t1/accept").count == 2)
+    }
+
+    /// Switching the target with `manager(_:)` uses that target's capability and preserves the hello default when
+    /// switching back.
+    @Test func switchingTargetManagerUsesItsOwnCapability() async throws {
+        let hub = capableHub([write, personal])
+        hub.taskRouteManagers = [
+            "home": TaskRouteFeatures([write, personal]),
+            "work": TaskRouteFeatures([personal]),
+        ]
+        hub.taskRouteDefaultManager = "home"
+        hub.on("POST", "/api/v1/tasks/t1/accept", json: #"{"ok":true}"#)
+        hub.on("POST", "/api/v1/todos/t1/accept", json: #"{"ok":true}"#)
+        let base = hub.client
+        #expect(base.taskWriteRoutes)
+        let work = base.manager("work")
+        #expect(!work.taskWriteRoutes)
+        _ = try await work.acceptTodo("t1", askedAt: round)
+        let back = work.manager(nil)
+        #expect(back.taskWriteRoutes)
+        _ = try await back.acceptTodo("t1", askedAt: round)
+        let home = work.manager("home")
+        #expect(home.taskWriteRoutes)
+        _ = try await home.acceptTodo("t1", askedAt: round)
+        #expect(hub.sent("POST", "/api/v1/todos/t1/accept").count == 1)
+        #expect(hub.sent("POST", "/api/v1/tasks/t1/accept").count == 2)
     }
 }

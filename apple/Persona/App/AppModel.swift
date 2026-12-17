@@ -1353,6 +1353,12 @@ final class AppModel {
         }
         agentsDisplay.onChange = { [weak self] in self?.syncHerdrTabNameGroups() }
         let link = HubLink(group: group, config: config, pins: pins, agentsDisplay: agentsDisplay)
+        // Task/module route gating uses each Manager's own roster capability once the roster is read; a kept roster
+        // from the last launch does not name requests yet (`rosterAsked`).
+        link.managerRoster = { [weak self] in
+            guard let self, self.rosterAsked, let roster = self.managerRosters[group] else { return nil }
+            return roster
+        }
         link.live.onEvent = { [weak self, weak link] ev in
             guard let self, let link, self.link(group) === link else { return }
             self.handle(ev.stamped(group), group: group)

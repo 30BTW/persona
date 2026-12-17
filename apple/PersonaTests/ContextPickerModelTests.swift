@@ -7,19 +7,17 @@ import PersonaWire
 /// pick carries to the model.
 @MainActor
 struct ContextPickerModelTests {
-    private func deps(_ hub: FakeHub, singleManager: Bool = true, personalTodos: Bool = true) -> AssistantDeps {
+    private func deps(_ hub: FakeHub, personalTodos: Bool = true) -> AssistantDeps {
         if personalTodos { hub.taskRouteFeatures.insert(TaskRouteCapabilities.personalTodosFeature) }
-        return AssistantDeps(api: { hub.client }, report: { _ in }, toast: { _ in }, open: { _ in },
-                             singleManagerHub: { singleManager })
+        return AssistantDeps(api: { hub.client }, report: { _ in }, toast: { _ in }, open: { _ in })
     }
 
     @Test func toDosListOpenOnesFirstAndNarrowToTheWordsTyped() async {
         let hub = FakeHub()
-        let path = "/api/v1/modules/personal-todos/items"
-        hub.on("GET", path, json: #"""
-            {"items":[{"id":"t1","title":"续签护照","done_at":"2026-11-01T08:00:00Z"},
-                      {"id":"t2","title":"预订周五的餐厅","notes":"四个人，靠窗"},
-                      {"id":"t3","title":"整理发票"}]}
+        hub.on("GET", "/api/v1/todos", json: #"""
+            {"todos":[{"id":"t1","title":"续签护照","done_at":"2026-11-01T08:00:00Z","agents":[]},
+                      {"id":"t2","title":"预订周五的餐厅","notes":"四个人，靠窗","agents":[]},
+                      {"id":"t3","title":"整理发票","agents":[]}]}
             """#)
         let page = ContextPickerModel(kind: .todo, deps: deps(hub))
         await page.load(query: "")
@@ -27,24 +25,31 @@ struct ContextPickerModelTests {
         #expect(page.rows.map(\.title).last == "续签护照", "a done to-do goes after the open ones")
         await page.load(query: "靠窗")
         #expect(page.rows.map(\.title) == ["预订周五的餐厅"], "the notes are searched too")
-        #expect(hub.sent("GET", path).count == 1 && hub.sent("GET", "/api/v1/todos").isEmpty,
-                "the list is read once from the module route and narrowed here")
+        #expect(hub.sent("GET", "/api/v1/todos").count == 1, "the list is read once and narrowed here")
     }
 
-    /// Advertised capability but a missing module route (an older module build): the GET falls back to the legacy list.
-    @Test func aMissingModuleRouteFallsBackToTheLegacyList() async {
+    /// The merged list keeps supervised Agent tasks (the `schedule_only` rows the personal-todos module list drops)
+    /// beside personal to-dos, even when the Hub advertises the personal-todos module (#34278).
+    @Test func agentTasksStayInTheListWhenThePersonalTodosModuleIsAdvertised() async {
         let hub = FakeHub()
         hub.on("GET", "/api/v1/todos", json: #"""
-            {"todos":[{"id":"t2","title":"预订周五的餐厅","notes":"四个人，靠窗","agents":[]}]}
+            {"todos":[{"id":"p1","title":"交水电费","item_type":"todo","agents":[]},
+                      {"id":"a1","title":"给发布流程加回归测试","item_type":"task",
+                       "agents":[{"machine_id":"m1","session_id":"s1","state":"working"}]}]}
+            """#)
+        hub.on("GET", "/api/v1/modules/personal-todos/items", json: #"""
+            {"items":[{"id":"p1","title":"交水电费"}]}
             """#)
         let page = ContextPickerModel(kind: .todo, deps: deps(hub))
         await page.load(query: "")
-        #expect(page.rows.map(\.title) == ["预订周五的餐厅"])
-        #expect(hub.sent("GET", "/api/v1/modules/personal-todos/items").count == 1)
+        #expect(page.rows.map(\.title).contains("交水电费"))
+        #expect(page.rows.map(\.title).contains("给发布流程加回归测试"))
         #expect(hub.sent("GET", "/api/v1/todos").count == 1)
+        #expect(hub.sent("GET", "/api/v1/modules/personal-todos/items").isEmpty,
+                "the module list filters schedule_only Agent tasks out")
     }
 
-    /// Without the advertised personal-todos capability the legacy list is read directly.
+    /// Without the advertised personal-todos capability the merged list is read directly.
     @Test func aToDoListWithoutTheCapabilityUsesTheLegacyRoute() async {
         let hub = FakeHub()
         hub.on("GET", "/api/v1/todos", json: #"""
@@ -57,18 +62,17 @@ struct ContextPickerModelTests {
         #expect(hub.sent("GET", "/api/v1/modules/personal-todos/items").isEmpty)
     }
 
-    /// A multi-manager Hub keeps the hub's merged legacy list.
-    @Test func aToDoListOnAMultiManagerHubKeepsTheMergedRoute() async {
+    /// A multi-manager Hub reads the same merged legacy list.
+    @Test func aToDoListOnAMultiManagerHubUsesTheMergedRoute() async {
         let hub = FakeHub()
         hub.on("GET", "/api/v1/todos", json: #"""
             {"todos":[{"id":"t1","title":"甲的待办","manager":"home","agents":[]},
                       {"id":"t2","title":"乙的待办","manager":"work","agents":[]}]}
             """#)
-        let page = ContextPickerModel(kind: .todo, deps: deps(hub, singleManager: false))
+        let page = ContextPickerModel(kind: .todo, deps: deps(hub))
         await page.load(query: "")
         #expect(page.rows.map(\.title) == ["甲的待办", "乙的待办"])
         #expect(hub.sent("GET", "/api/v1/todos").count == 1)
-        #expect(hub.sent("GET", "/api/v1/modules/personal-todos/items").isEmpty)
     }
 
     @Test func knowledgeSearchesTheHubOnceWordsAreTyped() async {

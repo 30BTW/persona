@@ -1,5 +1,20 @@
 import Foundation
 
+/// The task and module routes one Hub connection (or one Manager entry of its roster) advertises (#34278).
+nonisolated struct TaskRouteFeatures: Equatable, Sendable {
+    var writeRoutes = false
+    var personalTodos = false
+    var taskWorkspace = false
+
+    init() {}
+
+    init(_ listed: Set<String>) {
+        writeRoutes = listed.contains(TaskRouteCapabilities.writeRoutesFeature)
+        personalTodos = listed.contains(TaskRouteCapabilities.personalTodosFeature)
+        taskWorkspace = listed.contains(TaskRouteCapabilities.taskWorkspaceFeature)
+    }
+}
+
 /// Capabilities a Hub advertises in its authenticated hello that decide the `/api/v1/tasks…` and module routes an
 /// Apple client uses (#34278).
 nonisolated enum TaskRouteCapabilities {
@@ -7,23 +22,30 @@ nonisolated enum TaskRouteCapabilities {
     static let personalTodosFeature = "module.personal-todos"
     static let taskWorkspaceFeature = "module.task-workspace"
 
-    private static let features: Set<String> = [writeRoutesFeature, personalTodosFeature, taskWorkspaceFeature]
+    private static let rememberedKeys: Set<String> = [writeRoutesFeature, personalTodosFeature, taskWorkspaceFeature]
 
     /// Keeps what `group`'s hub last listed for these features, for clients that read no hello (Intents and
     /// notification actions). A hello without features says nothing and keeps the remembered answer.
     static func remember(hello listed: Set<String>, group: String, in defaults: UserDefaults = .standard) {
         guard !listed.isEmpty else { return }
-        defaults.set(listed.intersection(features).sorted(), forKey: key(group))
+        defaults.set(listed.intersection(rememberedKeys).sorted(), forKey: key(group))
     }
 
     static func remembered(_ group: String, in defaults: UserDefaults = .standard) -> Set<String> {
         Set(defaults.stringArray(forKey: key(group)) ?? [])
     }
 
+    /// The hub hello's aggregate features (its default target before a manager roster is read, or an older hub's only
+    /// answer).
     static func apply(_ listed: Set<String>, to api: inout APIClient) {
-        api.taskWriteRoutes = listed.contains(writeRoutesFeature)
-        api.personalTodosModule = listed.contains(personalTodosFeature)
-        api.taskWorkspaceModule = listed.contains(taskWorkspaceFeature)
+        api.helloTaskRouteFeatures = TaskRouteFeatures(listed)
+    }
+
+    /// The capabilities of each Manager in the roster (`GET /api/v1/managers`) and the roster's default Manager; an
+    /// explicit target is gated by its own entry instead of the hub hello aggregate.
+    static func apply(managers: [String: TaskRouteFeatures], defaultManager: String?, to api: inout APIClient) {
+        api.managerTaskRouteFeatures = managers
+        api.taskRouteDefaultManager = defaultManager
     }
 
     private static func key(_ group: String) -> String { "hubTaskRouteFeatures." + group }

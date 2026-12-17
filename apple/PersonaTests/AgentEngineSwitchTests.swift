@@ -43,6 +43,9 @@ struct AgentEngineSwitchTests {
     private func fakeClient(handler: @escaping @Sendable (LocalRequest) async throws -> Data) -> APIClient {
         var api = APIClient(config: ServerConfig(url: URL(string: "http://127.0.0.1:9")!, token: "test"), transport: handler)
         api.taskWriteRoutes = true
+        let write = TaskRouteFeatures([TaskRouteCapabilities.writeRoutesFeature])
+        TaskRouteCapabilities.apply(managers: ["assistant": write, "assistant-example": write],
+                                    defaultManager: "assistant", to: &api)
         return api
     }
 
