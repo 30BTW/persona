@@ -2366,6 +2366,31 @@ class CoreUIGovernanceTests(CommandCase):
             return result
 
 
+class RenamesCommandTests(unittest.TestCase):
+    def repo(self):
+        return changed_ratchets.Repository(tempfile.mkdtemp(prefix="renames-"))
+
+    def test_every_rename_call_passes_l0_to_avoid_limit_truncation(self):
+        # #34353 left -l0 only on the under= branch; the global move-smuggling scan needs it too.
+        payload = b"R100\0old/page.tsx\0new/page.tsx\0D\0gone.tsx\0"
+        repo = self.repo()
+        with mock.patch.object(changed_ratchets.Repository, "run", return_value=payload) as run:
+            moved = repo.renames("base", "head")
+        self.assertEqual(moved, {"new/page.tsx": "old/page.tsx"})
+        args = run.call_args.args[0]
+        self.assertIn("-M", args)
+        self.assertIn("-l0", args)
+        self.assertNotIn("server", args)
+
+    def test_rename_call_with_a_directory_keeps_l0_and_pathspec(self):
+        repo = self.repo()
+        with mock.patch.object(changed_ratchets.Repository, "run", return_value=b"") as run:
+            self.assertEqual(repo.renames("base", "head", under="server"), {})
+        args = run.call_args.args[0]
+        self.assertIn("-l0", args)
+        self.assertEqual(args[-1], "server")
+
+
 class MainTests(CommandCase):
     def test_exit_codes(self):
         self.write(NEW_GO, "package demo\n")
