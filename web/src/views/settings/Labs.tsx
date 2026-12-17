@@ -272,7 +272,7 @@ function SidebarDerivedNavPreview({ on }: { on: boolean }) {
                     <span className="min-w-0 truncate">{t("settings-labs.sidebar_derived_nav_preview_chat")}</span>
                   </div>
                   <div className="mt-0.5 border-t border-line pt-1">
-                    <span className="block truncate font-medium text-ink-3">{t("sidebar.section_agents")}</span>
+                    <span className="block truncate font-medium text-ink-3">{t("agentspage.title")}</span>
                     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 text-ink-2">
                       <StatusMark state="working" size="sm" label={false} />
                       <span className="min-w-0 truncate">{t("settings-labs.sidebar_derived_nav_preview_task")}</span>
