@@ -502,6 +502,7 @@ type superviseBook struct {
 	// noMainSince is when digests started leaving signals waiting for a main conversation (zero: the last one left none
 	// waiting), noMainLogged when that was last logged (sendDigest).
 	noMainSince, noMainLogged time.Time
+	absenceStreaks            taskapp.AbsenceStreaks // consecutive watches confirming a soft list absence per side (#33509)
 	holds                     map[string]supervisionHold
 	holdsLoaded, holdsDirty   bool
 	activeHolds               map[string]map[time.Time]supervisionHold
