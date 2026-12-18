@@ -270,6 +270,7 @@ internal/assistant/questionreads legacy
 internal/assistant/quotaroute legacy
 internal/assistant/readiness legacy
 internal/assistant/reconcile legacy
+internal/assistant/relayfold refactor-split quiet-relay fold index moved out of the assistant root relay_later.go (issue-34760)
 internal/assistant/relaypriority legacy
 internal/assistant/remoteimagehttp legacy
 internal/assistant/repomirrors legacy

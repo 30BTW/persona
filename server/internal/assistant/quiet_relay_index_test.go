@@ -3,8 +3,6 @@ package assistant
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,34 +65,34 @@ func TestQuietRelayFoldListsEveryRelay(t *testing.T) {
 		t.Fatalf("expand_event would not return every relay in full: %v", err)
 	}
 
+	// A relay held back by the sender's wake cap goes in whole, ahead of the folded rest; over the relay budget, or
+	// quiet with a wake_by deadline, it folds like the others (#34760).
+	fold := func(once string, first relayMsg) string {
+		out, err := s.budgetQuietRelays(ctx, machine, session, once, buildRelayLaterSend(append([]relayMsg{first}, queued[1:]...),
+			s.location(ctx), answerLanguage(s.hello(ctx).Locale)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	held := queued[0]
+	held.DeferredWake = true
+	if out := fold("once-held", held); strings.Count(out, "End of relay") != 1 || !strings.Contains(out, "End of relay 0") ||
+		!strings.Contains(out, "Infra duty") {
+		t.Fatalf("the held relay should go in whole and the others fold:\n%s", out)
+	}
+	deadline := held
+	deadline.WakeAt = time.Now().Add(time.Hour)
+	held.Text += strings.Repeat("x", eventRelayBytes)
+	for i, m := range []relayMsg{held, deadline} {
+		if out := fold(fmt.Sprintf("once-fold-%d", i), m); strings.Contains(out, "End of relay") {
+			t.Fatalf("an oversized held relay or a wake_by relay should fold:\n%s", out)
+		}
+	}
+
 	small := buildRelayLaterSend(queued[:1], s.location(ctx), answerLanguage(s.hello(ctx).Locale))
 	small.Text = strings.Replace(small.Text, strings.Repeat("背景细节。", 60), "short", 1)
 	if inline, err := s.budgetQuietRelays(ctx, machine, session, "once-2", small); err != nil || inline != small.Text {
 		t.Fatalf("relays within the budget changed: %v\n%s", err, inline)
-	}
-}
-
-// When even the shortest starts do not fit, the index lists the relays that do and counts the rest.
-func TestQuietRelayIndexCountsRelaysThatDoNotFit(t *testing.T) {
-	var queued []relayMsg
-	for i := range 40 {
-		queued = append(queued, relayMsg{From: fmt.Sprintf("conv-%02d", i), FromTitle: fmt.Sprintf("Sender %02d", i),
-			Text: strings.Repeat("detail ", 80), At: time.Date(2026, 12, 17, 9, i, 0, 0, time.UTC)})
-	}
-	const limit = 900
-	index := quietRelayIndex(relayLaterItems(queued, time.UTC), "English", limit)
-	if encoded, _ := json.Marshal(index); len(encoded)-2 > limit {
-		t.Fatalf("index is %d bytes encoded, over %d:\n%s", len(encoded)-2, limit, index)
-	}
-	shown := strings.Count(index, `From the conversation "Sender `)
-	m := regexp.MustCompile(`\+(\d+) more quiet messages are in this event`).FindStringSubmatch(index)
-	if shown == 0 || m == nil {
-		t.Fatalf("index should list some relays and count the rest:\n%s", index)
-	}
-	if more, _ := strconv.Atoi(m[1]); shown+more != len(queued) {
-		t.Fatalf("index lists %d and counts %d more, want %d in all:\n%s", shown, more, len(queued), index)
-	}
-	if quietRelayIndex(nil, "English", limit) != "" {
-		t.Fatal("no relays should give no index")
 	}
 }

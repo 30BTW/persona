@@ -9481,7 +9481,8 @@ decision. A2A requests and receipts that ask for input or authorization also kee
 At or below the limit the payload goes in verbatim. Above it, a JSON summary gives the title, source, status,
 leading excerpt, original link when available, and `event_id` with `expand_event` arguments. Folded quiet relays
 use an index instead of a leading excerpt: every relay's usual header and the start of its text, sized so the whole
-block stays within 2,048 bytes, with relays that do not fit counted in a closing line (#34743). The Manager writes the
+block stays within 2,048 bytes, with relays that do not fit counted in a closing line (#34743). A relay the sender's wake
+cap held back goes in whole instead, ahead of the folded ones, when it fits 4,096 bytes (#34760). The Manager writes the
 original payload to its Postgres database before sending the reference. Existing provenance and delivery receipts
 continue to drive the folded transcript and retries. When a watch or relay opens a new chat, the payload is reserved
 before the start. It becomes readable when the node confirms the actual receiving session. An unconfirmed start

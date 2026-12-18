@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/handoffstats"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
+	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"github.com/nwverse/persona/server/internal/db"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -617,6 +618,22 @@ func (s *Service) budgetQuietRelays(ctx context.Context, machine, session, once 
 	if len(text) <= eventFYIBytes {
 		return text, nil
 	}
+	// A relay the sender's wake cap held back was meant to start a turn, and riding this delivery drops its wake: it goes
+	// in whole, as it would have had it woken the receiver, and only the others are folded (#34760).
+	if held, others := splitWakeCapHeld(carry.Items); len(held) > 0 {
+		loc, language := s.location(ctx), answerLanguage(s.hello(ctx).Locale)
+		whole := prompts.RenderRelayLater(prompts.RelayLater{Language: language, Items: relayLaterItems(held, loc)})
+		if len(whole) <= eventRelayBytes {
+			if len(others) == 0 {
+				return whole, nil
+			}
+			folded, err := s.budgetQuietRelays(ctx, machine, session, once, buildRelayLaterSend(others, loc, language))
+			if err != nil {
+				return "", err
+			}
+			return whole + "\n" + folded, nil
+		}
+	}
 	const closing = "\n</persona-context>"
 	head, rest, _ := strings.Cut(text, "\n")
 	instruction, _, _ := strings.Cut(rest, "\n")
@@ -624,7 +641,7 @@ func (s *Service) budgetQuietRelays(ctx context.Context, machine, session, once 
 		status: "fyi", payload: text}
 	frame := len(head) + len(instruction) + len(closing) + 2 + len(eventSummaryJSON(strings.Repeat("0", eventIDLen), event, ""))
 	event.excerptBytes = max(eventFYIBytes-frame, eventExcerptBytes)
-	event.excerpt = quietRelayIndex(relayLaterItems(carry.Items, s.location(ctx)), answerLanguage(s.hello(ctx).Locale), event.excerptBytes)
+	event.excerpt = relayfold.Index(relayLaterItems(carry.Items, s.location(ctx)), answerLanguage(s.hello(ctx).Locale), event.excerptBytes)
 	body, err := s.budgetSystemEvent(ctx, machine, session, event)
 	if err != nil {
 		return "", err
@@ -632,48 +649,17 @@ func (s *Service) budgetQuietRelays(ctx context.Context, machine, session, once 
 	return head + "\n" + instruction + "\n" + body + closing, nil
 }
 
-// quietRelayStartBytes is the shortest start of a relay's text worth listing; below it the index lists fewer relays and
-// counts the rest instead.
-const quietRelayStartBytes = 48
-
-// quietRelayIndex renders each relay with its usual header and the start of its text, cut so the whole index fits
-// limit bytes once JSON-encoded. Relays that do not fit even with the shortest start are counted in a closing line.
-func quietRelayIndex(items []prompts.RelayLaterItem, language string, limit int) string {
-	if len(items) == 0 {
-		return ""
-	}
-	fits := func(index string) bool {
-		encoded, _ := json.Marshal(index)
-		return len(encoded)-2 <= limit
-	}
-	for n := min(len(items), limit/quietRelayStartBytes); n > 0; n-- {
-		for room := limit / n; room >= quietRelayStartBytes; room = room * 4 / 5 {
-			shown := slices.Clone(items[:n])
-			for i := range shown {
-				shown[i].Text = relayStart(shown[i].Text, room)
-			}
-			_, index, _ := strings.Cut(prompts.RenderRelayLater(prompts.RelayLater{Language: language, Items: shown}), "\n")
-			_, index, _ = strings.Cut(index, "\n")
-			index = strings.TrimSpace(strings.TrimSuffix(index, "</persona-context>"))
-			if more := len(items) - n; more > 0 {
-				index += "\n" + prompts.RenderRelayLaterMore(more)
-			}
-			if fits(index) {
-				return index
-			}
+// splitWakeCapHeld separates relays held back by the sender's wake cap (a deferred wake with no wake_by deadline) from
+// the rest, keeping their order.
+func splitWakeCapHeld(items []relayMsg) (held, others []relayMsg) {
+	for _, m := range items {
+		if m.DeferredWake && m.WakeAt.IsZero() {
+			held = append(held, m)
+		} else {
+			others = append(others, m)
 		}
 	}
-	return prompts.RenderRelayLaterMore(len(items))
-}
-
-// relayStart is text on one line, cut to at most limit bytes at a UTF-8 boundary and marked when cut.
-func relayStart(text string, limit int) string {
-	text = strings.Join(strings.Fields(text), " ")
-	if len(text) <= limit {
-		return text
-	}
-	const mark = "…"
-	return eventUTF8Prefix(text, limit-len(mark)) + mark
+	return held, others
 }
 
 func (s *Service) pruneRelayLaterConvLocked(to string, now time.Time) ([]int64, bool) {
