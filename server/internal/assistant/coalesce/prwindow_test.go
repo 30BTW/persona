@@ -303,3 +303,100 @@ func TestPRWindowCrossSourceFeedbackEchoStillCollapses(t *testing.T) {
 		t.Fatalf("cross-source feedback echo = %v, want duplicate", got)
 	}
 }
+
+// TestPRWindowFailedDeliveryDoesNotPoisonRetry is the regression for the pre-fix ordering: the Inbox path used to
+// Decide (record) before the supervisor relay, so a failed fallback left a churn claim that coalesced the retry
+// within 30s and silently dropped the event. Peek must not record; only Commit after success does.
+func TestPRWindowFailedDeliveryDoesNotPoisonRetry(t *testing.T) {
+	w := &coalesce.PRWindow{}
+	mk := func(at time.Time) coalesce.PRObservation {
+		return obs(coalesce.PRClassCI, coalesce.PRSourceInbox, at).WithParked(true)
+	}
+
+	// First attempt: the read-only check emits, the relay fails, and the caller never commits.
+	if got := w.Peek(mk(prBase)); got != coalesce.VerdictEmit {
+		t.Fatalf("first peek = %v, want emit", got)
+	}
+	if n := w.Len(); n != 0 {
+		t.Fatalf("Peek mutated the window: Len=%d, want 0", n)
+	}
+
+	// Retry inside the 30s churn window must still emit: the failed attempt wrote nothing.
+	retryAt := prBase.Add(10 * time.Second)
+	if got := w.Peek(mk(retryAt)); got != coalesce.VerdictEmit {
+		t.Fatalf("retry after failed delivery = %v, want emit", got)
+	}
+
+	// The retry is delivered and only then committed.
+	w.Commit(mk(retryAt))
+
+	// A further repeat inside the window now collapses onto the successful emission.
+	if got := w.Peek(mk(prBase.Add(20 * time.Second))); got != coalesce.VerdictCoalesced {
+		t.Fatalf("repeat after commit = %v, want coalesced", got)
+	}
+
+	// Past the churn window (measured from the successful commit) a genuine repeat emits again. Peek is
+	// read-only, so the earlier coalesced peek did not move the marker.
+	if got := w.Peek(mk(retryAt.Add(coalesce.PRChurnWindow + time.Second))); got != coalesce.VerdictEmit {
+		t.Fatalf("repeat after churn window = %v, want emit", got)
+	}
+}
+
+// TestPRWindowPeekSeesCommittedCrossSourceClaim ensures Peek honours a claim the other channel already committed
+// while itself recording nothing.
+func TestPRWindowPeekSeesCommittedCrossSourceClaim(t *testing.T) {
+	w := &coalesce.PRWindow{}
+	if got := w.Decide(obs(coalesce.PRClassCI, coalesce.PRSourceStatus, prBase)); got != coalesce.VerdictEmit {
+		t.Fatalf("status route = %v, want emit", got)
+	}
+	inbox := obs(coalesce.PRClassCI, coalesce.PRSourceInbox, prBase.Add(2*time.Second)).WithParked(true)
+	if got := w.Peek(inbox); got != coalesce.VerdictDuplicate {
+		t.Fatalf("inbox peek = %v, want duplicate", got)
+	}
+}
+
+// TestPRWindowPeekCommitConcurrent runs the check/commit split under -race to catch lock or ring corruption.
+func TestPRWindowPeekCommitConcurrent(t *testing.T) {
+	w := &coalesce.PRWindow{}
+	var wg sync.WaitGroup
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			at := prBase.Add(time.Duration(g) * time.Millisecond)
+			o := obs(coalesce.PRClassStatus, coalesce.PRSourceInbox, at).WithParked(true)
+			if w.Peek(o) == coalesce.VerdictEmit {
+				w.Commit(o)
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+// TestClassifyInboxPR locks the neutral fact-to-class mapping the Inbox adapter relies on, including precedence.
+func TestClassifyInboxPR(t *testing.T) {
+	cases := []struct {
+		name          string
+		state, review string
+		checks        string
+		conflicts     bool
+		want          coalesce.PRClass
+	}{
+		{name: "merged", state: "merged", want: coalesce.PRClassTerminal},
+		{name: "closed", state: "closed", want: coalesce.PRClassTerminal},
+		{name: "conflict", conflicts: true, want: coalesce.PRClassConflict},
+		{name: "changes requested", review: "changes_requested", want: coalesce.PRClassReview},
+		{name: "failed checks", checks: "failure", want: coalesce.PRClassCI},
+		{name: "plain feedback", want: coalesce.PRClassFeedback},
+		// Terminal and conflict outrank the weaker signals.
+		{name: "merged with failed checks", state: "merged", checks: "failure", want: coalesce.PRClassTerminal},
+		{name: "conflict over failed checks", conflicts: true, checks: "failure", want: coalesce.PRClassConflict},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := coalesce.ClassifyInboxPR(tc.state, tc.review, tc.checks, tc.conflicts); got != tc.want {
+				t.Fatalf("ClassifyInboxPR = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

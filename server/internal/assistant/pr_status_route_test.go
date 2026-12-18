@@ -47,7 +47,7 @@ func TestPRCoalesceCrossChannelSuppression(t *testing.T) {
 		t.Fatalf("PR verdict = %v, want emit", got)
 	}
 	todo := Todo{ID: "todo-1", PRURL: url, PRStatus: &TodoPRStatus{URL: url, HeadOID: "abc123", Checks: "failure"}, Supervision: &Supervision{State: reviewParked, Reviews: []TaskReview{{Verdict: reviewParked}}}}
-	if got := s.inboxPRCoalesceVerdict(todo, url); got != coalesce.VerdictDuplicate {
+	if got := s.prFeedback.prWindow.Peek(s.inboxPRObservation(todo, url)); got != coalesce.VerdictDuplicate {
 		t.Fatalf("inbox verdict = %v, want duplicate", got)
 	}
 	res := s.deliverInboxForwardToTodo(t.Context(), &InboxItem{ID: "github:pr42", Source: "github", Last: "c1"}, todo, url, "", nil)

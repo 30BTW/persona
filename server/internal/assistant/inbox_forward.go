@@ -1267,9 +1267,10 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *InboxItem, 
 
 	// An event is evidence for the supervisor to verify, not authorization to restart a parked worker.
 	if it.nowKey() == NowDoneMuted || t.Supervision != nil && t.Supervision.parking() != nil {
-		// The PR-status router may have just announced this same PR head to the Agent/supervisor. Collapse the
-		// second relay, audit row and supervision round (#34981); the ledger still commits so the item is not retried.
-		if s.inboxPRCoalesceVerdict(t, canonicalURL) != coalesce.VerdictEmit {
+		// Peek without recording: commit the claim only after the supervisor accepts the relay, so a failed
+		// fallback's churn cannot suppress its own retry (#34981). A cross-channel echo still coalesces.
+		obs := s.inboxPRObservation(t, canonicalURL)
+		if s.prFeedback.prWindow.Peek(obs) != coalesce.VerdictEmit {
 			return todoForwardDelivery{
 				status:       TodoForwardFallback,
 				reason:       "coalesced with the PR-status route",
@@ -1277,7 +1278,11 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *InboxItem, 
 				coalesced:    true,
 			}
 		}
-		return s.fallbackInboxForwardToSupervisor(ctx, it, t, canonicalURL, envelope, reviewParked)
+		delivery := s.fallbackInboxForwardToSupervisor(ctx, it, t, canonicalURL, envelope, reviewParked)
+		if delivery.status == TodoForwardFallback {
+			s.prFeedback.prWindow.Commit(obs)
+		}
+		return delivery
 	}
 
 	resolved := s.resolveLatestBoundAgent(ctx, t)

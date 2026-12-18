@@ -91,6 +91,24 @@ func (c PRClass) Churnable() bool {
 	return c == PRClassStatus || c == PRClassCI
 }
 
+// ClassifyInboxPR derives the urgency class from the coarse cached PR facts the Inbox channel can read. It is the
+// neutral counterpart of the PR-status router's kind mapping: merged/closed are terminal, a conflict is urgent, a
+// changes-requested review is actionable, and a failed check is churnable CI; anything else is feedback.
+func ClassifyInboxPR(state, review, checks string, conflicts bool) PRClass {
+	switch {
+	case state == "merged" || state == "closed":
+		return PRClassTerminal
+	case conflicts:
+		return PRClassConflict
+	case review == "changes_requested":
+		return PRClassReview
+	case checks == "failure":
+		return PRClassCI
+	default:
+		return PRClassFeedback
+	}
+}
+
 // PRKey is the correlation scope: one to-do's observation of one PR. The head SHA is carried by the
 // observation and tracked inside the scope, because a new head is a new event stream.
 type PRKey struct {
@@ -195,6 +213,88 @@ func (w *PRWindow) Decide(obs PRObservation) Verdict {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
+	scope := w.beginLocked(obs, obs.at)
+
+	if v := scope.duplicateLocked(obs, obs.at); v != VerdictEmit {
+		return v
+	}
+
+	// Rapid coarse status/CI churn on a parked PR collapses onto the first emission. Urgent classes and
+	// identity-bearing review/comment feedback bypass the debounce; the duplicate check above still removes
+	// an exact repeat or the other channel's echo.
+	if obs.parked && obs.class.Churnable() {
+		if last, ok := scope.lastChurn[obs.class]; ok && obs.at.Sub(last) < PRChurnWindow {
+			return VerdictCoalesced
+		}
+		scope.lastChurn[obs.class] = obs.at
+	}
+
+	scope.addClaimLocked(obs, obs.at)
+	w.evictIfNeededLocked(obs.at)
+	return VerdictEmit
+}
+
+// Peek reports the verdict Decide would return for obs against the committed state WITHOUT recording it. It is
+// the check half of a deliver-then-commit flow: a caller that must perform a delivery which can fail peeks first,
+// and calls Commit only after the delivery is confirmed, so a failed attempt never writes the claim/churn that
+// would suppress its own retry (#34981). Peek never mutates the window.
+func (w *PRWindow) Peek(obs PRObservation) Verdict {
+	if obs.at.IsZero() {
+		obs.at = time.Now()
+	}
+	if obs.key.todoID == "" || obs.key.prURL == "" {
+		return VerdictEmit
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	scope := w.scopes[obs.key]
+	if scope == nil {
+		return VerdictEmit
+	}
+	now := obs.at
+	// An idle scope past the dedup horizon, or a new head, starts a fresh stream: nothing committed may suppress it.
+	if !scope.lastSeen.IsZero() && now.Sub(scope.lastSeen) > PRDedupWindow {
+		return VerdictEmit
+	}
+	if obs.headSHA != "" && scope.head != "" && obs.headSHA != scope.head {
+		return VerdictEmit
+	}
+	if v := scope.duplicateLocked(obs, now); v != VerdictEmit {
+		return v
+	}
+	if obs.parked && obs.class.Churnable() {
+		if last, ok := scope.lastChurn[obs.class]; ok && now.Sub(last) < PRChurnWindow {
+			return VerdictCoalesced
+		}
+	}
+	return VerdictEmit
+}
+
+// Commit records obs as an announcement that was actually delivered. It is the record half paired with Peek and
+// must run only after the caller's delivery succeeded. It records unconditionally: the delivery already happened,
+// and a bounded claim/churn marker is what lets the next echo or repeat collapse.
+func (w *PRWindow) Commit(obs PRObservation) {
+	if obs.at.IsZero() {
+		obs.at = time.Now()
+	}
+	if obs.key.todoID == "" || obs.key.prURL == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	scope := w.beginLocked(obs, obs.at)
+	if obs.parked && obs.class.Churnable() {
+		scope.lastChurn[obs.class] = obs.at
+	}
+	scope.addClaimLocked(obs, obs.at)
+	w.evictIfNeededLocked(obs.at)
+}
+
+// beginLocked obtains the scope for obs and applies the idle-TTL and new-head resets, then prunes expired claims.
+// It mutates only bookkeeping state shared by Decide and Commit. Caller holds w.mu.
+func (w *PRWindow) beginLocked(obs PRObservation, now time.Time) *prScope {
 	key := obs.key
 	scope := w.scopes[key]
 	if scope == nil {
@@ -204,7 +304,6 @@ func (w *PRWindow) Decide(obs PRObservation) Verdict {
 		}
 		w.scopes[key] = scope
 	}
-	now := obs.at
 	// A scope idle past the dedup horizon is stale; drop its claims and start fresh.
 	if !scope.lastSeen.IsZero() && now.Sub(scope.lastSeen) > PRDedupWindow {
 		scope.claims = nil
@@ -223,24 +322,7 @@ func (w *PRWindow) Decide(obs PRObservation) Verdict {
 	}
 
 	scope.pruneClaimsLocked(now)
-
-	if v := scope.duplicateLocked(obs, now); v != VerdictEmit {
-		return v
-	}
-
-	// Rapid coarse status/CI churn on a parked PR collapses onto the first emission. Urgent classes and
-	// identity-bearing review/comment feedback bypass the debounce; the duplicate check above still removes
-	// an exact repeat or the other channel's echo.
-	if obs.parked && obs.class.Churnable() {
-		if last, ok := scope.lastChurn[obs.class]; ok && now.Sub(last) < PRChurnWindow {
-			return VerdictCoalesced
-		}
-		scope.lastChurn[obs.class] = now
-	}
-
-	scope.addClaimLocked(obs, now)
-	w.evictIfNeededLocked(now)
-	return VerdictEmit
+	return scope
 }
 
 // duplicateLocked reports an exact same-identity repeat or the other channel's echo of the same PR-head

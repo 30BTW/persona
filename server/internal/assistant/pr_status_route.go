@@ -229,35 +229,23 @@ func (s *Service) prCoalesceVerdict(ev prRoutedEvent, parked bool) coalesce.Verd
 	return s.prFeedback.prWindow.Decide(obs)
 }
 
-// inboxPRCoalesceVerdict feeds the Inbox parked-fallback observation for a linked PR to the same window. The Inbox
-// channel only knows the PR URL and item, so its coarse class is derived from the cached PR facts the status router
-// classifies and its event identity is left empty; the window's cross-source rule correlates the two channels. A
-// non-PR URL has no status-route claims and therefore always emits.
-func (s *Service) inboxPRCoalesceVerdict(t Todo, canonicalURL string) coalesce.Verdict {
+// inboxPRObservation builds the Inbox parked-fallback observation for a linked PR. The Inbox channel only knows
+// the PR URL and item, so its coarse class is derived from the cached PR facts the status router classifies and
+// its event identity is left empty; the window's cross-source rule correlates the two channels. A non-PR URL has
+// no status-route claims and therefore always emits. The caller peeks before delivering and commits only after
+// the fallback is accepted, so a failed relay cannot poison its own retry (#34981).
+func (s *Service) inboxPRObservation(t Todo, canonicalURL string) coalesce.PRObservation {
 	class := coalesce.PRClassFeedback
 	head := ""
 	if f := prFacts(t, canonicalURL); f != nil {
 		head = f.HeadOID
-		switch {
-		case f.State == "merged" || f.State == "closed":
-			class = coalesce.PRClassTerminal
-		case f.Conflicts:
-			class = coalesce.PRClassConflict
-		case f.Review == "changes_requested":
-			class = coalesce.PRClassReview
-		case f.Checks == "failure":
-			class = coalesce.PRClassCI
-		}
+		class = coalesce.ClassifyInboxPR(f.State, f.Review, f.Checks, f.Conflicts)
 	}
 	parked := t.Supervision != nil && t.Supervision.parking() != nil
-	obs := coalesce.NewPRObservation(
+	return coalesce.NewPRObservation(
 		coalesce.NewPRKey(t.ID, triageNormalizePRURL(canonicalURL)),
-		head,
-		class,
-		coalesce.PRSourceInbox,
-		time.Now().UTC(),
+		head, class, coalesce.PRSourceInbox, time.Now().UTC(),
 	).WithParked(parked)
-	return s.prFeedback.prWindow.Decide(obs)
 }
 
 func (d prFeedbackDelivery) event(todoID string, status TodoPRStatus) prRoutedEvent {
