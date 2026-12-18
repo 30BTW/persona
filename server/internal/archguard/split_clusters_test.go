@@ -995,6 +995,19 @@ var movedClusters = []struct {
 		"previewStrippedCookies", "stripPreviewOutboundCredentials", "applyPreviewResponseHeaders",
 		"stripCSPFrameAncestors", "wantsPreviewHTML",
 	}},
+	// The relay quote text rules (#34788, Lane C1): the whitespace-folded byte-preserving excerpt matcher and the
+	// quote-carried send-result wording moved from relay_quote.go to relayfold/quote.go, beside the quiet-relay fold
+	// index. The root keeps lowercase forwarders (quoteExcerpt, quoteNote) so the quote resolution and the frozen
+	// task-decision verification call sites stay untouched; the root must not redeclare the exported rule names.
+	{"assistant", "assistant/relayfold", nil, []string{
+		"QuoteExcerpt", "QuoteNote", "QuotePlaceName", "QuoteTime",
+	}},
+	// The logical input delivery-deadline parser and its accepted bounds (#34788, Lane C1) moved from
+	// logical_undelivered.go to logicalrow/deadline.go, beside the undelivered projection it feeds. The root keeps the
+	// mutable test/env override variable and the lowercase logicalInputDeadlineFrom forwarder.
+	{"assistant", "assistant/logicalrow", nil, []string{
+		"InputDeadlineDefault", "InputDeadlineMin", "InputDeadlineMax", "ParseInputDeadline",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

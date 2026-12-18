@@ -29,21 +29,13 @@ import (
 // the queue) or Delete through the undelivered routes (logicalOwnerAction).
 
 // logicalInputDeliveryDeadline is how long an attempt may wait for its receipt before it expires. A var so tests
-// shorten it; PERSONA_INPUT_DELIVERY_DEADLINE overrides it within logicalInputDeadlineMin..Max (main.go).
-var logicalInputDeliveryDeadline = 150 * time.Second
+// shorten it; PERSONA_INPUT_DELIVERY_DEADLINE overrides it within logicalrow.InputDeadlineMin..Max (main.go).
+var logicalInputDeliveryDeadline = logicalrow.InputDeadlineDefault
 
-const (
-	logicalInputDeadlineMin = 30 * time.Second
-	logicalInputDeadlineMax = 30 * time.Minute
-)
-
-// logicalInputDeadlineFrom parses the override; ok=false keeps the default.
+// logicalInputDeadlineFrom parses the override; ok=false keeps the default. The bounds and parser
+// live in logicalrow.ParseInputDeadline (#34788, Lane C); this is the root forwarder.
 func logicalInputDeadlineFrom(v string) (time.Duration, bool) {
-	d, err := time.ParseDuration(v)
-	if err != nil || d < logicalInputDeadlineMin || d > logicalInputDeadlineMax {
-		return 0, false
-	}
-	return d, true
+	return logicalrow.ParseInputDeadline(v)
 }
 
 // logicalUndeliveredLimit bounds the inputs one snapshot reads across all conversations.
