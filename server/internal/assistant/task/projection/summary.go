@@ -17,14 +17,17 @@ import (
 func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view assistantwire.TodoSummary,
 	wait *assistantwire.TodoWait, gate bool,
 ) assistantwire.TaskSummary {
+	phase := phaseOf(facts, view)
 	task := assistantwire.TaskSummary{
 		ID: assistantwire.TaskID(facts.ID), Manager: manager, Title: assistantwire.TaskTitle(facts.Title),
-		UpdatedAt: facts.UpdatedAt.UTC(), Phase: phaseOf(facts, view),
-		CreatedAt: utcTime(facts.CreatedAt), DoneAt: utcPtr(facts.DoneAt), CancelledAt: utcPtr(facts.CancelledAt),
+		UpdatedAt: facts.UpdatedAt.UTC(), Phase: phase,
+		CreatedAt: utcTime(facts.CreatedAt), DoneAt: utcPtr(facts.DoneAt), CancelledAt: utcPtr(cancelledAtOf(facts, phase)),
 		DueAt: utcPtr(facts.DueAt), Project: facts.Project,
 		EffectiveDirectionID:   wireids.ConversationID(facts.EffectiveDirectionID),
 		EffectiveDirectionName: facts.EffectiveDirectionName,
 		AskPending:             facts.Ask != nil,
+		Quiet:                  facts.Quiet,
+		Priority:               facts.Priority,
 	}
 	switch task.Phase {
 	case assistantwire.CoreTaskPhaseWaiting:
@@ -60,6 +63,19 @@ func utcPtr(at *time.Time) time.Time {
 		return time.Time{}
 	}
 	return at.UTC()
+}
+
+// cancelledAtOf normalizes the cancellation timestamp the same boundary rule formatTodo applies: a cancellation whose
+// own marker time was never stored (the legacy done_by=cancelled or review-verdict rows) takes the closed row's
+// done_at, so the flat Core summary and the wide to-do/detail reads carry one cancelled_at for the same cancelled task.
+func cancelledAtOf(facts *todoview.Facts, phase assistantwire.CoreTaskPhase) *time.Time {
+	if facts.CancelledAt != nil {
+		return facts.CancelledAt
+	}
+	if phase == assistantwire.CoreTaskPhaseCancelled {
+		return facts.DoneAt
+	}
+	return nil
 }
 
 // idleOf says why an idle task is idle, so a client does not call work an Agent already did "not started" (#24266):

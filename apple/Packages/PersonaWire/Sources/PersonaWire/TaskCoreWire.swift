@@ -270,8 +270,14 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     public var effectiveDirectionName: String?
     /// Whether the task currently has an open ask awaiting the owner.
     public var askPending: Bool?
+    /// Whether the task is muted from supervision and digest nudges, aligned with PUT /api/v1/tasks/{id}/quiet and
+    /// the committed TaskWritten.Quiet; absent when the task is not quiet.
+    public var quiet: Bool?
+    /// The task's saved priority in the stored vocabulary high/normal/low (some newer rows also carry urgent or p0);
+    /// absent when no priority is stored. The value is passed through as stored rather than normalized.
+    public var priority: String?
 
-    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, askPending: Bool? = nil) {
+    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, askPending: Bool? = nil, quiet: Bool? = nil, priority: String? = nil) {
         self.id = id
         self.manager = manager
         self.title = title
@@ -288,6 +294,8 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.effectiveDirectionId = effectiveDirectionId
         self.effectiveDirectionName = effectiveDirectionName
         self.askPending = askPending
+        self.quiet = quiet
+        self.priority = priority
     }
 
     enum CodingKeys: String, CodingKey {
@@ -307,6 +315,8 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         case effectiveDirectionId = "effective_direction_id"
         case effectiveDirectionName = "effective_direction_name"
         case askPending = "ask_pending"
+        case quiet
+        case priority
     }
 
     public init(from decoder: Decoder) throws {
@@ -327,6 +337,8 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.effectiveDirectionId = try c.decodeIfPresent(ConversationID.self, forKey: .effectiveDirectionId)
         self.effectiveDirectionName = try c.decodeIfPresent(String.self, forKey: .effectiveDirectionName)
         self.askPending = try c.decodeIfPresent(Bool.self, forKey: .askPending)
+        self.quiet = try c.decodeIfPresent(Bool.self, forKey: .quiet)
+        self.priority = try c.decodeIfPresent(String.self, forKey: .priority)
     }
 }
 

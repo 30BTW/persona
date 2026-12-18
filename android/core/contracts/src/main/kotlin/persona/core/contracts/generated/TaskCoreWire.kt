@@ -225,6 +225,16 @@ data class TaskSummary(
      * Whether the task currently has an open ask awaiting the owner.
      */
     @SerialName("ask_pending") val askPending: Boolean? = null,
+    /**
+     * Whether the task is muted from supervision and digest nudges, aligned with PUT /api/v1/tasks/{id}/quiet and the
+     * committed TaskWritten.Quiet; absent when the task is not quiet.
+     */
+    val quiet: Boolean? = null,
+    /**
+     * The task's saved priority in the stored vocabulary high/normal/low (some newer rows also carry urgent or p0);
+     * absent when no priority is stored. The value is passed through as stored rather than normalized.
+     */
+    val priority: String? = null,
 )
 
 /**

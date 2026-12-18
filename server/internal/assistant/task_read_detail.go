@@ -44,7 +44,6 @@ type taskDetailRow struct {
 	StartError      string                           `json:"start_error,omitempty"`
 	StartFailure    *startfailure.Failure            `json:"start_failure,omitempty"`
 	RetryWith       []string                         `json:"retry_with,omitempty"`
-	Quiet           bool                             `json:"quiet"`
 	Agents          []TodoAgent                      `json:"agents"`
 	Images          []TodoImage                      `json:"images,omitempty"`
 	Brief           *TaskBrief                       `json:"brief,omitempty"`
@@ -150,7 +149,7 @@ func taskDetailOf(t listedTodo, ext bool) taskDetailRow {
 	row := taskDetailRow{
 		TaskSummary: *t.taskSummary, Notes: t.Notes, Origin: t.Origin, PlanID: t.PlanID,
 		DoneBy: t.DoneBy, DoneReason: t.DoneReason, CancelledReason: t.CancelledReason,
-		ReopenedAt: t.ReopenedAt, SeenAt: t.SeenAt, StartError: t.StartError, Quiet: t.Quiet,
+		ReopenedAt: t.ReopenedAt, SeenAt: t.SeenAt, StartError: t.StartError,
 		Agents: nonNilSlice(t.Agents), Brief: t.Brief, Supervision: t.Supervision,
 		Stage: t.Stage, StageKind: t.StageKind, RuntimePhase: t.Phase, WaitState: t.WaitState,
 		Ask: t.Ask, DecisionReview: t.DecisionReview, Delivery: t.Delivery, Check: t.Check, ResultReport: t.ResultReport, ExternalRun: taskview.ExternalRun(t.ExternalRun),
