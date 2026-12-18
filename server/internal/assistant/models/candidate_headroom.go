@@ -112,7 +112,9 @@ func windowHeadroomFor(w proto.UsageWindow, now time.Time, policy string) (pp fl
 		return 0, time.Time{}, false
 	}
 	p := paceFor(minutes)
-	allowed := (1 - p.reserve) * 100
+	// Round the percentage before subtracting usage. A fused multiply-subtract
+	// can otherwise leave positive headroom at exactly 90% weekly usage.
+	allowed := float64((1 - p.reserve) * 100)
 	ordered := policy == CandidatePolicyOrdered
 	if w.ResetsAt == nil || w.ResetsAt.IsZero() || w.ResetsAt.Unix() <= 0 {
 		if w.UsedPercent != 0 {
