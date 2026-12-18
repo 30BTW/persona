@@ -1474,15 +1474,13 @@ func (s *Service) startPlanTask(planID, conversation string, i int, t PlanTask, 
 // goroutine is scheduled, and the manager must not see that gap as idle. Keep the reservation through cleanup.
 func (s *Service) startPlanTaskAsync(planID, conversation string, i int, t PlanTask, retry bool, after func()) {
 	s.taskStarting.Add(1)
-	if after != nil {
-		after = sync.OnceFunc(after)
-	}
 	go func() {
 		defer s.taskStarting.Add(-1)
-		if after != nil {
-			defer after()
-		}
-		s.runPlanTaskStart(planID, conversation, i, t, retry, after)
+		s.runPlanTaskStart(planID, conversation, i, t, retry, func(PlanTask) {
+			if after != nil {
+				after()
+			}
+		})
 	}()
 }
 
@@ -1584,9 +1582,17 @@ func taskStartUnconfirmed(err error) bool {
 	return startResultUnknown(err) || errors.As(err, &lost) || nodeMayHaveTaken(err) || errCode(err) == "identity_conflict"
 }
 
-func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTask, retry bool, onDone ...func()) {
+func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTask, retry bool, onDone ...func(PlanTask)) {
 	t.planID, t.planIndex = planID, i
 	t.startSince = time.Now().UTC()
+	runOnDone := sync.OnceFunc(func() {
+		for _, fn := range onDone {
+			if fn != nil {
+				fn(t)
+			}
+		}
+	})
+	defer runOnDone()
 	ctx, cancel := context.WithTimeout(context.Background(), t.planStartTimeout())
 	defer cancel()
 	if t.RequestGate != "" {
@@ -1639,11 +1645,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			t.admissionRelease = nil
 		}
 		s.releaseTaskWorkspace(t.TodoID)
-		for _, fn := range onDone {
-			if fn != nil {
-				fn()
-			}
-		}
+		runOnDone()
 	})
 	defer release()
 	restoreStage := t.Queue != nil && !t.roleInitial && t.ReuseTodo == "" && t.RolePipeline != nil && t.RolePipeline.Enabled && s.rolePipelineOn(ctx)
@@ -1680,7 +1682,10 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	t.Permission = strings.TrimSpace(t.Permission)
 	mid, sid, err := s.startTaskAgent(ctx, &t, retry)
 	waitForReconnect := func(err error) bool {
-		if t.reconnectReplay || !s.reconnectStartError(ctx, t, err) {
+		if errors.Is(err, startfailure.ErrStillPending) && t.reconnectReplay {
+			return true
+		}
+		if t.reconnectReplay || (!errors.Is(err, startfailure.ErrStillPending) && !s.reconnectStartError(ctx, t, err)) {
 			return false
 		}
 		wait, stop := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
@@ -1757,8 +1762,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		return
 	}
 	if !t.reconnectReplay && err != nil && autoRetryableStart(err) {
-		// Still failing for a passing reason: the hub retries it by itself, with a growing wait, before anyone is told
-		// (start_auto_retry.go).
 		var cancels []context.CancelFunc
 		ctx, mid, sid, err = s.autoRetryStart(ctx, &t, retry, mid, sid, err, &cancels)
 		defer func() {
@@ -1771,7 +1774,8 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release)
 		return
 	}
-	if waitForReconnect(err) {
+	mid, sid, err = s.reconcileUnconfirmedAttempt(ctx, &t, mid, sid, err)
+	if errors.Is(err, startfailure.ErrAttemptSuperseded) || waitForReconnect(err) {
 		return
 	}
 	if t.reconnectReplay && errors.Is(err, db.ErrTodoCompleted) {
@@ -1802,6 +1806,9 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		s.logf("task %s: queued launch eligibility unconfirmed: %v", t.TodoID, quotaState)
 		return
 	}
+	if s.startAttemptSuperseded(ctx, planID, i, t) {
+		return
+	}
 	planUpdate := t
 	if isAdmissionDenied(err) || errors.As(err, &wsWait) || !t.reconnectReplay && runtimeBusyRefused(err) {
 		planUpdate.Placement = nil
@@ -1810,15 +1817,9 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		s.updatePlanTask(ctx, planID, i, planUpdate)
 	} else if planUpdate.Placement != nil {
 		// Recording the decision must not pin launch defaults or overwrite a workspace saved at admission.
-		write, stop := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
-		if err := s.patchPlanTask(write, planID, i, func(pt *PlanTask) {
-			if pt.TodoID == t.TodoID {
-				pt.Placement = t.Placement
-			}
-		}); err != nil {
-			s.logf("task %s: save placement on plan: %v", t.TodoID, err)
-		}
-		stop()
+		patchSettlementTask(s, ctx, planID, i, t, "save placement on plan", func(pt *PlanTask) {
+			pt.Placement = t.Placement
+		})
 	}
 	launched := err == nil
 	linkedDone := false
@@ -1828,15 +1829,9 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		}
 		// A failed start keeps its dispatch, with the candidate's failed starts in a row, for the next try to read
 		// (candidate_keep.go: three re-pick).
-		write, stop := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
-		if saveErr := s.patchPlanTask(write, planID, i, func(pt *PlanTask) {
-			if pt.TodoID == t.TodoID {
-				pt.Dispatch = t.Dispatch
-			}
-		}); saveErr != nil {
-			s.logf("task %s: record dispatch: %v", t.TodoID, saveErr)
-		}
-		stop()
+		patchSettlementTask(s, ctx, planID, i, t, "record dispatch", func(pt *PlanTask) {
+			pt.Dispatch = t.Dispatch
+		})
 	}
 	markLaunchedStage := func(st *todoStage) {
 		st.Readonly = t.Readonly
@@ -1864,7 +1859,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		}
 		if t.TerminalTarget.Machine != "" {
 			if saveErr := s.patchPlanTask(linkCtx, planID, i, func(pt *PlanTask) {
-				if pt.TodoID == t.TodoID && pt.CloseTabOnAccept && pt.TerminalCleanup == "" && pt.TerminalTarget.Machine == "" {
+				if sameStartSettlement(*pt, t) && pt.CloseTabOnAccept && pt.TerminalCleanup == "" && pt.TerminalTarget.Machine == "" {
 					pt.TerminalTarget = t.TerminalTarget
 				}
 			}); saveErr != nil {
@@ -1878,30 +1873,33 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		}
 		err = s.linkPlanAgent(linkCtx, t, mid, sid, false)
 		linkCancel()
+		if errors.Is(err, db.ErrStartAttemptSuperseded) || errors.Is(err, startfailure.ErrAttemptSuperseded) {
+			return
+		}
 		if errors.Is(err, db.ErrTodoCompleted) {
 			// The user tapped "Done" while the agent was starting (a busy machine takes minutes, #1396). The task stays
 			// done and its agent stays in it: nothing reads failed, and the close loop still finds the agent to retire.
 			retryCtx, retryCancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 			err = s.linkPlanAgent(retryCtx, t, mid, sid, true)
 			retryCancel()
+			if errors.Is(err, db.ErrStartAttemptSuperseded) || errors.Is(err, startfailure.ErrAttemptSuperseded) {
+				return
+			}
 			linkedDone = err == nil
 			if err != nil {
 				s.logf("task %s: link to the finished task: %v", t.TodoID, err)
 			}
 		}
 		if err == nil {
-			write, stop := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
-			if saveErr := s.patchPlanTask(write, planID, i, func(pt *PlanTask) {
-				if pt.TodoID == t.TodoID {
-					pt.Dispatch = t.Dispatch
-					pt.WorkspaceError = nil
-					pt.StartOpID, pt.startAttempt = "", nil
-					pt.Error, pt.ErrorCode, pt.ErrorArgs, pt.RetryWith = "", "", nil, nil
+			patchSettlementTask(s, ctx, planID, i, t, "record dispatch", func(pt *PlanTask) {
+				pt.Dispatch = t.Dispatch
+				pt.WorkspaceError = nil
+				pt.StartOpID, pt.startAttempt = "", nil
+				pt.Error, pt.ErrorCode, pt.ErrorArgs, pt.RetryWith = "", "", nil, nil
+				if t.Queue != nil {
+					pt.Queue = nil
 				}
-			}); saveErr != nil {
-				s.logf("task %s: record dispatch: %v", t.TodoID, saveErr)
-			}
-			stop()
+			})
 		}
 	}
 	if err == nil && t.deferredStart != nil {
@@ -1941,9 +1939,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			hctx, hcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 			_, _ = s.recordTodoHandoffDelivery(hctx, t.HandoffID, mid, sid, t.startedAgent, handoffDeliveryAccepted, "")
 			hcancel()
-		}
-		if t.Queue != nil { // a queued retry made it through the gate and linked: its waiting record is done
-			s.clearAdmissionQueue(context.WithoutCancel(ctx), planID, i, t.TodoID)
 		}
 		s.remedyStarted(context.WithoutCancel(ctx), planID, conversation, i, t) // after an assistant's retry (start_remedy.go)
 		return
@@ -1992,7 +1987,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	if t.Queue != nil && !t.reconnectReplay {
 		// A queued start got past the gate and failed otherwise: its wait is over, and its card reads what happened
 		// next rather than "waiting" until the queue's bounds run out (#8092).
-		s.clearAdmissionQueue(ctx, planID, i, t.TodoID)
+		s.clearSettlementQueue(ctx, planID, i, t)
 	}
 	if args["launcher"] == "" {
 		if args == nil {
@@ -2003,12 +1998,14 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	if !t.usesPreparedWorkspace() && t.RequestGate == "" && s.beginRemedy(ctx, planID, i, t, err, code, args, reason) {
 		return
 	}
-	if ferr := s.failTodo(ctx, t.TodoID, reason, t.run); ferr != nil {
+	if superseded, ferr := s.failStartAttempt(ctx, planID, i, t, reason); superseded {
+		return
+	} else if ferr != nil {
 		s.logf("task %s: fail: %v", t.TodoID, ferr)
 		return
 	}
 	if t.reconnectReplay {
-		s.clearAdmissionQueue(ctx, planID, i, t.TodoID)
+		s.clearSettlementQueue(ctx, planID, i, t)
 	}
 	remedied := t.Start != nil && t.Start.State == remedying
 	var retryWith []string
@@ -2018,8 +2015,11 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		retryWith = s.retryLaunchers(ctx, m, failed, err)
 	}
 	var failedPlacement *placement
-	keepAttempt := launched || t.startAttempt != nil && !recordedStartFailure(err)
+	keepAttempt := launched || t.startAttempt != nil && !definiteRecordedStartFailure(err)
 	if perr := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
+		if !sameStartSettlement(*pt, t) {
+			return
+		}
 		pt.Error = err.Error()
 		if !keepAttempt && t.startAttempt != nil && pt.startAttempt != nil && pt.startAttempt.Key == t.startAttempt.Key {
 			pt.StartOpID, pt.startAttempt = "", nil
@@ -2383,7 +2383,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 	now := time.Now()
 	inPane := keptTabOf(t, now)
 	previousAttempt := t.startAttempt
-	expired := with.answer == "" && previousAttempt.expired(now)
+	expired := with.answer == "" && previousAttempt.Expired(now)
 	if err := s.retryOn(ctx, &t, m, with); err != nil {
 		return nil, false, err
 	}
