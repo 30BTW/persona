@@ -748,6 +748,20 @@ var movedClusters = []struct {
 	// others under their names, as aliases (scene, usageRule, infoUse, the scenes and the rules), the list scenes and
 	// the forwarders usage and baseUsage, and extensionGrant and policyOf stay.
 	{"assistant", "assistant/sceneuse", []string{"usage.go"}, []string{"tightened"}},
+	// The approval terminal wording and restart-invalidation rules (#34788, Lane A): the result/question/continuation
+	// sentence builders, the recovered terminal-status mapping, the restart-notification predicate, the secret-safe
+	// interaction summary, clarification question validation and the drafted-age notice moved to cardpolicy's
+	// approval_result.go. The root keeps one-line forwarders under the old names (approvalResultText,
+	// safeInteractionSummary, validateClarifyQuestion and the rest) so journal/resolve/detached call sites and the
+	// root white-box tests stay untouched; the root files themselves stay, so there is no file prefix. The row lists
+	// the names the rules export in cardpolicy: the root must not redeclare those exact rule names.
+	{"assistant", "assistant/cardpolicy", nil, []string{
+		"InvalidationsSummaryRunes", "InvalidationsLabelRunes", "ClarifyQuestionRunes", "DraftAgeAfter",
+		"ApprovalResultText", "ApprovalResultTextWithSummary", "QuestionInvalidationText", "ConsumedContinuationText",
+		"RecoveredTerminalStatus", "RestartInvalidationNotified", "SafeInteractionSummary",
+		"ValidateClarifyQuestion", "DraftAgeNotice", "ApplyStalenessNotice",
+		"WaitingResolution", "DetachedContinuationText",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
