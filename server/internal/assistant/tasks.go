@@ -73,6 +73,8 @@ type PlanTask struct {
 	ForceReason           string `json:"force_reason,omitempty"`
 	schedulerWarnings     []string
 	schedulerForceAudited bool
+	startPlanCreatedAt    time.Time
+	startAllowOverlap     bool
 	noRecommendation      bool // a resumed session cannot move to another computer
 	// prepareSpaceFirst marks an ordinary Space task bound to another computer before its managed workspace is made.
 	prepareSpaceFirst bool
@@ -1498,7 +1500,8 @@ func (s *Service) taskRoutes() {
 		if in.ScheduleGrant {
 			ctx = schedule.ScheduleGranting(ctx)
 		}
-		p, err := s.startPlanWithOptions(ctx, r.PathValue("id"), in.Tasks, in.Remember, planStartOptionsFromInput(in.SkipIndices, in.AllowOverlapIndices))
+		p, err := s.startPlanWithOptions(ctx, r.PathValue("id"), in.Tasks, in.Remember, planStartOptions{
+			skipIndices: slices.Clone(in.SkipIndices), allowOverlapIndices: slices.Clone(in.AllowOverlapIndices)})
 		if err != nil {
 			s.writePlanStartErr(w, r, err)
 			return

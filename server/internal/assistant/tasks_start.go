@@ -92,11 +92,9 @@ type planInvalid struct{ error }
 
 func (e planInvalid) Unwrap() error { return e.error }
 
-// startPlan opens a todo for each task of the open plan id (edits, when given, replace the tasks' fields the user can
-// change) and starts their agents in the background; remember lets this kind start without asking next time.
-// On the owner's own Start (ownerStart) that also lets the scheduled task whose round planned it start these kinds by
-// itself from now on (scheduleGranting, #8045), each task's kind is added to that schedule's grant; never in the
-// health space.
+// startPlan opens a todo for each task of the open plan id and starts their Agents in the background; remember lets
+// this kind start without asking next time. On the owner's Start it also grants the scheduled round that planned it
+// each task's kind, outside the health space (#8045).
 func (s *Service) startPlan(ctx context.Context, id string, edits []PlanTask, remember bool) (*TaskPlan, error) {
 	return s.startPlanWithReleaseOptions(ctx, id, edits, remember, nil, planStartOptions{})
 }
@@ -433,6 +431,8 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			if ownerStarts(ctx) && t.ProposalDigest != "" {
 				takeCtx = context.WithValue(ctx, ownerBackendTodoKey{}, t.ReuseTodo)
 			}
+			t.startPlanCreatedAt = p.CreatedAt
+			t.startAllowOverlap = ownerStarts(ctx) && slices.Contains(opts.allowOverlapIndices, i)
 			todo, err = s.takeTodoForTask(takeCtx, p.ID, p.Conversation, t)
 			if err != nil {
 				t.Error = err.Error()
@@ -843,16 +843,10 @@ func (s *Service) todoHolderPhrase(ctx context.Context, t Todo) string {
 		func(id string) string { return s.conversationPhrase(ctx, id) })
 }
 
-// reusableTodo says whether a task of a plan from conversation may run on todo id (task_plan's todo_id): the todo is
-// one that conversation opened or supervises (a handover after its agent stopped carries on in the same to-do, #6427),
-// is not closed for good (a failed start is taken up again: takeTodoForTask reopens it, #10365), its start is not being
-// remedied in a kept tab (task_retry's), has no live agent on it, is not starting again already (a Retry's, task_retry's
-// start on its way, tasksState.retrying) and is not taken by a plan that started and has not linked its agent yet. An
-// agent linked and never let go whose session stopped (its terminal kept, tasks_close.go), was archived or whose
-// computer the hub no longer knows is no agent working on it: those links are answered as stopped, for the taker to
-// let go (releaseStoppedAgents). A computer that cannot be reached is not an answer: its agent counts as working.
-// taking: the plan hold and the start are what the caller claimed itself, so they are not looked at (takeTodoForTask
-// holds them).
+// reusableTodo says whether a plan from conversation may run on todo id: same conversation, not closed for good
+// (a failed start is retried), no pending request/workspace/placement start or remedy, no live Agent or unresolved
+// start, and no other plan taking it. A stopped linked Agent is returned for release; an unreachable computer counts
+// as working. When taking, the caller already holds the plan and start claims.
 func (s *Service) reusableTodo(ctx context.Context, conversation, id string, taking bool) (stopped []TodoAgent, err error) {
 	t, err := s.taskTodoForConversation(ctx, conversation, id)
 	if err != nil && ownerStarts(ctx) && ctx.Value(ownerBackendTodoKey{}) == id {
@@ -1108,12 +1102,9 @@ func (s *Service) claimTodoTakeover(id string) error {
 	return nil
 }
 
-// takeTodoForTask is the todo a started plan's task runs on (PlanTask.ReuseTodo), checked again now (it may have been
-// closed or taken since the plan was made) and held until the task's agent is linked (releaseTakenTodo). The hold is
-// also the to-do's one start on its way (claimTaskStart, which a Retry and task_retry take too), so a Retry of a failed
-// start and a plan taking it over never both start an agent on it, whichever comes first (#10365). The stopped agents
-// still linked to it are let go first: the new agent is the one working on it, in a new round of the to-do's
-// supervision (startSupervisionRound).
+// takeTodoForTask is the todo a started plan's task runs on (PlanTask.ReuseTodo), rechecked and held until its Agent
+// links (releaseTakenTodo). The hold is also the to-do's start claim, so a Retry and plan takeover cannot both start
+// it; stopped predecessor links are let go first so the new Agent works in a new supervision round (#10365).
 func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation string, task *PlanTask) (Todo, error) {
 	id := task.ReuseTodo
 	if err := s.claimTodoTakeover(id); err != nil {
@@ -1161,7 +1152,12 @@ func (s *Service) takeTodoForTask(ctx context.Context, planID, conversation stri
 		return Todo{}, err
 	}
 	if task.Continues == id {
-		if err := s.reopenTodo(ctx, id); err != nil {
+		if cur, ok := s.todoNow(id); !task.startAllowOverlap && ok && supersededContinuation(task.startPlanCreatedAt, cur) {
+			err = notReusable(id, "it is already done")
+		} else {
+			err = s.reopenTodo(ctx, id)
+		}
+		if err != nil {
 			s.releaseTakenTodo(id)
 			return Todo{}, err
 		}
