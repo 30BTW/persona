@@ -156,6 +156,7 @@ internal/assistant/handoffstats legacy
 internal/assistant/healthtell legacy
 internal/assistant/histguard legacy
 internal/assistant/hometerm legacy
+internal/assistant/idleclose refactor-split extracted the idle and completed-session retirement timing and safety predicates from the assistant root package tasks_idle.go and tasks_close.go
 internal/assistant/idleness legacy
 internal/assistant/inboxage legacy
 internal/assistant/inboxautoagent legacy
