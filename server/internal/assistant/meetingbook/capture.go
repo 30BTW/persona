@@ -94,12 +94,19 @@ func (p *captureProjector) Put(ctx context.Context, id string, u recordingwire.R
 		return put, nil
 	}
 	domainID := meetingsessionwire.DomainID(id)
+	// The authoritative put.Stopped is set from the stored recording before the writer returns a stale/expired
+	// result (the stored row may already be hub-stopped). It must end the projection even when the delayed upload is
+	// itself stale or expired; only the request-derived terminal fields below are ignored for those statuses.
+	if put.Stopped {
+		svc.ProjectCaptureEnd(domainID)
+		return put, nil
+	}
 	if put.Status == recordingwire.RecordingStale || put.Status == recordingwire.RecordingExpired {
 		// The writer answers these with nil error but did not persist u: projecting the request could delete an
 		// active projection (stale terminal) or create/revive one (expired).
 		return put, nil
 	}
-	if put.Stopped || u.Complete || u.EndedAt != nil {
+	if u.Complete || u.EndedAt != nil {
 		svc.ProjectCaptureEnd(domainID)
 		return put, nil
 	}

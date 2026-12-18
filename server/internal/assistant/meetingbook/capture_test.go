@@ -721,6 +721,59 @@ func TestProjectCapturePutStoppedEndsProjection(t *testing.T) {
 	}
 }
 
+// TestProjectCapturePutStoppedWinsOverStaleAndExpired covers the PR #35111 residual P2: the writer stamps put.Stopped
+// from the stored recording before its stale/expired early returns, so a delayed older upload can be both stale (or
+// expired) and authoritative-stopped. The stopped fact must end the projection; a stale result that is not stopped must
+// keep the active projection untouched.
+func TestProjectCapturePutStoppedWinsOverStaleAndExpired(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	for _, status := range []recordingwire.RecordingPutStatus{
+		recordingwire.RecordingStale,
+		recordingwire.RecordingExpired,
+	} {
+		status := status
+		t.Run(string(status)+" stopped removes active projection", func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeCapture{putOut: recordingwire.RecordingPut{Status: status, Stopped: true}}
+			cap, svc := newProjectorPair(t, fake)
+			svc.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{
+				DomainID: "rec-late-stop", State: meetingsessionwire.CaptureStateActive, Title: "live",
+			})
+
+			// The request also claims completion, but for a stale/expired result only the authoritative
+			// put.Stopped may act; the request-derived terminal field must not be what ends it.
+			put, err := cap.Put(ctx, "rec-late-stop", recordingwire.RecordingUpload{Complete: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !put.Stopped {
+				t.Fatal("the Stopped result must pass through unchanged")
+			}
+			if _, ok := svc.CaptureOf("rec-late-stop"); ok {
+				t.Fatalf("a %s Put carrying Stopped must ProjectCaptureEnd and remove the active projection", status)
+			}
+		})
+	}
+
+	t.Run("stale not stopped keeps active projection", func(t *testing.T) {
+		t.Parallel()
+		fake := &fakeCapture{putOut: recordingwire.RecordingPut{Status: recordingwire.RecordingStale, Stopped: false}}
+		cap, svc := newProjectorPair(t, fake)
+		svc.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{
+			DomainID: "rec-stale-live", State: meetingsessionwire.CaptureStateActive, Title: "live",
+		})
+
+		if _, err := cap.Put(ctx, "rec-stale-live", recordingwire.RecordingUpload{Complete: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := svc.CaptureOf("rec-stale-live"); !ok {
+			t.Fatal("a stale Put without authoritative Stopped must leave the active projection in place")
+		}
+	})
+}
+
 func TestProjectCapturePutAuthoritativeAttendance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
