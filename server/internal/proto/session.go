@@ -662,6 +662,10 @@ const (
 	// opened, no launch command typed and no first message delivered; someone signs in with `claude auth login` or
 	// chooses a signed-in launcher. Unknown probe states fail open.
 	CodeClaudeNotLoggedIn = "claude_not_logged_in"
+	// CodeAgyNotLoggedIn: Antigravity refused a start or session/resume before executing any prompt because the
+	// resolved launcher/profile requires sign-in (#33481). Nothing was sent; Data carries delivered:"none",
+	// retryable:false, and launcher when known.
+	CodeAgyNotLoggedIn = "agy_not_logged_in"
 	// CodeShellWaiting: the new tab's shell stopped on a question of its startup files (an update prompt, [Y/n]) before
 	// the start command was typed (#2570). Nothing ran; the tab is kept a while for someone to answer (node/shellsettle.go).
 	CodeShellWaiting = "shell_waiting"

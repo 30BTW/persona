@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -241,10 +242,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	}
 	// A workspace retry relies on the durable launch receipt. Keep its lock
 	// briefly after cancellation so a crossed success or refusal can settle it.
-	var grace time.Duration
-	if localws.LaunchFrom(ctx) != nil {
-		grace = 2 * time.Second
-	}
+	grace := runtimeextras.BackendStartGrace(localws.LaunchFrom(ctx) != nil)
 	if err := h.peer.CallWithCancelGrace(ctx, "session.start", params, &res, grace); err != nil {
 		if grace > 0 && (errors.Is(err, rpc.ErrNotSent) || errors.Is(err, rpc.ErrNotWritten)) {
 			return nil, nil, refusal("backend_workspace_start_refused", err.Error(), nil)
@@ -253,7 +251,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			n.ttft.disarm(p.SessionID, sentAt)
 		}
 		n.logf("runtime %s session.start failed (reason=%s)", h.id(), creationFailureReason(err))
-		return nil, nil, err
+		return nil, nil, runtimeextras.NormalizeAgyAuthError(h.agent() == agyAgent, err, cmp.Or(p.Launcher, agyAgent))
 	}
 	var s proto.Session
 	var row struct {

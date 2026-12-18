@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionexec"
@@ -521,7 +522,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
 				out, err := call(method, input)
 				finishAgy(err, false)
-				if err != nil {
+				if err = runtimeextras.NormalizeAgyAuthError(h.agent() == agyAgent, err, runtimeextras.PickLauncher(n.ownLauncher(p.SessionID))); err != nil {
 					n.logRuntimeSendErr(h, method, p.SessionID, err)
 				}
 				said = out

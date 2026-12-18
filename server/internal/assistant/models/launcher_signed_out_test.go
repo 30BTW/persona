@@ -50,7 +50,7 @@ func TestSignedOutNeedsASignInCheck(t *testing.T) {
 		t.Fatalf("a new signed-out run kept the earlier check: %+v", r)
 	}
 
-	for _, code := range []string{proto.CodeClaudeNotLoggedIn, proto.CodeCodexNotLoggedIn} {
+	for _, code := range []string{proto.CodeClaudeNotLoggedIn, proto.CodeCodexNotLoggedIn, proto.CodeAgyNotLoggedIn} {
 		launcher := strings.TrimSuffix(code, "_not_logged_in")
 		c.RecordStartFailure(ctx, "box", launcher, &rpc.Error{Code: code, Message: "isn't signed in on that computer"})
 		if r, _ := c.LauncherHealth(ctx, "box", launcher); !r.SignedOut(time.Now()) {

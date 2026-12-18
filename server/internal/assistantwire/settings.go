@@ -286,6 +286,7 @@ type KeepUndeliveredParams struct {
 	Lang           string           `json:"lang,omitempty"`
 	Code           string           `json:"code,omitempty"`
 	Error          string           `json:"error,omitempty"`
+	Launcher       string           `json:"launcher,omitempty"`
 	CredentialID   string           `json:"credential_id,omitempty"`
 	OriginDeviceID wireids.DeviceID `json:"origin_device_id,omitempty"`
 	// TriedAt is when the first send began for CodeDeliveryUnknown: its line is looked for from then on. Zero means

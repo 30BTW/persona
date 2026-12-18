@@ -693,7 +693,7 @@ func (c *Component) recordStartFailure(ctx context.Context, machine, launcher, t
 		e startfailure.EvidenceLevel, cmd startfailure.Command, _ startfailure.CommandProblem) {
 		ignore = p == startfailure.AttemptOnly() || p == startfailure.Transient() && k != startfailure.KindUpstreamUnavailable()
 		signedOut = k == startfailure.KindSignedOut() && e == startfailure.EvidenceStructured() &&
-			(cmd == startfailure.CommandClaude() || cmd == startfailure.CommandCodex())
+			(cmd == startfailure.CommandClaude() || cmd == startfailure.CommandCodex() || cmd == startfailure.CommandAgy())
 	})
 	if ignore {
 		return
