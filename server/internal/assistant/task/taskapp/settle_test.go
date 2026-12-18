@@ -500,6 +500,7 @@ func TestShippedRuntimesClassifiedAndUnheardPeerSettled(t *testing.T) {
 			"opencode":       {"opencode"},
 			"paseo":          {"paseo"},
 			"pi":             {"pi"},
+			"traex":          {"traex"},
 		}
 		notRuntimes := map[string]bool{"claude-code-plugin": true, "guacamole-rdp": true, "runtime-sdk": true, "runtime-sdk-go": true, "codex-sdk-go": true}
 		entries, err := os.ReadDir(root)
