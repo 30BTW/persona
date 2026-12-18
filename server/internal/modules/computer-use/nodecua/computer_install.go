@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 // Installing Cua Driver and asking for its permissions from the app (computer.install, computer.grant, computer.cancel;
 // docs/extensions/computer-use.md "One-tap installation"): one background job at a time, whose state comes back with computer.status.
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -91,7 +92,7 @@ func installCua(ctx context.Context, step func(string)) error {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "CUA_DRIVER_RS_TELEMETRY_ENABLED=0", "CUA_DRIVER_NO_MODIFY_PATH=1")
 	killGroupOnCancel(cmd)
-	var out tailBuffer
+	var out osproc.TailBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
@@ -105,7 +106,7 @@ func installCua(ctx context.Context, step func(string)) error {
 	}
 	step("关闭 Cua 的使用统计")
 	if o, err := cuaRun(ctx, bin, "telemetry", "disable"); err != nil {
-		return fmt.Errorf("装好了，但没能关闭使用统计：%s", firstLine(o))
+		return fmt.Errorf("装好了，但没能关闭使用统计：%s", nodekit.FirstLine(o))
 	}
 	return nil
 }
@@ -140,7 +141,7 @@ func grantCua(ctx context.Context, step func(string)) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("没能请求授权：%s", firstLine(strings.TrimSpace(string(out))))
+		return fmt.Errorf("没能请求授权：%s", nodekit.FirstLine(strings.TrimSpace(string(out))))
 	}
 	return nil
 }

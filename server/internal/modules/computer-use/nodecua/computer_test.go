@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 import (
 	"bytes"
@@ -9,12 +9,12 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
@@ -42,41 +42,6 @@ func TestParseConsole(t *testing.T) {
 		if got := parseConsole(c.out, 501); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
-	}
-}
-
-// The live screen needs macOS's Screen Sharing: something on the port that greets like VNC.
-func TestAnswersRFB(t *testing.T) {
-	listen := func(greeting string) string {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = l.Close() })
-		go func() {
-			for {
-				c, err := l.Accept()
-				if err != nil {
-					return
-				}
-				_, _ = c.Write([]byte(greeting))
-				_ = c.Close()
-			}
-		}()
-		return l.Addr().String()
-	}
-	ctx := context.Background()
-	if !answersRFB(ctx, listen("RFB 003.889\n")) {
-		t.Fatal("Screen Sharing")
-	}
-	if answersRFB(ctx, listen("HTTP/1.1 400 Bad Request\r\n")) {
-		t.Fatal("not VNC")
-	}
-	l, _ := net.Listen("tcp", "127.0.0.1:0")
-	addr := l.Addr().String()
-	_ = l.Close()
-	if answersRFB(ctx, addr) {
-		t.Fatal("nothing there")
 	}
 }
 
@@ -122,7 +87,7 @@ case "$1" in
 status) echo "Cua Driver daemon is running"; exit 0 ;;
 call)
   out="$3"; tool="$4"; input=$(cat)
-  case "$tool" in get_window_state) cp ` + shellQuote(pngPath) + ` "$out" ;; esac
+  case "$tool" in get_window_state) cp ` + osproc.ShellQuote(pngPath) + ` "$out" ;; esac
   case "$input" in *fail*) echo "boom: no window" >&2; exit 3 ;; esac
   printf '{"tool": "%s", "input": %s}\n' "$tool" "$input" ;;
 esac
@@ -245,10 +210,10 @@ case "$1" in
 status) echo "Cua Driver daemon is running"; exit 0 ;;
 call)
   tool="$4"; input=$(cat)
-  echo "$tool $input" >> ` + shellQuote(log) + `
+  echo "$tool $input" >> ` + osproc.ShellQuote(log) + `
   label=$(printf '%s' "$input" | sed -n 's/.*"session":"\([^"]*\)".*/\1/p')
-  if [ -n "$label" ] && [ -e ` + shellQuote(gone) + `/"$label" ]; then
-    if [ "$tool" = start_session ]; then rm ` + shellQuote(gone) + `/"$label"; printf '{"active": true, "revived": true}\n'; exit 0; fi
+  if [ -n "$label" ] && [ -e ` + osproc.ShellQuote(gone) + `/"$label" ]; then
+    if [ "$tool" = start_session ]; then rm ` + osproc.ShellQuote(gone) + `/"$label"; printf '{"active": true, "revived": true}\n'; exit 0; fi
     echo "session has ended; tool call '$tool' was rejected. Call start_session with session '$label' to start it again, or use a new session label." >&2
     exit 1
   fi

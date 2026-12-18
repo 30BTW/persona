@@ -819,19 +819,11 @@ func LarkSegmentCLI(words []string) bool {
 	return ok && len(words) > 0 && IsLarkCLI(words[0])
 }
 
+// IsAssignment reports a shell variable assignment word. The implementation
+// lives in the shellcmd leaf so command-gate packages can share it without
+// importing larkgate's larger dependency closure.
 func IsAssignment(w string) bool {
-	k, _, ok := strings.Cut(w, "=")
-	if !ok || k == "" {
-		return false
-	}
-	for i := 0; i < len(k); i++ {
-		c := k[i]
-		if c == '_' || 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || i > 0 && '0' <= c && c <= '9' {
-			continue
-		}
-		return false
-	}
-	return true
+	return shellcmd.IsAssignment(w)
 }
 
 // IndirectLarkCommand identifies opaque execution in a command already naming the CLI.

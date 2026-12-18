@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/protectedapps"
 )
@@ -206,44 +205,6 @@ func TestCuaBashVerdict(t *testing.T) {
 		if v := cuaBashVerdict(ctx, bypass); !strings.Contains(v, "Refused on this Mac") {
 			t.Errorf("bypass %q must be refused: %q", bypass, v)
 		}
-	}
-}
-
-// The hook itself: a Cua Driver MCP tool and a Bash cua-driver call of an Agent's session are denied with the reason;
-// anything else is left to the usual flow.
-func TestCuaGateHook(t *testing.T) {
-	n := codexTestNode(t)
-	withFakeHub(t, n)
-	fakeCuaLook(t, gateApps, func() string { return `{"windows": []}` })
-	const agent = "33333333-3333-4333-8333-333333333333"
-	hook := func(tool, input string) string {
-		t.Helper()
-		raw, _ := json.Marshal(hookInput{HookEventName: "PreToolUse", SessionID: agent, ToolName: tool, ToolUseID: "toolu_1",
-			ToolInput: hookwire.Payload(input)})
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		out, err := n.handleHook(ctx, sockRequest{Input: raw, Attempt: "a1"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if out == nil {
-			return ""
-		}
-		b, _ := json.Marshal(out)
-		return string(b)
-	}
-	if out := hook("mcp__cua-driver__click", `{"app": "System Settings", "element_token": "s1:5"}`); !strings.Contains(out, `"permissionDecision":"deny"`) ||
-		!strings.Contains(out, "do this themselves") {
-		t.Fatalf("denied, with the reason: %s", out)
-	}
-	if out := hook("mcp__cua-driver__click", `{"app": "Calculator", "element_token": "s1:5"}`); out != "" {
-		t.Fatalf("Calculator: left to the usual flow: %s", out)
-	}
-	if out := hook("Bash", `{"command": "cua-driver call click '{\"pid\": 70}'"}`); !strings.Contains(out, `"permissionDecision":"deny"`) {
-		t.Fatalf("a Bash cua-driver call at System Settings' pid: %s", out)
-	}
-	if out := hook("Bash", `{"command": "ls"}`); out != "" {
-		t.Fatalf("an Agent's other Bash: nothing: %s", out)
 	}
 }
 

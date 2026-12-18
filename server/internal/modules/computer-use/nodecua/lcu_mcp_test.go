@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 import (
 	"bufio"
@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/mcpwait"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestLCUElicitationIsAnsweredOnTheCardAndNeverImplied(t *testing.T) {
@@ -249,54 +248,50 @@ func TestComputerCallCarriesCallIDToElicit(t *testing.T) {
 		{"non-string id", 17, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			n, _ := testNode(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			n2hR, n2hW := io.Pipe()
-			h2nR, h2nW := io.Pipe()
-			n.peer = rpc.New("n", n2hW)
-			hub := rpc.New("h", h2nW)
-			elicited := make(chan map[string]json.RawMessage, 1)
-			hub.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
-				if method != "computer.elicit" {
-					return map[string]any{}, nil
+			// The hub half (reading this id from the ask context into computer.elicit) is covered by the node root's
+			// TestLCUElicitForwardsOnlyAnOptedInCallID; here we pin the module half: params.call_id reaches the ask.
+			gotCallID := make(chan string, 1)
+			ask := func(ctx context.Context, conversation string, _ json.RawMessage) (map[string]any, error) {
+				if conversation != "conv-1" {
+					t.Errorf("conversation %q", conversation)
 				}
-				var p map[string]json.RawMessage
-				_ = json.Unmarshal(params, &p)
-				elicited <- p
+				gotCallID <- mcpwait.CallFrom(ctx)
 				return map[string]any{"action": "accept", "content": map[string]any{}, "_meta": map[string]any{"persist": "session"}}, nil
 			}
-			go func() { _ = hub.Serve(ctx, n2hR) }()
-			go func() { _ = n.peer.Serve(ctx, h2nR) }()
-			defer func() { _ = n2hW.Close(); _ = h2nW.Close() }()
-
-			sess := n.lcuSession()
+			sess := newLCUSession(ask)
 			serverRead, clientWrite := io.Pipe()
 			clientRead, serverWrite := io.Pipe()
 			sess.attachPipes(clientRead, clientWrite)
 			errc := make(chan error, 1)
 			go func() { errc <- lcuFakeServer(serverRead, serverWrite, elicit) }()
 
+			lcuDefaultMu.Lock()
+			old := lcuDefault
+			lcuDefault = sess
+			lcuDefaultMu.Unlock()
+			t.Cleanup(func() {
+				lcuDefaultMu.Lock()
+				lcuDefault = old
+				lcuDefaultMu.Unlock()
+			})
+
 			call := map[string]any{"session": "persona-abcd", "conversation": "conv-1", "tool": "js", "args": map[string]any{"code": "return 1"}}
 			if tc.callID != nil {
 				call["call_id"] = tc.callID
 			}
 			raw, _ := json.Marshal(call)
-			if _, err := n.lcuComputerCall(ctx, raw); err != nil {
+			if _, err := LCUCall(ctx, raw, ask); err != nil {
 				t.Fatalf("the computer call itself must not fail: %v", err)
 			}
 			select {
-			case p := <-elicited:
-				var got string
-				_ = json.Unmarshal(p["call_id"], &got)
+			case got := <-gotCallID:
 				if got != tc.want {
-					t.Fatalf("computer.elicit call_id = %q, want %q (params %v)", got, tc.want, p)
-				}
-				if _, present := p["call_id"]; present != (tc.want != "") {
-					t.Fatalf("computer.elicit call_id present = %v: %v", present, p)
+					t.Fatalf("elicit call id = %q, want %q", got, tc.want)
 				}
 			case <-ctx.Done():
-				t.Fatal("no computer.elicit reached the manager")
+				t.Fatal("the elicitation ask was not reached")
 			}
 			select {
 			case err := <-errc:

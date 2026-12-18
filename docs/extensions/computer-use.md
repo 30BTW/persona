@@ -156,7 +156,7 @@ The assistant's two tools (descriptions in `server/internal/prompts/mcp/computer
     comes 5 minutes or more after that restart with no word from the owner since. That call is taken for an
     idled-out session.
   - The node takes `start_session` only for the call's own label and with no other arguments.
-- **Resident `cua-driver mcp` pool and daemon health cache (`node/nodekit/cua_mcp.go`, `node/computer.go`)**:
+- **Resident `cua-driver mcp` pool and daemon health cache (`node/nodekit/cua_mcp.go`, `modules/computer-use/nodecua/computer.go`)**:
   - Instead of spawning `cua-driver status` + `cua-driver call` on every step and round-tripping PNGs through temp files, the node caches daemon liveness for a short TTL (invalidated immediately on any failure) and reuses a resident `cua-driver mcp` stdio JSON-RPC client per binary (auto-initializing, recovering on crash, and reaping after idle timeout).
   - Older `cua-driver` binaries that lack `mcp` or fail `initialize` fall back automatically to stateless `cua-driver call --screenshot-out-file`, retaining the old transport. After a disconnect, only read-only tools can be replayed. Secret fills always use the one-shot transport.
 - **Visual deltas, ROI zoom, and backward compatibility (`node/nodekit/screenshot_diff.go`, `extmgr/computer.go`)**:
@@ -1530,7 +1530,7 @@ Flags used:
   - This is a heuristic, with possible false positives and missed inputs. It cannot predict script effects or see actions outside the hooks. A process tracks up to 512 sessions, expires inactive input on access after ten minutes, and retains recent terminal or unresolved input fragments in memory. A declined card does not advance history. History describes approved attempts, including ones that may later fail at the driver. Do not log input or clipboard contents.
   - LCU: a native-app question about one of them is declined without a card (`lcuconfirm.NativeApp`). App-less steps already fail there.
   Each refusal tells the model which case applies and what can still be done: only the protected app is off limits, for example "System Settings is on top where this would click; act by `element_token`, or ask the user to move it out of the way or close it". When an app is named or aimed at, the model is told the user does that themselves, on the Mac or through the live screen, and not to retry. The hub log says which rule refused it and the app's name, and nothing else of the call.
-  - **The Agents' own Cua Driver** (#4349, `server/internal/node/cua_gate.go`): in the sessions Persona starts on a Mac, a PreToolUse hook on Cua Driver's MCP tools (`mcp__<server>__<tool>`, any server name with "cua" in it) and on Bash commands that run `cua-driver call` applies the same check on the computer, at once, with no card. Reads pass without a look. A script whose apps can't be read is denied, and so is a `cua-driver call` whose arguments aren't in the command, or one the gate can't follow (a heredoc, a subshell). `cua-driver` counts only where it is the program run (after variable assignments, `env` / `sudo` and the like, or inside `sh -c`), so a `grep` or a commit message that mentions it is no call.
+  - **The Agents' own Cua Driver** (#4349, `server/internal/modules/computer-use/nodecua/cua_gate.go`): in the sessions Persona starts on a Mac, a PreToolUse hook on Cua Driver's MCP tools (`mcp__<server>__<tool>`, any server name with "cua" in it) and on Bash commands that run `cua-driver call` applies the same check on the computer, at once, with no card. Reads pass without a look. A script whose apps can't be read is denied, and so is a `cua-driver call` whose arguments aren't in the command, or one the gate can't follow (a heredoc, a subshell). `cua-driver` counts only where it is the program run (after variable assignments, `env` / `sudo` and the like, or inside `sh -c`), so a `grep` or a commit message that mentions it is no call.
   - **Not covered**:
     - what a script does with a window it finds once it is running;
     - a window that appears during a batch. The manager checks before dispatch, including for the token sequences described above;
@@ -1548,7 +1548,7 @@ Flags used:
   - The hub includes the setting in `computer.call`; the node counts click steps in `run_steps` (`click`, `double_click`, `right_click`, accepting both `{"click": {…}}` and `{tool, args}`). If sound is required, plays a system sound once (`afplay /System/Library/Sounds/Tink.aiff`, without waiting), once per call: Cua runs the steps as a batch, so the node doesn't know each click's timing.
   - Not covered: clicks in `run_script` (inside its process), and the computer Agent's own Cua MCP (bypasses node).
 - **Show Agent Cursor** (implemented, `cua` extension `show_cursor`): on by default, so VNC viewers can see where it clicks.
-  - Cursor overlay belongs to Cua's background process and is determined at startup; `cua-driver config` can't change it (`agent_cursor.enabled` read-only). Disabling stops it and restarts with `open -g -b com.trycua.driver --args serve --no-overlay` (`computer.cursor` in `node/cua_extras.go`), also used when the node starts it later. In-progress operations are briefly interrupted; the setting says so.
+  - Cursor overlay belongs to Cua's background process and is determined at startup; `cua-driver config` can't change it (`agent_cursor.enabled` read-only). Disabling stops it and restarts with `open -g -b com.trycua.driver --args serve --no-overlay` (`computer.cursor` in `modules/computer-use/nodecua/cua_extras.go`), also used when the node starts it later. In-progress operations are briefly interrupted; the setting says so.
   - Hub sends on settings change and node connection (`extmgr/computer_cursor.go`): configured value only on machines enabled for the extension, "on" for other Macs.
   - "On" only undoes what this node disabled; Cua started by the user with `--no-overlay` isn't touched. No restart if the process already matches or isn't running.
   - Computer Agents' own Cua MCP uses the same background process, so their cursor is disabled too.
@@ -1578,8 +1578,8 @@ Follow the order above, one PR per area. Item 6 can go with b, or a separate sma
 ## Verification
 
 - **Unit tests**:
-  - `server/internal/node/computer_test.go`: parsing, readiness, `computer.call` through a fake cua-driver script (arguments, session name, screenshots, rejected tools).
-  - `server/internal/node/computer_install_test.go`: fake download source and installer, verifies all three scripts run from disk, arguments/environment, telemetry off, permission grant afterward, rejection of non-installer scripts, cancellation.
+  - `server/internal/modules/computer-use/nodecua/computer_test.go`: parsing, readiness, `computer.call` through a fake cua-driver script (arguments, session name, screenshots, rejected tools).
+  - `server/internal/modules/computer-use/nodecua/computer_install_test.go`: fake download source and installer, verifies all three scripts run from disk, arguments/environment, telemetry off, permission grant afterward, rejection of non-installer scripts, cancellation.
     `PERSONA_CUA_INSTALLER_CHECK=1` downloads and checks only against real cua.ai (passed 2026-11-04).
   - `server/internal/extmgr/computer_test.go`: extension off by default, per-machine enabling, tools appear/disappear, calls through a fake node, denied confirmation.
   - `apple/PersonaTests/ComputerTests.swift`: machine `computer` field, Chinese tool names, readable steps, latest operation considered running before result arrives.

@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 import (
 	"context"
@@ -130,11 +130,11 @@ func lcuStatus(ctx context.Context) proto.Computer {
 		if out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-n", "Root", "-d1").Output(); err == nil {
 			c.Desktop = parseConsole(string(out), os.Getuid())
 		}
-		c.ScreenSharing = screenSharing(ctx)
+		c.ScreenSharing = host.ScreenSharing(ctx)
 		c.Displays = displays.ScreenDisplays(ctx, c.ScreenSharing)
-		c.ScreenVideo = screenVideoStatus(ctx) // #3954: nil until advertiseScreenVideo
-		c.ScreenInput = screenInputStatus(ctx) // #7775: nil without Persona Input
-		c.PhoneScreen = phoneScreenStatus(ctx) // #9314: nil without a Persona Input that has it
+		c.ScreenVideo = host.ScreenVideo(ctx) // #3954: nil until advertiseScreenVideo
+		c.ScreenInput = host.ScreenInput(ctx) // #7775: nil without Persona Input
+		c.PhoneScreen = host.PhoneScreen(ctx) // #9314: nil without a Persona Input that has it
 	}
 	c.Ready, c.Note = lcuReady(c)
 	c.Job = currentJob()

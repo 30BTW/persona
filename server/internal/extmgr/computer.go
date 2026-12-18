@@ -144,12 +144,14 @@ func (h *Manager) machineExtension(id string) cuaSettings {
 	return s
 }
 
-// operable: the plugin is on and m is a Mac (the only kind Cua Driver runs on here).
+// operable: the plugin is on, m is a Mac (the only kind Cua Driver runs on here), the computer-use module is in this
+// hub's switch, and m's node advertises cua when it advertises programs at all (a trimmed node omits it; an empty
+// builtin_programs list is a legacy node and keeps the call path).
 func (h *Manager) operable(m *Machine) bool {
 	m.mu.Lock()
 	goos := m.info.OS
 	m.mu.Unlock()
-	return h.cua().On && goos == "darwin"
+	return h.cua().On && goos == "darwin" && h.programModuleOn(cuaExtensionID) && h.nodeAdvertisesBuiltin(m, cuaExtensionID)
 }
 
 // computerOf is m's proto.Machine.Computer: nil unless the plugin is on and m is a Mac; else the last status the node
@@ -160,7 +162,7 @@ func (h *Manager) computerOf(m *Machine) *proto.Computer {
 	m.mu.Lock()
 	darwin, last := m.info.OS == "darwin", m.computer
 	m.mu.Unlock()
-	if !s.On || !darwin {
+	if !s.On || !darwin || !h.programModuleOn(cuaExtensionID) || !h.nodeAdvertisesBuiltin(m, cuaExtensionID) {
 		return nil
 	}
 	c := proto.Computer{}
@@ -382,9 +384,17 @@ func (h *Manager) writeComputerBodyErr(w http.ResponseWriter, r *http.Request, e
 // ---- the assistant's tools ----
 // Tool diagnostics below are model instructions and raw runtime output, not client interface copy.
 
-// computerTools are the assistant's tools while the plugin is on for some machine.
+// computerTools are the assistant's tools while the plugin is on for some machine and at least one configured Mac
+// can serve cua (module on and not a trimmed node that omits the program).
 func (h *Manager) computerTools() []proto.Tool {
-	if s := h.cua(); !s.On || len(s.Machines) == 0 {
+	if !h.programModuleOn(cuaExtensionID) {
+		return nil
+	}
+	s := h.cua()
+	if !s.On || len(s.Machines) == 0 {
+		return nil
+	}
+	if !h.builtinProgramAvailableOnConfigured(cuaExtensionID, s.Machines) {
 		return nil
 	}
 	return []proto.Tool{mcpTool("computer_state"), mcpTool("computer_run")}

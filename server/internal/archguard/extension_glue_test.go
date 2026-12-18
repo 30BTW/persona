@@ -81,6 +81,10 @@ var standardExtensionAPI = []string{
 var genericBuiltinext = map[string]string{
 	"StandardExtension": "struct", "RegisterStandard": "func", "StandardExtensions": "func",
 	"Program": "type", "AddProgram": "func", "ProgramOff": "func", "LookupProgram": "func", "ProgramUsage": "func",
+	// The generic built-in node program -> module ownership seam (RegisterBuiltinProgramModule /
+	// BuiltinProgramModule): Core reads it to switch-filter node programs and module composition roots register the
+	// pairings, so it is generic program mechanics rather than extension glue.
+	"RegisterBuiltinProgramModule": "func", "BuiltinProgramModule": "func",
 }
 
 func standardExtensionFields(body *ast.StructType) []string {

@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 // The Agents' own Cua Driver, kept away from System Settings and macOS's permission prompts (#4349, the follow-up of
 // #4336; docs/extensions/computer-use.md "c) Per-App approval"). The assistant's computer_run goes through the
@@ -149,15 +149,15 @@ func cuaCallsDepth(cmd string, depth int) (calls []cuaCall, ok bool) {
 			}
 		}
 		words := s.Words
-		for len(words) > 0 && opShellControls[words[0]] {
+		for len(words) > 0 && shellcmd.ShellControlWords[words[0]] {
 			words = words[1:]
 		}
 		commandLookup := false
 		for {
-			for len(words) > 0 && isAssignment(words[0]) {
+			for len(words) > 0 && shellcmd.IsAssignment(words[0]) {
 				words = words[1:]
 			}
-			if len(words) == 0 || !opWrappers[filepath.Base(words[0])] {
+			if len(words) == 0 || !shellcmd.WrapperPrograms[filepath.Base(words[0])] {
 				break
 			}
 			name := filepath.Base(words[0])
@@ -196,7 +196,7 @@ func cuaCallsDepth(cmd string, depth int) (calls []cuaCall, ok bool) {
 				if strings.Contains(w, "=") {
 					continue // --option=value
 				}
-				if opWrapperValues[name][w] && len(words) > 0 {
+				if shellcmd.WrapperValueOptions[name][w] && len(words) > 0 {
 					words = words[1:]
 				}
 			}

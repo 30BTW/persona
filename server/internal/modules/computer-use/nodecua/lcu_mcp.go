@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 import (
 	"bufio"
@@ -52,35 +52,54 @@ var lcuCommand = func() (string, []string) {
 	return lcuBin(), nil
 }
 
-func (n *Node) lcuSession() *lcuSession {
-	n.lcuMu.Lock()
-	defer n.lcuMu.Unlock()
-	if n.lcuSess == nil {
-		n.lcuSess = newLCUSession(n.elicitLCU)
+// LCUCaller runs one computer.call on LCU with the node's peer-bound confirmation callback. It is the injected seam
+// the node root supplies (its per-connection lcu caller); nil means no hub connection can show the confirmation card.
+type LCUCaller func(ctx context.Context, params json.RawMessage) (*proto.ComputerResult, error)
+
+// lcuDefault is the process-wide LCU MCP session. The node had one per Node; production runs one node process, and the
+// white-box tests build their own sessions with newLCUSession. The elicit closure is the node root's peer-bound one,
+// which reads the current connection at call time.
+var (
+	lcuDefaultMu sync.Mutex
+	lcuDefault   *lcuSession
+)
+
+func defaultLCUSession(ask lcuElicit) *lcuSession {
+	lcuDefaultMu.Lock()
+	defer lcuDefaultMu.Unlock()
+	if lcuDefault == nil {
+		lcuDefault = newLCUSession(ask)
+		return lcuDefault
 	}
-	return n.lcuSess
+	lcuDefault.mu.Lock()
+	if ask != nil {
+		lcuDefault.ask = ask
+	}
+	lcuDefault.mu.Unlock()
+	return lcuDefault
 }
 
-func (n *Node) elicitLCU(ctx context.Context, conversation string, params json.RawMessage) (map[string]any, error) {
-	if n.peer == nil {
-		return map[string]any{"action": "cancel"}, nil
+// Call routes one computer.call to the chosen backend: LCU when params.backend selects it (or auto finds lcu), else
+// the Cua Driver path. The LCU branch invokes the node-supplied lcu caller so its confirmations reach the current hub.
+func Call(ctx context.Context, params json.RawMessage, lcu LCUCaller) (*proto.ComputerResult, error) {
+	backend := computerBackend(params)
+	if useLCU(backend) {
+		if lcu == nil {
+			return nil, errors.New("LCU 还没连上 hub，确认卡片发不出去")
+		}
+		return lcu(ctx, params)
 	}
-	var out map[string]any
-	request := map[string]any{"conversation": conversation, "params": json.RawMessage(params)}
-	if callID := mcpwait.CallFrom(ctx); proto.ValidMCPWaitCallID(callID) {
-		request["call_id"] = callID
-	}
-	if err := n.peer.Call(ctx, "computer.elicit", request, &out); err != nil {
-		return map[string]any{"action": "cancel"}, nil
-	}
-	return out, nil
+	return computerCall(ctx, params)
 }
 
 // lcuCallTimeout is how long one LCU call may wait, including the person answering on the phone. The card itself
 // expires at 15 minutes; this is a little longer so the answer gets back.
 const lcuCallTimeout = 16 * time.Minute
 
-func (n *Node) lcuComputerCall(ctx context.Context, params json.RawMessage) (*proto.ComputerResult, error) {
+// LCUCall runs one computer.call on the LCU backend directly, using ask for its elicitation cards. ask is an
+// unnamed function type so the node composition adapter can pass its port's named CuaElicit without a conversion at
+// the package boundary.
+func LCUCall(ctx context.Context, params json.RawMessage, ask func(context.Context, string, json.RawMessage) (map[string]any, error)) (*proto.ComputerResult, error) {
 	var p struct {
 		Session      string          `json:"session"`
 		Conversation string          `json:"conversation"`
@@ -98,7 +117,7 @@ func (n *Node) lcuComputerCall(ctx context.Context, params json.RawMessage) (*pr
 		return nil, errors.New("Nothing was filled: secrets are filled through Cua Driver; this Mac's computer-use backend is LCU")
 	}
 	if p.KeepAwake {
-		awake.operated()
+		host.AwakeOperated()
 	}
 	name, args, err := lcuTool(p.Tool, p.Args)
 	if err != nil {
@@ -111,7 +130,7 @@ func (n *Node) lcuComputerCall(ctx context.Context, params json.RawMessage) (*pr
 	if proto.ValidMCPWaitCallID(callID) {
 		ctx = mcpwait.WithCall(ctx, callID)
 	}
-	return n.lcuSession().call(ctx, name, args, p.Session, p.Conversation)
+	return defaultLCUSession(ask).call(ctx, name, args, p.Session, p.Conversation)
 }
 
 func (s *lcuSession) call(ctx context.Context, name string, args map[string]any, session, conversation string) (*proto.ComputerResult, error) {

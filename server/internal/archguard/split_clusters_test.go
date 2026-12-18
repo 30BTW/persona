@@ -223,6 +223,14 @@ var movedClusters = []struct {
 	// of the root, where the same-named core symbols do not exist.
 	{"node", "modules/computer-use/nodebrowser", []string{"browser.go", "browser_cookies.go", "browser_fill.go",
 		"browser_fill_frame.go", "browser_fill_otp.go", "browser_fill_page.go"}, nil},
+	// The CUA/LCU desktop-control cluster moved whole into the optional computer-use module (W8-2a #33387): the
+	// computer driver/status/fill/install/extras, the command gate and the LCU installer/MCP/status files now live in
+	// modules/computer-use/nodecua behind the strongly typed node/computerport CuaBridge/CuaHostBridge ports. The root
+	// keeps cua_host.go (the host-port adapter, the bridge/gate lookup seams and the screen probe) and lcu_peer.go (the
+	// peer wiring), so broad "cua"/"lcu" stems would match retained shells; the prefixes are the exact moved ".go"
+	// basenames. The automatic export check additionally locks the module's exported entry points out of the root.
+	{"node", "modules/computer-use/nodecua", []string{"computer.go", "computer_fill.go", "computer_install.go",
+		"cua_extras.go", "cua_gate.go", "lcu_install.go", "lcu_installer_shape.go", "lcu_mcp.go", "lcu_status.go"}, nil},
 	// PATH de-duplication/strip (#32493) extracted; toolpath.go stays as the retained root file, so the toolpath prefix is
 	// deliberately not used. W8-1a (#33387) folded the flat node/toolpath micro-package into the coarse
 	// node/workspace domain; the row now locks its exports against node/workspace.

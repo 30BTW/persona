@@ -1,6 +1,6 @@
 //go:build !windows
 
-package node
+package nodecua
 
 import (
 	"bufio"
@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/osproc"
-	"github.com/nwverse/persona/server/internal/testkit"
 )
 
 // TestHelperLCUProcess is not a test: run by the tests below as a stand-in `lcu`, it answers initialize and every
@@ -177,7 +176,7 @@ func TestLCUFailedHandshakeStopsTheProcess(t *testing.T) {
 
 // The late exit of a replaced lcu does not mark the fresh session failed: the next call reuses the running process.
 func TestLCUOldProcessExitDoesNotFailTheNewSession(t *testing.T) {
-	testkit.Slow(t, "waits 4 s for the replaced process to close its output")
+	slow(t, "waits 4 s for the replaced process to close its output")
 	var starts atomic.Int32
 	// The background sleep keeps stdout open past the kill, so this process's exit lands after the restart.
 	standInLCU(t, &starts, "/bin/sh", "-c", "sleep 3 & exec sleep 300")

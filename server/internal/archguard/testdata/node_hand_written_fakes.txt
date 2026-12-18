@@ -55,10 +55,7 @@ codex_terminal_modes_test.go 1
 codex_win_extended_path_test.go 1
 codexapp_new_test.go 4
 command_gate_rules_test.go 3
-computer_fill_test.go 1
-computer_install_test.go 3
 convert_test.go 1
-cua_extras_test.go 3
 cursorhooks_test.go 3
 deadproxy_test.go 4
 doctor_pluginhooks_test.go 3
@@ -95,8 +92,6 @@ launchercheck_model_test.go 3
 launcherquota_test.go 1
 launchers_agy_proxy_test.go 1
 launchers_test.go 2
-lcu_archive_test.go 4
-lcu_install_test.go 4
 livereply_test.go 1
 managed_test.go 2
 mcp_gate_tools_test.go 2

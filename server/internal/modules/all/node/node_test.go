@@ -52,11 +52,25 @@ func TestPhoneExtraFollowsTheBuildTags(t *testing.T) {
 	}
 }
 
-// The ego browser program comes from the computer-use module exactly when the build tags keep it. Run with
-// -tags persona_without_computer_use or persona_core_only as well (scripts/ci/server.sh).
+// The ego browser program and the cua/LCU program plus its hook gate come from the computer-use module exactly when
+// the build tags keep it. Run with -tags persona_without_computer_use or persona_core_only as well (scripts/ci/server.sh).
 func TestComputerUseFollowsTheBuildTags(t *testing.T) {
-	if got, want := computerport.Browser(moduleswitch.Set{}) != nil, slices.Contains(want, "computer-use"); got != want {
-		t.Fatalf("ego browser bridge provided to the node: %v, want %v for this build's tags", got, want)
+	built := slices.Contains(want, "computer-use")
+	if got := computerport.Browser(moduleswitch.Set{}) != nil; got != built {
+		t.Fatalf("ego browser bridge provided to the node: %v, want %v for this build's tags", got, built)
+	}
+	if got := computerport.Cua(moduleswitch.Set{}) != nil; got != built {
+		t.Fatalf("cua bridge provided to the node: %v, want %v for this build's tags", got, built)
+	}
+	if got := computerport.CuaGate(moduleswitch.Set{}) != nil; got != built {
+		t.Fatalf("cua gate provided to the node: %v, want %v for this build's tags", got, built)
+	}
+	// A runtime switch-off hides the bridge and gate even in a full build.
+	if built {
+		off := moduleswitch.Off("computer-use")
+		if computerport.Cua(off) != nil || computerport.CuaGate(off) != nil || computerport.Browser(off) != nil {
+			t.Fatal("computer-use switched off still hands out its bridges")
+		}
 	}
 }
 

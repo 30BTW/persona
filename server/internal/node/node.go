@@ -226,9 +226,8 @@ type Node struct {
 	// mcpWaits are only the local calls that asked for progress updates, by their opaque per-call id.
 	mcpWaitMu sync.Mutex
 	mcpWaits  map[string]*pendingMCPWait
-	// lcu drives amontlabs/lcu for the computer-use plugin when that backend is selected (lcu_mcp.go).
-	lcuMu   sync.Mutex
-	lcuSess *lcuSession
+	// The LCU stdio session and its MCP machinery live in the computer-use module (nodecua); this root keeps only the
+	// peer-bound elicit callback and the lcuComputerCall delegate (lcu_peer.go).
 
 	// claudeStartDir: the CLAUDE_CONFIG_DIR plain `claude` is started with (hub.json machines[].claude_start_dir,
 	// managed.go); "" leaves claude to its default.

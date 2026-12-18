@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 // Operating this Mac for the assistant through Cua Driver (the built-in plugin cua, docs/extensions/computer-use.md). The hub
 // asks only about a machine the user turned it on for: a node never looks for cua-driver by itself.
@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	_ "image/png" // cua-driver's screenshots
-	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,11 +76,11 @@ func computerStatus(ctx context.Context) proto.Computer {
 	if out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-n", "Root", "-d1").Output(); err == nil {
 		c.Desktop = parseConsole(string(out), os.Getuid())
 	}
-	c.ScreenSharing = screenSharing(ctx)
+	c.ScreenSharing = host.ScreenSharing(ctx)
 	c.Displays = displays.ScreenDisplays(ctx, c.ScreenSharing)
-	c.ScreenVideo = screenVideoStatus(ctx) // #3954: nil until advertiseScreenVideo
-	c.ScreenInput = screenInputStatus(ctx) // #7775: nil without Persona Input
-	c.PhoneScreen = phoneScreenStatus(ctx) // #9314: nil without a Persona Input that has it
+	c.ScreenVideo = host.ScreenVideo(ctx) // #3954: nil until advertiseScreenVideo
+	c.ScreenInput = host.ScreenInput(ctx) // #7775: nil without Persona Input
+	c.PhoneScreen = host.PhoneScreen(ctx) // #9314: nil without a Persona Input that has it
 	c.Ready, c.Note = computerReady(c)
 	c.Backend = "cua"
 	c.Job = currentJob()
@@ -92,29 +90,8 @@ func computerStatus(ctx context.Context) proto.Computer {
 	return c
 }
 
-// screenPort is where macOS's Screen Sharing (VNC) listens; the live screen reaches it through the hub's port relay.
-const screenPort = 5900
-
-// screenSharing: macOS's Screen Sharing answers on 127.0.0.1:5900.
-func screenSharing(ctx context.Context) bool {
-	return answersRFB(ctx, net.JoinHostPort("127.0.0.1", strconv.Itoa(screenPort)))
-}
-
-// answersRFB: what listens at addr greets with RFB's version ("RFB 003.889" from macOS).
-func answersRFB(ctx context.Context, addr string) bool {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return false
-	}
-	defer c.Close()
-	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	greeting := make([]byte, 4)
-	_, err = io.ReadFull(c, greeting)
-	return err == nil && string(greeting) == "RFB "
-}
+// screenPort and the RFB probe live in nodekit (ScreenPort / ScreenSharing) so the node root's desktop and browser
+// surfaces share the same probe without importing this module.
 
 var consoleLocked = lazyre.New(`"IOConsoleLocked" = Yes`)
 
@@ -206,7 +183,7 @@ func computerCall(ctx context.Context, params json.RawMessage) (*proto.ComputerR
 		return nil, errors.New("computer.call: secrets go with run_steps under the conversation's session")
 	}
 	if p.KeepAwake {
-		awake.operated()
+		host.AwakeOperated()
 	}
 	bin := cuaBin()
 	if bin == "" {
@@ -241,7 +218,7 @@ func computerCall(ctx context.Context, params json.RawMessage) (*proto.ComputerR
 	if scrub := computerFillMemory.Scrubber(p.Session); scrub != nil {
 		scrubComputer(scrub, res)
 		if err != nil {
-			err = errors.New(scrubText(scrub, err.Error()))
+			err = errors.New(nodekit.String(scrub, err.Error()))
 		}
 	}
 	return res, err
@@ -308,7 +285,7 @@ func computerInspect(ctx context.Context, params json.RawMessage) (*proto.Comput
 		return nil, err
 	}
 	if req.KeepAwake {
-		awake.operated()
+		host.AwakeOperated()
 	}
 	bin := cuaBin()
 	if bin == "" {
@@ -320,12 +297,12 @@ func computerInspect(ctx context.Context, params json.RawMessage) (*proto.Comput
 		if res != nil && res.Ambiguous != nil {
 			for i := range res.Ambiguous.Candidates {
 				w := &res.Ambiguous.Candidates[i]
-				w.Title = scrubText(scrub, w.Title)
-				w.App = scrubText(scrub, w.App)
+				w.Title = nodekit.String(scrub, w.Title)
+				w.App = nodekit.String(scrub, w.App)
 			}
 		}
 		if err != nil {
-			err = errors.New(scrubText(scrub, err.Error()))
+			err = errors.New(nodekit.String(scrub, err.Error()))
 		}
 	}
 	return res, err

@@ -44,3 +44,9 @@ internal/assistant/turnrecovery
 internal/pushrefuse
 internal/turnerr
 internal/assistant/reqbody
+internal/shellcmd
+internal/protectedapps
+internal/lcuconfirm
+internal/mcpwait
+internal/node/displays
+internal/testkit/fakeexe

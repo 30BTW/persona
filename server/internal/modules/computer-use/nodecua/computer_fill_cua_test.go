@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 import (
 	"context"
@@ -27,18 +27,20 @@ func TestComputerFillWithTheRealCuaDriver(t *testing.T) {
 	if findCua() == "" {
 		t.Skip("no Cua Driver here")
 	}
-	n := fillTestNode(t)
 	mem := computerFillMemory
 	computerFillMemory = nodekit.NewFillMemory()
 	t.Cleanup(func() { computerFillMemory = mem })
 	ctx := context.Background()
 	call := func(steps string) (*proto.ComputerResult, error) {
 		t.Helper()
-		staged, err := stageFillForTest(t, n, computerFillUser, fillTestPassword)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sec, _ := json.Marshal(proto.ComputerSecretFill{Ticket: staged.Ticket, App: proto.AppBundleID(app), Items: []proto.BrowserSecretItem{
+		const ticket = "real-cua-fill-test-ticket"
+		SetFillTaker(func(got string) [][]byte {
+			if got != ticket {
+				return nil
+			}
+			return [][]byte{[]byte(computerFillUser), []byte(fillTestPassword)}
+		})
+		sec, _ := json.Marshal(proto.ComputerSecretFill{Ticket: ticket, App: proto.AppBundleID(app), Items: []proto.BrowserSecretItem{
 			{Ref: "op://Personal/Example Login/username", Kind: proto.SecretKindText},
 			{Ref: "op://Personal/Example Login/password", Kind: proto.SecretKindConcealed}}})
 		return computerCall(ctx, json.RawMessage(`{"session": "persona-fill-test", "tool": "run_steps", "secrets": `+string(sec)+

@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 import (
 	"context"
@@ -25,10 +25,26 @@ const (
 // secure on the first read and plain after. Input with fail-step fails as Cua Driver does, saying the input.
 func computerFillTest(t *testing.T, mode string, values ...string) (string, proto.ComputerSecretFill) {
 	t.Helper()
-	n := fillTestNode(t)
 	mem := computerFillMemory
 	computerFillMemory = nodekit.NewFillMemory()
 	t.Cleanup(func() { computerFillMemory = mem })
+	// Stage the synthetic values through the injected ticket taker (the core secret stage's role), one use like the
+	// real stage: startComputerFill takes the ticket once and stop zeroes the returned bytes.
+	ticket := "test-fill-ticket-" + t.Name()
+	raw := make([][]byte, 0, len(values))
+	for _, v := range values {
+		raw = append(raw, []byte(v))
+	}
+	consumed := false
+	oldTaker := fillTaker
+	SetFillTaker(func(got string) [][]byte {
+		if got != ticket || consumed {
+			return nil
+		}
+		consumed = true
+		return raw
+	})
+	t.Cleanup(func() { SetFillTaker(oldTaker) })
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "mode"), []byte(mode), 0o644); err != nil {
 		t.Fatal(err)
@@ -58,11 +74,7 @@ esac
 	}
 	cuaBin = func() string { return bin }
 	t.Cleanup(func() { cuaBin = findCua })
-	staged, err := stageFillForTest(t, n, values...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sec := proto.ComputerSecretFill{Ticket: staged.Ticket, App: computerFillApp, Items: []proto.BrowserSecretItem{
+	sec := proto.ComputerSecretFill{Ticket: ticket, App: computerFillApp, Items: []proto.BrowserSecretItem{
 		{Ref: "op://Personal/Example Login/username", Kind: proto.SecretKindText},
 		{Ref: "op://Personal/Example Login/password", Kind: proto.SecretKindConcealed},
 		{Ref: "op://Personal/Example Login/one-time password", Kind: proto.SecretKindOTP},
@@ -144,7 +156,7 @@ func TestComputerFillPutsValuesOnlyIntoCuaDriversInput(t *testing.T) {
 	if strings.Join(tools, " ") != "run_steps run_steps get_window_state run_steps run_steps get_window_state run_steps" {
 		t.Fatalf("calls: %v", tools)
 	}
-	code, _ := currentCode([]byte(fillTestOTP), time.Now())
+	code, _ := nodekit.CurrentCode([]byte(fillTestOTP), time.Now())
 	if a := stepArgs(calls[0], 0, "type_text"); a["text"] != computerFillUser || calls[0].args["app"] != computerFillApp || calls[0].args["session"] != "persona-c1" || calls[0].args["observe"] != nil {
 		t.Fatalf("the user name's run: %s", calls[0].input)
 	}
@@ -311,7 +323,7 @@ func TestComputerFillTicketAndToolChecks(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	if _, err := (&Node{}).lcuComputerCall(context.Background(), computerFillParams(t, sec, ok)); err == nil || !strings.Contains(err.Error(), "LCU") {
+	if _, err := LCUCall(context.Background(), computerFillParams(t, sec, ok), nil); err == nil || !strings.Contains(err.Error(), "LCU") {
 		t.Fatalf("LCU ran a call that fills: %v", err)
 	}
 }

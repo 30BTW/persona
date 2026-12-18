@@ -1,4 +1,4 @@
-package node
+package nodecua
 
 import (
 	"bytes"
@@ -175,7 +175,7 @@ func (f *computerFill) value(i int, tool string, a map[string]any, ref any, now 
 	if !otp {
 		return f.values[at], kind != proto.SecretKindText, nil
 	}
-	code, err := currentCode(f.values[at], now)
+	code, err := nodekit.CurrentCode(f.values[at], now)
 	if err != nil {
 		return nil, false, fmt.Errorf("step %d (%s): %v", i+1, tool, err)
 	}
@@ -322,12 +322,12 @@ func startComputerFill(sec proto.ComputerSecretFill) (*computerFill, error) {
 	if sec.App == "" || len(sec.Items) == 0 || len(sec.Items) > proto.SecretFillMost {
 		return nil, errors.New("computer.call: secrets need the app and 1 to 8 items")
 	}
-	values := fillStage().takeFill(sec.Ticket)
+	values := takeFill(sec.Ticket)
 	if values == nil {
 		return nil, errors.New("the approved values are gone (the ticket is unknown, used or expired): call again")
 	}
 	if len(values) != len(sec.Items) {
-		clearValues(values)
+		clearBytes(values)
 		return nil, errors.New("computer.call: the staged values do not match the items")
 	}
 	return &computerFill{sec: sec, values: values}, nil
@@ -335,8 +335,8 @@ func startComputerFill(sec proto.ComputerSecretFill) (*computerFill, error) {
 
 // stop zeroes the values and the codes.
 func (f *computerFill) stop() {
-	clearValues(f.values)
-	clearValues(f.used)
+	clearBytes(f.values)
+	clearBytes(f.used)
 }
 
 // scrubComputer hides scrub's values in what a computer call returns: its JSON (inside its strings, escaped forms
@@ -353,7 +353,7 @@ func scrubComputer(scrub *nodekit.SecretScrubber, res *proto.ComputerResult) {
 			res.Output, res.Text = nil, string(out)
 		}
 	}
-	res.Text = scrubText(scrub, res.Text)
+	res.Text = nodekit.String(scrub, res.Text)
 }
 
 // ---- running a call that fills ----
@@ -540,7 +540,7 @@ func (f *computerFill) stopped(outs []json.RawMessage, last *proto.ComputerResul
 	ran := ""
 	if len(outs) > 0 {
 		done, _ := json.Marshal(outs)
-		ran = " Before it: " + clipText(string(done), 4000)
+		ran = " Before it: " + nodekit.ClipText(string(done), 4000)
 	}
 	return nil, errors.New("Stopped at a password: " + why.why + "; nothing after it ran." + ran)
 }

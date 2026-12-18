@@ -268,7 +268,7 @@ func TestEgoBrowserFollowsComputerUseSwitch(t *testing.T) {
 	wg.Wait()
 
 	// Module off from construction: no entry, no tools, no node call, and the node's ego program is filtered from info.
-	off, offMac, offSeen := setup(t, moduleswitch.Off(computerUseModule))
+	off, offMac, offSeen := setup(t, moduleswitch.Off(testComputerUseModule))
 	if b := off.browserOf(offMac); b != nil {
 		t.Fatalf("computer-use off: browser entry must be nil, got %+v", b)
 	}
@@ -283,8 +283,11 @@ func TestEgoBrowserFollowsComputerUseSwitch(t *testing.T) {
 	if slices.Contains(info.BuiltinPrograms, egoExtensionID) {
 		t.Fatalf("computer-use off: ego must be filtered from node info: %v", info.BuiltinPrograms)
 	}
-	if !slices.Contains(info.BuiltinPrograms, "cua") || !slices.Contains(info.BuiltinPrograms, "iphone") {
-		t.Fatalf("cua and phone-extra programs must survive: %v", info.BuiltinPrograms)
+	if slices.Contains(info.BuiltinPrograms, "cua") {
+		t.Fatalf("computer-use off: cua must be filtered from node info too (it moved with the module): %v", info.BuiltinPrograms)
+	}
+	if !slices.Contains(info.BuiltinPrograms, "iphone") {
+		t.Fatalf("the phone-extra program must survive: %v", info.BuiltinPrograms)
 	}
 
 	// The live switch flips the surfaces without rebuilding the manager.
@@ -292,7 +295,7 @@ func TestEgoBrowserFollowsComputerUseSwitch(t *testing.T) {
 	if off.browserOf(offMac) == nil || len(off.browserTools()) != 3 {
 		t.Fatal("re-enabling computer-use must restore the entry and tools")
 	}
-	off.SyncModules(moduleswitch.Off(computerUseModule))
+	off.SyncModules(moduleswitch.Off(testComputerUseModule))
 	if off.browserOf(offMac) != nil || off.browserTools() != nil {
 		t.Fatal("switching computer-use off again must hide the entry and tools")
 	}
