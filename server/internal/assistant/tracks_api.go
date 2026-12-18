@@ -100,12 +100,8 @@ func (h *trackAPIHost) Kind(ctx context.Context, slug string) (trackapi.Kind, bo
 	return k, true
 }
 
-func (h *trackAPIHost) TracksChanged(committed trackapi.Track) {
-	if committed == nil {
-		h.s.tracksChanged()
-		return
-	}
-	h.s.invalidateTracks(committed.Slug())
+func (h *trackAPIHost) TracksChanged(slug, kind string) {
+	h.s.invalidateTracks(slug, kind)
 }
 
 func (h *trackAPIHost) DefaultTrackDir(slug string) string { return h.s.defaultTrackDir(slug) }

@@ -201,12 +201,15 @@ func (h *fakeHost) kind(slug string) *fakeKind {
 	return nil
 }
 
-func (h *fakeHost) TracksChanged(committed Track) {
+func (h *fakeHost) TracksChanged(slug, kind string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.kept.changed++
-	if committed != nil {
-		h.kept.commits = append(h.kept.commits, committed.Slug())
+	if kind != "" {
+		h.kept.commits = append(h.kept.commits, "kind:"+kind)
+	}
+	if slug != "" {
+		h.kept.commits = append(h.kept.commits, slug)
 	}
 }
 
@@ -868,14 +871,14 @@ func TestKindCreateAndChange(t *testing.T) {
 		t.Fatalf("%d\n%#v\nwant\n%#v", w.Code, got, want)
 	}
 	raw, _ = json.Marshal(assistantwire.TrackKindConfig{Schema: 1, Template: "assistant"})
-	h.sameKept(t, kept{writes: []write{{op: "update-kind", revision: 1, kind: db.TrackKind{Slug: "hike", Title: "Long hike", Config: raw}}}, changed: 1})
+	h.sameKept(t, kept{writes: []write{{op: "update-kind", revision: 1, kind: db.TrackKind{Slug: "hike", Title: "Long hike", Config: raw}}}, changed: 1, commits: []string{"kind:hike"}})
 
 	// A title alone keeps the kind's config.
 	w = serve(h, http.MethodPut, "/api/v1/assistant/track-kinds/hike", `{"revision":2,"title":"Hike"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	h.sameKept(t, kept{writes: []write{{op: "update-kind", revision: 2, kind: db.TrackKind{Slug: "hike", Title: "Hike", Config: raw}}}, changed: 1})
+	h.sameKept(t, kept{writes: []write{{op: "update-kind", revision: 2, kind: db.TrackKind{Slug: "hike", Title: "Hike", Config: raw}}}, changed: 1, commits: []string{"kind:hike"}})
 }
 
 func TestKindCreateRefusesWhatItCannotTake(t *testing.T) {
@@ -1056,7 +1059,7 @@ func TestKindChangeAnswersAFailedWrite(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("%d %s: a kind still registered answers as it is", w.Code, w.Body)
 	}
-	h.sameKept(t, kept{writes: []write{{op: "update-kind", revision: 2, kind: db.TrackKind{Slug: "trip", Title: "Trips", Config: raw}}}, changed: 1})
+	h.sameKept(t, kept{writes: []write{{op: "update-kind", revision: 2, kind: db.TrackKind{Slug: "trip", Title: "Trips", Config: raw}}}, changed: 1, commits: []string{"kind:trip"}})
 }
 
 func TestRhythmsAreNotMadeWhenTheScheduleCannotBeReadOrSaved(t *testing.T) {

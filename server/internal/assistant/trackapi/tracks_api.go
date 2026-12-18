@@ -170,7 +170,7 @@ func (c *Component) trackCreate(w http.ResponseWriter, r *http.Request) {
 	row := db.Track{Slug: in.Slug, Kind: kind.Slug(), Title: strings.TrimSpace(in.Title), Icon: in.Icon, Description: in.Description,
 		DefaultCategories: cats, Template: template, ConfigOverride: override, DirName: c.host.DefaultTrackDir(in.Slug)}
 	err = st.InsertTrack(ctx, row)
-	c.host.TracksChanged(nil)
+	c.host.TracksChanged("", "")
 	if err != nil {
 		supervisionstore.WriteError(w, err)
 		return
@@ -212,7 +212,7 @@ func (c *Component) trackChange(w http.ResponseWriter, r *http.Request) {
 			apierr.Write(w, status, err)
 			return
 		}
-		c.host.TracksChanged(nil)
+		c.host.TracksChanged("", "")
 		c.answerTrack(ctx, w, slug, http.StatusOK)
 		return
 	}
@@ -266,11 +266,11 @@ func (c *Component) trackChange(w http.ResponseWriter, r *http.Request) {
 		_, err = st.UpdateTrack(ctx, row, in.Revision)
 	}
 	if err != nil {
-		c.host.TracksChanged(nil)
+		c.host.TracksChanged("", "")
 		supervisionstore.WriteError(w, err)
 		return
 	}
-	c.host.TracksChanged(e)
+	c.host.TracksChanged(e.Slug(), "")
 	c.answerTrack(ctx, w, slug, http.StatusOK)
 }
 
@@ -330,7 +330,7 @@ func (c *Component) trackKindCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	err = st.InsertTrackKind(ctx, db.TrackKind{Slug: in.Slug, Title: strings.TrimSpace(in.Title), Config: raw})
-	c.host.TracksChanged(nil)
+	c.host.TracksChanged("", "")
 	if err != nil {
 		supervisionstore.WriteError(w, err)
 		return
@@ -394,11 +394,12 @@ func (c *Component) trackKindChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = st.UpdateTrackKind(ctx, db.TrackKind{Slug: slug, Title: title, Config: raw}, in.Revision)
-	c.host.TracksChanged(nil)
 	if err != nil {
+		c.host.TracksChanged("", "")
 		supervisionstore.WriteError(w, err)
 		return
 	}
+	c.host.TracksChanged("", slug)
 	c.answerKind(ctx, w, slug, http.StatusOK)
 }
 

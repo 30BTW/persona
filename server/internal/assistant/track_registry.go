@@ -167,8 +167,10 @@ type trackRegistry struct {
 
 	// One wake-up per watched track in this manager. Cache expiry or an unrelated
 	// registry edit must not strand existing waiters.
-	committed map[string]chan struct{}
+	committed map[trackWait]chan struct{}
 }
+
+type trackWait struct{ slug, kind string }
 
 // watchCommit binds to the exact registry entry that passed policy. The normal
 // listing can use a stale registry during outages, a new subscription cannot.
@@ -177,18 +179,19 @@ func (r *trackRegistry) watchCommit(e trackEntry) <-chan struct{} {
 	defer r.mu.Unlock()
 	if time.Since(r.at) >= trackRegistryTTL || !slices.ContainsFunc(r.list, func(now trackEntry) bool {
 		// A kind can tighten policy without changing the track revision.
-		return now.Slug == e.Slug && now.Revision == e.Revision && now.DirName == e.DirName &&
+		return now.Slug == e.Slug && now.Kind == e.Kind && now.Revision == e.Revision && now.DirName == e.DirName &&
 			!now.Archived && !now.Builtin && now.Config.Template == trackTemplateSpace && !now.policy().HideFromExtensions
 	}) {
 		return nil
 	}
 	if r.committed == nil {
-		r.committed = make(map[string]chan struct{})
+		r.committed = make(map[trackWait]chan struct{})
 	}
-	if r.committed[e.Slug] == nil {
-		r.committed[e.Slug] = make(chan struct{})
+	key := trackWait{e.Slug, e.Kind}
+	if r.committed[key] == nil {
+		r.committed[key] = make(chan struct{})
 	}
-	return r.committed[e.Slug]
+	return r.committed[key]
 }
 
 // tracks are the registered tracks, archived ones included: the built-in ones as the manager has them, then those its
@@ -223,39 +226,36 @@ func (s *Service) registry(ctx context.Context) ([]trackEntry, trackdispatch.Kin
 	}
 	kinds, complete := kinds.WithExtensions(ctx, s.trackKindsExt, builtinKindOrder, normalKindConfig, s.logf)
 	cacheResult := func() ([]trackEntry, trackdispatch.Kinds) {
-		if complete {
-			r.list, r.kinds, r.at = list, kinds, time.Now()
-			return list, kinds
-		}
-		// Keep any prior complete snapshot on transient extension errors, and bound retries with a short 2s negative TTL.
-		if r.list == nil {
+		if complete || r.list == nil {
 			r.list, r.kinds = list, kinds
 		}
-		r.at = time.Now().Add(-(trackRegistryTTL - trackRegistryErrTTL))
+		r.at = time.Now()
+		if !complete {
+			r.at = r.at.Add(trackRegistryErrTTL - trackRegistryTTL)
+		}
 		return r.list, r.kinds
 	}
 	st, ok := s.store().(trackStore)
 	if !ok {
 		return cacheResult()
 	}
+	fallback := func(source string, err error) ([]trackEntry, trackdispatch.Kinds) {
+		s.logf("%s: read: %v", source, err)
+		if r.list != nil {
+			return r.list, r.kinds
+		}
+		return list, kinds
+	}
 	if ks, ok := s.store().(trackKindStore); ok {
 		rows, err := ks.TrackKinds(ctx)
 		if err != nil {
-			s.logf("track kinds: read: %v", err)
-			if r.list != nil {
-				return r.list, r.kinds
-			}
-			return list, kinds
+			return fallback("track kinds", err)
 		}
 		kinds = kinds.WithRows(rows, builtinKindOrder, parseKindConfig, errKindSchema, s.logf)
 	}
 	rows, err := st.Tracks(ctx)
 	if err != nil {
-		s.logf("tracks: read: %v", err)
-		if r.list != nil {
-			return r.list, r.kinds
-		}
-		return list, kinds
+		return fallback("tracks", err)
 	}
 	for _, row := range rows {
 		if row.Builtin || row.Slug == SpaceHealth {
@@ -290,19 +290,21 @@ func (s *Service) registry(ctx context.Context) ([]trackEntry, trackdispatch.Kin
 }
 
 // tracksChanged drops what the manager read of the registry, so the next lookup reads it again.
-func (s *Service) tracksChanged() { s.invalidateTracks("") }
+func (s *Service) tracksChanged() { s.invalidateTracks("", "") }
 
 // Invalidate and detach the waiting readers together, before a fresh listing
 // can subscribe to the new revision. A failed write only drops cached rows.
-func (s *Service) invalidateTracks(committed string) {
+func (s *Service) invalidateTracks(slug, kind string) {
 	s.directionTreeSoon()
 	s.directions.seats.Invalidate()
 	r := &s.trackReg
 	r.mu.Lock()
 	r.list = nil
-	if signal := r.committed[committed]; committed != "" && signal != nil {
-		delete(r.committed, committed)
-		close(signal)
+	for key, signal := range r.committed {
+		if (slug != "" && slug == key.slug) || (kind != "" && kind == key.kind) {
+			delete(r.committed, key)
+			close(signal)
+		}
 	}
 	r.mu.Unlock()
 }
@@ -344,29 +346,22 @@ func (s *Service) trackKindOf(ctx context.Context, space string) string {
 	if space == "" {
 		return trackKindOrchestration
 	}
-	if e, ok := s.trackEntryOf(ctx, space); ok {
-		return e.Kind
-	}
-	return ""
+	e, _ := s.trackEntryOf(ctx, space)
+	return e.Kind
 }
 
 // trackRules are the usage rules of track space (its effective config's, #13472): none for the main space or a track
 // the registry does not know (its information is taken for sensitive anyway).
 func (s *Service) trackRules(ctx context.Context, space string) []assistantwire.TrackUsageRule {
-	if e, ok := s.trackEntryOf(ctx, space); ok {
-		return e.Config.Usage
-	}
-	return nil
+	e, _ := s.trackEntryOf(ctx, space)
+	return e.Config.Usage
 }
 
 // trackKnown: slug is the main space ("") or a registered track that is not archived: what a conversation, a task or
 // a list may name.
 func (s *Service) trackKnown(ctx context.Context, slug string) bool {
-	if slug == "" {
-		return true
-	}
 	e, ok := s.trackEntryOf(ctx, slug)
-	return ok && !e.Archived
+	return slug == "" || (ok && !e.Archived)
 }
 
 // denyDir is one track directory a node denies the assistant's other conversations (assistant.prepare deny_dirs):
