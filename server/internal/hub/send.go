@@ -909,7 +909,7 @@ func (h *Hub) keepUndeliveredWithBody(ctx context.Context, m *Machine, sid strin
 	defer cancel()
 	tried := time.Time{}
 	if code == assistantwire.CodeDeliveryUnknown {
-		tried = hubttft.TimingOf(ctx).Start()
+		tried = hubttft.TimingOf(ctx).Sent() // the send handler's start, not an admission before it
 	}
 	p := principalOf(ctx)
 	originDev := originDeviceID(ctx)

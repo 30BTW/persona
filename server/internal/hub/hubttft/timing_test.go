@@ -34,6 +34,24 @@ func TestTimingBeginAndMark(t *testing.T) {
 	}
 }
 
+// A client operation's message is timed from its admission (Start), and delivery recovery compares the transcript with
+// when the send handler took it (Sent), however slow the admission was; a send that was no client operation's has the
+// one time for both, the send handler's start.
+func TestTimingStartAndSent(t *testing.T) {
+	admitted := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	sendStart := admitted.Add(5 * time.Second)                                                             // a slow admission
+	op, r := Begin(httptest.NewRequest(http.MethodPost, "/api/v1/client-ops", nil), nil, "a1b2", admitted) // clientops.go
+	send, _ := Begin(r, nil, "a1b2", sendStart)                                                            // send.go
+	if send != op || !send.Start().Equal(admitted) || !send.Sent().Equal(sendStart) {
+		t.Errorf("a slow admission: start %v, sent %v; want %v, %v", send.Start(), send.Sent(), admitted, sendStart)
+	}
+	plainStart := admitted.Add(time.Minute)
+	plain, _ := Begin(httptest.NewRequest(http.MethodPost, "/api/v1/sessions/s/send", nil), nil, "none", plainStart)
+	if !plain.Start().Equal(plainStart) || !plain.Sent().Equal(plainStart) {
+		t.Errorf("a plain send: start %v, sent %v; want both %v", plain.Start(), plain.Sent(), plainStart)
+	}
+}
+
 // Every send reaches telemetry as a span, one with no client message id (trace "none" in its log line) too.
 func TestTimingTracesEverySend(t *testing.T) {
 	for _, name := range []string{"OTEL_SDK_DISABLED", "OTEL_RESOURCE_ATTRIBUTES", "OTEL_SERVICE_NAME", "OTEL_EXPORTER_OTLP_PROTOCOL",
