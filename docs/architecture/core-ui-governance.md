@@ -409,9 +409,9 @@ to the new path and add a temporary `migrations` array alongside `slots`. This i
 
 The `migrations` mechanism remains implemented and enforced in [`slots.py`](../../scripts/ci/ui_governance/slots.py):
 the array is optional, every record must name distinct existing source and destination paths, the pair must be one-to
-one, and the old host must retire while the new host registers. Today [`slots.json`](../../spec/ui-governance/slots.json)
-contains only `slots`, so the active migration count is zero. That empty state is the steady state; keep the mechanism
-and its validation available for the next host move rather than treating the unused list as removable code.
+one, and the old host must retire while the new host registers. Records are temporary: remove each one in a later
+change once the move has settled, and keep the mechanism and its validation available for the next host move rather
+than treating the list as removable code.
 
 Each path can occur in only one pair. The checker reads the original host from the parent and the new
 file from the merge. It compares all roles, symbols and bindings under the same client, surface and
@@ -424,6 +424,40 @@ the supplied component through its import, including an alias. Preserve each cal
 
 Remove the record in a later change. An inherited record grants no exemption. Keep product changes
 separate from the move so reviewers can verify the same controls remain reachable.
+
+### Retiring a registered host
+
+A `migrations` record accounts for a control that moved to a live destination. When the whole owning
+source is removed for good and no successor exists, register the removal in an optional top-level
+`retirements` ledger instead of deleting the slot line silently. Each record locks one canonical
+production `path` and the exact managed slot keys it retires, and carries a non-empty `reason` and a
+tracking `issue` reference:
+
+```json
+{
+  "path": "android/feature/agents/src/main/kotlin/persona/feature/agents/LegacyCalendar.kt",
+  "slots": [
+    {"client": "android", "surface": "task-toolbar", "adapter": "compose",
+     "role": "bindings", "symbol": "LegacyOptionsButton"}
+  ],
+  "reason": "The unreachable legacy calendar subtree was removed after the tasks kernel migration.",
+  "issue": "#34278"
+}
+```
+
+The ledger is fail-closed and enforced in [`slots.py`](../../scripts/ci/ui_governance/slots.py). A
+record is accepted only when every locked key is a real slot in the parent catalog, the parent has a
+non-empty source blob, and the merge tree has **deleted that exact path** (the snapshot is `None`).
+A file that still exists — even an empty one — cannot be de-governed by a ledger entry, and an
+under-claim still leaves every unlisted slot as a removed-slot failure. Records already present in the
+parent grant no new exemption; only records added by the change are verified. Duplicate paths or slot
+keys, unknown roles, empty `reason`/`issue` and non-canonical paths are parse errors.
+
+Because the workflow runs the **merge-base** checker, the parser that understands `retirements` must
+land on `main` first. Ship the mechanism and its tests alone in the first change (with no
+`retirements` key in [`slots.json`](../../spec/ui-governance/slots.json), which the older parser would
+reject); add the records together with the source deletions in a later change once the new checker is
+the trusted base. Core owners review the checker behavior and each retirement record.
 
 ## Maintaining a change
 

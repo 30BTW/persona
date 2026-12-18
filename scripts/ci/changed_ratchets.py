@@ -695,6 +695,12 @@ def ui_governance_failures(change):
             if untouched:
                 before.update(change.repo.blobs(change.base, sorted(untouched)))
                 changed.update(ui_merged(change, untouched))
+            # A retirement record must prove its owning source is gone in the merge. Fetch every
+            # newly retired path on both sides so losses() can tell deletion (None) from absent input.
+            retired_paths = set(catalogs[-1].retirements_from(catalogs[0]))
+            if retired_paths:
+                before.update(change.repo.blobs(change.base, sorted(retired_paths)))
+                changed.update(ui_merged(change, sorted(retired_paths)))
             failures.extend(catalogs[0].losses(catalogs[1], before=before, after=changed))
             failures.extend(ui_move_failures(change, moves, owners))
             if moves and failures:

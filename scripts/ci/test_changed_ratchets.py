@@ -2504,6 +2504,63 @@ class CoreUIGovernanceTests(CommandCase):
             return result
 
 
+class SlotRetirementLedgerTests(CommandCase):
+    """End-to-end fail-closed behavior of the managed-slot retirement ledger (#34278)."""
+
+    RET_PATH = "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoCalendar.kt"
+    RET_OTHER = "android/feature/agents/src/main/kotlin/persona/feature/agents/TodosScreen.kt"
+
+    def ui(self):
+        return self.run_main("--head", "change", "--ui-only")
+
+    def _catalog(self, rows, retirements=None):
+        data = {"slots": rows}
+        if retirements is not None:
+            data["retirements"] = retirements
+        return json.dumps(data)
+
+    def _row(self, path, roles):
+        return {"client": "android", "surface": "task-toolbar", "adapter": "compose",
+                "binding": {path: roles}}
+
+    def _record(self):
+        return {"path": self.RET_PATH,
+                "slots": [{"client": "android", "surface": "task-toolbar", "adapter": "compose",
+                           "role": "bindings", "symbol": "CalendarOptionsButton"}],
+                "reason": "Unreachable legacy calendar removed after the tasks kernel migration (#34278).",
+                "issue": "#34278"}
+
+    def _seed(self, retirements=None):
+        base = self._catalog([self._row(self.RET_PATH, {"bindings": ["CalendarOptionsButton"]}),
+                              self._row(self.RET_OTHER, {"builders": ["TodosScreen"]})], retirements)
+
+        def install():
+            self.write(slots.PATH, base)
+            self.write(self.RET_PATH, "private fun CalendarOptionsButton() {}\n")
+            self.write(self.RET_OTHER, "fun TodosScreen() {}\n")
+
+        self.on_main(install)
+        self.git("merge", "-q", "main")
+
+    def test_deleted_host_with_valid_ledger_passes_the_cli(self):
+        self._seed()
+        self.write(slots.PATH, self._catalog(
+            [self._row(self.RET_OTHER, {"builders": ["TodosScreen"]})], [self._record()]))
+        (self.repo / self.RET_PATH).unlink()
+        self.commit("Delete the dead calendar host with a retirement record")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+
+    def test_live_host_with_ledger_is_rejected_by_the_cli(self):
+        self._seed()
+        self.write(slots.PATH, self._catalog(
+            [self._row(self.RET_OTHER, {"builders": ["TodosScreen"]})], [self._record()]))
+        self.commit("Drop the slot but keep the calendar source")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("source still exists in the merge", error)
+
+
 class RenamesCommandTests(unittest.TestCase):
     def repo(self):
         return changed_ratchets.Repository(tempfile.mkdtemp(prefix="renames-"))
