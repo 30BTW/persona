@@ -116,7 +116,7 @@ func (c *codexConn) finishInterrupt(err error) {
 		return !kept || err != nil
 	})
 	if err != nil {
-		p.ownerOr(c.n).retireAuthority(true, p) // inventory locks released; identity-gated forget (#33387)
+		p.ownerOr(c.n).retireAuthority(true, p, false) // inventory locks released; identity-gated forget (#33387)
 		p.stop()
 	}
 }
@@ -138,7 +138,7 @@ func (n *Node) stopAssistantProcess(id string) {
 func (n *Node) stopAssistantProcessAndForgetTasks(id string) {
 	n.mu.Lock()
 	p := n.takeAssistantLocked(id)
-	n.retireAuthority(true, p)
+	n.retireAuthority(true, p, false)
 	n.mu.Unlock()
 	if p != nil {
 		p.forgetTaskInventory()
@@ -152,7 +152,7 @@ func (n *Node) takeAssistant(id string) *assistantProc {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	p := n.takeAssistantLocked(id)
-	n.retireAuthority(true, p)
+	n.retireAuthority(true, p, false)
 	if p != nil && p.cx != nil {
 		p.invalidateUpdateTasks()
 	}
@@ -173,9 +173,9 @@ func (n *Node) takeAssistantLocked(id string) *assistantProc {
 	return p
 }
 
-func (n *Node) retireAuthority(ok bool, p *assistantProc) { // callers must not hold p.mu (n->k->p)
+func (n *Node) retireAuthority(ok bool, p *assistantProc, keepRecovery bool) { // keepRecovery only for a same-id restart replacement retaining its chain (#33387 P1); callers must not hold p.mu (n->k->p)
 	if k := n.keeper(); ok && p != nil && k != nil {
-		k.forget(p)
+		k.forget(p, keepRecovery)
 	}
 }
 
@@ -591,7 +591,7 @@ func (n *Node) reapIdleHeld(id string, p *assistantProc, skipped bool) {
 		return
 	}
 	n.takeAssistantLocked(id)
-	n.retireAuthority(true, p)
+	n.retireAuthority(true, p, false)
 	if p.cx != nil {
 		p.invalidateUpdateTasks()
 	}

@@ -36,12 +36,7 @@ func busyAssistants() []busyAssistant {
 		p := k.(*assistantProc)
 		p.mu.Lock()
 		if p.alive() && (p.busy || p.compacting || len(p.tasks) > 0) {
-			out = append(out, busyAssistant{
-				id:         p.id,
-				busy:       p.busy,
-				compacting: p.compacting,
-				tasks:      len(p.tasks),
-			})
+			out = append(out, busyAssistant{id: p.id, busy: p.busy, compacting: p.compacting, tasks: len(p.tasks)})
 		}
 		p.mu.Unlock()
 		return true
@@ -190,6 +185,7 @@ func (k *assistantKeeper) keep(owner *Node, procs map[string]*assistantProc) (st
 			k.sessions.DeleteIf(id, p)
 			k.rememberPendingTaskStopLocked(p)
 			keepLaunch(&k.launches, p)
+			k.recovery.DeleteIf(id, func(r *assistantTurnRecovery) bool { return r.proc == p }, nil) // exact chain only; a same-id replacement's rebound row stays (#33387 P2)
 			stop = append(stop, p)
 		}
 	}
@@ -363,14 +359,14 @@ func (n *Node) resumeAdoptedFailures(loaded bool) {
 	}
 }
 
-func (k *assistantKeeper) forget(p *assistantProc) {
+func (k *assistantKeeper) forget(p *assistantProc, keepRecovery bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.sessions.Has(p.id, p) {
 		k.rememberPendingTaskStopLocked(p)
 		keepLaunch(&k.launches, p)
 		k.sessions.Delete(p.id)
-		k.recovery.DeleteIf(p.id, func(r *assistantTurnRecovery) bool { return r.proc == p }, nil) // only this proc's chain; a replacement's row stays
+		k.recovery.DeleteIf(p.id, func(r *assistantTurnRecovery) bool { return !keepRecovery && r.proc == p }, nil) // terminal retire clears only this proc's chain; a restart replacement keeps it for the successor rebind (#33387 P1)
 	}
 }
 

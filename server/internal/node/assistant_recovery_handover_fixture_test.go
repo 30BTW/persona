@@ -232,7 +232,7 @@ func TestAssistantKeepDiscardsRecoveryWithTheProcess(t *testing.T) {
 		k.sessions.Set(id, old)
 		row := &assistantTurnRecovery{proc: next}
 		k.recovery.Set(id, row)
-		k.forget(old)
+		k.forget(old, false)
 		if k.recovery.Lookup(id) != row {
 			t.Fatal("forget removed the replacement's recovery row")
 		}

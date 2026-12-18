@@ -776,11 +776,7 @@ func TestActiveHoldIsNotReleasedEarly(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	n, _ := recoveryTestNode(t, id, true, false)
 	n.putModelRecovery(id, &proto.ModelRecovery{From: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonQuota})
-	n.fallbacks = map[string]*assistantFallback{id: {launcher: "claude",
-		from:  modelExecution{Model: "primary-model"},
-		to:    modelExecution{Model: "fallback-model"},
-		at:    time.Now(),
-		until: time.Now().Add(assistantFallbackHold)}}
+	n.fallbacks = map[string]*assistantFallback{id: {launcher: "claude", from: modelExecution{Model: "primary-model"}, to: modelExecution{Model: "fallback-model"}, at: time.Now(), until: time.Now().Add(assistantFallbackHold)}}
 	asked := modelExecution{Model: "primary-model"}
 	got := n.heldFallback(id, "claude", asked)
 	if got.Model != "fallback-model" {

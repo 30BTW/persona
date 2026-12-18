@@ -39,7 +39,7 @@ func (n *Node) takeWarmOverflowHeal(id string, p *assistantProc) (taken *assista
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	defer func() { n.retireAuthority(claimed, taken) }() // after p's unlock defer: n->k (#33387)
+	defer func() { n.retireAuthority(claimed, taken, false) }() // after p's unlock defer: n->k (#33387)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if n.processes.Session(id) != p || !p.alive() || p.workingLocked() {
