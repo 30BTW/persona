@@ -7,6 +7,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/outboundhook"
+	"github.com/nwverse/persona/server/internal/outboundhookwire"
 )
 
 // outbound-style is a transitional built-in standard extension for the
@@ -23,6 +25,15 @@ func init() {
 		outboundcomposeadapt.ModeBridgeDomainCompose,
 		assistantwire.ExtensionPurposePrefix+"outbound-style",
 	)
+	// Bind this extension's advisory annotation vocabulary onto Core's neutral
+	// card hint categories. This is the one layer allowed to name the provider's
+	// code namespace; the Core adapter only projects the neutral hints. The call
+	// records a module switch seam, so a switched-off/trimmed module contributes
+	// no classification.
+	outboundhook.RegisterAnnotationHints("outbound-style", map[string]outboundhookwire.AnnotationHint{
+		"style.group_review":     outboundhookwire.AnnotationHintMissingDecisionAsk,
+		"style.dialect_residual": outboundhookwire.AnnotationHintDialectResidual,
+	})
 	builtinext.RegisterStandard(builtinext.StandardExtension{
 		Module: "outbound-style", Subcommand: "outbound-style",
 		Summary:  "Run the outbound style reference extension",

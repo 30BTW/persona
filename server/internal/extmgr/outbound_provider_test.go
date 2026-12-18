@@ -263,6 +263,48 @@ func TestOutboundContributorsListsInstalledSurfacesWithoutLiveness(t *testing.T)
 	}
 }
 
+// P2 regression (ma-review comment 4980310326): a renamed extension's public ID
+// differs from its stable storage key. OutboundContributors must expose the
+// authoritative StorageKey (the same identity ModelExtension.StorageKey uses)
+// so the Core mode bridge seeds the correct extension model slot.
+func TestOutboundContributorsExposesStorageKeyAfterRename(t *testing.T) {
+	h := newTestManager(t)
+	if h.extensions == nil {
+		h.extensions = newExtensions(t.TempDir(), nil, t.Logf)
+		h.extensions.h = h
+	}
+	raw := fmt.Sprintf(`{"manifest_version":1,"id":"outbound-style-new","name":"Outbound Style","version":"1.0.0",
+		"engines":{"extension_protocol":1},
+		"runtime":{"command":{%q:"bin/unused"},"http":true},
+		"activation_events":["on_startup"],
+		"contributes":{"outbound":[{"id":"outbound-style-new","surfaces":["message"]}]}}`, runtime.GOOS+"-"+runtime.GOARCH)
+	m, err := extension.Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.extensions.reg.AddBuiltin(m, t.TempDir(), true); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an identity-preserving rename: the public id is the new one while
+	// the durable storage identity keeps the old key.
+	installed := h.extensions.reg.List()
+	if len(installed) != 1 {
+		t.Fatalf("want one installed extension, got %d", len(installed))
+	}
+	installed[0].Record.StorageID = "outbound-style"
+
+	got := h.OutboundContributors()
+	if len(got) != 1 {
+		t.Fatalf("contributors = %+v, want one", got)
+	}
+	if got[0].ID != "outbound-style-new" {
+		t.Fatalf("ID = %q, want current public id", got[0].ID)
+	}
+	if got[0].StorageKey != "outbound-style" {
+		t.Fatalf("StorageKey = %q, want stable storage key outbound-style", got[0].StorageKey)
+	}
+}
+
 func repeatAnnotation(n int) string {
 	out := ""
 	for i := 0; i < n; i++ {

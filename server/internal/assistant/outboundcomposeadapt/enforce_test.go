@@ -154,7 +154,7 @@ func TestComposeInboxReplyHookAdoptionPrivacyAndGroupReviewAnnotation(t *testing
 		id: "outbound-style",
 		prepareRes: hookProviderResult(
 			"⟦r1⟧ 方案初稿已经整理好，发群里大家看下。",
-			[]outboundhookwire.Annotation{{Code: "style.group_review", Severity: "soft"}},
+			[]outboundhookwire.Annotation{{Code: testHintDecisionAsk, Severity: "soft"}},
 		),
 	}
 	src.set(prov)
@@ -182,10 +182,11 @@ func TestComposeInboxReplyHookAdoptionPrivacyAndGroupReviewAnnotation(t *testing
 			t.Fatalf("hook wire leaked workspace snippet %q:\n%s", secret, wireText)
 		}
 	}
-	// The extension's style.group_review soft annotation is projected onto the
-	// card hint; Core no longer evaluates Group Review itself.
+	// The provider's missing-decision soft annotation is projected onto the
+	// card hint through the composition-registered neutral mapping; Core no
+	// longer evaluates Group Review itself.
 	if missing, _ := frozen.EffectiveAnnotations(true); !missing {
-		t.Fatalf("expected style.group_review annotation to set missingDecisionAsk, anns=%+v", frozen.HookAnnotations())
+		t.Fatalf("expected the decision-ask annotation to set missingDecisionAsk, anns=%+v", frozen.HookAnnotations())
 	}
 }
 
@@ -364,7 +365,7 @@ func TestComposeSyncHookDialectResidualAnnotationPropagation(t *testing.T) {
 	src := &hookShadowSource{}
 	src.set(&hookShadowProvider{
 		id:         "outbound-style",
-		prepareRes: hookProviderResult("SyncWorker 这里仍然保留了钳零收逻辑，请确认。", []outboundhookwire.Annotation{{Code: "style.dialect_residual", Severity: "soft"}}),
+		prepareRes: hookProviderResult("SyncWorker 这里仍然保留了钳零收逻辑，请确认。", []outboundhookwire.Annotation{{Code: testHintDialect, Severity: "soft"}}),
 	})
 	comp := NewWithCompleter(host, nil, WithHookProviders(src))
 
@@ -545,7 +546,7 @@ func TestFrozenPublishResultEffectiveAnnotationsOnRejectedComposition(t *testing
 		visiblewrite.WithPrivacyScope(visiblewrite.PrivacyExternalShared),
 		visiblewrite.WithIntent(visiblewrite.NewCommunicationIntent(visiblewrite.PurposeReview)),
 	)
-	anns := []HookAnnotation{newHookAnnotation(hookAnnotationGroupReview, "soft")}
+	anns := []HookAnnotation{newHookAnnotation(testHintDecisionAsk, "soft")}
 	oc := newComposeOutcome(outboundcompose.OutcomeComposed, outboundcompose.FallbackNone, nil, 1)
 	frozen := freezeHookAdopted("ix-eff-1", env, "方案初稿已同步给大家看下。", oc, anns, nil)
 	if !frozen.Composed() || !frozen.missingDecisionAsk {

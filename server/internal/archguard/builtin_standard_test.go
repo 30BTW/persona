@@ -43,6 +43,7 @@ func TestBuiltinStandardRegistrations(t *testing.T) {
 		"internal/modules/all/lark.go larkhost.Provide":                                        1,
 		"internal/modules/all/collab.go collabport.Provide":                                    1,
 		"internal/modules/all/outbound_style.go outboundcomposeadapt.RegisterModeBridgeTarget": 1,
+		"internal/modules/all/outbound_style.go outboundhook.RegisterAnnotationHints":          1,
 		"internal/modules/all/proposal_brief.go outboundcomposeadapt.RegisterModeBridgeTarget": 1,
 		"internal/modules/all/provide.go kernel.Provide":                                       1,
 		"internal/modules/all/recording.go recordinghost.Provide":                              1,

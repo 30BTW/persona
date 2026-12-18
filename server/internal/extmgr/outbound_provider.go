@@ -3,6 +3,7 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
@@ -108,7 +109,15 @@ func (h *Manager) OutboundContributors() []outboundhookwire.Contributor {
 				surfaces = append(surfaces, outboundhookwire.Surface(surface))
 			}
 		}
-		out = append(out, outboundhookwire.Contributor{ID: outboundhookwire.ContributorID(ext.Record.ID), Surfaces: surfaces})
+		storageKey := ext.Record.StorageKey()
+		if strings.TrimSpace(storageKey) == "" {
+			storageKey = ext.Record.ID
+		}
+		out = append(out, outboundhookwire.Contributor{
+			ID:         outboundhookwire.ContributorID(ext.Record.ID),
+			StorageKey: outboundhookwire.ContributorID(storageKey),
+			Surfaces:   surfaces,
+		})
 	}
 	return out
 }

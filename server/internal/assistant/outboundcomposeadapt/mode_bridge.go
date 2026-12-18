@@ -161,10 +161,10 @@ func modeBridgeSurfaceForDomain(domain string) (outboundhookwire.Surface, bool) 
 }
 
 // modeBridgeDiscoveredTarget picks the first installed contributor declaring
-// the domain's surface. The extension manager returns contributors sorted by
-// id, so the choice is deterministic when several extensions handle a surface.
-// The model purpose follows the generic extension.<id> convention; no module id
-// is hardcoded in Core.
+// the domain's surface. Contributors are sorted by id, so the choice is
+// deterministic. The purpose uses the stable StorageKey (falling back to the
+// public ID), matching ModelExtension.StorageKey/model.complete; moduleID keeps
+// the public id the runtime switch is keyed by. No module id is hardcoded.
 func modeBridgeDiscoveredTarget(domain string, contributors []outboundhookwire.Contributor) (modeBridgeTarget, bool) {
 	want, ok := modeBridgeSurfaceForDomain(domain)
 	if !ok {
@@ -175,11 +175,15 @@ func modeBridgeDiscoveredTarget(domain string, contributors []outboundhookwire.C
 		if id == "" {
 			continue
 		}
+		storageKey := strings.TrimSpace(string(contributor.StorageKey))
+		if storageKey == "" {
+			storageKey = id
+		}
 		for _, surface := range contributor.Surfaces {
 			if surface == want {
 				return modeBridgeTarget{
 					moduleID: id,
-					purpose:  assistantwire.ExtensionPurposePrefix + id,
+					purpose:  assistantwire.ExtensionPurposePrefix + storageKey,
 				}, true
 			}
 		}

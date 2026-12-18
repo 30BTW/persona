@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/outboundcompose"
+	"github.com/nwverse/persona/server/internal/outboundhook"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
@@ -128,22 +129,20 @@ func (c *Component) composeEnforceViaHook(
 	emit(FunnelCheckerCompose, FunnelStageInvoked, WithFunnelLatencyMS(latencyMS))
 
 	var (
-		rejectedScreen   outboundcompose.HookScreen
-		rejectedCode     string
-		haveRejection    bool
-		rejectionSignals []HookAnnotation
-		rejectionCodes   []string
+		rejectedScreen outboundcompose.HookScreen
+		rejectedCode   string
+		haveRejection  bool
 	)
 	for _, res := range results {
 		if strings.TrimSpace(res.Text) == "" {
 			continue
 		}
-		anns, codes := classifyHookSignals(res.Annotations, res.GuardCodes)
 		screen := outboundcompose.ScreenHookCandidate(
 			env, pack,
 			outboundcompose.NewHookCandidate(res.Text, res.Model, string(res.ProviderID)),
 		)
 		if screen.Adopted() {
+			anns, codes := classifyHookSignals(res.Annotations, res.GuardCodes)
 			emit(FunnelCheckerOutboundHook, FunnelStageApplied, WithFunnelLatencyMS(latencyMS))
 			emit(FunnelCheckerCompose, FunnelStageApplied, WithFunnelLatencyMS(latencyMS))
 			oc := newComposeOutcome(outboundcompose.OutcomeComposed, outboundcompose.FallbackNone, nil, latencyMS)
@@ -153,17 +152,18 @@ func (c *Component) composeEnforceViaHook(
 		rejectedScreen = screen
 		rejectedCode = screen.RejectCode()
 		haveRejection = true
-		rejectionSignals = anns
-		rejectionCodes = codes
 	}
 
 	// Every non-empty candidate was rejected by the airlock: fail open to the
-	// deterministic baseline-shaped result (same baseline text/hash).
+	// deterministic baseline-shaped result (same baseline text/hash). The
+	// discarded candidates' advisory annotations/provider codes describe text
+	// that never reached the card, so they are not projected onto the baseline.
+	// The terminal diagnostic uses the screen's own closed guard codes in oc.
 	if haveRejection {
 		oc := hookRejectionOutcome(rejectedScreen, rejectedCode, latencyMS)
 		rejCodes := sanitizeFunnelCodes(oc.GuardCodes())
 		emit(FunnelCheckerCompose, FunnelStageFailed, WithFunnelReason(FunnelReasonAirlockRejected), WithFunnelFindings(len(rejCodes), rejCodes), WithFunnelLatencyMS(latencyMS))
-		return freezeHookBaseline(pendingID, env, oc, rejectionSignals, rejectionCodes)
+		return freezeHookBaseline(pendingID, env, oc, nil, nil)
 	}
 
 	c.logHookClassification("message", "empty_candidate")
@@ -369,7 +369,8 @@ func (c *Component) logHookClassification(scope, code string) {
 // enforced compose attempt on the outboundhook route. It carries only closed
 // Core enums, anonymous guard codes and a bounded latency; the legacy Core
 // ComposeOutcome record (dialect/Group Review/telemetry fields) was removed with
-// the Core IM engine because the style extension owns those signals.
+// the Core IM engine because the optional outbound provider owns those advisory
+// signals and the composition root maps them onto neutral card hints.
 type composeOutcome struct {
 	kind       outboundcompose.OutcomeKind
 	reason     outboundcompose.FallbackReason
@@ -408,23 +409,15 @@ func (o composeOutcome) GuardCodes() []string {
 // LatencyMs returns the bounded elapsed provider latency in milliseconds.
 func (o composeOutcome) LatencyMs() int64 { return o.latencyMS }
 
-// Hook annotation codes that carry advisory product signals owned by the
-// style provider extension. They are soft hints only and never affect adoption.
-const (
-	hookAnnotationGroupReview     = "style.group_review"
-	hookAnnotationDialectResidual = "style.dialect_residual"
-)
-
 // hookSignalsFromAnnotations projects classified provider annotations onto the
-// two card soft-hint booleans.
+// two card soft-hint booleans. The code->neutral-hint map is owned by the
+// composition root and lives in the neutral outboundhook dispatcher; this
+// adapter never names a provider's proprietary code namespace. An unregistered
+// code carries no card hint.
 func hookSignalsFromAnnotations(anns []HookAnnotation) (missingDecisionAsk, dialectResidual bool) {
+	codes := make([]string, 0, len(anns))
 	for _, a := range anns {
-		switch a.Code() {
-		case hookAnnotationGroupReview:
-			missingDecisionAsk = true
-		case hookAnnotationDialectResidual:
-			dialectResidual = true
-		}
+		codes = append(codes, a.Code())
 	}
-	return missingDecisionAsk, dialectResidual
+	return outboundhook.ClassifyAnnotationCodes(codes)
 }
