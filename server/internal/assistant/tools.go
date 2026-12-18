@@ -1155,7 +1155,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		a.Pool = strings.TrimSpace(a.Pool)
 		var rolePipeline *assistantwire.RolePipelineStartRequest
 		if a.RolePipeline != nil && a.RolePipeline.Enabled && s.rolePipelineOn(ctx) {
-			in, enabled := rolepipeline.StartRequest(a.RolePipeline, s.collaborationRoles(ctx))
+			in, enabled := rolepipeline.StartRequest(a.RolePipeline, s.collaborationRoles(ctx), dispatchcap.ReadonlyIntent(false, a.PermissionMode, a.Capability))
 			if enabled {
 				preview, err := rolepipeline.Normalize("agent-start", a.Prompt, in, maxReworkRoundsOf(s.settings(ctx)), time.Now(), s.collaborationRoles(ctx))
 				if err != nil {
@@ -1164,7 +1164,14 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				if preview.Stages[0].PersonalAgent != nil {
 					return "", errors.New("use a task plan or the task pipeline to start with a personal Agent; no terminal was started")
 				}
-				a.Prompt = preview.Stages[0].Prompt
+				first := preview.Stages[0]
+				a.Prompt, a.Tier = first.Prompt, strings.TrimPrefix(string(first.Role), "@")
+				if first.ReadOnly {
+					a.Capability, a.PermissionMode = "readonly", "plan"
+				}
+				if first.Worktree && a.Worktree.Branch == "" {
+					return "", errors.New("use a task plan or specify a worktree branch for this stage")
+				}
 				rolePipeline = &in
 			}
 		}

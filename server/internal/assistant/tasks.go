@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/duphints"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
@@ -1082,26 +1083,19 @@ func (s *Service) planStartsAtOnce(ctx context.Context, tasks []PlanTask) bool {
 	return s.planAutoStartReasons(ctx, tasks, nil) != nil
 }
 
-// pureReadOnlyRolePipeline reports whether every stage of a task's requested pipeline only reads. Such a pipeline is
-// authorized like a read-only task: there is no workspace write to confirm, so the plan starts without a card.
+// previewRolePlan checks the whole task before approval, before stage zero narrows its own permissions.
+func (s *Service) previewRolePlan(ctx context.Context, t PlanTask) (*assistantwire.RolePipeline, error) {
+	if t.RolePipeline == nil || !t.RolePipeline.Enabled || !s.rolePipelineOn(ctx) {
+		return nil, nil
+	}
+	roles := s.collaborationRoles(ctx)
+	in, _ := rolepipeline.StartRequest(t.RolePipeline, roles, dispatchcap.ReadonlyIntent(t.Readonly, t.Permission, t.Capability))
+	return rolepipeline.Normalize("plan", t.Title, in, maxReworkRoundsOf(s.settings(ctx)), time.Now(), roles)
+}
+
 func (s *Service) pureReadOnlyRolePipeline(ctx context.Context, t PlanTask) bool {
-	if !s.rolePipelineOn(ctx) {
-		return false
-	}
-	in, enabled := rolepipeline.StartRequest(t.RolePipeline, s.collaborationRoles(ctx))
-	if !enabled || len(in.Stages) == 0 {
-		return false
-	}
-	for _, st := range in.Stages {
-		role, ok := rolepipeline.Find(s.collaborationRoles(ctx), string(st.Role))
-		if !ok {
-			return false
-		}
-		if st.Worktree || st.Kind == assistantwire.RoleStageImplement || !(st.ReadOnly || role.ReadOnly) {
-			return false
-		}
-	}
-	return true
+	p, err := s.previewRolePlan(ctx, t)
+	return err == nil && p != nil && !slices.ContainsFunc(p.Stages, func(st assistantwire.RolePipelineStage) bool { return !st.ReadOnly || st.Worktree })
 }
 
 // planAutoStartReasons gives each task's reason in plan order, or nil if the whole plan must wait. A scheduled
