@@ -61,6 +61,8 @@
   "session_ref_required": "session 必须同时包含 machine_id 和 session_id。",
   "handoff_kind": "kind 必须是 agent 或 conversation。",
   "handoff_record_text": "设置 session 时，text 必须为空。",
+  "handoff_record_images": "设置 session 时，images 必须为空。",
+  "handoff_images_unsupported": "这个助手还不支持附带图片移交。请更新后再试。",
   "send_cannot_reply": "这条无法在 Persona 里回复，没有发送任何内容。请到原来的应用里回复。",
   "send_source_unavailable": "来源应用现在没有连接，没有发送任何内容。请在设置里确认它已开启，或到该应用里回复。",
   "send_signed_out": "来源应用的账号未登录或登录已过期，没有发送任何内容。请重新登录后再发送。",

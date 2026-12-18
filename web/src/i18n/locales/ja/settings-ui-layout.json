@@ -452,6 +452,8 @@
   "item_inbox_folders_desc": "受信トレイのフォルダ表示を切替。",
   "item_inbox_hand_off": "引き継ぎ",
   "item_inbox_hand_off_desc": "この受信トレイ項目を Persona またはエージェントへ引き継ぎます。",
+  "item_inbox_handoff_images": "画像を添付",
+  "item_inbox_handoff_images_desc": "受信トレイ項目を引き継ぐときに、画像添付ボタンと画像のみの送信ボタンを表示します。",
   "item_inbox_history": "履歴ビュー",
   "item_inbox_history_desc": "現在の受信トレイと履歴アーカイブを切り替えます。",
   "item_inbox_history_refresh": "履歴を更新",

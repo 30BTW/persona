@@ -61,6 +61,8 @@
   "session_ref_required": "session には machine_id と session_id が必要です。",
   "handoff_kind": "kind は agent または conversation にしてください。",
   "handoff_record_text": "session を指定する場合は text を空にしてください。",
+  "handoff_record_images": "session を指定する場合は images を空にしてください。",
+  "handoff_images_unsupported": "このアシスタントは画像付きの引き継ぎにまだ対応していません。更新してからもう一度お試しください。",
   "send_cannot_reply": "この項目には Persona から返信できないため、何も送信されていません。元のアプリで返信してください。",
   "send_source_unavailable": "元のアプリが現在接続されていないため、何も送信されていません。設定でオンになっているか確認するか、そのアプリで返信してください。",
   "send_signed_out": "元のアプリでサインインしていないか、サインインの期限が切れているため、何も送信されていません。もう一度サインインしてから送信してください。",
