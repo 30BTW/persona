@@ -45791,6 +45791,29 @@
         }
       }
     },
+    "Could not open the screen connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not open the screen connection."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面への接続を開始できませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法建立屏幕连接。"
+          }
+        }
+      }
+    },
     "Couldn't Load Page Data [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -138974,6 +138997,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "页面没有加载出来。请重试，或在浏览器中打开。"
+          }
+        }
+      }
+    },
+    "The screen connection was refused (409). Check that Persona and the hub are up to date.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The screen connection was refused (409). Check that Persona and the hub are up to date."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面への接続が拒否されました（409）。Persona とサーバーが最新か確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕连接被拒绝（409）。请检查 Persona App 和服务器是否已更新。"
           }
         }
       }
