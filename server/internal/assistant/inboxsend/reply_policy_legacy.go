@@ -1,4 +1,4 @@
-package inboxcontext
+package inboxsend
 
 import (
 	"strings"

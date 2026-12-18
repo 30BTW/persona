@@ -1,4 +1,4 @@
-package inboxcontext
+package inboxview
 
 import "testing"
 
