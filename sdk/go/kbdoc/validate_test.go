@@ -8,8 +8,8 @@ import (
 )
 
 func TestValidateAssetIDAccept(t *testing.T) {
-	long := strings.Repeat("a", MaxAssetIDLen)
-	for _, id := range []string{
+	long := AssetID(strings.Repeat("a", MaxAssetIDLen))
+	for _, id := range []AssetID{
 		"a",
 		"photo-3",
 		"7c9e6679-7425-40de-944b-e07fc1f90ae7",
@@ -25,8 +25,8 @@ func TestValidateAssetIDAccept(t *testing.T) {
 }
 
 func TestValidateAssetIDReject(t *testing.T) {
-	tooLong := strings.Repeat("a", MaxAssetIDLen+1)
-	for _, id := range []string{
+	tooLong := AssetID(strings.Repeat("a", MaxAssetIDLen+1))
+	for _, id := range []AssetID{
 		"",
 		tooLong,
 		".",
@@ -52,6 +52,23 @@ func TestValidateAssetIDReject(t *testing.T) {
 		var ke *Error
 		if !errors.As(err, &ke) || ke.Code != CodeInvalidParams {
 			t.Errorf("ValidateAssetID(%q) error = %v, want *Error invalid_params", id, err)
+		}
+	}
+}
+
+func TestValidateDomainID(t *testing.T) {
+	if err := ValidateDomainID("domain-1"); err != nil {
+		t.Fatalf("valid domain id rejected: %v", err)
+	}
+	for _, id := range []DomainID{"", "../x", "a/b", "a b"} {
+		err := ValidateDomainID(id)
+		if err == nil {
+			t.Errorf("ValidateDomainID(%q) accepted, want rejection", id)
+			continue
+		}
+		var ke *Error
+		if !errors.As(err, &ke) || ke.Field != "domain_id" || ke.Code != CodeInvalidParams {
+			t.Errorf("ValidateDomainID(%q) error = %v, want domain_id invalid_params", id, err)
 		}
 	}
 }

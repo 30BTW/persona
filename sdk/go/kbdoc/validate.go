@@ -11,8 +11,14 @@ import (
 // MaxAssetIDLen bytes, and uses only unreserved URL-safe characters. An id is
 // a single logical segment, so "." and ".." and any separator are rejected;
 // the id can never encode a path traversal or host path.
-func ValidateAssetID(id string) error {
-	return validateToken("id", id, MaxAssetIDLen)
+func ValidateAssetID(id AssetID) error {
+	return validateToken("id", string(id), MaxAssetIDLen)
+}
+
+// ValidateDomainID checks a logical domain record id with the same single
+// segment rule as an asset id.
+func ValidateDomainID(id DomainID) error {
+	return validateToken("domain_id", string(id), MaxAssetIDLen)
 }
 
 // ValidateAssetPut checks one bounded asset write.
@@ -82,10 +88,7 @@ func ValidateBookPatch(p BookPatch) error {
 
 // ValidateCommit checks the shape and bounds of one atomic commit.
 func ValidateCommit(c Commit) error {
-	if c.DomainID == "" {
-		return invalidField("domain_id", "is required")
-	}
-	if err := validateToken("domain_id", c.DomainID, MaxAssetIDLen); err != nil {
+	if err := ValidateDomainID(c.DomainID); err != nil {
 		return err
 	}
 	if len(c.IdempotencyKey) > MaxIdempotencyKeyLen {

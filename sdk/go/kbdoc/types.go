@@ -37,10 +37,19 @@ const (
 	BookMeeting   BookName = "meeting"
 )
 
+// AssetID is the logical handle of one bounded asset. It is a single
+// unreserved URL-safe segment, never a host path; callers read bytes back
+// through the asset port by this id.
+type AssetID string
+
+// DomainID identifies the logical domain record a commit, receipt or snapshot
+// belongs to. It is a single unreserved URL-safe segment.
+type DomainID string
+
 // AssetRef is the logical handle and metadata of a stored asset. It never
 // carries a host path; callers read bytes back through the asset port by ID.
 type AssetRef struct {
-	ID       string    `json:"id"`
+	ID       AssetID   `json:"id"`
 	Kind     AssetKind `json:"kind"`
 	MIME     string    `json:"mime"`
 	Bytes    int64     `json:"bytes"`
@@ -54,7 +63,7 @@ type AssetRef struct {
 // in-process form; large or streamed media uses chunked reads and the dedicated
 // audio channels rather than a one-shot put.
 type AssetPut struct {
-	ID     string    `json:"id"`
+	ID     AssetID   `json:"id"`
 	Kind   AssetKind `json:"kind"`
 	MIME   string    `json:"mime"`
 	Data   []byte    `json:"data"`
@@ -84,7 +93,7 @@ type DocPart struct {
 // caller holds no lock and never sees a path.
 type Commit struct {
 	// DomainID is the logical entity id the parts belong to.
-	DomainID string `json:"domain_id"`
+	DomainID DomainID `json:"domain_id"`
 	// IdempotencyKey replays the same commit without duplicating its effect.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 	// BaseRevision is the record revision the caller based the commit on; zero
@@ -109,7 +118,7 @@ type BookPatch struct {
 
 // CommitReceipt reports the outcome of a Commit.
 type CommitReceipt struct {
-	DomainID    string     `json:"domain_id"`
+	DomainID    DomainID   `json:"domain_id"`
 	Revision    int64      `json:"revision"`
 	Created     bool       `json:"created"`
 	Unchanged   bool       `json:"unchanged"`
@@ -121,7 +130,7 @@ type CommitReceipt struct {
 // kinds the caller requested; list pages use a metadata-only Snapshot with the
 // byte-bearing fields empty.
 type Snapshot struct {
-	DomainID  string      `json:"domain_id"`
+	DomainID  DomainID    `json:"domain_id"`
 	Revision  int64       `json:"revision"`
 	Parts     []DocPart   `json:"parts,omitempty"`
 	Assets    []AssetRef  `json:"assets,omitempty"`
