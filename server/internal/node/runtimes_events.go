@@ -45,6 +45,10 @@ func (n *Node) terminalModelQueueRow(s *proto.Session) {
 		s.Status == proto.StatusOffline || !n.modelQueuePane(s.SessionID, s.PaneID, s.Agent) {
 		return
 	}
+	// The apply path refuses guests (model_switch.go): a guest row never advertises a queue that cannot be applied.
+	if isGuest, _, _, _, _ := n.guestSessionInfoFast(s.SessionID, s.Cwd); isGuest {
+		return
+	}
 	caps := proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Approve: true, Terminal: true}
 	if s.Capabilities != nil {
 		caps = *s.Capabilities

@@ -118,6 +118,10 @@ func (n *Node) queuedModelModes(ctx context.Context, id, model, effort string, c
 	if cancel {
 		return n.cancelQueuedModel(id, pending), nil
 	}
+	// The apply path refuses guests (model_switch.go): never queue a pick that can only be dropped.
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		return nil, errors.New("guest sessions cannot switch models")
+	}
 	model = strings.TrimSpace(model)
 	if _, err := modelCommand(model); err != nil {
 		return nil, err

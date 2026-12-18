@@ -455,3 +455,24 @@ func TestQueuedModelDoesNotApplyWhileDriving(t *testing.T) {
 		t.Fatalf("drove while another control was active: %v", got)
 	}
 }
+
+func TestQueuedModelRefusesGuestSessions(t *testing.T) {
+	n, f, _ := modelQueueFixture(t, proto.StatusWorking, true)
+	if n.state.revokedGuests == nil {
+		n.state.revokedGuests = map[string]revokedGuest{}
+	}
+	n.state.revokedGuests[sidA] = revokedGuest{kind: "meeting"}
+	if _, err := request(t, n, "session.modes", map[string]any{"session_id": sidA, "model": "opus", "effort": "high", "queue": true}); err == nil {
+		t.Fatal("queued a model change for a guest session")
+	}
+	if n.queuedModelOf(sidA) != nil {
+		t.Fatal("a guest pick was queued")
+	}
+	row := rowOf(t, n, sidA)
+	if row.Capabilities != nil && row.Capabilities.ModelQueue {
+		t.Fatal("a guest row advertises model_queue")
+	}
+	if got := f.typed(); len(got) != 0 {
+		t.Fatalf("touched the guest terminal: %v", got)
+	}
+}
