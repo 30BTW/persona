@@ -366,7 +366,12 @@ func TestClassifyUncodedUnavailableSetupRefusals(t *testing.T) {
 			if d2 := tr.Record("conv-1", "box", tc.wantCode, base, supervisequeue.SetupBackoffMaxFor(tc.wantCode, supervisequeue.SetupBackoffMax), now.Add(base)); d2 != time.Minute {
 				t.Fatalf("2nd backoff = %v, want 1m", d2)
 			}
-			if !supervisequeue.SetupNoticeDue(tc.wantCode, 1) {
+			if gotNotice := supervisequeue.SetupNoticeDue(tc.wantCode, 1); tc.wantCode == proto.TurnErrorUsageLimit {
+				if gotNotice {
+					t.Fatalf("SetupNoticeDue(%q, 1) = true, want false so usage limits do not trigger launcher-failure notices", tc.wantCode)
+				}
+				return
+			} else if !gotNotice {
 				t.Fatalf("SetupNoticeDue(%q, 1) = false, want true", tc.wantCode)
 			}
 			var notified map[string][]string
@@ -380,6 +385,12 @@ func TestClassifyUncodedUnavailableSetupRefusals(t *testing.T) {
 			notice := supervisequeue.SetupHeldNotice(i18n.En, "box", "conv-1", "Main", tc.wantCode, "")
 			if !strings.Contains(notice.Body, "Main") || notice.RelatedKey != "relay.setup.conv-1."+tc.wantCode {
 				t.Fatalf("unexpected SetupHeldNotice: %+v", notice)
+			}
+			if tc.wantCode == "assistant_auth_required" {
+				wantAuth := supervisequeue.SetupHeldNotice(i18n.En, "box", "conv-1", "Main", proto.CodeAgyNotLoggedIn, "")
+				if notice.Title != wantAuth.Title || notice.Body != wantAuth.Body {
+					t.Fatalf("auth setup notice = (%q, %q), want auth notice (%q, %q)", notice.Title, notice.Body, wantAuth.Title, wantAuth.Body)
+				}
 			}
 		})
 	}

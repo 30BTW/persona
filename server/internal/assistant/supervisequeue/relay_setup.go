@@ -83,10 +83,20 @@ func SetupBackoffMaxFor(code string, maxCap time.Duration) time.Duration {
 	return maxCap
 }
 
+const codeAssistantAuthRequired = "assistant_auth_required"
+
+func isAuthSetupCode(code string) bool {
+	return proto.IsAgySignInRefusal(code) || code == codeAssistantAuthRequired
+}
+
 // SetupNoticeDue reports whether the owner is told of a setup failure with code at its fails-th consecutive failure:
-// at once for a launcher or computer the owner fixes, and from the ToolSetupNoticeAfter-th on for tools that did not
-// load, which usually load on a later try (#31628). Telling stays once per conversation and code (MarkSetupNotice).
+// suppressed for usage_limit (handled by usage-limit reporting rather than launcher-unavailable notices), immediate for
+// other launcher/auth setup failures, and from the ToolSetupNoticeAfter-th on for tools that did not load (#31628).
+// Telling stays once per conversation and code (MarkSetupNotice).
 func SetupNoticeDue(code string, fails int) bool {
+	if code == proto.TurnErrorUsageLimit {
+		return false
+	}
 	return !ToolSetupCode(code) || fails >= ToolSetupNoticeAfter
 }
 
@@ -110,12 +120,12 @@ func UnavailableSetupCode(err error) string {
 	case f.Is(startfailure.KindModelRoute()):
 		return "assistant_model_unresolved"
 	case f.Is(startfailure.KindSignedOut()), f.Is(startfailure.KindAuth()):
-		return "assistant_auth_required"
+		return codeAssistantAuthRequired
 	case f.Is(startfailure.KindUsageLimit()):
 		return proto.TurnErrorUsageLimit
 	}
 	if unavailableSignInRe.MatchString(text) {
-		return "assistant_auth_required"
+		return codeAssistantAuthRequired
 	}
 	return ""
 }
@@ -394,7 +404,7 @@ func SetupHeldNotice(lang i18n.Lang, machine, conv, convName, code, launcher str
 		// The launcher is there; its tools did not load. Nothing for the owner to fix first: delivery resumes by itself.
 		title = i18n.T(lang, "assistant-conversations.relay_tools_held_title")
 		body = i18n.T(lang, "assistant-conversations.relay_tools_held", i18n.Args{"conversation": convName})
-	} else if proto.IsAgySignInRefusal(code) {
+	} else if isAuthSetupCode(code) {
 		title = i18n.T(lang, "assistant-conversations.relay_auth_held_title")
 		if trimmed := proto.SignInLauncher(launcher); trimmed != "" {
 			body = i18n.T(lang, "assistant-conversations.relay_auth_held_launcher", i18n.Args{
