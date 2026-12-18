@@ -180,6 +180,49 @@ class PathCanonTests(unittest.TestCase):
         self.assertFalse(guard.violations([entry], [entry]))
         self.assertEqual(len(guard.violations([entry], [entry, entry])), 1)
 
+    def test_same_module_equates_either_spelling_of_a_move(self):
+        old, new = "web/src/views/chat/ChatView.tsx", "web/src/views/shell/chat/ChatView.tsx"
+        canon = self.canon({old: new}, old, new)
+        self.assertTrue(canon.same_module(old, new))
+        self.assertTrue(canon.same_module(new, old))
+        self.assertTrue(canon.same_module(old, old))
+        self.assertTrue(canon.same_module(new, new))
+
+    def test_same_module_follows_rename_chains(self):
+        canon = self.canon({
+            "web/src/views/A.tsx": "web/src/views/shell/A.tsx",
+            "web/src/views/shell/A.tsx": "web/src/views/shell/navigation/A.tsx",
+        })
+        self.assertTrue(canon.same_module("web/src/views/A.tsx",
+                                         "web/src/views/shell/navigation/A.tsx"))
+
+    def test_same_module_rejects_an_unrelated_same_stem_file(self):
+        # The precise rename-key comparison must not collapse two same-named files in different
+        # directories that are not endpoints of one move (unlike the stem fallback in canon_path).
+        canon = self.canon({"web/src/views/chat/ChatView.tsx":
+                            "web/src/views/shell/chat/ChatView.tsx"})
+        self.assertFalse(canon.same_module("web/src/views/other/ChatView.tsx",
+                                           "web/src/views/shell/chat/ChatView.tsx"))
+        self.assertFalse(canon.same_module("web/src/views/chat/ChatView.tsx",
+                                           "web/src/views/chat/ReadOnlyChatView.tsx"))
+        self.assertFalse(canon.same_module("", "web/src/views/shell/chat/ChatView.tsx"))
+
+    def test_seam_host_matches_is_exact_without_a_canon(self):
+        host = "web/src/views/chat/ChatView.tsx"
+        self.assertTrue(guard.seam_host_matches(host, host))
+        self.assertFalse(guard.seam_host_matches(
+            "web/src/views/shell/chat/ChatView.tsx", host))
+        self.assertFalse(guard.seam_host_matches(None, host))
+        self.assertFalse(guard.seam_host_matches(host, None))
+
+    def test_seam_host_matches_uses_the_move_table(self):
+        old, new = "web/src/views/chat/ChatView.tsx", "web/src/views/shell/chat/ChatView.tsx"
+        canon = self.canon({old: new}, old, new)
+        self.assertTrue(guard.seam_host_matches(new, old, canon))
+        self.assertTrue(guard.seam_host_matches(old, new, canon))
+        # A different module must still not match, so the seam gate stays fail-closed.
+        self.assertFalse(guard.seam_host_matches("web/src/views/chat/Composer.tsx", old, canon))
+
 
 @unittest.skipUnless(TYPESCRIPT.is_file(), "requires npm ci in web (the scripts-only lane has no Web install)")
 class WebHostTests(unittest.TestCase):
@@ -1479,6 +1522,175 @@ export function TypeSelect({ types, value, onChange }) {
         merged = resolve("SeamMergedHost")
         self.assertEqual(base["hookAliases"]["ChatView"], "web/src/views/chat/SeamBaseHost.tsx")
         self.assertEqual(merged["hookAliases"]["ChatView"], "web/src/views/chat/SeamMergedHost.tsx")
+
+    # --- Move-aware seam-alias matching (6C-2B2-prep) ---------------------------------------------
+    # Explicit pre/post-move spellings: the module-level HOST alias follows the current tree, while
+    # this fixture must name both endpoints of one move regardless of which side main now records.
+    SEAM_MOVE_CALLER = "web/src/views/SeamMoveCaller.tsx"
+    SEAM_MOVE_MODULE = "web/src/views/chat/chat-surface.tsx"
+    SEAM_MOVE_HOST_OLD = CHAT + "ChatView.tsx"
+    SEAM_MOVE_HOST_NEW = SHELL_CHAT + "ChatView.tsx"
+
+    @staticmethod
+    def _seam_move_host_source():
+        # A valid Header slot; the supplied controls come from the caller, not this host.
+        return ("function Header() { return <header><ChatHeaderActions actions={toolbar} /></header>; }\n"
+                "export function ChatView() { return <Header />; }\n")
+
+    @classmethod
+    def _seam_move_caller(cls, extra="", keep=True):
+        keep_button = '<button id="keep-action" onClick={keepAction}>Keep</button>' if keep else ""
+        children = keep_button + extra
+        return ('import { useChatSurface } from "./chat/chat-surface";\n'
+                "export function SeamMoveCaller() {\n"
+                "  const { ChatView } = useChatSurface();\n"
+                "  return <ChatView headerActions={<>" + children + "</>} />;\n"
+                "}\n")
+
+    def _seam_move_setup(self, config_host):
+        renames = {self.SEAM_MOVE_HOST_OLD: self.SEAM_MOVE_HOST_NEW}
+        canon = guard.PathCanon(
+            renames, {self.SEAM_MOVE_HOST_OLD, self.SEAM_MOVE_HOST_NEW,
+                      self.SEAM_MOVE_MODULE, self.SEAM_MOVE_CALLER})
+        catalog = slots.local()
+        config = guard.host_config(WEB, catalog)
+        config["container"] = {**WEB["container"], "path": config_host}
+        config["pathRenames"] = dict(renames)
+        return renames, canon, config
+
+    def _seam_move_snapshot(self, parse, canon, config, config_host, side, caller_source):
+        old, new = self.SEAM_MOVE_HOST_OLD, self.SEAM_MOVE_HOST_NEW
+        seam, caller = self.SEAM_MOVE_MODULE, self.SEAM_MOVE_CALLER
+        host_source = self._seam_move_host_source()
+        if side == "base":
+            # The base tree still owns the host at the old path and the seam re-exports it there.
+            physical = {
+                caller: caller_source,
+                seam: 'export { ChatView } from "./ChatView";\n',
+                old: host_source,
+            }
+        else:
+            # The merged tree moved the host and rewrote the seam specifier; the caller is untouched.
+            physical = {
+                caller: caller_source,
+                seam: 'export { ChatView } from "../shell/chat/ChatView";\n',
+                new: host_source,
+            }
+
+        def read(paths):
+            result = {}
+            for path in paths:
+                if path in physical:
+                    result[path] = physical[path]
+                elif path == config_host:
+                    # A catalog pass may label the moved root under its single-sided spelling; serve the
+                    # same host content under that label, mirroring check()'s move relabelling reader.
+                    result[path] = host_source
+            return result
+
+        return guard.snapshot(read, parse, [caller], config, canon=canon)
+
+    def test_moved_container_seam_alias_keeps_unchanged_callers_clean(self):
+        # Both catalog spellings must compare cleanly: the pass whose config carries the old path reads
+        # the new tree and vice versa, exactly the two cross-side snapshots that dropped the seam.
+        caller_source = self._seam_move_caller()
+        for config_host in (self.SEAM_MOVE_HOST_OLD, self.SEAM_MOVE_HOST_NEW):
+            with self.subTest(config_host=config_host):
+                renames, canon, config = self._seam_move_setup(config_host)
+                with guard.parser(config=config) as parse:
+                    before = self._seam_move_snapshot(
+                        parse, canon, config, config_host, "base", caller_source)
+                    after = self._seam_move_snapshot(
+                        parse, canon, config, config_host, "head", caller_source)
+                # The unchanged caller's control must actually be traced on both sides.
+                self.assertTrue(any(e.target == "keepAction" for e in before), before)
+                self.assertTrue(any(e.target == "keepAction" for e in after), after)
+                self.assertEqual(guard.violations(before, after, renames, canon), [])
+
+    def test_moved_container_seam_alias_still_reports_a_new_unregistered_control(self):
+        # Move-awareness must not launder a genuinely new control added to a seam caller.
+        config_host = self.SEAM_MOVE_HOST_OLD
+        renames, canon, config = self._seam_move_setup(config_host)
+        new_caller = self._seam_move_caller(
+            extra='<button id="brand-new-action" onClick={brandNew}>New</button>')
+        with guard.parser(config=config) as parse:
+            before = self._seam_move_snapshot(
+                parse, canon, config, config_host, "base", self._seam_move_caller())
+            after = self._seam_move_snapshot(
+                parse, canon, config, config_host, "head", new_caller)
+        failures = guard.violations(before, after, renames, canon)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("brand-new-action", failures[0])
+        self.assertIn("new permanent", failures[0])
+
+    def test_moved_container_seam_alias_still_reports_a_lost_managed_control(self):
+        # A real control removed together with the move must still be counted as a migration loss.
+        config_host = self.SEAM_MOVE_HOST_NEW
+        renames, canon, config = self._seam_move_setup(config_host)
+        lost_caller = self._seam_move_caller(keep=False)
+        with guard.parser(config=config) as parse:
+            before = self._seam_move_snapshot(
+                parse, canon, config, config_host, "base", self._seam_move_caller())
+            after = self._seam_move_snapshot(
+                parse, canon, config, config_host, "head", lost_caller)
+        failures = guard.violations(before, after, renames, canon)
+        self.assertTrue(any("migration loses action id=keep-action" in line for line in failures), failures)
+
+    def test_check_wires_move_aware_seam_matching_through_a_real_git_move(self):
+        # End-to-end guard.check() wiring: a real old->new git move of the ChatView container with an
+        # unchanged hook-seam caller must be clean, while a control added to that caller is caught.
+        old, new = self.SEAM_MOVE_HOST_OLD, self.SEAM_MOVE_HOST_NEW
+        seam, caller = self.SEAM_MOVE_MODULE, self.SEAM_MOVE_CALLER
+        host_source = self._seam_move_host_source()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+            for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+                os.environ.pop(key, None)
+            root = Path(directory).resolve()
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args],
+                                               encoding="utf-8", timeout=30).strip()
+
+            def commit(path, content):
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+                git("add", path)
+                git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+                    "commit", "-qm", "fixture")
+                return git("rev-parse", "HEAD")
+
+            git("init", "-q", "-b", "base")
+            commit(guard.LOCK, (ROOT / guard.LOCK).read_text(encoding="utf-8"))
+            commit(old, host_source)
+            commit(seam, 'export { ChatView } from "./ChatView";\n')
+            base = commit(caller, self._seam_move_caller())
+            git("switch", "-q", "-c", "topic")
+            (root / old).unlink()
+            git("add", "-A")
+            commit(new, host_source)
+            commit(seam, 'export { ChatView } from "../shell/chat/ChatView";\n')
+            head = git("rev-parse", "HEAD")
+
+            catalog = slots.local()
+            config = dict(WEB)
+            config["container"] = {**WEB["container"], "path": old}
+            config["builders"] = {**WEB["builders"], "callers": [caller]}
+            canon = guard.PathCanon({old: new}, {old, new, seam, caller})
+
+            def run(head_sha):
+                change = changed_ratchets.Change(changed_ratchets.Repository(root), base, head_sha)
+                return guard.check(change, config, catalog=catalog, exact=True, extended=False,
+                                   moves={old: new}, canon=canon)
+
+            self.assertEqual(run(head), [])
+            commit(caller, self._seam_move_caller(
+                extra='<button id="brand-new-action" onClick={brandNew}>New</button>'))
+            head_with_control = git("rev-parse", "HEAD")
+            failures = run(head_with_control)
+            self.assertEqual(len(failures), 1, failures)
+            self.assertIn("brand-new-action", failures[0])
+            self.assertIn("new permanent", failures[0])
 
     def test_real_callers_remain_roots_when_only_the_supplied_child_changes(self):
         caller = 'web/src/views/shell/overlays/PersonaAssistant.tsx'
