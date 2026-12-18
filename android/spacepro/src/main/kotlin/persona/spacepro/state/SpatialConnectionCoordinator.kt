@@ -80,6 +80,7 @@ internal class SpatialConnectionCoordinator(
     private val terminalCoordinator: SpatialTerminalCoordinator,
     private val parityCoordinator: SpatialParityCoordinator,
     private val knowledgeAndFilesCoordinator: SpatialKnowledgeAndFilesCoordinator,
+    private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val messageSendCoordinator: SpatialMessageSendCoordinator,
     private val sessionStreamCoordinator: SpatialSessionStreamCoordinator,
     private val onCancelVoiceListening: () -> Unit,
@@ -376,6 +377,10 @@ internal class SpatialConnectionCoordinator(
                         knowledge = SpatialKnowledgeState(
                             selectedKind = KnowledgeKind.Projects,
                             entries = SpatialKnowledgeFilesModel.demoEntries(KnowledgeKind.Projects),
+                        ),
+                        savedPrompts = SpatialSavedPromptsState(
+                            prompts = SpatialSavedPromptsModel.demoPrompts(localizedContext),
+                            supported = true,
                         ),
                     )
                 }
@@ -1002,6 +1007,7 @@ internal class SpatialConnectionCoordinator(
             )
         }
         parityCoordinator.refreshHubParityFor(hubGen, connection, childScope)
+        savedPromptsCoordinator.refreshSavedPrompts()
     }
 
     /** Caller MUST hold `runtime.hubStorageLock`. */
@@ -1033,12 +1039,14 @@ internal class SpatialConnectionCoordinator(
         val previousResources = runtime.clearHandlesForTeardownLocked()
         approvalCoordinator.clearForTeardownLocked()
         knowledgeAndFilesCoordinator.clearLocked()
+        savedPromptsCoordinator.clearLocked()
         state.update {
             it.copy(
                 approvalReceipt = null,
                 hubFeatures = emptySet(),
                 sessionReviews = emptyMap(),
                 secondOpinions = emptyMap(),
+                savedPrompts = SpatialSavedPromptsState(),
                 inboxThreads = emptyMap(),
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,

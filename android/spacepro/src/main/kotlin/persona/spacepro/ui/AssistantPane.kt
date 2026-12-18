@@ -124,6 +124,7 @@ fun AssistantPane(
     onRetryItems: ((SessionKey) -> Unit)? = null,
     onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)? = null,
     photoActions: PhotoComposerActions? = null,
+    savedPromptActions: SavedPromptActions? = null,
 ) {
     val activeSession = state.activeAssistantSession
     if (activeSession == null) {
@@ -152,6 +153,7 @@ fun AssistantPane(
         onRetryItems = onRetryItems,
         onLoadChatImage = onLoadChatImage,
         photoActions = photoActions,
+        savedPromptActions = savedPromptActions,
     )
 }
 
@@ -239,6 +241,7 @@ fun ConversationPane(
     onRetryItems: ((SessionKey) -> Unit)? = null,
     onLoadChatImage: (suspend (SessionKey, String) -> ByteArray?)? = null,
     photoActions: PhotoComposerActions? = null,
+    savedPromptActions: SavedPromptActions? = null,
 ) {
     val palette = LocalSpatialPalette.current
     val rawItems = state.itemsBySession[session.key].orEmpty()
@@ -419,6 +422,8 @@ fun ConversationPane(
                     onAttachPhoto = camera?.let { actions -> { actions.onAttach(session.key) } },
                     onRemovePhoto = { id -> if (photoActions != null) photoActions.onRemove(session.key, id) },
                     onRetryPhoto = { id -> if (photoActions != null) photoActions.onRetry(session.key, id) },
+                    savedPrompts = state.savedPrompts,
+                    savedPromptActions = savedPromptActions.takeIf { session.assistant },
                     onChange = { onUpdateDraft(session.key, it) },
                     onSend = { onSendMessage(session.key, draft) },
                 )
@@ -456,6 +461,8 @@ private fun SessionComposer(
     onAttachPhoto: (() -> Unit)?,
     onRemovePhoto: (String) -> Unit,
     onRetryPhoto: (String) -> Unit,
+    savedPrompts: persona.spacepro.state.SpatialSavedPromptsState = persona.spacepro.state.SpatialSavedPromptsState(),
+    savedPromptActions: SavedPromptActions? = null,
     onChange: (String) -> Unit,
     onSend: () -> Unit,
 ) {
@@ -470,8 +477,10 @@ private fun SessionComposer(
     val sendDesc = stringResource(R.string.spacepro_send)
     // Keep the hold-tracking mic mounted during hold-to-talk so releasing or dragging left works reliably.
     var holdDictating by remember(sessionKey) { mutableStateOf(false) }
+    var promptsPaletteOpen by remember(sessionKey) { mutableStateOf(false) }
     val currentDictating by rememberUpdatedState(dictating)
     val currentStopDictation by rememberUpdatedState(onStopDictation)
+    val showSavedPrompts = isAssistant && savedPrompts.supported && savedPromptActions != null
 
     // Never leave the microphone hot when navigating away, switching tabs, or closing a detached window.
     DisposableEffect(sessionKey) {
@@ -482,6 +491,7 @@ private fun SessionComposer(
         }
     }
     LaunchedEffect(dictating) {
+        if (dictating) promptsPaletteOpen = false
         if (!dictating) holdDictating = false
     }
 
@@ -498,6 +508,20 @@ private fun SessionComposer(
                 )
                 .padding(horizontal = SpatialTokens.GapMin, vertical = SpatialTokens.ComposerInset),
         ) {
+            if (isAssistant && savedPrompts.supported && savedPromptActions != null) {
+                SpatialSavedPromptsPalette(
+                    visible = promptsPaletteOpen && !dictating,
+                    sessionKey = sessionKey,
+                    promptsState = savedPrompts,
+                    currentDraft = value,
+                    actions = savedPromptActions,
+                    onInsertPrompt = { promptText ->
+                        val nextDraft = persona.spacepro.state.SpatialSavedPromptsModel.insertPromptIntoDraft(value, promptText)
+                        onChange(nextDraft)
+                        promptsPaletteOpen = false
+                    },
+                )
+            }
             if (photos.isNotEmpty()) {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth().padding(top = SpatialTokens.ComposerInset),
@@ -573,6 +597,13 @@ private fun SessionComposer(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (showSavedPrompts && !dictating) {
+                            SpatialSavedPromptsTogglePill(
+                                expanded = promptsPaletteOpen,
+                                count = savedPrompts.prompts.size,
+                                onToggle = { promptsPaletteOpen = !promptsPaletteOpen },
+                            )
+                        }
                         if (onAttachPhoto != null) {
                             SpatialSecondaryIconButton(onClick = onAttachPhoto, modifier = Modifier.spatialIconTarget()) {
                                 SpatialLeadingIcon(

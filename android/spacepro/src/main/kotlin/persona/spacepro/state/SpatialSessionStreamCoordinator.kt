@@ -20,6 +20,7 @@ import persona.core.contracts.InteractionResolvedEvent
 import persona.core.contracts.ItemsEvent
 import persona.core.contracts.MachinesEvent
 import persona.core.contracts.MessageSendStateEvent
+import persona.core.contracts.SavedPromptsEvent
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
@@ -74,6 +75,8 @@ internal class SpatialSessionStreamCoordinator(
         inboxTransport: HttpInboxAssistantTransport,
     ) -> Unit,
     private val onRefreshHubParity: (hubGen: Long, connection: OkHttpHubConnection, childScope: CoroutineScope) -> Unit,
+    private val onActiveAssistantChanged: () -> Unit = {},
+    private val onSavedPromptsEvent: (manager: String?, hubGen: Long) -> Unit = { _, _ -> },
 ) {
     private val subscribedSessions = mutableSetOf<SessionKey>()
     private val activeTerminalSessions = mutableSetOf<SessionKey>()
@@ -151,6 +154,7 @@ internal class SpatialSessionStreamCoordinator(
         }
         dispatchWireDelta(delta)
         loadSessionItems(sessionKey)
+        onActiveAssistantChanged()
         onRecordWorkspaceUpdate(null) { it.copy(activeAssistantSessionKey = sessionKey) }
     }
 
@@ -880,20 +884,34 @@ internal class SpatialSessionStreamCoordinator(
                 if (runtime.lifecycleGen != hubGen) return
                 state.update { it.copy(machines = event.machines) }
             }
-            is SessionsEvent -> synchronized(runtime.hubStorageLock) {
-                if (runtime.lifecycleGen != hubGen) return
-                state.update { current ->
-                    val combined = runtime.mergeMachineSessionsEventLocked(current.sessions, event.machineId, event.sessions)
-                    current.copy(sessions = combined)
+            is SessionsEvent -> {
+                var assistantManagerChanged = false
+                synchronized(runtime.hubStorageLock) {
+                    if (runtime.lifecycleGen != hubGen) return
+                    val prevManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
+                    state.update { current ->
+                        val combined = runtime.mergeMachineSessionsEventLocked(current.sessions, event.machineId, event.sessions)
+                        current.copy(sessions = combined)
+                    }
+                    val nextManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
+                    assistantManagerChanged = prevManager != nextManager
                 }
+                if (assistantManagerChanged) onActiveAssistantChanged()
             }
-            is SessionRowEvent -> synchronized(runtime.hubStorageLock) {
-                if (runtime.lifecycleGen != hubGen) return
-                runtime.searchOpenedSessions.remove(event.session.key)
-                state.update { current ->
-                    val nextSessions = SpatialServerEventProjection.upsertSessionRow(current.sessions, event.session)
-                    if (nextSessions === current.sessions) current else current.copy(sessions = nextSessions)
+            is SessionRowEvent -> {
+                var assistantManagerChanged = false
+                synchronized(runtime.hubStorageLock) {
+                    if (runtime.lifecycleGen != hubGen) return
+                    val prevManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
+                    runtime.searchOpenedSessions.remove(event.session.key)
+                    state.update { current ->
+                        val nextSessions = SpatialServerEventProjection.upsertSessionRow(current.sessions, event.session)
+                        if (nextSessions === current.sessions) current else current.copy(sessions = nextSessions)
+                    }
+                    val nextManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
+                    assistantManagerChanged = prevManager != nextManager
                 }
+                if (assistantManagerChanged) onActiveAssistantChanged()
             }
             is ItemsEvent -> synchronized(runtime.hubStorageLock) {
                 if (runtime.lifecycleGen != hubGen) return
@@ -968,6 +986,7 @@ internal class SpatialSessionStreamCoordinator(
                 state.update { current -> SpatialServerEventProjection.applyInteractionReanswered(current, event) }
             }
             is TerminalEvent -> onApplyTerminalEvent(event, hubGen)
+            is SavedPromptsEvent -> onSavedPromptsEvent(event.manager, hubGen)
             else -> {
                 if (liveConnection == null) return
                 when (SpatialServerEventProjection.classifyRefreshSignal(event)) {
@@ -975,6 +994,8 @@ internal class SpatialSessionStreamCoordinator(
                         scheduleCoalescedLiveSnapshotRefresh(hubGen, liveConnection, activeScope)
                     ServerEventRefreshSignal.HubParity ->
                         scheduleCoalescedParityRefresh(hubGen, liveConnection, activeScope)
+                    ServerEventRefreshSignal.SavedPrompts ->
+                        onSavedPromptsEvent(null, hubGen)
                     ServerEventRefreshSignal.None -> Unit
                 }
             }

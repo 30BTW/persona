@@ -417,6 +417,14 @@ private fun CockpitContent(
                                 onRetryItems = controller::retrySessionItems,
                                 onLoadChatImage = controller::loadChatImage,
                                 photoActions = photoActions,
+                                savedPromptActions = remember(controller) {
+                                    SavedPromptActions(
+                                        onRefresh = controller::refreshSavedPrompts,
+                                        onSave = controller::saveSavedPrompt,
+                                        onDelete = controller::deleteSavedPrompt,
+                                        onMove = controller::moveSavedPrompt,
+                                    )
+                                },
                             )
 
                             MainContentSlot.Agents -> AgentsPane(

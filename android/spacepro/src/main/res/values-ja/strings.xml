@@ -516,4 +516,25 @@
     <string name="spacepro_extensions_source_installed">インストール済み</string>
     <string name="spacepro_extensions_source_local">ローカル</string>
     <string name="spacepro_extensions_source_market">マーケット</string>
+    <string name="spacepro_done">完了</string>
+    <string name="spacepro_saved_prompts_title">保存済みプロンプト</string>
+    <string name="spacepro_saved_prompts_pill_count">プロンプト (%1$d)</string>
+    <string name="spacepro_saved_prompts_manage">管理</string>
+    <string name="spacepro_saved_prompts_loading">保存済みプロンプトを読み込み中…</string>
+    <string name="spacepro_saved_prompts_empty">保存済みプロンプトはまだありません。「管理」から保存できます。</string>
+    <string name="spacepro_saved_prompts_move_up">上へ</string>
+    <string name="spacepro_saved_prompts_delete">削除</string>
+    <string name="spacepro_saved_prompts_name_placeholder">タイトル…</string>
+    <string name="spacepro_saved_prompts_body_placeholder">プロンプト本文…</string>
+    <string name="spacepro_saved_prompts_save">保存</string>
+    <string name="spacepro_saved_prompts_err_name">名前は空白なしで 1〜32 文字の英数字・文字・ハイフン・アンダースコア・ピリオドにしてください。</string>
+    <string name="spacepro_saved_prompts_err_name_taken">同じ名前の保存済みプロンプトがすでにあります。</string>
+    <string name="spacepro_saved_prompts_err_text">本文は制御文字を含まない 1〜8,000 文字で入力してください。</string>
+    <string name="spacepro_saved_prompts_err_too_many">保存済みプロンプトは最大 100 件まで保存できます。</string>
+    <string name="spacepro_demo_prompt_briefing_name">朝のブリーフィング</string>
+    <string name="spacepro_demo_prompt_briefing_text">受信トレイ、ToDo、稼働中のエージェントから今日対応が必要な項目をまとめてください。</string>
+    <string name="spacepro_demo_prompt_unread_name">未読の要約</string>
+    <string name="spacepro_demo_prompt_unread_text">未読の受信トレイを緊急度別に整理し、簡潔な返信案を提案してください。</string>
+    <string name="spacepro_demo_prompt_status_name">進捗レポート作成</string>
+    <string name="spacepro_demo_prompt_status_text">本日完了したタスクと残っている課題から簡潔な進捗報告を作成してください。</string>
 </resources>

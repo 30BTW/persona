@@ -8,6 +8,7 @@ import persona.core.contracts.ExtensionUiEvent
 import persona.core.contracts.InteractionReansweredEvent
 import persona.core.contracts.MessageSendStateEvent
 import persona.core.contracts.PersonaSessionFilterEvent
+import persona.core.contracts.SavedPromptsEvent
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
@@ -20,6 +21,7 @@ internal enum class ServerEventRefreshSignal {
     None,
     LiveSnapshot,
     HubParity,
+    SavedPrompts,
 }
 
 /**
@@ -108,6 +110,14 @@ internal object SpatialServerEventProjection {
 
         is ExtensionUiEvent -> if (event.invalidate) ServerEventRefreshSignal.HubParity else ServerEventRefreshSignal.None
         is AssistantSettingsChangedEvent -> if (!event.isSidebarUpdate) ServerEventRefreshSignal.HubParity else ServerEventRefreshSignal.None
+        is SavedPromptsEvent -> ServerEventRefreshSignal.SavedPrompts
         else -> ServerEventRefreshSignal.None
     }
+
+    /** Normalizes optional assistant manager names so blank and null both denote the default assistant. */
+    fun normalizeManager(manager: String?): String? = manager?.trim()?.takeIf(String::isNotEmpty)
+
+    /** Returns true when a manager-scoped [ServerEvent] applies to [activeManager]. */
+    fun matchesActiveManager(eventManager: String?, activeManager: String?): Boolean =
+        normalizeManager(eventManager) == normalizeManager(activeManager)
 }

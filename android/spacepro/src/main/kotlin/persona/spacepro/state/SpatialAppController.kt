@@ -76,6 +76,16 @@ class SpatialAppController(
         get() = runtime.reviewApiOverride
         set(value) { runtime.reviewApiOverride = value }
 
+    /** Injectable override for deterministic unit tests of Saved Prompts. */
+    internal var savedPromptsApiOverride: persona.core.contracts.api.SavedPromptsApi?
+        get() = savedPromptsCoordinator.apiOverride
+        set(value) { savedPromptsCoordinator.apiOverride = value }
+
+    /** Injectable manager-scoped factory override for deterministic multi-assistant Saved Prompts tests. */
+    internal var savedPromptsApiFactoryOverride: ((manager: String?) -> persona.core.contracts.api.SavedPromptsApi?)?
+        get() = savedPromptsCoordinator.apiFactoryOverride
+        set(value) { savedPromptsCoordinator.apiFactoryOverride = value }
+
     /** Bounded backoff delays (ms) for `/items` tail-load recovery (#22336); injectable for fast tests. */
     internal var itemsAutoRetryDelaysMs: LongArray
         get() = sessionStreamCoordinator.itemsAutoRetryDelaysMs
@@ -120,6 +130,17 @@ class SpatialAppController(
         activeTokenLocked = { runtime.activeToken },
         activeHubUrlLocked = { runtime.activeHubUrl },
         isCurrentLiveConnection = runtime::isCurrentLiveConnection,
+    )
+
+    private val savedPromptsCoordinator = SpatialSavedPromptsCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        isCurrentHubGen = runtime::isCurrentHubGen,
     )
 
     private val dictationCoordinator = SpatialDictationCoordinator(
@@ -221,6 +242,8 @@ class SpatialAppController(
         onRefreshHubParity = { hubGen, connection, childScope ->
             parityCoordinator.refreshHubParityFor(hubGen, connection, childScope)
         },
+        onActiveAssistantChanged = { savedPromptsCoordinator.onActiveAssistantChanged() },
+        onSavedPromptsEvent = { manager, hubGen -> savedPromptsCoordinator.onSavedPromptsEvent(manager, hubGen) },
     )
 
     private val messageSendCoordinator = SpatialMessageSendCoordinator(
@@ -251,6 +274,7 @@ class SpatialAppController(
         terminalCoordinator = terminalCoordinator,
         parityCoordinator = parityCoordinator,
         knowledgeAndFilesCoordinator = knowledgeAndFilesCoordinator,
+        savedPromptsCoordinator = savedPromptsCoordinator,
         messageSendCoordinator = messageSendCoordinator,
         sessionStreamCoordinator = sessionStreamCoordinator,
         onCancelVoiceListening = ::cancelVoiceListening,
@@ -348,6 +372,11 @@ class SpatialAppController(
         request: persona.core.contracts.SecondOpinionRequest,
         manager: String? = null,
     ) = approvalCoordinator.requestSecondOpinion(targetKey, request, manager)
+    fun refreshSavedPrompts() = savedPromptsCoordinator.refreshSavedPrompts()
+    fun saveSavedPrompt(id: String?, name: String, text: String) =
+        savedPromptsCoordinator.saveSavedPrompt(id = id, rawName = name, rawText = text)
+    fun deleteSavedPrompt(id: String) = savedPromptsCoordinator.deleteSavedPrompt(id)
+    fun moveSavedPrompt(id: String, delta: Int) = savedPromptsCoordinator.moveSavedPrompt(id, delta)
     fun createNewAssistantChat() = parityCoordinator.createNewAssistantChat()
     suspend fun loadChatImage(sessionKey: SessionKey, itemId: String): ByteArray? =
         parityCoordinator.loadChatImage(sessionKey, itemId)

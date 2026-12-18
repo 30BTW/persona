@@ -255,6 +255,20 @@ data class SpatialSecondOpinionState(
     val error: String? = null,
 )
 
+data class SpatialSavedPromptsState(
+    val prompts: List<persona.core.contracts.api.SavedPrompt> = emptyList(),
+    val activeManager: String? = null,
+    val supported: Boolean = true,
+    val loading: Boolean = false,
+    val saving: Boolean = false,
+    val mutatingId: String? = null,
+    val error: String? = null,
+    val saveError: String? = null,
+    val saveSuccessSeq: Long = 0L,
+) {
+    val isMutating: Boolean get() = saving || mutatingId != null
+}
+
 data class DirectionSummary(
     val id: String,
     val name: String,
@@ -444,6 +458,7 @@ data class SpatialUiState(
     val knowledge: SpatialKnowledgeState = SpatialKnowledgeState(),
     val sessionFilesBySession: Map<SessionKey, SpatialSessionFilesState> = emptyMap(),
     val secondOpinions: Map<String, SpatialSecondOpinionState> = emptyMap(),
+    val savedPrompts: SpatialSavedPromptsState = SpatialSavedPromptsState(),
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
     val pendingPhotos: Map<SessionKey, List<PendingPhoto>> = emptyMap(),
