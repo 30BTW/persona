@@ -9,7 +9,7 @@ import (
 )
 
 func TestResidentNewSharesDirectory(t *testing.T) {
-	r := New()
+	r := New("")
 	if r == nil || r.Directory() == nil {
 		t.Fatal("New must build a resident with a directory")
 	}

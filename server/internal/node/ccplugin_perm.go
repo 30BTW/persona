@@ -356,7 +356,7 @@ func (n *Node) runCCPluginPermission(entry *ccPluginPerm, claude claudeProc, in 
 		SessionID:       sid,
 		Agent:           "claude",
 		Cwd:             in.Cwd,
-		CreatedAt:       time.Now().UTC(),
+		CreatedAt:       entry.CreatedAt().UTC(),
 		ExpiresAt:       time.Now().Add(ccPluginPermTTL).UTC(),
 		ToolName:        in.ToolName,
 		ToolUseID:       string(in.ToolUseID),

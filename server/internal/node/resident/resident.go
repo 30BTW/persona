@@ -58,11 +58,13 @@ type Resident struct {
 
 // New builds the kernel with its process-long execution directory. The
 // directory is constructed here rather than by the caller so every assembly
-// path shares the same L1 instance.
-func New() *Resident {
+// path shares the same L1 instance. permOccurrencesPath is the optional
+// cross-exec hint file for Claude plugin permission CreatedAt values; pass ""
+// for an in-memory-only ledger (tests and standalone Nodes that do not exec).
+func New(permOccurrencesPath string) *Resident {
 	return &Resident{
 		directory: sessionexec.NewDirectory(),
-		approvals: NewPermLedger(),
+		approvals: NewPermLedgerWithOccurrences(permOccurrencesPath),
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -263,7 +265,7 @@ func TestPermLedgerCompletedRetentionPrunes(t *testing.T) {
 // TestResidentSharesLedgerAndAsks shows the kernel exposes one ledger and one
 // ask table across nil-safe accessors.
 func TestResidentSharesLedgerAndAsks(t *testing.T) {
-	r := resident.New()
+	r := resident.New("")
 	if r.Approvals() != r.Approvals() {
 		t.Fatal("Approvals must return the process-long instance")
 	}
@@ -314,5 +316,187 @@ func TestPermCancelInvokesAskCancelOnce(t *testing.T) {
 	}
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatalf("ask context not cancelled: %v", ctx.Err())
+	}
+}
+
+// waitPermSettled polls Outcome until the entry is terminal.
+func waitPermSettled(t *testing.T, p *resident.Perm, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if _, _, done := p.Outcome(); done {
+			return
+		}
+		time.Sleep(5 * time.Millisecond) // sleep-ok: bounded timer-settlement poll
+	}
+	_, action, done := p.Outcome()
+	t.Fatalf("entry did not settle within %s: done=%v action=%q", timeout, done, action)
+}
+
+// TestPermCreatedAtStableAcrossSameProcessReArm proves the first-created
+// timestamp stored on the Perm survives FinishRetry and the next generation's
+// ReopenForNextGeneration, which is the same-process reconnect contract the
+// node adapter replays into the interaction.
+func TestPermCreatedAtStableAcrossSameProcessReArm(t *testing.T) {
+	l := resident.NewPermLedger()
+	created := time.Now().UTC()
+	req := newLedgerReq("session-rearm", 4242, "req-rearm")
+
+	entry, start, alreadyDone := l.Acquire(req, created)
+	if !start || alreadyDone || entry == nil {
+		t.Fatalf("first acquire = %v start=%v done=%v", entry, start, alreadyDone)
+	}
+	if got := entry.CreatedAt(); !got.Equal(created) || got.IsZero() {
+		t.Fatalf("initial CreatedAt = %v want %v", got, created)
+	}
+
+	entry.FinishRetry()
+	rearmed, startAgain, _ := l.Acquire(req, created.Add(time.Minute))
+	if rearmed != entry || !startAgain {
+		t.Fatalf("re-arm: same=%v start=%v want same entry/start", rearmed == entry, startAgain)
+	}
+	if got := entry.CreatedAt(); !got.Equal(created) || got.IsZero() {
+		t.Fatalf("CreatedAt after re-arm = %v want original %v", got, created)
+	}
+}
+
+// TestPermCreatedAtSurvivesCrossProcessExec simulates the hot-upgrade exec:
+// the v1 ledger writes the occurrence hint, the process image is replaced, and
+// a brand-new ledger backed by the same file must rebuild the same non-zero
+// CreatedAt even though its Acquire clock is later.
+func TestPermCreatedAtSurvivesCrossProcessExec(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run", "perm-occurrences.json")
+	req := newLedgerReq("session-exec", 77, "req-exec")
+	created := time.Now().UTC()
+
+	v1 := resident.New(path).Approvals()
+	first, start, _ := v1.Acquire(req, created)
+	if !start || first == nil {
+		t.Fatalf("v1 acquire start=%v entry=%v", start, first)
+	}
+	if got := first.CreatedAt(); !got.Equal(created) {
+		t.Fatalf("v1 CreatedAt = %v want %v", got, created)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("occurrence hint not persisted after acquire: %v", err)
+	}
+
+	// New process image: empty memory, same data dir/file, later wall clock.
+	v2 := resident.New(path).Approvals()
+	rebuilt, startRebuilt, alreadyDone := v2.Acquire(req, created.Add(10*time.Minute))
+	if alreadyDone || !startRebuilt || rebuilt == nil {
+		t.Fatalf("v2 acquire done=%v start=%v entry=%v", alreadyDone, startRebuilt, rebuilt)
+	}
+	if got := rebuilt.CreatedAt(); got.IsZero() || !got.Equal(created) {
+		t.Fatalf("cross-exec CreatedAt = %v want original %v", got, created)
+	}
+}
+
+// TestPermOccurrenceHintCorruptFailsClosed proves an unreadable/corrupt hint
+// never fabricates an occurrence: the rebuilt ledger falls back to the acquire
+// clock and still starts an arm (never an auto-allow).
+func TestPermOccurrenceHintCorruptFailsClosed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "perm-occurrences.json")
+	if err := os.WriteFile(path, []byte("{not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := resident.New(path).Approvals()
+	now := time.Now().UTC()
+	entry, start, alreadyDone := l.Acquire(newLedgerReq("s", 1, "r"), now)
+	if alreadyDone || !start || entry == nil {
+		t.Fatalf("corrupt hint acquire: done=%v start=%v entry=%v", alreadyDone, start, entry)
+	}
+	if got := entry.CreatedAt(); got.IsZero() || !got.Equal(now) {
+		t.Fatalf("corrupt hint CreatedAt = %v want fallback %v", got, now)
+	}
+}
+
+// TestPermFinishRetryWithoutWaiterArmsIdleAbandonment covers the P2 ghost case:
+// FinishRetry with waiters==0 (Connection died in the poll gap) must re-arm
+// abandonment, and the timeout settles the entry as passthrough (never allow).
+func TestPermFinishRetryWithoutWaiterArmsIdleAbandonment(t *testing.T) {
+	old := resident.PermIdleTTL
+	resident.PermIdleTTL = 20 * time.Millisecond
+	t.Cleanup(func() { resident.PermIdleTTL = old })
+
+	p := resident.NewPermForTest(newLedgerReq("s", 1, "r"), time.Now())
+	p.FinishRetry() // no EnterWait: waiters == 0
+	if action, _, done := p.Outcome(); done || action != "retry" {
+		t.Fatalf("FinishRetry = %q done=%v want open retry", action, done)
+	}
+	waitPermSettled(t, p, 2*time.Second)
+	action, decision, done := p.Outcome()
+	if !done || action != "passthrough" || decision != nil {
+		t.Fatalf("unattended retry outcome = %q %v done=%v want passthrough/nil", action, decision, done)
+	}
+}
+
+// TestPermFinishRetryWithWaiterArmsOnLeaveWait ensures a poll still attached
+// when the arm retries keeps the normal renewal chain: FinishRetry does not
+// abandon while a waiter exists, and the waiter's LeaveWait arms abandonment.
+func TestPermFinishRetryWithWaiterArmsOnLeaveWait(t *testing.T) {
+	old := resident.PermIdleTTL
+	resident.PermIdleTTL = 20 * time.Millisecond
+	t.Cleanup(func() { resident.PermIdleTTL = old })
+
+	p := resident.NewPermForTest(newLedgerReq("s", 1, "r"), time.Now())
+	p.EnterWait()
+	p.FinishRetry()
+	if action, _, done := p.Outcome(); done || action != "retry" {
+		t.Fatalf("retry with waiter = %q done=%v want open retry", action, done)
+	}
+	// The attached poll drains the retry and leaves; that is the arm point.
+	p.LeaveWait()
+	waitPermSettled(t, p, 2*time.Second)
+	if action, _, done := p.Outcome(); !done || action != "passthrough" {
+		t.Fatalf("after LeaveWait outcome = %q done=%v want passthrough", action, done)
+	}
+}
+
+// TestPermIdleRetryEntryPrunedAfterRetention proves the timeout-settled retry
+// entry is removed by the ledger prune once PermDoneTTL elapses, so no ghost
+// survives and a later request starts a fresh occurrence.
+func TestPermIdleRetryEntryPrunedAfterRetention(t *testing.T) {
+	oldIdle, oldDone := resident.PermIdleTTL, resident.PermDoneTTL
+	resident.PermIdleTTL = 15 * time.Millisecond
+	resident.PermDoneTTL = 20 * time.Millisecond
+	t.Cleanup(func() { resident.PermIdleTTL, resident.PermDoneTTL = oldIdle, oldDone })
+
+	l := resident.NewPermLedger()
+	req := newLedgerReq("s", 1, "r-prune")
+	old, start, _ := l.Acquire(req, time.Now())
+	if !start {
+		t.Fatal("first acquire must start")
+	}
+	old.FinishRetry()
+	waitPermSettled(t, old, 2*time.Second)
+	time.Sleep(45 * time.Millisecond) // sleep-ok: past PermDoneTTL prune boundary
+
+	fresh, startFresh, _ := l.Acquire(req, time.Now())
+	if !startFresh || fresh == nil || fresh == old {
+		t.Fatalf("post-prune acquire: start=%v fresh=%v old=%v want a new entry", startFresh, fresh, old)
+	}
+}
+
+// TestPermStaleIdleTimerDoesNotCancelReArm verifies the epoch guard: a timer
+// armed by a waiters==0 FinishRetry cannot settle the replacement arm after
+// ReopenForNextGeneration bumps the epoch and stops the timer.
+func TestPermStaleIdleTimerDoesNotCancelReArm(t *testing.T) {
+	old := resident.PermIdleTTL
+	resident.PermIdleTTL = 50 * time.Millisecond
+	t.Cleanup(func() { resident.PermIdleTTL = old })
+
+	p := resident.NewPermForTest(newLedgerReq("s", 1, "r"), time.Now())
+	p.FinishRetry() // arms the idle timer at epoch 1
+	if !p.ReopenForNextGeneration() {
+		t.Fatal("reopen must succeed after retry")
+	}
+	time.Sleep(150 * time.Millisecond) // sleep-ok: exceed the old timer TTL to race the guard
+	if _, _, done := p.Outcome(); done {
+		t.Fatal("stale idle timer cancelled the replacement arm")
+	}
+	p.Finish("decide", map[string]any{"behavior": "allow"})
+	if action, _, done := p.Outcome(); !done || action != "decide" {
+		t.Fatalf("replacement arm outcome = %q done=%v want decide", action, done)
 	}
 }

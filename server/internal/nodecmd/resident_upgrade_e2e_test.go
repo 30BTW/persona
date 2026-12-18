@@ -41,6 +41,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -388,6 +389,12 @@ type w64Hub struct {
 	releaseOnce   sync.Once
 	state         map[string]json.RawMessage
 	onInteraction func(proto.Interaction) (proto.Resolution, bool)
+	// occurrenceViolations records every interaction.create whose occurrence
+	// identity (id + machine + session + exact non-zero CreatedAt) differs from
+	// the first create for the same id. The fake hub applies the same
+	// askround.SameOccurrence rule the real hub uses before reattaching a
+	// pending card; E6 fails on any entry here.
+	occurrenceViolations []string
 }
 
 // w64HubAnswer records one resolution the fake manager returned for an
@@ -562,6 +569,22 @@ func (n *w64Node) handleRequest(ctx context.Context, method string, raw json.Raw
 			return nil, err
 		}
 		n.hub.mu.Lock()
+		// Enforce the hub's occurrence contract for re-asks of the same id: the
+		// first create is the authoritative occurrence; a changed non-zero
+		// CreatedAt (or machine/session) makes the hub reject reattach to the
+		// pending card and the human decision would be lost to passthrough.
+		for _, prev := range n.hub.interactions {
+			if prev.ID != p.Interaction.ID {
+				continue
+			}
+			if !askround.SameOccurrence(prev, p.Interaction) {
+				n.hub.occurrenceViolations = append(n.hub.occurrenceViolations, fmt.Sprintf(
+					"interaction %s re-asked with a different occurrence: first={machine=%q session=%q created=%v detachable=%v} reask={machine=%q session=%q created=%v detachable=%v}",
+					p.Interaction.ID, prev.MachineID, prev.SessionID, prev.CreatedAt, prev.Detachable,
+					p.Interaction.MachineID, p.Interaction.SessionID, p.Interaction.CreatedAt, p.Interaction.Detachable))
+			}
+			break
+		}
 		n.hub.interactions = append(n.hub.interactions, p.Interaction)
 		hold := n.hub.hold
 		allow := n.hub.allow
@@ -986,6 +1009,14 @@ func w64WaitInteraction(t *testing.T, hub *w64Hub, timeout time.Duration) proto.
 	}
 	t.Fatal("no interaction.create reached the isolated manager")
 	return proto.Interaction{}
+}
+
+// w64HubOccurrenceViolations returns a copy of the hub's SameOccurrence
+// violations for test assertions.
+func w64HubOccurrenceViolations(hub *w64Hub) []string {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	return append([]string(nil), hub.occurrenceViolations...)
 }
 
 // w64StartAssistant opens one runner-hosted Claude conversation via assistant.send.
@@ -2301,6 +2332,12 @@ func TestResidentUpgradeClaudePluginApproval(t *testing.T) {
 		node.hub.mu.Unlock()
 		t.Fatalf("interaction %s not re-asked after upgrade (baseline %d): %+v", ix1.ID, preUpgradeCount, all)
 	}
+	// The hardened fake hub applies askround.SameOccurrence to every re-ask.
+	// Fail as soon as the post-exec occurrence differs from the v1 occurrence;
+	// this is the regression the occurrence hint prevents.
+	if violations := w64HubOccurrenceViolations(node.hub); len(violations) > 0 {
+		t.Fatalf("re-asked interaction %s broke SameOccurrence:\n%s", ix1.ID, strings.Join(violations, "\n"))
+	}
 
 	// Exactly one allow resolution per interaction id may be recorded by the
 	// fake manager once the human answer lands.
@@ -2338,6 +2375,11 @@ func TestResidentUpgradeClaudePluginApproval(t *testing.T) {
 	node.hub.mu.Unlock()
 	if allows != 1 {
 		t.Fatalf("human allow resolutions for %s = %d want exactly 1", ix1.ID, allows)
+	}
+	// Every re-ask across the whole scenario (including delayed renewals after
+	// the answer) must keep the original occurrence identity.
+	if violations := w64HubOccurrenceViolations(node.hub); len(violations) > 0 {
+		t.Fatalf("interaction %s occurrence identity changed across re-asks:\n%s", ix1.ID, strings.Join(violations, "\n"))
 	}
 	if len(driver.statusSnapshot()) == 0 {
 		t.Fatal("driver recorded no permission HTTP statuses")

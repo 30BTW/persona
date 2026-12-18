@@ -2,6 +2,9 @@ package resident
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -44,6 +47,12 @@ func (i PermID) PID() int { return i.pid }
 
 // ReqID returns the plugin request id.
 func (i PermID) ReqID() string { return i.reqID }
+
+// occurrenceKey is the stable string key for the cross-exec occurrence hint
+// file. The NUL separators cannot occur in a validated session/request id.
+func (i PermID) occurrenceKey() string {
+	return i.sessionID + "\x00" + strconv.Itoa(i.pid) + "\x00" + i.reqID
+}
 
 // PermRequest is the node-free projection of one POST /permission request the
 // ledger needs to open or join a card. Its fields stay unexported: the
@@ -207,6 +216,13 @@ func (p *Perm) Finish(action string, decision map[string]any) {
 // FinishRetry ends the current arm after its Connection vanished without an
 // answer. It wakes waiters with the retry action but leaves the entry open so
 // the next generation's poll re-arms it under the same interaction identity.
+//
+// When no long-poll is attached (the Connection died in the gap between polls
+// or after a poll timed out), the idle abandonment timer is re-armed here: the
+// last LeaveWait already ran, so nothing else would schedule abandonment and a
+// Claude process that exits or never retries would otherwise leave a permanent
+// done=false ghost that suppresses status recovery and fallback cards. A poll
+// that is still attached drains the retry and its LeaveWait arms the timer.
 func (p *Perm) FinishRetry() {
 	p.mu.Lock()
 	if p.done {
@@ -221,7 +237,47 @@ func (p *Perm) FinishRetry() {
 		p.idleTimer = nil
 	}
 	p.closeReadyLocked()
+	if p.waiters == 0 {
+		p.armIdleLocked()
+	}
 	p.mu.Unlock()
+}
+
+// armIdleLocked schedules idle abandonment tagged with the current arm epoch.
+// The callback re-checks the epoch and waiter count so a timer that races a
+// replacement arm cannot cancel the new ask. Caller holds p.mu.
+func (p *Perm) armIdleLocked() {
+	if p.done || p.idleTimer != nil {
+		return
+	}
+	epoch := p.arm
+	p.idleTimer = time.AfterFunc(PermIdleTTL, func() { p.abandonIdle(epoch) })
+}
+
+// abandonIdle settles an unattended entry as passthrough exactly when the timer
+// still matches the arm it was armed for and no poll has re-attached. It never
+// allows; the call hands the tool back to Claude's own terminal dialog.
+func (p *Perm) abandonIdle(epoch uint64) {
+	p.mu.Lock()
+	if p.done || p.waiters > 0 || p.arm != epoch {
+		p.mu.Unlock()
+		return
+	}
+	cancel := p.cancel
+	p.done = true
+	p.doneAt = time.Now()
+	p.action = "passthrough"
+	p.decision = nil
+	p.armLive = false
+	if p.idleTimer != nil {
+		p.idleTimer.Stop()
+		p.idleTimer = nil
+	}
+	p.closeReadyLocked()
+	p.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // ReopenForNextGeneration installs a fresh wait signal after a retry arm and
@@ -233,6 +289,13 @@ func (p *Perm) ReopenForNextGeneration() bool {
 	defer p.mu.Unlock()
 	if p.done || p.armLive || !p.retry {
 		return false
+	}
+	// A replacement arm owns the entry now: cancel any abandonment timer the
+	// retry gap armed. The arm epoch bump also invalidates a timer callback
+	// that already raced past Stop.
+	if p.idleTimer != nil {
+		p.idleTimer.Stop()
+		p.idleTimer = nil
 	}
 	p.arm++
 	p.armLive = true
@@ -313,8 +376,7 @@ func (p *Perm) LeaveWait() {
 		p.waiters--
 	}
 	if p.waiters == 0 && !p.done && p.idleTimer == nil {
-		ttl := PermIdleTTL
-		p.idleTimer = time.AfterFunc(ttl, func() { p.CancelAsPassthrough() })
+		p.armIdleLocked()
 	}
 }
 
@@ -355,10 +417,27 @@ type PermLedger struct {
 	perms          map[PermID]*Perm
 	completedReqs  map[PermID]time.Time
 	completedTools map[string]time.Time
+	// occ optionally preserves each occurrence's first-created timestamp across
+	// a hot-upgrade exec that rebuilds this ledger from empty memory. Nil for
+	// standalone/test ledgers that do not cross a process boundary.
+	occ *permOccurrenceStore
 }
 
-// NewPermLedger returns an empty ledger.
+// NewPermLedger returns an empty in-memory ledger without cross-exec persistence.
 func NewPermLedger() *PermLedger { return &PermLedger{} }
+
+// NewPermLedgerWithOccurrences returns a ledger that reuses the original
+// CreatedAt recorded at path across an exec. The path is supplied by the node
+// assembly (path layout stays in the node package); the store is a best-effort
+// recovery hint and never decides allow/deny. An empty path yields a plain
+// in-memory ledger.
+func NewPermLedgerWithOccurrences(path string) *PermLedger {
+	l := NewPermLedger()
+	if path != "" {
+		l.occ = newPermOccurrenceStore(path)
+	}
+	return l
+}
 
 // Acquire is the idempotent entry point for a /permission poll. It returns the
 // entry to wait on, startAsk reporting whether the caller must spawn the ask
@@ -372,7 +451,6 @@ func NewPermLedger() *PermLedger { return &PermLedger{} }
 func (l *PermLedger) Acquire(req PermRequest, now time.Time) (entry *Perm, startAsk, alreadyDone bool) {
 	id := NewPermID(req.sessionID, req.pid, req.reqID)
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.pruneLocked(now)
 	if existing, ok := l.perms[id]; ok {
 		existing.mu.Lock()
@@ -383,31 +461,54 @@ func (l *PermLedger) Acquire(req PermRequest, now time.Time) (entry *Perm, start
 		switch {
 		case done:
 			// A settled entry inside its retention window replays the outcome.
+			l.mu.Unlock()
 			return existing, false, false
 		case retry && !armLive:
-			if existing.ReopenForNextGeneration() {
-				return existing, true, false
-			}
-			return existing, false, false
+			// Reopen under the ledger lock so a concurrent Acquire cannot observe
+			// the retry window and start a second arm.
+			reopened := existing.ReopenForNextGeneration()
+			l.mu.Unlock()
+			return existing, reopened, false
 		default:
 			// A live arm owns the card; this renewal only waits.
+			l.mu.Unlock()
 			return existing, false, false
 		}
 	}
 	if at, ok := l.completedReqs[id]; ok && now.Sub(at) <= PermDoneTTL {
+		l.mu.Unlock()
 		return nil, false, true
 	}
 	if req.toolUseID != "" {
 		key := req.sessionID + "\x00" + req.toolUseID
 		if at, ok := l.completedTools[key]; ok && now.Sub(at) <= PermDoneTTL {
+			l.mu.Unlock()
 			return nil, false, true
 		}
 	}
 	if l.perms == nil {
 		l.perms = map[PermID]*Perm{}
 	}
-	entry = newPerm(req, now)
+	// A rebuilt ledger after a hot-upgrade exec has no in-memory entry. Recover
+	// the original first-created timestamp so the re-asked interaction is the
+	// same occurrence (askround.SameOccurrence). A missing/corrupt hint falls
+	// back to now, the pre-fix behaviour; it never fabricates an occurrence.
+	createdAt := now
+	if l.occ != nil {
+		if saved, ok := l.occ.recall(id.occurrenceKey()); ok && !saved.IsZero() {
+			createdAt = saved
+		}
+	}
+	entry = newPerm(req, createdAt)
 	l.perms[id] = entry
+	l.mu.Unlock()
+
+	// Persist outside the ledger lock so the atomic file write cannot block
+	// other ledger operations. Durability is required before the exec, which the
+	// upgrade reaches only after the request has been observed.
+	if l.occ != nil {
+		l.occ.remember(id.occurrenceKey(), createdAt)
+	}
 	return entry, true, false
 }
 
@@ -585,4 +686,96 @@ func (l *PermLedger) SeedForTest(p *Perm) {
 		l.perms = map[PermID]*Perm{}
 	}
 	l.perms[p.id] = p
+}
+
+// permOccurrenceRetention bounds how long a first-created occurrence stays in
+// the cross-exec hint file. A plugin permission card lives at most
+// nodeclient.HookTimeout (30m) and the upgrade exec is reached within seconds,
+// so two hours is ample; older hints are compacted away. The file sits under
+// the node's excluded run/ coordination tree, is private, and is rebuildable
+// state rather than backup data.
+const permOccurrenceRetention = 2 * time.Hour
+
+// permOccurrenceStore is the tiny durable map of PermID key -> first CreatedAt
+// that lets a ledger rebuilt by a hot-upgrade exec replay the original
+// occurrence timestamp. It is a best-effort hint: a missing, unreadable or
+// corrupt file yields an empty map and the ledger mints a fresh timestamp
+// (the pre-fix behaviour), never an allow.
+type permOccurrenceStore struct {
+	path string
+	mu   sync.Mutex
+	mem  map[string]time.Time
+}
+
+func newPermOccurrenceStore(path string) *permOccurrenceStore {
+	s := &permOccurrenceStore{path: path, mem: map[string]time.Time{}}
+	s.load() // best effort; the constructor runs outside ledger locks
+	return s
+}
+
+// load reads the hint file once. Any failure leaves the empty map.
+func (s *permOccurrenceStore) load() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mem == nil {
+		s.mem = map[string]time.Time{}
+	}
+	b, err := os.ReadFile(s.path)
+	if err != nil || len(b) == 0 {
+		return
+	}
+	var raw map[string]time.Time
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-permOccurrenceRetention)
+	for key, at := range raw {
+		if !at.IsZero() && at.After(cutoff) {
+			s.mem[key] = at
+		}
+	}
+}
+
+// recall returns the persisted first timestamp for key.
+func (s *permOccurrenceStore) recall(key string) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, ok := s.mem[key]
+	return at, ok
+}
+
+// remember upserts key and atomically persists the map. An unchanged value is
+// not rewritten. Persistence errors are ignored: losing the hint only degrades
+// to a fresh timestamp and never grants a decision.
+func (s *permOccurrenceStore) remember(key string, at time.Time) {
+	if s.path == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, ok := s.mem[key]; ok && cur.Equal(at) {
+		return
+	}
+	s.mem[key] = at
+	s.compactLocked(time.Now())
+	s.flushLocked()
+}
+
+// compactLocked drops hints older than the retention window.
+func (s *permOccurrenceStore) compactLocked(now time.Time) {
+	cutoff := now.Add(-permOccurrenceRetention)
+	for key, at := range s.mem {
+		if at.Before(cutoff) {
+			delete(s.mem, key)
+		}
+	}
+}
+
+// flushLocked atomically replaces the hint file. Caller holds s.mu.
+func (s *permOccurrenceStore) flushLocked() {
+	b, err := json.Marshal(s.mem)
+	if err != nil {
+		return
+	}
+	_ = WritePrivateFile(s.path, b)
 }
