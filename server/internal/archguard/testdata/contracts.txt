@@ -39,6 +39,7 @@ internal/larkmeetingwire
 internal/larksyncwire
 internal/linkwire
 internal/mailwire
+internal/meetingsessionwire
 internal/meetingwire
 internal/modapi
 internal/nodegraphwire

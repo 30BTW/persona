@@ -461,6 +461,8 @@ internal/mcptoolgolden legacy
 internal/mcpwait legacy
 internal/mdns legacy
 internal/meetings legacy
+internal/meetingsession core-capability domain-neutral meeting-session hot-state core (turn, just-me, room marks and the pure expiry state machine) approved in issue #34719 Wave B
+internal/meetingsessionwire core-capability domain-neutral meeting-session contract and frozen settings rows split from the recording and assistant books in issue #34719 Wave B
 internal/meetingwire legacy
 internal/memguard legacy
 internal/memtrim legacy
