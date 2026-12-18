@@ -751,9 +751,12 @@ func TestDistBudget(t *testing.T) {
 	// The Antigravity foreground timeout changes (#35207) bring main to 533,085 B packed (Go 1.27.1).
 	// Journaled supervision relays, rollback-compatible receipts and separate client and relay
 	// send keys (#33163) add 617 B packed (533,085 B -> 533,702 B, exact measured size).
-	// Preserving the `:s<scope>` suffix in `AgyAcpPool.rekeyAuth` (`integrations/antigravity/src/pool.js`)
+	// Preserving the `:s<scope>` suffix in `AgyAcpPool.rekeyAuth` (`integrations/antigravity/src/pool.js`, #35259)
 	// adds 14 B packed (533,702 B -> 533,716 B, exact measured size).
-	const budget = 533_716
+	// Preserving truncated Antigravity `agy models` Google/refresh-token sign-in detection and rethrowing
+	// sign-out/timeout errors from `recycleForModel` (`integrations/antigravity/lib/{models,runtime}.js`, #34438)
+	// adds 147 B packed (533,716 B -> 533,863 B, exact measured size).
+	const budget = 533_863
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

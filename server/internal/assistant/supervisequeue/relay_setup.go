@@ -10,9 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -61,7 +63,7 @@ var RelaySetupCodes = append([]string{
 	proto.CodeClaudeMissing, proto.CodeLauncherMissing, assistantwire.CodeNoDevice,
 	proto.CodeNodeOutdated, proto.CodeLauncherOutOfScope, proto.CodeLauncherOwnService,
 	assistantwire.CodeLauncherOtherKind, "assistant_launcher_profile_switch", "assistant_model_unresolved",
-	proto.CodeAgyNotLoggedIn,
+	proto.CodeAgyNotLoggedIn, "agy_signin_timeout",
 }, RelayAdapterSetupCodes...)
 
 // RelayToolSetupCodes are refusals from a runtime that could not load Persona's tools for the conversation and so took
@@ -86,6 +88,48 @@ func SetupBackoffMaxFor(code string, maxCap time.Duration) time.Duration {
 // load, which usually load on a later try (#31628). Telling stays once per conversation and code (MarkSetupNotice).
 func SetupNoticeDue(code string, fails int) bool {
 	return !ToolSetupCode(code) || fails >= ToolSetupNoticeAfter
+}
+
+var unavailableSignInRe = lazyre.New(`(?i)\b(?:signed out|logged out|not signed in|not logged in|(?:log|sign)[ -]?in required|please (?:sign|log)[ -]?in|invalid_grant|re-?authenticat\w*|refresh[ _-]?token\b.*\b(?:expired|revoked|invalid)|(?:expired|revoked|invalid) refresh[ _-]?token|revoked\b.*\b(?:log[ -]?in|credentials?))\b|flowName=GlifWebSignIn|/auth_success_gemini\b`)
+
+// UnavailableSetupCode classifies an uncoded or generic "internal" pre-execution runtime refusal
+// that will not recover by retrying every relayRetryGap (unknown model / model-route rejection,
+// expired sign-in / auth failure, or exhausted usage limit), returning a non-empty synthetic setup
+// code for exponential backoff and deduplicated SetupHeldNotice tracking.
+func UnavailableSetupCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := err.Error()
+	low := strings.ToLower(text)
+	if strings.Contains(low, "model_not_found") {
+		return "assistant_model_unresolved"
+	}
+	f := startfailure.Classify(startfailure.ObserveLauncher(text))
+	switch {
+	case f.Is(startfailure.KindModelRoute()):
+		return "assistant_model_unresolved"
+	case f.Is(startfailure.KindSignedOut()), f.Is(startfailure.KindAuth()):
+		return "assistant_auth_required"
+	case f.Is(startfailure.KindUsageLimit()):
+		return proto.TurnErrorUsageLimit
+	}
+	if unavailableSignInRe.MatchString(text) {
+		return "assistant_auth_required"
+	}
+	return ""
+}
+
+// SetupErrorCode returns err's explicit RPC/bus code, falling back to UnavailableSetupCode when the
+// failure carries no code or generic "internal".
+func SetupErrorCode(err error) string {
+	code, _ := ErrorCode(err)
+	if code == "" || code == "internal" {
+		if derived := UnavailableSetupCode(err); derived != "" {
+			return derived
+		}
+	}
+	return code
 }
 
 // PermanentRPCError reports whether err is a permanent downstream RPC failure (archived thread, missing rollout,
