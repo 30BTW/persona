@@ -3990,7 +3990,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid, tr.loading, tr.firstRead, landAt, beginNavigation, landTarget, isDirectionLeader, live.clearFloorSeq]);
   const rounds = useMemo(() => segs.filter((x) => x.user).length, [segs]);
 
-  // the newest plan of the chat (PlanCard.tsx planCardStep draws its card): while that card is out of view, a pill above
+  // the newest plan of the chat (its header's chip, PlanCard.tsx PlanChip): while that chip is out of view, a pill above
   // the composer. The hub sends it with the calls (#29553); when the call fell before the loaded tail window or arrived
   // live ahead of the transcript (or from an older node), fall back to Session.plan.
   const newestPlan = useMemo(() => latestPlan(segs), [segs]);
@@ -4001,6 +4001,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     [newestPlan, sessionPlan, segs, tr.hasMore, planActive],
   );
   const planOut = usePlanOutOfView(scroller, plan?.id);
+  // the same plan as its last exchange's header chip (SegmentView `plan`): unless a later message of the user's started
+  // another turn
+  const headPlan = plan && !plan.superseded ? plan : undefined;
+  const planLine = headPlan && lines.findLast((l) => l.kind === "segment")?.id;
   // Close Plan in the pill's flyout hides it until the plan changes (cindy's PinnedPlanPanel)
   const [planClosed, closePlan] = usePlanClosed(`${mid}/${sid}`, plan);
   const lastLine = lines[lines.length - 1];
@@ -5171,6 +5175,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
                           retryEmpty={!detached && !viewingHistory && d.line.kind === "segment" && d.line.seg.emptyResponse && d.line.id === lastLine?.id ? emptyAction : undefined}
                           dockTurnClock={!viewingHistory && ("live" in d.line && d.line.live && dockTurnClock) || undefined}
                           liveLabel={!viewingHistory && ("live" in d.line && d.line.live && liveLabel) || undefined}
+                          plan={!viewingHistory && d.line.id === planLine ? headPlan : undefined}
                         />
                       ));
                     }
@@ -5203,6 +5208,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
                             retryEmpty={!detached && !viewingHistory && row.line.kind === "segment" && row.line.seg.emptyResponse && row.line.id === lastLine?.id ? emptyAction : undefined}
                             dockTurnClock={!viewingHistory && ("live" in row.line && row.line.live && dockTurnClock) || undefined}
                             liveLabel={!viewingHistory && ("live" in row.line && row.line.live && liveLabel) || undefined}
+                            plan={!viewingHistory && row.line.id === planLine ? headPlan : undefined}
                           />
                         ));
                       }
