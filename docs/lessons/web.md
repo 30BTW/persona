@@ -1,5 +1,15 @@
 # Lessons: web UI and interactions
 
+## An overlay over the macOS titlebar drags the window, whatever its z-index (#32694)
+
+Under the unified titlebar the window's top 44 px is a drag region (`-webkit-app-region: drag` on the sidebar's
+`::before` and the main headers), and Electron builds that region from `app-region` values without looking at what is
+stacked above them. A `fixed z-50` popover tall enough to reach the strip had its title covered by the traffic lights
+and its close button moved the window instead of closing it. A placed overlay keeps its top edge below
+`currentMacTitlebarInset()` / `--mac-titlebar-inset` (lib/mac-chrome.ts) and scrolls what does not fit; `placeMenu` and
+`placeSubmenu` do this for their callers. styles.css also marks dialogs, menus, listboxes and tooltips `no-drag` while
+windowed, for any that still end up there. `no-drag` alone fixes the click but not the covered title.
+
 ## Test local module loading separately from Electron request filtering (#31301)
 
 Electron 45.3.2 executed the opaque guest's `blob:null` imports without an `onBeforeRequest` event. A working
