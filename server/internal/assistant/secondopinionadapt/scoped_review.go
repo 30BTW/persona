@@ -179,7 +179,9 @@ func (p *Client) runModel(ctx context.Context, scope *ReviewScope, target review
 	}, p.host.AIClient)
 	reply, err := reviewer.Review(ctx, assistantwire.IsolatedReviewRequest{
 		System: request.Instructions, User: target.document, BoundOutput: true,
-		MaxTokens: min(request.MaxOutputTokens, isolatedreview.DynamicMaxTokens(cfg, 4096, 16384)),
+		// An unknown model limit (common behind relays) keeps the extension's budget; only a reported smaller
+		// limit lowers it (#34734).
+		MaxTokens: min(request.MaxOutputTokens, isolatedreview.DynamicMaxTokens(cfg, request.MaxOutputTokens, 16384)),
 	})
 	if !current() {
 		return empty, reviewDenied
