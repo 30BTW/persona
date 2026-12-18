@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/recording/livealgo"
 	"github.com/nwverse/persona/server/extensions/recording/recapalgo"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -976,4 +977,188 @@ func toRecapSpeakerContext(m *Meeting, turns *SpeakerTurnsFile) *recapalgo.Speak
 		}
 	}
 	return c
+}
+
+// The live-notes, meeting-material and title pure algorithms live in
+// livealgo. These mappers convert the recordingwire models the writers store
+// to and from the extension's strong wire shapes; the algorithms hold no
+// server/internal dependency.
+
+// bridgeAlgoError re-wraps a livealgo validation error onto the matching
+// recordingwire sentinel while keeping the exact message: the algorithm
+// sentinels carry the same text ("invalid topics" / "invalid highlights").
+func bridgeAlgoError(err, wireSentinel, algoSentinel error) error {
+	if err == nil || !errors.Is(err, algoSentinel) {
+		return err
+	}
+	return fmt.Errorf("%w%s", wireSentinel, strings.TrimPrefix(err.Error(), algoSentinel.Error()))
+}
+
+func toAlgoSegments(in []LiveSegment) []livealgo.Segment {
+	out := make([]livealgo.Segment, len(in))
+	for i, s := range in {
+		out[i] = livealgo.Segment{Start: s.Start, End: s.End, Text: s.Text, Source: s.Source}
+	}
+	return out
+}
+
+func fromAlgoSegments(in []livealgo.Segment) []LiveSegment {
+	if in == nil {
+		return nil
+	}
+	out := make([]LiveSegment, len(in))
+	for i, s := range in {
+		out[i] = LiveSegment{Start: s.Start, End: s.End, Text: s.Text, Source: s.Source}
+	}
+	return out
+}
+
+func toAlgoTopics(in []LiveTopic) []livealgo.Topic {
+	out := make([]livealgo.Topic, len(in))
+	for i, t := range in {
+		out[i] = livealgo.Topic{Title: t.Title, State: livealgo.TopicState(t.State), At: t.At, Note: t.Note}
+	}
+	return out
+}
+
+func fromAlgoTopics(in []livealgo.Topic) []LiveTopic {
+	if in == nil {
+		return nil
+	}
+	out := make([]LiveTopic, len(in))
+	for i, t := range in {
+		out[i] = LiveTopic{Title: t.Title, State: string(t.State), At: t.At, Note: t.Note}
+	}
+	return out
+}
+
+func toAlgoHighlightSaid(in []HighlightSaid) []livealgo.HighlightSaid {
+	out := make([]livealgo.HighlightSaid, len(in))
+	for i, h := range in {
+		out[i] = livealgo.HighlightSaid{Text: h.Text, SaidAt: h.SaidAt, Malformed: h.Malformed}
+	}
+	return out
+}
+
+func fromAlgoHighlightSaid(in []livealgo.HighlightSaid) []HighlightSaid {
+	if in == nil {
+		return nil
+	}
+	out := make([]HighlightSaid, len(in))
+	for i, h := range in {
+		out[i] = HighlightSaid{Text: h.Text, SaidAt: h.SaidAt, Malformed: h.Malformed}
+	}
+	return out
+}
+
+func fromAlgoHighlights(in []livealgo.Highlight) []LiveHighlight {
+	if in == nil {
+		return nil
+	}
+	out := make([]LiveHighlight, len(in))
+	for i, h := range in {
+		out[i] = LiveHighlight{Text: h.Text, At: h.At, End: h.End}
+	}
+	return out
+}
+
+func toAlgoPhotos(in []PhotoText) []livealgo.Photo {
+	out := make([]livealgo.Photo, len(in))
+	for i, p := range in {
+		out[i] = livealgo.Photo{N: p.N, At: p.At, Caption: p.Caption, Text: p.Text, Note: p.Note}
+	}
+	return out
+}
+
+func fromAlgoPhotos(in []livealgo.Photo) []PhotoText {
+	if in == nil {
+		return nil
+	}
+	out := make([]PhotoText, len(in))
+	for i, p := range in {
+		out[i] = PhotoText{N: p.N, At: p.At, Caption: p.Caption, Text: p.Text, Note: p.Note}
+	}
+	return out
+}
+
+func toAlgoCalendar(c *RecordingCalendar) *livealgo.Calendar {
+	if c == nil {
+		return nil
+	}
+	return &livealgo.Calendar{Title: c.Title, Attendees: slices.Clone(c.Attendees), Location: c.Location}
+}
+
+func toAlgoMinutes(m *Minutes) livealgo.Minutes {
+	if m == nil {
+		return livealgo.Minutes{}
+	}
+	out := livealgo.Minutes{Title: m.Title, When: m.When, Attendees: slices.Clone(m.Attendees)}
+	for _, p := range m.Points {
+		out.Points = append(out.Points, livealgo.MinutesPoint{Text: p.Text, Who: p.Who})
+	}
+	for _, d := range m.Decisions {
+		out.Decisions = append(out.Decisions, livealgo.MinutesItem{Text: d.Text})
+	}
+	for _, a := range m.Actions {
+		out.Actions = append(out.Actions, livealgo.MinutesAction{Who: a.Who, What: a.What, By: a.By,
+			DueDate: a.DueDate, TodoID: livealgo.TodoID(a.TodoID)})
+	}
+	for _, o := range m.Open {
+		out.Open = append(out.Open, livealgo.MinutesItem{Text: o.Text})
+	}
+	return out
+}
+
+func fromAlgoMinutes(m livealgo.Minutes) Minutes {
+	out := Minutes{Title: m.Title, When: m.When, Attendees: slices.Clone(m.Attendees)}
+	for _, p := range m.Points {
+		out.Points = append(out.Points, MinutesPoint{Text: p.Text, Who: p.Who})
+	}
+	for _, d := range m.Decisions {
+		out.Decisions = append(out.Decisions, MinutesItem{Text: d.Text})
+	}
+	for _, a := range m.Actions {
+		out.Actions = append(out.Actions, MinutesAction{Who: a.Who, What: a.What, By: a.By,
+			DueDate: a.DueDate, TodoID: string(a.TodoID)})
+	}
+	for _, o := range m.Open {
+		out.Open = append(out.Open, MinutesItem{Text: o.Text})
+	}
+	return out
+}
+
+func toAlgoEarlierMeeting(m *EarlierMeeting) *livealgo.EarlierMeeting {
+	if m == nil {
+		return nil
+	}
+	out := &livealgo.EarlierMeeting{
+		ID:      livealgo.MeetingID(m.ID),
+		Name:    m.Name,
+		When:    m.When,
+		Start:   m.Start,
+		End:     m.End,
+		Minutes: toAlgoMinutes(&m.Minutes),
+	}
+	for _, p := range m.Projects {
+		out.Projects = append(out.Projects, livealgo.EarlierProject{Slug: livealgo.ProjectSlug(p.Slug),
+			Name: p.Name, Status: livealgo.ProjectStatus(p.Status)})
+	}
+	return out
+}
+
+func toAlgoTitleDue(r *Recording) livealgo.TitleDueInput {
+	return livealgo.TitleDueInput{
+		Complete:       r.Complete,
+		Trimmed:        r.Trimmed(),
+		Kind:           livealgo.RecordingKind(r.Kind),
+		Renamed:        r.Renamed,
+		Title:          r.Title,
+		CalendarTitle:  calendarTitle(r),
+		AITitleFrom:    livealgo.TitleSource(r.AITitleFrom),
+		Chars:          r.Chars,
+		LiveTitles:     r.LiveTitles,
+		LiveTitleChars: r.LiveTitleChars,
+		Updated:        r.Updated,
+		LiveTitleAt:    r.LiveTitleAt,
+	}
 }
