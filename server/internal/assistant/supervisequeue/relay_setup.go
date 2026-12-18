@@ -411,8 +411,10 @@ func SetupHeldNotice(lang i18n.Lang, machine, conv, convName, code, launcher str
 				"conversation": convName,
 				"launcher":     trimmed,
 			})
-		} else {
+		} else if proto.IsAgySignInRefusal(code) {
 			body = i18n.T(lang, "assistant-conversations.relay_auth_held_generic", i18n.Args{"conversation": convName})
+		} else {
+			body = i18n.T(lang, "assistant-conversations.relay_auth_held_any", i18n.Args{"conversation": convName})
 		}
 	} else if strings.TrimSpace(launcher) != "" {
 		body = i18n.T(lang, "assistant-conversations.relay_setup_held_launcher", i18n.Args{

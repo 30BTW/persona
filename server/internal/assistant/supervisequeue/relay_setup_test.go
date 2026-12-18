@@ -387,9 +387,12 @@ func TestClassifyUncodedUnavailableSetupRefusals(t *testing.T) {
 				t.Fatalf("unexpected SetupHeldNotice: %+v", notice)
 			}
 			if tc.wantCode == "assistant_auth_required" {
-				wantAuth := supervisequeue.SetupHeldNotice(i18n.En, "box", "conv-1", "Main", proto.CodeAgyNotLoggedIn, "")
-				if notice.Title != wantAuth.Title || notice.Body != wantAuth.Body {
-					t.Fatalf("auth setup notice = (%q, %q), want auth notice (%q, %q)", notice.Title, notice.Body, wantAuth.Title, wantAuth.Body)
+				if !strings.Contains(notice.Title, "sign-in") || strings.Contains(notice.Body, "Antigravity") {
+					t.Fatalf("auth setup generic notice must be provider-neutral sign-in copy, got (%q, %q)", notice.Title, notice.Body)
+				}
+				namedNotice := supervisequeue.SetupHeldNotice(i18n.En, "box", "conv-1", "Main", tc.wantCode, "claude")
+				if !strings.Contains(namedNotice.Body, "claude") || strings.Contains(namedNotice.Body, "Antigravity") {
+					t.Fatalf("auth setup named notice = %q, want launcher name", namedNotice.Body)
 				}
 			}
 		})
