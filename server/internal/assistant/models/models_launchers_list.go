@@ -1065,11 +1065,14 @@ func (s *Component) ApplyChannelModelEdges(ctx context.Context, name string, res
 	ch := channels[idx].upgradeLegacy(caps).supply()
 	out := make([]proto.AgentModel, 0, len(res.Models))
 	for _, m := range res.Models {
+		cm, listed := findListedChannelModel(ch, m)
+		if listed && !m.Custom {
+			m.OwnedBy = cm.OwnedBy
+		}
 		if m.Default || m.Custom || m.ID == "" || strings.EqualFold(m.ID, "default") {
 			out = append(out, m)
 			continue
 		}
-		cm, listed := findListedChannelModel(ch, m)
 		if !listed {
 			if len(rc.Families) > 0 {
 				if fam := proto.ModelFamily(proto.ChannelModel{}, cmp.Or(m.Resolved, m.ID)); fam != "" && !slices.Contains(rc.Families, fam) {
