@@ -225,6 +225,8 @@ func runNode(ctx context.Context, args []string, b Build) error {
 			return err
 		case "agy-hooks": // Persona's entries in the Antigravity CLI's hooks file (node/agyhooks.go)
 			return node.AgyHooksCommand(args[1:], os.Stdout)
+		case "jpeg-digest":
+			return jpegDigest(args[1:], os.Stdin, os.Stdout)
 		case "agy-profile":
 			return runAgyProfile(ctx, args[1:], os.Stdin, os.Stdout)
 		case "agy-desktop-mcp": // Persona's scoped MCP entry in Antigravity's mcp_config.json (node/agy_desktop_mcp.go)

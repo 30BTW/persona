@@ -725,7 +725,9 @@ func TestDistBudget(t *testing.T) {
 	// machine grows the packed tree 526,290 B -> 526,882 B (exact measured ceiling, Go 1.27.1).
 	// Redacted Antigravity queue rejection and deduplicated reconciliation logs (#35000) add
 	// 714 B packed (526,868 B -> 527,582 B, exact measured ceiling, Go 1.27.1).
-	const budget = 527_582
+	// Antigravity verifies transcoded JPEG receipts and tracks shifted dispatches (#34999).
+	// Main measured 527,578 B. This adds 205 B for an exact ceiling of 527,783 B (Go 1.27.1).
+	const budget = 527_783
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

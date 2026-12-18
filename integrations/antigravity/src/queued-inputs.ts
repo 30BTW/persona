@@ -1,7 +1,7 @@
 import { createQueueJournal, type Input, type QueueState, type Receipt } from "../../runtime-sdk/lib/queue-journal.js";
 import { createHash } from "node:crypto";
 import { lstatSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { isImageReference, localMediaPath, readMediaImageResult, type MediaReference } from "./media.js";
 import { cleanUserText, readTranscriptAsync } from "./map.js";
 import { atOrAfter, comparableInput, comparablePromptText } from "./prompt-session.js";
@@ -92,6 +92,7 @@ type MediaCheckResult =
 
 export interface QueuedInputsOptions {
   log?: (line: string) => void;
+  jpegDigest?: (image: { mime: string; data: string }) => Promise<string | undefined>;
   onMediaChanged?: (rawId: string, changedSeqs?: readonly number[]) => void;
 }
 
@@ -608,22 +609,33 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
     return { kind: "ok", entry: verified.entry, digests: verified.entry.digests };
   }
 
-  async function matchesImages(input: QueuedInput, step: NativeStep, brain: string): Promise<MediaCheckResult> {
+  async function matchesImages(
+    input: QueuedInput, step: NativeStep, brain: string, fullStep?: NativeStep,
+  ): Promise<MediaCheckResult> {
     const imgs = mediaImages(step);
     if (imgs.length !== input.images.length) return { kind: "mismatch", refs: [] };
-    for (let i = 0; i < input.images.length; i++) {
-      const img = input.images[i];
-      const ref = imgs[i];
-      if (!img || !ref || ref.mime_type !== img.mime) return { kind: "mismatch", refs: [] };
-    }
     if (!input.images.length) return { kind: "match" };
     const res = await resolveStepMedia(step, brain);
     if (res.kind === "raced" || res.kind === "transient") return res;
     if (res.kind === "invalid") return { kind: "invalid", refs: res.entry.refs, missing: res.missing };
     if (!refsUnchanged(res.entry.refs)) return { kind: "raced", refs: res.entry.refs };
-    const expected = input.images.map(img => imageDigest(img.mime, img.data));
-    if (!mediaDigestsEqual(res.digests, expected)) {
-      return { kind: "mismatch", refs: res.entry.refs };
+    // agy can store a quality-85 JPEG instead of the original upload. Only reproduce
+    // that conversion from the queued bytes. Never infer identity from a path or dimensions.
+    for (const [i, img] of input.images.entries()) {
+      const ref = res.entry.refs[i];
+      if (ref?.mime === img.mime && res.digests[i] === imageDigest(img.mime, img.data)) continue;
+      if (!options?.jpegDigest || imgs.length > MAX_MEDIA_DIGESTS || ref?.kind !== "file" ||
+          ref.mime !== "image/jpeg" || dirname(ref.path) !== join(brain, ".user_uploaded") ||
+          !["image/png", "image/webp", "image/jpeg"].includes(img.mime) ||
+          await options.jpegDigest(img) !== res.digests[i]) {
+        return { kind: "mismatch", refs: res.entry.refs };
+      }
+      if (!refsUnchanged(res.entry.refs)) return { kind: "raced", refs: res.entry.refs };
+    }
+    // findValidatedFull already compared both native exports. Recheck that its
+    // full record still has the same bytes after the asynchronous encode.
+    if (fullStep && !mediaDigestsEqual(lookupVerifiedMedia(fullStep, brain)?.digests ?? null, res.digests)) {
+      return { kind: "raced", refs: res.entry.refs };
     }
     return { kind: "match", entry: res.entry };
   }
@@ -1218,6 +1230,8 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
         current = { step, reason: truncated ? "missing" : "mismatch" };
         observed.set(input, current);
         const textDigest = input.images.length <= MAX_MEDIA_DIGESTS ? digest(queuedText(input.text)) : undefined;
+        // Pin the verified native bytes for clientMsgId, including after restart. An
+        // explicit ID without a media match can only bind the original input digests.
         const mDigests = inputMediaDigests(input.images, mediaImages(step).length);
         if (truncated) {
           const foundFull = await findValidatedFull(step, input.clientMsgId, seq, !!step.client_msg_id);
@@ -1230,42 +1244,19 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
               }
               let verifiedCompactEntry: VerifiedMediaEntry | undefined;
               if (input.images.length) {
-                const fullMatch = await matchesImages(input, foundFull.full, brain);
-                if (fullMatch.kind !== "match") {
-                  recordMediaFailure(fullMatch, seq);
-                  if (fullMatch.kind === "mismatch" || fullMatch.kind === "invalid") pendingFull = true;
+                const match = await matchesImages(input, step, brain, foundFull.full);
+                if (match.kind !== "match") {
+                  recordMediaFailure(match, seq);
+                  if (match.kind === "mismatch" || match.kind === "invalid") pendingFull = true;
                   continue;
                 }
-                const compactRes = await resolveStepMedia(step, brain);
-                if (compactRes.kind === "raced" || compactRes.kind === "transient") {
-                  recordMediaFailure(compactRes, seq);
-                  continue;
-                }
-                if (compactRes.kind === "invalid") {
-                  recordMediaFailure({ kind: "invalid", refs: compactRes.entry.refs, missing: compactRes.missing }, seq);
-                  pendingFull = true;
-                  continue;
-                }
-                if (!refsUnchanged(compactRes.entry.refs) || (fullMatch.entry && !refsUnchanged(fullMatch.entry.refs))) {
-                  recordMediaFailure({
-                    kind: "raced",
-                    refs: [...compactRes.entry.refs, ...(fullMatch.entry?.refs ?? [])],
-                  }, seq);
-                  continue;
-                }
-                const expected = input.images.map(img => imageDigest(img.mime, img.data));
-                if (!mediaDigestsEqual(compactRes.digests, expected)) {
-                  recordMediaFailure({ kind: "mismatch", refs: compactRes.entry.refs }, seq);
-                  pendingFull = true;
-                  continue;
-                }
-                verifiedCompactEntry = compactRes.entry;
+                verifiedCompactEntry = match.entry;
               }
               const rawDigest = echoDigest(stepIdx, cleanUserText(step.content), step.created_at);
               const fullDigest = echoDigest(stepIdx, cleanUserText(foundFull.full.content), step.created_at);
               const echo: Echo = { ordinal, digest: rawDigest, ...(textDigest ? { textDigest } : {}), paired: true };
               if (fullDigest !== rawDigest) echo.digests = [fullDigest];
-              if (mDigests !== undefined) echo.mediaDigests = mDigests;
+              if (mDigests !== undefined) echo.mediaDigests = verifiedCompactEntry?.digests ?? mDigests;
               if (mDigests?.length && verifiedCompactEntry) {
                 recordRefsMediaDeps(verifiedCompactEntry.refs, mediaCompanions, seq, true);
               }
@@ -1299,7 +1290,7 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
             }
             const rawDigest = echoDigest(stepIdx, cleanUserText(step.content), step.created_at);
             const echo: Echo = { ordinal, digest: rawDigest, ...(textDigest ? { textDigest } : {}) };
-            if (mDigests !== undefined) echo.mediaDigests = mDigests;
+            if (mDigests !== undefined) echo.mediaDigests = verifiedEntry?.digests ?? mDigests;
             if (mDigests?.length && verifiedEntry) {
               recordRefsMediaDeps(verifiedEntry.refs, mediaCompanions, seq, true);
             }
@@ -1309,38 +1300,23 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
             // Explicit client_msg_id confirms the compact step itself, but attaching a second full-text
             // digest still requires verifying the full content and media match the expected prompt.
             const rawDigest = echoDigest(stepIdx, cleanUserText(step.content), step.created_at);
-            let fullAuthorized = false;
-            if (foundFull && matchesCursor(input, foundFull.step)) {
-              if (!input.images.length) {
-                fullAuthorized = true;
-              } else {
-                const match = await matchesImages(input, foundFull.full, brain);
-                if (match.kind === "match" && (!match.entry || refsUnchanged(match.entry.refs))) {
-                  fullAuthorized = true;
-                } else {
-                  const fail = match.kind === "match"
-                    ? { kind: "raced" as const, refs: match.entry!.refs }
-                    : match;
-                  recordMediaFailure(fail, seq, true);
-                  if (fail.kind === "mismatch" || fail.kind === "invalid") {
-                    pendingFull = true;
-                    pendingFullReceipt = true;
-                  }
-                }
-              }
-            } else {
+            const match = await matchesImages(input, step, brain, foundFull?.full);
+            const verifiedEntry = match.kind === "match" ? match.entry : undefined;
+            if (match.kind !== "match") recordMediaFailure(match, seq, true);
+            const fullAuthorized = foundFull && matchesCursor(input, foundFull.step) && match.kind === "match";
+            if (!fullAuthorized) {
               pendingFull = true;
               pendingFullReceipt = true;
             }
             const echo: Echo = { ordinal, digest: rawDigest, ...(textDigest ? { textDigest } : {}) };
-            if (mDigests !== undefined) echo.mediaDigests = mDigests;
+            if (mDigests !== undefined) echo.mediaDigests = verifiedEntry?.digests ?? mDigests;
             if (fullAuthorized && foundFull) {
               const fullDigest = echoDigest(stepIdx, cleanUserText(foundFull.full.content), step.created_at);
               if (fullDigest !== rawDigest) echo.digests = [fullDigest];
               echo.paired = true;
             }
             if (mDigests?.length) {
-              await recordConfirmedStepMedia(step, seq);
+              await recordConfirmedStepMedia(step, seq, verifiedEntry);
             }
             confirmed.set(input, echo);
             if (seq !== undefined) changedSeqs.add(seq);
@@ -1369,7 +1345,7 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
           }
           const rawDigest = echoDigest(stepIdx, cleanUserText(step.content), step.created_at);
           const echo: Echo = { ordinal, digest: rawDigest, ...(textDigest ? { textDigest } : {}) };
-          if (mDigests !== undefined) echo.mediaDigests = mDigests;
+          if (mDigests !== undefined) echo.mediaDigests = verifiedEntry?.digests ?? mDigests;
           if (imagesMatched) {
             const compactRec = await findValidatedCompact(step, input.clientMsgId, seq, true);
             if (compactRec) {

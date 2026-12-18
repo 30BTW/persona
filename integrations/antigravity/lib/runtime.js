@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createQueuedInputs, queueNotice } from "./queued-inputs.js";
 import { CONVERSATION_ID, createWorkProgress, exportProgress, FOREGROUND_LIMIT_MS, ownedTasks, parseStaleWorking, promptProbeMs, STALE_WORKING, unknownOutcomeText } from "./work-progress.js";
 import { atOrAfter, buildPromptBlocks, capturePendingInput, comparableInput, createPromptRetries, EMPTY_RESPONSE, exportedWork, promptWork, PromptSession } from "./prompt-session.js";
@@ -1520,6 +1521,13 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
   // send receipt upstream does not own the payload once this runtime answers queued:true.
   const queuedInputs = createQueuedInputs(agyDir, { runtime: runtimeId, launcher: launcherName, prefix }, {
     log,
+    // Reuse the node's image codecs without blocking the companion or exposing image data in argv.
+    jpegDigest: ({ mime, data }) => new Promise(resolve => {
+      const child = execFile(personadBin, ["node", "jpeg-digest", mime],
+        { windowsHide: true, timeout: 5000, maxBuffer: 1024 },
+        (err, stdout) => resolve(err ? undefined : stdout));
+      child.stdin.on("error", () => resolve()).end(Buffer.from(data, "base64"));
+    }),
     onMediaChanged: (rawId, changedSeqs) => {
       bumpSentMsgVersion(rawId);
       deleteListedTranscript(rawId);
@@ -1540,7 +1548,8 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     return new RpcError(unknownOutcomeText(), "echo_unconfirmed", { delivered: "unknown" });
   }
   function awaitingEcho(pid) {
-    return queuedTurns.get(pid)?.some(entry => entry.input?.dispatch);
+    // A successful ACP write removes the visible entry before its native export arrives.
+    return queuedTurns.get(pid)?.some(entry => entry.input?.dispatch) || queuedInputs.hasDispatch(toAgyId(pid));
   }
   function storeQueue(pid, op, change) {
     try { return change(); } catch { throw queueRejected(pid, op, "checkpoint_error", queueFailure()); }
@@ -4655,7 +4664,8 @@ const appendPollStamps=new Map,appendPollStats={checks:0,skips:0};function appen
     const queued = queuedTurns.get(pid);
     if (queued?.length) {
       row.queued = queued.map(entry => entry.queueText);
-      if (awaitingEcho(pid)) row.queued_unconfirmed = reviewIndexes(queued);
+      const review = reviewIndexes(queued);
+      if (review.length) row.queued_unconfirmed = review;
     }
     if (queuedInputs.unavailable(rawId)) {
       row.turn_error = queueNotice("unavailable");

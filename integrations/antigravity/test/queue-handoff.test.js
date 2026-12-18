@@ -276,8 +276,8 @@ function rejection(op, code, detail, queue_len) {
   return { event: 'agy_queue_rpc_rejected', op, code, detail, queue_len }
 }
 
-async function heldQueue(t) {
-  const fx = await startFixture(t)
+async function heldQueue(t, options) {
+  const fx = await startFixture(t, {}, options)
   const history = heldPromptExport(fx)
   const call = (method, params) => fx.n.peer.call(method, { session_id: fx.pid, ...params })
   const queue = async (text, id, options) => {
@@ -409,11 +409,12 @@ test('native image receipts require the cursor, caption and every image in order
   assert.equal(q.lookup(SESSION, input.clientMsgId), 'confirmed')
 })
 
-function nativeQueue(t, text, images = []) {
+function nativeQueue(t, text, images = [], options) {
   const dir = mkdtempSync(join(tmpdir(), 'queue-text-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const events = []
   const q = createQueuedInputs(dir, { runtime: 'agy', launcher: 'agy', prefix: 'agy-' }, {
+    ...options,
     log: line => events.push(JSON.parse(line)),
   })
   const input = { text, images, clientMsgId: 'relay' }
@@ -426,6 +427,104 @@ function nativeQueue(t, text, images = []) {
   mkdirSync(logs, { recursive: true })
   return { events, dir, brain, q, input, step, logs, check: steps => q.reconcile(SESSION, steps, () => false) }
 }
+
+// The node tests verify the same vectors with the real encoder. Keep the companion suite Node-only.
+const jpegEchoes = JSON.parse(readFileSync(new URL('./fixtures/jpeg-echo.json', import.meta.url)))
+const jpegDigest = async ({ mime, data }) => {
+  const sample = jpegEchoes.find(s => s.mime === mime && s.data === data)
+  return sample && createHash('sha256').update('image/jpeg\0' + sample.jpeg).digest('hex')
+}
+
+for (const { mime, data, jpeg: encoded } of jpegEchoes) {
+  test(`queued ${mime} confirms only its exact JPEG transcode and pins the receipt across restart`, async t => {
+    const { events, q, dir, brain, step, check } = nativeQueue(t, 'Compare', [{ mime, data }], { jpegDigest })
+    const uri = '.user_uploaded/photo.jpg'
+    const path = join(brain, uri)
+    mkdirSync(join(brain, '.user_uploaded'))
+    const other = jpegEchoes.find(s => s.mime !== mime).jpeg
+    const media = [{ mime_type: 'image/jpeg', uri }]
+    const native = { ...step, media }
+    writeFileSync(path, Buffer.from(other, 'base64')) // Same dimensions and encoder, different pixels.
+    assert.equal(await check([native]), undefined)
+    assert.equal(q.hasDispatch(SESSION), true)
+    assert.equal(events.at(-1).reason, 'mismatch')
+    writeFileSync(path, Buffer.from(encoded, 'base64'))
+    assert.equal(await check([{ ...step, media: [...media, ...media] }]), undefined)
+    assert.equal(await check([{ ...step, media: [{ mime_type: 'image/jpeg', data: encoded }] }]), undefined)
+    assert.deepEqual(await check([native]), [])
+    assert.equal(q.hasDispatch(SESSION), false)
+    const id = queue => queue.clientMsgId(SESSION, 11, step.content, 1, step.created_at, undefined, native)
+    assert.equal(id(q), 'relay')
+    const restarted = createQueuedInputs(dir, { runtime: 'agy', launcher: 'agy', prefix: 'agy-' })
+    restarted.restore(SESSION)
+    await restarted.reconcile(SESSION, [native], () => false)
+    assert.equal(id(restarted), 'relay')
+    writeFileSync(path, Buffer.from(other, 'base64'))
+    assert.equal(id(restarted), undefined)
+    await restarted.reconcile(SESSION, [native], () => false)
+    assert.equal(id(restarted), undefined)
+  })
+}
+
+test('a missing encoder or a file swap during encoding cannot confirm an upload', async t => {
+  const [{ mime, data, jpeg: encoded }, other] = jpegEchoes
+  for (const swap of [false, true]) {
+    const uri = '.user_uploaded/image.jpg'
+    const { q, brain, step, check } = nativeQueue(t, '', [{ mime, data }], swap ? {
+      jpegDigest: async image => {
+        writeFileSync(join(brain, uri), Buffer.from(other.jpeg, 'base64'))
+        return jpegDigest(image)
+      },
+    } : {})
+    mkdirSync(join(brain, '.user_uploaded'))
+    writeFileSync(join(brain, uri), Buffer.from(encoded, 'base64'))
+    const native = { ...step, media: [{ mime_type: 'image/jpeg', uri }] }
+    assert.equal(await check([native]), undefined)
+    assert.equal(q.lookup(SESSION, 'relay'), 'uncertain')
+  }
+})
+
+test('compact and full exports must agree byte for byte on a transcoded upload', async t => {
+  for (const explicit of [false, true]) {
+    const [{ mime, data, jpeg: encoded }, other] = jpegEchoes
+    const { q, brain, logs, step, check } = nativeQueue(t, 'abcdef', [{ mime, data }], { jpegDigest })
+    mkdirSync(join(brain, '.user_uploaded'))
+    const uri = '.user_uploaded/image.jpg'
+    writeFileSync(join(brain, uri), Buffer.from(encoded, 'base64'))
+    const compact = { ...step, content: 'a<truncated 4 bytes>f', truncated_fields: ['content'],
+      media: [{ mime_type: 'image/jpeg', uri }], ...(explicit ? { client_msg_id: 'relay' } : {}) }
+    const full = { ...step, media: [{ mime_type: 'image/jpeg', data: encoded }] }
+    const log = join(logs, 'transcript_full.jsonl')
+    if (!explicit) {
+      writeFileSync(log, JSON.stringify({ ...step, media: [{ mime_type: 'image/jpeg', data: other.jpeg }] }) + '\n')
+      assert.equal(await check([compact]), undefined)
+    }
+    writeFileSync(log, JSON.stringify(full) + '\n')
+    assert.deepEqual(await check([compact]), [])
+    for (const s of [compact, full]) {
+      assert.equal(q.clientMsgId(SESSION, 11, s.content, 1, s.created_at, undefined, s), 'relay')
+    }
+  }
+})
+
+test('a shifted dispatch still reconciles on a live history read without marking the queued tail', async t => {
+  const { fx, history, call, queue, journal } = await heldQueue(t, { exportPollMs: 60_000 })
+  await queue('First', 'first')
+  await queue('Later', 'later')
+  await call('session.queue.send_now')
+  await until('only the unsent tail is visible', () => history.prompts().length === 2 && fx.row()?.queued?.length === 1, SLOW)
+  assert.deepEqual(fx.row().queued, ['Later'])
+  assert.equal(fx.row().queued_unconfirmed, undefined)
+  const snapshot = () => JSON.parse(readFileSync(journal(), 'utf8'))
+  assert.ok(snapshot().inputs[0].dispatch)
+  await call('session.queue.edit', { keep: [0], expected_queue: ['Later'], expected_unconfirmed: [] })
+  await call('session.items')
+  history.input('First')
+  await call('session.items')
+  assert.deepEqual(snapshot().inputs.map(i => i.clientMsgId), ['later'])
+  assert.deepEqual(snapshot().receipts.map(r => r.clientMsgId), ['first'])
+  assert.deepEqual(history.prompts(), ['Opening turn', 'First'])
+})
 
 test('queue diagnostics redact payloads and log once per dispatch and reason', async t => {
   const { events, brain, q, input, step, check } = nativeQueue(t, 'Private prompt', [photo])
