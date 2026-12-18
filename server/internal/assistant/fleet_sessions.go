@@ -114,7 +114,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		case wasWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle):
 			// After its finished push is decided against the mark; held while its background work runs.
 			defer s.justMeEnded(machine, sess.SessionID, backgroundRunning(sess))
-			s.deliveryFollowupTurnEnded(sess.SessionID)
+			s.clearDeliveryFollowupTurn(sess.SessionID)
 			s.turnEndSeen(machine, sess, now)
 			s.noteAgentSendReplyObserved(machine, sess, now)
 		case (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) &&
@@ -150,7 +150,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 				s.endSupervisionTurn(context.Background(), sess.SessionID, now, false)
 			}
 			// Stopped with no end seen (a restart, an interrupt, a card): a meeting turn there is over (meeting_turns.go).
-			s.deliveryFollowupTurnEnded(sess.SessionID)
+			s.clearDeliveryFollowupTurn(sess.SessionID)
 			s.meetingTurnStopped(machine, sess.SessionID, sess, prev == "")
 			if sess.Status == proto.StatusInterrupted || sess.Status == proto.StatusOffline {
 				s.clearAutopullQuietTurn(machine, sess.SessionID)
