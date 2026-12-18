@@ -75,6 +75,12 @@ func ListKeyWithCompleteness(list []proto.Session, size int, incomplete bool) st
 			w.b.WriteString("lineage:")
 			w.quote(h.AskingParentSessionID, '/')
 			w.int(unixOf(&h.StartedAt), '/')
+			if h.RuntimeFollowup {
+				w.b.WriteString("followup|")
+			}
+			if h.ScheduledRun {
+				w.b.WriteString("scheduled|")
+			}
 			w.str(strconv.FormatBool(h.AgentIntroduced), '\n')
 		}
 		if a := s.Aliases(); len(a) > 0 { // the ids its conversation went by, which the manager finds it by (agyaliases.go)

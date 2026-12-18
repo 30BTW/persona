@@ -18,6 +18,17 @@ describe("quiet agent-introduced Unread (#19545)", () => {
   let host: HTMLDivElement | null = null;
   afterEach(() => { host?.remove(); host = null; resetAgentsDisplay(); resetAgentIntroducedUnreadHintDismissed(); });
 
+  it("uses the selective projection for the hidden count without rewriting origin", () => {
+    const run = mk("r", "unread", { background_unread: true });
+    const handoff = mk("h", "unread", { agent_introduced: true, background_unread: false });
+    const rows = [run, handoff];
+    expect([isAgentIntroduced(run), isAgentIntroduced(handoff)]).toEqual([false, true]);
+    expect(filterCounts(rows, NO_MUTES, true)).toMatchObject({ unread: 1, agent_introduced_unread: 1 });
+    expect(applyFilter(rows, "unread", NO_MUTES, new Set(), true)).toEqual([handoff]);
+    expect(applyFilter(rows, "unread", NO_MUTES, new Set(), false)).toEqual(rows);
+    expect(applyFilter(rows, "all", NO_MUTES, new Set(), true)).toEqual(rows);
+  });
+
   it("filters, counts, and renders tip/toggle for agent-introduced Unread", () => {
     const u = mk("u1", "unread"), a = mk("a1", "unread", { agent_introduced: true }), n = mk("n1", "needs_you", { agent_introduced: true });
     expect([isAgentIntroduced(u), isAgentIntroduced(a), matchesFilter(a, "unread", NO_MUTES, false), matchesFilter(a, "unread", NO_MUTES, true), matchesFilter(n, "needs", NO_MUTES, true)]).toEqual([false, true, true, false, true]);

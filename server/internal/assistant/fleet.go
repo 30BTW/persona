@@ -423,6 +423,7 @@ func (s *Service) fleetStart(ctx context.Context) {
 	})
 	s.loadSeen(once)
 	s.loadEngagement(once)
+	s.agentPrefs().LoadBackgroundUnread(once)
 }
 
 // ---- the states (docs/protocol/agent-states.md) ----

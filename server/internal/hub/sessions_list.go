@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -87,6 +86,8 @@ const (
 	// featureSessionsAgentIntroduced: a paged GET /api/v1/sessions takes agent_introduced=0|1 and counts
 	// agent_introduced_unread (#19545). An older hub ignores the key.
 	featureSessionsAgentIntroduced = "sessions_agent_introduced"
+	// Independent list filter and count, without changing agent_introduced (#34961).
+	featureSessionsBackgroundUnread = "sessions_background_unread"
 )
 
 // sessionsManagerFeatures are the list features the managers make, each while every manager that carries Agents (the
@@ -389,6 +390,9 @@ func indexedRow(mid, id string, row *proto.Session, stamp bool, manager, root, r
 	text := [...]string{row.Title, row.Cwd, row.RepoRoot, row.Branch, row.SpaceName, row.SlotName, row.AgentName, row.LastText}
 	if was, ok := indexed.Full.(json.RawMessage); ok && sameIndexedFull(was, raw, pane) {
 		item.Summary, item.Full = indexed.Summary, indexed.Full
+		if indexed.Fold != nil && indexed.Fold.UnreadDisplay != nil {
+			item.Fold = withUnreadDisplay(item, indexed.Fold.UnreadDisplay, indexed.Fold)
+		}
 		if item.SearchText = indexed.SearchText; !joinedBy(item.SearchText, text[:], '\n') {
 			item.SearchText = strings.Join(text[:], "\n")
 		}
@@ -401,11 +405,41 @@ func indexedRow(mid, id string, row *proto.Session, stamp bool, manager, root, r
 	summary, _ := json.Marshal(cut)
 	item.Summary = json.RawMessage(summary)
 	// Reuse the exact legacy encoding, including compatibility keys.
-	item.Full = runtimeListFields(raw, struct {
+	extra := struct {
 		PaneSource string `json:"pane_source"`
-	}{pane})
+	}{pane}
+	item.Full = runtimeListFields(raw, extra)
+	// Only the list display copy gets the legacy group bit. A child's native
+	// is_subagent is part of its hierarchy and must never be repurposed.
+	if row.State == proto.StateUnread && !row.Assistant && !row.IsSubagent && row.Hierarchy != nil &&
+		row.Hierarchy.BackgroundUnread != proto.BoolUnset && row.BackgroundUnread() != item.AgentIntroduced {
+		cp := *row
+		cp.Manager = cut.Manager
+		cp.SetAgentIntroduced(row.BackgroundUnread())
+		cut.Session.SetAgentIntroduced(row.BackgroundUnread())
+		full, err := json.Marshal(cp)
+		summary, summaryErr := json.Marshal(cut)
+		if err == nil && summaryErr == nil {
+			item.Fold = withUnreadDisplay(item, sessionlist.NewUnreadDisplay(runtimeListFields(full, extra), summary), nil)
+		}
+	}
 	item.SearchText = strings.Join(text[:], "\n")
 	return item
+}
+
+// A change of fold need not re-encode an unchanged display row. Never
+// overwrite the previous fold, which a cursor can still be reading.
+func withUnreadDisplay(item sessionlist.Item, display *sessionlist.UnreadDisplay, was *sessionlist.Fold) *sessionlist.Fold {
+	fold := sessionlist.Fold{State: item.State, BackgroundWaiting: item.BackgroundWaiting}
+	if item.Fold != nil {
+		fold = *item.Fold
+	}
+	fold.UnreadDisplay = display
+	if was != nil && fold == *was {
+		return was
+	}
+	kept := fold
+	return &kept
 }
 
 // indexedFold is machine mid's row's optional sessionlist.Fold: its fold under (rootMachine, root) and open to-do, nil
@@ -429,7 +463,7 @@ func indexedFold(mid string, row *proto.Session, root, rootMachine, todo string,
 		rootMachine = ""
 	}
 	kids := row.Children()
-	fold := sessionlist.Fold{Root: root, RootMachine: rootMachine, State: row.FoldedState(), Todo: todo, BackgroundWaiting: row.BackgroundWaiting && kids.Working == 0 && kids.NeedsYou == 0}
+	fold := sessionlist.Fold{Root: root, RootMachine: rootMachine, State: row.FoldedState(), Todo: todo, BackgroundUnread: row.BackgroundUnread(), BackgroundWaiting: row.BackgroundWaiting && kids.Working == 0 && kids.NeedsYou == 0}
 	if kids.Total > 0 && localKids.Total < kids.Total {
 		// Parent rolls up at least one cross-machine child. Legacy roots=1 clients (without
 		// cross_machine_hierarchy=1) keep cross-machine children listed separately, so compute
@@ -518,132 +552,10 @@ func runtimeListID(mid, sid string) string {
 	return string(b)
 }
 
-// startErrorRow is how much of s's start_error a row keeps: a coded refusal's whole sentence (the manager's, in the user's
-// language, its remedy last: #1642), else a summary's.
-func startErrorRow(s proto.Session) int {
-	if s.StartErrorCode != "" {
-		return proto.CodedStartErrorMax
-	}
-	return 180
-}
-
-func rowText(s string, max int) string {
-	// A whole-list answer cuts every long row (http.go writeSessionLists): a rune copy of each whole text was most of
-	// what that answer allocated, so cut without one whenever the bytes cannot hold more than max runes.
-	if len(s) <= max || utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	count := 0
-	for i := range s {
-		if count == max {
-			return s[:i]
-		}
-		count++
-	}
-	return s
-}
-
-func planNeedsListCut(p *proto.PlanInfo) bool {
-	if p == nil {
-		return false
-	}
-	if len(p.Current) > 180 && utf8.RuneCountInString(p.Current) > 180 {
-		return true
-	}
-	if len(p.Items) > proto.PlanItemsMax {
-		return true
-	}
-	for _, it := range p.Items {
-		if !it.Status.Valid() {
-			return true
-		}
-		t := it.Text
-		if t == "" || strings.ContainsAny(t, "\r\n") || t != strings.TrimSpace(t) ||
-			(len(t) > proto.PlanCurrentMaxRunes && utf8.RuneCountInString(t) > proto.PlanCurrentMaxRunes) {
-			return true
-		}
-	}
-	return false
-}
-
-// legacyListCut bounds a whole-list answer's row in place (http.go writeSessionLists): the legacy keys only, none of
-// the summary's additions (pane_source, the counts scalars), but bounded like one — the long texts cut and the task
-// arrays (subagents, background, workflows, queued, ports) left out, what the chat routes serve. Pointed-to structs
-// stay untouched: pointer fields are shallow-copied on write before mutating, and writeSessionLists encodes through a
-// scratch copy.
-func legacyListCut(s *proto.Session) {
-	s.Title = rowText(s.Title, proto.TitleMax)
-	s.LastText = rowText(s.LastText, 180)
-	s.Activity = rowText(s.Activity, 120)
-	s.StartError = rowText(s.StartError, startErrorRow(*s))
-	s.ReadOnlyReason = rowText(s.ReadOnlyReason, 180)
-	s.TurnError = rowText(s.TurnError, 180)
-	s.Suggestion = rowText(s.Suggestion, 180)
-	if s.Work != nil {
-		line := rowText(s.Work.Line, 180)
-		wait := rowText(s.Work.Wait, 180)
-		then := rowText(s.Work.Then, 180)
-		var closeout *proto.Closeout
-		if c := s.Work.Closeout; c != nil {
-			waiting := rowText(c.Waiting, 180)
-			missing := rowText(c.Missing, 180)
-			if waiting != c.Waiting || missing != c.Missing {
-				cc := *c
-				cc.Waiting = waiting
-				cc.Missing = missing
-				closeout = &cc
-			}
-		}
-		if line != s.Work.Line || wait != s.Work.Wait || then != s.Work.Then || closeout != nil {
-			cp := *s.Work
-			cp.Line = line
-			cp.Wait = wait
-			cp.Then = then
-			if closeout != nil {
-				cp.Closeout = closeout
-			}
-			s.Work = &cp
-		}
-	}
-	if s.Todo != nil {
-		if title := rowText(s.Todo.Title, 256); title != s.Todo.Title {
-			cp := *s.Todo
-			cp.Title = title
-			s.Todo = &cp
-		}
-	}
-	if planNeedsListCut(s.Plan) {
-		cp := *s.Plan
-		cp.Current = rowText(cp.Current, 180)
-		cp.Items = proto.SanitizePlanSteps(s.Plan.Items)
-		s.Plan = &cp
-	}
-	if s.Goal != nil {
-		obj := rowText(s.Goal.Objective, 180)
-		reason := rowText(s.Goal.Reason, 180)
-		if obj != s.Goal.Objective || reason != s.Goal.Reason {
-			cp := *s.Goal
-			cp.Objective = obj
-			cp.Reason = reason
-			s.Goal = &cp
-		}
-	}
-	if s.Loop != nil {
-		reason := rowText(s.Loop.Reason, 120)
-		if s.Loop.Prompt != "" || reason != s.Loop.Reason {
-			cp := *s.Loop
-			cp.Prompt = ""
-			cp.Reason = reason
-			s.Loop = &cp
-		}
-	}
-	s.Queued = nil
-	s.Background = nil
-	s.SetBackgroundEnded(nil)
-	s.Subagents = nil
-	s.Workflows = nil
-	s.Ports = nil
-}
+// Keep the existing transport helpers at the call sites. The bounded wire
+// representation and its copy-on-write rules live with Session.
+func rowText(s string, max int) string { return proto.BoundedListText(s, max) }
+func legacyListCut(s *proto.Session)   { s.CutLegacyList() }
 
 // runtimeSummary deliberately excludes transcript/task arrays and chat-only
 // configuration. The normal info/items routes remain the source for chat detail.
@@ -713,7 +625,7 @@ func runtimeSummary(s proto.Session) runtimeRowSummary {
 		ParentSpaceID: s.ParentSpaceID, SlotID: s.SlotID, SlotName: s.SlotName, SlotIndex: s.SlotIndex, PaneIndex: s.PaneIndex,
 		WorkspaceID: s.WorkspaceID, TabID: s.TabID, PaneID: s.PaneID,
 		Assistant: s.Assistant, Archived: s.Archived, ArchiveChangedAt: s.ArchiveChangedAt, Space: s.Space, ModelPick: s.ModelPick,
-		Starting: s.Starting, StartError: rowText(s.StartError, startErrorRow(s)), StartedByPersona: s.StartedByPersona,
+		Starting: s.Starting, StartError: rowText(s.StartError, proto.ListStartErrorLimit(s)), StartedByPersona: s.StartedByPersona,
 		StartErrorCode: s.StartErrorCode, StartErrorArgs: s.StartErrorArgs,
 		ReadOnlyReason: rowText(s.ReadOnlyReason, 180), Origin: s.Origin, OriginRef: s.OriginRef, OpenedBy: s.OpenedBy,
 		TurnError: rowText(s.TurnError, 180), TurnErrorKind: s.TurnErrorKind, TurnErrorCode: s.TurnErrorCode,
@@ -854,6 +766,12 @@ func (h *Hub) pagedSessions(w http.ResponseWriter, r *http.Request, manager stri
 		sessionListErr(w, err)
 		return
 	}
+	// Paged Agents clients use agents_only, a folded summary, or a complete
+	// list with space order. Keep ordinary inventory and explicit background
+	// queries canonical. Bind this choice to the cursor and the count cache.
+	opts.ProjectUnread = !restrictedAgentData(r) && opts.Search == "" && opts.Under == "" &&
+		opts.BackgroundUnread == "" && !r.URL.Query().Has("session_id") &&
+		(opts.AgentsOnly || opts.Roots && opts.Summary || withSpaceOrder)
 	opts.Manager = manager
 	opts.NoPrivate = h.spacesHidden(r) // external Agent clients cannot see a space's conversations, but the user's own extension (#13246)
 	if values, lookup := r.URL.Query()["session_id"]; lookup {
@@ -1128,6 +1046,7 @@ func ownCounts(index *sessionlist.Index, opts sessionlist.Options, own []string)
 			return sessionlist.Counts{}, err
 		}
 		out.Total += c.Total
+		out.BackgroundUnread += c.BackgroundUnread
 		out.Revision = c.Revision
 		for dst, src := range map[*map[string]int]map[string]int{&out.Machine: c.Machine, &out.ActiveAgentsByMachine: c.ActiveAgentsByMachine, &out.Project: c.Project, &out.Group: c.Group, &out.State: c.State} {
 			for k, n := range src {

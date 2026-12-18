@@ -99,6 +99,8 @@ test("agy built-in subagents in assistant dir emit is_subagent+parent_session_id
   writeTranscript(codingParentId, [
     { step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", content: "Fix bug", created_at: iso },
     { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Fixed.", created_at: iso },
+    { step_index: 2, type: "USER_INPUT", source: "USER_EXPLICIT", content: "I'll take over.", created_at: iso },
+    { step_index: 3, type: "PLANNER_RESPONSE", status: "DONE", content: "OK.", created_at: iso },
   ]);
   writeTranscript(codingSubId, [
     { step_index: 0, source: "SYSTEM", type: "SYSTEM_MESSAGE", content: `[Message] sender=${codingParentId} research`, created_at: iso },
@@ -120,6 +122,11 @@ test("agy built-in subagents in assistant dir emit is_subagent+parent_session_id
   ins.run(legacyAsstId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "Legacy chat", asstUri, oldIso, "", 0, "");
   ins.run(codingParentId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "Fix bug", repoUri, iso, "", 0, "");
   ins.run(codingSubId, "CASCADE_RUN_STATUS_IDLE", 0, 0, 2, "", repoUri, iso, codingParentId, 1, "research");
+  db.exec("ALTER TABLE conversation_summaries ADD COLUMN preview TEXT");
+  db.exec("ALTER TABLE conversation_summaries ADD COLUMN last_user_input_step_index INTEGER DEFAULT -1");
+  db.prepare("UPDATE conversation_summaries SET last_user_input_step_index = 4 WHERE conversation_id = ?").run(codingSubId);
+  db.prepare("UPDATE conversation_summaries SET preview = ? WHERE conversation_id IN (?, ?)")
+    .run("[CRON_JOB] id=example-42 phase=scan round=2", parentId, codingParentId);
   db.close();
 
   const node = await startFakeNode(t);
@@ -147,6 +154,11 @@ test("agy built-in subagents in assistant dir emit is_subagent+parent_session_id
   // 2. Legitimate assistant conversations remain pinned, non-subagent, and non-agent-introduced.
   const parentRow = liveById["agy2-" + parentId];
   assert.equal(parentRow.started_by_persona, true);
+  assert.equal(parentRow.scheduled_run, true);
+  assert.equal(liveById["agy2-" + codingSubId].runtime_followup, true);
+  assert.equal(liveById["agy2-" + codingParentId].runtime_followup, true, "later input overrides a stale native index");
+  assert.equal(liveById["agy2-" + codingParentId].scheduled_run, undefined, "external text is not provenance");
+  assert.ok(!JSON.stringify(liveById).includes("example-42"));
   assert.equal(parentRow.is_subagent, undefined);
   assert.equal(parentRow.agent_introduced, undefined);
 

@@ -140,6 +140,17 @@ features:
     stored: {field: timeline_highlights}
     beta_since: 2026-12-17
     refs: [18813, 18858]
+  - id: hide_background_unread
+    summary: Fold finished background runs in Agents Unread while keeping handoffs visible.
+    stage: dev
+    audience: agents
+    scope: manager
+    clients: [server, web]
+    kind: replaces
+    cost: none
+    data_when_off: no_data
+    stored: {field: hide_background_unread}
+    refs: [34961]
   - id: agents_highlights
     summary: A Highlights tab in the Agents list ranked by what needs you.
     stage: beta

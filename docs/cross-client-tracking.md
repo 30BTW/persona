@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [selective-background-unread](#selective-background-unread) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [extension-page-uploads](#extension-page-uploads) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [extension-side-panel](#extension-side-panel) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [scheduled-run-outcomes](#scheduled-run-outcomes) | `P1` | `sync-fix` | `experiment` | `experiment` | `experiment` | `experiment` | `experiment` |
@@ -85,6 +86,26 @@
 | [live-swarm-board](#live-swarm-board) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 
 ## Item profiles
+
+### selective-background-unread
+
+**Title:** Selective background results in Agents Unread · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Use the manager's Unread group and count, with a per-visit reveal.
+   - Keep actual session origin for handoffs and ownership.
+2. **Impact**: People can inspect background results without losing human work in the same list.
+3. **Rollout**: Off by default. The previous filter and all read marks survive opting out.
+4. **Client status**:
+   - **Server** (`experiment`): Local projection, bounded lists, counts and legacy display copies.
+   - **Web** (`experiment`): Shared preference under Agents display settings and the existing reveal control.
+   - **iOS** (`gap`): Existing quiet mode can consume the projected display group. No separate native switch.
+   - **Android** (`gap`): The preference is set on Web. Independent native selection remains open.
+   - **Harmony** (`gap`): The preference is set on Web. Independent native selection remains open.
+5. **Exit bar**: Confirm opt-in use, owner takeovers and rollback on each client before wider rollout.
+6. **Evidence**:
+   - Issues: [#34961](https://github.com/nwverse/persona/issues/34961)
+   - Paths: `server/internal/assistant/fleetinventory/background_unread.go`, `server/internal/hub/assistant_subagent_test.go`, `web/src/views/settings/AgentsDisplayRow.tsx`
 
 ### extension-page-uploads
 

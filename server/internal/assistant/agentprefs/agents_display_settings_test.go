@@ -61,16 +61,21 @@ type fakeHost struct {
 	fleet bool
 	owner *fakeOwner
 
-	mu    sync.Mutex
-	lives int
+	mu        sync.Mutex
+	lives     int
+	refreshes int
 }
 
 func (h *fakeHost) FleetOn() bool      { return h.fleet }
 func (h *fakeHost) BotmuxOwner() Owner { return h.owner }
-func (h *fakeHost) LiveChanged() {
+func (h *fakeHost) UnreadChanged(list bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.lives++
+	if list {
+		h.refreshes++
+	} else {
+		h.lives++
+	}
 }
 
 func (h *fakeHost) livesTold() int {
@@ -176,7 +181,7 @@ func TestAgentsDisplayRouteContract(t *testing.T) {
 	}
 	want := map[string]any{"show_botmux": true, "configured": false, "use_herdr_tab_name": false,
 		"sort_by_activity": false, "show_filter": false, "keep_seen_unread": false, "botmux_owner_union_id": "",
-		"grouping": "", "sort": "", "row_style": "", "hide_agent_introduced_unread": false}
+		"grouping": "", "sort": "", "row_style": "", "hide_agent_introduced_unread": false, "hide_background_unread": false}
 	if !reflect.DeepEqual(out, want) {
 		t.Fatalf("unset = %v, want %v", out, want)
 	}
@@ -206,7 +211,7 @@ func TestDisplaySettingsRefusals(t *testing.T) {
 		}
 	}
 	const one = "send one of show_botmux, use_herdr_tab_name, sort_by_activity, show_filter, keep_seen_unread, " +
-		"hide_agent_introduced_unread, botmux_owner_union_id, grouping, sort or row_style, with only_if_unset allowed " +
+		"hide_agent_introduced_unread, hide_background_unread, botmux_owner_union_id, grouping, sort or row_style, with only_if_unset allowed " +
 		"for show_botmux"
 	for _, body := range []string{`{}`, `{"show_botmux":null}`, `{"show_botmux":true,"show_filter":true}`,
 		`{"grouping":"repo","sort":"updated"}`, `{"keep_seen_unread":true,"only_if_unset":true}`,
@@ -524,5 +529,52 @@ func TestUseHerdrTabName(t *testing.T) {
 	}
 	if want := []bool{true, true, true, true}; !reflect.DeepEqual(deadlines, want) {
 		t.Fatalf("each call within 2 s: %v", deadlines)
+	}
+}
+
+func TestSelectiveUnreadDoesNotWriteBroadPreference(t *testing.T) {
+	st := &platformtest.MemStore{}
+	c, h := newPrefs(t, st)
+	for _, bad := range []string{`{"hide_background_unread":null}`, `{"hide_background_unread":"true"}`,
+		`{"hide_background_unread":true,"hide_agent_introduced_unread":true}`} {
+		if code, _, _ := call(t, h, "PUT", bad, "full"); code != 400 {
+			t.Fatalf("invalid write %s: %d", bad, code)
+		}
+	}
+	if code, _, _ := call(t, h, "PUT", `{"hide_background_unread":true}`, "answer"); code != 403 {
+		t.Fatal(code)
+	}
+	for _, broad := range []string{"", "false", "true"} {
+		if broad != "" {
+			st.SetRaw(agentsHideAgentIntroducedUnreadKey, []byte(broad))
+		}
+		for _, value := range []string{"true", "false"} {
+			if code, _, _ := call(t, h, "PUT", `{"hide_background_unread":`+value+`}`, "full"); code != 200 {
+				t.Fatal(code)
+			}
+			code, got, _ := call(t, h, "GET", "", "full")
+			if code != 200 || got.HideBackgroundUnread != (value == "true") || c.HideBackgroundUnread() != got.HideBackgroundUnread || got.HideAgentIntroducedUnread != (broad == "true") ||
+				raw(st, agentsHideAgentIntroducedUnreadKey) != broad || h.livesTold() != 0 {
+				t.Fatalf("broad=%q value=%s: %+v", broad, value, got)
+			}
+		}
+	}
+}
+
+func TestBackgroundUnreadStartupAndRefresh(t *testing.T) {
+	st := &platformtest.MemStore{}
+	st.SetRaw(agentsHideBackgroundUnreadKey, []byte("true"))
+	c, h := newPrefs(t, st)
+	c.LoadBackgroundUnread(context.Background())
+	if !c.HideBackgroundUnread() {
+		t.Fatal("saved preference missing on startup")
+	}
+	for _, value := range []string{"true", "false", "false"} {
+		if code, _, _ := call(t, h, "PUT", `{"hide_background_unread":`+value+`}`, "full"); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	if h.refreshes != 1 || c.HideBackgroundUnread() {
+		t.Fatalf("republished %d times", h.refreshes)
 	}
 }
