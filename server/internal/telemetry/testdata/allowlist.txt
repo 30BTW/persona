@@ -1,0 +1,13 @@
+# Every name Persona's telemetry may send (server/internal/telemetry/allowlist.go). Anything else is
+# dropped before it leaves. Regenerate: go test ./internal/telemetry -run TestAllowlistFile -update
+
+[resource]
+service.name enum persona-hub|persona-manager|persona-node
+service.version token
+deployment.environment.name token
+service.instance.id id
+
+[attributes]
+
+[spans]
+<METHOD> <route>
