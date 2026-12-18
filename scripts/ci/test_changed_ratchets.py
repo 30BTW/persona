@@ -2613,5 +2613,99 @@ class MainTests(CommandCase):
         self.assertIn("not valid JSON", err)
 
 
+class OwnershipClassificationTests(unittest.TestCase):
+    """Ownership must ignore unrelated Go classification drift but stay fail-closed on client lines (#34903)."""
+
+    FIXTURE = """
+module voice
+go server/internal/assistant/swarmboard core
+go server/internal/voice/... voice
+go server/internal/modules/*/... *
+apple apple/Persona/Views/Voice voice
+web web/src/views/chat core
+web web/src/views/voice voice
+gradle :app core
+gradle :module:voice voice
+harmony harmony/entry/src/main/ets/platform core
+"""
+
+    def test_duplicate_go_lines_are_ignored_while_client_paths_still_classify(self):
+        text = self.FIXTURE + "go server/internal/assistant/swarmboard core\n"
+        owners = discovery.Ownership(text)  # a duplicate Go line must not raise
+        self.assertTrue(owners.internal("web/src/views/voice/Chat.tsx"))
+        self.assertFalse(owners.internal("web/src/views/chat/Chat.tsx"))
+        self.assertTrue(owners.internal("apple/Persona/Views/Voice/VoiceView.swift"))
+        self.assertTrue(owners.internal("android/module/voice/src/main/kotlin/Voice.kt"))
+        self.assertFalse(owners.internal("harmony/entry/src/main/ets/platform/Index.ets"))
+
+    def test_duplicate_client_lines_still_fail_closed(self):
+        for line in ("web web/src/views/chat core", "gradle :app core",
+                     "apple apple/Persona/Views/Voice voice",
+                     "harmony harmony/entry/src/main/ets/platform core"):
+            with self.subTest(line=line):
+                with self.assertRaises(ValueError):
+                    discovery.Ownership(self.FIXTURE + line + "\n")
+
+    def test_malformed_client_line_still_fails_closed(self):
+        with self.assertRaises(ValueError):
+            discovery.Ownership(self.FIXTURE + "web web/src/views/broken\n")
+
+    def test_client_error_line_numbers_keep_pointing_at_the_original_file(self):
+        text = "module voice\n" + "go server/internal/ignored core\n" * 3 + "web web/src/views/x\n"
+        with self.assertRaisesRegex(ValueError, r"line 5"):
+            discovery.Ownership(text)
+
+
+class CatFileChunkTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = changed_ratchets.Repository(tempfile.mkdtemp(prefix="cat-chunk-"))
+        self.addCleanup(shutil.rmtree, self.repo.root, ignore_errors=True)
+
+    def _batch_response(self, batch):
+        out = bytearray()
+        for oid in batch:
+            payload = b"blob-" + oid.encode("ascii")
+            out += f"{oid} blob {len(payload)}\n".encode("ascii") + payload + b"\n"
+        return bytes(out)
+
+    def test_more_than_one_chunk_is_read_in_batches_and_aggregated(self):
+        count = changed_ratchets.CAT_FILE_CHUNK + 3
+        oids = ["{:040x}".format(i + 1) for i in range(count)]
+        batches = []
+
+        def fake_run(args, data=None):
+            self.assertEqual(["cat-file", "--batch"], args)
+            batch = data.decode("ascii").split()
+            batches.append(batch)
+            return self._batch_response(batch)
+
+        with mock.patch.object(self.repo, "run", side_effect=fake_run):
+            contents = self.repo._cat(oids)
+
+        self.assertEqual([changed_ratchets.CAT_FILE_CHUNK, 3], [len(batch) for batch in batches])
+        self.assertEqual(count, len(contents))
+        for oid in oids:
+            self.assertEqual(b"blob-" + oid.encode("ascii"), contents[oid])
+
+    def test_empty_oids_makes_no_git_call(self):
+        with mock.patch.object(self.repo, "run") as run:
+            self.assertEqual({}, self.repo._cat([]))
+        run.assert_not_called()
+
+    def test_duplicate_oids_are_read_once(self):
+        oid = "{:040x}".format(1)
+        with mock.patch.object(self.repo, "run", return_value=self._batch_response([oid])) as run:
+            contents = self.repo._cat([oid, oid])
+        self.assertEqual({oid: b"blob-" + oid.encode("ascii")}, contents)
+        self.assertEqual(1, run.call_count)
+
+    def test_a_missing_blob_keeps_the_check_error(self):
+        oid = "{:040x}".format(2)
+        with mock.patch.object(self.repo, "run", return_value=f"{oid} missing\n".encode("ascii")):
+            with self.assertRaises(changed_ratchets.CheckError) as caught:
+                self.repo._cat([oid])
+        self.assertIn("git cat-file could not read blob " + oid, str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
