@@ -31,7 +31,7 @@ func TestProjectCaptureUpsertMergesAndPreservesLiveFields(t *testing.T) {
 	})
 	clock.Advance(time.Minute)
 	s.ProjectCaptureLive("rec-1", 12)
-	s.ProjectCaptureSnapshot("rec-1", 3, 4, 5, false)
+	s.ProjectCaptureSnapshot("rec-1", 3, 4, []int{1, 2, 3, 4, 5}, false)
 
 	// A later partial Put carries identity and attendance but no counts; the live counters must survive.
 	clock.Advance(time.Minute)
@@ -95,21 +95,29 @@ func TestProjectCaptureCommands(t *testing.T) {
 		t.Fatalf("live count = %d, want 9", got.LiveLineCount)
 	}
 
-	// Artifact increment.
-	s.ProjectCaptureArtifactAdded("rec-a")
-	s.ProjectCaptureArtifactAdded("rec-a")
+	// Artifact identity dedup: the same stable number counts once even on a repeated material update; a new number
+	// counts again.
+	s.ProjectCaptureArtifact("rec-a", 7)
+	s.ProjectCaptureArtifact("rec-a", 7)
+	s.ProjectCaptureArtifact("rec-a", 8)
 	got, _ = s.CaptureOf("rec-a")
 	if got.ArtifactCount != 2 {
 		t.Fatalf("artifact count = %d, want 2", got.ArtifactCount)
 	}
 
-	// Snapshot refresh sets absolute counts; ended removes the projection.
-	s.ProjectCaptureSnapshot("rec-a", 1, 2, 3, false)
+	// A later snapshot realigns the seen set to its authoritative numbers and sets the absolute count.
+	s.ProjectCaptureSnapshot("rec-a", 1, 2, []int{10, 11, 12}, false)
 	got, _ = s.CaptureOf("rec-a")
 	if got.TopicCount != 1 || got.HighlightCount != 2 || got.ArtifactCount != 3 {
 		t.Fatalf("snapshot counts = %+v", got)
 	}
-	s.ProjectCaptureSnapshot("rec-a", 1, 2, 3, true)
+	// An upsert of an artifact already listed by the snapshot is a material update, not a new one.
+	s.ProjectCaptureArtifact("rec-a", 11)
+	got, _ = s.CaptureOf("rec-a")
+	if got.ArtifactCount != 3 {
+		t.Fatalf("material update after snapshot must not grow count, got %d", got.ArtifactCount)
+	}
+	s.ProjectCaptureSnapshot("rec-a", 1, 2, nil, true)
 	if _, ok := s.CaptureOf("rec-a"); ok {
 		t.Fatal("ended snapshot must remove the projection")
 	}
@@ -122,7 +130,7 @@ func TestProjectCaptureCommands(t *testing.T) {
 	}
 
 	// Snapshot on a fresh domain inserts then ended removes without error.
-	s.ProjectCaptureSnapshot("rec-b", 0, 0, 0, true)
+	s.ProjectCaptureSnapshot("rec-b", 0, 0, nil, true)
 	if _, ok := s.CaptureOf("rec-b"); ok {
 		t.Fatal("ended unknown snapshot must not leave a projection")
 	}
@@ -177,7 +185,7 @@ func TestSyncActiveCapturesAlignsAndPreservesCounts(t *testing.T) {
 	// Existing live projections, including counts the authoritative list does not carry.
 	s.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{DomainID: "a", Source: "lark", Title: "Old A"})
 	s.ProjectCaptureLive("a", 20)
-	s.ProjectCaptureSnapshot("a", 2, 3, 4, false)
+	s.ProjectCaptureSnapshot("a", 2, 3, []int{1, 2, 3, 4}, false)
 	s.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{DomainID: "b", Source: "lark"})
 	s.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{DomainID: "other", Source: "web"})
 
@@ -355,8 +363,8 @@ func TestCaptureProjectionConcurrent(t *testing.T) {
 			s.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{DomainID: id, Source: "src", Title: "t"})
 			s.ProjectCaptureAttendance(id, meetingsessionwire.AttendanceParticipant)
 			s.ProjectCaptureLive(id, i)
-			s.ProjectCaptureSnapshot(id, i, i, i, false)
-			s.ProjectCaptureArtifactAdded(id)
+			s.ProjectCaptureSnapshot(id, i, i, nil, false)
+			s.ProjectCaptureArtifact(id, i)
 			_, _ = s.CaptureOf(id)
 			_ = s.ActiveCaptures("")
 			_ = s.ActiveCaptures("src")

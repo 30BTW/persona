@@ -78,10 +78,12 @@ func (s *Service) ProjectCaptureLive(domainID meetingsessionwire.DomainID, liveL
 	s.bumpCaptureRevisionLocked(p)
 }
 
-// ProjectCaptureSnapshot refreshes the three counted collections from an authoritative LiveSnapshot. When ended is
-// true the capture has finished and leaves the active set; otherwise the counts are set to the snapshot's real values.
+// ProjectCaptureSnapshot refreshes the counted collections from an authoritative LiveSnapshot. artifactNs are the
+// stable numbers of the snapshot's artifacts; they both set the artifact count and realign the seen set so a later
+// material update of an already-listed artifact is not counted again (including after a restart). When ended is true
+// the capture has finished and leaves the active set; otherwise the counts are set to the snapshot's real values.
 // LiveLineCount is owned by the AppendLive path and is not part of this command.
-func (s *Service) ProjectCaptureSnapshot(domainID meetingsessionwire.DomainID, topics, highlights, artifacts int, ended bool) {
+func (s *Service) ProjectCaptureSnapshot(domainID meetingsessionwire.DomainID, topics, highlights int, artifactNs []int, ended bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ended {
@@ -89,6 +91,7 @@ func (s *Service) ProjectCaptureSnapshot(domainID meetingsessionwire.DomainID, t
 			delete(s.captures, domainID)
 			s.captureRev++
 		}
+		delete(s.captureArtifacts, domainID)
 		return
 	}
 	p := s.captures[domainID]
@@ -98,16 +101,32 @@ func (s *Service) ProjectCaptureSnapshot(domainID meetingsessionwire.DomainID, t
 	}
 	p.TopicCount = topics
 	p.HighlightCount = highlights
-	p.ArtifactCount = artifacts
+	p.ArtifactCount = len(artifactNs)
+	seen := make(map[int]struct{}, len(artifactNs))
+	for _, n := range artifactNs {
+		seen[n] = struct{}{}
+	}
+	s.captureArtifacts[domainID] = seen
 	p.State = meetingsessionwire.CaptureStateActive
 	s.bumpCaptureRevisionLocked(p)
 }
 
-// ProjectCaptureArtifactAdded increments the projected artifact count by one. The next LiveSnapshot reconciles the
-// count to the authoritative artifact list.
-func (s *Service) ProjectCaptureArtifactAdded(domainID meetingsessionwire.DomainID) {
+// ProjectCaptureArtifact records one UpsertArtifact outcome by the artifact's stable number n (Artifact.N, never
+// reused within a recording). The count advances only the first time n is seen for the domain: UpsertArtifact's bool
+// is a material-change flag that is also true for an edit of an existing artifact's title, URL or content, so a
+// repeated material update must not inflate ArtifactCount.
+func (s *Service) ProjectCaptureArtifact(domainID meetingsessionwire.DomainID, n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	seen := s.captureArtifacts[domainID]
+	if seen == nil {
+		seen = make(map[int]struct{})
+		s.captureArtifacts[domainID] = seen
+	}
+	if _, ok := seen[n]; ok {
+		return
+	}
+	seen[n] = struct{}{}
 	p := s.captures[domainID]
 	if p == nil {
 		p = &meetingsessionwire.CaptureProjection{DomainID: domainID, State: meetingsessionwire.CaptureStateActive}
@@ -117,14 +136,33 @@ func (s *Service) ProjectCaptureArtifactAdded(domainID meetingsessionwire.Domain
 	s.bumpCaptureRevisionLocked(p)
 }
 
-// ProjectCaptureEnd removes domainID from the active projection set. It is idempotent: an unknown domain is a no-op.
+// ProjectCaptureAttendanceAuthority sets the projected role from the store's authoritative post-Put attendance.
+// Unlike ProjectCaptureAttendance, an empty or non-neutral value ("", "off", "notes") clears a previously projected
+// participant/listener: a later room upload that omits Room turns the room role off. It does not create a projection,
+// so a sparse capture-less upload for an unknown domain never materializes one.
+func (s *Service) ProjectCaptureAttendanceAuthority(domainID meetingsessionwire.DomainID, raw string) {
+	role, _ := meetingsessionwire.ParseAttendanceRole(raw) // zero value for off/notes/empty
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.captures[domainID]
+	if p == nil || p.Attendance == role {
+		return
+	}
+	p.Attendance = role
+	s.bumpCaptureRevisionLocked(p)
+}
+
+// ProjectCaptureEnd removes domainID from the active projection set and drops its artifact dedup set. It is
+// idempotent: an unknown domain is a no-op.
 func (s *Service) ProjectCaptureEnd(domainID meetingsessionwire.DomainID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.captures[domainID]; !ok {
+		delete(s.captureArtifacts, domainID)
 		return
 	}
 	delete(s.captures, domainID)
+	delete(s.captureArtifacts, domainID)
 	s.captureRev++
 }
 
@@ -151,6 +189,7 @@ func (s *Service) SyncActiveCaptures(source meetingsessionwire.CaptureSource, ac
 		}
 		if _, ok := authoritative[id]; !ok {
 			delete(s.captures, id)
+			delete(s.captureArtifacts, id)
 			s.captureRev++
 		}
 	}

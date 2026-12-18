@@ -142,9 +142,14 @@ func TestProjectCapturePutProjectsIdentityAttendanceAndEnd(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	// Active capture-bearing upload with the role on the room upload (the in-process Lark path).
+	// Active capture-bearing upload with the role on the room upload (the in-process Lark path). The writer's
+	// authoritative Put result carries the post-write role; the decorator projects that, not the request.
 	fake := &fakeCapture{}
 	cap, svc := newProjectorPair(t, fake)
+	setStoredPut := func(attendance string) {
+		fake.putOut = recordingwire.RecordingPut{Status: recordingwire.RecordingStored, Attendance: attendance}
+	}
+	setStoredPut(recordingwire.AttendanceListener)
 	u := recordingwire.RecordingUpload{
 		Title: "Standup",
 		Room:  &recordingwire.RoomUpload{Attendance: recordingwire.AttendanceListener},
@@ -167,7 +172,8 @@ func TestProjectCapturePutProjectsIdentityAttendanceAndEnd(t *testing.T) {
 		t.Fatalf("title/attendance = %q/%q", got.Title, got.Attendance)
 	}
 
-	// A top-level attendance role is read too.
+	// A top-level attendance role is read from the authoritative Put result too.
+	setStoredPut(recordingwire.AttendanceParticipant)
 	if _, err := cap.Put(ctx, "rec-2", recordingwire.RecordingUpload{
 		Attendance: recordingwire.AttendanceParticipant,
 		Capture:    &recordingwire.MeetingCapture{Kind: recordingwire.CaptureKindLark},
@@ -175,19 +181,26 @@ func TestProjectCapturePutProjectsIdentityAttendanceAndEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, ok := svc.CaptureOf("rec-2"); !ok || got.Attendance != meetingsessionwire.AttendanceParticipant {
-		t.Fatalf("top-level attendance not projected: %+v ok=%v", got, ok)
+		t.Fatalf("authoritative attendance not projected: %+v ok=%v", got, ok)
 	}
 
-	// A partial upload without Capture metadata still merges into an existing projection.
+	// A partial upload without Capture metadata still merges the title into an existing projection. For a room
+	// meeting an upload that omits Room makes the writer clear the role, so the authoritative result is "off" and
+	// the old listener must not linger (the clear is covered exhaustively below).
+	setStoredPut(recordingwire.AttendanceOff)
 	if _, err := cap.Put(ctx, "rec-1", recordingwire.RecordingUpload{Title: "Renamed"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = svc.CaptureOf("rec-1")
-	if got.Title != "Renamed" || got.Source != "lark" || got.Attendance != meetingsessionwire.AttendanceListener {
-		t.Fatalf("partial upload must preserve identity/role while refreshing title: %+v", got)
+	if got.Title != "Renamed" || got.Source != "lark" {
+		t.Fatalf("partial upload must refresh title while preserving identity: %+v", got)
+	}
+	if got.Attendance != "" {
+		t.Fatalf("authoritative off must clear the old role, got %q", got.Attendance)
 	}
 
 	// A partial upload for an unknown domain is ignored rather than creating a sparse projection.
+	setStoredPut(recordingwire.AttendanceOff)
 	if _, err := cap.Put(ctx, "rec-unknown", recordingwire.RecordingUpload{Title: "x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +208,8 @@ func TestProjectCapturePutProjectsIdentityAttendanceAndEnd(t *testing.T) {
 		t.Fatal("capture-less upload for an unknown domain must not create a projection")
 	}
 
-	// Terminal uploads end the projection.
+	// Terminal uploads end the projection regardless of the put's attendance.
+	setStoredPut(recordingwire.AttendanceParticipant)
 	end := time.Now()
 	if _, err := cap.Put(ctx, "rec-1", recordingwire.RecordingUpload{Complete: true}); err != nil {
 		t.Fatal(err)
@@ -445,7 +459,10 @@ func TestProjectCaptureSnapshotEndToEndWithRoom(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeCapture{appendNext: 2}
+	fake := &fakeCapture{
+		appendNext: 2,
+		putOut:     recordingwire.RecordingPut{Status: recordingwire.RecordingStored, Attendance: recordingwire.AttendanceParticipant},
+	}
 	cap := ProjectCapture(fake, func() *meetingsessionapp.Service { return svc })
 
 	u := recordingwire.RecordingUpload{
@@ -513,4 +530,296 @@ func TestProjectCaptureConcurrent(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+// fakeOptionalCapture embeds the base fake and adds the two optional production capabilities, recording the calls
+// so the decorator's forwarding can be asserted.
+type fakeOptionalCapture struct {
+	*fakeCapture
+	mu        sync.Mutex
+	askCalls  []fakeAskCall
+	markCalls []fakeMarkCall
+	askOut    recordingwire.LiveAsk
+	askErr    error
+	markErr   error
+}
+
+type fakeAskCall struct {
+	id    string
+	askID string
+	at    float64
+}
+type fakeMarkCall struct {
+	id string
+	at time.Time
+}
+
+func (f *fakeOptionalCapture) AskFromCaptions(_ context.Context, id, askID string, at float64) (recordingwire.LiveAsk, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.askCalls = append(f.askCalls, fakeAskCall{id: id, askID: askID, at: at})
+	return f.askOut, f.askErr
+}
+
+func (f *fakeOptionalCapture) MarkCaptureOwnerAsked(_ context.Context, id string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.markCalls = append(f.markCalls, fakeMarkCall{id: id, at: at})
+	return f.markErr
+}
+
+// fakeAskOnly implements only the caption-ask capability.
+type fakeAskOnly struct {
+	*fakeCapture
+}
+
+func (f *fakeAskOnly) AskFromCaptions(context.Context, string, string, float64) (recordingwire.LiveAsk, error) {
+	return recordingwire.LiveAsk{}, nil
+}
+
+// fakeMarkOnly implements only the owner-marker capability.
+type fakeMarkOnly struct {
+	*fakeCapture
+}
+
+func (f *fakeMarkOnly) MarkCaptureOwnerAsked(context.Context, string, time.Time) error { return nil }
+
+func TestProjectCapturePreservesOptionalCapabilities(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	sessionFn := func() *meetingsessionapp.Service { return meetingsessionapp.NewService(nil) }
+
+	// An inner with neither capability keeps the decorator without them: no faked implementations.
+	plain := ProjectCapture(&fakeCapture{}, sessionFn)
+	if _, ok := plain.(captureCaptionAsker); ok {
+		t.Fatal("decorator must not implement AskFromCaptions when inner does not")
+	}
+	if _, ok := plain.(captureOwnerMarker); ok {
+		t.Fatal("decorator must not implement MarkCaptureOwnerAsked when inner does not")
+	}
+
+	// Ask-only exposes just the ask capability.
+	askOnly := ProjectCapture(&fakeAskOnly{fakeCapture: &fakeCapture{}}, sessionFn)
+	if _, ok := askOnly.(captureCaptionAsker); !ok {
+		t.Fatal("ask-only inner must expose AskFromCaptions")
+	}
+	if _, ok := askOnly.(captureOwnerMarker); ok {
+		t.Fatal("ask-only inner must not expose MarkCaptureOwnerAsked")
+	}
+
+	// Mark-only exposes just the marker capability.
+	markOnly := ProjectCapture(&fakeMarkOnly{fakeCapture: &fakeCapture{}}, sessionFn)
+	if _, ok := markOnly.(captureOwnerMarker); !ok {
+		t.Fatal("mark-only inner must expose MarkCaptureOwnerAsked")
+	}
+	if _, ok := markOnly.(captureCaptionAsker); ok {
+		t.Fatal("mark-only inner must not expose AskFromCaptions")
+	}
+
+	// Both capabilities are exposed and calls are forwarded to the inner, with values and errors intact.
+	inner := &fakeOptionalCapture{
+		fakeCapture: &fakeCapture{},
+		askOut:      recordingwire.LiveAsk{ID: "ask-9"},
+	}
+	wrapped := ProjectCapture(inner, sessionFn)
+	asker, ok := wrapped.(captureCaptionAsker)
+	if !ok {
+		t.Fatal("both-capable inner must expose AskFromCaptions")
+	}
+	marker, ok := wrapped.(captureOwnerMarker)
+	if !ok {
+		t.Fatal("both-capable inner must expose MarkCaptureOwnerAsked")
+	}
+	ask, err := asker.AskFromCaptions(ctx, "rec-1", "ask-1", 12.5)
+	if err != nil || ask.ID != "ask-9" {
+		t.Fatalf("AskFromCaptions not forwarded: %+v %v", ask, err)
+	}
+	when := time.Unix(1700000000, 0).UTC()
+	if err := marker.MarkCaptureOwnerAsked(ctx, "rec-1", when); err != nil {
+		t.Fatal(err)
+	}
+	inner.mu.Lock()
+	defer inner.mu.Unlock()
+	if len(inner.askCalls) != 1 || inner.askCalls[0] != (fakeAskCall{id: "rec-1", askID: "ask-1", at: 12.5}) {
+		t.Fatalf("AskFromCaptions call not forwarded exactly: %+v", inner.askCalls)
+	}
+	if len(inner.markCalls) != 1 || inner.markCalls[0].id != "rec-1" || !inner.markCalls[0].at.Equal(when) {
+		t.Fatalf("MarkCaptureOwnerAsked call not forwarded exactly: %+v", inner.markCalls)
+	}
+}
+
+func TestProjectCapturePutStaleAndExpiredSkipProjection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	capture := &recordingwire.MeetingCapture{Kind: recordingwire.CaptureKindLark}
+
+	t.Run("stale terminal keeps active projection and creates nothing", func(t *testing.T) {
+		t.Parallel()
+		fake := &fakeCapture{putOut: recordingwire.RecordingPut{Status: recordingwire.RecordingStale}}
+		cap, svc := newProjectorPair(t, fake)
+		svc.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{DomainID: "rec-stale", State: meetingsessionwire.CaptureStateActive, Title: "live"})
+
+		if _, err := cap.Put(ctx, "rec-stale", recordingwire.RecordingUpload{Complete: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := svc.CaptureOf("rec-stale"); !ok {
+			t.Fatal("a stale terminal upload must not delete the active projection")
+		}
+		if _, err := cap.Put(ctx, "rec-stale-new", recordingwire.RecordingUpload{Capture: capture}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := svc.CaptureOf("rec-stale-new"); ok {
+			t.Fatal("a stale capture upload must not create a projection")
+		}
+	})
+
+	t.Run("expired creates nothing and does not revive ended", func(t *testing.T) {
+		t.Parallel()
+		fake := &fakeCapture{putOut: recordingwire.RecordingPut{Status: recordingwire.RecordingExpired}}
+		cap, svc := newProjectorPair(t, fake)
+
+		if _, err := cap.Put(ctx, "rec-exp-new", recordingwire.RecordingUpload{Capture: capture}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := svc.CaptureOf("rec-exp-new"); ok {
+			t.Fatal("an expired capture upload must not create a projection")
+		}
+
+		svc.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{DomainID: "rec-exp", State: meetingsessionwire.CaptureStateActive})
+		svc.ProjectCaptureEnd("rec-exp")
+		if _, err := cap.Put(ctx, "rec-exp", recordingwire.RecordingUpload{Capture: capture, Title: "late"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := svc.CaptureOf("rec-exp"); ok {
+			t.Fatal("an expired upload must not revive an ended projection")
+		}
+	})
+}
+
+func TestProjectCapturePutStoppedEndsProjection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fake := &fakeCapture{putOut: recordingwire.RecordingPut{
+		Status:  recordingwire.RecordingStored,
+		Stopped: true,
+	}}
+	cap, svc := newProjectorPair(t, fake)
+	svc.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{DomainID: "rec-stop", State: meetingsessionwire.CaptureStateActive})
+
+	// The request itself is not terminal, but the authoritative result says the hub stopped the meeting.
+	put, err := cap.Put(ctx, "rec-stop", recordingwire.RecordingUpload{
+		Capture: &recordingwire.MeetingCapture{Kind: recordingwire.CaptureKindLark},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !put.Stopped {
+		t.Fatal("the Stopped result must pass through unchanged")
+	}
+	if _, ok := svc.CaptureOf("rec-stop"); ok {
+		t.Fatal("put.Stopped must end and remove the active projection")
+	}
+}
+
+func TestProjectCapturePutAuthoritativeAttendance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	capture := &recordingwire.MeetingCapture{Kind: recordingwire.CaptureKindLark}
+
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want meetingsessionwire.AttendanceRole
+	}{
+		{"empty clears", "", ""},
+		{"off clears", recordingwire.AttendanceOff, ""},
+		{"notes clears", recordingwire.AttendanceNotes, ""},
+		{"listener switches", recordingwire.AttendanceListener, meetingsessionwire.AttendanceListener},
+		{"participant switches", recordingwire.AttendanceParticipant, meetingsessionwire.AttendanceParticipant},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeCapture{putOut: recordingwire.RecordingPut{Status: recordingwire.RecordingStored, Attendance: tc.raw}}
+			cap, svc := newProjectorPair(t, fake)
+			svc.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{
+				DomainID: "rec-att", State: meetingsessionwire.CaptureStateActive,
+				Attendance: meetingsessionwire.AttendanceParticipant,
+			})
+			if _, err := cap.Put(ctx, "rec-att", recordingwire.RecordingUpload{Capture: capture}); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := svc.CaptureOf("rec-att")
+			if !ok {
+				t.Fatal("a stored active Put must keep the projection")
+			}
+			if got.Attendance != tc.want {
+				t.Fatalf("attendance = %q, want %q", got.Attendance, tc.want)
+			}
+		})
+	}
+}
+
+func TestProjectCaptureNonPutUpdatesDoNotClearAttendance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	// A LiveSnapshot carries no authoritative attendance; it must leave a projected role intact.
+	fake := &fakeCapture{snap: recordingwire.CaptureLiveSnapshot{Artifacts: []recordingwire.Artifact{{N: 1}}}}
+	cap, svc := newProjectorPair(t, fake)
+	svc.ProjectCaptureUpsert(meetingsessionwire.CaptureProjection{
+		DomainID: "rec-keep", State: meetingsessionwire.CaptureStateActive,
+		Attendance: meetingsessionwire.AttendanceListener,
+	})
+	if _, err := cap.LiveSnapshot(ctx, "rec-keep"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := svc.CaptureOf("rec-keep")
+	if got.Attendance != meetingsessionwire.AttendanceListener {
+		t.Fatalf("LiveSnapshot must not clear attendance, got %q", got.Attendance)
+	}
+
+	// A source-scoped ActiveCaptures sync whose authoritative row omits a neutral role must also preserve it.
+	fake.active = []recordingwire.ActiveCapture{{ID: "rec-keep", Capture: recordingwire.MeetingCapture{Kind: recordingwire.CaptureKindLark}}}
+	if _, err := cap.ActiveCaptures(ctx, recordingwire.CaptureKindLark); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = svc.CaptureOf("rec-keep")
+	if got.Attendance != meetingsessionwire.AttendanceListener {
+		t.Fatalf("ActiveCaptures sync must not clear attendance, got %q", got.Attendance)
+	}
+}
+
+func TestProjectCaptureUpsertArtifactDedupsByNumber(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	// Every UpsertArtifact reports material=true (a repeated material edit of the same artifact).
+	fake := &fakeCapture{
+		artifact:      recordingwire.Artifact{N: 1},
+		artifactAdded: true,
+	}
+	cap, svc := newProjectorPair(t, fake)
+
+	upsert := func() {
+		t.Helper()
+		art, material, err := cap.UpsertArtifact(ctx, "rec-art", recordingwire.ArtifactUpsert{})
+		if err != nil || !material {
+			t.Fatalf("UpsertArtifact material=%v err=%v", material, err)
+		}
+		if art.N != 1 {
+			t.Fatalf("art.N = %d, want 1", art.N)
+		}
+	}
+	upsert()
+	upsert() // same stable number, another material update: no second count
+	if got, _ := svc.CaptureOf("rec-art"); got.ArtifactCount != 1 {
+		t.Fatalf("repeated material update of one artifact counted %d, want 1", got.ArtifactCount)
+	}
+
+	// A genuinely different artifact numbers 2 counts once more.
+	fake.artifact = recordingwire.Artifact{N: 2}
+	if _, _, err := cap.UpsertArtifact(ctx, "rec-art", recordingwire.ArtifactUpsert{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.CaptureOf("rec-art"); got.ArtifactCount != 2 {
+		t.Fatalf("new artifact count = %d, want 2", got.ArtifactCount)
+	}
 }
