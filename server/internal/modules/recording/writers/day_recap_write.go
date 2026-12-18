@@ -229,7 +229,7 @@ func (e *engine) alignDayRecapSpeakers(id string, meeting *Meeting, hub HubTrans
 	if meeting == nil || meeting.Speakers == nil {
 		return ""
 	}
-	owner := ownerSpeakerID(meeting.Speakers)
+	owner := recordingwire.OwnerSpeakerID(meeting.Speakers)
 	if meeting.Speakers.State != SpeakerStateReady || turns == nil || len(lines) == 0 ||
 		(meeting.Speakers.Quality != SpeakerQualityOk && meeting.Speakers.Quality != SpeakerQualityLow) {
 		return owner
@@ -1020,7 +1020,11 @@ func (e *engine) dayPushWithRecap(cur *Recording, target *RecapTarget, rc *DayRe
 	switch {
 	case day.pushed:
 		cur.RecapWait = false
-	case cur.RecapWait || day.waits || rc.Final && cur.RecapVersion == 0 && !day.recapped:
+	case cur.RecapWait || day.waits:
+		// The normal evening push was already armed: a silent refresh must not swallow it.
+		dayPushDue(cur, now)
+	case !target.Silent && rc.Final && cur.RecapVersion == 0 && !day.recapped:
+		// Only a non-silent first final recap may arm a new push; historical and next-day silent refreshes stay quiet.
 		dayPushDue(cur, now)
 	}
 }

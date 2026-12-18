@@ -27,15 +27,19 @@ func armRecap(r *Recording, reason string, now time.Time) {
 // askDayRecap is AskMinutes for day recording r (as read under recMu, which the caller holds): a recap from what the
 // hub has now, never a push; ErrRecordingIncomplete while it has no text. Asking again is trying again: the chunks the
 // model gave up on, or that wait after running out of time, are noted afresh (retryRecapNotes).
-func (e *engine) askDayRecap(r *Recording) error {
+func (e *engine) askDayRecap(r *Recording, silent bool) error {
 	if r.Chars == 0 {
 		return ErrRecordingIncomplete
 	}
 	if err := e.Store.retryRecapNotes(string(r.ID)); err != nil {
 		return err
 	}
+	// A normal evening/final due already queued keeps its push semantics; a silent request may mark only a new asked
+	// target or an already silent one.
+	silent = silent && (r.RecapDue == nil || r.RecapDue.Silent)
 	r.RecapAsks++
 	armRecap(r, RecapDueAsked, e.now())
+	r.RecapDue.Silent = silent
 	return e.Store.putEntity(KindRecording, string(r.ID), r, &r.Tagging, false)
 }
 

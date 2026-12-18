@@ -73,7 +73,15 @@ func (s *store) putMinutesLocked(id string, m *Minutes) (bool, error) {
 // no such recording, ErrTranscriptExpired once it was trimmed, ErrRecordingIncomplete before its transcript is
 // complete, and also for a complete one with no text (409 as well: there is nothing to make minutes of, and its
 // minutes_state stays absent). A day recording gets its recap instead (askDayRecap): it never becomes a meeting.
-func (e *engine) AskMinutes(rawID string) error {
+func (e *engine) AskMinutes(rawID string) error { return e.askMinutes(rawID, false) }
+
+// AskMinutesSilent is AskMinutes with the optional silent recap-refresh flag. Meetings ignore it; for a day recording
+// it only keeps a new historical/next-day recap from arming a push and never downgrades an already non-silent due.
+func (e *engine) AskMinutesSilent(rawID string, silent bool) error {
+	return e.askMinutes(rawID, silent)
+}
+
+func (e *engine) askMinutes(rawID string, silent bool) error {
 	if e.Store.ReadOnly() {
 		return ErrReadOnly
 	}
@@ -92,7 +100,7 @@ func (e *engine) AskMinutes(rawID string) error {
 		return ErrTranscriptExpired
 	}
 	if r.Kind == RecordingDay {
-		return e.askDayRecap(r)
+		return e.askDayRecap(r, silent)
 	}
 	if !r.Complete || r.Chars == 0 {
 		return ErrRecordingIncomplete
@@ -1557,7 +1565,7 @@ func (e *engine) storeMinutes(ctx context.Context, r *Recording, m *Minutes, fin
 		st.recFilesMu.Lock()
 		defer st.recFilesMu.Unlock()
 		meeting, _ := st.readMeeting(string(cur.ID))
-		speakers := meetingSpeakersOf(meeting)
+		speakers := recordingwire.MeetingSpeakersOf(meeting)
 		if cur.HubTranscribed() && speakers != nil && speakers.State == SpeakerStateReady {
 			turns, _ := st.readSpeakerTurnsLocked(string(cur.ID))
 			hub, _ := st.readHubLocked(string(cur.ID))

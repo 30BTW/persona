@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // refIndex is the position of photo n in refs, -1 when it is not there.
@@ -331,7 +333,7 @@ func (e *engine) photoUncite(r *Recording, n int, listed bool) error {
 	case err == nil && minutesPhotos(m)[n]:
 		dropPhotos(m, func(p int) bool { return p == n })
 		m.Version = max(m.Version, r.MinutesVersion) + 1
-		m.Markdown = e.renderMinutes(m, r.StartedAt, st.Zone(), meetingSpeakersOf(r.Conv))
+		m.Markdown = e.renderMinutes(m, r.StartedAt, st.Zone(), recordingwire.MeetingSpeakersOf(r.Conv))
 		if wrote, err := st.putMinutes(string(r.ID), m); err != nil {
 			return err
 		} else if !wrote {
