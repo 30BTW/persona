@@ -1008,6 +1008,23 @@ var movedClusters = []struct {
 	{"assistant", "assistant/logicalrow", nil, []string{
 		"InputDeadlineDefault", "InputDeadlineMin", "InputDeadlineMax", "ParseInputDeadline",
 	}},
+	// The public conversation/agent-share pure rules (#34788, Lane H3): Origin canonicalization and public-address
+	// classification/ranking, Host matching, share path/route predicates, anonymous credential stripping, the
+	// 48-byte capability token shape, response framing/error-code mapping, first-share eligibility and the HTML
+	// meta sanitizer/injector moved into the existing hub/publicshare package. sharing_http.go and sharing_site.go
+	// stay in the root for the HTTP handlers, *Hub state/Store/locks, routing and origin-target orchestration, and
+	// call the package through its exported CanonicalOrigin/IsPublicOrigin/ShareHeaders/InjectPageMeta/... entry
+	// points. The shared public-IP classifier moved with the origin rule as PublicIP; private_network.go calls it.
+	// The wire prefix stays as the root publicSharePrefix alias of publicshare.AgentSharePrefix, so it is not in
+	// the locked name list. The row lists the top-level names that left under their old names.
+	{"hub", "hub/publicshare", nil, []string{
+		"canonicalShareOrigin", "isPublicShareOrigin", "originFromPublicURL", "shareOriginRank",
+		"normalizeSharingSite", "matchesShareOriginHost", "isSharePath", "exactPublicShare",
+		"isAssistantShareRoute", "publicShareAPIRequest", "wellFormedShareToken", "shareHeaders",
+		"shareNotFound", "shareNotFoundResponse", "shareErrorKey", "shareCSP", "sanitizeShareMetaTitle",
+		"injectSharePageMeta", "indexASCIICaseInsensitiveBytes", "shareOGDefaultTitle", "shareOGDescription",
+		"shareTitleTagRe", "shareSocialTagRe", "firstShareEligible", "publicIP", "sharedCarrier",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
