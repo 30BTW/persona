@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { agentIntroducedUnreadCount, applyFilter, filterCounts, isAgentIntroduced, matchesFilter } from "./agent-filter";
+import { agentIntroducedUnreadCount, applyFilter, filterCounts, isAgentIntroduced, isAgentOrigin, matchesFilter } from "./agent-filter";
 import { resetAgentsDisplay, seedAgentsDisplay } from "./agents-display";
 import { runtimeIdentity } from "./runtime-list";
 import { heldCounts } from "./seen-outbox";
@@ -22,11 +22,20 @@ describe("quiet agent-introduced Unread (#19545)", () => {
     const run = mk("r", "unread", { background_unread: true });
     const handoff = mk("h", "unread", { agent_introduced: true, background_unread: false });
     const rows = [run, handoff];
-    expect([isAgentIntroduced(run), isAgentIntroduced(handoff)]).toEqual([false, true]);
+    expect([isAgentOrigin(run), isAgentOrigin(handoff)]).toEqual([false, true]);
     expect(filterCounts(rows, NO_MUTES, true)).toMatchObject({ unread: 1, agent_introduced_unread: 1 });
     expect(applyFilter(rows, "unread", NO_MUTES, new Set(), true)).toEqual([handoff]);
     expect(applyFilter(rows, "unread", NO_MUTES, new Set(), false)).toEqual(rows);
     expect(applyFilter(rows, "all", NO_MUTES, new Set(), true)).toEqual(rows);
+  });
+
+  it("keeps paged held and locate decisions in sync with Unread on canonical rows", () => {
+    const kept = mk("held", "unread", { agent_introduced: true, background_unread: false });
+    const run = mk("run", "unread", { background_unread: true });
+    const legacy = mk("child", "unread", { is_subagent: true });
+    for (const row of [kept, run, legacy]) {
+      expect(isAgentIntroduced(row)).toBe(!matchesFilter(row, "unread", NO_MUTES, true));
+    }
   });
 
   it("filters, counts, and renders tip/toggle for agent-introduced Unread", () => {

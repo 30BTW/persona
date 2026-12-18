@@ -53,8 +53,9 @@ type Component struct {
 	// hideAgentIntro packs (generation << 2) | state (0=unloaded, 1=off, 2=on) for lock-free reads (#19545).
 	hideAgentIntro   atomic.Uint64
 	hideAgentIntroAt atomic.Int64
-	backgroundUnread atomic.Bool
-	backgroundMu     sync.Mutex // serialize the startup read and explicit writes
+	backgroundUnread atomic.Bool          // local fallback, also warmed on reconnect
+	sharedBackground atomic.Pointer[bool] // nil on the manager that owns display settings
+	backgroundMu     sync.Mutex           // serialize the startup read and explicit writes
 
 	pinsMu sync.Mutex
 	pins   *assistantwire.Pins

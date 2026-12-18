@@ -4659,7 +4659,9 @@ const appendPollStamps=new Map,appendPollStats={checks:0,skips:0};function appen
     // Only the two facts leave the companion, never the header or its arguments.
     const inputStep = native?.last_user_input_step_index;
     if (inputStep > 0 || explicitInputCount > (subHead ? 0 : 1)) row.runtime_followup = true;
-    else if (inputStep === -1 && native.scheduledRun && row.started_by_persona) row.scheduled_run = true;
+    // The Node can restore launch ownership after this list. The manager
+    // checks that independently before accepting this scheduler hint.
+    else if (inputStep === -1 && native.scheduledRun) row.scheduled_run = true;
     rows[idx] = row;
   }
   const outRows=rows.filter(Boolean);for(const row of outRows){const rawId=toAgyId(row.session_id);if(personaSessions.has(rawId))continue;const parentRaw=knownSubagentParents.get(rawId.toLowerCase())||"";if(!parentRaw||parentRaw.toLowerCase()===rawId.toLowerCase())continue;row.agent_introduced=!0,row.is_subagent=!0,row.parent_session_id||=toPersonaId(parentRaw),assistants.delete(row.session_id);if((isAssistantDir(row.cwd,home,baseEnv)||isAssistantParent(parentRaw))&&row.read_only_reason!=="session_unreadable"){const caps=sessionCapabilitiesOf(rawId,!1);caps?row.capabilities=caps:delete row.capabilities}}const kept=new Set(outRows.map(r=>toAgyId(r.session_id)));for(const id of[...listSummaryBySession.keys()])kept.has(id)||deleteListSummary(id);for(const id of[...summaryLagCache.keys()])kept.has(id)||clearSummaryLag(id);for(const id of listedCutObservations.keys())kept.has(id)||listedCutObservations.delete(id);return reportUnknown(unknown),outRows}

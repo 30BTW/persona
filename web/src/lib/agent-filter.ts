@@ -31,10 +31,14 @@ export function agentFilter(value: string | null): AgentFilter {
 
 export const isBotmux = (s: Session) => sessionHost(s) === "botmux";
 
-export const isAgentIntroduced = (s: Pick<Session, "agent_introduced" | "is_subagent">): boolean => s.agent_introduced === true || s.is_subagent === true;
+/** Provenance only. The handoff picker must ignore list visibility overrides. */
+export const isAgentOrigin = (s: Pick<Session, "agent_introduced" | "is_subagent">): boolean => s.agent_introduced === true || s.is_subagent === true;
 
-/** Complete lists retain actual origin for handoff and identity code. */
-export const quietUnread = (s: Session): boolean => s.background_unread ?? isAgentIntroduced(s);
+/** Canonical snapshots may have an explicit show decision even for an introduced row. */
+export const quietUnread = (s: Session): boolean => s.background_unread ?? isAgentOrigin(s);
+
+/** Historical list name used by both paged views for held rows and locate. */
+export const isAgentIntroduced = quietUnread;
 
 /** The sessions the list shows: all of them, or all but botmux's while it is hidden. */
 export function withoutBotmux(sessions: Session[], hidden: boolean): Session[] {
