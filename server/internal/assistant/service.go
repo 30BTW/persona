@@ -714,6 +714,7 @@ func New(o Options) *Service {
 	s.standingAuthorizationRoutes()
 	s.outboundMessageRoutes()
 	s.ownerstyle().Routes()
+	outboundcomposeadapt.RegisterDocBriefRoute(s.handle, s.outboundComposers)
 	s.ruleSuggestionRoutes()
 	s.northStar().Routes()
 	s.selfCheckRoutes()

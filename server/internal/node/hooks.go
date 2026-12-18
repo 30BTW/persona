@@ -117,6 +117,17 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 					rows = nil
 				}
 				out = n.receipts.Observe(in, rows, out)
+				if events, noRef := larkgateport.PostToolDocWriteEvents(in.ToolName, toolInput, []byte(in.ToolResponse), sid); n.peer != nil {
+					if len(events) > 0 {
+						gp := n.gates()
+						for _, sent := range events {
+							go gp.reportSent(n, sent, nil, false, nil)
+						}
+					}
+					if noRef {
+						n.logf("assistant: doc_cli_write_no_ref")
+					}
+				}
 			}
 			if attach != nil && in.HookEventName == "PostToolUse" && in.AgentID == "" && !req.Resume && n.peer != nil {
 				out = attach(sid, in.ToolName, out)

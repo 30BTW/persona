@@ -10,6 +10,7 @@ package outboundcomposeadapt
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
@@ -20,6 +21,10 @@ import (
 // from the draft as stale. It is a stable closed code owned by the
 // proposal-brief extension.
 const hookDocStaleCode = "brief.referenced_doc_stale"
+
+// hookDocEnforceBudget matches proposal-brief's single-pass generation timeout
+// (30s) instead of IM's shorter 4s enforced prepare budget.
+const hookDocEnforceBudget = outboundcompose.DefaultDocBriefDeadline
 
 // composeDocBriefViaHook asks the document provider for a candidate and screens
 // it through Core's doc airlock. It always returns a DocBriefResult whose
@@ -58,7 +63,7 @@ func (c *Component) composeDocBriefViaHook(
 		Purpose:      hookDocPurpose(req),
 		Channel:      outboundhookwire.ChannelDocument,
 		Origin:       hookEnforceOrigin(req.origin),
-		Audience:     outboundhookwire.AudienceExecutive,
+		Audience:     hookEnforceAudience(env.AudienceRegister()),
 		PrivacyScope: hookPrivacyScope(scope),
 		// The document provider needs the real body to run its link/precheck
 		// analysis; Core re-validates and re-assembles afterward.
@@ -68,7 +73,7 @@ func (c *Component) composeDocBriefViaHook(
 		Lang:  "",
 	}
 
-	results := c.hook.EnforcePrepare(ctx, wireReq)
+	results := c.hook.enforcePrepareWithTimeout(ctx, wireReq, hookDocEnforceBudget)
 	providerCodes := make([]string, 0)
 	var candidate *outboundhookwire.PrepareResult
 	for i := range results {
@@ -163,6 +168,29 @@ func (c *Component) prepareDocStaleAnnotations(ctx context.Context, text string,
 		PrivacyScope: hookPrivacyScope(scope),
 		Text:         text,
 	})
+}
+
+func (h *HookShadow) enforcePrepareWithTimeout(ctx context.Context, req outboundhookwire.PrepareRequest, timeout time.Duration) []outboundhookwire.PrepareResult {
+	if h == nil || h.disp == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout <= 0 {
+		timeout = hookEnforceBudget
+	}
+	prepareCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	h.stats.prepareCalls.Add(1)
+	results := h.disp.PrepareWithTimeout(prepareCtx, req, timeout)
+	h.stats.prepareCandidates.Add(int64(len(results)))
+	for _, res := range results {
+		if strings.TrimSpace(res.Text) != "" {
+			h.stats.prepareRewrites.Add(1)
+		}
+	}
+	return results
 }
 
 func firstDocGuardCode(codes []string) string {

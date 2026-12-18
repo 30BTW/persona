@@ -22,26 +22,28 @@ type docBriefModeHost interface {
 // DocBriefRequest is an immutable input for Component.RunProposalDecisionBrief with zero exported
 // struct fields.
 type DocBriefRequest struct {
-	machine         string
-	session         string
-	todoID          string
-	actionID        string
-	revision        uint64
-	channel         string
-	target          string
-	docKey          string
-	docTitle        string
-	accountScope    string
-	chatTitle       string
-	ask             string
-	incomingContext string
-	rawBody         string
-	purpose         visiblewrite.IntentPurpose
-	operation       outboundcompose.DocOperation
-	privacyScope    visiblewrite.PrivacyScope
-	origin          visiblewrite.Origin
-	verbatim        bool
-	userEdited      bool
+	machine          string
+	session          string
+	todoID           string
+	actionID         string
+	revision         uint64
+	channel          string
+	target           string
+	docKey           string
+	docTitle         string
+	accountScope     string
+	chatTitle        string
+	ask              string
+	incomingContext  string
+	rawBody          string
+	purpose          visiblewrite.IntentPurpose
+	operation        outboundcompose.DocOperation
+	audienceRegister visiblewrite.AudienceRegister
+	privacyScope     visiblewrite.PrivacyScope
+	origin           visiblewrite.Origin
+	verbatim         bool
+	userEdited       bool
+	skipLedgerRecord bool
 }
 
 // DocBriefRequestOption configures optional fields on DocBriefRequest.
@@ -115,6 +117,18 @@ func WithDocBriefUserEdited(v bool) DocBriefRequestOption {
 	return func(r *DocBriefRequest) { r.userEdited = v }
 }
 
+func WithDocBriefAudienceRegister(reg visiblewrite.AudienceRegister) DocBriefRequestOption {
+	return func(r *DocBriefRequest) {
+		if reg.Valid() {
+			r.audienceRegister = reg
+		}
+	}
+}
+
+func WithDocBriefSkipLedgerRecord(skip bool) DocBriefRequestOption {
+	return func(r *DocBriefRequest) { r.skipLedgerRecord = skip }
+}
+
 // NewDocBriefRequest constructs an immutable DocBriefRequest. PrivacyScope defaults fail-closed to
 // visiblewrite.PrivacyExternalShared for external documents.
 func NewDocBriefRequest(
@@ -153,6 +167,13 @@ func (r DocBriefRequest) PrivacyScope() visiblewrite.PrivacyScope { return r.pri
 func (r DocBriefRequest) Purpose() visiblewrite.IntentPurpose     { return r.purpose }
 func (r DocBriefRequest) Operation() outboundcompose.DocOperation { return r.operation }
 func (r DocBriefRequest) RawBody() string                         { return r.rawBody }
+func (r DocBriefRequest) SkipLedgerRecord() bool                  { return r.skipLedgerRecord }
+func (r DocBriefRequest) AudienceRegister() visiblewrite.AudienceRegister {
+	if r.audienceRegister.Valid() {
+		return r.audienceRegister
+	}
+	return visiblewrite.RegisterExecutive
+}
 
 // DocBriefGenerator returns the component's isolated DocBriefGenerator (separate circuit breaker
 // from IM/Inbox Composer).
@@ -188,7 +209,13 @@ func (c *Component) RecordNodeDocWrite(rawParams json.RawMessage) bool {
 	if c == nil || c.docLedger == nil {
 		return false
 	}
-	docKey, tool, acctScope, ok := extractNodeLarkDocWrite(rawParams)
+	docKey, tool, acctScope, isComment, ok := extractNodeLarkDocEvent(rawParams)
+	if isComment {
+		if c.host != nil {
+			c.host.Logf("outboundcompose: event=doc_comment_observed")
+		}
+		return false
+	}
 	if !ok {
 		return false
 	}
@@ -234,7 +261,7 @@ func (c *Component) RunProposalDecisionBrief(ctx context.Context, req DocBriefRe
 		visiblewrite.WithChannel(visiblewrite.ChannelDoc),
 		visiblewrite.WithOrigin(req.origin),
 		visiblewrite.WithPrivacyScope(scope),
-		visiblewrite.WithAudienceRegister(visiblewrite.RegisterExecutive),
+		visiblewrite.WithAudienceRegister(req.AudienceRegister()),
 		visiblewrite.WithAsk(req.ask),
 		visiblewrite.WithTarget(visiblewrite.NewPayloadTarget(visiblewrite.ChannelDoc, targetDest, visiblewrite.WithTargetAccountScope(req.accountScope))),
 	}
@@ -305,7 +332,7 @@ func (c *Component) RunProposalDecisionBrief(ctx context.Context, req DocBriefRe
 		)
 	}
 
-	if mode == outboundcompose.ModeEnforce && res.Inserted() && req.docKey != "" && c.docLedger != nil {
+	if !req.skipLedgerRecord && mode == outboundcompose.ModeEnforce && res.Inserted() && req.docKey != "" && c.docLedger != nil {
 		c.docLedger.Record(req.docKey, c.now(), "", visiblewrite.ProvenanceAgent, "doc_brief", req.accountScope, scope)
 	}
 	return res

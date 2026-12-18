@@ -559,6 +559,13 @@ func (h *Manager) RecordNodeSent(ctx context.Context, machineID string, raw json
 	if !nodeSentWrite(method, path) || !strings.HasPrefix(path, "/") {
 		return nil, &rpc.Error{Code: "invalid_params", Message: "lark.sent: method and path must name a write or an Agent API side-effecting GET/HEAD"}
 	}
+	if p.LetThrough.Kind == proto.LarkThroughObserve {
+		if (method != http.MethodPost && method != http.MethodPut && method != http.MethodPatch) ||
+			len(p.Path) > maxNodeDocObservePathBytes || !isNodeDocObservePath(p.Path) {
+			return nil, &rpc.Error{Code: "invalid_params", Message: "lark.sent: observe-only report requires a document route"}
+		}
+		return struct{}{}, nil
+	}
 	through, err := nodeLetThrough(p.LetThrough)
 	if err != nil {
 		return nil, &rpc.Error{Code: "invalid_params", Message: "lark.sent: " + err.Error()}
