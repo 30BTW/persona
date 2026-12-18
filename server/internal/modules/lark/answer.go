@@ -29,7 +29,7 @@ func answerCards(l i18n.Lang, name func(*url.URL) string, answer string, quiet b
 	// Charts (persona-card) become numbers over the whole answer before it is cut into cards: cut first, a chart
 	// longer than one card would read as nothing and leave an empty card.
 	a := botcard.RenderAnswerWith(botcard.PersonaCards(answer), botAnswerPiece, botAnswerCards, name)
-	a = botcard.AppendCompanionParts(a, answer, botAnswerCards) // native persona-view cards fill unused slots
+	a = botcard.AppendCompanionParts(a, answer, botAnswerCards, l) // native persona-view cards fill unused slots
 	out := make([]botAnswerCard, len(a.Parts))
 	for i, p := range a.Parts {
 		last := i == len(a.Parts)-1
