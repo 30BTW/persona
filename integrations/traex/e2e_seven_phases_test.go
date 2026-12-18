@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +31,13 @@ type e2eHarness struct {
 }
 
 func newHarness(t *testing.T, approver driver.Approver) *e2eHarness {
+	t.Helper()
+	return newHarnessWith(t, approver, nil)
+}
+
+// newHarnessWith builds a harness and applies an optional config mutation
+// (used by regression tests that need shorter timeouts or extra knobs).
+func newHarnessWith(t *testing.T, approver driver.Approver, mutate func(*driver.Config)) *e2eHarness {
 	t.Helper()
 	// Keep the unix socket path well under the 108-byte limit.
 	root := filepath.Join("/tmp", fmt.Sprintf("txe2e-%d", time.Now().UnixNano()%1_000_000_000))
@@ -78,6 +84,9 @@ func newHarness(t *testing.T, approver driver.Approver) *e2eHarness {
 				},
 			})
 		},
+	}
+	if mutate != nil {
+		mutate(&cfg)
 	}
 	d, err := driver.New(cfg)
 	if err != nil {
@@ -445,10 +454,17 @@ func TestSevenPhaseClosedLoop(t *testing.T) {
 			t.Fatalf("send result = %+v", sendRes)
 		}
 
+		var interruptRes struct {
+			OK      bool `json:"ok"`
+			Settled bool `json:"settled"`
+		}
 		if err := h.call(ctx, "session.interrupt", map[string]any{
 			"session_id": interruptSID,
-		}, nil); err != nil {
+		}, &interruptRes); err != nil {
 			t.Fatalf("session.interrupt: %v", err)
+		}
+		if !interruptRes.OK || !interruptRes.Settled {
+			t.Fatalf("interrupt result = %+v, want ok and settled after turn/completed", interruptRes)
 		}
 		waitFor(t, 5*time.Second, func() bool {
 			return contains(h.auditMethods(), "turn/interrupt")
@@ -579,33 +595,4 @@ func contains(list []string, want string) bool {
 		}
 	}
 	return false
-}
-
-// appendRaw appends raw (optionally unterminated) bytes to the seed rollout.
-func appendRaw(t *testing.T, home, id, fragment string, terminate bool) {
-	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
-	if err != nil || len(matches) == 0 {
-		t.Fatalf("rollout glob for %s: %v", id, err)
-	}
-	f, err := os.OpenFile(matches[0], os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err := f.WriteString(fragment); err != nil {
-		t.Fatal(err)
-	}
-	if terminate {
-		if _, err := f.WriteString("\n"); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func processGone(pid int) bool {
-	if pid <= 0 {
-		return true
-	}
-	return syscall.Kill(pid, 0) == syscall.ESRCH
 }

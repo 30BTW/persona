@@ -1,0 +1,247 @@
+package traexstore
+
+import (
+	"testing"
+
+	runtimesdk "github.com/nwverse/persona/integrations/runtime-sdk-go"
+)
+
+func seqItems(n int) []runtimesdk.SessionItem {
+	items := make([]runtimesdk.SessionItem, n)
+	for i := range items {
+		items[i] = runtimesdk.SessionItem{Seq: int64(i + 1), Kind: "text", Role: "assistant", Text: "m"}
+	}
+	return items
+}
+
+func seqRange(items []runtimesdk.SessionItem) (first, last int64, count int) {
+	if len(items) == 0 {
+		return 0, 0, 0
+	}
+	return items[0].Seq, items[len(items)-1].Seq, len(items)
+}
+
+func TestPageRangeInclusive(t *testing.T) {
+	all := seqItems(10)
+
+	cases := []struct {
+		name          string
+		p             PageParams
+		wantFirst     int64
+		wantLast      int64
+		wantCount     int
+		wantMore      bool
+		wantHasMore   bool
+		wantMoreAfter bool
+		wantToSeq     int64
+	}{
+		{
+			name:      "full range",
+			p:         PageParams{FromSeq: 1, ThroughSeq: 10},
+			wantFirst: 1, wantLast: 10, wantCount: 10,
+			wantToSeq: 10,
+		},
+		{
+			name:      "middle range reports older and newer",
+			p:         PageParams{FromSeq: 4, ThroughSeq: 7},
+			wantFirst: 4, wantLast: 7, wantCount: 4,
+			wantHasMore: true, wantMoreAfter: true, wantToSeq: 7,
+		},
+		{
+			name:      "range starting at one has no older",
+			p:         PageParams{FromSeq: 1, ThroughSeq: 5},
+			wantFirst: 1, wantLast: 5, wantCount: 5,
+			wantHasMore: false, wantMoreAfter: true, wantToSeq: 5,
+		},
+		{
+			name:      "range ending at tip has no newer",
+			p:         PageParams{FromSeq: 6, ThroughSeq: 10},
+			wantFirst: 6, wantLast: 10, wantCount: 5,
+			wantHasMore: true, wantMoreAfter: false, wantToSeq: 10,
+		},
+		{
+			name:      "through only defaults from one",
+			p:         PageParams{ThroughSeq: 3},
+			wantFirst: 1, wantLast: 3, wantCount: 3,
+			wantMoreAfter: true, wantToSeq: 3,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pg := pageItems(all, tc.p)
+			first, last, count := seqRange(pg.Items)
+			if first != tc.wantFirst || last != tc.wantLast || count != tc.wantCount {
+				t.Fatalf("window = seq %d..%d count %d, want %d..%d count %d", first, last, count, tc.wantFirst, tc.wantLast, tc.wantCount)
+			}
+			if pg.ToSeq != tc.wantToSeq {
+				t.Fatalf("to_seq = %d, want %d", pg.ToSeq, tc.wantToSeq)
+			}
+			if pg.More != false {
+				t.Fatalf("more = true, want false for a small complete range")
+			}
+			if pg.HasMore != tc.wantHasMore {
+				t.Fatalf("has_more = %v, want %v", pg.HasMore, tc.wantHasMore)
+			}
+			if pg.MoreAfter != tc.wantMoreAfter {
+				t.Fatalf("more_after = %v, want %v", pg.MoreAfter, tc.wantMoreAfter)
+			}
+		})
+	}
+}
+
+func TestPageRangeCapsAndReportsMore(t *testing.T) {
+	all := seqItems(RangeItemCap + 50)
+	pg := pageItems(all, PageParams{FromSeq: 1, ThroughSeq: int64(len(all))})
+	if !pg.More {
+		t.Fatal("expected more=true when the range exceeds the page cap")
+	}
+	if len(pg.Items) != RangeItemCap {
+		t.Fatalf("capped items = %d, want %d", len(pg.Items), RangeItemCap)
+	}
+	// to_seq must be the actual last returned seq, not the global end.
+	if pg.ToSeq != RangeItemCap {
+		t.Fatalf("to_seq = %d, want %d (actual window end)", pg.ToSeq, RangeItemCap)
+	}
+	if pg.ToSeq == int64(len(all)) {
+		t.Fatal("to_seq must not report the global end after truncation")
+	}
+}
+
+func TestPageAfterCatchUp(t *testing.T) {
+	all := seqItems(10)
+
+	// Fully caught up: empty window but to_seq is the global tip.
+	pg := pageItems(all, PageParams{AfterSeq: 10})
+	if len(pg.Items) != 0 {
+		t.Fatalf("expected no items, got %d", len(pg.Items))
+	}
+	if pg.ToSeq != 10 {
+		t.Fatalf("to_seq at tip = %d, want 10", pg.ToSeq)
+	}
+	if pg.HasMore {
+		t.Fatal("after page must never set has_more")
+	}
+	if pg.MoreAfter {
+		t.Fatal("no more_after when caught up")
+	}
+
+	// Normal catch-up returns the tail and to_seq is the last item.
+	pg = pageItems(all, PageParams{AfterSeq: 7})
+	if got := pg.Items; len(got) != 3 || got[0].Seq != 8 || got[2].Seq != 10 {
+		t.Fatalf("after window = %+v", got)
+	}
+	if pg.ToSeq != 10 || pg.MoreAfter {
+		t.Fatalf("to_seq=%d more_after=%v", pg.ToSeq, pg.MoreAfter)
+	}
+
+	// Truncation at the 500 cap reports the real window end + more_after.
+	big := seqItems(1200)
+	pg = pageItems(big, PageParams{AfterSeq: 1})
+	if len(pg.Items) != MaxForwardLimit {
+		t.Fatalf("after cap = %d, want %d", len(pg.Items), MaxForwardLimit)
+	}
+	if !pg.MoreAfter {
+		t.Fatal("more_after must be true when the catch-up is truncated")
+	}
+	if pg.ToSeq != MaxForwardLimit+1 {
+		t.Fatalf("truncated to_seq = %d, want %d (actual window end)", pg.ToSeq, MaxForwardLimit+1)
+	}
+}
+
+func TestPageBackwardDefaultAndLimit(t *testing.T) {
+	all := seqItems(200)
+
+	// Default newest window is 80.
+	pg := pageItems(all, PageParams{})
+	if len(pg.Items) != DefaultBackwardLimit {
+		t.Fatalf("default window = %d, want %d", len(pg.Items), DefaultBackwardLimit)
+	}
+	if pg.Items[0].Seq != 121 || pg.Items[len(pg.Items)-1].Seq != 200 {
+		t.Fatalf("default window seqs = %d..%d", pg.Items[0].Seq, pg.Items[len(pg.Items)-1].Seq)
+	}
+	if !pg.HasMore {
+		t.Fatal("has_more must be true when older items exist")
+	}
+	if pg.ToSeq != 200 {
+		t.Fatalf("tail to_seq = %d, want global 200", pg.ToSeq)
+	}
+
+	// Explicit limit.
+	pg = pageItems(all, PageParams{Limit: 10})
+	if len(pg.Items) != 10 || pg.Items[0].Seq != 191 {
+		t.Fatalf("limit window = %d items from %d", len(pg.Items), pg.Items[0].Seq)
+	}
+
+	// Limit above the max is capped at 500 when more than 500 exist.
+	big := seqItems(600)
+	pg = pageItems(big, PageParams{Limit: 9999})
+	if len(pg.Items) != MaxBackwardLimit {
+		t.Fatalf("cap window = %d, want %d", len(pg.Items), MaxBackwardLimit)
+	}
+	if pg.Items[0].Seq != 101 {
+		t.Fatalf("capped window starts at seq %d, want 101", pg.Items[0].Seq)
+	}
+}
+
+func TestPageBeforeCursor(t *testing.T) {
+	all := seqItems(100)
+	pg := pageItems(all, PageParams{BeforeSeq: 50, Limit: 10})
+	if len(pg.Items) != 10 {
+		t.Fatalf("before window count = %d", len(pg.Items))
+	}
+	// Every returned seq is below the cursor.
+	for _, it := range pg.Items {
+		if it.Seq >= 50 {
+			t.Fatalf("item seq %d >= before_seq 50", it.Seq)
+		}
+	}
+	last := pg.Items[len(pg.Items)-1].Seq
+	if pg.ToSeq != last {
+		t.Fatalf("before to_seq = %d, want actual last %d", pg.ToSeq, last)
+	}
+	if pg.ToSeq == 100 {
+		t.Fatal("before page must not report the global end")
+	}
+	if !pg.MoreAfter {
+		t.Fatal("more_after should be true because newer items exist beyond the cursor")
+	}
+	if !pg.HasMore {
+		t.Fatal("has_more should be true because the window is truncated by limit")
+	}
+}
+
+func TestPageTurnsHeuristic(t *testing.T) {
+	// Build alternating user/assistant prompts: 5 turns = 10 items.
+	all := make([]runtimesdk.SessionItem, 0, 10)
+	for i := 0; i < 5; i++ {
+		all = append(all,
+			runtimesdk.SessionItem{Seq: int64(len(all) + 1), Kind: "text", Role: "user", Text: "q"},
+			runtimesdk.SessionItem{Seq: int64(len(all) + 1), Kind: "text", Role: "assistant", Text: "a"},
+		)
+	}
+	pg := pageItems(all, PageParams{Turns: 2})
+	// The window starts at the 4th user prompt (turn 4 of 5): items 7..10.
+	if len(pg.Items) != 4 {
+		t.Fatalf("turns=2 window = %d items, want 4: %+v", len(pg.Items), pg.Items)
+	}
+	if pg.Items[0].Role != "user" || pg.Items[0].Seq != 7 {
+		t.Fatalf("window must start at a user prompt seq 7, got seq %d role %s", pg.Items[0].Seq, pg.Items[0].Role)
+	}
+
+	// turns is clamped to MaxTurns.
+	pg = pageItems(all, PageParams{Turns: 99})
+	if len(pg.Items) != 10 {
+		t.Fatalf("clamped turns window = %d, want all 10", len(pg.Items))
+	}
+}
+
+func TestPageEmpty(t *testing.T) {
+	pg := pageItems(nil, PageParams{})
+	if len(pg.Items) != 0 || pg.ToSeq != 0 || pg.HasMore {
+		t.Fatalf("empty page = %+v", pg)
+	}
+	pg = pageItems(nil, PageParams{AfterSeq: 0})
+	if pg.ToSeq != 0 {
+		t.Fatalf("empty after to_seq = %d", pg.ToSeq)
+	}
+}

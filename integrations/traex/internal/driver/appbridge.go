@@ -12,51 +12,63 @@ import (
 	"github.com/nwverse/persona/integrations/traex/internal/apprun"
 )
 
-// ensureApp returns the shared app-server, starting it once. The caller's
+// ensureApp returns the shared app-server, starting it once. A previously held
+// client whose child process has exited is reaped and replaced, so a crash or
+// exit of the app-server is self-healing on the next request. The caller's
 // context bounds startup.
 func (d *Driver) ensureApp(ctx context.Context) (*apprun.Server, error) {
-	d.appMu.Lock()
-	if d.app != nil {
-		app := d.app
+	for {
+		d.appMu.Lock()
+		if d.app != nil {
+			app := d.app
+			if !app.Exited() {
+				d.appMu.Unlock()
+				return app, nil
+			}
+			// Dead handle: detach and reap it before restarting.
+			d.app = nil
+			d.appMu.Unlock()
+			_ = app.Close()
+		} else {
+			d.appMu.Unlock()
+		}
+
+		factory := d.cfg.NewAppServer
+		var app *apprun.Server
+		var err error
+		if factory != nil {
+			app, err = factory(ctx, d.handleAppEvent, d.handleApproval)
+		} else {
+			app, err = apprun.Start(ctx, apprun.Config{
+				Bin:          d.cfg.Bin,
+				Args:         d.cfg.AppArgs,
+				Home:         d.home,
+				Env:          d.cfg.AppEnv,
+				StartTimeout: 20 * time.Second,
+				NewClient: func(tr appserver.Transport) *appserver.Client {
+					return appserver.NewClient(tr,
+						appserver.WithEventHandler(d.handleAppEvent),
+						appserver.WithApprovalHandler(d.handleApproval))
+				},
+			})
+		}
+		if err != nil {
+			return nil, err
+		}
+
+		d.appMu.Lock()
+		if d.app != nil {
+			// A concurrent start won (or another goroutine restarted after a
+			// crash); close the loser and return the winner.
+			winner := d.app
+			d.appMu.Unlock()
+			_ = app.Close()
+			return winner, nil
+		}
+		d.app = app
 		d.appMu.Unlock()
 		return app, nil
 	}
-	factory := d.cfg.NewAppServer
-	d.appMu.Unlock()
-
-	var app *apprun.Server
-	var err error
-	if factory != nil {
-		app, err = factory(ctx, d.handleAppEvent, d.handleApproval)
-	} else {
-		app, err = apprun.Start(ctx, apprun.Config{
-			Bin:          d.cfg.Bin,
-			Args:         d.cfg.AppArgs,
-			Home:         d.home,
-			Env:          d.cfg.AppEnv,
-			StartTimeout: 20 * time.Second,
-			NewClient: func(tr appserver.Transport) *appserver.Client {
-				return appserver.NewClient(tr,
-					appserver.WithEventHandler(d.handleAppEvent),
-					appserver.WithApprovalHandler(d.handleApproval))
-			},
-		})
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	d.appMu.Lock()
-	if d.app != nil {
-		// A concurrent start won; close the loser.
-		winner := d.app
-		d.appMu.Unlock()
-		_ = app.Close()
-		return winner, nil
-	}
-	d.app = app
-	d.appMu.Unlock()
-	return app, nil
 }
 
 func (d *Driver) currentApp() *apprun.Server {
@@ -112,53 +124,97 @@ func (d *Driver) handleAppEvent(method string, p *appserver.EventParams) {
 		if text == "" {
 			return
 		}
-		d.pushItem(sid, runtimesdk.SessionItem{
+		item := runtimesdk.SessionItem{
 			Kind: "text", Role: "assistant", Text: text,
 			ToolName: p.Item.Type,
-		})
+		}
+		if p.Item.ID != "" {
+			item.ID = p.Item.ID
+		}
+		d.emitLiveItem(sid, item)
 	case appserver.NotifyTurnCompleted:
+		// Resolve the interrupt settlement before emitting the boundary.
+		d.turns.complete(p.TurnID)
 		// Empty delta is the stream-end boundary the node uses to clear the
-		// live buffer; then push a completion item so the transcript has a
+		// live buffer; then push a completion marker so the transcript has a
 		// terminal record.
 		if sid != "" {
 			_ = d.rt.PushSessionDelta(sid, "")
-			d.pushItem(sid, runtimesdk.SessionItem{
+			d.emitLiveItem(sid, runtimesdk.SessionItem{
+				ID:   turnMarkerID(p.TurnID),
 				Kind: "turn_end", Role: "system",
 			})
 		}
 	}
 }
 
+// turnMarkerID is the stable identity shared by the live turn/completed marker
+// and the disk rollout task-complete projection.
+func turnMarkerID(turnID string) string {
+	if turnID == "" {
+		return "turn-end"
+	}
+	return "turn:" + turnID
+}
+
+// resolveSessionID maps an app-server thread id to the node-facing session id
+// and ensures a live state exists. Known aliases (Persona-started sessions)
+// resolve to the hub id; unknown threads are keyed by their canonical id.
 func (d *Driver) resolveSessionID(threadID string) string {
+	nodeID := d.identity.ResolveNodeID(threadID)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if st := d.sessions[nodeID]; st != nil {
+		if st.AppThread == "" {
+			st.AppThread = threadID
+		}
+		return st.ID
+	}
 	for _, st := range d.sessions {
-		if st.AppThread == threadID || st.ID == threadID {
+		if st.AppThread == threadID {
 			return st.ID
 		}
 	}
-	// App-server thread ids are the canonical rollout thread ids for resumed
-	// sessions; use them directly as the runtime session id.
-	if threadID != "" {
-		d.sessions[threadID] = &sessionState{ID: threadID, AppThread: threadID}
-	}
-	return threadID
+	st := &sessionState{ID: nodeID, AppThread: threadID, book: newSeqBook()}
+	d.sessions[nodeID] = st
+	return nodeID
 }
 
-func (d *Driver) pushItem(sid string, item runtimesdk.SessionItem) {
+// stateFor returns the live state for a node-facing session id, creating it if
+// absent. New states get a fresh sequence book.
+func (d *Driver) stateFor(sid string) *sessionState {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	st := d.sessions[sid]
 	if st == nil {
-		st = &sessionState{ID: sid}
+		st = &sessionState{ID: sid, book: newSeqBook()}
 		d.sessions[sid] = st
 	}
-	st.readSeq++
-	item.Seq = st.readSeq
+	if st.book == nil {
+		st.book = newSeqBook()
+	}
+	return st
+}
+
+// emitLiveItem routes one live app-server item through the unified sequence
+// book and pushes it once. Duplicate stable identities (the same record also
+// tailed from disk) are suppressed. The assigned item is retained in the
+// state's live log so sessions without a readable rollout can still answer
+// session.items.
+func (d *Driver) emitLiveItem(sid string, item runtimesdk.SessionItem) {
+	st := d.stateFor(sid)
+	seq, dup := st.book.assignItem(item)
+	if dup {
+		return
+	}
+	item.Seq = seq
+	d.mu.Lock()
+	st.log = append(st.log, item)
 	d.mu.Unlock()
 	_ = d.rt.PushSessionItems(runtimesdk.SessionItemsEvent{
 		SessionID: sid,
 		Items:     []runtimesdk.SessionItem{item},
-		ToSeq:     item.Seq,
+		ToSeq:     seq,
 	})
 }
 

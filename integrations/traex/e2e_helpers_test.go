@@ -96,6 +96,28 @@ func writeRolloutSeed(t *testing.T, home, id string, withOwner bool) {
 	}
 }
 
+// appendRaw appends raw (optionally unterminated) bytes to the seed rollout.
+func appendRaw(t *testing.T, home, id, fragment string, terminate bool) {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("rollout glob for %s: %v", id, err)
+	}
+	f, err := os.OpenFile(matches[0], os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(fragment); err != nil {
+		t.Fatal(err)
+	}
+	if terminate {
+		if _, err := f.WriteString("\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // appendRolloutLine appends one complete JSONL line (with newline).
 func appendRolloutLine(t *testing.T, home, id, line string) {
 	t.Helper()

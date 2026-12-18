@@ -137,17 +137,26 @@ func eventToItems(ev *rollout.Event, seq int64) []runtimesdk.SessionItem {
 	}
 
 	// Turn lifecycle markers map to the duration/end items the settlement guard
-	// recognizes for Codex-family transcripts.
+	// recognizes for Codex-family transcripts. The marker id matches the live
+	// turn/completed marker (turn:<turn_id>) so the two sources dedupe.
 	if ev.Message != nil {
 		switch ev.Message.Type {
 		case rollout.PayloadTaskComplete:
 			text := strings.TrimSpace(ev.Message.LastAgentMessage)
+			id := ""
+			if ev.Message.TurnID != "" {
+				id = "turn:" + ev.Message.TurnID
+			}
 			return []runtimesdk.SessionItem{{
-				Seq: seq, Kind: "turn_end", Role: "system", Text: text, Timestamp: ts,
+				ID: id, Seq: seq, Kind: "turn_end", Role: "system", Text: text, Timestamp: ts,
 			}}
 		case rollout.PayloadTurnAborted:
+			id := ""
+			if ev.Message.TurnID != "" {
+				id = "turn:" + ev.Message.TurnID
+			}
 			return []runtimesdk.SessionItem{{
-				Seq: seq, Kind: "turn_aborted", Role: "system", Timestamp: ts,
+				ID: id, Seq: seq, Kind: "turn_aborted", Role: "system", Timestamp: ts,
 			}}
 		}
 	}

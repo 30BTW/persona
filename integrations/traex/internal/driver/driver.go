@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -66,6 +67,10 @@ type Config struct {
 	// PollInterval is the on-disk rescan interval. 0 defaults to 2s; tests
 	// set a small value.
 	PollInterval time.Duration
+	// InterruptSettleTimeout bounds how long session.interrupt waits for the
+	// corresponding turn/completed before reporting settled:false. 0 defaults
+	// to 10s.
+	InterruptSettleTimeout time.Duration
 	// Reconnect timings for the runtime.sock client.
 	BaseRetry time.Duration
 	MaxRetry  time.Duration
@@ -85,6 +90,11 @@ type Driver struct {
 	store *traexstore.Store
 	rt    *runtimesdk.Client
 
+	// identity is the durable ownership + session-id mapping.
+	identity *identityStore
+	// turns tracks turn/completed settlement for interrupt.
+	turns *turnTracker
+
 	descMu sync.RWMutex
 	desc   runtimesdk.DriverDescriptor
 
@@ -97,11 +107,28 @@ type Driver struct {
 	mu       sync.Mutex
 	sessions map[string]*sessionState
 
+	watchMu sync.Mutex
+	watches map[string]watchState
+
+	// imageDir holds materialized inbound images for the app-server. It is
+	// created lazily with 0700 and removed on Close.
+	imageDirOnce sync.Once
+	imageDir     string
+	imageDirErr  error
+
 	closeOnce sync.Once
 	closed    chan struct{}
 	ctx       context.Context
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
+}
+
+// watchState is the idempotent session.watch registration for one node
+// session. It records the last cursor the node asked to catch up from.
+type watchState struct {
+	SinceSeq   int64
+	History    string
+	Transcript bool
 }
 
 // sessionState tracks one live or discovered conversation.
@@ -110,13 +137,25 @@ type sessionState struct {
 	AppThread string
 	CWD       string
 	Model     string
+	Effort    string
+	Mode      string
 	turnID    string
 
-	// readSeq is the last assigned transcript sequence for cursor tails.
-	readSeq int64
-	cursor  int64
-	// cursorSeeded marks whether cursor/readSeq were initialized from disk.
+	// book is the single monotonic sequence authority for pushed items.
+	book *seqBook
+	// log retains book-assigned live items for session.items paging when no
+	// rollout backs the session (fake/test app-servers or not-yet-flushed
+	// threads). Disk-backed sessions page from the store instead.
+	log []runtimesdk.SessionItem
+	// diskKnown reports that a rollout projection has been seeded for this
+	// state; once true the store is the paging authority.
+	diskKnown bool
+	// cursor is the committed disk byte offset for tailing.
+	cursor int64
+	// cursorSeeded marks whether cursor/book were initialized from disk.
 	cursorSeeded bool
+	// owned reports whether this driver started or took the session over.
+	owned bool
 }
 
 // New constructs the driver and its runtime.sock client. It does not connect
@@ -135,11 +174,18 @@ func New(cfg Config) (*Driver, error) {
 	bin := traexhome.Config{Home: cfg.Home, Bin: cfg.Bin}.ResolveBin()
 	cfg.Bin = bin
 
+	identity := loadIdentity(home)
+	store := traexstore.New(home)
+	store.SetOwnership(identity.IsOwned)
+
 	d := &Driver{
 		cfg:      cfg,
 		home:     home,
-		store:    traexstore.New(home),
+		store:    store,
+		identity: identity,
+		turns:    newTurnTracker(),
 		sessions: map[string]*sessionState{},
+		watches:  map[string]watchState{},
 		closed:   make(chan struct{}),
 		approver: cfg.Approver,
 	}
@@ -234,6 +280,9 @@ func (d *Driver) Close() error {
 	if app != nil {
 		_ = app.Close()
 	}
+	if d.imageDir != "" {
+		_ = os.RemoveAll(d.imageDir)
+	}
 	d.wg.Wait()
 	return nil
 }
@@ -263,15 +312,7 @@ func (d *Driver) handleHello(_ runtimesdk.HelloResponse) {
 
 // PushSnapshot scans the home and pushes the runtime.sessions snapshot.
 func (d *Driver) PushSnapshot(ctx context.Context) error {
-	rows, err := d.store.Rows()
-	if err != nil {
-		return err
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	_, err = d.rt.PushSessions(rows, nil)
-	return err
+	return d.pushSnapshot(ctx)
 }
 
 // PublishDescriptor rebuilds the descriptor with an updated CLI version and
