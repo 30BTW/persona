@@ -147,7 +147,7 @@ it.each([
 
 it.each([
   { name: "network failure", answer: null, response: () => Response.json(body) },
-  { name: "JSON 401", answer: { ...wire, status: 401 }, status: 401, response: () => Response.json({}, { status: 401 }), unauthorized: true },
+  { name: "JSON 401", answer: { ...wire, status: 401 }, status: 401, response: () => Response.json({ error: "invalid token" }, { status: 401 }), unauthorized: true },
   { name: "JSON 403", answer: { ...wire, status: 403 }, status: 403, response: () => Response.json({}, { status: 403 }) },
   {
     name: "opaque redirect", answer: { ...wire, status: 0, type: "opaqueredirect" as const }, status: 401, reload: true,
@@ -263,7 +263,7 @@ it("does not call the unauthorized handler on a JSON 401", async () => {
   const unauthorized = vi.fn();
   const restore = handleUnauthorized(unauthorized);
   try {
-    fetcher.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+    fetcher.mockResolvedValueOnce(Response.json({ error: "invalid token" }, { status: 401 }));
     startEarlyReads();
     await expect(takeEarlyAssistant(context())).rejects.toMatchObject({ status: 401 });
     expect(unauthorized).not.toHaveBeenCalled();
@@ -434,7 +434,7 @@ it("leaves a JSON 401 from early items to the ordinary read", async () => {
   try {
     saveFeed();
     fetcher.mockResolvedValueOnce(Response.json(body));
-    fetcher.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+    fetcher.mockResolvedValueOnce(Response.json({ error: "invalid token" }, { status: 401 }));
     startEarlyReads();
     await expect(takeEarlyItems(cachedPath, credentialOwner())).rejects.toMatchObject({ status: 401 });
     expect(unauthorized).not.toHaveBeenCalled();

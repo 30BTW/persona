@@ -1,9 +1,9 @@
-import { type SignOutReason, storedCredentials, storeCredentials, OP_HEADERS, compatibleEnvelope, requestForHub } from "./compatibility";
+import { type SignOutDiagnostics, type SignOutReason, storedCredentials, storeCredentials, OP_HEADERS, compatibleEnvelope, requestForHub } from "./compatibility";
 // REST client for the hub. The page is served by the hub itself (same origin), so every path is relative.
 
 import { MANAGER_HEADER, defaultManager, managerHeaderFor, shownManager } from "./manager-choice";
 import { BASE } from "./base";
-import { intercepted, reloadForSignIn } from "./edge-auth";
+import { edgeAuthStatus, hubAuthRejected, intercepted, reloadForSignIn, responseContentType } from "./edge-auth";
 import { requestCrumb } from "./error-hook";
 import { currentLanguage, t } from "../i18n";
 import { HubUnreachableError, isNetworkFailure, isProgramError } from "./network-failure";
@@ -177,10 +177,10 @@ export function getToken(): string {
   return storedCredentials().token || getTemporaryViewToken();
 }
 
-export function setToken(token: string, tokenId?: string, reason?: SignOutReason) {
+export function setToken(token: string, tokenId?: string, reason?: SignOutReason, diagnostics?: SignOutDiagnostics) {
   if (token !== getToken() || !token) clearFeedCache();
   if (!token) clearTemporaryViewToken();
-  storeCredentials(token, tokenId, undefined, reason);
+  storeCredentials(token, tokenId, undefined, reason, diagnostics);
   credentialOwner();
 }
 
@@ -240,8 +240,26 @@ export function sessionHistoryNotFound(e: unknown): e is ApiError {
     (typeof e.body.reason === "string" || typeof e.body.detail === "string");
 }
 
-type UnauthorizedHandler = (reason?: "http_401" | "ws_4001") => void;
+type UnauthorizedReason = "http_401" | "ws_4001";
+type UnauthorizedHandler = (reason?: UnauthorizedReason) => void;
 let onUnauthorized: UnauthorizedHandler = () => {};
+let latestHTTP401: SignOutDiagnostics | undefined;
+
+/** Details of the HTTP 401 currently being dispatched; App reads them in the synchronous unauthorized callback. */
+export function latestHttp401Diagnostics(): SignOutDiagnostics | undefined {
+  return latestHTTP401;
+}
+
+/** Facts persisted with an HTTP sign-out; the route is reduced to a pattern before it reaches storage. */
+function http401Diagnostics(path: string, res: Response, isJson: boolean): SignOutDiagnostics {
+  return { route: path, status: res.status, contentType: responseContentType(res.headers), isJson };
+}
+
+/** Only the Hub's own refusal may end the session. The header is authoritative; an older Hub is recognized by its
+ *  JSON error body. A non-JSON proxy refusal was handled as edge sign-in interception before this point. */
+function isHub401(res: Response, isJson: boolean, data: Record<string, unknown>): boolean {
+  return res.status === 401 && (hubAuthRejected(res) || (isJson && typeof data.error === "string"));
+}
 /** What a 401 does from now on; returns what it did before, for a caller that sets it only for a while. */
 export function handleUnauthorized(fn: UnauthorizedHandler): UnauthorizedHandler {
   const before = onUnauthorized;
@@ -570,7 +588,9 @@ async function runSharedGet(key: string, entry: InFlightGet, path: string, init:
           throw unreachable(e);
         }
         const notModified = res.status === 304 && (allowNotModified || headers.has("If-None-Match"));
-        if (!notModified && !allowHtmlResponse && intercepted(res)) {
+        // Some test hubs (and a few proxies) omit Content-Type. Read that body once: a JSON Hub refusal still counts,
+        // while an empty or plain body is an edge interception rather than a credential rejection.
+        if (!notModified && !allowHtmlResponse && intercepted(res) && !edgeAuthStatus(res.status)) {
           requestCrumb(method, path, res.status);
           if (owner === undefined || (owner === credentialOwner() && (init.token === undefined || init.token === getToken()))) {
             reloadForSignIn();
@@ -581,15 +601,24 @@ async function runSharedGet(key: string, entry: InFlightGet, path: string, init:
         let data: Record<string, unknown> = {};
         let isJson = false;
         try {
-          data = text ? JSON.parse(text) : {};
-          isJson = typeof data === "object" && data !== null && !Array.isArray(data);
+          const nonEmpty = text.trim() !== "";
+          data = nonEmpty ? JSON.parse(text) : {};
+          isJson = nonEmpty && typeof data === "object" && data !== null && !Array.isArray(data);
         } catch {
           data = { error: /^\s*</.test(text) ? "" : text };
           isJson = false;
         }
+        if (!notModified && !allowHtmlResponse && edgeAuthStatus(res.status) && !isJson && intercepted(res)) {
+          requestCrumb(method, path, res.status);
+          if (owner === undefined || (owner === credentialOwner() && (init.token === undefined || init.token === getToken()))) {
+            reloadForSignIn();
+          }
+          throw new ApiError(res.status || 401, t("lib-api.hub_no_response"), {}, false);
+        }
         if (!res.ok && !notModified) {
           requestCrumb(method, path, res.status);
-          if (res.status === 401 && owner !== undefined && owner === credentialOwner() && (init.token === undefined || init.token === getToken())) {
+          if (isHub401(res, isJson, data) && owner !== undefined && owner === credentialOwner() && (init.token === undefined || init.token === getToken())) {
+            latestHTTP401 = http401Diagnostics(path, res, isJson);
             onUnauthorized("http_401");
           }
           const msg = typeof data.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
@@ -631,7 +660,7 @@ async function request<T>(path: string, init: ApiOptions, binary = false): Promi
   const notModified = res.status === 304 && (allowNotModified || headers.has("If-None-Match"));
   // The session visualization route is the one /api route whose own answer is a text/html fragment (#10321): its
   // callers opt out of the sign-in-page guard, which otherwise assumes the hub only ever answers /api with JSON.
-  if (!notModified && !allowHtmlResponse && intercepted(res)) {
+  if (!notModified && !allowHtmlResponse && intercepted(res) && !edgeAuthStatus(res.status)) {
     requestCrumb(method, path, res.status);
     // Retired requests cannot reload a replacement view or credential; an unowned pairing probe can still sign in.
     if ((isAuthContextCurrent?.() ?? true)
@@ -648,17 +677,29 @@ async function request<T>(path: string, init: ApiOptions, binary = false): Promi
   let data: Record<string, unknown> = {};
   let isJson = false;
   try {
-    data = text ? JSON.parse(text) : {};
-    isJson = typeof data === "object" && data !== null && !Array.isArray(data);
+    const nonEmpty = text.trim() !== "";
+    data = nonEmpty ? JSON.parse(text) : {};
+    isJson = nonEmpty && typeof data === "object" && data !== null && !Array.isArray(data);
   } catch {
     // a proxy's HTML error page says nothing a person can use: the status stands in for it
     data = { error: /^\s*</.test(text) ? "" : text };
     isJson = false;
   }
+  if (!notModified && !allowHtmlResponse && edgeAuthStatus(res.status) && !isJson && intercepted(res)) {
+    requestCrumb(method, path, res.status);
+    if ((isAuthContextCurrent?.() ?? true)
+      && (owner === undefined || (owner === credentialOwner() && (init.token === undefined || init.token === getToken())))) {
+      reloadForSignIn();
+    }
+    throw new ApiError(res.status || 401, t("lib-api.hub_no_response"), {}, false);
+  }
   if (!res.ok && !notModified) {
     requestCrumb(method, path, res.status);
-    if (res.status === 401 && owner !== undefined && owner === credentialOwner() && (init.token === undefined || init.token === getToken())
-      && (isAuthContextCurrent?.() ?? true)) onUnauthorized("http_401");
+    if (isHub401(res, isJson, data) && owner !== undefined && owner === credentialOwner() && (init.token === undefined || init.token === getToken())
+      && (isAuthContextCurrent?.() ?? true)) {
+      latestHTTP401 = http401Diagnostics(path, res, isJson);
+      onUnauthorized("http_401");
+    }
     const msg = typeof data.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
     noteCompat409(res.status, data);
     throw new ApiError(res.status, msg, data, isJson, res.headers?.get("X-Request-Id") ?? undefined, path, retryAfterOf(res.headers), readFailed);

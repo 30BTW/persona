@@ -7,7 +7,9 @@
 // Reporting never throws and never reports itself.
 
 import type { ErrorBreadcrumb, ErrorException, ErrorFrame, ErrorLevel, ErrorReport } from "./extension-wire";
-import { listenForWindowErrors, setErrorSink, type ErrorSink } from "./error-hook";
+import { listenForWindowErrors, pathPattern, setErrorSink, urlPath, type ErrorSink } from "./error-hook";
+
+export { pathPattern, urlPath };
 
 export const ERROR_REPORTS_FEATURE = "error_reports";
 export const QUEUE_KEY = "persona.errorReports";
@@ -24,14 +26,6 @@ const MAX_FRAMES = 50;
 
 // ── scrubbing ──────────────────────────────────────────
 
-/** A URL (or a path) cut to its path: no scheme, host, query or fragment. Anything that isn't one stays as it is. */
-export function urlPath(raw: string): string {
-  const s = raw.trim();
-  const m = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s]*([^?#\s]*)/i.exec(s);
-  if (m) return m[1] || "/";
-  return s.replace(/[?#].*$/s, "");
-}
-
 /** First-pass scrub of free text (an error message): URLs become their path, queries and fragments go, so do e-mail
  *  addresses. The hub scrubs again. */
 export function scrubText(text: string): string {
@@ -42,26 +36,6 @@ export function scrubText(text: string): string {
 }
 
 const truncate = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-
-// The words of the hub's API paths; any other segment (a machine, session, item id, a name) becomes `:id`.
-const API_WORDS = new Set(
-  ("accounts agents archive assistant attach auth auto-upgrade before bind binding blob blocked botmux bots browser bulk catalog " +
-    "channels chats check claude-dirs close code comments computer config connectors contributions conversations convert create " +
-    "current data days decisions deploy diff dirs discover dismiss doc doctor documents done draft enabled engine error-reports " +
-    "events extensions file files find fix flags fork fresh fs full git health herdr history hub image import inbox info install " +
-    "interactions interrupt items kb kb-search lark launchers log login logout looks machines mail managers markets memory messages " +
-    "metrics missing model-config modes moments move mutes notify oauth owner pair pair-codes panes people personas pinned pins posts " +
-    "prefs prepare presets preview providers purposes queue quick quota raw reactions read reconnect refresh reject rename replies " +
-    "reply resolve restore retry rewind route run runs screen secrets seen send sessions settings show skills spaces split start " +
-    "status step suggestion tabs task-plans tasks thread thumb today todos token tokens translate trash tree triage ui unarchive " +
-    "update upgrade upgrades usage windows workspace-board workspaces worktree").split(" "),
-);
-
-/** An API path as a pattern: no query, every segment that isn't one of the API's own words `:id`. */
-export function pathPattern(path: string): string {
-  const p = urlPath(path).replace(/^\/api\/v1(?=\/|$)/, "");
-  return p.split("/").map((seg) => (seg === "" || API_WORDS.has(seg) ? seg : ":id")).join("/") || "/";
-}
 
 // ── stacks ─────────────────────────────────────────────
 

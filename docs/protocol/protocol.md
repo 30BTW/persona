@@ -705,6 +705,8 @@ The main API's shared error handling keeps the `error` text and adds a stable `c
 {"error":"invalid token","code":"invalid_token","retryable":false,"delivered":"none"}
 ```
 
+A `401` written by the Hub's own credential-auth layer also carries `X-Persona-Auth: rejected`. Other responses do not carry it: in particular, the retryable `503 token_store_unavailable` answer never does, and the Hub removes the header from relayed or non-auth responses so an upstream proxy cannot forge it. Web clients use the marker, with the JSON error body as a fallback for older Hubs, to distinguish a rejected device credential from a proxy, WAF or SSO sign-in page; a non-JSON upstream `401` must not clear the device credential. Old clients ignore the new header, and the body is unchanged.
+
 `delivered` is `none` / `unknown` / `yes`; absent does not mean not executed. In particular, a plain timeout never gets a made-up `none`. Absent `retryable` does not mean automatic retry is OK either. Node 409 details stay flat (e.g. `draft`, `clearable`) and are not wrapped in a new `data`.
 
 When a hub call to a computer fails with 5xx (or a computer-specific mode refusal), the error body also includes optional `user_message` (a localized plain-language sentence naming the computer, what went wrong, and what the user can do) and optional `machine_name` (the computer's display name when known). Existing fields (`error`, `code`, `detail`, `retryable`, `delivered`) remain unchanged so older clients keep working, while newer clients prefer `user_message` over generic HTTP 5xx copy and show HTTP status / `X-Request-Id` as secondary detail.

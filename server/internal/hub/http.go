@@ -385,7 +385,11 @@ type statusWriter struct {
 	why             string // what the hub's own server error said, for its request line (NoteError)
 }
 
-func (s *statusWriter) WriteHeader(code int) { s.status = code; s.ResponseWriter.WriteHeader(code) }
+func (s *statusWriter) WriteHeader(code int) {
+	s.status = code
+	httpauth.NoteHubAuthStatus(s.Header(), code, s.securityFailure)
+	s.ResponseWriter.WriteHeader(code)
+}
 
 // NoteError captures the hub's own error details without inspecting a relayed response.
 func (s *statusWriter) NoteError(status int, body map[string]any) {
