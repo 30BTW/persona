@@ -288,6 +288,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
   const opens = !!todo && !!steps && (steps.steps.length > 0 || (!usageLimitMark && ((steps.planItems?.length ?? 0) > 0 || !!original)));
   const row = (
     <TaskRowFrame
+      className="rounded-control"
       data-task-slot={card.id}
       data-counts-open={countsOpen ? "true" : "false"}
       aria-expanded={opens ? open : undefined}
@@ -345,7 +346,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
       {waitInfo}
       {opens && todo && (
         <DisclosureBody open={open} lazy id={stepsId}>
-          <RowStepsBody todoId={todo.id} steps={steps} original={original} />
+          <RowStepsBody todoId={todo.id} steps={steps} original={original} hasSession={taskChatAgents(todo).length > 0} />
         </DisclosureBody>
       )}
     </div>

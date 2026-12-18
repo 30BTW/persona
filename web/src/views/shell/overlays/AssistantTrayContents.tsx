@@ -270,7 +270,7 @@ function RunningAgentRow({ session, activity }: { session: Session; activity?: B
   const rpgIcons = useRpgRoleIcons();
   const detail = backgroundWorkLine(activity) ?? session.activity?.trim();
   return (
-    <button type="button" data-running-agent={`${session.machine_id}/${session.session_id}`} onClick={() => openAgent(session.machine_id, session.session_id)} className="flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left hover:bg-hover">
+    <button type="button" data-running-agent={`${session.machine_id}/${session.session_id}`} onClick={() => openAgent(session.machine_id, session.session_id)} className="flex w-full min-w-0 items-center gap-3 rounded-control px-2.5 py-2.5 text-left hover:bg-hover">
       {rpgIcons ? (
         <span className="relative inline-flex shrink-0" data-rpg-avatar-badge="">
           <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(session)} size={20} />
@@ -301,7 +301,7 @@ function QueuedTaskRow({ entry }: { entry: QueuedRunningTask }) {
       data-task-slot={item.card.id}
       data-counts-open={item.countsOpen ? "true" : "false"}
       onClick={() => openTask(item.todo.id)}
-      className="flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left hover:bg-hover"
+      className="flex w-full min-w-0 items-center gap-3 rounded-control px-2.5 py-2.5 text-left hover:bg-hover"
     >
       <span data-task-mark="queued" className="flex w-4 shrink-0 justify-center">
         <StatusMark state="idle" size="sm" />
@@ -322,14 +322,32 @@ function QueuedTaskRow({ entry }: { entry: QueuedRunningTask }) {
 
 /** A fold inside a tray (#24596, S06): the shared fold (DESIGN_SYSTEM.md 3.10.1, a header that names its section and
  *  how many it holds), a full-width row with a 44 px touch area; its rows mount when it opens. */
-function TrayFold({ open, onToggle, label, children }: { open: boolean; onToggle: () => void; label: string; children: React.ReactNode }) {
+function TrayFold({ open, onToggle, label, headerAttrs, children }: { open: boolean; onToggle: () => void; label: string; headerAttrs?: Record<string, string | boolean | undefined>; children: React.ReactNode }) {
   return (
-    <>
-      <DisclosureHeader open={open} onToggle={onToggle} className="touch-hit flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs text-ink-2 hover:bg-hover">
+    <div className="flex flex-col">
+      <DisclosureHeader open={open} onToggle={onToggle} {...headerAttrs} className="touch-hit flex w-full min-w-0 items-center gap-2 rounded-control px-2.5 py-2 text-left text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink">
         <span className="min-w-0 truncate">{label}</span>
       </DisclosureHeader>
-      <DisclosureBody open={open} lazy className="divide-y divide-line border-t border-line">{children}</DisclosureBody>
-    </>
+      <DisclosureBody open={open} lazy className="flex flex-col gap-0.5 pt-0.5">{children}</DisclosureBody>
+    </div>
+  );
+}
+
+/** Queued tasks in the In progress tray: collapsible like Not started, folded by default when active work is shown above. */
+function RunningQueuedSection({ items, defaultOpen, renderRow }: { items: readonly QueuedRunningTask[]; defaultOpen: boolean; renderRow: (entry: QueuedRunningTask) => React.ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
+  if (!items.length) return null;
+  return (
+    <div data-details-queued>
+      <TrayFold
+        open={open}
+        onToggle={() => setOpen((value) => !value)}
+        label={t("assistant-tasks.overview_queued_group", { count: items.length })}
+        headerAttrs={{ "data-details-queued-header": "" }}
+      >
+        {items.map((entry) => renderRow(entry))}
+      </TrayFold>
+    </div>
   );
 }
 
@@ -651,21 +669,18 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
           ? <Suspense fallback={<Loading />}><VerifyDrawer key={openKey(selectedVerify)} todo={selectedVerify.todo} conversation={conversation} /></Suspense>
           : <p className="p-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
       </div> : <div data-tray-list className="min-h-0 grow overflow-y-auto overscroll-contain">
-        {runningDetails && <div className="divide-y divide-line">
+        {runningDetails && <div className="flex flex-col gap-1 p-2">
           {runningDetails.working.map((item) => item.kind === "task"
             ? runningRow(item)
             : <RunningAgentRow key={item.key} session={item.session} activity={item.activity} />)}
-          {runningDetails.queued.length > 0 && (
-            <div data-details-queued className="divide-y divide-line">
-              <div data-details-queued-header className="px-3 py-1.5 text-submeta font-medium text-ink-3">
-                {t("assistant-tasks.overview_queued_group", { count: runningDetails.queued.length })}
-              </div>
-              {runningDetails.queued.map((entry) => progress?.steps.get(entry.item.todo.id)?.steps.length
-                ? runningRow(entry.item, entry)
-                : <QueuedTaskRow key={entry.item.key} entry={entry} />)}
-            </div>
-          )}
-          {!count && !runningDetails.working.length && !runningDetails.queued.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_progress")}</p>}
+          <RunningQueuedSection
+            items={runningDetails.queued}
+            defaultOpen={runningDetails.working.length === 0}
+            renderRow={(entry) => progress?.steps.get(entry.item.todo.id)?.steps.length
+              ? runningRow(entry.item, entry)
+              : <QueuedTaskRow key={entry.item.key} entry={entry} />}
+          />
+          {!count && !runningDetails.working.length && !runningDetails.queued.length && <p className="px-2.5 py-2.5 text-sm text-ink-2">{t("assistant-tasks.tray_empty_progress")}</p>}
           {runningDetails.shelved.length > 0 && (
             <div data-progress-shelved title={t("assistant-tasks.tray_shelved_hint")}>
               <TrayFold open={showShelved} onToggle={toggleShelved} label={t("assistant-tasks.tray_shelved", { count: runningDetails.shelved.length })}>
