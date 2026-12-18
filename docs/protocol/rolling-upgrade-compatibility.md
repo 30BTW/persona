@@ -1262,6 +1262,19 @@ Clients adopt the tray entry by entry (#25810 phases 2 to 4); the fallback goes 
 | Older manager reading a task list a newer one saved | The unknown `wake_on` is ignored and dropped when that manager saves the list: the follow-up runs at its time, without waiting for a reply. |
 | Older clients | They ignore `wake_on` on a task, and their edits keep it: no app route sets or clears it. |
 
+## Feature channels (`feature_channels`)
+
+The manager names `feature_channels` once it stores a feature channel and answers its fields on `GET` and `PUT
+/api/v1/assistant` ([feature channels](../architecture/feature-channels.md#api)). The hub lists the feature only for the
+default manager.
+
+- New client, older manager: no capability, so the client shows no channel and Labs works on the stored choices as
+  before. An older manager ignores `feature_channel` and `feature_overrides`, so a client sends them only with the
+  capability.
+- Older client, new manager: the Labs fields still carry the stored choice, so on `beta` or `dev` an older client shows
+  a feature nobody chose as off while the manager runs it. The view's per-feature booleans carry the effective value.
+- An older manager that writes the settings back keeps `feature_channel`, as it keeps every field it does not know.
+
 ## Collaboration roles (`model_roles`)
 
 The manager announces `model_roles` after it registers `GET /api/v1/model-roles` and the role edit routes. The hub advertises the feature only for the default manager. Clients keep the existing model settings and saved profiles when that manager has no roles route. Existing tier fields and candidate aliases remain readable. `display_name` and `prompt` are optional tier fields. A new manager receiving an older profile edit that omits them keeps their stored values. The standalone catalog lives in the additive `model_tiers` setting. Its absence derives defaults from existing model purposes. The shared `assistant.supervise` override retains its existing binding and revision fields, so older managers still read that binding.

@@ -1,9 +1,17 @@
 package featurechanneladapt
 
-// Record is the manager settings that store the owner's choice for a registered feature, other than the Labs choices
-// in assistantwire.UILabs. nil is no choice. The manager's settings embed it, so each field keeps its JSON name in the
-// stored settings document.
+import (
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
+	"github.com/nwverse/persona/server/internal/domainkit/opt"
+)
+
+// Record is the manager settings featurechannel reads, other than the Labs choices in assistantwire.UILabs: the
+// feature channel, and the owner's choice for a registered feature (nil is no choice). The manager's settings embed
+// it, so each field keeps its JSON name in the stored settings document.
 type Record struct {
+	// FeatureChannel is the channel the owner chose: "stable", "beta" or "dev". Empty, or a channel this version does
+	// not know, is stable (Channel).
+	FeatureChannel string `json:"feature_channel,omitempty"`
 	// CoveredByTask is opt-in (nil/false by default): lets a supervisor record that remaining work is covered by
 	// another open, actively worked task via task_review's covered_by_todo_id (#31238). Off keeps the historical
 	// follow-up / internal-date-park paths unchanged.
@@ -46,4 +54,10 @@ func (r Record) fields() map[string]*bool {
 		"health_strength_atlas":       r.HealthStrengthAtlas,
 		"sidebar_derived_nav":         r.SidebarDerivedNav,
 	}
+}
+
+// Channel is the channel r stores: stable when it stores none, or one this version does not know.
+func (r Record) Channel() featurechannel.Channel {
+	return opt.Fold(ChannelFromWire(r.FeatureChannel), func(c featurechannel.Channel) featurechannel.Channel { return c },
+		featurechannel.ChannelStable)
 }

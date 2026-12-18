@@ -33,7 +33,7 @@ func settingsWith(t *testing.T, name, choice string) (assistantwire.UILabs, Reco
 // manager read these settings before featurechannel: no choice and off are off. A feature that needs a module is off
 // while the manager says it runs none.
 func TestOnTheStableChannelAChoiceIsWhatTheSettingSays(t *testing.T) {
-	needsModule := map[string]bool{"health_main_chat": true}
+	needsModule := map[string]bool{"health_main_chat": true, "health_strength_atlas": true}
 	for _, field := range managerFields() {
 		for _, tc := range []struct {
 			choice string
