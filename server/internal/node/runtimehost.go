@@ -85,8 +85,7 @@ func (rh *RuntimeHost) waitDone() {
 
 // NewRuntimeHost takes the node's data directory and the runtime endpoint address. Attach starts it.
 func NewRuntimeHost(version, dataDir, path string) *RuntimeHost {
-	rh := &RuntimeHost{reg: newRuntimeRegistry(), dataDir: dataDir, path: path, version: version,
-		logger: log.New(os.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)}
+	rh := &RuntimeHost{reg: newRuntimeRegistry(), dataDir: dataDir, path: path, version: version, logger: log.New(os.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)}
 	rh.reg.logf = rh.logger.Printf
 	rh.registerBridges()
 	return rh
@@ -1079,6 +1078,9 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		if rerr != nil {
 			return nil, &rpc.Error{Code: "relay_ticket_invalid", Message: rerr.Error()}
 		}
+		if !runtimeIDRe.MatchString(resolved) { // ResolveHello may namespace; re-check the replaced id fail-closed
+			return nil, errors.New("runtime.hello: resolved runtime id does not match the runtime id grammar")
+		}
 		hello.Runtime = resolved
 		hello.Name = strings.TrimSpace(hello.Name)
 		if hello.Agent = strings.TrimSpace(hello.Agent); hello.Agent != "" && !runtimeIDRe.MatchString(hello.Agent) {
@@ -1115,8 +1117,7 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		offer := rh.packageOffer(h, hello)
 		if updateOnly {
 			rh.releaseHubAfterHello(h)
-			res := map[string]any{"protocol": RuntimeProtocol, "node_version": rh.version, "hub": false,
-				"features": features}
+			res := map[string]any{"protocol": RuntimeProtocol, "node_version": rh.version, "hub": false, "features": features}
 			if offer != nil {
 				res["update"] = offer
 			}
@@ -1153,8 +1154,7 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		if !rpc.AfterReply(ctx, func() { rh.releaseHubAfterHello(h) }) {
 			rh.releaseHubAfterHello(h)
 		}
-		res := map[string]any{"protocol": RuntimeProtocol, "node_version": rh.version, "hub": helloHub,
-			"features": features}
+		res := map[string]any{"protocol": RuntimeProtocol, "node_version": rh.version, "hub": helloHub, "features": features}
 		if !h.isDaemon() && len(helloKeep) > 0 {
 			res["keep_sessions"] = helloKeep
 		}
