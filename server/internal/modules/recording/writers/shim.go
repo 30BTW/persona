@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/kbdoc"
+	"github.com/nwverse/persona/server/extensions/recording/kbport"
 	"github.com/nwverse/persona/server/extensions/recording/livealgo"
 	"github.com/nwverse/persona/server/extensions/recording/recapalgo"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -64,7 +66,11 @@ type engine struct {
 // store is the knowledge base's store as the writers see it: the port, the store's locks under their names, and the
 // audio writers' state, which is this module's and one per store.
 type store struct {
-	core     recordingwire.Core
+	core recordingwire.Core
+	// kb is the domain-neutral coarse document store (core.KBDoc()) the structured
+	// minutes, recap and book reads go through. It is the same six-method port the
+	// standalone recording extension uses.
+	kb       kbport.Store
 	readOnly bool
 	// recMu guards a recording's read-compare-write, meetMu meeting.json's read-modify-write, recFilesMu its files
 	// and the commit recovery, metaMu every entry's meta.json: the store's own locks (recordingwire.Writer.Locks),
@@ -105,7 +111,7 @@ type audioState struct {
 
 func newStore(core recordingwire.Core, state *storeState) *store {
 	l := core.Locks()
-	return &store{core: core, readOnly: core.ReadOnly(), recMu: l.Recordings, meetMu: l.Meeting, metaMu: l.Meta,
+	return &store{core: core, kb: core.KBDoc(), readOnly: core.ReadOnly(), recMu: l.Recordings, meetMu: l.Meeting, metaMu: l.Meta,
 		recFilesMu: filesLock{Locker: l.Files, read: l.FilesRead}, storeState: state}
 }
 
@@ -444,16 +450,139 @@ func (s *store) Items(kind string) []*Item {
 	return out
 }
 func (s *store) ReadMinutes(id string) (*Minutes, error) {
-	return s.core.ReadMinutes(recordingwire.ID(id))
+	return ReadMinutesDoc(s.kb, recordingwire.ID(id))
 }
 func (s *store) readRecap(id string) (*DayRecap, error) {
-	return s.core.ReadRecap(recordingwire.ID(id))
+	return readRecapDoc(s.kb, recordingwire.ID(id))
 }
 func (s *store) readPhotos(id string) (photoBook, error) {
-	return s.core.PhotoBook(recordingwire.ID(id))
+	return readPhotosDoc(s.kb, recordingwire.ID(id))
 }
 func (s *store) readArtifacts(id string) (artifactBook, error) {
-	return s.core.ArtifactBook(recordingwire.ID(id))
+	return readArtifactsDoc(s.kb, recordingwire.ID(id))
+}
+
+// ReadMinutesDoc reads one recording's minutes.json through the domain-neutral
+// KB document port. It preserves the historical Store.ReadMinutes contract:
+// kbwire.ErrNotFound when the domain or the document is absent or the id is not
+// a usable segment, and the raw JSON decode error for corrupt bytes. The
+// recording package's request readers share this one decoder.
+func ReadMinutesDoc(kb kbport.Store, id recordingwire.ID) (*Minutes, error) {
+	raw, err := snapshotPart(kb, id, kbdoc.DocMinutes)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return nil, ErrNotFound
+	}
+	var m Minutes
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func readRecapDoc(kb kbport.Store, id recordingwire.ID) (*DayRecap, error) {
+	raw, err := snapshotPart(kb, id, kbdoc.DocRecap)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return nil, ErrNotFound
+	}
+	var rc DayRecap
+	if err := json.Unmarshal(raw, &rc); err != nil {
+		return nil, err
+	}
+	return &rc, nil
+}
+
+func readPhotosDoc(kb kbport.Store, id recordingwire.ID) (photoBook, error) {
+	raw, err := snapshotBook(kb, id, kbdoc.BookPhotos)
+	if err != nil {
+		return photoBook{}, err
+	}
+	b := photoBook{Next: 1}
+	if raw == nil {
+		return b, nil // no photos.json: an empty book, never an error
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return photoBook{}, fmt.Errorf("photos of %s: %w", id, err)
+	}
+	normalizeReadPhotoBook(&b)
+	return b, nil
+}
+
+func readArtifactsDoc(kb kbport.Store, id recordingwire.ID) (artifactBook, error) {
+	raw, err := snapshotBook(kb, id, kbdoc.BookArtifacts)
+	if err != nil {
+		return artifactBook{}, err
+	}
+	b := artifactBook{Next: 1}
+	if raw == nil {
+		return b, nil // no artifacts.json: an empty book, never an error
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return artifactBook{}, fmt.Errorf("artifacts of %s: %w", id, err)
+	}
+	b.Next = max(b.Next, 1)
+	for _, a := range b.Artifacts {
+		b.Next = max(b.Next, a.N+1)
+	}
+	return b, nil
+}
+
+// snapshotPart fetches one requested document part through the neutral store and
+// translates the coarse port's missing-domain/invalid-id codes to the
+// kbwire.ErrNotFound the writers and routes match with errors.Is. A missing part
+// returns nil bytes with no error; the caller maps that to ErrNotFound.
+func snapshotPart(kb kbport.Store, id recordingwire.ID, kind kbdoc.DocKind) ([]byte, error) {
+	snap, err := kb.ReadSnapshot(context.Background(), kbdoc.DomainID(id), kind)
+	if err != nil {
+		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound || kbdoc.ErrorCodeOf(err) == kbdoc.CodeInvalidParams {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	for _, p := range snap.Parts {
+		if p.Kind == kind {
+			return p.Content, nil
+		}
+	}
+	return nil, nil
+}
+
+// snapshotBook fetches one structured book. A domain that is gone (missing,
+// tombstoned or an invalid id) reads as an absent book: the historical
+// readPhotos/readArtifacts readers returned an empty book with no error when the
+// file was not there.
+func snapshotBook(kb kbport.Store, id recordingwire.ID, book kbdoc.BookName) ([]byte, error) {
+	snap, err := kb.ReadSnapshot(context.Background(), kbdoc.DomainID(id))
+	if err != nil {
+		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound || kbdoc.ErrorCodeOf(err) == kbdoc.CodeInvalidParams {
+			return nil, nil
+		}
+		return nil, err
+	}
+	for _, b := range snap.Books {
+		if b.Book == book {
+			return b.Data, nil
+		}
+	}
+	return nil, nil
+}
+
+// normalizeReadPhotoBook applies the read-side high-water mark the Core's
+// readPhotosLocked always did: a file written by hand or cut short must not
+// hand out a reused photo/deletion number.
+func normalizeReadPhotoBook(b *photoBook) {
+	b.Next = max(b.Next, 1)
+	for _, p := range b.Photos {
+		b.Next = max(b.Next, p.N+1)
+	}
+	for _, d := range b.Deleted {
+		b.Next = max(b.Next, d.N+1)
+	}
 }
 
 // citedPhotos are the photos recording id's current minutes cite; hasMinutes: it has minutes that can be read.

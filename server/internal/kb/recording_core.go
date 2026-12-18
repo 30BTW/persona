@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/recordingspeakers/recordingspeakersadapt"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -18,6 +19,59 @@ import (
 func RecordingCore(e *Engine) recordingwire.Core { return recordingCore{e} }
 
 type recordingCore struct{ e *Engine }
+
+// KBDoc exposes the domain-neutral coarse document store. It forwards one-for-one
+// to the engine's kbdoc use cases; a nil engine fails closed with
+// kbdoc.CodeUnavailable exactly as kbdocadapt.Adapter does. This thin in-package
+// forwarder exists because kb cannot import kb/kbdocadapt (that package imports
+// kb); it adds no state or logic of its own.
+func (c recordingCore) KBDoc() recordingwire.KBDocStore {
+	if c.e == nil {
+		return recordingKBDoc{}
+	}
+	return recordingKBDoc{docs: c.e.KBDoc()}
+}
+
+// recordingKBDoc adapts *KBDoc's CommitDomain name to the port's Commit and adds
+// the nil-engine guard. Every other method already matches the port signature.
+type recordingKBDoc struct{ docs *KBDoc }
+
+func (d recordingKBDoc) Commit(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitReceipt, error) {
+	if d.docs == nil {
+		return kbdoc.CommitReceipt{}, kbdocUnavailable("knowledge base engine is not configured")
+	}
+	return d.docs.CommitDomain(ctx, c)
+}
+func (d recordingKBDoc) UpdateBook(ctx context.Context, id kbdoc.DomainID, p kbdoc.BookPatch) (int64, error) {
+	if d.docs == nil {
+		return 0, kbdocUnavailable("knowledge base engine is not configured")
+	}
+	return d.docs.UpdateBook(ctx, id, p)
+}
+func (d recordingKBDoc) PutAsset(ctx context.Context, id kbdoc.DomainID, a kbdoc.AssetPut) (kbdoc.AssetRef, error) {
+	if d.docs == nil {
+		return kbdoc.AssetRef{}, kbdocUnavailable("knowledge base engine is not configured")
+	}
+	return d.docs.PutAsset(ctx, id, a)
+}
+func (d recordingKBDoc) GetAsset(ctx context.Context, id kbdoc.DomainID, assetID kbdoc.AssetID, offset, max int64) (kbdoc.AssetChunk, error) {
+	if d.docs == nil {
+		return kbdoc.AssetChunk{}, kbdocUnavailable("knowledge base engine is not configured")
+	}
+	return d.docs.GetAsset(ctx, id, assetID, offset, max)
+}
+func (d recordingKBDoc) ReadSnapshot(ctx context.Context, id kbdoc.DomainID, parts ...kbdoc.DocKind) (kbdoc.Snapshot, error) {
+	if d.docs == nil {
+		return kbdoc.Snapshot{}, kbdocUnavailable("knowledge base engine is not configured")
+	}
+	return d.docs.ReadSnapshot(ctx, id, parts...)
+}
+func (d recordingKBDoc) List(ctx context.Context, q kbdoc.ListQuery) (kbdoc.ListPage, error) {
+	if d.docs == nil {
+		return kbdoc.ListPage{}, kbdocUnavailable("knowledge base engine is not configured")
+	}
+	return d.docs.List(ctx, q)
+}
 
 // The read group.
 
@@ -36,21 +90,9 @@ func (c recordingCore) RecordSnapshot(id recordingwire.ID) (recordingwire.Files,
 	files, m, hub, err := c.e.Store.recordSnapshot(string(id))
 	return portFiles(files), m, hub, err
 }
-func (c recordingCore) ReadMinutes(id recordingwire.ID) (*Minutes, error) {
-	return c.e.Store.ReadMinutes(string(id))
-}
-func (c recordingCore) ReadRecap(id recordingwire.ID) (*DayRecap, error) {
-	return c.e.Store.readRecap(string(id))
-}
 func (c recordingCore) PhotoWords(p PhotoText, clipped bool) string { return photoWords(p, clipped) }
-func (c recordingCore) PhotoBook(id recordingwire.ID) (recordingwire.PhotoBook, error) {
-	return c.e.Store.readPhotos(string(id))
-}
 func (c recordingCore) ArtifactWords(a ArtifactText, clipped bool) string {
 	return artifactWords(a, clipped)
-}
-func (c recordingCore) ArtifactBook(id recordingwire.ID) (recordingwire.ArtifactBook, error) {
-	return c.e.Store.readArtifacts(string(id))
 }
 func (c recordingCore) Tombstoned(id recordingwire.ID) bool {
 	_, gone := c.e.Store.tombstones()[string(id)]

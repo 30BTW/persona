@@ -5,8 +5,25 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
+
+// KBDocStore is the domain-neutral, coarse-grained KB document surface the
+// recording writers read through. Its six methods match the extension port
+// server/extensions/recording/kbport.Store one-for-one (the two interfaces are
+// structurally identical; the composition root asserts the match). It names no
+// recording concept and takes only strong kbdoc ids and kinds; the Core owns
+// the locks, the undo journal and the durable writes. It is an in-process
+// contract, not a public RPC.
+type KBDocStore interface {
+	Commit(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitReceipt, error)
+	UpdateBook(ctx context.Context, id kbdoc.DomainID, p kbdoc.BookPatch) (int64, error)
+	PutAsset(ctx context.Context, id kbdoc.DomainID, a kbdoc.AssetPut) (kbdoc.AssetRef, error)
+	GetAsset(ctx context.Context, id kbdoc.DomainID, assetID kbdoc.AssetID, offset, max int64) (kbdoc.AssetChunk, error)
+	ReadSnapshot(ctx context.Context, id kbdoc.DomainID, parts ...kbdoc.DocKind) (kbdoc.Snapshot, error)
+	List(ctx context.Context, q kbdoc.ListQuery) (kbdoc.ListPage, error)
+}
 
 // Core is the storage port: what the recording module's writers ask of the knowledge base that holds the recordings
 // (docs/plans/plan-kb-recording-port.md, sections 3.5 and 3.6). The knowledge base implements it (an adapter in
@@ -60,6 +77,10 @@ type RecordingLookup interface {
 // has with or without the module; none of them writes.
 type Reader interface {
 	RecordingLookup
+	// KBDoc is the domain-neutral coarse document store (minutes, recap, books
+	// and assets) the writers read structured documents through. It is the same
+	// surface the kbdocadapt adapter exposes to the standalone extension.
+	KBDoc() KBDocStore
 	// ReadOnly: the knowledge base was opened read-only; nothing is written.
 	ReadOnly() bool
 	// Zone is the knowledge base's zone (the user's).
@@ -72,15 +93,10 @@ type Reader interface {
 	// hub's transcript (the transcript the minutes are made from is the rule TranscriptOfRecord of the two).
 	RecordingSnapshot(id ID) (Files, error)
 	RecordSnapshot(id ID) (Files, *Meeting, HubTranscript, error)
-	// ReadMinutes is recording id's minutes.json; ReadRecap its recap.json.
-	ReadMinutes(id ID) (*Minutes, error)
-	ReadRecap(id ID) (*DayRecap, error)
-	// PhotoWords is one photo's words as a line has them; PhotoBook recording id's photos as stored (photos.json;
-	// an empty book without one). ArtifactWords and ArtifactBook are the same for shared online-meeting artifacts.
+	// PhotoWords is one photo's words as a line has them; ArtifactWords is the same for a shared online-meeting
+	// artifact. The books themselves (photos.json / artifacts.json), minutes and recap are read through KBDoc().
 	PhotoWords(p PhotoText, clipped bool) string
-	PhotoBook(id ID) (PhotoBook, error)
 	ArtifactWords(a ArtifactText, clipped bool) string
-	ArtifactBook(id ID) (ArtifactBook, error)
 	// Deleted lists recordings deleted on purpose so the phone can drop its copies.
 	Deleted() []ID
 	// RecordingFile is file f of recording id as committed (read through a pending undo journal, like every read);

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	rw "github.com/nwverse/persona/server/internal/recordingwire"
 )
@@ -36,7 +37,71 @@ type memoryKB struct {
 func (e *memoryKB) RecordingCore() rw.Core         { return e }
 func (e *memoryKB) RecordingProvider() rw.Provider { return e.hooks.Provider }
 func (e *memoryKB) Provider() rw.Provider          { return e.hooks.Provider }
-func (e *memoryKB) ReadOnly() bool                 { return e.ro }
+
+// KBDoc returns the minimal domain-neutral document store the writers read
+// through. ReadSnapshot serves the same in-memory bytes the old direct readers
+// did; the write/asset/list use cases are not exercised by the recording unit
+// tests (the real KB covers them in modules/all and internal/kb).
+func (e *memoryKB) KBDoc() rw.KBDocStore { return &memoryKBDoc{e: e} }
+
+type memoryKBDoc struct{ e *memoryKB }
+
+func (d *memoryKBDoc) Commit(context.Context, kbdoc.Commit) (kbdoc.CommitReceipt, error) {
+	return kbdoc.CommitReceipt{}, &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: "memory kb commit is not used"}
+}
+func (d *memoryKBDoc) UpdateBook(context.Context, kbdoc.DomainID, kbdoc.BookPatch) (int64, error) {
+	return 0, &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: "memory kb update book is not used"}
+}
+func (d *memoryKBDoc) PutAsset(context.Context, kbdoc.DomainID, kbdoc.AssetPut) (kbdoc.AssetRef, error) {
+	return kbdoc.AssetRef{}, &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: "memory kb put asset is not used"}
+}
+func (d *memoryKBDoc) GetAsset(context.Context, kbdoc.DomainID, kbdoc.AssetID, int64, int64) (kbdoc.AssetChunk, error) {
+	return kbdoc.AssetChunk{}, &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: "memory kb get asset is not used"}
+}
+func (d *memoryKBDoc) List(context.Context, kbdoc.ListQuery) (kbdoc.ListPage, error) {
+	return kbdoc.ListPage{}, &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: "memory kb list is not used"}
+}
+
+// ReadSnapshot mirrors the Core's coarse read: a missing/tombstoned domain is
+// not found; requested document parts are included when present; the three
+// structured books are included from their stored bytes whenever the file is
+// there (corrupt bytes stay raw so the caller's decode reports the parse error).
+func (d *memoryKBDoc) ReadSnapshot(_ context.Context, id kbdoc.DomainID, kinds ...kbdoc.DocKind) (kbdoc.Snapshot, error) {
+	e := d.e
+	rid := rw.ID(id)
+	if e.Tombstoned(rid) {
+		return kbdoc.Snapshot{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Message: "domain was deleted"}
+	}
+	if _, ok := e.Recording(rid); !ok {
+		return kbdoc.Snapshot{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Message: "no such domain"}
+	}
+	snap := kbdoc.Snapshot{DomainID: id}
+	partFile := map[kbdoc.DocKind]rw.File{
+		kbdoc.DocMinutes: rw.FileMinutes,
+		kbdoc.DocRecap:   rw.FileRecap,
+	}
+	for _, kind := range kinds {
+		if f, ok := partFile[kind]; ok {
+			if raw, _ := e.RecordingFile(rid, f); raw != nil {
+				snap.Parts = append(snap.Parts, kbdoc.DocPart{Kind: kind, Content: raw})
+			}
+		}
+	}
+	for _, b := range []struct {
+		book kbdoc.BookName
+		file rw.File
+	}{
+		{kbdoc.BookPhotos, rw.File("photos.json")},
+		{kbdoc.BookArtifacts, rw.File("artifacts.json")},
+		{kbdoc.BookMeeting, rw.FileMeeting},
+	} {
+		if raw, _ := e.RecordingFile(rid, b.file); raw != nil {
+			snap.Books = append(snap.Books, kbdoc.BookPatch{Book: b.book, Data: raw})
+		}
+	}
+	return snap, nil
+}
+func (e *memoryKB) ReadOnly() bool { return e.ro }
 func (e *memoryKB) Locks() rw.Locks {
 	d := &e.s.data
 	return rw.Locks{Recordings: &d.recordings, Meeting: &d.meeting, Files: &d.files, FilesRead: d.files.RLocker(), Meta: &d.meta}
@@ -292,7 +357,7 @@ func (e *memoryKB) expire(id rw.ID) {
 	e.Provider().AudioDropped(id, kbwire.ErrNotFound)
 }
 
-func (e *memoryKB) ReadMinutes(id rw.ID) (*rw.Minutes, error) {
+func (e *memoryKB) memReadMinutes(id rw.ID) (*rw.Minutes, error) {
 	var m *rw.Minutes
 	err := e.read(id, rw.FileMinutes, &m)
 	if err == nil && m == nil {
@@ -305,7 +370,7 @@ func (e *memoryKB) PutSummary(id rw.ID, text string) error {
 	return e.WriteFile(e.Path(id, rw.FileSummary), []byte(text))
 }
 
-func (e *memoryKB) PhotoBook(id rw.ID) (rw.PhotoBook, error) {
+func (e *memoryKB) memPhotoBook(id rw.ID) (rw.PhotoBook, error) {
 	b := rw.PhotoBook{Next: 1}
 	err := e.read(id, "photos.json", &b)
 	return b, err
@@ -321,7 +386,7 @@ func (e *memoryKB) PutPhotoText(rw.ID, *rw.PhotoBook, time.Time, *time.Location)
 }
 
 func (e *memoryKB) BumpPhotosRev(id rw.ID, _ time.Time) error {
-	b, err := e.PhotoBook(id)
+	b, err := e.memPhotoBook(id)
 	if err != nil {
 		return err
 	}
@@ -330,7 +395,7 @@ func (e *memoryKB) BumpPhotosRev(id rw.ID, _ time.Time) error {
 }
 
 func (e *memoryKB) PhotoTexts(raw string) []rw.PhotoText {
-	b, _ := e.PhotoBook(rw.ID(raw))
+	b, _ := e.memPhotoBook(rw.ID(raw))
 	var out []rw.PhotoText
 	for _, p := range b.Photos {
 		out = append(out, p.Words())
@@ -344,7 +409,7 @@ func (e *memoryKB) PhotoWords(p rw.PhotoText, _ bool) string {
 
 func (e *memoryKB) PhotoImage(raw string, n int) (string, []byte, error) {
 	id := rw.ID(raw)
-	b, _ := e.PhotoBook(id)
+	b, _ := e.memPhotoBook(id)
 	i := b.Index(n)
 	if i < 0 {
 		return "", nil, rw.ErrPhotoNotFound
@@ -354,7 +419,7 @@ func (e *memoryKB) PhotoImage(raw string, n int) (string, []byte, error) {
 	return p.Mime, data, err
 }
 
-func (e *memoryKB) ArtifactBook(id rw.ID) (rw.ArtifactBook, error) {
+func (e *memoryKB) memArtifactBook(id rw.ID) (rw.ArtifactBook, error) {
 	b := rw.ArtifactBook{Next: 1}
 	err := e.read(id, "artifacts.json", &b)
 	return b, err
@@ -366,7 +431,7 @@ func (e *memoryKB) PutArtifactBook(id rw.ID, b *rw.ArtifactBook, _ time.Time, _ 
 
 func (e *memoryKB) ArtifactImage(raw string, n int) (string, []byte, error) {
 	id := rw.ID(raw)
-	b, _ := e.ArtifactBook(id)
+	b, _ := e.memArtifactBook(id)
 	i := b.Index(n)
 	if i < 0 {
 		return "", nil, kbwire.ErrNotFound

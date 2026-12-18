@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
@@ -151,7 +152,7 @@ func TestMeetingPhotoDeletedBeforeTheFollowup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mins, err := e.ReadMinutes(meetingRec)
+	mins, err := writers.ReadMinutesDoc(e.KBDoc(), meetingRec)
 	if err != nil || mins.Overview == nil {
 		t.Fatalf("minutes %+v: %v", mins, err)
 	}
