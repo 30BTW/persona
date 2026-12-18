@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"path"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/spacestore"
 	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -168,7 +168,12 @@ var (
 )
 
 // trackRegistryTTL bounds how long the manager keeps what it read of the registry.
-const trackRegistryTTL = 30 * time.Second
+// trackRegistryErrTTL is the short negative cache TTL used when extension track kinds fail to load,
+// preventing DB/extension stampede while letting publishReady's tracksChanged() invalidate immediately.
+const (
+	trackRegistryTTL    = 30 * time.Second
+	trackRegistryErrTTL = 2 * time.Second
+)
 
 // trackRegistry caches the registry: read at most once a TTL, and dropped when the registry changes.
 type trackRegistry struct {
@@ -210,40 +215,40 @@ func (s *Service) registry(ctx context.Context) ([]trackEntry, []kindEntry) {
 	} else if len(list) > 0 && list[0].Slug == SpaceHealth {
 		list[0].Config.Dispatch, list[0].Revision = dp, rev
 	}
+	extErr := false
 	if s.trackKindsExt != nil {
 		raw, err := s.trackKindsExt.DomainTrackKindsJSON(ctx)
 		if err != nil {
+			extErr = true
 			s.logf("track kinds: extensions: %v", err)
-		} else {
-			var items []struct {
-				ID     string                        `json:"id"`
-				Title  string                        `json:"title"`
-				Config assistantwire.TrackKindConfig `json:"config"`
-				// Extension is the extension contributing the kind, as the hub knows it (extmgr/track_kinds.go).
-				Extension string `json:"extension"`
-			}
-			if err := json.Unmarshal(raw, &items); err != nil {
-				s.logf("track kinds: extensions: %v", err)
-			}
-			for _, item := range items {
-				if !identity.ValidTrackSlug(item.ID) || slices.Contains(builtinKindOrder, item.ID) {
-					s.logf("track kinds: extension kind %q is reserved or invalid", item.ID)
-					continue
-				}
-				cfg, err := normalKindConfig(item.Config)
-				k := kindEntry{Slug: item.ID, Title: item.Title, Config: cfg, Extension: true, Owner: item.Extension, Revision: 1}
+		} else if !devicelist.ParseExtensionTrackKinds(raw, builtinKindOrder, identity.ValidTrackSlug, s.logf,
+			func(id, title, owner string, rawCfg assistantwire.TrackKindConfig) {
+				cfg, err := normalKindConfig(rawCfg)
+				k := kindEntry{Slug: id, Title: title, Config: cfg, Extension: true, Owner: owner, Revision: 1}
 				if err != nil {
 					k.Disabled = kindDisabledInvalid
-					s.logf("track kinds: extension kind %q: %v", item.ID, err)
+					s.logf("track kinds: extension kind %q: %v", id, err)
 				}
 				kinds = append(kinds, k)
-			}
+			}) {
+			extErr = true
 		}
+	}
+	cacheResult := func() ([]trackEntry, []kindEntry) {
+		if !extErr {
+			r.list, r.kinds, r.at = list, kinds, time.Now()
+			return list, kinds
+		}
+		// Keep any prior complete snapshot on transient extension errors, and bound retries with a short 2s negative TTL.
+		if r.list == nil {
+			r.list, r.kinds = list, kinds
+		}
+		r.at = time.Now().Add(-(trackRegistryTTL - trackRegistryErrTTL))
+		return r.list, r.kinds
 	}
 	st, ok := s.store().(trackStore)
 	if !ok {
-		r.list, r.kinds, r.at = list, kinds, time.Now()
-		return list, kinds
+		return cacheResult()
 	}
 	if ks, ok := s.store().(trackKindStore); ok {
 		rows, err := ks.TrackKinds(ctx)
@@ -308,8 +313,7 @@ func (s *Service) registry(ctx context.Context) ([]trackEntry, []kindEntry) {
 		}
 		list = append(list, e)
 	}
-	r.list, r.kinds, r.at = list, kinds, time.Now()
-	return list, kinds
+	return cacheResult()
 }
 
 // kindOf is kind slug among kinds.

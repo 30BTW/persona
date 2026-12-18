@@ -28,10 +28,8 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extension/uistream"
 	"github.com/nwverse/persona/server/internal/extmgr/guestdm"
-
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -124,6 +122,7 @@ func (h *Manager) publishReady() {
 	h.syncGitHubConnector()
 	h.syncMailConnector()
 	close(h.started)
+	h.tracksChanged()
 }
 
 func (h *Manager) shutdown() {

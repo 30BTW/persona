@@ -346,6 +346,9 @@ func (b *BusHub) Serve(ctx context.Context, svc *Service) error {
 // Connected: the connection to the hub is up now (the knowledge base closes while it is not, kb.go).
 func (b *BusHub) Connected() bool { return b.client.Peer() != nil }
 
+// WaitConnected blocks until the hub bus handshake completes or ctx ends.
+func (b *BusHub) WaitConnected(ctx context.Context) error { return b.client.Wait(ctx) }
+
 // machineUID returns the host's local machine UID for manager.hello ("" when unavailable).
 func (b *BusHub) machineUID() string {
 	if uid := strings.TrimSpace(b.opts.MachineUID); uid != "" {
