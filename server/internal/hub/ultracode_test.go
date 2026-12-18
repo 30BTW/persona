@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/sessionlist"
 )
 
 func TestSessionModesHonorsRowCapability(t *testing.T) {
@@ -191,7 +192,7 @@ func TestSessionModesModelQueueForwarding(t *testing.T) {
 func TestSessionModelQueueInSummary(t *testing.T) {
 	s := proto.Session{Capabilities: &proto.SessionCapabilities{ModelQueue: true}}
 	s.SetPendingChanges(nil, &proto.QueuedModel{Model: "opus"})
-	raw, err := json.Marshal(runtimeSummary(s))
+	raw, err := json.Marshal(sessionlist.RuntimeSummary(s))
 	if err != nil || !strings.Contains(string(raw), `"model_queue":true`) ||
 		!strings.Contains(string(raw), `"pending_model":{"model":"opus"`) {
 		t.Fatalf("session summary = %s, %v", raw, err)

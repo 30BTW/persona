@@ -1122,6 +1122,19 @@ var movedClusters = []struct {
 		"collabLarkStop", "collabLarkSummary", "collabLarkAsk", "collabLarkTakeover",
 		"collabLarkMaxRunes",
 	}},
+	// Lane H6 (#34788): the zero-*Hub session-list projection rules converged from sessions_list.go into the
+	// existing sessionlist transport index package (no new package): the composite machine/session id tuple, the
+	// byte-exact runtime summary JSON projection and its MarshalJSONTo shadow, the indexed-row projection/reuse
+	// path, fold computation, the same-indexed-full byte check, the own-machine counts/page scope and the
+	// supervisor-held card predicate. The root keeps the *Hub index pass, HTTP handlers and locks and calls the
+	// package through its exported ListID/RuntimeSummary/IndexedRow/OwnCounts/OwnPage entry points; the old
+	// lowercase names must not be redeclared at the root.
+	{"hub", "sessionlist", nil, []string{
+		"indexedRow", "withUnreadDisplay", "foldedStateWith", "indexedFold",
+		"sameIndexedFull", "plainJSONString", "joinedBy", "runtimeListID",
+		"runtimeListFields", "runtimeRowSummary", "runtimeSummary",
+		"ownCounts", "ownPage", "supervisorHeldCard", "paneSourceKey",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
