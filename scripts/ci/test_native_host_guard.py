@@ -846,6 +846,63 @@ class BadgeExt extends AgentBrandBadge {}
         self.assertEqual(self._positional_entries(pending_bare),
                          [('probe', 'setOnClickPendingIntent', 'R.id.refresh', 'pendingIntent')])
 
+    def _tap_control_name(self, snippet, strict):
+        source = guard.Source('struct Probe { var body: some View { Color.clear' + snippet + ' } }', 'swift')
+        index = source.words.index('onTapGesture')
+        return guard.control(source, index, strict=strict)[1]
+
+    def test_swiftui_coordinate_tap_is_spatial_picking_outside_core_hosts(self):
+        # A chart/canvas/calendar tap that reads the coordinate point's x/y is spatial
+        # picking, the SwiftUI counterpart of Android pointerInput detectTapGestures,
+        # not a page-level optional control. Ordinary non-host files must pass.
+        chart_path = 'apple/Persona/DesignSystem/DataChart.swift'
+        coordinate_taps = (
+            # Exact shape added by PR #35151 DataChart.swift.
+            '.onTapGesture(coordinateSpace: .local) { point in '
+            'toggle(atX: point.x - plot.minX, width: plot.width) }',
+            # Anonymous $0 shorthand.
+            '.onTapGesture(coordinateSpace: .local) { select($0.x, width: proxy.size.width) }',
+            # Named parameter, multiple statements and a y read.
+            '.onTapGesture(coordinateSpace: .named(Self.space)) { p in '
+            'pickDay(day, UnitPoint(x: p.x / w, y: p.y / h)) }',
+            # Parenthesized named parameter reading y.
+            '.onTapGesture(coordinateSpace: .local) { (point) in toggle(point.y) }',
+        )
+        for snippet in coordinate_taps:
+            with self.subTest(snippet=snippet):
+                source_text = 'struct Probe { var body: some View { Color.clear' + snippet + ' } }'
+                self.assertEqual(guard.compare({chart_path: ''}, {chart_path: source_text}), [])
+                self.assertIsNone(self._tap_control_name(snippet, strict=False))
+
+    def test_swiftui_coordinate_tap_fail_closed_for_discarded_or_unused_point(self):
+        # Without coordinateSpace, with a discarded `_` point, or with a declared point
+        # that never reads x/y, the gesture is an ordinary business tap and stays counted.
+        chart_path = 'apple/Persona/DesignSystem/DataChart.swift'
+        ordinary_taps = (
+            '.onTapGesture { togglePanel() }',
+            '.onTapGesture(coordinateSpace: .local) { _ in openSecretSheet() }',
+            '.onTapGesture(coordinateSpace: .local) { point in openSecretSheet() }',
+            # A coordinate space alone does not make a gesture spatial if $0 is never read.
+            '.onTapGesture(coordinateSpace: .local) { openSecretSheet() }',
+        )
+        for snippet in ordinary_taps:
+            with self.subTest(snippet=snippet):
+                source_text = 'struct Probe { var body: some View { Color.clear' + snippet + ' } }'
+                failures = guard.compare({chart_path: ''}, {chart_path: source_text})
+                self.assertTrue(failures, snippet)
+                self.assertIsNotNone(self._tap_control_name(snippet, strict=False))
+
+    def test_swiftui_coordinate_tap_stays_blocked_in_registered_core_hosts(self):
+        # Registered core shell hosts are strict: the coordinate-pick exemption never
+        # applies there, even when the closure genuinely reads point.x/y.
+        host = CHAT
+        self.assertIn(host, CATALOG.native_paths)
+        snippet = '.onTapGesture(coordinateSpace: .local) { point in toggle(atX: point.x) }'
+        self.assertIsNotNone(self._tap_control_name(snippet, strict=True))
+        source_text = 'struct Probe { var body: some View { Color.clear' + snippet + ' } }'
+        failures = guard.compare({host: ''}, {host: source_text})
+        self.assertTrue(any('onTapGesture' in failure and 'toggle' in failure for failure in failures), failures)
+
     def test_positional_actions_reject_short_and_lookalike_sources(self):
         for source in (
             # Fewer arguments than the key/target positions require.

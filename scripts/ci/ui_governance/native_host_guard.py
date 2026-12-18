@@ -285,6 +285,40 @@ def jaction(source, start):
     return operation(target, multiple=True).removeprefix('::')
 
 
+def _is_coordinate_tap(words, fields, target):
+    """Whether an ``onTapGesture`` is spatial point picking rather than a page action.
+
+    SwiftUI has no separate pointer-input gesture, so chart/canvas/calendar coordinate
+    picking uses ``onTapGesture(coordinateSpace:)`` and reads the supplied point's ``x``
+    or ``y``. This is the SwiftUI counterpart of Android's ``pointerInput {
+    detectTapGestures }``. It must explicitly name a coordinate space and actually read
+    the coordinate; dropping the point (``_ in``) or never touching ``x``/``y`` fails
+    closed so an ordinary business tap keeps being counted.
+    """
+    if 'coordinateSpace' not in fields:
+        return False
+    body = target
+    if 'in' in body:
+        cut = body.index('in')
+        if cut and body[cut - 1] == ')':
+            # A single parenthesized parameter: `(point) in ...`.
+            if cut < 3 or body[cut - 3] != '(':
+                return False
+            param = body[cut - 2]
+        else:
+            param = body[cut - 1] if cut else ''
+        if param == '_' or not re.fullmatch(r'[\w$]+', param):
+            return False
+        tokens = body[cut + 1:]
+        return any(tokens[k] == param and tokens[k + 1:k + 2] == ['.']
+                   and tokens[k + 2:k + 3] in (['x'], ['y'])
+                   for k in range(len(tokens) - 2))
+    # Anonymous shorthand has no `in`: `{ select($0.x, ...) }`.
+    return any(body[k] == '$0' and body[k + 1:k + 2] == ['.']
+               and body[k + 2:k + 3] in (['x'], ['y'])
+               for k in range(len(body) - 2))
+
+
 def control(source, index, strict=False):
     words = source.words
     atomic = discovery.shell_atomic if strict else discovery.atomic
@@ -319,6 +353,11 @@ def control(source, index, strict=False):
         if words[after + 1] == 'onClick':
             target = words[after + 3:end]
         after = end + 1
+    # Coordinate picking is a canvas/chart/calendar gesture, not an optional page
+    # control. Registered core shell hosts stay strict: never exempt them here.
+    if (not strict and words[index] == 'onTapGesture'
+            and _is_coordinate_tap(words, fields, target)):
+        return after, None
     action = jaction(source, start) if words[index] == 'JAction' and words[start] == '(' else operation(target)
     if words[index] == 'Button' and not action and words[start:start + 1] == ['(']:
         if 'role' in fields and identity(fields['role']) == '.cancel':
