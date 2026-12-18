@@ -33,6 +33,36 @@ struct DataChartSelectionTests {
         #expect(DataChart.categoryIndex(fraction: .infinity, count: 4) == nil)
     }
 
+    @Test func tapSlotMapsPlotLocalXToSlots() {
+        #expect(DataChart.tapSlotIndex(atX: 0, width: 100, count: 4) == 0)
+        #expect(DataChart.tapSlotIndex(atX: 24, width: 100, count: 4) == 0)
+        #expect(DataChart.tapSlotIndex(atX: 25, width: 100, count: 4) == 1)
+        #expect(DataChart.tapSlotIndex(atX: 99, width: 100, count: 4) == 3)
+        // The far plot edge still belongs to the last slot.
+        #expect(DataChart.tapSlotIndex(atX: 100, width: 100, count: 4) == 3)
+    }
+
+    @Test func tapSlotClearsOutsidePlotInsteadOfClampingToEdge() {
+        // The leading Y-axis gutter is negative plot-local x: nil so the tap clears, never slot zero.
+        #expect(DataChart.tapSlotIndex(atX: -1, width: 100, count: 4) == nil)
+        #expect(DataChart.tapSlotIndex(atX: -50, width: 100, count: 4) == nil)
+        // The trailing edge outside the plot is outside too.
+        #expect(DataChart.tapSlotIndex(atX: 101, width: 100, count: 4) == nil)
+        #expect(DataChart.tapSlotIndex(atX: 150, width: 100, count: 4) == nil)
+    }
+
+    @Test func tapSlotRejectsInvalidGeometryAndEmptyCategories() {
+        #expect(DataChart.tapSlotIndex(atX: 10, width: 0, count: 4) == nil)
+        #expect(DataChart.tapSlotIndex(atX: 10, width: -1, count: 4) == nil)
+        #expect(DataChart.tapSlotIndex(atX: 10, width: 100, count: 0) == nil)
+    }
+
+    @Test func dragClampedMappingStillPicksEdgeSlotsInGutter() {
+        // Scrubbing keeps the clamped fraction mapping, so gutter coordinates still pick the edge slot, unlike taps.
+        #expect(DataChart.categoryIndex(fraction: -0.1, count: 4) == 0)
+        #expect(DataChart.categoryIndex(fraction: 1.1, count: 4) == 3)
+    }
+
     @Test func toggledSelectionPicksMovesAndClears() {
         #expect(DataChart.toggledSelection(current: nil, tapped: 2) == 2)
         #expect(DataChart.toggledSelection(current: 1, tapped: 2) == 2)

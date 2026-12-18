@@ -38,6 +38,13 @@ struct DataChart: View {
     /// The pinned category by index; nil when nothing is picked. A stream can replace the labels under a pin, so
     /// `selectedIndex` validates it against the current `labels`.
     @State private var selection: Int?
+    /// The direction locked for the active scrub; nil before the first dominant axis decides it.
+    @State private var scrubAxis: ScrubAxis?
+    /// The active touch entered a horizontal scrub. Its lift must not run the tap toggle, which would undo the
+    /// scrub's selection; reset on the next run loop after the gesture ends so the same touch-up's tap still sees it.
+    @State private var didHorizontalScrub = false
+
+    private enum ScrubAxis { case horizontal, vertical }
 
     private struct Point: Identifiable {
         var id: String { series + "@" + String(index) }
@@ -49,6 +56,10 @@ struct DataChart: View {
 
     /// The data hues, in order: different enough from each other in light and dark.
     static let hues: [Color] = [Theme.accent, Theme.Hue.orange, Theme.Hue.green, Theme.Hue.purple]
+
+    /// Travel a finger must make before a scrub starts: at/above the roughly 8–10 pt tap jitter tolerance so a clean
+    /// tap is not treated as a scrub (the `didHorizontalScrub` flag covers the remaining tap/drag overlap).
+    private static let scrubMinimumDistance: CGFloat = 10
 
     private func color(_ i: Int) -> Color { series[i].color ?? Self.hues[i % Self.hues.count] }
 
@@ -69,6 +80,14 @@ struct DataChart: View {
     /// A tap toggles the pin (Android `JChart`): tapping the picked category lets it go, another moves the pick.
     nonisolated static func toggledSelection(current: Int?, tapped: Int) -> Int? {
         current == tapped ? nil : tapped
+    }
+
+    /// The slot a tap selects for a plot-local x, or nil when the point is outside the plot's horizontal span.
+    /// `categoryIndex` clamps out-of-range fractions for drag scrubbing; taps use this strict mapping so the
+    /// leading Y-axis gutter (negative x) returns nil and clears the pin instead of clamping to slot zero.
+    nonisolated static func tapSlotIndex(atX x: CGFloat, width: CGFloat, count: Int) -> Int? {
+        guard count > 0, width > 0, x >= 0, x <= width else { return nil }
+        return categoryIndex(fraction: Double(x / width), count: count)
     }
 
     /// Whether the chart is one category's shares — a stacked bar whose every series has exactly one point, all
@@ -166,6 +185,9 @@ struct DataChart: View {
                 }
             }
             .chartForegroundStyleScale(domain: names, range: names.indices.map(color))
+            // Fix the category domain to every label: filtered/non-finite points can leave a category with no mark,
+            // and without this Swift Charts would drop that column and shift the guide and hit slots.
+            .chartXScale(domain: labels)
             .chartLegend(.hidden)
             .chartXAxis {
                 // Every category gets a mark (a categorical axis takes no subset); only the shown ones say anything.
@@ -194,24 +216,44 @@ struct DataChart: View {
                     // `let` is interpreted as view-builder content and fails to compile).
                     let plot = proxy.plotFrame.map { geo[$0] } ?? geo.frame(in: .local)
                     ZStack(alignment: .topLeading) {
-                        if let i = selectedIndex, labels.count > 0, plot.width > 0 {
+                        if let i = selectedIndex, plot.width > 0 {
                             let slot = plot.width / CGFloat(labels.count)
+                            let slotCenter = slot * (CGFloat(i) + 0.5)
+                            // `position(forX:)` is relative to the plot; add the plot's overlay origin, falling back
+                            // to the equal-slot center when the proxy cannot resolve the label.
+                            let guideX = plot.minX + (proxy.position(forX: labels[i]) ?? slotCenter)
                             Rectangle()
                                 .fill(Color.secondary.opacity(0.35))
                                 .frame(width: Theme.Size.line, height: plot.height)
-                                .position(x: plot.minX + slot * (CGFloat(i) + 0.5), y: plot.midY)
+                                .position(x: guideX, y: plot.midY)
                         }
                         Color.clear
                             .contentShape(Rectangle())
                             .onTapGesture(coordinateSpace: .local) { point in
+                                // A scrub that moved in this same touch owns the lift: skip the toggle so it cannot
+                                // select a slot and then immediately clear it.
+                                if didHorizontalScrub { return }
                                 toggle(atX: point.x - plot.minX, width: plot.width)
                             }
                             .simultaneousGesture(
-                                DragGesture(minimumDistance: Theme.Space.s)
+                                DragGesture(minimumDistance: Self.scrubMinimumDistance, coordinateSpace: .local)
                                     .onChanged { drag in
-                                        // A horizontal scrub picks a slot; a vertical move keeps scrolling the page.
-                                        if abs(drag.translation.width) > abs(drag.translation.height) {
-                                            select(atX: drag.location.x - plot.minX, width: plot.width)
+                                        // Lock the first dominant axis: a vertical scroll that starts on a diagonal
+                                        // frame must not scrub-select mid-scroll.
+                                        if scrubAxis == nil {
+                                            scrubAxis = abs(drag.translation.width) >= abs(drag.translation.height)
+                                                ? ScrubAxis.horizontal : ScrubAxis.vertical
+                                        }
+                                        guard scrubAxis == ScrubAxis.horizontal else { return }
+                                        didHorizontalScrub = true
+                                        select(atX: drag.location.x - plot.minX, width: plot.width)
+                                    }
+                                    .onEnded { _ in
+                                        // Defer the reset past this touch-up's tap action (same event pass) so the tap
+                                        // still observes `didHorizontalScrub`; the next touch starts with a fresh lock.
+                                        DispatchQueue.main.async {
+                                            scrubAxis = nil
+                                            didHorizontalScrub = false
                                         }
                                     }
                             )
@@ -264,26 +306,44 @@ struct DataChart: View {
         .accessibilityHidden(true)
     }
 
-    /// A tap maps to the slot under the finger and toggles the pin (tapping the picked slot clears it).
+    /// The category slot for a plot-local x, guarded against a non-positive plot width. This is the one lookup both
+    /// tap and scrub use; `tapSlotIndex` stays strict about the plot edges, so callers that want edge clamping
+    /// (the drag) clamp the x first.
+    private func slotIndex(atX x: CGFloat, width: CGFloat) -> Int? {
+        guard width > 0 else { return nil }
+        return Self.tapSlotIndex(atX: x, width: width, count: labels.count)
+    }
+
+    /// A tap maps to the slot under the finger and toggles the pin (tapping the picked slot clears it). A tap in the
+    /// leading Y-axis gutter or outside the plot returns nil from `slotIndex` and clears the pin instead of clamping
+    /// to slot zero (the same gutter-clear rule as Android's `JChart`).
     private func toggle(atX x: CGFloat, width: CGFloat) {
-        guard let i = Self.categoryIndex(fraction: Double(x / width), count: labels.count) else { return }
+        guard width > 0 else { return }
+        guard let i = slotIndex(atX: x, width: width) else {
+            selection = nil
+            return
+        }
         selection = Self.toggledSelection(current: selectedIndex, tapped: i)
     }
 
-    /// A horizontal drag scrubs to the slot under the finger and always moves the pin.
+    /// A horizontal drag scrubs to the slot under the finger and always moves the pin. Unlike a tap it clamps to the
+    /// first/last slot so a finger that leaves the plot keeps an edge category.
     private func select(atX x: CGFloat, width: CGFloat) {
-        guard let i = Self.categoryIndex(fraction: Double(x / width), count: labels.count) else { return }
+        guard width > 0 else { return }
+        let clampedX = min(max(x, 0), width)
+        guard let i = slotIndex(atX: clampedX, width: width) else { return }
         selection = i
     }
 
     /// The picked category's values for VoiceOver's adjustable value.
     private var selectedReading: String {
         guard let i = selectedIndex else { return "" }
+        let separator = String(localized: ", ", comment: "List separator")
         let values = series.map { s in
             let value = s.text(i, format)
-            return series.count > 1 && !s.name.isEmpty ? "\(s.name), \(value)" : value
+            return series.count > 1 && !s.name.isEmpty ? "\(s.name)\(separator)\(value)" : value
         }
-        return ([labels[i]] + values).joined(separator: String(localized: ", ", comment: "List separator"))
+        return ([labels[i]] + values).joined(separator: separator)
     }
 
     private var legend: some View {
