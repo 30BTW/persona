@@ -68,3 +68,47 @@ func TestAnswerCardsInvalidViewKeepsTextOnly(t *testing.T) {
 		t.Fatal("foot stays on the only prose card")
 	}
 }
+
+func TestAnswerCardsFootInFallbackText(t *testing.T) {
+	cards := answerCards(i18n.ZhHans, nil, visualChartAnswer, false, nil, "FOOT-MARK")
+	last := cards[len(cards)-1]
+	if !strings.Contains(last.fallback, "FOOT-MARK") {
+		t.Fatalf("last card markdown fallback must carry foot: %q", last.fallback)
+	}
+}
+
+func TestAnswerCardsTotalBudgetWithCompanions(t *testing.T) {
+	// A long prose answer fills all five slots: no companion cards are appended.
+	long := "# 长答案\n" + strings.Repeat("## 节\n"+strings.Repeat("字", 3000)+"\n", 12) + "\n" + visualChartAnswer
+	cards := answerCards(i18n.ZhHans, nil, long, false, nil, "")
+	if len(cards) > botAnswerCards {
+		t.Fatalf("total cards %d exceed cap %d", len(cards), botAnswerCards)
+	}
+	for _, c := range cards {
+		if strings.Contains(c.card.JSON(), `"tag":"chart"`) {
+			t.Fatal("companion must not be appended when prose fills the budget")
+		}
+	}
+
+	// Short prose + three valid views stays within the five-card total.
+	var sb strings.Builder
+	sb.WriteString("短答案\n")
+	for i := 0; i < 3; i++ {
+		sb.WriteString("```persona-view\n")
+		sb.WriteString(`{"fallback":"fb` + string(rune('a'+i)) + `","sections":[{"items":[{"type":"metric","label":"k","value":"` + string(rune('1'+i)) + `"}]}]}`)
+		sb.WriteString("\n```\n")
+	}
+	cards = answerCards(i18n.ZhHans, nil, sb.String(), false, nil, "")
+	if len(cards) > botAnswerCards {
+		t.Fatalf("total cards %d exceed cap %d", len(cards), botAnswerCards)
+	}
+	var visuals int
+	for _, c := range cards {
+		if strings.Contains(c.card.JSON(), `"tag":"column_set"`) {
+			visuals++
+		}
+	}
+	if visuals != 3 {
+		t.Fatalf("expected 3 companion KPI cards, got %d (total %d)", visuals, len(cards))
+	}
+}

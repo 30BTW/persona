@@ -1,54 +1,64 @@
 package botcard
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-// Feishu native compilation of assistant persona-view cards (#349xx dynamic UI).
+// Feishu native compilation of assistant persona-view cards.
 //
 // The shared wire.View schema is the one declarative UI vocabulary every client renders. Feishu
-// cards cannot run the web renderers (no SVG/JS/slider), so this compiler maps the components
-// Feishu Card JSON 2.0 draws natively — KPI metric rows, VChart charts and tables — onto the
-// existing safe builders. Everything else (html, diagram, control_bar, expressions, actions) is
-// skipped: the view's required plain-text fallback still carries the meaning in the answer text.
+// cards cannot run the web renderers (no SVG/JS/slider, no expression evaluation), so this
+// compiler maps only the components Feishu Card JSON 2.0 draws natively — KPI metric rows,
+// VChart charts and tables — onto the existing safe builders, and only when the mapping is
+// faithful. Anything dynamic, bound to a $expr, or otherwise not expressible is skipped: the
+// view's required plain-text fallback still carries the meaning in the prose answer.
 //
-// The output is a companion card sent after the prose answer; it never replaces the answer, and
+// The output is companion answer parts sent after the prose; it never replaces the answer, and
 // the caller keeps the fallback for clients and for card-send refusal.
 
 const (
 	// viewFeishuMaxStats caps one KPI row: phone widths and Feishu column limits.
 	viewFeishuMaxStats = 6
-	// viewFeishuMaxTableRows bounds a compiled table (TableBlock pages by 10 anyway).
-	viewFeishuMaxTableRows = 30
-	// viewFeishuMaxElements bounds one companion card below the platform's 200-component cap,
-	// leaving room for a header and notes added by the answer pipeline.
-	viewFeishuMaxElements = 90
+	// viewFeishuMaxTableCols bounds columns a native table may carry; wider tables keep their
+	// prose fallback rather than render an unusable card.
+	viewFeishuMaxTableCols = 8
+	// viewFeishuMaxTableCells bounds (rows+1)*columns counted by Feishu against the 200-component
+	// card cap (the table's cells count as components).
+	viewFeishuMaxTableCells = 120
+	// viewFeishuMaxComponents is the per-companion-card component budget, leaving margin under
+	// the platform's hard 200 cap for header/notes the answer pipeline adds.
+	viewFeishuMaxComponents = 170
+	// viewFeishuMaxBytes bounds the marshaled elements below Feishu's ~30 KB card limit.
+	viewFeishuMaxBytes = 24000
+	// viewFeishuMaxElementBytes rejects a single element (e.g. a huge chart spec) that alone
+	// would blow the card budget.
+	viewFeishuMaxElementBytes = 20000
 	// viewFeishuMaxText clips model text fed to markdown elements.
 	viewFeishuMaxText = 600
 	// PersonaViewPartsMax is the per-reply cap for native persona-view companion cards, matching
-	// the shared view contract's three-cards-per-reply display cap.
+	// the shared view contract's three-cards-per-reply display cap (also enforced by
+	// AssistantViewBlock.Parse's source index).
 	PersonaViewPartsMax = 3
 )
 
 // PersonaViewParts compiles the ```persona-view fences in md into answer parts carrying native
 // Feishu elements. The parts slot straight into RenderAnswer's part stream: the Lark sender builds
 // them with the same card/fallback path as prose parts, and the last part carries the answer foot.
-// Fences with no native component are skipped (PersonaCards already wrote their fallback into the
-// prose). At most PersonaViewPartsMax parts are returned.
+// Fences that are incomplete, beyond the shared three-block cap, invalid, or have no faithfully
+// native component are skipped (PersonaCards already wrote their fallback into the prose).
 func PersonaViewParts(md string) []AnswerPart {
 	blocks := wire.AssistantViewBlocks(md)
 	parts := make([]AnswerPart, 0, min(PersonaViewPartsMax, len(blocks)))
 	for _, blk := range blocks {
-		if len(parts) >= PersonaViewPartsMax {
-			break
-		}
 		if blk.Language != "persona-view" {
 			continue // legacy persona-card keeps its sparkline/table text rendering
 		}
-		v, err := wire.ParseAssistantView(blk.Raw)
+		v, err := blk.Parse() // enforces Complete + source Index < 3
 		if err != nil {
 			continue
 		}
@@ -64,9 +74,50 @@ func PersonaViewParts(md string) []AnswerPart {
 		if title := clipRunes(oneLine(v.Title), answerMaxTitle); title != "" {
 			header = &cardHeader{Title: text(title), Template: Blue}
 		}
-		parts = append(parts, AnswerPart{header: header, els: els, Text: fallback})
+		// The fallback is Markdown sent when the card is refused, so escape it exactly like the
+		// prose renderer's Text rather than letting model markup be interpreted there.
+		parts = append(parts, AnswerPart{header: header, els: els, Text: CardMarkdown(fallback)})
 	}
 	return parts
+}
+
+// AppendCompanionParts appends native persona-view parts to a rendered answer while keeping the
+// total number of parts within maxTotal: the prose keeps its full budget and companions fill only
+// the slots the prose did not use, so a long prose answer is never clipped to make room.
+func AppendCompanionParts(a Answer, md string, maxTotal int) Answer {
+	if maxTotal <= 0 {
+		return a
+	}
+	visuals := PersonaViewParts(md)
+	room := maxTotal - len(a.Parts)
+	if room <= 0 {
+		return a
+	}
+	if len(visuals) > room {
+		visuals = visuals[:room]
+	}
+	a.Parts = append(a.Parts, visuals...)
+	return a
+}
+
+// AnswerFallbackText enriches the markdown fallback of the last answer piece with the cut-short
+// note and foot, so a card refused by Feishu still carries the ending metadata. Non-last pieces
+// are returned unchanged. foot is escaped for Markdown; clippedNote is a fixed localized string.
+func AnswerFallbackText(text string, last, clipped bool, clippedNote, foot string) string {
+	if !last {
+		return text
+	}
+	var tail []string
+	if clipped && strings.TrimSpace(clippedNote) != "" {
+		tail = append(tail, clippedNote)
+	}
+	if strings.TrimSpace(foot) != "" {
+		tail = append(tail, CardMarkdown(foot))
+	}
+	if len(tail) == 0 {
+		return text
+	}
+	return strings.TrimSpace(text) + "\n\n" + strings.Join(tail, "\n\n")
 }
 
 // ViewFeishuCard compiles v into a native Feishu card. It returns nil when the view has no
@@ -85,36 +136,89 @@ func ViewFeishuCard(v *wire.View) *Card {
 	return c
 }
 
-// ViewFeishuElements returns the native Feishu elements for v's sections in document order. It is
-// exported so callers that assemble cards themselves can reuse the same mapping.
+// ViewFeishuElements returns the native Feishu elements for v's sections in document order,
+// bounded by component and byte budgets. It is exported so callers that assemble cards
+// themselves can reuse the same mapping.
 func ViewFeishuElements(v *wire.View) []any {
 	if v == nil {
 		return nil
 	}
 	var out []any
-	add := func(el any) {
-		if el == nil || len(out) >= viewFeishuMaxElements {
-			return
+	comps, size := 0, 0
+	add := func(el any) bool {
+		if el == nil {
+			return false
+		}
+		if b := elementBytes(el); b > viewFeishuMaxElementBytes {
+			return false
+		}
+		c := CountComponents([]any{el})
+		b := elementBytes(el)
+		if comps+c > viewFeishuMaxComponents || size+b > viewFeishuMaxBytes {
+			return false
 		}
 		out = append(out, el)
+		comps += c
+		size += b
+		return true
 	}
 	for _, sec := range v.Sections {
-		if len(sec.Items) == 0 {
+		if !staticVisible(sec.Visible) {
+			continue // hidden or expression-bound: not statically renderable
+		}
+		// Compile children first so a section whose items are all unsupported gets no title.
+		var secEls []any
+		for i := range sec.Items {
+			if !componentStatic(&sec.Items[i]) {
+				continue
+			}
+			secEls = append(secEls, viewItemElements(&sec.Items[i])...)
+		}
+		if len(secEls) == 0 {
 			continue
 		}
 		if title := strings.TrimSpace(sec.Title); title != "" {
-			add(map[string]any{"tag": "markdown", "content": "**" + CardMarkdown(clipRunes(title, answerMaxTitle)) + "**"})
-		}
-		for i := range sec.Items {
-			if len(out) >= viewFeishuMaxElements {
-				break
+			titleEl := map[string]any{"tag": "markdown", "content": "**" + CardMarkdown(clipRunes(title, answerMaxTitle)) + "**"}
+			if !add(titleEl) {
+				continue
 			}
-			for _, el := range viewItemElements(&sec.Items[i]) {
-				add(el)
+		}
+		for _, el := range secEls {
+			if !add(el) {
+				break
 			}
 		}
 	}
 	return out
+}
+
+// staticVisible reports whether a Visible binding can be honored without evaluating $expr. A nil
+// binding is visible; a literal false is hidden; a literal true is shown; anything else
+// (expression, non-bool) is not statically evaluable and the caller must skip.
+func staticVisible(raw *json.RawMessage) bool {
+	if raw == nil {
+		return true
+	}
+	var b bool
+	if err := json.Unmarshal(*raw, &b); err != nil {
+		return false
+	}
+	return b
+}
+
+// componentStatic reports whether a component carries no expression binding that Feishu cannot
+// evaluate. Literal components pass; bound fields/actions do not.
+func componentStatic(e *wire.Component) bool {
+	if e == nil {
+		return false
+	}
+	if !staticVisible(e.Visible) {
+		return false
+	}
+	if strings.TrimSpace(e.Bind) != "" || len(e.Bindings) > 0 {
+		return false
+	}
+	return true
 }
 
 func viewItemElements(e *wire.Component) []any {
@@ -130,6 +234,9 @@ func viewItemElements(e *wire.Component) []any {
 		return []any{map[string]any{"tag": "markdown", "content": CardMarkdown(clipRunes(text, viewFeishuMaxText))}}
 	case wire.ComponentMetric:
 		stat := wire.Stat{Label: e.Label, Value: e.Value, Detail: e.Detail, Tone: e.Tone}
+		if len(e.Bindings) > 0 {
+			return nil
+		}
 		if strings.TrimSpace(stat.Value) == "" && strings.TrimSpace(stat.Label) == "" {
 			return nil
 		}
@@ -137,6 +244,11 @@ func viewItemElements(e *wire.Component) []any {
 	case wire.ComponentStatGrid:
 		if len(e.Stats) == 0 {
 			return nil
+		}
+		for _, s := range e.Stats {
+			if len(s.Bindings) > 0 {
+				return nil // a bound stat cannot be evaluated here
+			}
 		}
 		return []any{statGridBlock(e.Stats)}
 	case wire.ComponentChart:
@@ -210,9 +322,10 @@ func statToneColor(tone string) (string, bool) {
 	}
 }
 
-// viewChartElements maps a wire chart onto ChartBlock (native VChart with deterministic table
-// fallback). Unsupported chart families (candlestick) are omitted; the fallback text survives.
-func viewChartElements(e *wire.Component) []any {
+// chartKindForFeishu maps a wire chart family to one ChartBlock can render faithfully. The second
+// return is false when the family (or series composition) changes the chart's meaning and the
+// compiler must skip it rather than silently redraw it.
+func chartKindForFeishu(e *wire.Component) (string, bool) {
 	kind := strings.ToLower(strings.TrimSpace(e.Kind))
 	if kind == "" {
 		kind = wire.ChartKindLine
@@ -224,50 +337,101 @@ func viewChartElements(e *wire.Component) []any {
 		kind = wire.ChartKindLine
 	case wire.ChartKindBar, wire.ChartKindLine, wire.ChartKindPie:
 	default:
-		return nil // candlestick and future families have no safe Feishu mapping
+		return "", false // candlestick and future families have no safe mapping
 	}
-	var points []ChartPoint
-	series := e.Series
+	// Reference lines/bands carry thresholds/ranges ChartBlock does not draw; dropping them
+	// changes the answer, so fall back to text.
+	if len(e.ReferenceLines) > 0 || len(e.ReferenceBands) > 0 {
+		return "", false
+	}
+	for _, s := range e.Series {
+		if string(s.Axis) != "" {
+			return "", false // dual-axis semantics cannot be represented
+		}
+		if sk := strings.ToLower(strings.TrimSpace(string(s.Kind))); sk != "" {
+			switch sk {
+			case wire.ChartKindArea:
+				sk = wire.ChartKindLine
+			case wire.ChartKindDonut:
+				sk = wire.ChartKindPie
+			}
+			if sk != kind {
+				return "", false // mixed bar/line/... composition
+			}
+		}
+		for _, p := range s.Points {
+			if p.Missing {
+				return "", false // a gap must not be connected into a continuous trend
+			}
+		}
+	}
+	return kind, true
+}
+
+// viewChartElements maps a wire chart onto ChartBlock (native VChart with deterministic table
+// fallback). Charts that cannot be represented faithfully are omitted; the fallback text survives.
+func viewChartElements(e *wire.Component) []any {
+	kind, ok := chartKindForFeishu(e)
+	if !ok {
+		return nil
+	}
+	var series []wire.ChartSeries = e.Series
 	if kind == wire.ChartKindPie && len(series) > 1 {
 		series = series[:1] // a pie reads one category/value series
 	}
+	var points []ChartPoint
 	for si, s := range series {
 		name := strings.TrimSpace(s.Name)
 		if name == "" {
 			name = fmt.Sprintf("系列 %d", si+1)
 		}
 		for _, p := range s.Points {
-			if p.Missing {
-				continue // a gap is not a zero; the table fallback keeps only real readings
-			}
 			points = append(points, NewChartPoint(name, p.Label, p.Value))
 		}
 	}
 	if len(points) == 0 {
 		return nil
 	}
+	chart := ChartBlock(kind, points, WithChartHeaders("标签", "系列", "数值"))
+	if chart == nil {
+		return nil
+	}
+	if b := elementBytes(chart); b > viewFeishuMaxElementBytes {
+		return nil
+	}
 	var out []any
 	if title := strings.TrimSpace(e.Title); title != "" {
 		out = append(out, map[string]any{"tag": "markdown", "content": "**" + CardMarkdown(clipRunes(title, answerMaxTitle)) + "**"})
 	}
-	chart := ChartBlock(kind, points, WithChartHeaders("标签", "系列", "数值"))
-	if chart != nil {
-		out = append(out, chart)
+	out = append(out, chart)
+	var captionParts []string
+	if u := strings.TrimSpace(e.Unit); u != "" {
+		captionParts = append(captionParts, "单位："+u)
 	}
-	if detail := strings.TrimSpace(e.Detail); detail != "" {
+	if d := strings.TrimSpace(e.Detail); d != "" {
+		captionParts = append(captionParts, d)
+	}
+	if len(captionParts) > 0 {
+		caption := strings.Join(captionParts, " · ")
 		out = append(out, map[string]any{
-			"tag": "markdown", "content": "<font color='grey'>" + CardMarkdown(clipRunes(detail, viewFeishuMaxText)) + "</font>", "text_size": "notation",
+			"tag": "markdown", "content": "<font color='grey'>" + CardMarkdown(clipRunes(caption, viewFeishuMaxText)) + "</font>", "text_size": "notation",
 		})
 	}
 	return out
 }
 
-// viewTableElements adapts a wire table (title/alignment columns + string rows) to TableBlock.
+// viewTableElements adapts a wire table (title/alignment columns + string rows) to TableBlock,
+// enforcing the component-cell budget. Over-wide or over-tall tables are reduced deterministically
+// with an omitted marker; a table that still cannot fit is dropped (prose fallback remains).
 func viewTableElements(e *wire.Component) []any {
 	if len(e.Columns) == 0 || len(e.Rows) == 0 {
 		return nil
 	}
-	cols := make([]TableColumn, 0, len(e.Columns))
+	ncol := len(e.Columns)
+	if ncol > viewFeishuMaxTableCols {
+		return nil
+	}
+	cols := make([]TableColumn, 0, ncol)
 	for i, c := range e.Columns {
 		name := fmt.Sprintf("c%d", i)
 		display := strings.TrimSpace(c.Title)
@@ -286,10 +450,12 @@ func viewTableElements(e *wire.Component) []any {
 		cols = append(cols, NewTableColumnWith(name, clipRunes(display, answerMaxTitle), opts...))
 	}
 	rows := e.Rows
+	// (len(outRows)+1)*ncol is the component count TableBlock reports for a table.
+	maxDataRows := max(1, viewFeishuMaxTableCells/ncol-2)
 	omitted := 0
-	if len(rows) > viewFeishuMaxTableRows {
-		omitted = len(rows) - viewFeishuMaxTableRows
-		rows = rows[:viewFeishuMaxTableRows]
+	if len(rows) > maxDataRows {
+		omitted = len(rows) - maxDataRows
+		rows = rows[:maxDataRows]
 	}
 	outRows := make([]map[string]any, 0, len(rows)+1)
 	for _, r := range rows {
@@ -315,6 +481,9 @@ func viewTableElements(e *wire.Component) []any {
 	if block == nil {
 		return nil
 	}
+	if CountComponents([]any{block}) > viewFeishuMaxComponents || elementBytes(block) > viewFeishuMaxElementBytes {
+		return nil
+	}
 	var out []any
 	if title := strings.TrimSpace(e.Title); title != "" {
 		out = append(out, map[string]any{"tag": "markdown", "content": "**" + CardMarkdown(clipRunes(title, answerMaxTitle)) + "**"})
@@ -326,4 +495,13 @@ func viewTableElements(e *wire.Component) []any {
 		})
 	}
 	return out
+}
+
+// elementBytes measures an element the way Card.JSON sends it (no HTML escaping).
+func elementBytes(el any) int {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(el)
+	return b.Len() - 1 // Encode's trailing newline
 }
