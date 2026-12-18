@@ -246,10 +246,7 @@ func (s *Service) samePlanScopeMachine(ctx context.Context, a, b string) bool {
 	if okA && strings.EqualFold(ma.ID, b) {
 		return true
 	}
-	if okB && strings.EqualFold(mb.ID, a) {
-		return true
-	}
-	return false
+	return okB && strings.EqualFold(mb.ID, a)
 }
 
 func (s *Service) effectiveScopeMatches(ctx context.Context, self string, task PlanTask, todo Todo) bool {

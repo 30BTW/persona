@@ -642,10 +642,7 @@ func (s *Service) driftCheckStillValid(ctx context.Context, to string, t Todo, e
 	if g.DriftCheckRound != v.Round || !g.DriftCheckReopenedAt.Equal(todoReopenedAt(t)) {
 		return false
 	}
-	if s.driftCheckPolicyBlocked(ctx, to, t, e, g, "") {
-		return false
-	}
-	return true
+	return !s.driftCheckPolicyBlocked(ctx, to, t, e, g, "")
 }
 
 func driftCheckSignalEligible(g superviseSignal) bool {
@@ -728,10 +725,7 @@ func isNonCodeOrNoDiffPhase(t Todo, brief *TaskBrief) bool {
 	if strings.EqualFold(strings.TrimSpace(t.StageKind), "general") {
 		return true
 	}
-	if t.PRURL == "" && len(t.PRs) == 0 && (v == nil || v.AutoReview == nil || v.AutoReview.State == autoFailed || v.AutoReview.State == autoSkipped) {
-		return true
-	}
-	return false
+	return t.PRURL == "" && len(t.PRs) == 0 && (v == nil || v.AutoReview == nil || v.AutoReview.State == autoFailed || v.AutoReview.State == autoSkipped)
 }
 
 func driftExpectMinutes(v *Supervision, brief *TaskBrief) int {

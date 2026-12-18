@@ -127,8 +127,9 @@ func TestLeaderReportsStuckOncePerDay(t *testing.T) {
 	}
 }
 
-// A direction seat carries no space (#34853): its stuck task is told masked (the event and main's line, no push) when its
-// conversation's session says it is in a private space, or when that conversation cannot be found; a main-space one is not.
+// A direction seat carries no space (#34853): its notices are told masked (the event and main's line, no push) when its
+// conversation's session says it is in a private space, or when that conversation cannot be found; a main-space one is
+// not. An unresolved offline placeholder: TestLogicalDevicesOfflinePlaceholderSpaceIsolationAndFailClosed (#35196).
 func TestLeaderStuckMasksPrivateDirection(t *testing.T) {
 	for _, tc := range []struct {
 		name, space    string
@@ -155,8 +156,16 @@ func TestLeaderStuckMasksPrivateDirection(t *testing.T) {
 				t.Fatalf("stuck report: %+v", got)
 			}
 			waitForLeaderStuck(t, e.s, id, "")
+			for _, kind := range []string{sigLeaderDown, sigDirectionIdle} { // the direction-level notices without a to-do (#35196)
+				e.s.signal(superviseSignal{To: "conv_main", RaisedBy: "conv_lead_a", Kind: kind, Key: kind, Detail: "Secret " + kind})
+			}
 			flushSuperviseDigest(t, context.Background(), e.s)
 			line := strings.Join(e.f.noticesTo("conv_main"), "\n")
+			for _, secret := range []string{"Secret stuck task", "Secret " + sigLeaderDown, "Secret " + sigDirectionIdle} {
+				if strings.Contains(line, secret) == tc.masked {
+					t.Fatalf("%q in main's line is %v: %q", secret, !tc.masked, line)
+				}
+			}
 			if !strings.Contains(line, "leader_stuck") || strings.Contains(line, "Secret") == tc.masked ||
 				tc.masked && !strings.Contains(line, e.s.privateSpaceName(context.Background())) || len(e.f.pushed()) != 0 {
 				t.Fatalf("main's line: %q, pushed %+v", line, e.f.pushed())

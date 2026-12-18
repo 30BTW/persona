@@ -240,9 +240,7 @@ func TestMCPWaitComputerElicitRequiresLiveCall(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, handled, err := ft.s.NodeRequest(context.Background(), "target", "computer.elicit", params); !handled || err != nil {
-				t.Fatalf("the elicitation itself must proceed without reporting: handled = %v, err = %v", handled, err)
-			}
+			privacyRequest(t, ft.s, "target", "computer.elicit", params)
 			assertNoMCPWaitEvent(t, events, "an elicitation without a live valid call published")
 		})
 	}
@@ -262,9 +260,7 @@ func TestMCPWaitComputerElicitUsesRegisteredOrigin(t *testing.T) {
 		return map[string]any{"action": "cancel"}, nil
 	}})
 	params := json.RawMessage(`{"conversation":"session","params":{},"call_id":"` + callID + `","wait_machine":"other"}`)
-	if _, handled, err := ft.s.NodeRequest(context.Background(), "target", "computer.elicit", params); !handled || err != nil {
-		t.Fatalf("computer.elicit handled = %v, err = %v", handled, err)
-	}
+	privacyRequest(t, ft.s, "target", "computer.elicit", params)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitAnswer)
 	nextMCPWaitEvent(t, events, callID, proto.MCPWaitApproval)
 	resumeOuter()
