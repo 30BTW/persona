@@ -394,6 +394,7 @@ internal/cliwire legacy
 internal/closeout legacy
 internal/codexwake legacy
 internal/collab legacy
+internal/collabport refactor-split narrow extmgr-facing engine port and sentinel vocabulary extracted from the extmgr/collab direct dependency boundary (#34788)
 internal/collabwire legacy
 internal/compaction legacy
 internal/compat legacy

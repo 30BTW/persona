@@ -673,6 +673,7 @@ go server/internal/closeout core
 go server/internal/codexwake core
 go server/internal/collabwire core
 go server/internal/collab core
+go server/internal/collabport core
 go server/internal/compaction core
 go server/internal/compaction/discussion core
 go server/internal/compat core
