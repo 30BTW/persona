@@ -140,6 +140,7 @@ internal/assistant/externalwatch legacy
 internal/assistant/exttools legacy
 internal/assistant/exttranscribe legacy
 internal/assistant/factbooks legacy
+internal/assistant/featurechannel core-capability feature channel decision core (whether each registered feature is on for a channel); the owner approved the merge of PR-34208 on 2026-12-18; design in issue-34178
 internal/assistant/feed legacy
 internal/assistant/feedwindow legacy
 internal/assistant/feishutier legacy

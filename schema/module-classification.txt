@@ -317,6 +317,8 @@ go server/internal/assistant/externalwatch core
 go server/internal/assistant/exttools core
 go server/internal/assistant/exttranscribe core
 go server/internal/assistant/factbooks core
+go server/internal/assistant/featurechannel core
+go server/internal/assistant/featurechannel/featurechanneladapt core
 go server/internal/assistant/feed core
 go server/internal/assistant/feedwindow core
 go server/internal/assistant/feedwindow/integration core
