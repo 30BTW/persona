@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
@@ -1032,7 +1033,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 				"and the user has been inactive for 10 minutes, then it is stopped and archived (its terminal stays).", t.ID), nil
 		}
 		return fmt.Sprintf("Worker task %s is accepted and closed; its agent is stopped once it stays still (its terminal stays).", t.ID) +
-			uncheckedDeliveryNotice(s.lang(ctx), reviewEvidence), nil
+			deliveryverify.UncheckedNotice(s.lang(ctx), reviewEvidence), nil
 	case reviewNeedsUser:
 		why := cmp.Or(clip(oneLine(a.Reason), 200), clip(oneLine(note), 200))
 		n := cmp.Or(overCount, reworkCap)

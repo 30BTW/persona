@@ -102,7 +102,7 @@ func deliveryPRURLsExcept(t Todo, bound []repository.TaskRepository, excluded ma
 
 func deliveryPRURLs(t Todo, links []repository.TaskLink, excluded map[string]bool) []string {
 	return taskapp.DeliveryPRs(links, append([]string{t.PRURL}, t.PRs...), excluded, normalizePRKey, func(url string) bool {
-		return ciPRURL.MatchString(url) || otherReviewLink(url) || taskapp.PRKey(url) != ""
+		return ciPRURL.MatchString(url) || repository.OtherReviewLink(url) || taskapp.PRKey(url) != ""
 	})
 }
 
