@@ -198,11 +198,12 @@ const logicalDeliveredLater = "later"
 // logicalQueuedReply answers a send the logical queue took (or had already). Delivered and Undelivered are set while
 // it has not gone in: the bubble the sender draws at once.
 type logicalQueuedReply struct {
-	OK          bool                      `json:"ok"`
-	Queued      bool                      `json:"queued"`
-	Duplicate   bool                      `json:"duplicate"`
-	SessionID   wireids.SessionID         `json:"session_id"`
-	ClientMsgID wireids.ClientMsgID       `json:"client_msg_id"`
-	Delivered   string                    `json:"delivered,omitempty"`
-	Undelivered *proto.UndeliveredMessage `json:"undelivered,omitempty"`
+	OK            bool                      `json:"ok"`
+	Queued        bool                      `json:"queued"`
+	QueuedDurable bool                      `json:"queued_durable,omitempty"`
+	Duplicate     bool                      `json:"duplicate"`
+	SessionID     wireids.SessionID         `json:"session_id"`
+	ClientMsgID   wireids.ClientMsgID       `json:"client_msg_id"`
+	Delivered     string                    `json:"delivered,omitempty"`
+	Undelivered   *proto.UndeliveredMessage `json:"undelivered,omitempty"`
 }

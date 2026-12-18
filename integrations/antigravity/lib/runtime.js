@@ -1643,7 +1643,7 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     const pid = toPersonaId(rawId);
     queuedTurns.set(pid, inputs.map(input => ({
       input, recovered: true, queueText: input.text, images: input.images,
-      params: { session_id: pid, text: input.text, images: input.images, client_msg_id: input.clientMsgId },
+      params: { session_id: pid, text: input.text, images: input.images, client_msg_id: input.clientMsgId, ...(input.onceId ? { once_id: input.onceId } : {}) },
     })));
   }
 
@@ -1668,7 +1668,7 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
   // Node-injected, session-scoped runtime keys that are rebuilt from the current session at
   // dispatch time or re-derived from persistent state. They never carry message content and must
   // not make an ordinary Assistant/direction queue unrecoverable after a restart.
-  const RESUME_RESTORABLE_PARAM_KEYS = new Set(["session_id", "text", "images", "client_msg_id", "assistant",
+  const RESUME_RESTORABLE_PARAM_KEYS = new Set(["session_id", "text", "images", "client_msg_id", "once_id", "assistant",
     "steer", "supervision_instructions", "mode", "model", "effort", "env", "channel", "native_channel",
     "permission_mode", "memory_dir", "restart_worker", "assistant_write_boundary"]);
   // Derived / per-send values the journal does not keep and recovery must not replay. They are
@@ -1763,6 +1763,7 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
   function acceptedInput(rawId, entry) {
     return {
       text: entry.queueText, images: entry.images, clientMsgId: entry.params.client_msg_id,
+      ...(entry.params.once_id ? { onceId: entry.params.once_id } : {}),
       resumeKey: resumeKey(rawId, entry),
     };
   }
@@ -5435,8 +5436,16 @@ function withPromptNotices(rawId,steps){const receipts=promptNoticesFor(rawId);i
 async function sendTurn(params, preserveLatest = false, policyFollowUpCount = 0) {
   const rawId = ownedId(params.session_id), pid = toPersonaId(rawId);
   checkQueue(rawId);
-  switch (queuedInputs.lookup(rawId, params.client_msg_id)) {
-    case "waiting": return { queued: true };
+  // Only a journaled relay with a resume key can be replayed via Send Now after restart.
+  // The other saved inputs are visible for editing but need the sender to supply fresh context.
+  const queuedReceipt = () => {
+    const replayable = params.once_id && queuedInputs.state(rawId)?.inputs.some(input =>
+      input.onceId === params.once_id && !input.dispatch && input.resumeKey &&
+      input.resumeKey !== RESUME_REVIEW_KEY && input.resumeKey !== RESUME_REVIEW_ORCH_KEY);
+    return replayable ? { queued: true, queued_durable: true } : { queued: true };
+  };
+  switch (queuedInputs.lookup(rawId, params.client_msg_id, params.once_id)) {
+    case "waiting": return queuedReceipt();
     case "uncertain": throw queueRejected(pid, "send", "pending_dispatch", unconfirmedQueue());
     case "confirmed": return {};
     case "withdrawn": throw new RpcError("request cancelled", "cancelled");
@@ -5446,11 +5455,12 @@ async function sendTurn(params, preserveLatest = false, policyFollowUpCount = 0)
   if (runner || waiting) {
     const queue = queuedTurns.get(pid) ?? [];
     const release = released(runner?.turn) || runner?.waiting && !runner.finishPending;
-    const duplicate = params.client_msg_id && queue.find(item => item.params.client_msg_id === params.client_msg_id);
+    const duplicate = (params.client_msg_id && queue.find(item => item.params.client_msg_id === params.client_msg_id)) ||
+      (params.once_id && queue.find(item => item.params.once_id === params.once_id));
     if (duplicate) {
       duplicate.input ??= acceptedInput(rawId, duplicate);
       replaceQueue(pid, queue);
-      return { queued: true };
+      return queuedReceipt();
     }
     if (runner?.turn) runner.turn.hasLaterInput = true;
     entry.envSeq && noteEnv(runner?.acp || assistantAcps.get(rawId), params.env, entry.envSeq);
@@ -5464,7 +5474,7 @@ async function sendTurn(params, preserveLatest = false, policyFollowUpCount = 0)
     replaceQueue(pid, [...queue, entry]);
     runner?.nativePrompt?.wake();
     rt.sessionsChanged(0);
-    return ready || { queued: true };
+    return ready || queuedReceipt();
   }
   return startQueue(rawId, pid, entry);
 }

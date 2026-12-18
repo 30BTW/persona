@@ -258,3 +258,29 @@ func TestInputTurnLeavesTheLineOnlyWithTheLock(t *testing.T) {
 		t.Fatal("operation did not leave the line when it received the input slot")
 	}
 }
+
+func TestQueuedReceiptSurvivesRetryUntilRestartOrExpiry(t *testing.T) {
+	for _, durable := range []bool{false, true} {
+		var d Deliveries
+		calls := 0
+		send := func() (QueueReceipt, error) {
+			calls++
+			ctx, q := WithQueueReceipt(t.Context())
+			MarkQueued(ctx, durable)
+			return *q, nil
+		}
+		check := func(log *Deliveries, want int) {
+			t.Helper()
+			q, err := log.OnceQueued("relay", send)
+			if err != nil || calls != want || !q.Queued() || q.Durable() != durable {
+				t.Fatalf("durable=%v: receipt=%+v calls=%d want=%d err=%v", durable, q, calls, want, err)
+			}
+		}
+		check(&d, 1)
+		d.sent["relay"].at = time.Now().Add(-11 * time.Minute)
+		check(&d, 1)
+		d.sent["relay"].at = time.Now().Add(-relayTTL)
+		check(&d, 2)
+		check(new(Deliveries), 3)
+	}
+}

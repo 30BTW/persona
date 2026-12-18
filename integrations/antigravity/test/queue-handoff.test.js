@@ -305,6 +305,25 @@ async function heldQueue(t, options) {
   return { fx, history, call, queue, journal, blockWrites }
 }
 
+test('only replayable journaled relays acknowledge durable admission, including after restart', async t => {
+  const { fx, call, journal, blockWrites } = await heldQueue(t)
+  const send = (once_id, options) => call('session.send', { assistant: true, text: 'Review', once_id, ...options })
+  const durable = { ok: true, queued: true, queued_durable: true }
+  assert.deepEqual(await send('relay-one'), durable)
+  const [input] = JSON.parse(readFileSync(journal(), 'utf8')).inputs
+  assert.equal(input.onceId, 'relay-one')
+  assert.ok(input.resumeKey)
+  const unblock = blockWrites()
+  await assert.rejects(send('relay-two'), { code: 'queue_unavailable' })
+  unblock()
+  assert.deepEqual(await send('relay-three', { context: 'ephemeral' }), { ok: true, queued: true })
+  assert.deepEqual(await send('relay-four', { orchestrator: { planner: 'test-model' } }), { ok: true, queued: true })
+  await fx.restart()
+  assert.deepEqual(await send('relay-one'), durable)
+  assert.deepEqual(await send('relay-three'), { ok: true, queued: true })
+  assert.deepEqual(await send('relay-four'), { ok: true, queued: true })
+})
+
 test('cold queue retains both acknowledged follow-ups and resumes them once in FIFO order', async t => {
   const { fx, history, call, queue } = await heldQueue(t)
   await queue('First follow-up', 'one')

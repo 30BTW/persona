@@ -156,6 +156,41 @@ test('queue capabilities forward edits and steering, and publish both changes', 
   await until('send-now published', () => node.last('runtime.sessions').sessions[0].queued?.length === 0)
 })
 
+test('session.send deduplicates retries by independent once_id and preserves queued receipt', async (t) => {
+  const node = await startFakeNode(t)
+  const received = []
+  const rt = createRuntime(minimal({
+    send: async (params) => {
+      received.push(params)
+      return params.once_id ? { queued: true, queued_durable: true } : { queued: true }
+    },
+  }), { runtime: 'toy', socketPath: node.path, pushDelayMs: 5, refreshMs: 0 })
+  t.after(() => rt.stop())
+  await rt.start()
+  await node.ready
+
+  const first = await node.peer.call('session.send', { session_id: 's1', text: 'digest', once_id: 'relay-x' })
+  const retry = await node.peer.call('session.send', { session_id: 's1', text: 'digest', once_id: 'relay-x' })
+  assert.deepEqual(first, { ok: true, queued: true, queued_durable: true })
+  assert.deepEqual(retry, { ok: true, queued: true, queued_durable: true })
+  assert.equal(received.length, 1)
+  assert.equal(received[0].once_id, 'relay-x')
+  assert.equal(received[0].client_msg_id, undefined)
+
+  // A client_msg_id with the same raw string uses a separate namespace from once_id.
+  const owner = await node.peer.call('session.send', { session_id: 's1', text: 'owner', client_msg_id: 'relay-x' })
+  assert.deepEqual(owner, { ok: true, queued: true })
+  assert.equal(received.length, 2)
+
+  // A client can supply a string that looks exactly like the internal relay cache key.
+  const collision = { session_id: 's1', text: 'another input', client_msg_id: 'once:relay-x' }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.deepEqual(await node.peer.call('session.send', collision), owner)
+  }
+  assert.equal(received.length, 3)
+  assert.equal(received[2].text, collision.text)
+})
+
 test('fork advertises native support and returns the driver response', async (t) => {
   const node = await startFakeNode(t)
   const params = { session_id: 's1', at_item_id: '12#0' }
@@ -1785,7 +1820,7 @@ test('supervision_policy and assistant_environment are explicit assistant-only c
 
 test('session.send passes on context_reset and queued, and nothing else the driver returns', async (t) => {
   const node = await startFakeNode(t)
-  const answers = [{ context_reset: true }, { queued: true, context_reset: true }, { context_reset: 'yes', secret: 1 }, undefined]
+  const answers = [{ context_reset: true, queued_durable: true }, { queued: true, context_reset: true, queued_durable: 'yes' }, { context_reset: 'yes', secret: 1 }, undefined]
   const rt = createRuntime(minimal({ start: async () => ({ session: { session_id: 's1', status: 'idle' } }), send: async () => answers.shift() }),
     { runtime: 'reset-like', socketPath: node.path, retryMs: 20, assistant: true })
   t.after(() => rt.stop())
