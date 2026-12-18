@@ -119,6 +119,7 @@ func TestCleanAgyUserTextFusedAndNestedSnapshots(t *testing.T) {
 		{"quoted slash-greater-than inside attributed context tag keeps block whole", "<persona-context title='a/>b'>keep</persona-context>", "<persona-context title='a/>b'>keep</persona-context>"},
 		{"consecutive leading canonical and legacy closing tags strip cleanly", wrap("</persona-context>\n</" + ContextNames()[0] + ">\nCheck"), "Check"},
 		{"handoff and visible request both contain snapshot refs", wrap("<persona-context>Previous" + agyVirtualSnapshotRefs + "</persona-context>Review @[report.pdf]" + agyVirtualSnapshotRefs), "Review @[report.pdf]"},
+		{"editor pair before phantom compact", wrap("Fix /compact handling" + agyVirtualSnapshotRefs + "\n/compact"), "Fix /compact handling"},
 		{"fused snapshot before editor pair", wrap("Check" + label + context + agyVirtualSnapshotRefs), "Check"},
 		{"literal editor pair in prose", wrap("Explain " + agyVirtualSnapshotRefs + " here"), "Explain " + agyVirtualSnapshotRefs + " here"},
 		{"virtual editor snapshot pair strips once inside USER_REQUEST while keeping ordinary file mentions", wrap("Review @[report.pdf] and @[/.persona-snapshot]@[/.persona-snapshot]@[/.persona-snapshot (editor contents)]"), "Review @[report.pdf] and @[/.persona-snapshot]"},

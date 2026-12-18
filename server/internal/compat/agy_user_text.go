@@ -193,6 +193,9 @@ func CleanAgyUserText(raw string) string {
 		}
 		body = clean
 	}
+	if phantomCompact {
+		body = agyStripPhantomCompactTail(agyTrimJSSpace(body))
+	}
 	// Old references in a handoff must not consume the current turn's pair.
 	// Older exports put it before the request instead of after it.
 	if wrapped {
@@ -202,11 +205,7 @@ func CleanAgyUserText(raw string) string {
 			body = strings.TrimPrefix(body, agyVirtualSnapshotRefs)
 		}
 	}
-	body = agyTrimJSSpace(body)
-	if phantomCompact {
-		body = agyStripPhantomCompactTail(body)
-	}
-	return body
+	return agyTrimJSSpace(body)
 }
 
 // CleanAgyHandoffUserText also handles history that older companions already

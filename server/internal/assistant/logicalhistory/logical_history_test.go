@@ -173,11 +173,18 @@ func (narrowPageHost) Handoff(_ string, recent []prompts.HandoffTurn, _ bool) (j
 }
 
 func TestAgyHandoffUserText(t *testing.T) {
+	for _, engine := range []string{"agy", "antigravity", "agy|runtime:agy", "agy|external:" + proto.ExternalLauncherName("agy", "test")} {
+		t.Run(engine, func(t *testing.T) { checkAgyHandoffUserText(t, engine) })
+	}
+}
+
+func checkAgyHandoffUserText(t *testing.T, engine string) {
+	t.Helper()
 	const refs = "@[/.persona-snapshot]@[/.persona-snapshot (editor contents)]"
 	const raw = `<USER_REQUEST><persona-context kind="context" title="Conversation continuity">Previous` + refs + "</persona-context>Review @[report.pdf]" + refs + "</USER_REQUEST>"
 	conv := &db.LogicalConversation{
 		MachineID: "server", SessionID: "main-chat", History: "logical:h1",
-		Segments: []logwire.Segment{{ID: "one", Ordinal: 1, MachineID: "server", SessionID: "live", Engine: "agy", SourceHistory: "h1", State: "active"}},
+		Segments: []logwire.Segment{{ID: "one", Ordinal: 1, MachineID: "server", SessionID: "live", Engine: engine, SourceHistory: "h1", State: "active"}},
 	}
 	host := narrowPageHost{fakeHost{platformtest.NewBase(t)}, map[string]string{
 		"live": logicalPageJSON("h1", 0, 3, []proto.Item{

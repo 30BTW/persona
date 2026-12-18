@@ -1791,14 +1791,14 @@ function cleanUserText(raw, opts) {
     body = stripLeadingSnapshotEnds(body);
     body = stripLeadingSnapshotEnds(legacy ? legacyStripSnapshotBlocks(body) : stripSnapshotBlocks(body));
   } while (body !== prev);
+  if (phantomCompact) body = stripPhantomCompactTail(body.trim(), !legacy);
   // Ignore old references inside a handoff. Older exports put the pair first.
   if (inner !== null) {
     const refs = AGY_VIRTUAL_SNAPSHOT_REFS;
     if (body.endsWith(refs)) body = body.slice(0, -refs.length);
     else if (body.startsWith(refs)) body = body.slice(refs.length);
   }
-  body = body.trim();
-  return phantomCompact ? stripPhantomCompactTail(body, !legacy) : body;
+  return body.trim();
 }
 export{HUGE_TRANSCRIPT_READ_BYTES,SAMPLED_VERIFY_MIN_BYTES,isUpdateStepsTool,hasExternalOutput,LABEL,LIVE_TOOL_USE_ID,MAX_TRANSCRIPT_CACHE_BYTES,PREFIX,RUNTIME,abortErr,agyModeToPersona,beginHighWork,captureTranscriptCursor,cleanAssistantText,cleanGenericOutput,cleanUserText,clearCheckpointIndexes,clearExtOutputSizeCache,clearItemsStateCache,clearPagingBrain,completedReply,externalOutputMetaOf,finishTurnDuration,forkReplyPosition,forkStepIndex,getCachedTranscriptSteps,getCheckpointIndex,getTranscriptRawCheckpoints,hasCachedItems,hasCachedTranscript,hydrateExternalSizesAsync,hydrateExternalSizesSync,insertTurnDuration,isCompactCommand,isObservedWake,itemWeight,itemsStateCacheStats,lookupCachedItem,makeWorkCtrl,mapElicitationAnswer,mapElicitationRequest,mapPermissionToolCall,mapToolCall,mapToolInput,mapToolName,markImmutableSteps,modelWork,nativeWorking,normalizePriority,personaModeToAgy,pinPagingBrain,promoteWorkCtrl,protectActiveTranscript,protectBrainDir,readCheckpointSliceAsync,readTranscript,readTranscriptAsync,readTranscriptDeltaAsync,readTranscriptDeltaSync,readTranscriptSteps,releaseColdTranscriptCaches,rememberObservedWake,saveCheckpointIndex,setSampledVerifyMinBytes,captureStepIds,stepWeight,stepsMaxSeq,stepsPrefixMatchesIds,stepsToItems,stepsToItemsAsync,stepsWeightRange,toAgyId,toPersonaId,touchTranscriptRevision,transcriptState,transcriptStateEvidence,transcriptStateFromEvidence,transcriptStatus,transcriptVersion,verifiedTranscriptVersion,workspacePathOf};
 

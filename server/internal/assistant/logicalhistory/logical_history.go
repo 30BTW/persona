@@ -346,6 +346,7 @@ func (s *Component) page(ctx context.Context, st ports.LogicalConversationStore,
 		if p.Turns > 0 && !forward {
 			params["turns"] = min(p.Turns, 10)
 		}
+		agyHandoff := handoff && (proto.AssistantEngineKind(seg.Engine) == "agy" || seg.Engine == "antigravity")
 		segCtx := logicalSegmentContext(ctx, seg, p.Strict)
 		stopSegments := false
 		var pager histguard.BackwardPager
@@ -417,7 +418,7 @@ func (s *Component) page(ctx context.Context, st ports.LogicalConversationStore,
 				if seg.State == "retired" {
 					projected.RetiredSegment = true
 				}
-				if handoff && (seg.Engine == "agy" || seg.Engine == "antigravity") && projected.Kind == proto.KindText && projected.Role == "user" {
+				if agyHandoff && projected.Kind == proto.KindText && projected.Role == "user" {
 					projected.Text = compat.CleanAgyHandoffUserText(projected.Text)
 				}
 				page.Items = append(page.Items, projected)
