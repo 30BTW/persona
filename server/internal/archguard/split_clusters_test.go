@@ -1106,6 +1106,22 @@ var movedClusters = []struct {
 		// isValidArtifactSHA256 stays as a one-line forwarder to artifactrules.ValidSHA256Hex, like the H4 aliases.
 		"parseArtifactExpiryDays", "artifactSourceKindOf", "defaultArtifactSourceKind",
 	}},
+	// The Feishu/Lark liaison's stateless rules (#34788, Lane M2 Wave 1) moved from the three
+	// collab_lark*.go manager files into the existing collabport neutral port as Lark* rules
+	// (command/interjection parsing, mention/seat/roster selection, pair/digest fingerprints,
+	// chair and receipt classifications, change validation and preview shaping). The stateful
+	// liaison (consent state, delivery queue, bot host interaction, JSON persistence) stays in
+	// extmgr to keep the collab core vendor-neutral; collab_lark.go / _consent.go / _delivery.go
+	// keep their names and remain the host side, so there is no file prefix. The moved lowercase
+	// top-level names must not be redeclared at the manager root; the botcard-bound words adapter
+	// and the settings pair adapter intentionally remain.
+	{"extmgr", "collabport", nil, []string{
+		"collabLarkSeats", "collabLarkTrim", "collabLarkCommand", "splitCollabLarkMembers",
+		"collabLarkMemberLabels", "collabLarkAskRe", "collabLarkInterjection", "collabLarkFind",
+		"collabLarkDigest", "collabLarkRoster", "collabLarkChair",
+		"collabLarkStop", "collabLarkSummary", "collabLarkAsk", "collabLarkTakeover",
+		"collabLarkMaxRunes",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
