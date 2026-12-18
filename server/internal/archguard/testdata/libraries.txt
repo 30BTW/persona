@@ -6,6 +6,7 @@
 internal/apierr
 internal/assistant/supervisepure
 internal/botcard
+internal/botcard/diagramimage
 internal/botcard/overviewcard
 internal/channel
 internal/clitext

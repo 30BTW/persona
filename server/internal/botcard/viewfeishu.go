@@ -2,6 +2,7 @@ package botcard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -145,6 +146,32 @@ func ViewFeishuElements(v *wire.View) []any {
 
 // ViewFeishuElementsLang is ViewFeishuElements with the chat language used for synthesized labels.
 func ViewFeishuElementsLang(v *wire.View, lang i18n.Lang) []any {
+	return viewFeishuElementsLang(v, lang, nil)
+}
+
+// ViewFeishuElementsLangWithDiagramUploader compiles like ViewFeishuElementsLang
+// but rasterizes each static diagram and uploads the PNG through up, emitting a
+// Feishu img element. This is the request-scoped wiring point for the future
+// persona-view Feishu send path: botport.Bot (and feishubot.Client) satisfy
+// DiagramImageUploader. A render/upload failure omits just that diagram
+// fail-open. A nil uploader falls back to the hook/default behavior.
+func ViewFeishuElementsLangWithDiagramUploader(ctx context.Context, v *wire.View, lang i18n.Lang, up DiagramImageUploader) []any {
+	if up == nil {
+		return ViewFeishuElementsLang(v, lang)
+	}
+	return viewFeishuElementsLang(v, lang, func(e *wire.Component) []any {
+		el, err := DiagramImageElement(ctx, e, up)
+		if err != nil || el == nil {
+			return nil
+		}
+		return []any{el}
+	})
+}
+
+// viewFeishuElementsLang is the shared compiler loop. resolveDiagram, when
+// non-nil, handles diagram components (render+upload); otherwise the
+// package-level DiagramImageHook is consulted.
+func viewFeishuElementsLang(v *wire.View, lang i18n.Lang, resolveDiagram func(*wire.Component) []any) []any {
 	if v == nil {
 		return nil
 	}
@@ -160,7 +187,7 @@ func ViewFeishuElementsLang(v *wire.View, lang i18n.Lang) []any {
 			if !componentStatic(&sec.Items[i]) {
 				continue
 			}
-			secEls = append(secEls, viewItemElementsLang(&sec.Items[i], lang)...)
+			secEls = append(secEls, viewItemElementsLangWith(&sec.Items[i], lang, resolveDiagram)...)
 		}
 		if len(secEls) == 0 {
 			continue
@@ -288,6 +315,10 @@ func viewItemElements(e *wire.Component) []any {
 }
 
 func viewItemElementsLang(e *wire.Component, lang i18n.Lang) []any {
+	return viewItemElementsLangWith(e, lang, nil)
+}
+
+func viewItemElementsLangWith(e *wire.Component, lang i18n.Lang, resolveDiagram func(*wire.Component) []any) []any {
 	if e == nil {
 		return nil
 	}
@@ -321,6 +352,15 @@ func viewItemElementsLang(e *wire.Component, lang i18n.Lang) []any {
 		return viewChartElements(e, lang)
 	case wire.ComponentTable:
 		return viewTableElements(e)
+	case wire.ComponentDiagram:
+		// Feishu cards cannot draw SVG primitives. A per-call upload resolver
+		// (ViewFeishuElementsLangWithDiagramUploader) wins; otherwise the
+		// optional DiagramImageHook seam is consulted. With neither, the
+		// diagram is omitted, preserving prior output.
+		if resolveDiagram != nil {
+			return resolveDiagram(e)
+		}
+		return viewDiagramImageElements(e)
 	default:
 		return nil
 	}
