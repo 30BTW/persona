@@ -440,7 +440,7 @@ export function RefinedAgentStatusLine({
     <div data-composer-usage data-refined-status-line className="@container/agent-status min-w-0 px-2 pt-0.5">
       {hasBaseSurface ? (
         <div className="flex min-w-0 items-center gap-1.5 @min-[30rem]/agent-status:gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @min-[30rem]/agent-status:gap-2">
+          <div className="scrollbar-none -mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden px-1.5 py-1 @min-[30rem]/agent-status:gap-2 [@media(pointer:coarse)]:-my-4 [@media(pointer:coarse)]:py-4">
             {renderedGroups.length > 0 ? (
               renderedGroups.map((group, index) => (
                 <Fragment key={group.id}>

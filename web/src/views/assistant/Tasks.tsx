@@ -908,7 +908,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
           as much at its bottom, or it scrolls by the difference (#31584); change the two together. */}
       {showCapsuleRow && (
         <div className="flex shrink-0 items-center gap-2">
-          <div ref={entriesRow} className="scrollbar-none -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5">
+          <div ref={entriesRow} className="scrollbar-none -mx-1 -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto overflow-y-hidden px-1 py-1.5">
             <span ref={setEntrySlot} className="contents" />
             {capsules}
           </div>
