@@ -260,35 +260,19 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	rec := &bufferedResponse{header: http.Header{}, lang: h.requestLang(r)}
 	h.sendMessageOnce(rec, r.WithContext(ctx), m, p)
 	f.status, f.body = rec.status, rec.body.Bytes()
-	state := h.messageSendState(m.cfg.ID, sid, id, f.status, f.body)
+	var state proto.MessageSendStatus
+	var forget bool
+	state, f.body, forget = clientop.ConvergeSendResult(f.status, f.body)
+	h.toSubscribers(m.cfg.ID, sid, proto.MessageSendState{Type: proto.MessageSendStateEventType, MachineID: wireids.MachineID(m.cfg.ID),
+		SessionID: wireids.SessionID(sid), ClientMsgID: wireids.ClientMsgID(id), State: state, At: time.Now().UTC()})
 	close(f.done)
-	if !strict && state == proto.MessageSendFailed {
+	if !strict && forget {
 		h.sends.forget(id, f) // preparation or delivery typed nothing: retry remains safe
 	}
 	for key, values := range rec.header {
 		w.Header()[key] = values
 	}
 	writeRaw(w, f.status, f.body)
-}
-
-// messageSendState only reports the transport outcome; session state belongs to
-// the manager and node, and may already describe another running turn.
-func (h *Hub) messageSendState(mid, sid, id string, status int, body []byte) proto.MessageSendStatus {
-	state := proto.MessageSendFailed
-	var out struct {
-		Delivered string `json:"delivered"`
-	}
-	_ = json.Unmarshal(body, &out)
-	if status == http.StatusOK {
-		state = proto.MessageSendDelivered
-	} else if status == http.StatusAccepted && out.Delivered == sendLater {
-		state = proto.MessageSendKept
-	} else if out.Delivered == sendUnknown {
-		state = proto.MessageSendUnknown
-	}
-	h.toSubscribers(mid, sid, proto.MessageSendState{Type: proto.MessageSendStateEventType, MachineID: wireids.MachineID(mid),
-		SessionID: wireids.SessionID(sid), ClientMsgID: wireids.ClientMsgID(id), State: state, At: time.Now().UTC()})
-	return state
 }
 
 var reservedSendFields = []string{
@@ -592,16 +576,18 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 	if h.store != nil {
 		var err error
 		if state, err = h.store.ClaimSend(ctx, id, m.cfg.ID, sid); err != nil {
-			if external || strict {
-				if strict {
-					writeErrCode(w, http.StatusServiceUnavailable, "receipt_unavailable", errors.New("The delivery receipt store is not available"))
-					return
-				}
+			h.logf("send %s: %v", id, err)
+			if external && !strict {
 				f.status, f.body = callErrBytes(l, &rpc.Error{Code: "codex_send_guard", Message: i18n.T(l, "hub-send.guard_no_record"), Data: json.RawMessage(`{"delivered":"none"}`)})
 				writeRaw(w, f.status, f.body)
 				return
 			}
-			h.logf("send %s: %v", id, err) // no record: the send still goes, without the guard
+			writeErrorBody(w, http.StatusServiceUnavailable, map[string]any{
+				"code":      "receipt_unavailable",
+				"error":     "The delivery receipt store is not available",
+				"delivered": "none",
+			})
+			return
 		}
 	}
 	switch state {

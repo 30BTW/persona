@@ -1,6 +1,8 @@
 package clientop
 
 import (
+	"encoding/json"
+	"net/http"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -28,4 +30,44 @@ func SendWait(p map[string]any, s proto.Session) time.Duration {
 		return proto.LauncherRefreshSendWait
 	}
 	return 90 * time.Second
+}
+
+// ConvergeSendResult classifies a buffered send response into its message send state,
+// ensures timeout/unconfirmed failures carry delivered:"unknown", and reports whether
+// the in-memory dedupe key can safely be forgotten (only when confirmed unreached).
+func ConvergeSendResult(status int, body []byte) (proto.MessageSendStatus, []byte, bool) {
+	var out struct {
+		Delivered string `json:"delivered"`
+	}
+	_ = json.Unmarshal(body, &out)
+	switch {
+	case status == http.StatusOK:
+		return proto.MessageSendDelivered, body, false
+	case status == http.StatusAccepted && out.Delivered == "later":
+		return proto.MessageSendKept, body, false
+	case out.Delivered == "unknown":
+		return proto.MessageSendUnknown, body, false
+	case out.Delivered == "yes":
+		return proto.MessageSendUnknown, body, false
+	case out.Delivered == "none":
+		return proto.MessageSendFailed, body, true
+	case out.Delivered == "" && status >= http.StatusBadRequest && status < http.StatusInternalServerError && status != http.StatusRequestTimeout:
+		return proto.MessageSendFailed, body, true
+	default:
+		return proto.MessageSendUnknown, ensureDeliveredUnknown(body), false
+	}
+}
+
+func ensureDeliveredUnknown(body []byte) []byte {
+	var obj map[string]any
+	if len(body) > 0 && json.Unmarshal(body, &obj) == nil && obj != nil {
+		if _, exists := obj["delivered"]; !exists {
+			obj["delivered"] = "unknown"
+			if b, err := json.Marshal(obj); err == nil {
+				return append(b, '\n')
+			}
+		}
+		return body
+	}
+	return []byte(`{"code":"delivery_unknown","delivered":"unknown","error":"delivery outcome unknown"}` + "\n")
 }

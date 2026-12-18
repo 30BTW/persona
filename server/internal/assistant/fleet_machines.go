@@ -108,10 +108,20 @@ func (s *Service) nodeCall(ctx context.Context, machine, method string, params, 
 
 // nodeSession is one of a machine's sessions as its node listed it.
 func (s *Service) nodeSession(machine, id string) (proto.Session, bool) {
+	row, found, err := s.readNodeSession(machine, id)
+	return row, found && err == nil
+}
+
+// readNodeSession returns an error when the logical conversation index cannot be read.
+func (s *Service) readNodeSession(machine, id string) (proto.Session, bool, error) {
 	if s.devs == nil {
-		return proto.Session{}, false
+		return proto.Session{}, false, nil
 	}
-	return s.devs.Session(machine, id)
+	if d, ok := s.devs.(*logicalDevices); ok {
+		return d.readSession(machine, id, false)
+	}
+	row, ok := s.devs.Session(machine, id)
+	return row, ok, nil
 }
 
 // assistantCwdConversation: machine's node lists session in this manager's assistant directory (isAssistant). The

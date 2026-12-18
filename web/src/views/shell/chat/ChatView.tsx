@@ -486,10 +486,10 @@ const STOP_SETTLE_MS = 5_000;
 const EMPTY_TURN_SETTLE_MS = 1000;
 /** Per chat: the messages whose turn this page saw open (`open`) or already showed as "No response returned"
  *  (`shown`), and the emptyResponse keys a confirming reread has covered (`done`). */
-type OpenTurns = { chat: string; open: Set<string>; shown: Set<string>; done: Set<string>; inFlight: boolean };
+type OpenTurns = { chat: string; open: Set<string>; shown: Set<string>; done: Set<string>; failedAt: Map<string, number>; inFlight: boolean };
 const OPEN_TURNS_KEPT = 64;
 function newOpenTurns(chat: string): OpenTurns {
-  return { chat, open: new Set(), shown: new Set(), done: new Set(), inFlight: false };
+  return { chat, open: new Set(), shown: new Set(), done: new Set(), failedAt: new Map(), inFlight: false };
 }
 /** Adds to a set kept to the newest OPEN_TURNS_KEPT entries. */
 function remember(set: Set<string>, value: string) {
@@ -3107,6 +3107,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     inFlightKey?: string;
   }>({ chat: chatScope, activeAtEpoch: -1, wasWorking: false, wasActiveOrDegraded: false, episodeWorked: false, episode: 0, attempts: new Map() });
   const [emptyConfirmed, setEmptyConfirmed] = useState<{ chat: string; key: string; episode: number; epoch: number } | null>(null);
+  const [emptyVerifyFailed, setEmptyVerifyFailed] = useState<{ chat: string; key: string; episode: number; epoch: number } | null>(null);
   const [emptyGraceDone, setEmptyGraceDone] = useState<{ chat: string; key: string; episode: number } | null>(null);
   if (emptyVerifyRef.current.chat !== chatScope) {
     emptyVerifyRef.current = { chat: chatScope, activeAtEpoch: -1, wasWorking: false, wasActiveOrDegraded: false, episodeWorked: false, episode: 0, attempts: new Map() };
@@ -3138,6 +3139,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const verifyEpisode = emptyVerifyRef.current.episode;
   const needsPageConfirm = Boolean(
     emptyCandidateKey &&
+    Boolean(live.refresh) &&
     (pageEpoch <= emptyVerifyRef.current.activeAtEpoch || Boolean(live.liveUpdatedAfterPage)),
   );
   const alreadyConfirmed = Boolean(
@@ -3148,20 +3150,30 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     emptyConfirmed.episode === verifyEpisode &&
     emptyConfirmed.epoch === pageEpoch,
   );
+  const confirmFailed = Boolean(
+    emptyCandidateKey &&
+    emptyVerifyFailed &&
+    emptyVerifyFailed.chat === chatScope &&
+    emptyVerifyFailed.key === emptyCandidateKey &&
+    emptyVerifyFailed.episode === verifyEpisode &&
+    emptyVerifyFailed.epoch === pageEpoch,
+  );
   const emptyAttempts = emptyCandidateKey ? (emptyVerifyRef.current.attempts.get(emptyCandidateKey) ?? 0) : 0;
   const needsConfirmRead = Boolean(
     emptyCandidateKey &&
     needsPageConfirm &&
     !alreadyConfirmed &&
+    !confirmFailed &&
     (emptyAttempts < 2 || emptyVerifyRef.current.inFlightKey === emptyCandidateKey),
   );
+  const unverifiedEmpty = Boolean(emptyCandidateKey && needsPageConfirm && !alreadyConfirmed);
   const needsEmptyGrace = Boolean(
     emptyCandidateKey &&
     emptyVerifyRef.current.episodeWorked &&
     Boolean(live.refresh) &&
     !(emptyGraceDone && emptyGraceDone.chat === chatScope && emptyGraceDone.key === emptyCandidateKey && emptyGraceDone.episode === verifyEpisode),
   );
-  const confirmingEmpty = needsConfirmRead || needsEmptyGrace;
+  const confirmingEmpty = unverifiedEmpty || needsEmptyGrace;
   // The check above looks only at the last line. A turn this page saw open that ends without its reply in hand can be
   // pushed off the end before that reply is read: a message sent, queued or worked on right after it takes the last
   // line. Such a turn gets one confirming full-page reread (and the settle grace) wherever it sits before it may say
@@ -3237,8 +3249,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   liveRefreshRef.current = live.refresh;
   const latestPageEpochRef = useRef(pageEpoch);
   latestPageEpochRef.current = pageEpoch;
+  const staleRef = useRef(stale);
+  staleRef.current = stale;
   useEffect(() => {
     if (!needsConfirmRead || !emptyCandidateKey) return;
+    const refresh = liveRefreshRef.current;
+    if (!refresh) return;
     const verify = emptyVerifyRef.current;
     if (verify.inFlightKey === emptyCandidateKey) return;
     const used = verify.attempts.get(emptyCandidateKey) ?? 0;
@@ -3249,11 +3265,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const triggerEpisode = verify.episode;
     const targetChat = chatScope;
     const targetKey = emptyCandidateKey;
-    void Promise.resolve(liveRefreshRef.current?.()).finally(() => {
-      if (verify.inFlightKey === targetKey) verify.inFlightKey = undefined;
-      if (cancelled || emptyVerifyRef.current.chat !== targetChat) return;
-      setEmptyConfirmed({ chat: targetChat, key: targetKey, episode: triggerEpisode, epoch: latestPageEpochRef.current });
-    });
+    void Promise.resolve()
+      .then(() => refresh())
+      .then((res) => res !== false, () => false)
+      .then((ok) => {
+        if (verify.inFlightKey === targetKey) verify.inFlightKey = undefined;
+        if (cancelled || emptyVerifyRef.current.chat !== targetChat) return;
+        if (!ok || staleRef.current) {
+          setEmptyVerifyFailed({ chat: targetChat, key: targetKey, episode: triggerEpisode, epoch: latestPageEpochRef.current });
+          return;
+        }
+        setEmptyVerifyFailed(null);
+        setEmptyConfirmed({ chat: targetChat, key: targetKey, episode: triggerEpisode, epoch: latestPageEpochRef.current });
+      });
     return () => {
       cancelled = true;
       if (verify.inFlightKey === targetKey) verify.inFlightKey = undefined;
@@ -3270,19 +3294,35 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     }, EMPTY_TURN_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [needsEmptyGrace, emptyCandidateKey, chatScope, verifyEpisode]);
+  const openConfirmKey = stale || !unconfirmedEmpty
+    ? ""
+    : unconfirmedEmpty.split("\n").filter((key) => openTurns.failedAt.get(key) !== pageEpoch).join("\n");
   useEffect(() => {
-    if (!unconfirmedEmpty || openTurns.inFlight) return;
+    if (!openConfirmKey || openTurns.inFlight) return;
+    const refresh = liveRefreshRef.current;
+    if (!refresh) return;
     openTurns.inFlight = true;
-    const keys = unconfirmedEmpty.split("\n");
-    const read = Promise.resolve(liveRefreshRef.current?.()).catch(() => undefined);
+    const keys = openConfirmKey.split("\n");
+    const triggerEpoch = pageEpoch;
+    const read = Promise.resolve()
+      .then(() => refresh())
+      .then((res) => res !== false, () => false);
     const grace = new Promise<void>((resolve) => { window.setTimeout(resolve, EMPTY_TURN_SETTLE_MS); });
-    void Promise.all([read, grace]).finally(() => {
+    void Promise.all([read, grace]).then(([ok]) => {
       openTurns.inFlight = false;
       if (openTurnsRef.current !== openTurns) return;
-      for (const key of keys) remember(openTurns.done, key);
+      if (!ok || staleRef.current) {
+        for (const key of keys) openTurns.failedAt.set(key, triggerEpoch);
+        setOpenTurnsChecked((n) => n + 1);
+        return;
+      }
+      for (const key of keys) {
+        openTurns.failedAt.delete(key);
+        remember(openTurns.done, key);
+      }
       setOpenTurnsChecked((n) => n + 1);
     });
-  }, [unconfirmedEmpty, openTurns]);
+  }, [openConfirmKey, openTurns]);
   // a DayLine over the first line of each new calendar day (#8160); day-only keys keep them stable as pages and
   // midnight arrivals land. Days the earlier stretches already open with a divider are not repeated here.
   const dayTaken = useMemo(() => new Set(earlier.stretchDays), [earlier.stretchDays]);

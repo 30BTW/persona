@@ -92,20 +92,32 @@ func (l *Deliveries) OnceReplacing(id string, previous *Receipt, send func() err
 	l.sent[id] = r
 	l.mu.Unlock()
 	r.err = send()
-	if r.err != nil && !MaybeDelivered(r.err) {
-		l.mu.Lock()
-		if l.sent[id] == r {
-			var e *rpc.Error
-			if previous != nil && errors.As(r.err, &e) && e.Code == proto.CodeEchoUnconfirmed {
+	if r.err != nil {
+		var e *rpc.Error
+		if previous != nil && errors.As(r.err, &e) && e.Code == proto.CodeEchoUnconfirmed {
+			l.mu.Lock()
+			if l.sent[id] == r {
 				l.sent[id] = previous // the recheck declined before replacing the ambiguous attempt
-			} else {
+			}
+			l.mu.Unlock()
+		} else if ConfirmedNotDelivered(r.err) {
+			l.mu.Lock()
+			if l.sent[id] == r {
 				delete(l.sent, id)
 			}
+			l.mu.Unlock()
+		} else if !MaybeDelivered(r.err) {
+			r.err = Uncertain(r.err)
 		}
-		l.mu.Unlock()
 	}
 	close(r.done)
 	return r.err
+}
+
+// ConfirmedNotDelivered reports whether err explicitly states that nothing reached the runtime.
+func ConfirmedNotDelivered(err error) bool {
+	var re *rpc.Error
+	return errors.As(err, &re) && re.Code != "" && DeliveredOf(re) == DeliveredNone
 }
 
 // Uncertain marks a failure while typing into the pane: the message may have arrived. A refusal (nothing delivered)
@@ -114,8 +126,7 @@ func Uncertain(err error) error {
 	if err == nil {
 		return nil
 	}
-	var re *rpc.Error
-	if errors.As(err, &re) && re.Code != "" && DeliveredOf(re) == DeliveredNone {
+	if ConfirmedNotDelivered(err) {
 		return err
 	}
 	b, _ := json.Marshal(struct {
