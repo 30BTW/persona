@@ -6057,7 +6057,7 @@ export const Header = memo(function Header({
       label: locateLabel,
       title: null,
       testId: "chat-locate-in-sidebar",
-      className: "peer/locate focus-visible:bg-hover focus-visible:text-ink",
+      className: "focus-visible:bg-hover focus-visible:text-ink",
       tooltip: { text: locateLabel, testId: "chat-locate-in-sidebar-tip" },
       onSelect: () => locateInSidebar(resolvedLocateTarget),
     });
