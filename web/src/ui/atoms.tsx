@@ -183,6 +183,17 @@ export function IconButton({
 
 type BtnTone = "primary" | "secondary" | "quiet" | "danger" | "accent";
 
+/** Omit default horizontal padding sides explicitly overridden in `className`, since joined Tailwind utilities resolve by stylesheet order. */
+function buttonHorizontalPadding(className: string): string {
+  if (/(?:^|\s)!?px?-/.test(className)) return "";
+  const hasLeft = /(?:^|\s)!?pl-/.test(className);
+  const hasRight = /(?:^|\s)!?pr-/.test(className);
+  if (!hasLeft && !hasRight) return "px-3";
+  if (!hasLeft) return "pl-3";
+  if (!hasRight) return "pr-3";
+  return "";
+}
+
 export function Button({
   children,
   tone = "secondary",
@@ -233,7 +244,7 @@ export function Button({
   /** The button, for a page that hands the focus back to it (not the link's: `href` draws an <a>). */
   ref?: React.Ref<HTMLButtonElement>;
 }) {
-  const base = cx("button-press inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-control px-3 py-1 text-[12.5px] font-medium", size === "sm" ? "min-h-7" : "min-h-8");
+  const base = cx("button-press inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-control py-1 text-[12.5px] font-medium", buttonHorizontalPadding(className), size === "sm" ? "min-h-7" : "min-h-8");
   if (href && !disabled && !busy) {
     // an <a> is never :enabled, so the link has its own hover / press
     const links: Record<BtnTone, string> = {

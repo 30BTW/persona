@@ -565,7 +565,7 @@ function ApprovalDetails({ ix, complex }: { ix: Interaction; complex: boolean })
       )}
       <div className="flex flex-wrap items-center gap-x-2 text-label">
         {gated && <span data-gated-risk={gated.risk} className="text-ink-2">{gatedCommandRiskLabel(gated.risk)}</span>}
-        <CardDetails id={`${ix.id}:details`} title={title} testId="approval-details-toggle">
+        <CardDetails id={`${ix.id}:details`} title={title} testId="approval-details-toggle" className={gated ? "ml-0" : undefined}>
           <div aria-live="polite" data-approval-details>
             {explanation && <div className="text-label text-ink-2" data-approval-explanation>
               <p className="font-medium">{explanationLabel}</p>
