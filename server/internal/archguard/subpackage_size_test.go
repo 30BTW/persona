@@ -37,7 +37,8 @@ const (
 	subpackageMaxFiles = 25
 	// subpackageMaxLines is the default production-line cap for one package directory.
 	subpackageMaxLines = 6000
-	// subpackageSizeUpdate regenerates the baseline to the currently over-cap packages.
+	// subpackageSizeUpdate tightens existing baseline rows to measured counts
+	// (never raising or adding them); a missing baseline is bootstrapped once.
 	subpackageSizeUpdate = "SUBPACKAGE_SIZE_UPDATE"
 )
 
@@ -221,11 +222,21 @@ func subpackageSizeFindings(measured []subpackageSize, rows []subpackageSizeRow,
 				subpackageSizeBaseline, row.pkg))
 		}
 		if baseRows != nil {
-			if _, existed := baseRows[row.pkg]; !existed {
+			baseRow, existed := baseRows[row.pkg]
+			if !existed {
 				findings = append(findings, fmt.Sprintf(
 					"RULE subpackage-size %s is a new grandfather row: the baseline is the one-time list of packages already "+
 						"over the cap; no new package may be added to it, so split or shrink the package instead (#34788)",
 					row.pkg))
+			} else if row.files > baseRow.files || row.lines > baseRow.lines {
+				// The row is a frozen allowance. Raising it even while the measured
+				// package is unchanged pre-builds headroom ("reservoir") that the
+				// merge-base growth gate cannot see, so reject any ceiling increase
+				// against the baseline at the merge base. Rows only shrink.
+				findings = append(findings, fmt.Sprintf(
+					"RULE subpackage-size %s raises its frozen allowance from %d files / %d lines at the merge base to %d files / %d lines: "+
+						"grandfather rows only shrink; a higher ceiling must not be pre-provisioned, so keep or lower the row and split the package (#34788)",
+					row.pkg, baseRow.files, baseRow.lines, row.files, row.lines))
 			}
 		}
 	}
@@ -259,21 +270,72 @@ func packageSizeAtBase(t *testing.T, mergeBase, pkg string) (files, lines int) {
 	return files, lines
 }
 
-// writeSubpackageSizeBaseline rewrites the baseline with exactly the packages currently
-// over the default cap, sorted and with their measured counts; it never raises a count and
-// drops packages that are within the cap.
-func writeSubpackageSizeBaseline(t *testing.T, measured []subpackageSize) {
-	t.Helper()
-	var b strings.Builder
-	b.WriteString("# Single-package size cap grandfather list for internal/{assistant,hub,node} (#34788).\n")
-	b.WriteString("# Each row is \"<package> <production_go_files> <production_go_lines>\" and is the frozen\n")
-	b.WriteString("# ceiling for a package already over the default cap (25 files / 6000 lines) when the guard\n")
-	b.WriteString("# landed. Rows only shrink; a package that reaches the cap drops off this list. Regenerate\n")
-	b.WriteString("# with: SUBPACKAGE_SIZE_UPDATE=1 go test -count=1 -run '^TestSubpackageSizeCapOnlyShrinks$' ./internal/archguard/\n")
+// subpackageSizeBaselineHeader is the English header written above the rows.
+func subpackageSizeBaselineHeader() string {
+	return "# Single-package size cap grandfather list for internal/{assistant,hub,node} (#34788).\n" +
+		"# Each row is \"<package> <production_go_files> <production_go_lines>\" and is the frozen\n" +
+		"# ceiling for a package already over the default cap (25 files / 6000 lines) when the guard\n" +
+		"# landed. Rows only shrink; a package that reaches the cap drops off this list. Update mode\n" +
+		"# tightens existing rows to measured counts, never raises them and never adds a package;\n" +
+		"# a genuinely new over-cap package must be split or converged, not grandfathered. Tighten with:\n" +
+		"# SUBPACKAGE_SIZE_UPDATE=1 go test -count=1 -run '^TestSubpackageSizeCapOnlyShrinks$' ./internal/archguard/\n"
+}
+
+// overCapSubpackageRows selects the packages currently over the default cap.
+// The scanner returns them sorted; this is used only to bootstrap a baseline
+// file that does not exist yet.
+func overCapSubpackageRows(measured []subpackageSize) []subpackageSizeRow {
+	var rows []subpackageSizeRow
 	for _, m := range measured {
 		if m.files > subpackageMaxFiles || m.lines > subpackageMaxLines {
-			fmt.Fprintf(&b, "%s %d %d\n", m.pkg, m.files, m.lines)
+			rows = append(rows, subpackageSizeRow{pkg: m.pkg, files: m.files, lines: m.lines})
 		}
+	}
+	return rows
+}
+
+// lowerSubpackageSizeRows tightens the existing frozen rows to the measured
+// counts without ever raising them: each metric becomes the smaller of its
+// recorded ceiling and the measurement. Rows whose package disappeared or has
+// reached the default cap are dropped. The package set is fixed — a measured
+// package without an existing row is never added, so update mode cannot create
+// a new grandfather entry. The input rows are sorted and filtering preserves
+// that order. This mirrors lowerInternalTempSizeBaseline's never-raise rule.
+func lowerSubpackageSizeRows(rows []subpackageSizeRow, measured []subpackageSize) []subpackageSizeRow {
+	byPkg := make(map[string]subpackageSize, len(measured))
+	for _, m := range measured {
+		byPkg[m.pkg] = m
+	}
+	lowered := make([]subpackageSizeRow, 0, len(rows))
+	for _, r := range rows {
+		m, ok := byPkg[r.pkg]
+		if !ok {
+			continue // the package no longer exists: remove its row
+		}
+		if m.files <= subpackageMaxFiles && m.lines <= subpackageMaxLines {
+			continue // it reached the cap: it drops off the grandfather list
+		}
+		files, lines := r.files, r.lines
+		if m.files < files {
+			files = m.files
+		}
+		if m.lines < lines {
+			lines = m.lines
+		}
+		lowered = append(lowered, subpackageSizeRow{pkg: r.pkg, files: files, lines: lines})
+	}
+	return lowered
+}
+
+// writeSubpackageSizeBaseline renders the header and the given rows and writes
+// the baseline. The caller chooses the row set: overCapSubpackageRows for a
+// one-time bootstrap or lowerSubpackageSizeRows for an update.
+func writeSubpackageSizeBaseline(t *testing.T, rows []subpackageSizeRow) {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString(subpackageSizeBaselineHeader())
+	for _, r := range rows {
+		fmt.Fprintf(&b, "%s %d %d\n", r.pkg, r.files, r.lines)
 	}
 	if err := os.WriteFile(filepath.Join("testdata", subpackageSizeBaseline), []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
@@ -299,7 +361,14 @@ func TestSubpackageSizeCapOnlyShrinks(t *testing.T) {
 	measured := scanSubpackageSizes(t, os.DirFS(serverDir))
 	t.Logf("measured %d non-root single packages under %s", len(measured), strings.Join(subpackageSizeRoots, ", "))
 	if update {
-		writeSubpackageSizeBaseline(t, measured)
+		if errors.Is(err, fs.ErrNotExist) {
+			// One-time bootstrap: freeze the packages currently over the cap.
+			writeSubpackageSizeBaseline(t, overCapSubpackageRows(measured))
+		} else {
+			// Maintenance: tighten the existing rows to measured counts, never
+			// raising one and never adding a package.
+			writeSubpackageSizeBaseline(t, lowerSubpackageSizeRows(rows, measured))
+		}
 		rows, problems = parseSubpackageSize(func() string {
 			text, readErr := os.ReadFile(baselinePath)
 			if readErr != nil {
@@ -310,7 +379,7 @@ func TestSubpackageSizeCapOnlyShrinks(t *testing.T) {
 		if len(problems) > 0 {
 			t.Fatal(strings.Join(problems, "; "))
 		}
-		t.Logf("rewrote testdata/%s with %d grandfather rows", subpackageSizeBaseline, len(rows))
+		t.Logf("tightened testdata/%s to %d grandfather rows", subpackageSizeBaseline, len(rows))
 	}
 
 	var baseRows map[string]subpackageSizeRow
@@ -464,5 +533,95 @@ func TestSubpackageSizePlanted(t *testing.T) {
 	if f := subpackageSizeFindings(nil, rows, nil, nil, false); len(f) != 1 ||
 		!strings.Contains(f[0], "still lists internal/assistant/old") {
 		t.Fatalf("missing package row must be flagged, got %q", f)
+	}
+}
+
+// TestSubpackageSizeLowerUpdatePlanted proves update mode is a lower-only
+// maintenance operation: it never raises an existing row, never adds a package,
+// and drops rows for packages that shrank under the cap or disappeared. This is
+// the shrink-only invariant the grandfather list rests on.
+func TestSubpackageSizeLowerUpdatePlanted(t *testing.T) {
+	existing := []subpackageSizeRow{
+		{pkg: "internal/assistant/grew", files: 30, lines: 8000},
+		{pkg: "internal/assistant/shrank", files: 30, lines: 8000},
+		{pkg: "internal/assistant/within", files: 26, lines: 7000},
+		{pkg: "internal/assistant/gone", files: 26, lines: 7000},
+	}
+	measured := []subpackageSize{
+		// Grew past its row: the row must stay at the frozen counts, not rise.
+		{pkg: "internal/assistant/grew", files: 31, lines: 8100},
+		// Shrunk but still over the file cap: both counts tighten to measured.
+		{pkg: "internal/assistant/shrank", files: 27, lines: 7000},
+		// Reached the cap exactly: its row must be dropped.
+		{pkg: "internal/assistant/within", files: subpackageMaxFiles, lines: subpackageMaxLines},
+		// A new over-cap package absent from the rows: must never be added.
+		{pkg: "internal/assistant/newfat", files: 26, lines: 7000},
+		// "gone" is simply absent from measured.
+	}
+	lowered := lowerSubpackageSizeRows(existing, measured)
+	want := []subpackageSizeRow{
+		{pkg: "internal/assistant/grew", files: 30, lines: 8000},
+		{pkg: "internal/assistant/shrank", files: 27, lines: 7000},
+	}
+	if !slices.Equal(lowered, want) {
+		t.Fatalf("lowered rows = %+v, want %+v (growth not raised; within/gone dropped; newfat absent)", lowered, want)
+	}
+
+	// A tightened row still cannot legitimize growth: the decision core keeps
+	// flagging a measurement above the frozen row even after update rewrites it.
+	findings := subpackageSizeFindings(measured[:2], lowered, nil, nil, false)
+	if len(findings) != 1 || !strings.Contains(findings[0], "above its frozen baseline 30 files / 8000 lines") {
+		t.Fatalf("growth must still be reported after a lower-only update, got %q", findings)
+	}
+
+	// Bootstrap selection contains only over-cap measured packages and is sorted.
+	bootstrap := overCapSubpackageRows([]subpackageSize{
+		{pkg: "internal/node/tidy", files: 10, lines: 2000},
+		{pkg: "internal/hub/fat", files: 26, lines: 100},
+	})
+	if len(bootstrap) != 1 || bootstrap[0].pkg != "internal/hub/fat" {
+		t.Fatalf("bootstrap rows = %+v, want only internal/hub/fat", bootstrap)
+	}
+}
+
+// TestSubpackageSizeBaselineRaisePlanted proves the shrink-only rule on the
+// baseline itself: an existing row may never be raised above its merge-base
+// value, even when the measured package has not grown (the quota-reservoir
+// case). Raising files or lines is rejected; lowering or holding is allowed.
+func TestSubpackageSizeBaselineRaisePlanted(t *testing.T) {
+	const pkg = "internal/assistant/old"
+	baseRows := map[string]subpackageSizeRow{
+		pkg: {pkg: pkg, files: 30, lines: 8000},
+	}
+	// Measured stays below the base allowance and over the default cap, so the
+	// only possible finding is the row-raise check.
+	measured := []subpackageSize{{pkg: pkg, files: 26, lines: 7000}}
+	hasRaise := func(findings []string) bool {
+		return slices.ContainsFunc(findings, func(s string) bool {
+			return strings.Contains(s, "raises its frozen allowance")
+		})
+	}
+
+	cases := []struct {
+		name      string
+		row       subpackageSizeRow
+		wantRaise bool
+	}{
+		{"raise files", subpackageSizeRow{pkg: pkg, files: 31, lines: 8000}, true},
+		{"raise lines", subpackageSizeRow{pkg: pkg, files: 30, lines: 8001}, true},
+		{"raise both", subpackageSizeRow{pkg: pkg, files: 32, lines: 8100}, true},
+		{"hold equal", subpackageSizeRow{pkg: pkg, files: 30, lines: 8000}, false},
+		{"lower both", subpackageSizeRow{pkg: pkg, files: 29, lines: 7900}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := subpackageSizeFindings(measured, []subpackageSizeRow{tc.row}, baseRows, nil, true)
+			if got := hasRaise(findings); got != tc.wantRaise {
+				t.Fatalf("row %+v raise-finding=%v, want %v; findings=%q", tc.row, got, tc.wantRaise, findings)
+			}
+			if !tc.wantRaise && len(findings) != 0 {
+				t.Fatalf("lowered/equal row must pass cleanly, got %q", findings)
+			}
+		})
 	}
 }
