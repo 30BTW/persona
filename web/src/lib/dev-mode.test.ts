@@ -50,7 +50,7 @@ describe("scrubbing", () => {
     for (const p of ["/machines/m/sessions/s/items", "/assistant/chats/c/messages", "/api/v1/kb-search?q=x", "https://h.example/api/v1/todos/t1"]) {
       expect(devRoute("GET", p)).toBe(`GET ${pathPattern(p)}`);
     }
-    const source = readFileSync(new URL("./error-hook.ts", import.meta.url), "utf8");
+    const source = readFileSync(new URL("./error-reports.ts", import.meta.url), "utf8");
     const words = /const API_WORDS = new Set\(\s*\(([\s\S]*?)\)\.split/.exec(source)![1].split("\"").filter((_, i) => i % 2 === 1).join("");
     expect(new Set(words.split(" "))).toEqual(DEV_API_WORDS);
   });

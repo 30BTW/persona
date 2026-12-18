@@ -5,6 +5,8 @@ const edge = vi.hoisted(() => ({ reload: vi.fn() }));
 vi.mock("./edge-auth", async (original) => ({ ...await original<typeof import("./edge-auth")>(), reloadForSignIn: edge.reload }));
 
 import { api, getToken, handleUnauthorized, latestHttp401Diagnostics, setToken } from "./api";
+import { pathPattern as hookPathPattern, setErrorSink } from "./error-hook";
+import { pathPattern as fullPathPattern } from "./error-reports";
 
 const unauthorized = vi.fn();
 
@@ -107,5 +109,23 @@ describe("confirmed Hub 401 responses sign out with redacted diagnostics", () =>
     await expect(calls.request()).rejects.toMatchObject({ status: 401 });
     const record = JSON.parse(localStorage.getItem("persona.lastSignOut")!);
     expect(record).toMatchObject({ reason: "http_401", status: 401, route: "/sessions", isJson: true });
+  });
+
+  it("redacts unknown route segments before error-reports loads and delegates once registered", () => {
+    setErrorSink(null);
+    expect(hookPathPattern("/secret-root/secret-id?token=query-secret")).toBe("/:id/:id");
+    expect(hookPathPattern("/api/v1/machines/my-box/sessions/s1/items/abc/full")).toBe("/machines/:id/:id/:id/:id/:id/:id");
+    setErrorSink({
+      navigation() {},
+      request() {},
+      boundary() {},
+      error() {},
+      pathPattern: fullPathPattern,
+    });
+    try {
+      expect(hookPathPattern("/api/v1/machines/my-box/sessions/s1/items/abc/full")).toBe("/machines/:id/sessions/:id/items/:id/full");
+    } finally {
+      setErrorSink(null);
+    }
   });
 });

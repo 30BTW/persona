@@ -8,6 +8,7 @@ export interface ErrorSink {
   request(method: string, path: string, status: number): void;
   boundary(error: unknown, boundary: string, chunk: boolean, componentStack?: string | null): void;
   error(error: unknown, mechanism?: string): void;
+  pathPattern?(path: string): string;
 }
 
 let sink: ErrorSink | null = null;
@@ -77,18 +78,10 @@ export function urlPath(raw: string): string {
   return s.replace(/[?#].*$/s, "");
 }
 
-// The words of the hub's API paths; any other segment (a machine, session, item id, a name) becomes `:id`.
-const API_WORDS = new Set(
-  ("accounts agents archive assistant attach auth auto-upgrade before bind binding blob blocked botmux bots browser bulk catalog " +
-    "channels chats check claude-dirs close code comments computer config connectors contributions conversations convert create " +
-    "current data days decisions deploy diff dirs discover dismiss doc doctor documents done draft enabled engine error-reports " +
-    "events extensions file files find fix flags fork fresh fs full git health herdr history hub image import inbox info install " +
-    "interactions interrupt items kb kb-search lark launchers log login logout looks machines mail managers markets memory messages " +
-    "metrics missing model-config modes moments move mutes notify oauth owner pair pair-codes panes people personas pinned pins posts " +
-    "prefs prepare presets preview providers purposes queue quick quota raw reactions read reconnect refresh reject rename replies " +
-    "reply resolve restore retry rewind route run runs screen secrets seen send sessions settings show skills spaces split start " +
-    "status step suggestion tabs task-plans tasks thread thumb today todos token tokens translate trash tree triage ui unarchive " +
-    "update upgrade upgrades usage windows workspace-board workspaces worktree").split(" "),
+// Top-level API namespaces kept on the first screen before the lazy error reporter registers its full API_WORDS table;
+// every other segment becomes `:id` so sign-out diagnostics never persist ids, names or query values on a cold-start 401.
+const SIGN_OUT_ROUTE_ROOTS = new Set(
+  "agents assistant auth config conversations events extensions health hub inbox kb machines mail managers memory messages pair sessions settings spaces status tasks todos token tokens ui".split(" "),
 );
 
 /** The media type of a Content-Type header without parameters (charset, boundary), lower-cased. */
@@ -97,10 +90,13 @@ export function contentTypeEssence(value: string | null | undefined): string {
   return /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(essence) ? essence : "";
 }
 
-/** An API path as a pattern: no query, every segment that isn't one of the API's own words `:id`. */
+/** An API path as a pattern: no query, every unknown segment `:id`. Delegates to the lazy error reporter's full word
+ *  list once loaded; before that, only known top-level API namespaces survive. */
 export function pathPattern(path: string): string {
+  if (sink?.pathPattern) return sink.pathPattern(path);
   const p = urlPath(path).replace(/^\/api\/v1(?=\/|$)/, "");
-  return p.split("/").map((seg) => (seg === "" || API_WORDS.has(seg) ? seg : ":id")).join("/") || "/";
+  const rootIndex = p.startsWith("/") ? 1 : 0;
+  return p.split("/").map((seg, i) => (seg === "" || (i === rootIndex && SIGN_OUT_ROUTE_ROOTS.has(seg)) ? seg : ":id")).join("/") || "/";
 }
 
 /** What an error boundary caught, with its component stack. A chunk that would not load (a redeployed hub) is a
