@@ -717,7 +717,13 @@ func TestDistBudget(t *testing.T) {
 	// while inbox/guest and real authority/content drift still require Edit. Merged normally onto
 	// the latest main (which already carries #34579); the merged tree with this fix measures
 	// 526,290 B packed, the exact ceiling below (Go 1.27.1).
-	const budget = 526_290
+	// Follow-up to #34537 after its ma-review P0/P1 findings and the live context/write-generation
+	// review lock: accept both the original six-element and #34537 seven-element fingerprints, keep
+	// the enqueue review classification, and let an explicit owner Send Now clear opaque historical
+	// review/keyless markers only when the Node's persisted write-boundary record proves off;
+	// orchestrator overrides and active/unknown boundaries stay review-gated. The runtime.js state
+	// machine grows the packed tree 526,290 B -> 526,882 B (exact measured ceiling, Go 1.27.1).
+	const budget = 526_882
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -1549,27 +1549,80 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
   }
 
   // Marker persisted for entries whose content or authority cannot be restored from the
-  // queue snapshot: Send Now must keep asking for an explicit Edit/resend. Distinct from a
-  // missing key, which only older journals carry and which the owner's explicit Send Now
-  // migrates onto the current persistent settings.
+  // queue snapshot: Send Now must keep asking for an explicit Edit/resend.
+  // v1 is the #34537 marker. It bundles several causes (live `context` snapshot, write
+  // generation, unknown keys). Follow-up code keeps the conservative enqueue marker but lets an
+  // owner's explicit Send Now clear a historical v1/keyless entry when the Node's persisted
+  // write-boundary record proves the policy is off (see historicalWriteOff in sendNow).
   const RESUME_REVIEW_KEY = "persona-resume-review:v1";
+  // A per-turn orchestrator override is not persisted and cannot be re-derived for one
+  // queued entry, so even a fresh Node resume authority must not silently substitute it.
+  const RESUME_REVIEW_ORCH_KEY = "persona-resume-review:orchestrator:v1";
   // Node-injected, session-scoped runtime keys that are rebuilt from the current session at
-  // dispatch time (or re-derived from persistent state). They never carry message content and
-  // must not make an ordinary Assistant/direction queue unrecoverable after a restart.
+  // dispatch time or re-derived from persistent state. They never carry message content and must
+  // not make an ordinary Assistant/direction queue unrecoverable after a restart.
   const RESUME_RESTORABLE_PARAM_KEYS = new Set(["session_id", "text", "images", "client_msg_id", "assistant",
     "steer", "supervision_instructions", "mode", "model", "effort", "env", "channel", "native_channel",
-    "permission_mode", "memory_dir", "orchestrator", "restart_worker", "assistant_write_boundary"]);
-  // Content the snapshot does not store, or versioned authority the node must refresh explicitly.
-  const RESUME_REVIEW_PARAM_KEYS = new Set(["context", "assistant_write_generation", "assistant_sandbox",
-    "assistant_write_blocked"]);
-  function resumeSettingsFingerprint(rawId, entry) {
+    "permission_mode", "memory_dir", "restart_worker", "assistant_write_boundary"]);
+  // Derived / per-send values the journal does not keep and recovery must not replay. They are
+  // known Node-injected keys, so their absence after restore is correct rather than a veto.
+  // `context` is the Node-computed live snapshot: volatile, never journaled, and its durable
+  // <persona-context> envelopes already live inside the message text.
+  const RESUME_DERIVED_PARAM_KEYS = new Set(["context", "a2a_wake_on_send", "origin", "origin_token",
+    "guest_token", "inbox_policy", "guest_policy"]);
+  // Keys that always force Edit/resend because the snapshot cannot restore the value.
+  const RESUME_HARD_REVIEW_PARAM_KEYS = new Set(["orchestrator"]);
+  function resumeSettingsFingerprintV1(rawId, entry) {
     const { params, cwd, isAsst, nextPolicy } = entry;
-    // Only settings that survive a companion restart and can be recomputed from persistent
-    // session state. The managed-profile channel id is a non-secret identity; its runtime env
-    // is rebuilt by the ACP layer and is intentionally not part of the comparison.
+    // Exact #31491 encoding: six elements, no channel. Keep accepting these stored keys so an
+    // upgrade does not invalidate queues that already resumed correctly.
     return policyHash(JSON.stringify([cwd, isAsst, nextPolicy,
       params.mode || effectiveModeOf(rawId), params.model || readStoredModel(rawId),
-      params.effort || readStoredMode(rawId)?.effort, profileChannelOf(rawId) || ""]));
+      params.effort || readStoredMode(rawId)?.effort]));
+  }
+  function resumeSettingsFingerprint(rawId, entry) {
+    // Current canonical encoding adds the managed-profile channel id (non-secret identity).
+    // Runtime env is rebuilt by the ACP layer / Node resume block and is intentionally excluded.
+    return policyHash(JSON.stringify([...resumeSettingsFingerprintParts(rawId, entry), profileChannelOf(rawId) || ""]));
+  }
+  function resumeSettingsFingerprintParts(rawId, entry) {
+    const { params, cwd, isAsst, nextPolicy } = entry;
+    return [cwd, isAsst, nextPolicy,
+      params.mode || effectiveModeOf(rawId), params.model || readStoredModel(rawId),
+      params.effort || readStoredMode(rawId)?.effort];
+  }
+  function storedFingerprintMatches(rawId, entry, storedKey) {
+    if (typeof storedKey !== "string" || !storedKey) return false;
+    // Current seven-element encoding (#34537) and the original six-element encoding (#31491).
+    return storedKey === resumeSettingsFingerprint(rawId, entry) ||
+      storedKey === resumeSettingsFingerprintV1(rawId, entry);
+  }
+  function hasActiveWriteAuthority(rawId, params) {
+    // Only an actually enabled/blocked/sandboxed policy is authority the journal cannot keep.
+    // `assistant_write_boundary:false` is the normal disabled state; its generation is just a
+    // policy version and must not veto recovery (the Node permission layer still enforces the
+    // current policy on every write tool call).
+    return params.assistant_write_boundary === true || params.assistant_write_blocked === true ||
+      params.assistant_sandbox !== undefined || !!assistantWriteProfiles.get(rawId)?.profile;
+  }
+  // Read the Node's last-fetched write-boundary record (<home>/.persona/write-boundary.json). It is
+  // the 0600 regular file personad writes. Missing/unreadable/symlink/non-off is treated as
+  // protected (fail closed): a historical review/keyless queue is not migrated while an owner
+  // policy might still be enforcing. Returns true only when the record clearly says mode off/empty.
+  function persistedWriteBoundaryOff() {
+    try {
+      const file = join(home, ".persona", "write-boundary.json");
+      const st = lstatSync(file);
+      if (!st.isFile() || st.isSymbolicLink() || st.size > 64 * 1024) return false;
+      const raw = readFileSync(file, { encoding: "utf8", flag: constants.O_RDONLY | constants.O_NOFOLLOW });
+      const rec = JSON.parse(raw);
+      const wb = rec?.write_boundary;
+      if (!wb || typeof wb !== "object") return false;
+      const mode = typeof wb.mode === "string" ? wb.mode : "";
+      return mode === "" || mode === "off";
+    } catch {
+      return false;
+    }
   }
   function resumeKey(rawId, entry) {
     // Never serialize credentials, environments, authority, policy text or launch arguments.
@@ -1577,13 +1630,22 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     const { params } = entry;
     // Inbox/guest workers need fresh attestation tokens the snapshot never stores: never auto-resume.
     if (isInboxSession(rawId) || isGuestSession(rawId)) return;
-    if (params.assistant_write_boundary === true || assistantWriteProfiles.get(rawId)?.profile) {
-      // An enabled write sandbox/blocked profile is authority the node must re-supply.
+    // A per-turn orchestrator override is not persisted or re-derivable: distinct review marker.
+    if (Object.keys(params).some(k => RESUME_HARD_REVIEW_PARAM_KEYS.has(k))) return RESUME_REVIEW_ORCH_KEY;
+    // Keep enqueue classification conservative (#31491): the live `context` snapshot and versioned
+    // write authority are not journaled, so an entry carrying them is marked for review. Send Now
+    // may clear that marker only on the owner's explicit action and when the Node's persisted
+    // write-boundary record proves the policy is off (see historicalWriteOff in sendNow).
+    if (params.context !== undefined || params.assistant_write_generation !== undefined ||
+        params.assistant_sandbox !== undefined || params.assistant_write_blocked === true ||
+        params.assistant_write_boundary === true || assistantWriteProfiles.get(rawId)?.profile) {
       return RESUME_REVIEW_KEY;
     }
-    if (Object.keys(params).some(k => RESUME_REVIEW_PARAM_KEYS.has(k))) return RESUME_REVIEW_KEY;
-    // Fail closed on any param key this runtime does not know how to restore.
-    if (Object.keys(params).some(k => !RESUME_RESTORABLE_PARAM_KEYS.has(k))) return RESUME_REVIEW_KEY;
+    // `env`/channel are accepted but never fingerprinted or journaled: env carries no credentials
+    // (the gate proxy injects secrets) and ACP rebuilds/reuses the dedicated-worker environment.
+    // Fail closed on any param key this runtime does not know how to restore or classify.
+    if (Object.keys(params).some(k => !RESUME_RESTORABLE_PARAM_KEYS.has(k) &&
+        !RESUME_DERIVED_PARAM_KEYS.has(k) && !RESUME_HARD_REVIEW_PARAM_KEYS.has(k))) return RESUME_REVIEW_KEY;
     return resumeSettingsFingerprint(rawId, entry);
   }
   function acceptedInput(rawId, entry) {
@@ -5768,27 +5830,49 @@ async function sendNow({ session_id, stop_background }) {
   if (!head) throw unconfirmedQueue();
   if (!runner) {
     if (hasLiveWork(pid) || isNativeBusy(rawId)) throw queuedPromptBusy("agy_prompt_busy");
-    // A restart only restores visibility. Explicit Send Now is the recovery decision.
+    // A restart only restores visibility. Explicit Send Now is the owner's recovery decision.
+    // The journal stores no env/write authority; the ACP layer rebuilds the dedicated-worker env on
+    // spawn and the Node permission layer enforces the current write policy on every tool call.
+    // Historical #34537 review markers and keyless records cannot tell which non-journaled
+    // dimension caused the gate, so migrate them only when the Node's persisted policy record proves
+    // the write boundary is off; a missing/unreadable/on record stays fail-closed (ma-review P1).
+    const historicalWriteOff = persistedWriteBoundaryOff();
     const resumed = queue.map(entry => {
       if (!entry.recovered || !sendable(entry)) return entry;
       const changed = () => new RpcError(queueNotice("review"), "queue_changed", { delivered: "none" });
       // Isolated sessions need fresh attestation tokens the journal never stores: never auto-resume.
       if (isInboxSession(rawId) || isGuestSession(rawId)) throw changed();
-      const next = prepareEntry(rawId, pid, entry.params);
-      const currentKey = resumeKey(rawId, next);
       const storedKey = entry.input.resumeKey;
-      if (storedKey === RESUME_REVIEW_KEY || currentKey === RESUME_REVIEW_KEY) throw changed();
+      // A per-turn orchestrator override is never journaled or rebuilt: always Edit/resend.
+      if (storedKey === RESUME_REVIEW_ORCH_KEY) throw changed();
+      // The journal stores only text/images/id/key. Rebuild the session-scoped params.
+      const next = prepareEntry(rawId, pid, { ...entry.params });
+      if (Object.keys(next.params).some(k => RESUME_HARD_REVIEW_PARAM_KEYS.has(k))) throw changed();
+      // An in-memory protected write profile is authority the snapshot cannot preserve.
+      if (hasActiveWriteAuthority(rawId, next.params)) throw changed();
+      // Persistent-settings fingerprint excludes the non-journaled env/context dimensions. Accepts
+      // both the original six-element (#31491) and #34537 seven-element encodings.
+      const fingerprint = resumeSettingsFingerprint(rawId, next);
+      if (storedFingerprintMatches(rawId, next, storedKey)) {
+        entry.input.resumeKey = fingerprint; // canonicalize older encoding
+        return { ...next, input: entry.input };
+      }
+      if (storedKey === RESUME_REVIEW_KEY) {
+        // #34537 marked entries conservatively for context/env/write-generation/unknown causes.
+        // The live context is derived and its durable envelopes are in the message text; env is
+        // rebuilt by ACP. Clear this opaque marker only with an explicit off write-boundary record.
+        if (!historicalWriteOff) throw changed();
+        entry.input.resumeKey = fingerprint;
+        return { ...next, input: entry.input };
+      }
       if (typeof storedKey === "string" && storedKey) {
-        // A stored fingerprint is a real settings/authority comparison; a drift forces Edit/resend.
-        if (storedKey !== currentKey) throw changed();
-      } else if (currentKey) {
-        // Journals written before ordinary Assistant/direction settings got a resume key carry
-        // no key at all. The owner's explicit Send Now migrates that legacy entry onto the
-        // current persistent settings instead of locking the whole queue forever.
-        entry.input.resumeKey = currentKey;
-      } else {
+        // A present fingerprint matching neither encoding is a real settings/channel drift.
         throw changed();
       }
+      // Keyless journals predate resume keys and may hide an authority dimension. Migrate once only
+      // when the persisted Node policy proves the boundary is off; otherwise keep the review gate.
+      if (!historicalWriteOff) throw changed();
+      entry.input.resumeKey = fingerprint;
       return { ...next, input: entry.input };
     });
     queuedTurns.set(pid, resumed);
