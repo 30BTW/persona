@@ -44,7 +44,7 @@ func trSameCaption(a, b string) bool {
 	if len(text) == 0 || !slices.Equal(text, trNorm(b)) {
 		return false
 	}
-	const end = " .!?。！？"
+	const end = " .!?。！？" // i18n-ignore: sentence-ending punctuation set for transcript comparison
 	a, b = strings.TrimRight(a, end), strings.TrimRight(b, end)
 	sensitive := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsSpace(r) && r != '-' }
 	return strings.EqualFold(a, b) || (!strings.ContainsFunc(a, sensitive) && !strings.ContainsFunc(b, sensitive))

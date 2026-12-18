@@ -60,7 +60,7 @@ func BackgroundUnread(s *proto.Session) bool {
 		return false
 	}
 	if handoff(title) || handoff(s.LastText) || s.Work != nil && handoff(s.Work.Line) ||
-		strings.HasSuffix(strings.TrimSpace(s.LastText), "?") || strings.HasSuffix(strings.TrimSpace(s.LastText), "？") {
+		strings.HasSuffix(strings.TrimSpace(s.LastText), "?") || strings.HasSuffix(strings.TrimSpace(s.LastText), "？") { // i18n-ignore: sentence-ending punctuation check on session text
 		return false
 	}
 	switch s.SubagentOrigin() {
