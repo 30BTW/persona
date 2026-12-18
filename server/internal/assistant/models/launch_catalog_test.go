@@ -1262,3 +1262,19 @@ func TestTaskSuccessorPermissionIntent(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskSuccessorPreservesPlanAcrossCandidates(t *testing.T) {
+	c, h := newRoleLaunchComponent(t, proto.Launcher{Name: "agy", Agent: "agy", Source: "zshrc"})
+	h.settings.collaborationRoles = true
+	putRoleLaunchProfile(t, h, map[string]ModelTier{"builder": {Launcher: "agy", DisplayName: "Builder", CandidatePolicy: CandidatePolicyOrdered, Candidates: []TierCandidate{{Launcher: "agy"}, {Launcher: "claude"}}}})
+	last := proto.Session{MachineID: "box", SessionID: "old", Cwd: "/code/app", PermissionMode: "plan", Agent: "claude", Launcher: "claude"}
+	prev := assistantwire.ResolvedLaunchWire{Machine: "box", Todo: "todo", Preset: "builder", Runtime: "claude", Capability: "workspace"}
+	target := assistantwire.Device{ID: "box", Online: true, Reachable: true}
+	got, pick, err := c.ResolveTaskSuccessor(t.Context(), target, last, "todo", "", &prev)
+	if err != nil || got.Runtime != "claude" || got.Capability != "workspace" || got.LegacyMode != "plan" || pick == nil || pick.Candidate != 1 {
+		t.Fatalf("fallback: %+v, %+v, %v", got, pick, err)
+	}
+	if _, _, err := c.ResolveTaskSuccessor(t.Context(), target, last, "todo", "agy", &prev); err == nil {
+		t.Fatal("substituted a different runtime or dropped the plan requirement")
+	}
+}

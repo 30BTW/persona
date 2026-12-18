@@ -193,6 +193,9 @@ func Normalize(todoID string, title string, in assistantwire.RolePipelineStartRe
 // says why.
 func Decide(p *assistantwire.RolePipeline, in assistantwire.RolePipelineReceipt, now time.Time) (assistantwire.RolePipelineDecision, error) {
 	decision := assistantwire.RolePipelineDecision{NextStage: p.Current, State: p.State}
+	if p.Delivery != nil {
+		return decision, ErrConflict
+	}
 	if p.State != assistantwire.RolePipelineRunning && p.State != assistantwire.RolePipelineStateRework {
 		return decision, fmt.Errorf("%w: the pipeline is %s", ErrInvalid, p.State)
 	}
@@ -357,6 +360,9 @@ func PrepareHotSwap(p *assistantwire.RolePipeline, in assistantwire.RolePipeline
 	}
 	if p == nil {
 		return 0, "", false, ErrNotFound
+	}
+	if p.Delivery != nil {
+		return 0, "", false, ErrConflict
 	}
 	if p.State != assistantwire.RolePipelineRunning && p.State != assistantwire.RolePipelineStateRework && p.State != assistantwire.RolePipelineReady {
 		return 0, "", false, fmt.Errorf("%w: the pipeline is %s", ErrInvalid, p.State)

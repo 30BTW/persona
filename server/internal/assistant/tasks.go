@@ -1090,6 +1090,10 @@ func (s *Service) previewRolePlan(ctx context.Context, t PlanTask) (*assistantwi
 		return nil, nil
 	}
 	roles := s.collaborationRoles(ctx)
+	if roles == nil {
+		// Defer validation to Start. An unavailable catalog cannot prove read-only intent.
+		return nil, nil
+	}
 	in, _ := rolepipeline.StartRequest(t.RolePipeline, roles, dispatchcap.ReadonlyIntent(t.Readonly, t.Permission, t.Capability))
 	return rolepipeline.Normalize("plan", t.Title, in, maxReworkRoundsOf(s.settings(ctx)), time.Now(), roles)
 }
