@@ -525,7 +525,7 @@ func (c *Component) machineLocalAccounts(ctx context.Context, accounts []proto.U
 // or the built-in Antigravity companion's single active account.
 func localQuotaSource(provider string, target proto.Launcher) string {
 	launcher, scope := target.Name, target.QuotaScope
-	if target.Assistant && target.Source != "" && scope == proto.RuntimeQuotaScope(target.Source, launcher) {
+	if target.Assistant && target.Source != "" && proto.MatchesRuntimeQuotaScope(scope, target.Source, launcher) {
 		return "runtime:" + target.Source
 	}
 	switch provider {
@@ -544,7 +544,7 @@ func localQuotaSource(provider string, target proto.Launcher) string {
 			}
 			return ""
 		}
-		if launcher == "agy" && (scope == "" || scope == proto.RuntimeQuotaScope("agy", launcher)) {
+		if launcher == "agy" && (scope == "" || proto.MatchesRuntimeQuotaScope(scope, "agy", launcher)) {
 			return "runtime:agy"
 		}
 		if scope == "" {

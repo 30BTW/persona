@@ -96,8 +96,11 @@ func TestLocalQuotaSources(t *testing.T) {
 		{"claude", proto.Launcher{Name: "renamed", QuotaScope: "claude:profile"}, "claude-cli:profile"},
 		{"codex", proto.Launcher{Name: "work", QuotaScope: "codex:home"}, "home"},
 		{"antigravity", proto.Launcher{Name: "agy", QuotaScope: proto.RuntimeQuotaScope("agy", "agy")}, "runtime:agy"},
+		{"antigravity", proto.Launcher{Name: "agy", QuotaScope: proto.RuntimeAccountQuotaScope("agy", "agy", "file:acct-a")}, "runtime:agy"},
+		{"antigravity", proto.Launcher{Name: "agy", Source: "agy", Assistant: true, QuotaScope: proto.RuntimeAccountQuotaScope("agy", "agy", "file:acct-a")}, "runtime:agy"},
 		{"antigravity", proto.Launcher{Name: "work"}, proto.AgyLauncherUsageSource("work")},
 		{"antigravity", proto.Launcher{Name: "work", Source: "companion", Assistant: true, QuotaScope: proto.RuntimeQuotaScope("companion", "work")}, "runtime:companion"},
+		{"antigravity", proto.Launcher{Name: "work", Source: "companion", Assistant: true, QuotaScope: proto.RuntimeAccountQuotaScope("companion", "work", "file:acct-a")}, "runtime:companion"},
 		{"antigravity", proto.Launcher{Name: "work", Source: "companion", QuotaScope: proto.RuntimeQuotaScope("companion", "work")}, ""},
 		{"antigravity", proto.Launcher{Name: "agy", QuotaScope: "unrelated"}, ""},
 	} {
