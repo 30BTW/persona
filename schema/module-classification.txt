@@ -878,11 +878,9 @@ go server/internal/node/codexrewrite core
 go server/internal/node/codexspare core
 go server/internal/node/compactbeforeinput core
 go server/internal/node/compactliveness core
-go server/internal/node/diskmap core
 go server/internal/node/displays core
 go server/internal/node/echomatch core
 go server/internal/node/engineport core
-go server/internal/node/githunk core
 go server/internal/node/goalpause core
 go server/internal/node/hubwatch core
 go server/internal/node/imessageport core
@@ -909,13 +907,13 @@ go server/internal/node/steerrest core
 go server/internal/node/subagentlife core
 go server/internal/node/subagentlife/integration core
 go server/internal/node/tailcatnode core
-go server/internal/node/toolpath core
 go server/internal/node/transcriptindex core
 go server/internal/node/transcripttail core
 go server/internal/node/tuisubmit core
 go server/internal/node/turnresume core
 go server/internal/node/usagezst core
 go server/internal/node/usagezst/zsttest core
+go server/internal/node/workspace core
 go server/internal/nodeclient core
 go server/internal/nodecmd core
 go server/internal/nodecmd/commandport core

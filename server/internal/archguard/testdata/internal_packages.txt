@@ -501,11 +501,9 @@ internal/node/codexrewrite legacy
 internal/node/codexspare legacy
 internal/node/compactbeforeinput legacy
 internal/node/compactliveness legacy
-internal/node/diskmap legacy
 internal/node/displays legacy
 internal/node/echomatch legacy
 internal/node/engineport legacy
-internal/node/githunk legacy
 internal/node/goalpause legacy
 internal/node/hubwatch legacy
 internal/node/imessageport legacy
@@ -529,12 +527,12 @@ internal/node/startreceipt refactor-split extracted the Agent start receipt stor
 internal/node/steerrest legacy
 internal/node/subagentlife legacy
 internal/node/tailcatnode legacy
-internal/node/toolpath legacy
 internal/node/transcriptindex legacy
 internal/node/transcripttail legacy
 internal/node/tuisubmit legacy
 internal/node/turnresume legacy
 internal/node/usagezst legacy
+internal/node/workspace refactor-split Wave 8 P1 W8-1a (#33387) coarse workspace domain converging the node root file/git/disk logic and folding the flat githunk, toolpath and diskmap micro-packages into one bounded context
 internal/nodeclient legacy
 internal/nodecmd legacy
 internal/nodegraph legacy

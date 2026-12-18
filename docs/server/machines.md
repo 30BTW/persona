@@ -705,7 +705,7 @@ in-use matching, the cleanup's guard rails on temporary home directories, the to
 The diagnosis answers a fixed question; the **disk usage map** lets the user walk a computer's disk and act on it. The
 manager routes `GET /api/v1/machines/{mid}/storage/usage` and `POST …/storage/trash`, `…/trash/undo`, `…/trash/purge`
 (`devices/usagemap.go`, `full` devices only) call the node's `machine.storage.usage`, `.trash`, `.untrash` and `.purge`
-(`node/machine_storage_usage.go` over `node/diskmap/`, capability `machine_storage_usage`). The node sizes folders in
+(`node/machine_storage_usage.go` over `node/workspace` disk-map cluster, capability `machine_storage_usage`). The node sizes folders in
 the background, keeps them for 15 minutes, and holds every path a request names to its own protection rules (credentials,
 Agents' and Persona's data, app-managed folders and the like are never trashed); `machine.storage.check` answers those
 rules alone, for the extension manager to ask before an offload. An extension can offer to move items elsewhere through

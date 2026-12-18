@@ -206,8 +206,9 @@ var movedClusters = []struct {
 	// locks every secgate export out of the root.
 	{"node", "node/secgate", nil, nil},
 	// PATH de-duplication/strip (#32493) extracted; toolpath.go stays as the retained root file, so the toolpath prefix is
-	// deliberately not used.
-	{"node", "node/toolpath", nil, nil},
+	// deliberately not used. W8-1a (#33387) folded the flat node/toolpath micro-package into the coarse
+	// node/workspace domain; the row now locks its exports against node/workspace.
+	{"node", "node/workspace", nil, nil},
 	// Transcript index store (#33309) and tail reader (#8026) extracted while the root transcript files remain callers.
 	{"node", "node/transcriptindex", nil, nil},
 	{"node", "node/transcripttail", nil, nil},
@@ -226,9 +227,10 @@ var movedClusters = []struct {
 	{"node", "node/codexspare", nil, nil},
 	// Echo matching (#34102), git hunk staging (#33223), exact batch-approval gate (#33796), optional launch hook
 	// (#31362) and permission-mode runtime extras (#30756) each extracted from retained send/scan, git-tool, lark
-	// message, launch and runtimehost/runtimes root files.
+	// message, launch and runtimehost/runtimes root files. W8-1a (#33387) folded the flat node/githunk micro-package
+	// into the coarse node/workspace domain; the row now locks its exports against node/workspace.
 	{"node", "node/echomatch", nil, nil},
-	{"node", "node/githunk", nil, nil},
+	{"node", "node/workspace", nil, nil},
 	{"node", "node/actionbatchgate", nil, nil},
 	{"node", "node/launchhook", nil, nil},
 	{"node", "node/runtimeextras", nil, nil},
@@ -1029,14 +1031,16 @@ var movedClusters = []struct {
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
 
-// nodeChildPackageCeiling is the W8-0 measured number of direct child production packages under
-// internal/node (the same admission scan TestInternalPackagesAdmission uses: 53). W8-1d #33387 folds node/readonlyguard
-// and node/vizguard into the coarse node/secgate domain and adds secgate itself (net -1 for the two absorbed leaves).
-// That reduction lands against a main that concurrently gained the node/startreceipt split (#33341, +1), so the merged
-// tree holds at 53, exactly this ceiling: the secgate fold offsets the concurrent addition and keeps the W8-0 red line.
-// Wave 4-7 scattered the node root's execution domains into these fifty-odd one-off flat children, many under 300
-// lines; Plan X+ (docs/architecture/control-plane-evolution.md, section 3, "Domain-convergence guardrails") forbids
-// growing that scatter further.
+// nodeChildPackageCeiling is the measured number of direct child production packages under
+// internal/node (the same admission scan TestInternalPackagesAdmission uses). W8-0 measured 53.
+// Main then added startreceipt (#33358, +1) while W8-1d folded readonlyguard and vizguard into
+// the coarse node/secgate domain and added secgate (net -1), holding main at 53. W8-1a (#33387)
+// adds the coarse node/workspace domain and folds the flat githunk, toolpath and diskmap
+// micro-packages into it (-3 leaves, +1 domain), so the tree is 51: two below the W8-0 line.
+// Wave 4-7 scattered the node root's execution domains into these fifty-odd one-off flat children,
+// many under 300 lines; Plan X+ (docs/architecture/control-plane-evolution.md, section 3,
+
+// "Domain-convergence guardrails") forbids growing that scatter further.
 //
 // The number is a ceiling, not a target: the count may only fall. Wave 8's coarse domain convergence (the planned
 // workspace / localext / runtime / host domains) is allowed only when a new coarse domain package is landed together
@@ -1046,7 +1050,7 @@ const clusterHint = "put the code in the subpackage instead (docs/server/archite
 // route is refused; converge it into an existing bounded context or land the coarse domain with the old children
 // folded in. When a convergence change actually lowers the count, lower this ceiling in the same coordinated change;
 // never raise it on its own.
-const nodeChildPackageCeiling = 53
+const nodeChildPackageCeiling = 51
 
 // nodeChildPackages returns the scanned admission packages that are direct children of internal/node. The root
 // package internal/node itself is not counted: only the flat children the micro-package ratchet guards.
