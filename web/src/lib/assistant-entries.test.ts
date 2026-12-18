@@ -167,6 +167,20 @@ describe("the background supervisor's own requests", () => {
     expect(entries({ conversation }).needsYou).toEqual([]);
   });
 
+  it("homes sessionless owner cards to the main conversation Needs you (D18)", () => {
+    const base: Interaction = { id: "ix-1", machine_id: "hub", session_id: "", kind: "permission", created_at: at };
+    const approval: Interaction = { ...base };
+    const ask: Interaction = { ...base, id: "ix-2", kind: "question", created_at: "2026-11-10T08:01:00Z" };
+    const held: Interaction = { ...base, id: "ix-3", delegating: true };
+    const mirror: Interaction = { ...base, id: "ix-4", mirror_of: "ix-1" };
+    const result = entries({ interactions: [approval, ask, held, mirror] });
+    expect(result.needsYou.map((i) => i.key)).toEqual(["card:ix-1", "card:ix-2"]);
+    expect(result.needsYou[0]).toMatchObject({ kind: "card", key: "card:ix-1" });
+    // A non-main conversation does not claim the global sessionless cards.
+    const other = assistantEntries({ conversation: "other", main: "main", todos: [], sessions: [], interactions: [approval], plans: {}, feed: [], now: Date.parse(at) });
+    expect(other.needsYou.map((i) => i.key)).toEqual([]);
+  });
+
   it("keeps a supervisor request already shown by a task in that one row", () => {
     const todo: Todo = {
       id: "task", title: "Review work", origin: "main", created_at: at, updated_at: at,

@@ -50,6 +50,8 @@ const RolePipelineMiniRail = lazy(() => import("../../assistant/RolePipelineMini
  *  opened row, and a failed start or a cut-off task keeps its danger wash folded (`danger`, #8237). None for the rows
  *  that are one line already (an Agent with no question, a verification whose Pass round has not arrived). */
 function foldedRow(item: NeedsYouItem, calmVerify = false): { title: string; line?: string; kicker: string; danger?: boolean } | undefined {
+  // A standalone sessionless card renders its full approval/answer body directly; there is no task title to fold under.
+  if (item.kind === "card") return undefined;
   if (item.kind === "plan") {
     const first = item.plan.tasks[0]?.title ?? t("assistant-tasks.plan_single");
     return { title: item.plan.tasks.length > 1 ? t("assistant-tasks.needs_more", { title: first, count: item.plan.tasks.length - 1 }) : first, kicker: t("assistant-tasks.plan_waiting") };
