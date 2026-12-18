@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -835,5 +836,525 @@ func TestKBDocCommitDomainMeetingCASConcurrent(t *testing.T) {
 	}
 	if got := storedMeetingSession(t, e, string(id)); got != winnerSession {
 		t.Fatalf("stored session %q does not match winner %q", got, winnerSession)
+	}
+}
+
+// kbdocHandoffOnlyMeetingJSON builds a whole meeting replacement that changes
+// only Handoffs, a field meetingParts does not enumerate.
+func kbdocHandoffOnlyMeetingJSON(handoffID string) []byte {
+	return []byte(fmt.Sprintf(
+		`{"handoffs":[{"id":%q,"at":"2026-12-18T10:00:00Z","state":"sent"}]}`,
+		handoffID,
+	))
+}
+
+// storedMeetingConv reads the persisted meeting.json through the store, which
+// re-reads and decodes the file on every call.
+func storedMeetingConv(t *testing.T, e *Engine, rid string) Meeting {
+	t.Helper()
+	r, ok := e.Store.Recording(rid)
+	if !ok {
+		t.Fatalf("domain %s missing", rid)
+	}
+	if r.Conv == nil {
+		return Meeting{}
+	}
+	return r.Conv.Clone()
+}
+
+// coreRevisionOf reads the persisted core meta revision.
+func coreRevisionOf(st *Store, rid string) int64 {
+	r, ok := st.Recording(rid)
+	if !ok {
+		return -1
+	}
+	return r.Revision
+}
+
+func storedHandoffIDs(m Meeting) []string {
+	out := make([]string, 0, len(m.Handoffs))
+	for _, h := range m.Handoffs {
+		out = append(out, string(h.ID))
+	}
+	return out
+}
+
+// TestKBDocMeetingUntrackedChangePersistsAndBumpsCAS closes P1 + P2-1: a
+// meeting change confined to Handoffs (which meetingParts does not diff) must
+// still be persisted and must advance the scalar meeting revision by one, both
+// through CommitDomain(DocMeeting) and UpdateBook(BookMeeting). A caller holding
+// the old revision must then conflict and must not overwrite the newer handoff.
+func TestKBDocMeetingUntrackedChangePersistsAndBumpsCAS(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+	at := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+
+	// --- CommitDomain(DocMeeting), handoffs-only ---------------------------
+	id := kbdoc.DomainID(recID)
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: 0,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocSegments, Content: kbdocSegmentsJSON("handoff meeting")}},
+	}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if got := meetingBookRevision(storedMeetingConv(t, e, recID)); got != 0 {
+		t.Fatalf("fresh meeting revision want 0, got %d", got)
+	}
+
+	first := kbdocHandoffOnlyMeetingJSON("handoff-1")
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: 1,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: 0, Content: first}},
+	}); err != nil {
+		t.Fatalf("handoff-only DocMeeting commit: %v", err)
+	}
+	got := storedMeetingConv(t, e, recID)
+	if ids := storedHandoffIDs(got); len(ids) != 1 || ids[0] != "handoff-1" {
+		t.Fatalf("handoff change was silently dropped: %+v", got.Handoffs)
+	}
+	rev1 := meetingBookRevision(got)
+	if rev1 != 1 {
+		t.Fatalf("handoff-only write must advance the CAS token to 1, got %d (revs=%v)", rev1, got.Revs)
+	}
+
+	// The old revision 0 conflicts and must not overwrite handoff-1.
+	stale := kbdocHandoffOnlyMeetingJSON("handoff-stale")
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: 1,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: 0, Content: stale}},
+	}); kbdoc.ErrorCodeOf(err) != kbdoc.CodeConflict {
+		t.Fatalf("stale handoff commit want conflict, got %v", err)
+	}
+	got = storedMeetingConv(t, e, recID)
+	if ids := storedHandoffIDs(got); len(ids) != 1 || ids[0] != "handoff-1" {
+		t.Fatalf("stale commit overwrote the persisted handoff: %+v", got.Handoffs)
+	}
+
+	// A second handoffs-only write at the fresh token advances exactly once.
+	second := kbdocHandoffOnlyMeetingJSON("handoff-2")
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: 1,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: rev1, Content: second}},
+	}); err != nil {
+		t.Fatalf("second handoff DocMeeting commit: %v", err)
+	}
+	got = storedMeetingConv(t, e, recID)
+	if ids := storedHandoffIDs(got); len(ids) != 1 || ids[0] != "handoff-2" {
+		t.Fatalf("second handoff write wrong: %+v", got.Handoffs)
+	}
+	if rev2 := meetingBookRevision(got); rev2 != rev1+1 {
+		t.Fatalf("second handoff write want revision %d, got %d", rev1+1, rev2)
+	}
+
+	// --- UpdateBook(BookMeeting), handoffs-only ---------------------------
+	bookID := kbdoc.DomainID(recID2)
+	kbdocSeed(t, e, recID2, at, "handoff book meeting")
+	bookFirst := kbdocHandoffOnlyMeetingJSON("book-handoff-1")
+	bookRev, err := k.UpdateBook(ctx, bookID, kbdoc.BookPatch{
+		Book: kbdoc.BookMeeting, Revision: 0, Data: bookFirst,
+	})
+	if err != nil {
+		t.Fatalf("handoff-only BookMeeting update: %v", err)
+	}
+	if bookRev != 1 {
+		t.Fatalf("BookMeeting handoff update want rev 1, got %d", bookRev)
+	}
+	got = storedMeetingConv(t, e, recID2)
+	if ids := storedHandoffIDs(got); len(ids) != 1 || ids[0] != "book-handoff-1" {
+		t.Fatalf("book handoff change was dropped: %+v", got.Handoffs)
+	}
+
+	// Stale token conflicts and does not overwrite.
+	if _, err := k.UpdateBook(ctx, bookID, kbdoc.BookPatch{
+		Book: kbdoc.BookMeeting, Revision: 0, Data: kbdocHandoffOnlyMeetingJSON("book-stale"),
+	}); kbdoc.ErrorCodeOf(err) != kbdoc.CodeConflict {
+		t.Fatalf("stale BookMeeting want conflict, got %v", err)
+	}
+	got = storedMeetingConv(t, e, recID2)
+	if ids := storedHandoffIDs(got); len(ids) != 1 || ids[0] != "book-handoff-1" {
+		t.Fatalf("stale BookMeeting overwrote handoff: %+v", got.Handoffs)
+	}
+
+	// Fresh token succeeds and advances.
+	bookRev2, err := k.UpdateBook(ctx, bookID, kbdoc.BookPatch{
+		Book: kbdoc.BookMeeting, Revision: bookRev, Data: kbdocHandoffOnlyMeetingJSON("book-handoff-2"),
+	})
+	if err != nil {
+		t.Fatalf("fresh BookMeeting handoff update: %v", err)
+	}
+	if bookRev2 != bookRev+1 {
+		t.Fatalf("BookMeeting want rev %d, got %d", bookRev+1, bookRev2)
+	}
+}
+
+// TestKBDocCommitDomainMeetingBookPatchUntrackedChange covers the
+// ReplaceBooks(BookMeeting) path inside CommitDomain with a handoffs-only
+// change: the locked apply must persist it and move the CAS token.
+func TestKBDocCommitDomainMeetingBookPatchUntrackedChange(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+	id := kbdoc.DomainID(recID)
+	kbdocSeed(t, e, recID, time.Date(2026, 12, 18, 11, 0, 0, 0, time.UTC), "book patch meeting")
+
+	_, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: 1,
+		ReplaceBooks: []kbdoc.BookPatch{{
+			Book: kbdoc.BookMeeting, Revision: 0, Data: kbdocHandoffOnlyMeetingJSON("commit-book-handoff"),
+		}},
+	})
+	if err != nil {
+		t.Fatalf("BookMeeting handoff commit: %v", err)
+	}
+	got := storedMeetingConv(t, e, recID)
+	if ids := storedHandoffIDs(got); len(ids) != 1 || ids[0] != "commit-book-handoff" {
+		t.Fatalf("CommitDomain BookMeeting handoff not persisted: %+v", got.Handoffs)
+	}
+	if meetingBookRevision(got) != 1 {
+		t.Fatalf("want meeting revision 1, got %d revs=%v", meetingBookRevision(got), got.Revs)
+	}
+}
+
+// TestKBDocReadSnapshotMeetingRevision closes P2-2: after a pure meeting write
+// diverges from the core record revision, ReadSnapshot's DocMeeting part must
+// carry meetingBookRevision (the same token readBooks exposes), and that token
+// must drive a successful next CommitDomain(DocMeeting).
+func TestKBDocReadSnapshotMeetingRevision(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+	id := kbdoc.DomainID(recID)
+	kbdocSeed(t, e, recID, time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC), "snapshot revision meeting")
+
+	// Two pure meeting updates move the scalar token 0 -> 1 -> 2 while the
+	// core record revision stays at the seed value 1.
+	first := []byte(`{"room":{"state":"started","session_id":"snap-1"}}`)
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID: id, BaseRevision: 1,
+		Docs: []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: 0, Content: first}},
+	}); err != nil {
+		t.Fatalf("meeting update 1: %v", err)
+	}
+	rev1 := meetingBookRevision(storedMeetingConv(t, e, recID))
+	second := []byte(`{"room":{"state":"started","session_id":"snap-2"}}`)
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID: id, BaseRevision: 1,
+		Docs: []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: rev1, Content: second}},
+	}); err != nil {
+		t.Fatalf("meeting update 2: %v", err)
+	}
+	meetingRev := meetingBookRevision(storedMeetingConv(t, e, recID))
+	coreRev := coreRevisionOf(e.Store, recID)
+	if meetingRev == coreRev {
+		t.Fatalf("test setup must diverge meeting rev (%d) from core rev (%d)", meetingRev, coreRev)
+	}
+
+	snap, err := k.ReadSnapshot(ctx, id, kbdoc.DocMeta, kbdoc.DocMeeting)
+	if err != nil {
+		t.Fatalf("read snapshot: %v", err)
+	}
+	var meetingPart *kbdoc.DocPart
+	for i := range snap.Parts {
+		if snap.Parts[i].Kind == kbdoc.DocMeeting {
+			meetingPart = &snap.Parts[i]
+		}
+	}
+	if meetingPart == nil {
+		t.Fatal("snapshot missing DocMeeting part")
+	}
+	if meetingPart.Revision != meetingRev {
+		t.Fatalf("DocMeeting revision = %d, want meetingBookRevision %d", meetingPart.Revision, meetingRev)
+	}
+	if meetingPart.Revision != meetingCASRevision(t, snap) {
+		t.Fatalf("DocMeeting revision %d disagrees with BookMeeting revision %d",
+			meetingPart.Revision, meetingCASRevision(t, snap))
+	}
+	if meetingPart.Revision == snap.Revision {
+		t.Fatalf("DocMeeting revision must not equal the core revision %d after a meeting-only write", snap.Revision)
+	}
+
+	// The snapshot token closes the read -> commit loop.
+	third := []byte(`{"room":{"state":"started","session_id":"snap-3"}}`)
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID: id, BaseRevision: snap.Revision,
+		Docs: []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: meetingPart.Revision, Content: third}},
+	}); err != nil {
+		t.Fatalf("commit using ReadSnapshot DocMeeting revision: %v", err)
+	}
+	if got := storedMeetingSession(t, e, recID); got != "snap-3" {
+		t.Fatalf("RMW commit did not persist snap-3, got %q", got)
+	}
+}
+
+// TestKBDocMixedMeetingCommitHoldsMeetMuAcrossCoreWrite deterministically closes
+// P2-3's window: the store's recordingWrite seam runs inside commitRecording
+// while CommitDomain must still hold meetMu. A non-reentrant TryLock must fail
+// on this goroutine; if the lock had been released before the core write (the
+// old preflight/apply gap), TryLock would succeed.
+func TestKBDocMixedMeetingCommitHoldsMeetMuAcrossCoreWrite(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+	st := e.Store
+	id := recID
+	kbdocSeed(t, e, id, time.Date(2026, 12, 18, 13, 0, 0, 0, time.UTC), "lock hold meeting")
+
+	baseCoreRev := coreRevisionOf(st, id)
+	metaRaw, err := st.recordingRead(id, "meta.json")
+	if err != nil || len(metaRaw) == 0 {
+		t.Fatalf("read seed meta: %v", err)
+	}
+
+	var meetFreeDuringCoreWrite atomic.Bool
+	st.recordingWrite = func(path string, data []byte) error {
+		if st.meetMu.TryLock() {
+			// The core write ran without CommitDomain holding meetMu.
+			st.meetMu.Unlock()
+			meetFreeDuringCoreWrite.Store(true)
+		}
+		return writeRecordingFile(path, data)
+	}
+	defer func() { st.recordingWrite = nil }()
+
+	meeting := []byte(`{"room":{"state":"started","session_id":"lock-hold"},"private":true}`)
+	_, err = k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     kbdoc.DomainID(id),
+		BaseRevision: baseCoreRev,
+		Docs: []kbdoc.DocPart{
+			{Kind: kbdoc.DocMeta, Content: metaRaw},
+			{Kind: kbdoc.DocMeeting, Revision: 0, Content: meeting},
+		},
+	})
+	if err != nil {
+		t.Fatalf("mixed meta+meeting commit: %v", err)
+	}
+	if meetFreeDuringCoreWrite.Load() {
+		t.Fatal("meetMu was not held across commitRecording; the P2-3 preflight/apply window is open")
+	}
+	if got := coreRevisionOf(st, id); got != baseCoreRev+1 {
+		t.Fatalf("core revision want %d, got %d", baseCoreRev+1, got)
+	}
+}
+
+// TestKBDocMixedMeetingCommitRace closes P2-3 under -race: mixed
+// DocMeta+DocMeeting commits race a plain meetMu-only meetingUpdateLocked
+// writer on fresh domains. The invariant is the serial lock-order outcome:
+// either the mixed commit conflicts in preflight and the core revision never
+// advanced (no half commit), or it wins and both the core and its meeting
+// field are durable while the later meeting writer applies on top. There must
+// be no data race and no deadlock.
+func TestKBDocMixedMeetingCommitRace(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+	st := e.Store
+
+	const rounds = 48
+	var (
+		countMu       sync.Mutex
+		mixedOK       int
+		mixedConflict int
+		halfCommits   int
+		unexpected    int
+	)
+
+	for i := 0; i < rounds; i++ {
+		rid := fmt.Sprintf("%08x-0000-4000-8000-%012x", i+1, 0x2000+i)
+		kbdocSeed(t, e, rid, time.Date(2026, 12, 18, 14, 0, 0, i%60, time.UTC), fmt.Sprintf("race %d", i))
+		baseCoreRev := coreRevisionOf(st, rid)
+		baseMeetingRev := meetingBookRevision(storedMeetingConv(t, e, rid))
+		metaRaw, err := st.recordingRead(rid, "meta.json")
+		if err != nil {
+			t.Fatalf("round %d read meta: %v", i, err)
+		}
+
+		start := make(chan struct{})
+		var roundWG sync.WaitGroup
+		roundWG.Add(2)
+
+		var mixedErr error
+		go func() {
+			defer roundWG.Done()
+			<-start
+			meeting := []byte(fmt.Sprintf(
+				`{"room":{"state":"started","session_id":"mixed-%d"},"private":true}`, i))
+			_, mixedErr = k.CommitDomain(ctx, kbdoc.Commit{
+				DomainID:     kbdoc.DomainID(rid),
+				BaseRevision: baseCoreRev,
+				Docs: []kbdoc.DocPart{
+					{Kind: kbdoc.DocMeta, Content: metaRaw},
+					{Kind: kbdoc.DocMeeting, Revision: baseMeetingRev, Content: meeting},
+				},
+			})
+		}()
+
+		var compErr error
+		go func() {
+			defer roundWG.Done()
+			<-start
+			st.meetMu.Lock()
+			defer st.meetMu.Unlock()
+			_, _, compErr = e.meetingUpdateLocked(rid, func(m *Meeting, _ Recording) error {
+				if m.Room == nil {
+					m.Room = &MeetingRoom{}
+				}
+				m.Room.State = "started"
+				m.Room.SessionID = fmt.Sprintf("comp-%d", i)
+				return nil
+			})
+		}()
+
+		close(start)
+		roundWG.Wait()
+
+		if compErr != nil {
+			t.Fatalf("round %d competitor meeting update: %v", i, compErr)
+		}
+		coreRev := coreRevisionOf(st, rid)
+		meeting := storedMeetingConv(t, e, rid)
+
+		countMu.Lock()
+		switch {
+		case mixedErr == nil:
+			mixedOK++
+			if coreRev != baseCoreRev+1 {
+				halfCommits++
+				t.Errorf("round %d: mixed commit succeeded but core rev %d != %d", i, coreRev, baseCoreRev+1)
+			}
+			// The competitor serializes after the winning mixed commit and only
+			// touches Room, so the mixed private mark must survive.
+			if meeting.Private == nil || !*meeting.Private {
+				t.Errorf("round %d: successful mixed meeting did not persist private mark: %+v", i, meeting.Private)
+			}
+			if meeting.Room == nil || meeting.Room.SessionID != fmt.Sprintf("comp-%d", i) {
+				t.Errorf("round %d: competitor write not applied on top: %+v", i, meeting.Room)
+			}
+		case kbdoc.ErrorCodeOf(mixedErr) == kbdoc.CodeConflict:
+			mixedConflict++
+			// The meeting CAS conflict must be raised in preflight before the
+			// core record is written: the core revision must be unchanged.
+			if coreRev != baseCoreRev {
+				halfCommits++
+				t.Errorf("round %d: HALF COMMIT: mixed conflict %v but core rev advanced %d -> %d",
+					i, mixedErr, baseCoreRev, coreRev)
+			}
+			if meeting.Private != nil {
+				t.Errorf("round %d: conflicted mixed commit leaked its meeting field", i)
+			}
+			if meeting.Room == nil || meeting.Room.SessionID != fmt.Sprintf("comp-%d", i) {
+				t.Errorf("round %d: competitor write missing after conflict: %+v", i, meeting.Room)
+			}
+		default:
+			unexpected++
+			t.Errorf("round %d: unexpected mixed commit error: %v", i, mixedErr)
+		}
+		countMu.Unlock()
+	}
+
+	t.Logf("mixed/competitor race rounds: ok=%d conflict=%d halfCommits=%d unexpected=%d",
+		mixedOK, mixedConflict, halfCommits, unexpected)
+	if halfCommits != 0 || unexpected != 0 {
+		t.Fatalf("P2-3 invariant violated: halfCommits=%d unexpected=%d", halfCommits, unexpected)
+	}
+}
+
+// TestKBDocMixedMeetingCommitSerialOrders deterministically covers both serial
+// outcomes of the P2-3 lock ordering: a meeting writer that lands first makes
+// the mixed commit conflict in preflight with the core untouched; a mixed commit
+// that lands first is fully durable and a later meeting writer applies on top.
+func TestKBDocMixedMeetingCommitSerialOrders(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+	st := e.Store
+
+	// Order A: the meetMu-only writer goes first and advances the meeting token.
+	first := recID
+	kbdocSeed(t, e, first, time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC), "order a")
+	baseCore := coreRevisionOf(st, first)
+	metaA, err := st.recordingRead(first, "meta.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.meetMu.Lock()
+	_, _, err = e.meetingUpdateLocked(first, func(m *Meeting, _ Recording) error {
+		m.Room = &MeetingRoom{State: "started", SessionID: "comp-first"}
+		return nil
+	})
+	st.meetMu.Unlock()
+	if err != nil {
+		t.Fatalf("competitor update: %v", err)
+	}
+	meetingRevAfterComp := meetingBookRevision(storedMeetingConv(t, e, first))
+	if meetingRevAfterComp == 0 {
+		t.Fatal("tracked room change must advance the meeting revision")
+	}
+
+	_, err = k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     kbdoc.DomainID(first),
+		BaseRevision: baseCore,
+		Docs: []kbdoc.DocPart{
+			{Kind: kbdoc.DocMeta, Content: metaA},
+			{Kind: kbdoc.DocMeeting, Revision: 0, Content: []byte(`{"room":{"state":"started","session_id":"mixed-a"},"private":true}`)},
+		},
+	})
+	if kbdoc.ErrorCodeOf(err) != kbdoc.CodeConflict {
+		t.Fatalf("want preflight meeting conflict, got %v", err)
+	}
+	if got := coreRevisionOf(st, first); got != baseCore {
+		t.Fatalf("conflicted mixed commit advanced core %d -> %d (half commit)", baseCore, got)
+	}
+	m := storedMeetingConv(t, e, first)
+	if m.Private != nil {
+		t.Fatal("conflicted mixed commit must not persist its meeting field")
+	}
+	if m.Room == nil || m.Room.SessionID != "comp-first" {
+		t.Fatalf("first writer's meeting change lost: %+v", m.Room)
+	}
+
+	// Order B: the mixed commit goes first; the meeting writer then applies on
+	// top and preserves the mixed private mark.
+	second := recID2
+	kbdocSeed(t, e, second, time.Date(2026, 12, 18, 15, 1, 0, 0, time.UTC), "order b")
+	baseCoreB := coreRevisionOf(st, second)
+	metaB, err := st.recordingRead(second, "meta.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     kbdoc.DomainID(second),
+		BaseRevision: baseCoreB,
+		Docs: []kbdoc.DocPart{
+			{Kind: kbdoc.DocMeta, Content: metaB},
+			{Kind: kbdoc.DocMeeting, Revision: 0, Content: []byte(`{"room":{"state":"started","session_id":"mixed-b"},"private":true}`)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("mixed commit first: %v", err)
+	}
+	if got := coreRevisionOf(st, second); got != baseCoreB+1 {
+		t.Fatalf("mixed commit did not advance core: %d -> %d", baseCoreB, got)
+	}
+	st.meetMu.Lock()
+	_, _, err = e.meetingUpdateLocked(second, func(m *Meeting, _ Recording) error {
+		m.Room.SessionID = "comp-second"
+		return nil
+	})
+	st.meetMu.Unlock()
+	if err != nil {
+		t.Fatalf("post-mixed competitor update: %v", err)
+	}
+	m = storedMeetingConv(t, e, second)
+	if m.Private == nil || !*m.Private {
+		t.Fatalf("mixed private mark lost under later RMW: %+v", m.Private)
+	}
+	if m.Room == nil || m.Room.SessionID != "comp-second" {
+		t.Fatalf("later competitor room change missing: %+v", m.Room)
 	}
 }

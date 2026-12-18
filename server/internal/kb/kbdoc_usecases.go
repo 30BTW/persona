@@ -185,6 +185,25 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitR
 		coreChanged = true
 	}
 
+	// A commit that touches meeting holds meetMu from the CAS precheck through
+	// the meeting apply. Otherwise a plain meetingUpdateLocked writer (which
+	// takes meetMu but not recMu) could land between the preflight read and the
+	// apply: the core record would already be durable while the meeting CAS then
+	// conflicts, leaving a half commit. Holding meetMu here closes that window;
+	// the lock order stays recMu -> meetMu -> recFilesMu -> metaMu, and none of
+	// commitRecording/putExtensionMinutes/writeDomainPart/apply*Book/putAsset
+	// take meetMu, so there is no re-entry deadlock.
+	meetHeld := false
+	if commitTouchesMeeting(c) {
+		st.meetMu.Lock()
+		meetHeld = true
+		defer func() {
+			if meetHeld {
+				st.meetMu.Unlock()
+			}
+		}()
+	}
+
 	// Validate and CAS-check every auxiliary part, book and asset before the
 	// core record is persisted. Any failure here leaves zero disk state, so a
 	// create-only (base_revision == 0) retry runs unchanged instead of hitting
@@ -226,7 +245,9 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitR
 			// The meeting book has its own scalar CAS (the monotonic sum of
 			// its part revisions); a meeting-only commit does not advance the
 			// record revision, so the part revision must be enforced here.
-			_, parts, err := k.replaceMeeting(rid, p.Content, p.Revision)
+			// meetMu is already held for the whole commit when a meeting part
+			// is present; use the locked apply to avoid re-entering it.
+			_, parts, err := k.replaceMeetingLocked(rid, p.Content, p.Revision)
 			if err != nil {
 				return kbdoc.CommitReceipt{}, err
 			}
@@ -253,7 +274,17 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitR
 	// CAS books are applied with the same scalar revisions the books store.
 	bookParts := []string{}
 	for _, b := range c.ReplaceBooks {
-		newRev, parts, err := k.applyBookPatch(rid, core.StartedAt, b)
+		var (
+			newRev int64
+			parts  []string
+			err    error
+		)
+		if b.Book == kbdoc.BookMeeting {
+			// meetMu is held for the whole commit; apply without re-locking.
+			newRev, parts, err = k.replaceMeetingLocked(rid, b.Data, b.Revision)
+		} else {
+			newRev, parts, err = k.applyBookPatch(rid, core.StartedAt, b)
+		}
 		if err != nil {
 			return kbdoc.CommitReceipt{}, err
 		}
@@ -266,6 +297,15 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitR
 			meetingParts = append(meetingParts, parts...)
 		}
 		changed = true
+	}
+
+	// Every meeting write is durable now. Release meetMu before the asset
+	// writes and the side-effect callbacks so a MeetingChanged/Notify listener
+	// can take the store locks without re-entering meetMu; the deferred unlock
+	// only covers early error returns.
+	if meetHeld {
+		st.meetMu.Unlock()
+		meetHeld = false
 	}
 
 	// Bounded assets.
@@ -451,6 +491,14 @@ func (k *KBDoc) applyArtifactsBook(rid string, start time.Time, p kbdoc.BookPatc
 	return b.Rev, nil
 }
 
+// kbdocMeetingOtherRev is the scalar-CAS slot for meeting changes that
+// meetingParts does not enumerate: handoffs, capture, transcription timeline
+// growth and lean/room bookkeeping. Those fields are authoritative meeting
+// state (the apps read them with the detail), so a change still has to move the
+// meetingBookRevision token and be persisted. The slot is not an event part: the
+// notified parts stay exactly the real meetingParts, which may be empty.
+const kbdocMeetingOtherRev = "other"
+
 // replaceMeeting applies a whole meeting.json replacement under meetMu and the
 // store's meeting diff/revision rules. expectRev is the caller's CAS base and
 // must equal the current meetingBookRevision; a mismatch returns conflict.
@@ -458,13 +506,22 @@ func (k *KBDoc) applyArtifactsBook(rid string, start time.Time, p kbdoc.BookPatc
 // real token, so a meeting-only commit can no longer skip the CAS and lose a
 // concurrent update.
 func (k *KBDoc) replaceMeeting(rid string, raw []byte, expectRev int64) (int64, []string, error) {
+	st := k.e.Store
+	st.meetMu.Lock()
+	defer st.meetMu.Unlock()
+	return k.replaceMeetingLocked(rid, raw, expectRev)
+}
+
+// replaceMeetingLocked is replaceMeeting with the caller holding meetMu.
+// CommitDomain holds meetMu across its preflight and apply so a meeting-only
+// writer that takes meetMu (meetingUpdateLocked) cannot interleave between the
+// CAS check and the write and leave a core-only half commit.
+func (k *KBDoc) replaceMeetingLocked(rid string, raw []byte, expectRev int64) (int64, []string, error) {
 	incoming, err := parseMeetingPatch(raw)
 	if err != nil {
 		return 0, nil, err
 	}
 	st := k.e.Store
-	st.meetMu.Lock()
-	defer st.meetMu.Unlock()
 	if _, gone := st.tombstones()[rid]; gone {
 		return 0, nil, kbdocNotFound("domain_id", "domain was deleted")
 	}
@@ -477,11 +534,14 @@ func (k *KBDoc) replaceMeeting(rid string, raw []byte, expectRev int64) (int64, 
 		before = r.Conv.Clone()
 	}
 	current := meetingBookRevision(before)
-	m, newRev, parts, err := planMeetingReplacement(before, incoming, expectRev)
+	m, newRev, parts, changed, err := planMeetingReplacement(before, incoming, expectRev)
 	if err != nil {
 		return current, nil, err
 	}
-	if len(parts) == 0 {
+	// changed is false only for a byte-identical meeting; then there is nothing
+	// to persist and the token is unchanged. Every real change, including one
+	// whose diff produces no event part (handoffs/capture/...), must be written.
+	if !changed {
 		return newRev, nil, nil
 	}
 	if ok, err := st.putMeeting(rid, &m); err != nil {
@@ -496,20 +556,29 @@ func (k *KBDoc) replaceMeeting(rid string, raw []byte, expectRev int64) (int64, 
 // checks the caller's base revision, carries the stored part-revision vector
 // forward (the Core owns monotonic revisions) and computes the bumped meeting
 // plus the changed parts. replaceMeeting and CommitDomain's preflight share it,
-// so the pre-write check and the locked apply cannot drift.
-func planMeetingReplacement(before, incoming Meeting, expectRev int64) (Meeting, int64, []string, error) {
+// so the pre-write check and the locked apply cannot drift. changed is false
+// only when before and the carried-revision incoming meeting are identical.
+func planMeetingReplacement(before, incoming Meeting, expectRev int64) (Meeting, int64, []string, bool, error) {
 	current := meetingBookRevision(before)
 	if expectRev != current {
-		return before, current, nil, kbdocConflict("revision", fmt.Sprintf("meeting book is at revision %d", current))
+		return before, current, nil, false, kbdocConflict("revision", fmt.Sprintf("meeting book is at revision %d", current))
 	}
 	m := incoming
 	m.Revs = before.Revs
 	if meetingSame(before, m) {
-		return before, current, nil, nil
+		return before, current, nil, false, nil
 	}
 	parts := meetingParts(before, m)
-	bumpRevs(&m, parts)
-	return m, meetingBookRevision(m), parts, nil
+	if len(parts) == 0 {
+		// The change is in a field meetingParts does not track (handoffs,
+		// capture, timeline-only or room bookkeeping). Bump the dedicated slot
+		// so the scalar token advances exactly one while the returned event
+		// parts remain the real (empty) diff.
+		bumpRevs(&m, []string{kbdocMeetingOtherRev})
+	} else {
+		bumpRevs(&m, parts)
+	}
+	return m, meetingBookRevision(m), parts, true, nil
 }
 
 // parseMinutesPatch decodes one minutes document. CommitDomain's preflight and
@@ -608,7 +677,7 @@ func (k *KBDoc) preflightCommit(c kbdoc.Commit, rid string, create bool) error {
 	// same pure planner the locked apply uses, so a stale base is caught here
 	// rather than after the core write.
 	if meetingParts > 0 || hasMeetingBookPatch(c) {
-		before, err := k.meetingBeforeCAS(rid, create)
+		before, err := k.meetingBeforeCASLocked(rid, create)
 		if err != nil {
 			return err
 		}
@@ -621,7 +690,7 @@ func (k *KBDoc) preflightCommit(c kbdoc.Commit, rid string, create bool) error {
 			if err != nil {
 				return err
 			}
-			next, _, _, err := planMeetingReplacement(planned, incoming, p.Revision)
+			next, _, _, _, err := planMeetingReplacement(planned, incoming, p.Revision)
 			if err != nil {
 				return err
 			}
@@ -635,7 +704,7 @@ func (k *KBDoc) preflightCommit(c kbdoc.Commit, rid string, create bool) error {
 			if err != nil {
 				return err
 			}
-			next, _, _, err := planMeetingReplacement(planned, incoming, b.Revision)
+			next, _, _, _, err := planMeetingReplacement(planned, incoming, b.Revision)
 			if err != nil {
 				return err
 			}
@@ -704,16 +773,28 @@ func hasMeetingBookPatch(c kbdoc.Commit) bool {
 	return false
 }
 
-// meetingBeforeCAS returns the stored meeting state for a CAS precheck. On a
-// create there is no record yet and the empty meeting carries revision zero.
-// The caller holds recMu.
-func (k *KBDoc) meetingBeforeCAS(rid string, create bool) (Meeting, error) {
+// commitTouchesMeeting reports whether c writes the meeting book either as a
+// DocMeeting part or as a BookMeeting replacement. Such a commit holds meetMu
+// across its CAS preflight and apply to close the preflight/apply window.
+func commitTouchesMeeting(c kbdoc.Commit) bool {
+	for _, p := range c.Docs {
+		if p.Kind == kbdoc.DocMeeting {
+			return true
+		}
+	}
+	return hasMeetingBookPatch(c)
+}
+
+// meetingBeforeCASLocked returns the stored meeting state for a CAS precheck.
+// On a create there is no record yet and the empty meeting carries revision
+// zero. The caller holds recMu and, for a commit that touches meeting,
+// meetMu (so the precheck and the later locked apply cannot be split by a
+// meetingUpdateLocked writer).
+func (k *KBDoc) meetingBeforeCASLocked(rid string, create bool) (Meeting, error) {
 	if create {
 		return Meeting{}, nil
 	}
 	st := k.e.Store
-	st.meetMu.Lock()
-	defer st.meetMu.Unlock()
 	r, ok := st.Recording(rid)
 	if !ok {
 		return Meeting{}, kbdocNotFound("domain_id", "no such domain")
@@ -872,7 +953,19 @@ func (k *KBDoc) ReadSnapshot(ctx context.Context, id kbdoc.DomainID, kinds ...kb
 			return kbdoc.Snapshot{}, kbdocStoreError(err)
 		}
 		if raw != nil {
-			snap.Parts = append(snap.Parts, kbdoc.DocPart{Kind: kind, Content: raw, Revision: r.Revision})
+			partRev := r.Revision
+			if kind == kbdoc.DocMeeting {
+				// DocMeeting's CAS token is the meeting book's monotonic
+				// revision sum, not the core record revision: a meeting-only
+				// commit advances the former without advancing the latter. Use
+				// the same raw bytes read for this part so the content and the
+				// token come from one consistent snapshot, matching readBooks'
+				// BookMeeting revision and CommitDomain's CAS check.
+				var m Meeting
+				_ = json.Unmarshal(raw, &m)
+				partRev = meetingBookRevision(m)
+			}
+			snap.Parts = append(snap.Parts, kbdoc.DocPart{Kind: kind, Content: raw, Revision: partRev})
 		}
 	}
 	snap.Books = k.readBooks(rid)
