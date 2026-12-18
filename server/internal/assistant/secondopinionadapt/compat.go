@@ -205,6 +205,10 @@ func unusableReview(code assistantwire.SecondOpinionErrorCode, message string) *
 	return &assistantwire.SecondOpinionError{Code: code, Message: message, HTTPStatus: http.StatusBadGateway}
 }
 
+func truncatedReview() *assistantwire.SecondOpinionError {
+	return unusableReview(assistantwire.SecondOpinionErrReviewTruncated, "the reviewer's reply reached its output limit before the review was complete")
+}
+
 func (client *Client) Review(ctx context.Context, caller assistantwire.SecondOpinionCaller, input assistantwire.SecondOpinionRequest) (assistantwire.SecondOpinionResponse, error) {
 	var report assistantwire.SecondOpinionResponse
 	if !caller.FromHTTP || len(input.ContextFiles) != 0 {
@@ -252,7 +256,7 @@ func (client *Client) Review(ctx context.Context, caller assistantwire.SecondOpi
 	}
 	// The reviewer answered: a cut-off or unparseable reply is not an unavailable reviewer (#34734).
 	if result.Truncated {
-		return report, unusableReview(assistantwire.SecondOpinionErrReviewTruncated, "the reviewer's reply reached its output limit before the review was complete")
+		return report, truncatedReview()
 	}
 	card["result"] = result
 	raw, _ = json.Marshal(card)
@@ -274,6 +278,9 @@ func cardFailure(err error, quota assistantwire.SecondOpinionQuota) error {
 	}
 	if err == reviewTooLarge {
 		return invalidRequest(reviewTooLarge.Message)
+	}
+	if err == reviewTruncated {
+		return truncatedReview()
 	}
 	return &assistantwire.SecondOpinionError{Code: assistantwire.SecondOpinionErrReviewerUnavailable, Message: "review unavailable", HTTPStatus: http.StatusBadGateway}
 }

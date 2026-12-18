@@ -180,7 +180,7 @@ func (failedReviewStore) PutSetting(context.Context, string, any) error {
 }
 
 func TestScopedReviewWithholdsUnusableResults(t *testing.T) {
-	for _, reason := range []string{"revoked", "oversize", "upstream"} {
+	for _, reason := range []string{"revoked", "oversize", "upstream", "thinking only", "empty"} {
 		t.Run(reason, func(t *testing.T) {
 			var revoked atomic.Bool
 			host, port := reviewFixture(t, func(response http.ResponseWriter, request *http.Request) {
@@ -193,6 +193,12 @@ func TestScopedReviewWithholdsUnusableResults(t *testing.T) {
 				case "upstream":
 					http.Error(response, text, http.StatusBadRequest)
 					return
+				case "thinking only":
+					// The whole output budget went on thinking: no text, stopped at max_tokens (#34734).
+					fmt.Fprint(response, `{"model":"review-model","stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"private reply"}]}`)
+					return
+				case "empty":
+					text = " "
 				}
 				fmt.Fprintf(response, `{"model":"review-model","stop_reason":"end_turn","content":[{"type":"text","text":%q}]}`, text)
 			})
@@ -201,7 +207,7 @@ func TestScopedReviewWithholdsUnusableResults(t *testing.T) {
 			}
 			source := wire.ReviewSource{PlanID: "plan"}
 			result, err := port.RunScopedReview(t.Context(), "local", "conversation", true, source, reviewRequest(), func() bool { return !revoked.Load() })
-			requireReviewError(t, err, map[string]string{"revoked": "permission_denied", "oversize": "review_budget_exceeded", "upstream": "review_unavailable"}[reason])
+			requireReviewError(t, err, map[string]string{"revoked": "permission_denied", "oversize": "review_budget_exceeded", "upstream": "review_unavailable", "thinking only": "review_truncated", "empty": "review_unavailable"}[reason])
 			if result.Text != "" || strings.Contains(err.Error(), "private reply") || len(host.events) != 0 {
 				t.Fatal("released or recorded a rejected result")
 			}

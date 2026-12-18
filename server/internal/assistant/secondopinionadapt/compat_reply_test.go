@@ -56,6 +56,11 @@ func TestSecondOpinionReviewRouteReplies(test *testing.T) {
 		switch mode.Load() {
 		case "truncated":
 			fmt.Fprintf(out, `{"model":"review-model","stop_reason":"max_tokens","content":[{"type":"text","text":%q}]}`, review[:40])
+		case "thinking only":
+			// The whole output budget went on thinking: no text, stopped at max_tokens.
+			fmt.Fprint(out, `{"model":"review-model","stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"Weighing the plan"}]}`)
+		case "empty":
+			fmt.Fprint(out, `{"model":"review-model","stop_reason":"end_turn","content":[{"type":"text","text":" "}]}`)
 		case "invalid":
 			fmt.Fprint(out, `{"model":"review-model","stop_reason":"end_turn","content":[{"type":"text","text":"The plan looks fine."}]}`)
 		case "upstream":
@@ -99,6 +104,8 @@ func TestSecondOpinionReviewRouteReplies(test *testing.T) {
 		code   assistantwire.SecondOpinionErrorCode
 	}{
 		{"truncated", http.StatusBadGateway, assistantwire.SecondOpinionErrReviewTruncated},
+		{"thinking only", http.StatusBadGateway, assistantwire.SecondOpinionErrReviewTruncated},
+		{"empty", http.StatusBadGateway, assistantwire.SecondOpinionErrReviewerUnavailable},
 		{"invalid", http.StatusBadGateway, assistantwire.SecondOpinionErrReviewIncomplete},
 		{"upstream", http.StatusBadGateway, assistantwire.SecondOpinionErrReviewerUnavailable},
 		{"complete", http.StatusOK, ""},
