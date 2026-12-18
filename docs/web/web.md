@@ -3287,6 +3287,23 @@ See [hub-update.md](../operations/hub-update.md) "Running since and errors" for 
 - **Console**: whatever the hub's features say, an error a boundary catches is logged with its component stack (`createRoot`'s `onCaughtError`, `lib/caught-error.ts`; React's own handler logs the error alone). Production names are minified; the frames map back with a source-mapped build of the same commit.
 - **Queue**: `localStorage` `persona.errorReports`, at most 50, none older than 7 days; what an earlier page load left is sent with `previous_launch`. Sent on the hello with the feature and 2 seconds after a new report, 20 a request; a 2xx removes them, a network failure, 5xx, 408 or 429 keeps them for the next try, any other 4xx drops them. The same message and top frame within 5 seconds is kept once. Reporting never throws, and an error while reporting is not reported.
 
+## Telemetry
+
+While the Persona server sends telemetry to an OTLP Collector (the operator's choice, off by default), the manager
+adds `telemetry` to the hello's `features`. Only then does `lib/error-reports-start.ts` load `lib/web-telemetry.ts`,
+its own lazy chunk, so the first screen carries none of it. The page measures itself and posts the numbers to
+`POST /api/v1/telemetry/web` (`extwire.WebTelemetry`); the manager records them through its telemetry
+(`server/internal/telemetry`, `persona.web.timing` and `persona.web.layout_shift`).
+
+- **Measured**: the page load once (`ttfb`, `dom_ready`, `load` from navigation timing); per page view, sent when the
+  page is hidden and then started again, the largest contentful paint (`lcp`), the slowest interaction (`inp`, event
+  timing with an interaction id) and the cumulative layout shift (`cls`, in thousandths, shifts after input left
+  out); each long frame of 50 ms or more (`long_frame`, `longtask` where the browser has no `long-animation-frame`).
+- **Numbers only**: a name and a value per measure. No URL, text, element or anything the user did.
+- **Sending**: every 60 seconds, at most 50 measures a request and 100 waiting (more are dropped). An answer
+  `{"enabled": false}` stops the measuring and the sending; the manager records only the listed names, each within
+  its range, and only from the user's own full devices.
+
 ## On computers
 
 On a Mac, Windows or Linux computer, the hub-hosted web UI is Persona's interface, in a browser or in the Electron desktop app ([desktop.md](../desktop/desktop.md)).
