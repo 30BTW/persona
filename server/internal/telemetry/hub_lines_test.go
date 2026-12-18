@@ -12,7 +12,7 @@ import (
 )
 
 // A hub running in slots writes its lines after "[slot a] " and before the time stamp (hub_edge.go's slotLogger):
-// with OTLP on, its traffic totals and its sends still become points in what it exports.
+// with OTLP on, its traffic totals still become points in what it exports (its sends' times come from SendPhase).
 func TestSlotHubLinesBecomeMetricPoints(t *testing.T) {
 	quietEnv(t)
 	rc, url := newReceiver(t)
@@ -24,11 +24,10 @@ func TestSlotHubLinesBecomeMetricPoints(t *testing.T) {
 	hub.Printf(`traffic minute=2026-12-18T10:00:00Z identity=9f86d081 registration=none platform=ios source=app ` +
 		`platform_basis=client-hello source_basis=header route="GET /api/v1/agents/{id}" event=http action=completed ` +
 		`status=200 count=3 body_bytes=120 max_body_bytes=80 elapsed_ms=45`)
-	hub.Printf("send_timing trace=none phase=%s elapsed_ms=12 ok=true", phaseProcessing)
 	r.Stop()
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	requests, feedback := int64(0), uint64(0)
+	requests := int64(0)
 	for _, body := range rc.bodies["/v1/metrics"] {
 		var req colmetrics.ExportMetricsServiceRequest
 		if err := proto.Unmarshal(body, &req); err != nil {
@@ -44,12 +43,7 @@ func TestSlotHubLinesBecomeMetricPoints(t *testing.T) {
 							requests += p.GetAsInt()
 						}
 					}
-					for _, p := range m.GetHistogram().GetDataPoints() {
-						points++
-						if m.Name == metricFeedback.name {
-							feedback += p.Count
-						}
-					}
+					points += len(m.GetHistogram().GetDataPoints())
 				}
 			}
 		}
@@ -57,9 +51,8 @@ func TestSlotHubLinesBecomeMetricPoints(t *testing.T) {
 			t.Errorf("an export of %d bytes carries no point", len(body))
 		}
 	}
-	if requests != 3 || feedback != 1 {
-		t.Errorf("%d requests and %d feedback times reached the Collector, want 3 and 1 (%d metric exports)", requests,
-			feedback, len(rc.bodies["/v1/metrics"]))
+	if requests != 3 {
+		t.Errorf("%d requests reached the Collector, want 3 (%d metric exports)", requests, len(rc.bodies["/v1/metrics"]))
 	}
 }
 

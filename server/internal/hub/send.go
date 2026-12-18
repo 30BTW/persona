@@ -204,8 +204,7 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 		p = said
 	}
 	id, _ := p["client_msg_id"].(string)
-	timing := hubttft.NewTiming(h.logger, proto.SendTraceID(id), started)
-	r = r.WithContext(hubttft.WithTiming(r.Context(), timing))
+	timing, r := hubttft.Begin(r, h.logger, proto.SendTraceID(id), started) // a client operation's goes on (clientops.go)
 	timing.Mark("hub_received", true)
 	if id == "" {
 		h.sendMessageOnce(w, r, m, p)

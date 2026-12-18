@@ -84,7 +84,7 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 		digest := devicewire.ClientOpDigest(kind, target, valid, params)
 		var timing *hubttft.Timing
 		if kind == "message" {
-			timing = hubttft.NewTiming(h.logger, proto.SendTraceID(id), started)
+			timing, r = hubttft.Begin(r, h.logger, proto.SendTraceID(id), started)
 			timing.Mark("admission_started", true)
 		}
 		caller := principalOf(r.Context()).ID
