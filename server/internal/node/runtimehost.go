@@ -19,9 +19,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/node/bridgehub"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/runtimerelay"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -29,9 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
-// RuntimeHost serves runtime connections and owns their registrations. A
-// resident starts it once and attaches each manager session to it in turn.
-// Runtimes can register without a manager and hear when the manager returns.
+// RuntimeHost serves runtime connections and owns their registrations; a resident starts it once and attaches each manager session, and runtimes can register without a manager.
 type RuntimeHost struct {
 	reg     *runtimeRegistry
 	dataDir string
@@ -92,9 +92,7 @@ func NewRuntimeHost(version, dataDir, path string) *RuntimeHost {
 	return rh
 }
 
-// bridgeDriver is one assembly row. family is the stable engine/runtime id on
-// the wire; engine is the proto engine id for engine drivers and "" for
-// companions. The method expressions keep every bespoke lifecycle impl unchanged.
+// bridgeDriver is one assembly row: family is the stable engine/runtime id on the wire, engine the proto engine id for engine drivers ("" for companions); method expressions keep bespoke lifecycle impls unchanged.
 type bridgeDriver struct {
 	family   string
 	engine   string
@@ -167,10 +165,7 @@ func (rh *RuntimeHost) bridgeContext() (context.Context, context.CancelFunc) {
 	return context.WithCancel(base)
 }
 
-// stopEngineBridge runs the shared ordered shutdown for an engine bridge state.
-// The unlock/relock around <-done is deliberate: a loop exit that takes mu can
-// then finish without the stopper holding mu. Callers pass their state's locks
-// and handles so each bridge keeps its own fields and log name.
+// stopEngineBridge runs the shared ordered shutdown; the unlock/relock around <-done is deliberate so a loop exit taking mu finishes without the stopper holding mu.
 func (rh *RuntimeHost) stopEngineBridge(name string, lifecycleMu, mu *sync.Mutex, cancel *context.CancelFunc, done *chan struct{}, reason string) {
 	lifecycleMu.Lock()
 	defer lifecycleMu.Unlock()
@@ -545,10 +540,7 @@ func (h *runtimeConn) enqueueHub(seq, epoch uint64, connected bool) {
 	}
 }
 
-// nextHubNotificationLocked returns the next runtime.hub boolean to write on h.
-// If h was last told connected=true for an earlier hub epoch and the latest target is
-// connected=true for a newer hub epoch, it emits connected=false first so edge-triggered
-// runtime SDKs observe the disconnect edge and re-report assistant PIDs. Caller holds h.mu.
+// nextHubNotificationLocked returns the next runtime.hub boolean; a newer epoch with connected=true after an earlier true emits false first so edge-triggered SDKs see the disconnect edge. Caller holds h.mu.
 func (h *runtimeConn) nextHubNotificationLocked() (connected bool, send bool) {
 	if !h.ready || h.hubHolders > 0 || h.hubClosed || h.peer == nil {
 		return false, false
@@ -714,17 +706,45 @@ func (rh *RuntimeHost) dialPath() string {
 	return rh.path
 }
 
+// remoteDriverConn adapts one hello'd runtimeConn to remotedriver.Conn; W7-2c builds the Driver and registers its tables.
+type remoteDriverConn struct{ h *runtimeConn }
+
+var _ remotedriver.Conn = remoteDriverConn{}
+
+func (c remoteDriverConn) Call(ctx context.Context, method string, params, out any) error {
+	if c.h == nil || c.h.peer == nil {
+		return remotedriver.ErrRuntimeAway
+	}
+	return c.h.peer.Call(ctx, method, params, out)
+}
+
+func (c remoteDriverConn) Done() <-chan struct{} {
+	if c.h == nil || c.h.peer == nil {
+		return closedDriverDone
+	}
+	return c.h.peer.Done()
+}
+
+func (c remoteDriverConn) Info() remotedriver.Info {
+	if c.h == nil {
+		return remotedriver.Info{}
+	}
+	return remotedriver.NewInfo(c.h.hello.Runtime, "", c.h.hello.Agent)
+}
+
+var closedDriverDone = func() <-chan struct{} { ch := make(chan struct{}); close(ch); return ch }()
+
 func (rh *RuntimeHost) mcpConfig() string {
 	return filepath.Join(rh.dataDir, "mcp.json")
 }
 
 // serve runs one runtime's connection until it ends; its sessions leave the list with it.
 func (rh *RuntimeHost) serve(ctx context.Context, c net.Conn) {
-	rh.serveConn(ctx, c, "")
+	rh.serveConn(ctx, c, "", "")
 }
 
 // serveConn is serve for any stream: a socket connection, or a daemon's link (daemon: its id in daemons.json).
-func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daemon string) {
+func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daemon, relayExt string) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
@@ -753,6 +773,7 @@ func (rh *RuntimeHost) serveConn(ctx context.Context, c io.ReadWriteCloser, daem
 	h.mu.Lock()
 	h.drop = cancel
 	h.daemon = daemon
+	h.relayExt = relayExt
 	h.pid = pid
 	h.procID = procID
 	h.sameUser = sameUser
@@ -1053,6 +1074,12 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		if hello.Runtime == "" || !runtimeIDRe.MatchString(hello.Runtime) {
 			return nil, errors.New("runtime.hello needs a runtime id ([A-Za-z0-9][A-Za-z0-9_.-]*)")
 		}
+		// W7-2b (w7-f3): verify the relay ticket against the active grant and resolve identity. Bad ticket fails closed; a ticket-less relay conn is forced into ext:<id>/ (never a built-in family); direct/daemon conns keep their id.
+		resolved, rerr := runtimerelay.ResolveHello(h.relayExt, hello.Runtime, hello.RelayTicket)
+		if rerr != nil {
+			return nil, &rpc.Error{Code: "relay_ticket_invalid", Message: rerr.Error()}
+		}
+		hello.Runtime = resolved
 		hello.Name = strings.TrimSpace(hello.Name)
 		if hello.Agent = strings.TrimSpace(hello.Agent); hello.Agent != "" && !runtimeIDRe.MatchString(hello.Agent) {
 			return nil, fmt.Errorf("runtime.hello: bad agent %q", hello.Agent)
@@ -1068,26 +1095,10 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 			rh.logger.Printf("runtime %s #%d refused: %v", hello.Runtime, h.serial, err)
 			return nil, err
 		}
-		// features: what this node does beyond the first protocol. prefer_running: when two runtimes list a session, the
-		// one running it answers for it (runtimes_registry.go recomputeOwners), so a runtime may list sessions it only
-		// has on disk.
-		// resume_argv: a session listed offline with resume_argv is resumed in the terminal engine (pi.go).
-		// handover: a send refused with the handover code goes to the runtime that takes the session over (handOver).
-		// transcript: a session listed with a Claude transcript has its content read from it here (runtimetranscript.go).
-		// codex_thread: a session listed with the Codex thread it is has that thread listed once (runtimecodex.go).
-		// agy_conversation: a session listed with the local Antigravity conversation it is has that conversation listed
-		// once instead of beside the Antigravity companion's agy-<conversation> row (runtimeagy.go), a local socket's only.
-		// unlisted_transcripts: the transcripts a list names as the runtime's own sessions it no longer lists stay among
-		// the sessions not running (runtimeunlisted.go).
-		// launchers: hello's launchers and runtime.launchers are offered; start_params: session.start carries the
-		// launcher picked and the form's model, permission mode, effort and space; modes: session.modes reaches a
-		// runtime with caps.modes; resume: a runtime with caps.resume that is the machine's engine is asked to take
-		// sessions over (runtimecontrol.go). workspaces: runtime.workspaces is kept and, for a runtime with
-		// caps.workspaces that is the machine's engine, listed as its catalog and asked to make worktrees
-		// (runtimeworkspaces.go). runtime_pools: a runtime on the socket's runtime.pools is kept and sent with the metrics
-		// (runtime_pools.go); a daemon's pools are another computer's.
-		// codex_claims: hello's codex_claims name Codex app-server instances the node leaves
-		// to the runtime (codex_instance_claims.go), a runtime on the socket's only.
+		// Features this node speaks beyond the first protocol; each maps to its handler file:
+		// prefer_running/resume_argv (runtimes_registry.go, pi.go), handover, transcript (runtimetranscript.go),
+		// codex_thread (runtimecodex.go), agy_conversation (runtimeagy.go, socket only), unlisted_transcripts,
+		// launchers/start_params/modes, resume (runtimecontrol.go), workspaces (runtimeworkspaces.go), runtime_pools (socket only), codex_claims.
 		features := []string{"prefer_running", "resume_argv", "handover", "transcript", "launchers", "start_params", "modes", "resume", "codex_thread", "unlisted_transcripts", "workspaces", "usage", "session_live"}
 		if !h.isDaemon() {
 			features = append(features, "usage_windows", "leader_tools", "supervision_policy", "a2a_mcp", "remote_agent", "memory_tools", "codex_claims", "input", "runtime_pools", "keep_sessions", "agy_conversation")
@@ -1364,11 +1375,8 @@ type rowExtras struct {
 	held map[string][]string
 }
 
-// runtimeRowExtras is resumeArgvs, runtimeTranscripts, earlierTranscripts, runtimeCodexThreads, runtimeAgyConversations
-// and unlistedTranscripts of a runtime.sessions push, read in one pass rather than one each, its rows into a slice of
-// rows rows (the size the push's sessions were decoded into, so it is not grown row by row). A push one of them cannot
-// read (a field of the wrong type) has each read on its own, as before: the others may still read (background_held then
-// reads as said by no row: the transcripts say alone, as before).
+// runtimeRowExtras reads resumeArgvs, transcripts, codex/agy threads and unlistedTranscripts from one sessions push in
+// one pass sized to the decoded rows; an unreadable field falls back to per-field reads as before.
 func runtimeRowExtras(params json.RawMessage, rows int) rowExtras {
 	type extras struct {
 		SessionID       string   `json:"session_id"`

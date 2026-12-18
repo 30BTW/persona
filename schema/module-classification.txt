@@ -141,6 +141,7 @@ go server/internal/agentexec/codex/codexstart core
 go server/internal/agentexec/codex/codextakeover core
 go server/internal/agentexec/codex/traex core
 go server/internal/agentexec/light core
+go server/internal/agentexec/remotedriver core
 go server/internal/agentexec/termhost core
 go server/internal/agentexec/termhost/hostproc core
 go server/internal/agentexec/termhost/herdr core
@@ -883,6 +884,7 @@ go server/internal/node/planstarttest core
 go server/internal/node/readonlyguard core
 go server/internal/node/resident core
 go server/internal/node/runtimeextras core
+go server/internal/node/runtimerelay core
 go server/internal/node/screenport core
 go server/internal/node/sessionsearch core
 go server/internal/node/steerrest core
