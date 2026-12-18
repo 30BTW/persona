@@ -69,6 +69,7 @@ type (
 	CaptureBotID     = matwire.CaptureBotID
 	CaptureCardID    = matwire.CaptureCardID
 	CaptureChatID    = matwire.CaptureChatID
+	CaptureOwnerID   = matwire.CaptureOwnerID
 	Capture          = matwire.Capture
 	Upload           = matwire.Upload
 )
@@ -153,7 +154,7 @@ func CleanUpload(u *Upload) error {
 		c.PageToken = strings.TrimSpace(c.PageToken)
 		c.CardMessageID = CaptureCardID(strings.TrimSpace(string(c.CardMessageID)))
 		c.CardChatID = CaptureChatID(strings.TrimSpace(string(c.CardChatID)))
-		c.Owner = strings.TrimSpace(c.Owner)
+		c.Owner = CaptureOwnerID(strings.TrimSpace(string(c.Owner)))
 		c.Participants = CleanNames(c.Participants)
 		if !c.JoinedAt.IsZero() {
 			c.JoinedAt = c.JoinedAt.UTC()

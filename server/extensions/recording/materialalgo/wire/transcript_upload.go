@@ -95,6 +95,9 @@ type CaptureCardID string
 // CaptureChatID is a live card chat identity.
 type CaptureChatID string
 
+// CaptureOwnerID is whom a server-captured meeting was recorded for.
+type CaptureOwnerID string
+
 // Capture is server-internal capture metadata persisted in meeting.json.
 type Capture struct {
 	Participants  []string
@@ -105,7 +108,7 @@ type Capture struct {
 	PageToken     string
 	CardMessageID CaptureCardID
 	CardChatID    CaptureChatID
-	Owner         string
+	Owner         CaptureOwnerID
 	JoinedAt      time.Time
 	OwnerAskedAt  time.Time
 }

@@ -110,7 +110,7 @@ func toMaterialUpload(u *RecordingUpload) *materialalgo.Upload {
 			PageToken:     c.PageToken,
 			CardMessageID: materialalgo.CaptureCardID(c.CardMessageID),
 			CardChatID:    materialalgo.CaptureChatID(c.CardChatID),
-			Owner:         string(c.Owner),
+			Owner:         materialalgo.CaptureOwnerID(c.Owner),
 			JoinedAt:      c.JoinedAt,
 			OwnerAskedAt:  c.OwnerAskedAt,
 		}

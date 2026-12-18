@@ -165,35 +165,44 @@ func dayGuard(r *Recording) {
 }
 
 // checkAppend refuses what is wrong with an append whatever the recording (400): no base, a revision not above it, a
-// missing or negative from, too many segments, a time that is not a number. The coverage is mended.
+// missing or negative from, too many segments, a time that is not a number. The coverage is mended. The rule lives in
+// materialalgo.CheckAppend; this is its wire conversion layer, bridging the algorithm sentinel to badRecording while
+// keeping the exact message and errors.Is(ErrBadRecording).
 func checkAppend(a *RecordingAppend) error {
-	switch {
-	case a.Base <= 0:
-		return badRecording("base is required")
-	case a.Revision <= a.Base:
-		return badRecording("revision must be above base")
-	case a.From == nil || *a.From < 0:
-		return badRecording("from must be 0 or more")
-	case len(a.Segments) > MaxAppendSegments:
-		return badRecording("at most %d segments a request", MaxAppendSegments)
-	case a.Duration != nil && !finite(*a.Duration):
-		return badRecording("duration must be a number")
+	in := toMaterialAppend(a)
+	if err := materialalgo.CheckAppend(in); err != nil {
+		return bridgeAlgoError(err, ErrBadRecording, materialalgo.ErrBadUpload)
 	}
-	for _, sg := range a.Segments {
-		if !finite(sg.Start) || !finite(sg.End) {
-			return badRecording("segment times must be numbers")
+	a.Coverage = fromMaterialCoverage(in.Coverage)
+	return nil
+}
+
+// toMaterialAppend maps the wire append to materialalgo's neutral validation
+// shape. Only the fields CheckAppend reads are carried; From/Duration are
+// read-only pointers and shared, and the segment times are the only segment
+// fields validation inspects.
+func toMaterialAppend(a *RecordingAppend) *materialalgo.Append {
+	in := &materialalgo.Append{
+		Base:     a.Base,
+		Revision: a.Revision,
+		From:     a.From,
+		Duration: a.Duration,
+		Coverage: toMaterialCoverage(a.Coverage),
+	}
+	if a.Segments != nil {
+		in.Segments = make([]materialalgo.Segment, len(a.Segments))
+		for i, sg := range a.Segments {
+			in.Segments[i] = materialalgo.Segment{Start: sg.Start, End: sg.End}
 		}
 	}
 	if a.Bookmarks != nil {
-		for _, b := range *a.Bookmarks {
-			if !finite(b.At) {
-				return badRecording("bookmark times must be numbers")
-			}
+		bms := make([]materialalgo.TranscriptBookmark, len(*a.Bookmarks))
+		for i, b := range *a.Bookmarks {
+			bms[i] = materialalgo.TranscriptBookmark{At: b.At, Label: b.Label}
 		}
+		in.Bookmarks = &bms
 	}
-	c, err := mendCoverage(a.Coverage)
-	a.Coverage = c
-	return err
+	return in
 }
 
 // AppendRecording appends segments to day recording id by position, a.Segments[0] at position *a.From: positions the

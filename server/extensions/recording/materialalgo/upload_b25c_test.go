@@ -3,10 +3,13 @@ package materialalgo
 import (
 	"errors"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	matwire "github.com/nwverse/persona/server/extensions/recording/materialalgo/wire"
 )
 
 func validUpload() Upload {
@@ -194,7 +197,7 @@ func TestCleanUploadCaptureCleaned(t *testing.T) {
 		PageToken:     " pt ",
 		CardMessageID: " cm ",
 		CardChatID:    " cc ",
-		Owner:         " ow ",
+		Owner:         CaptureOwnerID(" ow "),
 		Participants:  []string{"  Ada  ", "Ada", ""},
 		JoinedAt:      time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("X", 5*3600)),
 	}
@@ -203,14 +206,31 @@ func TestCleanUploadCaptureCleaned(t *testing.T) {
 	}
 	c := u.Capture
 	if c.Kind != CaptureKindLark || c.MeetingID != "mid" || c.MeetingNo != "no" || c.BotOpenID != "bot" ||
-		c.PageToken != "pt" || c.CardMessageID != "cm" || c.CardChatID != "cc" || c.Owner != "ow" {
+		c.PageToken != "pt" || c.CardMessageID != "cm" || c.CardChatID != "cc" || c.Owner != CaptureOwnerID("ow") {
 		t.Fatalf("capture not trimmed: %+v", c)
+	}
+	// The owner keeps its strong named type through cleaning rather than being
+	// flattened to a bare string (the PR #35273 ma-review P2).
+	var _ CaptureOwnerID = c.Owner
+	if got := reflect.TypeOf(c.Owner); got.Name() != "CaptureOwnerID" ||
+		!strings.HasSuffix(got.PkgPath(), "materialalgo/wire") {
+		t.Fatalf("Owner type = %v, want wire.CaptureOwnerID", got)
 	}
 	if !slices.Equal(c.Participants, []string{"Ada"}) {
 		t.Fatalf("participants = %+v", c.Participants)
 	}
 	if c.JoinedAt.Format(time.RFC3339) != "2026-01-01T22:04:05Z" {
 		t.Fatalf("JoinedAt not converted to UTC: %v", c.JoinedAt)
+	}
+}
+
+// TestCaptureOwnerIDIsWireAlias pins the parent package alias to the wire
+// contract type so callers name one strong type end to end.
+func TestCaptureOwnerIDIsWireAlias(t *testing.T) {
+	var fromWire matwire.CaptureOwnerID = "owner-7"
+	var fromAlgo CaptureOwnerID = fromWire
+	if string(fromAlgo) != "owner-7" {
+		t.Fatalf("alias value = %q", fromAlgo)
 	}
 }
 
