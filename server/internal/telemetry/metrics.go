@@ -15,6 +15,7 @@ import (
 type instruments struct {
 	requests, bodySize, time, busFrames, busSize metric.Int64Counter
 	firstToken, feedback, execution              metric.Int64Histogram
+	webTiming, webShift                          metric.Int64Histogram
 }
 
 func newInstruments(m metric.Meter) *instruments {
@@ -32,7 +33,9 @@ func newInstruments(m metric.Meter) *instruments {
 		busFrames: counter(metricBusFrames), busSize: counter(metricBusSize), firstToken: histogram(metricFirstToken, seconds...),
 		// feedback is meant to stay well under a second (docs/design/PRINCIPLES.md 7): its buckets are finer there
 		feedback:  histogram(metricFeedback, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000),
-		execution: histogram(metricExecution, seconds...)}
+		execution: histogram(metricExecution, seconds...),
+		webTiming: histogram(metricWebTiming, 50, 100, 200, 500, 1000, 2000, 2500, 4000, 8000, 15000, 30000),
+		webShift:  histogram(metricWebShift, 10, 50, 100, 250, 500, 1000)}
 }
 
 // FirstToken records the milliseconds from a message sent to an Agent to its first streamed token, while metrics are
@@ -41,6 +44,31 @@ func FirstToken(ms int64) {
 	if in := meterOf(); in != nil && ms >= 0 {
 		in.firstToken.Record(context.Background(), ms)
 	}
+}
+
+// MetricsOn says whether metrics are being sent: what a program tells its apps (their feature) before they send their
+// own measures.
+func MetricsOn() bool { return meterOf() != nil }
+
+// webMeasures are the measures WebMeasure takes, and the largest value of each kind it keeps: a timing in
+// milliseconds (ten minutes), or "cls", the cumulative layout shift in thousandths.
+var webMeasures = map[string]int64{"ttfb": 600000, "dom_ready": 600000, "load": 600000, "lcp": 600000, "inp": 600000,
+	"long_frame": 600000, "cls": 100000}
+
+// WebMeasure records one of the web app's measures, while metrics are on; one webMeasures does not name, or a value out
+// of its range, is not recorded.
+func WebMeasure(name string, value int64) bool {
+	most, ok := webMeasures[name]
+	in := meterOf()
+	if !ok || in == nil || value < 0 || value > most {
+		return false
+	}
+	if name == "cls" {
+		in.webShift.Record(context.Background(), value)
+	} else {
+		in.webTiming.Record(context.Background(), value, metric.WithAttributes(attribute.String(keyWebMeasure.name, name)))
+	}
+	return true
 }
 
 // field is one key=value of a totals line; the value may be quoted (%q).

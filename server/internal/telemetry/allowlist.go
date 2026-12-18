@@ -62,6 +62,19 @@ func listedSpan(name string) string {
 	return name
 }
 
+// The web app's own timings, which it sends to its manager while telemetry is on (WebMeasure): its page loads, its
+// largest paint, its slowest interaction, its long frames, and how much its layout shifted.
+var (
+	keyWebMeasure = listed(key{name: "persona.web.measure", kind: kindEnum,
+		values: []string{"dom_ready", "inp", "lcp", "load", "long_frame", "ttfb"}})
+
+	metricWebTiming = listedMetric(metricDef{name: "persona.web.timing", unit: "ms", kind: "histogram",
+		desc: "The web app's timings: page load (ttfb, dom_ready, load), largest paint, slowest interaction, long frames",
+		keys: []key{keyWebMeasure}})
+	metricWebShift = listedMetric(metricDef{name: "persona.web.layout_shift", unit: "1", kind: "histogram",
+		desc: "The web app's cumulative layout shift per page, in thousandths"})
+)
+
 // A message the hub sends to an Agent (sends.go): the whole send, and its phases.
 var (
 	spanSend       = listedSpan("message.send")
