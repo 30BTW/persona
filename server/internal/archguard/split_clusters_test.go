@@ -961,6 +961,21 @@ var movedClusters = []struct {
 		"ValidateClarifyQuestion", "DraftAgeNotice", "ApplyStalenessNotice",
 		"WaitingResolution", "DetachedContinuationText",
 	}},
+	// The uploaded-look package projection (#34788, Lane H1): the pure image/metadata projection that turns validated
+	// upload frames into the persona package file set (avatar PNGs, .edit APNG masters, per-state dot frames and the
+	// persona.json manifest) moved to hub/lookupload, a library with no Host. look_uploads.go stays in the root for the
+	// routes, request validation, refusals and filesystem orchestration, and calls the package through its exported
+	// BuildFiles/Render* /MarshalManifest entry points. The row has no file prefix because that file remains; it lists
+	// the top-level names that left under their old names.
+	{"hub", "hub/lookupload", nil, []string{
+		"lookUploadKind", "lookUploadDotSide", "lookUploadSuper", "lookUploadEditDir",
+		"lookUploadSizes", "lookUploadAccent", "lookUploadNeedsYou", "lookUploadDim", "lookUploadZ", "lookUploadWhite",
+		"lookUploadSourceColor", "lookUploadSourceState", "lookUploadSource", "lookDotStateManifest",
+		"uploadedLookManifest", "ownStateInput", "canvas",
+		"buildUploadedLookFiles", "addAvatarFiles", "encodeEditFrames", "renderAutoDotState", "renderOwnDotState",
+		"renderDotFrames", "marshalUploadedLookManifest", "scaled", "encodePNG", "lookUploadDot", "withAlpha",
+		"grayOut", "inRoundRect", "segmentDist",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
