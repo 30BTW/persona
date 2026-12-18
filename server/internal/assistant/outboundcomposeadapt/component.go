@@ -678,6 +678,9 @@ type Component struct {
 	inFlightPublish map[string]*inFlightPublishEntry
 	hook            *HookShadow
 	bridge          modeBridgeState
+	// moduleOn reports whether a registered bridge target's owner module is
+	// runtime-on (moduleswitch.Set.On). Nil means every module is on.
+	moduleOn func(moduleID string) bool
 }
 
 // New constructs a Component wired to Host's model_config.outbound.compose slot and anonymous

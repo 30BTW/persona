@@ -1,4 +1,4 @@
-// hook_doc.go implements the enforced/shadow document route: the proposal-brief
+// hook_doc.go implements the enforced/shadow document route: the document-brief
 // outboundhook provider produces a Decision Brief candidate, Core re-validates
 // the brief body through the authoritative doc guards and re-assembles the
 // canonical envelope. Provider annotations such as
@@ -18,12 +18,12 @@ import (
 )
 
 // hookDocStaleCode is the provider annotation that flags a document referenced
-// from the draft as stale. It is a stable closed code owned by the
-// proposal-brief extension.
+// from the draft as stale. It is a stable closed code owned by the document-brief
+// extension registered by the composition root.
 const hookDocStaleCode = "brief.referenced_doc_stale"
 
-// hookDocEnforceBudget matches proposal-brief's single-pass generation timeout
-// (30s) instead of IM's shorter 4s enforced prepare budget.
+// hookDocEnforceBudget matches the document-brief extension's single-pass
+// generation timeout (30s) instead of IM's shorter 4s enforced prepare budget.
 const hookDocEnforceBudget = outboundcompose.DefaultDocBriefDeadline
 
 // composeDocBriefViaHook asks the document provider for a candidate and screens
@@ -126,7 +126,7 @@ func (c *Component) composeDocBriefViaHook(
 
 // hookDocPurpose maps the Core proposal intent onto the neutral purpose
 // vocabulary. proposal_review is preserved as the open wire value because the
-// proposal-brief provider explicitly accepts it; the four closed wire purposes
+// document-brief provider explicitly accepts it; the four closed wire purposes
 // cover the rest.
 func hookDocPurpose(req DocBriefRequest) outboundhookwire.Purpose {
 	if req.purpose == visiblewrite.PurposeProposalReview {
@@ -153,7 +153,7 @@ func hookReferencesStaleDoc(results []outboundhookwire.PrepareResult) bool {
 
 // prepareDocStaleAnnotations runs a bounded shadow-budget document prepare for
 // link-staleness annotations only. The request uses PurposeInform so the
-// proposal-brief engine skips model composition; only deterministic precheck
+// document-brief engine skips model composition; only deterministic precheck
 // and ledger annotations are produced. Fail-open: any fault yields no signal.
 func (c *Component) prepareDocStaleAnnotations(ctx context.Context, text string, scope visiblewrite.PrivacyScope) []outboundhookwire.PrepareResult {
 	if c == nil || c.hook == nil || strings.TrimSpace(text) == "" {

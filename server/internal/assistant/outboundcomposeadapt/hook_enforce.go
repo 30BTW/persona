@@ -65,12 +65,22 @@ func (c *Component) composeEnforceViaHook(
 		}
 		c.RecordFunnelEvent(NewFunnelEvent(checker, stage, append(opts, extra...)...))
 	}
+	// Restore the exact eligibility contract the legacy Core composer enforced
+	// before the hook cutover: verbatim requests, user-edited drafts, raw
+	// code/log blocks and trivial acknowledgements never reach a provider, so a
+	// whitespace-only normalization candidate cannot be adopted over them.
+	if eligible, _ := outboundcompose.CheckEligibility(env, req.Verbatim(), req.UserEdited()); !eligible {
+		c.logHookClassification("message", "skipped_ineligible")
+		res := c.composer.HookBaseline(env, pack, outboundcompose.ModeEnforce,
+			outboundcompose.OutcomeSkippedIneligible, outboundcompose.FallbackNone, composeOpts...)
+		return freezePublishResult(pendingID, env, pack, res)
+	}
 	// One-time idempotent mode/model compatibility bridge before the first
 	// provider call so a legacy outbound.compose model pin is seeded onto the
 	// extension purpose slots. Best-effort; never blocks adoption.
 	c.runModeBridge(ctx)
 	prep := visiblewrite.PrepareEnvelope(env)
-	wireReq := buildMessageEnforceRequest(env, prep, req.contextReq)
+	wireReq := buildMessageEnforceRequest(env, prep, pack)
 
 	nowFn := c.now
 	if nowFn == nil {
@@ -164,31 +174,38 @@ func (c *Component) composeEnforceViaHook(
 
 // buildMessageEnforceRequest maps the authoritative Core envelope onto the
 // neutral message prepare request using the slotized NormalizedDraft and the
-// real SlotTable.
+// real SlotTable. Audience shape comes from the assembled ContextPack, which is
+// where the resolved group size and executive/engineer register live (the bare
+// ContextRequest carries only caller-supplied hints and is often unknown).
 func buildMessageEnforceRequest(
 	env visiblewrite.Envelope,
 	prep visiblewrite.PreparedWrite,
-	ctxReq ContextRequest,
+	pack outboundcompose.ContextPack,
 ) outboundhookwire.PrepareRequest {
 	req := outboundhookwire.PrepareRequest{
 		Surface:        outboundhookwire.SurfaceMessage,
 		Purpose:        hookEnforcePurpose(env),
 		Channel:        HookChannel(env.Channel().String()),
 		Origin:         hookEnforceOrigin(env.Origin()),
-		Audience:       hookEnforceAudience(env.AudienceRegister()),
+		Audience:       hookEnforceAudience(pack.AudienceRegister()),
 		PrivacyScope:   hookPrivacyScope(env.Scope()),
 		Text:           prep.NormalizedDraft(),
 		Ask:            strings.TrimSpace(env.Ask()),
-		IsGroup:        ctxReq.isGroup,
-		RecipientCount: ctxReq.recipientCount,
+		IsGroup:        pack.IsGroup(),
+		RecipientCount: pack.RecipientCount(),
 		Slots:          hookEnforceSlots(prep.SlotTable()),
 	}
 	return req
 }
 
+// hookEnforcePurpose resolves the effective purpose through the same Core rules
+// as Group Review: an explicit valid intent wins verbatim; otherwise review /
+// signoff signals are inferred from ask + draft; a genuinely informational draft
+// falls back to inform. It must not collapse an inferred review/signoff purpose
+// to inform before the provider sees it.
 func hookEnforcePurpose(env visiblewrite.Envelope) outboundhookwire.Purpose {
-	if intent, ok := env.Intent(); ok && intent.Valid() {
-		return HookPurpose(intent.Purpose().String())
+	if p := outboundcompose.ResolveEffectivePurpose(env); p.Valid() {
+		return HookPurpose(p.String())
 	}
 	return outboundhookwire.PurposeInform
 }

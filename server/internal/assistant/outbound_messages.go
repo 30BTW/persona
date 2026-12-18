@@ -28,7 +28,6 @@ import (
 	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
 
 const (
@@ -105,7 +104,7 @@ func (s *Service) outboundComposers() *outboundcomposeadapt.Component {
 	if c := s.backgroundComponents.outboundCompose.Load(); c != nil {
 		return c
 	}
-	c := outboundcomposeadapt.New(outboundComposeHost{Base: s, s: s}, outboundcomposeadapt.WithHookProviders(s.ext))
+	c := outboundcomposeadapt.New(outboundComposeHost{Base: s, s: s}, outboundcomposeadapt.WithHookProviders(s.ext), outboundcomposeadapt.WithModuleSwitchOn(func(id string) bool { return s.moduleRuntime.Current().Switch().On(id) }))
 	if s.backgroundComponents.outboundCompose.CompareAndSwap(nil, c) {
 		return c
 	}
@@ -988,6 +987,9 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	if !needsPrivacyReview && autoSendEligible && privacyScreenedText != prepared.WireText {
 		needsPrivacyReview, privacyScreenedText = s.outboundPrivacyNeedsOwner(ctx, prepared.WireText), prepared.WireText
 	}
+	composeMode, composeOrigin := outboundComposeMode(s, ctx), outboundcomposeadapt.OriginFromSentKind(a.OriginKind)
+	ownerName, hasDraft := s.hello(ctx).Owner, strings.TrimSpace(prepared.EditableText) != ""
+	privacyBlocked := needsPrivacyReview || ((hasDraft || (composeMode == outboundcompose.ModeEnforce && !autoSendEligible)) && s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText))
 	a.ID, a.Kind = "ix_"+randomHex(6), "card"
 	spokenTone := s.tonecards().Spoken(session)
 	replacement := outboundvoice.MessageSendReplacementScope(machine, session, in.Channel, in.Target, in.Key, in.ReplyTo, in.ReplyInThread, in.SourceAccount)
@@ -1005,7 +1007,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 			composed, baselineText, missingDecision, dialectResidual,
 		)
 		if docBriefMode := outboundDocBriefMode(s, cardCtx); docBriefMode != outboundcompose.ModeOff {
-			if _, docHint := s.outboundComposers().CheckLocalDocLinks(cardCtx, docBriefMode, prepCard.EditableText, inCard.SourceAccount, visiblewrite.PrivacyExternalShared, lang); docHint != "" {
+			if _, docHint := s.outboundComposers().CheckLocalDocLinks(cardCtx, docBriefMode, prepCard.EditableText, inCard.SourceAccount, s.outboundComposers().MessageSendCoreScope(inCard.Channel, inCard.Target, chatTitle, ownerName, prepOptions, defaultSender), lang, needsPrivacyReview || s.outboundShadowPrivacyBlocked(cardCtx, prepCard.EditableText)); docHint != "" { // re-judge privacy and target scope on the actual fan-out text
 				summary = outboundvoice.PrependSummaryHint(lang, summary, docHint)
 			}
 		}
@@ -1053,9 +1055,6 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		return ix, op, recordDecline
 	}
 
-	composeMode, composeOrigin := outboundComposeMode(s, ctx), outboundcomposeadapt.OriginFromSentKind(a.OriginKind)
-	ownerName, hasDraft := s.hello(ctx).Owner, strings.TrimSpace(prepared.EditableText) != ""
-	privacyBlocked := needsPrivacyReview || ((hasDraft || (composeMode == outboundcompose.ModeEnforce && !autoSendEligible)) && s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText))
 	if hasDraft {
 		s.outboundComposers().ShadowMessageSendWithHook(ctx, composeMode, machine, session, a.ID, in.Channel, in.Target, in.SourceAccount, chatTitle, prepared.EditableText, in.SingleAsk, purpose.String(), identity, protoOpts, prepOptions, defaultSender, privacyBlocked, outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread, composeOrigin, a.EventID, ownerName)
 	}

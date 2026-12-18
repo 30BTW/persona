@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/outboundcompose"
 )
 
@@ -24,12 +25,15 @@ type bridgePut struct {
 // Setting and the extra PutSettingIfUnset.
 type bridgeKV struct {
 	*platformtest.MemStore
-	mu       sync.Mutex
-	settings map[string]json.RawMessage
-	puts     []bridgePut
-	putErr   error
-	readErr  error
-	putCalls int
+	mu        sync.Mutex
+	settings  map[string]json.RawMessage
+	puts      []bridgePut
+	putErr    error
+	readErr   error
+	putCalls  int
+	readCalls int
+	// readFailKeys, when non-empty, makes Setting fail only for those keys.
+	readFailKeys map[string]bool
 }
 
 func newBridgeKV() *bridgeKV {
@@ -42,8 +46,12 @@ func newBridgeKV() *bridgeKV {
 func (k *bridgeKV) Setting(_ context.Context, key string, out any) (bool, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.readCalls++
 	if k.readErr != nil {
 		return false, k.readErr
+	}
+	if k.readFailKeys[key] {
+		return false, errors.New("transient read failure for " + key)
 	}
 	raw, ok := k.settings[key]
 	if !ok {
@@ -87,160 +95,168 @@ func (k *bridgeKV) putCount() int {
 	return len(k.puts)
 }
 
-// The required default-off case: neither domain opted in, so the bridge writes
-// nothing at all (not even the sentinel).
-func TestModeBridgeOffDefaultWritesNothing(t *testing.T) {
-	for _, modes := range []struct{ compose, doc string }{
-		{"", ""},
-		{"off", "off"},
-		{"off", ""},
-		{"bogus", "off"},
-	} {
+func (k *bridgeKV) readCount() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.readCalls
+}
+
+// Test-only target registration. The production registration happens in the
+// composition root; the adapt package's own test binary does not import it.
+// Unique purposes keep these tests independent of the global real mapping.
+func init() {
+	RegisterModeBridgeTarget("test-compose", ModeBridgeDomainCompose, "extension.test-compose-style")
+	RegisterModeBridgeTarget("test-doc", ModeBridgeDomainDoc, "extension.test-doc-brief")
+}
+
+func bridgeSnap(domain, mode string, legacy json.RawMessage, targetExists bool) modeBridgeDomainSnapshot {
+	targetKey := modeBridgeModelKey(modeBridgeTargetPurposeOrTest(domain))
+	return modeBridgeDomainSnapshot{
+		Domain:       domain,
+		Mode:         mode,
+		TargetKey:    targetKey,
+		SentinelKey:  modeBridgeSentinelKey(domain),
+		LegacyRaw:    legacy,
+		TargetExists: targetExists,
+	}
+}
+
+// modeBridgeTargetPurposeOrTest mirrors the registry lookup with a test-only
+// fallback for an unregistered domain used by the pure planner tests.
+func modeBridgeTargetPurposeOrTest(domain string) string {
+	if target, ok := modeBridgeTargetFor(domain); ok {
+		return target.purpose
+	}
+	return "extension.test-" + domain
+}
+
+// The required default-off case: an inactive domain writes nothing at all
+// (not even its sentinel), and is therefore not considered complete.
+func TestModeBridgeDomainOffWritesNothing(t *testing.T) {
+	for _, mode := range []string{"", "off", "bogus"} {
 		kv := newBridgeKV()
-		snap := modeBridgeSnapshot{ComposeMode: modes.compose, DocMode: modes.doc}
-		n, err := applyModeBridge(context.Background(), kv, snap)
+		snap := bridgeSnap(ModeBridgeDomainCompose, mode, nil, false)
+		n, err := applyModeBridgeDomain(context.Background(), kv, snap)
 		if err != nil {
-			t.Fatalf("modes=%+v unexpected error: %v", modes, err)
+			t.Fatalf("mode=%q unexpected error: %v", mode, err)
 		}
-		if n != 0 || kv.putCount() != 0 || kv.putCalls != 0 {
-			t.Fatalf("modes=%+v off default must write nothing, n=%d calls=%d", modes, n, kv.putCalls)
+		if n != 0 || kv.putCount() != 0 {
+			t.Fatalf("mode=%q off domain must write nothing, n=%d puts=%d", mode, n, kv.putCount())
 		}
 	}
 }
 
-// First run for an opted-in user with an explicit legacy model pin seeds both
-// extension slots verbatim and records the sentinel.
-func TestModeBridgeFirstRunAppliesModelSeedAndSentinel(t *testing.T) {
+// An opted-in domain with an explicit legacy pin seeds its own slot verbatim
+// and records its own per-domain sentinel.
+func TestModeBridgeDomainFirstRunAppliesSeedAndSentinel(t *testing.T) {
 	legacy := json.RawMessage(`{"revision":3,"binding":{"provider":"launcher.home","model":"answer-pro","effort":"high"}}`)
 	kv := newBridgeKV()
-	snap := modeBridgeSnapshot{
-		ComposeMode: "enforce",
-		DocMode:     "enforce",
-		LegacyRaw:   legacy,
-	}
-	n, err := applyModeBridge(context.Background(), kv, snap)
+	snap := bridgeSnap(ModeBridgeDomainCompose, "enforce", legacy, false)
+	n, err := applyModeBridgeDomain(context.Background(), kv, snap)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Two model seeds + sentinel.
-	if n != 3 || kv.putCount() != 3 {
-		t.Fatalf("applied=%d puts=%d, want 3", n, kv.putCount())
+	if n != 2 || kv.putCount() != 2 {
+		t.Fatalf("applied=%d puts=%d, want seed+sentinel", n, kv.putCount())
 	}
-	if got := kv.raw(styleExtensionModelKey); string(got) != string(legacy) {
-		t.Fatalf("style seed=%s want legacy %s", got, legacy)
+	if got := kv.raw(snap.TargetKey); string(got) != string(legacy) {
+		t.Fatalf("seed=%s want legacy %s", got, legacy)
 	}
-	if got := kv.raw(briefExtensionModelKey); string(got) != string(legacy) {
-		t.Fatalf("brief seed=%s want legacy %s", got, legacy)
-	}
-	if got := kv.raw(modeBridgeSentinelKey); string(got) != "true" {
+	if got := kv.raw(snap.SentinelKey); string(got) != "true" {
 		t.Fatalf("sentinel=%s, want true", got)
 	}
-
-	// The planner orders seeds before the sentinel.
-	ops := planModeBridge(snap)
-	if len(ops) != 3 || ops[2].Key != modeBridgeSentinelKey {
-		t.Fatalf("ops order=%+v, want seeds then sentinel", ops)
+	ops := planModeBridgeDomain(snap)
+	if len(ops) != 2 || ops[1].Key != snap.SentinelKey {
+		t.Fatalf("ops order=%+v, want seed then sentinel", ops)
 	}
 }
 
-// A shadow-only user seeds only the message slot; the document slot is untouched.
-func TestModeBridgeShadowComposeOnlySeedsStyle(t *testing.T) {
-	legacy := json.RawMessage(`{"revision":1,"binding":{"model":"m"}}`)
-	kv := newBridgeKV()
-	snap := modeBridgeSnapshot{ComposeMode: "shadow", DocMode: "off", LegacyRaw: legacy}
-	if _, err := applyModeBridge(context.Background(), kv, snap); err != nil {
-		t.Fatal(err)
+// The two domains have independent sentinel keys: migrating compose must not
+// mark doc done and vice versa.
+func TestModeBridgeDomainsHaveIndependentSentinels(t *testing.T) {
+	if modeBridgeSentinelKey(ModeBridgeDomainCompose) == modeBridgeSentinelKey(ModeBridgeDomainDoc) {
+		t.Fatal("compose and doc sentinel keys must differ")
 	}
-	if kv.raw(styleExtensionModelKey) == nil {
-		t.Fatal("shadow compose should seed the style slot")
+	cSnap := bridgeSnap(ModeBridgeDomainCompose, "enforce", json.RawMessage(`{"binding":{"model":"m"}}`), false)
+	dSnap := bridgeSnap(ModeBridgeDomainDoc, "enforce", json.RawMessage(`{"binding":{"model":"m"}}`), false)
+	if planModeBridgeDomain(cSnap)[len(planModeBridgeDomain(cSnap))-1].Key != cSnap.SentinelKey {
+		t.Fatal("compose planner must use the compose sentinel")
 	}
-	if kv.raw(briefExtensionModelKey) != nil {
-		t.Fatal("off doc domain must not seed the brief slot")
+	if planModeBridgeDomain(dSnap)[len(planModeBridgeDomain(dSnap))-1].Key != dSnap.SentinelKey {
+		t.Fatal("doc planner must use the doc sentinel")
 	}
 }
 
-// A legacy record with no explicit binding inherits kb, exactly like both
-// extension purposes, so only the sentinel is written.
+// A legacy record with no explicit binding inherits kb, exactly like the
+// extension purpose, so only the domain sentinel is written.
 func TestModeBridgeInheritedLegacyBindingOnlySentinel(t *testing.T) {
 	legacy := json.RawMessage(`{"revision":2,"binding":{}}`)
 	kv := newBridgeKV()
-	snap := modeBridgeSnapshot{ComposeMode: "enforce", DocMode: "enforce", LegacyRaw: legacy}
-	if n, _ := applyModeBridge(context.Background(), kv, snap); n != 1 {
+	snap := bridgeSnap(ModeBridgeDomainDoc, "shadow", legacy, false)
+	if n, _ := applyModeBridgeDomain(context.Background(), kv, snap); n != 1 {
 		t.Fatalf("n=%d, want only sentinel", n)
 	}
-	if kv.raw(styleExtensionModelKey) != nil || kv.raw(briefExtensionModelKey) != nil {
+	if kv.raw(snap.TargetKey) != nil {
 		t.Fatal("an inherited legacy binding must not be copied")
 	}
 }
 
-// The second run is a strict no-op once the sentinel exists, so a user's later
-// value (for example an edited extension model slot or a disabled extension) is
-// preserved.
-func TestModeBridgeSecondRunPreservesUserValue(t *testing.T) {
-	legacy := json.RawMessage(`{"revision":3,"binding":{"provider":"launcher.home","model":"answer-pro"}}`)
+// Effort-only pins are explicit: a record whose binding carries only effort
+// must still be copied so the chosen reasoning effort survives the cutover.
+func TestModeBridgeEffortOnlyBindingIsExplicit(t *testing.T) {
+	if !legacyHasExplicitBinding(json.RawMessage(`{"binding":{"effort":"xhigh"}}`)) {
+		t.Fatal("effort-only binding must count as explicit")
+	}
+	if legacyHasExplicitBinding(json.RawMessage(`{"binding":{"provider":"","model":"","effort":"  "}}`)) {
+		t.Fatal("blank effort must not count as explicit")
+	}
+	legacy := json.RawMessage(`{"revision":7,"binding":{"effort":"medium"}}`)
 	kv := newBridgeKV()
-	snap := modeBridgeSnapshot{ComposeMode: "enforce", DocMode: "enforce", LegacyRaw: legacy}
-	if _, err := applyModeBridge(context.Background(), kv, snap); err != nil {
+	snap := bridgeSnap(ModeBridgeDomainCompose, "enforce", legacy, false)
+	if _, err := applyModeBridgeDomain(context.Background(), kv, snap); err != nil {
 		t.Fatal(err)
 	}
-
-	// The user later replaces the seeded style slot with their own choice.
-	userValue := json.RawMessage(`{"revision":9,"binding":{"provider":"launcher.work","model":"user-model"}}`)
-	kv.settings[styleExtensionModelKey] = userValue
-	// The user also switched the mode off after migration.
-	second := modeBridgeSnapshot{
-		ComposeMode: "off",
-		DocMode:     "off",
-		Sentinel:    true,
-		LegacyRaw:   legacy,
-	}
-	putsBefore := kv.putCalls
-	n, err := applyModeBridge(context.Background(), kv, second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 || kv.putCalls != putsBefore {
-		t.Fatalf("second run must be a no-op, n=%d calls=%d", n, kv.putCalls-putsBefore)
-	}
-	if got := kv.raw(styleExtensionModelKey); string(got) != string(userValue) {
-		t.Fatalf("user value overwritten: got %s want %s", got, userValue)
+	if got := kv.raw(snap.TargetKey); string(got) != string(legacy) {
+		t.Fatalf("effort-only seed=%s want %s", got, legacy)
 	}
 }
 
-// Even without the sentinel, PutSettingIfUnset never overwrites a slot the user
-// already created (race / first-config ordering).
+// A present sentinel makes the planner a strict no-op, preserving later user
+// edits.
+func TestModeBridgeSentinelPresentNoop(t *testing.T) {
+	snap := bridgeSnap(ModeBridgeDomainCompose, "enforce",
+		json.RawMessage(`{"binding":{"model":"legacy"}}`), false)
+	snap.Sentinel = true
+	if ops := planModeBridgeDomain(snap); len(ops) != 0 {
+		t.Fatalf("sentinel present must plan no ops, got %+v", ops)
+	}
+}
+
+// PutSettingIfUnset never overwrites a slot the user already created.
 func TestModeBridgeConditionalWriteNeverOverwritesExistingSlot(t *testing.T) {
 	legacy := json.RawMessage(`{"revision":1,"binding":{"model":"legacy"}}`)
 	userValue := json.RawMessage(`{"revision":5,"binding":{"model":"user"}}`)
 	kv := newBridgeKV()
-	kv.settings[styleExtensionModelKey] = userValue
-	snap := modeBridgeSnapshot{
-		ComposeMode: "enforce",
-		DocMode:     "off",
-		LegacyRaw:   legacy,
-		StyleExists: true, // planner also skips it
-	}
-	if _, err := applyModeBridge(context.Background(), kv, snap); err != nil {
+	snap := bridgeSnap(ModeBridgeDomainCompose, "enforce", legacy, true)
+	kv.settings[snap.TargetKey] = userValue
+	if _, err := applyModeBridgeDomain(context.Background(), kv, snap); err != nil {
 		t.Fatal(err)
 	}
-	if got := kv.raw(styleExtensionModelKey); string(got) != string(userValue) {
+	if got := kv.raw(snap.TargetKey); string(got) != string(userValue) {
 		t.Fatalf("existing slot must win, got %s", got)
 	}
 }
 
-// A store error on a seed aborts before the sentinel, so a later run retries.
+// A seed store error aborts before the sentinel so a later run retries.
 func TestModeBridgeStoreErrorLeavesSentinelUnwritten(t *testing.T) {
 	kv := newBridgeKV()
 	kv.putErr = errors.New("db down")
-	snap := modeBridgeSnapshot{
-		ComposeMode: "enforce",
-		DocMode:     "enforce",
-		LegacyRaw:   json.RawMessage(`{"binding":{"model":"m"}}`),
-	}
-	if _, err := applyModeBridge(context.Background(), kv, snap); err == nil {
+	snap := bridgeSnap(ModeBridgeDomainCompose, "enforce",
+		json.RawMessage(`{"binding":{"model":"m"}}`), false)
+	if _, err := applyModeBridgeDomain(context.Background(), kv, snap); err == nil {
 		t.Fatal("expected store error to propagate")
 	}
-	if kv.raw(modeBridgeSentinelKey) != nil {
+	if kv.raw(snap.SentinelKey) != nil {
 		t.Fatal("sentinel must not be written when a seed fails")
 	}
 }
@@ -249,34 +265,336 @@ func TestModeBridgeStoreErrorLeavesSentinelUnwritten(t *testing.T) {
 // retaining the stub host's ComposeMode/Knowledge/Logf behavior.
 type bridgeHost struct {
 	*stubHost
-	kv *bridgeKV
+	kv       *bridgeKV
+	docMode  outboundcompose.Mode
+	docCalls int
 }
 
 func (h *bridgeHost) Store() platform.Store { return h.kv }
 
-// The Component read/apply path wires host modes and raw settings into the
-// planner end to end.
-func TestComponentApplyModeBridgeFromHostSnapshot(t *testing.T) {
+func (h *bridgeHost) DocBriefMode(context.Context) outboundcompose.Mode {
+	h.docCalls++
+	return h.docMode
+}
+
+func newBridgeComponent(t *testing.T, kv *bridgeKV, composeMode, docMode outboundcompose.Mode) (*Component, *bridgeHost) {
+	t.Helper()
+	sh := newStubHost(t)
+	sh.mode = composeMode
+	host := &bridgeHost{stubHost: sh, kv: kv, docMode: docMode}
+	return NewWithCompleter(host, nil), host
+}
+
+// Running the full bridge once migrates every active domain. After the first
+// successful run the in-memory marker suppresses repeat IO; the durable
+// sentinels independently guard restart.
+func TestComponentRunModeBridgeMigratesBothDomains(t *testing.T) {
 	kv := newBridgeKV()
-	legacy := json.RawMessage(`{"revision":1,"binding":{"provider":"launcher.x","model":"m-x"}}`)
+	legacy := json.RawMessage(`{"revision":1,"binding":{"provider":"launcher.x","model":"m-x","effort":"high"}}`)
 	if err := kv.PutSettingIfUnset(context.Background(), legacyComposeModelKey, legacy); err != nil {
 		t.Fatal(err)
 	}
+	comp, _ := newBridgeComponent(t, kv, outboundcompose.ModeEnforce, outboundcompose.ModeEnforce)
+	comp.runModeBridge(context.Background())
+
+	cKey := modeBridgeModelKey("extension.test-compose-style")
+	dKey := modeBridgeModelKey("extension.test-doc-brief")
+	if got := kv.raw(cKey); string(got) != string(legacy) {
+		t.Fatalf("compose slot not seeded: %s", got)
+	}
+	if got := kv.raw(dKey); string(got) != string(legacy) {
+		t.Fatalf("doc slot not seeded: %s", got)
+	}
+	if kv.raw(modeBridgeSentinelKey(ModeBridgeDomainCompose)) == nil ||
+		kv.raw(modeBridgeSentinelKey(ModeBridgeDomainDoc)) == nil {
+		t.Fatal("both per-domain sentinels must be written")
+	}
+	firstCalls := kv.putCalls
+	comp.runModeBridge(context.Background())
+	if kv.putCalls != firstCalls {
+		t.Fatalf("in-memory markers must suppress repeat writes: %d -> %d", firstCalls, kv.putCalls)
+	}
+}
+
+// Migration order independence: compose active first while doc is off must
+// migrate compose only; switching doc on afterwards migrates doc without
+// touching compose's already-completed state. The reverse order must also work.
+func TestComponentPerDomainOrderingComposeFirstThenDoc(t *testing.T) {
+	kv := newBridgeKV()
+	legacy := json.RawMessage(`{"binding":{"model":"m"}}`)
+	if err := kv.PutSettingIfUnset(context.Background(), legacyComposeModelKey, legacy); err != nil {
+		t.Fatal(err)
+	}
+	comp, host := newBridgeComponent(t, kv, outboundcompose.ModeEnforce, outboundcompose.ModeOff)
+
+	// First call: only compose is active.
+	comp.runModeBridge(context.Background())
+	cKey := modeBridgeModelKey("extension.test-compose-style")
+	dKey := modeBridgeModelKey("extension.test-doc-brief")
+	if kv.raw(cKey) == nil {
+		t.Fatal("compose domain should migrate while active")
+	}
+	if kv.raw(dKey) != nil {
+		t.Fatal("off doc domain must not migrate")
+	}
+	if kv.raw(modeBridgeSentinelKey(ModeBridgeDomainDoc)) != nil {
+		t.Fatal("off doc domain must not write its sentinel")
+	}
+	if !comp.bridge.completed(ModeBridgeDomainCompose) {
+		t.Fatal("compose should be memory-complete")
+	}
+	if comp.bridge.completed(ModeBridgeDomainDoc) {
+		t.Fatal("doc must stay incomplete while off")
+	}
+
+	// Runtime transition: doc switches on. The in-memory doc marker is absent,
+	// so the next call migrates it; compose stays a no-op via its marker.
+	host.docMode = outboundcompose.ModeEnforce
+	comp.runModeBridge(context.Background())
+	if kv.raw(dKey) == nil {
+		t.Fatal("doc domain should migrate after off->enforce transition")
+	}
+	if kv.raw(modeBridgeSentinelKey(ModeBridgeDomainDoc)) == nil {
+		t.Fatal("doc sentinel should be written after migration")
+	}
+}
+
+// Reverse ordering: doc first, compose later.
+func TestComponentPerDomainOrderingDocFirstThenCompose(t *testing.T) {
+	kv := newBridgeKV()
+	legacy := json.RawMessage(`{"binding":{"model":"m"}}`)
+	if err := kv.PutSettingIfUnset(context.Background(), legacyComposeModelKey, legacy); err != nil {
+		t.Fatal(err)
+	}
+	comp, host := newBridgeComponent(t, kv, outboundcompose.ModeOff, outboundcompose.ModeShadow)
+	comp.runModeBridge(context.Background())
+
+	cKey := modeBridgeModelKey("extension.test-compose-style")
+	dKey := modeBridgeModelKey("extension.test-doc-brief")
+	if kv.raw(dKey) == nil {
+		t.Fatal("doc domain should migrate first")
+	}
+	if kv.raw(cKey) != nil {
+		t.Fatal("off compose domain must not migrate")
+	}
+
+	host.mode = outboundcompose.ModeEnforce
+	comp.runModeBridge(context.Background())
+	if kv.raw(cKey) == nil {
+		t.Fatal("compose domain should migrate after off->enforce transition")
+	}
+}
+
+// A transient read error must not consume the domain: the marker stays unset
+// and a retry after the store recovers migrates fully. This replaces the old
+// sync.Once behavior that swallowed errors forever.
+func TestComponentTransientReadErrorRetries(t *testing.T) {
+	kv := newBridgeKV()
+	legacy := json.RawMessage(`{"binding":{"model":"m"}}`)
+	if err := kv.PutSettingIfUnset(context.Background(), legacyComposeModelKey, legacy); err != nil {
+		t.Fatal(err)
+	}
+	comp, _ := newBridgeComponent(t, kv, outboundcompose.ModeEnforce, outboundcompose.ModeOff)
+
+	// Fail the compose sentinel read once.
+	kv.readFailKeys = map[string]bool{modeBridgeSentinelKey(ModeBridgeDomainCompose): true}
+	comp.runModeBridge(context.Background())
+	if comp.bridge.completed(ModeBridgeDomainCompose) {
+		t.Fatal("read failure must not mark the domain complete")
+	}
+	if kv.raw(modeBridgeSentinelKey(ModeBridgeDomainCompose)) != nil {
+		t.Fatal("no sentinel may be written after a read failure")
+	}
+
+	// Recover and retry.
+	kv.readFailKeys = nil
+	comp.runModeBridge(context.Background())
+	if !comp.bridge.completed(ModeBridgeDomainCompose) {
+		t.Fatal("successful retry must mark the domain complete")
+	}
+	if kv.raw(modeBridgeModelKey("extension.test-compose-style")) == nil {
+		t.Fatal("retry should complete the seed")
+	}
+}
+
+// A transient apply error likewise leaves the domain retryable.
+func TestComponentTransientApplyErrorRetries(t *testing.T) {
+	kv := newBridgeKV()
+	legacy := json.RawMessage(`{"binding":{"model":"m"}}`)
+	if err := kv.PutSettingIfUnset(context.Background(), legacyComposeModelKey, legacy); err != nil {
+		t.Fatal(err)
+	}
+	comp, _ := newBridgeComponent(t, kv, outboundcompose.ModeEnforce, outboundcompose.ModeOff)
+	kv.putErr = errors.New("deadline exceeded")
+	comp.runModeBridge(context.Background())
+	if comp.bridge.completed(ModeBridgeDomainCompose) {
+		t.Fatal("apply failure must not mark the domain complete")
+	}
+
+	kv.putErr = nil
+	comp.runModeBridge(context.Background())
+	if !comp.bridge.completed(ModeBridgeDomainCompose) {
+		t.Fatal("retry after apply recovery must complete")
+	}
+}
+
+// The mutex marker map is safe for concurrent use.
+func TestModeBridgeStateConcurrentMarks(t *testing.T) {
+	var st modeBridgeState
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st.markCompleted(ModeBridgeDomainCompose)
+			_ = st.completed(ModeBridgeDomainCompose)
+		}()
+	}
+	wg.Wait()
+	if !st.completed(ModeBridgeDomainCompose) {
+		t.Fatal("domain should be complete after concurrent marks")
+	}
+}
+
+// An unregistered domain (the persona_core_only build leaves the registry
+// empty for every target) is a natural no-op and is not marked complete.
+func TestUnregisteredDomainIsNoop(t *testing.T) {
+	kv := newBridgeKV()
+	comp, _ := newBridgeComponent(t, kv, outboundcompose.ModeEnforce, outboundcompose.ModeEnforce)
+	comp.runDomainModeBridge(context.Background(), kv, "domain-with-no-target")
+	if kv.putCount() != 0 {
+		t.Fatalf("unregistered domain must not write, got %d puts", kv.putCount())
+	}
+	if comp.bridge.completed("domain-with-no-target") {
+		t.Fatal("unregistered domain must remain incomplete")
+	}
+}
+
+// A runtime-switched-off owner module is treated as absent: the bridge performs
+// no read or write of that target's model slot or sentinel and leaves the domain
+// incomplete. Re-enabling the module at runtime (the live predicate is read on
+// every run) migrates it normally. This is the runtime-switch half of the
+// core-and-modules contract; the registry's moduleID drives the gate.
+func TestModeBridgeRuntimeSwitchOffSkipsIOAndReenableMigrates(t *testing.T) {
+	kv := newBridgeKV()
+	legacy := json.RawMessage(`{"revision":4,"binding":{"provider":"launcher.x","model":"m-x","effort":"high"}}`)
+	if err := kv.PutSettingIfUnset(context.Background(), legacyComposeModelKey, legacy); err != nil {
+		t.Fatal(err)
+	}
+	baselinePuts := kv.putCount() // the setup write of the legacy pin, not a bridge write
+
+	// A mutex-guarded live Set models the manager's effective switch, which a
+	// hot toggle changes without rebuilding the Component.
+	var switchMu sync.RWMutex
+	current := moduleswitch.Set{}
+	moduleOn := func(id string) bool {
+		switchMu.RLock()
+		defer switchMu.RUnlock()
+		return current.On(id)
+	}
+
 	sh := newStubHost(t)
 	sh.mode = outboundcompose.ModeEnforce
-	host := &bridgeHost{stubHost: sh, kv: kv}
-	comp := NewWithCompleter(host, nil)
+	host := &bridgeHost{stubHost: sh, kv: kv, docMode: outboundcompose.ModeOff}
+	comp := NewWithCompleter(host, nil, WithModuleSwitchOn(moduleOn))
 
-	comp.applyModeBridgeOnce(context.Background(), kv)
-	if kv.raw(styleExtensionModelKey) == nil {
-		t.Fatal("component bridge should seed the style extension slot")
-	}
-	if kv.raw(modeBridgeSentinelKey) == nil {
-		t.Fatal("component bridge should write the sentinel")
+	const moduleID = "test-compose"
+	if target, ok := modeBridgeTargetFor(ModeBridgeDomainCompose); !ok || target.moduleID != moduleID {
+		t.Fatalf("test registration must preserve module id %q, got %+v ok=%v", moduleID, target, ok)
 	}
 
-	// runModeBridge's sync.Once path is safe and idempotent; the stub host's
-	// default MemStore lacks PutSettingIfUnset and is a no-op too.
-	comp.runModeBridge(context.Background())
-	comp.runModeBridge(context.Background())
+	// Runtime switch-off before the first bridge run: zero kv IO and no marker.
+	switchMu.Lock()
+	current = moduleswitch.Off(moduleID)
+	switchMu.Unlock()
+	comp.runDomainModeBridge(context.Background(), kv, ModeBridgeDomainCompose)
+	if reads := kv.readCount(); reads != 0 {
+		t.Fatalf("switched-off module must not read settings/sentinel, got %d reads", reads)
+	}
+	if puts := kv.putCount() - baselinePuts; puts != 0 {
+		t.Fatalf("switched-off module must not write settings/sentinel, got %d bridge puts", puts)
+	}
+	if comp.bridge.completed(ModeBridgeDomainCompose) {
+		t.Fatal("switched-off module must not be marked complete")
+	}
+	if kv.raw(modeBridgeSentinelKey(ModeBridgeDomainCompose)) != nil {
+		t.Fatal("switched-off module must not write its sentinel")
+	}
+	if kv.raw(modeBridgeModelKey("extension.test-compose-style")) != nil {
+		t.Fatal("switched-off module must not write its model slot")
+	}
+
+	// Runtime re-enable: the same long-lived component now migrates normally.
+	switchMu.Lock()
+	current = moduleswitch.Set{}
+	switchMu.Unlock()
+	comp.runDomainModeBridge(context.Background(), kv, ModeBridgeDomainCompose)
+	cKey := modeBridgeModelKey("extension.test-compose-style")
+	if got := kv.raw(cKey); string(got) != string(legacy) {
+		t.Fatalf("re-enabled module should seed its slot, got %s", got)
+	}
+	if kv.raw(modeBridgeSentinelKey(ModeBridgeDomainCompose)) == nil {
+		t.Fatal("re-enabled module should write its sentinel")
+	}
+	if !comp.bridge.completed(ModeBridgeDomainCompose) {
+		t.Fatal("re-enabled module should be marked complete after migration")
+	}
+
+	// A switch that names a different module must not gate this target: the
+	// registry carries the target's own module id.
+	otherKV := newBridgeKV()
+	otherComp := NewWithCompleter(
+		&bridgeHost{stubHost: newStubHost(t), kv: otherKV, docMode: outboundcompose.ModeOff},
+		nil,
+		WithModuleSwitchOn(func(id string) bool { return id != "unrelated-module" }),
+	)
+	otherComp.runDomainModeBridge(context.Background(), otherKV, ModeBridgeDomainCompose)
+	if otherKV.readCount() == 0 {
+		t.Fatal("an unrelated off module must not gate the registered target")
+	}
+
+	// Concurrent reads of the live predicate while toggling must stay race-free.
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_ = comp.moduleEnabled(moduleID)
+			switchMu.Lock()
+			if i%2 == 0 {
+				current = moduleswitch.Off(moduleID)
+			} else {
+				current = moduleswitch.Set{}
+			}
+			switchMu.Unlock()
+		}(i)
+	}
+	wg.Wait()
+}
+
+// The switch predicate is consulted per run, not captured at construction: a
+// component built with a fixed all-on predicate keeps migrating even if a later
+// toggle would switch the module off (the production closure reads the live
+// runtime Set; this test pins that the gate is evaluated on each invocation).
+func TestModeBridgeSwitchGateEvaluatedPerRun(t *testing.T) {
+	kv := newBridgeKV()
+	legacy := json.RawMessage(`{"binding":{"model":"m"}}`)
+	if err := kv.PutSettingIfUnset(context.Background(), legacyComposeModelKey, legacy); err != nil {
+		t.Fatal(err)
+	}
+	baselinePuts := kv.putCount()
+	enabled := true
+	comp, _ := newBridgeComponent(t, kv, outboundcompose.ModeEnforce, outboundcompose.ModeOff)
+	comp.moduleOn = func(string) bool { return enabled }
+
+	enabled = false
+	comp.runDomainModeBridge(context.Background(), kv, ModeBridgeDomainCompose)
+	if kv.readCount() != 0 || kv.putCount()-baselinePuts != 0 {
+		t.Fatal("off predicate must skip all IO")
+	}
+	enabled = true
+	comp.runDomainModeBridge(context.Background(), kv, ModeBridgeDomainCompose)
+	if kv.raw(modeBridgeModelKey("extension.test-compose-style")) == nil {
+		t.Fatal("on predicate must migrate on the next run")
+	}
 }

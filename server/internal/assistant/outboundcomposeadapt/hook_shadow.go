@@ -516,6 +516,17 @@ func (c *Component) hookMessageSendCoreScope(channel, target, chatTitle string, 
 	return scope
 }
 
+// MessageSendCoreScope is the root card-path entry point to
+// hookMessageSendCoreScope. The manual message-send card must use the same
+// target-derived scope as the shadow/enforce hook envelope so a self/Saved
+// Messages/self-DM target is classified PrivacyOwnerPrivate before the doc-link
+// provider fan-out instead of being hardcoded to ExternalShared.
+func (c *Component) MessageSendCoreScope(channel, target, chatTitle, ownerName string,
+	prepOptions []assistantwire.InboxOutboundOption, defaultSender proto.SenderKey,
+) visiblewrite.PrivacyScope {
+	return c.hookMessageSendCoreScope(channel, target, chatTitle, []string{ownerName}, prepOptions, defaultSender)
+}
+
 // hookPrivacyScope maps the Core visible-write travel boundary onto the
 // neutral outbound hook vocabulary. The canonical strings are identical by
 // contract; the explicit switch keeps the adapter typed and fails an unknown

@@ -4,6 +4,8 @@ package all
 
 import (
 	outboundstyle "github.com/nwverse/persona/server/extensions/outbound-style"
+	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
 )
 
@@ -14,6 +16,13 @@ import (
 // by default: it only answers outbound.prepare/outbound.observe, the host runs
 // it in shadow mode, and it never changes the authoritative send path.
 func init() {
+	// Composition-root wiring: tell the Core mode bridge which extension model
+	// purpose owns the message domain. Core stays module-name-free.
+	outboundcomposeadapt.RegisterModeBridgeTarget(
+		"outbound-style",
+		outboundcomposeadapt.ModeBridgeDomainCompose,
+		assistantwire.ExtensionPurposePrefix+"outbound-style",
+	)
 	builtinext.RegisterStandard(builtinext.StandardExtension{
 		Module: "outbound-style", Subcommand: "outbound-style",
 		Summary:  "Run the outbound style reference extension",

@@ -316,9 +316,9 @@ func (c *Component) RunProposalDecisionBrief(ctx context.Context, req DocBriefRe
 	precheck := outboundcompose.PrecheckProposalDoc(req.rawBody, humanCorpus, localRecPtr, c.now())
 
 	// Enforce/shadow main route: when a hook dispatcher is wired (always in
-	// production), the proposal-brief provider supplies the candidate and Core
-	// re-validates/re-assembles it through the doc airlock. A nil hook keeps the
-	// historical direct generator seam for tests/embedding.
+	// production), the document-brief hook provider supplies the candidate and
+	// Core re-validates/re-assembles it through the doc airlock. A nil hook
+	// keeps the historical direct generator seam for tests/embedding.
 	var res outboundcompose.DocBriefResult
 	if c.hook != nil {
 		res = c.composeDocBriefViaHook(ctx, mode, env, req, pack, precheck)
@@ -344,6 +344,12 @@ func (c *Component) RunProposalDecisionBrief(ctx context.Context, req DocBriefRe
 //   - ModeShadow: records anonymous telemetry when stale (>7d) agent-authored docs are referenced,
 //     and returns (staleCount, "") with zero card changes.
 //   - ModeEnforce: returns (staleCount, localized doc_stale_local_hint) when staleCount > 0.
+//
+// privacyBlocked marks a draft the outbound privacy screen held for owner review. Such a draft is
+// never fanned out to document-link hook providers (in either mode), because the hook annotation
+// cannot change the blocked card and sending the body would leak private text. The same fail-closed
+// rule applies to an explicit owner_private scope. The local ledger count is zero-RPC and remains
+// authoritative regardless of the gate.
 func (c *Component) CheckLocalDocLinks(
 	ctx context.Context,
 	mode outboundcompose.Mode,
@@ -351,6 +357,7 @@ func (c *Component) CheckLocalDocLinks(
 	accountScope string,
 	scope visiblewrite.PrivacyScope,
 	lang i18n.Lang,
+	privacyBlocked bool,
 ) (staleCount int, hint string) {
 	if c == nil || c.docLedger == nil {
 		return 0, ""
@@ -380,8 +387,11 @@ func (c *Component) CheckLocalDocLinks(
 	// emit brief.referenced_doc_stale. Core's account+scope ledger remains the
 	// authoritative count (I6); the provider signal only additionally qualifies
 	// the generic localized hint and never carries document identity into the
-	// response.
-	hookStale := hookReferencesStaleDoc(c.prepareDocStaleAnnotations(ctx, text, scope))
+	// response. Privacy-blocked / owner-private drafts never leave the machine.
+	hookStale := false
+	if !privacyBlocked && scope != visiblewrite.PrivacyOwnerPrivate {
+		hookStale = hookReferencesStaleDoc(c.prepareDocStaleAnnotations(ctx, text, scope))
+	}
 
 	if staleCount == 0 && !hookStale {
 		return 0, ""
