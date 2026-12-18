@@ -10,6 +10,8 @@ extensions/lark/larkauth/internal/wire
 extensions/lark/syncalgo/internal/wire
 extensions/knowledge-history/bgjobwire
 extensions/mail/internal/wire
+extensions/recording/echo/wire
+extensions/recording/minutesalgo/wire
 internal/agentexec
 internal/agentexec/builtin
 internal/agentexec/termhost/orcahost/orcawire
