@@ -178,7 +178,7 @@ func assistantFoldedGroupHint(st *foldState) string {
 	if !isAssistant() || !hasFoldedGroup(st, "browser") {
 		return ""
 	}
-	return ` Browser tools ("browser" group) are available on any ready Mac via persona_tools_search.`
+	return " " + prompts.MCPBrowserGroupGuidance()
 }
 
 // foldMetaTool builds one advertised meta-tool definition from its prompt file (the single source of the
