@@ -252,7 +252,10 @@ suspend fun uploadAttachment(
      * ordered slices (#35106; its [ComposerAttachment.slices] when already planned). Null: every picture goes whole.
      */
     sliceRoom: (() -> Pair<Int, Long>)? = null,
-    /** A long picture planned only now (restored before it went up): how it is sliced, for the composer's badge. */
+    /**
+     * A long picture planned only now (restored before it went up): how it is sliced, kept with the picture so a retry
+     * reuses it (one piece included, #35266), and for the composer's badge when it has several pieces.
+     */
     onSliced: suspend (LongImageSlices) -> Unit = {},
     /** The exact staged byte count, for providers whose reported size was missing or stale. Last: callers pass it trailing. */
     onStaged: suspend (Long) -> Unit = {},
@@ -261,11 +264,13 @@ suspend fun uploadAttachment(
         withTimeoutOrNull(UPLOAD_READY_WAIT_MILLIS) { ready.first { it } }
     }
     var single: File? = null
+    var singlePlan: LongImageSlices? = null
     if (attachment.image && sliceRoom != null) {
         val sliced = withContext(Dispatchers.IO) { stageLongImage(context, attachment, limits, sliceRoom) }
         if (sliced != null && sliced.first.total <= 1) {
             // One piece: an ordinary photo, staged as the piece the composer counted (#35244).
             single = sliced.second.first()
+            singlePlan = sliced.first
             sliced.second.drop(1).forEach(File::delete)
         } else if (sliced != null) {
             val (slices, files) = sliced
@@ -284,6 +289,9 @@ suspend fun uploadAttachment(
     }
     val staged = single ?: withContext(Dispatchers.IO) { stageAttachment(context, attachment, limits) }
     try {
+        // A one-piece plan made only now is kept like a split one, before the upload, so a retry sends the same piece
+        // however the room changed meanwhile (#35266); `split` still treats the picture as an ordinary one.
+        if (singlePlan != null && attachment.slices == null) onSliced(singlePlan)
         onStaged(staged.length())
         return withContext(Dispatchers.IO) {
             val name = if (attachment.image) "${attachment.name.substringBeforeLast('.')}.jpg" else attachment.name

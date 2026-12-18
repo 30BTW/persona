@@ -330,8 +330,52 @@ class LongImageSlicesTest {
         // Unplanned (an old draft): planned at upload in the room then left, and still sent as one ordinary piece.
         val unplanned = planned.copy(slices = null)
         assertEquals("/up/just-long.jpg", uploadAttachment(context, service, session, unplanned, sliceRoom = { 1 to (30L shl 20) }, onSliced = { sliced = it }) { staged += it })
-        assertNull(sliced)
+        assertEquals("the plan made at upload is handed back to be kept (#35266)", LongImageSlices(720, 60, 1, 1), sliced)
+        assertNull("kept, it is still no split: no badge or note", unplanned.copy(slices = sliced).split)
         assertEquals(plan.minBytes, staged.last())
+    }
+
+    @Test fun aOnePiecePlanMadeAtUploadIsKeptSoARetryStaysWithinBudget() = runTest {
+        // An unplanned long picture (an older draft) is planned at upload as one piece, the upload fails, and another
+        // picture takes the message's last place before the retry (#35266).
+        val uri = pictureUri("retry-long.png", 1080, 2300, lines = false)
+        val limits = ImageLimits(perMessage = 2)
+        val planned = checkNotNull(checkNotNull(longPhoto(context, uri, limits)).plan(1, 30L shl 20))
+        assertEquals(LongImageSlices(720, 60, 1, 1), planned.single)
+
+        var failNext = true
+        val uploads = mutableListOf<Pair<String, Long>>()
+        val service = object : ChatComposerService {
+            override val deliveries = MutableStateFlow(emptyMap<String, ComposerDelivery>())
+            override suspend fun upload(session: SessionKey, name: String, file: File): String {
+                if (failNext) { failNext = false; throw java.io.IOException("connection dropped") }
+                uploads += name to file.length(); return "/up/$name"
+            }
+            override suspend fun upload(session: SessionKey, name: String, file: File, destination: String): String =
+                error("an ordinary photo goes the photo way")
+            override suspend fun interrupt(session: SessionKey) = Unit
+            override suspend fun retryRefused(clientMessageId: String, clearDraft: Boolean) = ComposerDelivery(DeliveryState.Sending)
+        }
+        val session = SessionKey("machine", "session")
+        val state = ChatComposerState().apply {
+            attachments = listOf(ComposerAttachment("long", "retry-long.png", uri.toString(), image = true,
+                uploadState = DraftUploadState.Pending, scaledBytes = planned.minBytes), photo("held"))
+        }
+        val first = runCatching { state.uploadDraftAttachment(context, service, session, state.attachments.first(), null, limits) {} }
+        assertTrue("the first upload fails", first.isFailure)
+        val kept = state.attachments.first { it.id == "long" }
+        assertEquals("the plan made at upload is kept with the picture", planned.single, kept.slices)
+        assertNull("and it is still an ordinary picture: no badge, note or markup lock", kept.split)
+        assertEquals(1, kept.pictureCount)
+
+        // Another picture takes the last place: re-planning now would find no room at all.
+        state.attachments = state.attachments + photo("late")
+        assertEquals(0, state.sliceRoom("long", limits).first)
+        var staged = 0L
+        val path = state.uploadDraftAttachment(context, service, session, kept, null, limits) { staged = it }
+        assertEquals("/up/retry-long.jpg", path)
+        assertEquals("the retry sends the planned piece, at the bytes the budget counted", listOf("retry-long.jpg" to planned.minBytes), uploads)
+        assertEquals(planned.minBytes, staged)
     }
 
     @Test fun aRestoredDraftKeepsEachLongPicturesSlicePlan() {
