@@ -84,8 +84,8 @@ func (c *Component) saveBackgroundUnread(ctx context.Context, st platform.Store,
 	return err
 }
 
-// ReadDisplay is the display settings as GET display-settings answers them; reading them also sets the quiet mode's
-// cache. It fails without a store.
+// ReadDisplay returns this store's display settings. A shared quiet choice
+// remains authoritative on a secondary manager. It fails without a store.
 func (c *Component) ReadDisplay(ctx context.Context) (assistantwire.AgentsDisplay, error) {
 	agents := c.host.Hello(ctx).Agents
 	out := assistantwire.AgentsDisplay{ShowBotmux: true, SortByActivity: agents.SortByActivity != nil && *agents.SortByActivity,
@@ -341,7 +341,16 @@ func (c *Component) updateHideAgentIntro(cur uint64, force, on bool) bool {
 	}
 }
 
-func (c *Component) setHideAgentIntroducedUnreadCached(on bool) { c.updateHideAgentIntro(0, true, on) }
+// A local read (including Highlights) can update the owner's cache. A
+// secondary manager already using the shared display settings must keep
+// the hub value paired with its refresh time, even if its store differs.
+func (c *Component) setHideAgentIntroducedUnreadCached(on bool) {
+	c.backgroundMu.Lock()
+	defer c.backgroundMu.Unlock()
+	if c.sharedBackground.Load() == nil {
+		c.updateHideAgentIntro(0, true, on)
+	}
+}
 
 // HideAgentIntroducedUnread reports whether quiet mode for Agent-introduced Unread is enabled (#19545).
 func (c *Component) HideAgentIntroducedUnread(ctx context.Context) bool {

@@ -632,3 +632,32 @@ func TestSharedBackgroundUnreadWithLocalStore(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedQuietSurvivesLocalDisplayRead(t *testing.T) {
+	ctx := context.Background()
+	for _, local := range []string{"true", "false"} {
+		st := &platformtest.MemStore{}
+		st.SetRaw(agentsHideAgentIntroducedUnreadKey, []byte(local))
+		c, h := newPrefs(t, st)
+		h.fleet = true
+		shared := local == "false"
+		calls := 0
+		h.HandleAppCalls(func(context.Context, string, string, any) (any, error) {
+			calls++
+			return map[string]bool{"hide_agent_introduced_unread": shared, "hide_background_unread": true}, nil
+		})
+		if c.HideAgentIntroducedUnread(ctx) != shared {
+			t.Fatal("missing initial shared choice")
+		}
+		// Highlights reads the secondary manager's own display settings.
+		if _, err := c.ReadDisplay(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.HideAgentIntroducedUnread(ctx); got != shared || !c.HideBackgroundUnread() || calls != 1 {
+			t.Errorf("local %s, shared %t, got %t after display read, calls %d", local, shared, got, calls)
+		}
+		if raw(st, agentsHideAgentIntroducedUnreadKey) != local || raw(st, agentsHideBackgroundUnreadKey) != "" {
+			t.Fatal("shared settings leaked into the local store")
+		}
+	}
+}
