@@ -1668,7 +1668,7 @@ func (s *Service) userSpokeMessage(ctx context.Context, r SessionRef, text, clie
 	s.availability().AvailOwnerSpoke(r, time.Now()) // before anything else: what the conversation is doing as the message comes (availability/availability.go)
 	s.noteMainAutoCompactInput(r.MachineID, r.SessionID)
 	if exitText(text) {
-		s.retireTodoWork([2]string{r.MachineID, r.SessionID}) // /exit or /quit starts no turn that could cancel the wake
+		s.retireTodoWork(false, [2]string{r.MachineID, r.SessionID}) // /exit or /quit starts no turn that could cancel the wake
 	}
 	s.agentDecisionSpoke(ctx, r, time.Now(), text)
 	// A supervisor / direction conversation is never a task's active worker session, so the

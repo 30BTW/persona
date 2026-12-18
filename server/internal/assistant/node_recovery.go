@@ -546,7 +546,7 @@ func (s *Service) releaseCoveredNodeAgents(ctx context.Context, t Todo, items []
 		}
 		s.cancelSessionInteractions(item.agent.MachineID, item.agent.SessionID)
 	}
-	s.retireTodoWork(workKeys...)
+	s.retireTodoWork(false, workKeys...)
 	if err := s.releaseStoppedAgents(ctx, t.ID, agents); err != nil {
 		s.logf("node recovery: release covered agents on task %s: %v", t.ID, err)
 		return 0
