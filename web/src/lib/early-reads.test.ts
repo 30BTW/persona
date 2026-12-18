@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { currentLanguage } from "../i18n";
 import { api, ApiError, credentialOwner, getToken, handleUnauthorized, sessionPath, setToken } from "./api";
 import { clientInstance } from "./device-id";
-import { noteItemsRead, PAGE, startEarlyReads, takeEarlyAssistant, takeEarlyItems } from "./early-reads";
+import { noteItemsRead, PAGE, prefetchSessionItems, startEarlyReads, takeEarlyAssistant, takeEarlyItems } from "./early-reads";
 import type { EarlyWire, PersonaEarlyReads } from "./early-reads-global";
 import { reloadForSignIn } from "./edge-auth";
 import { feedCacheScope, writeFeedCache } from "./feed-cache";
@@ -273,6 +273,20 @@ it("does not call the unauthorized handler on a JSON 401", async () => {
   }
 });
 
+it("prefetchSessionItems warms the first page for takeEarlyItems and deduplicates repeated pointer-down calls", async () => {
+  const page = { items: [{ id: "1", seq: 1, role: "assistant", kind: "text", text: "hi" }], has_more: false };
+  fetcher.mockResolvedValueOnce(Response.json(page));
+  prefetchSessionItems("m1", "s9");
+  prefetchSessionItems("m1", "s9");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(String(fetcher.mock.calls[0]?.[0])).toContain(`/sessions/m1/s9/items?${PAGE}`);
+
+  const taken = takeEarlyItems("/sessions/m1/s9", credentialOwner());
+  expect(taken).toBeDefined();
+  await expect(taken).resolves.toMatchObject({ has_more: false });
+  expect(takeEarlyItems("/sessions/m1/s9", credentialOwner())).toBeUndefined();
+});
+
 it("does not reload when the front sign-in layer intercepts the request", async () => {
   fetcher.mockResolvedValueOnce(new Response(null, { status: 302 }));
   startEarlyReads();
@@ -442,4 +456,18 @@ it("leaves a JSON 401 from early items to the ordinary read", async () => {
   } finally {
     restore();
   }
+});
+
+it("prefetchSessionItems warms the first page for takeEarlyItems and deduplicates repeated pointer-down calls", async () => {
+  const page = { items: [{ id: "1", seq: 1, role: "assistant", kind: "text", text: "hi" }], has_more: false };
+  fetcher.mockResolvedValueOnce(Response.json(page));
+  prefetchSessionItems("m1", "s9");
+  prefetchSessionItems("m1", "s9");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(String(fetcher.mock.calls[0]?.[0])).toContain(`/sessions/m1/s9/items?${PAGE}`);
+
+  const taken = takeEarlyItems("/sessions/m1/s9", credentialOwner());
+  expect(taken).toBeDefined();
+  await expect(taken).resolves.toMatchObject({ has_more: false });
+  expect(takeEarlyItems("/sessions/m1/s9", credentialOwner())).toBeUndefined();
 });
