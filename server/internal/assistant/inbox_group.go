@@ -683,6 +683,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	// its own most recent message as the receipt's source identity.
 	b.noteReceived(it, prev, nil, e.messages[max(0, len(e.messages)-1):]...)
 	if reopened {
+		it.retireTurn(false)
 		it.DoneAt, it.DoneBy = nil, ""
 		b.chainAdd(it, InboxChainEntry{Kind: ChainReopened, Via: it.Source,
 			Text: i18n.T(b.userLang(), "assistant-inbox_chain.reopened")})

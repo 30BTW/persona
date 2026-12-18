@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxtranslate"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -136,7 +137,8 @@ type inboxBook struct {
 	autoStartWake      inboxautoagent.WakeAlarm         // single coalesced timer waking checkInboxAutoAgents for sub-minute delays
 	deliveryWake       inboxautoagent.WakeAlarm         // single coalesced timer waking handInbox when deliveryAfter backoff elapses
 	activeChats        inboxautoagent.ActiveChatTracker // recent owner direct replies per chat for active-chat cooldown
-	hardBrakes         inboxautoagent.HardBrakeQueue    // post-commit interrupt / auto-agent stop queue & approval suppression
+	closing            inboxreconcile.Closures[*InboxItem]
+	hardBrakes         inboxautoagent.HardBrakeQueue // post-commit interrupt / auto-agent stop queue & approval suppression
 	sessionReuses      inboxautoagent.ChatSessionReuseTracker
 	draftAgentStarting inboxcontext.DraftAgentTracker
 }
@@ -220,6 +222,7 @@ func (b *inboxBook) sourceName(source string) string {
 // drop forgets an item, under b.mu, with its reply and delivery locks: they would otherwise stay for the life of the
 // hub. A delivery holding or waiting for the lock finds the item gone and stops (deliverNotes).
 func (b *inboxBook) drop(id string) {
+	b.closing.Finish(b.items[id], false, nil)
 	delete(b.items, id)
 	b.listMemo.forget(id)
 	delete(b.filing, id)

@@ -479,4 +479,9 @@ func (it *InboxItem) done(at time.Time, by string) {
 	it.DoneAt, it.DoneBy = &t, by
 }
 
-func (it *InboxItem) reopen() { it.DoneAt, it.DoneBy = nil, "" }
+func (it *InboxItem) reopen() {
+	if it.DoneAt != nil {
+		it.retireTurn(true)
+	}
+	it.DoneAt, it.DoneBy = nil, ""
+}

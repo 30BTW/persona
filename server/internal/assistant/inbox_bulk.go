@@ -177,7 +177,7 @@ func (s *Service) setInboxBulkTodos(ctx context.Context, action string, targets 
 				}
 				w.close = true
 			} else {
-				it.reopen()
+				it.DoneAt, it.DoneBy = nil, ""
 			}
 			b.settleFiling(w)
 			writes = append(writes, w)

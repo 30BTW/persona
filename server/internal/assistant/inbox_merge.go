@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -68,7 +70,7 @@ func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *I
 		took = append(took, it)
 		for _, ref := range it.MergedFrom { // a survivor merged again: its members follow it
 			if m := b.items[ref.ID]; m != nil && m.MergedInto == it.ID {
-				m.MergedInto = sv.ID
+				b.mergeMember(m, sv.ID)
 				took = append(took, m)
 				sv.MergedFrom = append(sv.MergedFrom, ref)
 			}
@@ -79,7 +81,7 @@ func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *I
 		it.ReplyContextTruncated = replyPolicyContextTruncated(it)
 		it.VisibilityContentRefs = inboxVisibilityRefUnion(it.VisibilityContentRefs, it.MergedFrom)
 		it.MergedFrom = nil
-		it.MergedInto = sv.ID
+		b.mergeMember(it, sv.ID)
 		sv.MergedFrom = append(sv.MergedFrom, InboxMergeRef{ID: it.ID, Source: it.Source, AccountName: it.AccountName, Title: it.Title})
 		sv.VisibilityContentRefs = inboxVisibilityRefUnion(sv.VisibilityContentRefs, sv.MergedFrom, it.VisibilityContentRefs)
 		sv.ReplyContentSources = replyPolicySourceUnion(replyPolicySourceSet(sv), replyPolicySourceSet(it))
@@ -189,6 +191,20 @@ func (b *inboxBook) replaceContextKeepingMergedMembers(it *InboxItem, context st
 	resetReplyPolicyClassification(it)
 }
 
+// Only the member loses its turn. Keep its draft and receipts for Undo;
+// a merge does not settle tasks or stop a downstream Agent.
+func (b *inboxBook) mergeMember(it *InboxItem, survivor string) {
+	if a := it.Agent; a != nil && it.open() {
+		b.closing.Begin(it, inboxConversationRunning(it))
+		if a.SessionID != "" {
+			b.closing.Stage(it, inboxautoagent.NewHardBrakeTarget(it.ID, "merged", a.MachineID, a.SessionID, "", ""))
+		}
+	}
+	it.detachTurn()
+	it.retireTurn(false)
+	it.MergedInto = survivor
+}
+
 // unmerge gives the members of survivor sv their rows back. Under b.mu. It returns the rows that changed.
 func (b *inboxBook) unmerge(sv *InboxItem, now time.Time) []*InboxItem {
 	out := []*InboxItem{sv}
@@ -197,6 +213,7 @@ func (b *inboxBook) unmerge(sv *InboxItem, now time.Time) []*InboxItem {
 		if m == nil || m.MergedInto != sv.ID {
 			continue
 		}
+		m.retireTurn(true)
 		m.MergedInto = ""
 		restoreMergeTitle(m) // a row that was itself a merged row's survivor: its own title comes back too
 		sv.Count = max(sv.Count-m.Count, 1)
@@ -237,6 +254,7 @@ func (b *inboxBook) followMerged(changed []*InboxItem, now time.Time) []*InboxIt
 		}
 		sv := b.items[it.MergedInto]
 		if sv == nil || sv.MergedInto != "" {
+			it.retireTurn(true)
 			it.MergedInto = ""
 			continue
 		}
@@ -261,7 +279,7 @@ func (b *inboxBook) followMerged(changed []*InboxItem, now time.Time) []*InboxIt
 		}
 		sv.Count++
 		if sv.Connector == nil || sv.Connector.ReleaseEntity.Key() == "" {
-			sv.DoneAt, sv.DoneBy = nil, ""
+			sv.reopen()
 		}
 		if tierRank(it.Tier) > tierRank(sv.Tier) {
 			sv.Tier, sv.Reason = it.Tier, it.Reason
@@ -289,6 +307,7 @@ func (b *inboxBook) releaseMembers() []*InboxItem {
 	var out []*InboxItem
 	for _, it := range b.items {
 		if it.MergedInto != "" && b.items[it.MergedInto] == nil {
+			it.retireTurn(true)
 			it.MergedInto = ""
 			out = append(out, it)
 		}
@@ -320,6 +339,7 @@ func (s *Service) mergeInbox(ctx context.Context, targets []inboxBulkTarget, now
 		}
 		visCfg = fullCfg.Visibility
 	}
+	b.saving.Lock()
 	b.mu.Lock()
 	var items []*InboxItem
 	seen := map[string]bool{}
@@ -346,11 +366,14 @@ func (s *Service) mergeInbox(ctx context.Context, targets []inboxBulkTarget, now
 	}
 	if len(items) < 2 {
 		b.mu.Unlock()
+		b.saving.Unlock()
 		return out, errMergeNone
 	}
 	before := map[string]InboxItem{}
 	for _, it := range items {
 		before[it.ID] = *it
+		it.MergedFrom = slices.Clone(it.MergedFrom)
+		it.Chain = slices.Clone(it.Chain)
 		for _, ref := range it.MergedFrom {
 			if m := b.items[ref.ID]; m != nil {
 				before[m.ID] = *m
@@ -359,19 +382,23 @@ func (s *Service) mergeInbox(ctx context.Context, targets []inboxBulkTarget, now
 	}
 	sv, took := b.merge(items, now)
 	changed := append([]*InboxItem{sv}, took...)
+	applied := map[string][]byte{}
+	for _, it := range changed {
+		applied[it.ID] = itemState(it)
+	}
 	b.forgetListed(changed)
 	b.mu.Unlock()
-	failed := s.saveInboxUndo(ctx, changed, func(failed map[string]bool) {
+	failed := s.saveInboxRows(ctx, changed, nil, nil, func(failed map[string]bool) {
 		if len(failed) == 0 {
 			return
 		}
 		for _, it := range changed { // all or none: a merge half written would lose rows from the list
-			if b.items[it.ID] == it {
+			if b.items[it.ID] == it && bytes.Equal(itemState(it), applied[it.ID]) {
 				*it = before[it.ID]
 			}
 		}
 		b.forgetListed(changed)
-	})
+	}, before, false)
 	if len(failed) > 0 {
 		return out, errMergeFailed
 	}
