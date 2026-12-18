@@ -969,6 +969,22 @@ var movedClusters = []struct {
 		"ValidateClarifyQuestion", "DraftAgeNotice", "ApplyStalenessNotice",
 		"WaitingResolution", "DetachedContinuationText",
 	}},
+	// The clean Inbox soft-match equivalence/strength rules and the legacy Task-2 reply-policy schema validation and
+	// route table (#34788, Lane I1) moved into the already-registered inboxcontext library beside its SoftNormalize/
+	// SoftPhrase/CompileReplyPolicyFields rules. The root keeps lowercase one-line forwarders (softStrong,
+	// softEquivalent, softPlace, legacyReplyPolicyConfig, validReplyPolicyConfig, replyRoute's legacy branch) so
+	// call sites and root white-box/integration tests stay untouched; inbox_soft_match.go and inbox_reply_policy.go
+	// remain and match no file prefix. SoftItem/SoftMessage carry only unexported fields plus constructors. The row
+	// lists the exported names that left under the old root spellings; the root's historical ReplyRoute* constants
+	// stay as the wire-value aliases and are not in the list.
+	{"assistant", "assistant/inboxcontext", nil, []string{
+		"SoftMessage", "NewSoftMessage", "SoftItem", "NewSoftItem",
+		"SoftPlace", "SoftStrong", "SoftEquivalent",
+		"LegacyReplyRouteOwnerDraft", "LegacyReplyRouteBot", "LegacyReplyRouteOwnerOnly", "LegacyReplyRouteNoReply",
+		"LegacyReplyPolicyCategories", "ForcedLegacyReplyRoutes",
+		"ReplyPolicyConfigOf", "IsLegacyReplyPolicyConfig",
+		"ValidLegacyReplyRoute", "ValidLegacyReplyPolicyConfig", "LegacyReplyRouteFor",
+	}},
 	// The uploaded-look package projection (#34788, Lane H1): the pure image/metadata projection that turns validated
 	// upload frames into the persona package file set (avatar PNGs, .edit APNG masters, per-state dot frames and the
 	// persona.json manifest) moved to hub/lookupload, a library with no Host. look_uploads.go stays in the root for the
