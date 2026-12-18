@@ -737,14 +737,12 @@ func (n *Node) updateModesWithInput(ctx context.Context, id, mode, effort string
 				} else if env := n.assistantEnvForRuntime(h, cwd, id); env != nil {
 					params["env"] = env
 				}
-				if h.agent() == agyAgent && st.Launcher != "" {
-					ch, err := n.agyChannelForRuntime(ctx, h, st.Launcher)
-					if err != nil {
-						return err
-					}
-					if ch != nil {
-						params["channel"] = ch
-					}
+				if h.agent() == agyAgent && n.isDispatchReadonly(id) && mode != "" {
+					return refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.session_modes_unavailable"),
+						map[string]any{"delivered": "none", "reason": "session_modes_unavailable"})
+				}
+				if err := n.applyAgySessionParams(ctx, h, id, st.Launcher, params, false, true); err != nil {
+					return err
 				}
 				if isInbox {
 					modeToken := randHex(16)

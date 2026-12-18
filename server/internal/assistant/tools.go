@@ -1587,7 +1587,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				err = start()
 			}
 		}
-		if companionAway(err, companion) {
+		if companionAway(err, companion) && params["permission_mode"] != "plan" && params["enforce_readonly"] != true {
 			// The companion went away before the start reached it: nothing ran, and it starts in the default host instead.
 			delete(params, "host")
 			s.logf("agent_start: the Antigravity companion is not connected on %s; starting in its default host", am.ID)

@@ -125,6 +125,14 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			return nil, nil, errGuestAgent
 		}
 	}
+	if h.agent() == agyAgent && (p.EnforceReadonly || (p.Resume != "" && n.isDispatchReadonly(p.Resume))) {
+		_, isDiscoveredWrapper := discoveredAgyWrapperEnv(p.Launcher)
+		if p.Shell || isDiscoveredWrapper {
+			return nil, nil, readonlyStartUnsupported()
+		}
+		p.EnforceReadonly = true
+		p.PermissionMode = proto.ModeDefault
+	}
 	if p.PermissionMode == "plan" {
 		// Only a runtime that promises read-only starts (caps.readonly) gets one: without that promise its provider
 		// may ignore the mode, or fall back to a writable one.
@@ -184,12 +192,8 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			}
 			params["orchestrator"] = orch
 		}
-		ch, err := n.agyChannelForRuntime(ctx, h, p.Launcher)
-		if err != nil {
+		if err := n.applyAgySessionParams(ctx, h, "", p.Launcher, params, p.EnforceReadonly, true); err != nil {
 			return nil, nil, err
-		}
-		if ch != nil {
-			params["channel"] = ch
 		}
 	} else if !p.Orchestrator.Empty() {
 		return nil, nil, errRuntimeUnsupported(h.label(), "Orchestrator")
@@ -299,11 +303,13 @@ func (n *Node) recordAgyRuntimeStart(h *runtimeConn, s *proto.Session, p runtime
 		return
 	}
 	managedAgy := p.Launcher != "" && p.Launcher != agyAgent
-	if p.PermissionMode == "" && !managedAgy {
+	if p.PermissionMode == "" && !managedAgy && !p.EnforceReadonly {
 		return
 	}
 	mode := ""
-	if p.PermissionMode != "" {
+	if p.EnforceReadonly {
+		mode = proto.ModeDefault
+	} else if p.PermissionMode != "" {
 		mode = cmp.Or(s.PermissionMode, p.PermissionMode)
 	}
 	autoDegraded := p.PermissionMode == "auto" && s.PermissionMode == proto.ModeBypass
@@ -318,6 +324,10 @@ func (n *Node) recordAgyRuntimeStart(h *runtimeConn, s *proto.Session, p runtime
 		changed := false
 		if mode != "" && st.AppMode != mode {
 			st.AppMode = mode
+			changed = true
+		}
+		if p.EnforceReadonly && !st.DispatchReadonly {
+			st.DispatchReadonly = true
 			changed = true
 		}
 		if p.PermissionMode != "" && st.AutoDegraded != autoDegraded {
@@ -337,14 +347,15 @@ func (n *Node) recordAgyRuntimeStart(h *runtimeConn, s *proto.Session, p runtime
 		return
 	}
 	n.state.put(s.SessionID, sessionState{
-		Launcher:     launcher,
-		Cwd:          cmp.Or(s.Cwd, p.Cwd),
-		Model:        cmp.Or(s.Model, p.Model),
-		ModelEffort:  cmp.Or(s.Effort, p.Effort),
-		AppMode:      mode,
-		AutoDegraded: autoDegraded,
-		RemoteAgent:  h.remoteAgent(),
-		StartedAt:    time.Now().UTC(),
+		Launcher:         launcher,
+		Cwd:              cmp.Or(s.Cwd, p.Cwd),
+		Model:            cmp.Or(s.Model, p.Model),
+		ModelEffort:      cmp.Or(s.Effort, p.Effort),
+		AppMode:          mode,
+		AutoDegraded:     autoDegraded,
+		DispatchReadonly: p.EnforceReadonly,
+		RemoteAgent:      h.remoteAgent(),
+		StartedAt:        time.Now().UTC(),
 	})
 }
 
@@ -358,6 +369,10 @@ func (n *Node) recordRuntimeStart(h *runtimeConn, s *proto.Session, p runtimeSta
 	effort := cmp.Or(strings.TrimSpace(s.Effort), strings.TrimSpace(p.Effort))
 	if n.state.update(s.SessionID, func(st *sessionState) bool {
 		changed := false
+		if p.EnforceReadonly && !st.DispatchReadonly {
+			st.DispatchReadonly = true
+			changed = true
+		}
 		if h.remoteAgent() && !st.RemoteAgent {
 			st.RemoteAgent = true
 			changed = true

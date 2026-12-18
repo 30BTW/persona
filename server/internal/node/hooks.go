@@ -560,11 +560,10 @@ func paneKindOK(n *Node, pane string) bool {
 	return true
 }
 
-func (n *Node) dispatchReadonlyDecision(ctx context.Context, req sockRequest, in hookInput) (any, bool) {
-	sid, stCwd := string(in.SessionID), ""
+func (n *Node) dispatchReadonlyClassifier(ctx context.Context, sid string, fallbackCwd func() string) func(string, []string, string) (bool, bool) {
 	var cfg proto.AssistantLark
 	loaded, known := false, false
-	classify := func(cmd string, args []string, cwd string) (bool, bool) {
+	return func(cmd string, args []string, cwd string) (bool, bool) {
 		if !loaded {
 			cfg, known = n.assistantLarkKnown(ctx)
 			loaded = true
@@ -573,7 +572,11 @@ func (n *Node) dispatchReadonlyDecision(ctx context.Context, req sockRequest, in
 		if i := gateOf(cfg.Gates, cmd); i >= 0 {
 			if gateUsageRequested(args) {
 				_, launch := n.assistantOriginCwd(sid)
-				return true, secgate.GateUsageAllowed(valid, larkgateport.LocalQuery(cfg.Gates[i].Command, args, nil, literal), launch, stCwd, func(dir string) bool { return n.hasGateUsageWrapper(dir, cfg.Gates[i]) })
+				fb := ""
+				if fallbackCwd != nil {
+					fb = fallbackCwd()
+				}
+				return true, secgate.GateUsageAllowed(valid, larkgateport.LocalQuery(cfg.Gates[i].Command, args, nil, literal), launch, fb, func(dir string) bool { return n.hasGateUsageWrapper(dir, cfg.Gates[i]) })
 			}
 			return true, valid && proveGateReadOnlyArgs(cfg, i, args, cwd, literal)
 		}
@@ -582,6 +585,11 @@ func (n *Node) dispatchReadonlyDecision(ctx context.Context, req sockRequest, in
 		}
 		return true, valid && proveLarkCLIReadOnlyArgs(cfg, args, n.larkCLIRiskIn(ctx, cfg, true), n.isRemoteRuntimeSession(sid), false) == ""
 	}
+}
+
+func (n *Node) dispatchReadonlyDecision(ctx context.Context, req sockRequest, in hookInput) (any, bool) {
+	sid, stCwd := string(in.SessionID), ""
+	classify := n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd })
 	lookup := func() (string, bool, bool) {
 		st, ok := n.state.get(sid)
 		stCwd = st.Cwd

@@ -67,6 +67,8 @@ type Launcher struct {
 	PromptOptional bool `json:"prompt_optional,omitempty"`
 	// ReadonlyUnsupported reports a Codex launcher whose arguments conflict with a read-only start.
 	ReadonlyUnsupported bool `json:"readonly_unsupported,omitempty"`
+	// EnforceReadonly reports that starting this Antigravity launcher with readonly runs inside an enforced sandbox + runtime gate.
+	EnforceReadonly bool `json:"enforce_readonly,omitempty"`
 	// RunHere: a Codex launcher this node starts in a shell pane the user picked (Run Agent Here) and never closes or
 	// queues that pane for cleanup when the start fails (#5504; docs/integrations/terminal.md, section 21). Older
 	// nodes leave it out: Run Agent Here offers them Claude Code only.

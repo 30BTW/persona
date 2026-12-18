@@ -19,8 +19,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -483,7 +485,8 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	}
 	var ix proto.Interaction
 	var ixMeta struct {
-		PermissionMode string `json:"permission_mode"`
+		PermissionMode  string `json:"permission_mode"`
+		EnforceReadonly bool   `json:"enforce_readonly"`
 	}
 	if len(p.Interaction) > 0 {
 		if err := json.Unmarshal(p.Interaction, &ix); err != nil {
@@ -699,6 +702,10 @@ func (n *Node) runtimeAsk(ctx context.Context, h *runtimeConn, params json.RawMe
 	// a dismiss: a dismiss reached the runtime before it heard the hub was gone (detach), and the Paseo bridge took a
 	// Codex or ACP card, which has no tool call id, for one the user handed back (#8128).
 	ix.Resumable = ownID || ix.ToolUseID != ""
+	if h.agent() == agyAgent && (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan) &&
+		(ixMeta.EnforceReadonly || n.isDispatchReadonly(ix.SessionID) || (assistantSid != "" && n.isDispatchReadonly(assistantSid))) {
+		return n.runtimeDispatchReadonlyDecision(ctx, ix, cmp.Or(assistantSid, ix.SessionID), cmp.Or(execCwd, st.Cwd), st.Cwd)
+	}
 	if h.assistantEnvironment() && isAsstSession && (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan) &&
 		writeboundary.ToolKind(ix.ToolName) == "file" {
 		decision := n.fileBoundaryDecision(ctx, assistantSid, execCwd, ix.ToolName, ix.ToolInput, nil)
@@ -835,6 +842,26 @@ func (n *Node) applyAgyPlanApprovedMode(h *runtimeConn, id string, pending pendi
 }
 
 var truncatedCommandNoteRe = lazyre.New(`\n…（已截断，共 [0-9]+ 字节）$`)
+
+func (n *Node) runtimeDispatchReadonlyDecision(ctx context.Context, ix proto.Interaction, sid, cwd, stCwd string) (proto.Resolution, error) {
+	if ix.Kind == proto.IxPlan {
+		return proto.Resolution{
+			Allow:   proto.Bool(false),
+			Reason:  "gate_rule",
+			Message: i18n.T(i18n.From(ctx), "node-dispatch-readonly.deny_plan_mode", i18n.Args{"subject": "ExitPlanMode"}),
+		}, nil
+	}
+	classify := n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd })
+	v := secgate.EvaluateWithServer(ix.ToolName, ix.MCPServerName, ix.ToolInput, cwd, classify, n.dir, identity.DataDir(n.home))
+	if v.Allowed {
+		return proto.Resolution{Allow: proto.Bool(true)}, nil
+	}
+	return proto.Resolution{
+		Allow:   proto.Bool(false),
+		Reason:  "gate_rule",
+		Message: i18n.T(i18n.From(ctx), "node-dispatch-readonly."+v.Code, i18n.Args{"subject": v.Subject}),
+	}, nil
+}
 
 // runtimeAssistantCommandGate runs a local assistant_environment runtime's Bash command through Persona's shared
 // Lark/command gate (larkCheck) before ordinary permission prompting: classified reads auto-allow, writes confirm on

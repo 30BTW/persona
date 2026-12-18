@@ -1093,8 +1093,17 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		// codex_thread (runtimecodex.go), agy_conversation (runtimeagy.go, socket only), unlisted_transcripts,
 		// launchers/start_params/modes, resume (runtimecontrol.go), workspaces (runtimeworkspaces.go), runtime_pools (socket only), codex_claims.
 		features := []string{"prefer_running", "resume_argv", "handover", "transcript", "launchers", "start_params", "modes", "resume", "codex_thread", "unlisted_transcripts", "workspaces", "usage", "session_live"}
+		var agyReadonlySandbox []string
 		if !h.isDaemon() {
 			features = append(features, append([]string{"usage_windows", "leader_tools", "supervision_policy", "a2a_mcp", "remote_agent", "memory_tools", "codex_claims", "input", "runtime_pools", "keep_sessions", "agy_conversation"}, rh.remoteBridge.DriverSPIFeatures()...)...)
+			if hello.Agent == agyAgent && !hello.Caps.RemoteAgent && hello.Caps.EnforceReadonly {
+				if cur, ok := rh.current().(*Node); ok && cur != nil {
+					if sb, sbErr := cur.agyReadonlySandbox(nil); sbErr == nil && len(sb) > 0 {
+						features = append(features, "enforce_readonly")
+						agyReadonlySandbox = sb
+					}
+				}
+			}
 			if hello.Caps.Assistant {
 				features = append(features, "assistant_pids")
 				if hello.Caps.AssistantEnvironment && !hello.Caps.RemoteAgent {
@@ -1147,6 +1156,9 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 			rh.releaseHubAfterHello(h)
 		}
 		res := map[string]any{"protocol": RuntimeProtocol, "node_version": rh.version, "hub": helloHub, "features": features}
+		if len(agyReadonlySandbox) > 0 {
+			res["readonly_sandbox"] = agyReadonlySandbox
+		}
 		if !h.isDaemon() && len(helloKeep) > 0 {
 			res["keep_sessions"] = helloKeep
 		}

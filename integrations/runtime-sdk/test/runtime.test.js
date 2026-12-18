@@ -2508,3 +2508,33 @@ test('hostPids, caps.verify_session, and caps.resolve_call flow across hello, up
   await until('reconnected with updated host_pids in hello', () => n.hellos > prevHellos)
   assert.deepEqual(n.hello.host_pids, [4300])
 })
+
+test('enforceReadonly advertises caps.enforce_readonly and captures readonlySandbox from hello', async (t) => {
+  const sb = ['/usr/bin/sandbox-exec', '-p', '(version 1)']
+  const n = await startFakeNode(t, {
+    features: ['prefer_running', 'enforce_readonly'],
+    readonlySandbox: sb,
+  })
+  const starts = []
+  const rt = createRuntime(minimal({
+    start: async (p) => { starts.push(p); return { session: { session_id: 's-ro', status: 'idle' } } },
+  }), {
+    runtime: 'agy',
+    socketPath: n.path,
+    enforceReadonly: true,
+    retryMs: 20,
+    refreshMs: 0,
+  })
+  t.after(() => rt.stop())
+  rt.start()
+  await n.ready
+  await until('runtime ready', () => rt.ready)
+
+  assert.equal(n.hello.caps.enforce_readonly, true)
+  assert.deepEqual(rt.readonlySandbox, sb)
+  assert.equal(rt.nodeHas('enforce_readonly'), true)
+
+  const res = await n.peer.call('session.start', { cwd: '/tmp', enforce_readonly: true })
+  assert.equal(res.session.session_id, 's-ro')
+  assert.equal(starts[0].enforce_readonly, true)
+})

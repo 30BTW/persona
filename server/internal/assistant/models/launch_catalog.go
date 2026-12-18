@@ -39,7 +39,10 @@ func (d ExecDecl) factsSnapshot(asked string, allowDefer ...func(string) bool) a
 }
 
 func (d ExecDecl) factsSnapshotWithDefer(asked string, allowDefer func(string) bool) assistantwire.LaunchFactsSnapshot {
-	snap := assistantwire.LaunchFactsSnapshot{ReadonlyUnsupported: d.readonlyUnsupported}
+	snap := assistantwire.LaunchFactsSnapshot{
+		ReadonlyUnsupported: d.readonlyUnsupported,
+		ReadonlyEnforced:    d.enforcedReadonlyRuntimes,
+	}
 	for _, name := range slices.Sorted(maps.Keys(d.Runtimes)) {
 		snap.Runtimes = append(snap.Runtimes, d.Runtimes[name])
 	}
@@ -462,10 +465,15 @@ func (c *Component) hydrateExecDeclTarget(
 			}
 			items := make([]assistantwire.LiveLauncherInput, 0, len(list))
 			delete(d.readonlyUnsupported, machine)
+			delete(d.enforcedReadonlyRuntimes, machine)
+			hasEnforcedAgy := !hostRuntime && !proto.IsEngineHost(effHost) && slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Agent == "agy" && l.EnforceReadonly })
+			if hasEnforcedAgy {
+				d.enforcedReadonlyRuntimes[machine] = execAdd(d.enforcedReadonlyRuntimes[machine], "agy")
+			}
 			for _, l := range list {
 				rt := snapshotRuntime(l)
-				if l.ReadonlyUnsupported {
-					d.readonlyUnsupported[machine] = append(d.readonlyUnsupported[machine], l.Name)
+				if l.ReadonlyUnsupported || (hasEnforcedAgy && l.Agent == "agy" && !l.EnforceReadonly) {
+					d.readonlyUnsupported[machine] = execAdd(d.readonlyUnsupported[machine], l.Name)
 				}
 				ch, kind := snapshotChannel(l, rt)
 				if existing, ok := d.Alias(l.Name); l.Source == "persona" && ok {
@@ -772,21 +780,19 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 		retryEffort := allowTierEffortFallback && IsEffortRefusal(err) && pick != nil && !pick.Bypass
 		retryReadonly := allowTierReadonlyFallback && IsReadonlyRefusal(err) && pick != nil && !pick.Bypass && pick.Of > 1
 		retryPlan := unsupportedPlan && noSelection && pick != nil && !pick.Bypass && pick.Of > 1
+		joinedErr := func() error {
+			if effortRejectedCount == 0 && readonlyErr != nil {
+				return readonlyErr
+			}
+			return errors.Join(refusals...)
+		}
 		if !retryEffort && !retryReadonly && !retryPlan {
-			if pick == nil {
-				if effortRejectedCount == 0 && readonlyErr != nil {
-					return wire, pick, readonlyErr
-				}
-				if len(refusals) > 0 {
-					return wire, pick, errors.Join(refusals...)
-				}
+			if pick == nil && (len(refusals) > 0 || (effortRejectedCount == 0 && readonlyErr != nil)) {
+				return wire, pick, joinedErr()
 			}
 			if len(refusals) > 0 && pick != nil &&
 				pick.Candidate >= 0 && pick.Candidate < len(pick.Checks) && !pick.Checks[pick.Candidate].Available {
-				if effortRejectedCount == 0 && readonlyErr != nil {
-					return wire, pick, readonlyErr
-				}
-				return wire, pick, errors.Join(refusals...)
+				return wire, pick, joinedErr()
 			}
 			return wire, pick, err
 		}
@@ -794,10 +800,7 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 			rejected = make(map[int]error, pick.Of)
 		}
 		if _, alreadyRejected := rejected[pick.Candidate]; alreadyRejected {
-			if effortRejectedCount == 0 && readonlyErr != nil {
-				return wire, pick, readonlyErr
-			}
-			return wire, pick, errors.Join(refusals...)
+			return wire, pick, joinedErr()
 		}
 		if retryEffort {
 			effortRejectedCount++
@@ -813,10 +816,7 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 			req.Caller.Ceiling = "readonly"
 		}
 		if len(rejected) >= pick.Of {
-			if effortRejectedCount == 0 && readonlyErr != nil {
-				return wire, pick, readonlyErr
-			}
-			return wire, pick, errors.Join(refusals...)
+			return wire, pick, joinedErr()
 		}
 	}
 }
@@ -1241,6 +1241,12 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 			wire.Host = "companion"
 		}
 	}
+	if wire.Runtime == "agy" && wire.Capability == "readonly" && !hostRuntime && !caller.PromptReadonly && wire.Host != "companion" {
+		return assistantwire.ResolvedLaunchWire{}, pick, &rpc.Error{
+			Code:    "readonly_unsupported",
+			Message: i18n.T(lang, "rpc-errors.readonly_unsupported"),
+		}
+	}
 	if req.OutAgent != nil {
 		fit := c.resolvedStartAgent(ctx, targetMachine, list, liveKnown, wire)
 		*req.OutAgent = fit
@@ -1295,10 +1301,7 @@ func (c *Component) selectLaunch(ctx context.Context, req *LaunchResolveReq, dra
 	// runtime, channel or preset itself (direction_pins.go). Without a pin nothing here changes.
 	pinned := false
 	if req.DirectionID != "" && !req.SkipModelDefaults {
-		chose := false
-		for _, v := range []string{draftIn.Preset, draftIn.Launcher, draftIn.Model, draftIn.Runtime, draftIn.Channel} {
-			chose = chose || strings.TrimSpace(v) != ""
-		}
+		chose := slices.ContainsFunc([]string{draftIn.Preset, draftIn.Launcher, draftIn.Model, draftIn.Runtime, draftIn.Channel}, func(v string) bool { return strings.TrimSpace(v) != "" })
 		if l, model, effort, ok := c.DirectionPinLauncher(ctx, req.DirectionID); ok && !chose {
 			spaceDefs.Launcher, spaceDefs.Model, spaceDefs.Effort, spaceDefs.Speed = l, model, effort, ""
 			spaceDefs.Runtime, spaceDefs.Channel = "", ""
