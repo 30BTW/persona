@@ -22,7 +22,9 @@ var errQueuedModelGone = i18n.ErrEnglish("model-queue.offline")
 
 // errQueuedModelBusy is built where it is returned: the node package must not translate during package
 // initialization (launchagent_language_test.go).
-func errQueuedModelBusy() error { return refusal("agent_busy", i18n.T(i18n.En, "model-queue.busy"), nil) }
+func errQueuedModelBusy() error {
+	return refusal("agent_busy", i18n.T(i18n.En, "model-queue.busy"), nil)
+}
 
 // queuedModel belongs to the process that was running when the model was picked.
 // Only the embedded value leaves the node as part of a session row.

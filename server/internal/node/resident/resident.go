@@ -28,6 +28,7 @@ package resident
 import (
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
@@ -39,6 +40,17 @@ type Resident struct {
 	// generation (sessionexec.Directory).
 	directory *sessionexec.Directory
 
+	// approvals is the process-long Claude plugin permission ledger: pending
+	// requests and completion receipts survive every Connection reconnect in
+	// the same process (#33387 W6-3b).
+	approvals *PermLedger
+
+	// activeAsks is the process-long table of blocking interaction.create RPCs
+	// by session. It outlives a Node generation so reconnect/status queries
+	// observe the same pending questions. Its zero value is ready; New builds
+	// one explicitly for the shared kernel.
+	activeAsks hooks.ActiveAsks
+
 	// mu guards the kernel's own slots. W6-1 reserves it for the generic
 	// Handle/Table containers; no node-root lock is taken while holding it.
 	mu sync.RWMutex
@@ -48,7 +60,10 @@ type Resident struct {
 // directory is constructed here rather than by the caller so every assembly
 // path shares the same L1 instance.
 func New() *Resident {
-	return &Resident{directory: sessionexec.NewDirectory()}
+	return &Resident{
+		directory: sessionexec.NewDirectory(),
+		approvals: NewPermLedger(),
+	}
 }
 
 // Directory returns the process-long execution directory.
@@ -57,6 +72,26 @@ func (r *Resident) Directory() *sessionexec.Directory {
 		return sessionexec.NewDirectory()
 	}
 	return r.directory
+}
+
+// Approvals returns the process-long Claude plugin permission ledger. A nil
+// kernel or a zero-value kernel yields a fresh usable private ledger (the
+// accessor never mutates the receiver, so concurrent callers stay race-free);
+// assembly always uses New, which installs the shared instance.
+func (r *Resident) Approvals() *PermLedger {
+	if r == nil || r.approvals == nil {
+		return NewPermLedger()
+	}
+	return r.approvals
+}
+
+// ActiveAsks returns the process-long blocking-ask table. A nil kernel yields a
+// zero-value ready table (the caller does not retain it across generations).
+func (r *Resident) ActiveAsks() *hooks.ActiveAsks {
+	if r == nil {
+		return &hooks.ActiveAsks{}
+	}
+	return &r.activeAsks
 }
 
 // Handle is a concurrency-safe, injectable instance slot. It is the transitional

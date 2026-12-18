@@ -702,7 +702,7 @@ func (n *Node) askOnce(ctx context.Context, ix proto.Interaction) (proto.Resolut
 // refresh once the last active interaction for that session finishes.
 func (n *Node) enterActiveAsk(ctx context.Context, ix proto.Interaction) func() {
 	id := ix.SessionID
-	first, leave := n.activeAsks.Enter(ctx, ix)
+	first, leave := n.activeAskTable().Enter(ctx, ix)
 	if first && n.isOutsideListed(id) {
 		n.outsideListGen.Add(1)
 		n.flushOutsideSessions(ctx)
