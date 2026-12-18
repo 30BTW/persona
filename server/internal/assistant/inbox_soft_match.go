@@ -125,7 +125,7 @@ func (b *inboxBook) softInboxCandidates(text string, task PlanTask, now time.Tim
 		if at.IsZero() {
 			at = it.UpdatedAt
 		}
-		if !it.open() || it.Tier != TierAction || !inboxTaskLinkEligible(it) || excluded(it) || mutedBy(b.mutes, it) != nil || at.IsZero() || now.Sub(at) > 24*time.Hour || at.After(now.Add(time.Minute)) {
+		if !it.open() || it.Tier != TierAction || !inboxTaskLinkEligible(it) || excluded(it) || b.mutedBy(it) != nil || at.IsZero() || now.Sub(at) > 24*time.Hour || at.After(now.Add(time.Minute)) {
 			continue
 		}
 		if it.Kind != KindGroup && it.Kind != KindMention || it.Lark != nil && !it.Lark.IsGroup {

@@ -147,6 +147,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 	if ctx.Err() != nil || v.state == triageExcluded || (len(onlyLast) > 0 && last != onlyLast[0]) {
 		return nil
 	}
+	syncExtRuleVis(ctx, s)
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -741,8 +742,10 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		wireLint, composeNote = outboundvoice.AttachComposeInboxAnnotations(b.userLang(), wireLint, "", authorization.composeApplied, text, authorization.compose.BaselineText(), missingDec, dialectRes)
 		composeAnnotated = authorization.composeApplied || missingDec || dialectRes
 	}
+	publishedByName := inboxExtensionName(s, publishedBy, b.userLang())
 	g := &InboxSuggestion{Version: nextSeq + 1, Kind: SuggestReply, Text: text, Note: composeNote, At: now,
-		SourceOf: suggestionReplyTarget(it), MailTarget: mailTarget(*it), OnDemand: publishedBy == "", PublishedByExtension: publishedBy,
+		SourceOf: suggestionReplyTarget(it), MailTarget: mailTarget(*it), OnDemand: publishedBy == "",
+		PublishedByExtension: publishedBy, PublishedByExtensionName: publishedByName,
 		ReplyPublicationPending: true, LintReport: wireLint, TelemetryLintReport: rawLint, ComposeAnnotated: composeAnnotated, ToneCard: authorization.card}
 	if it.Agent != nil {
 		g.Owner = &SessionRef{MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
@@ -770,7 +773,7 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 	if it.Agent.MachineID != "" || it.Agent.SessionID != "" {
 		link = &InboxChainLink{Type: LinkSession, MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
 	}
-	b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now, Text: i18n.T(b.userLang(), "assistant-inbox_chain.suggested_reply"), Detail: clip(text, 600), Link: link})
+	b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now, Text: inboxcontext.SuggestedReplyChainText(b.userLang(), publishedBy, publishedByName), Detail: clip(text, 600), Link: link})
 	if mirroredLegacyReply(it) == nil {
 		b.restore(w)
 		b.mu.Unlock()

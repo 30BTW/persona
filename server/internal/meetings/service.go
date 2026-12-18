@@ -528,7 +528,9 @@ func (s *Service) UpcomingDetailed(ctx context.Context, from time.Time, days int
 		if cal.Access != meetingwire.MeetingCalendarAccessReady {
 			continue
 		}
-		s.cache(calKey{p.ID(), b.b.Account}, cal.Occurrences, s.clock(), !first)
+		if !busyOnly {
+			s.cache(calKey{p.ID(), b.b.Account}, cal.Occurrences, s.clock(), !first)
+		}
 		for _, o := range cal.Occurrences {
 			if !o.End.After(start) || !o.Start.Before(horizon) {
 				continue

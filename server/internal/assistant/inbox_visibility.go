@@ -115,49 +115,21 @@ func (s *Service) inboxVisibilityBatchAllowed(ctx context.Context, source string
 }
 
 // inboxVisibilityWithMembersExcludedLocked also treats a survivor as excluded when any hidden merged member is
-// excluded. Otherwise an old mixed merge could keep feeding private member text to triage, drafting and title models.
-// The caller holds inbox.mu; the visited set also makes malformed historical merge cycles fail without recursing forever.
+// excluded. The caller holds inbox.mu; the visited set breaks malformed merge cycles safely.
 func inboxVisibilityWithMembersExcludedLocked(b *inboxBook, it *InboxItem, cfg *assistantwire.InboxVisibilityConfig) bool {
-	if it == nil {
-		return false
-	}
-	if stored := b.items[it.ID]; stored != nil {
-		it = stored
-	}
-	visiting := map[*InboxItem]bool{}
-	var excluded func(*InboxItem) bool
-	excluded = func(current *InboxItem) bool {
-		if current == nil || visiting[current] {
-			return false
-		}
-		if inboxVisibilityExcluded(current, cfg) {
-			return true
-		}
-		visiting[current] = true
-		defer delete(visiting, current)
-		for _, ref := range current.MergedFrom {
-			member := b.items[ref.ID]
-			if member != nil && member.MergedInto == current.ID && excluded(member) {
-				return true
+	return inboxcontext.ExcludedWithMembers(it, nil, cfg,
+		func(cur *InboxItem) *InboxItem {
+			if stored := b.items[cur.ID]; stored != nil {
+				return stored
 			}
-		}
-		for _, ref := range current.VisibilityContentRefs {
-			member := b.items[ref.ID]
-			if member == nil {
-				// The survivor still holds the contributor's text. A selected source whose metadata row was purged cannot
-				// prove that retained text is outside the active boundary.
-				if cfg != nil && (cfg.DirectChats || len(cfg.Chats) > 0) && cfg.AppliesTo(ref.Source) {
-					return true
-				}
-				continue
-			}
-			if excluded(member) {
-				return true
-			}
-		}
-		return false
-	}
-	return excluded(it)
+			return cur
+		},
+		func(cur *InboxItem) bool { return inboxVisibilityExcluded(cur, cfg) },
+		func(cur *InboxItem) []InboxMergeRef { return cur.MergedFrom },
+		func(cur *InboxItem) []InboxMergeRef { return cur.VisibilityContentRefs },
+		func(ref InboxMergeRef) (string, string) { return ref.ID, ref.Source },
+		func(id string) (*InboxItem, bool) { m := b.items[id]; return m, m != nil },
+		func(m, parent *InboxItem) bool { return m.MergedInto == parent.ID })
 }
 
 // inboxVisibilityProviderAllowed requires positive provider support before any selected source's content reaches a
@@ -179,30 +151,18 @@ func inboxVisGate(s *Service) inboxcontext.VisGate {
 		cfg, err := s.inboxConfigFresh(ctx)
 		return cfg.Visibility, err
 	}
-	return inboxcontext.NewVisGate(
-		s.inboxUp, loadCfg, s.inboxVisibilityProviders,
+	return inboxcontext.NewVisGate(s.inboxUp, loadCfg, s.inboxVisibilityProviders,
 		func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) (bool, error) {
 			b := &s.inbox
-			b.mu.Lock()
-			if raw := b.items[id]; raw != nil && raw.MergedInto != "" && !inboxVisibilityAllowedLocked(b, raw, visCfg, allowed) {
-				b.mu.Unlock()
-				return false, nil
-			}
-			c, ok := b.snapshotShownLocked(id)
-			if !ok {
-				b.mu.Unlock()
-				var err error
-				if c, ok, err = s.storedInboxItem(ctx, id); err != nil || !ok {
-					return !ok, err
-				}
-				b.mu.Lock()
-			}
-			vis := inboxVisibilityAllowedLocked(b, &c, visCfg, allowed)
-			b.mu.Unlock()
-			return vis, nil
-		},
-		errInboxUnavailable, errNoInboxItem,
-	)
+			return inboxcontext.CheckStoredOrLiveItem(b.mu.Lock, b.mu.Unlock,
+				func() bool {
+					raw := b.items[id]
+					return raw != nil && raw.MergedInto != "" && !inboxVisibilityAllowedLocked(b, raw, visCfg, allowed)
+				},
+				func() (InboxItem, bool) { return b.snapshotShownLocked(id) },
+				func() (InboxItem, bool, error) { return s.storedInboxItem(ctx, id) },
+				func(it *InboxItem) bool { return inboxVisibilityAllowedLocked(b, it, visCfg, allowed) })
+		}, errInboxUnavailable, errNoInboxItem)
 }
 
 func inboxItemUp(s *Service, w http.ResponseWriter, r *http.Request) bool {
@@ -247,14 +207,62 @@ func inboxVisibleOnlyLocked(b *inboxBook, ctx context.Context) map[string]bool {
 	})
 }
 
+func inboxChatTagOf(it *InboxItem) (string, string, bool) {
+	if it == nil {
+		return "", "", false
+	}
+	var tags []connector.Tag
+	if it.Connector != nil {
+		tags = it.Connector.Tags
+	}
+	var feed string
+	hasLark := it.Lark != nil && it.Doc == nil && it.Moment == nil
+	if hasLark {
+		feed = it.Lark.FeedID
+	}
+	return inboxcontext.ChatTagOf(it.Source, tags, it.Connector != nil, feed, hasLark)
+}
+
+func inboxVisibleGroupChatsLocked(b *inboxBook, visCfg *assistantwire.InboxVisibilityConfig) func(string, string) bool {
+	if visCfg == nil || !visCfg.DirectChats {
+		return nil
+	}
+	return inboxcontext.VisibleGroupChats(b.items, inboxChatTagOf, func(it *InboxItem) bool { return inboxVisibilityMatch(it, visCfg) })
+}
+
 func inboxRuleVisibleLocked(b *inboxBook, source, tag, value string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) bool {
-	return inboxcontext.ExtensionRuleVisible(source, tag, value, visCfg, allowed, func(src, chatID string) bool {
-		return inboxcontext.ChatVisibleGroup(b.items, src, chatID, func(it *InboxItem, s, want string) bool {
-			return it.Source == s && slices.ContainsFunc(mutesOf(it), func(o MuteOption) bool {
-				return o.Tag == connector.TagChat && strings.TrimSpace(o.Value) == want
-			})
-		}, func(it *InboxItem) bool { return inboxVisibilityMatch(it, visCfg) })
+	return inboxcontext.ExtensionRuleVisible(source, tag, value, visCfg, allowed, inboxVisibleGroupChatsLocked(b, visCfg))
+}
+
+func inboxExtRuleAllowsLocked(b *inboxBook, it *InboxItem) bool {
+	return b.extRuleVis.Allows(func(cfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) bool {
+		return inboxVisibilityWithMembersAllowedLocked(b, it, cfg, allowed)
 	})
+}
+
+func syncExtRuleVis(ctx context.Context, s *Service) {
+	b := &s.inbox
+	b.mu.Lock()
+	hasExt := slices.ContainsFunc(b.mutes, func(m InboxMute) bool { return m.CreatedByExtension != "" }) ||
+		slices.ContainsFunc(b.policies, func(p InboxPolicy) bool { return p.CreatedByExtension != "" })
+	b.mu.Unlock()
+	if snap, ok := inboxcontext.ResolveRuleVis(ctx, hasExt, func(c context.Context) (*assistantwire.InboxVisibilityConfig, error) {
+		cfg, err := s.inboxConfigFresh(c)
+		return cfg.Visibility, err
+	}, s.inboxVisibilityProviders); ok {
+		b.mu.Lock()
+		b.extRuleVis = snap
+		b.mu.Unlock()
+	}
+}
+
+func inboxExtensionName(s *Service, id string, l i18n.Lang) string {
+	if named, ok := s.ext.(interface {
+		ExtensionDisplayName(string, i18n.Lang) string
+	}); id != "" && ok {
+		return named.ExtensionDisplayName(id, l)
+	}
+	return ""
 }
 
 // inboxVisibilityModelAllowed authorizes one item immediately before any model prompt is built from its content.

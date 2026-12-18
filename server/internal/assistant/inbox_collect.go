@@ -122,6 +122,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		// mergeRounds): those things are applied; the failure is noted below either way.
 		changed = append(changed, s.collectSource(ctx, src)...)
 	}
+	syncExtRuleVis(ctx, s)
 	b.mu.Lock()
 	readsChanged := false
 	if !r.Replay {

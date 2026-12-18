@@ -39,10 +39,11 @@ type inboxHistoryCursor struct {
 }
 
 // inboxHistoryPage is GET /api/v1/inbox/done's answer: next only when the page is full (the one after may still be
-// empty).
+// empty). Truncated is true only when an extension scan hit the page scan cap before exhausting history.
 type inboxHistoryPage struct {
-	Items []InboxItem         `json:"items"`
-	Next  *inboxHistoryCursor `json:"next,omitempty"`
+	Items     []InboxItem         `json:"items"`
+	Next      *inboxHistoryCursor `json:"next,omitempty"`
+	Truncated bool                `json:"truncated,omitempty"`
 }
 
 func (s *Service) inboxHistoryRoutes() {
@@ -59,15 +60,18 @@ func (s *Service) inboxHistoryRoutes() {
 	// there, so the apps' Done shows every day's count and jumps to one with ?before= (#2967).
 	s.handle("GET /api/v1/inbox/done/days", func(w http.ResponseWriter, r *http.Request) {
 		inboxcontext.ServeInboxDoneDays(inboxVisGate(s), w, r, s.inboxDoneDays,
-			func(tz string, days []db.InboxDay) any { return inboxDoneDays{TZ: tz, Days: days} },
+			func(tz string, days []db.InboxDay, truncated bool) any {
+				return inboxDoneDays{TZ: tz, Days: days, Truncated: truncated}
+			},
 			func(err error) { s.logf("inbox: history days: %v", err) }, errInboxHistoryZone)
 	})
 }
 
 // inboxDoneDays is GET /api/v1/inbox/done/days' answer: the zone it counted in and the days, newest first.
 type inboxDoneDays struct {
-	TZ   string        `json:"tz"`
-	Days []db.InboxDay `json:"days"`
+	TZ        string        `json:"tz"`
+	Days      []db.InboxDay `json:"days"`
+	Truncated bool          `json:"truncated,omitempty"`
 }
 
 func makeInboxDay(day string, count int) db.InboxDay { return db.InboxDay{Day: day, Count: count} }
@@ -77,7 +81,7 @@ func makeInboxDay(day string, count int) db.InboxDay { return db.InboxDay{Day: d
 func (s *Service) inboxDoneDays(
 	ctx context.Context, tz string, loc *time.Location, connectors, extVis bool,
 	visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
-) ([]db.InboxDay, error) {
+) ([]db.InboxDay, bool, error) {
 	if st := s.inboxDB(); st != nil {
 		return inboxcontext.LoadDoneDays(extVis, loc,
 			func() ([]db.InboxDay, error) { return st.DoneInboxDays(ctx, tz, connectors) },
@@ -87,7 +91,7 @@ func (s *Service) inboxDoneDays(
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.doneDaysFiltered(loc, connectors, extVis, visCfg, allowed), nil
+	return b.doneDaysFiltered(loc, connectors, extVis, visCfg, allowed), false, nil
 }
 
 // doneDays counts the done items memory holds per calendar day in loc, newest day first, as the database counts them
@@ -100,14 +104,10 @@ func (b *inboxBook) doneDaysFiltered(
 	loc *time.Location, connectors, extVis bool,
 	visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
 ) []db.InboxDay {
-	var times []time.Time
-	for _, it := range b.items {
-		if it.DoneAt != nil && (connectors || it.Connector == nil) &&
-			(!extVis || inboxVisibilityAllowedLocked(b, it, visCfg, allowed)) {
-			times = append(times, *it.DoneAt)
-		}
-	}
-	return inboxcontext.CountDoneDays(times, loc, makeInboxDay)
+	return inboxcontext.CollectDoneTimes(b.items, loc, func(it *InboxItem) (*time.Time, bool) {
+		ok := it.DoneAt != nil && (connectors || it.Connector == nil) && (!extVis || inboxVisibilityAllowedLocked(b, it, visCfg, allowed))
+		return it.DoneAt, ok
+	}, makeInboxDay)
 }
 
 // inboxHistoryQuery reads a history request's page.
@@ -163,22 +163,19 @@ func (s *Service) inboxHistory(
 	ctx context.Context, q db.InboxDoneQuery, extVis bool,
 	visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
 ) (inboxHistoryPage, error) {
-	page := inboxHistoryPage{Items: []InboxItem{}}
 	b, st := &s.inbox, s.inboxDB()
-	if st == nil {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		done := b.doneItemsFiltered(q, extVis, visCfg, allowed)
-		for _, it := range done {
-			page.Items = append(page.Items, it.listed())
-		}
-		if last := len(done) - 1; last >= 0 && len(done) == q.Limit {
-			page.Next = historyCursor(*done[last].DoneAt, done[last].ID)
-		}
-		return page, nil
-	}
-	items, nextAt, nextID, hasNext, err := inboxcontext.LoadDonePage(
-		q.Limit, q.Before, q.BeforeID, extVis,
+	items, next, truncated, err := inboxcontext.BuildDonePage(
+		st != nil, q.Limit, q.Before, q.BeforeID, extVis,
+		func() []InboxItem {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			done := b.doneItemsFiltered(q, extVis, visCfg, allowed)
+			out := make([]InboxItem, 0, len(done))
+			for _, it := range done {
+				out = append(out, it.listed())
+			}
+			return out
+		},
 		doneBatchLoader(s, ctx, st, q, extVis, visCfg, allowed),
 		func(it *InboxItem) (time.Time, string) {
 			if it.DoneAt == nil {
@@ -186,15 +183,9 @@ func (s *Service) inboxHistory(
 			}
 			return *it.DoneAt, it.ID
 		},
+		historyCursor,
 	)
-	if err != nil {
-		return page, err
-	}
-	page.Items = items
-	if hasNext && !nextAt.IsZero() {
-		page.Next = historyCursor(nextAt, nextID)
-	}
-	return page, nil
+	return inboxHistoryPage{Items: items, Next: next, Truncated: truncated}, err
 }
 
 // doneItems is q's page of the done items memory holds, ordered as the database orders them (DoneInboxItems). Under

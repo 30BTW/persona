@@ -2182,6 +2182,26 @@ extensions configured in `manager.json`, and `trust: owner` extensions included 
   their rows filtered fail-closed by the same rule (hiding rows for hidden or untold to-dos, private or hidden-space
   cards and sessions, hidden routines and provider contributions, #12216).
   A manager from before #10941 lists such a to-do as any other, and the hub cannot tell which manager it relays to.
+- **Inbox visibility boundaries (`inbox.read`, `inbox.write`)**: every extension-reachable Inbox route enforces the live
+  `ai_visible` chat visibility boundary fail-closed (`503 inbox_unavailable` when configuration cannot be read; `404` on
+  hidden items, hidden merged members, hidden rules, or hidden parents; `skipped` `reason: "missing"` on bulk routes; no-op
+  `200 {"ok":true}` on `DELETE /mutes/{id}` and `DELETE /policies/{id}`).
+  - **Cross-chat rule refusal (`403 extension_rule_forbidden`)**: while a visibility boundary applies to an item's source,
+    calling `POST /api/v1/inbox/mutes` or `POST /api/v1/inbox/policies` on a visible item with a cross-chat key (`sender` or
+    `repo`) returns `403 extension_rule_forbidden` (localized in `en`, `zh-Hans`, and `ja`). This intentionally reveals 1 bit
+    of configuration state—that the source has an active visibility boundary—so extensions can distinguish a visibility limit
+    from an unsupported tag (`400`); hidden and nonexistent items are rejected with `404` before checking the tag, so `403`
+    never acts as an existence oracle for hidden items.
+  - **Extension-created rules**: mutes and policies created or edited by an extension record `created_by_extension` and only
+    apply to AI-visible rows—never to quarantined rows, hidden chats, undeclared connectors, or merge survivors carrying
+    hidden members—both immediately and on later owner edits or new arrivals.
+  - **Done-history scan limit**: `GET /api/v1/inbox/done` and `GET /api/v1/inbox/done/days` scan at most 200 raw database
+    pages per extension request. If the scan stops at that limit before reaching the end of history, the response sets
+    `"truncated": true` (and omits `next` on `/done` so no hidden item ID is exposed).
+  - **Confirm-only reply drafts**: `POST /api/v1/inbox/{id}/draft` with `{"publish_suggestion": true}` creates a
+    confirm-only reply suggestion carrying `published_by_extension` (and `published_by_extension_name` when known) and records
+    the extension in the handling chain instead of attributing the suggestion to the assistant. Extensions cannot confirm
+    suggestions (`403 extension_confirm_forbidden`).
 
 The apps' and devices' credentials are not affected.
 

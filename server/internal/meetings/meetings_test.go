@@ -1026,3 +1026,66 @@ func TestUpcomingDetailedIncludesLocationAttendeesAndRedactsPrivateEvents(t *tes
 		t.Fatalf("extension future from = %+v, %v, want 0 events", farExt, err)
 	}
 }
+
+func TestExtensionBusyOnlyReadDoesNotShrinkOwnerCalendarCache(t *testing.T) {
+	r := newRig(t)
+	nearEv := meetingwire.Occurrence{
+		Event:   "ev_near",
+		Title:   "Standup",
+		Start:   base.Add(2 * 24 * time.Hour),
+		End:     base.Add(2*24*time.Hour + 30*time.Minute),
+		Meeting: "111222333",
+		Display: "111 222 333",
+	}
+	midEv := meetingwire.Occurrence{
+		Event:   "ev_mid",
+		Title:   "Mid-Month Sync",
+		Start:   base.Add(12 * 24 * time.Hour),
+		End:     base.Add(12*24*time.Hour + time.Hour),
+		Meeting: "444555666",
+		Display: "444 555 666",
+	}
+	farEv := meetingwire.Occurrence{
+		Event:   "ev_far",
+		Title:   "Monthly Review",
+		Start:   base.Add(25 * 24 * time.Hour),
+		End:     base.Add(25*24*time.Hour + time.Hour),
+		Meeting: "777888999",
+		Display: "777 888 999",
+	}
+	r.setCalendar(nearEv, midEv, farEv)
+
+	ownerBefore, err := r.svc.UpcomingDetailed(context.Background(), time.Time{}, 30, false)
+	if err != nil || len(ownerBefore.Events) != 3 || !ownerBefore.Until.Equal(base.Add(30*24*time.Hour)) {
+		t.Fatalf("owner UpcomingDetailed before = %+v, %v", ownerBefore, err)
+	}
+	// Extension busy-only read (capped at 7 days) must not replace the owner's 30-day cache.
+	extView, err := r.svc.UpcomingDetailed(context.Background(), time.Time{}, 38, true)
+	if err != nil || len(extView.Events) != 1 || !extView.Until.Equal(base.Add(7*24*time.Hour)) {
+		t.Fatalf("extension UpcomingDetailed = %+v, %v", extView, err)
+	}
+	k := calKey{r.p.ID(), r.p.owner}
+	if _, ok := r.svc.cached(k, midEv.Event); !ok {
+		t.Fatalf("extension busy-only read evicted %s from owner calendar cache", midEv.Event)
+	}
+	if _, ok := r.svc.cached(k, farEv.Event); !ok {
+		t.Fatalf("extension busy-only read evicted %s from owner calendar cache", farEv.Event)
+	}
+	// Booking midEv uses the preserved owner cache without an extra provider Event() lookup.
+	_ = r.book(t, meetingwire.MeetingBookingRequest{
+		Provider: r.p.ID(),
+		EventID:  midEv.Event,
+		Repeat:   meetingwire.MeetingBookingRepeatOnce,
+	})
+	r.p.mu.Lock()
+	eventAsks := r.p.eventAsk
+	r.p.mu.Unlock()
+	if eventAsks != 0 {
+		t.Fatalf("provider Event() calls after extension read = %d, want 0 (cache preserved)", eventAsks)
+	}
+	// Owner read after extension read still returns the full 30-day horizon and all 3 events.
+	ownerAfter, err := r.svc.UpcomingDetailed(context.Background(), time.Time{}, 30, false)
+	if err != nil || len(ownerAfter.Events) != 3 || !ownerAfter.Until.Equal(ownerBefore.Until) {
+		t.Fatalf("owner UpcomingDetailed after = %+v, %v; want 3 events until %v", ownerAfter, err, ownerBefore.Until)
+	}
+}

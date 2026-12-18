@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -689,7 +690,17 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 	visSenderPol := mkItem("lark:pg:vis-sender-pol", "chat-pub-spol", "Public Sender Policy", nil)
 	visSenderPol.Lark.SenderID, visSenderPol.Sender = "ou_cross_pol", "CrossPolSender"
 	visChatControl := mkItem("lark:pg:vis-chat-ctrl", "chat-pub-ctrl", "Public Chat Control", nil)
+	isoChatControl := mkItem("lark:pg:iso-chat-ctrl", "chat-pub-ctrl", "PGSECRET_ISO_CHAT_CTRL", nil)
+	isoChatControl.VisibilityExcluded = true
+	svChatControlBase := mkItem("lark:pg:sv-chat-ctrl-base", "chat-pub-ctrl", "Public Chat Ctrl Merge Base", nil)
+	svChatControlBase.UpdatedAt = now.Add(-10 * time.Minute)
+	svChatControlHid := mkItem("lark:pg:sv-chat-ctrl-hid", "chat-later", "PGSECRET_SV_CHAT_CTRL", nil)
 	visChatPolCtrl := mkItem("lark:pg:vis-chat-pol-ctrl", "chat-pub-pol-ctrl", "Public Chat Policy Control", nil)
+	isoChatPolCtrl := mkItem("lark:pg:iso-chat-pol-ctrl", "chat-pub-pol-ctrl", "PGSECRET_ISO_POL_CTRL", nil)
+	isoChatPolCtrl.VisibilityExcluded = true
+	svChatPolCtrlBase := mkItem("lark:pg:sv-chat-pol-base", "chat-pub-pol-ctrl", "Public Chat Pol Merge Base", nil)
+	svChatPolCtrlBase.UpdatedAt = now.Add(-10 * time.Minute)
+	svChatPolCtrlHid := mkItem("lark:pg:sv-chat-pol-hid", "chat-later", "PGSECRET_SV_POL_CTRL", nil)
 	visFolderItem := mkItem("lark:pg:vis-folder", "chat-public", "Public Folder Item", nil)
 	hidDoneTarget := mkItem("lark:pg:hid-done-req", "chat-hidden", "PGSECRET_DONE", nil)
 	hidBulkReopen := mkItem("lark:pg:hid-bulk-reopen", "chat-hidden", "PGSECRET_REOPEN", &doneAt)
@@ -721,7 +732,9 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 	hidOwnerPolPeer.Where = "PGSECRET_OWNER_POL_WHERE"
 	hidFolderItem := mkItem("lark:pg:hid-folder", "chat-hidden", "PGSECRET_FOLDER_ITEM", nil)
 	for _, it := range []*assistant.InboxItem{
-		vis, visMerge1, visMerge2, visMerge3, visSenderMute, visSenderPol, visChatControl, visChatPolCtrl, visFolderItem,
+		vis, visMerge1, visMerge2, visMerge3, visSenderMute, visSenderPol,
+		visChatControl, isoChatControl, svChatControlBase, svChatControlHid,
+		visChatPolCtrl, isoChatPolCtrl, svChatPolCtrlBase, svChatPolCtrlHid, visFolderItem,
 		hidDoneTarget, hidBulkReopen, hidBulkFilter, hidTodo, hidTodoUndo, hidRecheck, hidReply, hidParent,
 		hidMuteLark, hidMuteConn, hidPolicyLark, hidPolicyConn, hidMergeConn, hidLaterMember, hidConnMember,
 		hidCrossMute1, hidCrossMute2, hidCrossPol, hidOwnerMuteChat, hidOwnerPolChat, hidOwnerPolPeer, hidFolderItem,
@@ -747,6 +760,8 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 	}
 	laterSurvivor := ownerMerge(visMerge1.ID, hidLaterMember.ID)
 	connSurvivor := ownerMerge(visMerge2.ID, hidConnMember.ID)
+	chatCtrlSurvivor := ownerMerge(svChatControlBase.ID, svChatControlHid.ID)
+	chatPolSurvivor := ownerMerge(svChatPolCtrlBase.ID, svChatPolCtrlHid.ID)
 	var hiddenMuteID, hiddenPolicyID string
 	{
 		code, out, raw := callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/mutes",
@@ -936,6 +951,10 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 		{hidCrossMute2.ID, false},
 		{hidCrossPol.ID, false},
 		{hidOwnerPolPeer.ID, false},
+		{isoChatControl.ID, false},
+		{chatCtrlSurvivor, false},
+		{isoChatPolCtrl.ID, false},
+		{chatPolSurvivor, false},
 	} {
 		code, out, raw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/"+tc.id, "", nil)
 		if code != http.StatusOK {
@@ -945,7 +964,8 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 		if gotDone != tc.wantDone {
 			t.Fatalf("hidden item %s mutated: done_at=%v wantDone=%v raw=%s", tc.id, out["done_at"], tc.wantDone, raw)
 		}
-		if (tc.id == hidPolicyLark.ID || tc.id == hidPolicyConn.ID || tc.id == hidCrossPol.ID) && out["tier"] != assistant.TierAction {
+		if (tc.id == hidPolicyLark.ID || tc.id == hidPolicyConn.ID || tc.id == hidCrossPol.ID ||
+			tc.id == isoChatPolCtrl.ID || tc.id == chatPolSurvivor) && out["tier"] != assistant.TierAction {
 			t.Fatalf("hidden policy target %s tier mutated to %v", tc.id, out["tier"])
 		}
 		if tc.id == hidOwnerPolPeer.ID && out["tier"] != assistant.TierFYI {
@@ -1067,5 +1087,471 @@ func TestExtensionInboxRoutesCoverageGuard(t *testing.T) {
 		if !seen[route] {
 			t.Errorf("stale route in accounted table (not in route_scopes.txt): %s", route)
 		}
+	}
+}
+
+type fakeNamedExtTools struct {
+	assistant.ExtensionTools
+	names map[string]string
+}
+
+func (f fakeNamedExtTools) ExtensionDisplayName(id string, _ i18n.Lang) string {
+	return f.names[id]
+}
+
+func newPGWorkContextHarness(t *testing.T, cfg w.InboxConfig) (*assistant.Service, *repositorystore.Store, *workContextHub, func(*assistant.InboxItem)) {
+	t.Helper()
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		t.Skip("PERSONA_TEST_DATABASE_URL is not set")
+	}
+	own, drop, err := dbtest.Own(t.Context(), base)
+	if err != nil {
+		t.Fatalf("dbtest.Own: %v", err)
+	}
+	t.Cleanup(drop)
+	d, err := db.Open(t.Context(), own, db.ManagerSet)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(d.Close)
+	st := repositorystore.New(d)
+
+	kbDir := t.TempDir()
+	if _, err := kb.NewStore(kbDir); err != nil {
+		t.Fatal(err)
+	}
+	hub := &workContextHub{
+		draftServiceHub: draftServiceHub{
+			hello: assistant.Hello{Owner: "Owner", Locale: "en", KB: &w.KBSettings{}},
+			cfg:   cfg,
+		},
+	}
+	svc := assistant.New(assistant.Options{
+		Hub:     hub,
+		Store:   func() assistant.Store { return st },
+		KB:      &knowledge.Options{Dir: kbDir},
+		Modules: []modapi.Module{},
+		Logf:    func(string, ...any) {},
+	})
+	stopAssistant(t, svc)
+
+	seedPG := func(it *assistant.InboxItem) {
+		t.Helper()
+		raw, err := json.Marshal(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutInboxItem(t.Context(), it.ID, raw, it.UpdatedAt, it.DoneAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return svc, st, hub, seedPG
+}
+
+// TestExtensionChatRulesNeverApplyToHiddenRowsPostgres verifies N5-1 against real Postgres:
+// extension-created chat mutes and policies record their creator and never apply to isolated rows,
+// merge survivors with hidden members, or chats later placed behind a visibility boundary when the
+// owner edits unrelated rules or new messages arrive, while owner-created rules behave as on main.
+func TestExtensionChatRulesNeverApplyToHiddenRowsPostgres(t *testing.T) {
+	svc, _, hub, seedPG := newPGWorkContextHarness(t, w.InboxConfig{})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	mkLark := func(id, feed, title string) *assistant.InboxItem {
+		return &assistant.InboxItem{
+			ID: id, Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
+			Title: title, Where: feed, Preview: title + " preview", Tier: assistant.TierAction,
+			StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
+			Lark: &assistant.InboxLark{FeedID: feed, IsGroup: true, SenderID: "ou_sender"},
+		}
+	}
+
+	visX := mkLark("lark:n51:vis-x", "chat-x", "Chat X Row")
+	hidXReopen := mkLark("lark:n51:hidx-reopen", "chat-x", "Chat X Later Reopen")
+	doneAt := now.Add(-15 * time.Minute)
+	hidXReopen.DoneAt, hidXReopen.DoneBy = &doneAt, "user"
+
+	visY := mkLark("lark:n51:vis-y", "chat-y", "Chat Y Visible")
+	isoY := mkLark("lark:n51:iso-y", "chat-y", "Chat Y Isolated")
+	isoY.VisibilityExcluded = true
+	svYBase := mkLark("lark:n51:sv-y-base", "chat-y", "Chat Y Survivor Base")
+	svYBase.UpdatedAt = now.Add(-10 * time.Minute)
+	svYHid := mkLark("lark:n51:sv-y-hid", "chat-hidden", "Chat Y Hidden Member")
+
+	visZ := mkLark("lark:n51:vis-z", "chat-z", "Chat Z Visible")
+	isoZ := mkLark("lark:n51:iso-z", "chat-z", "Chat Z Isolated")
+	isoZ.VisibilityExcluded = true
+	svZBase := mkLark("lark:n51:sv-z-base", "chat-z", "Chat Z Survivor Base")
+	svZBase.UpdatedAt = now.Add(-10 * time.Minute)
+	svZHid := mkLark("lark:n51:sv-z-hid", "chat-hidden", "Chat Z Hidden Member")
+
+	ownerOther1 := mkLark("lark:n51:owner-other-1", "chat-owner-1", "Owner Other 1")
+	ownerOther2 := mkLark("lark:n51:owner-other-2", "chat-owner-2", "Owner Other 2")
+	for _, it := range []*assistant.InboxItem{
+		visX, hidXReopen, visY, isoY, svYBase, svYHid, visZ, isoZ, svZBase, svZHid, ownerOther1, ownerOther2,
+	} {
+		seedPG(it)
+	}
+
+	ownerMerge := func(a, b string) string {
+		code, out, raw := callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/merge",
+			`{"items":[{"id":"`+a+`"},{"id":"`+b+`"}]}`, nil)
+		if code != http.StatusOK {
+			t.Fatalf("merge(%s,%s) = %d %s", a, b, code, raw)
+		}
+		undo, _ := out["undo"].(map[string]any)
+		return undo["id"].(string)
+	}
+	svY := ownerMerge(svYBase.ID, svYHid.ID)
+	svZ := ownerMerge(svZBase.ID, svZHid.ID)
+
+	extHeaders := map[string]string{
+		assistant.RoleHeader:      "extension",
+		assistant.ExtensionHeader: "work-context",
+	}
+
+	// Step 1: Before any boundary is enabled, extension creates a chat mute on chat-x.
+	code, out, raw := callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/mutes",
+		`{"item_id":"`+visX.ID+`","tag":"chat"}`, extHeaders)
+	if code != http.StatusOK || out["settled"] != float64(1) {
+		t.Fatalf("ext mute chat-x before boundary = %d %s", code, raw)
+	}
+	if mObj, _ := out["mute"].(map[string]any); mObj["created_by_extension"] != "work-context" {
+		t.Fatalf("ext mute missing created_by_extension: %s", raw)
+	}
+
+	// Step 2: Owner enables visibility boundary hiding chat-hidden and chat-x, and reopens hidXReopen.
+	hub.mu.Lock()
+	hub.cfg = w.InboxConfig{
+		Visibility: &w.InboxVisibilityConfig{
+			Sources: []string{"lark"},
+			Chats:   []string{"chat-hidden", "chat-x"},
+		},
+	}
+	hub.mu.Unlock()
+	if c, _, r := callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/"+hidXReopen.ID+"/done", `{"done":false}`, nil); c != http.StatusOK {
+		t.Fatalf("owner reopen hidXReopen = %d %s", c, r)
+	}
+
+	// Step 3: Extension creates chat mute on visible chat-y and chat policy on visible chat-z.
+	code, out, raw = callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/mutes",
+		`{"item_id":"`+visY.ID+`","tag":"chat"}`, extHeaders)
+	if code != http.StatusOK || out["settled"] != float64(1) {
+		t.Fatalf("ext mute chat-y = %d %s, want settled=1", code, raw)
+	}
+	code, out, raw = callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/policies",
+		`{"item_id":"`+visZ.ID+`","tag":"chat","tier":"noise"}`, extHeaders)
+	if code != http.StatusOK || out["applied"] != float64(1) {
+		t.Fatalf("ext policy chat-z = %d %s, want applied=1", code, raw)
+	}
+	if pObj, _ := out["policy"].(map[string]any); pObj["created_by_extension"] != "work-context" {
+		t.Fatalf("ext policy missing created_by_extension: %s", raw)
+	}
+
+	// Step 4: Owner creates an unrelated mute and an unrelated policy (triggers full applyMutes/applyPolicies).
+	if c, _, r := callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/mutes",
+		`{"item_id":"`+ownerOther1.ID+`","tag":"chat"}`, nil); c != http.StatusOK {
+		t.Fatalf("owner unrelated mute = %d %s", c, r)
+	}
+	if c, _, r := callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/policies",
+		`{"item_id":"`+ownerOther2.ID+`","tag":"chat","tier":"fyi"}`, nil); c != http.StatusOK {
+		t.Fatalf("owner unrelated policy = %d %s", c, r)
+	}
+
+	loadOwner := func(id string) map[string]any {
+		c, o, r := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/"+id, "", nil)
+		if c != http.StatusOK {
+			t.Fatalf("owner GET %s = %d %s", id, c, r)
+		}
+		return o
+	}
+	for _, id := range []string{isoY.ID, svY, hidXReopen.ID} {
+		o := loadOwner(id)
+		if o["done_at"] != nil && o["done_at"] != "" {
+			t.Fatalf("extension mute was applied to hidden row %s during owner rule edit: %+v", id, o)
+		}
+	}
+	for _, id := range []string{isoZ.ID, svZ} {
+		o := loadOwner(id)
+		if o["tier"] != assistant.TierAction {
+			t.Fatalf("extension policy was applied to hidden row %s during owner rule edit: tier=%v", id, o["tier"])
+		}
+	}
+
+	// Step 5: New messages arrive in hidden chat-x and visible chat-y via collection.
+	newAt := now.Add(time.Minute)
+	if err := svc.InboxCollected(t.Context(), w.InboxRound{
+		Round: "r1",
+		Sources: []w.InboxSource{{
+			ID: "lark", Name: "Lark",
+			Things: []connector.InboxThing{
+				{
+					Thread: "chat:chat-x", Kind: assistant.KindGroup, Title: "Chat X", Preview: "New hidden msg",
+					Sender: "Alice", Last: "pos-x-new", At: newAt, Tier: connector.TierAction,
+					Tags: []connector.Tag{{Key: connector.TagChat, Value: "chat-x", Name: "chat-x"}},
+				},
+				{
+					Thread: "chat:chat-y", Kind: assistant.KindGroup, Title: "Chat Y", Preview: "New public msg",
+					Sender: "Bob", Last: "pos-y-new", At: newAt, Tier: connector.TierAction,
+					Tags: []connector.Tag{{Key: connector.TagChat, Value: "chat-y", Name: "chat-y"}},
+				},
+			},
+		}},
+	}); err != nil {
+		t.Fatalf("InboxCollected: %v", err)
+	}
+	assistant.WaitInbox(svc)
+	// Locate both newly collected items via owner GET /api/v1/inbox?sources=all.
+	listCode, listOut, listRaw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox?sources=all", "", nil)
+	if listCode != http.StatusOK {
+		t.Fatalf("owner GET /inbox after collect = %d %s", listCode, listRaw)
+	}
+	listItems, _ := listOut["items"].([]any)
+	findByPreview := func(want string) map[string]any {
+		for _, rawIt := range listItems {
+			m, _ := rawIt.(map[string]any)
+			if m["preview"] == want {
+				return m
+			}
+		}
+		t.Fatalf("collected item with preview %q not found in %s", want, listRaw)
+		return nil
+	}
+	// New arrival in hidden chat-x must stay open (not muted by extension's pre-boundary mute).
+	newHiddenX := findByPreview("New hidden msg")
+	if newHiddenX["done_at"] != nil && newHiddenX["done_at"] != "" {
+		t.Fatalf("new arrival in hidden chat-x was muted by extension rule: %+v", newHiddenX)
+	}
+	// New visible arrival in visible chat-y IS muted by extension's chat-y mute.
+	newVisibleY := findByPreview("New public msg")
+	if newVisibleY["done_at"] == nil || newVisibleY["done_at"] == "" {
+		t.Fatalf("new visible arrival in visible chat-y should be muted by extension rule: %+v", newVisibleY)
+	}
+
+	// Step 6: Owner explicitly muting chat-y promotes the mute to owner-owned and files isoY and svY as on main.
+	code, out, raw = callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/mutes",
+		`{"item_id":"`+visY.ID+`","tag":"chat"}`, nil)
+	if code != http.StatusOK || out["settled"] != float64(2) {
+		t.Fatalf("owner explicit mute on chat-y = %d %s, want settled=2 (isoY + svY)", code, raw)
+	}
+	for _, id := range []string{isoY.ID, svY} {
+		o := loadOwner(id)
+		if o["done_at"] == nil || o["done_at"] == "" {
+			t.Fatalf("owner mute should have filed %s: %+v", id, o)
+		}
+	}
+}
+
+// TestExtensionRuleListKeepsUnboundedEmptySourceRulesPostgres verifies N5-3 against real Postgres:
+// when a visibility boundary applies only to lark, rules on another source with zero items in memory
+// (such as a github repo mute) stay visible and deletable by extensions.
+func TestExtensionRuleListKeepsUnboundedEmptySourceRulesPostgres(t *testing.T) {
+	svc, _, _, seedPG := newPGWorkContextHarness(t, w.InboxConfig{
+		Visibility: &w.InboxVisibilityConfig{
+			Sources: []string{"lark"},
+			Chats:   []string{"chat-hidden"},
+		},
+	})
+
+	// Seed only a lark item; github has ZERO items in b.items.
+	now := time.Now().UTC().Truncate(time.Second)
+	seedPG(&assistant.InboxItem{
+		ID: "lark:n53:pub", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
+		Title: "Public Lark", Where: "chat-public", Preview: "hi", Tier: assistant.TierAction,
+		StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
+		Lark: &assistant.InboxLark{FeedID: "chat-public", IsGroup: true, SenderID: "ou_1"},
+	})
+	// Create a github repository mute with zero github items in memory.
+	if _, err := svc.InboxRepoMutes(t.Context(), w.InboxRepoMutes{
+		Source: "github", Set: true, Repos: []string{"example/empty-source-repo"},
+	}); err != nil {
+		t.Fatalf("InboxRepoMutes: %v", err)
+	}
+
+	extHeaders := map[string]string{
+		assistant.RoleHeader:      "extension",
+		assistant.ExtensionHeader: "work-context",
+	}
+	code, out, raw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/mutes", "", extHeaders)
+	if code != http.StatusOK || !strings.Contains(raw, "example/empty-source-repo") {
+		t.Fatalf("ext GET /mutes hid unbounded empty-source repo mute: %d %s", code, raw)
+	}
+	mutes, _ := out["mutes"].([]any)
+	var repoMuteID string
+	for _, entry := range mutes {
+		m, _ := entry.(map[string]any)
+		if m["source"] == "github" && m["tag"] == "repo" {
+			repoMuteID, _ = m["id"].(string)
+		}
+	}
+	if repoMuteID == "" {
+		t.Fatalf("missing github repo mute id in %s", raw)
+	}
+	if c, _, r := callWorkContext(t, svc, http.MethodDelete, "/api/v1/inbox/mutes/"+repoMuteID, "", extHeaders); c != http.StatusOK {
+		t.Fatalf("ext DELETE /mutes/%s = %d %s", repoMuteID, c, r)
+	}
+	if c, _, r := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/mutes", "", nil); c != http.StatusOK || strings.Contains(r, "example/empty-source-repo") {
+		t.Fatalf("owner GET /mutes still has deleted github repo mute: %d %s", c, r)
+	}
+}
+
+// TestOwnerAndExtensionGroupsProviderAllowlistPostgres verifies N-R6 against real Postgres:
+// GET /api/v1/inbox/groups applies the visibility provider allowlist only to extension callers,
+// leaving the owner's /groups response matching main even for undeclared connectors.
+func TestOwnerAndExtensionGroupsProviderAllowlistPostgres(t *testing.T) {
+	svc, _, _, seedPG := newPGWorkContextHarness(t, w.InboxConfig{
+		Visibility: &w.InboxVisibilityConfig{
+			Sources: []string{"extconn"},
+			Chats:   []string{"extchat-other-hidden"},
+		},
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, id := range []string{"extconn:nr6:1", "extconn:nr6:2"} {
+		seedPG(&assistant.InboxItem{
+			ID: id, Source: "extconn", Kind: assistant.KindGroup, Account: "extconn",
+			Title: "PR #42 discussion " + id, Preview: "Review https://github.com/example/repo/pull/42",
+			Tier: assistant.TierAction, StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
+			Connector: &assistant.InboxConnector{
+				Thread: "extconn:" + id,
+				URL:    "https://github.com/example/repo/pull/42",
+				Tags:   []connector.Tag{{Key: connector.TagChat, Value: "extchat-public", Name: "Public"}},
+			},
+		})
+	}
+
+	// Owner gets the group containing both undeclared-connector items (parity with main).
+	ownerCode, ownerOut, ownerRaw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/groups?sources=all", "", nil)
+	ownerGroups, _ := ownerOut["groups"].([]any)
+	if ownerCode != http.StatusOK || len(ownerGroups) != 1 || !strings.Contains(ownerRaw, "extconn:nr6:1") || !strings.Contains(ownerRaw, "extconn:nr6:2") {
+		t.Fatalf("owner GET /groups = %d %s, want 1 group with both items", ownerCode, ownerRaw)
+	}
+
+	// Extension is subject to the provider allowlist and must not see the undeclared-connector group.
+	extHeaders := map[string]string{
+		assistant.RoleHeader:      "extension",
+		assistant.ExtensionHeader: "work-context",
+	}
+	extCode, extOut, extRaw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/groups?sources=all", "", extHeaders)
+	extGroups, _ := extOut["groups"].([]any)
+	if extCode != http.StatusOK || len(extGroups) != 0 || strings.Contains(extRaw, "extconn:nr6:") {
+		t.Fatalf("ext GET /groups = %d %s, want 0 groups (undeclared connector filtered)", extCode, extRaw)
+	}
+}
+
+// TestExtensionDoneHistorySignalsTruncationPostgres verifies N-R7 against real Postgres:
+// GET /api/v1/inbox/done and GET /api/v1/inbox/done/days return truncated=true (and omit next)
+// when an extension's visibility-filtered scan hits VisibleDoneMaxPages before exhausting history,
+// while owner requests omit truncated.
+func TestExtensionDoneHistorySignalsTruncationPostgres(t *testing.T) {
+	origMax := inboxcontext.VisibleDoneMaxPages
+	inboxcontext.VisibleDoneMaxPages = 1
+	t.Cleanup(func() { inboxcontext.VisibleDoneMaxPages = origMax })
+
+	svc, _, _, seedPG := newPGWorkContextHarness(t, w.InboxConfig{
+		Visibility: &w.InboxVisibilityConfig{
+			Sources: []string{"lark"},
+			Chats:   []string{"chat-hidden"},
+		},
+	})
+
+	base := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
+	// Seed 1 visible done item + 205 hidden done items (exceeds both the 50-row /done page floor and 200-row /done/days batch size).
+	visDoneAt := base.Add(time.Minute)
+	visItem := &assistant.InboxItem{
+		ID: "lark:nr7:vis", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
+		Title: "Visible Done", Preview: "done", Tier: assistant.TierFYI,
+		StartedAt: base, UpdatedAt: visDoneAt, DoneAt: &visDoneAt, DoneBy: "user",
+		Lark: &assistant.InboxLark{FeedID: "chat-public", IsGroup: true},
+	}
+	seedPG(visItem)
+	for i := range 205 {
+		at := base.Add(-time.Duration(i+1) * time.Second)
+		id := fmt.Sprintf("lark:nr7:hid-%03d", i)
+		seedPG(&assistant.InboxItem{
+			ID: id, Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
+			Title: "NR7SECRET", Preview: "NR7SECRET", Tier: assistant.TierFYI,
+			StartedAt: at.Add(-time.Minute), UpdatedAt: at, DoneAt: &at, DoneBy: "user",
+			Lark: &assistant.InboxLark{FeedID: "chat-hidden", IsGroup: true},
+		})
+	}
+
+	extHeaders := map[string]string{
+		assistant.RoleHeader:      "extension",
+		assistant.ExtensionHeader: "work-context",
+	}
+	// Extension /done hits the 1-page scan cap -> truncated=true, no next cursor, no hidden leak.
+	doneCode, doneOut, doneRaw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/done?limit=5", "", extHeaders)
+	if doneCode != http.StatusOK || doneOut["truncated"] != true || doneOut["next"] != nil ||
+		strings.Contains(doneRaw, "NR7SECRET") || !strings.Contains(doneRaw, visItem.ID) {
+		t.Fatalf("ext GET /done = %d %s, want truncated=true without next or secret", doneCode, doneRaw)
+	}
+	// Extension /done/days hits the 1-page (200-row) scan cap -> truncated=true.
+	daysCode, daysOut, daysRaw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/done/days?tz=UTC", "", extHeaders)
+	if daysCode != http.StatusOK || daysOut["truncated"] != true {
+		t.Fatalf("ext GET /done/days = %d %s, want truncated=true", daysCode, daysRaw)
+	}
+
+	// Owner requests omit truncated completely.
+	oDoneCode, oDoneOut, oDoneRaw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/done?limit=5", "", nil)
+	if oDoneCode != http.StatusOK || oDoneOut["truncated"] != nil || oDoneOut["next"] == nil {
+		t.Fatalf("owner GET /done = %d %s, want next present and truncated omitted", oDoneCode, oDoneRaw)
+	}
+	oDaysCode, oDaysOut, oDaysRaw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/done/days?tz=UTC", "", nil)
+	if oDaysCode != http.StatusOK || oDaysOut["truncated"] != nil {
+		t.Fatalf("owner GET /done/days = %d %s, want truncated omitted", oDaysCode, oDaysRaw)
+	}
+}
+
+// TestExtensionPublishedDraftAttributesExtensionOnOwnerViewPostgres verifies N-R4 against real Postgres:
+// a reply suggestion card published by an extension exposes published_by_extension and
+// published_by_extension_name on the owner-side payload and labels the handling chain entry with the
+// extension instead of the assistant.
+func TestExtensionPublishedDraftAttributesExtensionOnOwnerViewPostgres(t *testing.T) {
+	svc, _, _, seedPG := newPGWorkContextHarness(t, w.InboxConfig{})
+	svc.SetExtensions(fakeNamedExtTools{names: map[string]string{"work-context": "Work Context Helper"}})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	item := &assistant.InboxItem{
+		ID: "lark:nr4:pub", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
+		Title: "Design Sync", Preview: "Can you review today?", Context: "Alex: Can you review today?",
+		Tier: assistant.TierAction, StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Minute),
+		Lark: &assistant.InboxLark{FeedID: "chat-public", IsGroup: true, SenderID: "ou_alex"},
+	}
+	seedPG(item)
+
+	extHeaders := map[string]string{
+		assistant.RoleHeader:      "extension",
+		assistant.ExtensionHeader: "work-context",
+	}
+	code, _, raw := callWorkContext(t, svc, http.MethodPost, "/api/v1/inbox/"+item.ID+"/draft",
+		`{"text":"I will review this afternoon.","publish_suggestion":true}`, extHeaders)
+	if code != http.StatusOK {
+		t.Fatalf("ext publish draft = %d %s", code, raw)
+	}
+
+	// Owner reads the item back and sees extension provenance on both the suggestion and handling chain.
+	oCode, oOut, oRaw := callWorkContext(t, svc, http.MethodGet, "/api/v1/inbox/"+item.ID, "", nil)
+	if oCode != http.StatusOK {
+		t.Fatalf("owner GET item = %d %s", oCode, oRaw)
+	}
+	sug, _ := oOut["suggestion"].(map[string]any)
+	if sug["published_by_extension"] != "work-context" || sug["published_by_extension_name"] != "Work Context Helper" {
+		t.Fatalf("owner suggestion provenance = %+v, want id=work-context name=Work Context Helper", sug)
+	}
+	chain, _ := oOut["chain"].([]any)
+	foundExtChain := false
+	for _, entry := range chain {
+		e, _ := entry.(map[string]any)
+		txt, _ := e["text"].(string)
+		if txt == i18n.T(i18n.En, "assistant-inbox_chain.suggested_reply") || txt == i18n.T(i18n.ZhHans, "assistant-inbox_chain.suggested_reply") {
+			t.Fatalf("extension-published reply card was labelled as assistant in chain: %s", oRaw)
+		}
+		if strings.Contains(txt, "Work Context Helper") {
+			foundExtChain = true
+		}
+	}
+	if !foundExtChain {
+		t.Fatalf("owner chain missing extension attribution: %s", oRaw)
 	}
 }

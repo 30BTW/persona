@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,60 +33,51 @@ type MuteOption struct {
 
 // InboxMute is a mute the user set: nothing of Source tagged Tag = Value stays in the inbox.
 type InboxMute struct {
-	ID         string    `json:"id"`
-	Source     string    `json:"source"`
-	SourceName string    `json:"source_name,omitempty"` // listed only
-	Tag        string    `json:"tag"`
-	Value      string    `json:"value"`
-	Name       string    `json:"name"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID                 string    `json:"id"`
+	Source             string    `json:"source"`
+	SourceName         string    `json:"source_name,omitempty"` // listed only
+	Tag                string    `json:"tag"`
+	Value              string    `json:"value"`
+	Name               string    `json:"name"`
+	CreatedByExtension string    `json:"created_by_extension,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 var mutableTags = []string{connector.TagRepo, connector.TagChat, connector.TagSender}
 
 // mutesOf is what it can be muted by.
 func mutesOf(it *InboxItem) []MuteOption {
-	var out []MuteOption
-	add := func(tag, value, name string) {
-		if value == "" || slices.ContainsFunc(out, func(m MuteOption) bool { return m.Tag == tag }) {
-			return
-		}
-		if name == "" {
-			name = value
-		}
-		out = append(out, MuteOption{Tag: tag, Value: value, Name: name})
+	var connTags []connector.Tag
+	if it.Connector != nil {
+		connTags = it.Connector.Tags
 	}
-	switch {
-	case it.Connector != nil:
-		for _, t := range it.Connector.Tags {
-			if slices.Contains(mutableTags, t.Key) {
-				add(t.Key, t.Value, t.Name)
-			}
-		}
-	case it.Lark != nil && it.Doc == nil && it.Moment == nil:
-		add(connector.TagChat, it.Lark.FeedID, cmp.Or(it.Where, it.Title))
-		if it.Lark.IsGroup {
-			add(connector.TagSender, it.Lark.SenderID, it.Sender)
-		}
-	case it.Mail != nil:
-		add(connector.TagSender, strings.ToLower(it.Mail.From.Email), it.Mail.From.Name)
+	var feed, senderID string
+	var isGroup bool
+	hasLark := it.Lark != nil && it.Doc == nil && it.Moment == nil
+	if hasLark {
+		feed, isGroup, senderID = it.Lark.FeedID, it.Lark.IsGroup, it.Lark.SenderID
 	}
-	return out
+	var email, fromName string
+	if it.Mail != nil {
+		email, fromName = it.Mail.From.Email, it.Mail.From.Name
+	}
+	return inboxcontext.ExtractMuteOptions(mutableTags,
+		it.Connector != nil, connTags,
+		hasLark, feed, cmp.Or(it.Where, it.Title), isGroup, senderID, it.Sender,
+		it.Mail != nil, email, fromName,
+		func(tag, value, name string) MuteOption { return MuteOption{Tag: tag, Value: value, Name: name} },
+		func(o MuteOption) string { return o.Tag })
 }
 
-// mutedBy is the mute that covers it, nil when none does.
-func mutedBy(mutes []InboxMute, it *InboxItem) *InboxMute {
-	for _, o := range mutesOf(it) {
-		if o.Tag == connector.TagSender && it.Source == "larkcli" && it.Connector != nil && it.Connector.OwnerAssigned {
-			continue // A card assigning the owner takes priority over its sender's mute, not its chat's.
-		}
-		for i := range mutes {
-			if m := &mutes[i]; m.Source == it.Source && m.Tag == o.Tag && m.Value == o.Value {
-				return m
-			}
-		}
-	}
-	return nil
+// mutedBy is the mute that covers it, nil when none does. Extension-created mutes never cover AI-hidden items. Under b.mu.
+func (b *inboxBook) mutedBy(it *InboxItem) *InboxMute {
+	skipSender := it.Source == "larkcli" && it.Connector != nil && it.Connector.OwnerAssigned
+	return inboxcontext.MatchMute(b.mutes, mutesOf(it), it.Source, skipSender,
+		func(o MuteOption) (string, string) { return o.Tag, o.Value },
+		func(m *InboxMute) (string, string, string, string) {
+			return m.Source, m.Tag, m.Value, m.CreatedByExtension
+		},
+		func() bool { return inboxExtRuleAllowsLocked(b, it) })
 }
 
 // applyMutes files the open items the mutes cover as done (read), saying which mute; under b.mu. The writes are
@@ -104,7 +94,7 @@ func (b *inboxBook) applyMutes(now time.Time, only map[string]bool) []*inboxWrit
 		if !it.open() {
 			continue
 		}
-		if m := mutedBy(b.mutes, it); m != nil {
+		if m := b.mutedBy(it); m != nil {
 			w := beginWrite(it)
 			b.fileMuted(it, now, m.Name)
 			b.settle(w)
@@ -170,28 +160,29 @@ func (s *Service) addMute(ctx context.Context, m InboxMute) (InboxMute, int, err
 	b.mutesMu.Lock()
 	defer b.mutesMu.Unlock()
 	b.mu.Lock()
-	i := slices.IndexFunc(b.mutes, func(x InboxMute) bool { return x.Source == m.Source && x.Tag == m.Tag && x.Value == m.Value })
-	if i >= 0 {
-		m = b.mutes[i]
-	} else {
-		if m.ID == "" {
-			m.ID = fmt.Sprintf("m%d", time.Now().UnixNano())
-		}
-		if m.CreatedAt.IsZero() {
-			m.CreatedAt = time.Now().UTC()
-		}
-	}
-	// Persist a new mute before it enters memory: a failed save leaves the mute and the items it would file
-	// untouched, so the failure shows to the user and a retry is idempotent (a mute already here files as before).
-	if i < 0 {
-		next := append(slices.Clone(b.mutes), m)
-		b.mu.Unlock()
+	next, m, persist := inboxcontext.UpsertMute(b.mutes, m,
+		func(a, b InboxMute) bool { return a.Source == b.Source && a.Tag == b.Tag && a.Value == b.Value },
+		func(x InboxMute) string { return x.CreatedByExtension },
+		func(x *InboxMute) { x.CreatedByExtension = "" },
+		func(x *InboxMute) {
+			if x.ID == "" {
+				x.ID = fmt.Sprintf("m%d", time.Now().UnixNano())
+			}
+			if x.CreatedAt.IsZero() {
+				x.CreatedAt = time.Now().UTC()
+			}
+		})
+	b.mu.Unlock()
+	if persist {
 		if err := s.putMutes(ctx, next); err != nil {
 			return m, 0, err
 		}
 		b.mu.Lock()
-		b.mutes = append(b.mutes, m)
+		b.mutes = next
+		b.mu.Unlock()
 	}
+	syncExtRuleVis(ctx, s)
+	b.mu.Lock()
 	changed := b.applyMutes(time.Now(), inboxVisibleOnlyLocked(b, ctx))
 	b.mu.Unlock()
 	// The mute stays kept; only the items whose rows failed reopen, so the answer is an error and a retry (the same
@@ -243,12 +234,9 @@ func (s *Service) InboxRepoMutes(ctx context.Context, p assistantwire.InboxRepoM
 		return nil, err
 	}
 	if p.Set {
-		keep := map[string]bool{}
-		for _, r := range p.Repos {
-			if !strings.Contains(r, "/") {
-				return nil, i18n.ErrEnglish("inbox-errors.muted_repository", i18n.Args{"repo": strconv.Quote(r)})
-			}
-			keep[strings.ToLower(r)] = true
+		keep, err := inboxcontext.ParseRepoMutes(p.Repos)
+		if err != nil {
+			return nil, err
 		}
 		if !p.Add {
 			if err := s.removeMutes(ctx, func(m InboxMute) bool { return m.Source == p.Source && m.Tag == connector.TagRepo && !keep[m.Value] }); err != nil {
@@ -314,26 +302,17 @@ func inboxItemMuteOpt(b *inboxBook, itemID, tag string) (string, MuteOption, boo
 	if !ok {
 		return "", MuteOption{}, false, false
 	}
-	opts := mutesOf(it)
-	if idx := slices.IndexFunc(opts, func(o MuteOption) bool { return o.Tag == tag }); idx >= 0 {
-		return it.Source, opts[idx], true, true
-	}
-	return it.Source, MuteOption{}, true, false
+	opt, has := inboxcontext.FindMuteOption(mutesOf(it), tag, func(o MuteOption) string { return o.Tag })
+	return it.Source, opt, true, has
 }
 
 func (s *Service) inboxMuteRoutes() {
 	s.handle("GET /api/v1/inbox/mutes", func(w http.ResponseWriter, r *http.Request) {
 		inboxcontext.ServeInboxRuleList(inboxVisGate(s), w, r, "mutes",
 			func(visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) []InboxMute {
-				all := s.listedMutes()
-				if !ext {
-					return all
-				}
-				s.inbox.mu.Lock()
-				defer s.inbox.mu.Unlock()
-				return inboxcontext.FilterRules(all, func(m InboxMute) bool {
-					return inboxRuleVisibleLocked(&s.inbox, m.Source, m.Tag, m.Value, visCfg, allowed)
-				})
+				return inboxcontext.FilterVisibleRules(s.listedMutes(), ext, s.inbox.mu.Lock, s.inbox.mu.Unlock,
+					func() func(string, string) bool { return inboxVisibleGroupChatsLocked(&s.inbox, visCfg) },
+					func(m InboxMute) (string, string, string) { return m.Source, m.Tag, m.Value }, visCfg, allowed)
 			})
 	})
 	// Mute what an item has under a tag ({"item_id", "tag"}): the value is read off the item.
@@ -347,7 +326,7 @@ func (s *Service) inboxMuteRoutes() {
 			func(in muteIn) (string, MuteOption, bool, bool) { return inboxItemMuteOpt(&s.inbox, in.ItemID, in.Tag) },
 			func(opt MuteOption) string { return opt.Tag }, errNoMuteOption,
 			func(ctx context.Context, _ muteIn, src string, opt MuteOption) (any, error) {
-				m, settled, err := s.addMute(ctx, InboxMute{Source: src, Tag: opt.Tag, Value: opt.Value, Name: opt.Name})
+				m, settled, err := s.addMute(ctx, InboxMute{Source: src, Tag: opt.Tag, Value: opt.Value, Name: opt.Name, CreatedByExtension: inboxcontext.RuleCreator(ctx)})
 				if err != nil {
 					return nil, err
 				}
