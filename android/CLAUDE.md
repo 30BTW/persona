@@ -19,9 +19,9 @@
 
 `android/spacepro/` is the standalone PICO Space Pro spatial APK (Kotlin + Jetpack Spatial Compose), not a phone
 `feature/*` or `module/*` Gradle module. Its [CLAUDE.md](spacepro/CLAUDE.md) (also `spacepro/AGENTS.md`) maps the packages and the
-staged UI-governance relaxation: `page_root: android/spacepro/` relaxes non-core workbenches and secondary panes, while the 11
-registered `android-spacepro` window hosts plus the 5 protected-name sources stay governed. Register headset controls in
-`spec/ui-governance/slots.json` (`client: "android-spacepro"`); `page-exemptions.json` and its `exclude` list are the source of truth.
+staged UI-governance relaxation: `page_root: android/spacepro/` relaxes non-core workbenches and secondary panes; the 22 explicit
+`exclude` files stay governed — the 11 registered `android-spacepro` window hosts, the conversation/composer, top-level Settings and
+host control-builder sources, and the 5 protected-name files. Register headset controls in `spec/ui-governance/slots.json` (`client: "android-spacepro"`); the manifest is authoritative.
 
 ## Verify
 

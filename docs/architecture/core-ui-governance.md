@@ -184,10 +184,23 @@ fail-closed boundary kept explicit:
 - The **eleven `android-spacepro` hosts registered in `slots.json`** — the main cockpit, Agents pane, quick
   switcher, detached/overview/remote/voice-orb windows, agent subwindow, workbenches and session review and
   dictation surfaces — are named in the root's `exclude` and stay fully governed as core window shells.
+- The **conversation/composer and top-level Settings surfaces** — `AssistantPane.kt` (`ConversationPane` plus
+  `SessionComposer`), `SpatialSavedPromptsPalette.kt` (composer entry) and `SettingsPane.kt` (the first-level
+  category switcher mounted in the cockpit Settings slot) — are excluded because the permanent message-stream
+  and top-level-category boundaries never become page exemptions.
+- The **optional-control builders supplied to those registered windows** follow the builder-and-caller rule:
+  `SpatialAgentLifecycleUi.kt`, `SpatialAgentModesUi.kt` (header actions and trays mounted by the subwindow and
+  detached hosts) and `SpatialPermissionAndItemsUi.kt` (approval/permission controls mounted by the subwindow)
+  are excluded with their callers.
 - The **five production sources whose names hit the protected shell/conversation/message/main rule**
   (`Main.kt`, `photo/PhotoMessage.kt`, the message-send and starred-messages coordinators and
   `SpatialStarredMessagesUi.kt`) are also excluded. Any future path carrying a protected name or a shared
   symbol is rejected automatically rather than covered.
+
+Pure catalogs and design primitives (`SpatialEntries`, `SpatialThemeTokens`), the markdown renderer,
+read-only status and the 3D scene, atomic-only inspector/workbench bodies, the web-parity content pane and the
+SSH secondary settings body remain root-covered: they add no optional entry or first-level navigation of their
+own. The root holds **22 explicit excludes** in total.
 
 The exact `exclude` list and rationale are the source of truth in
 [`page-exemptions.json`](../../spec/ui-governance/page-exemptions.json). The contributor-facing directory map
