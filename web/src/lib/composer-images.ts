@@ -30,6 +30,23 @@ export function attachmentPictures(image: SlicedImage): PictureSlice[] {
   return image.slices?.length ? image.slices : [{ mime: image.mime, data: image.data }];
 }
 
+/** How many pictures `images` put in a message, a long one counting each slice: where pictures added after them (a
+ *  comment's) are numbered from (#35218). */
+export function sentPictureCount(images: readonly SlicedImage[]): number {
+  return images.reduce((n, image) => n + attachmentPictures(image).length, 0);
+}
+
+/** Whether a picture can be marked up: not a long one cut into slices (#35218). The editor redraws one whole picture,
+ *  which would drop the slices and their order note, as Android does not offer it either. */
+export function canMarkUp(image: SlicedImage): boolean {
+  return !image.slices?.length;
+}
+
+/** `images` with the picture `id` replaced by its edit `updated`; unchanged when that picture is a long one (canMarkUp). */
+export function withMarkedUp<T extends SlicedImage & { id: string }>(images: readonly T[], id: string, updated: T): T[] {
+  return images.map((image) => (image.id === id && canMarkUp(image) ? updated : image));
+}
+
 /** The words with a line for each long picture cut into slices (#35106), in the pictures' order, as a paragraph after
  *  them: the Agent reads the slices as one picture in order, and knows when only the first ones came. */
 export function withSliceNotes(words: string, images: readonly SlicedImage[]): string {

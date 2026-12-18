@@ -47,8 +47,8 @@ data class ComposerAttachment(
     /** Actual scaled/staged JPEG byte count for an inline photo, persisted for body-budget accounting. */
     val scaledBytes: Long? = null,
     /**
-     * A long picture cut into ordered slices (#35106, [LongImageSlices]); kept in memory until it is on the computer,
-     * where [path] then holds one path per slice, one per line.
+     * A long picture cut into ordered slices (#35106, [LongImageSlices]), kept with the draft (#35218); once it is on
+     * the computer, [path] holds one path per slice, one per line.
      */
     val slices: LongImageSlices? = null,
 ) {
@@ -71,7 +71,8 @@ data class ChatComposerDraft(
 
 private fun DraftAttachment.composerAttachment() = ComposerAttachment(
     id, name, uri, type == DraftAttachmentType.Image, uploadedPath, error, size, uploadState,
-    video = type == DraftAttachmentType.Video, duration = duration, scaledBytes = scaledBytes)
+    video = type == DraftAttachmentType.Video, duration = duration, scaledBytes = scaledBytes,
+    slices = slices?.takeIf { type == DraftAttachmentType.Image }?.let { LongImageSlices(it.shortSide, it.quality, it.kept, it.total) })
 
 internal fun DraftSnapshot.composerDraft() =
     ChatComposerDraft(text, attachments.map { it.composerAttachment() }, sessionVersion, hasPickedSavedPrompt)
@@ -86,7 +87,8 @@ internal fun ChatComposerDraft.storedAttachments() = attachments.map {
             it.path != null -> DraftUploadState.Uploaded
             it.error != null -> DraftUploadState.Failed
             else -> it.uploadState
-        }, it.path, it.error, it.duration, it.scaledBytes)
+        }, it.path, it.error, it.duration, it.scaledBytes,
+        it.slices?.let { slices -> DraftImageSlices(slices.shortSide, slices.quality, slices.kept, slices.total) })
 }
 
 @Stable

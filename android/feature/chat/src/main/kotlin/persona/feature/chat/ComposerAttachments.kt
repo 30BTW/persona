@@ -209,9 +209,9 @@ internal fun stageLongImage(
     val uri = Uri.parse(attachment.uri)
     val geometry = pictureGeometry(context, uri) ?: return null
     if (longImageShortSide(geometry.width, geometry.height, limits.maxSide) == null) return null
-    val slices = attachment.slices ?: room().let { (countRoom, byteRoom) ->
+    val slices = (attachment.slices ?: room().let { (countRoom, byteRoom) ->
         longPhoto(context, uri, limits)?.plan?.invoke(countRoom, byteRoom)?.slices
-    } ?: return null
+    })?.takeIf { it.total > 1 } ?: return null // one piece goes as an ordinary picture (#35218)
     val directory = File(context.cacheDir, "chat-uploads").apply { mkdirs() }
     val files = mutableListOf<File>()
     return try {

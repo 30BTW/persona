@@ -38,6 +38,7 @@ import { imageLimitsFor, MAX_PICTURE_SOURCE, pictureBudget, pictureRoom } from "
 import { filesBusy, getComposerFiles, readyFiles, removeFile, restoreFiles, splitFileTags, takeReadyFiles, useComposerFiles, withFiles } from "../../../lib/composer-files";
 import {
   attachmentPictures,
+  canMarkUp,
   cancelPreparingComposerImage,
   composerImageOrder,
   finishPreparingComposerImage,
@@ -46,7 +47,9 @@ import {
   getComposerPreparingImages,
   moveComposerImages,
   preparingComposerImageKey,
+  sentPictureCount,
   setComposerImages,
+  withMarkedUp,
   startPreparingComposerImage,
   takeComposerImages,
   useComposerImages,
@@ -275,9 +278,11 @@ function ComposerBody({
   const atts = useComposerImages(editingPrompt ? null : draftKey);
   const preparing = useComposerPreparingImages(editingPrompt ? null : draftKey);
   const preparingImages = preparing.length > 0;
+  // the pictures the markup stage shows and steps through: a long one is not marked up (#35218)
+  const stageAttachments = useMemo(() => atts.filter(canMarkUp), [atts]);
   const trayAttachments = useMemo(() => {
-    // a long picture is one tile labelled with its slice count (#35106)
-    const ready = atts.map((a) => (a.slices ? { ...a, parts: a.slices.length } : a));
+    // a long picture is one tile labelled with its slice count (#35106); it does not open the markup stage (#35218)
+    const ready = atts.map((a) => (a.slices ? { ...a, parts: a.slices.length, openable: false } : a));
     return preparing.length
       ? [...ready, ...preparing.map((item) => ({ ...item, preparing: true as const }))].sort((a, b) => composerImageOrder(a.id) - composerImageOrder(b.id))
       : ready;
@@ -446,6 +451,8 @@ function ComposerBody({
     setImagePreview((cur) => (cur && ComposerOverlay.ready() ? { ...cur, closing: true } : null));
   };
   const openImagePreview = (id: string) => {
+    const picked = getComposerImages(draftKey).find((a) => a.id === id);
+    if (picked && !canMarkUp(picked)) return;
     preloadComposerOverlay();
     setExpanded(false);
     if (stageHandle.current && imageExpanded) stageHandle.current.select(id);
@@ -459,22 +466,25 @@ function ComposerBody({
     if (idx < 0) return;
     const next = images.filter((a) => a.id !== id);
     setComposerImages(draftKey, next);
+    // the stage shows only pictures that can be marked up (#35218)
+    const shown = next.filter(canMarkUp);
     setImagePreview((cur) => {
       if (!cur) return null;
-      if (!next.length) return ComposerOverlay.ready() ? { ...cur, closing: true } : null;
+      if (!shown.length) return ComposerOverlay.ready() ? { ...cur, closing: true } : null;
       if (cur.id !== id) return cur;
-      return { ...cur, id: next[Math.min(Math.max(idx, 0), next.length - 1)].id };
+      return { ...cur, id: shown[Math.min(Math.max(idx, 0), shown.length - 1)].id };
     });
   };
   const updateAttachment = (id: string, img: DraftImage, state: EditState) => {
     if (!canWriteDraft()) return;
     const images = getComposerImages(draftKey);
     const old = images.find((a) => a.id === id);
-    if (!old) return;
+    // a long picture is never marked up: the edit would send it whole, without its slices (#35218)
+    if (!old || !canMarkUp(old)) return;
     // the picture as it came stays the source (the first edit's tile URL, kept); the earlier result goes
     const source = old.edited?.source ?? old.url;
     const updated = fromDraftImage(img, old.id, { source, ...state }, old.original);
-    setComposerImages(draftKey, images.map((a) => (a.id === id ? updated : a)));
+    setComposerImages(draftKey, withMarkedUp(images, id, updated));
   };
   const keyNow = useRef(draftKey);
   keyNow.current = draftKey;
@@ -1248,7 +1258,8 @@ function ComposerBody({
     // picked contexts ride in front as <persona-context> tags (docs/protocol/protocol.md "Tags in messages"), the quote as `> ` lines,
     // files after the words as <persona-file> tags, the words as typed (with none, a line saying to look at them)
     const said = withSliceNotes(!fullText.trim() && !images.length && sentFiles.length ? t("chat-composer.see_files") : fullText, sent);
-    const body = withFiles(withQuoteBlock(q, said, sent.length), sentFiles);
+    // a comment's pictures come after every sent picture, a long one counting each slice (#35218)
+    const body = withFiles(withQuoteBlock(q, said, sentPictureCount(sent)), sentFiles);
     const quoteReply = q.some((x) => !x.comment);
     const leading = [...refs.filter((r) => r.kind !== "skill" || !selected.some((s) => s.kind === "skill" && s.attrs?.ref === r.attrs?.ref)),
       ...selected.filter((r) => r.kind !== "file")];
@@ -1381,7 +1392,7 @@ function ComposerBody({
           <Suspense fallback={null}>
             <ComposerOverlay
               imageStage={{
-                attachments: atts,
+                attachments: stageAttachments,
                 activeId: imagePreview.id,
                 closing: Boolean(imagePreview.closing),
                 compact,

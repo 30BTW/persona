@@ -10,6 +10,8 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -24,6 +26,11 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import persona.core.contracts.ImageLimits
+import persona.core.contracts.api.DraftSnapshot
+import persona.core.contracts.api.DraftKey
+import persona.core.contracts.api.DraftAttachment
+import persona.core.contracts.JsonCodec
+import persona.core.contracts.HubScope
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.ChatComposerService
 import persona.core.contracts.api.ComposerDelivery
@@ -235,6 +242,82 @@ class LongImageSlicesTest {
         val local = photo("a").copy(uri = "content://x/a")
         assertTrue(local.editable)
         assertFalse("a sliced picture is not offered to the editor", local.copy(path = "/a-1.jpg\n/a-2.jpg").editable)
+    }
+
+    // --- follow-ups from the #35211 review (#35218) ---
+
+    private val justLong = PictureGeometry(1080, 2300, regions = true)
+    private fun countJustLong(step: SliceStep) = pictureSliceRanges(justLong, 1600, step).size
+
+    @Test fun aPlanOfOnePieceIsAnOrdinaryPicture() {
+        assertEquals("1080 × 2300 is long", 1080, longImageShortSide(1080, 2300, 1600))
+        assertEquals("it takes two slices at full width", 2, countJustLong(SliceStep(1080, 75)))
+        assertEquals("and one at 720", 1, countJustLong(SliceStep(720, 60)))
+        val measure: (SliceStep) -> List<Long> = { step -> List(countJustLong(step)) { step.shortSide * step.quality * 10L } }
+        val plan = planLongImage(1080, ImageLimits.Standard, countRoom = 1, byteRoom = 30L shl 20, ::countJustLong, measure)
+        assertNull("one piece is not a split", plan.slices)
+        assertEquals(720 * 60 * 10L, plan.minBytes)
+
+        val composed = planComposerPhotos(emptyList(), listOf(
+            PhotoCandidate(ComposerAttachment("long", "long.png", "content://x/long", image = true, size = 9_000_000),
+                long = LongPhoto { countRoom, byteRoom -> planLongImage(1080, ImageLimits.Standard, countRoom, byteRoom, ::countJustLong, measure) }),
+        ), ImageLimits(perMessage = 1), canSpill = true)
+        val picture = composed.acceptedPhotos.single()
+        assertNull("no \"Split into 1\" badge", picture.slices)
+        assertEquals(1, picture.pictureCount)
+        assertTrue("once up, it can be marked up like any photo", picture.copy(path = "/tmp/long.jpg").editable)
+        assertTrue(composed.partialSlices.isEmpty())
+        assertTrue(composed.notices(context.resources, ImageLimits(perMessage = 1)).isEmpty())
+        val state = ChatComposerState().apply {
+            longImageNote = { _, _ -> "(split)" }
+            attachments = listOf(picture.copy(path = "/tmp/long.jpg", uploadState = DraftUploadState.Uploaded))
+        }
+        assertEquals("no order note", "<attached_images>\n/tmp/long.jpg\n</attached_images>", state.message())
+    }
+
+    @Test fun aRealOnePieceFallbackIsStagedAsAnOrdinaryPicture() {
+        val uri = pictureUri("just-long.png", 1080, 2300, lines = false)
+        val long = checkNotNull(longPhoto(context, uri, ImageLimits.Standard))
+        assertNull(long.plan(1, 30L shl 20)?.slices)
+        assertEquals(LongImageSlices(1080, 75, 2, 2), long.plan(20, 30L shl 20)?.slices)
+        assertNull("one slot: the ordinary path stages it whole",
+            stageLongImage(context, ComposerAttachment("l", "just-long.png", uri.toString(), image = true), ImageLimits.Standard) { 1 to (30L shl 20) })
+    }
+
+    @Test fun aRestoredDraftKeepsEachLongPicturesSlicePlan() {
+        val partial = photo("partial").copy(path = "/tmp/partial-1.jpg\n/tmp/partial-2.jpg", slices = LongImageSlices(720, 60, 2, 5))
+        val pending = ComposerAttachment("pending", "pending.png", "content://x/pending", image = true, size = 9_000_000,
+            uploadState = DraftUploadState.Pending, scaledBytes = 1_800_000, slices = LongImageSlices(1080, 75, 6, 6))
+        val draft = ChatComposerDraft("read these", listOf(partial, pending, photo("plain")))
+        val stored = JsonCodec.encodeToString(draft.storedAttachments())
+        val snapshot = DraftSnapshot(HubScope("hub", "pairing"), DraftKey.Chat(SessionKey("machine", "session")), draft.text, 1,
+            JsonCodec.decodeFromString(stored))
+        val restored = ChatComposerState(snapshot.composerDraft())
+        assertEquals(draft, restored.draft)
+        val (backPartial, backPending, backPlain) = restored.attachments
+        assertEquals(LongImageSlices(720, 60, 2, 5), backPartial.slices)
+        assertEquals(LongImageSlices(1080, 75, 6, 6), backPending.slices)
+        assertNull(backPlain.slices)
+        assertEquals("a pending long picture still holds its six places", 6, backPending.pictureCount)
+        assertEquals(20 - 2 - 6 - 1, composerPhotoRoom(restored.attachments, ImageLimits.Standard))
+        restored.longImageNote = { attached, total -> if (attached < total) "(cut $attached/$total)" else "(split $attached)" }
+        restored.attachments = listOf(backPartial)
+        assertEquals("the partial note, not a complete split",
+            "read these\n\n(cut 2/5)\n\n<attached_images>\n/tmp/partial-1.jpg\n/tmp/partial-2.jpg\n</attached_images>", restored.message())
+
+        // The composer's own saved state round-trips the same way.
+        val saver = ChatComposerState.Saver
+        val saved = with(saver) { object : androidx.compose.runtime.saveable.SaverScope { override fun canBeSaved(value: Any) = true }.save(ChatComposerState(draft)) }
+        assertEquals(draft.attachments.map { it.slices }, saver.restore(requireNotNull(saved))!!.attachments.map { it.slices })
+    }
+
+    @Test fun anOldDraftWithoutSlicesStillReadsAndAPlainPhotoStoresNoSliceKey() {
+        val old = """[{"id":"a","type":"Image","uri":"content://x/a","name":"a.png","uploadState":"Uploaded","uploadedPath":"/tmp/a.jpg"}]"""
+        val attachments = JsonCodec.decodeFromString<List<DraftAttachment>>(old)
+        assertNull(attachments.single().slices)
+        val draft = DraftSnapshot(HubScope("hub", "pairing"), DraftKey.Chat(SessionKey("machine", "session")), "", 1, attachments).composerDraft()
+        assertNull(draft.attachments.single().slices)
+        assertFalse(JsonCodec.encodeToString(draft.storedAttachments()).contains("slices"))
     }
 
     // --- real pictures ---

@@ -135,6 +135,35 @@ describe("composer image draft persistence", () => {
     expect(JSON.stringify(await records())).not.toContain(slices[1].data);
   });
 
+  it("numbers a comment's picture after every slice sent before it (#35218)", async () => {
+    const { withQuoteBlock } = await import("./drafts");
+    const slices = ["1", "2", "3", "4", "5", "6"].map((part) => ({ mime: "image/jpeg", data: btoa(part) }));
+    const long: Attachment = { ...picture("capture.png", "1"), mime: "image/jpeg", slices, sliceTotal: 6 };
+    const sent = [long];
+    expect(images.sentPictureCount(sent)).toBe(6);
+    expect(images.sentPictureCount([long, picture()])).toBe(7);
+    const comment = { text: "the chart", comment: { body: "Why does it dip?" }, images: [{ id: "c1", name: "drawn.png", mime: "image/png", data: btoa("drawn") }] };
+    const body = withQuoteBlock([comment], "Look at these", images.sentPictureCount(sent));
+    expect(body).toContain("Attached images for this comment (positions in this message): 7");
+    expect(body).not.toContain("positions in this message): 2");
+  });
+
+  it("never replaces a long picture with a markup edit, so its slices stay (#35218)", () => {
+    const slices = ["top", "bottom"].map((part) => ({ mime: "image/jpeg", data: btoa(part) }));
+    const long: Attachment = { ...picture("capture.png", "top"), mime: "image/jpeg", slices, sliceTotal: 2 };
+    const plain = picture("photo.png", "photo");
+    expect(images.canMarkUp(long)).toBe(false);
+    expect(images.canMarkUp(plain)).toBe(true);
+    const edit = images.fromDraftImage({ name: "capture.png", mime: "image/png", data: btoa("marked up") }, long.id);
+    const kept = images.withMarkedUp([long, plain], long.id, edit);
+    expect(kept[0]).toBe(long);
+    expect(kept[0].slices).toEqual(slices);
+    expect(kept[0].sliceTotal).toBe(2);
+    expect(images.attachmentPictures(kept[0])).toEqual(slices);
+    const editedPlain = images.fromDraftImage({ name: "photo.png", mime: "image/png", data: btoa("marked") }, plain.id);
+    expect(images.withMarkedUp([long, plain], plain.id, editedPlain)[1]).toBe(editedPlain);
+  });
+
   it("keeps the synchronous marker when only the saved draft survives a reload", async () => {
     images.setComposerImages(key, [picture()]);
     await saved();
