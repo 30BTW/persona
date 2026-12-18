@@ -68,11 +68,11 @@ Hand part of your own task to workers. Only delegated leaders have this tool. Ea
             "type": "string",
             "description": "the project directory: absolute path or ~/…; empty: your own directory when the worker runs on your computer"
           },
-{{if not .CollaborationRoles}}          "runtime": {
+          "runtime": {
             "type": "string",
             "description": "runtime (claude, codex, agy, etc.)"
           },
-{{end}}{{if not .CollaborationRoles}}          "channel": {
+{{if not .CollaborationRoles}}          "channel": {
             "type": "string",
             "description": "channel on that computer"
           },

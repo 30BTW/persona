@@ -390,7 +390,18 @@ func TestRoleDispatchToolLocalization(t *testing.T) {
 				tool := RoleDispatchTool(canonical, src)
 				legacy := Tool(canonical, src)
 				tool.Name = name
-				for _, omitted := range []string{`"launcher":`, `"runtime":`, `"channel":`} {
+				var schema struct {
+					Properties map[string]struct {
+						Items struct{ Properties map[string]json.RawMessage }
+					}
+				}
+				if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := schema.Properties["tasks"].Items.Properties["runtime"]; ok != (name == "task_plan") {
+					t.Errorf("unexpected runtime override surface for %s (%s)", canonical, src)
+				}
+				for _, omitted := range []string{`"launcher":`, `"channel":`} {
 					if strings.Contains(string(tool.InputSchema), omitted) || !strings.Contains(string(legacy.InputSchema), omitted) {
 						t.Errorf("%s should appear only in the legacy schema (%s)", omitted, src)
 					}

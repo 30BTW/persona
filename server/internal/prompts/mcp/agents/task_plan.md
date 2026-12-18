@@ -90,8 +90,8 @@ wait_seconds only observes one immediate task dispatch inline ≤50s: completed(
               { "type": "object", "required": ["new"], "additionalProperties": false, "properties": { "new": { "type": "object", "additionalProperties": false, "properties": { "branch": { "type": "string" } } } } }
             ]
           },
-{{if not .CollaborationRoles}}          "runtime": {"type": "string"},
-{{end}}{{if not .CollaborationRoles}}          "channel": {"type": "string"},
+          "runtime": {"type": "string"},
+{{if not .CollaborationRoles}}          "channel": {"type": "string"},
 {{end}}          "capability": {"type": "string", "enum": ["readonly", "plan", "workspace", "full"]},
 {{if not .CollaborationRoles}}          "launcher": {
             "type": "string"

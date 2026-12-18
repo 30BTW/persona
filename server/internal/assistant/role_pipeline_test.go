@@ -551,39 +551,56 @@ func TestReadOnlyRolePipelinePlanAutoStarts(t *testing.T) {
 	}
 }
 func TestPlanStartCreatesAndProjectsRolePipeline(t *testing.T) {
-	st := &pipelinePlanStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}, rp: newPipelineTestStore()}
-	s, _ := restartHubWithStore(t, st)
-	enablePipeline(t, s, nil)
-	plan := &TaskPlan{ID: "plan_pipeline", Conversation: "conv1", State: planOpen, Tasks: []PlanTask{{
-		Title: "Fix retry", Prompt: "fix the retry loop", Machine: "box", Cwd: "/Users/me/code/app", Permission: "bypassPermissions",
-		RolePipeline: &assistantwire.RolePipelinePlanSpec{Enabled: true},
-	}}}
-	if err := s.savePlan(t.Context(), plan); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.startPlan(t.Context(), plan.ID, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := s.loadPlan(t.Context(), plan.ID)
-	if err != nil || len(loaded.Tasks) != 1 || loaded.Tasks[0].TodoID == "" {
-		t.Fatalf("started plan = %+v %v", loaded, err)
-	}
-	p, err := s.loadRolePipeline(t.Context(), loaded.Tasks[0].TodoID)
-	if err != nil || p == nil || p.State != assistantwire.RolePipelineRunning || len(p.Stages) != 3 || p.Stages[0].Role != "@codeinsight" {
-		t.Fatalf("plan pipeline = %+v %v", p, err)
-	}
-	list, err := s.listedTodos(t.Context(), false)
-	if err != nil || len(list) == 0 {
-		t.Fatal(err)
-	}
-	found := false
-	for _, row := range list {
-		if row.ID == loaded.Tasks[0].TodoID && row.RolePipeline != nil && row.RolePipeline.State == assistantwire.RolePipelineRunning {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("the plan-created pipeline was not projected on GET /api/v1/todos")
+	on, off := true, false
+	request := &assistantwire.RolePipelinePlanSpec{Enabled: true, Stages: []assistantwire.RolePipelineStage{
+		{Role: "@codeinsight", Prompt: "Investigate retries."},
+		{Role: "@review", Prompt: "Check the findings."},
+	}}
+	for _, tc := range []struct {
+		name string
+		labs *bool
+		spec *assistantwire.RolePipelinePlanSpec
+		want bool
+	}{
+		{"fresh settings", nil, request, false},
+		{"disabled since planning", &off, request, false},
+		{"no pipeline requested", &on, nil, false},
+		{"single agent", &on, &assistantwire.RolePipelinePlanSpec{}, false},
+		{"explicit stages", &on, request, true},
+		{"default stages", &on, &assistantwire.RolePipelinePlanSpec{Enabled: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := &pipelinePlanStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}, rp: newPipelineTestStore()}
+			s, f := newQuietServiceOn(t, st)
+			seedModelRoles(t, s, testModelRoles())
+			if tc.labs != nil {
+				enablePipelineOffline(t, s)
+			}
+			plan := &TaskPlan{ID: "plan_opt_in", Conversation: "conv1", State: planOpen, Tasks: []PlanTask{{
+				Title: "Trace a retry", Prompt: "Trace the retry path.", Machine: "box", Cwd: "/code/app",
+				Readonly: true, Permission: "plan", RolePipeline: tc.spec,
+			}}}
+			require(t, s.savePlan(ctx, plan) == nil, "save plan")
+			setSettings(t, s, func(v *Settings) { v.CollaborationRoles = tc.labs })
+			_, err := s.startPlan(ctx, plan.ID, nil, false)
+			require(t, err == nil, "%v", err)
+			waitFor(t, "one linked agent", func() bool { return len(onlyTodo(s).Agents) == 1 })
+			task := onlyTodo(s)
+			// Inspect the store even when the disabled API would hide a pipeline.
+			rows, err := st.TodoRolePipelines(ctx, []string{task.ID})
+			require(t, err == nil && (len(rows) != 0) == tc.want, "stored pipelines: %v, err: %v", len(rows), err)
+			require(t, len(startsOf(f)) == 1, "expected one worker")
+			if !tc.want {
+				return
+			}
+			loaded, err := s.loadPlan(ctx, plan.ID)
+			require(t, err == nil && len(loaded.Tasks) == 1 && loaded.Tasks[0].TodoID == task.ID, "started plan = %+v %v", loaded, err)
+			list, err := s.listedTodos(ctx, false)
+			require(t, err == nil && len(list) == 1 && list[0].RolePipeline != nil, "missing pipeline: %v", err)
+			rp := list[0].RolePipeline
+			require(t, rp.State == assistantwire.RolePipelineRunning && len(rp.Stages) == cmp.Or(len(tc.spec.Stages), 3) && rp.Stages[0].Role == "@codeinsight", "pipeline = %+v", rp)
+		})
 	}
 }
 

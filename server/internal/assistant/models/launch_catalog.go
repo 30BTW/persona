@@ -1550,3 +1550,66 @@ func IsTerminalLauncherSource(source, agent string) bool {
 	}
 	return source == "" || source == "zshrc" || source == "path" || source == "persona" || source == "builtin" && agent == "claude"
 }
+
+// ResolveTaskSuccessor chooses the next worker on the stopped session's computer.
+// A nil pick keeps the original launcher and legacy permission handling.
+func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.Device, last proto.Session, todoID, runtime string, prev *assistantwire.ResolvedLaunchWire) (assistantwire.ResolvedLaunchWire, *TierPick, error) {
+	req := LaunchResolveReq{
+		Draft: assistantwire.LaunchDraftInput{
+			Machine: m.ID, Workdir: last.Cwd, Launcher: last.Launcher,
+			LegacyPermissionMode: last.PermissionMode, Todo: todoID,
+		},
+		DraftFn:            launchadapt.DraftFromTaskSuccessor,
+		KeepLegacyDefaults: true,
+		Caller:             assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
+	}
+	// A role's previous selection must not become a space override. Only
+	// inherit a role recorded for this task, never another task's assignment.
+	assigned := prev != nil && prev.Preset != "" && prev.Todo == todoID
+	roles := c.collaborationRolesEnabled(sctx)
+	if runtime != "" && !roles {
+		return assistantwire.ResolvedLaunchWire{}, nil, errors.New("collaboration roles were disabled before takeover")
+	}
+	if roles && (assigned || runtime != "") {
+		if prev == nil {
+			prev = &assistantwire.ResolvedLaunchWire{}
+		}
+		req.KeepLegacyDefaults = false
+		req.TaskDispatch, req.FailClosedReadonly, req.Target = true, true, &m
+		req.Draft.Runtime, req.Draft.Launcher = runtime, ""
+		req.Caller.Ceiling = cmp.Or(prev.Capability, dispatchcap.ModeRequiredCeiling(last.PermissionMode))
+		req.Caller.Outbound = cmp.Or(prev.Outbound, "allowed")
+		// The old runtime's mode can be writable even for enforced read-only work.
+		// Carry the ceiling separately and let a stricter role lower it.
+		req.Draft.LegacyPermissionMode = ""
+		if dispatchcap.ReadonlyIntent(false, last.PermissionMode, prev.Capability) {
+			req.Draft.Capability, req.Draft.LegacyPermissionMode, req.Draft.ReadonlyWork = "readonly", "plan", true
+		} else if last.PermissionMode == "plan" {
+			req.Draft.LegacyPermissionMode = "plan"
+		}
+		if assigned {
+			req.Draft.Preset = prev.Preset
+		}
+	} else if prev != nil {
+		d := prev.DefaultsInput()
+		req.SpaceDefaults = &d
+	}
+	resolved, pick, err := c.ResolveLaunch(sctx, req)
+	if err != nil {
+		return assistantwire.ResolvedLaunchWire{}, nil, err
+	}
+	if req.Draft.Runtime != "" && resolved.Runtime != req.Draft.Runtime {
+		return assistantwire.ResolvedLaunchWire{}, nil, errors.New("the requested successor runtime is unavailable")
+	}
+
+	if !req.KeepLegacyDefaults {
+		if pick == nil {
+			return assistantwire.ResolvedLaunchWire{}, nil, errors.New("missing collaboration role")
+		}
+		pick = c.CheckResolvedTaskQuota(sctx, resolved, pick)
+		if pick != nil && pick.QuotaBlocked {
+			return assistantwire.ResolvedLaunchWire{}, nil, errors.New(pick.QuotaNote)
+		}
+	}
+	return resolved, pick, nil
+}
