@@ -2291,6 +2291,11 @@ func TestT3CodeSteerFallbacksAndDuplicateSafety(t *testing.T) {
 			if err == nil || maybeDelivered(err) {
 				t.Fatalf("err = %v, want definite non-unknown refusal", err)
 			}
+			// The refusal states that nothing was delivered, keeping T3 Code's code and words (#35240).
+			var re *rpc.Error
+			if !errors.As(err, &re) || re.Code != code || deliveredOf(re) != "none" || !strings.Contains(re.Message, msg) {
+				t.Errorf("err = %#v, want rpc error code %q, delivered none, message containing %q", err, code, msg)
+			}
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if len(f.sends) != 0 || len(f.full) != 0 {
