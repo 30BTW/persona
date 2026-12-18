@@ -182,6 +182,7 @@ internal/assistant/inturn legacy
 internal/assistant/isolatedreview legacy
 internal/assistant/kblark legacy
 internal/assistant/kbsent legacy
+internal/assistant/kbgraph core-capability issue-34275
 internal/assistant/kbtools legacy
 internal/assistant/keptwatch legacy
 internal/assistant/kernel legacy
