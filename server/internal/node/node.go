@@ -2242,7 +2242,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// Explicit shell launchers keep their names; a discovered CLI fallback yields to its connected runtime.
 			// Ordinary pickers keep independently usable overlays when shell discovery fails. Forced recovery reads
 			// retain the error: a partial catalog is not fresh evidence that an alias disappeared.
-			ls = n.runtimes.withShell(bl, ls)
+			ls = n.withRuntimeQuotaScopes(n.runtimes.withShell(bl, ls))
 			if !forced {
 				err = nil
 			}

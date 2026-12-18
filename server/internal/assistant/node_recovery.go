@@ -112,6 +112,7 @@ func (s *Service) nodeOfflineSince(machine string) (time.Time, bool) {
 func (s *Service) NodeConnected(ctx context.Context, machine string) {
 	if machine != "" {
 		s.models().InvalidateLauncherListCache(machine)
+		s.models().HealthMachineConnected(ctx, machine)
 		s.startNodeReachable(ctx, machine)
 		s.checkSpaceDocs(ctx, machine)
 		go s.reconcileCodexGoalsForMachine(ctx, machine)
