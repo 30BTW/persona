@@ -1,0 +1,759 @@
+package kb
+
+// Coarse-grained knowledge-base use cases over the existing recording store
+// (Wave B2-2, issue #34719; contract sdk/go/kbdoc, spec S1.1/S1.2/S1.5).
+//
+// KBDoc is the domain-neutral entry point the future recording extension's
+// kbport.Store adapter will call. It is deliberately a thin orchestration over
+// the primitives the phone upload and the recording writers already use:
+// commitRecording with its undo journal, the recMu -> meetMu -> recFilesMu ->
+// metaMu lock order, putPhotosLocked/putArtifactsLocked, the meeting diff and
+// revision bump, and the Notify/Index/MeetingChanged/PurgeSearch side effects.
+// It adds no second lock, transaction or path namespace. Every id crosses as a
+// strong kbdoc type and every failure is mapped to a kbdoc error code.
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nwverse/persona/sdk/go/kbdoc"
+	"github.com/nwverse/persona/server/internal/recordingwire"
+)
+
+// kbdocMaxBookBytes bounds one whole-book replacement in process. The real
+// books are far smaller (at most MaxPhotos/MaxArtifacts entries with bounded
+// text); the ceiling only keeps a malformed or hostile patch bounded.
+const kbdocMaxBookBytes = 8 << 20
+
+// KBDoc is the coarse kbdoc use-case surface bound to one Engine.
+type KBDoc struct{ e *Engine }
+
+// KBDoc returns the coarse document use cases over this engine's store.
+func (e *Engine) KBDoc() *KBDoc { return &KBDoc{e: e} }
+
+func kbdocInvalid(field, msg string) error {
+	return &kbdoc.Error{Code: kbdoc.CodeInvalidParams, Field: field, Message: msg}
+}
+func kbdocNotFound(field, msg string) error {
+	return &kbdoc.Error{Code: kbdoc.CodeNotFound, Field: field, Message: msg}
+}
+func kbdocConflict(field, msg string) error {
+	return &kbdoc.Error{Code: kbdoc.CodeConflict, Field: field, Message: msg}
+}
+func kbdocUnavailable(msg string) error {
+	return &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: msg}
+}
+func kbdocStoreError(err error) error {
+	return &kbdoc.Error{Code: kbdoc.CodeUnavailable, Message: err.Error()}
+}
+
+// domainID validates the logical id and maps it to the store's segment key.
+// kbdoc ids are already single unreserved segments; SafeID only guards the
+// rare token (such as "...") that the filesystem segment rules would empty.
+func (k *KBDoc) domainID(id kbdoc.DomainID) (string, error) {
+	if err := kbdoc.ValidateDomainID(id); err != nil {
+		return "", err
+	}
+	rid := string(id)
+	if SafeID(rid) == "" {
+		return "", kbdocInvalid("domain_id", "is not a usable store segment")
+	}
+	return rid, nil
+}
+
+// requireDomain resolves an existing, non-deleted domain record.
+func (k *KBDoc) requireDomain(id kbdoc.DomainID) (string, *Recording, error) {
+	rid, err := k.domainID(id)
+	if err != nil {
+		return "", nil, err
+	}
+	st := k.e.Store
+	if _, gone := st.tombstones()[rid]; gone {
+		return rid, nil, kbdocNotFound("domain_id", "domain was deleted")
+	}
+	r, ok := st.Recording(rid)
+	if !ok {
+		return rid, nil, kbdocNotFound("domain_id", "no such domain")
+	}
+	return rid, r, nil
+}
+
+// --- CommitDomain -----------------------------------------------------------
+
+// CommitDomain is the single atomic multi-part write entry point. The core
+// meta/segments/transcript triple goes through commitRecording and its undo
+// journal; the auxiliary documents (minutes, meeting, summary, recap), the
+// CAS books and the bounded assets are applied with the same store locks and
+// durable writes the existing writers use. The caller holds no lock.
+func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitReceipt, error) {
+	if err := ctx.Err(); err != nil {
+		return kbdoc.CommitReceipt{}, err
+	}
+	if err := kbdoc.ValidateCommit(c); err != nil {
+		return kbdoc.CommitReceipt{}, err
+	}
+	rid, err := k.domainID(c.DomainID)
+	if err != nil {
+		return kbdoc.CommitReceipt{}, err
+	}
+	st := k.e.Store
+	if st.ReadOnly() {
+		return kbdoc.CommitReceipt{}, kbdocUnavailable("knowledge base is read-only")
+	}
+
+	now := k.e.now()
+	// recMu is the top read-compare-write lock for a recording commit; the
+	// commit and the book/meeting helpers take the lower locks in order.
+	st.recMu.Lock()
+	defer st.recMu.Unlock()
+
+	if _, gone := st.tombstones()[rid]; gone {
+		return kbdoc.CommitReceipt{}, kbdocNotFound("domain_id", "domain was deleted")
+	}
+	existing, exists := st.Recording(rid)
+
+	// BaseRevision is the record revision the caller based the commit on;
+	// zero means create-only, as the DTO states.
+	switch {
+	case c.BaseRevision == 0 && exists:
+		return kbdoc.CommitReceipt{}, kbdocConflict("base_revision", "base revision 0 requires a new domain")
+	case c.BaseRevision > 0 && (!exists || existing.Revision != c.BaseRevision):
+		return kbdoc.CommitReceipt{}, kbdocConflict("base_revision", "domain revision does not match the base")
+	}
+	create := !exists
+
+	var (
+		segs         []RecordingSegment
+		haveSegments bool
+		core         *Recording
+		coreChanged  bool
+	)
+	for _, p := range c.Docs {
+		switch p.Kind {
+		case kbdoc.DocMeta:
+			var m Recording
+			if err := json.Unmarshal(p.Content, &m); err != nil {
+				return kbdoc.CommitReceipt{}, kbdocInvalid("docs", "meta is not valid recording JSON")
+			}
+			m.ID = recordingwire.ID(rid)
+			core, coreChanged = &m, true
+		case kbdoc.DocSegments:
+			haveSegments = true
+			if err := json.Unmarshal(p.Content, &segs); err != nil {
+				return kbdoc.CommitReceipt{}, kbdocInvalid("docs", "segments are not valid JSON")
+			}
+			segs = normalizeKBDocSegments(segs)
+		}
+	}
+	if core == nil {
+		if create {
+			core = &Recording{ID: recordingwire.ID(rid)}
+		} else {
+			core = existing
+		}
+	}
+	if haveSegments {
+		// A segments part replaces the transcript of record; keep the meta
+		// counts consistent with the commit the phone path performs.
+		core.Segments = len(segs)
+		core.Chars = recordingwire.RecordChars(segs)
+		coreChanged = true
+	} else if exists {
+		// A meta-only commit must not blank the stored segments.json when the
+		// journaled triple is rewritten.
+		if raw, err := st.recordingRead(rid, "segments.json"); err == nil && raw != nil {
+			_ = json.Unmarshal(raw, &segs)
+		}
+	}
+	if core.StartedAt.IsZero() {
+		core.StartedAt = now
+	}
+	core.Updated = now
+	// A create must always persist meta.json: the store recognizes a domain by
+	// that file, and an asset/book-only first commit still has to leave a
+	// resolvable, listable domain. Without this the auxiliary writes land in a
+	// directory that Recording/List cannot see (an unreachable ghost).
+	if create {
+		coreChanged = true
+	}
+
+	if coreChanged {
+		if create {
+			core.Revision = 1
+		} else {
+			core.Revision = existing.Revision + 1
+		}
+		if err := st.commitRecording(core, segs); err != nil {
+			return kbdoc.CommitReceipt{}, mapKBDocCommitError(err)
+		}
+	}
+
+	changed := coreChanged
+	var meetingParts []string
+
+	// Auxiliary whole-document parts. These are the same files the existing
+	// writers produce; minutes keeps its json+md pair through the Core helper.
+	for _, p := range c.Docs {
+		switch p.Kind {
+		case kbdoc.DocMeta, kbdoc.DocSegments:
+			continue
+		case kbdoc.DocMinutes:
+			var m Minutes
+			if err := json.Unmarshal(p.Content, &m); err != nil {
+				return kbdoc.CommitReceipt{}, kbdocInvalid("docs", "minutes is not valid JSON")
+			}
+			if err := st.putExtensionMinutes(rid, &m); err != nil {
+				return kbdoc.CommitReceipt{}, kbdocStoreError(err)
+			}
+			changed = true
+		case kbdoc.DocMeeting:
+			_, parts, err := k.replaceMeeting(rid, p.Content, -1)
+			if err != nil {
+				return kbdoc.CommitReceipt{}, err
+			}
+			meetingParts = append(meetingParts, parts...)
+			changed = true
+		case kbdoc.DocTranscript:
+			if err := k.writeDomainPart(rid, "transcript.md", p.Content); err != nil {
+				return kbdoc.CommitReceipt{}, err
+			}
+			changed = true
+		case kbdoc.DocSummary:
+			if err := k.writeDomainPart(rid, "summary.md", p.Content); err != nil {
+				return kbdoc.CommitReceipt{}, err
+			}
+			changed = true
+		case kbdoc.DocRecap:
+			if err := k.writeDomainPart(rid, recordingwire.RecapFile, p.Content); err != nil {
+				return kbdoc.CommitReceipt{}, err
+			}
+			changed = true
+		}
+	}
+
+	// CAS books are applied with the same scalar revisions the books store.
+	bookParts := []string{}
+	for _, b := range c.ReplaceBooks {
+		newRev, parts, err := k.applyBookPatch(rid, core.StartedAt, b)
+		if err != nil {
+			return kbdoc.CommitReceipt{}, err
+		}
+		_ = newRev
+		if b.Book == kbdoc.BookPhotos {
+			bookParts = append(bookParts, PartPhotos)
+		} else if b.Book == kbdoc.BookArtifacts {
+			bookParts = append(bookParts, PartArtifacts)
+		} else {
+			meetingParts = append(meetingParts, parts...)
+		}
+		changed = true
+	}
+
+	// Bounded assets.
+	refs := make([]kbdoc.AssetRef, 0, len(c.Assets))
+	for _, a := range c.Assets {
+		ref, err := k.putAsset(ctx, rid, a)
+		if err != nil {
+			return kbdoc.CommitReceipt{}, err
+		}
+		refs = append(refs, ref)
+		changed = true
+	}
+
+	// Commit side effects, the same ones the phone/extension commits fire.
+	if coreChanged {
+		st.notify(KindRecording, rid, string(recordingwire.ChangeMetadata))
+		st.notify(KindRecording, rid, string(recordingwire.ChangeMessages))
+		k.e.index(KindRecording, rid, core.Name, core.Tagging, core.OneLine, core.StartedAt)
+		st.SearchIndexPurge()
+	}
+	if len(bookParts) > 0 {
+		k.e.meetingChanged(rid, bookParts)
+	}
+	if len(meetingParts) > 0 {
+		k.e.meetingChanged(rid, meetingParts)
+	}
+
+	rev := int64(0)
+	if existing != nil {
+		rev = existing.Revision
+	}
+	if coreChanged {
+		rev = core.Revision
+	}
+	return kbdoc.CommitReceipt{
+		DomainID:    c.DomainID,
+		Revision:    rev,
+		Created:     create,
+		Unchanged:   !changed,
+		Assets:      refs,
+		CommittedAt: now,
+	}, nil
+}
+
+// writeDomainPart durably writes one whole document file under the domain with
+// the files lock. It is used for the non-journaled auxiliary documents.
+func (k *KBDoc) writeDomainPart(rid, name string, content []byte) error {
+	st := k.e.Store
+	st.recFilesMu.Lock()
+	defer st.recFilesMu.Unlock()
+	if _, gone := st.tombstones()[rid]; gone {
+		return kbdocNotFound("domain_id", "domain was deleted")
+	}
+	if err := writeRecordingFile(st.path(KindRecording, rid, name), content); err != nil {
+		return kbdocStoreError(err)
+	}
+	return nil
+}
+
+func mapKBDocCommitError(err error) error {
+	switch {
+	case errors.Is(err, ErrReadOnly):
+		return kbdocUnavailable("knowledge base is read-only")
+	case errors.Is(err, ErrRecordingDeleted):
+		return kbdocNotFound("domain_id", "domain was deleted")
+	default:
+		return kbdocStoreError(err)
+	}
+}
+
+// --- UpdateBook -------------------------------------------------------------
+
+// UpdateBook replaces one structured book as a whole under CAS. Photos and
+// artifacts carry a scalar Rev; the meeting book's version is the monotonic
+// sum of its per-part revisions (every Core meeting write increments at least
+// one of them), which is a valid optimistic token without changing meeting.json.
+// The Core bumps the revision and emits the change notification.
+func (k *KBDoc) UpdateBook(ctx context.Context, id kbdoc.DomainID, p kbdoc.BookPatch) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if err := kbdoc.ValidateBookPatch(p); err != nil {
+		return 0, err
+	}
+	rid, r, err := k.requireDomain(id)
+	if err != nil {
+		return 0, err
+	}
+	newRev, parts, err := k.applyBookPatch(rid, r.StartedAt, p)
+	if err != nil {
+		return 0, err
+	}
+	st := k.e.Store
+	switch p.Book {
+	case kbdoc.BookPhotos:
+		st.notify(KindRecording, rid, string(recordingwire.ChangeMetadata))
+		k.e.meetingChanged(rid, []string{PartPhotos})
+	case kbdoc.BookArtifacts:
+		st.notify(KindRecording, rid, string(recordingwire.ChangeMetadata))
+		k.e.meetingChanged(rid, []string{PartArtifacts})
+	case kbdoc.BookMeeting:
+		k.e.meetingChanged(rid, parts)
+	}
+	return newRev, nil
+}
+
+// applyBookPatch validates and applies one CAS book replacement. It returns the
+// new book revision and, for meeting, the changed meeting parts. It does not
+// emit notifications; callers do so once the locks are released.
+func (k *KBDoc) applyBookPatch(rid string, start time.Time, p kbdoc.BookPatch) (int64, []string, error) {
+	switch p.Book {
+	case kbdoc.BookPhotos:
+		rev, err := k.applyPhotosBook(rid, start, p)
+		return rev, nil, err
+	case kbdoc.BookArtifacts:
+		rev, err := k.applyArtifactsBook(rid, start, p)
+		return rev, nil, err
+	case kbdoc.BookMeeting:
+		return k.replaceMeeting(rid, p.Data, p.Revision)
+	default:
+		return 0, nil, kbdocInvalid("book", "must be one of photos, artifacts or meeting")
+	}
+}
+
+func (k *KBDoc) applyPhotosBook(rid string, start time.Time, p kbdoc.BookPatch) (int64, error) {
+	if len(p.Data) > kbdocMaxBookBytes {
+		return 0, kbdocInvalid("data", "exceeds the book size limit")
+	}
+	var b photoBook
+	if err := json.Unmarshal(p.Data, &b); err != nil {
+		return 0, kbdocInvalid("data", "photos book is not valid JSON")
+	}
+	if len(b.Photos) > MaxPhotos {
+		return 0, kbdocInvalid("data", fmt.Sprintf("at most %d photos", MaxPhotos))
+	}
+	st := k.e.Store
+	st.recFilesMu.Lock()
+	defer st.recFilesMu.Unlock()
+	if !st.photosHereLocked(rid) {
+		return 0, kbdocNotFound("domain_id", "domain has no stored record")
+	}
+	current, _, err := st.readPhotosLocked(rid)
+	if err != nil {
+		return 0, kbdocStoreError(err)
+	}
+	if p.Revision != current.Rev {
+		return 0, kbdocConflict("revision", fmt.Sprintf("photos book is at revision %d", current.Rev))
+	}
+	normalizePhotoBookNext(&b)
+	b.Rev = p.Revision + 1
+	if err := st.putPhotosLocked(rid, &b, start, st.Zone()); err != nil {
+		if errors.Is(err, ErrReadOnly) {
+			return 0, kbdocUnavailable("knowledge base is read-only")
+		}
+		return 0, kbdocStoreError(err)
+	}
+	return b.Rev, nil
+}
+
+func (k *KBDoc) applyArtifactsBook(rid string, start time.Time, p kbdoc.BookPatch) (int64, error) {
+	if len(p.Data) > kbdocMaxBookBytes {
+		return 0, kbdocInvalid("data", "exceeds the book size limit")
+	}
+	var b artifactBook
+	if err := json.Unmarshal(p.Data, &b); err != nil {
+		return 0, kbdocInvalid("data", "artifacts book is not valid JSON")
+	}
+	if len(b.Artifacts) > MaxArtifacts {
+		return 0, kbdocInvalid("data", fmt.Sprintf("at most %d artifacts", MaxArtifacts))
+	}
+	st := k.e.Store
+	st.recFilesMu.Lock()
+	defer st.recFilesMu.Unlock()
+	if !st.photosHereLocked(rid) {
+		return 0, kbdocNotFound("domain_id", "domain has no stored record")
+	}
+	current, _, err := st.readArtifactsLocked(rid)
+	if err != nil {
+		return 0, kbdocStoreError(err)
+	}
+	if p.Revision != current.Rev {
+		return 0, kbdocConflict("revision", fmt.Sprintf("artifacts book is at revision %d", current.Rev))
+	}
+	b.Next = max(b.Next, 1)
+	for _, a := range b.Artifacts {
+		b.Next = max(b.Next, a.N+1)
+	}
+	b.Rev = p.Revision + 1
+	if err := st.putArtifactsLocked(rid, &b, start, st.Zone()); err != nil {
+		if errors.Is(err, ErrReadOnly) {
+			return 0, kbdocUnavailable("knowledge base is read-only")
+		}
+		return 0, kbdocStoreError(err)
+	}
+	return b.Rev, nil
+}
+
+// replaceMeeting applies a whole meeting.json replacement under meetMu and the
+// store's meeting diff/revision rules. expectRev < 0 skips the scalar CAS (the
+// record-level commit CAS already guards the write).
+func (k *KBDoc) replaceMeeting(rid string, raw []byte, expectRev int64) (int64, []string, error) {
+	if len(raw) > kbdocMaxBookBytes {
+		return 0, nil, kbdocInvalid("data", "exceeds the book size limit")
+	}
+	var incoming Meeting
+	if err := json.Unmarshal(raw, &incoming); err != nil {
+		return 0, nil, kbdocInvalid("data", "meeting book is not valid JSON")
+	}
+	st := k.e.Store
+	st.meetMu.Lock()
+	defer st.meetMu.Unlock()
+	if _, gone := st.tombstones()[rid]; gone {
+		return 0, nil, kbdocNotFound("domain_id", "domain was deleted")
+	}
+	r, ok := st.Recording(rid)
+	if !ok {
+		return 0, nil, kbdocNotFound("domain_id", "no such domain")
+	}
+	var before Meeting
+	if r.Conv != nil {
+		before = r.Conv.Clone()
+	}
+	current := meetingBookRevision(before)
+	if expectRev >= 0 && expectRev != current {
+		return current, nil, kbdocConflict("revision", fmt.Sprintf("meeting book is at revision %d", current))
+	}
+	m := incoming
+	// The Core owns the monotonic part revisions; a caller-supplied vector is
+	// not trusted. Carry the stored vector forward and let the diff bump it.
+	m.Revs = before.Revs
+	if meetingSame(before, m) {
+		return current, nil, nil
+	}
+	parts := meetingParts(before, m)
+	bumpRevs(&m, parts)
+	if ok, err := st.putMeeting(rid, &m); err != nil {
+		return current, nil, kbdocStoreError(err)
+	} else if !ok {
+		return current, nil, kbdocNotFound("domain_id", "domain has no stored record")
+	}
+	return meetingBookRevision(m), parts, nil
+}
+
+// meetingBookRevision is the scalar CAS token for the meeting book: the sum of
+// its per-part revisions. Every Core meeting replacement that changes something
+// increments at least one part by one, so the sum is strictly monotonic.
+func meetingBookRevision(m Meeting) int64 {
+	var total int64
+	for _, rev := range m.Revs {
+		total += rev
+	}
+	return total
+}
+
+func normalizePhotoBookNext(b *photoBook) {
+	b.Next = max(b.Next, 1)
+	for _, p := range b.Photos {
+		b.Next = max(b.Next, p.N+1)
+	}
+	for _, d := range b.Deleted {
+		b.Next = max(b.Next, d.N+1)
+	}
+}
+
+func normalizeKBDocSegments(segs []RecordingSegment) []RecordingSegment {
+	out := make([]RecordingSegment, 0, len(segs))
+	for _, s := range segs {
+		s.Text = strings.TrimSpace(s.Text)
+		if s.Text == "" {
+			continue
+		}
+		s.N, s.Source = 0, ""
+		out = append(out, s)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Start < out[j].Start })
+	return out
+}
+
+// --- PutAsset / GetAsset ----------------------------------------------------
+
+// PutAsset stores one bounded asset (see kbdoc_assets.go).
+func (k *KBDoc) PutAsset(ctx context.Context, id kbdoc.DomainID, a kbdoc.AssetPut) (kbdoc.AssetRef, error) {
+	if err := ctx.Err(); err != nil {
+		return kbdoc.AssetRef{}, err
+	}
+	if err := kbdoc.ValidateAssetPut(a); err != nil {
+		return kbdoc.AssetRef{}, err
+	}
+	rid, err := k.domainID(id)
+	if err != nil {
+		return kbdoc.AssetRef{}, err
+	}
+	if _, _, err := k.requireDomain(id); err != nil {
+		return kbdoc.AssetRef{}, err
+	}
+	return k.putAsset(ctx, rid, a)
+}
+
+// GetAsset reads one bounded chunk of an asset. Reserved legacy media ids
+// (photo-<n>/artifact-<n>) resolve the existing meeting attachments; every
+// other id reads the kbdoc asset manifest.
+func (k *KBDoc) GetAsset(ctx context.Context, id kbdoc.DomainID, assetID kbdoc.AssetID, offset, max int64) (kbdoc.AssetChunk, error) {
+	if err := ctx.Err(); err != nil {
+		return kbdoc.AssetChunk{}, err
+	}
+	if kind, n, ok := parseLegacyAssetID(assetID); ok {
+		return k.getLegacyMediaAsset(ctx, id, kind, n, offset, max)
+	}
+	rid, err := k.domainID(id)
+	if err != nil {
+		return kbdoc.AssetChunk{}, err
+	}
+	if _, _, err := k.requireDomain(id); err != nil {
+		return kbdoc.AssetChunk{}, err
+	}
+	return k.getAsset(ctx, rid, assetID, offset, max)
+}
+
+// --- ReadSnapshot -----------------------------------------------------------
+
+var kbdocDocFile = map[kbdoc.DocKind]string{
+	kbdoc.DocMeta:       "meta.json",
+	kbdoc.DocSegments:   "segments.json",
+	kbdoc.DocTranscript: "transcript.md",
+	kbdoc.DocSummary:    "summary.md",
+	kbdoc.DocMinutes:    "minutes.json",
+	kbdoc.DocMeeting:    meetingFile,
+	kbdoc.DocRecap:      recordingwire.RecapFile,
+}
+
+// ReadSnapshot aggregates the requested document parts plus the books and asset
+// references of one domain. A missing part is omitted rather than an error; the
+// domain itself must exist.
+func (k *KBDoc) ReadSnapshot(ctx context.Context, id kbdoc.DomainID, kinds ...kbdoc.DocKind) (kbdoc.Snapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return kbdoc.Snapshot{}, err
+	}
+	rid, r, err := k.requireDomain(id)
+	if err != nil {
+		return kbdoc.Snapshot{}, err
+	}
+	st := k.e.Store
+	snap := kbdoc.Snapshot{DomainID: id, Revision: r.Revision, UpdatedAt: r.Updated}
+
+	seen := map[kbdoc.DocKind]bool{}
+	for _, kind := range kinds {
+		if !validKBDocKind(kind) {
+			return kbdoc.Snapshot{}, kbdocInvalid("kind", "unknown document kind")
+		}
+		if seen[kind] {
+			continue
+		}
+		seen[kind] = true
+		name := kbdocDocFile[kind]
+		raw, err := st.recordingRead(rid, name)
+		if err != nil {
+			return kbdoc.Snapshot{}, kbdocStoreError(err)
+		}
+		if raw != nil {
+			snap.Parts = append(snap.Parts, kbdoc.DocPart{Kind: kind, Content: raw, Revision: r.Revision})
+		}
+	}
+	snap.Books = k.readBooks(rid)
+	snap.Assets = k.listAssetRefs(rid)
+	return snap, nil
+}
+
+func validKBDocKind(k kbdoc.DocKind) bool {
+	switch k {
+	case kbdoc.DocMeta, kbdoc.DocSegments, kbdoc.DocTranscript, kbdoc.DocSummary,
+		kbdoc.DocMinutes, kbdoc.DocRecap, kbdoc.DocMeeting:
+		return true
+	}
+	return false
+}
+
+// readBooks returns the three structured books as whole JSON patches with their
+// current CAS revisions.
+func (k *KBDoc) readBooks(rid string) []kbdoc.BookPatch {
+	st := k.e.Store
+	st.recFilesMu.RLock()
+	defer st.recFilesMu.RUnlock()
+	var books []kbdoc.BookPatch
+
+	if raw, err := os.ReadFile(st.path(KindRecording, rid, photosFile)); err == nil {
+		var b photoBook
+		_ = json.Unmarshal(raw, &b)
+		books = append(books, kbdoc.BookPatch{Book: kbdoc.BookPhotos, Revision: b.Rev, Data: raw})
+	}
+	if raw, err := os.ReadFile(st.path(KindRecording, rid, artifactsFile)); err == nil {
+		var b artifactBook
+		_ = json.Unmarshal(raw, &b)
+		books = append(books, kbdoc.BookPatch{Book: kbdoc.BookArtifacts, Revision: b.Rev, Data: raw})
+	}
+	if raw, err := os.ReadFile(st.path(KindRecording, rid, meetingFile)); err == nil {
+		var m Meeting
+		_ = json.Unmarshal(raw, &m)
+		books = append(books, kbdoc.BookPatch{Book: kbdoc.BookMeeting, Revision: meetingBookRevision(m), Data: raw})
+	}
+	return books
+}
+
+// --- List -------------------------------------------------------------------
+
+// List pages domains newest-first with an opaque keyset cursor. Each item is a
+// metadata-only snapshot (no byte-bearing parts), matching the List contract.
+func (k *KBDoc) List(ctx context.Context, q kbdoc.ListQuery) (kbdoc.ListPage, error) {
+	if err := ctx.Err(); err != nil {
+		return kbdoc.ListPage{}, err
+	}
+	if err := kbdoc.ValidateListQuery(q); err != nil {
+		return kbdoc.ListPage{}, err
+	}
+	q = q.Clamped()
+	limit := q.Limit
+	if limit <= 0 {
+		limit = kbdoc.DefaultListLimit
+	}
+
+	var cursorTime time.Time
+	var cursorID string
+	if q.Cursor != "" {
+		t, id, err := decodeKBDocCursor(q.Cursor)
+		if err != nil {
+			return kbdoc.ListPage{}, err
+		}
+		cursorTime, cursorID = t, id
+	}
+
+	st := k.e.Store
+	gone := st.tombstones()
+	recs := st.Recordings()
+	items := make([]*Recording, 0, len(recs))
+	for _, r := range recs {
+		if _, deleted := gone[string(r.ID)]; deleted {
+			continue
+		}
+		if q.Cursor != "" && !kbdocOlderThan(r, cursorTime, cursorID) {
+			continue
+		}
+		items = append(items, r)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if !a.Updated.Equal(b.Updated) {
+			return a.Updated.After(b.Updated)
+		}
+		return string(a.ID) > string(b.ID)
+	})
+
+	page := kbdoc.ListPage{}
+	count := len(items)
+	if count > limit {
+		count = limit
+		page.More = true
+	}
+	for i := 0; i < count; i++ {
+		r := items[i]
+		page.Items = append(page.Items, kbdoc.Snapshot{
+			DomainID:  kbdoc.DomainID(r.ID),
+			Revision:  r.Revision,
+			UpdatedAt: r.Updated,
+		})
+	}
+	if page.More {
+		last := items[limit-1]
+		page.Next = encodeKBDocCursor(last.Updated, string(last.ID))
+	}
+	return page, nil
+}
+
+func kbdocOlderThan(r *Recording, cursorTime time.Time, cursorID string) bool {
+	if r.Updated.Before(cursorTime) {
+		return true
+	}
+	if r.Updated.Equal(cursorTime) && string(r.ID) < cursorID {
+		return true
+	}
+	return false
+}
+
+func encodeKBDocCursor(updated time.Time, id string) string {
+	raw := strconv.FormatInt(updated.UnixNano(), 10) + "|" + id
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func decodeKBDocCursor(cursor string) (time.Time, string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return time.Time{}, "", kbdocInvalid("cursor", "is not a valid page cursor")
+	}
+	s := string(raw)
+	sep := strings.IndexByte(s, '|')
+	if sep <= 0 || sep == len(s)-1 {
+		return time.Time{}, "", kbdocInvalid("cursor", "is not a valid page cursor")
+	}
+	nano, err := strconv.ParseInt(s[:sep], 10, 64)
+	if err != nil {
+		return time.Time{}, "", kbdocInvalid("cursor", "is not a valid page cursor")
+	}
+	return time.Unix(0, nano).UTC(), s[sep+1:], nil
+}
