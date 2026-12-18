@@ -5,6 +5,8 @@
 #   ./scripts/deploy/deploy.sh <machine id>    # only one machine (node binary; the hub restarts its connection)
 #   ./scripts/deploy/deploy.sh web             # only the web client (web/, docs/web/web.md): no restart
 #   ./scripts/deploy/deploy.sh --platforms host <machine id>  # only the deploy computer's platform
+# --fast-web (or PERSONA_DEPLOY_WEB_SCRIPT=build:development) skips test type checks, Brotli and size budgets.
+# Without it, web and full hub deploys use the release build (npm run build).
 # --platforms LIST or --platforms=LIST overrides PERSONA_DEPLOY_PLATFORMS. Use comma-separated names
 # (linux-amd64,darwin-arm64), host, or auto for reachable targets. Default: build all six platforms.
 # A filtered hub deploy keeps only the selected platforms in the local Redeploy cache.
@@ -16,6 +18,10 @@
 # PERSONA_ADMIN_ACCESS / PERSONA_ADMIN_CIDRS) sets it on the hub; without them a hub that never had one chosen asks on
 # a terminal, else keeps the default (lan) and says so.
 set -euo pipefail
+if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
+  sed -n '2,/^set -/s/^# //p' "$0"
+  exit 0
+fi
 cd "$(dirname "$0")/../.."
 # All callers, including remote build computers, serialize against the hub's lock.
 if [ "${PERSONA_OPERATION_DEPLOY_LOCKED:-}" != 1 ]; then
@@ -37,6 +43,7 @@ PLATFORMS=(linux-amd64 linux-arm64 darwin-amd64 darwin-arm64)
 WINDOWS_PLATFORMS=(windows-amd64 windows-arm64)
 ALL_PLATFORMS=("${PLATFORMS[@]}" "${WINDOWS_PLATFORMS[@]}")
 platform_filter=${PERSONA_DEPLOY_PLATFORMS:-}
+web_script=${PERSONA_DEPLOY_WEB_SCRIPT:-build}
 invalid_platform() {
   echo "deploy: invalid platform '$1'; allowed: ${ALL_PLATFORMS[*]} host auto" >&2
   exit 2
@@ -44,6 +51,7 @@ invalid_platform() {
 ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
+    --fast-web) web_script=build:development ;;
     --platforms)
       [ $# -ge 2 ] || { echo "--platforms needs a value" >&2; exit 2; }
       platform_filter=$2; [ -n "$platform_filter" ] || invalid_platform ""; shift ;;
@@ -60,6 +68,10 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+case "$web_script" in
+  build | build:development) ;;
+  *) echo "PERSONA_DEPLOY_WEB_SCRIPT must be build or build:development" >&2; exit 2 ;;
+esac
 if [ -n "$ADMIN_ACCESS" ] && ! admin_access_valid "$ADMIN_ACCESS" "$ADMIN_CIDRS"; then
   echo "--admin-access must be loopback, lan, cidrs (with --admin-cidrs a,b) or any" >&2
   exit 2
@@ -158,16 +170,40 @@ web_deps() {
 # nothing is installed, and its output is printed (the prebuild privacy scan prints its hits on stdout).
 build_web() {
   [ -f ../web/package.json ] || return 0
-  local log
-  log=$(mktemp)
-  if ! (cd ../web && web_deps && npm run build) >"$log" 2>&1; then
-    cat "$log" >&2
-    rm -f "$log"
-    echo "web: build failed (output above); nothing was deployed" >&2
-    exit 1
+  (cd ../web && web_deps && npm run "$web_script")
+}
+
+# Wait for both jobs even if one fails. Keep the deploy lock until neither can write to bin/ or dist/.
+build_assets() {
+  local go_pid= web_pid go_status=0 web_status=0
+  build_dir=$(mktemp -d)
+  trap 'rm -rf "$build_dir"' EXIT
+  if [ "${TARGETS[*]}" != web ]; then
+    build_go "$build_dir/packages" >"$build_dir/go.log" 2>&1 &
+    go_pid=$!
   fi
-  rm -f "$log"
-  echo "built web"
+  build_web >"$build_dir/web.log" 2>&1 &
+  web_pid=$!
+  if [ -n "$go_pid" ]; then wait "$go_pid" || go_status=$?; fi
+  wait "$web_pid" || web_status=$?
+  if [ "$go_status" != 0 ]; then
+    cat "$build_dir/go.log" >&2
+    echo "go: build failed (output above); nothing was deployed" >&2
+  fi
+  if [ "$web_status" != 0 ]; then
+    cat "$build_dir/web.log" >&2
+    echo "web: build failed (output above); nothing was deployed" >&2
+  fi
+  if [ "$go_status" != 0 ]; then exit "$go_status"; fi
+  if [ "$web_status" != 0 ]; then exit "$web_status"; fi
+  if [ -n "$go_pid" ]; then
+    # The background shell's array changes do not reach the parent.
+    read -ra PACKAGES < "$build_dir/packages"
+    cat "$build_dir/go.log"
+  fi
+  rm -rf "$build_dir"
+  trap - EXIT
+  if [ -f ../web/package.json ]; then echo "built web"; fi
 }
 
 # upload_web: the built web client (build_web) replaces the old one within the hub's selected state root, keeping the
@@ -189,7 +225,7 @@ $(cat ../scripts/deploy/web-swap.sh)"
   fi
   echo "web: deployed to the hub state root"
 }
-if [ "${TARGETS[*]}" = web ]; then build_web; upload_web; exit 0; fi
+if [ "${TARGETS[*]}" = web ]; then build_assets; upload_web; exit 0; fi
 # Other machines first, the hub (restart) last: the hub only picks up a new node binary when it reconnects.
 ORDERED=()
 for t in "${TARGETS[@]}"; do [ "$t" != "$HUB" ] && ORDERED+=("$t"); done
@@ -304,7 +340,7 @@ adhoc_identifiers() {
   fi
   for f in "${files[@]}"; do
     [ -f "$f" ] || continue
-    if [ -n "${platform_filter:-}" ] && [[ " ${PACKAGES[*]} ${staged_mac_hub##*/} " != *" ${f##*/} "* ]]; then
+    if [ -n "${platform_filter:-}" ] && [[ " ${PACKAGES[*]} ${staged_hub##*/} " != *" ${f##*/} "* ]]; then
       continue
     fi
     prog=${f##*/}
@@ -438,7 +474,7 @@ $command")
 install_program() {
   local id=$1 plat=$2 name=$3 bin guard= save_prev= out
   bin="bin/$name-$plat"
-  if [ "$name" != persona-manager ] && [ "$bin" != "${staged_mac_hub:-}" ]; then
+  if [ "$name" != persona-manager ] && [ "$bin" != "${staged_hub:-}" ]; then
     if declare -F prepare_build_output >/dev/null 2>&1; then
       prepare_build_output "$bin" || return 1
     fi
@@ -543,10 +579,7 @@ hub_admin_access() {
   fi
 }
 
-# On macOS, pre-build any Darwin split Hub and sign all staged Darwin artifacts in bin/
-# before touching a live machine or publishing bin/nodes/, so remote Mac deploys, local
-# persona-node updates, and Redeploy packages keep a stable certificate identity and
-# signing errors stop deployment in staging.
+# On macOS, sign all staged Darwin artifacts before installing or publishing packages.
 sign_staged_darwin_builds() {
   [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1 || return 0
   local root f base prog installed
@@ -558,23 +591,9 @@ sign_staged_darwin_builds() {
       return 0
     fi
   fi
-  if [[ " ${TARGETS[*]} " == *" $HUB "* ]]; then
-    local hp
-    hp=$(machine_platform "$HUB") || return $?
-    case "$hp" in
-      darwin-*)
-        staged_mac_hub="bin/persona-hub-$hp"
-        if declare -F prepare_build_output >/dev/null 2>&1; then
-          prepare_build_output "$staged_mac_hub" || return 1
-        fi
-        GOOS=darwin GOARCH=${hp#darwin-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "$staged_mac_hub" ./cmd/persona-hub || return 1
-        adhoc_identifiers "$staged_mac_hub"
-        ;;
-    esac
-  fi
   for f in bin/*-darwin-amd64 bin/*-darwin-arm64; do
     [ -f "$f" ] || continue
-    if [ -n "${platform_filter:-}" ] && [[ " ${PACKAGES[*]} ${staged_mac_hub##*/} " != *" ${f##*/} "* ]]; then
+    if [ -n "${platform_filter:-}" ] && [[ " ${PACKAGES[*]} ${staged_hub##*/} " != *" ${f##*/} "* ]]; then
       continue
     fi
     base=${f##*/}
@@ -732,34 +751,48 @@ if [ ${#omitted[@]} -gt 0 ] && [[ " ${TARGETS[*]} " == *" $HUB "* ]]; then
     done'
 fi
 
-staged_mac_hub=
-# The runtime packages personad carries (the DSH plugin's code, docs/integrations/runtimes.md "Auto-update"), from integrations/.
-go generate ./internal/runtimepkg
-# The release's tags (server/build-tags.txt): without the tailscale.com features persona never uses.
+staged_hub=
 TAGS="$(cat build-tags.txt)"
-prepare_build_outputs
-PACKAGES=()
-# Each platform gets the programs its nodes and managers can run. The connector
-# package is available for a switch from SSH to Persona Link.
-for plat in "${PLATFORMS[@]}"; do
-  for p in personad persona-node persona-manager persona-link; do
-    GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$p-$plat" "./cmd/$p"
-    PACKAGES+=("$p-$plat")
+build_go() {
+  local plat p
+  # The runtime packages personad carries (the DSH plugin's code, docs/integrations/runtimes.md "Auto-update"), from integrations/.
+  go generate ./internal/runtimepkg
+  prepare_build_outputs
+  PACKAGES=()
+  # Each platform gets the programs its nodes and managers can run. The connector
+  # package is available for a switch from SSH to Persona Link.
+  for plat in "${PLATFORMS[@]}"; do
+    for p in personad persona-node persona-manager persona-link; do
+      GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$p-$plat" "./cmd/$p"
+      PACKAGES+=("$p-$plat")
+    done
   done
-done
-# The Windows node programs, named with .exe as the release names them (publish.sh): no machine this script installs
-# runs Windows, but the hub keeps them for Redeploy. Without them the hub's version has no Windows build of its own,
-# and the one an earlier deploy or update left there is another build (#12958).
-for plat in ${WINDOWS_PLATFORMS[@]+"${WINDOWS_PLATFORMS[@]}"}; do
-  for p in personad persona-node; do
-    GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$p-$plat.exe" "./cmd/$p"
-    PACKAGES+=("$p-$plat.exe")
+  # The Windows node programs, named with .exe as the release names them (publish.sh): no machine this script installs
+  # runs Windows, but the hub keeps them for Redeploy. Without them the hub's version has no Windows build of its own,
+  # and the one an earlier deploy or update left there is another build (#12958).
+  for plat in ${WINDOWS_PLATFORMS[@]+"${WINDOWS_PLATFORMS[@]}"}; do
+    for p in personad persona-node; do
+      GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$p-$plat.exe" "./cmd/$p"
+      PACKAGES+=("$p-$plat.exe")
+    done
   done
-done
-adhoc_identifiers bin
-echo "built $VERSION"
-# The web client goes with the hub: built here with the binaries, uploaded after the hub restarts.
-if [[ " ${TARGETS[*]} " == *" $HUB "* ]]; then build_web; fi
+  adhoc_identifiers bin
+  echo "built $VERSION"
+  if [ "$#" -gt 0 ]; then printf '%s\n' "${PACKAGES[*]}" > "$1"; fi
+}
+
+# The web client goes with the hub. Node-only deploys need just the Go builds.
+if [[ " ${TARGETS[*]} " == *" $HUB "* ]]; then
+  build_assets
+  # Stage the split hub here too. A late compile in install_program could leave nodes partially updated.
+  hub_plat=$(machine_platform "$HUB") || exit 2
+  staged_hub="bin/persona-hub-$hub_plat"
+  prepare_build_output "$staged_hub"
+  GOOS=${hub_plat%-*} GOARCH=${hub_plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "$staged_hub" ./cmd/persona-hub
+  adhoc_identifiers "$staged_hub"
+else
+  build_go
+fi
 
 sign_staged_darwin_builds || exit 2
 if [ -z "$platform_filter" ]; then preflight_live_ancestors || exit 2; fi
@@ -767,7 +800,6 @@ if [ -z "$platform_filter" ]; then preflight_live_ancestors || exit 2; fi
 for t in "${TARGETS[@]}"; do
   case "$t" in
     "$HUB")
-      hub_plat=$(machine_platform "$t") || exit 2
       check_hub_upgrade "$t" "bin/personad-$hub_plat"
       if declare -F is_here >/dev/null 2>&1 && is_here "$t"; then
         python3 ../scripts/persona_identity.py --service hub --prepare --prefix ../scripts/deploy/db.sh | bash -s
