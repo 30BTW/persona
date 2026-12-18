@@ -1332,7 +1332,7 @@ func fetchSession(ctx context.Context, s *Service, machine, id string) (proto.Se
 		return proto.Session{}, false, err
 	}
 	if res.OK {
-		decorateLimit(&res.Session)
+		decorateFetched(&res.Session) // keeps a transient error's recovery time (#34892)
 	}
 	return res.Session, res.OK, nil
 }
