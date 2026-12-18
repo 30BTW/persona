@@ -69,7 +69,7 @@ func TestAdoptRacingAnExitNeverOrphansTheProcess(t *testing.T) {
 	a, b := assistantNode(t), assistantNode(t)
 	for i := range 200 {
 		k := newAssistantKeeper()
-		a.keeper, b.keeper = k, k
+		a.keeperState, b.keeperState = k, k
 		p := fakeAssistantProc(id, 4100+i, "", false, false)
 		p.cx = &codexConn{p: p, key: key}
 		p.owner.Bind(a)

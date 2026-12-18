@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 	"github.com/nwverse/persona/server/internal/sessionhost/handover"
@@ -302,9 +303,7 @@ func TestAgyCompanionSurvivesANodeKilledOutright(t *testing.T) {
 	<-r.done
 	r.streams.Halt()
 	co.host.setAgyBridge(false)
-	runnerRecords.Lock()
-	clear(runnerRecords.written)
-	runnerRecords.Unlock()
+	runnerRecords.Get().Clear()
 	if health, err := noderunner.Probe(t.Context(), co.data, co.conv); err != nil || !health.Alive {
 		t.Fatalf("the companion after its node was killed: %+v %v", health, err)
 	}
@@ -370,7 +369,7 @@ func TestCompanionRecordsWithoutTheirRunnerAreDropped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := writePrivateFile(companionRecordPath(data, name), b); err != nil {
+		if err := resident.WritePrivateFile(companionRecordPath(data, name), b); err != nil {
 			t.Fatal(err)
 		}
 	}

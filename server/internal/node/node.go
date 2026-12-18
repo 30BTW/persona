@@ -43,6 +43,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
 	"github.com/nwverse/persona/server/internal/node/machdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/node/tailcatnode"
@@ -471,8 +472,10 @@ type Node struct {
 	runtimes       *runtimeRegistry
 	runtimeHost    *RuntimeHost
 	autoCompanions bool
-	// keeper: a resident node's conversations between hub connections (assistant_keep.go); nil without one.
-	keeper *assistantKeeper
+	// resident is the process-long L1 kernel shared by every Node generation (nil on standalone/test Nodes).
+	resident *resident.Resident
+	// keeperState is the compat view of the process-long conversation state; read via keeper() (W6-2 moves it).
+	keeperState *assistantKeeper
 	// Resuming (attach_resume.go): a resident node keeps a connection whose transport ended resumeWindow for the
 	// manager to take back; onPeer is told the connection's peer once it is made.
 	resumeWindow time.Duration
@@ -807,7 +810,7 @@ func (n *Node) prepareAgentFiles() {
 func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *localServices) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if n.keeper != nil {
+	if n.keeper() != nil {
 		defer n.handOverAssistants() // last, once nothing of this connection runs (assistant_keep.go)
 	}
 	n.logical = n.execution().Connect(ctx)
@@ -893,9 +896,9 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	n.codices.report = func(cfg proto.CodexConfig) { _ = n.peer.Notify("codex.inventory", cfg) }
 	go n.runCodex(ctx)
 	var adopted []*assistantProc
-	if n.keeper != nil { // before the state loads: a conversation taken over has lost no background task
+	if n.keeper() != nil { // before the state loads: a conversation taken over has lost no background task
 		n.installRunnerAdoptions() // runners an earlier node process handed over (runner_handover.go)
-		adopted = n.keeper.adopt(n)
+		adopted = n.keeper().adopt(n)
 	}
 	var detachRuntime func()
 	startLocalSession := func() {
@@ -918,7 +921,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	go n.warmTranscripts(ctx)
 	reaped := make(chan struct{})
 	go func() { defer close(reaped); n.reapAssistants(ctx) }()
-	if n.keeper == nil {
+	if n.keeper() == nil {
 		// The end of this connection is the end of its conversations (stopAtConnectionEnd): returned only once they
 		// have exited, since the process exits right after (`node --stdio`) and they would go on without it (#4259).
 		defer func() {

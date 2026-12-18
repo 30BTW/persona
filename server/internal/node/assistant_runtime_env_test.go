@@ -857,7 +857,7 @@ func TestRuntimeAssistantEnvironmentDisconnectBetweenHubConnectionsReleasesKeepe
 	}
 
 	n, hub := runtimeNodeOn(t, shared)
-	n.keeper = keeper
+	n.keeperState = keeper
 	t.Cleanup(func() { n.gates().close() })
 	assistantHub(hub)
 	_ = prepareRuntimeAssistantEnvironment(t, n, true)

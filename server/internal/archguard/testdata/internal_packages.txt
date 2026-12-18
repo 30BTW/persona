@@ -511,6 +511,7 @@ internal/node/modelrunreg refactor-split extracted the stateless claude/codex/ag
 internal/node/nodekit legacy
 internal/node/opencodeusage legacy
 internal/node/readonlyguard legacy
+internal/node/resident refactor-split process-long resident kernel skeleton, injectable Handle/Table containers and the extracted private record store moved from the node root hot-upgrade globals in issue-33387 Wave6-1
 internal/node/runtimeextras legacy
 internal/node/screenport legacy
 internal/node/sessionsearch legacy

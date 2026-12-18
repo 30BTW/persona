@@ -881,6 +881,7 @@ go server/internal/node/opencodeusage core
 go server/internal/node/peerrelaytest core
 go server/internal/node/planstarttest core
 go server/internal/node/readonlyguard core
+go server/internal/node/resident core
 go server/internal/node/runtimeextras core
 go server/internal/node/screenport core
 go server/internal/node/sessionsearch core

@@ -42,8 +42,8 @@ type assistantTurnRecovery struct {
 
 // recoveryReg is the AttachWithTransport table shared by every generation and keeper (#33387); callers hold n.mu and compound sections also take registry.mu (n->reg).
 func (n *Node) recoveryReg() *assistantrecovery.Registry[*assistantTurnRecovery] {
-	if n.keeper != nil && n.keeper.recovery != nil {
-		return n.keeper.recovery // read-only: the keeper/registry are set before the node serves
+	if n.keeper() != nil && n.keeper().recovery != nil {
+		return n.keeper().recovery // read-only: the keeper/registry are set before the node serves
 	}
 	if n.recovery == nil {
 		n.recovery = assistantrecovery.NewRegistry[*assistantTurnRecovery]() // hand-built node; callers hold n.mu
@@ -341,7 +341,7 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 			assistantRecoveryGapGate()
 		} // test seam: adopt runs in the owner-read/adoption-lock gap
 		// Publish a gap failure atomically with adopt's claim under the same k.mu -> reg.mu order (#33387, W5-5).
-		keeper := n.keeper
+		keeper := n.keeper()
 		if keeper != nil {
 			keeper.mu.Lock()
 		}

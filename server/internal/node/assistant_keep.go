@@ -146,10 +146,19 @@ type assistantKeeper struct {
 
 	// gp is the process's gate proxy: the conversations kept hold their addresses at it (Node.gates, gateproxy.go).
 	gp *gateProxy
+
+	// hot is the injectable container of the eight process-long hot-upgrade globals (runner_handover.go).
+	hot *processHotUpgrade
 }
 
 func newAssistantKeeper() *assistantKeeper {
-	return &assistantKeeper{procs: map[string]*assistantProc{}, recovery: assistantrecovery.NewRegistry[*assistantTurnRecovery]()}
+	return &assistantKeeper{procs: map[string]*assistantProc{}, recovery: assistantrecovery.NewRegistry[*assistantTurnRecovery](), hot: defaultHotUpgrade}
+}
+
+// keeper returns the process-long conversation compat view, the W6-1 transition seam to the Resident kernel.
+// A standalone/test Node with no keeper returns nil; callers keep their per-Node fallback.
+func (n *Node) keeper() *assistantKeeper {
+	return n.keeperState
 }
 
 // keep takes the conversations of a Node whose connection ended; the ones it cannot keep are returned, to be stopped.
@@ -418,7 +427,7 @@ func (n *Node) persistAdoptedCodexTasks(adopted []*assistantProc) {
 }
 
 func (n *Node) clearKeptStopTaskInventories() {
-	k := n.keeper
+	k := n.keeper()
 	if k == nil {
 		return
 	}
@@ -475,8 +484,8 @@ func (n *Node) handOverAssistants() {
 		unlock()
 	}
 	n.mu.Lock()
-	stop := n.keeper.keep(n, n.processes.Drain())
-	n.keeper.keepFallbacks(n.fallbacks, n.unavailable)
+	stop := n.keeper().keep(n, n.processes.Drain())
+	n.keeper().keepFallbacks(n.fallbacks, n.unavailable)
 	n.fallbacks, n.unavailable = nil, nil
 
 	n.mu.Unlock()

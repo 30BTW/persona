@@ -42,7 +42,7 @@ func TestResidentNodeKeepsConversations(t *testing.T) {
 	const id, codexID = "11111111-2222-3333-4444-000000000011", "11111111-2222-3333-4444-000000000012"
 	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeper, b.keeper = k, k
+	a.keeperState, b.keeperState = k, k
 	p := keptProc(t, a, id, "claude")
 	cx := keptProc(t, a, codexID, "codex")
 	cx.cx = &codexConn{n: a, p: cx, key: "codex-key"}

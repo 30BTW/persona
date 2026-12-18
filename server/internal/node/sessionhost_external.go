@@ -166,20 +166,12 @@ func recordCompanion(c *hostedCompanion) error {
 	if err != nil {
 		return err
 	}
-	runnerRecords.Lock()
-	defer runnerRecords.Unlock()
-	if v, ok := liveCompanions.Load(r.conv); !ok || v.(*hostedCompanion) != c || r.handedOff.Load() {
-		return nil
-	}
 	key := companionRecordKey(r.conv)
-	if string(runnerRecords.written[key]) == string(data) {
-		return nil
+	still := func() bool {
+		v, ok := liveCompanions.Load(r.conv)
+		return ok && v.(*hostedCompanion) == c && !r.handedOff.Load()
 	}
-	if err := writePrivateFile(companionRecordPath(c.dataDir, r.conv), data); err != nil {
-		return err
-	}
-	runnerRecords.written[key] = data
-	return nil
+	return runnerRecords.Get().Write(key, companionRecordPath(c.dataDir, r.conv), data, still)
 }
 
 // recordCompanionsOnce refreshes the record of every companion this process supervises (recordRunners).
