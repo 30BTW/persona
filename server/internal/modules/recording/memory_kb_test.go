@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -82,7 +81,7 @@ func (d *memoryKBDoc) ReadSnapshot(_ context.Context, id kbdoc.DomainID, kinds .
 	}
 	for _, kind := range kinds {
 		if f, ok := partFile[kind]; ok {
-			if raw, _ := e.RecordingFile(rid, f); raw != nil {
+			if raw, _ := e.recordingFile(rid, f); raw != nil {
 				snap.Parts = append(snap.Parts, kbdoc.DocPart{Kind: kind, Content: raw})
 			}
 		}
@@ -95,7 +94,7 @@ func (d *memoryKBDoc) ReadSnapshot(_ context.Context, id kbdoc.DomainID, kinds .
 		{kbdoc.BookArtifacts, rw.File("artifacts.json")},
 		{kbdoc.BookMeeting, rw.FileMeeting},
 	} {
-		if raw, _ := e.RecordingFile(rid, b.file); raw != nil {
+		if raw, _ := e.recordingFile(rid, b.file); raw != nil {
 			snap.Books = append(snap.Books, kbdoc.BookPatch{Book: b.book, Data: raw})
 		}
 	}
@@ -126,7 +125,7 @@ func (d *memoryKBDoc) ReadPart(_ context.Context, id kbdoc.DomainID, kind kbdoc.
 	if file == "" {
 		return kbdoc.DocPart{}, &kbdoc.Error{Code: kbdoc.CodeInvalidParams, Field: "kind"}
 	}
-	raw, _ := e.RecordingFile(rid, file)
+	raw, _ := e.recordingFile(rid, file)
 	if raw == nil {
 		return kbdoc.DocPart{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Field: "part"}
 	}
@@ -151,7 +150,7 @@ func (d *memoryKBDoc) ReadBook(_ context.Context, id kbdoc.DomainID, book kbdoc.
 	if file == "" {
 		return kbdoc.BookPatch{}, &kbdoc.Error{Code: kbdoc.CodeInvalidParams, Field: "book"}
 	}
-	raw, _ := e.RecordingFile(rid, file)
+	raw, _ := e.recordingFile(rid, file)
 	if raw == nil {
 		return kbdoc.BookPatch{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Field: "book"}
 	}
@@ -197,7 +196,7 @@ func (e *memoryKB) put(id rw.ID, f rw.File, v any) error {
 	return e.WriteFile(e.Path(id, f), raw)
 }
 
-func (e *memoryKB) RecordingFile(id rw.ID, f rw.File) ([]byte, error) {
+func (e *memoryKB) recordingFile(id rw.ID, f rw.File) ([]byte, error) {
 	d := &e.s.data
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -205,7 +204,7 @@ func (e *memoryKB) RecordingFile(id rw.ID, f rw.File) ([]byte, error) {
 }
 
 func (e *memoryKB) read(id rw.ID, f rw.File, v any) error {
-	raw, _ := e.RecordingFile(id, f)
+	raw, _ := e.recordingFile(id, f)
 	if raw == nil {
 		return nil
 	}
@@ -266,10 +265,13 @@ func (e *memoryKB) Recordings() []*rw.Recording {
 	return out
 }
 
-func (e *memoryKB) RecordingSnapshot(id rw.ID) (rw.Files, error) {
+// recordingSnapshot is the in-memory stand-in for the Core's committed-file
+// snapshot, kept as a test-only helper for RecordSnapshot; it is no longer part
+// of recordingwire.Reader (the writers read the selective KBDoc parts instead).
+func (e *memoryKB) recordingSnapshot(id rw.ID) (rw.Files, error) {
 	out := rw.Files{}
 	for _, f := range []rw.File{rw.FileMeta, rw.FileSegments, rw.FileMinutes, rw.FileSummary} {
-		if raw, _ := e.RecordingFile(id, f); raw != nil {
+		if raw, _ := e.recordingFile(id, f); raw != nil {
 			out[f] = raw
 		}
 	}
@@ -279,7 +281,7 @@ func (e *memoryKB) RecordingSnapshot(id rw.ID) (rw.Files, error) {
 func (e *memoryKB) RecordSnapshot(id rw.ID) (rw.Files, *rw.Meeting, rw.HubTranscript, error) {
 	e.s.data.files.RLock()
 	defer e.s.data.files.RUnlock()
-	files, _ := e.RecordingSnapshot(id)
+	files, _ := e.recordingSnapshot(id)
 	var m *rw.Meeting
 	if err := e.read(id, rw.FileMeeting, &m); err != nil {
 		return nil, nil, rw.HubTranscript{}, err
@@ -457,10 +459,6 @@ func (e *memoryKB) PhotoTexts(raw string) []rw.PhotoText {
 		out = append(out, p.Words())
 	}
 	return out
-}
-
-func (e *memoryKB) PhotoWords(p rw.PhotoText, _ bool) string {
-	return strings.Join(slices.DeleteFunc([]string{p.Caption, p.Text, p.Note}, func(s string) bool { return s == "" }), " · ")
 }
 
 func (e *memoryKB) PhotoImage(raw string, n int) (string, []byte, error) {

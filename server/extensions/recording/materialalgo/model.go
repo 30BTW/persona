@@ -60,6 +60,13 @@ const (
 	// MaxArtifactImageSide is the long-side pixel cap.
 	MaxArtifactImageSide = 4096
 
+	// MinutesLineRunes is the rune cap of one transcript line's recognized text
+	// as the minutes input reads it (recordingwire.MinutesLineRunes).
+	MinutesLineRunes = 4000
+	// MinutesArtifactRunes is the rune cap of extracted document text passed to
+	// the minutes model per artifact (recordingwire.MinutesArtifactRunes).
+	MinutesArtifactRunes = 3000
+
 	// RoomCoalesceWindow bounds how frequently repeated content updates to an
 	// already-delivered artifact start a new live room turn. The host keeps the
 	// mutable variable its tests override and passes the current value in.

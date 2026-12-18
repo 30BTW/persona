@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/recording/materialalgo"
 	"github.com/nwverse/persona/server/extensions/recording/minutesalgo"
 	ai "github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -600,7 +601,7 @@ func (e *engine) writeMinutes(ctx context.Context, id string) error {
 	// deleted from now on makes them again (photosRemake), and one deleted is cited by nothing stored
 	// (storeMinutes).
 	for _, p := range e.PhotoTexts(id) {
-		if t := e.Store.photoWords(p, true); t != "" {
+		if t := materialalgo.PhotoWords(materialalgo.PhotoText(p), true, prompts.ContextBody); t != "" {
 			lines = append(lines, minutesLine{Photo: p.N, At: p.At, Text: t})
 		}
 	}
@@ -809,7 +810,7 @@ func (e *engine) minutesArtifactLines(artifacts []storedArtifact) (lines []minut
 				remaining -= n
 			}
 		}
-		if t := e.Store.artifactWords(w, true); t != "" {
+		if t := materialalgo.ArtifactWords(toMaterialArtifactText(w), true, prompts.ContextBody); t != "" {
 			lines = append(lines, minutesLine{Artifact: a.N, At: a.At, Text: t})
 		}
 	}

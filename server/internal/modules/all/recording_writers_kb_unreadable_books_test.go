@@ -146,6 +146,35 @@ func TestWritersUnreadableArtifactsBookFailClosedAndProtectsState(t *testing.T) 
 	}
 }
 
+// A directory placeholder at segments.json (a stable EISDIR for every user,
+// including root) must make a day append fail closed with CodeUnavailable via
+// ReadPart(DocSegments), never collapse to an empty segment list and overwrite
+// the day recording. The placeholder and every committed file stay untouched.
+func TestWritersUnreadableSegmentsFailClosedAndProtectsDay(t *testing.T) {
+	now := dayClock.Add(time.Hour)
+	e := dayEngine(t, nil, &now)
+	mustPut(t, e, dayID, dayUpload(1, "早上好", "开会了"), now)
+
+	domainDir := e.Store.Path(recordingwire.KindRecording, dayID)
+	segmentsPath := filepath.Join(domainDir, "segments.json")
+	replaceWithDir(t, segmentsPath)
+	before := snapshotDomainFiles(t, domainDir)
+
+	if _, err := e.AppendRecording(dayID, dayAppend(1, 2, 2, seg(200, "新的一句"))); err == nil {
+		t.Fatal("day append with directory segments.json must error, not overwrite the day")
+	} else {
+		assertUnavailable(t, "DayAppend", err)
+	}
+
+	if info, err := os.Stat(segmentsPath); err != nil || !info.IsDir() {
+		t.Fatalf("segments.json must remain a directory placeholder, info=%v err=%v", info, err)
+	}
+	after := snapshotDomainFiles(t, domainDir)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("failed day append mutated domain files:\nbefore=%v\nafter=%v", before, after)
+	}
+}
+
 // A hostile photos book must not block the selective minutes read the
 // earlier-meetings path uses: ReadMinutesDoc goes through ReadPart only.
 func TestWritersMinutesReadUnaffectedByUnreadablePhotosBook(t *testing.T) {

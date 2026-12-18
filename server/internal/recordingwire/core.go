@@ -93,19 +93,11 @@ type Reader interface {
 	Recordings() []*Recording
 	// RecordingName is r's name in lists as it stands now (a day recording's from the day).
 	RecordingName(r *Recording) string
-	// RecordingSnapshot is recording id's committed files; RecordSnapshot the same with its meeting.json and the
+	// RecordSnapshot is recording id's committed files with its meeting.json and the
 	// hub's transcript (the transcript the minutes are made from is the rule TranscriptOfRecord of the two).
-	RecordingSnapshot(id ID) (Files, error)
 	RecordSnapshot(id ID) (Files, *Meeting, HubTranscript, error)
-	// PhotoWords is one photo's words as a line has them; ArtifactWords is the same for a shared online-meeting
-	// artifact. The books themselves (photos.json / artifacts.json), minutes and recap are read through KBDoc().
-	PhotoWords(p PhotoText, clipped bool) string
-	ArtifactWords(a ArtifactText, clipped bool) string
 	// Deleted lists recordings deleted on purpose so the phone can drop its copies.
 	Deleted() []ID
-	// RecordingFile is file f of recording id as committed (read through a pending undo journal, like every read);
-	// nil when it has none. A day's append reads the stored segments with it, not the whole snapshot.
-	RecordingFile(id ID, f File) ([]byte, error)
 	// RecordingDays is how many days a recording's text is kept (the owner's recording_text_days, the default without
 	// one; 0 means forever): an upload or an append of a recording that started before them is answered as expired.
 	RecordingDays() int

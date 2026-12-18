@@ -81,24 +81,44 @@ func TestProviderReusesStateOnlyForTheSameStore(t *testing.T) {
 	}
 }
 
-type snapshotCore struct{ recordingwire.Core }
-
-func (snapshotCore) RecordingSnapshot(id recordingwire.ID) (recordingwire.Files, error) {
-	if id != recID {
-		return nil, ErrNotFound
+// readSegments reads segments.json through the selective ReadPart(DocSegments)
+// path (never ReadSnapshot): a missing domain/part or invalid id yields nil,
+// nil (the historical absent-segments case), while CodeUnavailable and any
+// other real failure propagate fail-closed so day append never overwrites a
+// day recording with an empty segment list.
+func TestReadSegmentsViaReadPart(t *testing.T) {
+	id := recordingwire.ID("rec-segments")
+	raw := []byte(`[{"n":1,"text":"hello"}]`)
+	port := &fakeKBDocPort{part: kbdoc.DocPart{Kind: kbdoc.DocSegments, Content: raw}}
+	st := &store{kb: port}
+	got, err := st.readSegments(string(id))
+	if err != nil {
+		t.Fatalf("readSegments: %v", err)
 	}
-	return recordingwire.Files{recordingwire.FileMeta: []byte("metadata"), recordingwire.FileMinutes: []byte("minutes")}, nil
-}
-
-// The writer sees the file names used in the undo journal, including on a failed lookup.
-func TestRecordingSnapshotNames(t *testing.T) {
-	st := store{core: snapshotCore{}}
-	files, err := st.recordingSnapshot(recID)
-	if err != nil || len(files) != 2 || string(files["meta.json"]) != "metadata" || string(files["minutes.json"]) != "minutes" {
-		t.Fatalf("snapshot %q: %v", files, err)
+	if string(got) != string(raw) {
+		t.Fatalf("readSegments = %q, want %q", got, raw)
 	}
-	if files, err := st.recordingSnapshot(recID2); files != nil || !errors.Is(err, ErrNotFound) {
-		t.Fatalf("absent recording: %q %v", files, err)
+	if port.gotID != kbdoc.DomainID(id) || port.gotPart != kbdoc.DocSegments || port.partCalls != 1 {
+		t.Fatalf("ReadPart args id=%q kind=%q calls=%d", port.gotID, port.gotPart, port.partCalls)
+	}
+	if port.snapCalls != 0 {
+		t.Fatalf("readSegments must not call ReadSnapshot, got %d", port.snapCalls)
+	}
+
+	for _, code := range []kbdoc.ErrorCode{kbdoc.CodeNotFound, kbdoc.CodeInvalidParams} {
+		seg, err := (&store{kb: &fakeKBDocPort{partErr: kbdocErr(code)}}).readSegments(string(id))
+		if err != nil || seg != nil {
+			t.Fatalf("code %s: want nil bytes/nil error, got %q / %v", code, seg, err)
+		}
+	}
+
+	unavailable := kbdocErr(kbdoc.CodeUnavailable)
+	seg, err := (&store{kb: &fakeKBDocPort{partErr: unavailable}}).readSegments(string(id))
+	if err == nil || seg != nil {
+		t.Fatalf("unavailable must fail closed, got bytes=%q err=%v", seg, err)
+	}
+	if kbdoc.ErrorCodeOf(err) != kbdoc.CodeUnavailable {
+		t.Fatalf("unavailable code = %q, want %s", kbdoc.ErrorCodeOf(err), kbdoc.CodeUnavailable)
 	}
 }
 
