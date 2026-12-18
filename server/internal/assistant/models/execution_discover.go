@@ -50,14 +50,18 @@ type discoveredModel struct {
 	} `json:"effort"`
 }
 
+// Ignore malformed display metadata without losing the model on either discovery path.
+func discoveredOwner(raw json.RawMessage) string {
+	var owner string
+	if len(raw) == 0 || json.Unmarshal(raw, &owner) != nil || len(owner) > 128 || strings.IndexFunc(owner, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return ""
+	}
+	return strings.TrimSpace(owner)
+}
+
 func (m discoveredModel) Model() proto.ChannelModel {
 	out := proto.ChannelModel{Canonical: strings.TrimSpace(m.Canonical), Name: m.Name, Family: m.Family,
-		ContextWindow: max(m.Input, 0), MaxOutputTokens: max(m.Output, 0), Caps: m.Caps}
-	// Some gateways return a non-string owner. Ignore malformed display metadata without losing a model.
-	var owner string
-	if json.Unmarshal(m.OwnedBy, &owner) == nil && len(owner) <= 128 && strings.IndexFunc(owner, func(r rune) bool { return !unicode.IsPrint(r) }) < 0 {
-		out.OwnedBy = strings.TrimSpace(owner)
-	}
+		ContextWindow: max(m.Input, 0), MaxOutputTokens: max(m.Output, 0), Caps: m.Caps, OwnedBy: discoveredOwner(m.OwnedBy)}
 	for _, e := range m.Protocols {
 		if !e.Protocol.WellFormed() {
 			continue
@@ -159,13 +163,16 @@ func fetchDiscoveredModels(ctx context.Context, client *http.Client, address, ke
 		}
 		budget -= int64(len(body))
 		var result struct {
-			Data       []discoveredModel `json:"data"`
-			More       bool              `json:"has_more"`
-			Last       string            `json:"last_id"`
-			Error      json.RawMessage   `json:"error"`
-			NextCursor json.RawMessage   `json:"next_cursor"`
-			NextPage   json.RawMessage   `json:"next_page"`
-			Links      json.RawMessage   `json:"links"`
+			Data               []discoveredModel `json:"data"`
+			More               bool              `json:"has_more"`
+			Last               string            `json:"last_id"`
+			Error              json.RawMessage   `json:"error"`
+			NextCursor         json.RawMessage   `json:"next_cursor"`
+			NextPage           json.RawMessage   `json:"next_page"`
+			NextPageToken      json.RawMessage   `json:"next_page_token"`
+			NextPageTokenCamel json.RawMessage   `json:"nextPageToken"`
+			Next               json.RawMessage   `json:"next"`
+			Links              json.RawMessage   `json:"links"`
 		}
 		if json.Unmarshal(body, &result) != nil || result.Data == nil {
 			return nil, errModelDiscovery
@@ -176,8 +183,10 @@ func fetchDiscoveredModels(ctx context.Context, client *http.Client, address, ke
 			partial := resp.Header.Get("Content-Range") != "" || slices.ContainsFunc(resp.Header.Values("Link"), func(link string) bool {
 				return strings.Contains(strings.ToLower(link), "next")
 			})
-			more := discoverySignal(result.NextCursor) || discoverySignal(result.NextPage) || hasNextLink(result.Links)
-			if partial || discoverySignal(result.Error) || !result.More && more {
+			unsupported := discoverySignal(result.NextCursor) || discoverySignal(result.NextPage) ||
+				discoverySignal(result.NextPageToken) || discoverySignal(result.NextPageTokenCamel) ||
+				discoverySignal(result.Next) || hasNextLink(result.Links)
+			if partial || discoverySignal(result.Error) || unsupported {
 				return nil, errModelDiscovery
 			}
 		}

@@ -277,11 +277,20 @@ func TestHourlyChannelDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := storedChannelNamedB1(t, s, "gw")
-	for _, body := range []string{`{"data":[]}`, `{"data":[{"id":"incomplete"}],"has_more":true}`, `{"data":[{"id":"partial"}],"next_cursor":"more"}`, `{"data":[{"id":"partial"}],"error":"failed"}`, `invalid`, "partial", result.Load().(string)} {
+	for _, body := range []string{
+		`{"data":[]}`, `{"data":[{"id":"incomplete"}],"has_more":true}`,
+		`{"data":[{"id":"partial"}],"next_cursor":"more"}`,
+		`{"data":[{"id":"partial"}],"next_page_token":"more"}`,
+		`{"data":[{"id":"partial"}],"nextPageToken":"more"}`,
+		`{"data":[{"id":"partial"}],"next":"?page=2"}`,
+		`{"data":[{"id":"partial"}],"next":2}`,
+		`{"data":[{"id":"partial"}],"has_more":true,"last_id":"partial","next_page_token":"unsupported"}`,
+		`{"data":[{"id":"partial"}],"error":"failed"}`, `invalid`, "partial", result.Load().(string),
+	} {
 		result.Store(body)
 		s.refreshHourlyChannels(ctx, false)
 		if got := storedChannelNamedB1(t, s, "gw"); got.Rev() != before.Rev() {
-			t.Fatalf("failed or unchanged refresh wrote a revision: %+v", got.Models)
+			t.Fatalf("failed or unchanged refresh for %q wrote a revision: %+v", body, got.Models)
 		}
 	}
 	result.Store(`{"data":[{"id":"hidden"},{"id":"shared","owned_by":"upstream-b"},{"id":"new","owned_by":"upstream-c"}]}`)
