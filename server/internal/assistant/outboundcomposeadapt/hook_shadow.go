@@ -155,14 +155,14 @@ func (c *Component) ShadowInboxReplyWithHook(ctx context.Context, mode outboundc
 // privacy gate, matching the legacy call's eligibility input.
 func (c *Component) ShadowMessageSendWithHook(
 	ctx context.Context, mode outboundcompose.Mode,
-	machine, session, actionID, channel, target, accountScope, chatTitle, draft, ask string,
+	machine, session, actionID, channel, target, accountScope, chatTitle, draft, ask, purpose string,
 	identity string, protoOpts []proto.SenderOption, prepOptions []assistantwire.InboxOutboundOption,
 	defaultSender proto.SenderKey, privacyBlocked bool,
 	mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool,
 	ownerName ...string,
 ) bool {
 	if !privacyBlocked {
-		c.HookPrepareMessageSend(ctx, channel, accountScope, draft, ask, mentions)
+		c.HookPrepareMessageSend(ctx, channel, accountScope, draft, ask, purpose, mentions)
 	}
 	if mode != outboundcompose.ModeShadow {
 		return false
@@ -265,20 +265,36 @@ func (c *Component) HookPrepareInbox(ctx context.Context, snap InboxShadowSnapsh
 
 // HookPrepareMessageSend builds the neutral message request for a message_send
 // draft and runs its shadow. The caller applies privacy review before calling.
-func (c *Component) HookPrepareMessageSend(ctx context.Context, channel, accountScope, text, ask string, mentions []connectorwire.OutboundMention) {
+// purpose is the validated Core intent (inform/ask/review/signoff, or "" when
+// the caller supplied none); it is normalized onto the neutral vocabulary and
+// defaults to inform. mentions are structural slots only: their count is not
+// the number of recipients, so RecipientCount stays zero unless a real audience
+// count is known and supplied by a future caller.
+func (c *Component) HookPrepareMessageSend(ctx context.Context, channel, accountScope, text, ask, purpose string, mentions []connectorwire.OutboundMention) {
 	if c == nil || c.hook == nil {
 		return
 	}
 	c.hook.PrepareMessageShadow(ctx, outboundhookwire.PrepareRequest{
-		Surface:        outboundhookwire.SurfaceMessage,
-		Purpose:        outboundhookwire.PurposeInform,
-		Channel:        HookChannel(channel),
-		Origin:         outboundhookwire.OriginMain,
-		Text:           text,
-		Ask:            ask,
-		RecipientCount: len(mentions),
-		Slots:          hookOutboundMentionSlots(mentions),
+		Surface: outboundhookwire.SurfaceMessage,
+		Purpose: HookPurpose(purpose),
+		Channel: HookChannel(channel),
+		Origin:  outboundhookwire.OriginMain,
+		Text:    text,
+		Ask:     ask,
+		Slots:   hookOutboundMentionSlots(mentions),
 	})
+}
+
+// HookPurpose maps a validated Core communication purpose string onto the
+// neutral outbound purpose vocabulary. An empty or unrecognized value falls
+// back to inform, the contract's default intent.
+func HookPurpose(purpose string) outboundhookwire.Purpose {
+	switch p := outboundhookwire.Purpose(strings.ToLower(strings.TrimSpace(purpose))); p {
+	case outboundhookwire.PurposeAsk, outboundhookwire.PurposeReview, outboundhookwire.PurposeSignoff:
+		return p
+	default:
+		return outboundhookwire.PurposeInform
+	}
 }
 
 // HookObserveSent records a successful message send with anonymous metadata.

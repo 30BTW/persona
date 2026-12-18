@@ -2,6 +2,7 @@ package outboundcomposeadapt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
@@ -224,6 +226,85 @@ func TestHookShadowPrepareCountersAndCandidateCounts(t *testing.T) {
 	}
 }
 
+// TestHookPurposeNormalization checks the validated Core intent maps onto the
+// neutral purpose vocabulary and that an absent or unknown purpose defaults to
+// inform instead of being hardcoded by every caller.
+func TestHookPurposeNormalization(t *testing.T) {
+	cases := []struct {
+		in   string
+		want outboundhookwire.Purpose
+	}{
+		{"", outboundhookwire.PurposeInform},
+		{"   ", outboundhookwire.PurposeInform},
+		{"inform", outboundhookwire.PurposeInform},
+		{"ASK", outboundhookwire.PurposeAsk},
+		{" review ", outboundhookwire.PurposeReview},
+		{"Signoff", outboundhookwire.PurposeSignoff},
+		// proposal_review is rejected by ValidateMessageSendPurpose upstream;
+		// if it ever arrives here the open vocabulary still fails safe to inform.
+		{"proposal_review", outboundhookwire.PurposeInform},
+		{"unknown", outboundhookwire.PurposeInform},
+	}
+	for _, tc := range cases {
+		if got := HookPurpose(tc.in); got != tc.want {
+			t.Errorf("HookPurpose(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestHookPrepareMessageSendPurposeAndRecipientCount proves the explicit purpose
+// survives into the prepare request and that mentions are structural slots only:
+// their count must never be reported as RecipientCount when the real audience is
+// unknown, and the zero value is omitted on the wire.
+func TestHookPrepareMessageSendPurposeAndRecipientCount(t *testing.T) {
+	for _, purpose := range []string{"ask", "review", "signoff"} {
+		t.Run(purpose, func(t *testing.T) {
+			source := &hookShadowSource{}
+			provider := &hookShadowProvider{id: "p"}
+			source.set(provider)
+			c := &Component{}
+			WithHookProviders(source)(c)
+
+			mentions := []connectorwire.OutboundMention{{Ref: "ou_1", Name: "A"}, {Ref: "ou_2", Name: "B"}}
+			c.HookPrepareMessageSend(context.Background(), "lark", "scope", "draft body", "ask text", purpose, mentions)
+
+			req := provider.lastReq
+			if req.Purpose != outboundhookwire.Purpose(purpose) {
+				t.Fatalf("purpose = %q, want %q", req.Purpose, purpose)
+			}
+			if req.RecipientCount != 0 {
+				t.Fatalf("RecipientCount = %d with %d mentions and no known audience, want 0",
+					req.RecipientCount, len(mentions))
+			}
+			if len(req.Slots) != len(mentions) {
+				t.Fatalf("slots = %d, want %d structural mention slots", len(req.Slots), len(mentions))
+			}
+			raw, err := json.Marshal(wire.OutboundPrepareParams{RecipientCount: req.RecipientCount})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), "recipient_count") {
+				t.Fatalf("zero RecipientCount must be omitted from the wire JSON, got %s", raw)
+			}
+		})
+	}
+
+	// An omitted explicit purpose defaults to inform even when mentions exist.
+	source := &hookShadowSource{}
+	provider := &hookShadowProvider{id: "p"}
+	source.set(provider)
+	c := &Component{}
+	WithHookProviders(source)(c)
+	c.HookPrepareMessageSend(context.Background(), "lark", "scope", "draft body", "", "",
+		[]connectorwire.OutboundMention{{Ref: "ou_1", Name: "A"}})
+	if provider.lastReq.Purpose != outboundhookwire.PurposeInform {
+		t.Fatalf("default purpose = %q, want inform", provider.lastReq.Purpose)
+	}
+	if provider.lastReq.RecipientCount != 0 {
+		t.Fatalf("default RecipientCount = %d, want 0", provider.lastReq.RecipientCount)
+	}
+}
+
 // TestHookShadowFailOpenAndNeverLogsText covers error and panic providers that
 // embed the outbound sentinel. The shadow call must return normally, count the
 // attempt, and the fault log must contain only fixed classifications.
@@ -338,7 +419,7 @@ func TestComponentHookOptionAndPrivacyGate(t *testing.T) {
 	// Privacy-blocked drafts never reach a provider even though the hook is on.
 	if blocked := c.ShadowMessageSendWithHook(
 		context.Background(), outboundcompose.ModeOff,
-		"mac", "sess", "act", "lark", "target", "scope", "chat", "draft body", "ask",
+		"mac", "sess", "act", "lark", "target", "scope", "chat", "draft body", "ask", "",
 		"", nil, nil, "", true, mentions, "", false,
 	); blocked {
 		t.Fatal("ModeOff must report legacy shadow not run")
@@ -350,7 +431,7 @@ func TestComponentHookOptionAndPrivacyGate(t *testing.T) {
 	// Unblocked draft in ModeOff runs the neutral prepare but not the legacy shadow.
 	if ran := c.ShadowMessageSendWithHook(
 		context.Background(), outboundcompose.ModeOff,
-		"mac", "sess", "act", "lark", "target", "scope", "chat", "draft body", "ask",
+		"mac", "sess", "act", "lark", "target", "scope", "chat", "draft body", "ask", "",
 		"", nil, nil, "", false, mentions, "", false,
 	); ran {
 		t.Fatal("ModeOff must not run the legacy shadow pipeline")
@@ -385,7 +466,7 @@ func TestComponentHookOptionAndPrivacyGate(t *testing.T) {
 // (core-only builds and unit tests) safe at every call site.
 func TestHookNilReceiversAreNoops(t *testing.T) {
 	var c *Component
-	c.HookPrepareMessageSend(context.Background(), "lark", "scope", "text", "ask", nil)
+	c.HookPrepareMessageSend(context.Background(), "lark", "scope", "text", "ask", "", nil)
 	c.HookPrepareInbox(context.Background(), InboxShadowSnapshot{})
 	c.HookObserveSent(context.Background(), "lark", "scope")
 	c.HookObserveDocWrite(context.Background(), []byte(`{}`))
