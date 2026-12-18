@@ -242,10 +242,17 @@ async function watch(params, signal) {
         if (watched.get(id) !== w) return { ok: true }
         const historyChanged = !!page.history && w.history !== undefined && page.history !== w.history
         if ((page.items?.length ?? 0) > 0 || page.to_seq !== w.last || historyChanged || page.from_seq === 0) {
+          // Client-facing recovery stays limited to the capped last batch: subscribers must not issue an
+          // after_seq fetch for every internal catch-up page. batch_more is the separate hub-cache signal that the
+          // bounded loop still has another page, so an intermediate frame never looks like the transcript end.
           const moreAfter = i === 7 && page.more_after === true
+          const batchMore = page.more_after === true
           peer?.notify("session.items", {
             session_id: id, items: page.items ?? [], history: page.history,
-            from_seq: page.from_seq ?? after, to_seq: page.to_seq, ...(moreAfter ? { more_after: true } : {}),
+            from_seq: page.from_seq ?? after, to_seq: page.to_seq,
+            ...(page.committed_to_seq !== undefined ? { committed_to_seq: page.committed_to_seq } : {}),
+            ...(batchMore ? { batch_more: true } : {}),
+            ...(moreAfter ? { more_after: true } : {}),
           })
           w.last = page.to_seq
         }
