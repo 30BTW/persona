@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modelhttp"
@@ -508,7 +509,7 @@ func (n *Node) resumeOnSessionStart(pane, id string) {
 // reportCursorResumeMove updates herdr's resume command and Persona tab marker after a Persona-started Cursor pane
 // links to its native conversation (`cursor-cli-<uuid>`) or moves to another conversation (`/new`, `/resume`).
 func (n *Node) reportCursorResumeMove(pane, prevID, id string, spec agentLaunch) {
-	if pane == "" || !isCursorSessionID(id) {
+	if pane == "" || !cursor.EIsCursorSessionID(id) {
 		return
 	}
 	h, isHerdr := n.hosts.Get(host.Herdr).(*herdrHost)
@@ -592,7 +593,7 @@ func (n *Node) backfillResume(agents []host.Agent) {
 			if id == "" {
 				id = otherSession(a)
 			}
-			if !isCursorSessionID(id) && id != otherSession(a) {
+			if !cursor.EIsCursorSessionID(id) && id != otherSession(a) {
 				continue
 			}
 		} else if !validID(id) {

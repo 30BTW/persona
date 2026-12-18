@@ -719,7 +719,7 @@ func (claudeRunner) handOff(dataDir string, p *assistantProc, cursor uint64, gp 
 	if err != nil {
 		return nil, err
 	}
-	runnerRecords.Get().Forget(string(rec.Conv)) // the final word, written whatever was written before
+	runnerRecords.Forget(string(rec.Conv)) // the final word, written whatever was written before
 	if err := writeRunnerRecord(dataDir, rec, nil); err != nil {
 		log.Printf("node: runner conv=%s: handover record: %v", short(p.id), err)
 	}

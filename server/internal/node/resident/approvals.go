@@ -411,7 +411,10 @@ func NewPermCompleteRequest(sessionID string, pid int, reqID string, reqIDs []st
 //
 // Lock order: the ledger mutex is taken first; entry mutexes are taken while
 // the ledger lock is held for snapshot scans, matching the former registry
-// lock -> entry lock order. No blocking wait or RPC happens under either lock.
+// lock -> entry lock order. No blocking wait, RPC or disk IO happens under
+// either lock. The occurrence-store mutex is never taken while the ledger
+// mutex is held: Acquire reads the hint before locking and writes it only
+// after unlocking, so a flush fsync cannot block other ledger operations.
 type PermLedger struct {
 	mu             sync.Mutex
 	perms          map[PermID]*Perm
@@ -450,6 +453,20 @@ func NewPermLedgerWithOccurrences(path string) *PermLedger {
 // starts the replacement ask under the current Node.
 func (l *PermLedger) Acquire(req PermRequest, now time.Time) (entry *Perm, startAsk, alreadyDone bool) {
 	id := NewPermID(req.sessionID, req.pid, req.reqID)
+	// Recover the original first-created timestamp before taking the ledger
+	// lock. recall takes the occurrence-store lock, and a concurrent remember
+	// may hold that lock across flushLocked's blocking private-file fsync.
+	// Reading the hint inside l.mu coupled the two locks, so a slow disk flush
+	// stalled every ledger operation. The hint is best-effort and the first
+	// timestamp for a key is stable, so reading it a moment earlier never
+	// changes which occurrence wins; the ledger lock still serializes the
+	// check-and-insert below.
+	createdAt := now
+	if l.occ != nil {
+		if saved, ok := l.occ.recall(id.occurrenceKey()); ok && !saved.IsZero() {
+			createdAt = saved
+		}
+	}
 	l.mu.Lock()
 	l.pruneLocked(now)
 	if existing, ok := l.perms[id]; ok {
@@ -489,16 +506,8 @@ func (l *PermLedger) Acquire(req PermRequest, now time.Time) (entry *Perm, start
 	if l.perms == nil {
 		l.perms = map[PermID]*Perm{}
 	}
-	// A rebuilt ledger after a hot-upgrade exec has no in-memory entry. Recover
-	// the original first-created timestamp so the re-asked interaction is the
-	// same occurrence (askround.SameOccurrence). A missing/corrupt hint falls
-	// back to now, the pre-fix behaviour; it never fabricates an occurrence.
-	createdAt := now
-	if l.occ != nil {
-		if saved, ok := l.occ.recall(id.occurrenceKey()); ok && !saved.IsZero() {
-			createdAt = saved
-		}
-	}
+	// createdAt was recovered from the occurrence hint before l.mu was taken,
+	// so no occurrence-store lock or disk IO is reached under the ledger lock.
 	entry = newPerm(req, createdAt)
 	l.perms[id] = entry
 	l.mu.Unlock()

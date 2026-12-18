@@ -720,11 +720,15 @@ func New(version string, bindings ...func(*Methods, string, string, *log.Logger)
 		modes:    map[string]sessionModes{},
 		driving:  map[string]bool{},
 		events:   newHerdrEvents(),
-		cdirs:    newClaudeDirs(),
-		hooks:    newHookTurns(),
-		codices:  newCodexRegistry(),
-		runtimes: newRuntimeRegistry(),
-		screens:  newScreenLogins(),
+		// Only the opt-in out-of-process resident-upgrade E2E enables this: its
+		// isolated Codex fixture lives under the short /tmp root for socket length.
+		// Production keeps the temporary-home protection (#34815).
+		allowTempCodexHomes: os.Getenv("PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES") == "1",
+		cdirs:               newClaudeDirs(),
+		hooks:               newHookTurns(),
+		codices:             newCodexRegistry(),
+		runtimes:            newRuntimeRegistry(),
+		screens:             newScreenLogins(),
 	}
 	for _, bind := range bindings {
 		bind(n.methods(), home, dir, n.logger)

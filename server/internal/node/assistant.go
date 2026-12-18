@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -924,7 +925,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 				defaultAgent, _ = n.assistantAgent(ctx, launcherOr(requestedLauncher, "claude"))
 			}
 			if defaultAgent == "claude" || defaultAgent == traexAgent ||
-				(!resume && defaultAgent == cursorAgent && cursorACPPermissionModes.Has(requested.DefaultPermissionMode)) {
+				(!resume && defaultAgent == cursorAgent && cursor.ECursorACPPermissionModes.Has(requested.DefaultPermissionMode)) {
 				mode = requested.DefaultPermissionMode
 			}
 		}

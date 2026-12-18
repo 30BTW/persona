@@ -140,13 +140,10 @@ type assistantKeeper struct {
 
 	// gp is the process's gate proxy: the conversations kept hold their addresses at it (Node.gates, gateproxy.go).
 	gp *gateProxy
-
-	// hot is the injectable container of the eight process-long hot-upgrade globals (runner_handover.go).
-	hot *processHotUpgrade
 }
 
 func newAssistantKeeper() *assistantKeeper {
-	return &assistantKeeper{sessions: resident.NewSessions[*assistantProc](), router: resident.NewRouter[*Node](), recovery: assistantrecovery.NewRegistry[*assistantTurnRecovery](), hot: defaultHotUpgrade}
+	return &assistantKeeper{sessions: resident.NewSessions[*assistantProc](), router: resident.NewRouter[*Node](), recovery: assistantrecovery.NewRegistry[*assistantTurnRecovery]()}
 }
 
 // keeper returns the process-long compat view; a standalone/test Node has none (nil).
@@ -468,10 +465,11 @@ func (n *Node) handOverAssistants() {
 	for _, id := range recovering {
 		for {
 			n.mu.Lock()
-			r := n.recoveryReg().Lookup(id)
+			reg := n.recoveryReg()
+			r := reg.Lookup(id)
 			var done chan struct{}
 			if r != nil {
-				done = r.done
+				done = turnRecoveryDone(reg, r)
 			}
 			n.mu.Unlock()
 			if r == nil || done == nil {

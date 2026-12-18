@@ -53,6 +53,22 @@ Set `state` to `removed`, record the release in `removed_in` and keep the select
 The guard compares with the merge base and follows Git file renames under the same ID. Keep runtime
 preflight rules separate from this source audit.
 
+### Node shim classes and the N-1 exit condition (#33387)
+
+Wave 6 separates node-root compatibility shells into two classes. **B-class** shells are zero-conflict pure
+aliases or forwarders to an extracted leaf package; once every internal and test call site binds the leaf, they
+are deleted in the same refactor (W6-5 removed the generated Cursor alias surface, the AGY account forwarders
+and the Orca close forwarders). A file that instead performs a structural type conversion or resolves node-only
+context stays in the root even though it imports the leaf (`portscan_shim.go`, `claudepeer.go`).
+
+**A-class** shells preserve an actual N-1 runtime or on-disk contract and are not refactor targets. The `v1`
+record import and the hub/manager legacy deployment path (`devices/deploy_legacy.go`, the node-update legacy
+drain and busy-refusal flow) remain until BOTH hold: the fleet's oldest supported node is past the version that
+needs the legacy path (the V1 → V2 `session_host_v1` acceptance completes) AND the retirement ledger
+(`server/internal/upgrade/testdata/retirements.json`) records the provider with passing evidence and no
+consumers. Only then is the A-class provider removed in a reviewed change, with its ledger entry set to `removed`;
+a Wave 6 cleanup must not delete or weaken it to shrink the root package.
+
 The `assistant.todos-v2-boolean`, `assistant.integrations-v2-boolean`, `assistant.settings-v2-boolean`,
 `assistant.expected-todos-v2` and `assistant.expected-integrations-v2` shells are removed in `v0.21.0`
 together with the protocol-2 client floor. The L3 `Settings` fields, the six `todos_v2_*` attention

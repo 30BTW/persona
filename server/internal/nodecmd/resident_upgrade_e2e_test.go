@@ -315,6 +315,12 @@ func (r *w64Root) baseEnv() []string {
 		"TMPDIR=/tmp",
 		"PATH=" + r.binHome + ":/usr/local/bin:/usr/bin:/bin",
 		"W64_E2E_ROOT=" + r.dir,
+		// The per-scenario Codex home is under the short /tmp root (unix socket
+		// length). The node's temporary-home guard (#34815) otherwise rejects an
+		// explicitly attested fixture thread; this marks the binary as the controlled
+		// E2E fixture so the existing allowTempCodexHomes seam admits it. Production
+		// leaves the variable unset and keeps the protection.
+		"PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES=1",
 	}
 	return env
 }

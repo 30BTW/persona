@@ -44,12 +44,13 @@ var movedClusters = []struct {
 	// The auto export check covers the whole API; Relay is in autoScanNameSkip because node root still declares the
 	// unrelated byte-pipe helper func Relay in attach.go (the subpackage Relay type is reached by selector).
 	{"node", "node/runtimerelay", nil, nil},
-	// The resident kernel seam and its injectable handles (W6-1 #34717) and the session authority/owner routing
-	// (#34753): Resident, Router, Table, Sessions, Owner, RecordStore/Handle and the private record writer. The root
-	// keeps the transitional B-class shim and wiring, which match no prefix and declare none of these exports:
-	// node.go holds the Resident field, assistant_keep.go is the live-assistant keep shell (its NewRouter/Router/Sessions
-	// are selector calls into this package), attach.go calls resident.New, runner_handover.go builds the Handle and
-	// RecordStore, assistant.go uses Owner, and resident_reload.go plus resident_transport{,_unix,_other}.go stay root.
+	// The resident kernel and the session authority/owner routing (#34753): Resident, Router, Sessions, Owner and the
+	// private record writer/RecordStore. W6-5 removed the transitional Handle/Table skeletons and the
+	// processHotUpgrade container; the root keeps the wiring, which match no prefix and declare none of these
+	// exports: node.go holds the Resident field, assistant_keep.go is the live-assistant keep shell (its
+	// NewRouter/Router/Sessions are selector calls into this package), attach.go calls resident.New,
+	// runner_handover.go owns the concrete RecordStore singleton, assistant.go uses Owner, and
+	// resident_reload.go plus resident_transport{,_unix,_other}.go stay root.
 	{"node", "node/resident", nil, nil},
 	// The unified Agent execution contracts (Wave 1 Track D1, #33403): the purpose-aware launcher resolver, the typed
 	// Registry and the orthogonal capability interfaces (ModelInvoker, Starter, Sender, Discoverer, HistoryReader,
@@ -101,10 +102,11 @@ var movedClusters = []struct {
 		"codexhooks.go", "codexhooks_trust.go", "codex_projectsdb.go", "codex_live_tools.go",
 		"codex_models_cache.go", "globalhooks.go", "traex.go"}, nil},
 	// The Cursor ACP bridge/history/interactions/lock/permissions/protocol/route and cursor ask/hooks/pane cluster
-	// (#34345) moved whole into agentexec/cursor. The root keeps the *_wire.go and *_aliases_gen.go wiring shells
+	// (#34345) moved whole into agentexec/cursor. The root keeps the *_wire.go wiring shells
 	// (cursoracp_bridge_wire.go, cursoracp_route_wire.go, cursorask_wire.go, cursor_history_wire.go,
-	// cursorhooks_wire.go, cursor_pane_wire.go, cursor_probe_wire.go, cursor_state_wire.go, cursor_aliases_gen.go),
-	// so only the exact moved basenames are prefixes.
+	// cursorhooks_wire.go, cursor_pane_wire.go, cursor_probe_wire.go, cursor_state_wire.go). W6-5 (#33387)
+	// deleted the cursor_aliases_gen.go pure-alias shell and its call sites now bind the leaf's exported surface
+	// directly (cursor.E…); only the exact moved basenames are prefixes.
 	{"node", "agentexec/cursor", []string{"cursoracp_bridge.go", "cursoracp_history.go",
 		"cursoracp_interactions.go", "cursoracp_lock_unix.go", "cursoracp_lock_windows.go",
 		"cursoracp_permissions.go", "cursoracp_protocol.go", "cursoracp_route.go", "cursor_history.go",
@@ -123,13 +125,15 @@ var movedClusters = []struct {
 	{"node", "agentexec/claude", []string{"claude_desktop_envs.go", "claudepeer_other.go",
 		"claudepeer_windows.go", "claudepeer_"}, nil},
 	// The AGY transcript file and the model-run account-stat platform files moved into agentexec/agy (#34235, #34336).
-	// The root keeps modelrun_agy_account.go (the importer), modelrun_agy_pool.go and agyaliases.go; the exact moved
-	// basenames are the prefixes.
+	// The root keeps modelrun_agy_pool.go and agyaliases.go as wiring; W6-5 (#33387) deleted the
+	// modelrun_agy_account.go pure-alias shell and call sites bind the leaf directly (agy.X), with the node GOOS
+	// composition agyEffectiveSignInStamp retained in launchercheck.go. The exact moved basenames are the prefixes.
 	{"node", "agentexec/agy", []string{"agytranscript.go", "modelrun_agy_stat_unix.go",
 		"modelrun_agy_stat_other.go"}, nil},
 	// The Hermdr/ORCA terminal host stream/launch/layout/sessions/watch and the orca close platform files moved into
-	// agentexec/termhost (#34375, #34250). The root keeps hostherdr.go, hostherdrcore*.go, orca_close_shim*.go,
-	// herdrinstall.go, hostorca_procs.go and orca_terminal_close.go as wiring, so the hostherdr/orca_close stems are
+	// agentexec/termhost (#34375, #34250). The root keeps hostherdr.go, hostherdrcore*.go, herdrinstall.go,
+	// hostorca_procs.go and orca_terminal_close.go as wiring; the W6-5 orca_close_shim*.go forwarders were removed
+	// and hostorca.go/launcher_refresh_darwin.go call termhost directly, so the hostherdr/orca_close stems are
 	// unsafe; only the exact moved basenames are prefixes.
 	{"node", "agentexec/termhost", []string{"hostherdrcore_stream.go", "hostherdrcore_launch.go",
 		"hostherdr_launch.go", "hostherdr_layout.go", "hostherdr_sessions.go", "hostherdr_stream.go",
