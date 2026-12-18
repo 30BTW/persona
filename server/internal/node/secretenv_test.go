@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/secgate"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -208,7 +208,7 @@ func TestSecretEnvOverTheSocket(t *testing.T) {
 
 // The connection's line filter hides values only once there are some, framed or not.
 func TestScrubFilter(t *testing.T) {
-	s := secgate.NewSecretScrubber()
+	s := nodekit.NewSecretScrubber()
 	line := []byte(`{"result":{"text":"` + handoffTestValue + `"}}` + "\n")
 	if got := s.Filter(line); string(got) != string(line) {
 		t.Fatalf("nothing staged: %s", got)

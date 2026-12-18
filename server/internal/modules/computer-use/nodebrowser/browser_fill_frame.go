@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 import (
 	"bytes"
@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/browsersite"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
@@ -39,7 +39,7 @@ var fillFrameID = lazyre.New(`^[A-Za-z0-9._-]{1,128}$`)
 
 // fillFrameMatches says whether a frame's origin is on one item's websites; an opt-in test against the real ego
 // serves its frames over loopback http.
-var fillFrameMatches = extension.FillSiteMatches
+var fillFrameMatches = browsersite.Matches
 
 // frameAllowed says whether origin, a frame's own as the browser reported it, may take this call's values: an exact
 // https origin on the websites of every item of the call, as the page itself had to be.
@@ -78,7 +78,7 @@ func (f *browserFill) fillInFrame(ctx context.Context, req fillRequest, value []
 	}
 	script := frameFillScript(f.session, req.Label, frame, f.site, origin, value, types)
 	defer clear(script)
-	browserFillMemory.setFrames(f.session, true) // a value may land even when its outcome is lost: clear frames too
+	browserFillMemory.SetFrames(f.session, true) // a value may land even when its outcome is lost: clear frames too
 	return runFillScript(ctx, f.bin, script)
 }
 

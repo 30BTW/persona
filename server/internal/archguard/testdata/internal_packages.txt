@@ -380,6 +380,7 @@ internal/assistantwire legacy
 internal/bgjobwire legacy
 internal/botcard legacy
 internal/botport legacy
+internal/browsersite refactor-split Wave 8 P2 W8-2a (#33387) pure HTTPS-origin canonicalization and site-matching rules extracted from internal/extension so the computer-use nodebrowser module can share them through a leaf library
 internal/buildtags legacy
 internal/builtinext legacy
 internal/bus legacy
@@ -485,7 +486,6 @@ internal/netshape legacy
 internal/node legacy
 internal/node/actionbatchgate legacy
 internal/node/agygeminidir legacy
-internal/node/agyplan legacy
 internal/node/agysubagent legacy
 internal/node/agyswarm core-capability Live Swarm Board node side from PR 34453
 internal/node/assistantrecovery refactor-split extracted node-free recovery error classification, next-model selection, fallback-hold timing, usage repair and JSON-line scanning from node root assistant_recovery.go, assistant_model_recovery.go, assistant_fallback_hold.go, assistant_fallback_window.go and assistant_usage.go
@@ -502,6 +502,7 @@ internal/node/codexrewrite legacy
 internal/node/codexspare legacy
 internal/node/compactbeforeinput legacy
 internal/node/compactliveness legacy
+internal/node/computerport refactor-split Wave 8 P2 W8-2a (#33387) strongly typed BrowserBridge port and fill-taker seam separating the computer-use nodebrowser module from the node core; the browser implementation moved to internal/modules/computer-use/nodebrowser
 internal/node/displays legacy
 internal/node/echomatch legacy
 internal/node/engineport legacy
@@ -579,6 +580,7 @@ internal/runtimepkg legacy
 internal/screen legacy
 internal/scriptcli legacy
 internal/secretkey legacy
+internal/secretref refactor-split Wave 8 P2 W8-2a (#33387) pure secret-provider reference scheme parsing extracted from internal/extension so the computer-use nodebrowser module shares the rule through a leaf library
 internal/selfprofile legacy
 internal/sessionexec legacy
 internal/sessionhandoff legacy

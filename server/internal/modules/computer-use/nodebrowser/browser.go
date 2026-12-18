@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 // ego lite on this Mac, the agent browser the assistant drives (the built-in plugin ego, docs/plans/plan-ego-browser.md):
 // what is there (browser.status), installing it from its official DMG and opening it for its first-run setup
@@ -26,8 +26,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/extension"
-	"github.com/nwverse/persona/server/internal/node/displays"
+	"github.com/nwverse/persona/server/internal/browsersite"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -96,6 +96,9 @@ var egoDMG = func() string {
 
 // egoHome is where ego keeps its things; tests point it elsewhere.
 var egoHome = func() string { h, _ := os.UserHomeDir(); return h }
+
+// installOS is the OS ego installs on (tests say darwin); a package var so tests can exercise the macOS gate on Linux.
+var installOS = runtime.GOOS
 
 func browserDownloadsDir() string { return filepath.Join(egoHome(), ".persona", "browser-downloads") }
 
@@ -178,7 +181,7 @@ func openBrowserDownload(filename string) (*os.File, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	f, err := openNoBlock(path)
+	f, err := nodekit.OpenNoBlock(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open %q in Persona browser downloads: %w", filename, err)
 	}
@@ -194,8 +197,8 @@ func checkBrowserDownload(f *os.File, info os.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	if !sameFileRead(info, current) {
-		return errFileChanged
+	if !nodekit.SameFileRead(info, current) {
+		return nodekit.ErrFileChanged
 	}
 	return nil
 }
@@ -218,7 +221,7 @@ func browserDownloadInfo(params json.RawMessage) (proto.BrowserDownloadInfo, err
 		return proto.BrowserDownloadInfo{}, fmt.Errorf("read %q in Persona browser downloads: %w", p.Filename, err)
 	}
 	if size != info.Size() {
-		return proto.BrowserDownloadInfo{}, errFileChanged
+		return proto.BrowserDownloadInfo{}, nodekit.ErrFileChanged
 	}
 	if err := checkBrowserDownload(f, info); err != nil {
 		return proto.BrowserDownloadInfo{}, err
@@ -255,7 +258,7 @@ func browserDownloadChunk(params json.RawMessage) (proto.BrowserDownloadChunk, e
 		return proto.BrowserDownloadChunk{}, fmt.Errorf("read %q in Persona browser downloads: %w", p.Filename, err)
 	}
 	if n != len(data) {
-		return proto.BrowserDownloadChunk{}, errFileChanged
+		return proto.BrowserDownloadChunk{}, nodekit.ErrFileChanged
 	}
 	if err := checkBrowserDownload(f, info); err != nil {
 		return proto.BrowserDownloadChunk{}, err
@@ -289,9 +292,10 @@ func egoData() string {
 	return filepath.Join(egoHome(), "Library", "Application Support", "Citro Labs", egoName)
 }
 
-var egoJob jobSlot
+// egoJob is ego lite's one background install/open job; the shared slot lives in node/nodekit.
+var egoJob nodekit.JobSlot
 
-// The last read-only probe through ego-browser, kept a minute: status is asked often, and the probe starts Node.
+// egoProbe is the last read-only probe through ego-browser, kept a minute: status is asked often, and the probe starts Node.
 var egoProbe struct {
 	mu   sync.Mutex
 	at   time.Time
@@ -299,7 +303,10 @@ var egoProbe struct {
 	note string
 }
 
-func browserStatus(ctx context.Context) proto.Browser {
+// Status is ego lite's own state: installation, first-run setup, reachability and its job. The node root enriches the
+// returned value with the machine-wide screen/peripheral fields (ScreenSharing, displays, screen video/input, phone
+// screen) and the Checked timestamp, because those probes are shared with the Cua/computer status and stay in core.
+func Status(ctx context.Context) proto.Browser {
 	b := proto.Browser{}
 	app := egoApp()
 	if app != "" {
@@ -315,13 +322,7 @@ func browserStatus(ctx context.Context) proto.Browser {
 		}
 		b.Note = browserNote(b, b.Note)
 	}
-	b.ScreenSharing = screenSharing(ctx)
-	b.Displays = displays.ScreenDisplays(ctx, b.ScreenSharing)
-	b.ScreenVideo = screenVideoStatus(ctx) // #3954: nil until advertiseScreenVideo
-	b.ScreenInput = screenInputStatus(ctx) // #7775: nil without Persona Input
-	b.PhoneScreen = phoneScreenStatus(ctx) // #9314: nil without a Persona Input that has it
-	b.Job = egoJob.current()
-	b.Checked = time.Now().UTC() // last: the hub keeps the answer with the latest (keepBrowser)
+	b.Job = egoJob.Current()
 	return b
 }
 
@@ -361,7 +362,7 @@ func probeEgo(ctx context.Context) (bool, string) {
 	out, err := cmd.CombinedOutput()
 	egoProbe.at, egoProbe.ok, egoProbe.note = time.Now(), err == nil && bytes.Contains(out, []byte("ready ")), ""
 	if !egoProbe.ok {
-		egoProbe.note = "ego-browser 没跑通：" + oneLine(string(out), 2)
+		egoProbe.note = "ego-browser 没跑通：" + nodekit.OneLine(string(out), 2)
 		timedOut := errors.Is(pctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil && strings.TrimSpace(string(out)) == ""
 		if why := egoUnreachable(ctx, string(out), timedOut); why != "" {
 			egoProbe.note = why
@@ -384,12 +385,10 @@ func browserNote(b proto.Browser, probe string) string {
 	return ""
 }
 
+// plistString reads one key from a macOS plist; the shared reader is in nodekit because the node's screen/input
+// status helpers read the same kind of plist.
 func plistString(ctx context.Context, plist, key string) string {
-	out, err := exec.CommandContext(ctx, "/usr/bin/plutil", "-extract", key, "raw", "-o", "-", plist).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return nodekit.PlistString(ctx, plist, key)
 }
 
 // versionLess compares dotted numeric versions, treating omitted components as zero.
@@ -454,7 +453,7 @@ func installEgo(ctx context.Context, step func(string)) error {
 	step("装进「应用程序」")
 	dest := filepath.Join("/Applications", egoName+".app")
 	if out, err := exec.CommandContext(ctx, "/usr/bin/ditto", app, dest).CombinedOutput(); err != nil {
-		return fmt.Errorf("没装进「应用程序」：%s", oneLine(string(out), 2))
+		return fmt.Errorf("没装进「应用程序」：%s", nodekit.OneLine(string(out), 2))
 	}
 	if err := verifyEgoApp(ctx, dest); err != nil {
 		_ = os.RemoveAll(dest)
@@ -480,7 +479,7 @@ var fetchEgo = func(ctx context.Context, step func(string)) (app string, done fu
 	mount := filepath.Join(dir, "mnt")
 	if out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg).CombinedOutput(); err != nil {
 		os.RemoveAll(dir)
-		return "", nil, fmt.Errorf("打不开安装包：%s", oneLine(string(out), 2))
+		return "", nil, fmt.Errorf("打不开安装包：%s", nodekit.OneLine(string(out), 2))
 	}
 	done = func() {
 		_ = exec.Command("/usr/bin/hdiutil", "detach", "-force", mount).Run()
@@ -498,7 +497,7 @@ var fetchEgo = func(ctx context.Context, step func(string)) (app string, done fu
 // codesign's --strict: it fails on a Finder attribute inside the shipped app (2026-11-04, 0.6.2).
 var verifyEgoApp = func(ctx context.Context, app string) error {
 	if out, err := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--deep", app).CombinedOutput(); err != nil {
-		return fmt.Errorf("签名校验没通过：%s", oneLine(string(out), 2))
+		return fmt.Errorf("签名校验没通过：%s", nodekit.OneLine(string(out), 2))
 	}
 	info, _ := exec.CommandContext(ctx, "/usr/bin/codesign", "-dv", "--verbose=2", app).CombinedOutput()
 	if !strings.Contains(string(info), "TeamIdentifier="+egoTeam) {
@@ -506,7 +505,7 @@ var verifyEgoApp = func(ctx context.Context, app string) error {
 	}
 	gk, _ := exec.CommandContext(ctx, "/usr/sbin/spctl", "-a", "-vv", "-t", "exec", app).CombinedOutput()
 	if !strings.Contains(string(gk), "accepted") || !strings.Contains(string(gk), "Notarized") {
-		return fmt.Errorf("没有通过公证检查：%s", oneLine(string(gk), 2))
+		return fmt.Errorf("没有通过公证检查：%s", nodekit.OneLine(string(gk), 2))
 	}
 	return nil
 }
@@ -545,7 +544,7 @@ func openEgo(ctx context.Context, step func(string)) error {
 	}
 	step("在那台 Mac 上打开 ego lite")
 	if out, err := exec.CommandContext(ctx, "/usr/bin/open", app).CombinedOutput(); err != nil {
-		return fmt.Errorf("打不开 ego lite：%s", oneLine(string(out), 2))
+		return fmt.Errorf("打不开 ego lite：%s", nodekit.OneLine(string(out), 2))
 	}
 	return nil
 }
@@ -598,7 +597,7 @@ func browserCall(ctx context.Context, params json.RawMessage) (*proto.ComputerRe
 		}
 		sites := make([]string, 0, len(p.AllowedSites))
 		for _, raw := range p.AllowedSites {
-			origin, err := extension.ParseBrowserOrigin(raw)
+			origin, err := browsersite.ParseOrigin(raw)
 			if err != nil {
 				return nil, fmt.Errorf("browser.call: allowed_sites %q: %w", raw, err)
 			}
@@ -629,9 +628,9 @@ func browserCall(ctx context.Context, params json.RawMessage) (*proto.ComputerRe
 	// Fields an earlier call of this conversation filled and could not clear: cleared before anything else runs, and
 	// until they are, a script runs restricted (browser_fill.go).
 	var clearNote string
-	if browserFillMemory.isUnclear(p.Session) {
+	if browserFillMemory.IsUnclear(p.Session) {
 		if _, err := clearFills(ctx, bin, p.Session, ""); err == nil {
-			browserFillMemory.setUnclear(p.Session, false)
+			browserFillMemory.SetUnclear(p.Session, false)
 		} else {
 			clearNote = "fields a secret was filled into by an earlier call could not be cleared yet (" + err.Error() + ")"
 			if !p.Look && !p.Probe {
@@ -676,9 +675,9 @@ func browserCall(ctx context.Context, params json.RawMessage) (*proto.ComputerRe
 	var clearErr error
 	if fill != nil { // whatever the script did, the fields it filled are emptied before anything goes back
 		cleared, clearErr = clearFills(context.WithoutCancel(ctx), bin, p.Session, shotIf(p.Screenshot, shot))
-		browserFillMemory.setUnclear(p.Session, clearErr != nil)
+		browserFillMemory.SetUnclear(p.Session, clearErr != nil)
 	}
-	scrub := browserFillMemory.scrubber(p.Session)
+	scrub := browserFillMemory.Scrubber(p.Session)
 	text, result := splitBrowserOutput(scrubText(scrub, out.String()))
 	if result == nil {
 		if cctx.Err() != nil {
@@ -687,7 +686,7 @@ func browserCall(ctx context.Context, params json.RawMessage) (*proto.ComputerRe
 		if why := egoUnreachable(ctx, text, false); why != "" {
 			return nil, errors.New(why)
 		}
-		if detail := oneLine(text, 4); detail != "" {
+		if detail := nodekit.OneLine(text, 4); detail != "" {
 			return nil, fmt.Errorf("ego-browser：%s", withStaleRefHint(detail))
 		}
 		if runErr != nil {
@@ -710,17 +709,17 @@ func browserCall(ctx context.Context, params json.RawMessage) (*proto.ComputerRe
 	if clearNote != "" {
 		result["secret_clear_error"] = clearNote
 	}
-	if result["code"] == extension.CodeBrowserSiteDenied {
+	if result["code"] == browsersite.CodeDenied {
 		origin, _ := result["origin"].(string)
 		data, _ := json.Marshal(map[string]string{"origin": origin})
-		return nil, &rpc.Error{Code: extension.CodeBrowserSiteDenied, Message: "browser_site_denied: " + origin, Data: data}
+		return nil, &rpc.Error{Code: browsersite.CodeDenied, Message: "browser_site_denied: " + origin, Data: data}
 	}
 	raw, _ := json.Marshal(result)
 	if scrub != nil { // the values hidden before anything is cut, so no part of one is left at the cut
 		raw = scrub.Line(raw)
 	}
 	res := &proto.ComputerResult{Output: json.RawMessage(clipJSON(raw))}
-	res.Image = screenshotImage(shot)
+	res.Image = nodekit.ScreenshotImage(shot)
 	return res, nil
 }
 

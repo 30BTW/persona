@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 import (
 	"context"
@@ -7,12 +7,10 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -55,83 +53,6 @@ func TestCurrentCodeFollowsRFC6238(t *testing.T) {
 		if code, err := currentCode([]byte(bad), at(59)); !errors.Is(err, errNotOTP) {
 			t.Errorf("currentCode(%q) = %q, %v; want errNotOTP", bad, code, err)
 		}
-	}
-}
-
-// stageFillForTest stages values for a browser call as the manager does: a key, then the values sealed to it.
-func stageFillForTest(t *testing.T, n *Node, values ...string) (proto.SecretStageResult, error) {
-	t.Helper()
-	out, err := n.secretStageCall(json.RawMessage(`{"check":true,"fill":true}`))
-	if err != nil {
-		skipWhereStagingIsRefused(t, err)
-		t.Fatalf("check: %v", err)
-	}
-	k := out.(proto.SecretStageResult)
-	raw := make([][]byte, 0, len(values))
-	for _, v := range values {
-		raw = append(raw, []byte(v))
-	}
-	sealed, err := proto.SealSecretFill(k.Key, k.KeyID, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	params, _ := json.Marshal(proto.SecretStageParams{KeyID: k.KeyID, Sealed: sealed, Fill: true})
-	res, err := n.secretStageCall(params)
-	if err != nil {
-		return proto.SecretStageResult{}, err
-	}
-	return res.(proto.SecretStageResult), nil
-}
-
-func TestFillTicketsAndStartTicketsDoNotMix(t *testing.T) {
-	n := handoffTestNode()
-	fill, err := stageFillForTest(t, n, "short", fillTestPassword)
-	if err != nil || fill.Ticket == "" {
-		t.Fatalf("stage fill = %+v, %v", fill, err)
-	}
-	if n.handoffs().has(fill.Ticket) || n.handoffs().reserve(fill.Ticket) || n.handoffs().take(fill.Ticket, true) != nil {
-		t.Fatal("an Agent start could take a fill's values")
-	}
-	// take above dropped it, as a start that names a ticket it may not use does: stage again.
-	fill, _ = stageFillForTest(t, n, "short", fillTestPassword)
-	env, err := stageForTest(t, n, envVar("GITHUB_TOKEN", handoffTestValue))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n.handoffs().takeFill(env.Ticket) != nil || !n.handoffs().has(env.Ticket) {
-		t.Fatal("a browser call could take an Agent's values, or dropped them")
-	}
-	values := n.handoffs().takeFill(fill.Ticket)
-	if len(values) != 2 || string(values[0]) != "short" || string(values[1]) != fillTestPassword {
-		t.Fatalf("takeFill = %q", values)
-	}
-	if n.handoffs().takeFill(fill.Ticket) != nil {
-		t.Fatal("a fill ticket worked twice")
-	}
-	if strings.Contains(string(n.handoffs().scrub.Line([]byte(`{"a":"short"}`))), "***") {
-		t.Fatal("a fill value went into the process-wide scrubber (short ones would garble every output)")
-	}
-	// A sealed Agent hand-off does not open as fills, nor the other way round.
-	out, _ := n.secretStageCall(json.RawMessage(`{"check":true}`))
-	k := out.(proto.SecretStageResult)
-	sealed, _ := proto.SealSecretEnv(k.Key, k.KeyID, []proto.SecretEnvVar{envVar("GITHUB_TOKEN", handoffTestValue)})
-	params, _ := json.Marshal(proto.SecretStageParams{KeyID: k.KeyID, Sealed: sealed, Fill: true})
-	if _, err := n.secretStageCall(params); err == nil {
-		t.Fatal("an Agent hand-off was staged as fills")
-	}
-	for _, bad := range [][]string{{}, {"a\x00b"}, {strings.Repeat("x", proto.SecretFillValueMost+1)}, slices.Repeat([]string{"x"}, proto.SecretFillMost+1)} {
-		if _, err := stageFillForTest(t, n, bad...); err == nil {
-			t.Errorf("staged %d bad value(s)", len(bad))
-		}
-	}
-}
-
-func TestOnlyAResidentNodeAnnouncesSecretFills(t *testing.T) {
-	if caps := (&Node{keeperState: newAssistantKeeper()}).capabilities(); !slices.Contains(caps, nodeproto.BrowserSecretFill) {
-		t.Fatal("a resident node does not announce secret fills")
-	}
-	if caps := (&Node{}).capabilities(); slices.Contains(caps, nodeproto.BrowserSecretFill) {
-		t.Fatal("a node that serves one connection announces secret fills")
 	}
 }
 
@@ -236,29 +157,14 @@ func (f *fakeEgo) assistantScripts() []string {
 	return out
 }
 
-// fillTestNode is a resident node whose stage browser calls take values from.
-func fillTestNode(t *testing.T) *Node {
-	n := handoffTestNode()
-	old := fillStage
-	fillStage = func() *secretStage { return n.secrets }
-	t.Cleanup(func() { fillStage = old })
-	mem := browserFillMemory
-	browserFillMemory = &fillMemory{m: map[string]*sessionFills{}}
-	t.Cleanup(func() { browserFillMemory = mem })
-	return n
-}
-
 func fillItems() []proto.BrowserSecretItem {
 	return []proto.BrowserSecretItem{{Ref: fillRefUser, Kind: proto.SecretKindText}, {Ref: fillRefPass, Kind: proto.SecretKindConcealed},
 		{Ref: fillRefOTP, Kind: proto.SecretKindOTP}}
 }
 
-func callWithFills(t *testing.T, n *Node, script string) (*proto.ComputerResult, map[string]any, error) {
+func callWithFills(t *testing.T, tickets *fakeFillTickets, script string) (*proto.ComputerResult, map[string]any, error) {
 	t.Helper()
-	staged, err := stageFillForTest(t, n, fillTestUser, fillTestPassword, fillTestOTP)
-	if err != nil {
-		t.Fatal(err)
-	}
+	staged := stageFillForTest(t, tickets, fillTestUser, fillTestPassword, fillTestOTP)
 	return callBrowser(t, map[string]any{"session": "persona-fill", "script": script, "screenshot": true,
 		"secrets": proto.BrowserSecretFill{Ticket: staged.Ticket, Site: fillSite, Items: fillItems()}})
 }
@@ -290,8 +196,8 @@ func noValues(t *testing.T, what, text string) {
 
 func TestBrowserFillFillsFromTheNodeAndHidesTheValues(t *testing.T) {
 	ego := newFakeEgo(t, fillSite+"/")
-	n := fillTestNode(t)
-	res, out, err := callWithFills(t, n, `
+	tickets := installFillTestSeam(t)
+	res, out, err := callWithFills(t, tickets, `
 await page.fill("#user", {secret: "op://Personal/Example Login/username"});
 await page.fill("#pw", {secret: "op://Personal/Example Login/password"});
 await page.fill("#otp", {secret: "op://Personal/Example Login/one-time password", otp: true});
@@ -372,8 +278,8 @@ func TestBrowserFillRefusesTheWrongSiteFieldOrReference(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ego := newFakeEgo(t, c.p1)
-			n := fillTestNode(t)
-			_, out, err := callWithFills(t, n, c.script+"\nreturn 'should not get here';")
+			tickets := installFillTestSeam(t)
+			_, out, err := callWithFills(t, tickets, c.script+"\nreturn 'should not get here';")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -401,13 +307,13 @@ func anyString(v any) string { s, _ := v.(string); return s }
 // field inside.
 func TestBrowserFillReachesAFieldInAnOpenShadowRoot(t *testing.T) {
 	ego := newFakeEgo(t, fillSite+"/")
-	n := fillTestNode(t)
+	tickets := installFillTestSeam(t)
 	state := ego.read()
 	p1 := state["pages"].(map[string]any)["p1"].(map[string]any)
 	p1["fields"] = append(p1["fields"].([]any), map[string]any{"id": "signin", "tag": "SIGN-IN",
 		"shadow": []map[string]any{{"id": "spw", "name": "spw", "type": "password"}}})
 	ego.write(state)
-	_, out, err := callWithFills(t, n, `await page.fill("#spw", {secret: "op://Personal/Example Login/password"}); return 1;`)
+	_, out, err := callWithFills(t, tickets, `await page.fill("#spw", {secret: "op://Personal/Example Login/password"}); return 1;`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,23 +334,20 @@ func TestBrowserFillReachesAFieldInAnOpenShadowRoot(t *testing.T) {
 
 func TestBrowserFillTicketWorksOnce(t *testing.T) {
 	newFakeEgo(t, fillSite+"/")
-	n := fillTestNode(t)
-	staged, err := stageFillForTest(t, n, fillTestUser, fillTestPassword, fillTestOTP)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tickets := installFillTestSeam(t)
+	staged := stageFillForTest(t, tickets, fillTestUser, fillTestPassword, fillTestOTP)
 	params := map[string]any{"session": "persona-fill", "script": "return 1;",
 		"secrets": proto.BrowserSecretFill{Ticket: staged.Ticket, Site: fillSite, Items: fillItems()}}
 	if _, _, err := callBrowser(t, params); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = callBrowser(t, params)
+	_, _, err := callBrowser(t, params)
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != proto.CodeSecretEnvGone {
 		t.Fatalf("second use = %v", err)
 	}
 	for _, bad := range []string{"http://login.example.com", "https://login.example.com/path", "login.example.com"} {
-		staged, _ := stageFillForTest(t, n, fillTestUser, fillTestPassword, fillTestOTP)
+		staged := stageFillForTest(t, tickets, fillTestUser, fillTestPassword, fillTestOTP)
 		params["secrets"] = proto.BrowserSecretFill{Ticket: staged.Ticket, Site: bad, Items: fillItems()}
 		if _, _, err := callBrowser(t, params); err == nil || !strings.Contains(err.Error(), "https origin") {
 			t.Fatalf("site %q: %v", bad, err)
@@ -454,11 +357,11 @@ func TestBrowserFillTicketWorksOnce(t *testing.T) {
 
 func TestBrowserFillClearsBeforeTheNextCallWhenItCouldNot(t *testing.T) {
 	ego := newFakeEgo(t, fillSite+"/")
-	n := fillTestNode(t)
+	tickets := installFillTestSeam(t)
 	state := ego.read()
 	state["failClear"] = true
 	ego.write(state)
-	_, out, err := callWithFills(t, n, `await page.fill("#pw", {secret: "op://Personal/Example Login/password"}); return 1;`)
+	_, out, err := callWithFills(t, tickets, `await page.fill("#pw", {secret: "op://Personal/Example Login/password"}); return 1;`)
 	if err != nil {
 		t.Fatal(err)
 	}

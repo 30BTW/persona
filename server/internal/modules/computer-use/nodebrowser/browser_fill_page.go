@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 // browserSecretModeJS is prepended to a browser call that fills secrets (browser_fill.go), or that runs while an earlier
 // call's fields are not cleared yet. __personaSecretModeInit(sock, refs, frames) gives the assistant's script a task, a

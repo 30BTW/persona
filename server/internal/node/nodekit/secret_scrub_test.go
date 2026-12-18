@@ -1,4 +1,4 @@
-package secgate
+package nodekit
 
 import (
 	"bytes"

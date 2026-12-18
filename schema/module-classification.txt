@@ -75,6 +75,7 @@ go server/extensions/weekly-review weekly-review
 go server/internal/modules/*/... *
 go server/internal/modules/all core
 go server/internal/modules/all/node core
+go server/internal/modules/computer-use/nodebrowser computer-use
 web web/src/modules/*/... *
 gradle :module:* *
 # --- Go (server/, sdk/go/) ----------------------------------------------------------------------------------------
@@ -659,6 +660,7 @@ go server/internal/bgjobwire core
 go server/internal/botcard core
 go server/internal/botcard/overviewcard core
 go server/internal/botport core
+go server/internal/browsersite core
 go server/internal/buildtags core
 go server/internal/buildtags/printtags core
 go server/internal/builtinext core
@@ -860,7 +862,6 @@ go server/internal/node core
 go server/internal/node/actionbatchgate core
 go server/internal/node/agycompactiontest core
 go server/internal/node/agygeminidir core
-go server/internal/node/agyplan core
 go server/internal/node/agyprofiletest core
 go server/internal/node/agysubagent core
 go server/internal/node/agyswarm core
@@ -880,6 +881,7 @@ go server/internal/node/codexrewrite core
 go server/internal/node/codexspare core
 go server/internal/node/compactbeforeinput core
 go server/internal/node/compactliveness core
+go server/internal/node/computerport core
 go server/internal/node/displays core
 go server/internal/node/echomatch core
 go server/internal/node/engineport core
@@ -971,6 +973,7 @@ go server/internal/runtimepkg core
 go server/internal/runtimepkg/gen core
 go server/internal/scriptcli core
 go server/internal/secretkey core
+go server/internal/secretref core
 go server/internal/selfprofile core
 go server/internal/sessionexec core
 go server/internal/sessionexec/assistant core

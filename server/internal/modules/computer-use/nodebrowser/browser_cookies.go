@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 // Sign-ins in ego lite's default profile (#1304, docs/plans/plan-ego-browser.md "Importing cookies"): the sites that have
 // cookies there (never a value), importing cookies the user picked on their phone or in the web app, and clearing a
@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -231,7 +232,7 @@ func cookiesCall(ctx context.Context, set []proto.BrowserCookie, clear []string,
 		}
 		// What failed in the script is ours to look at, not the user's: a JavaScript error said nothing they could act
 		// on (#1926). The log has it; no cookie's name or value is in such a message.
-		cookieLog("browser cookies: ego script failed: %s", oneLine(msg, 2))
+		cookieLog("browser cookies: ego script failed: %s", nodekit.OneLine(msg, 2))
 		return nil, errors.New(cookiesUnreadable)
 	}
 	var cs []rawCookie

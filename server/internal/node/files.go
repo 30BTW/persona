@@ -270,9 +270,7 @@ func (n *Node) readFile(path, cwd string, offset int64, stream bool) (*FileConte
 	return fc, nil
 }
 
-func sameFileRead(a, b os.FileInfo) bool {
-	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
-}
+func sameFileRead(a, b os.FileInfo) bool { return nodekit.SameFileRead(a, b) }
 
 // A zero-byte read does not distinguish the end from an offset past it. Check the preceding byte, without reading
 // the whole file or assuming that the reported size is the true size.

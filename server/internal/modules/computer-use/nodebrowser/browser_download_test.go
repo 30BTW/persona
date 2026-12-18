@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 import (
 	"bytes"
@@ -15,16 +15,43 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func browserDownloadNode(t *testing.T) (*Node, string) {
+// browserDownloadTestDir points the module's home at a fresh fake home and creates its managed download directory.
+// The old tests went through the node root's pluginCall harness; the routing itself is covered in the node root, so
+// here the module's own download entry points are called directly.
+func browserDownloadTestDir(t *testing.T) string {
 	t.Helper()
-	n, home := testNode(t)
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	home := fakeEgoHome(t, false, false, false, "")
 	dir := filepath.Join(home, ".persona", "browser-downloads")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return n, dir
+	return dir
+}
+
+func downloadInfo(t *testing.T, filename string) proto.BrowserDownloadInfo {
+	t.Helper()
+	info, err := browserDownloadInfo(mustJSON(map[string]any{"filename": filename}))
+	if err != nil {
+		t.Fatalf("browserDownloadInfo(%q): %v", filename, err)
+	}
+	return info
+}
+
+func downloadChunk(t *testing.T, filename string, offset, length int) proto.BrowserDownloadChunk {
+	t.Helper()
+	chunk, err := browserDownloadChunk(mustJSON(map[string]any{"filename": filename, "offset": offset, "length": length}))
+	if err != nil {
+		t.Fatalf("browserDownloadChunk(%q): %v", filename, err)
+	}
+	return chunk
+}
+
+func mustJSON(v any) []byte {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return raw
 }
 
 func TestBrowserDownloadDirectoryResolvesSymlink(t *testing.T) {
@@ -98,71 +125,41 @@ func TestBrowserDownloadScriptConfiguresInitialAndNewPages(t *testing.T) {
 }
 
 func TestBrowserDownloadInfoAndChunks(t *testing.T) {
-	n, dir := browserDownloadNode(t)
+	dir := browserDownloadTestDir(t)
 	const name = "browser report.bin"
 	data := bytes.Repeat([]byte{0, 0xff, 0x7e, 0x0a}, proto.FileDownloadChunkBytes/4+2)
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, builtin := range []bool{false, true} {
-		t.Run(fmt.Sprintf("builtin=%t", builtin), func(t *testing.T) {
-			call := func(method string, params map[string]any, out any) {
-				t.Helper()
-				var res any
-				var err error
-				if builtin {
-					raw, _ := json.Marshal(params)
-					res, err = pluginCall(t, n, "plugin.node.call", proto.PluginNodeCall{ID: "ego", Method: method, Params: proto.PluginNodeCallParams(raw)})
-				} else {
-					res, err = pluginCall(t, n, "browser."+method, params)
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				raw, err := json.Marshal(res)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := json.Unmarshal(raw, out); err != nil {
-					t.Fatal(err)
-				}
-			}
-			var info proto.UploadedFile
-			call("download_info", map[string]any{"filename": name}, &info)
-			realPath, err := filepath.EvalSymlinks(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Name != name || info.Path != realPath || info.Size != int64(len(data)) || info.SHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) {
-				t.Fatalf("download info: %+v", info)
-			}
-			for _, tc := range []struct {
-				offset, length, count int
-				eof                   bool
-			}{
-				{0, 0, proto.FileDownloadChunkBytes, false},
-				{0, 2 * proto.FileDownloadChunkBytes, proto.FileDownloadChunkBytes, false},
-				{1, 7, 7, false},
-				{proto.FileDownloadChunkBytes, 100, 8, true},
-				{len(data), 10, 0, true},
-			} {
-				var chunk struct {
-					proto.FileChunk
-					EOF bool `json:"eof"`
-				}
-				call("download_chunk", map[string]any{"filename": name, "offset": tc.offset, "length": tc.length}, &chunk)
-				if chunk.Name != name || chunk.Offset != int64(tc.offset) || chunk.Size != info.Size || chunk.EOF != tc.eof ||
-					!bytes.Equal(chunk.Data, data[tc.offset:tc.offset+tc.count]) {
-					t.Errorf("range %+v: name=%q offset=%d size=%d eof=%t bytes=%d", tc, chunk.Name, chunk.Offset, chunk.Size, chunk.EOF, len(chunk.Data))
-				}
-			}
-		})
+	info := downloadInfo(t, name)
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != name || info.Path != realPath || info.Size != int64(len(data)) || info.SHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) {
+		t.Fatalf("download info: %+v", info)
+	}
+	for _, tc := range []struct {
+		offset, length, count int
+		eof                   bool
+	}{
+		{0, 0, proto.FileDownloadChunkBytes, false},
+		{0, 2 * proto.FileDownloadChunkBytes, proto.FileDownloadChunkBytes, false},
+		{1, 7, 7, false},
+		{proto.FileDownloadChunkBytes, 100, 8, true},
+		{len(data), 10, 0, true},
+	} {
+		chunk := downloadChunk(t, name, tc.offset, tc.length)
+		if chunk.Name != name || chunk.Offset != int64(tc.offset) || chunk.Size != info.Size || chunk.EOF != tc.eof ||
+			!bytes.Equal(chunk.Data, data[tc.offset:tc.offset+tc.count]) {
+			t.Errorf("range %+v: name=%q offset=%d size=%d eof=%t bytes=%d", tc, chunk.Name, chunk.Offset, chunk.Size, chunk.EOF, len(chunk.Data))
+		}
 	}
 }
 
 func TestBrowserDownloadRejectsInvalidFilesAndRanges(t *testing.T) {
-	n, dir := browserDownloadNode(t)
+	dir := browserDownloadTestDir(t)
 	if err := os.Mkdir(filepath.Join(dir, "folder"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -181,10 +178,11 @@ func TestBrowserDownloadRejectsInvalidFilesAndRanges(t *testing.T) {
 	}
 	for _, name := range []string{"", ".", "..", "nul\x00.bin", "/download.bin", "sub/download.bin", `sub\download.bin`, "missing.bin", "folder", "large.bin"} {
 		t.Run(fmt.Sprintf("%q", name), func(t *testing.T) {
-			for _, method := range []string{"browser.download_info", "browser.download_chunk"} {
-				if _, err := pluginCall(t, n, method, map[string]any{"filename": name}); err == nil || strings.Contains(err.Error(), "unknown method") {
-					t.Errorf("%s should reject %q with a download error: %v", method, name, err)
-				}
+			if _, err := browserDownloadInfo(mustJSON(map[string]any{"filename": name})); err == nil || strings.Contains(err.Error(), "unknown method") {
+				t.Errorf("download_info should reject %q with a download error: %v", name, err)
+			}
+			if _, err := browserDownloadChunk(mustJSON(map[string]any{"filename": name})); err == nil || strings.Contains(err.Error(), "unknown method") {
+				t.Errorf("download_chunk should reject %q with a download error: %v", name, err)
 			}
 		})
 	}
@@ -195,14 +193,15 @@ func TestBrowserDownloadRejectsInvalidFilesAndRanges(t *testing.T) {
 			}
 			t.Fatal(err)
 		}
-		for _, method := range []string{"browser.download_info", "browser.download_chunk"} {
-			if _, err := pluginCall(t, n, method, map[string]any{"filename": "link.bin"}); err == nil || !strings.Contains(err.Error(), "regular file") {
-				t.Errorf("%s allowed a symlink: %v", method, err)
-			}
+		if _, err := browserDownloadInfo(mustJSON(map[string]any{"filename": "link.bin"})); err == nil || !strings.Contains(err.Error(), "regular file") {
+			t.Errorf("download_info allowed a symlink: %v", err)
+		}
+		if _, err := browserDownloadChunk(mustJSON(map[string]any{"filename": "link.bin"})); err == nil || !strings.Contains(err.Error(), "regular file") {
+			t.Errorf("download_chunk allowed a symlink: %v", err)
 		}
 	})
 	for _, offset := range []int{-1, 1} {
-		if _, err := pluginCall(t, n, "browser.download_chunk", map[string]any{"filename": "empty.bin", "offset": offset}); err == nil ||
+		if _, err := browserDownloadChunk(mustJSON(map[string]any{"filename": "empty.bin", "offset": offset})); err == nil ||
 			!strings.Contains(err.Error(), "offset") {
 			t.Errorf("offset %d should be refused: %v", offset, err)
 		}
@@ -213,18 +212,20 @@ func TestBrowserDownloadPermissionError(t *testing.T) {
 	if runtime.GOOS != "darwin" || os.Geteuid() == 0 {
 		t.Skip("requires a non-root macOS filesystem permission check")
 	}
-	n, dir := browserDownloadNode(t)
+	dir := browserDownloadTestDir(t)
 	const name = "protected.bin"
 	if err := os.WriteFile(filepath.Join(dir, name), nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	assertRefused := func() {
 		t.Helper()
-		for _, method := range []string{"browser.download_info", "browser.download_chunk"} {
-			_, err := pluginCall(t, n, method, map[string]any{"filename": name})
-			if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "Persona browser downloads") {
-				t.Errorf("%s missing actionable permission error: %v", method, err)
-			}
+		if _, err := browserDownloadInfo(mustJSON(map[string]any{"filename": name})); !errors.Is(err, os.ErrPermission) ||
+			!strings.Contains(err.Error(), "Persona browser downloads") {
+			t.Errorf("download_info missing actionable permission error: %v", err)
+		}
+		if _, err := browserDownloadChunk(mustJSON(map[string]any{"filename": name})); !errors.Is(err, os.ErrPermission) ||
+			!strings.Contains(err.Error(), "Persona browser downloads") {
+			t.Errorf("download_chunk missing actionable permission error: %v", err)
 		}
 	}
 	assertRefused()
@@ -236,7 +237,7 @@ func TestBrowserDownloadPermissionError(t *testing.T) {
 }
 
 func TestBrowserDownloadResolvesPercentEncodedAndDecodedNames(t *testing.T) {
-	n, dir := browserDownloadNode(t)
+	dir := browserDownloadTestDir(t)
 	dirReal, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -244,32 +245,13 @@ func TestBrowserDownloadResolvesPercentEncodedAndDecodedNames(t *testing.T) {
 
 	readFullDownload := func(reqName, diskName string, wantBytes []byte) {
 		t.Helper()
-		res, err := pluginCall(t, n, "browser.download_info", map[string]any{"filename": reqName})
-		if err != nil {
-			t.Fatalf("download_info(%q): %v", reqName, err)
-		}
-		raw, _ := json.Marshal(res)
-		var info proto.UploadedFile
-		if err := json.Unmarshal(raw, &info); err != nil {
-			t.Fatal(err)
-		}
+		info := downloadInfo(t, reqName)
 		wantPath := filepath.Join(dirReal, diskName)
 		wantSHA := fmt.Sprintf("%x", sha256.Sum256(wantBytes))
 		if info.Name != reqName || info.Path != wantPath || info.Size != int64(len(wantBytes)) || info.SHA256 != wantSHA {
 			t.Fatalf("download_info(%q) = %+v, want Name=%q Path=%q Size=%d SHA256=%s", reqName, info, reqName, wantPath, len(wantBytes), wantSHA)
 		}
-		cres, err := pluginCall(t, n, "browser.download_chunk", map[string]any{"filename": reqName, "offset": 0, "length": len(wantBytes) + 16})
-		if err != nil {
-			t.Fatalf("download_chunk(%q): %v", reqName, err)
-		}
-		craw, _ := json.Marshal(cres)
-		var chunk struct {
-			proto.FileChunk
-			EOF bool `json:"eof"`
-		}
-		if err := json.Unmarshal(craw, &chunk); err != nil {
-			t.Fatal(err)
-		}
+		chunk := downloadChunk(t, reqName, 0, len(wantBytes)+16)
 		if chunk.Name != reqName || chunk.Size != int64(len(wantBytes)) || !chunk.EOF || !bytes.Equal(chunk.Data, wantBytes) {
 			t.Fatalf("download_chunk(%q) mismatch: name=%q size=%d eof=%t bytes=%q", reqName, chunk.Name, chunk.Size, chunk.EOF, chunk.Data)
 		}
@@ -316,9 +298,12 @@ func TestBrowserDownloadResolvesPercentEncodedAndDecodedNames(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, bad := range []string{"..%2Fsecret.txt", "%2e%2e", "%2e", "sub%2Ffile.bin", "sub%5Cfile.bin", "nul%00.bin"} {
-			for _, method := range []string{"browser.download_info", "browser.download_chunk"} {
-				if _, err := pluginCall(t, n, method, map[string]any{"filename": bad}); err == nil {
-					t.Errorf("%s accepted unsafe encoded filename %q", method, bad)
+			for _, call := range []func() error{
+				func() error { _, err := browserDownloadInfo(mustJSON(map[string]any{"filename": bad})); return err },
+				func() error { _, err := browserDownloadChunk(mustJSON(map[string]any{"filename": bad})); return err },
+			} {
+				if err := call(); err == nil {
+					t.Errorf("accepted unsafe encoded filename %q", bad)
 				}
 			}
 		}
@@ -328,9 +313,18 @@ func TestBrowserDownloadResolvesPercentEncodedAndDecodedNames(t *testing.T) {
 			}
 			t.Fatal(err)
 		}
-		for _, method := range []string{"browser.download_info", "browser.download_chunk"} {
-			if _, err := pluginCall(t, n, method, map[string]any{"filename": "链接.zip"}); err == nil || !strings.Contains(err.Error(), "regular file") {
-				t.Errorf("%s allowed symlink via encoded fallback: %v", method, err)
+		for _, call := range []func() error{
+			func() error {
+				_, err := browserDownloadInfo(mustJSON(map[string]any{"filename": "链接.zip"}))
+				return err
+			},
+			func() error {
+				_, err := browserDownloadChunk(mustJSON(map[string]any{"filename": "链接.zip"}))
+				return err
+			},
+		} {
+			if err := call(); err == nil || !strings.Contains(err.Error(), "regular file") {
+				t.Errorf("allowed symlink via encoded fallback: %v", err)
 			}
 		}
 	})

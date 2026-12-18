@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 import (
 	"bufio"
@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,13 +18,13 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
-	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/browsersite"
 	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/node/secgate"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/secretref"
 )
 
 // Secret fills in the browser (docs/extensions/secret-providers.md "Filling a page in the browser", #20352). The
@@ -62,80 +61,16 @@ const (
 	fillRequestMost = 4 << 10
 )
 
-// fillStage is where browser calls take staged fill values: the process's hand-offs (Node.handoffs), as secret.stage
-// keeps them; a test may give its own.
-var fillStage = func() *secretStage {
-	processStageOnce.Do(func() { processStage = newSecretStage() })
-	return processStage
-}
+// takeFillValues reads a browser call's staged fill ticket from the node core's secret stage. The composition root
+// (internal/modules/all/node, which may import the core port) wires it to computerport.TakeFill; the module itself
+// never imports the core port. A test overrides it with an in-memory store. A nil seam means no stage is wired, so a
+// fill call reports its ticket as gone rather than touching core.
+var takeFillValues func(ticket string) [][]byte
 
-// stageFill keeps a browser call's values sealed to stage key p.KeyID, for a ticket only takeFill takes. They are
-// hidden in that call's browser results and its conversation's later ones (fillMemory), not in everything the process
-// sends: a short value (a one-time code, a user name) would garble ordinary output.
-func (s *secretStage) stageFill(p proto.SecretStageParams, now time.Time) (any, error) {
-	s.mu.Lock()
-	k, ok := s.keys[p.KeyID]
-	delete(s.keys, p.KeyID) // one use, opened or not
-	s.mu.Unlock()
-	if !ok || now.After(k.expires) {
-		return nil, errors.New("secret.stage: the key is unknown, used or expired: ask for a new one")
-	}
-	values, err := proto.OpenSecretFill(k.priv, p.KeyID, p.Sealed)
-	clear(p.Sealed)
-	if err != nil {
-		return nil, errors.New("secret.stage: " + err.Error())
-	}
-	if err := checkFillValues(values); err != nil {
-		clearValues(values)
-		return nil, err
-	}
-	ticket, err := randomHex(32)
-	if err != nil {
-		clearValues(values)
-		return nil, err
-	}
-	expires := now.Add(proto.SecretStageKeep)
-	s.mu.Lock()
-	s.dropExpired(now)
-	if len(s.staged) >= secretStageMost {
-		s.mu.Unlock()
-		clearValues(values)
-		return nil, errors.New("secret.stage: too many hand-offs at once")
-	}
-	s.staged[ticket] = stagedSecrets{fill: true, values: values, expires: expires}
-	s.mu.Unlock()
-	time.AfterFunc(proto.SecretStageKeep, func() { s.take(ticket, false) }) // not used in time: gone
-	return proto.SecretStageResult{Ticket: ticket, ExpiresAt: expires.UTC()}, nil
-}
-
-// takeFill removes a browser call's values staged under ticket and returns them (the caller zeroes them); nil when it
-// is unknown, used, expired or an Agent start's (which stays for its start).
-func (s *secretStage) takeFill(ticket string) [][]byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st, ok := s.staged[ticket]
-	if !ok || !st.fill {
-		return nil
-	}
-	delete(s.staged, ticket)
-	if time.Now().After(st.expires) {
-		clearValues(st.values)
-		return nil
-	}
-	return st.values
-}
-
-func checkFillValues(values [][]byte) error {
-	if len(values) == 0 || len(values) > proto.SecretFillMost {
-		return fmt.Errorf("secret.stage: 1 to %d values", proto.SecretFillMost)
-	}
-	for i, v := range values {
-		if len(v) == 0 || len(v) > proto.SecretFillValueMost || bytes.IndexByte(v, 0) >= 0 || !utf8.Valid(v) {
-			return fmt.Errorf("secret.stage: value %d: text of 1 byte to 16 KB without NUL", i+1)
-		}
-	}
-	return nil
-}
+// SetFillValueTaker wires the core secret-stage ticket taker from the composition root, which is the only package
+// allowed to import both the module and the core port. It is not used by the module's own tests, which install an
+// in-memory taker directly.
+func SetFillValueTaker(take func(ticket string) [][]byte) { takeFillValues = take }
 
 func clearValues(values [][]byte) {
 	for _, v := range values {
@@ -145,104 +80,13 @@ func clearValues(values [][]byte) {
 
 // ---- what the node remembers of a conversation's fills ----
 
-// fillMemory is each conversation's fills on this node (by browser session): the values handed to its calls, hidden in
-// its browser results for fillScrubKeep after the last, and whether fields filled by a call may still hold them.
-type fillMemory struct {
-	mu sync.Mutex
-	m  map[string]*sessionFills
-}
+// browserFillMemory is this module's per-conversation fill memory (by browser session). The shared implementation
+// lives in node/nodekit because the Cua driver fill path in the node root keeps its own instance of the same memory.
+var browserFillMemory = nodekit.NewFillMemory()
 
-type sessionFills struct {
-	scrub *secgate.SecretScrubber
-	until time.Time
-	// unclear: a call's clearing did not finish; the next call clears first and runs restricted until it has.
-	unclear bool
-	// frames: a call filled inside a frame of another origin; clearings reach into frames too until one finishes.
-	frames bool
-}
-
-var browserFillMemory = &fillMemory{m: map[string]*sessionFills{}}
-
-// sessionLocked is session's record, nil when it has none or it lapsed (its values dropped). f.mu held.
-func (f *fillMemory) sessionLocked(session string, now time.Time) *sessionFills {
-	for k, s := range f.m {
-		if now.After(s.until) && !s.unclear {
-			s.scrub.Wipe()
-			delete(f.m, k)
-		}
-	}
-	return f.m[session]
-}
-
-// remember hides values in session's browser results from now on, for fillScrubKeep.
-func (f *fillMemory) remember(session string, values ...[]byte) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := time.Now()
-	s := f.sessionLocked(session, now)
-	if s == nil {
-		s = &sessionFills{scrub: secgate.NewSecretScrubber()}
-		f.m[session] = s
-	}
-	s.until = now.Add(fillScrubKeep)
-	for _, v := range values {
-		if len(v) == 0 {
-			continue
-		}
-		s.scrub.Add(v)
-		for _, enc := range []string{url.QueryEscape(string(v)), url.PathEscape(string(v))} {
-			if enc != string(v) {
-				s.scrub.Add([]byte(enc))
-			}
-		}
-	}
-}
-
-// scrubber hides what session's fills handed over; nil when there is nothing to hide.
-func (f *fillMemory) scrubber(session string) *secgate.SecretScrubber {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if s := f.sessionLocked(session, time.Now()); s != nil && s.scrub.Active() {
-		return s.scrub
-	}
-	return nil
-}
-
-func (f *fillMemory) setUnclear(session string, unclear bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if s := f.sessionLocked(session, time.Now()); s != nil {
-		s.unclear = unclear
-	} else if unclear {
-		f.m[session] = &sessionFills{scrub: secgate.NewSecretScrubber(), until: time.Now().Add(fillScrubKeep), unclear: true}
-	}
-}
-
-func (f *fillMemory) setFrames(session string, frames bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if s := f.sessionLocked(session, time.Now()); s != nil {
-		s.frames = frames
-	}
-}
-
-func (f *fillMemory) hasFrames(session string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	s := f.sessionLocked(session, time.Now())
-	return s != nil && s.frames
-}
-
-func (f *fillMemory) isUnclear(session string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	s := f.sessionLocked(session, time.Now())
-	return s != nil && s.unclear
-}
-
-// scrubText is text with session's handed-over values hidden; the engine itself lives in node/secgate.
-func scrubText(scrub *secgate.SecretScrubber, text string) string {
-	return secgate.String(scrub, text)
+// scrubText is text with session's handed-over values hidden; the engine is the shared nodekit redactor.
+func scrubText(scrub *nodekit.SecretScrubber, text string) string {
+	return nodekit.String(scrub, text)
 }
 
 // ---- one call's fills ----
@@ -268,7 +112,7 @@ var (
 
 // fillSiteOrigin is site as an exact https origin, the only kind a fill goes to; an opt-in test against the real ego
 // serves its page over loopback http.
-var fillSiteOrigin = extension.ParseBrowserOrigin
+var fillSiteOrigin = browsersite.ParseOrigin
 
 // startBrowserFill takes the call's staged values and opens its socket in dir.
 func startBrowserFill(bin, dir, session string, sec proto.BrowserSecretFill) (*browserFill, error) {
@@ -280,14 +124,17 @@ func startBrowserFill(bin, dir, session string, sec proto.BrowserSecretFill) (*b
 		return nil, fmt.Errorf("browser.call: secrets take 1 to %d references", proto.SecretFillMost)
 	}
 	for _, it := range sec.Items {
-		if _, ok := extension.ReferenceScheme(it.Ref); !ok {
+		if _, ok := secretref.Scheme(it.Ref); !ok {
 			return nil, errors.New("browser.call: a secret item is not a reference")
 		}
 	}
 	if n := len(sec.FrameWebsites); n != 0 && n != len(sec.Items) {
 		return nil, errors.New("browser.call: secrets need one list of frame websites per reference")
 	}
-	values := fillStage().takeFill(sec.Ticket)
+	var values [][]byte
+	if takeFillValues != nil {
+		values = takeFillValues(sec.Ticket)
+	}
 	if values == nil {
 		return nil, &fillGone{}
 	}
@@ -311,7 +158,7 @@ func startBrowserFill(bin, dir, session string, sec proto.BrowserSecretFill) (*b
 	}
 	f := &browserFill{bin: bin, session: session, site: site, sock: sock, items: sec.Items, frameSites: sec.FrameWebsites, values: values,
 		ln: ln, done: make(chan struct{})}
-	browserFillMemory.remember(session, values...) // handed over: hidden from now on, the call's own output included
+	browserFillMemory.Remember(session, values...) // handed over: hidden from now on, the call's own output included
 	return f, nil
 }
 
@@ -390,7 +237,7 @@ func (f *browserFill) fill(ctx context.Context, req fillRequest) fillReply {
 			return fillReply{Code: "not_otp", Error: err.Error()}
 		}
 		value = []byte(code)
-		browserFillMemory.remember(f.session, value)
+		browserFillMemory.Remember(f.session, value)
 		defer clear(value)
 	}
 	types := fillTypes(kind, otp)
@@ -432,20 +279,20 @@ func fillRefusal(code string, outcome map[string]any, site string, types []strin
 	switch code {
 	case "site":
 		origin, _ := outcome["origin"].(string)
-		return fmt.Sprintf("the field is on %s, not on %s, the site the user approved: nothing was filled", clipText(origin, 200), site)
+		return fmt.Sprintf("the field is on %s, not on %s, the site the user approved: nothing was filled", nodekit.ClipText(origin, 200), site)
 	case "element":
 		tag, _ := outcome["tag"].(string)
 		if tag == "" {
 			tag = "element"
 		}
-		got := "<" + clipText(tag, 40)
+		got := "<" + nodekit.ClipText(tag, 40)
 		if t, _ := outcome["type"].(string); t != "" {
-			got += fmt.Sprintf(" type=%q", clipText(t, 40))
+			got += fmt.Sprintf(" type=%q", nodekit.ClipText(t, 40))
 		}
 		return "after focusing that target, focus was on a " + got + ">, not an <input>: target the <input> itself (for example input[type=password]) and try again"
 	case "type":
 		got, _ := outcome["type"].(string)
-		return fmt.Sprintf("this value goes only into a field of type %s, not %q", strings.Join(types, ", "), clipText(got, 40))
+		return fmt.Sprintf("this value goes only into a field of type %s, not %q", strings.Join(types, ", "), nodekit.ClipText(got, 40))
 	case "disabled":
 		return "the field is disabled or read-only"
 	case "gone":
@@ -459,7 +306,7 @@ func fillRefusal(code string, outcome map[string]any, site string, types []strin
 	case "frame_site":
 		origin, _ := outcome["origin"].(string)
 		return fmt.Sprintf("the field is inside a frame on %s, which is not on the websites saved for every item of this call: nothing was filled",
-			clipText(origin, 200))
+			nodekit.ClipText(origin, 200))
 	}
 	return "the browser could not fill the field"
 }
@@ -523,7 +370,7 @@ func runFillScript(ctx context.Context, bin string, script []byte) (map[string]a
 // and takes the screenshot to shot when there is one: the end of a call that filled, or before the next call when
 // that did not finish. The count of fields it emptied, and whether every page could be read.
 func clearFills(ctx context.Context, bin, session, shot string) (int, error) {
-	frames := browserFillMemory.hasFrames(session)
+	frames := browserFillMemory.HasFrames(session)
 	cctx, cancel := context.WithTimeout(ctx, fillStepTimeout)
 	defer cancel()
 	outcome, err := runFillScript(cctx, bin, []byte(clearScript(session, shot, frames)))
@@ -535,7 +382,7 @@ func clearFills(ctx context.Context, bin, session, shot string) (int, error) {
 		return int(cleared), fmt.Errorf("%d page(s) could not be read", int(failed))
 	}
 	if frames {
-		browserFillMemory.setFrames(session, false)
+		browserFillMemory.SetFrames(session, false)
 	}
 	return int(cleared), nil
 }

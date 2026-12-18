@@ -8,6 +8,7 @@ internal/assistant/supervisepure
 internal/botcard
 internal/botcard/diagramimage
 internal/botcard/overviewcard
+internal/browsersite
 internal/channel
 internal/clitext
 internal/compat
@@ -23,6 +24,7 @@ internal/osproc
 internal/procinfo
 internal/prompts
 internal/secretkey
+internal/secretref
 internal/textfmt
 internal/tokenuse
 internal/transcript

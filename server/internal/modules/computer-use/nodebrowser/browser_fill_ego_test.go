@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 import (
 	"context"
@@ -29,7 +29,7 @@ func TestBrowserFillRealEgo(t *testing.T) {
 	old := fillSiteOrigin
 	fillSiteOrigin = func(s string) (string, error) { return s, nil }
 	defer func() { fillSiteOrigin = old }()
-	n := fillTestNode(t)
+	tickets := installFillTestSeam(t)
 	session := "persona-real-ego-fill-test"
 	defer func() {
 		_, _, _ = callBrowser(t, map[string]any{"session": session, "script": `await task.finish({ keep: [] }); return 1;`})
@@ -37,10 +37,7 @@ func TestBrowserFillRealEgo(t *testing.T) {
 	if _, _, err := callBrowser(t, map[string]any{"session": session, "script": `await page.goto(` + jsString(srv.URL+"/") + `); return 1;`}); err != nil {
 		t.Fatal(err)
 	}
-	staged, err := stageFillForTest(t, n, fillTestUser, fillTestPassword, fillTestOTP)
-	if err != nil {
-		t.Fatal(err)
-	}
+	staged := stageFillForTest(t, tickets, fillTestUser, fillTestPassword, fillTestOTP)
 	raw, _ := json.Marshal(map[string]any{"session": session, "screenshot": true, "script": `
 const snap = await page.snapshot();
 const ref = (name) => "@" + snap.match(new RegExp("ref=(\\d+), loc=css:input\\[name=\"" + name + "\"\\]"))[1];
@@ -106,7 +103,7 @@ func TestBrowserFillRealEgoFrame(t *testing.T) {
 	fillSiteOrigin = func(s string) (string, error) { return s, nil }
 	fillFrameMatches = func(origin string, websites []string) bool { return slices.Contains(websites, origin) }
 	defer func() { fillSiteOrigin, fillFrameMatches = oldSite, oldFrame }()
-	n := fillTestNode(t)
+	tickets := installFillTestSeam(t)
 	session := "persona-real-ego-frame-fill-test"
 	defer func() {
 		_, _, _ = callBrowser(t, map[string]any{"session": session, "script": `await task.finish({ keep: [] }); return 1;`})
@@ -115,10 +112,7 @@ func TestBrowserFillRealEgoFrame(t *testing.T) {
 		`); await page.waitForSelector("#fpw"); await page.waitForSelector("#rpw"); return 1;`}); err != nil {
 		t.Fatal(err)
 	}
-	staged, err := stageFillForTest(t, n, fillTestUser, fillTestPassword, fillTestOTP)
-	if err != nil {
-		t.Fatal(err)
-	}
+	staged := stageFillForTest(t, tickets, fillTestUser, fillTestPassword, fillTestOTP)
 	sites := []string{outer.URL, inner.URL, strings.TrimSuffix(remote, "/remote")}
 	raw, _ := json.Marshal(map[string]any{"session": session, "screenshot": true, "script": `
 await page.fill("#fuser", {secret: "op://Personal/Example Login/username"});

@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/node/secgate"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -37,11 +37,11 @@ import (
 // A key and a ticket each work once and for at most proto.SecretStageKeep; the first start that names a ticket takes
 // it, and an engine's resume after a restart, a later turn or another Agent starts without the values. The process
 // (every connection's Node in it: attach makes one per manager connection) keeps the values it was handed, the last
-// secgate.SecretScrubMost, to hide them in everything it sends: a best-effort guard, since the Agent may still write
+// nodekit.SecretScrubMost, to hide them in everything it sends: a best-effort guard, since the Agent may still write
 // a value into its own files on this computer.
 
 // secretStageMost bounds the keys and the tickets waiting at once. The number of handed-over values the process
-// keeps hiding is secgate.SecretScrubMost.
+// keeps hiding is nodekit.SecretScrubMost.
 const secretStageMost = 32
 
 type stagedSecrets struct {
@@ -64,11 +64,11 @@ type secretStage struct {
 	mu     sync.Mutex
 	keys   map[string]stageKey      // by key id
 	staged map[string]stagedSecrets // by ticket
-	scrub  *secgate.SecretScrubber
+	scrub  *nodekit.SecretScrubber
 }
 
 func newSecretStage() *secretStage {
-	return &secretStage{keys: map[string]stageKey{}, staged: map[string]stagedSecrets{}, scrub: secgate.NewSecretScrubber()}
+	return &secretStage{keys: map[string]stageKey{}, staged: map[string]stagedSecrets{}, scrub: nodekit.NewSecretScrubber()}
 }
 
 var (
@@ -327,7 +327,7 @@ func fetchSecretEnv(ctx context.Context, ticket string) ([]string, error) {
 // ---- hiding them ----
 //
 // The redaction engine (the rolling-hash form index, JSON-string awareness and base64 folding) lives in the
-// node/secgate domain as secgate.SecretScrubber. The stage owns the process-wide instance; the two Node entry points
+// node/nodekit as nodekit.SecretScrubber. The stage owns the process-wide instance; the two Node entry points
 // below stay as the thin root wiring the send paths call.
 
 // scrubBytes is b, raw bytes the node sends as base64 (the full herdr client's), with the handed-over values hidden.

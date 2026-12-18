@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 import (
 	"encoding/json"
@@ -15,12 +15,9 @@ import (
 const fillFrameSite = "https://signin.example.com"
 
 // callWithFrameFills is callWithFills from a manager that sends the items' websites, websites for each of the three.
-func callWithFrameFills(t *testing.T, n *Node, script string, websites []string) map[string]any {
+func callWithFrameFills(t *testing.T, tickets *fakeFillTickets, script string, websites []string) map[string]any {
 	t.Helper()
-	staged, err := stageFillForTest(t, n, fillTestUser, fillTestPassword, fillTestOTP)
-	if err != nil {
-		t.Fatal(err)
-	}
+	staged := stageFillForTest(t, tickets, fillTestUser, fillTestPassword, fillTestOTP)
 	sec := proto.BrowserSecretFill{Ticket: staged.Ticket, Site: fillSite, Items: fillItems()}
 	if websites != nil {
 		sec.FrameWebsites = [][]string{websites, websites, websites}
@@ -88,8 +85,8 @@ func (f *fakeEgo) assistantPID() float64 {
 
 func TestBrowserFillFillsInsideAFrameOnTheItemsWebsites(t *testing.T) {
 	ego := newFakeEgo(t, fillSite+"/")
-	n := fillTestNode(t)
-	out := callWithFrameFills(t, n, `
+	tickets := installFillTestSeam(t)
+	out := callWithFrameFills(t, tickets, `
 await page.fill("#fuser", {secret: "op://Personal/Example Login/username"});
 await page.fill("#fpw", {secret: "op://Personal/Example Login/password"});
 const blocked = [];
@@ -154,8 +151,8 @@ func TestBrowserFillRefusesAFrameOffTheItemsWebsites(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ego := newFakeEgo(t, fillSite+"/")
-			n := fillTestNode(t)
-			out := callWithFrameFills(t, n, `await page.fill(`+jsString(c.target)+`, {secret: "op://Personal/Example Login/password"});
+			tickets := installFillTestSeam(t)
+			out := callWithFrameFills(t, tickets, `await page.fill(`+jsString(c.target)+`, {secret: "op://Personal/Example Login/password"});
 return 'should not get here';`, c.websites)
 			raw, _ := json.Marshal(out)
 			noValues(t, "the result", string(raw))
@@ -180,11 +177,11 @@ return 'should not get here';`, c.websites)
 
 func TestBrowserFillClearsAFrameBeforeTheNextCallWhenItCouldNot(t *testing.T) {
 	ego := newFakeEgo(t, fillSite+"/")
-	n := fillTestNode(t)
+	tickets := installFillTestSeam(t)
 	state := ego.read()
 	state["failClear"] = true
 	ego.write(state)
-	out := callWithFrameFills(t, n, `await page.fill("#fpw", {secret: "op://Personal/Example Login/password"}); return 1;`, []string{"example.com"})
+	out := callWithFrameFills(t, tickets, `await page.fill("#fpw", {secret: "op://Personal/Example Login/password"}); return 1;`, []string{"example.com"})
 	if out["secret_clear_error"] == nil || ego.frameField("signin", "fpw")["value"] != fillTestPassword {
 		t.Fatalf("result %v: the clearing was meant to fail", out)
 	}
@@ -199,8 +196,8 @@ func TestBrowserFillClearsAFrameBeforeTheNextCallWhenItCouldNot(t *testing.T) {
 
 func TestBrowserFillNeedsOneListOfFrameWebsitesPerReference(t *testing.T) {
 	newFakeEgo(t, fillSite+"/")
-	n := fillTestNode(t)
-	staged, _ := stageFillForTest(t, n, fillTestUser, fillTestPassword, fillTestOTP)
+	tickets := installFillTestSeam(t)
+	staged := stageFillForTest(t, tickets, fillTestUser, fillTestPassword, fillTestOTP)
 	_, _, err := callBrowser(t, map[string]any{"session": "persona-fill", "script": "return 1;", "secrets": proto.BrowserSecretFill{
 		Ticket: staged.Ticket, Site: fillSite, Items: fillItems(), FrameWebsites: [][]string{{"example.com"}}}})
 	if err == nil || !strings.Contains(err.Error(), "one list of frame websites per reference") {

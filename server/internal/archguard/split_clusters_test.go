@@ -212,6 +212,15 @@ var movedClusters = []struct {
 	// import cycle) and the Codex launch wiring, and move with the W8-2b boundary work. The automatic export check
 	// locks every secgate export out of the root.
 	{"node", "node/secgate", nil, nil},
+	// The ego browser program moved whole into the optional computer-use module (W8-2a #33387): browser.go and the
+	// browser_cookies/fill family now live in modules/computer-use/nodebrowser, behind the strongly typed
+	// node/computerport BrowserBridge. The root keeps browser_bridge.go (the bridge lookup plus the machine-wide
+	// peripheral enrichment) and the builtin.go ego route, and nodekit holds the shared pure helpers; the exact
+	// ".go" basenames do not match the retained browser_bridge.go shell. The automatic export check additionally locks
+	// the module's eight bridge entry points (Status/Install/Open/Cancel/Call/DownloadInfo/DownloadChunk/Cookies) out
+	// of the root, where the same-named core symbols do not exist.
+	{"node", "modules/computer-use/nodebrowser", []string{"browser.go", "browser_cookies.go", "browser_fill.go",
+		"browser_fill_frame.go", "browser_fill_otp.go", "browser_fill_page.go"}, nil},
 	// PATH de-duplication/strip (#32493) extracted; toolpath.go stays as the retained root file, so the toolpath prefix is
 	// deliberately not used. W8-1a (#33387) folded the flat node/toolpath micro-package into the coarse
 	// node/workspace domain; the row now locks its exports against node/workspace.

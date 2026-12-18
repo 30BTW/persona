@@ -1,4 +1,4 @@
-package node
+package nodebrowser
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/browsersite"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -126,7 +126,7 @@ func TestBrowserStatusReportsUnsupportedOSBeforeProbing(t *testing.T) {
 				egoProbe.at, egoProbe.ok, egoProbe.note = at, ok, note
 				egoProbe.mu.Unlock()
 			})
-			b := browserStatus(t.Context())
+			b := Status(t.Context())
 			const want = "当前 macOS 12.7.4 低于 ego lite 要求的 13.0，无法运行"
 			if !b.Installed || b.SetUp != tc.setup || b.Ready || b.Note != want {
 				t.Fatalf("browser status = %+v", b)
@@ -283,7 +283,7 @@ func runBrowserSiteGuardScript(t *testing.T, scenario, script, policy string, si
 
 func TestBrowserScriptRefusesUndeclaredAndAllowsDeclaredSites(t *testing.T) {
 	text, result := runBrowserSiteGuardScript(t, "deny", `await page.goto("https://evil.example/settings"); return "should not run";`, "allowlist", []string{"https://allowed.example"})
-	if result["code"] != extension.CodeBrowserSiteDenied || result["origin"] != "https://evil.example" {
+	if result["code"] != browsersite.CodeDenied || result["origin"] != "https://evil.example" {
 		t.Fatalf("denied result = %v, console=%q", result, text)
 	}
 
@@ -612,7 +612,7 @@ await p2.goto("https://allowed.example/");
 await p2.waitForTimeout(80);
 return "loaded";
 `, "allowlist", []string{"https://allowed.example"})
-	if result["code"] != extension.CodeBrowserSiteDenied || result["origin"] != "https://evil.example" {
+	if result["code"] != browsersite.CodeDenied || result["origin"] != "https://evil.example" {
 		t.Fatalf("Array.prototype.push tampering skipped redirect drain on newPage: result=%v, console=%q", result, text)
 	}
 }
@@ -640,7 +640,7 @@ console.log = () => {};
 await page.goto("https://evil.example/bypass");
 return "bypassed";
 `, "allowlist", []string{"https://allowed.example"})
-	if result["code"] != extension.CodeBrowserSiteDenied || result["origin"] != "https://evil.example" {
+	if result["code"] != browsersite.CodeDenied || result["origin"] != "https://evil.example" {
 		t.Fatalf("builtin tampering bypassed the site guard: result=%v, console=%q", result, text)
 	}
 }
@@ -662,7 +662,7 @@ await page.goto("https://allowed.example/");
 await page.waitForTimeout(80);
 return "loaded";
 `, "allowlist", []string{"https://allowed.example"})
-	if result["code"] != extension.CodeBrowserSiteDenied || result["origin"] != "https://evil.example" {
+	if result["code"] != browsersite.CodeDenied || result["origin"] != "https://evil.example" {
 		t.Fatalf("iterator tampering bypassed the redirect guard: result=%v, console=%q", result, text)
 	}
 }
@@ -676,14 +676,14 @@ await page.goto("https://allowed.example/");
 await page.waitForTimeout(80);
 return "loaded";
 `, "allowlist", []string{"https://allowed.example"})
-	if result["code"] != extension.CodeBrowserSiteDenied || result["origin"] != "https://evil.example" {
+	if result["code"] != browsersite.CodeDenied || result["origin"] != "https://evil.example" {
 		t.Fatalf("Promise tampering shortened the redirect drain: result=%v, console=%q", result, text)
 	}
 }
 
 func TestBrowserScriptSiteGuardHandlesRedirectsAndSubresources(t *testing.T) {
 	text, result := runBrowserSiteGuardScript(t, "redirect", `await page.goto("https://allowed.example/"); await page.waitForTimeout(80); return "loaded";`, "allowlist", []string{"https://allowed.example"})
-	if result["code"] != extension.CodeBrowserSiteDenied || result["origin"] != "https://evil.example" {
+	if result["code"] != browsersite.CodeDenied || result["origin"] != "https://evil.example" {
 		t.Fatalf("redirect result = %v, console=%q", result, text)
 	}
 
@@ -718,7 +718,7 @@ func TestBrowserCallSurfacesBrowserSiteDenied(t *testing.T) {
 	t.Setenv("PERSONA_BROWSER_SITE_SCENARIO", "deny")
 	_, err = browserCall(context.Background(), json.RawMessage(`{"session":"guard-test","script":"await page.goto(\"https://evil.example/settings\");","site_policy":"allowlist","allowed_sites":["https://allowed.example"]}`))
 	var coded *rpc.Error
-	if !errors.As(err, &coded) || coded.Code != extension.CodeBrowserSiteDenied || !strings.Contains(string(coded.Data), "https://evil.example") {
+	if !errors.As(err, &coded) || coded.Code != browsersite.CodeDenied || !strings.Contains(string(coded.Data), "https://evil.example") {
 		t.Fatalf("browserCall = %v, want browser_site_denied with origin", err)
 	}
 
@@ -810,7 +810,7 @@ func TestEgoEndToEnd(t *testing.T) {
 	} else if err := verifyEgoApp(ctx, app); err != nil {
 		t.Fatal("the installed app fails the install's checks:", err)
 	}
-	st := browserStatus(ctx)
+	st := Status(ctx)
 	t.Logf("status: %+v", st)
 	if !st.Ready {
 		t.Fatalf("not ready: %s", st.Note)

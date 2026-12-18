@@ -113,6 +113,7 @@ internal/modelhttp
 internal/modelretry
 internal/modules/all
 internal/modules/all/node
+internal/modules/computer-use/nodebrowser
 internal/modules/health
 internal/modules/lark
 internal/modules/lark/connector/larkcli
