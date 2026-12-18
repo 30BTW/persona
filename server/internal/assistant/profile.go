@@ -23,6 +23,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/admissionapi"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel/featurechanneladapt"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -215,10 +217,6 @@ type Settings struct {
 	AutopullReplenishIdleDirections *bool `json:"autopull_replenish_idle_directions,omitempty"`
 	// PrioritizeOwnerRequests is opt-in (nil/false by default): elevates hub-verified owner-requested to-dos without an explicit override (#26979).
 	PrioritizeOwnerRequests *bool `json:"prioritize_owner_requests,omitempty"`
-	// CoveredByTask is opt-in (nil/false by default): lets a supervisor record that remaining work is covered by
-	// another open, actively worked task via task_review's covered_by_todo_id (#31238). Off keeps the historical
-	// follow-up / internal-date-park paths unchanged.
-	CoveredByTask *bool `json:"covered_by_task,omitempty"`
 	// RecordingDays is the old single retention of recordings (#3235): read as RecordingAudioDays while that is unset,
 	// and a write of it sets RecordingAudioDays (#16412).
 	RecordingDays *int `json:"recording_days,omitempty"`
@@ -314,30 +312,14 @@ type Settings struct {
 	attentionDigest *int
 	// IntegrationsV2 retains the saved Labs preference for a downgrade (#14802).
 	IntegrationsV2 *bool `json:"integrations_v2,omitempty"`
-	// AgentsHighlights enables the experimental Agents Highlights tab (#18803). nil is off (the default).
-	AgentsHighlights *bool `json:"agents_highlights,omitempty"`
-	// TimelineHighlights enables experimental important-turn markers on the chat timeline (#18813). nil is off (the default).
-	TimelineHighlights *bool `json:"timeline_highlights,omitempty"`
-	ReadableWorkRows   *bool `json:"readable_work_rows,omitempty"`
-	// CollaborationRoles opts this assistant into collaboration roles and compact handoff (#26447).
-	CollaborationRoles *bool `json:"collaboration_roles,omitempty"`
-	// WorkspaceCheckpointRewind enables the Labs trial of atomic workspace and conversation rewind from a turn's
-	// hidden-Git-ref checkpoint (default off).
-	WorkspaceCheckpointRewind *bool `json:"workspace_checkpoint_rewind,omitempty"`
+	// Record holds the Labs trials whose choice is a manager setting outside UILabs (spec/features.yaml, #34178).
+	featurechanneladapt.Record
 	// CollaborationRoleCatalog is the retired parallel role catalog (#32131). The live roles of /model-roles are
 	// the one source now (docs/assistant/collaboration-roles.md); this field stays only so an N-1 settings
 	// document decodes and is written back without error or data loss. Nothing reads it as a role source.
 	CollaborationRoleCatalog []assistantwire.CollaborationRoleConfig `json:"collaboration_role_catalog,omitempty"`
 	VisualAnswersDensity     string                                  `json:"visual_answers_density,omitempty"`
-	IntelligentUIV1          *bool                                   `json:"intelligent_ui_v1,omitempty"`
-	VisualAnswersLane2B      *bool                                   `json:"visual_answers_lane2b,omitempty"`
-	// WorktreeBuildCache opts into reusing warm Cargo target/ build caches across Git worktrees (#26264). nil is off (the default).
-	WorktreeBuildCache *bool `json:"worktree_build_cache,omitempty"`
-	// HealthStrengthAtlas enables the experimental exercise reference and muscle maps. Nil is off.
-	HealthStrengthAtlas *bool `json:"health_strength_atlas,omitempty"`
-	// SidebarDerivedNav enables the 3-tab Assistant sidebar and derived work navigation across clients (#25221). nil is off (the default).
-	SidebarDerivedNav     *bool `json:"sidebar_derived_nav,omitempty"`
-	VisualEvidenceAnyPath *bool `json:"visual_evidence_any_path,omitempty"` // owner-gated arbitrary host image paths; default off
+	VisualEvidenceAnyPath    *bool                                   `json:"visual_evidence_any_path,omitempty"` // owner-gated arbitrary host image paths; default off
 	// Preserve all four historical choices for peers that read this setting.
 	// The rendered section has an independent hard cap of 4096 bytes.
 	MemoryExtensionStandingBytes *int `json:"memory_extension_standing_bytes,omitempty"`
@@ -813,10 +795,19 @@ func (v Settings) hasTaskWorkspaceSettings() bool {
 		v.todosV2DigestWindowMinutes() != todosV2DefaultDigestWindowMinutes || v.todosV2QuietHours() != ""
 }
 
-func (v Settings) restartAutoResumeOn() bool  { return settings.BoolOn(v.RestartAutoResume) }
-func (v Settings) agentsHighlightsOn() bool   { return settings.BoolOn(v.AgentsHighlights) }
-func (v Settings) timelineHighlightsOn() bool { return settings.BoolOn(v.TimelineHighlights) }
-func (v Settings) collaborationRolesOn() bool { return settings.BoolOn(v.CollaborationRoles) }
+func (v Settings) restartAutoResumeOn() bool { return settings.BoolOn(v.RestartAutoResume) }
+func (v Settings) agentsHighlightsOn() bool  { return v.on(featurechannel.FeatureAgentsHighlights()) }
+func (v Settings) timelineHighlightsOn() bool {
+	return v.on(featurechannel.FeatureTimelineHighlights())
+}
+func (v Settings) collaborationRolesOn() bool {
+	return v.on(featurechannel.FeatureCollaborationRoles())
+}
+
+// on says whether feature f is on for this manager, on the stable channel (spec/features.yaml, #34178).
+func (v Settings) on(f featurechannel.Feature) bool {
+	return featurechanneladapt.FromSettings(featurechannel.ChannelStable(), v.UILabs, v.Record).On(f)
+}
 
 // promptContextDedupOn groups supervision entries and leaves About me out of compaction recovery: when saved on, or
 // under autonomous (autonomy.PromptSlimSetting).
@@ -861,7 +852,7 @@ func (s *Service) autoApproveReversibleSettings(ctx context.Context, v Settings)
 // workspaceCheckpointRewindOn is the Labs trial of atomic workspace and conversation rewind, off until the owner
 // turns it on.
 func (v Settings) workspaceCheckpointRewindOn() bool {
-	return v.WorkspaceCheckpointRewind != nil && *v.WorkspaceCheckpointRewind
+	return v.on(featurechannel.FeatureWorkspaceCheckpointRewind())
 }
 
 // labsPreference distinguishes an omitted Labs preference from an explicit opt-out.
@@ -1649,15 +1640,15 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AgentsHighlights:                v.agentsHighlightsOn(),
 		UILabs:                          v.UILabs,
 		TimelineHighlights:              v.timelineHighlightsOn(),
-		ReadableWorkRows:                settings.BoolOn(v.ReadableWorkRows),
+		ReadableWorkRows:                v.on(featurechannel.FeatureReadableWorkRows()),
 		CollaborationRoles:              v.collaborationRolesOn(),
 		WorkspaceCheckpointRewind:       v.workspaceCheckpointRewindOn(),
 		VisualAnswersDensity:            settings.VisualAnswersDensityMode(v.VisualAnswersDensity),
-		IntelligentUIV1:                 settings.BoolOn(v.IntelligentUIV1),
-		VisualAnswersLane2B:             settings.BoolOn(v.VisualAnswersLane2B),
-		WorktreeBuildCache:              settings.BoolOn(v.WorktreeBuildCache),
+		IntelligentUIV1:                 v.on(featurechannel.FeatureIntelligentUIV1()),
+		VisualAnswersLane2B:             v.on(featurechannel.FeatureVisualAnswersLane2B()),
+		WorktreeBuildCache:              v.on(featurechannel.FeatureWorktreeBuildCache()),
 		HealthStrengthAtlas:             s.healthStrengthAtlasView(v),
-		SidebarDerivedNav:               settings.BoolOn(v.SidebarDerivedNav),
+		SidebarDerivedNav:               v.on(featurechannel.FeatureSidebarDerivedNav()),
 		MemoryExtensionStandingBytes:    v.memoryExtensionStandingBytes(),
 		MemoryEntityNonMain:             s.memoryEntityNonMainOn(ctx),
 		MemoryApplicability:             s.memoryApplicabilityOn(ctx),

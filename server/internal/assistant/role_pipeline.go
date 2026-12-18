@@ -57,8 +57,7 @@ func (s *Service) collaborationRoles(ctx context.Context) []assistantwire.Collab
 }
 
 func (s *Service) rolePipelineOn(ctx context.Context) bool {
-	v := s.settings(ctx)
-	return v.CollaborationRoles != nil && *v.CollaborationRoles
+	return s.settings(ctx).collaborationRolesOn()
 }
 
 func (s *Service) dispatchRolePipelineForTodo(ctx context.Context, todoID string) {
