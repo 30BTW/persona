@@ -44,6 +44,42 @@ func WithKernel(enabled func(context.Context) bool, next http.HandlerFunc) http.
 	}
 }
 
+type listRow struct {
+	summary assistantwire.TaskSummary
+	title   string
+	notes   string
+}
+
+// ListSnapshot holds an immutable projected Core task list shared across filter, search, and cursor reads.
+type ListSnapshot struct {
+	rows     []listRow
+	counts   assistantwire.TaskListCounts
+	revision string
+}
+
+// NewListSnapshot projects rows through count and returns an immutable snapshot for ServeListPage.
+func NewListSnapshot(capacity int, revision string) ListSnapshot {
+	return ListSnapshot{rows: make([]listRow, 0, capacity), revision: revision}
+}
+
+// Add appends one projected task summary and updates the snapshot counts.
+func (s *ListSnapshot) Add(summary assistantwire.TaskSummary, title, notes string, count func(*assistantwire.TaskListCounts, assistantwire.CoreTaskPhase)) {
+	count(&s.counts, summary.Phase)
+	s.rows = append(s.rows, listRow{summary: summary, title: title, notes: notes})
+}
+
+// ServeListPage filters, paginates, and writes one HTTP page from a projected snapshot.
+func ServeListPage(w http.ResponseWriter, r *http.Request, page assistantwire.TaskPage, snapshot ListSnapshot) {
+	tasks := make([]assistantwire.TaskSummary, 0, len(snapshot.rows))
+	for _, row := range snapshot.rows {
+		if page.Shows(row.summary.Phase, row.title, row.notes) {
+			tasks = append(tasks, row.summary)
+		}
+	}
+	tasks, next := page.Slice(tasks, false)
+	List(w, r, assistantwire.TaskList{Tasks: tasks, Counts: snapshot.counts, NextCursor: next}, snapshot.revision)
+}
+
 // List writes the generated flat envelope and its page-specific validator.
 func List(w http.ResponseWriter, r *http.Request, result assistantwire.TaskList, revision string) {
 	raw, err := json.Marshal(result)
