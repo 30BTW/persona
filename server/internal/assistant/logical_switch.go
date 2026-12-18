@@ -1702,7 +1702,7 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 		h.SummarySource = proto.HandoffSummaryNone
 		return boundLogicalHandoff(h), nil
 	}
-	page, err := s.logicalHistory().Page(ctx, st, c, historyParams{Limit: 500, LazyImages: true})
+	page, err := s.logicalHistory().HandoffPage(ctx, st, c, historyParams{Limit: 500, LazyImages: true})
 	if err != nil {
 		return h, err
 	}

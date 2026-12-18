@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -128,7 +129,7 @@ func (s *Component) Call(ctx context.Context, st ports.LogicalConversationStore,
 		if p.SkipBackground {
 			p.Turns = 10 // the page's most: the background rounds left out make room for the owner's
 		}
-		page, err := s.Page(ctx, st, c, p)
+		page, err := s.HandoffPage(ctx, st, c, p)
 		if err != nil {
 			return nil, err
 		}
@@ -257,6 +258,15 @@ func mergeLogicalSpan(coverage []logwire.Range, end int, seg logwire.Segment, fr
 // Physical line intervals, not normalized-item counts, compose the public cursor.
 // A second read of the root detects activation or source rewrites during a page.
 func (s *Component) Page(ctx context.Context, st ports.LogicalConversationStore, c *db.LogicalConversation, p durablehistory.Params) (durablehistory.Page, error) {
+	return s.page(ctx, st, c, p, false)
+}
+
+// HandoffPage cleans user turns by source segment before recent excerpts or summaries are clipped.
+func (s *Component) HandoffPage(ctx context.Context, st ports.LogicalConversationStore, c *db.LogicalConversation, p durablehistory.Params) (durablehistory.Page, error) {
+	return s.page(ctx, st, c, p, true)
+}
+
+func (s *Component) page(ctx context.Context, st ports.LogicalConversationStore, c *db.LogicalConversation, p durablehistory.Params, handoff bool) (durablehistory.Page, error) {
 	page := durablehistory.Page{History: c.History, Items: []proto.Item{}, ClearFloorSeq: c.ClearFloorSeq}
 	segs := HistorySegments(c, p.IncludeBeforeClear)
 	floor := 0
@@ -406,6 +416,9 @@ func (s *Component) Page(ctx context.Context, st ports.LogicalConversationStore,
 				}
 				if seg.State == "retired" {
 					projected.RetiredSegment = true
+				}
+				if handoff && (seg.Engine == "agy" || seg.Engine == "antigravity") && projected.Kind == proto.KindText && projected.Role == "user" {
+					projected.Text = compat.CleanAgyHandoffUserText(projected.Text)
 				}
 				page.Items = append(page.Items, projected)
 			}
