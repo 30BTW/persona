@@ -586,11 +586,15 @@ func (b *PurposeHealthBook) Record(key PurposeHealthKey, err error, isProbe bool
 	}
 }
 
-// NoteFallbackRouted records that a tripped primary routed a call to a healthy configured fallback.
+// NoteFallbackRouted records that a tripped or held primary routed a call to a healthy configured fallback.
 func (b *PurposeHealthBook) NoteFallbackRouted(primary PurposeHealthKey, fallbackLabel string, logf func(string, ...any)) {
 	var shouldLog bool
 	b.Mu.Lock()
-	if e := b.Entries[primary]; e != nil {
+	var e *PurposeHealthEntry
+	if primary.Purpose != "" && primary.Provider != "" {
+		e = b.entryLocked(primary, b.clock())
+	}
+	if e != nil {
 		e.lastUsedAt = b.clock()
 		e.fallbackRoutes++
 		if e.activeFallback != fallbackLabel {
@@ -601,10 +605,12 @@ func (b *PurposeHealthBook) NoteFallbackRouted(primary PurposeHealthKey, fallbac
 			e.fallbackLogged = true
 			shouldLog = true
 		}
-		if n := len(b.alerts); n > 0 {
-			last := &b.alerts[n-1]
-			if last.Purpose == primary.Purpose && last.Provider == primary.Provider && last.Model == primary.Model && last.Fallback == "" {
-				last.Fallback = fallbackLabel
+		if e.State != assistantwire.PurposeCircuitClosed {
+			if n := len(b.alerts); n > 0 {
+				last := &b.alerts[n-1]
+				if last.Purpose == primary.Purpose && last.Provider == primary.Provider && last.Model == primary.Model && last.Fallback == "" {
+					last.Fallback = fallbackLabel
+				}
 			}
 		}
 	}
@@ -690,7 +696,7 @@ func (b *PurposeHealthBook) PurposeSnapshot(purpose, provider, model string) *as
 	if worst != nil {
 		return worst
 	}
-	if e := b.Entries[exact]; e != nil && e.totalCalls > 0 {
+	if e := b.Entries[exact]; e != nil && (e.totalCalls > 0 || e.fallbackRoutes > 0) {
 		snap := e.snapshot(exact)
 		return &snap
 	}
@@ -860,7 +866,7 @@ func (s *Component) resolvePurposeClientMode(ctx context.Context, id, operation 
 	if termDecision == PurposeRouteProbe {
 		// One half-open probe may run on the primary. A local hold/offline machine cannot probe: defer it until the
 		// hold ends (or a fresh term) and fall through to fallback/fail-fast instead of burning the recovery lease.
-		if pause := ai.Held(c); pause != nil {
+		if pause := ai.HeldActive(c); pause != nil {
 			s.terminalCooldown.DeferProbeUntil(terminalKey, termToken, pause.Until)
 			termDecision = purposeRouteFallback
 		} else if s.viaMachineUnavailable(ctx, c.ViaMachine) {
@@ -895,7 +901,7 @@ func (s *Component) resolvePurposeClientMode(ctx context.Context, id, operation 
 		decision, probeToken = s.purposeHealth.Acquire(primaryKey)
 	}
 	if decision == PurposeRouteProbe {
-		if pause := ai.Held(c); pause != nil {
+		if pause := ai.HeldActive(c); pause != nil {
 			s.purposeHealth.deferProbeUntil(primaryKey, probeToken, pause.Until)
 			decision, probeToken = purposeRouteFallback, 0
 		} else if s.viaMachineUnavailable(ctx, c.ViaMachine) {
@@ -936,6 +942,23 @@ func (s *Component) resolvePurposeClientMode(ctx context.Context, id, operation 
 		}
 		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, false, 0, true, false, 0), c, nil
 	default:
+		// While the primary connection is actively held (e.g. HTTP 429 quota pause or 503 busy backoff), paused calls
+		// are not sent and do not trip the error-rate circuit. Route straight to a healthy configured fallback until
+		// the hold expires, then let normal traffic probe the primary to clear the gate.
+		if pause := ai.HeldActive(c); pause != nil {
+			if fbProvider, fbCfg, fbProbe, fbToken, ok := s.resolveHealthyPurposeFallback(ctx, id, b, c, requireImages); ok {
+				s.purposeHealth.releaseShared(shared)
+				fbModel := cmp.Or(fbCfg.Model, "")
+				fbLabel := fbProvider
+				if fbModel != "" {
+					fbLabel += "/" + fbModel
+				}
+				s.purposeHealth.NoteFallbackRouted(routed, fbLabel, s.host.Logf)
+				fbKey := PurposeHealthKey{Purpose: id, Provider: fbProvider, Model: fbModel}
+				return s.countedClientWithHealth(id, operation, fbProvider, fbCfg, fbKey, fbProbe, fbToken, false, false, 0), fbCfg, nil
+			}
+		}
+		s.purposeHealth.clearActiveFallback(routed)
 		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, false, 0, false, false, 0, shared...), c, nil
 	}
 }
@@ -1022,7 +1045,7 @@ func (c *Component) resolveHealthyPurposeFallback(ctx context.Context, purpose s
 				}
 			}
 		}
-		if ai.Held(cfg) != nil {
+		if ai.HeldActive(cfg) != nil {
 			continue
 		}
 		usable, isProbe, probeToken := c.purposeHealth.AcquireFallback(key)

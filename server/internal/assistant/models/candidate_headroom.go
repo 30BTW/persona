@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/nwverse/persona/server/internal/assistant/models/headroom"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -155,41 +155,10 @@ func windowHeadroomFor(w proto.UsageWindow, now time.Time, policy string) (pp fl
 	return pp, recovers, true
 }
 
-// windowForModel is whether window w measures model's use: a plan window always does; a per-model window
-// (proto.UsageWindow.Model, such as one pool of a provider's models) only when the candidate's model belongs to it.
-// Without a model the per-model windows cannot be matched and are left out.
-func windowForModel(w proto.UsageWindow, model string) bool {
-	if w.Model == "" {
-		return true
-	}
-	model = strings.ToLower(strings.TrimSpace(model))
-	if model == "" {
-		return false
-	}
-	named := strings.ToLower(strings.TrimSpace(w.Model))
-	if strings.Contains(named, "-") && !strings.ContainsAny(named, " /") {
-		return proto.SameLauncherModel(named, model)
-	}
-	if named == model || strings.Contains(model, named) || strings.Contains(named, model) {
-		return true
-	}
-	// A window named for a group of models ("Alpha and Beta models") matches a model id that carries one of its
-	// family words ("alpha-2-large").
-	for _, word := range strings.FieldsFunc(named, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if len(word) < 3 || modelGroupFiller[word] {
-			continue
-		}
-		if strings.Contains(model, word) {
-			return true
-		}
-	}
-	return false
-}
-
 // Antigravity reports either a model ID or a named allowance shared by a model family.
 func accountWindowForModel(a proto.UsageAccount, w proto.UsageWindow, model string) bool {
 	if canonicalHeadroomProvider(a.Provider) != "antigravity" {
-		return windowForModel(w, model)
+		return headroom.WindowForModel(w, model)
 	}
 	family := proto.ModelFamily(proto.ChannelModel{}, strings.TrimSpace(model))
 	switch a.AntigravityQuotaScope(w) {
@@ -201,9 +170,6 @@ func accountWindowForModel(a proto.UsageAccount, w proto.UsageWindow, model stri
 		return w.Model == "" || model != "" && proto.SameLauncherModel(w.Model, model)
 	}
 }
-
-// modelGroupFiller are the words of a group window's name that name no model family.
-var modelGroupFiller = map[string]bool{"and": true, "models": true, "model": true, "the": true, "all": true, "other": true, "others": true}
 
 // candidateHeadroom is a candidate's pace-based headroom (the contract's dispatch headroom).
 type candidateHeadroom struct {
@@ -239,13 +205,7 @@ func (l windowLimit) deficit() float64 { return max(0, -l.pp) }
 
 // canonicalHeadroomProvider is a provider id as the merged usage accounts name it (devices canonicalUsageProvider):
 // lower case, with the Antigravity launcher's short name folded into the provider's.
-func canonicalHeadroomProvider(p string) string {
-	p = strings.ToLower(strings.TrimSpace(p))
-	if p == "agy" {
-		return "antigravity"
-	}
-	return p
-}
+func canonicalHeadroomProvider(p string) string { return headroom.CanonicalProvider(p) }
 
 // accountStale is the client rule of docs/server/usage-windows.md: Stale, or past StaleAt.
 func accountStale(a proto.UsageAccount, now time.Time) bool {
@@ -422,6 +382,9 @@ func (c *Component) headroomSelectionFor(ctx context.Context, accounts []proto.U
 			accounts, sel.attributed = c.machineLocalAccounts(ctx, accounts, machine, sel.provider, target)
 		} else if target.QuotaScope != "" {
 			return headroomSelection{}, false
+		} else {
+			// A third-party custom-gateway launcher never uses the machine's local subscription accounts.
+			accounts = headroom.NonLocalAccounts(accounts)
 		}
 	}
 	if sel.provider == "" {
@@ -432,6 +395,7 @@ func (c *Component) headroomSelectionFor(ctx context.Context, accounts []proto.U
 }
 
 func (c *Component) candidateHeadroom(ctx context.Context, accounts []proto.UsageAccount, machine string, target proto.Launcher, model string, now time.Time, policy string) candidateHeadroom {
+	rawAccounts := accounts
 	sel, ok := c.headroomSelectionFor(ctx, accounts, machine, target, model)
 	if !ok {
 		return candidateHeadroom{}
@@ -449,6 +413,16 @@ func (c *Component) candidateHeadroom(ctx context.Context, accounts []proto.Usag
 		return inventoryHeadroom(c.host.DeviceLayer().UsageGatewayAccounts(), pool, sel.requestedModel, now)
 	}
 	if !sel.customGateway {
+		return h
+	}
+	// Prefer gateway-only inventory for unmatched custom gateways, and never fall through to CapacitySnapshot when
+	// local-only subscription accounts for the same provider exist (buildCapacitySnapshot folds local accounts in).
+	if gw := c.host.DeviceLayer().UsageGatewayAccounts(); len(gw.Accounts) > 0 {
+		if gh := inventoryHeadroom(gw, GatewayQuotaPool{Provider: provider}, sel.requestedModel, now); gh.Known || gh.Stale {
+			return gh
+		}
+	}
+	if headroom.HasLocalOnlyAccountForProvider(rawAccounts, provider) {
 		return h
 	}
 	return capacityHeadroom(c.CapacitySnapshot(ctx), provider)
@@ -605,7 +579,7 @@ func matchesLocalAccountMachine(a proto.UsageAccount, machineIDs, machineNames [
 		}
 		return false
 	}
-	originID := localAccountOriginMachine(a)
+	originID := headroom.LocalAccountOriginMachine(a)
 	if originID != "" && len(a.Machines) <= 1 {
 		return slices.Contains(machineIDs, originID)
 	}
@@ -624,17 +598,6 @@ func matchesLocalAccountMachine(a proto.UsageAccount, machineIDs, machineNames [
 		return false
 	}
 	return true
-}
-
-func localAccountOriginMachine(a proto.UsageAccount) string {
-	if !a.Local || len(a.Sources) > 0 || a.Origin == "" {
-		return ""
-	}
-	id, _, ok := strings.Cut(a.Origin, "/")
-	if !ok || id == "" || strings.ContainsAny(id, ":#") {
-		return ""
-	}
-	return id
 }
 
 func isQuotaProvider(p string) bool {
@@ -817,7 +780,7 @@ func inventoryHeadroom(inv proto.GatewayAccounts, pool GatewayQuotaPool, model s
 	matched, stale := 0, 0
 	var recovers *time.Time
 	for _, a := range inv.Accounts {
-		if a.Source != pool.Source || canonicalHeadroomProvider(a.Provider) != canonicalHeadroomProvider(pool.Provider) || a.Status == "disabled" {
+		if (pool.Source != "" && a.Source != pool.Source) || canonicalHeadroomProvider(a.Provider) != canonicalHeadroomProvider(pool.Provider) || a.Status == "disabled" {
 			continue
 		}
 		matched++
@@ -840,7 +803,7 @@ func inventoryHeadroom(inv proto.GatewayAccounts, pool GatewayQuotaPool, model s
 			}
 			var at *time.Time
 			if found {
-				at = inventoryModelRecovery(a, answer, model, cooling, now)
+				at = headroom.InventoryModelRecovery(a, answer, model, cooling, now)
 			}
 			if at != nil && (recovers == nil || at.Before(*recovers)) {
 				recovers = at
@@ -853,7 +816,7 @@ func inventoryHeadroom(inv proto.GatewayAccounts, pool GatewayQuotaPool, model s
 			out.H += noReadingHeadroom
 			continue
 		}
-		at := inventoryRecovery(a, cooling, now)
+		at := headroom.InventoryRecovery(a, cooling, now)
 		if at != nil && (recovers == nil || at.Before(*recovers)) {
 			recovers = at
 		}
@@ -907,88 +870,6 @@ func gatewayModelSelectableNow(m proto.GatewayModelAvailability, now time.Time) 
 	default: // "" (not reported) or supported
 		return true
 	}
-}
-
-// inventoryModelRecovery is when a blocked model answer may take work again: the account or model cooldown and the
-// model's available_at, then an applicable quota-window reset only for a temporary quota hold. An unsupported or
-// unknown model does not inherit another model's reset clock.
-func inventoryModelRecovery(a proto.GatewayAccount, m proto.GatewayModelAvailability, model string, cooling bool, now time.Time) *time.Time {
-	var soonest *time.Time
-	add := func(at time.Time) {
-		if !at.After(now) || soonest != nil && !at.Before(*soonest) {
-			return
-		}
-		t := at
-		soonest = &t
-	}
-	if cooling && modelRecoveryPlausible(m) {
-		add(*a.CooldownUntil)
-	}
-	add(m.CooldownUntil)
-	add(m.AvailableAt)
-	if soonest != nil || !modelQuotaHold(m) || !modelRecoveryPlausible(m) {
-		return soonest
-	}
-	for _, w := range a.Windows {
-		if w.ResetsAt != nil && gatewayWindowAppliesToModel(w, model) {
-			add(*w.ResetsAt)
-		}
-	}
-	return soonest
-}
-
-// modelRecoveryPlausible is false when the answer says the model is unsupported or its selectability is unknown:
-// an account-level cooldown or quota reset does not make that answer true again. An explicit model available_at is
-// still honored by the caller.
-func modelRecoveryPlausible(m proto.GatewayModelAvailability) bool {
-	if m.Capability == "unsupported" || m.State == "unsupported" || m.State == "unknown" || m.Selectable == "unknown" {
-		return false
-	}
-	return true
-}
-
-func modelQuotaHold(m proto.GatewayModelAvailability) bool {
-	switch m.State {
-	case "cooldown", "exhausted", "restricted":
-		return true
-	}
-	switch m.Reason {
-	case "upstream_quota", "five_hour", "weekly", "rate_limited", "account_hold", "quota_gate":
-		return true
-	}
-	return false
-}
-
-// gatewayWindowAppliesToModel is the inventory-window counterpart of accountWindowForModel: account-scoped windows
-// always apply; a model-scoped window applies only when it names the requested model. An unnamed model window cannot
-// be attributed and is left out rather than borrowed from another model.
-func gatewayWindowAppliesToModel(w proto.GatewayWindow, model string) bool {
-	switch strings.ToLower(strings.TrimSpace(w.Scope)) {
-	case "", "account":
-		return true
-	case "model":
-		name := strings.TrimSpace(w.ScopedModel)
-		return name != "" && windowForModel(proto.UsageWindow{Model: name}, model)
-	default:
-		return false
-	}
-}
-
-// inventoryRecovery is when an account the gateway cannot schedule may take work again: its cooldown end, else its
-// nearest future window reset; nil when no time is known.
-func inventoryRecovery(a proto.GatewayAccount, cooling bool, now time.Time) *time.Time {
-	if cooling {
-		t := *a.CooldownUntil
-		return &t
-	}
-	var soonest *time.Time
-	for _, w := range a.Windows {
-		if w.ResetsAt != nil && w.ResetsAt.After(now) && (soonest == nil || w.ResetsAt.Before(*soonest)) {
-			t := *w.ResetsAt
-			soonest = &t
-		}
-	}
-	return soonest
 }
 
 // capacityHeadroom is a provider's headroom from the account-pool capacity view when no window says more. Pure.
