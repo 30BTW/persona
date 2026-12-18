@@ -2,7 +2,7 @@ import { useRpgRoleIcons } from "../../../ui/RpgRoleIcon";
 // The sidebar's rows: Persona's main conversation, the pinned heading, a page's row, an agent's row and the personal
 // agents. Imports only SidebarParts among the sidebar's files.
 import { lazy, Suspense, createContext, memo, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ComponentPropsWithRef, type ReactNode } from "react";
-import { formatList, t } from "../../../i18n";
+import { formatList, formatLocale, t } from "../../../i18n";
 import { awaitsReply, justFinished, sessionSource, sourceName } from "../../../lib/agent-groups";
 import { arrangeSessions, isDefaultView, refreshAgentSessions, removeSection, togglePin, totalUnread, updateAgentPrefs, useAgentList, useAgentPrefs, type AgentSession } from "../../../lib/agents";
 import { stateCount, stateName } from "../../../lib/state-labels";
@@ -1008,8 +1008,21 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         </span>
       ) : pendingBadge}
       {/* A chat's time shrinks and truncates once the title is down to its floor, as the hint beside it does: shrink-0, a
-          long time ("50 minutes ago") beside an origin mark ran out of the row and under its in-flow ⋯. */}
-      {rowDisplay.timestamp && chatRow && !tail && s.updated_at && <When at={s.updated_at} placementId={NAV_CONVERSATION_ROW_TIMESTAMP} className={cx("min-w-0 shrink-[20] truncate text-submeta text-ink-3 [@media(pointer:coarse)_and_(width<64rem)]:hidden", aside, timeGiveWay)} />}
+          long time ("50 minutes ago") beside an origin mark ran out of the row and under its in-flow ⋯. When an origin mark
+          precedes the timestamp, give the timestamp a right-aligned flex-basis slot so icons stay vertically aligned across
+          1-digit and 2-digit times while still shrinking cleanly in narrow sidebars. */}
+      {rowDisplay.timestamp && chatRow && !tail && s.updated_at && (
+        <When
+          at={s.updated_at}
+          placementId={NAV_CONVERSATION_ROW_TIMESTAMP}
+          className={cx(
+            "min-w-0 shrink-[20] truncate text-submeta text-ink-3 [@media(pointer:coarse)_and_(width<64rem)]:hidden",
+            (!isConvRow || rowDisplay.originMark) && origin && (formatLocale().startsWith("en") ? "basis-[5.25rem] text-right" : "basis-[3.5rem] text-right"),
+            aside,
+            timeGiveWay,
+          )}
+        />
+      )}
     </RowTag>
   );
   // 常驻 rows keep their counts on hover (#6214): the ⋯ lives in a reserved end slot that fades in instead of an
