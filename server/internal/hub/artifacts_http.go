@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -1143,7 +1144,11 @@ func (h *Hub) createArtifactDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.cfg.Artifacts.secretScanEnabled() {
-		warnings = append(warnings, scanArtifactSecrets(files)...)
+		scanFiles := make([]artifactrules.File, 0, len(files))
+		for _, in := range files {
+			scanFiles = append(scanFiles, artifactrules.NewFile(in.Path, in.ContentType, in.Bytes))
+		}
+		warnings = append(warnings, artifactrules.ScanSecrets(scanFiles)...)
 	}
 
 	// Persist content-addressed blobs with hub-wide quota enforcement.

@@ -1046,6 +1046,29 @@ var movedClusters = []struct {
 		"injectSharePageMeta", "indexASCIICaseInsensitiveBytes", "shareOGDefaultTitle", "shareOGDescription",
 		"shareTitleTagRe", "shareSocialTagRe", "firstShareEligible", "publicIP", "sharedCarrier",
 	}},
+	// The published-artifact pure rules (#34788, Lane H4): platform-path/method/write-route predicates, owner
+	// cookie naming/filtering/extraction/writing, response security headers and JSON framing, the state list /
+	// If-Match / key query parsers and their bounds, ReturnTo validation, online-status and document-navigation
+	// predicates, the caller permission rules, the state JSON projections, the HTML head-insertion runtime injector
+	// and the secret-content scanner moved from artifacts_state.go, artifacts_inject.go and artifacts_scan.go into
+	// hub/artifactrules, a library with no Host. artifacts_inject.go and artifacts_scan.go are deleted outright, so
+	// their file prefixes are locked too. artifacts_state.go stays in the root for the HTTP handlers, *Hub state,
+	// Store/Bus, rate limiters, wire DTOs and routing, and calls the package through its exported entry points. The
+	// bundle pipeline keeps its own root artifactFileInput record; only the pure scan boundary takes artifactrules.File.
+	{"hub", "hub/artifactrules", []string{"artifacts_inject", "artifacts_scan"}, []string{
+		"isArtifactPlatformPath", "artifactPublishingMethodAllowed", "artifactPublishingWriteRoute",
+		"artifactOwnerCookieName", "onlyArtifactOwnerCookie", "artifactOwnerSID", "setArtifactOwnerCookie",
+		"artifactOwnerCookie", "artifactOwnerDevCookie", "artifactStateHeader",
+		"artifactStateHeaders", "writeArtifactStateJSON", "artifactStateErrKeys", "artifactAuthHeaders",
+		"artifactStateListDefault", "artifactStateListMax", "artifactStateValuesMax", "artifactStateValuesBytes",
+		"parseArtifactStateList", "parseArtifactIfMatch", "artifactStateKeyParam",
+		"artifactModeOwner", "artifactModeVisitor", "artifactModePreview", "artifactStateCaller",
+		"artifactOnline", "artifactReturnTo", "artifactDocumentNavigation",
+		"isWellFormedArtifactToken",
+		"injectArtifactRuntime", "injectArtifactHeadScript", "artifactHeadInsertAt",
+		"artifactSecretRule", "artifactSecretRules", "isArtifactTextFile", "isPlaceholderSecret",
+		"maskSecretSnippet", "scanArtifactSecrets",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

@@ -1,4 +1,4 @@
-package hub
+package artifactrules
 
 import (
 	"bytes"
@@ -9,7 +9,29 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-type artifactSecretRule struct {
+// File is one uploaded or extracted artifact file the content rules inspect. Its fields stay unexported so a new
+// library package introduces no exported-field record; NewFile builds it and the accessors read it.
+type File struct {
+	path        string
+	contentType string
+	bytes       []byte
+}
+
+// NewFile builds a scan input from a file's path, declared content type and bytes.
+func NewFile(path, contentType string, data []byte) File {
+	return File{path: path, contentType: contentType, bytes: data}
+}
+
+// Path is the file's archive-relative path.
+func (f File) Path() string { return f.path }
+
+// ContentType is the declared content type, when known.
+func (f File) ContentType() string { return f.contentType }
+
+// Bytes are the file's raw contents.
+func (f File) Bytes() []byte { return f.bytes }
+
+type secretRule struct {
 	name string
 	re   *lazyre.Regexp
 }
@@ -17,7 +39,7 @@ type artifactSecretRule struct {
 // Linear-time RE2 rules for secret-looking content.
 // On first publish/manual upload these produce confirm-card warnings only;
 // on auto-update any match forces fallback to owner confirmation.
-var artifactSecretRules = []artifactSecretRule{
+var secretRules = []secretRule{
 	{name: "pem_private_key", re: lazyre.New(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)},
 	{name: "persona_token", re: lazyre.New(`\b(?:jd|pe|pl|ps)_[A-Za-z0-9_-]{20,}\b`)},
 	{name: "cloud_access_key", re: lazyre.New(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
@@ -32,7 +54,8 @@ var artifactSecretRules = []artifactSecretRule{
 	{name: "secret_assignment", re: lazyre.New(`(?i)\b(?:api_?key|secret_?key|access_?token|private_?key|client_?secret)\s*[:=]\s*["']([A-Za-z0-9._/+=-]{20,})["']`)},
 }
 
-func isArtifactTextFile(relPath, contentType string) bool {
+// IsTextFile reports whether a file is text-like by content type or extension and therefore worth scanning/injecting.
+func IsTextFile(relPath, contentType string) bool {
 	if strings.HasPrefix(contentType, "text/") ||
 		strings.Contains(contentType, "json") ||
 		strings.Contains(contentType, "xml") ||
@@ -46,7 +69,8 @@ func isArtifactTextFile(relPath, contentType string) bool {
 	return false
 }
 
-func isPlaceholderSecret(val string) bool {
+// PlaceholderSecret reports whether a matched string is an obvious placeholder rather than a real secret.
+func PlaceholderSecret(val string) bool {
 	low := strings.ToLower(val)
 	for _, needle := range []string{"example", "placeholder", "changeme", "your_", "your-", "replace_me", "xxxxxxx", "00000000", "11111111", "dummy", "sample"} {
 		if strings.Contains(low, needle) {
@@ -56,7 +80,8 @@ func isPlaceholderSecret(val string) bool {
 	return false
 }
 
-func maskSecretSnippet(match string) string {
+// MaskSnippet returns a non-reversible preview of a matched secret.
+func MaskSnippet(match string) string {
 	s := strings.TrimSpace(match)
 	if len(s) <= 8 {
 		return "***"
@@ -67,18 +92,19 @@ func maskSecretSnippet(match string) string {
 	return s[:6] + "..." + s[len(s)-4:]
 }
 
-func scanArtifactSecrets(files []artifactFileInput) []assistantwire.ArtifactWarning {
+// ScanSecrets scans text-like files for secret-looking content and returns masked warnings, at most 20.
+func ScanSecrets(files []File) []assistantwire.ArtifactWarning {
 	var out []assistantwire.ArtifactWarning
 	const maxFindings = 20
 	for _, f := range files {
-		if !isArtifactTextFile(f.Path, f.ContentType) || len(f.Bytes) == 0 {
+		if !IsTextFile(f.path, f.contentType) || len(f.bytes) == 0 {
 			continue
 		}
 		// Skip files with NUL bytes (binary content misnamed).
-		if bytes.IndexByte(f.Bytes, 0) >= 0 {
+		if bytes.IndexByte(f.bytes, 0) >= 0 {
 			continue
 		}
-		lines := strings.Split(string(f.Bytes), "\n")
+		lines := strings.Split(string(f.bytes), "\n")
 		for idx, line := range lines {
 			if len(line) == 0 {
 				continue
@@ -88,17 +114,17 @@ func scanArtifactSecrets(files []artifactFileInput) []assistantwire.ArtifactWarn
 			if len(scanLine) > 64<<10 {
 				scanLine = scanLine[:64<<10]
 			}
-			for _, rule := range artifactSecretRules {
+			for _, rule := range secretRules {
 				m := rule.re.FindString(scanLine)
-				if m == "" || isPlaceholderSecret(m) {
+				if m == "" || PlaceholderSecret(m) {
 					continue
 				}
 				out = append(out, assistantwire.ArtifactWarning{
 					Kind:    assistantwire.ArtifactWarningSecretSuspected,
 					Rule:    rule.name,
-					File:    f.Path,
+					File:    f.path,
 					Line:    idx + 1,
-					Snippet: maskSecretSnippet(m),
+					Snippet: MaskSnippet(m),
 				})
 				if len(out) >= maxFindings {
 					return out

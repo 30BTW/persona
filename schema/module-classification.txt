@@ -756,6 +756,7 @@ go server/internal/hooks/reportindex core
 go server/internal/host core
 go server/internal/hub core
 go server/internal/hub/artifactcsp core
+go server/internal/hub/artifactrules core
 go server/internal/hub/clientop core
 go server/internal/hub/clientop/clientoptest core
 go server/internal/hub/extterminal core

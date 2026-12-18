@@ -322,20 +322,8 @@ func TestArtifactsEndToEndServingIsolationHKDFAndHumanOnly(t *testing.T) {
 	}
 }
 
-func TestArtifactsSecretScanAndBundleValidation(t *testing.T) {
-	// Secret-looking content detection produces masked warnings.
-	findings := scanArtifactSecrets([]artifactFileInput{
-		{Path: "index.html", ContentType: "text/html; charset=utf-8", Bytes: []byte("<html>\nconst k = 'ghp_1234567890abcdef1234567890abcdef1234';\n</html>")},
-		{Path: "key.txt", ContentType: "text/plain; charset=utf-8", Bytes: []byte("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQE...")},
-	})
-	if len(findings) < 2 {
-		t.Fatalf("expected >= 2 secret findings, got %+v", findings)
-	}
-	for _, f := range findings {
-		if strings.Contains(f.Snippet, "1234567890abcdef1234567890abcdef") {
-			t.Fatalf("secret snippet was not masked: %+v", f)
-		}
-	}
+func TestArtifactsBundleValidation(t *testing.T) {
+	// The secret-scan rules and masking live in artifactrules/scan_test.go.
 
 	// Path traversal, disallowed extension, and credential filename must be rejected.
 	limits := defaultArtifactLimits()

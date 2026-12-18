@@ -1,4 +1,4 @@
-package hub
+package artifactrules
 
 import (
 	"bytes"
@@ -14,27 +14,27 @@ import (
 // pages on the shared publishing origin from overwriting each other's browser storage by prefixing names with the
 // page's namespace. Every network level's script-src already allows 'unsafe-inline', so the CSP does not change.
 
-// injectArtifactRuntime inserts the page runtime (server/internal/pageruntime) into one HTML file of a page with
+// InjectRuntime inserts the page runtime (server/internal/pageruntime) into one HTML file of a page with
 // namespace ns under basePath ("/s/<token>/" or "/p/<preview_token>/"). The namespace of a published page follows its
 // stable artifact id (pageruntime.Namespace), so a page republished under a new link keeps what it stored in the
 // browser; a preview's (pageruntime.PreviewNamespace) never shares browser storage with the published page.
-func injectArtifactRuntime(doc []byte, ns, basePath string, preview bool) []byte {
-	return injectArtifactHeadScript(doc, []byte(pageruntime.InlineScript(ns, basePath, preview)))
+func InjectRuntime(doc []byte, ns, basePath string, preview bool) []byte {
+	return InjectHeadScript(doc, []byte(pageruntime.InlineScript(ns, basePath, preview)))
 }
 
-// injectArtifactHeadScript returns doc with script inserted at artifactHeadInsertAt.
-func injectArtifactHeadScript(doc, script []byte) []byte {
-	at := artifactHeadInsertAt(doc)
+// InjectHeadScript returns doc with script inserted at HeadInsertAt.
+func InjectHeadScript(doc, script []byte) []byte {
+	at := HeadInsertAt(doc)
 	out := make([]byte, 0, len(doc)+len(script))
 	out = append(out, doc[:at]...)
 	out = append(out, script...)
 	return append(out, doc[at:]...)
 }
 
-// artifactHeadInsertAt is the byte offset just after the document's first <head> start tag, or, when an element other
-// than <html> or non-blank text comes first, the offset of that token. Doctypes, comments (a "<head>" inside a comment
-// included), blank text and a byte-order mark are skipped. An empty or comment-only document gets it at its end.
-func artifactHeadInsertAt(doc []byte) int {
+// HeadInsertAt is the byte offset just after the document's first <head> start tag, or, when an element other
+// than <html> or non-blank text comes first, the offset of that token. Doctypes, comments (a "<head>" inside a
+// comment included), blank text and a byte-order mark are skipped. An empty or comment-only document gets it at its end.
+func HeadInsertAt(doc []byte) int {
 	z := html.NewTokenizer(bytes.NewReader(doc))
 	off := 0
 	for {

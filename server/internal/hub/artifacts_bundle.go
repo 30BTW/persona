@@ -20,6 +20,8 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
+// artifactFileInput is one file the root bundle pipeline validates and extracts. Secret scanning itself is the
+// pure artifactrules.ScanSecrets rule, which takes its own artifactrules.File at the scan boundary.
 type artifactFileInput struct {
 	Path        string
 	ContentType string

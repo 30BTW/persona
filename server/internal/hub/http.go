@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -491,7 +492,7 @@ func requestLogPath(p string) (path string, hideQuery bool) {
 	for _, prefix := range []string{"/s/", "/p/"} {
 		if rest, ok := strings.CutPrefix(p, prefix); ok {
 			tok, _, _ := strings.Cut(rest, "/")
-			if isWellFormedArtifactToken(tok) {
+			if artifactrules.WellFormedToken(tok) {
 				return prefix + "<capability>", true
 			}
 		}

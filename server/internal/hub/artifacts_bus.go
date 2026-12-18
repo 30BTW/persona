@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -619,7 +620,7 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 		if int64(len(data)) != entries[i].SizeBytes {
 			return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_bundle", Message: fmt.Sprintf("size mismatch for %s", entries[i].Path)}
 		}
-		if isArtifactTextFile(entries[i].Path, string(entries[i].ContentType)) {
+		if artifactrules.IsTextFile(entries[i].Path, string(entries[i].ContentType)) {
 			scanInputs = append(scanInputs, artifactFileInput{
 				Path:        entries[i].Path,
 				ContentType: string(entries[i].ContentType),
@@ -635,7 +636,11 @@ func (h *Hub) handleArtifactsDraftSubmit(ctx context.Context, caller artifactBus
 	}
 	hasSecretWarning := false
 	if h.cfg.Artifacts.secretScanEnabled() {
-		secFindings := scanArtifactSecrets(scanInputs)
+		scanFiles := make([]artifactrules.File, 0, len(scanInputs))
+		for _, in := range scanInputs {
+			scanFiles = append(scanFiles, artifactrules.NewFile(in.Path, in.ContentType, in.Bytes))
+		}
+		secFindings := artifactrules.ScanSecrets(scanFiles)
 		if len(secFindings) > 0 {
 			hasSecretWarning = true
 			warnings = append(warnings, secFindings...)
