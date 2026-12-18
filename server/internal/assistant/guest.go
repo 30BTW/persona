@@ -89,11 +89,18 @@ func (s *Service) guestSet(ctx context.Context, machine, id string, tools []stri
 // calls come before the start answers).
 func (s *Service) guestSetRoom(ctx context.Context, machine, id, recording string, tools ...string) error {
 	if len(tools) == 0 {
-		tools = append(s.meetingRoomToolNames(), meetingtools.WorkToolNames()...)
+		tools = s.defaultRoomTools()
 	}
 	rec := guestRecord(machine, tools, meetingsessionwire.GuestKindMeeting)
 	rec.DomainID = meetingsessionwire.DomainID(recording)
 	return s.meetingSession().PutGuest(ctx, id, rec)
+}
+
+// defaultRoomTools is the tool list a new meeting room starts with: the recording module's meeting tools plus the
+// host's extra work tools; none of the meeting tools when the module is absent. The meetingbook.Port callback uses the
+// same expression so the module's room registration and the root's stay equivalent.
+func (s *Service) defaultRoomTools() []string {
+	return append(s.meetingRoomToolNames(), meetingtools.WorkToolNames()...)
 }
 
 // guestSetHandoff notes that conversation id on machine answers handoff (before the node starts it).

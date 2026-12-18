@@ -65,12 +65,11 @@ type Service struct {
 
 	mu                sync.Mutex
 	set               Settings
-	st                *memStore             // the settings rows (Host.Setting)
-	titles            map[string]string     // TitleFixed's kinds, by session id
-	origins           map[string]Origin     // by session id
-	guests            map[string]*guestConv // guest conversations, by session id
-	cards             []string              // NoteCard's sources
-	todos             map[string]string     // ActionTodos' to-dos: id → title
+	st                *memStore         // the settings rows (Host.Setting)
+	titles            map[string]string // TitleFixed's kinds, by session id
+	origins           map[string]Origin // by session id
+	cards             []string          // NoteCard's sources
+	todos             map[string]string // ActionTodos' to-dos: id → title
 	channelsPushedCnt int
 	channelPushToCnt  int
 	knobs             *recordingwire.Knobs
@@ -116,7 +115,7 @@ func newServiceOn(t testing.TB, f *fakeHub, st *memStore) *Service {
 	t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
 	s := &Service{t: t, f: f, mux: http.NewServeMux(), st: st, origins: map[string]Origin{}, titles: map[string]string{},
-		guests: map[string]*guestConv{}, todos: map[string]string{}, kbDir: t.TempDir(), ctx: ctx, stop: stop,
+		todos: map[string]string{}, kbDir: t.TempDir(), ctx: ctx, stop: stop,
 		data:  memoryData{bytes: make(map[string][]byte), ids: make(map[recordingwire.ID]bool)},
 		knobs: recordingwire.NewKnobs(nil, nil, nil, nil)}
 	s.set.MachineID = "server"
@@ -367,15 +366,16 @@ func (s *Service) SessionJustMeMark(machine, session string) func() {
 }
 
 // sessionPortDouble is a minimal in-memory SessionPort for the recording module's own tests. It tracks only the
-// open/closed meeting-turn marks and provisional Just-me marks the module's call sites read, mark and roll back. It
-// deliberately does not implement the meetingsession state machine, its time windows or its settings persistence:
-// that authoritative behaviour is covered by internal/meetingsession/meetingsessionapp.
+// open/closed meeting-turn marks, provisional Just-me marks and the guest/room book the module's call sites read,
+// mark and roll back. It deliberately does not implement the meetingsession state machine, its time windows or its
+// settings persistence: that authoritative behaviour is covered by internal/meetingsession/meetingsessionapp.
 type sessionPortDouble struct {
 	mu  sync.Mutex
 	now func() time.Time
 
 	turns  map[string]map[string]*doubleTurn // machine → session → mark
 	justMe map[string]bool                   // "machine/session" with a provisional mark
+	guests map[string]*guestConv             // guest conversations, by session id
 	// runningErr makes SessionTurnRunning fail so a test can exercise the conservative tool refusal.
 	runningErr error
 }
@@ -391,7 +391,8 @@ func newSessionPortDouble(now func() time.Time) *sessionPortDouble {
 	if now == nil {
 		now = time.Now
 	}
-	return &sessionPortDouble{now: now, turns: map[string]map[string]*doubleTurn{}, justMe: map[string]bool{}}
+	return &sessionPortDouble{now: now, turns: map[string]map[string]*doubleTurn{}, justMe: map[string]bool{},
+		guests: map[string]*guestConv{}}
 }
 
 var _ SessionPort = (*sessionPortDouble)(nil)
@@ -473,6 +474,60 @@ func (d *sessionPortDouble) SessionJustMeMark(machine, session string) func() {
 			delete(d.justMe, key)
 		})
 	}
+}
+
+// GuestOf reports the guest's tools for the exact machine/session.
+func (d *sessionPortDouble) GuestOf(_ context.Context, _, session string) ([]string, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	g, ok := d.guests[session]
+	if !ok {
+		return nil, false, nil
+	}
+	return slices.Clone(g.Tools), true, nil
+}
+
+// RoomOf reports the recording a room session belongs to.
+func (d *sessionPortDouble) RoomOf(_ context.Context, _, session string) (string, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	g, ok := d.guests[session]
+	if !ok || g.Recording == "" {
+		return "", false, nil
+	}
+	return g.Recording, true, nil
+}
+
+// GuestSetRoom records a room guest, filling the module's default tool list when none were given.
+func (d *sessionPortDouble) GuestSetRoom(ctx context.Context, machine, id, recording string, tools ...string) error {
+	if len(tools) == 0 {
+		tools = meetingRoomToolNames()
+	}
+	return d.guestPut(ctx, id, &guestConv{MachineID: machine, Tools: append([]string(nil), tools...), Kind: guestKindMeeting, Recording: recording})
+}
+
+// GuestDrop removes a guest or room.
+func (d *sessionPortDouble) GuestDrop(_ context.Context, id string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.guests, id)
+	return nil
+}
+
+// IsRoom reports whether the session is a room.
+func (d *sessionPortDouble) IsRoom(session string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	g, ok := d.guests[session]
+	return ok && g.Recording != ""
+}
+
+// guestPut inserts a guest conversation (test control for older-room fixtures).
+func (d *sessionPortDouble) guestPut(_ context.Context, id string, g *guestConv) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.guests[id] = g
+	return nil
 }
 
 // turn returns the machine's session map, creating it when needed; callers hold d.mu.
@@ -697,12 +752,9 @@ func recClock(s *Service, now func() time.Time) {
 	s.knobs.SetNow(now)
 }
 
-// guestPut notes guest conversation id.
-func (s *Service) guestPut(_ context.Context, id string, g *guestConv) error {
-	s.mu.Lock()
-	s.guests[id] = g
-	s.mu.Unlock()
-	return nil
+// guestPut notes guest conversation id in the SessionPort double.
+func (s *Service) guestPut(ctx context.Context, id string, g *guestConv) error {
+	return s.session.guestPut(ctx, id, g)
 }
 func (s *Service) CanonicalMachine(machine string) string { return machine }
 func (s *Service) SameMachine(a, b string) bool           { return a == b }
@@ -757,42 +809,20 @@ func (s *Service) LastSeq(context.Context, string, string) int {
 	return n
 }
 
-func (s *Service) GuestOf(_ context.Context, _, session string) ([]string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	g, ok := s.guests[session]
-	if !ok {
-		return nil, false, nil
-	}
-	return slices.Clone(g.Tools), true, nil
+// GuestOf delegates to the SessionPort double.
+func (s *Service) GuestOf(ctx context.Context, machine, session string) ([]string, bool, error) {
+	return s.session.GuestOf(ctx, machine, session)
 }
-func (s *Service) RoomOf(_ context.Context, _, session string) (string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	g, ok := s.guests[session]
-	if !ok || g.Recording == "" {
-		return "", false, nil
-	}
-	return g.Recording, true, nil
+func (s *Service) RoomOf(ctx context.Context, machine, session string) (string, bool, error) {
+	return s.session.RoomOf(ctx, machine, session)
 }
 func (s *Service) GuestSetRoom(ctx context.Context, machine, id, recording string, tools ...string) error {
-	if len(tools) == 0 {
-		tools = meetingRoomToolNames()
-	}
-	return s.guestPut(ctx, id, &guestConv{MachineID: machine, Tools: append([]string(nil), tools...), Kind: guestKindMeeting, Recording: recording})
+	return s.session.GuestSetRoom(ctx, machine, id, recording, tools...)
 }
-func (s *Service) GuestDrop(_ context.Context, id string) error {
-	s.mu.Lock()
-	delete(s.guests, id)
-	s.mu.Unlock()
-	return nil
+func (s *Service) GuestDrop(ctx context.Context, id string) error {
+	return s.session.GuestDrop(ctx, id)
 }
-func (s *Service) IsRoom(session string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	g, ok := s.guests[session]
-	return ok && g.Recording != ""
-}
+func (s *Service) IsRoom(session string) bool { return s.session.IsRoom(session) }
 func (s *Service) ConversationOrigins() (map[string]Origin, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
