@@ -493,8 +493,8 @@ func (s core) ResolvePVactBinding(ctx context.Context, mid string) (target botTa
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s.loadBotLocked(context.Background())
-	if th := b.st.Threads[strings.TrimSpace(mid)]; th != nil {
-		target, ok = th.Target, true
+	if th := b.st.Threads[strings.TrimSpace(mid)]; th != nil && (th.At.IsZero() || b.clock().UTC().Sub(th.At) <= botThreadsKeepFor) {
+		target, ok = th.Target, true // expired bindings (older than the retention window) do not count
 	}
 	return
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -235,7 +236,8 @@ func actionPVactEligible(a *wire.Action) bool {
 
 // ViewActionEntries collects the reply actions a root view declares across its sections and items, in document
 // order, de-duplicated by action id. Only statically visible sections/components and the explicit button carriers
-// (button/empty/composer/row) are accepted; form controls (segmented/field/...) and bound or gated actions are omitted.
+// (button/empty/composer) are accepted; form controls (segmented/field/...) and bound or gated actions are omitted.
+// Unrendered carriers (rows) are not collected, so an action never appears detached from its own context.
 func ViewActionEntries(v *wire.View) []viewActionEntry {
 	if v == nil {
 		return nil
@@ -276,11 +278,8 @@ func ViewActionEntries(v *wire.View) []viewActionEntry {
 					b := &e.Buttons[k]
 					add(b.Title, &b.Action)
 				}
-			case wire.ComponentRow:
-				for k := range e.Actions {
-					a := &e.Actions[k]
-					add(a.Title, &a.Action)
-				}
+				// wire.ComponentRow is deliberately NOT a carrier: the Feishu compiler does not render rows, so
+				// extracting row.Actions would detach the action from its row context into an orphan button.
 			}
 		}
 	}
@@ -422,13 +421,14 @@ func PVactRun(ctx context.Context, a *CardAction, host PVactHost, binding PVactB
 	if !ok {
 		return expired()
 	}
+	// Owner proof first (cheap, no RPC): reject unauthenticated callbacks before resolving anything, so a forged
+	// group/foreign press cannot trigger a feishu.status RPC or a stray card_expired note in some chat.
+	if !VerifiedOwnerProofFromContext(ctx) {
+		return expired()
+	}
 	// Exact binding only: an unbound/evicted card must not route to b.st.Current.
 	target, features, bound := binding.ResolvePVactBinding(ctx, cardMessageID)
 	if !bound {
-		return expired()
-	}
-	// Second owner proof: the bot manager set it after the official connection, app id, owner and (for pvact) DM checks.
-	if !VerifiedOwnerProofFromContext(ctx) {
 		return expired()
 	}
 	// The same Main/Agents gate every other owner action uses; a failed feature read fails closed (zero switches).
@@ -465,9 +465,16 @@ func PVactRun(ctx context.Context, a *CardAction, host PVactHost, binding PVactB
 // pvactClaims is the durable processed-button record: stable client identity -> claim time (unix seconds).
 type pvactClaims map[string]int64
 
+// pvactClaimMu serializes the claim read-modify-write in this process: two different buttons pressed concurrently
+// (same card A/B or two cards) run on independent goroutines, and an unsynchronized Setting→PutSetting would let the
+// later writer's stale map drop the earlier button's claim, silently defeating the one-shot guarantee on redelivery.
+var pvactClaimMu sync.Mutex
+
 // claimPVact records id as consumed. It returns false when id was already claimed (a replay). A storage error is
 // returned so the caller fails closed instead of double-sending.
 func claimPVact(ctx context.Context, host PVactHost, id string) (bool, error) {
+	pvactClaimMu.Lock()
+	defer pvactClaimMu.Unlock()
 	var claims pvactClaims
 	ok, err := host.Setting(ctx, PVactClaimSetting, &claims)
 	if err != nil {
@@ -486,7 +493,7 @@ func claimPVact(ctx context.Context, host PVactHost, id string) (bool, error) {
 		return false, nil
 	}
 	claims[id] = now
-	if len(claims) > pvactClaimMax {
+	for len(claims) > pvactClaimMax {
 		var oldest string
 		var oldestAt int64
 		for k, at := range claims {

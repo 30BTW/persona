@@ -136,12 +136,13 @@ func TestViewActionEntriesCompileContractFilters(t *testing.T) {
 	for _, e := range ViewActionEntries(v) {
 		ids[e.Action.ID] = true
 	}
-	for _, want := range []string{"btn", "empty", "composer", "row"} {
+	for _, want := range []string{"btn", "empty", "composer"} {
 		if !ids[want] {
 			t.Errorf("expected whitelisted action %q", want)
 		}
 	}
-	for _, banned := range []string{"hs", "hc", "confirm", "submit", "upload", "bound", "seg", "field"} {
+	// row is NOT a carrier: rows are not rendered, so their actions must not become orphan buttons.
+	for _, banned := range []string{"hs", "hc", "confirm", "submit", "upload", "bound", "seg", "field", "row"} {
 		if ids[banned] {
 			t.Errorf("banned action %q was compiled into a button", banned)
 		}
@@ -258,7 +259,14 @@ func (f *fakePVactHost) Setting(_ context.Context, key string, out any) (bool, e
 		return false, nil
 	}
 	if dst, ok := out.(*pvactClaims); ok {
-		*dst = raw.(pvactClaims)
+		// Deep copy, like the real DB's deserialize-on-read: an unsynchronized read-modify-write would then lose
+		// updates under concurrency, which is exactly what pvactClaimMu exists to prevent.
+		src := raw.(pvactClaims)
+		cp := make(pvactClaims, len(src))
+		for k, v := range src {
+			cp[k] = v
+		}
+		*dst = cp
 	}
 	return true, nil
 }
@@ -550,5 +558,33 @@ func TestViewFeishuElementsAddsSignedActionRow(t *testing.T) {
 		if raw, _ := json.Marshal(el); strings.Contains(string(raw), PVactKind) {
 			t.Fatalf("unsigned view gained pvact row: %s", raw)
 		}
+	}
+}
+
+// TestClaimPVactConcurrentNoLostUpdate proves pvactClaimMu serializes the read-modify-write: many distinct buttons
+// claimed concurrently must all persist (no lost update), and replays still report already-claimed.
+func TestClaimPVactConcurrentNoLostUpdate(t *testing.T) {
+	host := &fakePVactHost{settings: map[string]any{}}
+	const n = 32
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ok, err := claimPVact(context.Background(), host, "btn-"+string(rune('a'+i)))
+			if err != nil || !ok {
+				t.Errorf("claim %d: ok=%v err=%v", i, ok, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	raw, _ := host.settings[PVactClaimSetting].(pvactClaims)
+	if len(raw) != n {
+		t.Fatalf("lost updates: %d/%d claims persisted", len(raw), n)
+	}
+	// A replay of any consumed id is rejected.
+	ok, err := claimPVact(context.Background(), host, "btn-a")
+	if err != nil || ok {
+		t.Fatalf("replay should be already-claimed: ok=%v err=%v", ok, err)
 	}
 }
