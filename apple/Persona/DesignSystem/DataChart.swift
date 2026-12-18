@@ -3,9 +3,9 @@ import SwiftUI
 
 /// A chart of values over categories (a plugin's `chart` item, docs/extensions/extensions.md「UI slots」): bars (side by side or
 /// stacked), lines or areas (UI version 6: overlapping, each with its line, or stacked), one to a few series, in the design system's colors. A series without a color of its own takes
-/// the data hues in order (the first is the accent). Holding (iPhone) or hovering (Mac) a category shows its label and
-/// every series' value above the plot. Compact (a card): no axis text, only the marks and the first and last labels.
-/// Nothing here knows about plugins: the caller maps its data onto `DataChart.Series`.
+/// the data hues in order (the first is the accent). Tapping a category, or dragging across categories, pins it: a compact callout above the plot reads its label and
+/// every series' value, and tapping the picked category again lets it go (the same rule as the Android `JChart`). Compact (a card): no axis text, only the marks and the first
+/// and last labels; its callout appears once a tap picks a category. Nothing here knows about plugins: the caller maps its data onto `DataChart.Series`.
 struct DataChart: View {
     enum Kind: Sendable { case bar, line, area }
 
@@ -35,7 +35,9 @@ struct DataChart: View {
     /// A card: a shorter plot, no axis text, no legend.
     var compact = false
 
-    @State private var picked: String?
+    /// The pinned category by index; nil when nothing is picked. A stream can replace the labels under a pin, so
+    /// `selectedIndex` validates it against the current `labels`.
+    @State private var selection: Int?
 
     private struct Point: Identifiable {
         var id: String { series + "@" + String(index) }
@@ -49,6 +51,25 @@ struct DataChart: View {
     static let hues: [Color] = [Theme.accent, Theme.Hue.orange, Theme.Hue.green, Theme.Hue.purple]
 
     private func color(_ i: Int) -> Color { series[i].color ?? Self.hues[i % Self.hues.count] }
+
+    /// The picked index when it still names a current category.
+    private var selectedIndex: Int? {
+        guard let selection, labels.indices.contains(selection) else { return nil }
+        return selection
+    }
+
+    /// The category slot at a normalized x in 0…1 of the plot: the slot containing the point, clamped to the last
+    /// category. The same floor-slot rule as Android's `ChartMath.indexAt` and `ExtensionChartGeometry.category`.
+    nonisolated static func categoryIndex(fraction: Double, count: Int) -> Int? {
+        guard count > 0, fraction.isFinite else { return nil }
+        let f = min(1, max(0, fraction))
+        return min(count - 1, Int(f * Double(count)))
+    }
+
+    /// A tap toggles the pin (Android `JChart`): tapping the picked category lets it go, another moves the pick.
+    nonisolated static func toggledSelection(current: Int?, tapped: Int) -> Int? {
+        current == tapped ? nil : tapped
+    }
 
     /// Whether the chart is one category's shares — a stacked bar whose every series has exactly one point, all
     /// non-negative and adding above zero. Such a chart draws as a horizontal segmented bar (`SegmentedShareBar`),
@@ -100,26 +121,28 @@ struct DataChart: View {
         let names = series.map(\.name)
         let shown = Set(shownLabels)
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            if !compact { readout }
+            // A full chart keeps the callout line reserved so the plot does not jump; a compact card adds it only once
+            // a tap pins a category (the same conditional row as Android's JChart).
+            if !compact || selectedIndex != nil { callout }
             Chart(pts) { p in
                 switch kind {
                 case .bar:
                     if stacked || series.count == 1 {
                         BarMark(x: .value(String(localized: "Category"), p.label), y: .value(String(localized: "Value [Data Chart cda1d5]"), p.value))
                             .foregroundStyle(by: .value(String(localized: "Series"), p.series))
-                            .opacity(picked == nil || picked == p.label ? 1 : 0.4)
+                            .opacity(selectedIndex == nil || selectedIndex == p.index ? 1 : 0.4)
                     } else {
                         BarMark(x: .value(String(localized: "Category"), p.label), y: .value(String(localized: "Value [Data Chart cda1d5]"), p.value))
                             .foregroundStyle(by: .value(String(localized: "Series"), p.series))
                             .position(by: .value(String(localized: "Series"), p.series))
-                            .opacity(picked == nil || picked == p.label ? 1 : 0.4)
+                            .opacity(selectedIndex == nil || selectedIndex == p.index ? 1 : 0.4)
                     }
                 case .line:
                     LineMark(x: .value(String(localized: "Category"), p.label), y: .value(String(localized: "Value [Data Chart cda1d5]"), p.value), series: .value(String(localized: "Series"), p.series))
                         .foregroundStyle(by: .value(String(localized: "Series"), p.series))
                         .interpolationMethod(.monotone)
                         .lineStyle(StrokeStyle(lineWidth: Theme.Size.rule))
-                    if picked == p.label {
+                    if selectedIndex == p.index {
                         PointMark(x: .value(String(localized: "Category"), p.label), y: .value(String(localized: "Value [Data Chart cda1d5]"), p.value))
                             .foregroundStyle(by: .value(String(localized: "Series"), p.series))
                     }
@@ -135,7 +158,7 @@ struct DataChart: View {
                             .foregroundStyle(by: .value(String(localized: "Series"), p.series))
                             .interpolationMethod(.monotone)
                             .lineStyle(StrokeStyle(lineWidth: Theme.Size.rule))
-                        if picked == p.label {
+                        if selectedIndex == p.index {
                             PointMark(x: .value(String(localized: "Category"), p.label), y: .value(String(localized: "Value [Data Chart cda1d5]"), p.value))
                                 .foregroundStyle(by: .value(String(localized: "Series"), p.series))
                         }
@@ -164,19 +187,65 @@ struct DataChart: View {
                 }
             }
             .chartYAxis(compact ? .hidden : .automatic)
-            .chartXSelection(value: $picked)
+            .chartOverlay { proxy in
+                GeometryReader { geo in
+                    // The plot rectangle in the overlay's coordinates; the tap layer below maps touches onto its slots.
+                    let plot: CGRect
+                    if let frame = proxy.plotFrame {
+                        plot = geo[frame]
+                    } else {
+                        plot = geo.frame(in: .local)
+                    }
+                    ZStack(alignment: .topLeading) {
+                        if let i = selectedIndex, labels.count > 0, plot.width > 0 {
+                            let slot = plot.width / CGFloat(labels.count)
+                            Rectangle()
+                                .fill(Color.secondary.opacity(0.35))
+                                .frame(width: Theme.Size.line, height: plot.height)
+                                .position(x: plot.minX + slot * (CGFloat(i) + 0.5), y: plot.midY)
+                        }
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture(coordinateSpace: .local) { point in
+                                toggle(atX: point.x - plot.minX, width: plot.width)
+                            }
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: Theme.Space.s)
+                                    .onChanged { drag in
+                                        // A horizontal scrub picks a slot; a vertical move keeps scrolling the page.
+                                        if abs(drag.translation.width) > abs(drag.translation.height) {
+                                            select(atX: drag.location.x - plot.minX, width: plot.width)
+                                        }
+                                    }
+                            )
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
             .scaledFrame(height: compact ? Theme.Size.box80 : Theme.Size.box150)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilitySummary)
+            .accessibilityValue(Text(verbatim: selectedReading))
+            .accessibilityHint(Text("Swipe up or down to hear each reading."))
+            .accessibilityAdjustableAction { direction in
+                guard !labels.isEmpty else { return }
+                switch direction {
+                case .increment: selection = min((selectedIndex ?? -1) + 1, labels.count - 1)
+                case .decrement: selection = max((selectedIndex ?? labels.count) - 1, 0)
+                @unknown default: break
+                }
+            }
+            .accessibilityIdentifier("data-chart-plot")
 
             if series.count > 1 && !compact { legend }
         }
     }
 
-    /// What the held category reads: its label and every series' value; nothing held, a line of the same height (the
-    /// plot does not jump when a finger goes down).
-    private var readout: some View {
-        let i = picked.flatMap { labels.firstIndex(of: $0) }
+    /// The tapped category's compact callout: its label and every series' value, the unit coming from the caller's
+    /// `format` (or the series' own display). Nothing picked renders a line of the same height in a full chart (the plot
+    /// does not jump when a finger goes down); a compact chart only mounts this once a tap picks a category.
+    private var callout: some View {
+        let i = selectedIndex
         return HStack(spacing: Theme.Space.m) {
             if let i {
                 Text(labels[i]).font(Theme.Font.labelStrong).foregroundStyle(.secondary)
@@ -192,7 +261,32 @@ struct DataChart: View {
         }
         .lineLimit(1)
         .minimumScaleFactor(0.7)
+        .padding(.horizontal, Theme.Space.s)
+        .padding(.vertical, Theme.Space.xxs)
+        .background { if i != nil { Capsule().fill(Theme.Fill.pressed) } }
         .accessibilityHidden(true)
+    }
+
+    /// A tap maps to the slot under the finger and toggles the pin (tapping the picked slot clears it).
+    private func toggle(atX x: CGFloat, width: CGFloat) {
+        guard let i = Self.categoryIndex(fraction: Double(x / width), count: labels.count) else { return }
+        selection = Self.toggledSelection(current: selectedIndex, tapped: i)
+    }
+
+    /// A horizontal drag scrubs to the slot under the finger and always moves the pin.
+    private func select(atX x: CGFloat, width: CGFloat) {
+        guard let i = Self.categoryIndex(fraction: Double(x / width), count: labels.count) else { return }
+        selection = i
+    }
+
+    /// The picked category's values for VoiceOver's adjustable value.
+    private var selectedReading: String {
+        guard let i = selectedIndex else { return "" }
+        let values = series.map { s in
+            let value = s.text(i, format)
+            return series.count > 1 && !s.name.isEmpty ? "\(s.name), \(value)" : value
+        }
+        return ([labels[i]] + values).joined(separator: String(localized: ", ", comment: "List separator"))
     }
 
     private var legend: some View {
