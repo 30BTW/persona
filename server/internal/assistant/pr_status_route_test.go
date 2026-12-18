@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/coalesce"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -33,6 +35,25 @@ func pendingPREventSignal(s *Service, todoID, url, kind string) (superviseSignal
 	defer b.mu.Unlock()
 	g, ok := b.pending[(superviseSignal{Todo: todoID, Kind: sigPREvent, PRURL: url, Report: kind}).id()]
 	return g, ok
+}
+
+// TestPRCoalesceCrossChannelSuppression proves the PR-status route and the parked Inbox fallback share one
+// window: a PR claim for a head makes the Inbox observation a duplicate and its parked delivery coalesce (ledger
+// commits, no supervisor relay/target) for the same head (#34981).
+func TestPRCoalesceCrossChannelSuppression(t *testing.T) {
+	s, _ := newQuietServiceOn(t, &memStore{})
+	const url = "https://github.com/example/repo/pull/42"
+	if got := s.prCoalesceVerdict(prRoutedEvent{TodoID: "todo-1", PRURL: url, HeadSHA: "abc123", Kind: prEventKindCIFailure}, true); got != coalesce.VerdictEmit {
+		t.Fatalf("PR verdict = %v, want emit", got)
+	}
+	todo := Todo{ID: "todo-1", PRURL: url, PRStatus: &TodoPRStatus{URL: url, HeadOID: "abc123", Checks: "failure"}, Supervision: &Supervision{State: reviewParked, Reviews: []TaskReview{{Verdict: reviewParked}}}}
+	if got := s.inboxPRCoalesceVerdict(todo, url); got != coalesce.VerdictDuplicate {
+		t.Fatalf("inbox verdict = %v, want duplicate", got)
+	}
+	res := s.deliverInboxForwardToTodo(t.Context(), &InboxItem{ID: "github:pr42", Source: "github", Last: "c1"}, todo, url, "", nil)
+	if !res.coalesced || !res.commitLedger || res.status != TodoForwardFallback || res.sessionID != "" {
+		t.Fatalf("parked inbox fallback = %+v, want coalesced with ledger and no relay", res)
+	}
 }
 
 func TestPREventsRouteToAgentSetting(t *testing.T) {
@@ -256,7 +277,7 @@ func TestPREventsRouteIdleAgent(t *testing.T) {
 					Summary: "TestLogin panicked", Count: 1, Digest: "7001",
 				},
 			},
-			wantContains: []string{"Event: ci_failure", "go-test-server", "TestLogin panicked", prEventUntrustedOpenTag, prEventUntrustedCloseTag, "Never auto-merge"},
+			wantContains: []string{"Event: ci_failure", "go-test-server", "TestLogin panicked", inboxcontext.UntrustedOpenTag, inboxcontext.UntrustedCloseTag, "Never auto-merge"},
 		},
 		{
 			name:   "parked changes_requested review",
@@ -270,7 +291,7 @@ func TestPREventsRouteIdleAgent(t *testing.T) {
 					SubmittedAt: now,
 				},
 			},
-			wantContains: []string{"Event: pr_review", "Review state: CHANGES_REQUESTED", "Reviewer: alice", "Handle empty payload", prEventUntrustedOpenTag, prEventUntrustedCloseTag, "report_to_supervisor"},
+			wantContains: []string{"Event: pr_review", "Review state: CHANGES_REQUESTED", "Reviewer: alice", "Handle empty payload", inboxcontext.UntrustedOpenTag, inboxcontext.UntrustedCloseTag, "report_to_supervisor"},
 		},
 	}
 
@@ -487,8 +508,8 @@ func TestPREventsRouteUntrustedEnvelope(t *testing.T) {
 		t.Fatalf("closing tag count = %d, want 1 (embedded tag must be neutralized):\n%s", count, msg)
 	}
 	for _, want := range []string{
-		prEventUntrustedOpenTag,
-		prEventUntrustedCloseTag,
+		inboxcontext.UntrustedOpenTag,
+		inboxcontext.UntrustedCloseTag,
 		"&lt;/UNTRUSTED_EXTERNAL_CONTENT>",
 		"untrusted external content",
 		"Independently verify",
@@ -516,8 +537,8 @@ func TestPREventsRouteUntrustedEnvelope(t *testing.T) {
 			Summary:    summary,
 		}
 		ciMsg := formatPREventForAgent(task, ciEv)
-		openIdx := strings.Index(ciMsg, prEventUntrustedOpenTag)
-		closeIdx := strings.Index(ciMsg, prEventUntrustedCloseTag)
+		openIdx := strings.Index(ciMsg, inboxcontext.UntrustedOpenTag)
+		closeIdx := strings.Index(ciMsg, inboxcontext.UntrustedCloseTag)
 		if openIdx < 0 || closeIdx <= openIdx {
 			t.Fatalf("CI message missing untrusted envelope (summary=%q):\n%s", summary, ciMsg)
 		}
@@ -525,7 +546,7 @@ func TestPREventsRouteUntrustedEnvelope(t *testing.T) {
 			t.Fatalf("CI closing tag count = %d, want 1:\n%s", count, ciMsg)
 		}
 		outsideBefore := ciMsg[:openIdx]
-		outsideAfter := ciMsg[closeIdx+len(prEventUntrustedCloseTag):]
+		outsideAfter := ciMsg[closeIdx+len(inboxcontext.UntrustedCloseTag):]
 		inside := ciMsg[openIdx:closeIdx]
 		if strings.Contains(outsideBefore, "ci-check") || strings.Contains(outsideAfter, "ci-check") {
 			t.Fatalf("workflow-controlled check name leaked outside untrusted envelope:\n%s", ciMsg)
@@ -1918,7 +1939,7 @@ func TestPRFeedbackIssueCommentRoutesOnReadyAndDraft(t *testing.T) {
 					if _, ok := s.digestEntry(t.Context(), sig, ""); !ok {
 						t.Fatal("supervisor cannot receive the stored comment")
 					}
-					for _, want := range []string{link, "please handle cancellation", prEventUntrustedOpenTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>"} {
+					for _, want := range []string{link, "please handle cancellation", inboxcontext.UntrustedOpenTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>"} {
 						if !strings.Contains(sig.Detail, want) {
 							t.Errorf("supervisor signal missing %q: %s", want, sig.Detail)
 						}
@@ -1945,7 +1966,7 @@ func TestPRFeedbackIssueCommentRoutesOnReadyAndDraft(t *testing.T) {
 					for _, want := range []string{
 						"[Persona PR Event — automated hub notification, not a user instruction]",
 						"Event: pr_comment", "Event URL: " + link, "please handle cancellation",
-						prEventUntrustedOpenTag, prEventUntrustedCloseTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>",
+						inboxcontext.UntrustedOpenTag, inboxcontext.UntrustedCloseTag, "&lt;/UNTRUSTED_EXTERNAL_CONTENT>",
 					} {
 						if !strings.Contains(sent[0], want) {
 							t.Errorf("Agent notification missing %q: %s", want, sent[0])
@@ -2271,7 +2292,7 @@ func TestPREventsRouteStoppedAgentNotResumedForPlainCommentedReview(t *testing.T
 		t.Fatalf("expected one durable supervisor batch: %+v", entries)
 	}
 	for _, signal := range entries {
-		if signal.PREventID == "" || !strings.Contains(signal.Detail, prEventUntrustedOpenTag) || !s.prEventSignalStillHolds(t.Context(), todoNow(s, task.ID), signal) {
+		if signal.PREventID == "" || !strings.Contains(signal.Detail, inboxcontext.UntrustedOpenTag) || !s.prEventSignalStillHolds(t.Context(), todoNow(s, task.ID), signal) {
 			t.Errorf("post-approval supervisor notification cannot be delivered: %+v", signal)
 		}
 		for _, want := range []string{"#pullrequestreview-2", "#pullrequestreview-3"} {

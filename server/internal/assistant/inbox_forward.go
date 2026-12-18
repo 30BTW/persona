@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/coalesce"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
@@ -952,6 +953,9 @@ type todoForwardDelivery struct {
 	reason       string
 	commitLedger bool
 	uncertain    bool
+	// coalesced means the PR-status channel already announced this same head within the window: the ledger is
+	// committed but no relay, audit row or wake is emitted (#34981).
+	coalesced bool
 }
 
 func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, snap InboxItem, m todoForwardMatch) {
@@ -1106,8 +1110,9 @@ func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, 
 			rawURL, prov, links.SourceKindForward(), links.AuthorityAutomatic(), links.ConfidenceNone(), now)
 	}
 
-	// Append audit entry on the to-do for traceability.
-	if recordAudit {
+	// Append audit entry on the to-do for traceability. A coalesced fallback was already announced by the
+	// PR-status channel, so it adds no second feed row (#34981).
+	if recordAudit && !res.coalesced {
 		s.recordTodoForwardAudit(ctx, &snap, curTodo, m.canonicalURL, res.status, res.machineID, res.sessionID, res.reason)
 	}
 	// If the task is in reviewNeedsUser and auto-forward delivered to the bound Agent (not already to the supervisor),
@@ -1262,6 +1267,16 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *InboxItem, 
 
 	// An event is evidence for the supervisor to verify, not authorization to restart a parked worker.
 	if it.nowKey() == NowDoneMuted || t.Supervision != nil && t.Supervision.parking() != nil {
+		// The PR-status router may have just announced this same PR head to the Agent/supervisor. Collapse the
+		// second relay, audit row and supervision round (#34981); the ledger still commits so the item is not retried.
+		if s.inboxPRCoalesceVerdict(t, canonicalURL) != coalesce.VerdictEmit {
+			return todoForwardDelivery{
+				status:       TodoForwardFallback,
+				reason:       "coalesced with the PR-status route",
+				commitLedger: true,
+				coalesced:    true,
+			}
+		}
 		return s.fallbackInboxForwardToSupervisor(ctx, it, t, canonicalURL, envelope, reviewParked)
 	}
 
