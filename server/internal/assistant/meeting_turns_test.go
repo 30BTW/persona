@@ -125,7 +125,7 @@ func TestMeetingTurnIsSideExchange(t *testing.T) {
 	if got := ft.pushesOf(assistantwire.NotifyDone, 1, 300*time.Millisecond); len(got) != 0 {
 		t.Fatalf("a meeting turn was pushed: %+v", got)
 	}
-	if !s.turnsBook().startOf("mac/s1").IsZero() {
+	if !s.turnsBook().StartOf("mac/s1").IsZero() {
 		t.Fatal("the meeting turn is in the turn tracker")
 	}
 	s.triageTurn(context.Background(), s.newWorkView(context.Background()), "mac", done)

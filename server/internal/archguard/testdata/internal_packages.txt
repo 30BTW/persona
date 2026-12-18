@@ -121,6 +121,7 @@ internal/assistant/devicelist legacy
 internal/assistant/devupdate legacy
 internal/assistant/dictationsocket legacy
 internal/assistant/directionwake refactor-split direction state check and can_wait wait policy extracted from the assistant root package decision_wait.go
+internal/assistant/directionidle refactor-split direction idle sweep orchestration extracted from the assistant root package leader_reports.go
 internal/assistant/dispatchcap legacy
 internal/assistant/dispatchguard legacy
 internal/assistant/dispatchlimit legacy

@@ -63,18 +63,8 @@ func (s *Service) attendeeRow(ctx context.Context, machine, id string) (proto.Se
 // turnSettling: machine's session's last turn ended less than its push's delay ago (and a little more) and is still
 // followed: its push and the hooks of its end are decided against the session as it is then, so a batch waits.
 func (s *Service) turnSettling(machine, id string, now time.Time) bool {
-	ended, ok := s.turnsBook().endedAt(machine + "/" + id)
+	ended, ok := s.turnsBook().EndedAt(machine + "/" + id)
 	return ok && now.Sub(ended) < s.notifyTimings().doneDelay()+15*time.Second
-}
-
-// endedAt is when the session's followed turn ended; false when none is followed or it has not ended.
-func (t *turnTracker) endedAt(key string) (time.Time, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if tr := t.turns[key]; tr != nil && !tr.endedAt.IsZero() {
-		return tr.endedAt, true
-	}
-	return time.Time{}, false
 }
 
 // kbOwnerLanguage is the owner's language (kb.Engine.OwnerLanguage): what the minutes, summary and recap of a

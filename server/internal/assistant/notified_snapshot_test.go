@@ -339,8 +339,8 @@ func TestRoutineDoneIsRecordedWithTheDeliveryResult(t *testing.T) {
 		ft.sessions("mac", proto.Session{MachineID: "mac", SessionID: "sess-r", Title: "Morning brief", Assistant: true,
 			Status: proto.StatusDone, LastText: "Brief is ready", UpdatedAt: now})
 		tb := s.turnsBook()
-		tb.working("mac/sess-r", now.Add(-time.Minute))
-		gen := tb.ended("mac/sess-r", now.Add(-time.Second), false)
+		tb.Working("mac/sess-r", now.Add(-time.Minute))
+		gen := tb.Ended("mac/sess-r", now.Add(-time.Second), false)
 		s.notifyFinishedNow("mac", "sess-r", gen, s.notifyTimings(), supervisionEnd{})
 		var rec assistantwire.NotificationRecord
 		waitFor(t, "the routine's record", func() bool {
