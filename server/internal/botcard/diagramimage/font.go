@@ -9,9 +9,11 @@ import (
 	"golang.org/x/image/font/opentype"
 )
 
-// fontEnvVar lets operators pin a CJK font without code changes (e.g. in the
-// slim deployment image that lacks the host's Noto font).
-const fontEnvVar = "DIAGRAMIMAGE_FONT_PATH"
+// fontEnvVars lets operators pin a CJK font without code changes (e.g. in the
+// slim deployment image that lacks the host's Noto font). The PERSONA_* prefix
+// follows the repository-wide env naming convention; the legacy
+// DIAGRAMIMAGE_FONT_PATH name is still honored as a fallback.
+var fontEnvVars = []string{"PERSONA_DIAGRAM_FONT_PATH", "DIAGRAMIMAGE_FONT_PATH"}
 
 // fontFileGlobs are basename fragments matched case-insensitively inside the
 // standard font directories. CJK coverage is the goal: Noto Sans CJK / Source
@@ -32,7 +34,6 @@ var fontFileGlobs = []string{
 var wellKnownFonts = []string{
 	"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
 	"/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
-	"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
 	"/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
 	"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
 	"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
@@ -40,8 +41,12 @@ var wellKnownFonts = []string{
 	"/usr/share/fonts/truetype/arphic/ukai.ttc",
 }
 
-// fontSearchDirs are scanned (non-recursively plus one level of subdirectories)
-// for CJK font files.
+// maxFontScanDepth bounds findInDir recursion: the top directory is depth 0
+// and descent stops after this many subdirectory levels (2 covers the common
+// fonts/<vendor>/<family>/ layout).
+const maxFontScanDepth = 2
+
+// fontSearchDirs are scanned (bounded recursion) for CJK font files.
 var fontSearchDirs = []string{
 	"/usr/share/fonts",
 	"/usr/local/share/fonts",
@@ -49,12 +54,13 @@ var fontSearchDirs = []string{
 }
 
 // FindFont returns the first readable TTF/OTF/TTC font that plausibly covers
-// CJK text, or "" when none exists. It honors DIAGRAMIMAGE_FONT_PATH and the
-// per-user font directory. The returned path is a best-effort discovery; callers
-// should still tolerate load failure (RenderPNG degrades to shapes-only).
+// CJK text, or "" when none exists. It honors PERSONA_DIAGRAM_FONT_PATH (and
+// the legacy DIAGRAMIMAGE_FONT_PATH) and the per-user font directory. The
+// returned path is a best-effort discovery; callers should still tolerate load
+// failure (RenderPNG degrades to shapes-only).
 func FindFont() string {
-	if p := strings.TrimSpace(os.Getenv(fontEnvVar)); p != "" {
-		if readableFont(p) {
+	for _, env := range fontEnvVars {
+		if p := strings.TrimSpace(os.Getenv(env)); p != "" && readableFont(p) {
 			return p
 		}
 	}
@@ -77,8 +83,16 @@ func FindFont() string {
 	return ""
 }
 
-// findInDir looks for a CJK font in dir and its immediate subdirectories.
+// findInDir looks for a CJK font in dir and a bounded number of subdirectory
+// levels (see maxFontScanDepth).
 func findInDir(dir string) string {
+	return findInDirDepth(dir, 0)
+}
+
+// findInDirDepth scans dir; depth 0 is the top directory and recursion is
+// limited to maxFontScanDepth levels so a deep/unusual font tree cannot make
+// discovery unbounded.
+func findInDirDepth(dir string, depth int) string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return ""
@@ -87,7 +101,10 @@ func findInDir(dir string) string {
 	var fallback string
 	for _, e := range entries {
 		if e.IsDir() {
-			if p := findInDir(filepath.Join(dir, e.Name())); p != "" {
+			if depth >= maxFontScanDepth {
+				continue
+			}
+			if p := findInDirDepth(filepath.Join(dir, e.Name()), depth+1); p != "" {
 				return p
 			}
 			continue

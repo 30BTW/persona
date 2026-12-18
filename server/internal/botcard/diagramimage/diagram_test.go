@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -328,5 +329,141 @@ func TestFindFontDiscoversHostCJK(t *testing.T) {
 	}
 	if _, err := os.Stat(p); err != nil {
 		t.Fatalf("FindFont returned unreadable %q: %v", p, err)
+	}
+}
+
+// hostilePathDiagram builds a one-path diagram whose d is model-produced path
+// data. A real fill is required so the rasterizer actually processes the
+// geometry (fill="none" would skip the scan path).
+func hostilePathDiagram(d string) *wire.Component {
+	return &wire.Component{
+		Type:    wire.ComponentDiagram,
+		ViewBox: []float64{0, 0, 100, 100},
+		DiagramNodes: []wire.DiagramNode{
+			{Kind: wire.DiagramNodeKindPath, D: d, FillColor: fcolor("#000000")},
+		},
+	}
+}
+
+// TestRenderPNGHostilePathNeverPanics is the regression guard for the unified
+// recover boundary around oksvg.ReadIconStream (parse/CompilePath/AddArc) and
+// icon.Draw. Malformed or hostile model-produced path data must degrade to an
+// error (or a valid image when oksvg ignores the bad segment), never crash the
+// process. The degenerate "V8h5e9" sequence folds to a huge relative
+// horizontal exponent (h5e9 == 5e9 user units), which makes the pinned
+// rasterx/freetype scanner hit an integer divide-by-zero at scale 1; it must
+// come back as a typed render error rather than a panic.
+func TestRenderPNGHostilePathNeverPanics(t *testing.T) {
+	cases := []struct {
+		name string
+		d    string
+	}{
+		{"huge exponent coordinate", "V8h5e9"},
+		{"uppercase exponent", "M0 0 L1E9 0"},
+		{"zero-radius arc", "M0 0 A 0 0 0 0 0 10 10"},
+		{"arc equal endpoints", "M0 0 A 1 1 0 0 0 0 0"},
+		{"arc sweep flags", "M0 0 A 1 1 0 1 1 0 0"},
+		{"huge arc radii", "M0 0 A 1e999 1e999 0 0 0 10 10"},
+		{"huge coordinates", "M0 0 L 1000000000000000000000000000000 1000000000000000000000000000000"},
+		{"truncated arc params", "M0 0 A 1 1 0 0 0 10"},
+		{"garbled command mix", "V8h5e8Cs2cz1T34Ah-Q404Z0l1a55Sh3879+-hHL+"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var data []byte
+			var err error
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("RenderPNG panicked on hostile path %q: %v", tc.d, r)
+					}
+				}()
+				// TargetWidth 100 with a 100-wide viewBox gives scale 1, the
+				// scale at which the degenerate sequence triggers the library
+				// divide-by-zero. Font is irrelevant (no text) and pinned to a
+				// missing path so the test stays fast and host-independent.
+				data, err = RenderPNG(hostilePathDiagram(tc.d), Options{
+					TargetWidth: 100, MaxHeight: 100, FontPath: "/nonexistent/no-font.ttf",
+				})
+			}()
+			if err != nil {
+				// Any error is acceptable as long as it is a converted failure,
+				// not an escaped panic. The known divide-by-zero case must be
+				// explicitly classified as a rasterizer panic.
+				if tc.name == "huge exponent coordinate" && !strings.Contains(err.Error(), "panic") {
+					t.Fatalf("expected recovered rasterizer panic for %q, got %v", tc.d, err)
+				}
+				return
+			}
+			if len(data) == 0 {
+				t.Fatalf("hostile path %q produced nil data and nil error", tc.d)
+			}
+		})
+	}
+
+	// Directly assert the canonical panic case returns a non-nil error through
+	// the public API (the load-bearing regression assertion).
+	if _, err := RenderPNG(hostilePathDiagram("V8h5e9"), Options{
+		TargetWidth: 100, MaxHeight: 100, FontPath: "/nonexistent/no-font.ttf",
+	}); err == nil {
+		t.Fatal("degenerate huge-coordinate path must return an error, got nil")
+	}
+}
+
+// TestBuildSVGRoundedRectEmitsRy locks the rx/ry fix: oksvg/rasterx drops a
+// rounded rect when ry is absent (it treats ry=0 as "use plain rectangle").
+func TestBuildSVGRoundedRectEmitsRy(t *testing.T) {
+	nodes := []wire.DiagramNode{{Kind: wire.DiagramNodeKindRect, X: fnum(1), Y: fnum(2),
+		W: fnum(10), H: fnum(10), Rx: fnum(3)}}
+	var texts []textOp
+	svg := buildSVG(viewBox{w: 100, h: 100}, nodes, 2, &texts)
+	if !strings.Contains(svg, `rx="3"`) || !strings.Contains(svg, `ry="3"`) {
+		t.Fatalf("rounded rect missing paired rx/ry: %s", svg)
+	}
+	// Stroke width is expressed in viewBox units and must be scaled to device
+	// pixels (oksvg does not scale stroke width with the transform).
+	nodes[0].StrokeWidth = fnum(1.5)
+	svg = buildSVG(viewBox{w: 100, h: 100}, nodes, 2, &texts)
+	if !strings.Contains(svg, `stroke-width="3"`) {
+		t.Fatalf("stroke-width was not multiplied by scale 2: %s", svg)
+	}
+}
+
+// TestBuildSVGPreservesColorAlpha verifies 8-digit hex alpha reaches the SVG
+// as fill-opacity instead of being discarded by hexColor.
+func TestBuildSVGPreservesColorAlpha(t *testing.T) {
+	nodes := []wire.DiagramNode{{Kind: wire.DiagramNodeKindRect, X: fnum(1), Y: fnum(1),
+		W: fnum(10), H: fnum(10), FillColor: fcolor("#ff000080")}}
+	var texts []textOp
+	svg := buildSVG(viewBox{w: 100, h: 100}, nodes, 1, &texts)
+	if !strings.Contains(svg, `fill="#ff0000"`) || !strings.Contains(svg, `fill-opacity="0.5019`) {
+		t.Fatalf("color alpha not emitted: %s", svg)
+	}
+}
+
+// TestRenderPNGNonZeroViewBoxOriginAlignsShapes exercises the transform fix:
+// a shape at the viewBox origin offset must land at the canvas origin, matching
+// the text mapping (p-vb)*scale.
+func TestRenderPNGNonZeroViewBoxOriginAlignsShapes(t *testing.T) {
+	d := &wire.Component{
+		Type:    wire.ComponentDiagram,
+		ViewBox: []float64{50, 50, 100, 100},
+		DiagramNodes: []wire.DiagramNode{
+			{Kind: wire.DiagramNodeKindRect, X: fnum(50), Y: fnum(50), W: fnum(20), H: fnum(20),
+				FillColor: fcolor("#0000ff")},
+		},
+	}
+	// scale 2 -> 200x200 canvas; rect maps to device (0,0)-(40,40).
+	data, err := RenderPNG(d, Options{TargetWidth: 200, MaxHeight: 200, FontPath: "/nonexistent/no-font.ttf"})
+	if err != nil {
+		t.Fatalf("RenderPNG: %v", err)
+	}
+	img := decodePNG(t, data)
+	if b := img.Bounds(); b.Dx() != 200 || b.Dy() != 200 {
+		t.Fatalf("dims = %dx%d, want 200x200", b.Dx(), b.Dy())
+	}
+	// Top-left 12x12 window must be blue ink if the origin transform is right.
+	if n := darkPixels(img, image.Rect(2, 2, 14, 14)); n < 50 {
+		t.Fatalf("origin-offset rect not aligned to canvas corner, dark px=%d", n)
 	}
 }

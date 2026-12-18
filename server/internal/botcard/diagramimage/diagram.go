@@ -178,19 +178,15 @@ func RenderPNG(d *wire.Component, opts Options) ([]byte, error) {
 		}
 		face = nil // shapes still render; text ops are skipped
 	}
+	if face != nil {
+		defer face.Close() // release the parsed font face on every return path
+	}
 
 	var texts []textOp
-	svg := buildSVG(vb, d.DiagramNodes, &texts)
+	svg := buildSVG(vb, d.DiagramNodes, scale, &texts)
 
-	// Rasterize shapes (oksvg paints fills/strokes but no glyphs).
-	icon, err := oksvg.ReadIconStream(bytes.NewReader([]byte(svg)), oksvg.IgnoreErrorMode)
-	if err != nil {
-		return nil, fmt.Errorf("diagramimage: parse svg: %w", err)
-	}
-	if icon == nil {
-		return nil, fmt.Errorf("%w: svg produced no icon", ErrInvalidDiagram)
-	}
-	shape, err := rasterizeShapes(icon, wPx, hPx)
+	// Parse + rasterize shapes inside one panic boundary (see rasterizeSVG).
+	shape, err := rasterizeSVG(svg, vb, scale, wPx, hPx)
 	if err != nil {
 		return nil, err
 	}
@@ -203,9 +199,13 @@ func RenderPNG(d *wire.Component, opts Options) ([]byte, error) {
 		if a == 0 {
 			continue
 		}
-		layer.Pix[i] = uint8(uint32(shape.Pix[i]) * 255 / uint32(a))
-		layer.Pix[i+1] = uint8(uint32(shape.Pix[i+1]) * 255 / uint32(a))
-		layer.Pix[i+2] = uint8(uint32(shape.Pix[i+2]) * 255 / uint32(a))
+		for ch := 0; ch < 3; ch++ {
+			v := uint32(shape.Pix[i+ch]) * 255 / uint32(a)
+			if v > 255 {
+				v = 255 // guard against a premultiplied channel exceeding alpha
+			}
+			layer.Pix[i+ch] = uint8(v)
+		}
 		layer.Pix[i+3] = a
 	}
 
@@ -219,7 +219,6 @@ func RenderPNG(d *wire.Component, opts Options) ([]byte, error) {
 
 	if face != nil {
 		drawTexts(canvas, texts, vb, scale, face)
-		_ = face.Close()
 	}
 
 	var buf bytes.Buffer
@@ -232,18 +231,34 @@ func RenderPNG(d *wire.Component, opts Options) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// rasterizeShapes paints the parsed SVG icon into an RGBA canvas. oksvg/rasterx
-// can panic on malformed model-produced path data (the same boundary
-// node/thumb.go and agents/avatar.go rely on), so a panic is converted to an
-// error instead of producing a partial image or crashing the card send.
-func rasterizeShapes(icon *oksvg.SvgIcon, w, h int) (img *image.RGBA, err error) {
+// rasterizeSVG parses the emitted SVG and paints it into an RGBA canvas.
+// ReadIconStream compiles path data (CompilePath/AddArcFromA/AddRoundRect)
+// while parsing, and both the parse and draw phases can panic on malformed
+// model-produced path data (the freetype rasterizer can hit a zero divisor on
+// degenerate segments). The whole parse+draw sequence therefore shares one
+// recover boundary that converts a panic into a typed error instead of crashing
+// the card send; the same boundary is used by agents/avatar.go and
+// internal/node/thumb.go.
+func rasterizeSVG(svg string, vb viewBox, scale float64, w, h int) (img *image.RGBA, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			img = nil
-			err = fmt.Errorf("diagramimage: rasterizer panic: %v", r)
+			err = fmt.Errorf("diagramimage: svg rasterizer panic: %v", r)
 		}
 	}()
-	icon.SetTarget(0, 0, float64(w), float64(h))
+	icon, err := oksvg.ReadIconStream(strings.NewReader(svg), oksvg.IgnoreErrorMode)
+	if err != nil {
+		return nil, fmt.Errorf("diagramimage: parse svg: %w", err)
+	}
+	if icon == nil {
+		return nil, fmt.Errorf("%w: svg produced no icon", ErrInvalidDiagram)
+	}
+	// Map viewBox user units to device pixels with one uniform scale and a
+	// scaled origin translation. Setting icon.Transform directly (rather than
+	// SetTarget) matters for a non-zero viewBox origin: SetTarget composes
+	// Translate before Scale so its translation is not scaled, which would
+	// desync shapes from drawTexts (which applies (p-vb)*scale).
+	icon.Transform = rasterx.Identity.Scale(scale, scale).Translate(-vb.x, -vb.y)
 	img = image.NewRGBA(image.Rect(0, 0, w, h))
 	scanner := rasterx.NewScannerGV(w, h, img, img.Bounds())
 	icon.Draw(rasterx.NewDasher(w, h, scanner), 1)
@@ -323,7 +338,7 @@ func checkCoords(n *wire.DiagramNode) error {
 // buildSVG serializes the allowlisted shape primitives. Text nodes are
 // collected for font rendering instead of being emitted as SVG <text> (oksvg
 // does not paint glyphs).
-func buildSVG(vb viewBox, nodes []wire.DiagramNode, texts *[]textOp) string {
+func buildSVG(vb viewBox, nodes []wire.DiagramNode, scale float64, texts *[]textOp) string {
 	var b strings.Builder
 	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="`)
 	b.WriteString(num(vb.x))
@@ -334,12 +349,12 @@ func buildSVG(vb viewBox, nodes []wire.DiagramNode, texts *[]textOp) string {
 	b.WriteByte(' ')
 	b.WriteString(num(vb.h))
 	b.WriteString(`">`)
-	emitNodes(&b, nodes, 1, texts)
+	emitNodes(&b, nodes, 1, scale, texts)
 	b.WriteString(`</svg>`)
 	return b.String()
 }
 
-func emitNodes(b *strings.Builder, nodes []wire.DiagramNode, opacityMul float64, texts *[]textOp) {
+func emitNodes(b *strings.Builder, nodes []wire.DiagramNode, opacityMul, scale float64, texts *[]textOp) {
 	for i := range nodes {
 		n := &nodes[i]
 		opacity := clamp01(numberOr(n.Opacity, 1)) * opacityMul
@@ -363,13 +378,17 @@ func emitNodes(b *strings.Builder, nodes []wire.DiagramNode, opacityMul float64,
 			b.WriteString(num(h))
 			b.WriteString(`"`)
 			if rx > 0 {
+				// oksvg/rasterx treat a missing ry as 0 and fall back to a
+				// plain rectangle, so emit ry equal to rx for rounded corners.
 				b.WriteString(` rx="`)
+				b.WriteString(num(rx))
+				b.WriteString(`" ry="`)
 				b.WriteString(num(rx))
 				b.WriteByte('"')
 			}
 			writePaint(b, n.FillColor, n.FillTone, color.NRGBA{}, "fill")
 			writePaint(b, n.StrokeColor, n.StrokeTone, color.NRGBA{}, "stroke")
-			writeStrokeWidth(b, n.StrokeWidth, 0)
+			writeStrokeWidth(b, n.StrokeWidth, 1, scale)
 			writeOpacity(b, opacity)
 			b.WriteString(`/>`)
 		case wire.DiagramNodeKindCircle:
@@ -386,7 +405,7 @@ func emitNodes(b *strings.Builder, nodes []wire.DiagramNode, opacityMul float64,
 			b.WriteByte('"')
 			writePaint(b, n.FillColor, n.FillTone, color.NRGBA{}, "fill")
 			writePaint(b, n.StrokeColor, n.StrokeTone, color.NRGBA{}, "stroke")
-			writeStrokeWidth(b, n.StrokeWidth, 0)
+			writeStrokeWidth(b, n.StrokeWidth, 1, scale)
 			writeOpacity(b, opacity)
 			b.WriteString(`/>`)
 		case wire.DiagramNodeKindLine:
@@ -398,11 +417,12 @@ func emitNodes(b *strings.Builder, nodes []wire.DiagramNode, opacityMul float64,
 			b.WriteString(num(numberOr(n.X2, 0)))
 			b.WriteString(`" y2="`)
 			b.WriteString(num(numberOr(n.Y2, 0)))
-			b.WriteString(`"`)
+			b.WriteString(`" fill="none"`)
 			// A bare line defaults to the strong line color and 1.25 width,
-			// matching the web renderer.
+			// matching the web renderer. fill="none" skips oksvg's pointless
+			// black fill pass on the open two-point subpath.
 			writePaint(b, n.StrokeColor, n.StrokeTone, paletteLine, "stroke")
-			writeStrokeWidth(b, n.StrokeWidth, 1.25)
+			writeStrokeWidth(b, n.StrokeWidth, 1.25, scale)
 			writeOpacity(b, opacity)
 			b.WriteString(`/>`)
 		case wire.DiagramNodeKindPath:
@@ -415,7 +435,7 @@ func emitNodes(b *strings.Builder, nodes []wire.DiagramNode, opacityMul float64,
 			b.WriteByte('"')
 			writePaint(b, n.FillColor, n.FillTone, color.NRGBA{}, "fill")
 			writePaint(b, n.StrokeColor, n.StrokeTone, color.NRGBA{}, "stroke")
-			writeStrokeWidth(b, n.StrokeWidth, 0)
+			writeStrokeWidth(b, n.StrokeWidth, 1, scale)
 			writeOpacity(b, opacity)
 			b.WriteString(`/>`)
 		case wire.DiagramNodeKindText:
@@ -435,7 +455,7 @@ func emitNodes(b *strings.Builder, nodes []wire.DiagramNode, opacityMul float64,
 		case wire.DiagramNodeKindGroup:
 			// Groups carry no transform in the wire; flatten with multiplied
 			// opacity so nested styles need no inherited <g> handling.
-			emitNodes(b, n.Children, opacity, texts)
+			emitNodes(b, n.Children, opacity, scale, texts)
 		default:
 			// Unknown kind: never emit anything (allowlist only).
 		}
@@ -457,6 +477,15 @@ func writePaint(b *strings.Builder, colorRaw, toneRaw *json.RawMessage, fallback
 		b.WriteString(hexColor(col))
 	}
 	b.WriteByte('"')
+	// Preserve the 8-digit #rrggbbaa alpha (the web renderer honors it). The
+	// node-level opacity attribute is emitted separately and multiplies this.
+	if ok && col.A < 255 {
+		b.WriteByte(' ')
+		b.WriteString(attr)
+		b.WriteString(`-opacity="`)
+		b.WriteString(num(float64(col.A) / 255))
+		b.WriteByte('"')
+	}
 }
 
 // paintFromRaw resolves a color/tone raw message to a palette color. Color
@@ -486,7 +515,13 @@ func resolvePaint(colorRaw, toneRaw *json.RawMessage, fallback color.NRGBA) colo
 	return c
 }
 
-func writeStrokeWidth(b *strings.Builder, raw *wire.BindableNumber, def float64) {
+// writeStrokeWidth emits stroke-width in device pixels. oksvg/rasterx does not
+// scale the stroke width with the icon transform (it passes LineWidth straight
+// to SetStroke as pixels), whereas SVG/web treat the value as viewBox user
+// units, so multiply by the render scale here. def is the default width in
+// viewBox units used when the wire omits stroke_width (SVG default 1 for
+// shapes; the web line renderer uses 1.25).
+func writeStrokeWidth(b *strings.Builder, raw *wire.BindableNumber, def, scale float64) {
 	w := numberOr(raw, def)
 	if w <= 0 {
 		return // no stroke width => omit; SVG/none semantics handled by paint
@@ -495,7 +530,7 @@ func writeStrokeWidth(b *strings.Builder, raw *wire.BindableNumber, def float64)
 		w = maxStrokeWidth
 	}
 	b.WriteString(` stroke-width="`)
-	b.WriteString(num(w))
+	b.WriteString(num(w * scale))
 	b.WriteByte('"')
 	// Explicit non-none stroke color is always emitted by writePaint when a
 	// fallback exists; ensure stroke-linejoin/linecap stay round for paths.
@@ -517,8 +552,13 @@ func sanitizePath(d string) string {
 	if !safePathRE.MatchString(d) {
 		return ""
 	}
+	// oksvg's path splitter treats every letter except lowercase 'e' as a
+	// command boundary, so an uppercase exponent marker "1E-3" would be
+	// misread as an unknown command. 'E' is not an SVG path command, so fold
+	// it to the lowercase exponent marker.
+	d = strings.ReplaceAll(d, "E", "e")
 	// Collapse runs of whitespace to keep the emitted document compact.
-	return strings.TrimSpace(d)
+	return strings.Join(strings.Fields(d), " ")
 }
 
 func anchorOr(a string) string {
@@ -541,7 +581,8 @@ func drawTexts(canvas *image.NRGBA, texts []textOp, vb viewBox, scale float64, f
 		baselineY := (t.y - vb.y) * scale
 		for li, line := range lines {
 			if line == "" {
-				baselineY += lineHeight
+				// An empty line still occupies one line height via li below;
+				// do not also advance baselineY (that double-counts it).
 				continue
 			}
 			px := (t.x - vb.x) * scale

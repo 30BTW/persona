@@ -296,7 +296,10 @@ func staticVisible(raw *json.RawMessage) bool {
 }
 
 // componentStatic reports whether a component carries no expression binding that Feishu cannot
-// evaluate. Literal components pass; bound fields/actions do not.
+// evaluate. Literal components pass; bound fields/actions do not. Diagram nodes carry their own
+// Bindable* fields (coordinates, colors, text, ...) that are not covered by the component-level
+// Bind/Bindings maps, so they are walked recursively: an $expr inside a diagram would otherwise
+// rasterize to zero coordinates or empty text instead of being skipped faithfully.
 func componentStatic(e *wire.Component) bool {
 	if e == nil {
 		return false
@@ -307,7 +310,41 @@ func componentStatic(e *wire.Component) bool {
 	if strings.TrimSpace(e.Bind) != "" || len(e.Bindings) > 0 {
 		return false
 	}
+	if e.Type == wire.ComponentDiagram && !diagramNodesStatic(e.DiagramNodes) {
+		return false
+	}
 	return true
+}
+
+// diagramNodesStatic reports whether every bindable field in the diagram tree
+// is a static literal. An object in a Bindable* slot is an {"$expr": ...}
+// binding (the wire schema allows only a scalar literal or that object).
+func diagramNodesStatic(nodes []wire.DiagramNode) bool {
+	for i := range nodes {
+		n := &nodes[i]
+		if bindableExpr(n.X) || bindableExpr(n.Y) || bindableExpr(n.X2) || bindableExpr(n.Y2) ||
+			bindableExpr(n.W) || bindableExpr(n.H) || bindableExpr(n.R) || bindableExpr(n.Rx) ||
+			bindableExpr(n.StrokeWidth) || bindableExpr(n.Opacity) ||
+			bindableExpr(n.Text) || bindableExpr(n.FillColor) || bindableExpr(n.StrokeColor) ||
+			bindableExpr(n.FillTone) || bindableExpr(n.StrokeTone) {
+			return false
+		}
+		if !diagramNodesStatic(n.Children) {
+			return false
+		}
+	}
+	return true
+}
+
+// bindableExpr reports whether a Bindable* raw value is an expression object.
+// The wire Bindable* types are aliases of json.RawMessage, so one pointer
+// signature covers number/string/color/tone slots.
+func bindableExpr(raw *json.RawMessage) bool {
+	if raw == nil {
+		return false
+	}
+	t := bytes.TrimSpace(*raw)
+	return len(t) > 0 && t[0] == '{'
 }
 
 func viewItemElements(e *wire.Component) []any {

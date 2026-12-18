@@ -3,6 +3,7 @@ package botcard
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/botcard/diagramimage"
@@ -52,7 +53,13 @@ func DiagramImageElement(ctx context.Context, e *wire.Component, up DiagramImage
 	if err != nil {
 		return nil, err
 	}
-	return ImageBlock(key, e.Alt), nil
+	el := ImageBlock(key, e.Alt)
+	if el == nil {
+		// ImageBlock rejects an empty/malformed key. Never return (nil, nil):
+		// callers must be able to distinguish "nothing to send" from success.
+		return nil, fmt.Errorf("botcard: diagram uploader returned an invalid image key")
+	}
+	return el, nil
 }
 
 // DiagramImageHook is the optional seam the pure Feishu view compiler consults
