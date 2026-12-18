@@ -1,73 +1,73 @@
 // One conversation: an agent in herdr on one of your computers, or a Persona assistant conversation.
-import { useAssistantIdentity } from "../../lib/assistant-identity";
-import { useRpgRoleIcons, type RpgRole } from "../../ui/RpgRoleIcon";
-import { useAssistantTitle, useManagerOffline } from "../ManagerParts";
-import { SessionDetailNotice } from "../../ui/SessionDetailNotice";
-import { defaultManager, sameManager, LinkManager, MANAGER_HEADER, useShownManager } from "../../lib/manager-choice";
-import { ReviewSourceContext } from "../../ui/review-source-context";
-import { taskInConversation } from "../../lib/task-cards";
-import { byTime } from "../../lib/times";
-import { decisionLaterKey } from "../../lib/assistant-entries";
-import { usePromptCacheExpired } from "../../lib/prompt-cache";
+import { useAssistantIdentity } from "../../../lib/assistant-identity";
+import { useRpgRoleIcons, type RpgRole } from "../../../ui/RpgRoleIcon";
+import { useAssistantTitle, useManagerOffline } from "../../ManagerParts";
+import { SessionDetailNotice } from "../../../ui/SessionDetailNotice";
+import { defaultManager, sameManager, LinkManager, MANAGER_HEADER, useShownManager } from "../../../lib/manager-choice";
+import { ReviewSourceContext } from "../../../ui/review-source-context";
+import { taskInConversation } from "../../../lib/task-cards";
+import { byTime } from "../../../lib/times";
+import { decisionLaterKey } from "../../../lib/assistant-entries";
+import { usePromptCacheExpired } from "../../../lib/prompt-cache";
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { api, ApiError, errorText, sessionPath } from "../../lib/api";
-import type { TextAnchor } from "../../lib/comments";
-import { attentionReason, copyableSessionId, externalLink, failureReason, isStoppedAgent, resumeCommand, sessionCan, sessionCanRename, sessionDisplayTab, sessionHasRenameTitle, sessionMenuActions, sourceSubtitle, sessionTitle, sessionTitleDetail, shortPath, activityOf, stateOf, tabLabel, uuid, viewOf } from "../../lib/format";
-import { useHerdrTabName } from "../../lib/agents-display";
-import { canAutoRename, startAutoRename, useAgentNaming } from "../../lib/agent-naming";
-import { conversationPage } from "../../lib/conversation-page";
-import { formerMainMenuItems, useFormerMainChats } from "../../lib/former-main";
-import { navigate, subscribeRoute, syncRouteAfterReplace, type SessionView } from "../../lib/router";
-import { canShowTerminal, composerSlot, otherView, terminalWaits, useSessionView, viewOnlyRow } from "../../lib/session-view";
-import { invalidateOverviewPanel } from "../../lib/use-shortcuts";
-import { runShortcut } from "../../lib/shortcuts";
-import { resumeInTerminal, terminalResume } from "../../lib/agent-resume";
-import { openLink } from "../../lib/links";
-import { closePanel, getPanel, openPanel, preloadSidePanel, togglePanel, usePanel, useSidePanelHeader, type Panel } from "../../lib/panel";
-import { usePhoneNavMode } from "../../lib/phone-nav";
-import { backgroundPanelOf, isWorkflowsCommand, latestWorkflowRun, openBackgroundPanel, provideBackgroundChat, WORKFLOWS_COMMAND } from "../../lib/background-panel";
-import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../lib/mesh";
-import { sidebarRail, sidebarShown, useLayout } from "../../lib/layout";
-import { hasModes, isMuted, listedModesOf, toggleMute } from "../../lib/session-actions";
-import { detectAutoClassifierFailure } from "../../lib/auto-classifier-failure";
-import { canMarkAgentSeen } from "../../lib/seen-outbox";
-import { interruptAgent } from "../../lib/interrupt-agent";
-import { isPinned } from "../../lib/pins";
-import { acknowledgeLaunch } from "../../lib/new-agent";
-import { useRuntimeSession } from "../../lib/runtime-session";
-import { asBackgroundSupervisorCard, isBackgroundSupervisor, isBackgroundSupervisorInteraction } from "../../lib/background-supervisor";
-import { canInterruptAgentRow, getSession, getState, hubHas, listenSession, markRead, refresh, refreshAssistant, refreshTodos, saveMutes, taskSessionLookup, upsertSession, useStore, viewSession } from "../../lib/store";
-import { useStoreRows } from "../../lib/store-rows";
-import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../../lib/ui-placements-client";
-import { useCodexThread, waitsForFirstMessage } from "../../lib/codex-waiting";
-import { useManualRead } from "../../lib/manual-read";
-import { foldRows } from "../../lib/folded-rows";
-import { PREVIEW_FEATURE } from "../../lib/preview-link";
-import { buildTaskIndex, loopCadence, loopNext, stableSubagents, STOP_LOOP_MESSAGE, subagentCall, subagentCardKey, subagentTitle, terminalCalls, type TaskIndex } from "../../lib/tasks";
-import { runStep, sameStep, turnDone, type RunStep } from "../../lib/run-step";
-import { stabilizeLines, stableValue } from "../../lib/stable-lines";
-import { spawnedChild, workLineStyle } from "../../lib/work-groups";
-import { echoed, taggedSeen, type Sent } from "../../lib/echo";
-import { AGENT_MESSAGE_HOLD_FEATURE, assertDelivered, isKept, keptBubble, showKept, shownUndelivered, type KeptReply } from "../../lib/undelivered";
-import { lazyPage } from "../../lib/lazy-page";
-import { acceptOutgoing, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, type DeliveryReply } from "../../lib/outbox";
-import { effectiveRequestedModel } from "../../lib/model-change";
-import { apiOp } from "../../lib/ops";
-import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback } from "../../lib/message-send";
-import { claimRestore, noteOwnSend, withdrawnOwnSend } from "../../lib/own-sends";
-import { conversationKey, pickedLauncher, pickedModel, usePickedLauncher, usePickedModel } from "../../lib/assistant-chat";
-import { splitSkillDraft } from "../../lib/skill-mentions";
-import { openAsk, unlinkAgentFromTodo, waitsForOwner } from "../../lib/todos";
-import { sendDraft, type CommentImagePicker } from "../../lib/drafts";
-import { backgroundSource, projectChatLines, emptyResponseKey, exchangeSteps, freshWords, isUserInput, openRecap, parseUserText, segments, unconfirmedEmptyResponses, withoutEmptyResponses, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../lib/turns";
-import { collectBlockedReviewIds } from "../../lib/internal-card-review";
-import { relayNeedsAttention } from "../../lib/background-fold";
-import type { BackgroundTask, BranchRef, Interaction, Item, Session, Subagent } from "../../lib/types";
-import { REVIEW_FEATURE, SESSION_REVIEW_FEATURE } from "../../lib/types";
-import { orcaChatRenamesSpace } from "../../lib/host-abilities";
-import { homeSession, spaceLabel } from "../../lib/space-name";
-import { anchoredScroll, followsAgain, isScrollbarPress, jumpLabel, leavesOnKey, leavesOnScrollbarDrag, leavesOnTouch, leavesOnWheel, followsAfterUnfold, TOUCH_INTENT, UNFOLD_PAUSE, type ScrollAnchor } from "../../lib/disclosure";
+import { api, ApiError, errorText, sessionPath } from "../../../lib/api";
+import type { TextAnchor } from "../../../lib/comments";
+import { attentionReason, copyableSessionId, externalLink, failureReason, isStoppedAgent, resumeCommand, sessionCan, sessionCanRename, sessionDisplayTab, sessionHasRenameTitle, sessionMenuActions, sourceSubtitle, sessionTitle, sessionTitleDetail, shortPath, activityOf, stateOf, tabLabel, uuid, viewOf } from "../../../lib/format";
+import { useHerdrTabName } from "../../../lib/agents-display";
+import { canAutoRename, startAutoRename, useAgentNaming } from "../../../lib/agent-naming";
+import { conversationPage } from "../../../lib/conversation-page";
+import { formerMainMenuItems, useFormerMainChats } from "../../../lib/former-main";
+import { navigate, subscribeRoute, syncRouteAfterReplace, type SessionView } from "../../../lib/router";
+import { canShowTerminal, composerSlot, otherView, terminalWaits, useSessionView, viewOnlyRow } from "../../../lib/session-view";
+import { invalidateOverviewPanel } from "../../../lib/use-shortcuts";
+import { runShortcut } from "../../../lib/shortcuts";
+import { resumeInTerminal, terminalResume } from "../../../lib/agent-resume";
+import { openLink } from "../../../lib/links";
+import { closePanel, getPanel, openPanel, preloadSidePanel, togglePanel, usePanel, useSidePanelHeader, type Panel } from "../../../lib/panel";
+import { usePhoneNavMode } from "../../../lib/phone-nav";
+import { backgroundPanelOf, isWorkflowsCommand, latestWorkflowRun, openBackgroundPanel, provideBackgroundChat, WORKFLOWS_COMMAND } from "../../../lib/background-panel";
+import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../../lib/mesh";
+import { sidebarRail, sidebarShown, useLayout } from "../../../lib/layout";
+import { hasModes, isMuted, listedModesOf, toggleMute } from "../../../lib/session-actions";
+import { detectAutoClassifierFailure } from "../../../lib/auto-classifier-failure";
+import { canMarkAgentSeen } from "../../../lib/seen-outbox";
+import { interruptAgent } from "../../../lib/interrupt-agent";
+import { isPinned } from "../../../lib/pins";
+import { acknowledgeLaunch } from "../../../lib/new-agent";
+import { useRuntimeSession } from "../../../lib/runtime-session";
+import { asBackgroundSupervisorCard, isBackgroundSupervisor, isBackgroundSupervisorInteraction } from "../../../lib/background-supervisor";
+import { canInterruptAgentRow, getSession, getState, hubHas, listenSession, markRead, refresh, refreshAssistant, refreshTodos, saveMutes, taskSessionLookup, upsertSession, useStore, viewSession } from "../../../lib/store";
+import { useStoreRows } from "../../../lib/store-rows";
+import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../../../lib/ui-placements-client";
+import { useCodexThread, waitsForFirstMessage } from "../../../lib/codex-waiting";
+import { useManualRead } from "../../../lib/manual-read";
+import { foldRows } from "../../../lib/folded-rows";
+import { PREVIEW_FEATURE } from "../../../lib/preview-link";
+import { buildTaskIndex, loopCadence, loopNext, stableSubagents, STOP_LOOP_MESSAGE, subagentCall, subagentCardKey, subagentTitle, terminalCalls, type TaskIndex } from "../../../lib/tasks";
+import { runStep, sameStep, turnDone, type RunStep } from "../../../lib/run-step";
+import { stabilizeLines, stableValue } from "../../../lib/stable-lines";
+import { spawnedChild, workLineStyle } from "../../../lib/work-groups";
+import { echoed, taggedSeen, type Sent } from "../../../lib/echo";
+import { AGENT_MESSAGE_HOLD_FEATURE, assertDelivered, isKept, keptBubble, showKept, shownUndelivered, type KeptReply } from "../../../lib/undelivered";
+import { lazyPage } from "../../../lib/lazy-page";
+import { acceptOutgoing, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, type DeliveryReply } from "../../../lib/outbox";
+import { effectiveRequestedModel } from "../../../lib/model-change";
+import { apiOp } from "../../../lib/ops";
+import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback } from "../../../lib/message-send";
+import { claimRestore, noteOwnSend, withdrawnOwnSend } from "../../../lib/own-sends";
+import { conversationKey, pickedLauncher, pickedModel, usePickedLauncher, usePickedModel } from "../../../lib/assistant-chat";
+import { splitSkillDraft } from "../../../lib/skill-mentions";
+import { openAsk, unlinkAgentFromTodo, waitsForOwner } from "../../../lib/todos";
+import { sendDraft, type CommentImagePicker } from "../../../lib/drafts";
+import { backgroundSource, projectChatLines, emptyResponseKey, exchangeSteps, freshWords, isUserInput, openRecap, parseUserText, segments, unconfirmedEmptyResponses, withoutEmptyResponses, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../../lib/turns";
+import { collectBlockedReviewIds } from "../../../lib/internal-card-review";
+import { relayNeedsAttention } from "../../../lib/background-fold";
+import type { BackgroundTask, BranchRef, Interaction, Item, Session, Subagent } from "../../../lib/types";
+import { REVIEW_FEATURE, SESSION_REVIEW_FEATURE } from "../../../lib/types";
+import { orcaChatRenamesSpace } from "../../../lib/host-abilities";
+import { homeSession, spaceLabel } from "../../../lib/space-name";
+import { anchoredScroll, followsAgain, isScrollbarPress, jumpLabel, leavesOnKey, leavesOnScrollbarDrag, leavesOnTouch, leavesOnWheel, followsAfterUnfold, TOUCH_INTENT, UNFOLD_PAUSE, type ScrollAnchor } from "../../../lib/disclosure";
 import {
   canAutoLoadEarlier,
   canPinEndInLayout,
@@ -78,43 +78,43 @@ import {
   SHORT_HOP_OFFSET_MAX_PX,
   writeScrollTop,
   type ScrollMode,
-} from "../../lib/chat-scroll-fsm";
-import { Button, copyText, cx, Dialog, IconButton, Loading, Menu, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
-import { BackgroundStallHint } from "../../ui/BackgroundStallHint";
-import { Icon } from "../../ui/icons";
-import { subscribe as subscribeLook } from "../../ui/look";
-import { warmMarkdown } from "../../ui/MarkdownOnDemand";
-import { CodeTerminal } from "../../ui/code-terminal";
-import { workspaceLab } from "../../lib/labs";
-import { locateInSidebar, sidebarLocateTarget, type SidebarLocateTarget } from "../../lib/sidebar-api";
-import { HOME_FEATURE } from "../../lib/shell-entry";
-const ArchivedNotice = lazy(() => import("../../ui/ArchivedNotice"));
-const TakeoverAction = lazy(() => import("./TakeoverAction"));
-const ClosedTaskNotice = lazy(() => import("./ClosedTaskNotice"));
+} from "../../../lib/chat-scroll-fsm";
+import { Button, copyText, cx, Dialog, IconButton, Loading, Menu, toast, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
+import { BackgroundStallHint } from "../../../ui/BackgroundStallHint";
+import { Icon } from "../../../ui/icons";
+import { subscribe as subscribeLook } from "../../../ui/look";
+import { warmMarkdown } from "../../../ui/MarkdownOnDemand";
+import { CodeTerminal } from "../../../ui/code-terminal";
+import { workspaceLab } from "../../../lib/labs";
+import { locateInSidebar, sidebarLocateTarget, type SidebarLocateTarget } from "../../../lib/sidebar-api";
+import { HOME_FEATURE } from "../../../lib/shell-entry";
+const ArchivedNotice = lazy(() => import("../../../ui/ArchivedNotice"));
+const TakeoverAction = lazy(() => import("../../chat/TakeoverAction"));
+const ClosedTaskNotice = lazy(() => import("../../chat/ClosedTaskNotice"));
 // Put in terminal on a reply's shell code blocks (ui/code-terminal.ts): its own chunk, loaded once one is drawn
-const PutInTerminal = lazy(() => import("./PutInTerminal").then((m) => ({ default: m.PutInTerminal })));
-import { scrollBehavior } from "../../ui/stream/motion";
-import { segmentChanges, shiftAbove, type SizeChange } from "./offscreen";
-import { workHeadCover } from "./work-head";
-import type { GlideOptions } from "./glide";
-import { AGENT_COMMANDS, Composer, StopButton, type Outgoing } from "../shell/chat/Composer";
-import { CollapsibleComposer } from "../shell/chat/CollapsibleComposer";
-import { CollapsedComposerModel } from "./CollapsedComposerModel";
-import { agentCommands, canClearTerminalSession, canRequestTerminalClear } from "../../lib/composer-commands";
-import { compactResendKind } from "../../lib/api-errors";
-import { ASSISTANT_SEGMENTS_FEATURE, COMPACT_FEATURE } from "../../lib/compaction";
-import { canResendFailedTurn, compactResendSupport, failedTurnToResend, resolveFailedTurnPayload, type OutgoingPayload } from "../../lib/compact-resend";
-import { CLEAR_MAIN_FEATURE, clearMainContext, isClearCommand, mainCommands } from "../../lib/main-clear";
-import { splitTurnAsks } from "../../lib/turn-asks";
-import { focusedCardKey, focusedFirst } from "../../lib/card-focus";
-import { COMPOSER_INPUT, lostWith } from "../../lib/dock-focus";
-import { showsFailureNote } from "./failure-note-state";
-import { LazyCloseoutCard } from "./closeout-chunks";
-import { shownCloseout } from "../../lib/closeout";
-import { AWAIT_MS, awaitingTurn, cardLine, dockMaxHeight, isTaskNoticeStep, pickupStateForWait, RETRY_IDLE_GRACE_MS, turnStart } from "./dock";
-const ChatEmptyState = lazyPage(() => import("./ChatEmptyState").then((m) => m.ChatEmptyState));
+const PutInTerminal = lazy(() => import("../../chat/PutInTerminal").then((m) => ({ default: m.PutInTerminal })));
+import { scrollBehavior } from "../../../ui/stream/motion";
+import { segmentChanges, shiftAbove, type SizeChange } from "../../chat/offscreen";
+import { workHeadCover } from "../../chat/work-head";
+import type { GlideOptions } from "../../chat/glide";
+import { AGENT_COMMANDS, Composer, StopButton, type Outgoing } from "./Composer";
+import { CollapsibleComposer } from "./CollapsibleComposer";
+import { CollapsedComposerModel } from "../../chat/CollapsedComposerModel";
+import { agentCommands, canClearTerminalSession, canRequestTerminalClear } from "../../../lib/composer-commands";
+import { compactResendKind } from "../../../lib/api-errors";
+import { ASSISTANT_SEGMENTS_FEATURE, COMPACT_FEATURE } from "../../../lib/compaction";
+import { canResendFailedTurn, compactResendSupport, failedTurnToResend, resolveFailedTurnPayload, type OutgoingPayload } from "../../../lib/compact-resend";
+import { CLEAR_MAIN_FEATURE, clearMainContext, isClearCommand, mainCommands } from "../../../lib/main-clear";
+import { splitTurnAsks } from "../../../lib/turn-asks";
+import { focusedCardKey, focusedFirst } from "../../../lib/card-focus";
+import { COMPOSER_INPUT, lostWith } from "../../../lib/dock-focus";
+import { showsFailureNote } from "../../chat/failure-note-state";
+import { LazyCloseoutCard } from "../../chat/closeout-chunks";
+import { shownCloseout } from "../../../lib/closeout";
+import { AWAIT_MS, awaitingTurn, cardLine, dockMaxHeight, isTaskNoticeStep, pickupStateForWait, RETRY_IDLE_GRACE_MS, turnStart } from "../../chat/dock";
+const ChatEmptyState = lazyPage(() => import("../../chat/ChatEmptyState").then((m) => m.ChatEmptyState));
 import { messageStream, preloadInteractiveCards } from "./MessageStream";
-import { FoldRow } from "./FoldRow";
+import { FoldRow } from "../../chat/FoldRow";
 import { ChatHeaderActions, ChatHeaderContribution, type HeaderContribution } from "./ChatHeaderActions";
 import {
   CONVERSATION_ARCHIVE,
@@ -151,60 +151,60 @@ import {
   resolveConversationHeaderPlacements,
   type ChatHeaderOfferedAction,
   type ChatHeaderPlacement,
-} from "./conversation-header-placements";
-import { isPanelMenuItem } from "./fixed-chat-placements";
-import { projectConversationChrome } from "./conversation-chrome-placements";
-import { ComposerLayout, ComposerStatus } from "../shell/chat/composer-layout/host";
-import { resolveComposerLayout } from "./composer-layout/resolve";
-import { HEADER_SLOT, HEADER_SLOT_END, HEADER_SLOT_START } from "./header";
-import { AgentModelPill, AssistantModelPill, useAssistantTurnFix } from "./ModelPill";
-import { mainDefault, subscribeModelLists, switchRefused } from "../../lib/session-models";
-import { NARROW, PHONE, SHORT, useFinePointer, useMedia } from "../../lib/viewport";
-import { Answer, UserBubble } from "./SegmentView";
-import { SessionAwaitingProvider } from "./WorkGroup";
-import { LatestMessageTime } from "./latest-message-time";
-import { scrollsAFold } from "./fold-scroll";
-import type { CommentMarks as CommentMarksComponent } from "./CommentMarks";
-import { isWorker, recordTeam, shownWorker, teamPanelOf, teamWorkers, useTeamReveal, workerCount } from "../../lib/team";
-import { hubSides, isSide, sidesAmong, SESSIONS_SIDE_FOLD_FEATURE } from "../../lib/side-fold";
-import { doneSideAsk, shownSide, showSide, sidesPanelOf, toggleSides, useSideAsk } from "../../lib/side-panel";
-import { ASSISTANT_ASIDE_FEATURE, askOnTheSide, btwQuestion, canAskOnTheSide, isAside, openSideQuestion } from "../../lib/side-chat";
-import { statusWords } from "./running-status-words";
-import { TurnStatusCapsule } from "./TurnStatusCapsule";
-import { useAssistantTokenSpeed } from "../../lib/assistant-token-speed";
-import { latestPlan, usePlanClosed, usePlanOutOfView, withSessionPlan } from "./latest-plan";
-import { ApprovalHostChat, ChatContext, collaborationRolesEnabled, LiveClockContext, type ChatContextValue } from "./chat-context";
-import { addFreshWords, resetFreshWords } from "./fresh-words";
-import { activeBackgroundCommands, backgroundCount, backgroundLine, backgroundWaitLine, heldBackgroundCommands, workflowAgentFor, workflowCalls, workflowCallsKey } from "../../lib/workflow-reads";
-import { backgroundTurn, waitingOnSubagents } from "../../lib/background-work";
-import { doneOverviewSubagentsAsk, doneSubagentLink, doneSubagentPanelAsk, splitSubagentLink, useOverviewSubagentsAsk, useSubagentLink, useSubagentPanelAsk } from "../../lib/subagent-link";
-import { childCall, childCardKey, childOfCall, childPlaces, childRefOfCall, exchangeStarts, placeChildren, type ChildPlace } from "../../lib/child-cards";
-import { useChildRow, useChildSessions } from "../../lib/use-child-sessions";
-import { openExpanded } from "./expanded";
-import { containsInput } from "../../lib/user-input-index";
-import type { IndexedJump } from "./ChatNavRail";
-import { useChatScrollbar } from "./useChatScrollbar";
-import { ChatLineView, closedRecap, closeRecap, dismissedError, dismissError, ErrorBanner, errorKey, OpenRecapLine } from "./Lines";
-import { ItemsLoadErrorHint, ItemsLoadErrorNotice } from "./ItemsLoadErrorNotice";
-import { useTranscript } from "./useTranscript";
-import { DIRECTION_CLEAR_FEATURE, useDirectionClear } from "./useDirectionClear";
-import { useTranscriptWindow } from "./useTranscriptWindow";
-import type { MessageView } from "./land-message";
-import { applyConversationClear, publishTranscript, unpublishTranscript } from "./transcript-share";
-import { useEarlierStretches } from "./useEarlierStretches";
-import { dayRowKey, withDayDividers } from "./day-dividers";
-import type { AutoFreshSection } from "./AutoFreshSegmentNotice";
-import type { ChatRowWithModes, ModeChanges } from "./mode-changes";
-import { DeleteSessionDialog, preloadSessionDialogs, RenameDialog, RenameSpaceDialog, renameTitle, SessionInfoDialog, SideChatDialog } from "./SessionDialogs";
-import { PermissionPicker, usePlanMode } from "./PermissionPicker";
-import { stoppedClaudeModes } from "../../lib/model-switch";
-import { permissionsCommand } from "../../lib/permissions-command";
-import { agentMenuLayout, isSpatialUi, openAgentSpatial } from "../AgentMenus";
-import { ChatSidebarButton } from "../ShellSwitch";
-import { appArchiveDeps, archiveAgent, archiveOffers, offerSessionDelete, useArchived } from "../../lib/agent-archives";
-import { isUltracodeQueued, lostShown, ultracodeQueueDone } from "../../lib/ultracode-reads";
-import { ChatActionsContext, liveValue, registerChatActions, type ChatActions } from "./chat-actions";
-import { preloadQueuePanel, QueueStrip } from "../shell/chat/QueueStrip";
+} from "../../chat/conversation-header-placements";
+import { isPanelMenuItem } from "../../chat/fixed-chat-placements";
+import { projectConversationChrome } from "../../chat/conversation-chrome-placements";
+import { ComposerLayout, ComposerStatus } from "./composer-layout/host";
+import { resolveComposerLayout } from "../../chat/composer-layout/resolve";
+import { HEADER_SLOT, HEADER_SLOT_END, HEADER_SLOT_START } from "../../chat/header";
+import { AgentModelPill, AssistantModelPill, useAssistantTurnFix } from "../../chat/ModelPill";
+import { mainDefault, subscribeModelLists, switchRefused } from "../../../lib/session-models";
+import { NARROW, PHONE, SHORT, useFinePointer, useMedia } from "../../../lib/viewport";
+import { Answer, UserBubble } from "../../chat/SegmentView";
+import { SessionAwaitingProvider } from "../../chat/WorkGroup";
+import { LatestMessageTime } from "../../chat/latest-message-time";
+import { scrollsAFold } from "../../chat/fold-scroll";
+import type { CommentMarks as CommentMarksComponent } from "../../chat/CommentMarks";
+import { isWorker, recordTeam, shownWorker, teamPanelOf, teamWorkers, useTeamReveal, workerCount } from "../../../lib/team";
+import { hubSides, isSide, sidesAmong, SESSIONS_SIDE_FOLD_FEATURE } from "../../../lib/side-fold";
+import { doneSideAsk, shownSide, showSide, sidesPanelOf, toggleSides, useSideAsk } from "../../../lib/side-panel";
+import { ASSISTANT_ASIDE_FEATURE, askOnTheSide, btwQuestion, canAskOnTheSide, isAside, openSideQuestion } from "../../../lib/side-chat";
+import { statusWords } from "../../chat/running-status-words";
+import { TurnStatusCapsule } from "../../chat/TurnStatusCapsule";
+import { useAssistantTokenSpeed } from "../../../lib/assistant-token-speed";
+import { latestPlan, usePlanClosed, usePlanOutOfView, withSessionPlan } from "../../chat/latest-plan";
+import { ApprovalHostChat, ChatContext, collaborationRolesEnabled, LiveClockContext, type ChatContextValue } from "../../chat/chat-context";
+import { addFreshWords, resetFreshWords } from "../../chat/fresh-words";
+import { activeBackgroundCommands, backgroundCount, backgroundLine, backgroundWaitLine, heldBackgroundCommands, workflowAgentFor, workflowCalls, workflowCallsKey } from "../../../lib/workflow-reads";
+import { backgroundTurn, waitingOnSubagents } from "../../../lib/background-work";
+import { doneOverviewSubagentsAsk, doneSubagentLink, doneSubagentPanelAsk, splitSubagentLink, useOverviewSubagentsAsk, useSubagentLink, useSubagentPanelAsk } from "../../../lib/subagent-link";
+import { childCall, childCardKey, childOfCall, childPlaces, childRefOfCall, exchangeStarts, placeChildren, type ChildPlace } from "../../../lib/child-cards";
+import { useChildRow, useChildSessions } from "../../../lib/use-child-sessions";
+import { openExpanded } from "../../chat/expanded";
+import { containsInput } from "../../../lib/user-input-index";
+import type { IndexedJump } from "../../chat/ChatNavRail";
+import { useChatScrollbar } from "../../chat/useChatScrollbar";
+import { ChatLineView, closedRecap, closeRecap, dismissedError, dismissError, ErrorBanner, errorKey, OpenRecapLine } from "../../chat/Lines";
+import { ItemsLoadErrorHint, ItemsLoadErrorNotice } from "../../chat/ItemsLoadErrorNotice";
+import { useTranscript } from "../../chat/useTranscript";
+import { DIRECTION_CLEAR_FEATURE, useDirectionClear } from "../../chat/useDirectionClear";
+import { useTranscriptWindow } from "../../chat/useTranscriptWindow";
+import type { MessageView } from "../../chat/land-message";
+import { applyConversationClear, publishTranscript, unpublishTranscript } from "../../chat/transcript-share";
+import { useEarlierStretches } from "../../chat/useEarlierStretches";
+import { dayRowKey, withDayDividers } from "../../chat/day-dividers";
+import type { AutoFreshSection } from "../../chat/AutoFreshSegmentNotice";
+import type { ChatRowWithModes, ModeChanges } from "../../chat/mode-changes";
+import { DeleteSessionDialog, preloadSessionDialogs, RenameDialog, RenameSpaceDialog, renameTitle, SessionInfoDialog, SideChatDialog } from "../../chat/SessionDialogs";
+import { PermissionPicker, usePlanMode } from "../../chat/PermissionPicker";
+import { stoppedClaudeModes } from "../../../lib/model-switch";
+import { permissionsCommand } from "../../../lib/permissions-command";
+import { agentMenuLayout, isSpatialUi, openAgentSpatial } from "../../AgentMenus";
+import { ChatSidebarButton } from "../../ShellSwitch";
+import { appArchiveDeps, archiveAgent, archiveOffers, offerSessionDelete, useArchived } from "../../../lib/agent-archives";
+import { isUltracodeQueued, lostShown, ultracodeQueueDone } from "../../../lib/ultracode-reads";
+import { ChatActionsContext, liveValue, registerChatActions, type ChatActions } from "../../chat/chat-actions";
+import { preloadQueuePanel, QueueStrip } from "./QueueStrip";
 import {
   agentQueuesFollowUp,
   canSteerFollowUp,
@@ -213,135 +213,135 @@ import {
   isFollowUpSafetyGuarded,
   type FollowUpDeliveryMode,
   type FollowUpDeliveryOptions,
-} from "./follow-up-delivery";
-import type { QueueCandidate, QueueSnapshot } from "./queue-entries";
-import type { KeptWork } from "./UndeliveredBubbles";
-import { acceptQueuedIds, ownQueuedSlice, partitionPendingForRender, promoteDequeuedToHandoff, removeWithdrawnQueuedIds, setQueuedRemoving } from "./queue-handoff";
-import type { LoadOutcome } from "./ChatSearch";
-import { forgetReveals, undoReveals, useRevealTarget } from "./search-reveal";
-import type { VirtualRowSizeChange } from "./virtual/VirtualTranscriptRows";
-import type { VirtualTranscriptController, VirtualTranscriptRow } from "./virtual/types";
-import { useWidthBucket } from "./virtual/useWidthBucket";
-import { chatLineRow, captureSemanticAnchor, restoreSemanticAnchor, type SemanticAnchor } from "./virtual/anchors";
-import { openForward, peekJump, takeJump, type ForwardChat, type ForwardPick } from "../../lib/forward";
-import { pickParts } from "./picking-parts";
-import type { MessagePick } from "../../lib/message-pick";
-import { lineItemIds, lineOfItem, loadEarlierForSearch, untilStill, type ChatSearchHit } from "../../lib/chat-search";
-import type { SearchLoadOutcome } from "../../lib/chat-search-history";
-import { chatFiles } from "../../lib/mentions";
-import { dedupeQueuedOutbox, OutboxBubbles } from "./OutboxBubbles";
-import { MainRotationSlot, MainRuntimeSlot } from "../assistant/MainRuntimeSlot";
-import { AssistantFace, CompactionStrip, useAssistantMenu } from "../assistant/AssistantChat";
-import { PageBoundary } from "../PageBoundary";
-import { ViewLayer } from "../session/ViewLayer";
-import { conversationTitle } from "../assistant/conversations";
-import { useDirectionName } from "../../lib/direction-names";
-import { canFileSessionToDirection } from "../../lib/direction-sessions-gate";
-import { canHandoffDirection } from "../../lib/direction-handoff-gate";
-import { CHAT_PLACE_BOTTOM_GAP, chatPlaceIn, dropChatPlace, firstLineInView, handoffFrom, openTask, type HandoffFrom } from "../../lib/handoff";
-import { mainChatReturnPosition } from "../../lib/main-chat-return";
-import { externalOpening, openerOf } from "../../lib/conversation-origins";
-import { usePersona } from "../assistant/Persona";
-import { agentLabel } from "../../lib/mentions";
-import { ChatStageContext, ChatTail, useChatBar, useComposerAction } from "../../core/ChatSlots";
-import { standaloneOn, type ChatPageProps } from "../../core/module-host";
-import { SCREEN_PAGE, showsScreen } from "../../lib/screen-offer";
-import { ChatOnlyNote, FailureCard, ReadinessCard, useReadinessGate, type ReadinessGate } from "../assistant/Readiness";
-import { codedFailure, knownAction, refreshReadiness, type CodedFailure } from "../../lib/readiness";
-import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../lib/model-fallback";
-import { BASE } from "../../lib/base";
-import { usageLimitLabel } from "../../lib/usage-limit";
-import { displayLines, feedClearFloorAt, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, onFeedClearFloor, preloadRoutedAnswer, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
+} from "../../chat/follow-up-delivery";
+import type { QueueCandidate, QueueSnapshot } from "../../chat/queue-entries";
+import type { KeptWork } from "../../chat/UndeliveredBubbles";
+import { acceptQueuedIds, ownQueuedSlice, partitionPendingForRender, promoteDequeuedToHandoff, removeWithdrawnQueuedIds, setQueuedRemoving } from "../../chat/queue-handoff";
+import type { LoadOutcome } from "../../chat/ChatSearch";
+import { forgetReveals, undoReveals, useRevealTarget } from "../../chat/search-reveal";
+import type { VirtualRowSizeChange } from "../../chat/virtual/VirtualTranscriptRows";
+import type { VirtualTranscriptController, VirtualTranscriptRow } from "../../chat/virtual/types";
+import { useWidthBucket } from "../../chat/virtual/useWidthBucket";
+import { chatLineRow, captureSemanticAnchor, restoreSemanticAnchor, type SemanticAnchor } from "../../chat/virtual/anchors";
+import { openForward, peekJump, takeJump, type ForwardChat, type ForwardPick } from "../../../lib/forward";
+import { pickParts } from "../../chat/picking-parts";
+import type { MessagePick } from "../../../lib/message-pick";
+import { lineItemIds, lineOfItem, loadEarlierForSearch, untilStill, type ChatSearchHit } from "../../../lib/chat-search";
+import type { SearchLoadOutcome } from "../../../lib/chat-search-history";
+import { chatFiles } from "../../../lib/mentions";
+import { dedupeQueuedOutbox, OutboxBubbles } from "../../chat/OutboxBubbles";
+import { MainRotationSlot, MainRuntimeSlot } from "../../assistant/MainRuntimeSlot";
+import { AssistantFace, CompactionStrip, useAssistantMenu } from "../../assistant/AssistantChat";
+import { PageBoundary } from "../../PageBoundary";
+import { ViewLayer } from "../../session/ViewLayer";
+import { conversationTitle } from "../../assistant/conversations";
+import { useDirectionName } from "../../../lib/direction-names";
+import { canFileSessionToDirection } from "../../../lib/direction-sessions-gate";
+import { canHandoffDirection } from "../../../lib/direction-handoff-gate";
+import { CHAT_PLACE_BOTTOM_GAP, chatPlaceIn, dropChatPlace, firstLineInView, handoffFrom, openTask, type HandoffFrom } from "../../../lib/handoff";
+import { mainChatReturnPosition } from "../../../lib/main-chat-return";
+import { externalOpening, openerOf } from "../../../lib/conversation-origins";
+import { usePersona } from "../../assistant/Persona";
+import { agentLabel } from "../../../lib/mentions";
+import { ChatStageContext, ChatTail, useChatBar, useComposerAction } from "../../../core/ChatSlots";
+import { standaloneOn, type ChatPageProps } from "../../../core/module-host";
+import { SCREEN_PAGE, showsScreen } from "../../../lib/screen-offer";
+import { ChatOnlyNote, FailureCard, ReadinessCard, useReadinessGate, type ReadinessGate } from "../../assistant/Readiness";
+import { codedFailure, knownAction, refreshReadiness, type CodedFailure } from "../../../lib/readiness";
+import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../../lib/model-fallback";
+import { BASE } from "../../../lib/base";
+import { usageLimitLabel } from "../../../lib/usage-limit";
+import { displayLines, feedClearFloorAt, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, onFeedClearFloor, preloadRoutedAnswer, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../../lib/feed";
 import { useMessageDisplayMode } from "./message-display-mode";
-import { onDemand } from "../../lib/on-demand";
-import { splitBackgroundActivity } from "../../lib/quiet-activity";
-import { CardConversation } from "../../ui/AssistantCard";
-import { CardReplyPlaces, cardReplyPlaces } from "../../lib/card-reply-place";
-import { sessionMarkName } from "../../ui/AgentMark";
-import { avatarParts, CodingAgentAvatar } from "../../ui/CodingAgentAvatar";
-import { sessionAgentName } from "../../lib/agent-kind";
-import { AssistantActionBar, DayLine, FeedLineView, QuickResultCard, RouteChip } from "../assistant/Tasks";
-import type { DecisionScroll } from "../assistant/decision-scroll";
-import { groupAssistantLines, HandoffFeedRun, HandoffGroupStateContext, InboxForwardFeedRun } from "../assistant/Handoff";
-import { decisionKey, taskDecisionCards, type DecisionCard } from "../../lib/decision-pager";
-import { isConversationReplyCard } from "../../lib/conversation-reply-card";
-import { currentLanguage, t } from "../../i18n";
-import { lazyDialog, lazyOverlay } from "../LazyOverlay";
-import type { ReviewDraftInput } from "../../sharing/ReviewShareDialog";
-import { AssistantUpdateSlot } from "./AssistantUpdateSlot";
-import { SwarmBoardSlot, SwarmHeaderOwnerContext } from "./SwarmBoardSlot";
+import { onDemand } from "../../../lib/on-demand";
+import { splitBackgroundActivity } from "../../../lib/quiet-activity";
+import { CardConversation } from "../../../ui/AssistantCard";
+import { CardReplyPlaces, cardReplyPlaces } from "../../../lib/card-reply-place";
+import { sessionMarkName } from "../../../ui/AgentMark";
+import { avatarParts, CodingAgentAvatar } from "../../../ui/CodingAgentAvatar";
+import { sessionAgentName } from "../../../lib/agent-kind";
+import { AssistantActionBar, DayLine, FeedLineView, QuickResultCard, RouteChip } from "../../assistant/Tasks";
+import type { DecisionScroll } from "../../assistant/decision-scroll";
+import { groupAssistantLines, HandoffFeedRun, HandoffGroupStateContext, InboxForwardFeedRun } from "../../assistant/Handoff";
+import { decisionKey, taskDecisionCards, type DecisionCard } from "../../../lib/decision-pager";
+import { isConversationReplyCard } from "../../../lib/conversation-reply-card";
+import { currentLanguage, t } from "../../../i18n";
+import { lazyDialog, lazyOverlay } from "../../LazyOverlay";
+import type { ReviewDraftInput } from "../../../sharing/ReviewShareDialog";
+import { AssistantUpdateSlot } from "../../chat/AssistantUpdateSlot";
+import { SwarmBoardSlot, SwarmHeaderOwnerContext } from "../../chat/SwarmBoardSlot";
 import { ConversationFrame, type LeaderView } from "./ConversationFrame";
-import { BackgroundFoldGroup } from "./BackgroundFoldGroup";
-import { PinnedAnchorSlot } from "./PinnedAnchorSlot";
-import type { ReturnPosition } from "./PinnedAnchorBar";
-import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../lib/message-pin-store";
-const PinnedSidePanelAction = lazy(() => import("./PinnedAnchorBar").then((m) => ({ default: m.PinnedSidePanelAction })));
-import { askChoice } from "../../lib/node-ask";
-import type { RewindEditIntent, RewindEditSnapshot } from "./RewindEditController";
+import { BackgroundFoldGroup } from "../../chat/BackgroundFoldGroup";
+import { PinnedAnchorSlot } from "../../chat/PinnedAnchorSlot";
+import type { ReturnPosition } from "../../chat/PinnedAnchorBar";
+import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../../lib/message-pin-store";
+const PinnedSidePanelAction = lazy(() => import("../../chat/PinnedAnchorBar").then((m) => ({ default: m.PinnedSidePanelAction })));
+import { askChoice } from "../../../lib/node-ask";
+import type { RewindEditIntent, RewindEditSnapshot } from "../../chat/RewindEditController";
 
 // The terminal view (TerminalPanel and its stream / cell parsing) loads on demand: most visits only read the chat, so it
 // stays out of the main chunk. A page that can switch to it fetches it in the background (loadTerminal below), so the
 // first switch does not slide in an empty layer.
-const loadTerminal = () => import("../session/TerminalPanel");
+const loadTerminal = () => import("../../session/TerminalPanel");
 // Sharing settings load on their first open, outside the first screen (docs/web/web.md "First screen").
 const renderSimplifiedFeedLine = (item: FeedItem) => <FeedLineView item={item} simplified />;
-const ChatSearch = lazyDialog(() => import("./ChatSearch").then((m) => m.ChatSearch));
-const DecisionSourceDialog = lazyDialog(() => import("./DecisionSourceDialog").then((m) => m.DecisionSourceDialog));
-const LinkTodoDialog = lazyDialog(() => import("../LinkTodoDialog").then((m) => m.LinkTodoDialog));
-const MoveToDirectionDialog = lazyDialog(() => import("../MoveToDirectionDialog").then((m) => m.MoveToDirectionDialog));
-const DirectionHandoffDialog = lazyDialog(() => import("../assistant/DirectionHandoffDialog").then((m) => m.DirectionHandoffDialog));
-const SharingDialog = lazyOverlay(() => import("../../sharing/SharingDialog").then((m) => m.default));
-const ReviewShareDialog = lazyOverlay(() => import("../../sharing/ReviewShareDialog").then((m) => m.default));
+const ChatSearch = lazyDialog(() => import("../../chat/ChatSearch").then((m) => m.ChatSearch));
+const DecisionSourceDialog = lazyDialog(() => import("../../chat/DecisionSourceDialog").then((m) => m.DecisionSourceDialog));
+const LinkTodoDialog = lazyDialog(() => import("../../LinkTodoDialog").then((m) => m.LinkTodoDialog));
+const MoveToDirectionDialog = lazyDialog(() => import("../../MoveToDirectionDialog").then((m) => m.MoveToDirectionDialog));
+const DirectionHandoffDialog = lazyDialog(() => import("../../assistant/DirectionHandoffDialog").then((m) => m.DirectionHandoffDialog));
+const SharingDialog = lazyOverlay(() => import("../../../sharing/SharingDialog").then((m) => m.default));
+const ReviewShareDialog = lazyOverlay(() => import("../../../sharing/ReviewShareDialog").then((m) => m.default));
 const TerminalPanel = lazy(() => loadTerminal().then((m) => ({ default: m.TerminalPanel })));
-const GoalBar = lazy(() => import("./GoalBar").then((m) => ({ default: m.GoalBar })));
-const SessionOverview = lazy(() => import("./SessionOverview").then((m) => ({ default: m.SessionOverview })));
+const GoalBar = lazy(() => import("../../chat/GoalBar").then((m) => ({ default: m.GoalBar })));
+const SessionOverview = lazy(() => import("../../chat/SessionOverview").then((m) => ({ default: m.SessionOverview })));
 // Full pages opened from a conversation's hand-off card or belonging to an Inbox item load their way-back strip on demand.
-const AgentStatusLine = lazy(() => import("../shell/chat/AgentStatusLine").then((m) => ({ default: m.AgentStatusLine })));
-const HandoffBack = lazy(() => import("./HandoffBack").then((m) => ({ default: m.HandoffBack })));
-const InboxBack = lazy(() => import("./InboxBack").then((m) => ({ default: m.InboxBack })));
+const AgentStatusLine = lazy(() => import("./AgentStatusLine").then((m) => ({ default: m.AgentStatusLine })));
+const HandoffBack = lazy(() => import("../../chat/HandoffBack").then((m) => ({ default: m.HandoffBack })));
+const InboxBack = lazy(() => import("../../chat/InboxBack").then((m) => ({ default: m.InboxBack })));
 // the plan's pill and its flyout load once a plan wants it shown, off the first screen
-const PlanPill = lazy(() => import("./PlanCard").then((m) => ({ default: m.PlanPill })));
+const PlanPill = lazy(() => import("../../chat/PlanCard").then((m) => ({ default: m.PlanPill })));
 // "Wrap up: <item>" over the main conversation's composer (#5932): with the hand-off card's chunk, not the first screen's
-const TaskDecision = lazy(() => import("../assistant/TaskDecision"));
+const TaskDecision = lazy(() => import("../../assistant/TaskDecision"));
 // a chat that is nowhere (a stale or mistyped link): rare, so its notice and words are a chunk of their own
-const LazyNotFoundNotice = lazy(() => import("./NotFoundNotice").then((m) => ({ default: m.NotFoundNotice })));
-const ContextRestartNotice = lazyPage(() => import("../shell/chat/ContextRestartNotice").then((m) => m.ContextRestartNotice));
-const AutoFreshSegmentNotice = lazyPage(() => import("./AutoFreshSegmentNotice").then((m) => m.AutoFreshSegmentNotice));
-const PromptCacheNotice = lazyPage(() => import("./PromptCacheNotice").then((m) => m.PromptCacheNotice));
-const CommandWaitingNotice = lazyPage(() => import("./CommandWaitingNotice").then((m) => m.CommandWaitingNotice));
+const LazyNotFoundNotice = lazy(() => import("../../chat/NotFoundNotice").then((m) => ({ default: m.NotFoundNotice })));
+const ContextRestartNotice = lazyPage(() => import("./ContextRestartNotice").then((m) => m.ContextRestartNotice));
+const AutoFreshSegmentNotice = lazyPage(() => import("../../chat/AutoFreshSegmentNotice").then((m) => m.AutoFreshSegmentNotice));
+const PromptCacheNotice = lazyPage(() => import("../../chat/PromptCacheNotice").then((m) => m.PromptCacheNotice));
+const CommandWaitingNotice = lazyPage(() => import("../../chat/CommandWaitingNotice").then((m) => m.CommandWaitingNotice));
 // a start stopped on its tab's shell question, answered from here (#10365): only then
-const ShellQuestion = lazy(() => import("../ShellQuestionCard"));
+const ShellQuestion = lazy(() => import("../../ShellQuestionCard"));
 // only in a conversation that moved between Claude Code and Codex (#5054): its earlier sessions, read above the live one
-const EarlierStretches = lazy(() => import("./EarlierStretches"));
-const BotmuxComposerNotes = lazy(() => import("./BotmuxMessages").then((m) => ({ default: m.BotmuxComposerNotes })));
-const StoppedAgentLine = lazy(() => import("../shell/chat/StoppedAgentLine").then((m) => ({ default: m.StoppedAgentLine })));
-const CodexReadOnlyLine = lazy(() => import("./CodexReadOnlyLine").then((m) => ({ default: m.CodexReadOnlyLine })));
-const ReadOnlyAgentLine = lazy(() => import("../shell/chat/ReadOnlyAgentLine"));
-const RunningStatusBar = lazy(() => import("../shell/chat/RunningStatusBar").then((m) => ({ default: m.RunningStatusBar })));
-const UltracodeLostNote = lazy(() => import("./UltracodeLostNote").then((m) => ({ default: m.UltracodeLostNote })));
-const ChatNavRail = lazy(() => import("./ChatNavRail").then((m) => ({ default: m.ChatNavRail })));
-const CommentMarks = lazy(() => import("./CommentMarks").then((m) => ({ default: m.CommentMarks })));
-const TranscriptWindowPager = lazy(() => import("./TranscriptWindowPager"));
+const EarlierStretches = lazy(() => import("../../chat/EarlierStretches"));
+const BotmuxComposerNotes = lazy(() => import("../../chat/BotmuxMessages").then((m) => ({ default: m.BotmuxComposerNotes })));
+const StoppedAgentLine = lazy(() => import("./StoppedAgentLine").then((m) => ({ default: m.StoppedAgentLine })));
+const CodexReadOnlyLine = lazy(() => import("../../chat/CodexReadOnlyLine").then((m) => ({ default: m.CodexReadOnlyLine })));
+const ReadOnlyAgentLine = lazy(() => import("./ReadOnlyAgentLine"));
+const RunningStatusBar = lazy(() => import("./RunningStatusBar").then((m) => ({ default: m.RunningStatusBar })));
+const UltracodeLostNote = lazy(() => import("../../chat/UltracodeLostNote").then((m) => ({ default: m.UltracodeLostNote })));
+const ChatNavRail = lazy(() => import("../../chat/ChatNavRail").then((m) => ({ default: m.ChatNavRail })));
+const CommentMarks = lazy(() => import("../../chat/CommentMarks").then((m) => ({ default: m.CommentMarks })));
+const TranscriptWindowPager = lazy(() => import("../../chat/TranscriptWindowPager"));
 // Recovery cards are rare: their rendering and words load only when the session actually carries a fallback record.
-const ModelFallbackCard = lazy(() => import("./ModelFallbackCard").then((m) => ({ default: m.ModelFallbackCard })));
-const AgyQuotaNotice = lazy(() => import("./AgyQuotaNotice").then((m) => ({ default: m.AgyQuotaNotice })));
+const ModelFallbackCard = lazy(() => import("../../chat/ModelFallbackCard").then((m) => ({ default: m.ModelFallbackCard })));
+const AgyQuotaNotice = lazy(() => import("../../chat/AgyQuotaNotice").then((m) => ({ default: m.AgyQuotaNotice })));
 // A message the assistant keeps after it could not go in (#10194) is rare: its status line, Retry and Delete load only in
 // a conversation that holds one (#10357). Until they are in it shows as the owner's bubble alone, so it never blinks out.
-const SessionReviewMenuItem = lazyPage(() => import("./SessionReviewMenuItem").then((m) => m.SessionReviewMenuItem));
-const TimelineHighlightsMenuItem = lazyPage(() => import("./TimelineHighlightsMenuItem").then((m) => m.default));
-const UndeliveredBubble = lazyPage(() => import("./UndeliveredBubbles").then((m) => m.UndeliveredBubble));
-const DeliveryBanner = lazyPage(() => import("./UndeliveredBubbles").then((m) => m.DeliveryBanner));
-const AutoClassifierBanner = lazyPage(() => import("./AutoClassifierBanner").then((m) => m.AutoClassifierBanner));
-const BackgroundActivity = lazyDialog(() => import("./BackgroundActivity").then((m) => m.default));
+const SessionReviewMenuItem = lazyPage(() => import("../../chat/SessionReviewMenuItem").then((m) => m.SessionReviewMenuItem));
+const TimelineHighlightsMenuItem = lazyPage(() => import("../../chat/TimelineHighlightsMenuItem").then((m) => m.default));
+const UndeliveredBubble = lazyPage(() => import("../../chat/UndeliveredBubbles").then((m) => m.UndeliveredBubble));
+const DeliveryBanner = lazyPage(() => import("../../chat/UndeliveredBubbles").then((m) => m.DeliveryBanner));
+const AutoClassifierBanner = lazyPage(() => import("../../chat/AutoClassifierBanner").then((m) => m.AutoClassifierBanner));
+const BackgroundActivity = lazyDialog(() => import("../../chat/BackgroundActivity").then((m) => m.default));
 // In-place editing and read-only history branch viewer load lazily off the first screen (#18238).
-const RewindEditController = lazy(() => import("./RewindEditController"));
+const RewindEditController = lazy(() => import("../../chat/RewindEditController"));
 const leaderTimelineModule = onDemand(() => import("./LeaderTimelineBar"));
 // Candidate checkpoint fork bar loads lazily only while the workspace_checkpoint_rewind Labs switch is on.
-const CheckpointForkBar = lazy(() => import("./CheckpointForkBar").then((m) => ({ default: m.CheckpointForkBar })));
+const CheckpointForkBar = lazy(() => import("../../chat/CheckpointForkBar").then((m) => ({ default: m.CheckpointForkBar })));
 
 // The bidirectional transcript virtualizer (and @tanstack/react-virtual) loads on demand once a conversation is long
 // enough to window, so short chats and the first screen never fetch or parse it.
-const VirtualTranscriptRows = lazy(() => import("./virtual/VirtualTranscriptRows").then((m) => ({ default: m.VirtualTranscriptRows })));
+const VirtualTranscriptRows = lazy(() => import("../../chat/virtual/VirtualTranscriptRows").then((m) => ({ default: m.VirtualTranscriptRows })));
 // Below this many transcript rows every row is drawn in flow; from here on the virtualizer mounts and unmounts rows
 // by viewport (desktop and touch alike). The chunk is fetched the first time a transcript crosses this.
 export const VIRTUAL_TRANSCRIPT_MIN_ROWS = 24;
@@ -364,12 +364,12 @@ const NO_FEED: FeedItem[] = [];
 const NO_DISPLAY_LINES: DisplayLine[] = [];
 const NO_EXPAND_FOLD = async () => false;
 const navTargetFailed = () => toast(t("chat-navrail.target_failed"), "error");
-type GlideFn = typeof import("./glide").glide;
+type GlideFn = typeof import("../../chat/glide").glide;
 let cachedGlide: GlideFn | null = null;
 let glideLoad: Promise<GlideFn> | null = null;
 function preloadGlide(): Promise<GlideFn> {
   if (cachedGlide) return Promise.resolve(cachedGlide);
-  return (glideLoad ??= import("./glide").then((m) => (cachedGlide = m.glide)));
+  return (glideLoad ??= import("../../chat/glide").then((m) => (cachedGlide = m.glide)));
 }
 function isScrollbarPointerEvent(sc: HTMLElement, e: PointerEvent): boolean {
   if (e.target !== sc) return false;
@@ -560,7 +560,7 @@ export type PanelChrome = {
   | { kind: "task"; items?: MenuItem[] }
 );
 
-const DeletedConversation = lazy(() => import("../DeletedConversation").then((m) => ({ default: m.DeletedConversation })));
+const DeletedConversation = lazy(() => import("../../DeletedConversation").then((m) => ({ default: m.DeletedConversation })));
 
 /** The scroll view has no overflow range: a short page (for example one whose rows all sit in Background activity)
  *  never produces a scroll event, so paging cannot rely on the scroll handler alone. */
@@ -726,7 +726,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const computerAway = useStore((s) => !assistant && hubHas(s.features, AGENT_MESSAGE_HOLD_FEATURE) && s.machines.find((m) => m.id === mid)?.online === false);
   const [awayLine, setAwayLine] = useState("");
   useEffect(() => {
-    if (computerAway) void import("./UndeliveredBubbles").then((m) => setAwayLine(m.heldPlaceholder(machineName)), () => {});
+    if (computerAway) void import("../../chat/UndeliveredBubbles").then((m) => setAwayLine(m.heldPlaceholder(machineName)), () => {});
   }, [computerAway, machineName]);
   // A Codex opened with no first message (lib/codex-waiting.ts): once its thread comes (the message went in from here
   // or its terminal) the row goes and the thread's comes in the same pane, and this page follows it there.
@@ -826,7 +826,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const activePanel = clearPanelKind ? getPanel() : undefined;
     const panel = clearPanelKind && activePanel?.kind !== clearPanelKind ? null : activePanel;
     try {
-      const { clearTerminalSession } = await import("../../lib/session-clear");
+      const { clearTerminalSession } = await import("../../../lib/session-clear");
       return await clearTerminalSession(mid, sid, {
         confirm,
         panel,
@@ -1289,7 +1289,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid]);
   const promoteSelectionSide = useCallback(() => {
     const source = getSession(mid, sid);
-    if (source) void import("../../lib/side-question-promote").then((m) => m.promoteSideQuestion(source)).catch((error) => toast(errorText(error), "error"));
+    if (source) void import("../../../lib/side-question-promote").then((m) => m.promoteSideQuestion(source)).catch((error) => toast(errorText(error), "error"));
   }, [mid, sid]);
   const actions = useMemo<ChatActions>(
     () => ({
@@ -1342,7 +1342,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         checkpointFork: (turn: number) => {
           const current = getState().assistant;
           if (current?.workspace_checkpoint_rewind !== true) return;
-          void import("./CheckpointForkDialog").then(
+          void import("../../chat/CheckpointForkDialog").then(
             (m) => m.openCheckpointForkDialog({
               mid, sid, turn,
               manager: session?.manager ?? mainCache?.manager,
@@ -1443,7 +1443,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       return later ? undefined : back;
     };
     if (!newest(live.items)) return;
-    void import("./queue-restore").then((m) => {
+    void import("../../chat/queue-restore").then((m) => {
       const back = newest(itemsNow.current);
       if (back && claimRestore(chat, back.send.id)) return m.restoreWithdrawn(draftKey, session, back);
     }).catch(() => {}); // a module that did not load claimed nothing: the next look tries again
@@ -2840,7 +2840,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     if (!assistant) return;
     let stop: (() => void) | undefined;
     let gone = false;
-    void import("../assistant/urgent-calls").then((m) => {
+    void import("../../assistant/urgent-calls").then((m) => {
       if (!gone) stop = m.watchCalls(sid, setCalls);
     });
     return () => {
@@ -3289,7 +3289,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   useEffect(() => {
     if (assistant) return;
     const ctl = new AbortController();
-    void import("./mode-changes").then((kit) => kit.watchModeChanges(mid, sid, modeKey, ctl.signal, kit, setModes), () => {});
+    void import("../../chat/mode-changes").then((kit) => kit.watchModeChanges(mid, sid, modeKey, ctl.signal, kit, setModes), () => {});
     return () => ctl.abort();
   }, [mid, sid, assistant, modeKey]);
   const chatRows: ChatRowWithModes[] = useMemo(
@@ -3544,7 +3544,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           railRead.current = ctl;
           let result;
           try {
-            const { readInputWindow } = await import("./input-navigation");
+            const { readInputWindow } = await import("../../chat/input-navigation");
             if (cancelled()) return false;
             const floor = trNow.current.clearFloorSeq;
             result = await readInputWindow(mid, sid, indexed.input, indexed.history, ctl.signal,
@@ -3615,7 +3615,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           break;
         }
       }
-      const found = await import("./jump-to-call").then(({ landOnCall }) => landOnCall({
+      const found = await import("../../chat/jump-to-call").then(({ landOnCall }) => landOnCall({
         call, scope: `${mid}/${sid}:`, items: items.current, expand: expandFold, current,
         scroller: () => scroller.current, start: () => follow(false), land: landRow,
       }), () => false);
@@ -3819,7 +3819,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       const ctl = new AbortController();
       railRead.current = ctl;
       try {
-        const { readInputWindow } = await import("./input-navigation");
+        const { readInputWindow } = await import("../../chat/input-navigation");
         if (!current()) return false;
         const result = await readInputWindow(mid, sid, item, history, ctl.signal, { beforeClear: true, exactItem: true });
         if (!current() || ctl.signal.aborted) return false;
@@ -3838,7 +3838,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     setSearch((x) => ({ ...x, open: false }));
     setPicked(true);
     const current = beginNavigation();
-    void import("./land-message").then(
+    void import("../../chat/land-message").then(
       ({ landSearchHit }) => landSearchHit(hit.itemId, fold, messageView, current),
       () => { if (current()) toast(t("chat-chatview.search_not_found")); },
     );
@@ -3899,7 +3899,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     });
   }, [findSource, sourceTarget, tr.firstRead, tr.loading, tr.loadingEarlier, tr.items, tr.hasMore, tr.loadEarlier, loadWithScrollAnchor]);
   const landTarget = useCallback((target: string, fromLink: boolean, current: () => boolean, comment?: { anchor?: TextAnchor; quote: string; flash: (range?: Range) => void }) => {
-    return import("./land-message").then(({ landMessage, landComment }) => {
+    return import("../../chat/land-message").then(({ landMessage, landComment }) => {
       const options = { target, mid, sid, view: messageView, fromLink, current, loadEarlier: (stop: () => boolean) => loadForSearch(() => {}, stop) };
       return comment ? landComment(options, comment.anchor, comment.quote, landRow, lightRow, comment.flash) : landMessage(options);
     }, () => { if (current()) toast(t("chat-chatview.search_not_found")); });
@@ -4797,7 +4797,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     compactResendCtl.current = ctl;
     setCompactingToResend(true);
     try {
-      const { runCompactAndResend } = await import("../../lib/wait-for-compaction");
+      const { runCompactAndResend } = await import("../../../lib/wait-for-compaction");
       if (ctl.signal.aborted || guard() !== snap) return;
       await runCompactAndResend({
         mid, sid, draftKey, bannerErrorId: bannerError.id, bannerCompactKind, mode,
@@ -5893,14 +5893,14 @@ export const Header = memo(function Header({
   const readOnlySession = useStore((s) => s.readOnlySession);
   const allowed = session ? sessionMenuActions(session) : [];
   // Live link loads with the click (lib/attach-live.ts), off the first screen
-  const attach = () => session && import("../../lib/attach-live").then((m) => m.attachLive(session));
+  const attach = () => session && import("../../../lib/attach-live").then((m) => m.attachLive(session));
   const manualRead = useManualRead();
   const unread = fixed.menu.has("mark-read") && Boolean(session && manualRead && activityOf(session) === "unread");
   const readNow = () => session && markRead(session.machine_id, session.session_id);
   // Resume in terminal (#5521): a stopped Agent comes back in a terminal on its computer. The same action as its stopped
   // line's Resume: the terminal shown as that line's Terminal shows it, then the Resume both share.
   const resumeOffer = useStore((s) => onTerminal ? terminalResume(session, s.machines.find((m) => m.id === session?.machine_id)) : "hidden");
-  const flipPin = (target: Session) => import("../../lib/agent-actions").then((m) => m.flipPin(target), (e) => toast(errorText(e), "error"));
+  const flipPin = (target: Session) => import("../../../lib/agent-actions").then((m) => m.flipPin(target), (e) => toast(errorText(e), "error"));
   const resumeHere = () => {
     if (session && onTerminal) void resumeInTerminal(session.machine_id, session.session_id, onTerminal);
   };
@@ -5967,7 +5967,7 @@ export const Header = memo(function Header({
   useEffect(() => {
     if (assistant) return;
     let live = true;
-    void import("../../lib/compare-runs").then((m) => { if (live) setCompareOf(() => m.compareMenu); }, () => {});
+    void import("../../../lib/compare-runs").then((m) => { if (live) setCompareOf(() => m.compareMenu); }, () => {});
     return () => { live = false; };
   }, [assistant]);
   const [takeoverLabelsOf, setTakeoverLabelsOf] = useState<null | ((claude?: boolean) => { takeOver: string; continueNew: string })>(null);
@@ -5975,7 +5975,7 @@ export const Header = memo(function Header({
   useEffect(() => {
     if (!hasTakeoverMenu) return;
     let live = true;
-    void import("./TakeoverAction").then((m) => { if (live) setTakeoverLabelsOf(() => m.takeoverMenuLabels); }, () => {});
+    void import("../../chat/TakeoverAction").then((m) => { if (live) setTakeoverLabelsOf(() => m.takeoverMenuLabels); }, () => {});
     return () => { live = false; };
   }, [hasTakeoverMenu]);
   const takeoverLabels = hasTakeoverMenu && takeoverLabelsOf ? takeoverLabelsOf(Boolean(session?.capabilities?.claude_takeover)) : null;

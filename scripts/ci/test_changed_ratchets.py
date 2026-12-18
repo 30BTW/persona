@@ -41,11 +41,15 @@ HEADER = 'function Header() { return <header>' + ANCHOR + '</header>; }'
 
 CHAT_DIR = "web/src/views/chat/"
 SHELL_CHAT_DIR = "web/src/views/shell/chat/"
-# 6C-2B1 moved these composer/status hosts under views/shell/chat; the others stay in views/chat for 6C-2B2.
+# 6C-2B1 and 6C-2B2 moved the composer/status and the remaining conversation/stream/export hosts under
+# views/shell/chat; only ordinary helpers and co-located tests stay in views/chat.
 SHELL_CHAT_HOSTS = frozenset({
     "ForwardHost.tsx", "ReplyBar.tsx", "Composer.tsx", "ComposerPanel.tsx", "ComposerPinnedTool.tsx",
     "CollapsibleComposer.tsx", "AgentStatusLine.tsx", "RefinedAgentStatusLine.tsx", "RunningStatusBar.tsx",
     "StoppedAgentLine.tsx", "ReadOnlyAgentLine.tsx", "ContextRestartNotice.tsx", "QueueStrip.tsx", "QueuePanel.tsx",
+    "ChatView.tsx", "ConversationFrame.tsx", "ChatHeaderActions.tsx", "LeaderTimelineBar.tsx", "Messages.tsx",
+    "MessageStream.tsx", "message-action-model.ts", "message-display-mode.ts", "SelectionMenu.tsx", "Picking.tsx",
+    "share-image.ts", "ExportDialog.tsx", "ExportImage.tsx", "MessageActions.tsx",
 })
 
 
@@ -1193,9 +1197,9 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_message_display_mode_requires_projected_switches_and_history(self):
-        chat = "web/src/views/chat/"
-        model, bar, reader = (chat + name for name in (
-            "message-display-mode.ts", "LeaderTimelineBar.tsx", "ReadOnlyChatView.tsx"))
+        model, bar = (SHELL_CHAT_DIR + name for name in (
+            "message-display-mode.ts", "LeaderTimelineBar.tsx"))
+        reader = CHAT_DIR + "ReadOnlyChatView.tsx"
 
         def seed():
             self.seed_header()
@@ -1222,7 +1226,6 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_message_actions_keep_projection_and_reject_bare_entries(self):
-        chat = "web/src/views/chat/"
         edits = {
             "MessageActions.tsx": ("placements={footerPlacements}", "placements={undefined}"),
             "ReplyBar.tsx": ("items.push(...pickActions);", 'items.push({key: "extra", onSelect: run});'),
@@ -1242,10 +1245,10 @@ class CoreUIGovernanceTests(CommandCase):
 
         self.on_main(seed)
         self.git("merge", "-q", "main")
-        self.edit(chat + "Picking.tsx", "gap-2 rounded", "gap-3 rounded")
-        self.edit(chat + "SelectionMenu.tsx", "label: row.label", "label: format(row.label)")
-        self.edit(chat + "ExportDialog.tsx", '{text("intro")}', '<span>{text("description")}</span>')
-        self.edit(chat + "ExportImage.tsx", 'data-testid="export-pick-in-chat"', 'title="Select messages"')
+        self.edit(chat_host_path("Picking.tsx"), "gap-2 rounded", "gap-3 rounded")
+        self.edit(chat_host_path("SelectionMenu.tsx"), "label: row.label", "label: format(row.label)")
+        self.edit(chat_host_path("ExportDialog.tsx"), '{text("intro")}', '<span>{text("description")}</span>')
+        self.edit(chat_host_path("ExportImage.tsx"), 'data-testid="export-pick-in-chat"', 'title="Select messages"')
         self.commit("Keep the managed actions and adjust spacing, copy and layout")
         code, _, error = self.ui()
         self.assertEqual(code, 0, error)
@@ -1259,7 +1262,7 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_message_stream_and_body_keep_features_out_of_markdown_edits(self):
-        stream = "web/src/views/chat/MessageStream.tsx"
+        stream = "web/src/views/shell/chat/MessageStream.tsx"
         body = "web/src/ui/MessageBody.tsx"
         markdown = "web/src/ui/Markdown.tsx"
         anchors = {
@@ -1291,7 +1294,7 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_conversation_banners_require_a_hidden_projected_entry(self):
-        frame = "web/src/views/chat/ConversationFrame.tsx"
+        frame = "web/src/views/shell/chat/ConversationFrame.tsx"
         host = 'export function ConversationFrame({chromePlacements}) { return <>%s</> }'
         page = HEADER + 'const page = <div><Header />%s<div data-chat-pane /></div>;'
         banner = '<LeaderTimelineBar data-ui-placement="core/conversation.leader-timeline" />'
@@ -1324,10 +1327,10 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_banner_id_import_must_match_the_projected_chrome_entry(self):
-        frame = "web/src/views/chat/ConversationFrame.tsx"
+        frame = "web/src/views/shell/chat/ConversationFrame.tsx"
         host = 'export function ConversationFrame({chromePlacements}) { return <>%s</> }'
         banner = '{chromePlacements.showLeaderTimeline && <LeaderTimelineBar data-ui-placement={timeline} />}'
-        source = 'import { CONVERSATION_LEADER_TIMELINE as timeline } from "./conversation-chrome-placements";'
+        source = 'import { CONVERSATION_LEADER_TIMELINE as timeline } from "../../chat/conversation-chrome-placements";'
 
         def seed():
             for path in (web.CHROME, placement.parity.WEB):
@@ -1380,7 +1383,7 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_shipped_conversation_banner_hosts_reject_bare_siblings_but_allow_copy_and_style(self):
-        frame = "web/src/views/chat/ConversationFrame.tsx"
+        frame = "web/src/views/shell/chat/ConversationFrame.tsx"
         anchors = {frame: "{relation}", HEADER_PATH: "{!embedded && banner}"}
 
         def seed():

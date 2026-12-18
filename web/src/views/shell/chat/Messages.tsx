@@ -1,30 +1,30 @@
 // Messages that are not plain bubbles (iOS MergedUserBubble / PeerMessage / LoopTickRow): a finished exchange's several
 // messages in one bubble, a message another Claude session sent, and a /loop waking the agent again.
-import { openTask } from "../../lib/handoff";
+import { openTask } from "../../../lib/handoff";
 import { lazy, Suspense, useState } from "react";
-import { clock } from "../../lib/format";
-import { splitQuotes } from "../../lib/drafts";
-import { isApprovalResult, parseInjected, taskOfInjected } from "../../lib/injected";
-import { fullItem } from "../../lib/api";
-import { getSession, useStore } from "../../lib/store";
-import { withoutCutMark } from "../../lib/tool-detail-reads";
-import type { Injected, Item } from "../../lib/types";
-import { parseUserText, type UserMessage } from "../../lib/turns";
-import { cx } from "../../ui/atoms";
-import { Icon, type IconName } from "../../ui/icons";
-import { AttachedPhotos } from "./LazyPhotos";
-import { MessagePictures } from "./Steps";
-import { LazyFileCards } from "./LazyFileCards";
+import { clock } from "../../../lib/format";
+import { splitQuotes } from "../../../lib/drafts";
+import { isApprovalResult, parseInjected, taskOfInjected } from "../../../lib/injected";
+import { fullItem } from "../../../lib/api";
+import { getSession, useStore } from "../../../lib/store";
+import { withoutCutMark } from "../../../lib/tool-detail-reads";
+import type { Injected, Item } from "../../../lib/types";
+import { parseUserText, type UserMessage } from "../../../lib/turns";
+import { cx } from "../../../ui/atoms";
+import { Icon, type IconName } from "../../../ui/icons";
+import { AttachedPhotos } from "../../chat/LazyPhotos";
+import { MessagePictures } from "../../chat/Steps";
+import { LazyFileCards } from "../../chat/LazyFileCards";
 import { MessageActions } from "./MessageActions";
-import { QuoteStack } from "./Quote";
-import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
-import { PathTextOnDemand } from "../../ui/PathTextOnDemand";
-import { FoldedReport, isHandbackText } from "./FoldedReport";
-import { useFullText } from "./FullText";
-import { t } from "../../i18n";
-import { hasSystemEventSummary } from "./system-event-summary";
+import { QuoteStack } from "../../chat/Quote";
+import { MarkdownOnDemand } from "../../../ui/MarkdownOnDemand";
+import { PathTextOnDemand } from "../../../ui/PathTextOnDemand";
+import { FoldedReport, isHandbackText } from "../../chat/FoldedReport";
+import { useFullText } from "../../chat/FullText";
+import { t } from "../../../i18n";
+import { hasSystemEventSummary } from "../../chat/system-event-summary";
 
-const SystemEventSummaryText = lazy(() => import("./SystemEventSummaryCard"));
+const SystemEventSummaryText = lazy(() => import("../../chat/SystemEventSummaryCard"));
 
 export function MergedBubble({ msg, mid, sid, lineId }: { msg: UserMessage; mid: string; sid: string; lineId?: string }) {
   const parts = msg.parts ?? [msg.text];

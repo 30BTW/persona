@@ -3,8 +3,8 @@
 // it loads the ExportImage view, and lib/ may not import views/ (core/no-panel-imports.lint.test.ts, #26208). The source
 // types stay in lib/share-image.ts. Only type imports at top level, so nothing of the dialog is on the first screen
 // (FIRST_SCREEN_BUDGET); the dialog and html-to-image load on first use.
-import type { ForwardChat, ForwardPick } from "../../lib/forward";
-import type { ShareImageSource, ShareSelectionInput } from "../../lib/share-image";
+import type { ForwardChat, ForwardPick } from "../../../lib/forward";
+import type { ShareImageSource, ShareSelectionInput } from "../../../lib/share-image";
 
 /** Lazily loads `ExportImage` and opens the singleton share-image preview dialog. */
 export async function openShareImage(source: ShareImageSource): Promise<void> {
@@ -18,7 +18,7 @@ export async function openShareMessage(
   pick: ForwardPick,
   options?: { onPickInChat?: () => void },
 ): Promise<void> {
-  const { singleMessagePicks } = await import("../../lib/pick-export");
+  const { singleMessagePicks } = await import("../../../lib/pick-export");
   const { without, with: withQuestions } = singleMessagePicks(chat, pick);
   await openShareImage({
     kind: "messages",
@@ -38,7 +38,7 @@ export async function openShareSelection(chat: ForwardChat, input: ShareSelectio
       ts = chat.items.find((it) => it.id === input.itemId)?.ts;
     }
     if (input.role === "assistant" && !question) {
-      const { pickQuestions } = await import("../../lib/pick-export");
+      const { pickQuestions } = await import("../../../lib/pick-export");
       question = pickQuestions([...chat.items]).get(input.itemId)?.at(-1);
     }
   }

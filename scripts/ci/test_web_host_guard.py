@@ -18,11 +18,15 @@ from ui_governance import slots, web_host_guard as guard
 ROOT = Path(__file__).resolve().parents[2]
 CHAT = "web/src/views/chat/"
 SHELL_CHAT = "web/src/views/shell/chat/"
-# 6C-2B1 relocated these composer/status hosts under views/shell/chat; the rest of CHAT stays for 6C-2B2.
+# 6C-2B1 and 6C-2B2 relocated the composer/status and the remaining conversation/stream/export hosts under
+# views/shell/chat; ordinary helpers and co-located tests stay in CHAT.
 SHELL_CHAT_FILES = frozenset({
     "ForwardHost.tsx", "ReplyBar.tsx", "Composer.tsx", "ComposerPanel.tsx", "ComposerPinnedTool.tsx",
     "CollapsibleComposer.tsx", "AgentStatusLine.tsx", "RefinedAgentStatusLine.tsx", "RunningStatusBar.tsx",
     "StoppedAgentLine.tsx", "ReadOnlyAgentLine.tsx", "ContextRestartNotice.tsx", "QueueStrip.tsx", "QueuePanel.tsx",
+    "ChatView.tsx", "ConversationFrame.tsx", "ChatHeaderActions.tsx", "LeaderTimelineBar.tsx", "Messages.tsx",
+    "MessageStream.tsx", "message-action-model.ts", "message-display-mode.ts", "SelectionMenu.tsx", "Picking.tsx",
+    "share-image.ts", "ExportDialog.tsx", "ExportImage.tsx", "MessageActions.tsx",
 })
 
 
@@ -30,11 +34,11 @@ def chat_path(file):
     return (SHELL_CHAT if file in SHELL_CHAT_FILES else CHAT) + file
 
 
-HOST = CHAT + "ChatView.tsx"
+HOST = SHELL_CHAT + "ChatView.tsx"
 WEB = slots.local().web
 BINDING = WEB["bindings"]["placements"]
 ANCHOR = '<ChatHeaderActions actions={toolbar} />'
-CHILD = CHAT + "Shell.tsx"
+CHILD = SHELL_CHAT + "Shell.tsx"
 TYPESCRIPT = ROOT / "web/node_modules/typescript/lib/typescript.js"
 
 
@@ -389,13 +393,13 @@ class WebHostTests(unittest.TestCase):
 
     def test_display_projection_cannot_be_replaced_with_an_unconditional_mode(self):
         for path, old, new in (
-            (CHAT + "message-display-mode.ts", "chrome.showLeaderTimeline", "true"),
-            (CHAT + "message-display-mode.ts", 'placements.visibility[id] === "pinned"', "true"),
-            (CHAT + "ChatView.tsx", "main: isMain, leaderTimelineMode,", 'main: isMain, leaderTimelineMode: "full",'),
+            (chat_path("message-display-mode.ts"), "chrome.showLeaderTimeline", "true"),
+            (chat_path("message-display-mode.ts"), 'placements.visibility[id] === "pinned"', "true"),
+            (chat_path("ChatView.tsx"), "main: isMain, leaderTimelineMode,", 'main: isMain, leaderTimelineMode: "full",'),
             (CHAT + "SegmentView.tsx", "useMessageProcessBlocks()", "DEFAULT_MESSAGE_PROCESS_BLOCKS"),
-            (CHAT + "MessageActions.tsx", "showsTurnUsage(footerPlacements)", "true"),
+            (chat_path("MessageActions.tsx"), "showsTurnUsage(footerPlacements)", "true"),
             (SHELL_CHAT + "ReplyBar.tsx", "showsTurnUsage(placements)", "override || showsTurnUsage(placements)"),
-            (CHAT + "LeaderTimelineBar.tsx", "</Button>", "</Button><Button onClick={expand}>Extra</Button>"),
+            (chat_path("LeaderTimelineBar.tsx"), "</Button>", "</Button><Button onClick={expand}>Extra</Button>"),
             ("web/src/lib/turns.ts", "mainFullFold || leaderFold", "true"),
         ):
             with self.subTest(path=path, old=old):
@@ -408,7 +412,7 @@ class WebHostTests(unittest.TestCase):
         for file, component in (("MessageActions", "MessageActions"), ("SelectionMenu", "SelectionMenu"),
                                 ("Picking", "PickBar"), ("ExportDialog", "ExportDialogView"),
                                 ("ExportImage", "ExportImage")):
-            path = CHAT + file + ".tsx"
+            path = chat_path(file + ".tsx")
             with self.subTest(path=path):
                 source = 'function ' + component + '() { return <div>%s</div> }'
                 if file == "MessageActions":
@@ -453,7 +457,7 @@ class WebHostTests(unittest.TestCase):
                 self.assertNotIn("showLeaderTimeline", guard.banner_placements(lambda paths: changed, self.parse))
 
     def test_banner_slots_count_passive_strips_and_keep_the_transcript_separate(self):
-        frame = CHAT + "ConversationFrame.tsx"
+        frame = chat_path("ConversationFrame.tsx")
         source = (ROOT / frame).read_text(encoding="utf-8")
         for replacement in ("<ReleaseNotice />", "{active && <SyncStrip />}", "<div>New banner</div>"):
             with self.subTest(replacement=replacement):
@@ -469,7 +473,7 @@ class WebHostTests(unittest.TestCase):
         self.assertTrue(self.page_diff(before, {HOST: page % ("<aside>Info</aside><Extra />", "")}))
 
     def test_banner_conjunctions_do_not_split_alternatives_or_negations(self):
-        frame = CHAT + "ConversationFrame.tsx"
+        frame = chat_path("ConversationFrame.tsx")
         source = 'export function ConversationFrame() { return %s && <Notice /> }'
         before = {frame: source % "enabled && !(busy && locked) && (embedded || !hidden)"}
         stricter = source % "((embedded || !hidden) && enabled) && hasItems && !(busy && locked)"
@@ -481,7 +485,7 @@ class WebHostTests(unittest.TestCase):
                 self.assertTrue(self.page_diff(before, {frame: source % exposed}))
 
     def test_frame_keeps_visibility_inherited_from_its_mount(self):
-        frame = CHAT + "ConversationFrame.tsx"
+        frame = chat_path("ConversationFrame.tsx")
         page = header(imports='import { ConversationFrame } from "./ConversationFrame";')
         page += 'const page = %s<ConversationFrame />;'
         source = 'export function ConversationFrame() { return enabled && <Notice /> }'
@@ -797,7 +801,7 @@ export function DetailDialog({ taskId }) {
         # a same-file or imported child component. Only close/dismiss stay name-atomic there.
         catalog = slots.local()
         owners = guard.discovery.Ownership("")
-        host = "web/src/views/chat/MessageStream.tsx"
+        host = "web/src/views/shell/chat/MessageStream.tsx"
         ordinary = "web/src/views/assistant/DetailBody.tsx"
 
         def violations_for(path, source, read=None):
@@ -817,7 +821,7 @@ export function DetailDialog({ taskId }) {
 
         # The imported-child reachability check must apply the same narrow rule to the managed host.
         child = "web/src/views/chat/RetryControl.tsx"
-        imported = ('import { RetryControl } from "./RetryControl";\n'
+        imported = ('import { RetryControl } from "../../chat/RetryControl";\n'
                     'export function MessageStream() { return <RetryControl />; }\n')
         child_retry = 'export function RetryControl({ onRetry }) {\n  return <Button onClick={onRetry}>Retry</Button>;\n}\n'
 
@@ -928,7 +932,7 @@ export function TypeSelect({ types, value, onChange }) {
                                         any(value.startswith(name + ":") for _, value in filters), name)
                     elif name in catalog.message_hosts.get(path, ()):
                         self.assertIn(name, mounts)
-                    elif path in (CHAT + "message-action-model.ts", CHAT + "message-display-mode.ts", "web/src/lib/turns.ts"):
+                    elif path in (chat_path("message-action-model.ts"), chat_path("message-display-mode.ts"), "web/src/lib/turns.ts"):
                         # A projection can own an authorization check without rendering a control.
                         self.assertTrue(any(value.startswith(name + ":") for _, value in filters), name)
                     else:
@@ -942,7 +946,7 @@ export function TypeSelect({ types, value, onChange }) {
                         self.assertIn(location, surfaces)
 
     def test_message_marks_cannot_borrow_a_placement_or_disguise_a_badge_as_prose(self):
-        for path in ("web/src/ui/MessageBody.tsx", "web/src/views/chat/MessageStream.tsx"):
+        for path in ("web/src/ui/MessageBody.tsx", "web/src/views/shell/chat/MessageStream.tsx"):
             before = {path: 'const Note = () => <span>Example</span>'}
             for attr in ('data-badge="new"', 'role="status"', 'placementId={MESSAGE_ANSWER_BODY}'):
                 with self.subTest(path=path, attr=attr):
@@ -1163,7 +1167,7 @@ export function TypeSelect({ types, value, onChange }) {
                 changed = page.replace(marker, marker + "<Button />" if marker.startswith("end") else "<Button />" + marker)
                 self.check(before, {path: changed}, "Button")
         self.check(before, {path: page.replace("{Directory &&", "<Button />{Directory &&")})
-        path = CHAT + "MessageActions.tsx"
+        path = chat_path("MessageActions.tsx")
         source = (ROOT / path).read_text(encoding="utf-8")
         extra = 'out.push({key: "extra", onSelect: open});'
         self.check({HOST: header(), path: source}, {path: source.replace("return out;", extra + "return out;")}, "extra")
@@ -1204,7 +1208,7 @@ export function TypeSelect({ types, value, onChange }) {
         before = {
             HOST: header('<Suspense><Tools /></Suspense>', imports='''
                 const Tools = React.lazy(() => import("./tools").then(mod => ({default: mod.Panel})));'''),
-            CHAT + "tools/index.ts": 'export { Shell as Panel } from "../Shell";',
+            SHELL_CHAT + "tools/index.ts": 'export { Shell as Panel } from "../Shell";',
             CHILD: 'export const Shell = () => <span />;',
         }
         self.check(before, {CHILD: '''export const Shell = () => <><IconButton icon="pin" />
@@ -1232,13 +1236,13 @@ export function TypeSelect({ types, value, onChange }) {
             with self.subTest(added=added):
                 after_bar = bar.replace(
                     "</div>", f'<button onClick={{{added}}}>New</button></div>')
-                failures = guard.compare({HOST: host, CHAT + "ExtraBar.tsx": bar},
-                                         {HOST: host, CHAT + "ExtraBar.tsx": after_bar})
+                failures = guard.compare({HOST: host, SHELL_CHAT + "ExtraBar.tsx": bar},
+                                         {HOST: host, SHELL_CHAT + "ExtraBar.tsx": after_bar})
                 self.assertTrue(any(added in failure for failure in failures), failures)
         # A genuine dismiss action added inside the same lazy bar stays exempt.
         dismiss_bar = bar.replace("</div>", '<button onClick={close}>X</button></div>')
-        self.assertEqual(guard.compare({HOST: host, CHAT + "ExtraBar.tsx": bar},
-                                       {HOST: host, CHAT + "ExtraBar.tsx": dismiss_bar}), [])
+        self.assertEqual(guard.compare({HOST: host, SHELL_CHAT + "ExtraBar.tsx": bar},
+                                       {HOST: host, SHELL_CHAT + "ExtraBar.tsx": dismiss_bar}), [])
 
     def test_new_lazy_action_bar_and_direct_named_return_are_caught(self):
         base = {HOST: header()}
@@ -1246,14 +1250,14 @@ export function TypeSelect({ types, value, onChange }) {
         bare = 'const ExtraBar = lazy(() => import("./ExtraBar"));'
         default_bar = 'export default function ExtraBar() { return <button onClick={exportAll} />; }'
         failures = guard.compare(base, {HOST: header("<ExtraBar />", imports=bare),
-                                        CHAT + "ExtraBar.tsx": default_bar})
+                                        SHELL_CHAT + "ExtraBar.tsx": default_bar})
         self.assertTrue(any("ExtraBar" in f for f in failures), failures)
         self.assertTrue(any("exportAll" in f for f in failures), failures)
         # The direct `.then(m => m.ExtraBar)` named-return form must resolve the named child too.
         named = 'const ExtraBar = lazy(() => import("./ExtraBar").then((m) => m.ExtraBar));'
         named_bar = 'export function ExtraBar() { return <button onClick={exportAll} />; }'
         failures = guard.compare(base, {HOST: header("<ExtraBar />", imports=named),
-                                        CHAT + "ExtraBar.tsx": named_bar})
+                                        SHELL_CHAT + "ExtraBar.tsx": named_bar})
         self.assertTrue(any("exportAll" in f for f in failures), failures)
 
     def test_lazy_import_edge_is_parsed_without_a_disk_tree(self):
@@ -1292,13 +1296,13 @@ export function TypeSelect({ types, value, onChange }) {
     def test_nested_reexport_and_reachable_component_only(self):
         before = {
             HOST: header('<Tools />', imports='import Tools from "./tools";'),
-            CHAT + 'tools.ts': 'export {default} from "./Shell";',
+            SHELL_CHAT + 'tools.ts': 'export {default} from "./Shell";',
             CHILD: '''import {Leaf} from "./parts";
                 const Shell = () => <Leaf />; export default React.memo(Shell);''',
-            CHAT + 'parts.ts': 'export * from "./Leaf";',
-            CHAT + 'Leaf.tsx': 'export function Leaf() { return null; }',
+            SHELL_CHAT + 'parts.ts': 'export * from "./Leaf";',
+            SHELL_CHAT + 'Leaf.tsx': 'export function Leaf() { return null; }',
         }
-        self.check(before, {CHAT + 'Leaf.tsx': '''export function Leaf() {
+        self.check(before, {SHELL_CHAT + 'Leaf.tsx': '''export function Leaf() {
             const content = <button data-testid="jump" />;
             return <div>{content}</div>;
         }'''}, "jump")
@@ -1348,7 +1352,7 @@ export function TypeSelect({ types, value, onChange }) {
         after = source.replace('<MenuItem testId="move" />', '').replace('items={items} />',
             'items={items}><MenuItem testId="move" /></Menu>')
         self.check({HOST: source}, {HOST: after}, 'overflow')
-        path = CHAT + "ChatHeaderActions.tsx"
+        path = chat_path("ChatHeaderActions.tsx")
         renderer = (ROOT / path).read_text(encoding="utf-8")
         self.check({HOST: source, path: renderer}, {path: renderer.replace("{list.map", "<Button />{list.map")}, "Button")
 
@@ -1364,7 +1368,7 @@ export function TypeSelect({ types, value, onChange }) {
 
     def test_header_caller_aliases_actions_panel_and_ordinary_headers(self):
         caller = 'web/src/views/Caller.tsx'
-        source = '''import {ChatView as Conversation, Header as Bar} from "./chat/ChatView";
+        source = '''import {ChatView as Conversation, Header as Bar} from "./shell/chat/ChatView";
             import {Header} from "./unrelated";
             function Screen() {
               const rows = [{key: "old", onSelect: open}];
@@ -1380,14 +1384,14 @@ export function TypeSelect({ types, value, onChange }) {
         self.check(before, {caller: source.replace('<OpenPageButton />', '<NewButton />')}, 'NewButton')
         self.check(before, {caller: source.replace('<Existing />', '<><Existing /><Suspense><Extra /></Suspense></>')}, 'Extra')
         self.check(before, {caller: source.replace('<Other />', '<button />').replace('onSelect: open', 'onSelect: () => save()')}, 'save')
-        self.check({HOST: header()}, {caller: '''import {ChatView} from "./chat/ChatView";
+        self.check({HOST: header()}, {caller: '''import {ChatView} from "./shell/chat/ChatView";
             export function Screen() { return <ChatView embedded headerActions={<Hidden />} />; }'''})
-        self.check({HOST: header()}, {caller: '''import {ChatView} from "./chat/ChatView";
+        self.check({HOST: header()}, {caller: '''import {ChatView} from "./shell/chat/ChatView";
             export function Screen() { return <ChatView embedded={compact} headerActions={<Launch />} />; }'''}, 'Launch')
 
     def test_panel_page_launcher_is_a_control_not_an_independent_page(self):
         path = 'web/src/views/assistant/TaskPanel.tsx'
-        before = {HOST: header(), path: '''import {ChatView} from "../chat/ChatView";
+        before = {HOST: header(), path: '''import {ChatView} from "../shell/chat/ChatView";
             function AgentPanel() { return <ChatView panel={{openPage: <OpenAgentPage />}} />; }
             function OpenAgentPage() { return <IconButton icon="chat" />; }'''}
         self.check(before, {path: before[path].replace('icon="chat"', 'icon="edit"')})
@@ -1508,7 +1512,7 @@ export function TypeSelect({ types, value, onChange }) {
 
     def test_registered_projection_is_not_credit_for_a_raw_mount_or_duplicate(self):
         imports = '''import {CONVERSATION_CHAT_WIDTH as WIDTH, resolveConversationHeaderPlacements}
-            from "./conversation-header-placements";'''
+            from "../../chat/conversation-header-placements";'''
         declarations = '''const offeredHeaderActions = [];
             const {toolbar} = resolveConversationHeaderPlacements(width, offeredHeaderActions, layout);'''
         offer = 'if (visible) offeredHeaderActions.push({ id: WIDTH, onSelect: toggle });'
@@ -1566,7 +1570,7 @@ export function TypeSelect({ types, value, onChange }) {
                 return git('rev-parse', 'HEAD')
 
             git('init', '-q', '-b', 'base')
-            (root / CHAT).mkdir(parents=True)
+            (root / SHELL_CHAT).mkdir(parents=True)
             commit(guard.LOCK, (ROOT / guard.LOCK).read_text(encoding="utf-8"))
             commit(HOST, header())
             initial = commit(CHILD, 'export default () => null;')

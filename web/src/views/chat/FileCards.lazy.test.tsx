@@ -29,11 +29,16 @@ const staticDeferredDep = /^import\s+(?!type\b)[^;]*from\s+["']\.\.\/\.\.\/(?:li
 
 describe("FileCards stays off the first screen", () => {
   it("keeps static imports of FileCards, documents, and Media off first-screen chat views and their namespaces out of startup", () => {
-    for (const file of ["./SegmentView.tsx", "./Messages.tsx", "./SourceMessage.tsx"]) {
+    // Messages moved one directory deeper (views/shell/chat), so its lazy FileCards helper is one level up.
+    for (const [file, lazyPattern] of [
+      ["./SegmentView.tsx", "\\./LazyFileCards"],
+      ["../shell/chat/Messages.tsx", "\\.\\./\\.\\./chat/LazyFileCards"],
+      ["./SourceMessage.tsx", "\\./LazyFileCards"],
+    ] as const) {
       const source = read(file);
       expect(source, file).not.toMatch(staticFileCards);
       expect(source, file).not.toMatch(staticDeferredDep);
-      expect(source, file).toMatch(/from\s+["']\.\/LazyFileCards["']/);
+      expect(source, file).toMatch(new RegExp(`from\\s+["']${lazyPattern}["']`));
     }
 
     const lazy = read("./LazyFileCards.tsx");

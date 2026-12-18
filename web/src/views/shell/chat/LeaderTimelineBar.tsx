@@ -1,6 +1,6 @@
-import { t } from "../../i18n";
-import type { ChatLine } from "../../lib/turns";
-import { Button, cx, IconButton } from "../../ui/atoms";
+import { t } from "../../../i18n";
+import type { ChatLine } from "../../../lib/turns";
+import { Button, cx, IconButton } from "../../../ui/atoms";
 
 export interface LeaderTimelineBarProps {
   /** Loaded lines: routine rounds counted here stay out of the first-screen bundle. */

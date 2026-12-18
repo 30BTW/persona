@@ -1,42 +1,42 @@
 // Share-Image Studio (#9469, #26108, #26357): dual-column publication workbench for exporting chat turns or rich DOM
 // excerpts as 2×/3× PNGs with smart redaction, irreversible solid/mosaic masking, custom blocked terms, 4 watermarks,
 // live drag-to-highlight/mask brush with undo/redo, 4 dual-theme surfaces, and pure official Persona brand footers.
-// Loaded lazily on first user intent through views/chat/share-image.ts (zero bytes on FIRST_SCREEN_BUDGET).
-import "./share-image-studio.css";
+// Loaded lazily on first user intent through views/shell/chat/share-image.ts (zero bytes on FIRST_SCREEN_BUDGET).
+import "../../chat/share-image-studio.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { t } from "../../i18n";
+import { t } from "../../../i18n";
 import { useCanPickMessages } from "./message-action-model";
-import { errorText, imageURL } from "../../lib/api";
-import { hasPendingSigns } from "../../lib/url-sign";
-import { SignedImg } from "../../ui/SignedImg";
-import { useCloseOnBack } from "../../lib/back-close";
-import type { ForwardChat, ForwardPick } from "../../lib/forward";
-import { forwardDraftOf } from "../../lib/forward-draft";
-import { managerOf, useRoster } from "../../lib/managers";
-import { agentLabel } from "../../lib/mentions";
-import { exportMessages, exportSubtitle, pageHeight, pagePlan, type ExportMessage, type Slice } from "../../lib/pick-export";
-import type { ShareImageSelectionSource, ShareImageSource } from "../../lib/share-image";
+import { errorText, imageURL } from "../../../lib/api";
+import { hasPendingSigns } from "../../../lib/url-sign";
+import { SignedImg } from "../../../ui/SignedImg";
+import { useCloseOnBack } from "../../../lib/back-close";
+import type { ForwardChat, ForwardPick } from "../../../lib/forward";
+import { forwardDraftOf } from "../../../lib/forward-draft";
+import { managerOf, useRoster } from "../../../lib/managers";
+import { agentLabel } from "../../../lib/mentions";
+import { exportMessages, exportSubtitle, pageHeight, pagePlan, type ExportMessage, type Slice } from "../../../lib/pick-export";
+import type { ShareImageSelectionSource, ShareImageSource } from "../../../lib/share-image";
 import {
   anonymizeSpeaker,
   loadSavedRedactTerms,
   parseRedactTermsInput,
   saveRedactTerms,
-} from "../../lib/share-redact";
-import { getSession } from "../../lib/store";
-import { SCHEME_ATTR } from "../../lib/terminal-scheme-attr";
-import { SessionMark } from "../../ui/AgentMark";
-import { CardConversation, CardExportMode, CardItem } from "../../ui/AssistantCard";
-import { Button, copyText, cx, IconButton, Spinner, toast } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
-import { Markdown } from "../../ui/Markdown";
-import { useEscapeClose, useModalFocus } from "../../ui/overlay";
-import { ReplyPicturesExport } from "../../ui/ReplyImages";
-import { useDark } from "../../ui/use-dark";
-import { PersonaAvatar, usePersona } from "../assistant/Persona";
-import { ViewMarkdownRenderer } from "../extensions/ViewBody";
-import { ViewMarkdown } from "../extensions/ViewMarkdown";
+} from "../../../lib/share-redact";
+import { getSession } from "../../../lib/store";
+import { SCHEME_ATTR } from "../../../lib/terminal-scheme-attr";
+import { SessionMark } from "../../../ui/AgentMark";
+import { CardConversation, CardExportMode, CardItem } from "../../../ui/AssistantCard";
+import { Button, copyText, cx, IconButton, Spinner, toast } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
+import { Markdown } from "../../../ui/Markdown";
+import { useEscapeClose, useModalFocus } from "../../../ui/overlay";
+import { ReplyPicturesExport } from "../../../ui/ReplyImages";
+import { useDark } from "../../../ui/use-dark";
+import { PersonaAvatar, usePersona } from "../../assistant/Persona";
+import { ViewMarkdownRenderer } from "../../extensions/ViewBody";
+import { ViewMarkdown } from "../../extensions/ViewMarkdown";
 import {
   annotateShareBlocks,
   applyCanvasDeletions,
@@ -47,8 +47,8 @@ import {
   processShareCardDom,
   type ShareDomStats,
   type ShareRemovedTextOp,
-} from "./share-image-dom";
-import { checkImageClipboardAvailability, copyExportedImage } from "./share-image-clipboard";
+} from "../../chat/share-image-dom";
+import { checkImageClipboardAvailability, copyExportedImage } from "../../chat/share-image-clipboard";
 import {
   clampShareWidth,
   clearSavedRedactTerms,
@@ -74,7 +74,7 @@ import {
   type ShareWatermarkStyle,
   type ShareWidthMode,
   type ShareWidthPreset,
-} from "./share-image-prefs";
+} from "../../chat/share-image-prefs";
 import {
   HIGHLIGHT_COLORS,
   HIGHLIGHT_STYLES,
@@ -82,7 +82,7 @@ import {
   ShareBrandFooter,
   ShareHighlightPopover,
   ShareWatermarkLayer,
-} from "./ShareImageParts";
+} from "../../chat/ShareImageParts";
 
 export type {
   ShareBrushMode,
@@ -2208,7 +2208,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
 
 export default ExportImage;
 
-// ── Singleton lazy mount host (used by views/chat/share-image.ts openShareImage) ──
+// ── Singleton lazy mount host (used by views/shell/chat/share-image.ts openShareImage) ──
 
 interface MountedHost {
   host: HTMLDivElement;

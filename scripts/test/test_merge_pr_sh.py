@@ -179,7 +179,7 @@ class MergePrTests(unittest.TestCase):
     def test_the_check_reads_the_verified_head_not_the_files_api(self):
         """The files come from the diff of the head merge-pr.sh verified: an API that says nothing (or something else,
         as it would if the PR moved after the check) changes no verdict."""
-        for name, api in (("api empty", []), ("api names a panel file", ["web/src/views/chat/ChatView.tsx"])):
+        for name, api in (("api empty", []), ("api names a panel file", ["web/src/views/shell/chat/ChatView.tsx"])):
             with self.subTest(name):
                 self.log.unlink(missing_ok=True)
                 result, calls = self.merge_with_files(["server/internal/hub/hub.go"], api_files=api)
@@ -305,7 +305,7 @@ class MergePrTests(unittest.TestCase):
 
     def test_unverifiable_web_and_new_native_actions_stop_the_merge(self):
         for path, source, diagnostic in (
-            ("web/src/views/chat/ChatView.tsx", "function Header() { return null; }", "TypeScript"),
+            ("web/src/views/shell/chat/ChatView.tsx", "function Header() { return null; }", "TypeScript"),
             ("apple/Persona/Views/Chat/ChatView.swift", ".toolbar { ToolbarItem { Button(action: run) {} } }", "1 new Button"),
         ):
             with self.subTest(path=path):

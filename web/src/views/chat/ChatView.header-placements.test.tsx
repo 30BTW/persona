@@ -7,7 +7,7 @@ import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { groupAssistantMenu } from "../agent-menu-layout";
-import { ChatHeaderContribution } from "./ChatHeaderActions";
+import { ChatHeaderContribution } from "../shell/chat/ChatHeaderActions";
 import { openAgentMore } from "../../test/agent-menu";
 import { AGENT_ARCHIVES_FEATURE } from "../../lib/agent-archives";
 import { COMPACT_FEATURE, NEW_MAIN_FEATURE } from "../../lib/compaction";
@@ -98,7 +98,7 @@ vi.mock("../../lib/ui-placements-client", async (original) => ({
   usePublicUIPlacements: () => useSyncExternalStore(managed.subscribe, () => managed.value, () => managed.value),
 }));
 
-const { ChatView, Header } = await import("./ChatView");
+const { ChatView, Header } = await import("../shell/chat/ChatView");
 const { chooseManager } = await import("../../lib/manager-choice");
 const { applyCompleteSessions, reset, upsertSession } = await import("../../lib/store");
 const { closePanel, getPanel, openPanel } = await import("../../lib/panel");

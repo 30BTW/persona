@@ -1,6 +1,6 @@
-import { cx, IconButton } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
-import { isHeaderPlacementID, type ChatHeaderAction } from "./conversation-header-placements";
+import { cx, IconButton } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
+import { isHeaderPlacementID, type ChatHeaderAction } from "../../chat/conversation-header-placements";
 
 /** The page supplies its own controls inside a named slot. The header admits only these suppliers. */
 export function ChatHeaderContribution({ children }: {

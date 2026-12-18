@@ -1,4 +1,4 @@
-import type { MessageActionID } from "./message-action-model";
+import type { MessageActionID } from "../shell/chat/message-action-model";
 import type { ShellHost } from "../../core/ui-contracts";
 import { t } from "../../i18n";
 import { onDemand } from "../../lib/on-demand";

@@ -14,34 +14,34 @@
 // checkbox over it (Picking.tsx PickRow, which comes with Forward to): a click anywhere on it picks it or unpicks it, the
 // tick before it; its menus and bars are off. Not picking, the row is drawn as it always was.
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
-import { t } from "../../i18n";
-import { clock } from "../../lib/format";
-import { sendDraft, type QuotedTask } from "../../lib/drafts";
-import type { ForwardPick } from "../../lib/forward";
-import { addContext, newContext } from "../../lib/links";
-import type { StarOrigin } from "../../lib/starred-rows";
-import type { MessagePinSource } from "../../lib/message-pins";
-import type { UserMessage } from "../../lib/turns";
-import type { Item } from "../../lib/types";
+import { t } from "../../../i18n";
+import { clock } from "../../../lib/format";
+import { sendDraft, type QuotedTask } from "../../../lib/drafts";
+import type { ForwardPick } from "../../../lib/forward";
+import { addContext, newContext } from "../../../lib/links";
+import type { StarOrigin } from "../../../lib/starred-rows";
+import type { MessagePinSource } from "../../../lib/message-pins";
+import type { UserMessage } from "../../../lib/turns";
+import type { Item } from "../../../lib/types";
 import { indexFooterActions, useMessageFooter, type MessageActionKey } from "./message-action-model";
 import { showsTurnUsage } from "./message-display-mode";
-import { copyText, cx, type MenuItem } from "../../ui/atoms";
-import { Icon, type IconName } from "../../ui/icons";
-import { NO_HOVER, useMedia } from "../../ui/media-query";
-import { scrollBehavior } from "../../ui/stream/motion";
-import { useChatActions, type ChatActions } from "./chat-actions";
-import { messageMoreVisibility, type MessageFooterEntryID } from "./message-footer-placements";
-import { pickParts } from "./picking-parts";
-import { LatestReplyId, useIsLatestMessage } from "./latest-message-time";
-import { offersTranslation, useReplyTranslation, type ReplyTranslationSource } from "../../lib/reply-translation";
-import { loadTranslationView } from "./reply-translation-view";
-import { ReplyCardContext, type ReplyCard } from "./reply-card";
-import { MarkdownOverride } from "../../ui/markdown-context";
-import { lazyDialog, lazyOverlay } from "../LazyOverlay";
+import { copyText, cx, type MenuItem } from "../../../ui/atoms";
+import { Icon, type IconName } from "../../../ui/icons";
+import { NO_HOVER, useMedia } from "../../../ui/media-query";
+import { scrollBehavior } from "../../../ui/stream/motion";
+import { useChatActions, type ChatActions } from "../../chat/chat-actions";
+import { messageMoreVisibility, type MessageFooterEntryID } from "../../chat/message-footer-placements";
+import { pickParts } from "../../chat/picking-parts";
+import { LatestReplyId, useIsLatestMessage } from "../../chat/latest-message-time";
+import { offersTranslation, useReplyTranslation, type ReplyTranslationSource } from "../../../lib/reply-translation";
+import { loadTranslationView } from "../../chat/reply-translation-view";
+import { ReplyCardContext, type ReplyCard } from "../../chat/reply-card";
+import { MarkdownOverride } from "../../../ui/markdown-context";
+import { lazyDialog, lazyOverlay } from "../../LazyOverlay";
 
 // Keep the reply controls in a separate chunk, with a reserved row while they load under a finished reply.
-let replyControls: typeof import("../shell/chat/ReplyBar") | undefined;
-const replyBar = () => import("../shell/chat/ReplyBar").then((module) => (replyControls = module));
+let replyControls: typeof import("./ReplyBar") | undefined;
+const replyBar = () => import("./ReplyBar").then((module) => (replyControls = module));
 const StarAvailability = lazy(() => replyBar().then((m) => ({ default: m.StarAvailability })));
 const MessageMarks = lazy(() => replyBar().then((m) => ({ default: m.MessageMarks })));
 const ReplyBar = lazy(() => replyBar().then((m) => ({ default: m.ReplyBar })));

@@ -1,8 +1,8 @@
 // CommentBar owns the selection toolbar and supplies every row from its projection and the comment field.
 // SelectionMenu only renders those rows (SelectionMenu.test.tsx, #31799).
-import { Menu } from "../../ui/atoms";
-import type { IconName } from "../../ui/icons";
-import type { SelectionMenuEntryID } from "./selection-toolbar-placements";
+import { Menu } from "../../../ui/atoms";
+import type { IconName } from "../../../ui/icons";
+import type { SelectionMenuEntryID } from "../../chat/selection-toolbar-placements";
 
 export interface SelectionMenuRow {
   id: SelectionMenuEntryID;

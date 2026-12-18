@@ -1,16 +1,16 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { ShellContribution } from "../../core/ui-contracts";
-import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
-import { leaderTimelineFullLog, leaderTimelineModeKey, setLeaderTimelineBarHidden, useLeaderTimelineBarHidden } from "../../lib/leader-timeline-bar";
-import { foldsBackgroundRounds } from "../../lib/background-fold";
-import { resolveLeaderTimelineMode } from "../../lib/main-chat-fold";
-import type { AssistantInfo } from "../../lib/types";
-import { usePublicUIPlacements } from "../../lib/ui-placements-client";
-import { PHONE, useMedia } from "../../lib/viewport";
-import type { ProjectedConversationChrome } from "./conversation-chrome-placements";
-import { useExpanded } from "./expanded";
-import type { ResolvedMessageFooterPlacements } from "./message-footer-placements";
-import { projectMessageProcessBlocks } from "./message-process-blocks-placements";
+import type { ShellContribution } from "../../../core/ui-contracts";
+import { credentialOwner, subscribeCredentialOwner } from "../../../lib/api";
+import { leaderTimelineFullLog, leaderTimelineModeKey, setLeaderTimelineBarHidden, useLeaderTimelineBarHidden } from "../../../lib/leader-timeline-bar";
+import { foldsBackgroundRounds } from "../../../lib/background-fold";
+import { resolveLeaderTimelineMode } from "../../../lib/main-chat-fold";
+import type { AssistantInfo } from "../../../lib/types";
+import { usePublicUIPlacements } from "../../../lib/ui-placements-client";
+import { PHONE, useMedia } from "../../../lib/viewport";
+import type { ProjectedConversationChrome } from "../../chat/conversation-chrome-placements";
+import { useExpanded } from "../../chat/expanded";
+import type { ResolvedMessageFooterPlacements } from "../../chat/message-footer-placements";
+import { projectMessageProcessBlocks } from "../../chat/message-process-blocks-placements";
 
 type Display = Extract<ShellContribution, { role: "display-mode" }>;
 

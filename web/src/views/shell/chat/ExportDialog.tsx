@@ -4,14 +4,14 @@
 // own: nothing of it is on the first screen.
 import { useEffect, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { t } from "../../i18n";
-import { agentName, sessionAgent } from "../../lib/agent-kind";
-import { api, enc, errorText, sessionPath } from "../../lib/api";
-import { exportFileName, ExportStopped, localTime, readConversation, transcriptMarkdown, type ExportWords } from "../../lib/chat-export";
-import { bytes } from "../../lib/format";
-import type { Item, ItemsPage, Session } from "../../lib/types";
-import { Button, copyText, Dialog, Spinner, toast } from "../../ui/atoms";
-import { usePersona } from "../assistant/Persona";
+import { t } from "../../../i18n";
+import { agentName, sessionAgent } from "../../../lib/agent-kind";
+import { api, enc, errorText, sessionPath } from "../../../lib/api";
+import { exportFileName, ExportStopped, localTime, readConversation, transcriptMarkdown, type ExportWords } from "../../../lib/chat-export";
+import { bytes } from "../../../lib/format";
+import type { Item, ItemsPage, Session } from "../../../lib/types";
+import { Button, copyText, Dialog, Spinner, toast } from "../../../ui/atoms";
+import { usePersona } from "../../assistant/Persona";
 
 const text = (key: string, vars?: Record<string, string | number>) => t(`chat-export.${key}`, vars);
 

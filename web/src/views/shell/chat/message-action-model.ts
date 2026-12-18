@@ -1,10 +1,10 @@
 // The header owns whole-conversation export. Message and selection actions keep their own
 // projection, including the released locations on hubs that have not adopted a region.
-import type { ShellContribution } from "../../core/ui-contracts";
-import { usePublicUIPlacements, type PublicPlacements } from "../../lib/ui-placements-client";
-import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
-import { PHONE, useMedia } from "../../lib/viewport";
-import { messageMoreVisibility, resolveMessageFooterPlacements, type MessageFooterEntryID, type ResolvedMessageFooterPlacements } from "./message-footer-placements";
+import type { ShellContribution } from "../../../core/ui-contracts";
+import { usePublicUIPlacements, type PublicPlacements } from "../../../lib/ui-placements-client";
+import type { UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
+import { PHONE, useMedia } from "../../../lib/viewport";
+import { messageMoreVisibility, resolveMessageFooterPlacements, type MessageFooterEntryID, type ResolvedMessageFooterPlacements } from "../../chat/message-footer-placements";
 
 type Contribution = Extract<ShellContribution, { role: "message-action" } | { region: "core/conversation.header" }>;
 export type MessageActionRegion = Contribution["region"];

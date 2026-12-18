@@ -1,11 +1,11 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { useSidebarDerivedNav } from "../../lib/labs";
-import type { AssistantInfo, Item, Session } from "../../lib/types";
-import type { ProjectedConversationChrome } from "./conversation-chrome-placements";
-import { ConversationTopicsSlot, type ConversationTopicsSlotProps } from "./ConversationTopicsSlot";
+import { useSidebarDerivedNav } from "../../../lib/labs";
+import type { AssistantInfo, Item, Session } from "../../../lib/types";
+import type { ProjectedConversationChrome } from "../../chat/conversation-chrome-placements";
+import { ConversationTopicsSlot, type ConversationTopicsSlotProps } from "../../chat/ConversationTopicsSlot";
 import type { LeaderTimelineBarProps } from "./LeaderTimelineBar";
 
-const SessionRelationBar = lazy(() => import("./SessionRelationBar").then((m) => ({ default: m.SessionRelationBar })));
+const SessionRelationBar = lazy(() => import("../../chat/SessionRelationBar").then((m) => ({ default: m.SessionRelationBar })));
 const LeaderTimelineBar = lazy(() => import("./LeaderTimelineBar"));
 
 export interface LeaderView extends Pick<LeaderTimelineBarProps, "expanded" | "collapse" | "expand"> {

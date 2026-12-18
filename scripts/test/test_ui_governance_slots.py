@@ -241,11 +241,14 @@ class MigrationTests(CommandCase):
     def test_cross_directory_move_resolves_the_same_child_and_checks_its_actions(self):
         child = "web/src/views/chat/Tools.tsx"
         tools = "export default function Tools() { return <button onClick={share} /> }"
-        source = 'import Tools from "./Tools";' + CHAT_HOST.replace("</header>", "<Tools /></header>")
+        # ChatView now lives under views/shell/chat, so the same child in views/chat is two levels up.
+        source = ('import Tools from "../../chat/Tools";'
+                  + CHAT_HOST.replace("</header>", "<Tools /></header>"))
         new = "web/src/views/chat/shell/ChatView.tsx"
+        moved = source.replace("../../chat/Tools", "../Tools")
         self.on_main(lambda: self.write(child, tools))
         self.seed(HEADER_PATH, source)
-        self.move_host(HEADER_PATH, new, source.replace("./Tools", "../Tools"))
+        self.move_host(HEADER_PATH, new, moved)
         extra = "<><button onClick={share} /><button onClick={publish} /></>"
         for button, message in (("null", "migration loses"), (extra, "publish")):
             self.write(child, tools.replace("<button onClick={share} />", button))
@@ -255,11 +258,14 @@ class MigrationTests(CommandCase):
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_renamed_host_preserves_supplied_actions_and_checks_later_callers(self):
         caller = "web/src/views/tasks/TaskSessionPane.tsx"
-        source = ('import Panel, {Header as Bar} from "../chat/ChatView";'
+        # ChatView now lives under views/shell/chat; the rename destination stays in views/chat.
+        old_spec = "../shell/chat/ChatView"
+        new_spec = "../chat/AssistantShell"
+        source = ('import Panel, {Header as Bar} from "' + old_spec + '";'
                   'function TaskPane() { return <><Bar actions={<button onClick={share} />} />'
                   '<Panel headerActions={<button onClick={save} />} /></> }')
         new = "web/src/views/chat/AssistantShell.tsx"
-        updated = source.replace("chat/ChatView", "chat/AssistantShell")
+        updated = source.replace(old_spec, new_spec)
         self.on_main(lambda: self.write(caller, source))
         self.seed(HEADER_PATH, CHAT_HOST)
         self.write(caller, updated)
@@ -280,12 +286,14 @@ class MigrationTests(CommandCase):
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_callers_follow_a_moved_header_only_through_the_new_import(self):
         caller = "web/src/views/tasks/TaskSessionPane.tsx"
-        source = ('import {Header} from "../chat/ChatView";'
+        old_spec = "../shell/chat/ChatView"
+        new_spec = "../chat/shell/ChatView"
+        source = ('import {Header} from "' + old_spec + '";'
                   'function TaskPane() { return <Header actions={<button onClick={share} />} /> }')
         header = CHAT_HOST.replace("</header>", "<button onClick={publish} /></header>")
         self.on_main(lambda: self.write(caller, source))
         self.seed(HEADER_PATH, header)
-        self.write(caller, source.replace("chat/ChatView", "chat/shell/ChatView"))
+        self.write(caller, source.replace(old_spec, new_spec))
         self.move_host(HEADER_PATH, "web/src/views/chat/shell/ChatView.tsx", header)
         self.write(caller, source)
         self.commit("Leave a caller pointing to the retired path")

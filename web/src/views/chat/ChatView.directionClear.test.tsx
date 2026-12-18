@@ -88,7 +88,7 @@ vi.mock("../assistant/Tasks", () => ({
   AssistantActionBar: () => null,
 }));
 
-const { ChatView } = await import("./ChatView");
+const { ChatView } = await import("../shell/chat/ChatView");
 const { keepFailed, outboxKey } = await import("../../lib/outbox");
 const { getState, setOutbox } = await import("../../lib/store");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
