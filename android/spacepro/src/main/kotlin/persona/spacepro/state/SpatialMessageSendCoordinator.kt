@@ -105,12 +105,17 @@ internal class SpatialMessageSendCoordinator(
         val text: String
         val sentPhotos: List<PendingPhoto>
         val sentIds: Set<String>
+        val stubGen: Long
         synchronized(runtime.hubStorageLock) {
+            if (SpatialSwarmBoardModel.isReadOnlySwarmStub(state.value.sessions.firstOrNull { it.key == sessionKey })) {
+                return SpatialAppController.SubmitResult.NothingToSend
+            }
             transport = runtime.activeMessageTransport ?: return SpatialAppController.SubmitResult.NoHub
             hubScope = runtime.activeHubScope ?: return SpatialAppController.SubmitResult.NoHub
             chatTransport = runtime.activeChatTransport
             activeScope = runtime.hubCoroutineScope ?: defaultScope
             hubGen = runtime.lifecycleGen
+            stubGen = runtime.readOnlyStubGenerationLocked(sessionKey)
             val photos = if (withComposer) state.value.pendingPhotos[sessionKey].orEmpty() else emptyList()
             when (PhotoMessage.canSend(words, photos)) {
                 SendGate.Ready -> Unit
@@ -155,6 +160,49 @@ internal class SpatialMessageSendCoordinator(
         }
 
         activeScope.launch {
+            val blocked = synchronized(runtime.hubStorageLock) {
+                val crossHubTeardown = runtime.lifecycleGen != hubGen || runtime.activeHubScope !== hubScope
+                val stubCanceled = !crossHubTeardown && (
+                    runtime.readOnlyStubGenerationLocked(sessionKey) != stubGen ||
+                        SpatialSwarmBoardModel.isReadOnlySwarmStub(state.value.sessions.firstOrNull { it.key == sessionKey })
+                    )
+                when {
+                    crossHubTeardown -> {
+                        sentPhotos.forEach { photoCoordinator.deleteLocalPhoto(it) }
+                        true
+                    }
+                    stubCanceled -> {
+                        // Do NOT erase retryOpIds here: this send was canceled before dispatch, so any
+                        // prior NoReceipt/NotSent retry key MUST survive for idempotent retry after promotion.
+                        state.update { current ->
+                            val remainingOptimistic = current.optimisticMessages[sessionKey].orEmpty()
+                                .filterNot { it.clientMessageId == clientMsgId }
+                            val remainingSending = current.sendingPhotos[sessionKey].orEmpty()
+                                .filterNot { it.id in sentIds }
+                            val restoredDraft = if (withComposer) {
+                                current.drafts[sessionKey].orEmpty().ifEmpty { words }
+                            } else {
+                                current.drafts[sessionKey]
+                            }
+                            val held = current.pendingPhotos[sessionKey].orEmpty()
+                            val restoredPhotos = sentPhotos.filterNot { photo -> held.any { it.id == photo.id } } + held
+                            current.copy(
+                                drafts = if (restoredDraft != null) current.drafts + (sessionKey to restoredDraft) else current.drafts,
+                                optimisticMessages = if (remainingOptimistic.isEmpty()) {
+                                    current.optimisticMessages - sessionKey
+                                } else {
+                                    current.optimisticMessages + (sessionKey to remainingOptimistic)
+                                },
+                                pendingPhotos = current.pendingPhotos.withPhotos(sessionKey, restoredPhotos),
+                                sendingPhotos = current.sendingPhotos.withPhotos(sessionKey, remainingSending),
+                            )
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            if (blocked) return@launch
             val result = runCatching {
                 transport.send(
                     MessageRequest(

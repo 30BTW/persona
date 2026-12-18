@@ -687,4 +687,35 @@
     <string name="spacepro_terminal_control_unsupported">Interactive terminal control unavailable</string>
     <string name="spacepro_terminal_take_over">Take over</string>
     <string name="spacepro_terminal_input_disconnected">Terminal disconnected; input was not sent.</string>
+    <!-- Wave 17: Native Spatial Swarm Board Live Monitor -->
+    <string name="spacepro_swarm_board_title">Swarm board</string>
+    <string name="spacepro_swarm_open">Open board</string>
+    <string name="spacepro_swarm_hide">Hide</string>
+    <string name="spacepro_swarm_refresh">Refresh</string>
+    <string name="spacepro_swarm_refreshing">Refreshing…</string>
+    <string name="spacepro_swarm_state_active">Active</string>
+    <string name="spacepro_swarm_state_ended">Ended</string>
+    <string name="spacepro_swarm_working_summary">%1$d working · %2$d workers</string>
+    <plurals name="spacepro_swarm_worker_count">
+        <item quantity="one">%1$d worker</item>
+        <item quantity="other">%1$d workers</item>
+    </plurals>
+    <string name="spacepro_swarm_new_badge">+%1$d new</string>
+    <string name="spacepro_swarm_loading">Loading swarm board…</string>
+    <string name="spacepro_swarm_unsupported">Swarm board is not available on this Persona server.</string>
+    <string name="spacepro_swarm_forbidden">You do not have permission to view this swarm board.</string>
+    <string name="spacepro_swarm_load_failed">Could not load the swarm board from Persona server.</string>
+    <string name="spacepro_swarm_empty">No active swarm for this session.</string>
+    <string name="spacepro_swarm_no_messages">No board updates match the current filter.</string>
+    <string name="spacepro_swarm_truncated_notice">Showing the latest board updates; earlier entries were trimmed.</string>
+    <string name="spacepro_swarm_filter_all">All</string>
+    <string name="spacepro_swarm_filter_only_new">New (%1$d)</string>
+    <string name="spacepro_swarm_member_working">Working</string>
+    <string name="spacepro_swarm_member_waiting">Waiting</string>
+    <string name="spacepro_swarm_member_stopped">Stopped</string>
+    <string name="spacepro_swarm_member_unknown">Unknown</string>
+    <string name="spacepro_swarm_role_coordinator">Coordinator</string>
+    <string name="spacepro_swarm_open_worker">Open</string>
+    <string name="spacepro_swarm_show_more">Show more</string>
+    <string name="spacepro_swarm_show_less">Show less</string>
 </resources>

@@ -668,4 +668,35 @@
     <string name="spacepro_terminal_control_unsupported">当前主机不支持实时终端输入</string>
     <string name="spacepro_terminal_take_over">接管控制</string>
     <string name="spacepro_terminal_input_disconnected">终端连接已断开，输入未发送。</string>
+
+    <!-- Wave 17: Native Spatial Swarm Board Live Monitor -->
+    <string name="spacepro_swarm_board_title">协作群看板</string>
+    <string name="spacepro_swarm_open">查看看板</string>
+    <string name="spacepro_swarm_hide">收起</string>
+    <string name="spacepro_swarm_refresh">刷新</string>
+    <string name="spacepro_swarm_refreshing">刷新中…</string>
+    <string name="spacepro_swarm_state_active">运行中</string>
+    <string name="spacepro_swarm_state_ended">已结束</string>
+    <string name="spacepro_swarm_working_summary">%1$d 工作中 · %2$d 工作者</string>
+    <plurals name="spacepro_swarm_worker_count">
+        <item quantity="other">%1$d 个工作者</item>
+    </plurals>
+    <string name="spacepro_swarm_new_badge">+%1$d 新消息</string>
+    <string name="spacepro_swarm_loading">正在加载协作群看板…</string>
+    <string name="spacepro_swarm_unsupported">当前 Persona 服务暂不支持协作群看板。</string>
+    <string name="spacepro_swarm_forbidden">当前账号无权限查看此协作群看板。</string>
+    <string name="spacepro_swarm_load_failed">无法从 Persona 服务加载协作群看板。</string>
+    <string name="spacepro_swarm_empty">当前会话暂无协作群。</string>
+    <string name="spacepro_swarm_no_messages">当前筛选条件下暂无动态。</string>
+    <string name="spacepro_swarm_truncated_notice">仅展示最新动态，更早记录已折叠。</string>
+    <string name="spacepro_swarm_filter_all">全部</string>
+    <string name="spacepro_swarm_filter_only_new">仅看新增 (%1$d)</string>
+    <string name="spacepro_swarm_member_working">工作中</string>
+    <string name="spacepro_swarm_member_waiting">等待中</string>
+    <string name="spacepro_swarm_member_stopped">已停止</string>
+    <string name="spacepro_swarm_member_unknown">未知</string>
+    <string name="spacepro_swarm_role_coordinator">协调者</string>
+    <string name="spacepro_swarm_open_worker">查看会话</string>
+    <string name="spacepro_swarm_show_more">展开全文</string>
+    <string name="spacepro_swarm_show_less">收起</string>
 </resources>

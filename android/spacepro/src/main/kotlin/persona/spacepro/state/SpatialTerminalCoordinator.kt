@@ -49,6 +49,7 @@ internal class SpatialTerminalCoordinator(
     private val isTerminalTrackedLocked: (SessionKey) -> Boolean,
     private val markTerminalTrackedLocked: (SessionKey) -> Unit,
     private val subscribeTerminalIfStillTracked: (Long, TerminalTransport, SessionKey) -> Boolean,
+    private val stubGenerationLocked: (SessionKey) -> Long = { 0L },
 ) {
     private val terminalGrids = mutableMapOf<SessionKey, ScrollbackGrid>()
     private val terminalViewports = mutableMapOf<SessionKey, TerminalSize>()
@@ -68,6 +69,28 @@ internal class SpatialTerminalCoordinator(
     private val screenPollJobs = mutableMapOf<SessionKey, Job>()
     private val terminalViewportArbiter = TerminalViewportArbiter()
     private val demoTerminalLines = mutableMapOf<SessionKey, String>()
+    /** Monotonic per-session preview generation (guarded by [hubStorageLock]) to fence stale preview reads on stub conversion. */
+    private val previewGenerationBySession = mutableMapOf<SessionKey, Long>()
+
+    private fun isReadOnlyStubLocked(sessionKey: SessionKey): Boolean =
+        SpatialSwarmBoardModel.isReadOnlySwarmStub(state.value.sessions.firstOrNull { it.key == sessionKey })
+
+    /**
+     * Invalidates in-flight terminal preview reads and removes cached terminal state when [sessionKey]
+     * is created or upgraded into a read-only Swarm worker stub. Caller MUST hold [hubStorageLock].
+     */
+    fun invalidateReadOnlyStubLocked(sessionKey: SessionKey) {
+        previewGenerationBySession[sessionKey] = (previewGenerationBySession[sessionKey] ?: 0L) + 1L
+        synchronized(terminalGridsLock) {
+            val _ = terminalGrids.remove(sessionKey)
+            val _ = demoTerminalLines.remove(sessionKey)
+            clearTerminalControlLocked(sessionKey)
+        }
+        state.update { current ->
+            if (sessionKey !in current.terminalSnapshots) current
+            else current.copy(terminalSnapshots = current.terminalSnapshots - sessionKey)
+        }
+    }
 
     companion object {
         const val NOTICE_TERMINAL_INPUT_DISCONNECTED = "terminal_input_disconnected"
@@ -79,6 +102,7 @@ internal class SpatialTerminalCoordinator(
         val transport: TerminalTransport,
         val hubScope: HubScope?,
         val sessionKey: SessionKey,
+        val stubGen: Long,
         val keys: List<String>,
         val text: String,
     )
@@ -89,7 +113,7 @@ internal class SpatialTerminalCoordinator(
         defaultScope.launch { drainTerminalKeys() }
     }
 
-    /** Clears all VT grids, viewport state, control state, pollers, and demo lines. Caller MUST hold [terminalGridsLock]. */
+    /** Clears all VT grids, viewport state, control state, pollers, and demo lines. Caller MUST hold [hubStorageLock] and [terminalGridsLock]. */
     fun clearGridsLocked() {
         terminalGrids.clear()
         terminalViewports.clear()
@@ -107,6 +131,7 @@ internal class SpatialTerminalCoordinator(
         screenPollJobs.clear()
         terminalViewportArbiter.clear()
         demoTerminalLines.clear()
+        previewGenerationBySession.clear()
     }
 
     /**
@@ -303,7 +328,10 @@ internal class SpatialTerminalCoordinator(
     private suspend fun drainTerminalKeys() {
         for (send in terminalKeyQueue) {
             val active = synchronized(hubStorageLock) {
-                activeHubScopeLocked() === send.hubScope && activeTerminalTransportLocked() === send.transport
+                activeHubScopeLocked() === send.hubScope &&
+                    activeTerminalTransportLocked() === send.transport &&
+                    stubGenerationLocked(send.sessionKey) == send.stubGen &&
+                    !isReadOnlyStubLocked(send.sessionKey)
             }
             if (!active) continue
             val failed = runCatching {
@@ -344,6 +372,10 @@ internal class SpatialTerminalCoordinator(
      */
     fun sendTerminalKeys(sessionKey: SessionKey, keys: List<String>, text: String = ""): Boolean {
         synchronized(hubStorageLock) {
+            if (isReadOnlyStubLocked(sessionKey)) {
+                return false
+            }
+            val stubGen = stubGenerationLocked(sessionKey)
             activeTerminalTransportLocked()?.let { terminal ->
                 if (sessionKey.isPaneAddress) {
                     val encoded = buildString {
@@ -419,7 +451,9 @@ internal class SpatialTerminalCoordinator(
                     }
                     return true
                 }
-                val _ = terminalKeyQueue.trySend(TerminalKeySend(terminal, activeHubScopeLocked(), sessionKey, keys, text))
+                val _ = terminalKeyQueue.trySend(
+                    TerminalKeySend(terminal, activeHubScopeLocked(), sessionKey, stubGen, keys, text),
+                )
                 return true
             }
             if (state.value.workspaceMode != WorkspaceMode.Demo) return false
@@ -444,6 +478,7 @@ internal class SpatialTerminalCoordinator(
      */
     fun takeOverTerminal(sessionKey: SessionKey): Boolean {
         synchronized(hubStorageLock) {
+            if (isReadOnlyStubLocked(sessionKey)) return false
             val terminal = activeTerminalTransportLocked() ?: return false
             val eligible = synchronized(terminalGridsLock) {
                 if (!isTerminalTrackedLocked(sessionKey)) return@synchronized false
@@ -489,15 +524,18 @@ internal class SpatialTerminalCoordinator(
                 val current = state.value.terminalSnapshots[sessionKey]
                 val needsResize = TerminalGeometry.shouldResize(current, size)
                 val liveTerminal = activeTerminalTransportLocked()
+                val isReadOnlyStub = SpatialSwarmBoardModel.isReadOnlySwarmStub(
+                    state.value.sessions.firstOrNull { it.key == sessionKey },
+                )
                 if (liveTerminal != null) {
                     // input enqueues a WebSocket frame. Order it with ownership changes even when the last
                     // inbound frame still matches the new owner and an earlier resize is in flight.
                     val canResizeLive = !sessionKey.isPaneAddress ||
                         terminalControlStates[sessionKey] == SpatialTerminalControlState.Active
-                    if (isTerminalTrackedLocked(sessionKey) && canResizeLive && (previous != size || needsResize)) {
+                    if (!isReadOnlyStub && isTerminalTrackedLocked(sessionKey) && canResizeLive && (previous != size || needsResize)) {
                         liveTerminal.input(sessionKey, "", size)
                     }
-                } else if (state.value.workspaceMode == WorkspaceMode.Demo && current != null && needsResize) {
+                } else if (!isReadOnlyStub && state.value.workspaceMode == WorkspaceMode.Demo && current != null && needsResize) {
                     val grid = createDemoTerminalGrid(sessionKey, size)
                     terminalGrids[sessionKey] = grid
                     val _ = demoTerminalLines.remove(sessionKey)
@@ -543,9 +581,11 @@ internal class SpatialTerminalCoordinator(
         val sent: Boolean
         val transitionedToStarting: Boolean
         synchronized(hubStorageLock) {
+            if (isReadOnlyStubLocked(sessionKey)) return false
             val currentSockGen = currentSocketGenLocked(transport)
             if (hasLiveConnectionLocked() && currentSockGen == null) return false
             synchronized(terminalGridsLock) {
+                if (!isTerminalTrackedLocked(sessionKey)) return false
                 if (!takeover && skipIfAlreadySubscribedOnCurrentSocket && currentSockGen != null && (
                         subscribedSocketGenBySession[sessionKey] == currentSockGen ||
                             streamEndedPermanentSocketGenBySession[sessionKey] == currentSockGen
@@ -602,22 +642,41 @@ internal class SpatialTerminalCoordinator(
         return sent
     }
 
-    fun ensureTerminalPreview(sessionKey: SessionKey) {
+    fun ensureTerminalPreview(
+        sessionKey: SessionKey,
+        expectedHubGen: Long? = null,
+        requireMountedConsumer: Boolean = false,
+    ) {
         val hubGen: Long
+        val previewGen: Long
+        val stubGen: Long
         val liveTerminal: TerminalTransport?
         val hubScope: HubScope?
         val activeScope: CoroutineScope
         var previewSeq = 0L
         synchronized(hubStorageLock) {
+            if (expectedHubGen != null && currentGenLocked() != expectedHubGen) {
+                return
+            }
+            if (isReadOnlyStubLocked(sessionKey)) {
+                return
+            }
             hubGen = currentGenLocked()
+            previewGen = (previewGenerationBySession[sessionKey] ?: 0L) + 1L
+            previewGenerationBySession[sessionKey] = previewGen
+            stubGen = stubGenerationLocked(sessionKey)
             liveTerminal = activeTerminalTransportLocked()
             hubScope = activeHubScopeLocked()
             activeScope = activeScopeLocked() ?: defaultScope
             if (liveTerminal != null) {
                 val current = state.value
                 synchronized(terminalGridsLock) {
-                    val terminalExpected = isTerminalInUseLocked(current, sessionKey) ||
-                        current.poppedAgentWindowKey == sessionKey
+                    val terminalExpected = if (requireMountedConsumer) {
+                        isTerminalInUseLocked(current, sessionKey)
+                    } else {
+                        isTerminalInUseLocked(current, sessionKey) ||
+                            current.poppedAgentWindowKey == sessionKey
+                    }
                     if (!terminalExpected) return
                     markTerminalTrackedLocked(sessionKey)
                     streamEndedPermanentSocketGenBySession.remove(sessionKey)
@@ -632,11 +691,27 @@ internal class SpatialTerminalCoordinator(
         }
         if (liveTerminal != null) {
             activeScope.launch {
+                val eligibleBeforeFetch = synchronized(hubStorageLock) {
+                    currentGenLocked() == hubGen &&
+                        activeHubScopeLocked() === hubScope &&
+                        previewGenerationBySession[sessionKey] == previewGen &&
+                        stubGenerationLocked(sessionKey) == stubGen &&
+                        !isReadOnlyStubLocked(sessionKey) &&
+                        synchronized(terminalGridsLock) { isTerminalTrackedLocked(sessionKey) }
+                }
+                if (!eligibleBeforeFetch) return@launch
                 runCatching { liveTerminal.screen(sessionKey) }.onFailure { err ->
                     if (err is CancellationException) throw err
                 }.onSuccess { screen ->
                     synchronized(hubStorageLock) {
-                        if (currentGenLocked() != hubGen || activeHubScopeLocked() !== hubScope) return@onSuccess
+                        if (currentGenLocked() != hubGen ||
+                            activeHubScopeLocked() !== hubScope ||
+                            previewGenerationBySession[sessionKey] != previewGen ||
+                            stubGenerationLocked(sessionKey) != stubGen ||
+                            isReadOnlyStubLocked(sessionKey)
+                        ) {
+                            return@onSuccess
+                        }
                         val snapshot = synchronized(terminalGridsLock) {
                             // Drop stale HTTP preview if a live VT frame already arrived, the socket reset,
                             // or the pane was closed/reopened while `/screen` was in flight.
@@ -661,10 +736,17 @@ internal class SpatialTerminalCoordinator(
                         publishTerminalSnapshot(sessionKey, snapshot)
                     }
                 }
-                // If the preview generation changed (e.g., live VT frames arrived or `onReady` already resubscribed
-                // on a newer socket), do NOT send a duplicate subscribe or downgrade Active state.
+                // If the preview generation changed (e.g., live VT frames arrived, stub conversion occurred, or
+                // `onReady` already resubscribed on a newer socket), do NOT send a duplicate subscribe or downgrade Active state.
                 val shouldSubscribe = synchronized(hubStorageLock) {
-                    if (currentGenLocked() != hubGen || activeHubScopeLocked() !== hubScope) return@synchronized false
+                    if (currentGenLocked() != hubGen ||
+                        activeHubScopeLocked() !== hubScope ||
+                        previewGenerationBySession[sessionKey] != previewGen ||
+                        stubGenerationLocked(sessionKey) != stubGen ||
+                        isReadOnlyStubLocked(sessionKey)
+                    ) {
+                        return@synchronized false
+                    }
                     val sockGen = currentSocketGenLocked(liveTerminal)
                     synchronized(terminalGridsLock) {
                         isTerminalTrackedLocked(sessionKey) &&
@@ -676,7 +758,14 @@ internal class SpatialTerminalCoordinator(
                 val subscribed = subscribeTerminalIfStillTracked(hubGen, liveTerminal, sessionKey)
                 if (!subscribed) {
                     synchronized(hubStorageLock) {
-                        if (currentGenLocked() != hubGen || activeHubScopeLocked() !== hubScope) return@launch
+                        if (currentGenLocked() != hubGen ||
+                            activeHubScopeLocked() !== hubScope ||
+                            previewGenerationBySession[sessionKey] != previewGen ||
+                            stubGenerationLocked(sessionKey) != stubGen ||
+                            isReadOnlyStubLocked(sessionKey)
+                        ) {
+                            return@launch
+                        }
                         val nextControl = synchronized(terminalGridsLock) {
                             if (previewSeqBySession[sessionKey] != previewSeq) return@launch
                             val currentControl = terminalControlStates[sessionKey]
@@ -703,7 +792,13 @@ internal class SpatialTerminalCoordinator(
             return
         }
         synchronized(hubStorageLock) {
-            if (currentGenLocked() != hubGen || state.value.workspaceMode != WorkspaceMode.Demo) return
+            if (currentGenLocked() != hubGen ||
+                previewGenerationBySession[sessionKey] != previewGen ||
+                isReadOnlyStubLocked(sessionKey) ||
+                state.value.workspaceMode != WorkspaceMode.Demo
+            ) {
+                return
+            }
             synchronized(terminalGridsLock) {
                 val grid = terminalGrids.getOrPut(sessionKey) { createDemoTerminalGrid(sessionKey) }
                 publishTerminalSnapshot(
@@ -773,6 +868,7 @@ internal class SpatialTerminalCoordinator(
         }
         synchronized(hubStorageLock) {
             if (expectedHubGen != null && currentGenLocked() != expectedHubGen) return
+            if (isReadOnlyStubLocked(key)) return
             val hubGen = currentGenLocked()
             val liveTerminal = activeTerminalTransportLocked()
             val hubScope = activeHubScopeLocked()
@@ -846,6 +942,7 @@ internal class SpatialTerminalCoordinator(
         if (event.streamEnded) {
             synchronized(hubStorageLock) {
                 if (expectedHubGen != null && currentGenLocked() != expectedHubGen) return
+                if (isReadOnlyStubLocked(key)) return
                 val hubGen = currentGenLocked()
                 val liveTerminal = activeTerminalTransportLocked()
                 val hubScope = activeHubScopeLocked()
@@ -929,6 +1026,7 @@ internal class SpatialTerminalCoordinator(
         val bytes = event.frameBytes ?: return
         synchronized(hubStorageLock) {
             if (expectedHubGen != null && currentGenLocked() != expectedHubGen) return
+            if (isReadOnlyStubLocked(key)) return
             val liveTerminal = activeTerminalTransportLocked()
             val currentSockGen = liveTerminal?.let { currentSocketGenLocked(it) }
             val requiresTracking = expectedHubGen != null || liveTerminal != null
@@ -992,7 +1090,12 @@ internal class SpatialTerminalCoordinator(
             while (isActive) {
                 delay(UNSUPPORTED_SCREEN_POLL_MS)
                 val capturedPreviewSeq = synchronized(hubStorageLock) {
-                    if (currentGenLocked() != hubGen || activeHubScopeLocked() !== hubScope) return@synchronized null
+                    if (currentGenLocked() != hubGen ||
+                        activeHubScopeLocked() !== hubScope ||
+                        isReadOnlyStubLocked(sessionKey)
+                    ) {
+                        return@synchronized null
+                    }
                     synchronized(terminalGridsLock) {
                         val ok = isTerminalTrackedLocked(sessionKey) &&
                             screenPollJobs[sessionKey] === selfJob &&
@@ -1005,7 +1108,10 @@ internal class SpatialTerminalCoordinator(
                 }.getOrNull() ?: continue
                 var keepLooping = true
                 synchronized(hubStorageLock) {
-                    if (currentGenLocked() != hubGen || activeHubScopeLocked() !== hubScope) {
+                    if (currentGenLocked() != hubGen ||
+                        activeHubScopeLocked() !== hubScope ||
+                        isReadOnlyStubLocked(sessionKey)
+                    ) {
                         keepLooping = false
                     } else {
                         val snapshot = synchronized(terminalGridsLock) {

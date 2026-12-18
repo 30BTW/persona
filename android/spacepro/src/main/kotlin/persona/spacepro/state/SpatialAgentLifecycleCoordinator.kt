@@ -70,17 +70,20 @@ object SpatialAgentLifecycleModel {
         return AgentOperationPreferences(toggled.spaces, toggled.sessions, toggled.allowed)
     }
 
+    private fun isReadOnlySwarmStub(session: Session): Boolean =
+        session.sourceKind == SpatialSwarmBoardModel.READ_ONLY_SWARM_STUB_SOURCE_KIND
+
     fun canRename(session: Session): Boolean =
-        !session.assistant && !session.archived && session.canRename
+        !isReadOnlySwarmStub(session) && !session.assistant && !session.archived && session.canRename
 
     fun canFork(session: Session): Boolean =
-        !session.assistant && !session.archived && session.canFork
+        !isReadOnlySwarmStub(session) && !session.assistant && !session.archived && session.canFork
 
     fun canClose(session: Session): Boolean =
-        !session.assistant && !session.archived && session.isLive && session.canClose
+        !isReadOnlySwarmStub(session) && !session.assistant && !session.archived && session.isLive && session.canClose
 
     fun canDelete(session: Session): Boolean =
-        !session.assistant && !session.archived && session.canDelete
+        !isReadOnlySwarmStub(session) && !session.assistant && !session.archived && session.canDelete
 
     /**
      * Exact parity with `AgentArchivesState.kt` `Session.canArchiveAgent` and `AgentsScreen.kt`:
@@ -91,6 +94,7 @@ object SpatialAgentLifecycleModel {
         archivesSupported: Boolean,
         hasPendingInteraction: Boolean = false,
     ): Boolean = archivesSupported &&
+        !isReadOnlySwarmStub(session) &&
         !hasPendingInteraction &&
         !session.assistant &&
         !session.archived &&
@@ -212,9 +216,15 @@ internal class SpatialAgentLifecycleCoordinator(
     private val isPreservedStubLocked: (SessionKey) -> Boolean = { false },
     private val onRegisterDemoSyntheticSessionLocked: (SessionKey, List<Item>) -> Unit = { _, _ -> },
     private val onUpdatePreservedSessionTitleLocked: (SessionKey, String) -> Unit = { _, _ -> },
+    private val stubGenerationLocked: (SessionKey) -> Long = { 0L },
 ) {
     internal var agentOperationsOverride: AgentOperations? = null
     internal var agentArchivesOverride: AgentArchives? = null
+
+    /** Caller MUST hold [hubStorageLock]. */
+    private fun isStubInvalidatedLocked(sessionKey: SessionKey, expectedStubGen: Long): Boolean =
+        stubGenerationLocked(sessionKey) != expectedStubGen ||
+            SpatialSwarmBoardModel.isReadOnlySwarmStub(state.value.sessions.firstOrNull { it.key == sessionKey })
 
     private data class PendingRenameEntry(
         val targetTitle: String,
@@ -840,6 +850,7 @@ internal class SpatialAgentLifecycleCoordinator(
 
     private fun togglePreference(sessionKey: SessionKey, pin: Boolean) {
         val hubGen: Long
+        val stubGen: Long
         val session: Session
         val ops: AgentOperations?
         val activeScope: CoroutineScope
@@ -847,7 +858,9 @@ internal class SpatialAgentLifecycleCoordinator(
             hubGen = currentGenLocked()
             val ui = state.value
             session = ui.sessions.firstOrNull { it.key == sessionKey && !it.assistant && !it.archived } ?: return
+            if (SpatialSwarmBoardModel.isReadOnlySwarmStub(session)) return
             if (sessionKey in ui.agentLifecycle.busySessionKeys) return
+            stubGen = stubGenerationLocked(sessionKey)
             if (isDemoModeLocked()) {
                 state.update { current ->
                     val lc = current.agentLifecycle
@@ -862,8 +875,8 @@ internal class SpatialAgentLifecycleCoordinator(
             }
             ops = activeOperationsLocked(hubGen) ?: return
             activeScope = activeScopeLocked() ?: defaultScope
-            // Bump ONLY the matching document's epoch so a concurrent Pin never discards initial Mutes refresh (P1-#1).
-            if (pin) pinsMutationEpoch += 1L else mutesMutationEpoch += 1L
+            // Defer mutation-epoch bump until publishedOptimistic inside prefsMutex so a stub-canceled
+            // toggle before save NEVER discards a concurrent authoritative preference refresh (Astra R10 P2).
             state.update { current ->
                 val lc = current.agentLifecycle
                 current.copy(
@@ -877,7 +890,23 @@ internal class SpatialAgentLifecycleCoordinator(
         val liveOps = ops ?: return
         val job = activeScope.launch {
             prefsMutex.withLock {
-                if (!isCurrentHubGen(hubGen)) return@withLock
+                val allowedBeforeFetch = synchronized(hubStorageLock) {
+                    if (!isCurrentHubGen(hubGen)) return@synchronized false
+                    if (isStubInvalidatedLocked(sessionKey, stubGen)) {
+                        activeMutationJobs.remove(sessionKey)
+                        state.update { current ->
+                            current.copy(
+                                agentLifecycle = current.agentLifecycle.copy(
+                                    busySessionKeys = current.agentLifecycle.busySessionKeys - sessionKey,
+                                ),
+                            )
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                }
+                if (!allowedBeforeFetch) return@withLock
                 // Step 1: fetch authoritative baseline before writing (no optimistic state mutated if GET fails).
                 val freshResult = runCatching { if (pin) liveOps.pins() else liveOps.mutes() }
                 val freshErr = freshResult.exceptionOrNull()
@@ -909,6 +938,17 @@ internal class SpatialAgentLifecycleCoordinator(
                 // Step 2: publish optimistic next state while holding prefsMutex so concurrent ops never interleave.
                 val publishedOptimistic = synchronized(hubStorageLock) {
                     if (!isCurrentHubGen(hubGen)) return@synchronized false
+                    if (isStubInvalidatedLocked(sessionKey, stubGen)) {
+                        activeMutationJobs.remove(sessionKey)
+                        state.update { current ->
+                            current.copy(
+                                agentLifecycle = current.agentLifecycle.copy(
+                                    busySessionKeys = current.agentLifecycle.busySessionKeys - sessionKey,
+                                ),
+                            )
+                        }
+                        return@synchronized false
+                    }
                     if (pin) pinsMutationEpoch += 1L else mutesMutationEpoch += 1L
                     state.update { current ->
                         val lc = current.agentLifecycle
@@ -964,6 +1004,7 @@ internal class SpatialAgentLifecycleCoordinator(
         val ops: AgentOperations?
         val activeScope: CoroutineScope
         val startAuthSeq: Long
+        val stubGen: Long
         val opKey = SpatialAgentLifecycleModel.operationKey(SpatialAgentLifecycleModel.OP_RENAME, sessionKey)
         synchronized(hubStorageLock) {
             hubGen = currentGenLocked()
@@ -971,6 +1012,7 @@ internal class SpatialAgentLifecycleCoordinator(
             session = ui.sessions.firstOrNull { it.key == sessionKey } ?: return
             if (!SpatialAgentLifecycleModel.canRename(session)) return
             if (sessionKey in ui.agentLifecycle.busySessionKeys) return
+            stubGen = stubGenerationLocked(sessionKey)
             if (opKey in ui.agentLifecycle.uncertainOperations) {
                 state.update {
                     it.copy(
@@ -1022,6 +1064,26 @@ internal class SpatialAgentLifecycleCoordinator(
         }
         val liveOps = ops ?: return
         val job = activeScope.launch {
+            val aborted = synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen)) return@synchronized true
+                if (!isStubInvalidatedLocked(sessionKey, stubGen)) {
+                    false
+                } else {
+                    activeMutationJobs.remove(sessionKey)
+                    pendingRenameEntries.remove(sessionKey)
+                    state.update { current ->
+                        val lc = current.agentLifecycle
+                        current.copy(
+                            agentLifecycle = lc.copy(
+                                busySessionKeys = lc.busySessionKeys - sessionKey,
+                                pendingRenames = pendingRenameEntries.mapValues { it.value.targetTitle },
+                            ),
+                        )
+                    }
+                    true
+                }
+            }
+            if (aborted) return@launch
             val result = runCatching { liveOps.renameSession(sessionKey, cleanTitle, null) }
             val err = result.exceptionOrNull()
             if (err is CancellationException) throw err
@@ -1108,6 +1170,7 @@ internal class SpatialAgentLifecycleCoordinator(
         val ops: AgentOperations?
         val activeScope: CoroutineScope
         val startAuthSeq: Long
+        val stubGen: Long
         val opKey = SpatialAgentLifecycleModel.operationKey(SpatialAgentLifecycleModel.OP_FORK, sessionKey)
         var demoForkedKey: SessionKey? = null
         synchronized(hubStorageLock) {
@@ -1116,6 +1179,7 @@ internal class SpatialAgentLifecycleCoordinator(
             session = ui.sessions.firstOrNull { it.key == sessionKey } ?: return
             if (!SpatialAgentLifecycleModel.canFork(session)) return
             if (sessionKey in ui.agentLifecycle.busySessionKeys) return
+            stubGen = stubGenerationLocked(sessionKey)
             if (opKey in ui.agentLifecycle.uncertainOperations) {
                 state.update {
                     it.copy(
@@ -1179,6 +1243,24 @@ internal class SpatialAgentLifecycleCoordinator(
         }
         val liveOps = ops ?: return
         val job = activeScope.launch {
+            val aborted = synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen)) return@synchronized true
+                if (!isStubInvalidatedLocked(sessionKey, stubGen)) {
+                    false
+                } else {
+                    activeMutationJobs.remove(sessionKey)
+                    state.update { current ->
+                        val lc = current.agentLifecycle
+                        current.copy(
+                            agentLifecycle = lc.copy(
+                                busySessionKeys = lc.busySessionKeys - sessionKey,
+                            ),
+                        )
+                    }
+                    true
+                }
+            }
+            if (aborted) return@launch
             val result = runCatching { liveOps.forkSession(sessionKey) }
             val err = result.exceptionOrNull()
             if (err is CancellationException) throw err
@@ -1257,6 +1339,7 @@ internal class SpatialAgentLifecycleCoordinator(
         val ops: AgentOperations?
         val activeScope: CoroutineScope
         val startAuthSeq: Long
+        val stubGen: Long
         val kind = if (delete) SpatialAgentLifecycleModel.OP_DELETE else SpatialAgentLifecycleModel.OP_CLOSE
         val opKey = SpatialAgentLifecycleModel.operationKey(kind, sessionKey)
         val expected: ExpectedEdit = if (delete) ExpectedEdit.Delete(sessionKey) else ExpectedEdit.Close(sessionKey)
@@ -1272,6 +1355,7 @@ internal class SpatialAgentLifecycleCoordinator(
             }
             if (!allowed) return
             if (sessionKey in ui.agentLifecycle.busySessionKeys) return
+            stubGen = stubGenerationLocked(sessionKey)
             if (opKey in ui.agentLifecycle.uncertainOperations) {
                 state.update {
                     it.copy(
@@ -1321,6 +1405,26 @@ internal class SpatialAgentLifecycleCoordinator(
         }
         val liveOps = ops ?: return
         val job = activeScope.launch {
+            val aborted = synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen)) return@synchronized true
+                if (!isStubInvalidatedLocked(sessionKey, stubGen)) {
+                    false
+                } else {
+                    activeMutationJobs.remove(sessionKey)
+                    pendingRemovalEdits.remove(sessionKey)
+                    state.update { current ->
+                        val lc = current.agentLifecycle
+                        current.copy(
+                            agentLifecycle = lc.copy(
+                                busySessionKeys = lc.busySessionKeys - sessionKey,
+                                pendingRemovals = lc.pendingRemovals - sessionKey,
+                            ),
+                        )
+                    }
+                    true
+                }
+            }
+            if (aborted) return@launch
             val result = runCatching {
                 if (delete) liveOps.deleteSession(sessionKey) else liveOps.closeSession(sessionKey)
             }
@@ -1397,6 +1501,7 @@ internal class SpatialAgentLifecycleCoordinator(
         val archivesApi: AgentArchives?
         val activeScope: CoroutineScope
         val startAuthSeq: Long
+        val stubGen: Long
         val opKey = SpatialAgentLifecycleModel.operationKey(SpatialAgentLifecycleModel.OP_ARCHIVE, sessionKey)
         val expected = ExpectedEdit.Archive(sessionKey)
         var demoArchived = false
@@ -1407,6 +1512,7 @@ internal class SpatialAgentLifecycleCoordinator(
             val hasPending = ui.pendingInteractions.any { it.sessionKey == sessionKey }
             if (!SpatialAgentLifecycleModel.canArchive(session, isArchivesSupportedLocked(ui.hubFeatures), hasPending)) return
             if (sessionKey in ui.agentLifecycle.busySessionKeys) return
+            stubGen = stubGenerationLocked(sessionKey)
             if (opKey in ui.agentLifecycle.uncertainOperations) {
                 state.update {
                     it.copy(
@@ -1464,6 +1570,26 @@ internal class SpatialAgentLifecycleCoordinator(
         }
         val liveArchives = archivesApi ?: return
         val job = activeScope.launch {
+            val aborted = synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen)) return@synchronized true
+                if (!isStubInvalidatedLocked(sessionKey, stubGen)) {
+                    false
+                } else {
+                    activeMutationJobs.remove(sessionKey)
+                    pendingRemovalEdits.remove(sessionKey)
+                    state.update { current ->
+                        val lc = current.agentLifecycle
+                        current.copy(
+                            agentLifecycle = lc.copy(
+                                busySessionKeys = lc.busySessionKeys - sessionKey,
+                                pendingRemovals = lc.pendingRemovals - sessionKey,
+                            ),
+                        )
+                    }
+                    true
+                }
+            }
+            if (aborted) return@launch
             val result = runCatching { liveArchives.archive(sessionKey) }
             val err = result.exceptionOrNull()
             if (err is CancellationException) throw err

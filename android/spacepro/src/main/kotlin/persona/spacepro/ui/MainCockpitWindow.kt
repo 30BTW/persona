@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -106,6 +107,10 @@ fun MainCockpitWindow(
     controller: SpatialAppController,
     modifier: Modifier = Modifier,
 ) {
+    DisposableEffect(controller) {
+        controller.setMainCockpitSwarmVisible(true)
+        onDispose { controller.setMainCockpitSwarmVisible(false) }
+    }
     val state by controller.state.collectAsState()
     CockpitContent(
         state = state,
@@ -157,6 +162,26 @@ private fun CockpitContent(
             onTakeOverTerminal = { key -> val _ = controller.takeOverTerminal(key) },
         )
     }
+    val swarmBoardActions = remember(controller) {
+        SwarmBoardActions(
+            onProbeSummary = { session, hubGen ->
+                controller.probeSwarmSummary(session, expectedHubGen = hubGen)
+            },
+            onOpenBoard = { session, hubGen ->
+                controller.openSwarmBoard(session, expectedHubGen = hubGen)
+            },
+            onCloseBoard = controller::closeSwarmBoard,
+            onRefreshBoard = controller::refreshSwarmBoard,
+            onSelectMemberFilter = controller::selectSwarmMemberFilter,
+            onSelectThreadFilter = controller::selectSwarmThreadFilter,
+            onToggleOnlyNew = controller::toggleSwarmOnlyNew,
+            onToggleGoalExpanded = controller::toggleSwarmGoalExpanded,
+            onOpenMemberSession = { member, openGen ->
+                val _ = controller.openSwarmMemberSession(member, expectedOpenGeneration = openGen)
+            },
+            onVisibilityChanged = controller::reconcileSwarmBoardVisibility,
+        )
+    }
     val followPoints = remember(isRtl) {
         setOf(ViewPoint.Front, if (isRtl) ViewPoint.Right else ViewPoint.Left)
     }
@@ -177,6 +202,7 @@ private fun CockpitContent(
             state.subwindowMode is SubwindowMode.TerminalPane
         )
     val canDismissLayer = state.quickSwitcherOpen ||
+        persona.spacepro.state.SpatialSwarmBoardModel.isOpenInMainCockpit(state) ||
         state.subwindowMode != SubwindowMode.None ||
         state.settingsOpen ||
         state.activeWebDestination != null
@@ -467,6 +493,7 @@ private fun CockpitContent(
                                     )
                                 },
                                 starredActions = starredActions,
+                                swarmBoardActions = swarmBoardActions,
                                 onClearHighlightedMessage = controller::clearHighlightedMessage,
                             )
 
@@ -688,6 +715,26 @@ private fun CockpitDetail(
             )
         },
         terminalPaneCallbacks = terminalPaneCallbacks,
+        swarmBoardActions = remember(controller) {
+            SwarmBoardActions(
+                onProbeSummary = { session, hubGen ->
+                    controller.probeSwarmSummary(session, expectedHubGen = hubGen)
+                },
+                onOpenBoard = { session, hubGen ->
+                    controller.openSwarmBoard(session, expectedHubGen = hubGen)
+                },
+                onCloseBoard = controller::closeSwarmBoard,
+                onRefreshBoard = controller::refreshSwarmBoard,
+                onSelectMemberFilter = controller::selectSwarmMemberFilter,
+                onSelectThreadFilter = controller::selectSwarmThreadFilter,
+                onToggleOnlyNew = controller::toggleSwarmOnlyNew,
+                onToggleGoalExpanded = controller::toggleSwarmGoalExpanded,
+                onOpenMemberSession = { member, openGen ->
+                    val _ = controller.openSwarmMemberSession(member, expectedOpenGeneration = openGen)
+                },
+                onVisibilityChanged = controller::reconcileSwarmBoardVisibility,
+            )
+        },
     )
 }
 

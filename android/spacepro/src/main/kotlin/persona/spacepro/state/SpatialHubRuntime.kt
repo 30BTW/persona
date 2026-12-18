@@ -84,6 +84,21 @@ internal class SpatialHubRuntime(
     /** Synthetic Demo sessions created locally by Demo Fork/Restore (never known to `DemoHub`). */
     val demoSyntheticItems = LinkedHashMap<SessionKey, MutableList<Item>>()
 
+    /**
+     * Monotonic per-session generation bumped under [hubStorageLock] whenever a session is created or
+     * converted into a read-only Swarm worker stub, fencing queued writes even across later row restoration.
+     */
+    val readOnlyStubGenerationBySession = HashMap<SessionKey, Long>()
+
+    fun readOnlyStubGenerationLocked(sessionKey: SessionKey): Long =
+        readOnlyStubGenerationBySession[sessionKey] ?: 0L
+
+    fun bumpReadOnlyStubGenerationLocked(sessionKey: SessionKey): Long {
+        val next = (readOnlyStubGenerationBySession[sessionKey] ?: 0L) + 1L
+        readOnlyStubGenerationBySession[sessionKey] = next
+        return next
+    }
+
     fun recordSessionsEventLocked(machineId: String, sessions: List<Session>) {
         sessionsEventSeq += 1L
         recentSessionMutations.addLast(sessionsEventSeq to SessionWsMutation.MachineSnapshot(machineId, sessions))
@@ -273,6 +288,7 @@ internal class SpatialHubRuntime(
         recentInteractionMutations.clear()
         demoSyntheticItems.clear()
         searchOpenedSessions.clear()
+        readOnlyStubGenerationBySession.clear()
         return previousDemo to previousLive
     }
 

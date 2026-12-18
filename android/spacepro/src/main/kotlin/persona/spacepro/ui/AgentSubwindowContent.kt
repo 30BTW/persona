@@ -140,6 +140,7 @@ fun CompanionSubwindowContent(
     agentLifecycleActions: AgentLifecycleActions? = null,
     agentModeActions: AgentModeActions? = null,
     terminalPaneCallbacks: TerminalPaneCallbacks? = null,
+    swarmBoardActions: SwarmBoardActions? = null,
 ) {
     val palette = LocalSpatialPalette.current
     Column(
@@ -293,6 +294,7 @@ fun CompanionSubwindowContent(
                 onToggleSessionFileDiff = onToggleSessionFileDiff,
                 agentLifecycleActions = agentLifecycleActions,
                 lifecycleTrayOpen = lifecycleTrayOpen,
+                swarmBoardActions = swarmBoardActions,
             )
             is SubwindowMode.TerminalPane -> {
                 if (terminalPaneCallbacks != null) {
@@ -357,6 +359,7 @@ private fun ColumnScope.AgentInspectorSubwindow(
     onToggleSessionFileDiff: ((SessionKey, String, Boolean) -> Unit)? = null,
     agentLifecycleActions: AgentLifecycleActions? = null,
     lifecycleTrayOpen: Boolean = false,
+    swarmBoardActions: SwarmBoardActions? = null,
 ) {
     val palette = LocalSpatialPalette.current
     val session = state.sessions.firstOrNull { it.key == mode.sessionKey }?.let(state.agentLifecycle::effectiveSession)
@@ -438,6 +441,7 @@ private fun ColumnScope.AgentInspectorSubwindow(
                         onLoadChatImage = onLoadChatImage,
                         photoActions = photoActions,
                         starredActions = starredActions,
+                        swarmBoardActions = swarmBoardActions,
                         onClearHighlightedMessage = onClearHighlightedMessage,
                     )
                 } else {
@@ -448,7 +452,11 @@ private fun ColumnScope.AgentInspectorSubwindow(
                     )
                 }
                 SubwindowTab.Approvals -> {
-                    val sessionCards = state.actionableInteractions.filter { it.sessionKey == mode.sessionKey }
+                    val sessionCards = if (persona.spacepro.state.SpatialSwarmBoardModel.isReadOnlySwarmStub(session)) {
+                        emptyList()
+                    } else {
+                        state.actionableInteractions.filter { it.sessionKey == mode.sessionKey }
+                    }
                     PendingApprovalList(
                         interactions = sessionCards,
                         reviewedPlanIds = state.reviewedPlanIds,
@@ -493,14 +501,16 @@ fun LiveTerminalPanel(
     val metaStyle = spatialMetaStyle()
     val monoStyle = remember(metaStyle) { metaStyle.copy(fontFamily = FontFamily.Monospace) }
     val snapshot = state.terminalSnapshots[sessionKey]
+    val sessionRow = state.sessions.firstOrNull { it.key == sessionKey }
     val controlState = snapshot?.controlState ?: SpatialTerminalControlState.Unknown
-    val canType = when {
-        state.workspaceMode == WorkspaceMode.Demo -> true
-        sessionKey.isPaneAddress -> snapshot?.isLive == true && controlState == SpatialTerminalControlState.Active
-        else -> snapshot?.isLive == true &&
-            controlState != SpatialTerminalControlState.Busy &&
-            controlState != SpatialTerminalControlState.TakenOver
-    }
+    val canType = !persona.spacepro.state.SpatialSwarmBoardModel.isReadOnlySwarmStub(sessionRow) &&
+        when {
+            state.workspaceMode == WorkspaceMode.Demo -> true
+            sessionKey.isPaneAddress -> snapshot?.isLive == true && controlState == SpatialTerminalControlState.Active
+            else -> snapshot?.isLive == true &&
+                controlState != SpatialTerminalControlState.Busy &&
+                controlState != SpatialTerminalControlState.TakenOver
+        }
     var cmdInput by remember(sessionKey) { mutableStateOf("") }
     var copied by remember(sessionKey) { mutableStateOf(false) }
     val density = LocalDensity.current

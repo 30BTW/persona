@@ -109,6 +109,7 @@ internal data class DetachedAgentWindowSlice(
     val lifecycleSuccessSeq: Long = 0L,
     val uncertainOpsForSession: Set<String> = emptySet(),
     val agentModes: SpatialAgentModesState = SpatialAgentModesState(),
+    val swarmBoard: SpatialSwarmBoardState = SpatialSwarmBoardState(),
 ) {
     /** Builds a minimal [SpatialUiState] view containing strictly this window's scoped fields. */
     fun toScopedUiState(): SpatialUiState {
@@ -170,6 +171,7 @@ internal data class DetachedAgentWindowSlice(
                 successSeqBySession = if (key != null && lifecycleSuccessSeq > 0L) mapOf(key to lifecycleSuccessSeq) else emptyMap(),
             ),
             agentModes = agentModes,
+            swarmBoard = swarmBoard,
             bannerNotice = bannerNotice,
             approvalReceipt = approvalReceipt,
         )
@@ -267,6 +269,26 @@ internal fun SpatialUiState.toDetachedAgentWindowSlice(targetKey: SessionKey?): 
                 partialNoticeBySession = if (partial) mapOf(targetKey to true) else emptyMap(),
                 feedbackCounter = feedback?.seq ?: 0L,
             )
+        },
+        swarmBoard = if (session == null) {
+            SpatialSwarmBoardState()
+        } else {
+            val targetCacheKey = SpatialSwarmTarget.forSession(session).cacheKey
+            val scopedSummary = swarmBoard.summariesByTarget[targetCacheKey]
+            val scopedUnsupported = if (targetCacheKey in swarmBoard.unsupportedTargets) setOf(targetCacheKey) else emptySet()
+            if (swarmBoard.openTarget?.cacheKey == targetCacheKey) {
+                swarmBoard.copy(
+                    summariesByTarget = if (scopedSummary != null) mapOf(targetCacheKey to scopedSummary) else emptyMap(),
+                    unsupportedTargets = scopedUnsupported,
+                )
+            } else {
+                SpatialSwarmBoardState(
+                    hubGeneration = swarmBoard.hubGeneration,
+                    summariesByTarget = if (scopedSummary != null) mapOf(targetCacheKey to scopedSummary) else emptyMap(),
+                    unsupportedTargets = scopedUnsupported,
+                    reconnectEpoch = swarmBoard.reconnectEpoch,
+                )
+            }
         },
     )
 }

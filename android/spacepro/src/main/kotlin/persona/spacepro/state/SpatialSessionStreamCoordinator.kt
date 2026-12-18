@@ -40,6 +40,7 @@ import persona.core.contracts.api.ItemsQuery
 import persona.core.contracts.api.TerminalTransport
 import persona.core.hub.HttpInboxAssistantTransport
 import persona.core.hub.HttpMessageTransport
+import persona.core.hub.HubTerminalTransport
 import persona.core.hub.OkHttpHubConnection
 import persona.spacepro.hooks.PicoOsHooks
 
@@ -69,7 +70,7 @@ internal class SpatialSessionStreamCoordinator(
     private val onEventStreamPong: (String?, Long?) -> Unit = { _, _ -> },
     private val onRecordTerminalUnsubscribeBarrier: (SessionKey, Long?) -> Unit = { _, _ -> },
     private val onClearTerminalControlLocked: (SessionKey) -> Unit = {},
-    private val onEnsureTerminalPreview: (SessionKey) -> Unit,
+    private val onEnsureTerminalPreview: (SessionKey, Long?, Boolean) -> Unit,
     private val onRefreshSessionFiles: (SessionKey) -> Unit,
     private val onRefreshSessionReview: (SessionKey) -> Unit,
     private val onRecordWorkspaceUpdate: (Context?, (SpatialWorkspaceSnapshot) -> SpatialWorkspaceSnapshot) -> Unit,
@@ -88,6 +89,9 @@ internal class SpatialSessionStreamCoordinator(
     private val onSavedPromptsEvent: (manager: String?, hubGen: Long) -> Unit = { _, _ -> },
     private val onStarredMessagesEvent: (manager: String?, hubGen: Long) -> Unit = { _, _ -> },
     private val onReconcileSessionsLocked: (incoming: List<Session>, complete: Boolean, machineId: String?) -> List<SessionKey> = { _, _, _ -> emptyList() },
+    private val onVisibilityChanged: () -> Unit = {},
+    private val onLiveSessionActivity: (hubGen: Long) -> Unit = {},
+    private val onInvalidateReadOnlyStubLocked: (SessionKey) -> Unit = {},
 ) {
     private val subscribedSessions = mutableSetOf<SessionKey>()
     private val activeTerminalSessions = mutableSetOf<SessionKey>()
@@ -168,11 +172,41 @@ internal class SpatialSessionStreamCoordinator(
 
     /** Caller MUST hold `runtime.terminalGridsLock`. */
     fun isTerminalInUseLocked(ui: SpatialUiState, sessionKey: SessionKey): Boolean {
+        if (SpatialSwarmBoardModel.isReadOnlySwarmStub(ui.sessions.firstOrNull { it.key == sessionKey })) {
+            return false
+        }
         val inspector = ui.subwindowMode as? SubwindowMode.AgentInspector
         val usedByInspector = inspector?.sessionKey == sessionKey && inspector.tab == SubwindowTab.Terminal
         val usedByStandalonePane = (ui.subwindowMode as? SubwindowMode.TerminalPane)?.paneKey == sessionKey
         val usedByDetached = (detachedAgentWindows[sessionKey] ?: 0) > 0
         return usedByInspector || usedByStandalonePane || usedByDetached
+    }
+
+    /** Returns a snapshot of session keys currently attached in at least one Detached Agent Window. */
+    fun attachedDetachedWindowKeysLocked(): Set<SessionKey> = synchronized(runtime.terminalGridsLock) {
+        detachedAgentWindows.keys.toSet()
+    }
+
+    /**
+     * Returns any session keys that just transitioned from a read-only Swarm worker stub to an
+     * authoritative server row while still mounted in a terminal-consuming surface (Detached window or
+     * Inspector Terminal tab) and not yet terminal-tracked. Caller MUST hold `runtime.hubStorageLock`.
+     */
+    fun findPromotedStubTerminalsLocked(previousSessions: List<Session>): List<SessionKey> {
+        val prevStubKeys = previousSessions
+            .filter(SpatialSwarmBoardModel::isReadOnlySwarmStub)
+            .mapTo(HashSet()) { it.key }
+        if (prevStubKeys.isEmpty()) return emptyList()
+        val current = state.value
+        val promotedCandidates = current.sessions
+            .filter { it.key in prevStubKeys && !SpatialSwarmBoardModel.isReadOnlySwarmStub(it) }
+            .map { it.key }
+        if (promotedCandidates.isEmpty()) return emptyList()
+        return synchronized(runtime.terminalGridsLock) {
+            promotedCandidates.filter { key ->
+                isTerminalInUseLocked(current, key) && key !in activeTerminalSessions
+            }
+        }
     }
 
     /** Caller MUST hold `runtime.terminalGridsLock`. */
@@ -233,6 +267,7 @@ internal class SpatialSessionStreamCoordinator(
         dispatchWireDelta(delta)
         loadSessionItems(sessionKey)
         onActiveAssistantChanged()
+        onVisibilityChanged()
         onRecordWorkspaceUpdate(null) { it.copy(activeAssistantSessionKey = sessionKey) }
     }
 
@@ -304,6 +339,102 @@ internal class SpatialSessionStreamCoordinator(
         selectAssistantSession(sessionKey)
     }
 
+    /**
+     * Atomically verifies [expectedHubGen], inserts a read-only Agent session stub if [sessionKey] is unlisted,
+     * and opens it in Agent Inspector while holding `runtime.hubStorageLock` so a hub replacement can NEVER
+     * leak a stale worker stub into the new workspace.
+     */
+    fun openAgentWorkerSession(
+        sessionKey: SessionKey,
+        title: String,
+        tab: SubwindowTab = SubwindowTab.Chat,
+        expectedHubGen: Long,
+    ): Boolean {
+        if (sessionKey.machineId.isBlank() || sessionKey.sessionId.isBlank()) return false
+        val transport: ChatTransport?
+        val hubScope: HubScope?
+        val activeScope: CoroutineScope
+        val delta = synchronized(runtime.hubStorageLock) {
+            if (runtime.lifecycleGen != expectedHubGen) return false
+            terminalNavigationToken += 1L
+            transport = runtime.activeChatTransport
+            hubScope = runtime.activeHubScope
+            activeScope = runtime.hubCoroutineScope ?: defaultScope
+            val previous = subwindowSessionKey(state.value)
+            state.update { current ->
+                val stub = Session(
+                    machineId = sessionKey.machineId,
+                    sessionId = sessionKey.sessionId,
+                    title = title,
+                    status = "stopped",
+                    sourceKind = SpatialSwarmBoardModel.READ_ONLY_SWARM_STUB_SOURCE_KIND,
+                    assistant = false,
+                    capabilities = persona.core.contracts.SessionCapabilities(
+                        read = true,
+                        send = false,
+                        interrupt = false,
+                        approve = false,
+                        terminal = false,
+                        attach = false,
+                        modes = false,
+                        close = false,
+                        rename = false,
+                        model = false,
+                    ),
+                )
+                val existingIdx = current.sessions.indexOfFirst { it.key == sessionKey }
+                val nextSessions = when {
+                    existingIdx < 0 -> {
+                        runtime.searchOpenedSessions[sessionKey] = stub
+                        current.sessions + stub
+                    }
+                    sessionKey in runtime.searchOpenedSessions -> {
+                        // Upgrade any pre-existing unauthoritative placeholder (e.g., from Starred recall)
+                        // into a strict read-only worker stub until an authoritative server row arrives.
+                        runtime.searchOpenedSessions[sessionKey] = stub
+                        current.sessions.toMutableList().apply { set(existingIdx, stub) }
+                    }
+                    else -> current.sessions
+                }
+                current.copy(
+                    sessions = nextSessions,
+                    primaryDestination = PrimaryDestination.Agents,
+                    activeWebDestination = null,
+                    settingsOpen = false,
+                    selectedAgentSessionKey = sessionKey,
+                    subwindowMode = SubwindowMode.AgentInspector(sessionKey, tab),
+                )
+            }
+            val isNowReadOnlyStub = SpatialSwarmBoardModel.isReadOnlySwarmStub(
+                state.value.sessions.firstOrNull { it.key == sessionKey },
+            )
+            if (isNowReadOnlyStub) {
+                runtime.bumpReadOnlyStubGenerationLocked(sessionKey)
+                onInvalidateReadOnlyStubLocked(sessionKey)
+            }
+            buildCleanupDeltaLocked(
+                candidateKeys = listOfNotNull(previous, sessionKey.takeIf { isNowReadOnlyStub }),
+                subscribeKey = sessionKey,
+            )
+        }
+        dispatchWireDelta(delta)
+        onVisibilityChanged()
+        if (transport != null && hubScope != null) {
+            loadSessionItemsFor(
+                sessionKey = sessionKey,
+                hubGen = expectedHubGen,
+                transport = transport,
+                hubScope = hubScope,
+                activeScope = activeScope,
+            )
+        }
+        if (runtime.isCurrentHubGen(expectedHubGen)) {
+            if (tab == SubwindowTab.Terminal) onEnsureTerminalPreview(sessionKey, expectedHubGen, false)
+            if (tab == SubwindowTab.Changes) onRefreshSessionFiles(sessionKey)
+        }
+        return true
+    }
+
     fun openAgentInSubwindow(
         sessionKey: SessionKey,
         tab: SubwindowTab = SubwindowTab.Chat,
@@ -341,6 +472,7 @@ internal class SpatialSessionStreamCoordinator(
             )
         }
         dispatchWireDelta(delta)
+        onVisibilityChanged()
         if (transport != null && hubScope != null) {
             loadSessionItemsFor(
                 sessionKey = sessionKey,
@@ -351,7 +483,7 @@ internal class SpatialSessionStreamCoordinator(
             )
         }
         if (runtime.isCurrentHubGen(capturedHubGen)) {
-            if (tab == SubwindowTab.Terminal) onEnsureTerminalPreview(sessionKey)
+            if (tab == SubwindowTab.Terminal) onEnsureTerminalPreview(sessionKey, capturedHubGen, false)
             if (tab == SubwindowTab.Changes) onRefreshSessionFiles(sessionKey)
         }
     }
@@ -405,7 +537,7 @@ internal class SpatialSessionStreamCoordinator(
         }
         dispatchWireDelta(delta)
         if (runtime.isCurrentHubGen(capturedHubGen)) {
-            onEnsureTerminalPreview(paneKey)
+            onEnsureTerminalPreview(paneKey, capturedHubGen, false)
         }
     }
 
@@ -452,19 +584,23 @@ internal class SpatialSessionStreamCoordinator(
             if (inspectingRemoved) buildCleanupDeltaLocked(listOf(sessionKey)) else null
         }
         delta?.let(::dispatchWireDelta)
+        onVisibilityChanged()
     }
 
     fun switchSubwindowTab(tab: SubwindowTab) {
         val sessionKey: SessionKey
+        val capturedHubGen: Long
         val delta = synchronized(runtime.hubStorageLock) {
             val mode = state.value.subwindowMode as? SubwindowMode.AgentInspector ?: return
             if (mode.tab == tab) return
+            capturedHubGen = runtime.lifecycleGen
             sessionKey = mode.sessionKey
             state.update { it.copy(subwindowMode = mode.copy(tab = tab)) }
             buildCleanupDeltaLocked(listOf(sessionKey))
         }
         dispatchWireDelta(delta)
-        if (tab == SubwindowTab.Terminal) onEnsureTerminalPreview(sessionKey)
+        onVisibilityChanged()
+        if (tab == SubwindowTab.Terminal) onEnsureTerminalPreview(sessionKey, capturedHubGen, false)
         if (tab == SubwindowTab.Changes) onRefreshSessionFiles(sessionKey)
     }
 
@@ -487,6 +623,7 @@ internal class SpatialSessionStreamCoordinator(
             buildCleanupDeltaLocked(listOfNotNull(closingKey))
         }
         dispatchWireDelta(delta)
+        onVisibilityChanged()
     }
 
     fun reviewNextNeedsYou() {
@@ -520,11 +657,14 @@ internal class SpatialSessionStreamCoordinator(
             }
         }
         dispatchWireDelta(delta)
+        onVisibilityChanged()
         nextKeyToLoad?.let(::loadSessionItems)
     }
 
     fun popOutAgentWindow(context: Context, sessionKey: SessionKey) {
+        val capturedHubGen: Long
         val delta = synchronized(runtime.hubStorageLock) {
+            capturedHubGen = runtime.lifecycleGen
             state.update {
                 it.copy(
                     selectedAgentSessionKey = sessionKey,
@@ -535,7 +675,7 @@ internal class SpatialSessionStreamCoordinator(
         }
         dispatchWireDelta(delta)
         loadSessionItems(sessionKey)
-        onEnsureTerminalPreview(sessionKey)
+        onEnsureTerminalPreview(sessionKey, capturedHubGen, false)
         onRecordWorkspaceUpdate(context) { snap ->
             val merged = (listOf(sessionKey) + snap.normalizedDetachedKeys.filterNot { it == sessionKey })
                 .take(SpatialWorkspaceSnapshot.MAX_DETACHED_AGENTS)
@@ -545,27 +685,41 @@ internal class SpatialSessionStreamCoordinator(
     }
 
     fun attachDetachedAgentWindow(sessionKey: SessionKey) {
+        val capturedHubGen: Long
         val delta = synchronized(runtime.hubStorageLock) {
+            capturedHubGen = runtime.lifecycleGen
             synchronized(runtime.terminalGridsLock) {
                 detachedAgentWindows[sessionKey] = (detachedAgentWindows[sessionKey] ?: 0) + 1
             }
             buildCleanupDeltaLocked(emptyList(), subscribeKey = sessionKey)
         }
         dispatchWireDelta(delta)
+        onVisibilityChanged()
         loadSessionItems(sessionKey)
-        onEnsureTerminalPreview(sessionKey)
+        onEnsureTerminalPreview(sessionKey, capturedHubGen, true)
     }
 
     fun detachAgentWindow(sessionKey: SessionKey) {
         val delta = synchronized(runtime.hubStorageLock) {
-            synchronized(runtime.terminalGridsLock) {
+            val closedLast = synchronized(runtime.terminalGridsLock) {
                 val remaining = (detachedAgentWindows[sessionKey] ?: 0) - 1
-                if (remaining > 0) detachedAgentWindows[sessionKey] = remaining
-                else detachedAgentWindows.remove(sessionKey)
+                if (remaining > 0) {
+                    detachedAgentWindows[sessionKey] = remaining
+                    false
+                } else {
+                    detachedAgentWindows.remove(sessionKey)
+                    true
+                }
+            }
+            if (closedLast) {
+                state.update { current ->
+                    if (current.poppedAgentWindowKey == sessionKey) current.copy(poppedAgentWindowKey = null) else current
+                }
             }
             buildCleanupDeltaLocked(listOf(sessionKey))
         }
         dispatchWireDelta(delta)
+        onVisibilityChanged()
     }
 
     /** Cancels event collectors and auto-retry jobs under `runtime.hubStorageLock` and clears tracking under `terminalGridsLock`. */
@@ -994,6 +1148,10 @@ internal class SpatialSessionStreamCoordinator(
             (connection == null || runtime.activeLiveConnection === connection) &&
             runtime.activeTerminalTransport === terminalTransport
         if (!sameConn) return false
+        val isReadOnlyStub = SpatialSwarmBoardModel.isReadOnlySwarmStub(
+            state.value.sessions.firstOrNull { it.key == sessionKey },
+        )
+        if (isReadOnlyStub) return false
         val tracked = synchronized(runtime.terminalGridsLock) { sessionKey in activeTerminalSessions }
         if (!tracked) return false
         onSubscribeTerminalAtCurrentSize(terminalTransport, sessionKey, isReconnect)
@@ -1013,7 +1171,11 @@ internal class SpatialSessionStreamCoordinator(
             val sameConn = (expectedHubGen == null || runtime.lifecycleGen == expectedHubGen) &&
                 runtime.activeTerminalTransport === terminalTransport
             if (!sameConn) return
-            val stillTracked = synchronized(runtime.terminalGridsLock) { sessionKey in activeTerminalSessions }
+            val isReadOnlyStub = SpatialSwarmBoardModel.isReadOnlySwarmStub(
+                state.value.sessions.firstOrNull { it.key == sessionKey },
+            )
+            val stillTracked = !isReadOnlyStub &&
+                synchronized(runtime.terminalGridsLock) { sessionKey in activeTerminalSessions }
             if (stillTracked) return
             terminalTransport.unsubscribe(sessionKey)
             onRecordTerminalUnsubscribeBarrier(sessionKey, expectedHubGen)
@@ -1168,8 +1330,10 @@ internal class SpatialSessionStreamCoordinator(
             is SessionsEvent -> {
                 var assistantManagerChanged = false
                 var confirmedRemovals: List<SessionKey> = emptyList()
+                var promotedTerminalKeys: List<SessionKey> = emptyList()
                 synchronized(runtime.hubStorageLock) {
                     if (runtime.lifecycleGen != hubGen) return
+                    val previousSessions = state.value.sessions
                     runtime.recordSessionsEventLocked(event.machineId, event.sessions)
                     val prevManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
                     // Reconcile against raw authoritative machine rows BEFORE merging preserved search stubs so
@@ -1182,17 +1346,25 @@ internal class SpatialSessionStreamCoordinator(
                         val combined = runtime.mergeMachineSessionsEventLocked(current.sessions, event.machineId, event.sessions)
                         current.copy(sessions = combined)
                     }
+                    promotedTerminalKeys = findPromotedStubTerminalsLocked(previousSessions)
                     val nextManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
                     assistantManagerChanged = prevManager != nextManager
                 }
                 confirmedRemovals.forEach { closeSubwindowIfInspecting(hubGen, it) }
+                if (runtime.isCurrentHubGen(hubGen)) {
+                    promotedTerminalKeys.forEach { key -> onEnsureTerminalPreview(key, hubGen, true) }
+                }
                 if (assistantManagerChanged) onActiveAssistantChanged()
+                onVisibilityChanged()
+                onLiveSessionActivity(hubGen)
             }
             is SessionRowEvent -> {
                 var assistantManagerChanged = false
                 var confirmedRemovals: List<SessionKey> = emptyList()
+                var promotedTerminalKeys: List<SessionKey> = emptyList()
                 synchronized(runtime.hubStorageLock) {
                     if (runtime.lifecycleGen != hubGen) return
+                    val previousSessions = state.value.sessions
                     runtime.recordSessionRowEventLocked(event.session)
                     val prevManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
                     runtime.searchOpenedSessions.remove(event.session.key)
@@ -1201,41 +1373,50 @@ internal class SpatialSessionStreamCoordinator(
                         if (nextSessions === current.sessions) current else current.copy(sessions = nextSessions)
                     }
                     confirmedRemovals = onReconcileSessionsLocked(listOf(event.session), false, null)
+                    promotedTerminalKeys = findPromotedStubTerminalsLocked(previousSessions)
                     val nextManager = SpatialServerEventProjection.normalizeManager(state.value.activeAssistantSession?.manager)
                     assistantManagerChanged = prevManager != nextManager
                 }
                 confirmedRemovals.forEach { closeSubwindowIfInspecting(hubGen, it) }
+                if (runtime.isCurrentHubGen(hubGen)) {
+                    promotedTerminalKeys.forEach { key -> onEnsureTerminalPreview(key, hubGen, true) }
+                }
                 if (assistantManagerChanged) onActiveAssistantChanged()
+                onVisibilityChanged()
+                onLiveSessionActivity(hubGen)
             }
-            is ItemsEvent -> synchronized(runtime.hubStorageLock) {
-                if (runtime.lifecycleGen != hubGen) return
-                val key = SessionKey(event.machineId, event.sessionId)
-                val authoritativeBacklog = event.backlog && !event.fallback
-                if (authoritativeBacklog) {
-                    itemsAutoRetryJobs.remove(key)?.cancel()
-                    itemsAutoRetryAttempts.remove(key)
-                }
-                state.update { current ->
-                    val merged = SpatialParityCodecs.mergeSessionItems(current.itemsBySession[key].orEmpty(), event.items)
-                    val nextLoads = if (authoritativeBacklog) {
-                        current.itemsLoadBySession + (
-                            key to SessionItemsLoadState(
-                                anchored = true,
-                                partial = false,
-                                errorKind = null,
-                                errorMessage = null,
-                                retrying = false,
-                                autoRetryPending = false,
-                            )
-                        )
-                    } else {
-                        current.itemsLoadBySession
+            is ItemsEvent -> {
+                synchronized(runtime.hubStorageLock) {
+                    if (runtime.lifecycleGen != hubGen) return
+                    val key = SessionKey(event.machineId, event.sessionId)
+                    val authoritativeBacklog = event.backlog && !event.fallback
+                    if (authoritativeBacklog) {
+                        itemsAutoRetryJobs.remove(key)?.cancel()
+                        itemsAutoRetryAttempts.remove(key)
                     }
-                    current.copy(
-                        itemsBySession = current.itemsBySession + (key to merged),
-                        itemsLoadBySession = nextLoads,
-                    )
+                    state.update { current ->
+                        val merged = SpatialParityCodecs.mergeSessionItems(current.itemsBySession[key].orEmpty(), event.items)
+                        val nextLoads = if (authoritativeBacklog) {
+                            current.itemsLoadBySession + (
+                                key to SessionItemsLoadState(
+                                    anchored = true,
+                                    partial = false,
+                                    errorKind = null,
+                                    errorMessage = null,
+                                    retrying = false,
+                                    autoRetryPending = false,
+                                )
+                            )
+                        } else {
+                            current.itemsLoadBySession
+                        }
+                        current.copy(
+                            itemsBySession = current.itemsBySession + (key to merged),
+                            itemsLoadBySession = nextLoads,
+                        )
+                    }
                 }
+                if (event.items.isNotEmpty()) onLiveSessionActivity(hubGen)
             }
             is MessageSendStateEvent -> synchronized(runtime.hubStorageLock) {
                 if (runtime.lifecycleGen != hubGen) return
@@ -1313,7 +1494,7 @@ internal class SpatialSessionStreamCoordinator(
             val chat = runtime.activeChatTransport ?: return
             val msg = runtime.activeMessageTransport as? HttpMessageTransport ?: return
             val inbox = runtime.activeInboxTransport as? HttpInboxAssistantTransport ?: return
-            val terminal = runtime.activeTerminalTransport ?: return
+            val terminal = runtime.activeTerminalTransport as? HubTerminalTransport ?: return
             val scopeObj = runtime.activeHubScope ?: return
             wsSnapshotRefreshJob?.cancel()
             wsSnapshotRefreshJob = childScope.launch {

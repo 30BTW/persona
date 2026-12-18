@@ -579,6 +579,7 @@ data class SpatialUiState(
     val hubFeatures: Set<String> = emptySet(),
     val sessionReviews: Map<SessionKey, SpatialSessionReviewState> = emptyMap(),
     val agentModes: SpatialAgentModesState = SpatialAgentModesState(),
+    val swarmBoard: SpatialSwarmBoardState = SpatialSwarmBoardState(),
 ) {
     /** Clears strictly the top-most visible notice (`bannerNotice`, then `photoNotice`, then `approvalReceipt`). */
     fun withShownNoticeDismissed(): SpatialUiState = when {
@@ -601,8 +602,11 @@ data class SpatialUiState(
 
     /** Authoritative pending interactions sorted oldest-first (memoized once per immutable snapshot). */
     val actionableInteractions: List<Interaction> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val readOnlyStubKeys = sessions
+            .filter(SpatialSwarmBoardModel::isReadOnlySwarmStub)
+            .mapTo(HashSet()) { it.key }
         pendingInteractions
-            .filterNot { it.isDisplayMirror || it.isSupervisorHeld }
+            .filterNot { it.isDisplayMirror || it.isSupervisorHeld || it.sessionKey in readOnlyStubKeys }
             .map { it to (parseTime(it.createdAt)?.toEpochMilli() ?: Long.MAX_VALUE) }
             .sortedBy { it.second }
             .map { it.first }
@@ -629,7 +633,7 @@ data class SpatialUiState(
     }
 
     val needsYouCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        pendingInteractions.count { !it.isDisplayMirror && !it.isSupervisorHeld }
+        actionableInteractions.size
     }
 
     val assistantSessions: List<Session> by lazy(LazyThreadSafetyMode.PUBLICATION) {

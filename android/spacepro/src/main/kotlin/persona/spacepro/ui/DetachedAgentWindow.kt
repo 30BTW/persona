@@ -89,6 +89,26 @@ fun DetachedAgentWindow(
             onOpenSnapshot = controller::openStarredSnapshot,
         )
     }
+    val swarmBoardActions = remember(controller) {
+        SwarmBoardActions(
+            onProbeSummary = { session, hubGen ->
+                controller.probeSwarmSummary(session, expectedHubGen = hubGen)
+            },
+            onOpenBoard = { session, hubGen ->
+                controller.openSwarmBoard(session, expectedHubGen = hubGen)
+            },
+            onCloseBoard = controller::closeSwarmBoard,
+            onRefreshBoard = controller::refreshSwarmBoard,
+            onSelectMemberFilter = controller::selectSwarmMemberFilter,
+            onSelectThreadFilter = controller::selectSwarmThreadFilter,
+            onToggleOnlyNew = controller::toggleSwarmOnlyNew,
+            onToggleGoalExpanded = controller::toggleSwarmGoalExpanded,
+            onOpenMemberSession = { member, openGen ->
+                val _ = controller.openSwarmMemberSession(member, expectedOpenGeneration = openGen)
+            },
+            onVisibilityChanged = controller::reconcileSwarmBoardVisibility,
+        )
+    }
     val session = slice.session
     val computer = slice.computer
     var terminalFocused by remember(targetKey) { mutableStateOf(false) }
@@ -363,6 +383,7 @@ fun DetachedAgentWindow(
                         onLoadChatImage = controller::loadChatImage,
                         photoActions = photoActions,
                         starredActions = starredActions,
+                        swarmBoardActions = swarmBoardActions,
                         onClearHighlightedMessage = controller::clearHighlightedMessage,
                     )
                 }
