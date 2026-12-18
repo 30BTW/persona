@@ -976,6 +976,19 @@ var movedClusters = []struct {
 		"renderDotFrames", "marshalUploadedLookManifest", "scaled", "encodePNG", "lookUploadDot", "withAlpha",
 		"grayOut", "inRoundRect", "segmentDist",
 	}},
+	// The isolated preview-origin pure rules (#34788, Lane H2): target-path validation,
+	// frame-ancestors CSP build/strip, outbound credential/cookie stripping, response framing,
+	// WebSocket/HTML predicates, the master-token hash and the AES-GCM session envelope moved to
+	// hub/previeworigin, a library with no Host. preview_origin.go stays in the root for the HTTP
+	// handlers, key derivation, code/device state, routing and the shared Host/Origin canonicalizers,
+	// and calls the package through its exported CleanPath/CSPFrameAncestors/Strip* /SealToken/
+	// OpenToken entry points. The wire path and cookie name remain as root aliases, so they are not
+	// in the locked name list. The row lists the top-level names that left under their old names.
+	{"hub", "hub/previeworigin", nil, []string{
+		"previewMasterHash", "previewCSPFrameAncestors", "cleanPreviewPath", "isWebSocketUpgrade",
+		"previewStrippedCookies", "stripPreviewOutboundCredentials", "applyPreviewResponseHeaders",
+		"stripCSPFrameAncestors", "wantsPreviewHTML",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
