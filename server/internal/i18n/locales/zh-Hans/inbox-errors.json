@@ -73,5 +73,7 @@
   "source_refused": "来源应用拒绝了这次请求。",
   "source_validation": "来源应用在发送前拒绝了这次请求，尚未发送。",
   "source_text_invalid": "来源应用在发送前拒绝了回复文字，尚未发送。",
-  "source_error_code": "{reason}（来源错误码：{code}）"
+  "source_error_code": "{reason}（来源错误码：{code}）",
+  "extension_confirm_forbidden": "扩展不能确认收件箱回复建议。",
+  "extension_rule_forbidden": "启用可见范围限制时，扩展只能按会话创建收件箱规则。"
 }

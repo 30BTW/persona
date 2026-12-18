@@ -3,7 +3,6 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -11,11 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/i18n"
-
-	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // Muting (docs/assistant/inbox.md "Muting", docs/extensions/connectors.md "Structured Inbox attributes"): the user mutes a repository, a chat or a sender from an
@@ -194,7 +192,7 @@ func (s *Service) addMute(ctx context.Context, m InboxMute) (InboxMute, int, err
 		b.mu.Lock()
 		b.mutes = append(b.mutes, m)
 	}
-	changed := b.applyMutes(time.Now(), nil)
+	changed := b.applyMutes(time.Now(), inboxVisibleOnlyLocked(b, ctx))
 	b.mu.Unlock()
 	// The mute stays kept; only the items whose rows failed reopen, so the answer is an error and a retry (the same
 	// mute, idempotent) files them again.
@@ -309,66 +307,60 @@ func (s *Service) InboxUnmute(ctx context.Context, id string) error {
 
 var errNoMuteOption = i18n.ErrEnglish("inbox-errors.cannot_mute")
 
+func inboxItemMuteOpt(b *inboxBook, itemID, tag string) (string, MuteOption, bool, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it, ok := b.items[itemID]
+	if !ok {
+		return "", MuteOption{}, false, false
+	}
+	opts := mutesOf(it)
+	if idx := slices.IndexFunc(opts, func(o MuteOption) bool { return o.Tag == tag }); idx >= 0 {
+		return it.Source, opts[idx], true, true
+	}
+	return it.Source, MuteOption{}, true, false
+}
+
 func (s *Service) inboxMuteRoutes() {
 	s.handle("GET /api/v1/inbox/mutes", func(w http.ResponseWriter, r *http.Request) {
-		if !s.inboxUp(w, r) {
-			return
-		}
-		apierr.WriteJSON(w, map[string]any{"mutes": s.listedMutes()})
+		inboxcontext.ServeInboxRuleList(inboxVisGate(s), w, r, "mutes",
+			func(visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) []InboxMute {
+				all := s.listedMutes()
+				if !ext {
+					return all
+				}
+				s.inbox.mu.Lock()
+				defer s.inbox.mu.Unlock()
+				return inboxcontext.FilterRules(all, func(m InboxMute) bool {
+					return inboxRuleVisibleLocked(&s.inbox, m.Source, m.Tag, m.Value, visCfg, allowed)
+				})
+			})
 	})
 	// Mute what an item has under a tag ({"item_id", "tag"}): the value is read off the item.
 	s.handle("POST /api/v1/inbox/mutes", func(w http.ResponseWriter, r *http.Request) {
-		if !s.inboxUp(w, r) {
-			return
-		}
-		var in struct {
+		type muteIn struct {
 			ItemID string `json:"item_id"`
 			Tag    string `json:"tag"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		b := &s.inbox
-		b.mu.Lock()
-		it, ok := b.items[in.ItemID]
-		var source string
-		var opt *MuteOption
-		if ok {
-			source = it.Source
-			for _, o := range mutesOf(it) {
-				if o.Tag == in.Tag {
-					opt = &o
-					break
+		inboxcontext.ServeInboxItemRule(inboxVisGate(s), w, r,
+			func(in muteIn) string { return in.ItemID }, nil,
+			func(in muteIn) (string, MuteOption, bool, bool) { return inboxItemMuteOpt(&s.inbox, in.ItemID, in.Tag) },
+			func(opt MuteOption) string { return opt.Tag }, errNoMuteOption,
+			func(ctx context.Context, _ muteIn, src string, opt MuteOption) (any, error) {
+				m, settled, err := s.addMute(ctx, InboxMute{Source: src, Tag: opt.Tag, Value: opt.Value, Name: opt.Name})
+				if err != nil {
+					return nil, err
 				}
-			}
-		}
-		b.mu.Unlock()
-		if !ok {
-			apierr.Write(w, http.StatusNotFound, errNoInboxItem)
-			return
-		}
-		if opt == nil {
-			apierr.Write(w, http.StatusBadRequest, errNoMuteOption)
-			return
-		}
-		m, settled, err := s.addMute(r.Context(), InboxMute{Source: source, Tag: opt.Tag, Value: opt.Value, Name: opt.Name})
-		if err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
-			return
-		}
-		m.SourceName = b.sourceName(m.Source)
-		apierr.WriteJSON(w, map[string]any{"mute": m, "settled": settled})
+				m.SourceName = s.inbox.sourceName(m.Source)
+				return map[string]any{"mute": m, "settled": settled}, nil
+			})
 	})
 	s.handle("DELETE /api/v1/inbox/mutes/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !s.inboxUp(w, r) {
-			return
-		}
-		id := r.PathValue("id")
-		if err := s.removeMutes(r.Context(), func(m InboxMute) bool { return m.ID == id }); err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
-			return
-		}
-		apierr.WriteJSON(w, map[string]any{"ok": true})
+		inboxcontext.ServeInboxRuleDelete(inboxVisGate(s), w, r,
+			func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) error {
+				return s.removeMutes(ctx, func(m InboxMute) bool {
+					return m.ID == id && (!ext || inboxRuleVisibleLocked(&s.inbox, m.Source, m.Tag, m.Value, visCfg, allowed))
+				})
+			})
 	})
 }

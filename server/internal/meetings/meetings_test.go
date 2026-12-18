@@ -953,3 +953,76 @@ func TestNoProviderMeansOff(t *testing.T) {
 		t.Fatalf("Book: %v", err)
 	}
 }
+
+func TestUpcomingDetailedIncludesLocationAttendeesAndRedactsPrivateEvents(t *testing.T) {
+	r := newRig(t)
+	inPerson := meetingwire.Occurrence{
+		Event:       "ev_room",
+		Title:       "Coffee 1:1",
+		Start:       base.Add(30 * time.Minute),
+		End:         base.Add(time.Hour),
+		IsOrganizer: true,
+		Location:    "Building 4 Room 202",
+		Attendees:   []string{"Jordan Chen", "Marcus Lin"},
+	}
+	privateEv := meetingwire.Occurrence{
+		Event:         "ev_private",
+		Title:         "SECRETEVENT therapy",
+		Start:         base.Add(2 * time.Hour),
+		End:           base.Add(3 * time.Hour),
+		Meeting:       "111222333",
+		Display:       "111 222 333",
+		OrganizerName: "SECRETORG Example",
+		Location:      "SECRETROOM clinic",
+		Attendees:     []string{"SECRETPERSON Example"},
+		Private:       true,
+	}
+	farFuture := meetingwire.Occurrence{
+		Event:    "ev_far",
+		Title:    "Quarterly Review",
+		Start:    base.Add(20 * 24 * time.Hour),
+		End:      base.Add(20*24*time.Hour + time.Hour),
+		Location: "Main Hall",
+	}
+	r.setCalendar(inPerson, privateEv, farFuture)
+
+	ownerView, err := r.svc.UpcomingDetailed(context.Background(), time.Time{}, 30, false)
+	if err != nil || len(ownerView.Events) != 3 {
+		t.Fatalf("owner UpcomingDetailed = %+v, %v", ownerView, err)
+	}
+	if ownerView.Events[0].Location != "Building 4 Room 202" || !slices.Equal(ownerView.Events[0].Attendees, []string{"Jordan Chen", "Marcus Lin"}) {
+		t.Fatalf("owner event location/attendees = %+v", ownerView.Events[0])
+	}
+	if ownerView.Events[1].Title != "SECRETEVENT therapy" || !ownerView.Events[1].Private {
+		t.Fatalf("owner private event should stay visible to owner: %+v", ownerView.Events[1])
+	}
+
+	// Extension callers holding appointments.read get 7-day busy blocks only (no details, no >7d events).
+	extView, err := r.svc.UpcomingDetailed(context.Background(), time.Time{}, 38, true)
+	if err != nil || len(extView.Events) != 2 {
+		t.Fatalf("extension UpcomingDetailed = %+v, %v", extView, err)
+	}
+	if !extView.Until.Equal(base.Add(7 * 24 * time.Hour)) {
+		t.Fatalf("extension until = %v, want +7d", extView.Until)
+	}
+	for i, ev := range extView.Events {
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ev.Provider != "fake" || ev.Start.IsZero() || ev.End.IsZero() {
+			t.Fatalf("busy block %d missing time/provider: %+v", i, ev)
+		}
+		if strings.Contains(string(raw), "SECRET") || strings.Contains(string(raw), "Coffee") ||
+			strings.Contains(string(raw), "Building 4") || strings.Contains(string(raw), "Jordan") ||
+			ev.EventID != "" || ev.Title != "" || ev.Location != "" || ev.OrganizerName != "" ||
+			ev.MeetingDisplay != "" || len(ev.Attendees) != 0 || ev.Private {
+			t.Fatalf("busy block %d leaked details: %s", i, raw)
+		}
+	}
+	// Passing from beyond +7d also returns no events for busyOnly callers.
+	farExt, err := r.svc.UpcomingDetailed(context.Background(), base.Add(15*24*time.Hour), 7, true)
+	if err != nil || len(farExt.Events) != 0 {
+		t.Fatalf("extension future from = %+v, %v, want 0 events", farExt, err)
+	}
+}

@@ -572,7 +572,7 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/meetings/lark/join/{id}
 -                    GET /api/v1/meetings/lark/upcoming
 -                    GET /api/v1/meetings/rules
--                    GET /api/v1/meetings/upcoming
+appointments.read    GET /api/v1/meetings/upcoming
 -                    GET /api/v1/messaging
 -                    GET /api/v1/messaging/{source}/conversations/{id}/senders
 -                    GET /api/v1/metrics

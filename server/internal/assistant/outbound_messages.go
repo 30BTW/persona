@@ -309,6 +309,9 @@ func inboxDraftSent(ctx context.Context) *assistantwire.InboxDraftSent {
 		d, _ := ctx.Value(sentDraftKey{}).(*outboundvoice.SentDraft) // an automatic send never comes with one
 		return d.Sent()
 	}
+	if a.Proposal.PublishedByExtension != "" {
+		return nil
+	}
 	return outboundvoice.InboxDraftSent(assistantwire.InboxDraftSuggestion, a.Proposal.Text, a.Text, a.Proposal.ToneCard, a.Proposal.Owner)
 }
 

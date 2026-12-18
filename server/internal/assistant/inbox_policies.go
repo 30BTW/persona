@@ -2,15 +2,15 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"sort"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -107,10 +107,10 @@ func (b *inboxBook) policyReason(name string) string {
 // applyPolicies gives the open triaged items the policies cover their tier (a policy set or changed now); items an
 // event's conversation is handling keep theirs (it decides). Under b.mu. The writes are settled (inbox_rollback.go):
 // an item whose row fails gets its old tier back, and setting the policy again gives it the new one.
-func (b *inboxBook) applyPolicies() []*inboxWrite {
+func (b *inboxBook) applyPolicies(only map[string]bool) []*inboxWrite {
 	var changed []*inboxWrite
 	for _, it := range b.items {
-		if !it.open() || it.Tier == "" || it.handled() {
+		if only != nil && !only[it.ID] || !it.open() || it.Tier == "" || it.handled() {
 			continue
 		}
 		if p := tierPolicy(it, b.policyOf(it)); p == nil || it.Tier == p.Tier {
@@ -200,7 +200,7 @@ func (s *Service) setPolicy(ctx context.Context, p InboxPolicy) (InboxPolicy, in
 	}
 	b.mu.Lock()
 	b.policies = next
-	changed := b.applyPolicies()
+	changed := b.applyPolicies(inboxVisibleOnlyLocked(b, ctx))
 	b.mu.Unlock()
 	failed := s.saveWrites(ctx, changed, "its tier by a policy")
 	reconcileInboxAutoStarts(ctx, s)
@@ -213,13 +213,13 @@ func (s *Service) setPolicy(ctx context.Context, p InboxPolicy) (InboxPolicy, in
 	return p, len(changed), nil
 }
 
-// removePolicy takes policy id away; the items keep the tier it gave them (the next triage decides again).
-func (s *Service) removePolicy(ctx context.Context, id string) (bool, error) {
+// removePolicy takes policies drop says yes to away; the items keep the tier they gave them (the next triage decides again).
+func (s *Service) removePolicy(ctx context.Context, drop func(InboxPolicy) bool) (bool, error) {
 	b := &s.inbox
 	b.policiesMu.Lock()
 	defer b.policiesMu.Unlock()
 	b.mu.Lock()
-	next := slices.DeleteFunc(slices.Clone(b.policies), func(p InboxPolicy) bool { return p.ID == id })
+	next := slices.DeleteFunc(slices.Clone(b.policies), drop)
 	removed := len(next) != len(b.policies)
 	b.mu.Unlock()
 	if !removed {
@@ -257,101 +257,79 @@ func validatePolicyFields(tier, twin, autoAgent string) error {
 }
 
 func (s *Service) inboxPolicyRoutes() {
-	savePolicy := func(w http.ResponseWriter, r *http.Request, p InboxPolicy) {
-		saved, applied, err := s.setPolicy(r.Context(), p)
+	savePolicy := func(ctx context.Context, p InboxPolicy) (any, error) {
+		saved, applied, err := s.setPolicy(ctx, p)
 		if err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
-			return
+			return nil, err
 		}
 		saved.SourceName = s.inbox.sourceName(saved.Source)
-		apierr.WriteJSON(w, map[string]any{"policy": saved, "applied": applied})
+		return map[string]any{"policy": saved, "applied": applied}, nil
 	}
 	s.handle("GET /api/v1/inbox/policies", func(w http.ResponseWriter, r *http.Request) {
-		if s.inboxUp(w, r) {
-			apierr.WriteJSON(w, map[string]any{"policies": s.listedPolicies()})
-		}
+		inboxcontext.ServeInboxRuleList(inboxVisGate(s), w, r, "policies",
+			func(visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) []InboxPolicy {
+				all := s.listedPolicies()
+				if !ext {
+					return all
+				}
+				s.inbox.mu.Lock()
+				defer s.inbox.mu.Unlock()
+				return inboxcontext.FilterRules(all, func(p InboxPolicy) bool {
+					return inboxRuleVisibleLocked(&s.inbox, p.Source, p.Tag, p.Value, visCfg, allowed)
+				})
+			})
 	})
 	s.handle("POST /api/v1/inbox/policies", func(w http.ResponseWriter, r *http.Request) {
-		if !s.inboxUp(w, r) {
-			return
-		}
-		var in struct {
+		type policyIn struct {
 			ItemID    string `json:"item_id"`
 			Tag       string `json:"tag"`
 			Tier      string `json:"tier"`
 			Twin      string `json:"twin"`
 			AutoAgent string `json:"auto_agent"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		if err := validatePolicyFields(in.Tier, in.Twin, in.AutoAgent); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		b := &s.inbox
-		b.mu.Lock()
-		it, ok := b.items[in.ItemID]
-		var source string
-		var opt *MuteOption
-		if ok {
-			source = it.Source
-			for _, o := range mutesOf(it) {
-				if o.Tag == in.Tag {
-					opt = &o
-					break
-				}
-			}
-		}
-		b.mu.Unlock()
-		if !ok {
-			apierr.Write(w, http.StatusNotFound, errNoInboxItem)
-			return
-		}
-		if opt == nil {
-			apierr.Write(w, http.StatusBadRequest, errNoPolicyOption)
-			return
-		}
-		savePolicy(w, r, InboxPolicy{Source: source, Tag: opt.Tag, Value: opt.Value, Name: opt.Name, Tier: in.Tier, Twin: in.Twin, AutoAgent: in.AutoAgent})
+		inboxcontext.ServeInboxItemRule(inboxVisGate(s), w, r,
+			func(in policyIn) string { return in.ItemID },
+			func(in policyIn) error { return validatePolicyFields(in.Tier, in.Twin, in.AutoAgent) },
+			func(in policyIn) (string, MuteOption, bool, bool) {
+				return inboxItemMuteOpt(&s.inbox, in.ItemID, in.Tag)
+			},
+			func(opt MuteOption) string { return opt.Tag }, errNoPolicyOption,
+			func(ctx context.Context, in policyIn, src string, opt MuteOption) (any, error) {
+				return savePolicy(ctx, InboxPolicy{
+					Source: src, Tag: opt.Tag, Value: opt.Value, Name: opt.Name,
+					Tier: in.Tier, Twin: in.Twin, AutoAgent: in.AutoAgent,
+				})
+			})
 	})
 	s.handle("PATCH /api/v1/inbox/policies/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !s.inboxUp(w, r) {
-			return
-		}
-		var in struct {
+		type patchIn struct {
 			Tier      string `json:"tier"`
 			Twin      string `json:"twin"`
 			AutoAgent string `json:"auto_agent"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		if err := validatePolicyFields(in.Tier, in.Twin, in.AutoAgent); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		id := r.PathValue("id")
-		b := &s.inbox
-		b.mu.Lock()
-		there := slices.ContainsFunc(b.policies, func(p InboxPolicy) bool { return p.ID == id })
-		b.mu.Unlock()
-		if !there {
-			apierr.Write(w, http.StatusNotFound, errNoPolicy)
-			return
-		}
-		savePolicy(w, r, InboxPolicy{ID: id, Tier: in.Tier, Twin: in.Twin, AutoAgent: in.AutoAgent})
+		inboxcontext.ServeInboxPolicyPatch(inboxVisGate(s), w, r,
+			func(in patchIn) error { return validatePolicyFields(in.Tier, in.Twin, in.AutoAgent) },
+			func(id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) bool {
+				b := &s.inbox
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				return slices.ContainsFunc(b.policies, func(p InboxPolicy) bool {
+					return p.ID == id && (!ext || inboxRuleVisibleLocked(b, p.Source, p.Tag, p.Value, visCfg, allowed))
+				})
+			},
+			errNoPolicy,
+			func(ctx context.Context, id string, in patchIn) (any, error) {
+				return savePolicy(ctx, InboxPolicy{ID: id, Tier: in.Tier, Twin: in.Twin, AutoAgent: in.AutoAgent})
+			})
 	})
 	s.handle("DELETE /api/v1/inbox/policies/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !s.inboxUp(w, r) {
-			return
-		}
-		if _, err := s.removePolicy(r.Context(), r.PathValue("id")); err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
-			return
-		}
-		apierr.WriteJSON(w, map[string]any{"ok": true})
+		inboxcontext.ServeInboxRuleDelete(inboxVisGate(s), w, r,
+			func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) error {
+				_, err := s.removePolicy(ctx, func(p InboxPolicy) bool {
+					return p.ID == id && (!ext || inboxRuleVisibleLocked(&s.inbox, p.Source, p.Tag, p.Value, visCfg, allowed))
+				})
+				return err
+			})
 	})
 }
 

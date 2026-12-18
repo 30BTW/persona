@@ -73,5 +73,7 @@
   "source_refused": "送信元のアプリがリクエストを拒否しました。",
   "source_validation": "送信元のアプリが送信前にリクエストを拒否したため、送信されていません。",
   "source_text_invalid": "送信元のアプリが送信前に返信の本文を拒否したため、送信されていません。",
-  "source_error_code": "{reason}（送信元のエラーコード: {code}）"
+  "source_error_code": "{reason}（送信元のエラーコード: {code}）",
+  "extension_confirm_forbidden": "拡張機能は受信トレイの返信案を確定できません。",
+  "extension_rule_forbidden": "表示範囲の制限が有効な間、拡張機能はチャット単位の受信トレイのルールのみ作成できます。"
 }

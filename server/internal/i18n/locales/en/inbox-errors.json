@@ -73,5 +73,7 @@
   "source_refused": "The source application refused the request.",
   "source_validation": "The source application rejected the request before sending.",
   "source_text_invalid": "The source application rejected the reply text before sending.",
-  "source_error_code": "{reason} (Source error code: {code})"
+  "source_error_code": "{reason} (Source error code: {code})",
+  "extension_confirm_forbidden": "extensions cannot confirm inbox suggestions",
+  "extension_rule_forbidden": "extensions can only create chat-scoped inbox rules while visibility limits apply"
 }

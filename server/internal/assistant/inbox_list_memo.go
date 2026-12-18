@@ -235,6 +235,7 @@ type inboxListResponse struct {
 	Items         []InboxItem                       `json:"items"`
 	StoredSources *assistantwire.InboxStoredSources `json:"stored_sources,omitempty"`
 	Triage        InboxTriage                       `json:"triage"`
+	AIVisible     bool                              `json:"ai_visible,omitempty"`
 }
 
 // writeInboxList writes GET /api/v1/inbox's answer for all (and POST /api/v1/inbox/refresh's): the bytes
