@@ -94,6 +94,22 @@ func (c *Component) ObserveReadSource(ctx context.Context, st ports.LogicalConve
 	return err
 }
 
+// ReadHandoffSource reads a runtime summary and local transcript reference together.
+// A fresh session or a cached summary only needs the reference, which never crosses machines.
+func (c *Component) ReadHandoffSource(ctx context.Context, source logwire.Segment, target string, referenceOnly bool, out any) error {
+	local := source.MachineID != "" && source.MachineID == target
+	if referenceOnly && !local {
+		return nil
+	}
+	params := map[string]any{"session_id": source.SessionID}
+	if referenceOnly {
+		params["reference_only"] = true
+	} else if local {
+		params["include_reference"] = true
+	}
+	return c.PhysicalCall(histguard.WithLiveRead(ctx), source.MachineID, assistantwire.DeviceAssistantHandoff, params, out)
+}
+
 func (c *Component) PhysicalCall(ctx context.Context, machine, method string, p any, out any) error {
 	ctx = context.WithValue(ctx, histguard.LogicalSourceKey{}, true)
 	raw, err := json.Marshal(p)
