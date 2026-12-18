@@ -123,3 +123,27 @@ func TestRound2PersistedAliasKeepsReadOnlyOnNextTurn(t *testing.T) {
 		t.Fatalf("persisted mode = %q, want plan", st.Mode)
 	}
 }
+
+// TestRound3PolicyForModeNormalizesCaseAliases pins the Round-3 P1:
+// policyForMode must normalize before its switch, so every case/alias spelling
+// yields the readOnly sandbox on the FIRST turn (handleStart passes the raw
+// wire mode straight into policyForMode), not only after persistence.
+func TestRound3PolicyForModeNormalizesCaseAliases(t *testing.T) {
+	for _, mode := range []string{
+		"READONLY", "Readonly", "readOnly", "ReadOnly",
+		"readonly", "read-only", "READ-ONLY", " ReadOnly ",
+	} {
+		spec := policyForMode(mode)
+		if spec.approval != "never" {
+			t.Errorf("policyForMode(%q) approval = %q, want never", mode, spec.approval)
+		}
+		if spec.sandbox == nil || spec.sandbox.Type != "readOnly" {
+			t.Errorf("policyForMode(%q) sandbox = %+v, want readOnly (first turn must not fall back to workspaceWrite)", mode, spec.sandbox)
+		}
+	}
+
+	// The normalized canonical token and the bypass alias stay consistent.
+	if spec := policyForMode("BYPASS"); spec.sandbox == nil || spec.sandbox.Type != "dangerFullAccess" {
+		t.Errorf("policyForMode(BYPASS) = %+v, want dangerFullAccess", spec.sandbox)
+	}
+}

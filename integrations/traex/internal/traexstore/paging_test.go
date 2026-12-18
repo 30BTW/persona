@@ -305,3 +305,46 @@ func TestRound2AfterZeroReturnsFirstPage(t *testing.T) {
 			DefaultBackwardLimit, back.Items[0].Seq, len(back.Items))
 	}
 }
+
+// TestRound3TurnsLastUserFallbackForAutomaticWindow pins the Round-3 P2: the
+// turns heuristic records the newest any-user text/image row before the
+// isPagePrompt filter, so a window holding only automatic supervision/wake
+// records still reaches the lastUser fallback instead of anchoring at the cap.
+func TestRound3TurnsLastUserFallbackForAutomaticWindow(t *testing.T) {
+	autoWake := "⏰（Persona 叫醒你，第 1 次）\n请检查节点状态"
+
+	// Case 1: the whole window is automatic records: turnCount == 0 but the
+	// newest automatic user row must anchor the start.
+	all := []runtimesdk.SessionItem{
+		{Seq: 1, Kind: "text", Role: "assistant", Text: "a"},
+		{Seq: 2, Kind: "text", Role: "user", Text: autoWake},
+		{Seq: 3, Kind: "text", Role: "assistant", Text: "a"},
+		{Seq: 4, Kind: "text", Role: "user", Text: autoWake},
+		{Seq: 5, Kind: "text", Role: "assistant", Text: "a"},
+	}
+	pg := pageItems(all, PageParams{Turns: 1})
+	if len(pg.Items) != 2 {
+		t.Fatalf("auto-only window = %d items, want 2 (newest auto user + reply): %+v", len(pg.Items), pg.Items)
+	}
+	if pg.Items[0].Role != "user" || pg.Items[0].Seq != 4 {
+		t.Fatalf("fallback must start at newest auto user seq 4, got seq %d role %s", pg.Items[0].Seq, pg.Items[0].Role)
+	}
+
+	// Case 2: the only real question is older than the item cap, so the scanned
+	// tail counts zero turns but still contains an automatic user row.
+	capped := []runtimesdk.SessionItem{
+		{Seq: 1, Kind: "text", Role: "user", Text: "a real question"},
+		{Seq: 2, Kind: "text", Role: "assistant", Text: "a"},
+		{Seq: 3, Kind: "text", Role: "user", Text: autoWake},
+		{Seq: 4, Kind: "text", Role: "assistant", Text: "a"},
+		{Seq: 5, Kind: "text", Role: "user", Text: autoWake},
+		{Seq: 6, Kind: "text", Role: "assistant", Text: "a"},
+	}
+	pg = pageItems(capped, PageParams{Turns: 1, Limit: 3})
+	if len(pg.Items) != 2 {
+		t.Fatalf("capped auto tail = %d items, want 2: %+v", len(pg.Items), pg.Items)
+	}
+	if pg.Items[0].Seq != 5 {
+		t.Fatalf("real question outside cap must still fall back to newest tail user seq 5, got first seq %d", pg.Items[0].Seq)
+	}
+}

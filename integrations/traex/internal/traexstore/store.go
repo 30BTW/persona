@@ -360,8 +360,8 @@ type historyTokenRegistry struct {
 
 type historyGeneration struct {
 	ino       uint64
-	size      int64
-	prefixCRC uint32 // CRC32-IEEE of the whole file at the last observation
+	size      int64  // bytes actually hashed; paired with prefixCRC from the same read
+	prefixCRC uint32 // CRC32-IEEE of the whole hashed snapshot at the last observation
 	gen       int64
 }
 
@@ -394,20 +394,23 @@ func (r *historyTokenRegistry) token(path string) string {
 		return pathToken
 	}
 	ino := fileInode(st)
-	size := st.Size()
 
-	wholeCRC, knownPrefixCRC, firstCRC := hashHistoryFile(f, prevCopy.size, hasPrev)
+	// The streamed byte count is the exact number of bytes wholeCRC covers, so
+	// the stored size and CRC describe one snapshot even when an active file
+	// grows between Stat and the streaming read (docs/lessons/transcript.md:
+	// active session files grow while being read).
+	wholeCRC, knownPrefixCRC, firstCRC, hashed := hashHistoryFile(f, prevCopy.size, hasPrev)
 
 	rewritten := false
 	if hasPrev {
 		switch {
-		case size < prevCopy.size:
+		case hashed < prevCopy.size:
 			// Truncation/shortening below the previously observed tip.
 			rewritten = true
 		case prevCopy.ino != 0 && ino != 0 && ino != prevCopy.ino:
 			// Atomic replace (write temp + rename).
 			rewritten = true
-		case size >= prevCopy.size && prevCopy.prefixCRC != 0 &&
+		case hashed >= prevCopy.size && prevCopy.prefixCRC != 0 &&
 			knownPrefixCRC != prevCopy.prefixCRC:
 			// Any byte inside the previously observed prefix changed: an
 			// in-place edit or a growing rewrite that keeps the same inode
@@ -426,7 +429,7 @@ func (r *historyTokenRegistry) token(path string) string {
 		cur.gen++
 	}
 	cur.ino = ino
-	cur.size = size
+	cur.size = hashed
 	cur.prefixCRC = wholeCRC
 	gen := cur.gen
 	r.mu.Unlock()
@@ -439,8 +442,12 @@ func (r *historyTokenRegistry) token(path string) string {
 // hashHistoryFile streams the rollout once. It returns the CRC of the whole
 // current file, the CRC of the first prevSize bytes as read now (when a
 // previous generation exists, used to detect a mutated prefix after a grow),
-// and the CRC of the first newline-terminated record for the stable token body.
-func hashHistoryFile(f *os.File, prevSize int64, hasPrev bool) (wholeCRC, knownPrefixCRC, firstCRC uint32) {
+// the CRC of the first newline-terminated record for the stable token body,
+// and the exact number of bytes streamed (the byte count wholeCRC covers). The
+// caller pairs that count with wholeCRC rather than an earlier Stat size so an
+// active file that grows during the read cannot leave size and CRC from
+// different snapshots.
+func hashHistoryFile(f *os.File, prevSize int64, hasPrev bool) (wholeCRC, knownPrefixCRC, firstCRC uint32, hashed int64) {
 	wholeHash := crc32.NewIEEE()
 	firstHash := crc32.NewIEEE()
 	var prefixHash hash.Hash32
@@ -489,7 +496,7 @@ func hashHistoryFile(f *os.File, prevSize int64, hasPrev bool) (wholeCRC, knownP
 		firstHash.Write(firstLine)
 	}
 	firstCRC = firstHash.Sum32()
-	return wholeCRC, knownPrefixCRC, firstCRC
+	return wholeCRC, knownPrefixCRC, firstCRC, total
 }
 
 // Tail reads events appended after byte offset and returns their items plus

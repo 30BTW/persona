@@ -213,11 +213,19 @@ func pageBackward(base []runtimesdk.SessionItem, beforeSeq int64, turns, limit i
 		lastUser := -1
 		start = minStart
 		for i := m - 1; i >= minStart; i-- {
-			if !isPagePrompt(base[i]) {
-				continue
+			it := base[i]
+			// Anchor fallback records the newest ANY user text/image row, taken
+			// before the isPagePrompt filter: a window that holds only automatic
+			// supervision/wake/scheduled records (or whose real question lies
+			// past the item cap) still reaches the fallback. Mirrors the
+			// lastUser assignment in runtime-sdk/lib/items.js page().
+			if it.Role == "user" && (it.Kind == "text" || it.Kind == "image" || it.Kind == "") {
+				if lastUser < 0 {
+					lastUser = i
+				}
 			}
-			if lastUser < 0 {
-				lastUser = i
+			if !isPagePrompt(it) {
+				continue
 			}
 			turnCount++
 			if turnCount == want {

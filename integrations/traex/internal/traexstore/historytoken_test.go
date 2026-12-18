@@ -1,8 +1,11 @@
 package traexstore
 
 import (
+	"hash/crc32"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -90,5 +93,142 @@ func TestRound2HistoryTokenRewrites(t *testing.T) {
 	t4 := HistoryToken(path)
 	if t4 == t3 {
 		t.Fatal("truncation did not change the history token")
+	}
+}
+
+// TestRound3HashHistoryFileReturnsHashedBytes pins the Round-3 P2 contract:
+// hashHistoryFile reports the exact byte count it streamed and the whole-file
+// CRC is over precisely those bytes (multi-chunk file, larger than the 64KiB
+// read buffer).
+func TestRound3HashHistoryFileReturnsHashedBytes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollout.jsonl")
+	first := `{"type":"session_meta","id":"t1"}` + "\n"
+	// ~200 KiB of records so the stream crosses several 64KiB reads.
+	var b strings.Builder
+	b.WriteString(first)
+	line := strings.Repeat("0123456789abcdef", 64) + "\n" // 1025 bytes
+	for b.Len() < 200*1024 {
+		b.WriteString(line)
+	}
+	content := []byte(b.String())
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	wholeCRC, _, firstCRC, hashed := hashHistoryFile(f, 0, false)
+	if hashed != int64(len(content)) {
+		t.Fatalf("hashed bytes = %d, want %d", hashed, len(content))
+	}
+	if want := crc32.ChecksumIEEE(content); wholeCRC != want {
+		t.Fatalf("wholeCRC = %08x, want %08x over %d bytes", wholeCRC, want, len(content))
+	}
+	wantFirst := crc32.ChecksumIEEE([]byte(strings.TrimSuffix(first, "\n")))
+	if firstCRC != wantFirst {
+		t.Fatalf("firstCRC = %08x, want %08x", firstCRC, wantFirst)
+	}
+}
+
+// TestRound3TokenPairsHashedSizeWithCRC verifies the registry stores the
+// streamed byte count paired with the CRC of exactly that many bytes, rather
+// than an earlier Stat size. The two must be one snapshot even on a large file.
+func TestRound3TokenPairsHashedSizeWithCRC(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollout.jsonl")
+	content := []byte("{\"type\":\"session_meta\"}\n" + strings.Repeat("x", 150*1024) + "\n")
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tok := HistoryToken(path); tok == "" {
+		t.Fatal("empty token")
+	}
+
+	historyTokens.mu.Lock()
+	g := historyTokens.seens[path]
+	var got historyGeneration
+	if g != nil {
+		got = *g
+	}
+	historyTokens.mu.Unlock()
+	if g == nil {
+		t.Fatal("registry did not record the path")
+	}
+	if got.size != int64(len(content)) {
+		t.Fatalf("stored size = %d, want hashed %d", got.size, len(content))
+	}
+	if want := crc32.ChecksumIEEE(content); got.prefixCRC != want {
+		t.Fatalf("stored CRC = %08x, want %08x for %d bytes", got.prefixCRC, want, len(content))
+	}
+	if got.gen != 0 {
+		t.Fatalf("first observation gen = %d, want 0", got.gen)
+	}
+}
+
+// TestRound3ConcurrentAppendNeverRotatesToken exercises the Stat/read growth
+// window directly: many readers observe the same actively-appended file. Under
+// the consistent size/CRC pairing a pure append is never a rewrite, so the
+// generation suffix stays zero. The assertion is an invariant of the fix and is
+// therefore timing-independent; it also runs under -race.
+func TestRound3ConcurrentAppendNeverRotatesToken(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollout.jsonl")
+	first := "{\"type\":\"session_meta\",\"id\":\"t1\"}\n"
+	if err := os.WriteFile(path, []byte(first), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const readers = 6
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for r := 0; r < readers; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = HistoryToken(path)
+			}
+		}()
+	}
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		close(stop)
+		wg.Wait()
+		t.Fatal(err)
+	}
+	for i := 0; i < 200; i++ {
+		if _, err := f.WriteString("{\"type\":\"response_item\",\"seq\":" + strings.Repeat("1", 20) + "}\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(stop)
+	wg.Wait()
+
+	tok := HistoryToken(path)
+	if !strings.HasSuffix(tok, ".r0") {
+		t.Fatalf("pure concurrent appends rotated generation: token %q must end .r0", tok)
+	}
+	historyTokens.mu.Lock()
+	g := historyTokens.seens[path]
+	gen := int64(-1)
+	if g != nil {
+		gen = g.gen
+	}
+	historyTokens.mu.Unlock()
+	if gen != 0 {
+		t.Fatalf("generation = %d after pure concurrent appends, want 0", gen)
 	}
 }
