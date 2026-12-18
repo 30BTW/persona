@@ -3,6 +3,7 @@ package selfcheck
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -87,5 +88,127 @@ func TestRenderEfficiencyAndBloatAcrossAllLocales(t *testing.T) {
 		Efficiency: &assistantwire.SelfCheckEfficiency{Unknown: true},
 	}); got != "" {
 		t.Fatalf("unknown efficiency line = %q, want empty", got)
+	}
+}
+
+func TestAutopullRecommendationsAcrossLocales(t *testing.T) {
+	until := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	future := until.Add(time.Hour)
+	expired := until.Add(-time.Minute)
+
+	cases := []struct {
+		name     string
+		status   *assistantwire.SelfCheckAutopullStatus
+		wantCode assistantwire.SelfCheckRecCode
+		wantSub  string
+	}{
+		{
+			name: "inactive_policy",
+			status: &assistantwire.SelfCheckAutopullStatus{
+				Enabled: true, Active: false, OrchestrationPolicy: "guided", SupervisionMode: "all",
+			},
+			wantCode: assistantwire.SelfCheckRecAutopullInactive,
+			wantSub:  "guided",
+		},
+		{
+			name: "inactive_supervision",
+			status: &assistantwire.SelfCheckAutopullStatus{
+				Enabled: true, Active: false, OrchestrationPolicy: "autonomous", SupervisionMode: "off",
+			},
+			wantCode: assistantwire.SelfCheckRecAutopullInactive,
+			wantSub:  "off",
+		},
+		{
+			name: "inactive_standby_suppressed",
+			status: &assistantwire.SelfCheckAutopullStatus{
+				Enabled: true, Active: false, OrchestrationPolicy: "autonomous", SupervisionMode: "all",
+			},
+			wantCode: "",
+		},
+		{
+			name: "quota_limit_detail",
+			status: &assistantwire.SelfCheckAutopullStatus{
+				Enabled: true, Active: true, LastSweepOutcome: assistantwire.SelfCheckAutopullQuotaLimit,
+				QuotaLimitDetail: &assistantwire.SelfCheckAutopullQuotaLimitDetail{
+					Launcher: " relay ", Model: " provider/deprecated-model ", ResetAt: future,
+				},
+			},
+			wantCode: assistantwire.SelfCheckRecAutopullQuotaLimit,
+			wantSub:  "relay/provider/deprecated-model",
+		},
+		{
+			name: "quota_limit_target_only",
+			status: &assistantwire.SelfCheckAutopullStatus{
+				Enabled: true, Active: true, LastSweepOutcome: assistantwire.SelfCheckAutopullNotYetSwept,
+				QuotaLimitDetail: &assistantwire.SelfCheckAutopullQuotaLimitDetail{Launcher: "claude"},
+			},
+			wantCode: assistantwire.SelfCheckRecAutopullQuotaLimit,
+			wantSub:  "claude",
+		},
+		{
+			name: "quota_limit_generic",
+			status: &assistantwire.SelfCheckAutopullStatus{
+				Enabled: true, Active: true, LastSweepOutcome: assistantwire.SelfCheckAutopullQuotaLimit,
+			},
+			wantCode: assistantwire.SelfCheckRecAutopullQuotaLimit,
+		},
+		{
+			name: "quota_limit_expired_suppressed",
+			status: &assistantwire.SelfCheckAutopullStatus{
+				Enabled: true, Active: true, LastSweepOutcome: assistantwire.SelfCheckAutopullQuotaLimit,
+				QuotaLimitDetail: &assistantwire.SelfCheckAutopullQuotaLimitDetail{
+					Launcher: "relay", Model: "provider/deprecated-model", ResetAt: expired,
+				},
+			},
+			wantCode: "",
+		},
+		{
+			name: "quota_limit_live_recovered_suppressed",
+			status: &assistantwire.SelfCheckAutopullStatus{
+				Enabled: true, Active: true, LastSweepAt: until.Add(-time.Minute),
+				LastSweepOutcome: assistantwire.SelfCheckAutopullQuotaLimit,
+				Directions:       []assistantwire.SelfCheckAutopullDirection{{DirectionID: "d1", LastOutcome: assistantwire.SelfCheckAutopullQuotaLimit}},
+			},
+			wantCode: "",
+		},
+		{
+			name: "nil_status_suppressed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+				rep := assistantwire.SelfCheckReport{
+					WindowHours:    24,
+					Until:          until,
+					AutopullStatus: tc.status,
+				}
+				rep.Recommendations = BuildRecommendations(lang, &rep, nil, 0, "", 10, 1, 5)
+				if rep.Actionable() {
+					t.Fatalf("[%s] autopull advisory must not flip Actionable(): %+v", lang, rep.Recommendations)
+				}
+				if len(rep.Recommendations) == 0 || rep.Recommendations[0].Code != assistantwire.SelfCheckRecHealthyDay {
+					t.Fatalf("[%s] healthy_day must be preserved first, got %+v", lang, rep.Recommendations)
+				}
+				if tc.wantCode == "" {
+					if len(rep.Recommendations) != 1 {
+						t.Fatalf("[%s] expected only healthy_day, got %+v", lang, rep.Recommendations)
+					}
+					continue
+				}
+				if len(rep.Recommendations) != 2 || rep.Recommendations[1].Code != tc.wantCode {
+					t.Fatalf("[%s] got recs %+v, want second code %q", lang, rep.Recommendations, tc.wantCode)
+				}
+				msg := rep.Recommendations[1].Message
+				if strings.Contains(msg, "assistant-self_check.") || strings.Contains(msg, "{") || strings.Contains(msg, "}") ||
+					strings.Contains(msg, "()") || strings.Contains(msg, "\uff08\uff09") {
+					t.Fatalf("[%s] malformed rendered message: %q", lang, msg)
+				}
+				if tc.wantSub != "" && !strings.Contains(msg, tc.wantSub) {
+					t.Fatalf("[%s] message %q missing %q", lang, msg, tc.wantSub)
+				}
+			}
+		})
 	}
 }

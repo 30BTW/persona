@@ -26,6 +26,8 @@ const (
 	SelfCheckRecKeepManualBoundary SelfCheckRecCode = "keep_manual_boundary"
 	SelfCheckRecHealthyDay         SelfCheckRecCode = "healthy_day"
 	SelfCheckRecInstructionBloat   SelfCheckRecCode = "instruction_bloat"
+	SelfCheckRecAutopullInactive   SelfCheckRecCode = "autopull_inactive"
+	SelfCheckRecAutopullQuotaLimit SelfCheckRecCode = "autopull_quota_limit"
 )
 
 // Valid reports whether c is a supported self-check recommendation code.
@@ -33,7 +35,8 @@ func (c SelfCheckRecCode) Valid() bool {
 	switch c {
 	case SelfCheckRecStandingAuthBot, SelfCheckRecModelFallback, SelfCheckRecCardLedgerBugs,
 		SelfCheckRecStalledBacklog, SelfCheckRecAutoReviewBlocked, SelfCheckRecKeepManualBoundary,
-		SelfCheckRecHealthyDay, SelfCheckRecInstructionBloat:
+		SelfCheckRecHealthyDay, SelfCheckRecInstructionBloat,
+		SelfCheckRecAutopullInactive, SelfCheckRecAutopullQuotaLimit:
 		return true
 	default:
 		return false
@@ -278,20 +281,29 @@ type SelfCheckAutopullDirection struct {
 	LastReplenishWakeAt     time.Time                `json:"last_replenish_wake_at,omitzero"`
 }
 
+// SelfCheckAutopullQuotaLimitDetail identifies the launcher, model, and optional reset time
+// when autopull is blocked by a quota limit. It never carries raw error text or credentials.
+type SelfCheckAutopullQuotaLimitDetail struct {
+	Launcher string    `json:"launcher,omitempty"`
+	Model    string    `json:"model,omitempty"`
+	ResetAt  time.Time `json:"reset_at,omitzero"`
+}
+
 // SelfCheckAutopullStatus is the read-only, fail-open idle-direction autopull and
 // replenishment observability summary attached to SelfCheckReport.
 // It never affects SelfCheckReport.Actionable().
 type SelfCheckAutopullStatus struct {
-	Enabled             bool                         `json:"enabled"`
-	ReplenishEnabled    bool                         `json:"replenish_enabled"`
-	OrchestrationPolicy string                       `json:"orchestration_policy"`
-	SupervisionMode     string                       `json:"supervision_mode"`
-	Active              bool                         `json:"active"`
-	ReplenishActive     bool                         `json:"replenish_active"`
-	Unknown             bool                         `json:"unknown,omitempty"`
-	LastSweepAt         time.Time                    `json:"last_sweep_at,omitzero"`
-	LastSweepOutcome    SelfCheckAutopullOutcome     `json:"last_sweep_outcome,omitempty"`
-	Directions          []SelfCheckAutopullDirection `json:"directions"`
+	Enabled             bool                               `json:"enabled"`
+	ReplenishEnabled    bool                               `json:"replenish_enabled"`
+	OrchestrationPolicy string                             `json:"orchestration_policy"`
+	SupervisionMode     string                             `json:"supervision_mode"`
+	Active              bool                               `json:"active"`
+	ReplenishActive     bool                               `json:"replenish_active"`
+	Unknown             bool                               `json:"unknown,omitempty"`
+	LastSweepAt         time.Time                          `json:"last_sweep_at,omitzero"`
+	LastSweepOutcome    SelfCheckAutopullOutcome           `json:"last_sweep_outcome,omitempty"`
+	QuotaLimitDetail    *SelfCheckAutopullQuotaLimitDetail `json:"quota_limit_detail,omitempty"`
+	Directions          []SelfCheckAutopullDirection       `json:"directions"`
 }
 
 // SelfCheckBloatSeverity classifies one audited notes or instruction file against its byte thresholds.
