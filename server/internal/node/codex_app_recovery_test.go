@@ -514,12 +514,7 @@ func TestCodexDesktopProcessDetection(t *testing.T) {
 }
 
 func TestCodexAppRecoveryLocalizedStrings(t *testing.T) {
-	keys := []string{
-		codexDesktopRecoverableKey,
-		codexDesktopContinueOnlyKey,
-		"codex-takeover.app_running",
-		"codex-takeover.app_confirmation_required",
-	}
+	keys := []string{codexDesktopRecoverableKey, codexDesktopContinueOnlyKey, "codex-takeover.app_running", "codex-takeover.app_confirmation_required"}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		for _, key := range keys {
 			got := i18n.T(lang, key)

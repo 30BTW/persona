@@ -451,6 +451,29 @@ func TestRouterBindOnceConcurrent(t *testing.T) {
 	}
 }
 
+// TestBindIfCurrentKeepsTheDirectBirthGeneration pins the W6-3a startup path:
+// the direct publish already bound the first Node once, so the follow-up adopt
+// must not bump the generation; a different reconnect Node still rebinds once.
+func TestBindIfCurrentKeepsTheDirectBirthGeneration(t *testing.T) {
+	router := NewRouter[*genConn]()
+	first := &genConn{gen: 0}
+	BindIfCurrent(router, first)
+	if got := router.Load(); got != first || router.Snapshot().Generation() != 1 {
+		t.Fatalf("first bind = %v gen %d", got, router.Snapshot().Generation())
+	}
+	BindIfCurrent(router, first) // same Node: no second generation
+	if gen := router.Snapshot().Generation(); gen != 1 {
+		t.Fatalf("same-Node adopt bumped generation to %d", gen)
+	}
+	second := &genConn{gen: 1}
+	BindIfCurrent(router, second) // reconnect: one fresh generation
+	if got := router.Load(); got != second || router.Snapshot().Generation() != 2 {
+		t.Fatalf("reconnect bind = %v gen %d", got, router.Snapshot().Generation())
+	}
+	var nilRouter *Router[*genConn]
+	BindIfCurrent(nilRouter, first) // nil-safe no-op
+}
+
 // TestStandalonePrivateRoutersEndWithConnection is the #4259 contrast: a
 // Node without a Resident keeper gives every process a PRIVATE router bound to
 // that one Connection. When the Connection ends, stopAtConnectionEnd stops

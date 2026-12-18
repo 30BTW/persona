@@ -187,3 +187,31 @@ func TestW63KeepStoppedProcClearsExactRecovery(t *testing.T) {
 	k.keep(n, map[string]*assistantProc{id: p})
 	w63Check(t, k.recovery.Lookup(id) == r2 && r2.proc == q, "stale discard deleted the replacement's rebound row")
 }
+
+// W6-3a (F6): a restored runner is born straight into the keyed view + authority; same-node adopt keeps one router generation, reconnect migrates and rebinds once.
+func TestW63aDirectRestoreBirthAndAdoptIsStable(t *testing.T) {
+	id, key := "w63a-direct", "w63a-key"
+	k, n := newAssistantKeeper(), assistantNode(t)
+	n.keeperState = k
+	p := fakeAssistantProc(id, 5301, "", false, false)
+	p.cx = &codexConn{p: p, key: key}
+	n.publishSession(p)
+	w63Check(t, n.processes.Session(id) == p && n.processes.Provisional(key) == p && k.sessions.Has(id, p), "direct birth missed a table")
+	gen := k.router.Snapshot().Generation()
+	w63Check(t, len(k.adopt(n)) == 1 && k.router.Load() == n && k.router.Snapshot().Generation() == gen && n.processes.Session(id) == p, "same-node adopt moved or rebound")
+	m := assistantNode(t)
+	m.keeperState = k
+	w63Check(t, len(k.adopt(m)) == 1 && m.processes.Session(id) == p && m.processes.Provisional(key) == p && k.router.Load() == m && k.router.Snapshot().Generation() == gen+1, "reconnect migration/rebind wrong")
+}
+
+// A direct-born proc that exits between publish and adopt is evicted from the view (session + Codex key) and authority.
+func TestW63aDirectRestoreDeadBeforeAdoptEvicted(t *testing.T) {
+	id, key := "w63a-dead", "w63a-dead-key"
+	k, n := newAssistantKeeper(), assistantNode(t)
+	n.keeperState = k
+	p := fakeAssistantProc(id, 5302, "", false, false)
+	p.cx = &codexConn{p: p, key: key}
+	n.publishSession(p)
+	close(p.exited)
+	w63Check(t, len(k.adopt(n)) == 0 && n.processes.Session(id) == nil && n.processes.Provisional(key) == nil && !k.sessions.Present(id), "dead direct proc leaked a table")
+}
