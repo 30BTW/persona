@@ -236,11 +236,7 @@ func TestToolLoadingUsesTheConversationRole(t *testing.T) {
 		{"ordinary", "side0001", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, _ := json.Marshal(map[string]any{"assistant": true, "session_id": tc.session})
-			out, handled, err := s.NodeRequest(t.Context(), "mac", "mcp.tools", raw)
-			if err != nil || !handled {
-				t.Fatalf("tool list: %v, handled %v", err, handled)
-			}
+			out := privacyRequest(t, s, "mac", "mcp.tools", map[string]any{"assistant": true, "session_id": tc.session})
 			b, _ := json.Marshal(out)
 			var res struct {
 				Tools []proto.Tool `json:"tools"`

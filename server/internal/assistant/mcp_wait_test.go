@@ -190,18 +190,14 @@ func TestMCPWaitInteractionKindOverride(t *testing.T) {
 func TestMCPWaitNodeRequestRequiresOptIn(t *testing.T) {
 	ft, events := newMCPWaitTest(t)
 	params := json.RawMessage(`{"name":"unknown","args":{},"wait_updates":true,"call_id":"10000000-0000-4000-8000-000000000004"}`)
-	if _, handled, err := ft.s.NodeRequest(context.Background(), "mac", "mcp.call", params); !handled || err != nil {
-		t.Fatalf("NodeRequest handled = %v, err = %v", handled, err)
-	}
+	privacyRequest(t, ft.s, "mac", "mcp.call", params)
 	nextMCPWaitEvent(t, events, "10000000-0000-4000-8000-000000000004", proto.MCPWaitComputer)
 	stillLive := ft.s.mcpWaits.HasCall("10000000-0000-4000-8000-000000000004")
 	if stillLive {
 		t.Fatal("the live call registration survived its tool result")
 	}
 	params = json.RawMessage(`{"name":"unknown","args":{},"call_id":"10000000-0000-4000-8000-000000000005"}`)
-	if _, handled, err := ft.s.NodeRequest(context.Background(), "mac", "mcp.call", params); !handled || err != nil {
-		t.Fatalf("old NodeRequest handled = %v, err = %v", handled, err)
-	}
+	privacyRequest(t, ft.s, "mac", "mcp.call", params)
 	assertNoMCPWaitEvent(t, events, "a call without wait_updates published")
 }
 
@@ -223,9 +219,7 @@ func TestMCPWaitNodeRequestRejectsInvalidAndDuplicateIDs(t *testing.T) {
 	defer ft.s.endMCPWait(registered)
 	nextMCPWaitEvent(t, events, liveID, proto.MCPWaitComputer)
 	params := json.RawMessage(`{"name":"unknown","args":{},"wait_updates":true,"call_id":"` + liveID + `"}`)
-	if _, handled, err := ft.s.NodeRequest(context.Background(), "other", "mcp.call", params); !handled || err != nil {
-		t.Fatalf("a duplicate id must not fail the tool call: handled = %v, err = %v", handled, err)
-	}
+	privacyRequest(t, ft.s, "other", "mcp.call", params)
 	assertNoMCPWaitEvent(t, events, "a duplicate live id replaced or reused the origin")
 }
 

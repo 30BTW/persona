@@ -140,11 +140,7 @@ func TestGroupGuestAllowsLegacyWorkMachine(t *testing.T) {
 		posted = append(posted, append(json.RawMessage(nil), params...))
 		return map[string]any{}, nil
 	})
-	raw, _ := json.Marshal(map[string]any{"session_id": "sess-work", "name": botGroupReplyTool, "args": map[string]any{"text": "here is the answer"}})
-	res, handled, err := s.NodeRequest(ctx, "work", "mcp.call", raw)
-	if err != nil || !handled {
-		t.Fatal(err, handled)
-	}
+	res := privacyRequest(t, s, "work", "mcp.call", map[string]any{"session_id": "sess-work", "name": botGroupReplyTool, "args": map[string]any{"text": "here is the answer"}})
 	if out, _ := res.(proto.ToolResult); out.IsError || len(posted) != 1 || !bytes.Contains(posted[0], []byte(`"guest":"bg_1"`)) {
 		t.Fatalf("a legacy work machine did not run the guest tool: %+v, posted %s", out, posted)
 	}

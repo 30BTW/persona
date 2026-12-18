@@ -2305,16 +2305,32 @@ func (s *Service) machineIDs(ctx context.Context) string {
 // agentCallerSpace uses the calling conversation on its own machine. Calls without
 // a snapshot use only the node-attested launch directory, if available.
 func (s *Service) agentCallerSpace(ctx context.Context, machine, self string) string {
+	space, _ := s.callerSpaceKnown(ctx, machine, self)
+	return space
+}
+
+// callerSpaceKnown is agentCallerSpace and whether it could be told: a space seat's, its session's or an attested cwd's.
+func (s *Service) callerSpaceKnown(ctx context.Context, machine, self string) (string, bool) {
 	if seat, _ := s.activeSupervisor(ctx, self); seat.IsSpace() {
-		return seat.Space
+		return seat.Space, true
 	}
 	if self != "" && machine != "" {
 		if c, ok := s.callerSpaceSession(ctx, machine, self); ok {
-			return runSpace(c) // a space's subdirectories count for the tools' access boundary
+			return runSpace(c), true // a space's subdirectories count for the tools' access boundary
 		}
-		return runSpace(proto.Session{Cwd: s.callerCwd(ctx, machine, self)})
+		cwd := s.callerCwd(ctx, machine, self)
+		return runSpace(proto.Session{Cwd: cwd}), cwd != ""
 	}
-	return ""
+	return "", false
+}
+
+// noticePrivate: lead's notice in space slug is masked; with none (a direction seat), its conversation's, unknown private.
+func (s *Service) noticePrivate(ctx context.Context, slug, lead string) bool {
+	if slug != "" {
+		return s.privateSupervisor(ctx, slug)
+	}
+	space, known := s.callerSpaceKnown(ctx, s.directionMachineNow(ctx, lead), lead)
+	return !known || s.privateSupervisor(ctx, space)
 }
 
 // findAgent resolves a full id, prefix, or exact session alias without a specific caller scope (for internal manager
