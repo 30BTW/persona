@@ -109,9 +109,10 @@ func (k *bridgeKV) readCount() int {
 // The real outbound-style codes are bound by the composition root and pinned by
 // its wiring test in internal/modules/all.
 const (
-	testHintDecisionAsk = "fixture.decision_ask"
-	testHintDialect     = "fixture.dialect_residual"
-	testGuardWhitespace = "fixture.whitespace"
+	testHintDecisionAsk        = "fixture.decision_ask"
+	testHintDialect            = "fixture.dialect_residual"
+	testGuardWhitespace        = "fixture.whitespace"
+	testHintReferencedDocStale = "brief.referenced_doc_stale"
 )
 
 // Test-only target registration. The production registration happens in the
@@ -124,8 +125,9 @@ func init() {
 	RegisterModeBridgeTarget("test-compose", ModeBridgeDomainCompose, "extension.test-compose-style")
 	RegisterModeBridgeTarget("test-doc", ModeBridgeDomainDoc, "extension.test-doc-brief")
 	outboundhook.RegisterAnnotationHints("test-hook-hints", map[string]outboundhookwire.AnnotationHint{
-		testHintDecisionAsk: outboundhookwire.AnnotationHintMissingDecisionAsk,
-		testHintDialect:     outboundhookwire.AnnotationHintDialectResidual,
+		testHintDecisionAsk:        outboundhookwire.AnnotationHintMissingDecisionAsk,
+		testHintDialect:            outboundhookwire.AnnotationHintDialectResidual,
+		testHintReferencedDocStale: outboundhookwire.AnnotationHintReferencedDocStale,
 	})
 }
 
@@ -302,7 +304,7 @@ func newBridgeComponent(t *testing.T, kv *bridgeKV, composeMode, docMode outboun
 	sh := newStubHost(t)
 	sh.mode = composeMode
 	host := &bridgeHost{stubHost: sh, kv: kv, docMode: docMode}
-	return NewWithCompleter(host, nil), host
+	return New(host), host
 }
 
 // Running the full bridge once migrates every active domain. After the first
@@ -516,7 +518,7 @@ func TestModeBridgeRuntimeSwitchOffSkipsIOAndReenableMigrates(t *testing.T) {
 	sh := newStubHost(t)
 	sh.mode = outboundcompose.ModeEnforce
 	host := &bridgeHost{stubHost: sh, kv: kv, docMode: outboundcompose.ModeOff}
-	comp := NewWithCompleter(host, nil, WithModuleSwitchOn(moduleOn))
+	comp := New(host, WithModuleSwitchOn(moduleOn))
 
 	const moduleID = "test-compose"
 	if target, ok := modeBridgeTargetFor(ModeBridgeDomainCompose); !ok || target.moduleID != moduleID {
@@ -563,9 +565,8 @@ func TestModeBridgeRuntimeSwitchOffSkipsIOAndReenableMigrates(t *testing.T) {
 	// A switch that names a different module must not gate this target: the
 	// registry carries the target's own module id.
 	otherKV := newBridgeKV()
-	otherComp := NewWithCompleter(
+	otherComp := New(
 		&bridgeHost{stubHost: newStubHost(t), kv: otherKV, docMode: outboundcompose.ModeOff},
-		nil,
 		WithModuleSwitchOn(func(id string) bool { return id != "unrelated-module" }),
 	)
 	otherComp.runDomainModeBridge(context.Background(), otherKV, ModeBridgeDomainCompose)
@@ -698,7 +699,7 @@ func TestModeBridgeDiscoveredInstalledExtensionMigratesWithoutStaticTarget(t *te
 	sh := newStubHost(t)
 	sh.mode = outboundcompose.ModeEnforce
 	host := &bridgeHost{stubHost: sh, kv: kv, docMode: outboundcompose.ModeOff}
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 
 	comp.runDomainModeBridge(context.Background(), kv, ModeBridgeDomainCompose)
 
@@ -778,7 +779,7 @@ func TestModeBridgeDiscoveredRenamedExtensionSeedsStorageKeySlot(t *testing.T) {
 	sh := newStubHost(t)
 	sh.mode = outboundcompose.ModeEnforce
 	host := &bridgeHost{stubHost: sh, kv: kv, docMode: outboundcompose.ModeOff}
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 
 	comp.runDomainModeBridge(context.Background(), kv, ModeBridgeDomainCompose)
 
@@ -798,7 +799,7 @@ func TestModeBridgeDiscoveredRenamedExtensionSeedsStorageKeySlot(t *testing.T) {
 // WithHookProviders must expose the installed contributor list to the bridge.
 func TestWithHookProvidersExposesContributorSource(t *testing.T) {
 	src := &bridgeContributorSource{contributors: []outboundhookwire.Contributor{{ID: "x", Surfaces: []outboundhookwire.Surface{outboundhookwire.SurfaceMessage}}}}
-	comp := NewWithCompleter(newStubHost(t), nil, WithHookProviders(src))
+	comp := New(newStubHost(t), WithHookProviders(src))
 	if comp.bridgeContributors == nil {
 		t.Fatal("expected contributor source to be retained")
 	}

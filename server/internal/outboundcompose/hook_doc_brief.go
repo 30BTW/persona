@@ -2,10 +2,51 @@ package outboundcompose
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
+
+// SkipDocBrief returns the byte-for-byte untouched baseline for a request the
+// strict gate declined before any provider ran (ModeOff, owner-private scope,
+// ineligible operation/body, or a missing dispatcher). It carries the closed
+// skipped outcome the HTTP contract reports, with the same anonymous scope
+// hashes and clock stamp as an adopted outcome; no provider annotation is
+// attached because no candidate was considered.
+func SkipDocBrief(
+	now func() time.Time,
+	env visiblewrite.Envelope,
+	op DocOperation,
+	rawBody string,
+	mode Mode,
+	kind OutcomeKind,
+	reason FallbackReason,
+) DocBriefResult {
+	if now == nil {
+		now = time.Now
+	}
+	if !mode.Valid() {
+		mode = ModeOff
+	}
+	at := now()
+	docRunes := utf8.RuneCountInString(strings.TrimSpace(normalizeLF(rawBody)))
+	return DocBriefResult{
+		finalDoc: rawBody,
+		outcome: DocBriefOutcome{
+			mode:             mode,
+			operation:        op,
+			kind:             kind,
+			fallbackReason:   reason,
+			actionHash:       HashAnonymous16(env.ActionID()),
+			accountScopeHash: HashAnonymous16(strings.ToLower(strings.TrimSpace(env.Target().AccountScope()))),
+			targetScopeHash:  HashAnonymous16(env.Scope().String()),
+			latencyMs:        0,
+			docRunes:         docRunes,
+			recordedAt:       formatRecordedAt(at),
+		},
+	}
+}
 
 // AdoptHookBrief screens a proposal-brief provider candidate through Core's
 // authoritative Decision Brief guards and re-assembles the canonical envelope.
@@ -18,22 +59,28 @@ import (
 //	DocBriefMarker + "\n" + brief + "\n\n---\n\n" + rawBody
 //
 // so rawBody stays byte-for-byte authoritative. On any guard failure or empty
-// candidate the result is the untouched rawBody with Inserted()==false.
+// candidate the result is the untouched rawBody with Inserted()==false and NO
+// provider hook codes: a discarded candidate's advisory annotations must never
+// leak onto the unchanged baseline (Tracking #34534, PR-5.5 P2-1 discipline).
 //
 // providerCodes are the provider's legal annotation/guard codes (already
-// classified by the adapter); they are carried on the result for hint mapping
-// but never merged into Core's canonical telemetry guard codes.
-func (g *DocBriefGenerator) AdoptHookBrief(
+// classified by the adapter); they are carried on the result only on the
+// validated branch for hint mapping and never merged into Core's canonical
+// telemetry guard codes.
+func AdoptHookBrief(
+	now func() time.Time,
 	env visiblewrite.Envelope,
 	op DocOperation,
 	rawBody, docTitle string,
 	pack ContextPack,
-	precheck DocPrecheckReport,
 	candidate HookCandidate,
 	mode Mode,
 	providerCodes []string,
 ) DocBriefResult {
-	start := g.nowTime()
+	if now == nil {
+		now = time.Now
+	}
+	start := now()
 	if !mode.Valid() {
 		mode = ModeEnforce
 	}
@@ -42,12 +89,10 @@ func (g *DocBriefGenerator) AdoptHookBrief(
 		docTitle = extractDocFirstHeadingTitle(rawBody)
 	}
 	docRunes := utf8.RuneCountInString(strings.TrimSpace(normalizeLF(rawBody)))
-	precheckCodes := precheck.Codes()
-	_, truncated := BuildDocBriefExcerpt(rawBody, DocBriefMaxInputRunes)
 
-	makeOutcome := func(kind OutcomeKind, reason FallbackReason, modelID string, briefRunes int, inserted, circuitOpen bool, guardCodes []string) DocBriefOutcome {
-		now := g.nowTime()
-		latency := now.Sub(start).Milliseconds()
+	makeOutcome := func(kind OutcomeKind, reason FallbackReason, modelID string, briefRunes int, inserted bool, guardCodes []string) DocBriefOutcome {
+		at := now()
+		latency := at.Sub(start).Milliseconds()
 		if latency < 0 {
 			latency = 0
 		}
@@ -63,28 +108,19 @@ func (g *DocBriefGenerator) AdoptHookBrief(
 			latencyMs:        latency,
 			docRunes:         docRunes,
 			briefRunes:       briefRunes,
-			truncated:        truncated,
 			inserted:         inserted,
-			circuitOpen:      circuitOpen,
-			precheckCodes:    precheckCodes,
 			guardCodes:       guardCodes,
-			recordedAt:       formatRecordedAt(now),
+			recordedAt:       formatRecordedAt(at),
 		}
-	}
-	emit := func(res DocBriefResult) DocBriefResult {
-		if g != nil && g.sink != nil {
-			g.sink.RecordDocBriefOutcome(res.outcome)
-		}
-		return res
 	}
 	untouched := func(kind OutcomeKind, reason FallbackReason, guardCodes []string) DocBriefResult {
-		return emit(DocBriefResult{
-			finalDoc:  rawBody,
-			inserted:  false,
-			precheck:  precheck,
-			outcome:   makeOutcome(kind, reason, candidate.modelID, 0, false, false, guardCodes),
-			hookCodes: append([]string(nil), providerCodes...),
-		})
+		return DocBriefResult{
+			finalDoc: rawBody,
+			inserted: false,
+			outcome:  makeOutcome(kind, reason, candidate.modelID, 0, false, guardCodes),
+			// Rejected/empty candidates freeze no advisory provider codes.
+			hookCodes: nil,
+		}
 	}
 
 	providerText := strings.TrimSpace(normalizeLF(candidate.text))
@@ -100,7 +136,7 @@ func (g *DocBriefGenerator) AdoptHookBrief(
 		return untouched(OutcomeFallbackError, FallbackEmptyOutput, nil)
 	}
 
-	guardCodes, isLengthErr := validateDocBriefCandidate(env, rawBody, docTitle, brief, pack, precheck)
+	guardCodes, isLengthErr := validateDocBriefCandidate(env, rawBody, docTitle, brief, pack)
 	if len(guardCodes) > 0 {
 		if isLengthErr {
 			return untouched(OutcomeFallbackLengthBudget, FallbackLengthBudget, guardCodes)
@@ -109,26 +145,25 @@ func (g *DocBriefGenerator) AdoptHookBrief(
 	}
 
 	briefRunes := utf8.RuneCountInString(brief)
+	codes := append([]string(nil), providerCodes...)
 	if mode == ModeShadow {
-		return emit(DocBriefResult{
+		return DocBriefResult{
 			finalDoc:  rawBody,
 			briefText: brief,
 			inserted:  false,
-			precheck:  precheck,
-			outcome:   makeOutcome(OutcomeComposed, FallbackNone, candidate.modelID, briefRunes, false, false, nil),
-			hookCodes: append([]string(nil), providerCodes...),
-		})
+			outcome:   makeOutcome(OutcomeComposed, FallbackNone, candidate.modelID, briefRunes, false, nil),
+			hookCodes: codes,
+		}
 	}
 
 	finalDoc := DocBriefMarker + "\n" + brief + "\n\n---\n\n" + rawBody
-	return emit(DocBriefResult{
+	return DocBriefResult{
 		finalDoc:  finalDoc,
 		briefText: brief,
 		inserted:  true,
-		precheck:  precheck,
-		outcome:   makeOutcome(OutcomeComposed, FallbackNone, candidate.modelID, briefRunes, true, false, nil),
-		hookCodes: append([]string(nil), providerCodes...),
-	})
+		outcome:   makeOutcome(OutcomeComposed, FallbackNone, candidate.modelID, briefRunes, true, nil),
+		hookCodes: codes,
+	}
 }
 
 // extractHookBriefBody separates the brief portion from a provider candidate.

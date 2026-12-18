@@ -38,7 +38,7 @@ func TestRunAsyncDetachedInFlightPublishSingleCardDedup(t *testing.T) {
 			ProviderID: "outbound-style",
 		},
 	})
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 
 	req1 := BuildMessageSendAsyncRequest(
 		"m1", "s1", "outbound:send-1", "ix_card_1", "scope-dedup-1",
@@ -158,7 +158,7 @@ func TestComposeInboxReplyHookAdoptionPrivacyAndGroupReviewAnnotation(t *testing
 		),
 	}
 	src.set(prov)
-	comp := NewWithCompleter(host, nil, WithClock(func() time.Time { return now }), WithHookProviders(src))
+	comp := New(host, WithClock(func() time.Time { return now }), WithHookProviders(src))
 
 	snap := NewInboxShadowSnapshot(
 		"item-review-1", "lark", "acct-work", "Arch Review", "大家都在等回填方案",
@@ -198,7 +198,7 @@ func TestComposeInboxReplyHookIneligibleEmitsTerminalSkippedFunnel(t *testing.T)
 	host := newStubHost(t)
 	host.telemetryDir = dir
 	host.mode = outboundcompose.ModeEnforce
-	comp := NewWithCompleter(host, nil, WithHookProviders(&hookShadowSource{}))
+	comp := New(host, WithHookProviders(&hookShadowSource{}))
 
 	snap := NewInboxShadowSnapshot(
 		"item-p3-1", "lark", "acct-work", "Arch Review", "大家都在等回填方案",
@@ -249,7 +249,7 @@ func TestMessageSendComposeEligibleExcludesSelfChatAndFailsClosed(t *testing.T) 
 
 	host := newStubHost(t)
 	host.kbEng = &kb.Engine{Store: st}
-	comp := NewWithCompleter(host, nil)
+	comp := New(host)
 
 	userProto := []proto.SenderOption{{Key: "lark:user", Identity: "user"}}
 	selfDMOpt := []assistantwire.InboxOutboundOption{{
@@ -367,7 +367,7 @@ func TestComposeSyncHookDialectResidualAnnotationPropagation(t *testing.T) {
 		id:         "outbound-style",
 		prepareRes: hookProviderResult("SyncWorker 这里仍然保留了钳零收逻辑，请确认。", []outboundhookwire.Annotation{{Code: testHintDialect, Severity: "soft"}}),
 	})
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 
 	req := BuildMessageSendAsyncRequest(
 		"m1", "s1", "outbound:oneshot-1", "ix_oneshot_1", "scope-oneshot-1",
@@ -393,11 +393,7 @@ func TestRunAsyncDetachedDeduplicatedPanicCleanupFallbackActionIDAndOnAbort(t *t
 	// 1. Panic inside onOwned MUST clean inFlightPublish and unblock any concurrent waiter without deadlocking.
 	onOwnedEntered := make(chan struct{})
 	releasePanic := make(chan struct{})
-	comp := NewWithCompleter(host, funcCompleter{
-		fn: func(ctx context.Context, req outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
-			return outboundcompose.NewCompletionResponse("已整理回填方案，请确认。", "m1", 10, 10), nil
-		},
-	})
+	comp := New(host)
 	env := testEnvelope("act-panic-dedup", "整理好了看下")
 	ctxReq := NewContextRequest("m1", "s1", "larkcli", "oc_group_1", visiblewrite.PrivacyExternalShared, env.Draft())
 	// Empty dedupScope MUST fall back to req.Envelope().ActionID() ("act-panic-dedup").
@@ -469,7 +465,7 @@ func TestRunAsyncDetachedDeduplicatedPanicCleanupFallbackActionIDAndOnAbort(t *t
 			}
 		},
 	})
-	comp2 := NewWithCompleter(host, nil, WithHookProviders(blockSrc))
+	comp2 := New(host, WithHookProviders(blockSrc))
 	env2 := testEnvelope("act-fallback-id", "整理好了看下")
 	pubCh := make(chan FrozenPublishResult, 2)
 	id1, dedup1, err1 := comp2.RunAsyncDetachedDeduplicated(

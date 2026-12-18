@@ -8,8 +8,10 @@ import (
 )
 
 // Anonymous hashing and model-id sanitization shared by the retained doc-brief
-// telemetry ledger and the hook screen. The IM ComposeOutcome record and its
-// disk sink were removed with the Core IM engine in Tracking #34534.
+// airlock outcome and the assistant-local document write ledger (I6). The
+// legacy Core telemetry disk sink was removed with the Core proposal-brief
+// engine; these pure helpers remain because the ledger and airlock still emit
+// only 16-hex hashes and a sanitized model identifier.
 
 const (
 	anonHashHexLen  = 16
@@ -27,7 +29,7 @@ func HashAnonymous16(raw string) string {
 }
 
 // SanitizeModelID strips URLs, query parameters, credential-like tokens, and whitespace so
-// telemetry records only a bounded, non-sensitive model identifier.
+// records carry only a bounded, non-sensitive model identifier.
 func SanitizeModelID(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {

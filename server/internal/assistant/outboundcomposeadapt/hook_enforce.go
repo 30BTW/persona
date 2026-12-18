@@ -419,5 +419,6 @@ func hookSignalsFromAnnotations(anns []HookAnnotation) (missingDecisionAsk, dial
 	for _, a := range anns {
 		codes = append(codes, a.Code())
 	}
-	return outboundhook.ClassifyAnnotationCodes(codes)
+	classified := outboundhook.ClassifyAnnotationCodes(codes)
+	return classified.MissingDecisionAsk(), classified.DialectResidual()
 }

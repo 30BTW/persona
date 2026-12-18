@@ -38,26 +38,6 @@ func NewLogAndFileSink(dir string, logf func(format string, args ...any)) *LogAn
 	}
 }
 
-// RecordDocBriefOutcome implements outboundcompose.DocBriefTelemetrySink with strictly anonymous,
-// zero-PII fields.
-func (s *LogAndFileSink) RecordDocBriefOutcome(outcome outboundcompose.DocBriefOutcome) {
-	if s == nil {
-		return
-	}
-	if s.logf != nil {
-		s.logf("outboundcompose: %s", outcome.FormatLogFields())
-	}
-	if s.dir == "" {
-		return
-	}
-	raw, err := json.Marshal(outcome)
-	if err != nil {
-		return
-	}
-	raw = append(raw, '\n')
-	s.appendJSONL(raw)
-}
-
 type docLinkStaleCheckWire struct {
 	Event            string `json:"event"`
 	RecordedAt       string `json:"recorded_at,omitempty"`

@@ -2,9 +2,6 @@ package outboundcomposeadapt
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,14 +64,6 @@ func (h *stubHost) ActiveTodoContext(context.Context, string, string, string) (T
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.todoCtx, h.hasTodo
-}
-
-type funcCompleter struct {
-	fn func(ctx context.Context, req outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error)
-}
-
-func (f funcCompleter) Complete(ctx context.Context, req outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
-	return f.fn(ctx, req)
 }
 
 func testEnvelope(actionID, draft string) visiblewrite.Envelope {
@@ -155,7 +144,7 @@ func TestAssembleContextPackPrivacyIsolationKBOriginsAndNeverReadsPeopleOrOtherC
 	host.todoCtx = NewTodoContext("todo_priv_1", "Health check", "私密黑话：这是个人隐私备注 PRIVATE_TODO_LEAK_77", "secret-project", true)
 	host.hasTodo = true
 
-	comp := NewWithCompleter(host, nil, WithClock(func() time.Time { return now }))
+	comp := New(host, WithClock(func() time.Time { return now }))
 	draft := "SyncWorker 命中了钳零收和判不等，顺便看下私密黑话和过时黑话。"
 	// Unscoped single-account workspace send allows workspace-level KB project memory while dropping restricted todo.
 	req := NewContextRequest("m1", "s1", "larkcli", "oc_target_chat", visiblewrite.PrivacyInternalWorkspace, draft)
@@ -224,44 +213,6 @@ func TestAssembleContextPackPrivacyIsolationKBOriginsAndNeverReadsPeopleOrOtherC
 	}
 }
 
-func TestAICompleterWiresTemperatureDisableThinkingAndUnconfigured(t *testing.T) {
-	// Nil model client -> ErrModelUnconfigured.
-	cNil := newAICompleter(func(context.Context) *ai.Client { return nil })
-	if _, err := cNil.Complete(context.Background(), outboundcompose.NewCompletionRequest("sys", "usr", 256, 0.3, true)); err != outboundcompose.ErrModelUnconfigured {
-		t.Fatalf("nil client err = %v, want ErrModelUnconfigured", err)
-	}
-
-	// Unconfigured ai.Client -> ErrModelUnconfigured.
-	cEmpty := newAICompleter(func(context.Context) *ai.Client { return ai.New(ai.Config{}) })
-	if _, err := cEmpty.Complete(context.Background(), outboundcompose.NewCompletionRequest("sys", "usr", 256, 0.3, true)); err != outboundcompose.ErrModelUnconfigured {
-		t.Fatalf("empty client err = %v, want ErrModelUnconfigured", err)
-	}
-
-	// Live HTTP check: verifies temperature=0.3 and non-thinking wire payload.
-	var gotBody map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&gotBody)
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: {\"model\":\"compose-fast\",\"choices\":[{\"delta\":{\"content\":\"clear prose\"}}]}\n\n" +
-			"data: {\"model\":\"compose-fast\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\n" +
-			"data: [DONE]\n\n"))
-	}))
-	defer srv.Close()
-
-	client := ai.New(ai.Config{API: "chat", BaseURL: srv.URL, APIKey: "test-key", Model: "compose-fast"})
-	comp := newAICompleter(func(context.Context) *ai.Client { return client })
-	resp, err := comp.Complete(context.Background(), outboundcompose.NewCompletionRequest("sys", "usr", 300, 0.3, true))
-	if err != nil {
-		t.Fatalf("Complete err = %v", err)
-	}
-	if resp.Text() != "clear prose" || resp.ModelID() != "compose-fast" {
-		t.Fatalf("unexpected response: %+v", resp)
-	}
-	if gotBody["temperature"] != 0.3 {
-		t.Fatalf("wire temperature = %v, want 0.3", gotBody["temperature"])
-	}
-}
-
 func TestRunShadowDraftFailClosedScopeTelemetryModeAndParity(t *testing.T) {
 	// 1. Fail-closed PrivacyScope mapping (default ExternalShared, public->Public, internalWorkspace->InternalWorkspace).
 	if ch, sc := resolveShadowChannelAndScope("unknown_connector", false); ch != visiblewrite.ChannelIM || sc != visiblewrite.PrivacyExternalShared {
@@ -308,12 +259,7 @@ func TestRunAsyncDetachedModeOffShadowAndHookPanicDeadlineBounds(t *testing.T) {
 
 	host := newStubHost(t)
 	var calls atomic.Int32
-	comp := NewWithCompleter(host, funcCompleter{
-		fn: func(ctx context.Context, req outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
-			calls.Add(1)
-			return outboundcompose.NewCompletionResponse("SyncWorker 改写后的文案。", "m1", 10, 10), nil
-		},
-	})
+	comp := New(host)
 	env := testEnvelope("act-mode-check", "SyncWorker 原始基线文案。")
 	ctxReq := NewContextRequest("m1", "s1", "larkcli", "oc_eng_room", visiblewrite.PrivacyInternalWorkspace, env.Draft(), WithAccountScope("acct-work"))
 
@@ -345,11 +291,7 @@ func TestRunAsyncDetachedModeOffShadowAndHookPanicDeadlineBounds(t *testing.T) {
 	panicSrc.set(&hookFuncProvider{id: "panic-provider", fn: func(context.Context, outboundhookwire.PrepareRequest) (outboundhookwire.PrepareResult, error) {
 		panic("unexpected provider panic")
 	}})
-	panicComp := NewWithCompleter(host, funcCompleter{
-		fn: func(context.Context, outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
-			panic("unexpected completer panic")
-		},
-	}, WithHookProviders(panicSrc))
+	panicComp := New(host, WithHookProviders(panicSrc))
 	chPanic := make(chan FrozenPublishResult, 1)
 	panicComp.RunAsyncDetached(NewAsyncPublishRequest("act-mode-panic", env, ctxReq, WithAsyncMode(outboundcompose.ModeEnforce)), func(_ context.Context, res FrozenPublishResult) {
 		chPanic <- res

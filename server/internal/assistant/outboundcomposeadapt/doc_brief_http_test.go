@@ -68,7 +68,7 @@ func TestRecordNodeDocWriteDocRefAndCommentSeparation(t *testing.T) {
 	sh := newStubHost(t)
 	sh.telemetryDir = t.TempDir()
 	host := &docBriefCaptureHost{docBriefStubHost: &docBriefStubHost{stubHost: sh, docBriefMode: outboundcompose.ModeEnforce}}
-	comp := NewWithCompleter(host, nil, WithClock(func() time.Time { return now }))
+	comp := New(host, WithClock(func() time.Time { return now }))
 
 	// 1. POST /open-apis/docx/v1/documents with DocRef records newly created doc.
 	createParams := json.RawMessage(`{"command":"ex","method":"POST","path":"/open-apis/docx/v1/documents","doc_ref":"doxcnCreated101"}`)
@@ -194,7 +194,7 @@ func TestDocBriefAudienceRegisterAndTimeout(t *testing.T) {
 	src.set(prov)
 	sh := newStubHost(t)
 	host := &docBriefStubHost{stubHost: sh, docBriefMode: outboundcompose.ModeEnforce}
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 
 	engReq := NewDocBriefRequest(
 		"m", "s", visiblewrite.PurposeProposalReview, outboundcompose.DocOpNew, bodyWithSymbols,
@@ -228,22 +228,6 @@ func TestDocBriefAudienceRegisterAndTimeout(t *testing.T) {
 	if imRemain <= 0 || imRemain > 5*time.Second {
 		t.Fatalf("IM enforce timeout remaining = %s, want <= 5s", imRemain)
 	}
-
-	// Direct generator prompt also reflects engineer register override.
-	var capturedPrompt string
-	compDirect := NewWithCompleter(host, funcCompleter{
-		fn: func(_ context.Context, req outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
-			capturedPrompt = req.System() + "\n" + req.User()
-			return outboundcompose.NewCompletionResponse(adaptValidBrief, "doc-model", 10, 20), nil
-		},
-	})
-	resDirect := compDirect.RunProposalDecisionBrief(context.Background(), engReq)
-	if !resDirect.Inserted() {
-		t.Fatalf("direct engineer-register brief failed: kind=%s codes=%v", resDirect.Outcome().Kind(), resDirect.Outcome().GuardCodes())
-	}
-	if !strings.Contains(strings.ToLower(capturedPrompt), "engineer") {
-		t.Fatalf("expected engineer register reflected in prompt, got:\n%s", capturedPrompt)
-	}
 }
 
 func TestHandleDocBriefPrepareHTTPContract(t *testing.T) {
@@ -270,7 +254,7 @@ func TestHandleDocBriefPrepareHTTPContract(t *testing.T) {
 			return prov.Prepare(ctx, req)
 		},
 	})
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 
 	var registeredPattern string
 	var handler http.HandlerFunc

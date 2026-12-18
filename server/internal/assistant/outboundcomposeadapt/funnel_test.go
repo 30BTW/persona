@@ -137,7 +137,7 @@ func TestFunnelConcurrentAndNilSafety(t *testing.T) {
 	dir := t.TempDir()
 	host := newStubHost(t)
 	host.telemetryDir = dir
-	comp := NewWithCompleter(host, nil)
+	comp := New(host)
 	noSinkComp := &Component{}
 	noSinkComp.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageInvoked))
 
@@ -191,7 +191,7 @@ func TestOriginPropagationAcrossMessageSendPaths(t *testing.T) {
 	dir := t.TempDir()
 	host := newStubHost(t)
 	host.telemetryDir = dir
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 
 	comp.HookPrepareMessageSend(context.Background(), "im", "acct", "Draft body", "", "inform", nil, visiblewrite.PrivacyExternalShared, visiblewrite.OriginLeader)
 	if prov.lastReq.Origin != outboundhookwire.OriginLeader {
@@ -204,7 +204,7 @@ func TestComposeOutcomeAndFunnelEventIDCorrelationAndHookPaths(t *testing.T) {
 	host := newStubHost(t)
 	host.telemetryDir = dir
 	src := &hookShadowSource{}
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 
 	// 1. No provider in enforce -> skipped/no_provider for outbound_hook and compose, plus correlated ComposeOutcome.
 	eidSkip := outboundvoice.NewOutboundEventID()
@@ -301,7 +301,7 @@ func TestFunnelShadowInboxFastPathsAndRejections(t *testing.T) {
 	host := newStubHost(t)
 	host.telemetryDir = dir
 	src := &hookShadowSource{}
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 
 	userOpt := []proto.SenderOption{{Key: "ext:user", Identity: "user"}}
 	botOpt := []proto.SenderOption{{Key: "ext:bot", Identity: "bot"}}
@@ -472,7 +472,7 @@ func TestFunnelHookTimeoutBudgetAndNilDispatcher(t *testing.T) {
 	host.telemetryDir = dir
 	src := &hookShadowSource{}
 	src.set(funnelBlockingHookProvider{id: "slow"})
-	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+	comp := New(host, WithHookProviders(src))
 	comp.hook.prepareBudget = 20 * time.Millisecond
 	comp.hook.enforceBudget = 20 * time.Millisecond
 
@@ -533,7 +533,7 @@ func TestFunnelEnforceIdentityAndIneligible(t *testing.T) {
 	dir := t.TempDir()
 	host := newStubHost(t)
 	host.telemetryDir = dir
-	comp := NewWithCompleter(host, nil)
+	comp := New(host)
 
 	resolved := ResolveMessageSendIdentity("bot", userPrep, "ext:user")
 	eidVerbatim := outboundvoice.NewOutboundEventID()
@@ -605,7 +605,7 @@ func TestFunnelHookGuardCodesZeroPIIAndFindingCount(t *testing.T) {
 	logs := &hookShadowLogCapture{}
 	host := newStubHost(t)
 	src := &hookShadowSource{}
-	comp := NewWithCompleter(host, nil, WithHookProviders(src), WithTelemetrySink(NewLogAndFileSink(dir, logs.logf)))
+	comp := New(host, WithHookProviders(src), WithTelemetrySink(NewLogAndFileSink(dir, logs.logf)))
 
 	draft := "Please review the rollout checklist."
 	untrusted := []string{

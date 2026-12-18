@@ -57,19 +57,42 @@ func RegisterAnnotationHints(moduleID string, bindings map[string]outboundhookwi
 	})
 }
 
+// AnnotationClassification is the neutral projection of sanitized provider
+// annotation codes onto the card hint categories Core's presentation knows.
+// It is an immutable value with unexported fields: Core never sees a provider
+// code namespace at this layer, and application packages hold no exported
+// field records.
+type AnnotationClassification struct {
+	missingDecisionAsk bool
+	dialectResidual    bool
+	referencedDocStale bool
+}
+
+// MissingDecisionAsk reports a hint that the draft is missing a decision ask.
+func (c AnnotationClassification) MissingDecisionAsk() bool { return c.missingDecisionAsk }
+
+// DialectResidual reports a hint that dialect/register residue remains.
+func (c AnnotationClassification) DialectResidual() bool { return c.dialectResidual }
+
+// ReferencedDocStale reports a hint that a referenced document is stale.
+func (c AnnotationClassification) ReferencedDocStale() bool { return c.referencedDocStale }
+
 // ClassifyAnnotationCodes projects sanitized provider annotation codes onto the
-// two card soft-hint booleans through the composition-registered neutral map.
+// neutral card hint categories through the composition-registered neutral map.
 // An unregistered code carries no card hint.
-func ClassifyAnnotationCodes(codes []string) (missingDecisionAsk, dialectResidual bool) {
+func ClassifyAnnotationCodes(codes []string) AnnotationClassification {
 	annotationHintMu.RLock()
 	defer annotationHintMu.RUnlock()
+	var out AnnotationClassification
 	for _, code := range codes {
 		switch annotationHints[code] {
 		case outboundhookwire.AnnotationHintMissingDecisionAsk:
-			missingDecisionAsk = true
+			out.missingDecisionAsk = true
 		case outboundhookwire.AnnotationHintDialectResidual:
-			dialectResidual = true
+			out.dialectResidual = true
+		case outboundhookwire.AnnotationHintReferencedDocStale:
+			out.referencedDocStale = true
 		}
 	}
-	return missingDecisionAsk, dialectResidual
+	return out
 }

@@ -1,9 +1,9 @@
 // hook_doc.go implements the enforced/shadow document route: the document-brief
 // outboundhook provider produces a Decision Brief candidate, Core re-validates
 // the brief body through the authoritative doc guards and re-assembles the
-// canonical envelope. Provider annotations such as
-// brief.referenced_doc_stale are mapped to the localized document hint while
-// the Core account+scope ledger remains the authoritative stale count (I6).
+// canonical envelope. Provider annotations are projected through the neutral
+// hint registry bound by the composition root, while the Core account+scope
+// ledger remains the authoritative stale count (I6).
 
 package outboundcomposeadapt
 
@@ -13,14 +13,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/outboundcompose"
+	"github.com/nwverse/persona/server/internal/outboundhook"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
-
-// hookDocStaleCode is the provider annotation that flags a document referenced
-// from the draft as stale. It is a stable closed code owned by the document-brief
-// extension registered by the composition root.
-const hookDocStaleCode = "brief.referenced_doc_stale"
 
 // hookDocEnforceBudget matches the document-brief extension's single-pass
 // generation timeout (30s) instead of IM's shorter 4s enforced prepare budget.
@@ -28,25 +24,24 @@ const hookDocEnforceBudget = outboundcompose.DefaultDocBriefDeadline
 
 // composeDocBriefViaHook asks the document provider for a candidate and screens
 // it through Core's doc airlock. It always returns a DocBriefResult whose
-// FinalDoc is byte-for-byte rawBody on any failure. The legacy Core doc engine
-// is never invoked on this route.
+// FinalDoc is byte-for-byte rawBody on any failure. The Core DocBriefGenerator
+// engine has been removed; the outboundhook dispatcher is the only candidate
+// source. A nil dispatcher is a fail-open seam that returns the untouched body.
 func (c *Component) composeDocBriefViaHook(
 	ctx context.Context,
 	mode outboundcompose.Mode,
 	env visiblewrite.Envelope,
 	req DocBriefRequest,
 	pack outboundcompose.ContextPack,
-	precheck outboundcompose.DocPrecheckReport,
 ) outboundcompose.DocBriefResult {
-	// The caller guarantees c.docBrief is non-nil. A nil hook is the
-	// test/embedding seam that keeps the historical direct generator path.
 	if c == nil || c.hook == nil {
-		return c.docBrief.ComposeDecisionBrief(
-			ctx, env, req.operation, req.rawBody, pack, precheck,
-			outboundcompose.WithDocBriefMode(mode),
-			outboundcompose.WithDocBriefTitle(req.docTitle),
-			outboundcompose.WithDocBriefVerbatim(req.verbatim),
-			outboundcompose.WithDocBriefUserEdited(req.userEdited),
+		var now func() time.Time
+		if c != nil {
+			now = c.now
+		}
+		return outboundcompose.SkipDocBrief(
+			now, env, req.operation, req.rawBody, mode,
+			outboundcompose.OutcomeSkippedUnconfigured, outboundcompose.FallbackModelUnconfigured,
 		)
 	}
 
@@ -78,9 +73,9 @@ func (c *Component) composeDocBriefViaHook(
 	var candidate *outboundhookwire.PrepareResult
 	for i := range results {
 		// The doc result carries one body-free signal channel: both legal
-		// annotations (e.g. brief.referenced_doc_stale) and guard codes are
-		// surfaced as HookCodes for hint mapping. They are never merged into
-		// Core's canonical telemetry guard codes inside AdoptHookBrief.
+		// annotations (the document provider's stale-reference hint) and guard
+		// codes are surfaced as HookCodes for hint mapping. They are never
+		// merged into Core's canonical telemetry guard codes inside AdoptHookBrief.
 		anns, codes := classifyHookSignals(results[i].Annotations, results[i].GuardCodes)
 		for _, ann := range anns {
 			providerCodes = append(providerCodes, ann.Code())
@@ -105,14 +100,14 @@ func (c *Component) composeDocBriefViaHook(
 		if len(results) > 0 {
 			c.logHookClassification("document", "empty_candidate")
 		}
-		return c.docBrief.AdoptHookBrief(
-			env, req.operation, req.rawBody, req.docTitle, pack, precheck,
+		return outboundcompose.AdoptHookBrief(
+			c.now, env, req.operation, req.rawBody, req.docTitle, pack,
 			outboundcompose.NewHookCandidate("", "", ""), mode, providerCodes,
 		)
 	}
 
-	adoption := c.docBrief.AdoptHookBrief(
-		env, req.operation, req.rawBody, req.docTitle, pack, precheck,
+	adoption := outboundcompose.AdoptHookBrief(
+		c.now, env, req.operation, req.rawBody, req.docTitle, pack,
 		outboundcompose.NewHookCandidate(candidate.Text, candidate.Model, string(candidate.ProviderID)),
 		mode, providerCodes,
 	)
@@ -139,16 +134,17 @@ func hookDocPurpose(req DocBriefRequest) outboundhookwire.Purpose {
 }
 
 // hookReferencesStaleDoc reports whether any provider annotation flags a
-// referenced stale document. It is a purely structural code check.
+// referenced stale document. The provider-specific code is bound to the neutral
+// AnnotationHintReferencedDocStale value by the composition root, so this is a
+// neutral classification rather than a module literal.
 func hookReferencesStaleDoc(results []outboundhookwire.PrepareResult) bool {
+	codes := make([]string, 0)
 	for _, res := range results {
 		for _, ann := range res.Annotations {
-			if sanitizeHookCode(ann.Code) == hookDocStaleCode {
-				return true
-			}
+			codes = append(codes, sanitizeHookCode(ann.Code))
 		}
 	}
-	return false
+	return outboundhook.ClassifyAnnotationCodes(codes).ReferencedDocStale()
 }
 
 // prepareDocStaleAnnotations runs a bounded shadow-budget document prepare for

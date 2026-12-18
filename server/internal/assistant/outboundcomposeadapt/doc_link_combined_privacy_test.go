@@ -109,7 +109,7 @@ func TestCheckLocalDocLinksCombinedPrivacyVerdictBlocksDocumentPrepare(t *testin
 			prov := &hookShadowProvider{
 				id: "document-brief",
 				prepareRes: outboundhookwire.PrepareResult{Annotations: []outboundhookwire.Annotation{
-					{Code: hookDocStaleCode, Severity: "info"},
+					{Code: testHintReferencedDocStale, Severity: "info"},
 				}},
 			}
 			src.set(prov)
@@ -179,7 +179,7 @@ func TestCheckLocalDocLinksRechecksEnforceRewrittenText(t *testing.T) {
 		prov := &hookShadowProvider{
 			id: "document-brief",
 			prepareRes: outboundhookwire.PrepareResult{Annotations: []outboundhookwire.Annotation{
-				{Code: hookDocStaleCode, Severity: "info"},
+				{Code: testHintReferencedDocStale, Severity: "info"},
 			}},
 		}
 		src.set(prov)
@@ -248,7 +248,7 @@ func TestDocLinkTargetScopeClassifiesSelfAndBlocksProvider(t *testing.T) {
 		prov := &hookShadowProvider{
 			id: "document-brief",
 			prepareRes: outboundhookwire.PrepareResult{Annotations: []outboundhookwire.Annotation{
-				{Code: hookDocStaleCode, Severity: "info"},
+				{Code: testHintReferencedDocStale, Severity: "info"},
 			}},
 		}
 		src.set(prov)

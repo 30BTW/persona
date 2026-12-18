@@ -469,11 +469,11 @@ type inFlightPublishEntry struct {
 // outboundhook enforce route with Core airlock re-screening and strict
 // fail-open baseline, scoped ActionID+Revision dedup, local zero-RPC Context
 // Pack assembly, bounded background execution, and the decoupled async
-// card-publish primitive. The retained doc-brief vertical still uses the
-// Completer until the package is removed with the rest of outboundcompose.
+// card-publish primitive. The document-brief vertical now runs only through the
+// outboundhook dispatcher (the optional document-brief module supplies
+// candidates); Core retains the authoritative doc airlock and the I6 ledger.
 type Component struct {
 	host            Host
-	docBrief        *outboundcompose.DocBriefGenerator
 	docLedger       *DocWriteLedger
 	sink            *LogAndFileSink
 	now             func() time.Time
@@ -492,18 +492,11 @@ type Component struct {
 	moduleOn func(moduleID string) bool
 }
 
-// New constructs a Component wired to Host's model_config.outbound.compose slot and anonymous
-// log+file telemetry sink.
+// New constructs a Component wired to the anonymous log+file telemetry sink
+// and the local document write ledger. The model client seam on Host is no
+// longer consumed here: all LLM candidates arrive through outboundhook
+// providers owned by the optional modules/extensions.
 func New(host Host, opts ...ComponentOption) *Component {
-	var completer outboundcompose.Completer
-	if host != nil {
-		completer = newAICompleter(host.ComposeModel)
-	}
-	return NewWithCompleter(host, completer, opts...)
-}
-
-// NewWithCompleter constructs a Component with an explicit Completer (useful for deterministic tests).
-func NewWithCompleter(host Host, completer outboundcompose.Completer, opts ...ComponentOption) *Component {
 	c := &Component{
 		host:            host,
 		now:             time.Now,
@@ -521,18 +514,6 @@ func NewWithCompleter(host Host, completer outboundcompose.Completer, opts ...Co
 		}
 	}
 	c.asyncSem = make(chan struct{}, c.asyncCap)
-	// The IM enforce route uses only the neutral outboundhook dispatcher; the
-	// legacy Core Composer is no longer constructed here. The completer still
-	// feeds the retained doc-brief generator until PR-6 removes that vertical.
-	var docSink outboundcompose.DocBriefTelemetrySink
-	if c.sink != nil {
-		docSink = c.sink
-	}
-	c.docBrief = outboundcompose.NewDocBriefGenerator(
-		completer,
-		outboundcompose.WithDocBriefTelemetrySink(docSink),
-		outboundcompose.WithDocBriefClock(c.now),
-	)
 	c.docLedger = NewDocWriteLedger(kbDir, c.now)
 	return c
 }

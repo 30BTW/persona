@@ -168,6 +168,11 @@ const (
 	// AnnotationHintDialectResidual: flagged internal shorthand may still
 	// appear in the rewritten text.
 	AnnotationHintDialectResidual AnnotationHint = "dialect_residual"
+	// AnnotationHintReferencedDocStale: a document referenced from the draft
+	// may be stale. It is a neutral document-domain category; the provider's
+	// proprietary code (for example the proposal-brief extension's
+	// brief.referenced_doc_stale) is bound to it by the composition root.
+	AnnotationHintReferencedDocStale AnnotationHint = "referenced_doc_stale"
 )
 
 // PrepareRequest is the neutral input to a provider's prepare step.

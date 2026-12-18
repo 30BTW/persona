@@ -7,6 +7,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/outboundhook"
+	"github.com/nwverse/persona/server/internal/outboundhookwire"
 )
 
 // proposal-brief is a transitional built-in standard extension for the
@@ -23,6 +25,15 @@ func init() {
 		outboundcomposeadapt.ModeBridgeDomainDoc,
 		assistantwire.ExtensionPurposePrefix+"proposal-brief",
 	)
+	// Bind this extension's document annotation vocabulary onto Core's neutral
+	// card hint category. This is the one layer allowed to name the provider's
+	// code namespace; the Core adapter only projects the neutral hints. The call
+	// records a module switch seam, so a switched-off/trimmed module contributes
+	// no classification and the document hint degrades to the authoritative
+	// local ledger count alone.
+	outboundhook.RegisterAnnotationHints("proposal-brief", map[string]outboundhookwire.AnnotationHint{
+		"brief.referenced_doc_stale": outboundhookwire.AnnotationHintReferencedDocStale,
+	})
 	builtinext.RegisterStandard(builtinext.StandardExtension{
 		Module: "proposal-brief", Subcommand: "proposal-brief",
 		Summary:  "Run the proposal brief reference extension",

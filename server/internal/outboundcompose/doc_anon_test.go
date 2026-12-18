@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestDocTelemetryEnumsAndLengthStratumBoundaries(t *testing.T) {
+func TestModeClosedEnumJSONRoundTrip(t *testing.T) {
 	// Closed enum JSON round-trip and invalid rejection.
 	for _, m := range AllModes() {
 		raw, err := json.Marshal(m)
@@ -22,20 +22,6 @@ func TestDocTelemetryEnumsAndLengthStratumBoundaries(t *testing.T) {
 	var badMode Mode
 	if err := json.Unmarshal([]byte(`"advisory"`), &badMode); err == nil {
 		t.Fatal("expected unknown Mode to fail unmarshal")
-	}
-
-	// LengthStratum boundaries: < 80 short, 80..240 medium, > 240 long.
-	if got := ClassifyLengthStratum(strings.Repeat("a", 79)); got != StratumShort {
-		t.Fatalf("79 runes = %s, want short", got)
-	}
-	if got := ClassifyLengthStratum(strings.Repeat("a", 80)); got != StratumMedium {
-		t.Fatalf("80 runes = %s, want medium", got)
-	}
-	if got := ClassifyLengthStratum(strings.Repeat("中", 240)); got != StratumMedium {
-		t.Fatalf("240 runes = %s, want medium", got)
-	}
-	if got := ClassifyLengthStratum(strings.Repeat("中", 241)); got != StratumLong {
-		t.Fatalf("241 runes = %s, want long", got)
 	}
 }
 
