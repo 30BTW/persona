@@ -1940,14 +1940,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err != nil {
 			return nil, err
 		}
-		if n.runtimeHost != nil { // Paseo's agents come through its bridge, which the node runs (paseobridge.go)
-			n.runtimeHost.setPaseoBridge(n.hostEnabled(proto.EnginePaseo))
-			// Orca's chats come through a bridge the node runs too (orcabridge.go); its terminals, the Orca host.
-			n.runtimeHost.setOrcaBridge(n.hostEnabled(proto.EngineOrca))
-			// Cindy's agents come through its bridge (cindybridge.go).
-			n.runtimeHost.setCindyBridge(n.hostEnabled(proto.EngineCindy))
-			// T3 Code's threads come through its bridge (t3codebridge.go).
-			n.runtimeHost.setT3CodeBridge(n.hostEnabled(proto.EngineT3Code))
+		if n.runtimeHost != nil { // engine bridges the node runs (paseo/orca/cindy/t3code)
+			// Drive every engine row of the AdapterKey bridge table from the same
+			// engine-enable predicate; adding an engine is a table row, not a call here.
+			for _, d := range bridgeDrivers {
+				if d.engine == "" {
+					continue
+				}
+				d.enable(n.runtimeHost, n.hostEnabled(d.engine))
+			}
 		}
 		n.configured()
 		c := n.engineChoice()

@@ -50,9 +50,9 @@ func startHostedAgyCompanion(t *testing.T) *hostedAgyCompanion {
 	t.Cleanup(func() { co.host.setAgyBridge(false) })
 	waitFor(t, "the companion started", func() bool { return slices.Equal(starts(co.marks), []string{"start"}) })
 	waitFor(t, "the companion supervised", func() bool {
-		co.host.agy.mu.Lock()
-		pid := co.host.agy.pid
-		co.host.agy.mu.Unlock()
+		co.host.agy().mu.Lock()
+		pid := co.host.agy().pid
+		co.host.agy().mu.Unlock()
 		liveCompanions.Range(func(k, v any) bool {
 			if c := v.(*hostedCompanion); c.runner.runtime == agyCompanionRuntime && c.runner.childPID == pid && pid > 0 {
 				co.conv, co.childPID = k.(string), pid
@@ -84,9 +84,9 @@ func (co *hostedAgyCompanion) takenOverBy(t *testing.T, next *RuntimeHost) {
 		v, ok := liveCompanions.Load(co.conv)
 		return ok && !v.(*hostedCompanion).runner.handedOff.Load()
 	})
-	next.agy.mu.Lock()
-	instance, pid, expected := next.agy.instance, next.agy.pid, next.agy.expected
-	next.agy.mu.Unlock()
+	next.agy().mu.Lock()
+	instance, pid, expected := next.agy().instance, next.agy().pid, next.agy().expected
+	next.agy().mu.Unlock()
 	if instance != co.instance || pid != co.childPID || expected != "" {
 		t.Fatalf("supervising %q pid %d (expected %q), want %q pid %d", instance, pid, expected, co.instance, co.childPID)
 	}

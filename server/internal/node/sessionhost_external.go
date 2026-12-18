@@ -473,11 +473,11 @@ func (rh *RuntimeHost) expectAgyCompanion() {
 		if err != nil {
 			continue
 		}
-		rh.agy.mu.Lock()
-		rh.agy.expected = string(e.Conv)
-		rh.agy.instance, rh.agy.pid, rh.agy.bin = state.Instance, e.ChildPID, state.AgyBin
-		rh.agy.hello = companionHello{}
-		rh.agy.mu.Unlock()
+		rh.agy().mu.Lock()
+		rh.agy().expected = string(e.Conv)
+		rh.agy().instance, rh.agy().pid, rh.agy().bin = state.Instance, e.ChildPID, state.AgyBin
+		rh.agy().hello = companionHello{}
+		rh.agy().mu.Unlock()
 		return
 	}
 }
@@ -487,9 +487,9 @@ func (rh *RuntimeHost) expectAgyCompanion() {
 // runner the generation does not list, which fails its verification. false when there is none: no companion was
 // handed over, or the take over did not keep it (its expectation is dropped, and the bridge starts its own).
 func (rh *RuntimeHost) takeAdoptedAgy(ctx context.Context) (*agyCompanion, bool) {
-	rh.agy.mu.Lock()
-	adopted := rh.agy.adopted
-	rh.agy.mu.Unlock()
+	rh.agy().mu.Lock()
+	adopted := rh.agy().adopted
+	rh.agy().mu.Unlock()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -498,9 +498,9 @@ func (rh *RuntimeHost) takeAdoptedAgy(ctx context.Context) (*agyCompanion, bool)
 			return c, true
 		default:
 		}
-		rh.agy.mu.Lock()
-		expected := rh.agy.expected
-		rh.agy.mu.Unlock()
+		rh.agy().mu.Lock()
+		expected := rh.agy().expected
+		rh.agy().mu.Unlock()
 		runnerHandover.Lock()
 		adopting := runnerHandover.adopting
 		runnerHandover.Unlock()
@@ -511,11 +511,11 @@ func (rh *RuntimeHost) takeAdoptedAgy(ctx context.Context) (*agyCompanion, bool)
 			default:
 			}
 			if expected != "" {
-				rh.agy.mu.Lock()
-				if rh.agy.expected == expected {
-					rh.agy.expected, rh.agy.instance, rh.agy.pid, rh.agy.bin = "", "", 0, ""
+				rh.agy().mu.Lock()
+				if rh.agy().expected == expected {
+					rh.agy().expected, rh.agy().instance, rh.agy().pid, rh.agy().bin = "", "", 0, ""
 				}
-				rh.agy.mu.Unlock()
+				rh.agy().mu.Unlock()
 			}
 			return nil, false
 		}
@@ -541,19 +541,19 @@ func restoreAgyCompanion(_ context.Context, n *Node, e sessionhost.Hosted, s *ru
 		return errors.New("no Antigravity bridge on this node")
 	}
 	// Under the bridge's lock: a bridge that stops meanwhile finds it in adopted and hands it on or releases it.
-	rh.agy.mu.Lock()
-	defer rh.agy.mu.Unlock()
-	if rh.agy.adopted == nil {
+	rh.agy().mu.Lock()
+	defer rh.agy().mu.Unlock()
+	if rh.agy().adopted == nil {
 		return errors.New("the Antigravity bridge is not running")
 	}
-	if len(rh.agy.adopted) > 0 {
+	if len(rh.agy().adopted) > 0 {
 		return errors.New("a companion was taken over already")
 	}
 	r, err := adoptRunner(e, s)
 	if err != nil {
 		return err
 	}
-	rh.agy.adopted <- &agyCompanion{runner: r, instance: state.Instance, bin: statAgy(state.AgyBin), pkgHash: state.PackageHash}
+	rh.agy().adopted <- &agyCompanion{runner: r, instance: state.Instance, bin: statAgy(state.AgyBin), pkgHash: state.PackageHash}
 	return nil
 }
 
