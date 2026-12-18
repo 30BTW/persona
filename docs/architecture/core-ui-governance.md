@@ -149,7 +149,10 @@ belongs in an audited `page_roots` directory rather than in a shell or conversat
   `modules/weekly-review/`, `modules/recording/` and `modules/health/`).
 - **Android:** the isolated Gradle feature and module roots such as `feature/files/`,
   `feature/machines/`, `feature/settings/`, `feature/terminal/`, `module/knowledge-ui/`,
-  `module/task-workspace/` and `module/weekly-review/`.
+  `module/task-workspace/` and `module/weekly-review/`. The standalone PICO Space Pro headset module
+  `android/spacepro/` is additionally a temporary, broader `android` root during its catch-up phase; its
+  registered window hosts and protected-name sources are explicitly excluded (see
+  [Staged headset root](#staged-headset-root-androidspacepro)).
 - **Apple:** the standalone `Modules/Health/`, `Modules/ScreenShare/` and `Modules/WeeklyReview/`
   feature modules.
 - **HarmonyOS:** the main `pages/` directory contains the `Index` entry and registered hosts, so it
@@ -168,6 +171,40 @@ An entry point that belongs to the core shell or the conversation main interface
 action, a chat/composer control, a root overlay) is **not** a page exemption. It must join the
 unified slot contract in [`slots.json`](../../spec/ui-governance/slots.json), render through the
 registered host, and start hidden in every scope; enabling it is a separate, reviewed decision.
+
+### Staged headset root (`android/spacepro/`)
+
+The PICO Space Pro headset client (`android/spacepro/`, a standalone Kotlin + Jetpack Spatial Compose APK,
+not a phone `feature/*` or `module/*` module) is admitted as one broad `android` `page_root` during a staged
+fast catch-up. The root relaxes independent workbenches, secondary panes, status/tool catalogs and the
+`state/`, `pairing/`, `photo/`, `remote/`, `tunnel/`, `hooks/`, `voice/` and `i18n/` layers so new non-core
+headset controls iterate without per-file page audits. It is temporary and narrowing-ready, with the
+fail-closed boundary kept explicit:
+
+- The **eleven `android-spacepro` hosts registered in `slots.json`** — the main cockpit, Agents pane, quick
+  switcher, detached/overview/remote/voice-orb windows, agent subwindow, workbenches and session review and
+  dictation surfaces — are named in the root's `exclude` and stay fully governed as core window shells.
+- The **five production sources whose names hit the protected shell/conversation/message/main rule**
+  (`Main.kt`, `photo/PhotoMessage.kt`, the message-send and starred-messages coordinators and
+  `SpatialStarredMessagesUi.kt`) are also excluded. Any future path carrying a protected name or a shared
+  symbol is rejected automatically rather than covered.
+
+The exact `exclude` list and rationale are the source of truth in
+[`page-exemptions.json`](../../spec/ui-governance/page-exemptions.json). The contributor-facing directory map
+and control-registration steps live in [`android/spacepro/CLAUDE.md`](../../android/spacepro/CLAUDE.md) (its
+`AGENTS.md` is a relative symlink to `CLAUDE.md`) and the
+[PICO Space Pro guide](../android/pico-space-pro.md#code-layout-and-core-ui-governance). Once the headset
+surfaces stabilize, new shared shell controls should be folded into `slots.json` and the root narrowed or
+removed.
+
+Each client carries a short `CLAUDE.md` with its local structure and registration rules, plus an `AGENTS.md`
+symlink to it; [`scripts/test/test_agents_md.py`](../../scripts/test/test_agents_md.py) enforces the relative
+symlink convention and keeps nested guides concise. The client indexes are
+[`web/CLAUDE.md`](../../web/CLAUDE.md), [`apple/CLAUDE.md`](../../apple/CLAUDE.md),
+[`android/CLAUDE.md`](../../android/CLAUDE.md) and
+[`android/spacepro/CLAUDE.md`](../../android/spacepro/CLAUDE.md). The registration contract is identical on
+every end: a stable ID in `slots.json`, the exact host path with its `containers`/`bindings`, reuse an existing
+placement before adding a slot, and start the new scope hidden with progressive disclosure.
 
 ## Upgrade decisions
 
