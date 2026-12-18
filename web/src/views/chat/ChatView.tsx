@@ -4497,6 +4497,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     let oldest: typeof agentDecision;
     for (const todo of ownedTasks) {
       if (!sameManager(todo.manager, skillManager) || !taskInConversation(todo, sid)) continue;
+      // A quiet decision follows its current supervisor, just as it does in the Needs you tray.
+      if (todo.quiet && todo.supervision?.supervisor !== sid) continue;
       const ask = openAsk(todo);
       if (ask?.outcome !== "decide" || ask.questions?.length || !waitsForOwner(todo) || later[decisionLaterKey(todo)]) continue;
       if (!oldest || byTime(ask.asked_at, oldest.ask?.asked_at) < 0) oldest = todo;

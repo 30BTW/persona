@@ -653,7 +653,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     ...(hasDirections ? directions : hasPinnedChats ? externalDirections : []).map((d) => d.id),
     ...displayedPinnedChats.map((c) => c.session_id),
     ...pinnedTagGroups.flatMap((g) => isTagGroupFolded(g.tag) ? [] : g.items.map((c) => c.session_id)),
-    ...(showRecent && !recentFolded ? recent.map((c) => c.session_id) : []),
+    ...(showRecent && !(hasSubgroups && recentFolded) ? recent.map((c) => c.session_id) : []),
   ]);
   const mainCounts = mainDirectionCounts(secretary, mainWaiting, sidebarHomes(directionTree, conversationNodes, visible, background));
   const mainChat = {

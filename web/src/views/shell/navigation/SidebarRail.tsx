@@ -8,6 +8,7 @@ import { useFolded } from "../../../lib/use-folded";
 import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
 import { useGroupPreview } from "../../../lib/conversation-groups";
 import { useRecentCount } from "../../../lib/sidebar-recent";
+import { useSidebarDerivedNav } from "../../../lib/labs";
 import { useShownManager } from "../../../lib/manager-choice";
 import { personaChatOrder } from "../../sidebar-persona-order";
 import { activityOf } from "../../../lib/format";
@@ -119,12 +120,17 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
   }), [assistant, live, manager, preview, mutes, convPlacement, conversations, tree]);
   const { isFolded } = useTagGroupFolds(order.tagGroups, activeKey);
   const [recentFolded] = useFolded("recent-chats", false, { holds: order.plan.recent.some((c) => activeKey === `j:${c.session_id}`) });
+  const derived = useSidebarDerivedNav();
+  const directions = convPlacement.showPinnedSection ? order.directions.filter((d) => !order.orthogonal || !d.conversation) : [];
+  // A saved fold only hides rows when the expanded sidebar draws a Recent heading.
+  const hasSubgroups = directions.length || order.displayedPins.length || order.tagGroups.length ||
+    (!derived && order.plan.waiting.length);
   const visible = new Set([
-    ...(convPlacement.showPinnedSection ? order.directions.filter((d) => !order.orthogonal || !d.conversation).map((d) => d.id) : []),
+    ...directions.map((d) => d.id),
     ...order.displayedPins.map((c) => c.session_id),
     ...order.tagGroups.flatMap((g) => isFolded(g.tag) ? [] : g.items.map((c) => c.session_id)),
     ...order.plan.waiting.map((c) => c.session_id),
-    ...(convPlacement.showRecentSection && !recentFolded ? order.plan.recent.map((c) => c.session_id) : []),
+    ...(convPlacement.showRecentSection && !(hasSubgroups && recentFolded) ? order.plan.recent.map((c) => c.session_id) : []),
   ]);
   const homes = sidebarHomes(tree, conversations, visible, assistant?.background_supervisor);
   const background = mainDirectionCounts(secretaryDirection(unifiedTree, main?.session_id), mainWaiting, homes);
