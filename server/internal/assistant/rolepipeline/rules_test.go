@@ -222,3 +222,14 @@ func TestStagePlanKeepsTaskCeilingAcrossHandoffs(t *testing.T) {
 		t.Fatalf("wrong stage capabilities: %+v", p.Stages)
 	}
 }
+
+func TestStageSummaryShowsCurrentBlocker(t *testing.T) {
+	p := testPipeline(t, 2)
+	_, err := Decide(p, assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptBlocked, Summary: "The computer is offline."}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := SummaryOf(p); got.State != assistantwire.RolePipelineNeedsUser || got.LastFinding != "The computer is offline." {
+		t.Fatalf("blocked stage: %+v", got)
+	}
+}

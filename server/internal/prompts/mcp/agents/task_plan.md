@@ -119,7 +119,7 @@ wait_seconds only observes one immediate task dispatch inline ≤50s: completed(
             "description": "leader starts/reviews workers"
           },
 {{if .CollaborationRoles}}
-          "role_pipeline": {"type": "object", "description": "enabled, stages[{role,prompt,kind?,parallel_roles?}] (parallel_roles: 2-4 unique read-only @roles for review/verify)"},
+          "role_pipeline": {"type": "object", "description": "{{if eq .Lang "ja"}}一つの成果を引き継ぐ。役割は一覧の @名。{{else if .Lang}}Handoff on one deliverable. Use listed @roles.{{else}}同一成果交接，使用目录中的 @角色。{{end}} enabled:true, stages[{role,kind,prompt,parallel_roles?}] (parallel_roles: 2-4 unique read-only @roles for review/verify)"},
 {{end}}
           "ultracode": {
             "type": "boolean",

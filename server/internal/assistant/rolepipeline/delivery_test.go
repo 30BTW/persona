@@ -180,26 +180,40 @@ func TestQueuedStageWaitsForProof(t *testing.T) {
 }
 
 func TestStageStartCancelledWhileLinking(t *testing.T) {
-	ctx, now := t.Context(), time.Now()
-	p := testPipeline(t, 2)
-	h := &deliveryFixture{testCASStore: newTestCASStore(p)}
-	claimed, err := ClaimDelivery(ctx, h, p, assistantwire.RolePipelineStageSession{MachineID: "box"}, "prior", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.onLink = func() {
-		current, _ := h.load()
-		SyncTaskReview(current, "cancelled", "", now)
-		if _, err := h.save(current, current.Revision, now); err != nil {
+	for _, restart := range []bool{false, true} {
+		ctx, now := t.Context(), time.Now()
+		p := testPipeline(t, 2)
+		h := &deliveryFixture{testCASStore: newTestCASStore(p)}
+		claimed, err := ClaimDelivery(ctx, h, p, assistantwire.RolePipelineStageSession{MachineID: "box"}, "prior", now)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := FinishDelivery(ctx, h, claimed.Delivery, "late", "", nil, now); !errors.Is(err, ErrConflict) {
-		t.Fatal(err)
-	}
-	got, _ := h.load()
-	if h.releases != 1 || got.State != assistantwire.RolePipelineCancelled || len(got.StageSessions) != 0 {
-		t.Fatalf("late session leaked: %+v", got)
+		h.onLink = func() {
+			current, _ := h.load()
+			SyncTaskReview(current, "cancelled", "", now)
+			cancelled, err := h.save(current, current.Revision, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if restart {
+				next := testPipeline(t, 2)
+				next.CreatedAt = now.Add(time.Second)
+				if _, err := h.save(next, cancelled.Revision, next.CreatedAt); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := FinishDelivery(ctx, h, claimed.Delivery, "late", "", nil, now); !errors.Is(err, ErrConflict) {
+			t.Fatal(err)
+		}
+		got, _ := h.load()
+		var want assistantwire.RolePipelineState = assistantwire.RolePipelineCancelled
+		if restart {
+			want = assistantwire.RolePipelineRunning
+		}
+		if h.releases != 1 || got.State != want || len(got.StageSessions) != 0 {
+			t.Fatalf("late session leaked: %+v", got)
+		}
 	}
 }
 

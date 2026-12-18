@@ -107,7 +107,9 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		}
 	}
 	if _, err = h.Save(ctx, p, p.Revision, now); err != nil {
-		if cur, e := h.Load(ctx); e == nil && cur != nil && settled(cur) && op.Target.SessionID == "" && !StageBoundToAgent(cur, target.MachineID, target.SessionID) {
+		// Cancellation can be followed by a replacement while Link is in flight.
+		if cur, e := h.Load(ctx); e == nil && cur != nil && (settled(cur) || !cur.CreatedAt.Equal(p.CreatedAt)) &&
+			op.Target.SessionID == "" && !StageBoundToAgent(cur, target.MachineID, target.SessionID) {
 			h.Release(ctx, target.MachineID, target.SessionID)
 		}
 		return err
