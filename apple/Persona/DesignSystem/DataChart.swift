@@ -190,12 +190,9 @@ struct DataChart: View {
             .chartOverlay { proxy in
                 GeometryReader { geo in
                     // The plot rectangle in the overlay's coordinates; the tap layer below maps touches onto its slots.
-                    let plot: CGRect
-                    if let frame = proxy.plotFrame {
-                        plot = geo[frame]
-                    } else {
-                        plot = geo.frame(in: .local)
-                    }
+                    // Single initialization keeps this valid inside the @ViewBuilder closure (an if/else assigning a
+                    // `let` is interpreted as view-builder content and fails to compile).
+                    let plot = proxy.plotFrame.map { geo[$0] } ?? geo.frame(in: .local)
                     ZStack(alignment: .topLeading) {
                         if let i = selectedIndex, labels.count > 0, plot.width > 0 {
                             let slot = plot.width / CGFloat(labels.count)
