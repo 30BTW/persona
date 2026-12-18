@@ -234,3 +234,20 @@ type Provider interface {
 	// Observe records a delivery event. It must respect ctx.
 	Observe(ctx context.Context, ev ObserveEvent) error
 }
+
+// ContributorID identifies one installed extension in the neutral discovery
+// shape. It is a named type rather than a bare string so contract-bare-id
+// keeps the identifier strongly typed on the wire.
+type ContributorID string
+
+// Contributor describes one installed extension that declares an outbound
+// contribution, independent of whether its process is currently live. It is the
+// generic discovery shape Core uses to map a neutral outbound domain to the
+// extension that owns it when no composition-root registration exists (for
+// example a trimmed/core-only build with the same extension installed from the
+// marketplace). Surfaces are the manifest-declared domains the extension
+// handles.
+type Contributor struct {
+	ID       ContributorID
+	Surfaces []Surface
+}

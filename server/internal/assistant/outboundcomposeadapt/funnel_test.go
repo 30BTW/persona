@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -190,43 +191,11 @@ func TestOriginPropagationAcrossMessageSendPaths(t *testing.T) {
 	dir := t.TempDir()
 	host := newStubHost(t)
 	host.telemetryDir = dir
-	sink := &chanSink{ch: make(chan outboundcompose.ComposeOutcome, 4)}
-	comp := NewWithCompleter(host, funcCompleter{
-		fn: func(ctx context.Context, req outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
-			return outboundcompose.NewCompletionResponse("Polished leader update.", "m1", 10, 10), nil
-		},
-	}, WithHookProviders(src), WithTelemetrySink(sink))
+	comp := NewWithCompleter(host, nil, WithHookProviders(src))
 
 	comp.HookPrepareMessageSend(context.Background(), "im", "acct", "Draft body", "", "inform", nil, visiblewrite.PrivacyExternalShared, visiblewrite.OriginLeader)
 	if prov.lastReq.Origin != outboundhookwire.OriginLeader {
 		t.Fatalf("HookPrepareMessageSend origin = %q, want leader", prov.lastReq.Origin)
-	}
-
-	// 3. RunShadowMessageSend forwards leader origin and event_id into ComposeOutcome.
-	eventID := outboundvoice.NewOutboundEventID()
-	userOpt := []proto.SenderOption{{Key: "ext:user", Identity: "user"}}
-	groupPrep := []assistantwire.InboxOutboundOption{{
-		Key: "ext:user", Connector: "ext", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeGroup,
-	}}
-	if !comp.RunShadowMessageSend(
-		context.Background(), outboundcompose.ModeShadow,
-		"m1", "s1", "act-leader", "im", "ch_1", "", "Team",
-		"Leader update text with enough detail for compose.", "",
-		"user", userOpt, groupPrep, "ext:user", false, nil, "", false,
-		visiblewrite.OriginLeader, eventID,
-	) {
-		t.Fatal("expected RunShadowMessageSend to dispatch")
-	}
-	select {
-	case out := <-sink.ch:
-		if out.Origin() != visiblewrite.OriginLeader {
-			t.Fatalf("ComposeOutcome origin = %q, want leader", out.Origin().String())
-		}
-		if out.EventID() != eventID {
-			t.Fatalf("ComposeOutcome event_id = %q, want %q", out.EventID(), eventID)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for shadow ComposeOutcome")
 	}
 }
 
@@ -293,11 +262,8 @@ func TestComposeOutcomeAndFunnelEventIDCorrelationAndHookPaths(t *testing.T) {
 	hasRec := func(pred func(map[string]any) bool) bool {
 		return slices.ContainsFunc(recs, pred)
 	}
-	if !hasRec(func(r map[string]any) bool {
-		return r["event"] == nil && r["event_id"] == eidApply && r["outcome"] == "composed"
-	}) {
-		t.Fatalf("missing correlated ComposeOutcome for %s in %s", eidApply, string(raw))
-	}
+	// The legacy Core ComposeOutcome disk record was removed with the IM engine;
+	// terminal funnel events are the correlation surface now.
 	if !hasRec(func(r map[string]any) bool {
 		return r["event"] == funnelEventName && r["event_id"] == eidSkip && r["checker"] == FunnelCheckerCompose && r["stage"] == FunnelStageSkipped && r["reason"] == FunnelReasonNoProvider
 	}) {
@@ -472,6 +438,34 @@ func (p funnelBlockingHookProvider) Observe(context.Context, outboundhookwire.Ob
 	return nil
 }
 
+// countingBlockingHookProvider blocks Prepare until release is closed (or ctx
+// ends), counting calls and returning a fixed result. It models a slow in-flight
+// provider for dedup/in-flight orchestration tests.
+type countingBlockingHookProvider struct {
+	id      string
+	calls   *atomic.Int32
+	release <-chan struct{}
+	res     outboundhookwire.PrepareResult
+}
+
+func (p *countingBlockingHookProvider) ID() string { return p.id }
+
+func (p *countingBlockingHookProvider) Prepare(ctx context.Context, _ outboundhookwire.PrepareRequest) (outboundhookwire.PrepareResult, error) {
+	if p.calls != nil {
+		p.calls.Add(1)
+	}
+	select {
+	case <-p.release:
+		return p.res, nil
+	case <-ctx.Done():
+		return outboundhookwire.PrepareResult{}, ctx.Err()
+	}
+}
+
+func (p *countingBlockingHookProvider) Observe(context.Context, outboundhookwire.ObserveEvent) error {
+	return nil
+}
+
 func TestFunnelHookTimeoutBudgetAndNilDispatcher(t *testing.T) {
 	dir := t.TempDir()
 	host := newStubHost(t)
@@ -525,7 +519,7 @@ func TestFunnelHookTimeoutBudgetAndNilDispatcher(t *testing.T) {
 	}
 }
 
-func TestFunnelEnforceIdentityAndIneligibleAndSemaphoreFull(t *testing.T) {
+func TestFunnelEnforceIdentityAndIneligible(t *testing.T) {
 	userPrep := []assistantwire.InboxOutboundOption{{
 		Key: "ext:user", Connector: "ext", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeGroup,
 	}}
@@ -539,15 +533,7 @@ func TestFunnelEnforceIdentityAndIneligibleAndSemaphoreFull(t *testing.T) {
 	dir := t.TempDir()
 	host := newStubHost(t)
 	host.telemetryDir = dir
-	started := make(chan struct{})
-	release := make(chan struct{})
-	comp := NewWithCompleter(host, funcCompleter{
-		fn: func(ctx context.Context, _ outboundcompose.CompletionRequest) (outboundcompose.CompletionResponse, error) {
-			close(started)
-			<-release
-			return outboundcompose.NewCompletionResponse("Polished update.", "m1", 10, 10), nil
-		},
-	}, WithMaxConcurrentShadow(1))
+	comp := NewWithCompleter(host, nil)
 
 	resolved := ResolveMessageSendIdentity("bot", userPrep, "ext:user")
 	eidVerbatim := outboundvoice.NewOutboundEventID()
@@ -594,26 +580,6 @@ func TestFunnelEnforceIdentityAndIneligibleAndSemaphoreFull(t *testing.T) {
 		t.Fatal("expected normal draft request to be eligible")
 	}
 
-	// Fill shadow semaphore with first call; second must emit eligible + failed/unavailable.
-	userOpt := []proto.SenderOption{{Key: "ext:user", Identity: "user"}}
-	eidFirst := outboundvoice.NewOutboundEventID()
-	if !comp.ShadowMessageSendWithHook(context.Background(), outboundcompose.ModeShadow,
-		"m1", "s1", "a-first", "im", "ch_1", "", "Team", "First draft text for compose.", "", "inform",
-		"user", userOpt, userPrep, "ext:user", false, nil, "", false, visiblewrite.OriginLeader, eidFirst) {
-		t.Fatal("expected first shadow call to dispatch")
-	}
-	<-started
-	eidFull := outboundvoice.NewOutboundEventID()
-	if comp.ShadowMessageSendWithHook(context.Background(), outboundcompose.ModeShadow,
-		"m1", "s1", "a-full", "im", "ch_1", "", "Team", "Second draft text for compose.", "", "inform",
-		"bot", userOpt, userPrep, "ext:user", false, nil, "", false, visiblewrite.OriginLeader, eidFull) {
-		t.Fatal("expected second shadow call to be rejected when semaphore is full")
-	}
-	close(release)
-	// Wait for first goroutine to release c.sem so TempDir cleanup is race-free.
-	comp.sem <- struct{}{}
-	<-comp.sem
-
 	recs := funnelRecords(readTelemetryRecords(t, dir))
 	has := func(eventID, checker, stage, reason, identity, mode string) bool {
 		return slices.ContainsFunc(recs, func(r map[string]any) bool {
@@ -631,12 +597,6 @@ func TestFunnelEnforceIdentityAndIneligibleAndSemaphoreFull(t *testing.T) {
 	}
 	if slices.ContainsFunc(recs, func(r map[string]any) bool { return r["event_id"] == eidEligible && r["stage"] == FunnelStageSkipped }) {
 		t.Errorf("eligible request must not emit skipped record: %+v", recs)
-	}
-	if !has(eidFull, FunnelCheckerCompose, FunnelStageEligible, "", FunnelIdentityUser, FunnelModeShadow) {
-		t.Errorf("missing eligible record for saturated shadow %s", eidFull)
-	}
-	if !has(eidFull, FunnelCheckerCompose, FunnelStageFailed, FunnelReasonUnavailable, FunnelIdentityUser, FunnelModeShadow) {
-		t.Errorf("missing failed/unavailable record for saturated shadow %s in %+v", eidFull, recs)
 	}
 }
 

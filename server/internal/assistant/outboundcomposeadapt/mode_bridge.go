@@ -42,8 +42,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/outboundcompose"
+	"github.com/nwverse/persona/server/internal/outboundhookwire"
 )
 
 // modeBridgeTimeout bounds the per-domain settings reads/writes so a slow store
@@ -134,6 +136,64 @@ func modeBridgeTargetFor(domain string) (modeBridgeTarget, bool) {
 	defer modeBridgeTargetsMu.RUnlock()
 	target, ok := modeBridgeTargets[domain]
 	return target, ok
+}
+
+// modeBridgeContributorSource is the optional installed-extension list the
+// extension manager implements. It lets the bridge find a domain owner
+// generically from manifest-declared surfaces when the composition root's
+// static RegisterModeBridgeTarget call is compiled out (persona_core_only /
+// individually trimmed builds) but the same extension is installed separately.
+type modeBridgeContributorSource interface {
+	OutboundContributors() []outboundhookwire.Contributor
+}
+
+// modeBridgeSurfaceForDomain maps a neutral bridge domain to the manifest
+// outbound surface that owns it.
+func modeBridgeSurfaceForDomain(domain string) (outboundhookwire.Surface, bool) {
+	switch domain {
+	case ModeBridgeDomainCompose:
+		return outboundhookwire.SurfaceMessage, true
+	case ModeBridgeDomainDoc:
+		return outboundhookwire.SurfaceDocument, true
+	default:
+		return "", false
+	}
+}
+
+// modeBridgeDiscoveredTarget picks the first installed contributor declaring
+// the domain's surface. The extension manager returns contributors sorted by
+// id, so the choice is deterministic when several extensions handle a surface.
+// The model purpose follows the generic extension.<id> convention; no module id
+// is hardcoded in Core.
+func modeBridgeDiscoveredTarget(domain string, contributors []outboundhookwire.Contributor) (modeBridgeTarget, bool) {
+	want, ok := modeBridgeSurfaceForDomain(domain)
+	if !ok {
+		return modeBridgeTarget{}, false
+	}
+	for _, contributor := range contributors {
+		id := strings.TrimSpace(string(contributor.ID))
+		if id == "" {
+			continue
+		}
+		for _, surface := range contributor.Surfaces {
+			if surface == want {
+				return modeBridgeTarget{
+					moduleID: id,
+					purpose:  assistantwire.ExtensionPurposePrefix + id,
+				}, true
+			}
+		}
+	}
+	return modeBridgeTarget{}, false
+}
+
+// discoverModeBridgeTarget resolves a target through the wired installed
+// extension list. It is the generic fallback behind the static registry.
+func (c *Component) discoverModeBridgeTarget(domain string) (modeBridgeTarget, bool) {
+	if c == nil || c.bridgeContributors == nil {
+		return modeBridgeTarget{}, false
+	}
+	return modeBridgeDiscoveredTarget(domain, c.bridgeContributors.OutboundContributors())
 }
 
 // moduleEnabled reports whether the registered target's module is runtime-on.
@@ -326,9 +386,16 @@ func (c *Component) runDomainModeBridge(parent context.Context, kv modeBridgeKV,
 	}
 	target, registered := modeBridgeTargetFor(domain)
 	if !registered || strings.TrimSpace(target.purpose) == "" {
-		// No extension target in this build (e.g. persona_core_only). Do not mark
-		// completion: registration is process-static today, but leaving it open
-		// keeps the seam honest and costs nothing without a target.
+		// Trimmed/core-only builds compile out the builtin registration.
+		// Recover the owner generically from the installed extension list and
+		// its manifest-declared surface instead of skipping the migration.
+		target, registered = c.discoverModeBridgeTarget(domain)
+	}
+	if !registered || strings.TrimSpace(target.purpose) == "" {
+		// No extension target in this build (e.g. persona_core_only with no
+		// outbound extension installed). Do not mark completion: registration
+		// is process-static today, but leaving it open keeps the seam honest
+		// and costs nothing without a target.
 		return
 	}
 	// A runtime-switched-off owner module is treated as absent: read/write neither

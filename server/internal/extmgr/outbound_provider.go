@@ -79,6 +79,40 @@ func (h *Manager) OutboundProviders() []outboundhookwire.Provider {
 	return h.extensions.outboundProviders()
 }
 
+// OutboundContributors lists every installed, enabled extension whose effective
+// manifest declares an outbound contribution, together with the surfaces it
+// handles. Unlike OutboundProviders it does not require a live process, so Core
+// can discover the owner of a neutral outbound domain for one-off migration
+// work in trimmed/core-only builds where the composition-root target
+// registration is compiled out.
+func (h *Manager) OutboundContributors() []outboundhookwire.Contributor {
+	if h == nil || h.extensions == nil || h.extensions.reg == nil {
+		return nil
+	}
+	out := make([]outboundhookwire.Contributor, 0)
+	for _, ext := range h.extensions.reg.List() {
+		if ext == nil || ext.Manifest == nil || !ext.Record.Enabled {
+			continue
+		}
+		raw := ext.Manifest.Contributes[outboundContribution]
+		if len(raw) == 0 {
+			continue
+		}
+		var items []wire.OutboundItem
+		if err := json.Unmarshal(raw, &items); err != nil || len(items) == 0 {
+			continue
+		}
+		surfaces := make([]outboundhookwire.Surface, 0, len(items))
+		for _, item := range items {
+			for _, surface := range item.Surfaces {
+				surfaces = append(surfaces, outboundhookwire.Surface(surface))
+			}
+		}
+		out = append(out, outboundhookwire.Contributor{ID: outboundhookwire.ContributorID(ext.Record.ID), Surfaces: surfaces})
+	}
+	return out
+}
+
 // outboundProviders returns one provider for each registered extension whose
 // effective manifest declares an active outbound contribution and whose process
 // is running. PR-3 registers these with the outboundhook.Dispatcher. The

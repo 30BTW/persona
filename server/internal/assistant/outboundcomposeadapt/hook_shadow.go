@@ -132,6 +132,9 @@ func WithHookProviders(v any) ComponentOption {
 		if c == nil {
 			return
 		}
+		if cs, ok := v.(modeBridgeContributorSource); ok {
+			c.bridgeContributors = cs
+		}
 		var logf outboundhook.Logf
 		if c.host != nil {
 			logf = c.host.Logf
@@ -157,14 +160,11 @@ func (c *Component) RecordNodeDocWriteWithHook(ctx context.Context, params json.
 	c.RecordNodeDocWrite(params)
 }
 
-// ShadowInboxReplyWithHook runs the neutral provider prepare shadow for every
-// compose mode, then the legacy compose shadow only in ModeShadow, preserving
-// the pre-existing mode gate.
-func (c *Component) ShadowInboxReplyWithHook(ctx context.Context, mode outboundcompose.Mode, snap InboxShadowSnapshot) {
+// ShadowInboxReplyWithHook runs the neutral provider prepare shadow. The legacy
+// Core Composer shadow comparison was removed with the IM engine, so the
+// dispatcher fan-out is the only shadow path.
+func (c *Component) ShadowInboxReplyWithHook(ctx context.Context, _ outboundcompose.Mode, snap InboxShadowSnapshot) {
 	c.HookPrepareInbox(ctx, snap)
-	if mode == outboundcompose.ModeShadow {
-		c.RunShadowInboxReply(ctx, mode, snap)
-	}
 }
 
 // ShadowMessageSendWithHook runs the neutral provider prepare shadow unless the
@@ -237,7 +237,9 @@ func (c *Component) ShadowMessageSendWithHook(
 		WithFunnelIdentity(effID),
 		WithFunnelMode(FunnelModeShadow),
 	))
-	return c.RunShadowMessageSend(ctx, mode, machine, session, actionID, channel, target, accountScope, chatTitle, draft, ask, identity, protoOpts, prepOptions, defaultSender, privacyBlocked, mentions, replyTo, replyInThread, effOrigin, eventID, ownerName...)
+	// The dispatcher prepare fan-out above is the only shadow run; the legacy
+	// Core Composer shadow comparison no longer exists.
+	return true
 }
 
 // PrepareMessageShadow runs the message-surface prepare shadow for one composed

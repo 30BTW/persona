@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -211,6 +212,54 @@ func TestOutboundProvidersEmptyWithoutRunningProcess(t *testing.T) {
 	}
 	if got := h.extensions.outboundProviders(); len(got) != 0 {
 		t.Fatalf("expected no providers while the process is not running, got %d", len(got))
+	}
+}
+
+func TestOutboundContributorsListsInstalledSurfacesWithoutLiveness(t *testing.T) {
+	// OutboundContributors is the generic installed-extension discovery Core
+	// uses for the mode bridge in trimmed builds. It must include an enabled
+	// extension even with no live process, report its declared surfaces, and
+	// exclude disabled extensions and extensions without an outbound point.
+	h := newTestManager(t)
+	if h.extensions == nil {
+		h.extensions = newExtensions(t.TempDir(), nil, t.Logf)
+		h.extensions.h = h
+	}
+	add := func(id, contributesJSON string, enabled bool) {
+		configuration := ""
+		if strings.Contains(contributesJSON, "agent_filters") {
+			configuration = `,"configuration":{"type":"object","properties":{"hide_agents":{"type":"boolean","default":true}}}`
+		}
+		raw := fmt.Sprintf(`{"manifest_version":1,"id":%q,"name":%q,"version":"1.0.0",
+			"engines":{"extension_protocol":1},
+			"runtime":{"command":{%q:"bin/unused"},"http":true},
+			"activation_events":["on_startup"]%s,"contributes":{%s}}`,
+			id, id, runtime.GOOS+"-"+runtime.GOARCH, configuration, contributesJSON)
+		m, err := extension.Parse([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.extensions.reg.AddBuiltin(m, t.TempDir(), enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("outbound-multi", `"outbound":[{"id":"outbound-multi","surfaces":["message","document"]}]`, true)
+	add("outbound-disabled", `"outbound":[{"id":"outbound-disabled","surfaces":["message"]}]`, false)
+	add("plain-extension", `"agent_filters":[{"id":"runs","title":"Runs","when":"hide_agents","agents":["codex"],"originators":["codex-bot"]}]`, true)
+
+	got := h.OutboundContributors()
+	if len(got) != 1 {
+		t.Fatalf("contributors = %+v, want only the enabled outbound extension", got)
+	}
+	if got[0].ID != "outbound-multi" || len(got[0].Surfaces) != 2 ||
+		got[0].Surfaces[0] != outboundhookwire.SurfaceMessage ||
+		got[0].Surfaces[1] != outboundhookwire.SurfaceDocument {
+		t.Fatalf("unexpected contributor: %+v", got[0])
+	}
+
+	var nilManager *Manager
+	if nilManager.OutboundContributors() != nil {
+		t.Fatal("nil manager must yield no contributors")
 	}
 }
 

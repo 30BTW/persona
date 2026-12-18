@@ -21,71 +21,8 @@ import (
 )
 
 const (
-	defaultMaxConcurrentShadow = 4
-	defaultMaxConcurrentAsync  = 16
+	defaultMaxConcurrentAsync = 16
 )
-
-// ShadowRequest is an immutable request to run the full outbound compose pipeline asynchronously
-// in shadow mode (zero visible card/draft changes).
-type ShadowRequest struct {
-	envelope   visiblewrite.Envelope
-	contextReq ContextRequest
-	deadline   time.Duration
-	verbatim   bool
-	userEdited bool
-	eventID    string
-	identity   string
-}
-
-// ShadowOption configures optional fields on ShadowRequest.
-type ShadowOption func(*ShadowRequest)
-
-func WithShadowDeadline(d time.Duration) ShadowOption {
-	return func(r *ShadowRequest) {
-		if d > 0 {
-			r.deadline = d
-		}
-	}
-}
-
-func WithShadowVerbatim(v bool) ShadowOption {
-	return func(r *ShadowRequest) { r.verbatim = v }
-}
-
-func WithShadowUserEdited(v bool) ShadowOption {
-	return func(r *ShadowRequest) { r.userEdited = v }
-}
-
-func WithShadowEventID(id string) ShadowOption {
-	return func(r *ShadowRequest) { r.eventID = outboundvoice.NormalizeOutboundEventID(id) }
-}
-
-func WithShadowIdentity(identity string) ShadowOption {
-	return func(r *ShadowRequest) { r.identity = normalizeFunnelIdentity(identity) }
-}
-
-// NewShadowRequest constructs an immutable ShadowRequest.
-func NewShadowRequest(env visiblewrite.Envelope, ctxReq ContextRequest, opts ...ShadowOption) ShadowRequest {
-	req := ShadowRequest{
-		envelope:   env,
-		contextReq: ctxReq,
-		deadline:   outboundcompose.DefaultIMDeadline,
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&req)
-		}
-	}
-	return req
-}
-
-func (r ShadowRequest) Envelope() visiblewrite.Envelope { return r.envelope }
-func (r ShadowRequest) ContextReq() ContextRequest      { return r.contextReq }
-func (r ShadowRequest) Deadline() time.Duration         { return r.deadline }
-func (r ShadowRequest) Verbatim() bool                  { return r.verbatim }
-func (r ShadowRequest) UserEdited() bool                { return r.userEdited }
-func (r ShadowRequest) EventID() string                 { return r.eventID }
-func (r ShadowRequest) Identity() string                { return r.identity }
 
 // AsyncPublishRequest is an immutable input for RunAsyncDetached: the decoupled async pipeline
 // that returns a pendingActionID immediately, runs compose/fallback within deadline in the
@@ -214,22 +151,19 @@ func (r AsyncPublishRequest) WithOnAbort(fn func(context.Context)) AsyncPublishR
 // FrozenPublishResult is the immutable, hash-bound payload handed once to the card publisher after
 // background compose or baseline fallback completes (Invariant I1: never mutated after publication).
 type FrozenPublishResult struct {
-	pendingActionID         string
-	finalText               string
-	baselineText            string
-	composed                bool
-	usedBaseline            bool
-	dialectResidual         bool
-	dialectResidualCount    int
-	baselineDialectResidual bool
-	groupReview             outboundcompose.GroupReviewReport
-	baselineGroupReview     outboundcompose.GroupReviewReport
-	rendererVersion         string
-	canonicalPayloadHash    string
-	outcome                 outboundcompose.ComposeOutcome
+	pendingActionID      string
+	finalText            string
+	baselineText         string
+	composed             bool
+	usedBaseline         bool
+	missingDecisionAsk   bool
+	dialectResidual      bool
+	rendererVersion      string
+	canonicalPayloadHash string
+	outcome              composeOutcome
 	// hookAnnotations/hookGuardCodes carry the legal, classified signals from the
 	// outboundhook provider whose candidate was screened. They are advisory
-	// hints only; Core's own Group Review / airlock evaluation stays authoritative.
+	// hints only; the Core visiblewrite airlock stays authoritative for adoption.
 	hookAnnotations []HookAnnotation
 	hookGuardCodes  []string
 }
@@ -252,35 +186,30 @@ func (a HookAnnotation) Code() string { return a.code }
 // Severity returns the closed severity token (for example "soft").
 func (a HookAnnotation) Severity() string { return a.severity }
 
-func (f FrozenPublishResult) PendingActionID() string   { return f.pendingActionID }
-func (f FrozenPublishResult) FinalText() string         { return f.finalText }
-func (f FrozenPublishResult) BaselineText() string      { return f.baselineText }
-func (f FrozenPublishResult) Composed() bool            { return f.composed }
-func (f FrozenPublishResult) UsedBaseline() bool        { return f.usedBaseline }
-func (f FrozenPublishResult) DialectResidual() bool     { return f.dialectResidual }
-func (f FrozenPublishResult) DialectResidualCount() int { return f.dialectResidualCount }
-func (f FrozenPublishResult) HasDialectResidual() bool {
-	return f.dialectResidual || f.dialectResidualCount > 0
-}
-func (f FrozenPublishResult) GroupReview() outboundcompose.GroupReviewReport { return f.groupReview }
-func (f FrozenPublishResult) BaselineGroupReview() outboundcompose.GroupReviewReport {
-	return f.baselineGroupReview
-}
+func (f FrozenPublishResult) PendingActionID() string  { return f.pendingActionID }
+func (f FrozenPublishResult) FinalText() string        { return f.finalText }
+func (f FrozenPublishResult) BaselineText() string     { return f.baselineText }
+func (f FrozenPublishResult) Composed() bool           { return f.composed }
+func (f FrozenPublishResult) UsedBaseline() bool       { return f.usedBaseline }
+func (f FrozenPublishResult) DialectResidual() bool    { return f.dialectResidual }
+func (f FrozenPublishResult) HasDialectResidual() bool { return f.dialectResidual }
 
-// EffectiveAnnotations returns (missingDecisionAsk, dialectResidual) matching the actual card text
-// that survived caller post-validation. When composed text was rejected by post-validation
-// (f.composed && !applied), it returns the baseline's own evaluation rather than leaking warnings
-// computed for the rejected composed draft.
+// EffectiveAnnotations returns (missingDecisionAsk, dialectResidual) for the text
+// that actually reached the card. When a composed result was rejected by the
+// caller's post-validation (composed && !applied), the card shows the
+// deterministic baseline, for which the extension's candidate annotations are
+// not valid; both advisory hints are then reported false rather than leaking
+// signals computed for the discarded draft.
 func (f FrozenPublishResult) EffectiveAnnotations(applied bool) (missingDecisionAsk, dialectResidual bool) {
 	if f.composed && !applied {
-		return f.baselineGroupReview.MissingDecisionAsk(), f.baselineDialectResidual
+		return false, false
 	}
-	return f.groupReview.MissingDecisionAsk(), f.HasDialectResidual()
+	return f.missingDecisionAsk, f.dialectResidual
 }
 
-func (f FrozenPublishResult) RendererVersion() string                 { return f.rendererVersion }
-func (f FrozenPublishResult) CanonicalPayloadHash() string            { return f.canonicalPayloadHash }
-func (f FrozenPublishResult) Outcome() outboundcompose.ComposeOutcome { return f.outcome }
+func (f FrozenPublishResult) RendererVersion() string      { return f.rendererVersion }
+func (f FrozenPublishResult) CanonicalPayloadHash() string { return f.canonicalPayloadHash }
+func (f FrozenPublishResult) Outcome() composeOutcome      { return f.outcome }
 
 // HookAnnotations returns a defensive copy of the classified provider annotations.
 func (f FrozenPublishResult) HookAnnotations() []HookAnnotation {
@@ -303,138 +232,14 @@ func WithClock(now func() time.Time) ComponentOption {
 	}
 }
 
-func WithTelemetrySink(sink outboundcompose.TelemetrySink) ComponentOption {
+// WithTelemetrySink overrides the anonymous log+file sink. It is a test seam;
+// production wiring always builds the default rotating sink.
+func WithTelemetrySink(sink *LogAndFileSink) ComponentOption {
 	return func(c *Component) {
 		if sink != nil {
 			c.sink = sink
 		}
 	}
-}
-
-func WithMaxConcurrentShadow(n int) ComponentOption {
-	return func(c *Component) {
-		if n > 0 {
-			c.shadowCap = n
-		}
-	}
-}
-
-// ShadowDraftInput is an immutable builder input for RunShadowDraft with zero exported fields.
-type ShadowDraftInput struct {
-	machine           string
-	session           string
-	todoID            string
-	actionID          string
-	revision          uint64
-	toolName          string
-	channel           string
-	target            string
-	accountScope      string
-	chatTitle         string
-	draft             string
-	ask               string
-	incomingCtx       string
-	origin            visiblewrite.Origin
-	deadline          time.Duration
-	mentions          []connectorwire.OutboundMention
-	replyTo           string
-	replyInThread     bool
-	sender            string
-	internalWorkspace bool
-	eventID           string
-	identity          string
-}
-
-// ShadowDraftOption configures optional fields on ShadowDraftInput.
-type ShadowDraftOption func(*ShadowDraftInput)
-
-func WithShadowDraftRevision(rev uint64) ShadowDraftOption {
-	return func(in *ShadowDraftInput) {
-		if rev > 0 {
-			in.revision = rev
-		}
-	}
-}
-
-func WithShadowDraftTodoID(id string) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.todoID = strings.TrimSpace(id) }
-}
-
-func WithShadowDraftAccountScope(scope string) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.accountScope = strings.TrimSpace(scope) }
-}
-
-func WithShadowDraftChatTitle(title string) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.chatTitle = strings.TrimSpace(title) }
-}
-
-func WithShadowDraftAsk(ask string) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.ask = strings.TrimSpace(ask) }
-}
-
-func WithShadowDraftIncomingContext(ctx string) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.incomingCtx = strings.TrimSpace(ctx) }
-}
-
-func WithShadowDraftMentions(mentions []connectorwire.OutboundMention) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.mentions = slices.Clone(mentions) }
-}
-
-func WithShadowDraftReply(replyTo string, replyInThread bool) ShadowDraftOption {
-	return func(in *ShadowDraftInput) {
-		in.replyTo = strings.TrimSpace(replyTo)
-		in.replyInThread = replyInThread
-	}
-}
-
-func WithShadowDraftSender(sender string) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.sender = strings.TrimSpace(sender) }
-}
-
-func WithShadowDraftInternalWorkspace(internal bool) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.internalWorkspace = internal }
-}
-
-func WithShadowDraftDeadline(d time.Duration) ShadowDraftOption {
-	return func(in *ShadowDraftInput) {
-		if d > 0 {
-			in.deadline = d
-		}
-	}
-}
-
-func WithShadowDraftEventID(id string) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.eventID = outboundvoice.NormalizeOutboundEventID(id) }
-}
-
-func WithShadowDraftIdentity(identity string) ShadowDraftOption {
-	return func(in *ShadowDraftInput) { in.identity = normalizeFunnelIdentity(identity) }
-}
-
-// NewShadowDraftInput constructs an immutable ShadowDraftInput.
-func NewShadowDraftInput(
-	machine, session, actionID, toolName, channel, target, draft string,
-	origin visiblewrite.Origin,
-	opts ...ShadowDraftOption,
-) ShadowDraftInput {
-	in := ShadowDraftInput{
-		machine:  strings.TrimSpace(machine),
-		session:  strings.TrimSpace(session),
-		actionID: strings.TrimSpace(actionID),
-		revision: 1,
-		toolName: strings.TrimSpace(toolName),
-		channel:  strings.TrimSpace(channel),
-		target:   strings.TrimSpace(target),
-		draft:    draft,
-		origin:   origin,
-		deadline: outboundcompose.DefaultIMDeadline,
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&in)
-		}
-	}
-	return in
 }
 
 // MessageSendShadowEligible enforces full shadow-vs-enforce privacy and identity parity for
@@ -660,24 +465,28 @@ type inFlightPublishEntry struct {
 	err    error
 }
 
-// Component owns Persona's runtime outbound compose orchestration: shared Composer (circuit breaker +
-// scoped ActionID+Revision dedup), local zero-RPC Context Pack assembly, bounded background shadow
-// execution, and the decoupled async card-publish primitive.
+// Component owns Persona's runtime outbound compose orchestration: the neutral
+// outboundhook enforce route with Core airlock re-screening and strict
+// fail-open baseline, scoped ActionID+Revision dedup, local zero-RPC Context
+// Pack assembly, bounded background execution, and the decoupled async
+// card-publish primitive. The retained doc-brief vertical still uses the
+// Completer until the package is removed with the rest of outboundcompose.
 type Component struct {
 	host            Host
-	composer        *outboundcompose.Composer
 	docBrief        *outboundcompose.DocBriefGenerator
 	docLedger       *DocWriteLedger
-	sink            outboundcompose.TelemetrySink
+	sink            *LogAndFileSink
 	now             func() time.Time
-	shadowCap       int
 	asyncCap        int
-	sem             chan struct{}
 	asyncSem        chan struct{}
 	inFlightMu      sync.Mutex
 	inFlightPublish map[string]*inFlightPublishEntry
 	hook            *HookShadow
 	bridge          modeBridgeState
+	// bridgeContributors is the optional installed-extension lister used by the
+	// mode bridge when the static composition-root target is absent (trimmed
+	// builds). Nil in tests/embeddings.
+	bridgeContributors modeBridgeContributorSource
 	// moduleOn reports whether a registered bridge target's owner module is
 	// runtime-on (moduleswitch.Set.On). Nil means every module is on.
 	moduleOn func(moduleID string) bool
@@ -698,7 +507,6 @@ func NewWithCompleter(host Host, completer outboundcompose.Completer, opts ...Co
 	c := &Component{
 		host:            host,
 		now:             time.Now,
-		shadowCap:       defaultMaxConcurrentShadow,
 		asyncCap:        defaultMaxConcurrentAsync,
 		inFlightPublish: make(map[string]*inFlightPublishEntry),
 	}
@@ -712,16 +520,13 @@ func NewWithCompleter(host Host, completer outboundcompose.Completer, opts ...Co
 			opt(c)
 		}
 	}
-	c.sem = make(chan struct{}, c.shadowCap)
 	c.asyncSem = make(chan struct{}, c.asyncCap)
-	c.composer = outboundcompose.NewComposer(
-		completer,
-		outboundcompose.WithTelemetrySink(c.sink),
-		outboundcompose.WithClock(c.now),
-	)
+	// The IM enforce route uses only the neutral outboundhook dispatcher; the
+	// legacy Core Composer is no longer constructed here. The completer still
+	// feeds the retained doc-brief generator until PR-6 removes that vertical.
 	var docSink outboundcompose.DocBriefTelemetrySink
-	if ds, ok := c.sink.(outboundcompose.DocBriefTelemetrySink); ok {
-		docSink = ds
+	if c.sink != nil {
+		docSink = c.sink
 	}
 	c.docBrief = outboundcompose.NewDocBriefGenerator(
 		completer,
@@ -730,164 +535,6 @@ func NewWithCompleter(host Host, completer outboundcompose.Completer, opts ...Co
 	)
 	c.docLedger = NewDocWriteLedger(kbDir, c.now)
 	return c
-}
-
-// Composer returns the underlying stateless outboundcompose.Composer.
-func (c *Component) Composer() *outboundcompose.Composer { return c.composer }
-
-// RunShadow executes the full Prepare + ContextPack + Dialect + Compose + Guard + Telemetry
-// pipeline in a bounded background goroutine anchored to Host.RunCtx(), changing zero visible
-// cards or drafts. Returns false without spawning a goroutine when mode is off or shadow capacity
-// is saturated. Because RunShadow always discards composed output, telemetry is strictly recorded
-// with ModeShadow so shadow discard runs are never misreported as enforce.
-func (c *Component) RunShadow(ctx context.Context, req ShadowRequest) bool {
-	if c == nil || c.host == nil {
-		return false
-	}
-	return c.runShadowWithMode(c.host.ComposeMode(ctx), req)
-}
-
-func (c *Component) runShadowWithMode(mode outboundcompose.Mode, req ShadowRequest) bool {
-	if c == nil || c.host == nil {
-		return false
-	}
-	if !mode.Valid() || mode == outboundcompose.ModeOff {
-		return false
-	}
-	select {
-	case c.sem <- struct{}{}:
-	default:
-		c.RecordFunnelEvent(NewFunnelEvent(
-			FunnelCheckerCompose, FunnelStageFailed,
-			WithFunnelEventID(req.eventID),
-			WithFunnelReason(FunnelReasonUnavailable),
-			WithFunnelChannel(req.envelope.Channel().String()),
-			WithFunnelOrigin(req.envelope.Origin().String()),
-			WithFunnelIdentity(req.identity),
-			WithFunnelMode(FunnelModeShadow),
-		))
-		return false
-	}
-	baseCtx := c.baseRunCtx()
-	deadline := boundDeadline(req.envelope.Channel(), req.envelope.Origin(), req.deadline)
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				c.logPanic("shadow", r)
-			}
-			<-c.sem
-		}()
-		runCtx, cancel := context.WithTimeout(baseCtx, deadline)
-		defer cancel()
-		pack := c.AssembleContextPack(runCtx, req.contextReq)
-		res := c.composer.Compose(
-			runCtx,
-			req.envelope,
-			pack,
-			outboundcompose.WithComposeMode(outboundcompose.ModeShadow),
-			outboundcompose.WithVerbatimRequest(req.verbatim),
-			outboundcompose.WithUserEdited(req.userEdited),
-			outboundcompose.WithEventID(req.eventID),
-		)
-		c.recordComposeOutcomeFunnel(req.eventID, req.identity, outboundcompose.ModeShadow, req.envelope, res)
-	}()
-	return true
-}
-
-// RunShadowDraft builds the canonical Envelope and ContextRequest for a draft with fail-closed
-// PrivacyScope classification and dispatches RunShadow asynchronously without blocking or touching
-// visible cards.
-func (c *Component) RunShadowDraft(ctx context.Context, mode outboundcompose.Mode, in ShadowDraftInput) bool {
-	if c == nil || c.host == nil || strings.TrimSpace(in.draft) == "" {
-		return false
-	}
-	if !mode.Valid() {
-		mode = c.host.ComposeMode(ctx)
-	}
-	if !mode.Valid() || mode == outboundcompose.ModeOff {
-		return false
-	}
-	ch, scope := resolveShadowChannelAndScope(in.channel, in.internalWorkspace)
-	targetOpts := []visiblewrite.PayloadTargetOption{
-		visiblewrite.WithTargetAccountScope(in.accountScope),
-	}
-	if in.replyTo != "" {
-		targetOpts = append(targetOpts, visiblewrite.WithTargetReplyTo(in.replyTo))
-	}
-	if in.replyInThread {
-		targetOpts = append(targetOpts, visiblewrite.WithTargetReplyInThread(true))
-	}
-	if in.sender != "" {
-		targetOpts = append(targetOpts, visiblewrite.WithTargetSender(in.sender))
-	}
-	policy, ok := visiblewrite.LookupBuiltin(in.toolName)
-	if !ok {
-		policy = visiblewrite.NewToolPolicy(in.toolName, visiblewrite.AudienceHumanExternal)
-	}
-	envOpts := []visiblewrite.EnvelopeOption{
-		visiblewrite.WithActionID(in.actionID),
-		visiblewrite.WithRevision(in.revision),
-		visiblewrite.WithChannel(ch),
-		visiblewrite.WithOrigin(in.origin),
-		visiblewrite.WithPrivacyScope(scope),
-		visiblewrite.WithAsk(in.ask),
-		visiblewrite.WithTarget(visiblewrite.NewPayloadTarget(ch, in.target, targetOpts...)),
-	}
-	if len(in.mentions) > 0 {
-		refs := make([]visiblewrite.MentionRef, 0, len(in.mentions))
-		for _, m := range in.mentions {
-			refs = append(refs, visiblewrite.NewMentionRef(m.Ref, m.Name, ""))
-		}
-		envOpts = append(envOpts, visiblewrite.WithMentions(refs))
-	}
-	env := visiblewrite.NewEnvelope(policy, in.draft, envOpts...)
-	ctxReq := NewContextRequest(
-		in.machine, in.session, in.channel, in.target, scope, in.draft,
-		WithTodoID(in.todoID),
-		WithAccountScope(in.accountScope),
-		WithChatTitle(in.chatTitle),
-		WithAskText(in.ask),
-		WithIncomingContext(in.incomingCtx),
-	)
-	return c.runShadowWithMode(mode, NewShadowRequest(env, ctxReq, WithShadowDeadline(in.deadline), WithShadowEventID(in.eventID), WithShadowIdentity(in.identity)))
-}
-
-// RunShadowMessageSend checks full shadow-vs-enforce privacy/identity parity for a message_send
-// draft and dispatches RunShadowDraft asynchronously when eligible. Optional ownerName aligns
-// self-chat filtering with enforce mode.
-func (c *Component) RunShadowMessageSend(
-	ctx context.Context, mode outboundcompose.Mode,
-	machine, session, actionID, channel, target, accountScope, chatTitle, draft, ask string,
-	identity string, protoOpts []proto.SenderOption, prepOptions []assistantwire.InboxOutboundOption,
-	defaultSender proto.SenderKey, needsPrivacyReview bool,
-	mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool,
-	origin visiblewrite.Origin, eventID string,
-	ownerName ...string,
-) bool {
-	if mode == outboundcompose.ModeOff || strings.TrimSpace(draft) == "" {
-		return false
-	}
-	owner := ""
-	if len(ownerName) > 0 {
-		owner = ownerName[0]
-	}
-	ok, internalWS := c.MessageSendComposeEligible(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview, channel, target, chatTitle, owner)
-	if !ok {
-		return false
-	}
-	return c.RunShadowDraft(ctx, mode, NewShadowDraftInput(
-		machine, session, actionID, "message_send", channel, target, draft, normalizeOriginOrMain(origin),
-		WithShadowDraftAccountScope(accountScope),
-		WithShadowDraftChatTitle(chatTitle),
-		WithShadowDraftAsk(ask),
-		WithShadowDraftMentions(mentions),
-		WithShadowDraftReply(replyTo, replyInThread),
-		WithShadowDraftSender(string(defaultSender)),
-		WithShadowDraftInternalWorkspace(internalWS),
-		WithShadowDraftDeadline(outboundcompose.DefaultIMDeadline),
-		WithShadowDraftEventID(eventID),
-		WithShadowDraftIdentity(ResolveMessageSendIdentity(identity, prepOptions, defaultSender)),
-	))
 }
 
 // InboxShadowSnapshot is a strictly scalar, immutable value snapshot of an InboxItem captured
@@ -984,10 +631,11 @@ func (s InboxShadowSnapshot) WithEventID(id string) InboxShadowSnapshot {
 	return cp
 }
 
-// ComposeInboxReply runs synchronous, deadline-bounded (30s) outbound composition for an Inbox
-// reply suggestion or on-demand draft with fail-closed PrivacyExternalShared scope, ActionID
-// "inbox:"+itemID, and Revision=expectedVersion, reusing the Component's shared Composer, dedup
-// cache, circuit breaker, and anonymous telemetry sink.
+// ComposeInboxReply runs synchronous, deadline-bounded (30s) outbound
+// composition for an Inbox reply suggestion or on-demand draft with
+// fail-closed PrivacyExternalShared scope, ActionID "inbox:"+itemID, and
+// Revision=expectedVersion. It uses the outboundhook enforce route with the
+// Core airlock re-screen and strict deterministic-baseline fail-open.
 func (c *Component) ComposeInboxReply(ctx context.Context, snap InboxShadowSnapshot) FrozenPublishResult {
 	if c == nil || !snap.valid || strings.TrimSpace(snap.draft) == "" {
 		c.RecordFunnelEvent(NewFunnelEvent(
@@ -1145,8 +793,9 @@ func BuildMessageSendAsyncRequest(
 	return NewAsyncPublishRequest(sendID, env, ctxReq, reqOpts...)
 }
 
-// ComposeSync runs bounded synchronous outbound composition (used for one-shot non-live IM cards
-// and Inbox replies) using the Component's shared Composer, dedup cache, and circuit breaker.
+// ComposeSync runs bounded synchronous outbound composition (used for
+// one-shot non-live IM cards and Inbox replies) through the outboundhook
+// enforce route with the Core airlock re-screen and strict baseline fail-open.
 func (c *Component) ComposeSync(ctx context.Context, req AsyncPublishRequest) FrozenPublishResult {
 	pendingID := req.cardID
 	if pendingID == "" {
@@ -1172,51 +821,13 @@ func (c *Component) ComposeSync(ctx context.Context, req AsyncPublishRequest) Fr
 	// Enforce main route: when an outboundhook dispatcher is wired (always in
 	// production via WithHookProviders, including core-only with zero providers),
 	// candidates come from providers and are re-screened by the visiblewrite
-	// airlock. Any failure fails open to the deterministic baseline; the legacy
-	// Core LLM engine is never invoked on this route. A nil hook is the
-	// test/embedding seam that keeps the historical direct-composer path.
+	// airlock. Any failure fails open to the deterministic baseline. There is no
+	// legacy Core Composer fallback on any route; a nil hook (test/embedding
+	// seam) likewise freezes the deterministic baseline directly.
 	if req.mode == outboundcompose.ModeEnforce && c.hook != nil {
 		return c.composeEnforceViaHook(runCtx, pendingID, env, pack, req)
 	}
-	res := c.composer.Compose(
-		runCtx,
-		env,
-		pack,
-		outboundcompose.WithComposeMode(req.mode),
-		outboundcompose.WithVerbatimRequest(req.verbatim),
-		outboundcompose.WithUserEdited(req.userEdited),
-		outboundcompose.WithEventID(req.eventID),
-	)
-	c.recordComposeOutcomeFunnel(req.eventID, req.identity, req.mode, env, res)
-	if req.mode == outboundcompose.ModeShadow {
-		return freezeShadowBaselineResult(pendingID, env, pack, res)
-	}
-	return freezePublishResult(pendingID, env, pack, res)
-}
-
-// RunShadowInboxReply resolves the canonical Inbox target from an immutable InboxShadowSnapshot
-// and dispatches RunShadowDraft for an accepted Inbox reply suggestion without blocking or
-// modifying the visible card.
-func (c *Component) RunShadowInboxReply(ctx context.Context, mode outboundcompose.Mode, snap InboxShadowSnapshot) bool {
-	if !snap.valid || mode == outboundcompose.ModeOff || strings.TrimSpace(snap.draft) == "" {
-		return false
-	}
-	target, internalWS := ResolveInboxShadowTarget(snap.source, snap.larkFeedID, snap.larkIsGroup, snap.connThread, snap.mailThread, snap.mailFrom)
-	if target == "" {
-		return false
-	}
-	return c.RunShadowDraft(ctx, mode, NewShadowDraftInput(
-		snap.machine, snap.session, "inbox:"+snap.itemID, "inbox_suggest", snap.source, target, snap.draft, visiblewrite.OriginInboxAgent,
-		WithShadowDraftRevision(uint64(max(1, snap.version))),
-		WithShadowDraftTodoID(snap.todoID),
-		WithShadowDraftAccountScope(snap.account),
-		WithShadowDraftChatTitle(snap.title),
-		WithShadowDraftAsk(snap.ask),
-		WithShadowDraftIncomingContext(snap.incomingCtx),
-		WithShadowDraftInternalWorkspace(internalWS),
-		WithShadowDraftDeadline(outboundcompose.DefaultInboxDeadline),
-		WithShadowDraftEventID(snap.eventID),
-	))
+	return freezeDirectBaseline(pendingID, env)
 }
 
 func resolveShadowChannelAndScope(channel string, internalWorkspace bool) (visiblewrite.Channel, visiblewrite.PrivacyScope) {
@@ -1449,22 +1060,10 @@ func (c *Component) runAsyncDetachedInternal(
 			// strict fail-open baseline (never the legacy LLM engine).
 			frozen = c.composeEnforceViaHook(runCtx, pendingID, env, pack, req)
 		} else {
-			res := c.composer.Compose(
-				runCtx,
-				env,
-				pack,
-				outboundcompose.WithComposeMode(req.mode),
-				outboundcompose.WithVerbatimRequest(req.verbatim),
-				outboundcompose.WithUserEdited(req.userEdited),
-				outboundcompose.WithEventID(req.eventID),
-			)
-			c.recordComposeOutcomeFunnel(req.eventID, req.identity, req.mode, env, res)
-			if req.mode == outboundcompose.ModeShadow {
-				// Shadow mode NEVER exposes composed text to the publisher; freeze baseline while preserving telemetry.
-				frozen = freezeShadowBaselineResult(pendingID, env, pack, res)
-			} else {
-				frozen = freezePublishResult(pendingID, env, pack, res)
-			}
+			// No dispatcher (test/embedding seam) or non-enforce mode: publish
+			// the deterministic baseline. Shadow fan-out is driven separately by
+			// the *WithHook shadow entrypoints and never by this publish path.
+			frozen = freezeDirectBaseline(pendingID, env)
 		}
 		published = true
 		publishFn(baseCtx, frozen)
@@ -1505,80 +1104,73 @@ func boundDeadline(ch visiblewrite.Channel, origin visiblewrite.Origin, requeste
 }
 
 func freezeDirectBaseline(pendingID string, env visiblewrite.Envelope) FrozenPublishResult {
+	return freezeHookResult(pendingID, env, "", false, composeOutcome{}, nil, nil)
+}
+
+// freezeHookBaseline freezes the deterministic prepared baseline for a hook
+// route that did not adopt a candidate. The outcome carries the closed terminal
+// classification; annotations/guard codes are the last screened candidate's
+// advisory signals when available.
+func freezeHookBaseline(
+	pendingID string,
+	env visiblewrite.Envelope,
+	oc composeOutcome,
+	anns []HookAnnotation,
+	codes []string,
+) FrozenPublishResult {
+	return freezeHookResult(pendingID, env, "", false, oc, anns, codes)
+}
+
+// freezeHookAdopted freezes an airlock-adopted, rendered hook candidate.
+func freezeHookAdopted(
+	pendingID string,
+	env visiblewrite.Envelope,
+	rendered string,
+	oc composeOutcome,
+	anns []HookAnnotation,
+	codes []string,
+) FrozenPublishResult {
+	return freezeHookResult(pendingID, env, rendered, true, oc, anns, codes)
+}
+
+// freezeHookResult is the single freezer for the hook-only route. When
+// composedText is empty it freezes the prepared baseline; otherwise it freezes
+// the adopted rendered text. The canonical payload hash is computed over the
+// envelope cloned to the frozen text exactly as the legacy freezers did.
+func freezeHookResult(
+	pendingID string,
+	env visiblewrite.Envelope,
+	composedText string,
+	composed bool,
+	oc composeOutcome,
+	anns []HookAnnotation,
+	codes []string,
+) FrozenPublishResult {
 	prep := visiblewrite.PrepareEnvelope(env)
-	rendererVer := env.RendererVersion()
-	if rendererVer == "" {
-		rendererVer = visiblewrite.RendererVersionV1
-	}
 	baseline := prep.BaselineBody()
-	frozenEnv := cloneEnvelope(env, pendingID, baseline)
-	gr := outboundcompose.EvaluateGroupReview(baseline, env, outboundcompose.ContextPack{})
-	return FrozenPublishResult{
-		pendingActionID:         pendingID,
-		finalText:               baseline,
-		baselineText:            baseline,
-		composed:                false,
-		usedBaseline:            true,
-		dialectResidual:         false,
-		dialectResidualCount:    0,
-		baselineDialectResidual: false,
-		groupReview:             gr,
-		baselineGroupReview:     gr,
-		rendererVersion:         rendererVer,
-		canonicalPayloadHash:    visiblewrite.CanonicalPayloadHash(frozenEnv),
+	finalText := baseline
+	if composed && strings.TrimSpace(composedText) != "" {
+		finalText = composedText
 	}
-}
-
-func freezeShadowBaselineResult(pendingID string, env visiblewrite.Envelope, pack outboundcompose.ContextPack, res outboundcompose.ComposeResult) FrozenPublishResult {
 	rendererVer := env.RendererVersion()
 	if rendererVer == "" {
 		rendererVer = visiblewrite.RendererVersionV1
 	}
-	baseline := res.BaselineBody()
-	frozenEnv := cloneEnvelope(env, pendingID, baseline)
-	baselineGR := outboundcompose.EvaluateGroupReview(baseline, env, pack)
+	frozenEnv := cloneEnvelope(env, pendingID, finalText)
+	missingDecision, dialectResidual := hookSignalsFromAnnotations(anns)
 	return FrozenPublishResult{
-		pendingActionID:         pendingID,
-		finalText:               baseline,
-		baselineText:            baseline,
-		composed:                false,
-		usedBaseline:            true,
-		dialectResidual:         res.DialectResidual(),
-		dialectResidualCount:    res.OutputDialectCount(),
-		baselineDialectResidual: res.Outcome().InputDialectCount() > 0,
-		groupReview:             res.GroupReview(),
-		baselineGroupReview:     baselineGR,
-		rendererVersion:         rendererVer,
-		canonicalPayloadHash:    visiblewrite.CanonicalPayloadHash(frozenEnv),
-		outcome:                 res.Outcome(),
-	}
-}
-
-func freezePublishResult(pendingID string, env visiblewrite.Envelope, pack outboundcompose.ContextPack, res outboundcompose.ComposeResult) FrozenPublishResult {
-	rendererVer := env.RendererVersion()
-	if rendererVer == "" {
-		rendererVer = visiblewrite.RendererVersionV1
-	}
-	frozenEnv := cloneEnvelope(env, pendingID, res.FinalText())
-	hash := visiblewrite.CanonicalPayloadHash(frozenEnv)
-	baselineGR := res.GroupReview()
-	if res.Composed() && res.FinalText() != res.BaselineBody() {
-		baselineGR = outboundcompose.EvaluateGroupReview(res.BaselineBody(), env, pack)
-	}
-	return FrozenPublishResult{
-		pendingActionID:         pendingID,
-		finalText:               res.FinalText(),
-		baselineText:            res.BaselineBody(),
-		composed:                res.Composed(),
-		usedBaseline:            res.UsedBaseline(),
-		dialectResidual:         res.DialectResidual(),
-		dialectResidualCount:    res.OutputDialectCount(),
-		baselineDialectResidual: res.Outcome().InputDialectCount() > 0,
-		groupReview:             res.GroupReview(),
-		baselineGroupReview:     baselineGR,
-		rendererVersion:         rendererVer,
-		canonicalPayloadHash:    hash,
-		outcome:                 res.Outcome(),
+		pendingActionID:      pendingID,
+		finalText:            finalText,
+		baselineText:         baseline,
+		composed:             composed && finalText != baseline,
+		usedBaseline:         !composed || finalText == baseline,
+		missingDecisionAsk:   missingDecision,
+		dialectResidual:      dialectResidual,
+		rendererVersion:      rendererVer,
+		canonicalPayloadHash: visiblewrite.CanonicalPayloadHash(frozenEnv),
+		outcome:              oc,
+		hookAnnotations:      slices.Clone(anns),
+		hookGuardCodes:       slices.Clone(codes),
 	}
 }
 

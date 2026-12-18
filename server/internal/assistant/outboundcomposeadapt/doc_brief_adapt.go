@@ -175,8 +175,8 @@ func (r DocBriefRequest) AudienceRegister() visiblewrite.AudienceRegister {
 	return visiblewrite.RegisterExecutive
 }
 
-// DocBriefGenerator returns the component's isolated DocBriefGenerator (separate circuit breaker
-// from IM/Inbox Composer).
+// DocBriefGenerator returns the component's isolated DocBriefGenerator (its
+// own circuit breaker and model client, separate from the hook IM route).
 func (c *Component) DocBriefGenerator() *outboundcompose.DocBriefGenerator {
 	if c == nil {
 		return nil
@@ -396,8 +396,8 @@ func (c *Component) CheckLocalDocLinks(
 	if staleCount == 0 && !hookStale {
 		return 0, ""
 	}
-	if ls, ok := c.sink.(*LogAndFileSink); ok && staleCount > 0 {
-		ls.RecordDocLinkStaleCheck(
+	if c.sink != nil && staleCount > 0 {
+		c.sink.RecordDocLinkStaleCheck(
 			mode,
 			hashNormalizedAccountScope(accountScope),
 			outboundcompose.HashAnonymous16(scope.String()),

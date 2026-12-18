@@ -261,15 +261,11 @@ func (c *Component) RecordFunnelEvent(ev FunnelEvent) {
 	if c == nil || c.sink == nil {
 		return
 	}
-	ls, ok := c.sink.(*LogAndFileSink)
-	if !ok || ls == nil {
-		return
-	}
 	now := time.Now().UTC()
 	if c.now != nil {
 		now = c.now().UTC()
 	}
-	ls.RecordFunnelEvent(ev, now)
+	c.sink.RecordFunnelEvent(ev, now)
 }
 
 // OriginFromSentKind maps a ledger SentOriginKind onto the visiblewrite.Origin enum, defaulting to
@@ -539,57 +535,6 @@ func (c *Component) RecordAuditedSettlement(
 		WithFunnelIdentity(effID),
 		WithFunnelHasMessageRef(sendErr == nil && strings.TrimSpace(messageRef) != ""),
 	))
-}
-
-func (c *Component) recordComposeOutcomeFunnel(eventID, identity string, mode outboundcompose.Mode, env visiblewrite.Envelope, res outboundcompose.ComposeResult) {
-	if c == nil {
-		return
-	}
-	out := res.Outcome()
-	channel := env.Channel().String()
-	origin := env.Origin().String()
-	modeStr := outboundcompose.NormalizeMode(mode).String()
-	latency := out.LatencyMs()
-	baseOpts := func(extra ...FunnelOption) []FunnelOption {
-		opts := []FunnelOption{
-			WithFunnelEventID(eventID),
-			WithFunnelChannel(channel),
-			WithFunnelOrigin(origin),
-			WithFunnelIdentity(identity),
-			WithFunnelMode(modeStr),
-			WithFunnelLatencyMS(latency),
-		}
-		return append(opts, extra...)
-	}
-	switch out.Kind() {
-	case outboundcompose.OutcomeSkippedUnconfigured:
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageSkipped, baseOpts(WithFunnelReason(FunnelReasonNoProvider))...))
-	case outboundcompose.OutcomeSkippedIneligible:
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageSkipped, baseOpts(WithFunnelReason(FunnelReasonUnknown))...))
-	case outboundcompose.OutcomeDeduplicated:
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageInvoked, baseOpts()...))
-	case outboundcompose.OutcomeComposed:
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageInvoked, baseOpts()...))
-		if mode == outboundcompose.ModeEnforce {
-			c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageApplied, baseOpts()...))
-		}
-	case outboundcompose.OutcomeFallbackCircuitOpen:
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageFailed, baseOpts(WithFunnelReason(FunnelReasonUnavailable))...))
-	case outboundcompose.OutcomeFallbackTimeout:
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageInvoked, baseOpts()...))
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageFailed, baseOpts(WithFunnelReason(FunnelReasonTimeout))...))
-	case outboundcompose.OutcomeFallbackGuard, outboundcompose.OutcomeFallbackLengthBudget:
-		codes := sanitizeFunnelCodes(out.GuardCodes())
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageInvoked, baseOpts()...))
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageFailed, baseOpts(WithFunnelReason(FunnelReasonAirlockRejected), WithFunnelFindings(len(codes), codes))...))
-	default:
-		reason := FunnelReasonProviderError
-		if out.FallbackReason() == outboundcompose.FallbackEmptyOutput {
-			reason = FunnelReasonEmptyCandidate
-		}
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageInvoked, baseOpts()...))
-		c.RecordFunnelEvent(NewFunnelEvent(FunnelCheckerCompose, FunnelStageFailed, baseOpts(WithFunnelReason(reason))...))
-	}
 }
 
 func fastPathSkipReason(kind string) string {

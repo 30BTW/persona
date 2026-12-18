@@ -9,8 +9,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/outboundcompose"
+	"github.com/nwverse/persona/server/internal/outboundhookwire"
 )
 
 // bridgePut records one conditional write.
@@ -596,5 +598,113 @@ func TestModeBridgeSwitchGateEvaluatedPerRun(t *testing.T) {
 	comp.runDomainModeBridge(context.Background(), kv, ModeBridgeDomainCompose)
 	if kv.raw(modeBridgeModelKey("extension.test-compose-style")) == nil {
 		t.Fatal("on predicate must migrate on the next run")
+	}
+}
+
+// bridgeContributorSource is a scripted installed-extension list for the
+// surface-discovery fallback.
+type bridgeContributorSource struct {
+	contributors []outboundhookwire.Contributor
+}
+
+func (s *bridgeContributorSource) OutboundContributors() []outboundhookwire.Contributor {
+	return s.contributors
+}
+
+// The generic discovery maps a neutral domain to the installed extension that
+// declares the matching manifest surface, deriving the purpose from the
+// extension id without any Core module literal.
+func TestModeBridgeDiscoveredTargetMapsDeclaredSurfaces(t *testing.T) {
+	contributors := []outboundhookwire.Contributor{
+		{ID: "doc-extension", Surfaces: []outboundhookwire.Surface{outboundhookwire.SurfaceDocument}},
+		{ID: "style-extension", Surfaces: []outboundhookwire.Surface{outboundhookwire.SurfaceMessage}},
+		{ID: "  ", Surfaces: []outboundhookwire.Surface{outboundhookwire.SurfaceMessage}},
+	}
+
+	compose, ok := modeBridgeDiscoveredTarget(ModeBridgeDomainCompose, contributors)
+	if !ok || compose.moduleID != "style-extension" ||
+		compose.purpose != assistantwire.ExtensionPurposePrefix+"style-extension" {
+		t.Fatalf("compose target = %+v ok=%v", compose, ok)
+	}
+	doc, ok := modeBridgeDiscoveredTarget(ModeBridgeDomainDoc, contributors)
+	if !ok || doc.moduleID != "doc-extension" ||
+		doc.purpose != assistantwire.ExtensionPurposePrefix+"doc-extension" {
+		t.Fatalf("doc target = %+v ok=%v", doc, ok)
+	}
+
+	// A document-only extension must not own the message domain.
+	if _, ok := modeBridgeDiscoveredTarget(ModeBridgeDomainCompose,
+		[]outboundhookwire.Contributor{{ID: "doc-only", Surfaces: []outboundhookwire.Surface{outboundhookwire.SurfaceDocument}}}); ok {
+		t.Fatal("document-only contributor must not resolve the compose domain")
+	}
+	// Unknown domains and empty lists resolve nothing.
+	if _, ok := modeBridgeDiscoveredTarget("other", contributors); ok {
+		t.Fatal("unknown domain must not resolve a target")
+	}
+	if _, ok := modeBridgeDiscoveredTarget(ModeBridgeDomainCompose, nil); ok {
+		t.Fatal("empty contributor list must resolve nothing")
+	}
+}
+
+// P2 regression: in persona_core_only/trimmed builds the builtin
+// RegisterModeBridgeTarget init is compiled out, so the static registry has no
+// target. A separately installed same-surface extension must still receive the
+// legacy explicit pin via installed-extension discovery.
+func TestModeBridgeDiscoveredInstalledExtensionMigratesWithoutStaticTarget(t *testing.T) {
+	// The package test init registers static compose/doc targets; simulate a
+	// trimmed build by removing the compose registration for this test and
+	// restoring it afterwards. No test in this package runs in parallel.
+	modeBridgeTargetsMu.Lock()
+	saved, hadSaved := modeBridgeTargets[ModeBridgeDomainCompose]
+	delete(modeBridgeTargets, ModeBridgeDomainCompose)
+	modeBridgeTargetsMu.Unlock()
+	t.Cleanup(func() {
+		modeBridgeTargetsMu.Lock()
+		defer modeBridgeTargetsMu.Unlock()
+		if hadSaved {
+			modeBridgeTargets[ModeBridgeDomainCompose] = saved
+		} else {
+			delete(modeBridgeTargets, ModeBridgeDomainCompose)
+		}
+	})
+
+	kv := newBridgeKV()
+	legacy := json.RawMessage(`{"revision":1,"binding":{"provider":"launcher.x","model":"m-x","effort":"high"}}`)
+	if err := kv.PutSettingIfUnset(context.Background(), legacyComposeModelKey, legacy); err != nil {
+		t.Fatal(err)
+	}
+	src := &bridgeContributorSource{contributors: []outboundhookwire.Contributor{{
+		ID:       "outbound-style",
+		Surfaces: []outboundhookwire.Surface{outboundhookwire.SurfaceMessage},
+	}}}
+	sh := newStubHost(t)
+	sh.mode = outboundcompose.ModeEnforce
+	host := &bridgeHost{stubHost: sh, kv: kv, docMode: outboundcompose.ModeOff}
+	comp := NewWithCompleter(host, nil, WithHookProviders(src))
+
+	comp.runDomainModeBridge(context.Background(), kv, ModeBridgeDomainCompose)
+
+	wantKey := modeBridgeModelKey(assistantwire.ExtensionPurposePrefix + "outbound-style")
+	if got := kv.raw(wantKey); string(got) != string(legacy) {
+		t.Fatalf("discovered extension slot not seeded: got %s want %s", got, legacy)
+	}
+	if kv.raw(modeBridgeSentinelKey(ModeBridgeDomainCompose)) == nil {
+		t.Fatal("domain sentinel must be written after discovery migration")
+	}
+	if !comp.bridge.completed(ModeBridgeDomainCompose) {
+		t.Fatal("discovered domain must be marked complete")
+	}
+}
+
+// WithHookProviders must expose the installed contributor list to the bridge.
+func TestWithHookProvidersExposesContributorSource(t *testing.T) {
+	src := &bridgeContributorSource{contributors: []outboundhookwire.Contributor{{ID: "x", Surfaces: []outboundhookwire.Surface{outboundhookwire.SurfaceMessage}}}}
+	comp := NewWithCompleter(newStubHost(t), nil, WithHookProviders(src))
+	if comp.bridgeContributors == nil {
+		t.Fatal("expected contributor source to be retained")
+	}
+	target, ok := comp.discoverModeBridgeTarget(ModeBridgeDomainCompose)
+	if !ok || target.moduleID != "x" {
+		t.Fatalf("component discovery = %+v ok=%v", target, ok)
 	}
 }
