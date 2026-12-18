@@ -211,6 +211,7 @@ internal class SpatialAgentLifecycleCoordinator(
     private val onClearPreservedSessionStubLocked: (SessionKey) -> Unit = {},
     private val isPreservedStubLocked: (SessionKey) -> Boolean = { false },
     private val onRegisterDemoSyntheticSessionLocked: (SessionKey, List<Item>) -> Unit = { _, _ -> },
+    private val onUpdatePreservedSessionTitleLocked: (SessionKey, String) -> Unit = { _, _ -> },
 ) {
     internal var agentOperationsOverride: AgentOperations? = null
     internal var agentArchivesOverride: AgentArchives? = null
@@ -431,7 +432,10 @@ internal class SpatialAgentLifecycleCoordinator(
 
         val resolvedUncertainEntries = expectedUncertain.filter { (_, edit) ->
             val row = byKey[edit.key]
-            authoritativeFor(edit.key) && edit.matches(row, incoming)
+            // Absence from an active-session snapshot does NOT confirm Delete/Close/Archive for a preserved
+            // archived/unlisted search stub (PR #34850 ma-review P1).
+            val stubAbsenceBlocked = row == null && edit.removes && isPreservedStubLocked(edit.key)
+            !stubAbsenceBlocked && authoritativeFor(edit.key) && edit.matches(row, incoming)
         }
         val resolvedUncertainKeys = resolvedUncertainEntries.keys.toSet()
         expectedUncertain.keys.removeAll(resolvedUncertainKeys)
@@ -448,15 +452,22 @@ internal class SpatialAgentLifecycleCoordinator(
             val row = byKey[key]
             // Clear optimistic rename once row disappears, matches targetTitle, OR an authoritative
             // update FOR THIS SESSION arrives after HTTP confirmation (so returning to the original title is never masked).
-            val resolved = row == null ||
-                row.title == entry.targetTitle ||
-                (entry.confirmedAtAuthSeq != null && latestAuthSeqForLocked(key) > entry.confirmedAtAuthSeq)
+            // Preserved search/starred stubs are absent from active snapshots, so absence does not clear their rename.
+            val resolved = if (row == null && isPreservedStubLocked(key)) {
+                false
+            } else {
+                row == null ||
+                    row.title == entry.targetTitle ||
+                    (entry.confirmedAtAuthSeq != null && latestAuthSeqForLocked(key) > entry.confirmedAtAuthSeq)
+            }
             if (resolved) renameIterator.remove()
         }
         val nextPendingRenames = pendingRenameEntries.mapValues { it.value.targetTitle }
 
         val resolvedRemovals = pendingRemovalEdits.filter { (key, edit) ->
-            authoritativeFor(key) && edit.matches(byKey[key], incoming)
+            val row = byKey[key]
+            val stubAbsenceBlocked = row == null && edit.removes && isPreservedStubLocked(key)
+            !stubAbsenceBlocked && authoritativeFor(key) && edit.matches(row, incoming)
         }.keys.toSet()
         pendingRemovalEdits.keys.removeAll(resolvedRemovals)
         val nextPendingRemovals = currentLifecycle.pendingRemovals - resolvedRemovals
@@ -724,6 +735,7 @@ internal class SpatialAgentLifecycleCoordinator(
             }
             val err = result.exceptionOrNull()
             if (err is CancellationException) throw err
+            var confirmedArchivedKeys: List<SessionKey> = emptyList()
             synchronized(hubStorageLock) {
                 if (!isCurrentHubGen(hubGen) || archivesLoadSeq != seq || !isArchivesSupportedLocked()) return@launch
                 archivesLoadJob = null
@@ -732,16 +744,8 @@ internal class SpatialAgentLifecycleCoordinator(
                     if (result.isSuccess) {
                         val fetched = result.getOrThrow()
                         val fetchedKeys = fetched.mapTo(HashSet(fetched.size)) { it.key }
-                        // Never resurrect an externally restored session that is already active in state.sessions,
-                        // while never letting preserved Wave 13 Starred stubs mask genuinely archived sessions.
-                        val activeKeys = current.sessions.asSequence()
-                            .filter { !it.archived && it.key !in lc.pendingRemovals && !isPreservedStubLocked(it.key) }
-                            .map { it.key }
-                            .toHashSet()
-                        val sorted = SpatialAgentLifecycleModel.sortArchivedSessions(
-                            fetched.filterNot { it.key in activeKeys },
-                        )
-                        // Resolve any uncertain Restore whose session is no longer in the authoritative archive list (when unfiltered).
+                        // Resolve any uncertain Restore absent from an unfiltered archive list, AND any uncertain Archive
+                        // (including preserved search/starred stubs) confirmed present in the authoritative archive list (Astra R2/R3 P2-#7).
                         val resolvedRestoreKeys = if (machineId.isNullOrBlank()) {
                             expectedUncertain.filterValues { edit ->
                                 edit is ExpectedEdit.Restore && edit.key !in fetchedKeys
@@ -749,15 +753,55 @@ internal class SpatialAgentLifecycleCoordinator(
                         } else {
                             emptySet()
                         }
+                        val resolvedArchiveEntries = expectedUncertain.filterValues { edit ->
+                            edit is ExpectedEdit.Archive && edit.key in fetchedKeys
+                        }
+                        val resolvedArchiveKeys = resolvedArchiveEntries.keys.toSet()
+                        confirmedArchivedKeys = resolvedArchiveEntries.values.map { it.key }.distinct()
+                        confirmedArchivedKeys.forEach { key ->
+                            onClearPreservedSessionStubLocked(key)
+                            pendingRemovalEdits.remove(key)
+                            pendingRenameEntries.remove(key)
+                        }
+                        val resolvedArchiveSessions = confirmedArchivedKeys.toSet()
+                        // Exclude just-confirmed archived sessions from activeKeys so they appear immediately in
+                        // archivedSessions instead of vanishing from both active & archived inventories (Astra R3 P2-#7).
+                        val activeKeys = current.sessions.asSequence()
+                            .filter {
+                                !it.archived &&
+                                    it.key !in lc.pendingRemovals &&
+                                    it.key !in resolvedArchiveSessions &&
+                                    !isPreservedStubLocked(it.key)
+                            }
+                            .map { it.key }
+                            .toHashSet()
+                        val sorted = SpatialAgentLifecycleModel.sortArchivedSessions(
+                            fetched.filterNot { it.key in activeKeys },
+                        )
                         expectedUncertain.keys.removeAll(resolvedRestoreKeys)
-                        val nextUncertain = lc.uncertainOperations - resolvedRestoreKeys
+                        expectedUncertain.keys.removeAll(resolvedArchiveKeys)
+                        val nextUncertain = lc.uncertainOperations - resolvedRestoreKeys - resolvedArchiveKeys
                         val stillHasUncertainRestore = nextUncertain.any { it.startsWith("${SpatialAgentLifecycleModel.OP_RESTORE}:") }
+                        val nextErrorsBySession = lc.errorsBySession.filterNot { (errKey, errCode) ->
+                            errKey in resolvedArchiveSessions &&
+                                errCode == SpatialAgentLifecycleModel.UNCERTAIN_ERROR_CODE &&
+                                nextUncertain.none { it.endsWith(":${errKey.path}") }
+                        }
+                        val nextSessions = if (resolvedArchiveSessions.isEmpty()) {
+                            current.sessions
+                        } else {
+                            current.sessions.filterNot { it.key in resolvedArchiveSessions }
+                        }
                         current.copy(
+                            sessions = nextSessions,
                             agentLifecycle = lc.copy(
                                 archivedSessions = sorted,
                                 archivesLoaded = true,
                                 archivesLoading = false,
                                 uncertainOperations = nextUncertain,
+                                pendingRemovals = lc.pendingRemovals - resolvedArchiveSessions,
+                                pendingRenames = pendingRenameEntries.mapValues { it.value.targetTitle },
+                                errorsBySession = nextErrorsBySession,
                                 archivesError = if (stillHasUncertainRestore && lc.archivesError == SpatialAgentLifecycleModel.UNCERTAIN_ERROR_CODE) {
                                     lc.archivesError
                                 } else {
@@ -766,10 +810,11 @@ internal class SpatialAgentLifecycleCoordinator(
                             ),
                         )
                     } else {
+                        // Archive-list refresh is a read, never an ambiguous write mutation (PR #34850 ma-review P3).
                         current.copy(
                             agentLifecycle = lc.copy(
                                 archivesLoading = false,
-                                archivesError = SpatialAgentLifecycleModel.formatOperationError(
+                                archivesError = SpatialErrorFormatting.formatUserFacingError(
                                     err!!,
                                     current.selectedLanguageTag,
                                 ),
@@ -778,6 +823,7 @@ internal class SpatialAgentLifecycleCoordinator(
                     }
                 }
             }
+            confirmedArchivedKeys.forEach { key -> onSessionRemoved(hubGen, key) }
         }
         synchronized(hubStorageLock) {
             if (!isCurrentHubGen(hubGen) || archivesLoadSeq != seq) {
@@ -989,7 +1035,11 @@ internal class SpatialAgentLifecycleCoordinator(
                     val lc = current.agentLifecycle
                     if (result.isSuccess) {
                         shouldRefresh = true
-                        val sessionAdvanced = latestSessionSeq > startAuthSeq
+                        val sessionAdvanced = if (isPreservedStubLocked(sessionKey)) {
+                            (sessionAuthSeq[sessionKey] ?: 0L) > startAuthSeq
+                        } else {
+                            latestSessionSeq > startAuthSeq
+                        }
                         if (sessionAdvanced || currentRow == null || currentRow.title == cleanTitle) {
                             pendingRenameEntries.remove(sessionKey)
                         } else {
@@ -1001,6 +1051,8 @@ internal class SpatialAgentLifecycleCoordinator(
                         val nextSessions = if (sessionAdvanced) {
                             current.sessions
                         } else {
+                            // Keep preserved search/starred stubs in sync so subsequent snapshot merges do not revert the title (PR #34850 ma-review P2).
+                            onUpdatePreservedSessionTitleLocked(sessionKey, cleanTitle)
                             current.sessions.map { if (it.key == sessionKey) it.copy(title = cleanTitle) else it }
                         }
                         current.copy(

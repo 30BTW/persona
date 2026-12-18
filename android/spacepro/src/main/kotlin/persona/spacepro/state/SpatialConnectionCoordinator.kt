@@ -89,6 +89,7 @@ internal class SpatialConnectionCoordinator(
     private val savedPromptsCoordinator: SpatialSavedPromptsCoordinator,
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
     private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator,
+    private val agentModesCoordinator: SpatialAgentModesCoordinator,
     private val messageSendCoordinator: SpatialMessageSendCoordinator,
     private val sessionStreamCoordinator: SpatialSessionStreamCoordinator,
     private val onCancelVoiceListening: () -> Unit,
@@ -924,6 +925,7 @@ internal class SpatialConnectionCoordinator(
                 val url = route?.endpoint?.url ?: return@collect
                 synchronized(runtime.hubStorageLock) {
                     if (runtime.lifecycleGen != hubGen || runtime.activeLiveConnection !== connection) return@collect
+                    agentModesCoordinator.onHubRouteChangedLocked(hubGen, url)
                     val refreshedWeb = runtime.resolveHubWebAccessLocked()
                     state.update { current ->
                         val mode = current.workspaceMode as? WorkspaceMode.Live ?: return@update current
@@ -956,6 +958,7 @@ internal class SpatialConnectionCoordinator(
         var reviewerChanged = false
         // Reconcile against RAW authoritative Hub sessions first so preserved Starred stubs cannot mask removals (P1-#5).
         val confirmedRemovals = if (sessions != null) {
+            agentModesCoordinator.reconcileSessionsLocked(sessions, complete = true)
             agentLifecycleCoordinator.reconcileSessionsLocked(sessions, complete = true)
         } else {
             emptyList()
@@ -1171,6 +1174,7 @@ internal class SpatialConnectionCoordinator(
         savedPromptsCoordinator.clearLocked()
         starredMessagesCoordinator.clearLocked()
         agentLifecycleCoordinator.clearLocked()
+        agentModesCoordinator.clearLocked()
         state.update {
             it.copy(
                 approvalReceipt = null,
@@ -1181,6 +1185,7 @@ internal class SpatialConnectionCoordinator(
                 starredMessages = SpatialStarredMessagesState(),
                 highlightedMessageTarget = null,
                 agentLifecycle = SpatialAgentLifecycleState(),
+                agentModes = SpatialAgentModesState(),
                 inboxThreads = emptyMap(),
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,

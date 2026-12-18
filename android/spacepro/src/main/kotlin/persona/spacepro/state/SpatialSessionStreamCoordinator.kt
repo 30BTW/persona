@@ -180,6 +180,15 @@ internal class SpatialSessionStreamCoordinator(
                         status = "done",
                         assistant = false,
                         updatedAt = updatedAt,
+                        capabilities = persona.core.contracts.SessionCapabilities(
+                            read = true,
+                            send = false,
+                            modes = false,
+                            model = false,
+                            close = false,
+                            rename = false,
+                            terminal = false,
+                        ),
                     )
                     runtime.searchOpenedSessions[sessionKey] = stub
                     current.copy(sessions = current.sessions + stub)

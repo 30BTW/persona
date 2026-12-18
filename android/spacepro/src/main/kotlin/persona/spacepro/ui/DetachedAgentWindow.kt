@@ -93,6 +93,21 @@ fun DetachedAgentWindow(
     val computer = slice.computer
     var terminalFocused by remember(targetKey) { mutableStateOf(false) }
     var lifecycleTrayOpen by remember(targetKey) { mutableStateOf(false) }
+    var modesTrayOpen by remember(targetKey) { mutableStateOf(false) }
+    val modeActions = remember(controller) {
+        AgentModeActions(
+            onPrepare = controller::prepareAgentModes,
+            onSetPermissionMode = controller::setAgentPermissionMode,
+            onSetModelAndEffort = controller::setAgentModelAndEffort,
+            onSetEffortOnly = controller::setAgentEffortOnly,
+            onSetSpeedTier = controller::setAgentSpeedTier,
+            onSetUltracode = controller::setAgentUltracode,
+            onDismissUltracodeLost = controller::dismissAgentUltracodeLost,
+            onAttachSession = controller::attachAgentSession,
+            onVerifyUncertain = controller::verifyUncertainAgentMode,
+            onDismissError = controller::dismissAgentModeError,
+        )
+    }
     val lifecycleActions = remember(controller) {
         AgentLifecycleActions(
             onTogglePin = controller::toggleAgentPin,
@@ -129,7 +144,8 @@ fun DetachedAgentWindow(
                 val native = event.nativeKeyEvent
                 val canDismiss = slice.activeDictationForSession ||
                     slice.sessionReview?.pickerOpen == true ||
-                    lifecycleTrayOpen
+                    lifecycleTrayOpen ||
+                    modesTrayOpen
                 val action = SpatialKeyboardShortcuts.resolveDetached(
                     keyCode = native.keyCode,
                     metaPressed = native.isMetaPressed,
@@ -142,6 +158,7 @@ fun DetachedAgentWindow(
                 when (action) {
                     DetachedWindowShortcutAction.DismissTopLayer -> {
                         if (slice.activeDictationForSession) controller.cancelInlineDictation()
+                        else if (modesTrayOpen) modesTrayOpen = false
                         else if (lifecycleTrayOpen) lifecycleTrayOpen = false
                         else if (slice.sessionReview?.pickerOpen == true) controller.closeSessionReviewPicker(targetKey)
                     }
@@ -210,10 +227,22 @@ fun DetachedAgentWindow(
                                 )
                             }
                         }
+                        SpatialAgentModesHeaderAction(
+                            session = s,
+                            state = state,
+                            expanded = modesTrayOpen,
+                            onToggleExpanded = {
+                                modesTrayOpen = !modesTrayOpen
+                                if (modesTrayOpen) lifecycleTrayOpen = false
+                            },
+                        )
                         SpatialAgentLifecycleHeaderAction(
                             session = s,
                             expanded = lifecycleTrayOpen,
-                            onToggleExpanded = { lifecycleTrayOpen = !lifecycleTrayOpen },
+                            onToggleExpanded = {
+                                lifecycleTrayOpen = !lifecycleTrayOpen
+                                if (lifecycleTrayOpen) modesTrayOpen = false
+                            },
                         )
                         SpatialSessionReviewHeaderAction(
                             toolbar = AgentToolbar.Detached,
@@ -273,6 +302,12 @@ fun DetachedAgentWindow(
         }
 
         val pendingForSession = state.actionableInteractions.filter { it.sessionKey == session.key }
+        SpatialAgentModesTray(
+            expanded = modesTrayOpen,
+            state = state,
+            session = session,
+            actions = modeActions,
+        )
         SpatialAgentLifecycleTray(
             expanded = lifecycleTrayOpen,
             state = state,

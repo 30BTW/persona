@@ -642,6 +642,20 @@ private fun CockpitDetail(
                 onDismissError = controller::dismissAgentLifecycleError,
             )
         },
+        agentModeActions = remember(controller) {
+            AgentModeActions(
+                onPrepare = controller::prepareAgentModes,
+                onSetPermissionMode = controller::setAgentPermissionMode,
+                onSetModelAndEffort = controller::setAgentModelAndEffort,
+                onSetEffortOnly = controller::setAgentEffortOnly,
+                onSetSpeedTier = controller::setAgentSpeedTier,
+                onSetUltracode = controller::setAgentUltracode,
+                onDismissUltracodeLost = controller::dismissAgentUltracodeLost,
+                onAttachSession = controller::attachAgentSession,
+                onVerifyUncertain = controller::verifyUncertainAgentMode,
+                onDismissError = controller::dismissAgentModeError,
+            )
+        },
     )
 }
 

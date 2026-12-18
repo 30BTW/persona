@@ -552,6 +552,7 @@ data class SpatialUiState(
     val savedWorkspace: SpatialWorkspaceSnapshot? = null,
     val hubFeatures: Set<String> = emptySet(),
     val sessionReviews: Map<SessionKey, SpatialSessionReviewState> = emptyMap(),
+    val agentModes: SpatialAgentModesState = SpatialAgentModesState(),
 ) {
     /** Clears strictly the top-most visible notice (`bannerNotice`, then `photoNotice`, then `approvalReceipt`). */
     fun withShownNoticeDismissed(): SpatialUiState = when {

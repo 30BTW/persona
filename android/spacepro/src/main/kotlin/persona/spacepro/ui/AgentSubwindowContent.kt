@@ -135,6 +135,7 @@ fun CompanionSubwindowContent(
     onRefreshSessionFiles: ((SessionKey) -> Unit)? = null,
     onToggleSessionFileDiff: ((SessionKey, String, Boolean) -> Unit)? = null,
     agentLifecycleActions: AgentLifecycleActions? = null,
+    agentModeActions: AgentModeActions? = null,
 ) {
     val palette = LocalSpatialPalette.current
     Column(
@@ -150,6 +151,7 @@ fun CompanionSubwindowContent(
             state.sessions.firstOrNull { it.key == key }?.let(state.agentLifecycle::effectiveSession)
         }
         var lifecycleTrayOpen by remember(inspectedKey) { mutableStateOf(false) }
+        var modesTrayOpen by remember(inspectedKey) { mutableStateOf(false) }
         val headerTitle = when (mode) {
             is SubwindowMode.AgentInspector ->
                 inspectedSession?.displayTitle ?: stringResource(R.string.spacepro_computer_sessions)
@@ -170,11 +172,25 @@ fun CompanionSubwindowContent(
             trailingActions = if (mode is SubwindowMode.AgentInspector) {
                 {
                     Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
+                        if (agentModeActions != null) {
+                            SpatialAgentModesHeaderAction(
+                                session = inspectedSession,
+                                state = state,
+                                expanded = modesTrayOpen,
+                                onToggleExpanded = {
+                                    modesTrayOpen = !modesTrayOpen
+                                    if (modesTrayOpen) lifecycleTrayOpen = false
+                                },
+                            )
+                        }
                         if (agentLifecycleActions != null) {
                             SpatialAgentLifecycleHeaderAction(
                                 session = inspectedSession,
                                 expanded = lifecycleTrayOpen,
-                                onToggleExpanded = { lifecycleTrayOpen = !lifecycleTrayOpen },
+                                onToggleExpanded = {
+                                    lifecycleTrayOpen = !lifecycleTrayOpen
+                                    if (lifecycleTrayOpen) modesTrayOpen = false
+                                },
                             )
                         }
                         if (onToggleSessionReviewPicker != null) {
@@ -224,6 +240,14 @@ fun CompanionSubwindowContent(
                 }
             } else null,
         )
+        if (mode is SubwindowMode.AgentInspector && agentModeActions != null) {
+            SpatialAgentModesTray(
+                expanded = modesTrayOpen,
+                state = state,
+                session = inspectedSession,
+                actions = agentModeActions,
+            )
+        }
         when (mode) {
             is SubwindowMode.AgentInspector -> AgentInspectorSubwindow(
                 state = state,

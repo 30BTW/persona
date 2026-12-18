@@ -108,6 +108,7 @@ internal data class DetachedAgentWindowSlice(
     val lifecycleError: String? = null,
     val lifecycleSuccessSeq: Long = 0L,
     val uncertainOpsForSession: Set<String> = emptySet(),
+    val agentModes: SpatialAgentModesState = SpatialAgentModesState(),
 ) {
     /** Builds a minimal [SpatialUiState] view containing strictly this window's scoped fields. */
     fun toScopedUiState(): SpatialUiState {
@@ -168,6 +169,7 @@ internal data class DetachedAgentWindowSlice(
                 errorsBySession = if (key != null && lifecycleError != null) mapOf(key to lifecycleError) else emptyMap(),
                 successSeqBySession = if (key != null && lifecycleSuccessSeq > 0L) mapOf(key to lifecycleSuccessSeq) else emptyMap(),
             ),
+            agentModes = agentModes,
             bannerNotice = bannerNotice,
             approvalReceipt = approvalReceipt,
         )
@@ -243,5 +245,28 @@ internal fun SpatialUiState.toDetachedAgentWindowSlice(targetKey: SessionKey?): 
         lifecycleError = agentLifecycle.errorFor(targetKey),
         lifecycleSuccessSeq = agentLifecycle.successSeqFor(targetKey),
         uncertainOpsForSession = scopedUncertain,
+        agentModes = if (targetKey == null || session == null) {
+            SpatialAgentModesState()
+        } else {
+            val host = persona.core.domain.models.AgentModelPanel.modelHost(session)
+            val catalogKey = SpatialAgentModesModel.machineCatalogKey(session.machineId, host)
+            val ownLauncher = persona.core.domain.models.AgentModelPanel.launcher(session)
+            val modelKey = SpatialAgentModesModel.launcherModelKey(session.machineId, ownLauncher, host)
+            val feedback = agentModes.feedbackBySession[targetKey]
+            val error = agentModes.errorsBySession[targetKey]
+            val partial = agentModes.partialNoticeBySession[targetKey] == true
+            SpatialAgentModesState(
+                launchersByMachine = agentModes.launchersByMachine[catalogKey]?.let { mapOf(catalogKey to it) } ?: emptyMap(),
+                launchersLoadingMachines = if (catalogKey in agentModes.launchersLoadingMachines) setOf(catalogKey) else emptySet(),
+                launchersErrorByMachine = agentModes.launchersErrorByMachine[catalogKey]?.let { mapOf(catalogKey to it) } ?: emptyMap(),
+                modelsByLauncherKey = agentModes.modelsByLauncherKey[modelKey]?.let { mapOf(modelKey to it) } ?: emptyMap(),
+                busySessionKeys = if (targetKey in agentModes.busySessionKeys) setOf(targetKey) else emptySet(),
+                uncertainOperations = agentModes.uncertainOperations.filterTo(HashSet()) { it.endsWith(":${targetKey.path}") },
+                feedbackBySession = if (feedback != null) mapOf(targetKey to feedback) else emptyMap(),
+                errorsBySession = if (error != null) mapOf(targetKey to error) else emptyMap(),
+                partialNoticeBySession = if (partial) mapOf(targetKey to true) else emptyMap(),
+                feedbackCounter = feedback?.seq ?: 0L,
+            )
+        },
     )
 }
