@@ -418,7 +418,7 @@ func (h *Hub) serveCenterArtifact(w http.ResponseWriter, r *http.Request, isPrev
 	} else if strings.HasSuffix(targetRel, "/") {
 		targetRel += "index.html"
 	}
-	cleaned, err := cleanArtifactRelPath(targetRel)
+	cleaned, err := artifactrules.CleanRelPath(targetRel)
 	if err != nil {
 		artifactNotFound(w, r)
 		return

@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/secretkey"
@@ -319,45 +320,6 @@ func TestArtifactsEndToEndServingIsolationHKDFAndHumanOnly(t *testing.T) {
 	newSitePath := strings.TrimPrefix(repubOut.Artifact.URL, "https://pages.example.com")
 	if r := doReq("pages.example.com", http.MethodGet, newSitePath, "", "", nil); r.Code != http.StatusOK {
 		t.Fatalf("republished link = %d, want 200", r.Code)
-	}
-}
-
-func TestArtifactsBundleValidation(t *testing.T) {
-	// The secret-scan rules and masking live in artifactrules/scan_test.go.
-
-	// Path traversal, disallowed extension, and credential filename must be rejected.
-	limits := defaultArtifactLimits()
-	for _, bad := range []artifactFileInput{
-		{Path: "../etc/passwd", Bytes: []byte("x")},
-		{Path: "script.sh", Bytes: []byte("#!/bin/sh")},
-		{Path: ".env", Bytes: []byte("SECRET=1")},
-		{Path: "nested/id_rsa", Bytes: []byte("key")},
-	} {
-		files := []artifactFileInput{
-			{Path: "index.html", Bytes: []byte("<html></html>")},
-			bad,
-		}
-		if _, _, err := validateArtifactFiles(files, limits, "path"); err == nil {
-			t.Errorf("expected validation error for bad file %q, got nil", bad.Path)
-		}
-	}
-
-	// Root-relative /assets/ path emits a non-blocking warning in path mode.
-	_, warnings, err := validateArtifactFiles([]artifactFileInput{
-		{Path: "index.html", Bytes: []byte(`<script src="/assets/index-abc.js"></script>`)},
-		{Path: "assets/index-abc.js", Bytes: []byte(`console.log(1)`)},
-	}, limits, "path")
-	if err != nil {
-		t.Fatalf("validateArtifactFiles valid: %v", err)
-	}
-	foundAbsWarn := false
-	for _, w := range warnings {
-		if w.Kind == "absolute_asset_path" {
-			foundAbsWarn = true
-		}
-	}
-	if !foundAbsWarn {
-		t.Fatalf("expected absolute_asset_path warning in path mode, got %+v", warnings)
 	}
 }
 
@@ -948,7 +910,7 @@ func TestArtifactsQuotasAndZipBomb(t *testing.T) {
 	_ = zw.Close()
 
 	tight := ArtifactsLimitsConfig{MaxSiteBytes: 64 << 10, MaxFileBytes: 64 << 10, MaxFilesPerSite: 10}
-	if _, err := extractArtifactZip(zb.Bytes(), tight); err == nil {
+	if _, err := artifactrules.ExtractZip(zb.Bytes(), artifactBundleLimits(tight)); err == nil {
 		t.Fatalf("expected zip bomb / oversized entry error, got nil")
 	}
 

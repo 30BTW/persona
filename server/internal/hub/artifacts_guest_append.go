@@ -173,7 +173,7 @@ func (h *Hub) handleArtifactsGuestAppendSet(ctx context.Context, caller artifact
 		PendingID:     "st_" + randomHex(12),
 		Issuer:        issuer,
 		OwnerSubject:  ownerSubject,
-		SourceKind:    defaultArtifactSourceKind(p.SourceKind),
+		SourceKind:    artifactrules.DefaultSourceKind(p.SourceKind),
 		SourceManager: caller.storedManagerID(),
 		SourceMachine: strings.TrimSpace(string(p.MachineID)),
 		SourceSession: strings.TrimSpace(string(p.ConversationID)),

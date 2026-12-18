@@ -1046,16 +1046,20 @@ var movedClusters = []struct {
 		"injectSharePageMeta", "indexASCIICaseInsensitiveBytes", "shareOGDefaultTitle", "shareOGDescription",
 		"shareTitleTagRe", "shareSocialTagRe", "firstShareEligible", "publicIP", "sharedCarrier",
 	}},
-	// The published-artifact pure rules (#34788, Lane H4): platform-path/method/write-route predicates, owner
+	// The published-artifact pure rules (#34788, Lane H4/H5): platform-path/method/write-route predicates, owner
 	// cookie naming/filtering/extraction/writing, response security headers and JSON framing, the state list /
 	// If-Match / key query parsers and their bounds, ReturnTo validation, online-status and document-navigation
 	// predicates, the caller permission rules, the state JSON projections, the HTML head-insertion runtime injector
 	// and the secret-content scanner moved from artifacts_state.go, artifacts_inject.go and artifacts_scan.go into
 	// hub/artifactrules, a library with no Host. artifacts_inject.go and artifacts_scan.go are deleted outright, so
-	// their file prefixes are locked too. artifacts_state.go stays in the root for the HTTP handlers, *Hub state,
-	// Store/Bus, rate limiters, wire DTOs and routing, and calls the package through its exported entry points. The
-	// bundle pipeline keeps its own root artifactFileInput record; only the pure scan boundary takes artifactrules.File.
-	{"hub", "hub/artifactrules", []string{"artifacts_inject", "artifacts_scan"}, []string{
+	// their file prefixes are locked too. Lane H5 then moved the whole artifacts_bundle.go ingestion pipeline
+	// (MIME allowlist, credential/path hygiene, absolute-asset warnings, file/manifest validation, content digest,
+	// ZIP top-level unwrap and safe extraction) into the same package; artifacts_bundle.go is deleted and its prefix
+	// locked. artifacts_state.go stays in the root for the HTTP handlers, *Hub state, Store/Bus, rate limiters, wire
+	// DTOs and routing, and calls the package through its exported entry points. The bundle pipeline now uses
+	// artifactrules.File directly (the root artifactFileInput record is gone); only the rate-limit ingress tests
+	// stay in artifacts_bundle_test.go.
+	{"hub", "hub/artifactrules", []string{"artifacts_inject", "artifacts_scan", "artifacts_bundle"}, []string{
 		"isArtifactPlatformPath", "artifactPublishingMethodAllowed", "artifactPublishingWriteRoute",
 		"artifactOwnerCookieName", "onlyArtifactOwnerCookie", "artifactOwnerSID", "setArtifactOwnerCookie",
 		"artifactOwnerCookie", "artifactOwnerDevCookie", "artifactStateHeader",
@@ -1068,6 +1072,14 @@ var movedClusters = []struct {
 		"injectArtifactRuntime", "injectArtifactHeadScript", "artifactHeadInsertAt",
 		"artifactSecretRule", "artifactSecretRules", "isArtifactTextFile", "isPlaceholderSecret",
 		"maskSecretSnippet", "scanArtifactSecrets",
+		// Lane H5: the artifacts_bundle.go pipeline names that left under their old root names.
+		"artifactFileInput", "artifactAllowedExtMIME", "artifactMIMEForPath", "isArtifactCredentialPath",
+		"cleanArtifactRelPath", "rootRelativeAssetRE", "detectAbsoluteAssetWarnings",
+		"validateArtifactFiles", "validateArtifactManifestEntries", "computeArtifactContentSHA256",
+		"canUnwrapArtifactZipTopDir", "extractArtifactZip",
+		// Lane H5 also folded the adjacent stateless expiry/source-kind rules into the package. The root
+		// isValidArtifactSHA256 stays as a one-line forwarder to artifactrules.ValidSHA256Hex, like the H4 aliases.
+		"parseArtifactExpiryDays", "artifactSourceKindOf", "defaultArtifactSourceKind",
 	}},
 }
 

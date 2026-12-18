@@ -1,4 +1,10 @@
-package hub
+// bundle.go holds the pure rules for ingesting a published artifact bundle: extension/MIME allowlisting,
+// credential-path and path-hygiene checks, root-relative asset warnings, file and manifest validation, the
+// content digest binding, and safe in-memory ZIP extraction with zip-bomb, symlink and top-level-folder rules.
+//
+// The Hub root package keeps the HTTP/Bus handlers, the limits configuration and the blob store; it calls these
+// entry points. The rules are the same ones the root's artifacts_bundle.go held before the Lane H5 move.
+package artifactrules
 
 import (
 	"archive/zip"
@@ -20,15 +26,36 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-// artifactFileInput is one file the root bundle pipeline validates and extracts. Secret scanning itself is the
-// pure artifactrules.ScanSecrets rule, which takes its own artifactrules.File at the scan boundary.
-type artifactFileInput struct {
-	Path        string
-	ContentType string
-	Bytes       []byte
+// modePath is the only supported artifact publishing mode (the root config keeps the same literal).
+const modePath = "path"
+
+// Limits are the effective bundle quotas the validation and extraction rules enforce. The root configuration owns
+// the defaults and positive overrides; NewLimits receives the already-effective values.
+type Limits struct {
+	maxSiteBytes    int64
+	maxFileBytes    int64
+	maxFilesPerSite int
 }
 
-var artifactAllowedExtMIME = map[string]string{
+// NewLimits builds the effective bundle limits.
+func NewLimits(maxSiteBytes, maxFileBytes int64, maxFilesPerSite int) Limits {
+	return Limits{
+		maxSiteBytes:    maxSiteBytes,
+		maxFileBytes:    maxFileBytes,
+		maxFilesPerSite: maxFilesPerSite,
+	}
+}
+
+// MaxSiteBytes is the total uncompressed site size cap.
+func (l Limits) MaxSiteBytes() int64 { return l.maxSiteBytes }
+
+// MaxFileBytes is the per-file size cap.
+func (l Limits) MaxFileBytes() int64 { return l.maxFileBytes }
+
+// MaxFilesPerSite is the per-site file count cap.
+func (l Limits) MaxFilesPerSite() int { return l.maxFilesPerSite }
+
+var allowedExtMIME = map[string]string{
 	".html":        "text/html; charset=utf-8",
 	".htm":         "text/html; charset=utf-8",
 	".js":          "text/javascript; charset=utf-8",
@@ -63,13 +90,15 @@ var artifactAllowedExtMIME = map[string]string{
 	".vtt":         "text/vtt; charset=utf-8",
 }
 
-func artifactMIMEForPath(relPath string) (string, bool) {
+// MIMEForPath maps a file extension to its allowed content type.
+func MIMEForPath(relPath string) (string, bool) {
 	ext := strings.ToLower(path.Ext(relPath))
-	ct, ok := artifactAllowedExtMIME[ext]
+	ct, ok := allowedExtMIME[ext]
 	return ct, ok
 }
 
-func isArtifactCredentialPath(relPath string) bool {
+// IsCredentialPath reports whether any slash-separated segment is a credential or private-file name.
+func IsCredentialPath(relPath string) bool {
 	parts := strings.Split(relPath, "/")
 	for _, seg := range parts {
 		low := strings.ToLower(seg)
@@ -89,7 +118,9 @@ func isArtifactCredentialPath(relPath string) bool {
 	return false
 }
 
-func cleanArtifactRelPath(raw string) (string, error) {
+// CleanRelPath validates and normalizes an archive-relative path: no absolute/backslash/control segments, bounded
+// depth, no dot segments, no reserved top-level folder and no credential path.
+func CleanRelPath(raw string) (string, error) {
 	if raw == "" {
 		return "", errors.New("empty file path")
 	}
@@ -118,7 +149,7 @@ func cleanArtifactRelPath(raw string) (string, error) {
 		return "", fmt.Errorf("%q is reserved: rename the top-level __persona/ or __state/ folder", raw)
 	}
 	cleaned := strings.Join(parts, "/")
-	if isArtifactCredentialPath(cleaned) {
+	if IsCredentialPath(cleaned) {
 		return "", fmt.Errorf("credential or private file %q is not allowed in a published site", cleaned)
 	}
 	return cleaned, nil
@@ -126,14 +157,15 @@ func cleanArtifactRelPath(raw string) (string, error) {
 
 var rootRelativeAssetRE = lazyre.New(`(?i)\b(?:src|href)\s*=\s*["'](/[A-Za-z0-9_.-][^"']*)["']`)
 
-func detectAbsoluteAssetWarnings(files []artifactFileInput) []assistantwire.ArtifactWarning {
+// DetectAbsoluteAssetWarnings flags root-relative src/href references in HTML files, which break in path mode.
+func DetectAbsoluteAssetWarnings(files []File) []assistantwire.ArtifactWarning {
 	var warnings []assistantwire.ArtifactWarning
 	for _, f := range files {
-		ext := strings.ToLower(path.Ext(f.Path))
+		ext := strings.ToLower(path.Ext(f.path))
 		if ext != ".html" && ext != ".htm" {
 			continue
 		}
-		matches := rootRelativeAssetRE.FindAllSubmatch(f.Bytes, 5)
+		matches := rootRelativeAssetRE.FindAllSubmatch(f.bytes, 5)
 		for _, m := range matches {
 			ref := string(m[1])
 			if strings.HasPrefix(ref, "//") {
@@ -141,7 +173,7 @@ func detectAbsoluteAssetWarnings(files []artifactFileInput) []assistantwire.Arti
 			}
 			warnings = append(warnings, assistantwire.ArtifactWarning{
 				Kind:    assistantwire.ArtifactWarningAbsoluteAssetPath,
-				File:    f.Path,
+				File:    f.path,
 				Snippet: ref,
 				Message: "Root-relative path " + ref + " may break in path mode; use relative paths (e.g. ./assets/ or Vite --base ./)",
 			})
@@ -151,25 +183,24 @@ func detectAbsoluteAssetWarnings(files []artifactFileInput) []assistantwire.Arti
 	return warnings
 }
 
-// validateArtifactFiles checks path hygiene, MIME allowlist, credential filter,
-// size/count limits, and presence of index.html. Returns sorted manifest entries and
-// non-blocking warnings (such as root-relative paths in path mode).
-func validateArtifactFiles(files []artifactFileInput, limits ArtifactsLimitsConfig, mode string) ([]assistantwire.ArtifactFileEntry, []assistantwire.ArtifactWarning, error) {
-	limits = limits.effective()
+// ValidateFiles checks path hygiene, MIME allowlist, credential filter, size/count limits, and presence of
+// index.html. It returns sorted manifest entries and non-blocking warnings (such as root-relative paths in path
+// mode).
+func ValidateFiles(files []File, limits Limits, mode string) ([]assistantwire.ArtifactFileEntry, []assistantwire.ArtifactWarning, error) {
 	if len(files) == 0 {
 		return nil, nil, errors.New("site must include at least index.html")
 	}
-	if len(files) > limits.MaxFilesPerSite {
-		return nil, nil, fmt.Errorf("too many files (%d > limit %d)", len(files), limits.MaxFilesPerSite)
+	if len(files) > limits.maxFilesPerSite {
+		return nil, nil, fmt.Errorf("too many files (%d > limit %d)", len(files), limits.maxFilesPerSite)
 	}
 	seen := make(map[string]bool, len(files))
 	entries := make([]assistantwire.ArtifactFileEntry, 0, len(files))
-	cleanedInputs := make([]artifactFileInput, 0, len(files))
+	cleanedInputs := make([]File, 0, len(files))
 	var totalBytes int64
 	hasIndex := false
 
 	for _, f := range files {
-		rel, err := cleanArtifactRelPath(f.Path)
+		rel, err := CleanRelPath(f.path)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -178,33 +209,29 @@ func validateArtifactFiles(files []artifactFileInput, limits ArtifactsLimitsConf
 			return nil, nil, fmt.Errorf("duplicate file path %q", rel)
 		}
 		seen[low] = true
-		ct, ok := artifactMIMEForPath(rel)
+		ct, ok := MIMEForPath(rel)
 		if !ok {
 			return nil, nil, fmt.Errorf("file type not allowed for published site: %q", rel)
 		}
-		sz := int64(len(f.Bytes))
-		if sz > limits.MaxFileBytes {
-			return nil, nil, fmt.Errorf("file %q exceeds max_file_bytes (%d > %d)", rel, sz, limits.MaxFileBytes)
+		sz := int64(len(f.bytes))
+		if sz > limits.maxFileBytes {
+			return nil, nil, fmt.Errorf("file %q exceeds max_file_bytes (%d > %d)", rel, sz, limits.maxFileBytes)
 		}
 		totalBytes += sz
-		if totalBytes > limits.MaxSiteBytes {
-			return nil, nil, fmt.Errorf("site exceeds max_site_bytes (%d > %d)", totalBytes, limits.MaxSiteBytes)
+		if totalBytes > limits.maxSiteBytes {
+			return nil, nil, fmt.Errorf("site exceeds max_site_bytes (%d > %d)", totalBytes, limits.maxSiteBytes)
 		}
 		if rel == "index.html" {
 			hasIndex = true
 		}
-		sum := sha256.Sum256(f.Bytes)
+		sum := sha256.Sum256(f.bytes)
 		entries = append(entries, assistantwire.ArtifactFileEntry{
 			Path:        rel,
 			SHA256:      hex.EncodeToString(sum[:]),
 			SizeBytes:   sz,
 			ContentType: assistantwire.ArtifactMIME(ct),
 		})
-		cleanedInputs = append(cleanedInputs, artifactFileInput{
-			Path:        rel,
-			ContentType: ct,
-			Bytes:       f.Bytes,
-		})
+		cleanedInputs = append(cleanedInputs, NewFile(rel, ct, f.bytes))
 	}
 	if !hasIndex {
 		return nil, nil, errors.New("site must contain index.html at root")
@@ -214,27 +241,40 @@ func validateArtifactFiles(files []artifactFileInput, limits ArtifactsLimitsConf
 	})
 
 	var warnings []assistantwire.ArtifactWarning
-	if mode == "" || mode == artifactModePath {
-		warnings = append(warnings, detectAbsoluteAssetWarnings(cleanedInputs)...)
+	if mode == "" || mode == modePath {
+		warnings = append(warnings, DetectAbsoluteAssetWarnings(cleanedInputs)...)
 	}
 	return entries, warnings, nil
 }
 
-// validateArtifactManifestEntries validates pre-uploaded manifest entries (used by bus draft.submit).
-func validateArtifactManifestEntries(entries []assistantwire.ArtifactFileEntry, limits ArtifactsLimitsConfig) ([]assistantwire.ArtifactFileEntry, int64, error) {
-	limits = limits.effective()
+// ValidSHA256Hex reports whether s is a 64-character lowercase hex SHA-256 digest, matching the root store rule.
+func ValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidateManifestEntries validates pre-uploaded manifest entries (used by bus draft.submit).
+func ValidateManifestEntries(entries []assistantwire.ArtifactFileEntry, limits Limits) ([]assistantwire.ArtifactFileEntry, int64, error) {
 	if len(entries) == 0 {
 		return nil, 0, errors.New("site must include at least index.html")
 	}
-	if len(entries) > limits.MaxFilesPerSite {
-		return nil, 0, fmt.Errorf("too many files (%d > limit %d)", len(entries), limits.MaxFilesPerSite)
+	if len(entries) > limits.maxFilesPerSite {
+		return nil, 0, fmt.Errorf("too many files (%d > limit %d)", len(entries), limits.maxFilesPerSite)
 	}
 	seen := make(map[string]bool, len(entries))
 	out := make([]assistantwire.ArtifactFileEntry, 0, len(entries))
 	var totalBytes int64
 	hasIndex := false
 	for _, e := range entries {
-		rel, err := cleanArtifactRelPath(e.Path)
+		rel, err := CleanRelPath(e.Path)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -243,18 +283,18 @@ func validateArtifactManifestEntries(entries []assistantwire.ArtifactFileEntry, 
 			return nil, 0, fmt.Errorf("duplicate file path %q", rel)
 		}
 		seen[low] = true
-		ct, ok := artifactMIMEForPath(rel)
+		ct, ok := MIMEForPath(rel)
 		if !ok {
 			return nil, 0, fmt.Errorf("file type not allowed for published site: %q", rel)
 		}
-		if !isValidArtifactSHA256(e.SHA256) {
+		if !ValidSHA256Hex(e.SHA256) {
 			return nil, 0, fmt.Errorf("invalid sha256 for %q", rel)
 		}
-		if e.SizeBytes < 0 || e.SizeBytes > limits.MaxFileBytes {
+		if e.SizeBytes < 0 || e.SizeBytes > limits.maxFileBytes {
 			return nil, 0, fmt.Errorf("file %q exceeds max_file_bytes", rel)
 		}
 		totalBytes += e.SizeBytes
-		if totalBytes > limits.MaxSiteBytes {
+		if totalBytes > limits.maxSiteBytes {
 			return nil, 0, fmt.Errorf("site exceeds max_site_bytes")
 		}
 		if rel == "index.html" {
@@ -276,10 +316,9 @@ func validateArtifactManifestEntries(entries []assistantwire.ArtifactFileEntry, 
 	return out, totalBytes, nil
 }
 
-// computeArtifactContentSHA256 produces a deterministic digest binding the exact
-// sorted file manifest, network_level, and allow_downloads so confirmation verifies
-// nothing changed between preview and publish.
-func computeArtifactContentSHA256(entries []assistantwire.ArtifactFileEntry, networkLevel string, allowDownloads bool) string {
+// ComputeContentSHA256 produces a deterministic digest binding the exact sorted file manifest, network_level, and
+// allow_downloads so confirmation verifies nothing changed between preview and publish.
+func ComputeContentSHA256(entries []assistantwire.ArtifactFileEntry, networkLevel string, allowDownloads bool) string {
 	sorted := slices.Clone(entries)
 	slices.SortFunc(sorted, func(a, b assistantwire.ArtifactFileEntry) int {
 		return cmp.Compare(a.Path, b.Path)
@@ -297,7 +336,7 @@ func computeArtifactContentSHA256(entries []assistantwire.ArtifactFileEntry, net
 	return hex.EncodeToString(sum[:])
 }
 
-func canUnwrapArtifactZipTopDir(head string) bool {
+func canUnwrapZipTopDir(head string) bool {
 	if head == "" || head == "." || head == ".." {
 		return false
 	}
@@ -310,14 +349,12 @@ func canUnwrapArtifactZipTopDir(head string) bool {
 	if low == "__persona" || low == "__state" {
 		return false
 	}
-	return !isArtifactCredentialPath(head)
+	return !IsCredentialPath(head)
 }
 
-// extractArtifactZip unpacks an uploaded .zip archive in memory with strict zip-bomb
-// bounds, symlink rejection, and optional stripping of a single top-level wrapper folder
-// (such as dist/index.html -> index.html).
-func extractArtifactZip(raw []byte, limits ArtifactsLimitsConfig) ([]artifactFileInput, error) {
-	limits = limits.effective()
+// ExtractZip unpacks an uploaded .zip archive in memory with strict zip-bomb bounds, symlink rejection, and
+// optional stripping of a single top-level wrapper folder (such as dist/index.html -> index.html).
+func ExtractZip(raw []byte, limits Limits) ([]File, error) {
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, fmt.Errorf("invalid zip archive: %w", err)
@@ -345,26 +382,26 @@ func extractArtifactZip(raw []byte, limits ArtifactsLimitsConfig) ([]artifactFil
 		if mode != 0 && !mode.IsRegular() {
 			return nil, fmt.Errorf("special file not allowed in zip archive: %q", f.Name)
 		}
-		if len(extracted) >= limits.MaxFilesPerSite {
-			return nil, fmt.Errorf("zip archive exceeds max_files_per_site (%d)", limits.MaxFilesPerSite)
+		if len(extracted) >= limits.maxFilesPerSite {
+			return nil, fmt.Errorf("zip archive exceeds max_files_per_site (%d)", limits.maxFilesPerSite)
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return nil, fmt.Errorf("open zip entry %q: %w", f.Name, err)
 		}
-		remaining := limits.MaxSiteBytes - totalBytes
-		capRead := min(limits.MaxFileBytes, remaining)
+		remaining := limits.maxSiteBytes - totalBytes
+		capRead := min(limits.maxFileBytes, remaining)
 		data, readErr := io.ReadAll(io.LimitReader(rc, capRead+1))
 		_ = rc.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("read zip entry %q: %w", f.Name, readErr)
 		}
-		if int64(len(data)) > limits.MaxFileBytes {
-			return nil, fmt.Errorf("zip entry %q exceeds max_file_bytes (%d)", f.Name, limits.MaxFileBytes)
+		if int64(len(data)) > limits.maxFileBytes {
+			return nil, fmt.Errorf("zip entry %q exceeds max_file_bytes (%d)", f.Name, limits.maxFileBytes)
 		}
 		totalBytes += int64(len(data))
-		if totalBytes > limits.MaxSiteBytes {
-			return nil, fmt.Errorf("zip archive uncompressed size exceeds max_site_bytes (%d)", limits.MaxSiteBytes)
+		if totalBytes > limits.maxSiteBytes {
+			return nil, fmt.Errorf("zip archive uncompressed size exceeds max_site_bytes (%d)", limits.maxSiteBytes)
 		}
 		extracted = append(extracted, rawEntry{name: name, bytes: data})
 	}
@@ -382,7 +419,7 @@ func extractArtifactZip(raw []byte, limits ArtifactsLimitsConfig) ([]artifactFil
 			break
 		}
 		head, rest, hasSlash := strings.Cut(e.name, "/")
-		if !hasSlash || !canUnwrapArtifactZipTopDir(head) || rest == "" {
+		if !hasSlash || !canUnwrapZipTopDir(head) || rest == "" {
 			allSharePrefix = false
 			continue
 		}
@@ -393,13 +430,13 @@ func extractArtifactZip(raw []byte, limits ArtifactsLimitsConfig) ([]artifactFil
 		}
 	}
 
-	out := make([]artifactFileInput, 0, len(extracted))
+	out := make([]File, 0, len(extracted))
 	for _, e := range extracted {
 		p := e.name
 		if !hasRootIndex && allSharePrefix && firstPrefix != "" {
 			p = strings.TrimPrefix(p, firstPrefix)
 		}
-		out = append(out, artifactFileInput{Path: p, Bytes: e.bytes})
+		out = append(out, NewFile(p, "", e.bytes))
 	}
 	return out, nil
 }

@@ -798,7 +798,7 @@ func TestArtifactRuntimeInjection(t *testing.T) {
 			t.Fatalf("upload of %s = %d %s", path, res.Code, res.Body.String())
 		}
 	}
-	if _, err := cleanArtifactRelPath("docs/__state/x.html"); err != nil {
+	if _, err := artifactrules.CleanRelPath("docs/__state/x.html"); err != nil {
 		t.Fatalf("a nested __state folder is not reserved: %v", err)
 	}
 }
