@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 	"github.com/nwverse/persona/server/internal/sysmon"
+	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/tunnel"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -149,6 +150,8 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 		log.SetOutput(rotLog)
 		defer log.SetOutput(os.Stderr)
 	}
+	// OTLP export when the environment (or a hub.json here) names a Collector; it never waits on one (internal/telemetry).
+	defer telemetry.Start("persona-node", b.Version, telemetry.HubBlock(identity.HomeDir()), nil, log.Printf).Stop()
 	stop := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

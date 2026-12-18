@@ -62,6 +62,21 @@ func listedSpan(name string) string {
 	return name
 }
 
+// A manager's extensions: each one's calls (by method, the HTTP it relays by its route), as the admin page counts
+// them (extmgr's extension_metrics.go).
+var (
+	keyExtension        = listed(key{name: "persona.extension.id", kind: kindToken})
+	keyExtensionMethod  = listed(key{name: "persona.extension.method", kind: kindRoute})
+	keyExtensionOutcome = listed(key{name: "persona.extension.outcome", kind: kindEnum, values: []string{"error", "ok"}})
+
+	extensionKeys = []key{keyExtension, keyExtensionMethod, keyExtensionOutcome}
+
+	metricExtensionCalls = listedMetric(metricDef{name: "persona.extension.calls", unit: "{call}", kind: "counter",
+		desc: "Calls to a manager's extensions", keys: extensionKeys})
+	metricExtensionTime = listedMetric(metricDef{name: "persona.extension.duration", unit: "ms", kind: "histogram",
+		desc: "How long those calls took (a WebSocket's are not timed)", keys: extensionKeys})
+)
+
 // The web app's own timings, which it sends to its manager while telemetry is on (WebMeasure): its page loads, its
 // largest paint, its slowest interaction, its long frames, and how much its layout shifted.
 var (

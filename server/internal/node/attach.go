@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/errreport"
 	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/link"
@@ -141,7 +142,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	config := transport.config
-	logger := log.New(os.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)
+	logger := log.New(errreport.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix)
 	logf := logger.Printf
 	sp := hooks.OpenSpool(filepath.Join(config.DataDir, hooks.SpoolFile))
 	sb := newStandby(sp, logf)

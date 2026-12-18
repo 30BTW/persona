@@ -3,6 +3,8 @@ package errreport
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"os"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -685,5 +687,22 @@ func TestObserveLines(t *testing.T) {
 	want := []string{"hub: one", "hub: two failed", "hub: three", Reported + " handler GET /x: boom"}
 	if !slices.Equal(got, want) {
 		t.Errorf("observed %q, want %q", got, want)
+	}
+}
+
+// Stderr writes to os.Stderr as it is when written to, so replacing os.Stderr later still catches the lines.
+func TestStderrFollowsOsStderr(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	_, _ = fmt.Fprint(Stderr, "node: hello\n")
+	os.Stderr = saved
+	_ = w.Close()
+	got, _ := io.ReadAll(r)
+	if string(got) != "node: hello\n" {
+		t.Errorf("os.Stderr got %q", got)
 	}
 }
