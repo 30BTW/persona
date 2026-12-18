@@ -134,7 +134,7 @@ func (s *Service) finalPasses(ctx context.Context) {
 func (s *Service) meetingSession() *meetingsessionapp.Service {
 	return meetingbook.LazyService(&s.backgroundComponents.meetingSession, meetingbook.NewDeps(
 		recordingHost{s: s}, meetingbook.NowFunc(s.recOpts),
-		meetingbook.CanonicalMachine(s.devs), s.sameMachine, s.isRoom,
+		meetingbook.CanonicalMachine(s.devs), s.sameMachine,
 		meetingbook.SaveError(s.logf)))
 }
 

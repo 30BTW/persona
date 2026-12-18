@@ -243,17 +243,15 @@ func (s *Service) startedAssistantMatcher(ctx context.Context, m fleetMachine) s
 	if len(ids) == 0 {
 		return sessionauth.StartedMatcher{}
 	}
-	s.guests.mu.Lock()
-	if err := s.guestsLocked(ctx); err != nil {
-		s.guests.mu.Unlock()
-		return sessionauth.StartedMatcher{}
-	}
 	for id := range ids {
-		if s.guests.m[id] != nil {
+		isGuest, err := s.meetingSession().GuestExists(ctx, id)
+		if err != nil {
+			return sessionauth.StartedMatcher{}
+		}
+		if isGuest {
 			delete(ids, id)
 		}
 	}
-	s.guests.mu.Unlock()
 	return sessionauth.NewStartedMatcher(ids, s.id, m.Home, m.DataDir)
 }
 

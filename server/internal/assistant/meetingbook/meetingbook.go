@@ -1,7 +1,7 @@
 // Package meetingbook is the assistant root's wiring for the resident meeting-session book: it builds the one
-// meetingsessionapp.Service with the root Service's machine, clock, room and save callbacks, parses the raw Agent
-// prompt hook event into the book's prompt rule, and adapts the book to the recording module's SessionPort. It lives
-// outside the assistant root package so the root ratchet counts only the thin forwarders left there.
+// meetingsessionapp.Service with the root Service's machine, clock and save callbacks, parses the raw Agent prompt hook
+// event into the book's prompt rule, and adapts the book to the recording module's SessionPort. It lives outside the
+// assistant root package so the root ratchet counts only the thin forwarders left there.
 //
 //persona:layer application
 package meetingbook
@@ -42,14 +42,13 @@ type Deps struct {
 	now              func() time.Time
 	canonicalMachine func(string) string
 	sameMachine      func(a, b string) bool
-	room             func(session string) bool
 	saveError        func(error)
 }
 
 // NewDeps assembles the book's root callbacks in construction order.
 func NewDeps(store meetingsessionapp.SettingsStore, now func() time.Time, canonicalMachine func(string) string,
-	sameMachine func(a, b string) bool, room func(session string) bool, saveError func(error)) Deps {
-	return Deps{store: store, now: now, canonicalMachine: canonicalMachine, sameMachine: sameMachine, room: room, saveError: saveError}
+	sameMachine func(a, b string) bool, saveError func(error)) Deps {
+	return Deps{store: store, now: now, canonicalMachine: canonicalMachine, sameMachine: sameMachine, saveError: saveError}
 }
 
 // New builds the one resident book over the root's settings store and callbacks.
@@ -58,7 +57,6 @@ func New(d Deps) *meetingsessionapp.Service {
 		meetingsessionapp.WithNow(d.now),
 		meetingsessionapp.WithCanonicalMachine(d.canonicalMachine),
 		meetingsessionapp.WithSameMachine(d.sameMachine),
-		meetingsessionapp.WithRoomCheck(d.room),
 		meetingsessionapp.WithSaveErrorHandler(d.saveError))
 }
 

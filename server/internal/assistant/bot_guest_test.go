@@ -55,17 +55,14 @@ func TestGroupGuestDropsToolsThatFailTheGuestCheck(t *testing.T) {
 	ft.s.ext = &guestExt{}
 	s := ft.s
 
-	_, session, err := s.StartGroupGuest(context.Background(), "oc_a/om_1", "answer this", "",
+	machine, session, err := s.StartGroupGuest(context.Background(), "oc_a/om_1", "answer this", "",
 		[]string{"agent_start", "not_a_connector", "lark_chats"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &s.guests
-	b.mu.Lock()
-	g := b.m[session]
-	b.mu.Unlock()
-	if g == nil || !slices.Equal(g.Tools, []string{botGroupReplyTool, "lark_chats"}) {
-		t.Fatalf("the guest kept a tool it should have dropped: %+v", g)
+	tools, ok, err := s.guestOf(context.Background(), machine, session)
+	if err != nil || !ok || !slices.Equal(tools, []string{botGroupReplyTool, "lark_chats"}) {
+		t.Fatalf("the guest kept a tool it should have dropped: tools=%v ok=%v err=%v", tools, ok, err)
 	}
 }
 
@@ -173,6 +170,23 @@ func TestGroupGuestFollowUpIsSentOnce(t *testing.T) {
 	}
 }
 
+// storedGuestKinds reads the persisted assistant.guests row straight from the store as session id -> kind. The
+// resident book caches the row in memory, so a cleanup after a failed start is observable only through the save.
+func storedGuestKinds(t *testing.T, s *Service, ctx context.Context) map[string]string {
+	t.Helper()
+	var stored map[string]struct {
+		Kind string `json:"kind"`
+	}
+	if _, err := s.store().Setting(ctx, guestsKey, &stored); err != nil {
+		t.Fatal(err)
+	}
+	kinds := make(map[string]string, len(stored))
+	for id, g := range stored {
+		kinds[id] = g.Kind
+	}
+	return kinds
+}
+
 // A start that fails leaves no guest behind.
 func TestGroupGuestDroppedWhenTheStartFails(t *testing.T) {
 	needsLarkLayer(t)
@@ -184,12 +198,9 @@ func TestGroupGuestDroppedWhenTheStartFails(t *testing.T) {
 	if _, _, err := s.StartGroupGuest(context.Background(), "oc_a/om_1", "answer this", "", nil); err == nil {
 		t.Fatal("the start was accepted")
 	}
-	b := &s.guests
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for id, g := range b.m {
-		if g.Kind == guestKindBotGroup {
-			t.Errorf("guest %s left behind: %+v", id, g)
+	for id, kind := range storedGuestKinds(t, s, context.Background()) {
+		if kind == guestKindBotGroup {
+			t.Errorf("guest %s left behind", id)
 		}
 	}
 }
@@ -379,11 +390,8 @@ func TestGroupGuestAdoptsGuestRuntimeSessionIDAndMapsFollowUpMCP(t *testing.T) {
 		if _, _, err := s.StartGroupGuest(context.Background(), "oc_a/om_2", "answer this", "agy", nil); err == nil {
 			t.Fatal("expected StartGroupGuest to refuse mismatched session_id without guest_runtime=true")
 		}
-		b := &s.guests
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if len(b.m) != 0 {
-			t.Fatalf("failed group guest left registrations behind: %+v", b.m)
+		if kinds := storedGuestKinds(t, s, context.Background()); len(kinds) != 0 {
+			t.Fatalf("failed group guest left registrations behind: %v", kinds)
 		}
 	})
 
