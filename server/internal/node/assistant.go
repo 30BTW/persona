@@ -177,7 +177,7 @@ type assistantProc struct {
 	tasksCleaning   int                       // outstanding Codex clean requests
 	tasksSyncDone   chan struct{}
 	tasksSyncAgain  bool
-	taskStopPending bool
+	taskStopPending atomic.Bool
 
 	context       int // tokens in the conversation's context at its last request (claude), or after a compaction
 	compactIdleAt int
@@ -326,9 +326,7 @@ func assistantPIDStart(cmd *exec.Cmd) string {
 // the current recovery is this exit's; nil: none).
 func (n *Node) detachReaped(p *assistantProc, id, key string, ownsRecovery func() bool) (owner *Node, wasSpare bool, recovery *assistantTurnRecovery) {
 	p.reaped.Store(true)
-	if n.keeper() != nil {
-		n.keeper().forget(p) // exited between two connections
-	}
+	n.retireAuthority(true, p) // exited between two connections
 	owner = p.ownerOr(n)
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
@@ -337,12 +335,6 @@ func (n *Node) detachReaped(p *assistantProc, id, key string, ownsRecovery func(
 		owner.spare = nil
 	}
 	if current {
-		if owner.recoveryClosed && owner.keeper() != nil {
-			owner.keeper().mu.Lock()
-			owner.keeper().rememberPendingTaskStopLocked(p)
-			owner.keeper().mu.Unlock()
-		}
-
 		keepLaunch(&owner.policy, p) // a crash keeps it too (launchWritePolicy)
 		if ownsRecovery == nil || ownsRecovery() {
 			recovery = owner.recoveryReg().Lookup(id)

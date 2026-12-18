@@ -300,9 +300,7 @@ func (n *Node) watchCodexExit(p *assistantProc, c *codexConn, key string, wait f
 	forgetCodexLedger(c)
 	liveAssistants.Delete(p)
 	close(p.exited)
-	if n.keeper() != nil {
-		n.keeper().forget(p) // kept by a handover while its group was being swept
-	}
+	n.retireAuthority(true, p) // kept by a handover while its group was being swept
 	if wasSpare || p.id == "" {
 		return
 	}

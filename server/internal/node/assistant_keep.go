@@ -184,7 +184,7 @@ func (k *assistantKeeper) keep(owner *Node, procs map[string]*assistantProc) (st
 	k.policy = &snapshot
 	k.launches.Merge(owner.policy.Launches())
 	for id, p := range procs {
-		if (p.agent == "claude" || p.agent == "codex" || p.agent == traexAgent) && p.attributable() {
+		if (p.agent == "claude" || p.agent == "codex" || p.agent == traexAgent) && p.attributable() && !p.stopped.Load() {
 			k.sessions.Ensure(id, p)
 		} else {
 			k.sessions.DeleteIf(id, p)
@@ -259,7 +259,7 @@ func (k *assistantKeeper) adopt(n *Node) []*assistantProc {
 		// Shared resident registry: adopt migrates chain fields only, never the dying Node's mutex (n->k->reg).
 		n.mu.Lock()
 		k.mu.Lock()
-		if cur, ok := k.sessions.Get(id); !ok || cur != p || !p.attributable() {
+		if cur, ok := k.sessions.Get(id); !ok || cur != p || p.stopped.Load() || !p.attributable() {
 			if ok && cur == p {
 				k.rememberPendingTaskStopLocked(p)
 				keepLaunch(&n.policy, p)
@@ -326,7 +326,7 @@ func (n *Node) installAdoptedLocked(id string, p *assistantProc) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	n.bindOwner(p)
-	if !p.attributable() {
+	if p.stopped.Load() || !p.attributable() { // recheck the claim-to-install stop gap
 		return false
 	}
 	var key string
@@ -375,9 +375,7 @@ func (k *assistantKeeper) forget(p *assistantProc) {
 }
 
 func (k *assistantKeeper) rememberPendingTaskStopLocked(p *assistantProc) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.taskStopPending {
+	if p.taskStopPending.Load() {
 		k.rememberTaskStopLocked(p)
 	}
 }
@@ -425,7 +423,7 @@ func (n *Node) persistAdoptedCodexTasks(adopted []*assistantProc) {
 	for _, p := range adopted {
 		if p.cx != nil {
 			p.cx.updateTaskInventory(func(owner *Node, current, _ bool) bool {
-				return current && owner == n && !p.stopped.Load() && !p.taskStopPending &&
+				return current && owner == n && !p.stopped.Load() && !p.taskStopPending.Load() &&
 					(p.tasksObserved || p.tasks != nil || p.turnInterrupted)
 			})
 		}
