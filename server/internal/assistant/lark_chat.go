@@ -57,6 +57,9 @@ func (s *Service) FeishuAction(ctx context.Context, p FeishuAction) (*botcard.Ca
 	if err := json.Unmarshal(p.Event, &a); err != nil {
 		return nil, badRequest(err)
 	}
+	if p.VerifiedOwnerButton {
+		ctx = botcard.WithVerifiedOwnerProof(ctx)
+	}
 	if p.VerifiedOwnerButton && a.Str("a") == "accept" && a.Context.MessageID != "" && a.Str("asked_at") == "" {
 		ctx = withOwnerFindingDrop(ctx)
 	}
@@ -207,16 +210,11 @@ func (h larkHost) Allowed(l i18n.Lang, f FeishuFeatures, t botTarget) error {
 func (h larkHost) StartRun(ctx context.Context, rt assistantwire.ChatResolved, t botTarget, messageID, text string, images []proto.Image, probe, reaction string, ext map[string]string, start *proto.ExecutionSpec) error {
 	r := resolvedTarget{machine: rt.Machine, machineName: rt.MachineName, session: rt.Session, label: rt.Label, secondary: rt.Secondary,
 		main: rt.Main, isNew: rt.IsNew}
-	return h.s.startBotRun(ctx, r, t, messageID, messageID, text, images, probe, reaction, ext, start)
+	return h.s.startBotRun(ctx, r, t, messageID, botcard.PVactReplyTo(messageID, ext), text, images, probe, reaction, ext, start)
 }
 
-// ViewActionReply delivers a persona-view button reply as the owner's message. clientID is the stable per-button
-// identity (run id and client_msg_id); replyTo is the real card message the answer threads under.
-func (h larkHost) ViewActionReply(ctx context.Context, rt assistantwire.ChatResolved, t assistantwire.ChatTarget, replyTo, clientID, text string) error {
-	r := resolvedTarget{machine: rt.Machine, machineName: rt.MachineName, session: rt.Session, label: rt.Label, secondary: rt.Secondary,
-		main: rt.Main, isNew: rt.IsNew}
-	return h.s.startBotRun(ctx, r, t, clientID, replyTo, text, nil, "", "", nil, nil)
-}
+// PVactKey derives the pvact callback HMAC key from the models secret box (nil = fail closed: no buttons, presses rejected).
+func (h larkHost) PVactKey(context.Context) []byte { return h.s.models().PVactSigningKey() }
 
 func (h larkHost) Hello(ctx context.Context) Hello        { return h.s.hello(ctx) }
 func (h larkHost) AnswerLanguage(locale string) string    { return answerLanguage(locale) }

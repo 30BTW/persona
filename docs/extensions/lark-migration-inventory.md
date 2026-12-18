@@ -275,6 +275,7 @@ the node's confirmation path for suspected outbound writes.
 | B-L07 | card_actions.go | core.FeishuAction | Handle interaction, held read, batch, review, navigation, start and stop callbacks with current ownership. |
 | B-L12a | menu.go | core.FeishuMenu | Accept owner menu keys through the command queue. |
 | B-L12a | chat_state.go | core.FeishuRecalled, core.FeishuOwner, core.FeishuView, chatBook.Loaded, chatBook.Now | Apply recall and pairing to the current chat book. |
+| B-L12a | chat_state.go | core.ResolvePVactBinding | Resolve a pvact press to the exact card-message thread binding and feature switches; never fall back to the current target. |
 | B-L07 | chat_state.go | chatBook.Card, chatBook.KeepCard, chatBook.Cards, chatBook.CardRef, chatBook.ProposalFor, chatBook.NoteEnded, chatBook.Bound | Keep interaction, proposal and end references. |
 | B-L11 | chat_state.go | chatBook.Board, chatBook.SetBoard, chatBook.Companions, chatBook.SetCompanions | Read or replace the standing board and companion list. |
 | B-L12a | chat_state.go | chatBook.Pairing | Track the active pairing. |

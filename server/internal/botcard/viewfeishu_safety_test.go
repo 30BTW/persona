@@ -23,7 +23,7 @@ func TestViewFeishuSkipsHiddenAndBound(t *testing.T) {
 			Items:   []wire.Component{{Type: wire.ComponentMetric, Label: "a", Value: "1"}},
 		}},
 	}
-	if els := ViewFeishuElements(v); len(els) != 0 {
+	if els := ViewFeishuElements(v, nil); len(els) != 0 {
 		t.Fatalf("hidden section must be skipped, got %v", els)
 	}
 
@@ -37,7 +37,7 @@ func TestViewFeishuSkipsHiddenAndBound(t *testing.T) {
 			Visible: rawMsg(`{"$expr":["gt",1,0]}`),
 		}}}},
 	}
-	if els := ViewFeishuElements(v); len(els) != 0 {
+	if els := ViewFeishuElements(v, nil); len(els) != 0 {
 		t.Fatalf("expr visibility must be skipped, got %v", els)
 	}
 
@@ -64,14 +64,14 @@ func TestViewFeishuSkipsHiddenAndBound(t *testing.T) {
 			Type: wire.ComponentText, Text: "x", Bind: "model.title",
 		}}}},
 	}
-	if els := ViewFeishuElements(v); len(els) != 0 {
+	if els := ViewFeishuElements(v, nil); len(els) != 0 {
 		t.Fatalf("bound component must be skipped, got %v", els)
 	}
 }
 
 func TestViewFeishuTitleOnlyUnsupportedSectionOmitsTitle(t *testing.T) {
 	v := parseTestView(t, `{"fallback":"f","sections":[{"title":"图","items":[{"type":"html","html":"<b>x</b>"}]}]}`)
-	if els := ViewFeishuElements(v); len(els) != 0 {
+	if els := ViewFeishuElements(v, nil); len(els) != 0 {
 		t.Fatalf("title-only unsupported section must produce nothing, got %v", els)
 	}
 }
@@ -119,21 +119,21 @@ func TestPersonaViewPartsBlockRulesAndEscaping(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		md.WriteString("答案\n" + view(i) + "\n")
 	}
-	parts := PersonaViewParts(md.String(), i18n.ZhHans)
+	parts := PersonaViewParts(md.String(), i18n.ZhHans, nil)
 	if len(parts) != PersonaViewPartsMax {
 		t.Fatalf("four blocks must yield %d parts, got %d", PersonaViewPartsMax, len(parts))
 	}
 
 	// unclosed fence is not compiled even if its JSON is complete
 	unclosed := "```persona-view\n" + `{"fallback":"fb","sections":[{"items":[{"type":"metric","label":"k","value":"1"}]}]}`
-	if parts := PersonaViewParts(unclosed, i18n.ZhHans); len(parts) != 0 {
+	if parts := PersonaViewParts(unclosed, i18n.ZhHans, nil); len(parts) != 0 {
 		t.Fatalf("unclosed fence must be skipped, got %d", len(parts))
 	}
 
 	// fallback is escaped for the markdown degradation path
 	inject := "```persona-view\n" +
 		`{"fallback":"<at id=all> & <script>x</script>","sections":[{"items":[{"type":"metric","label":"k","value":"1"}]}]}` + "\n```"
-	parts = PersonaViewParts(inject, i18n.ZhHans)
+	parts = PersonaViewParts(inject, i18n.ZhHans, nil)
 	if len(parts) != 1 {
 		t.Fatalf("expected one part, got %d", len(parts))
 	}
@@ -163,7 +163,7 @@ func TestViewFeishuTableCountCap(t *testing.T) {
 		})
 	}
 	v := &wire.View{Fallback: "f", Sections: []wire.Section{{Items: items}}}
-	els := ViewFeishuElements(v)
+	els := ViewFeishuElements(v, nil)
 	n := 0
 	for _, el := range els {
 		if m, ok := el.(map[string]any); ok && m["tag"] == "table" {
@@ -185,7 +185,7 @@ func TestViewFeishuMarkdownTableCountCap(t *testing.T) {
 	v := &wire.View{Fallback: "f", Sections: []wire.Section{{Items: []wire.Component{
 		{Type: wire.ComponentMarkdown, Text: md.String()},
 	}}}}
-	els := ViewFeishuElements(v)
+	els := ViewFeishuElements(v, nil)
 	for _, el := range els {
 		if m, ok := el.(map[string]any); ok && m["tag"] == "markdown" {
 			if n := CountMarkdownTables(m["content"].(string)); n > MaxCardTables {
@@ -206,7 +206,7 @@ func TestViewFeishuMarkdownTableCountCap(t *testing.T) {
 	v = &wire.View{Fallback: "f", Sections: []wire.Section{{Items: []wire.Component{
 		{Type: wire.ComponentMarkdown, Text: md.String()},
 	}}}}
-	if els := ViewFeishuElements(v); len(els) != 1 {
+	if els := ViewFeishuElements(v, nil); len(els) != 1 {
 		t.Fatalf("five markdown tables should fit, got %d elements", len(els))
 	}
 }
@@ -226,7 +226,7 @@ func TestViewFeishuUnsupportedChartFidelityFeatures(t *testing.T) {
 
 func TestPersonaViewPartsLocalizesUnit(t *testing.T) {
 	md := "```persona-view\n" + `{"fallback":"f","sections":[{"items":[{"type":"chart","kind":"bar","unit":"%","series":[{"points":[{"label":"a","value":1}]}]}]}]}` + "\n```"
-	zh := PersonaViewParts(md, i18n.ZhHans)
+	zh := PersonaViewParts(md, i18n.ZhHans, nil)
 	if len(zh) != 1 || !strings.Contains(zh[0].Text, "f") {
 		t.Fatalf("zh parts: %+v", zh)
 	}
@@ -238,7 +238,7 @@ func TestPersonaViewPartsLocalizesUnit(t *testing.T) {
 	if !strings.Contains(sb.String(), "单位：%") {
 		t.Fatalf("zh unit label missing: %s", sb.String())
 	}
-	en := PersonaViewParts(md, i18n.En)
+	en := PersonaViewParts(md, i18n.En, nil)
 	var enSB strings.Builder
 	for _, el := range en[0].els {
 		enSB.WriteString(elementJSON(t, el))
@@ -263,7 +263,7 @@ func TestViewFeishuNoOrphanTitleOnBudgetExhaustion(t *testing.T) {
 			{Title: "孤儿子标题", Items: []wire.Component{{Type: wire.ComponentMetric, Label: "x", Value: "2"}}},
 		},
 	}
-	els := ViewFeishuElements(v)
+	els := ViewFeishuElements(v, nil)
 	for i, el := range els {
 		m, ok := el.(map[string]any)
 		if !ok || m["tag"] != "markdown" {

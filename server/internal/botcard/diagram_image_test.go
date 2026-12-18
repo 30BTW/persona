@@ -108,7 +108,7 @@ func TestViewFeishuDiagramHook(t *testing.T) {
 	old := DiagramImageHook
 	DiagramImageHook = nil
 	t.Cleanup(func() { DiagramImageHook = old })
-	if els := ViewFeishuElementsLang(v, "zh-Hans"); len(els) != 0 {
+	if els := ViewFeishuElementsLang(v, "zh-Hans", nil); len(els) != 0 {
 		t.Fatalf("default compiler emitted %d elements for diagram, want 0", len(els))
 	}
 
@@ -117,7 +117,7 @@ func TestViewFeishuDiagramHook(t *testing.T) {
 	DiagramImageHook = func(e *wire.Component) (map[string]any, error) {
 		return DiagramImageElement(context.Background(), e, up)
 	}
-	els := ViewFeishuElementsLang(v, "zh-Hans")
+	els := ViewFeishuElementsLang(v, "zh-Hans", nil)
 	if len(els) != 1 {
 		t.Fatalf("elements = %d, want 1: %#v", len(els), els)
 	}
@@ -130,7 +130,7 @@ func TestViewFeishuDiagramHook(t *testing.T) {
 	DiagramImageHook = func(*wire.Component) (map[string]any, error) {
 		return nil, errors.New("render failed")
 	}
-	if els := ViewFeishuElementsLang(v, "zh-Hans"); len(els) != 0 {
+	if els := ViewFeishuElementsLang(v, "zh-Hans", nil); len(els) != 0 {
 		t.Fatalf("failing hook emitted %d elements, want 0", len(els))
 	}
 }

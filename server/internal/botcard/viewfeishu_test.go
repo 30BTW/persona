@@ -74,7 +74,7 @@ func TestViewFeishuCardPieAndAreaMapping(t *testing.T) {
 	// candlestick has no safe Feishu mapping: a valid candle still compiles to no element.
 	candle := parseTestView(t, `{"fallback":"f","sections":[{"items":[{"type":"chart","kind":"candlestick","series":[{"points":[
 		{"label":"a","value":2,"open":1,"high":3,"low":0.5,"close":2},{"label":"b","value":3,"open":2,"high":4,"low":1,"close":3}]}]}]}]}`)
-	if els := ViewFeishuElements(candle); len(els) != 0 {
+	if els := ViewFeishuElements(candle, nil); len(els) != 0 {
 		t.Fatalf("candlestick should be skipped, got %v", els)
 	}
 }
@@ -103,7 +103,7 @@ func TestViewFeishuCardStats(t *testing.T) {
 
 func TestViewFeishuCardMetricShorthand(t *testing.T) {
 	v := parseTestView(t, `{"fallback":"f","sections":[{"items":[{"type":"metric","label":"当前","value":"42%"}]}]}`)
-	els := ViewFeishuElements(v)
+	els := ViewFeishuElements(v, nil)
 	if len(els) != 1 {
 		t.Fatalf("got %d elements", len(els))
 	}

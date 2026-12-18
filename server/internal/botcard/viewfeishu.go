@@ -52,8 +52,9 @@ const (
 // Feishu elements. The parts slot straight into RenderAnswer's part stream: the Lark sender builds
 // them with the same card/fallback path as prose parts, and the last part carries the answer foot.
 // Fences that are incomplete, beyond the shared three-block cap, invalid, or have no faithfully
-// native component are skipped (PersonaCards already wrote their fallback into the prose).
-func PersonaViewParts(md string, lang i18n.Lang) []AnswerPart {
+// native component are skipped (PersonaCards already wrote their fallback into the prose). scope
+// signs the reply buttons for one exact owner-DM conversation; nil emits no pvact buttons.
+func PersonaViewParts(md string, lang i18n.Lang, scope *PVactScope) []AnswerPart {
 	blocks := wire.AssistantViewBlocks(md)
 	parts := make([]AnswerPart, 0, min(PersonaViewPartsMax, len(blocks)))
 	for _, blk := range blocks {
@@ -64,7 +65,7 @@ func PersonaViewParts(md string, lang i18n.Lang) []AnswerPart {
 		if err != nil {
 			continue
 		}
-		els := ViewFeishuElementsLang(v, lang)
+		els := ViewFeishuElementsLang(v, lang, scope)
 		if len(els) == 0 {
 			continue
 		}
@@ -86,11 +87,11 @@ func PersonaViewParts(md string, lang i18n.Lang) []AnswerPart {
 // AppendCompanionParts appends native persona-view parts to a rendered answer while keeping the
 // total number of parts within maxTotal: the prose keeps its full budget and companions fill only
 // the slots the prose did not use, so a long prose answer is never clipped to make room.
-func AppendCompanionParts(a Answer, md string, maxTotal int, lang i18n.Lang) Answer {
+func AppendCompanionParts(a Answer, md string, maxTotal int, lang i18n.Lang, scope *PVactScope) Answer {
 	if maxTotal <= 0 {
 		return a
 	}
-	visuals := PersonaViewParts(md, lang)
+	visuals := PersonaViewParts(md, lang, scope)
 	room := maxTotal - len(a.Parts)
 	if room <= 0 {
 		return a
@@ -128,7 +129,7 @@ func ViewFeishuCard(v *wire.View) *Card {
 	if v == nil {
 		return nil
 	}
-	els := ViewFeishuElements(v)
+	els := ViewFeishuElements(v, nil)
 	if len(els) == 0 {
 		return nil
 	}
@@ -140,13 +141,13 @@ func ViewFeishuCard(v *wire.View) *Card {
 
 // ViewFeishuElements returns the native Feishu elements for v's sections in document order,
 // bounded by component, table-count and byte budgets (Chinese-default for direct callers/tests).
-func ViewFeishuElements(v *wire.View) []any {
-	return ViewFeishuElementsLang(v, i18n.ZhHans)
+func ViewFeishuElements(v *wire.View, scope *PVactScope) []any {
+	return ViewFeishuElementsLang(v, i18n.ZhHans, scope)
 }
 
 // ViewFeishuElementsLang is ViewFeishuElements with the chat language used for synthesized labels.
-func ViewFeishuElementsLang(v *wire.View, lang i18n.Lang) []any {
-	return viewFeishuElementsLang(v, lang, nil)
+func ViewFeishuElementsLang(v *wire.View, lang i18n.Lang, scope *PVactScope) []any {
+	return viewFeishuElementsLang(v, lang, nil, scope)
 }
 
 // ViewFeishuElementsLangWithDiagramUploader compiles like ViewFeishuElementsLang
@@ -157,7 +158,7 @@ func ViewFeishuElementsLang(v *wire.View, lang i18n.Lang) []any {
 // fail-open. A nil uploader falls back to the hook/default behavior.
 func ViewFeishuElementsLangWithDiagramUploader(ctx context.Context, v *wire.View, lang i18n.Lang, up DiagramImageUploader) []any {
 	if up == nil {
-		return ViewFeishuElementsLang(v, lang)
+		return ViewFeishuElementsLang(v, lang, nil)
 	}
 	return viewFeishuElementsLang(v, lang, func(e *wire.Component) []any {
 		el, err := DiagramImageElement(ctx, e, up)
@@ -165,13 +166,13 @@ func ViewFeishuElementsLangWithDiagramUploader(ctx context.Context, v *wire.View
 			return nil
 		}
 		return []any{el}
-	})
+	}, nil)
 }
 
 // viewFeishuElementsLang is the shared compiler loop. resolveDiagram, when
-// non-nil, handles diagram components (render+upload); otherwise the
-// package-level DiagramImageHook is consulted.
-func viewFeishuElementsLang(v *wire.View, lang i18n.Lang, resolveDiagram func(*wire.Component) []any) []any {
+// non-nil, handles diagram components (render+upload); otherwise the package-level
+// DiagramImageHook is consulted. scope controls owner-DM pvact action buttons.
+func viewFeishuElementsLang(v *wire.View, lang i18n.Lang, resolveDiagram func(*wire.Component) []any, scope *PVactScope) []any {
 	if v == nil {
 		return nil
 	}
@@ -223,10 +224,16 @@ func viewFeishuElementsLang(v *wire.View, lang i18n.Lang, resolveDiagram func(*w
 		}
 	}
 	// Reply actions become native Card 2.0 callback buttons (viewactions.go). They are added last and only when the
-	// remaining component/byte budget fits; a view with no reply actions adds nothing.
-	if row := ViewActionButtonRow(v, "", 0); row != nil && b.fit(row) {
-		b.add(row)
-		out = append(out, row)
+	// remaining component/byte budget fits; a view with no reply actions or no signing scope adds nothing. The row is
+	// trimmed to the bytes still available so it is not dropped whole after a large chart/table.
+	if scope != nil {
+		if room := viewFeishuMaxBytes - b.bytes; room > 0 {
+			rowMax := min(viewFeishuMaxElementBytes, room)
+			if row := ViewActionButtonRow(v, scope, rowMax); row != nil && b.fit(row) {
+				b.add(row)
+				out = append(out, row)
+			}
+		}
 	}
 	return out
 }

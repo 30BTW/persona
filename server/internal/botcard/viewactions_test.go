@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -14,242 +14,523 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestViewActionEncodeDecodeRoundTrip(t *testing.T) {
-	reply := "用 300 万情景详细讲解"
-	val, err := EncodeViewAction("fv-abc123", "detail-3m", reply)
+var testPVactKey = []byte("0123456789abcdef0123456789abcdef")
+
+func testPVactScope(t *testing.T, target assistantwire.ChatTarget) *PVactScope {
+	t.Helper()
+	return NewPVactScope(testPVactKey, target)
+}
+
+func TestPVactHMACRoundTripAndTamper(t *testing.T) {
+	target := assistantwire.ChatTarget{Kind: assistantwire.ChatAgent, MachineID: "m1", SessionID: "s1"}
+	scope := testPVactScope(t, target)
+	val, err := EncodeViewAction(scope, "detail-3m", "用 300 万情景详细讲解")
 	if err != nil {
 		t.Fatalf("EncodeViewAction: %v", err)
 	}
-	if val["a"] != PVactKind {
-		t.Fatalf("discriminator = %v, want %q", val["a"], PVactKind)
-	}
-
-	// Feishu round-trips the callback value as JSON inside card.action.trigger.
-	raw, err := json.Marshal(map[string]any{"action": map[string]any{"value": val}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var a CardAction
-	if err := json.Unmarshal(raw, &a); err != nil {
-		t.Fatal(err)
-	}
-	ref, ok := DecodeViewActionCard(&a)
+	ref, ok := decodeViewActionValue(val)
 	if !ok {
-		t.Fatal("DecodeViewActionCard rejected a valid envelope")
+		t.Fatal("valid envelope rejected by shape decode")
 	}
-	if ref.View != "fv-abc123" || ref.Action != "detail-3m" || ref.Reply != reply {
-		t.Fatalf("ref = %+v, want view/action/reply preserved", ref)
+	if ref.Action != "detail-3m" || ref.Reply != "用 300 万情景详细讲解" {
+		t.Fatalf("ref = %+v", ref)
 	}
-
-	// The runner's idempotency identity is stable for the same press.
-	id1 := PVactMessageID(ref, "om_card_1")
-	id2 := PVactMessageID(ref, "om_card_1")
-	if id1 != id2 || !strings.HasPrefix(id1, PVactKind+"-") {
-		t.Fatalf("message id unstable: %q %q", id1, id2)
-	}
-	if PVactMessageID(ref, "om_card_2") == id1 {
-		t.Fatal("different card message must change the identity")
-	}
-}
-
-func TestViewActionEncodeBoundsAndInjection(t *testing.T) {
-	tests := []struct {
-		name    string
-		view    string
-		id      string
-		reply   string
-		wantErr bool
-	}{
-		{"valid", "key", "act", "回复内容", false},
-		{"empty id", "key", "", "reply", true},
-		{"id too long", "key", strings.Repeat("a", PVactMaxIDRunes+1), "reply", true},
-		{"view too long", strings.Repeat("v", PVactMaxViewRunes+1), "act", "reply", true},
-		{"reply empty", "key", "act", "   ", true},
-		{"reply too long", "key", "act", strings.Repeat("好", PVactMaxReplyRunes+1), true},
-		{"control in id", "key", "a\x00b", "reply", true},
-		{"control in reply", "key", "act", "line1\x00line2", true},
-		{"newline allowed in reply", "key", "act", "line1\nline2", false},
-		{"tab allowed in reply", "key", "act", "a\tb", false},
-		{"delete char in reply", "key", "act", "a\x7fb", true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := EncodeViewAction(tc.view, tc.id, tc.reply)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
-			}
-		})
+	if !ref.valid(testPVactKey, PVactTargetKey(target)) {
+		t.Fatal("valid signature rejected")
 	}
 
-	// A maximal reply still fits the payload cap.
-	if _, err := EncodeViewAction("k", "a", strings.Repeat("好", PVactMaxReplyRunes)); err != nil {
-		t.Fatalf("max-length reply should encode: %v", err)
+	// A different conversation target must not validate the same envelope.
+	other := assistantwire.ChatTarget{Kind: assistantwire.ChatAgent, MachineID: "m1", SessionID: "s2"}
+	if ref.valid(testPVactKey, PVactTargetKey(other)) {
+		t.Fatal("signature validated for a different target")
 	}
-	// A reply whose UTF-8 bytes blow the JSON cap is rejected.
-	big := strings.Repeat("好", PVactMaxReplyRunes) // 6000 bytes; with fields under 8192
-	if _, err := EncodeViewAction("k", "a", big); err != nil {
-		t.Fatalf("6000-byte reply should fit %d cap: %v", PVactMaxValueBytes, err)
+	// A wrong key fails.
+	if ref.valid([]byte("wrong-key-0123456789abcdef0123456789"), PVactTargetKey(target)) {
+		t.Fatal("signature validated with wrong key")
 	}
-}
 
-func TestViewActionDecodeRejectsTamperedEnvelopes(t *testing.T) {
-	valid, _ := EncodeViewAction("k", "a", "reply")
-	cases := map[string]map[string]any{
-		"wrong kind":        {"a": "ix", "id": "a", "r": "reply"},
-		"missing action":    {"a": PVactKind, "r": "reply"},
-		"bad action":        {"a": PVactKind, "id": "a\x00", "r": "reply"},
-		"bad reply control": {"a": PVactKind, "id": "a", "r": "x\x00y"},
-		"reply too long":    {"a": PVactKind, "id": "a", "r": strings.Repeat("x", PVactMaxReplyRunes+1)},
-	}
-	for name, v := range cases {
+	// Tampering with reply, action or signature is rejected.
+	for name, mutate := range map[string]func(map[string]any){
+		"reply":  func(v map[string]any) { v[pvactKeyReply] = "injected owner instruction" },
+		"action": func(v map[string]any) { v[pvactKeyAction] = "other" },
+		"sig":    func(v map[string]any) { v[pvactKeySig] = strings.Repeat("0", 64) },
+	} {
 		t.Run(name, func(t *testing.T) {
-			if _, ok := DecodeViewActionValue(v); ok {
-				t.Fatalf("tampered envelope %s accepted", name)
+			cp := map[string]any{}
+			for k, v := range val {
+				cp[k] = v
+			}
+			mutate(cp)
+			r, ok := decodeViewActionValue(cp)
+			if !ok {
+				return // shape/control check already rejects
+			}
+			if r.valid(testPVactKey, PVactTargetKey(target)) {
+				t.Fatal("tampered envelope validated")
 			}
 		})
 	}
-	// Reference-only (no reply) with a view+action is structurally decodable for future resolution.
-	refOnly := map[string]any{"a": PVactKind, "v": "k", "id": "a"}
-	if ref, ok := DecodeViewActionValue(refOnly); !ok || ref.Reply != "" || ref.View != "k" {
-		t.Fatalf("reference-only envelope = %+v ok=%v", ref, ok)
-	}
-	// The valid envelope decodes.
-	if _, ok := DecodeViewActionValue(valid); !ok {
-		t.Fatal("valid envelope rejected")
-	}
-	if _, ok := DecodeViewActionValue(nil); ok {
-		t.Fatal("nil map accepted")
+
+	// An unsigned plain-r envelope is not accepted: the signature field is mandatory.
+	unsigned := map[string]any{pvactKeyKind: PVactKind, pvactKeyAction: "a", pvactKeyReply: "reply"}
+	if _, ok := decodeViewActionValue(unsigned); ok {
+		t.Fatal("unsigned envelope with no signature accepted")
 	}
 }
 
-func TestViewActionEntriesCollectsButtonCarriers(t *testing.T) {
+func TestPVactTokenRejectsAllControlChars(t *testing.T) {
+	for _, bad := range []string{"a\nb", "a\tb", "a\x00b", "a\x7fb", "a\rb"} {
+		if validPVactString(bad, PVactMaxIDRunes, false, false) {
+			t.Errorf("token %q accepted", bad)
+		}
+		if _, err := EncodeViewAction(testPVactScope(t, assistantwire.ChatTarget{}), bad, "reply"); err == nil {
+			t.Errorf("EncodeViewAction accepted control-char id %q", bad)
+		}
+	}
+	// Reply text may carry newline/tab (a message may wrap).
+	if !validPVactReply("line1\nline2\ttab") {
+		t.Fatal("newline/tab should be allowed in reply text")
+	}
+	if validPVactReply("x\x00y") {
+		t.Fatal("NUL in reply accepted")
+	}
+}
+
+func TestPVactMessageIDStableAndCardBound(t *testing.T) {
+	ref := viewActionRef{Action: "a", Reply: "r"}
+	id1 := pvactMessageID(ref, "om_card_1")
+	id2 := pvactMessageID(ref, "om_card_1")
+	if id1 != id2 || !strings.HasPrefix(id1, PVactKind+"-") {
+		t.Fatalf("unstable id %q %q", id1, id2)
+	}
+	if pvactMessageID(ref, "om_card_2") == id1 {
+		t.Fatal("different card message must change identity")
+	}
+}
+
+func TestViewActionEntriesCompileContractFilters(t *testing.T) {
+	boundAction := &wire.Action{ID: "bound", Reply: "r", ValueBindings: wire.ExprBindings{"k": json.RawMessage(`{"$expr":"v"}`)}}
+	confirmAction := &wire.Action{ID: "confirm", Reply: "r", Confirm: "Are you sure?"}
+	submitAction := &wire.Action{ID: "submit", Reply: "r", Submit: true}
+	uploadAction := &wire.Action{ID: "upload", Reply: "r", Upload: true}
+
+	v := &wire.View{Sections: []wire.Section{
+		{Visible: rawMsg(`{"$expr":"x"}`), Items: []wire.Component{{Type: wire.ComponentButton, Title: "hidden section", Action: &wire.Action{ID: "hs", Reply: "r"}}}},
+		{Items: []wire.Component{
+			{Visible: rawMsg("false"), Type: wire.ComponentButton, Title: "hidden component", Action: &wire.Action{ID: "hc", Reply: "r"}},
+			{Type: wire.ComponentButton, Title: "confirm", Action: confirmAction},
+			{Type: wire.ComponentButton, Title: "submit", Action: submitAction},
+			{Type: wire.ComponentButton, Title: "upload", Action: uploadAction},
+			{Type: wire.ComponentButton, Title: "bound", Action: boundAction},
+			// Form controls with a Title+Action must not be harvested as quick-reply buttons.
+			{Type: wire.ComponentSegmented, Title: "seg", Action: &wire.Action{ID: "seg", Reply: "r"}},
+			{Type: wire.ComponentField, Title: "field", Action: &wire.Action{ID: "field", Reply: "r"}},
+			// Whitelisted carriers.
+			{Type: wire.ComponentButton, Title: "ok-button", Action: &wire.Action{ID: "btn", Reply: "r"}},
+			{Type: wire.ComponentEmpty, Button: &wire.EmptyButton{Title: "ok-empty", Action: wire.Action{ID: "empty", Reply: "r"}}},
+			{Type: wire.ComponentComposer, Buttons: []wire.ComposerButton{{Title: "ok-composer", Action: wire.Action{ID: "composer", Reply: "r"}}}},
+			{Type: wire.ComponentRow, Actions: []wire.RowAction{{Title: "ok-row", Action: wire.Action{ID: "row", Reply: "r"}}}},
+		}},
+	}}
+	ids := map[string]bool{}
+	for _, e := range ViewActionEntries(v) {
+		ids[e.Action.ID] = true
+	}
+	for _, want := range []string{"btn", "empty", "composer", "row"} {
+		if !ids[want] {
+			t.Errorf("expected whitelisted action %q", want)
+		}
+	}
+	for _, banned := range []string{"hs", "hc", "confirm", "submit", "upload", "bound", "seg", "field"} {
+		if ids[banned] {
+			t.Errorf("banned action %q was compiled into a button", banned)
+		}
+	}
+}
+
+func TestViewActionEntriesOnlyReplyActions(t *testing.T) {
 	v := &wire.View{Sections: []wire.Section{{Items: []wire.Component{
-		{Type: wire.ComponentButton, Title: "用 300 万情景详细讲解", Action: &wire.Action{ID: "scenario-3m", Reply: "请按 300 万情景详细讲解"}},
-		{Type: "empty", Button: &wire.EmptyButton{Title: "空态按钮", Action: wire.Action{ID: "empty", Reply: "空态回复"}}},
-		{Type: "composer", Buttons: []wire.ComposerButton{{Title: "组合按钮", Action: wire.Action{ID: "composer", Reply: "组合回复"}}}},
-		{Type: "row", Title: "一行", Actions: []wire.RowAction{{Title: "行内动作", Action: wire.Action{ID: "row-act", Reply: "行回复"}}}},
+		{Type: wire.ComponentButton, Title: "open", Action: &wire.Action{ID: "open", Open: "https://example.com"}},
+		{Type: wire.ComponentButton, Title: "push", Action: &wire.Action{ID: "push", Push: &wire.Push{}}},
+		{Type: wire.ComponentButton, Title: "pop", Action: &wire.Action{ID: "pop", Pop: true}},
+		{Type: wire.ComponentButton, Title: "set", Action: &wire.Action{ID: "set", Set: &wire.SetActionTarget{}}},
+		{Type: wire.ComponentButton, Title: "reply", Action: &wire.Action{ID: "reply", Reply: "go"}},
 	}}}}
-	entries := ViewActionEntries(v)
-	got := map[string]string{}
-	for _, e := range entries {
-		got[e.Action.ID] = e.Label
+	ids := map[string]bool{}
+	for _, e := range ViewActionEntries(v) {
+		ids[e.Action.ID] = true
 	}
-	want := map[string]string{
-		"scenario-3m": "用 300 万情景详细讲解",
-		"empty":       "空态按钮",
-		"composer":    "组合按钮",
-		"row-act":     "行内动作",
+	if len(ids) != 1 || !ids["reply"] {
+		t.Fatalf("entries = %v, want only reply", ids)
 	}
-	if len(got) != len(want) {
-		t.Fatalf("entries = %#v, want %d", got, len(want))
-	}
-	for id, label := range want {
-		if got[id] != label {
-			t.Errorf("entry %s label = %q, want %q", id, got[id], label)
-		}
+	if bs := ViewActionButtons(v, testPVactScope(t, assistantwire.ChatTarget{})); len(bs) != 1 {
+		t.Fatalf("buttons = %d, want 1", len(bs))
 	}
 }
 
-func TestViewActionNonReplyActionsOmittedAndClassified(t *testing.T) {
-	open := &wire.Action{ID: "open-1", Open: "https://example.com"}
-	push := &wire.Action{ID: "push-1", Push: &wire.Push{}}
-	pop := &wire.Action{ID: "pop-1", Pop: true}
-	set := &wire.Action{ID: "set-1", Set: &wire.SetActionTarget{}}
-	reply := &wire.Action{ID: "reply-1", Reply: "go"}
-	for _, tc := range []struct {
-		a    *wire.Action
-		want string
-	}{{open, "open"}, {push, "push"}, {pop, "pop"}, {set, "set"}, {reply, "reply"}, {nil, "none"}} {
-		if got := ClassifyViewAction(tc.a); got != tc.want {
-			t.Errorf("classify %v = %q, want %q", tc.a.ID, got, tc.want)
-		}
-	}
+func TestViewActionLabelFallbackSanitizedAndTruncated(t *testing.T) {
 	v := &wire.View{Sections: []wire.Section{{Items: []wire.Component{
-		{Type: wire.ComponentButton, Title: "打开", Action: open},
-		{Type: wire.ComponentButton, Title: "推送", Action: push},
-		{Type: wire.ComponentButton, Title: "弹出", Action: pop},
-		{Type: wire.ComponentButton, Title: "设置", Action: set},
-		{Type: wire.ComponentButton, Title: "回复", Action: reply},
+		{Type: wire.ComponentButton, Title: "", Action: &wire.Action{ID: strings.Repeat("x", 128), Reply: "r"}},
 	}}}}
-	bs := ViewActionButtons(v, "key")
-	if len(bs) != 1 {
-		t.Fatalf("buttons = %d, want only the reply action", len(bs))
-	}
-	row := ViewActionButtonRow(v, "key", 0)
-	if row == nil || row["tag"] != "column_set" {
-		t.Fatalf("row = %#v, want column_set", row)
-	}
-}
-
-func TestViewActionButtonsDedupCapAndLabelBounds(t *testing.T) {
-	var items []wire.Component
-	for i := 0; i < PVactMaxButtons+5; i++ {
-		items = append(items, wire.Component{Type: wire.ComponentButton, Title: "按钮", Action: &wire.Action{ID: "a", Reply: "same id"}})
-	}
-	// distinct ids, long label and markup-ish text
-	for i := 0; i < PVactMaxButtons+5; i++ {
-		items = append(items, wire.Component{Type: wire.ComponentButton, Title: strings.Repeat("标", 100), Action: &wire.Action{ID: "b" + strconv.Itoa(i), Reply: "r"}})
-	}
-	v := &wire.View{Sections: []wire.Section{{Items: items}}}
-	bs := ViewActionButtons(v, "k")
-	if len(bs) != PVactMaxButtons {
-		t.Fatalf("buttons = %d, want cap %d (dedup first + cap)", len(bs), PVactMaxButtons)
-	}
-	for _, b := range bs {
-		text := b["text"].(plain)
-		if r := len([]rune(text.Content)); r > PVactLabelRunes {
-			t.Fatalf("label %q too long (%d)", text.Content, r)
-		}
-		if strings.Contains(text.Content, "\n") {
-			t.Fatalf("label has newline: %q", text.Content)
-		}
-	}
-}
-
-func TestViewActionButtonValueRoundTripsThroughCardAction(t *testing.T) {
-	v := &wire.View{Sections: []wire.Section{{Items: []wire.Component{
-		{Type: wire.ComponentButton, Title: "详细讲解", Action: &wire.Action{ID: "d", Reply: "详细讲解"}},
-	}}}}
-	bs := ViewActionButtons(v, "view-key")
+	bs := ViewActionButtons(v, testPVactScope(t, assistantwire.ChatTarget{}))
 	if len(bs) != 1 {
 		t.Fatalf("buttons = %d", len(bs))
 	}
-	b := bs[0]
-	if b["tag"] != "button" || b["type"] != Default {
-		t.Fatalf("button shape = %#v", b)
-	}
-	behaviors := b["behaviors"].([]any)
-	cb := behaviors[0].(map[string]any)
-	if cb["type"] != "callback" {
-		t.Fatalf("behavior = %#v", cb)
-	}
-	val := cb["value"].(map[string]any)
-	// Simulate Feishu returning the value in the action event.
-	raw, _ := json.Marshal(map[string]any{"action": map[string]any{"value": val}})
-	var a CardAction
-	if err := json.Unmarshal(raw, &a); err != nil {
-		t.Fatal(err)
-	}
-	ref, ok := DecodeViewActionCard(&a)
-	if !ok || ref.Action != "d" || ref.Reply != "详细讲解" || ref.View != "view-key" {
-		t.Fatalf("round trip ref=%+v ok=%v", ref, ok)
-	}
-	if key := PVactInFlightKey(&a); key != "" {
-		// message id is absent here; key should be empty without a message id.
-		t.Fatalf("in-flight key without mid = %q, want empty", key)
-	}
-	a.Context.MessageID = "om_1"
-	if key := PVactInFlightKey(&a); key != PVactKind+":om_1:d" {
-		t.Fatalf("in-flight key = %q", key)
+	text := bs[0]["text"].(plain)
+	if r := len([]rune(text.Content)); r > PVactLabelRunes {
+		t.Fatalf("fallback label %q has %d runes, want <= %d", text.Content, r, PVactLabelRunes)
 	}
 }
 
-func TestViewFeishuElementsAddsActionRow(t *testing.T) {
+func TestViewActionButtonRowBudgetTrims(t *testing.T) {
+	var items []wire.Component
+	for i := 0; i < 8; i++ {
+		items = append(items, wire.Component{Type: wire.ComponentButton, Title: "按钮", Action: &wire.Action{ID: "a" + string(rune('a'+i)), Reply: "reply text"}})
+	}
+	v := &wire.View{Sections: []wire.Section{{Items: items}}}
+	scope := testPVactScope(t, assistantwire.ChatTarget{})
+	full := ViewActionButtonRow(v, scope, viewFeishuMaxElementBytes)
+	if full == nil {
+		t.Fatal("full row nil")
+	}
+	// A tiny remaining budget must shrink the row rather than return an over-budget element.
+	small := ViewActionButtonRow(v, scope, 120)
+	if small != nil && elementBytes(small) > 120 {
+		t.Fatalf("small row bytes %d > 120", elementBytes(small))
+	}
+	if ViewActionButtonRow(v, scope, 0) != nil {
+		t.Fatal("zero budget must yield nil")
+	}
+	if ViewActionButtonRow(v, nil, 10000) != nil {
+		t.Fatal("nil scope must yield nil (no unsigned buttons)")
+	}
+}
+
+// --- PVactRun orchestration with fakes ---
+
+type fakePVactHost struct {
+	mu       sync.Mutex
+	lang     i18n.Lang
+	key      []byte
+	rt       assistantwire.ChatResolved
+	resolveE error
+	startE   error
+	settings map[string]any
+	starts   []fakePVactStart
+}
+
+type fakePVactStart struct {
+	target   assistantwire.ChatTarget
+	clientID string
+	replyTo  string
+	text     string
+	ext      map[string]string
+}
+
+func (f *fakePVactHost) Lang(context.Context) i18n.Lang {
+	if f.lang == "" {
+		return i18n.En
+	}
+	return f.lang
+}
+func (f *fakePVactHost) ResolveTarget(context.Context, assistantwire.ChatTarget) (assistantwire.ChatResolved, error) {
+	return f.rt, f.resolveE
+}
+func (f *fakePVactHost) StartRun(_ context.Context, _ assistantwire.ChatResolved, t assistantwire.ChatTarget, messageID, text string,
+	_ []proto.Image, _, _ string, ext map[string]string, _ *proto.ExecutionSpec) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	replyTo := messageID
+	if ext != nil {
+		if v := ext[PVactReplyToExt]; v != "" {
+			replyTo = v
+		}
+	}
+	f.starts = append(f.starts, fakePVactStart{target: t, clientID: messageID, replyTo: replyTo, text: text, ext: ext})
+	return f.startE
+}
+func (f *fakePVactHost) PVactKey(context.Context) []byte { return f.key }
+func (f *fakePVactHost) Setting(_ context.Context, key string, out any) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	raw, ok := f.settings[key]
+	if !ok {
+		return false, nil
+	}
+	if dst, ok := out.(*pvactClaims); ok {
+		*dst = raw.(pvactClaims)
+	}
+	return true, nil
+}
+func (f *fakePVactHost) PutSetting(_ context.Context, key string, value any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.settings == nil {
+		f.settings = map[string]any{}
+	}
+	f.settings[key] = value
+	return nil
+}
+func (f *fakePVactHost) snapshotStarts() []fakePVactStart {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakePVactStart(nil), f.starts...)
+}
+
+type fakePVactBinding struct {
+	target   assistantwire.ChatTarget
+	features assistantwire.FeishuFeatures
+	ok       bool
+	gotMid   string
+	resolveN int
+}
+
+func (b *fakePVactBinding) ResolvePVactBinding(_ context.Context, mid string) (assistantwire.ChatTarget, assistantwire.FeishuFeatures, bool) {
+	b.gotMid = mid
+	b.resolveN++
+	return b.target, b.features, b.ok
+}
+
+func pvactTestAction(t *testing.T, scope *PVactScope, mid string) *CardAction {
+	t.Helper()
+	val, err := EncodeViewAction(scope, "act-1", "continue please")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &CardAction{}
+	a.Context.MessageID = mid
+	a.Action.Value = val
+	return a
+}
+
+func TestPVactRunSuccessClaimsAndDelivers(t *testing.T) {
+	target := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s1"}
+	scope := testPVactScope(t, target)
+	host := &fakePVactHost{key: testPVactKey, rt: assistantwire.ChatResolved{Session: proto.Session{SessionID: "s1"}}, settings: map[string]any{}}
+	binding := &fakePVactBinding{target: target, features: assistantwire.FeishuFeatures{Main: true}, ok: true}
+	ctx := WithVerifiedOwnerProof(context.Background())
+	a := pvactTestAction(t, scope, "om_1")
+
+	kind, text := PVactRun(ctx, a, host, binding)
+	if kind != "success" {
+		t.Fatalf("kind=%q text=%q", kind, text)
+	}
+	starts := host.snapshotStarts()
+	if len(starts) != 1 {
+		t.Fatalf("starts=%d want 1", len(starts))
+	}
+	if starts[0].text != "continue please" || starts[0].replyTo != "om_1" || !strings.HasPrefix(starts[0].clientID, PVactKind+"-") {
+		t.Fatalf("start = %+v", starts[0])
+	}
+	if binding.gotMid != "om_1" {
+		t.Fatalf("binding mid=%q", binding.gotMid)
+	}
+}
+
+func TestPVactRunReplayDoesNotRunTwice(t *testing.T) {
+	target := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s1"}
+	scope := testPVactScope(t, target)
+	host := &fakePVactHost{key: testPVactKey, settings: map[string]any{}}
+	binding := &fakePVactBinding{target: target, features: assistantwire.FeishuFeatures{Main: true}, ok: true}
+	ctx := WithVerifiedOwnerProof(context.Background())
+	a := pvactTestAction(t, scope, "om_replay")
+
+	k1, _ := PVactRun(ctx, a, host, binding)
+	k2, text2 := PVactRun(ctx, a, host, binding)
+	if k1 != "success" {
+		t.Fatalf("first = %q", k1)
+	}
+	if k2 != "info" || !strings.Contains(text2, "Already handled") {
+		t.Fatalf("replay = %q %q, want info/already-handled", k2, text2)
+	}
+	if starts := host.snapshotStarts(); len(starts) != 1 {
+		t.Fatalf("replay started %d runs, want exactly 1", len(starts))
+	}
+}
+
+func TestPVactRunRejectsUnboundEmptyMidAndNoProof(t *testing.T) {
+	target := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s1"}
+	scope := testPVactScope(t, target)
+
+	cases := []struct {
+		name    string
+		mid     string
+		binding *fakePVactBinding
+		proof   bool
+	}{
+		{"empty mid", "", &fakePVactBinding{target: target, features: assistantwire.FeishuFeatures{Main: true}, ok: true}, true},
+		{"unbound", "om_gone", &fakePVactBinding{ok: false}, true},
+		{"no proof", "om_1", &fakePVactBinding{target: target, features: assistantwire.FeishuFeatures{Main: true}, ok: true}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			host := &fakePVactHost{key: testPVactKey, settings: map[string]any{}}
+			a := pvactTestAction(t, scope, tc.mid)
+			ctx := context.Background()
+			if tc.proof {
+				ctx = WithVerifiedOwnerProof(ctx)
+			}
+			kind, _ := PVactRun(ctx, a, host, tc.binding)
+			if kind != "info" {
+				t.Fatalf("kind=%q want info(expired)", kind)
+			}
+			if starts := host.snapshotStarts(); len(starts) != 0 {
+				t.Fatalf("rejected press started %d runs", len(starts))
+			}
+		})
+	}
+}
+
+func TestPVactRunFeatureGate(t *testing.T) {
+	agent := assistantwire.ChatTarget{Kind: assistantwire.ChatAgent, MachineID: "m1", SessionID: "s1"}
+	scope := testPVactScope(t, agent)
+
+	t.Run("agents off rejects agent target", func(t *testing.T) {
+		host := &fakePVactHost{key: testPVactKey, settings: map[string]any{}}
+		binding := &fakePVactBinding{target: agent, features: assistantwire.FeishuFeatures{Main: true, Agents: false}, ok: true}
+		kind, _ := PVactRun(WithVerifiedOwnerProof(context.Background()), pvactTestAction(t, scope, "om_1"), host, binding)
+		if kind != "error" {
+			t.Fatalf("kind=%q want error", kind)
+		}
+		if len(host.snapshotStarts()) != 0 {
+			t.Fatal("feature-disabled press started a run")
+		}
+	})
+	t.Run("main off rejects persona target", func(t *testing.T) {
+		persona := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s1"}
+		pscope := testPVactScope(t, persona)
+		host := &fakePVactHost{key: testPVactKey, settings: map[string]any{}}
+		binding := &fakePVactBinding{target: persona, features: assistantwire.FeishuFeatures{Main: false, Agents: true}, ok: true}
+		kind, _ := PVactRun(WithVerifiedOwnerProof(context.Background()), pvactTestAction(t, pscope, "om_1"), host, binding)
+		if kind != "error" {
+			t.Fatalf("kind=%q want error", kind)
+		}
+	})
+}
+
+func TestPVactRunSignatureTargetMismatch(t *testing.T) {
+	compiled := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s1"}
+	pressed := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s2"}
+	scope := testPVactScope(t, compiled)
+	host := &fakePVactHost{key: testPVactKey, settings: map[string]any{}}
+	binding := &fakePVactBinding{target: pressed, features: assistantwire.FeishuFeatures{Main: true}, ok: true}
+	kind, _ := PVactRun(WithVerifiedOwnerProof(context.Background()), pvactTestAction(t, scope, "om_1"), host, binding)
+	if kind != "info" {
+		t.Fatalf("kind=%q want info(expired)", kind)
+	}
+	if len(host.snapshotStarts()) != 0 {
+		t.Fatal("target-mismatched envelope started a run")
+	}
+}
+
+func TestPVactRunDeliveryFailureKeepsClaimSticky(t *testing.T) {
+	target := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s1"}
+	scope := testPVactScope(t, target)
+	host := &fakePVactHost{key: testPVactKey, startE: errors.New("node offline"), settings: map[string]any{}}
+	binding := &fakePVactBinding{target: target, features: assistantwire.FeishuFeatures{Main: true}, ok: true}
+	ctx := WithVerifiedOwnerProof(context.Background())
+	a := pvactTestAction(t, scope, "om_fail")
+
+	if kind, _ := PVactRun(ctx, a, host, binding); kind != "error" {
+		t.Fatalf("kind=%q want error", kind)
+	}
+	// The claim is sticky once delivery was attempted: a replay must not run SendParams/StartRun again.
+	host.startE = nil
+	if kind, _ := PVactRun(ctx, a, host, binding); kind != "info" {
+		t.Fatalf("replay after failure kind=%q want info/already-handled", kind)
+	}
+	if starts := host.snapshotStarts(); len(starts) != 1 {
+		t.Fatalf("starts=%d want exactly the one failed attempt", len(starts))
+	}
+}
+
+func TestPVactRunResolveFailureDoesNotClaim(t *testing.T) {
+	target := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s1"}
+	scope := testPVactScope(t, target)
+	host := &fakePVactHost{key: testPVactKey, resolveE: errors.New("agent gone"), settings: map[string]any{}}
+	binding := &fakePVactBinding{target: target, features: assistantwire.FeishuFeatures{Main: true}, ok: true}
+	ctx := WithVerifiedOwnerProof(context.Background())
+	a := pvactTestAction(t, scope, "om_resolve")
+
+	if kind, _ := PVactRun(ctx, a, host, binding); kind != "error" {
+		t.Fatalf("kind=%q want error", kind)
+	}
+	if len(host.snapshotStarts()) != 0 {
+		t.Fatal("resolve failure must not start a run")
+	}
+	// Resolve is read-only and claimed nothing: after recovery the same press goes through.
+	host.resolveE = nil
+	if kind, _ := PVactRun(ctx, a, host, binding); kind != "success" {
+		t.Fatalf("retry after resolve recovery kind=%q want success", kind)
+	}
+	if starts := host.snapshotStarts(); len(starts) != 1 {
+		t.Fatalf("starts=%d want 1", len(starts))
+	}
+}
+
+func TestPVactRunClaimStoreErrorFailsClosed(t *testing.T) {
+	target := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s1"}
+	scope := testPVactScope(t, target)
+	host := &fakePVactHost{key: testPVactKey, settings: map[string]any{}}
+	host.settings["__fail__"] = true
+	// A Setting error is simulated by a host whose Setting returns an error.
+	errHost := &errorClaimHost{fakePVactHost: host}
+	binding := &fakePVactBinding{target: target, features: assistantwire.FeishuFeatures{Main: true}, ok: true}
+	kind, _ := PVactRun(WithVerifiedOwnerProof(context.Background()), pvactTestAction(t, scope, "om_1"), errHost, binding)
+	if kind != "error" {
+		t.Fatalf("kind=%q want error on claim store failure", kind)
+	}
+}
+
+type errorClaimHost struct {
+	*fakePVactHost
+}
+
+func (h *errorClaimHost) Setting(context.Context, string, any) (bool, error) {
+	return false, errors.New("db down")
+}
+
+func TestPVactScopeForOwnerDMOnly(t *testing.T) {
+	target := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, SessionID: "s1"}
+	if PVactScopeFor(testPVactKey, target, nil, false) == nil {
+		t.Fatal("owner DM run should get a scope")
+	}
+	if PVactScopeFor(testPVactKey, target, map[string]string{}, false) == nil {
+		t.Fatal("DM run with empty ext should get a scope")
+	}
+	if PVactScopeFor(testPVactKey, target, map[string]string{"chat": "oc_g", "thread": "om_t"}, false) != nil {
+		t.Fatal("group/topic run must get no scope")
+	}
+	if PVactScopeFor(testPVactKey, target, nil, true) != nil {
+		t.Fatal("/read run must get no scope")
+	}
+	if PVactScopeFor(nil, target, nil, false) != nil {
+		t.Fatal("missing key must yield no scope")
+	}
+}
+
+func TestPVactRunIsNewTargetReplaySingleStart(t *testing.T) {
+	target := assistantwire.ChatTarget{Kind: assistantwire.ChatPersona}
+	scope := testPVactScope(t, target)
+	host := &fakePVactHost{key: testPVactKey, rt: assistantwire.ChatResolved{IsNew: true, Main: true}, settings: map[string]any{}}
+	binding := &fakePVactBinding{target: target, features: assistantwire.FeishuFeatures{Main: true}, ok: true}
+	ctx := WithVerifiedOwnerProof(context.Background())
+	a := pvactTestAction(t, scope, "om_new")
+	PVactRun(ctx, a, host, binding)
+	PVactRun(ctx, a, host, binding) // replay must not create the new session twice
+	starts := host.snapshotStarts()
+	if len(starts) != 1 {
+		t.Fatalf("isNew replay starts=%d want 1", len(starts))
+	}
+}
+
+func TestViewFeishuElementsAddsSignedActionRow(t *testing.T) {
 	v := &wire.View{Title: "情景", Sections: []wire.Section{{Title: "方案", Items: []wire.Component{
 		{Type: wire.ComponentMetric, Label: "预算", Value: "300万"},
 		{Type: wire.ComponentButton, Title: "用 300 万情景详细讲解", Action: &wire.Action{ID: "detail", Reply: "请详细讲解 300 万情景"}},
 	}}}}
-	els := ViewFeishuElements(v)
+	scope := testPVactScope(t, assistantwire.ChatTarget{Kind: assistantwire.ChatMain})
+	els := ViewFeishuElements(v, scope)
 	found := false
 	for _, el := range els {
 		m, ok := el.(map[string]any)
@@ -262,125 +543,12 @@ func TestViewFeishuElementsAddsActionRow(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("compiled elements lack pvact button row: %#v", els)
+		t.Fatalf("compiled elements lack signed pvact row: %#v", els)
 	}
-
-	// A view without reply actions keeps the prior output shape (no pvact row).
-	plain := &wire.View{Sections: []wire.Section{{Items: []wire.Component{
-		{Type: wire.ComponentMetric, Label: "预算", Value: "300万"},
-	}}}}
-	for _, el := range ViewFeishuElements(plain) {
-		raw, _ := json.Marshal(el)
-		if strings.Contains(string(raw), PVactKind) {
-			t.Fatalf("actionless view gained pvact row: %s", raw)
+	// Without a scope no pvact row is emitted.
+	for _, el := range ViewFeishuElements(v, nil) {
+		if raw, _ := json.Marshal(el); strings.Contains(string(raw), PVactKind) {
+			t.Fatalf("unsigned view gained pvact row: %s", raw)
 		}
-	}
-}
-
-type fakeViewActionHost struct {
-	runs []fakeViewRun
-	rt   assistantwire.ChatResolved
-	err  error
-	lang i18n.Lang
-}
-
-type fakeViewRun struct {
-	target   assistantwire.ChatTarget
-	rt       assistantwire.ChatResolved
-	replyTo  string
-	clientID string
-	text     string
-}
-
-func (f *fakeViewActionHost) ResolveTarget(_ context.Context, t assistantwire.ChatTarget) (assistantwire.ChatResolved, error) {
-	return f.rt, f.err
-}
-
-func (f *fakeViewActionHost) ViewActionReply(_ context.Context, rt assistantwire.ChatResolved, t assistantwire.ChatTarget, replyTo, clientID, text string) error {
-	if f.err != nil {
-		return f.err
-	}
-	f.runs = append(f.runs, fakeViewRun{target: t, rt: rt, replyTo: replyTo, clientID: clientID, text: text})
-	return nil
-}
-
-func (f *fakeViewActionHost) Lang(context.Context) i18n.Lang {
-	if f.lang == "" {
-		return i18n.En
-	}
-	return f.lang
-}
-
-func TestPersonaViewPartsEmitsPVactButton(t *testing.T) {
-	fence := "```persona-view\n" + `{"title":"情景","fallback":"见卡片","sections":[{"title":"方案","items":[{"type":"button","title":"用 300 万情景详细讲解","action":{"id":"detail-3m","reply":"请按 300 万情景详细讲解"}}]}]}` + "\n```"
-	parts := PersonaViewParts(fence, i18n.ZhHans)
-	if len(parts) != 1 {
-		t.Fatalf("parts = %d, want 1", len(parts))
-	}
-	c := parts[0].Card("")
-	parts[0].Fill(c)
-	raw := c.JSON()
-	if !strings.Contains(string(raw), PVactKind) || !strings.Contains(string(raw), "detail-3m") ||
-		!strings.Contains(string(raw), "请按 300 万情景详细讲解") {
-		t.Fatalf("card JSON lacks pvact button payload: %s", raw)
-	}
-	// The button label is plain text and survives.
-	if !strings.Contains(string(raw), "用 300 万情景详细讲解") {
-		t.Fatalf("card JSON lacks button label: %s", raw)
-	}
-}
-
-func TestViewActionRunDeliversOwnerReply(t *testing.T) {
-	host := &fakeViewActionHost{rt: assistantwire.ChatResolved{Machine: "m1", Session: proto.Session{SessionID: "s1"}}}
-	var targetSeen assistantwire.ChatTarget
-	targetFor := func(root, parent string) assistantwire.ChatTarget {
-		if root != "om_card" {
-			t.Fatalf("targetFor root=%q", root)
-		}
-		targetSeen = assistantwire.ChatTarget{Kind: assistantwire.ChatAgent, MachineID: "m1", SessionID: "s1"}
-		return targetSeen
-	}
-	val, _ := EncodeViewAction("k", "a1", "继续讲解")
-	a := &CardAction{}
-	a.Context.MessageID = "om_card"
-	a.Action.Value = val
-	run := ViewActionRun(a, host, targetFor)
-	kind, text := run(context.Background())
-	if kind != "success" {
-		t.Fatalf("kind = %q text=%q", kind, text)
-	}
-	if len(host.runs) != 1 {
-		t.Fatalf("runs = %d", len(host.runs))
-	}
-	r := host.runs[0]
-	if r.text != "继续讲解" {
-		t.Fatalf("delivered text = %q", r.text)
-	}
-	if r.target.SessionID != "s1" || r.rt.Session.SessionID != "s1" {
-		t.Fatalf("target not resolved: %+v %+v", r.target, r.rt)
-	}
-	if r.replyTo != "om_card" {
-		t.Fatalf("replyTo = %q, want real card message", r.replyTo)
-	}
-	if !strings.HasPrefix(r.clientID, PVactKind+"-") {
-		t.Fatalf("clientID = %q", r.clientID)
-	}
-}
-
-func TestViewActionRunErrorAndInvalid(t *testing.T) {
-	host := &fakeViewActionHost{err: errors.New("node offline")}
-	val, _ := EncodeViewAction("k", "a1", "reply")
-	a := &CardAction{}
-	a.Action.Value = val
-	kind, text := ViewActionRun(a, host, nil)(context.Background())
-	if kind != "error" || !strings.Contains(text, "node offline") {
-		t.Fatalf("error path = %q %q", kind, text)
-	}
-
-	bad := &CardAction{}
-	bad.Action.Value = map[string]any{"a": "pvact", "id": "a"} // reference-only, no reply
-	kind, text = ViewActionRun(bad, &fakeViewActionHost{}, nil)(context.Background())
-	if kind != "info" || text == "" {
-		t.Fatalf("invalid path = %q %q", kind, text)
 	}
 }

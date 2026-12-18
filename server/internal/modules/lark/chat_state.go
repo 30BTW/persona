@@ -487,6 +487,17 @@ func (s core) botTargetFor(root, parent string) botTarget {
 	}
 	return b.st.Current
 }
+func (s core) ResolvePVactBinding(ctx context.Context, mid string) (target botTarget, f FeishuFeatures, ok bool) {
+	f, _ = s.feishuFeatures(ctx)
+	b := s.fbot()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s.loadBotLocked(context.Background())
+	if th := b.st.Threads[strings.TrimSpace(mid)]; th != nil {
+		target, ok = th.Target, true
+	}
+	return
+}
 
 // rememberBotThread binds a message the bot posted to a target: replying to it talks to that target.
 func (s core) rememberBotThread(messageID string, t botTarget, title string) {

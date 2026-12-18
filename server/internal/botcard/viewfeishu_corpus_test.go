@@ -67,7 +67,7 @@ func TestViewFeishuVisualCorpus(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseAssistantView: %v", err)
 			}
-			els := ViewFeishuElements(v)
+			els := ViewFeishuElements(v, nil)
 
 			if strings.HasSuffix(name, ".degrade.json") {
 				degrade++

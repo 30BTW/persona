@@ -16,7 +16,7 @@ const visualChartAnswer = `复利的核心是利滚利。
 结论：复利多出约 3589 元。`
 
 func TestAnswerCardsNativePersonaView(t *testing.T) {
-	cards := answerCards(i18n.ZhHans, nil, visualChartAnswer, false, nil, "FOOT-MARK")
+	cards := answerCards(i18n.ZhHans, nil, visualChartAnswer, false, nil, "FOOT-MARK", nil)
 	if len(cards) < 2 {
 		t.Fatalf("expected prose + visual cards, got %d", len(cards))
 	}
@@ -50,7 +50,7 @@ func TestAnswerCardsNativePersonaView(t *testing.T) {
 
 func TestAnswerCardsPersonaCardStaysText(t *testing.T) {
 	answer := "```persona-card\n" + `{"type":"line","title":"趋势","unit":"元","points":[{"label":"1","value":1},{"label":"2","value":3}]}` + "\n```\n正文"
-	cards := answerCards(i18n.ZhHans, nil, answer, false, nil, "")
+	cards := answerCards(i18n.ZhHans, nil, answer, false, nil, "", nil)
 	for _, c := range cards {
 		if strings.Contains(c.card.JSON(), `"tag":"chart"`) {
 			t.Fatalf("legacy persona-card must stay text in this slice: %s", c.card.JSON())
@@ -60,7 +60,7 @@ func TestAnswerCardsPersonaCardStaysText(t *testing.T) {
 
 func TestAnswerCardsInvalidViewKeepsTextOnly(t *testing.T) {
 	answer := "```persona-view\n{not json}\n```\n正文"
-	cards := answerCards(i18n.ZhHans, nil, answer, false, nil, "FOOT")
+	cards := answerCards(i18n.ZhHans, nil, answer, false, nil, "FOOT", nil)
 	if len(cards) != 1 {
 		t.Fatalf("invalid view should add no card, got %d", len(cards))
 	}
@@ -70,7 +70,7 @@ func TestAnswerCardsInvalidViewKeepsTextOnly(t *testing.T) {
 }
 
 func TestAnswerCardsFootInFallbackText(t *testing.T) {
-	cards := answerCards(i18n.ZhHans, nil, visualChartAnswer, false, nil, "FOOT-MARK")
+	cards := answerCards(i18n.ZhHans, nil, visualChartAnswer, false, nil, "FOOT-MARK", nil)
 	last := cards[len(cards)-1]
 	if !strings.Contains(last.fallback, "FOOT-MARK") {
 		t.Fatalf("last card markdown fallback must carry foot: %q", last.fallback)
@@ -81,7 +81,7 @@ func TestAnswerCardsFootInFallbackText(t *testing.T) {
 // card's fallback already carries the foot, so the caller must not append it a second time.
 func TestUnifiedFallbackFootNotDoubled(t *testing.T) {
 	const foot = "FOOT-MARK"
-	cards := answerCards(i18n.ZhHans, nil, "短答案正文", false, nil, foot)
+	cards := answerCards(i18n.ZhHans, nil, "短答案正文", false, nil, foot, nil)
 	if len(cards) != 1 {
 		t.Fatalf("expected one prose card, got %d", len(cards))
 	}
@@ -94,7 +94,7 @@ func TestUnifiedFallbackFootNotDoubled(t *testing.T) {
 func TestAnswerCardsTotalBudgetWithCompanions(t *testing.T) {
 	// A long prose answer fills all five slots: no companion cards are appended.
 	long := "# 长答案\n" + strings.Repeat("## 节\n"+strings.Repeat("字", 3000)+"\n", 12) + "\n" + visualChartAnswer
-	cards := answerCards(i18n.ZhHans, nil, long, false, nil, "")
+	cards := answerCards(i18n.ZhHans, nil, long, false, nil, "", nil)
 	if len(cards) > botAnswerCards {
 		t.Fatalf("total cards %d exceed cap %d", len(cards), botAnswerCards)
 	}
@@ -112,7 +112,7 @@ func TestAnswerCardsTotalBudgetWithCompanions(t *testing.T) {
 		sb.WriteString(`{"fallback":"fb` + string(rune('a'+i)) + `","sections":[{"items":[{"type":"metric","label":"k","value":"` + string(rune('1'+i)) + `"}]}]}`)
 		sb.WriteString("\n```\n")
 	}
-	cards = answerCards(i18n.ZhHans, nil, sb.String(), false, nil, "")
+	cards = answerCards(i18n.ZhHans, nil, sb.String(), false, nil, "", nil)
 	if len(cards) > botAnswerCards {
 		t.Fatalf("total cards %d exceed cap %d", len(cards), botAnswerCards)
 	}

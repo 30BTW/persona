@@ -151,7 +151,7 @@ func (s core) botCardAction(ctx context.Context, a *botcard.CardAction, action s
 		t := botTarget{Kind: a.Str("k"), MachineID: a.Str("m"), SessionID: a.Str("s")}
 		return s.stopAction(ctx, f, t, a.Context.ChatID, a.Context.MessageID)
 	case "pvact":
-		return s.runCardToastAction(ctx, botcard.PVactInFlightKey(a), a.Context.ChatID, a.Context.MessageID, 2*time.Minute, false, botcard.ViewActionRun(a, s.h, s.botTargetFor))
+		return s.runCardToastAction(ctx, botcard.PVactInFlightKey(a), a.Context.ChatID, a.Context.MessageID, 2*time.Minute, false, func(rctx context.Context) (string, string) { return botcard.PVactRun(rctx, a, s.h, s) })
 	}
 	return toast("info", i18n.T(l, "assistant-feishu_cards.card_expired"))
 }
