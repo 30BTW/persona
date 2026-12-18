@@ -525,6 +525,7 @@ internal/node/runtimeextras legacy
 internal/node/runtimerelay core-capability W7-2b (#33387) per-plugin 0600 runtime.sock relay, short-lived run tickets and ext-namespace identity extracted so the node root stays line-neutral
 internal/node/screenport legacy
 internal/node/sessionsearch legacy
+internal/node/startreceipt refactor-split extracted the Agent start receipt store from the node root start_idempotency.go in issue-33341
 internal/node/steerrest legacy
 internal/node/subagentlife legacy
 internal/node/tailcatnode legacy
