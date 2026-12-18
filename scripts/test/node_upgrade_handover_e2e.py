@@ -278,7 +278,10 @@ def main() -> int:
     prune_stale_caches()
 
     if args.output_dir:
-        result_dir = Path(args.output_dir)
+        # Resolve before any child runs with cwd=SERVER_DIR (the build invokes
+        # `go test -c -o <result_dir>/...` with that cwd): a relative path would be
+        # interpreted relative to server/, creating the binary under the wrong tree.
+        result_dir = Path(args.output_dir).expanduser().resolve()
         result_dir.mkdir(parents=True, exist_ok=True)
     else:
         result_dir = Path(tempfile_mkdtemp())
@@ -286,6 +289,11 @@ def main() -> int:
     log(f"result directory: {result_dir}")
 
     env = make_env(go)
+    if args.keep:
+        # The Go suite keeps every W64 E2E root when this exact variable is "1"
+        # (see w64NewRoot in resident_upgrade_e2e_test.go). Propagate it to the
+        # compiled test binary and the build environment alike.
+        env["W64_KEEP_ROOTS"] = "1"
     host_before = host_state_snapshot()
     started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 

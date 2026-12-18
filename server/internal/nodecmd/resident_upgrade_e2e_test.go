@@ -448,17 +448,10 @@ func w64StartNode(t *testing.T, r *w64Root, bin string, extraEnv ...string) *w64
 	peer := rpc.New("w64-manager", conn)
 	n.peer = peer
 	peer.OnRequest = n.handleRequest
-	peer.OnEvent = func(event string, raw json.RawMessage) {
-		n.mu.Lock()
-		n.events = append(n.events, w64Event{Event: event, Params: append([]byte(nil), raw...)})
-		if event == "session.delta" {
-			var d w64Delta
-			if json.Unmarshal(raw, &d) == nil {
-				n.deltas = append(n.deltas, d)
-			}
-		}
-		n.mu.Unlock()
-	}
+	// Route every node->manager notification through the shared handler: it records
+	// events/deltas AND persists state.put into the fake hub, so a later state.load
+	// on a reconnect actually returns the sessions carried across the exec.
+	peer.OnEvent = n.handleEvent
 	go func() { _ = peer.Serve(n.ctx, conn) }()
 	// Let the first line / handshake settle before calls.
 	w64WaitFor(t, 5*time.Second, func() bool {
@@ -883,11 +876,9 @@ func w64DialPeer(t *testing.T, r *w64Root, hub *w64Hub) *w64Node {
 	peer := rpc.New("w64-churn", conn)
 	n.peer = peer
 	peer.OnRequest = n.handleRequest
-	peer.OnEvent = func(event string, raw json.RawMessage) {
-		n.mu.Lock()
-		n.events = append(n.events, w64Event{Event: event, Params: append([]byte(nil), raw...)})
-		n.mu.Unlock()
-	}
+	// Churn connections are real managers too: persist their state.put notifications
+	// into the shared hub so the next stable connection's state.load sees the state.
+	peer.OnEvent = n.handleEvent
 	go func() { _ = peer.Serve(n.ctx, conn) }()
 	return n
 }
@@ -903,35 +894,53 @@ func (n *w64Node) w64ClosePeer() {
 }
 
 // w64Reconnect dials the same isolated attach socket and returns a manager peer.
-func w64Reconnect(t *testing.T, r *w64Root, hub *w64Hub) *w64Node {
+//
+// expectedVersion is the node version the caller must be attached to. A node.update.commit
+// renames the target binary before the resident worker finishes preflight/drain and the
+// in-place exec, so a successful node.info can still come from the old image. When
+// expectedVersion is non-empty the helper keeps re-dialing (closing every stale peer
+// first) until node.info reports that version. Pass "" for a plain reconnect that does
+// not constrain the version.
+func w64Reconnect(t *testing.T, r *w64Root, hub *w64Hub, expectedVersion string) *w64Node {
 	t.Helper()
-	conn, err := w64WaitSocket(r.sock, 45*time.Second, nil)
-	if err != nil {
-		t.Fatalf("reconnect socket: %v", err)
-	}
-	n := &w64Node{root: r, conn: conn, hub: hub}
-	n.ctx, n.cancel = context.WithCancel(context.Background())
-	peer := rpc.New("w64-manager2", conn)
-	n.peer = peer
-	peer.OnRequest = n.handleRequest
-	peer.OnEvent = func(event string, raw json.RawMessage) {
-		n.mu.Lock()
-		n.events = append(n.events, w64Event{Event: event, Params: append([]byte(nil), raw...)})
-		if event == "session.delta" {
-			var d w64Delta
-			if json.Unmarshal(raw, &d) == nil {
-				n.deltas = append(n.deltas, d)
-			}
+	deadline := time.Now().Add(90 * time.Second)
+	var lastInfo proto.NodeInfo
+	var lastErr error
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("unix", r.sock, 3*time.Second)
+		if err != nil {
+			lastErr = err
+			time.Sleep(100 * time.Millisecond) // sleep-ok: reconnect dial retry
+			continue
 		}
-		n.mu.Unlock()
+		n := &w64Node{root: r, conn: conn, hub: hub}
+		n.ctx, n.cancel = context.WithCancel(context.Background())
+		peer := rpc.New("w64-manager2", conn)
+		n.peer = peer
+		peer.OnRequest = n.handleRequest
+		peer.OnEvent = n.handleEvent
+		go func() { _ = peer.Serve(n.ctx, conn) }()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		callErr := peer.Call(ctx, "node.info", map[string]any{}, &lastInfo)
+		cancel()
+		if callErr == nil && (expectedVersion == "" || lastInfo.Version == expectedVersion) {
+			t.Cleanup(func() { n.cancel(); _ = conn.Close() })
+			return n
+		}
+		if callErr != nil {
+			lastErr = callErr
+		} else {
+			lastErr = fmt.Errorf("node.info version = %q, want %q", lastInfo.Version, expectedVersion)
+		}
+		// The peer answered (or failed) against a node generation we do not want; drop
+		// it so the node releases this manager transport before the next dial.
+		n.w64ClosePeer()
+		time.Sleep(100 * time.Millisecond) // sleep-ok: reconnect version retry
 	}
-	go func() { _ = peer.Serve(n.ctx, conn) }()
-	t.Cleanup(func() { n.cancel(); _ = conn.Close() })
-	w64WaitFor(t, 20*time.Second, func() bool {
-		var info proto.NodeInfo
-		return peer.Call(context.Background(), "node.info", map[string]any{}, &info) == nil
-	})
-	return n
+	t.Fatalf("reconnect did not reach version %q within 90s (last info=%+v err=%v)\nnode log tail:\n%s",
+		expectedVersion, lastInfo, lastErr, w64Tail(filepath.Join(r.dir, "node.log"), 4000))
+	return nil
 }
 
 // w64WaitInteraction waits for the hub to record an interaction create.
@@ -1067,6 +1076,55 @@ func w64JournalSeqs(t *testing.T, r *w64Root, sessionID string) []uint64 {
 	return seqs
 }
 
+// w64JournalWatermark is the exact output-sequence watermark immediately before a
+// follow-up turn. Absolute count thresholds (for example "more than 16 events") are
+// meaningless once the pre-upgrade turn has already produced that many events; the
+// post-turn assertion must be relative to this baseline.
+type w64JournalWatermark struct {
+	count  int
+	maxSeq uint64
+}
+
+func w64JournalBaseline(t *testing.T, r *w64Root, sessionID string) w64JournalWatermark {
+	t.Helper()
+	seqs := w64JournalSeqs(t, r, sessionID)
+	b := w64JournalWatermark{count: len(seqs)}
+	if len(seqs) > 0 {
+		b.maxSeq = seqs[len(seqs)-1]
+	}
+	return b
+}
+
+// w64WaitJournalGrowth waits until the conversation has strictly more output sequences
+// than base and at least one output event past the watermark contains want (concatenated
+// across chunk boundaries). This proves the follow-up turn really produced new output,
+// rather than the assertion being satisfied by output from an earlier turn.
+func w64WaitJournalGrowth(t *testing.T, r *w64Root, sessionID string, base w64JournalWatermark, want string) {
+	t.Helper()
+	deadline := time.Now().Add(40 * time.Second)
+	var lastSeqs []uint64
+	for time.Now().Before(deadline) {
+		events := w64JournalEvents(t, r, sessionID)
+		var seqs []uint64
+		var newOutput strings.Builder
+		for _, ev := range events {
+			if ev.Type != "output" {
+				continue
+			}
+			seqs = append(seqs, ev.Seq)
+			if ev.Seq > base.maxSeq {
+				newOutput.Write(ev.Data)
+			}
+		}
+		lastSeqs = seqs
+		if len(seqs) > base.count && (want == "" || strings.Contains(newOutput.String(), want)) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond) // sleep-ok: post-turn journal growth poll
+	}
+	t.Fatalf("journal did not grow past baseline %+v (want marker %q); seqs=%v", base, want, lastSeqs)
+}
+
 // w64RewriteMarkerDeadline forces the pending update's confirmation deadline into the
 // past, matching the repository's own marker-rewrite test convention (no product
 // bypass switch is added).
@@ -1137,7 +1195,7 @@ func TestResidentUpgradeEmptyInventory(t *testing.T) {
 
 	// The churn left the original peer displaced; take one stable manager connection
 	// for the upgrade transaction.
-	stable := w64Reconnect(t, r, node.hub)
+	stable := w64Reconnect(t, r, node.hub, "")
 	oldPID = w64Info(t, stable).Instance.PID
 	stable.updateUpload(t, v2, "w64v2")
 	// The accepted commit triggers the resident reload worker; the same PID execs v2.
@@ -1146,7 +1204,7 @@ func TestResidentUpgradeEmptyInventory(t *testing.T) {
 		return err == nil && sha == w64SHA256File(t, v2)
 	})
 	// The exec keeps the process PID; reconnect and verify the new version.
-	node2 := w64Reconnect(t, r, node.hub)
+	node2 := w64Reconnect(t, r, node.hub, "w64v2")
 	info2 := w64Info(t, node2)
 	if info2.Version != "w64v2" {
 		t.Fatalf("post-upgrade version = %q, want w64v2", info2.Version)
@@ -1200,8 +1258,8 @@ func TestResidentUpgradeActiveStream(t *testing.T) {
 	// Let the first burst land and record applied journal sequences.
 	w64WaitFor(t, 20*time.Second, func() bool { return len(w64JournalSeqs(t, r, sid)) >= 6 })
 	beforeSeqs := w64JournalSeqs(t, r, sid)
-	if !strictIncreasing(beforeSeqs) {
-		t.Fatalf("journal sequences not strict: %v", beforeSeqs)
+	if !strictConsecutive(beforeSeqs) {
+		t.Fatalf("journal sequences not consecutive (%s): %v", w64SeqGap(beforeSeqs), beforeSeqs)
 	}
 
 	node.updateUpload(t, v2, "w64v2")
@@ -1210,7 +1268,7 @@ func TestResidentUpgradeActiveStream(t *testing.T) {
 		return err == nil && sha == w64SHA256File(t, v2)
 	})
 
-	node2 := w64Reconnect(t, r, node.hub)
+	node2 := w64Reconnect(t, r, node.hub, "w64v2")
 	info2 := w64Info(t, node2)
 	if info2.Version != "w64v2" {
 		t.Fatalf("version = %q want w64v2", info2.Version)
@@ -1245,8 +1303,8 @@ func TestResidentUpgradeActiveStream(t *testing.T) {
 	}, nil)
 	w64WaitFor(t, 30*time.Second, func() bool { return len(w64JournalSeqs(t, r, sid)) > len(beforeSeqs)+4 })
 	afterSeqs := w64JournalSeqs(t, r, sid)
-	if !strictIncreasing(afterSeqs) {
-		t.Fatalf("post-handover sequences not strict/unique: %v", afterSeqs)
+	if !strictConsecutive(afterSeqs) {
+		t.Fatalf("post-handover sequences not consecutive/unique (%s): %v", w64SeqGap(afterSeqs), afterSeqs)
 	}
 	// Every pre-handover sequence remains present exactly once.
 	have := map[uint64]int{}
@@ -1261,13 +1319,29 @@ func TestResidentUpgradeActiveStream(t *testing.T) {
 	node2.confirm(t, "w64v2")
 }
 
-func strictIncreasing(seqs []uint64) bool {
+// strictConsecutive reports whether seqs form one unbroken run. The first value is the
+// journal's starting cursor (which may be above 1 once older segments were evicted or a
+// replay cursor is in use); every following seq must be exactly one greater than the
+// previous. A mere strictly-increasing check would accept gaps such as 1,2,4 and miss
+// dropped or lost segments.
+func strictConsecutive(seqs []uint64) bool {
 	for i := 1; i < len(seqs); i++ {
-		if seqs[i] <= seqs[i-1] {
+		if seqs[i] != seqs[i-1]+1 {
 			return false
 		}
 	}
 	return true
+}
+
+// w64SeqGap returns a human-readable description of the first break in an otherwise
+// consecutive sequence run, or "" when the run is gapless.
+func w64SeqGap(seqs []uint64) string {
+	for i := 1; i < len(seqs); i++ {
+		if seqs[i] != seqs[i-1]+1 {
+			return fmt.Sprintf("break at index %d: %d -> %d (want %d)", i, seqs[i-1], seqs[i], seqs[i-1]+1)
+		}
+	}
+	return ""
 }
 
 func copyFileForTest(src, dst string, mode os.FileMode) error {
@@ -1388,7 +1462,9 @@ func TestResidentUpgradeLegacyKill(t *testing.T) {
 		t.Fatalf("legacy runner identity changed: (%d,%d,%q) -> (%d,%d,%q)",
 			runnerPID, childPID, startMark, rp2, cp2, start2)
 	}
-	// The adopted conversation accepts a new turn through v2.
+	// The adopted conversation accepts a new turn through v2. Capture the exact journal
+	// watermark before sending so the assertion proves the new turn produced output.
+	base := w64JournalBaseline(t, r, sid)
 	var sendRes struct {
 		SessionID string `json:"session_id"`
 	}
@@ -1401,7 +1477,7 @@ func TestResidentUpgradeLegacyKill(t *testing.T) {
 		t.Fatalf("post-import send: %v", err)
 	}
 	cancel()
-	w64WaitFor(t, 30*time.Second, func() bool { return len(w64JournalSeqs(t, r, sid)) > 16 })
+	w64WaitJournalGrowth(t, r, sid, base, "W64SEQ")
 }
 
 func w64ProcessAlive(pid int) bool {
@@ -1629,6 +1705,9 @@ func TestResidentUpgradeWatchdogRollback(t *testing.T) {
 		SessionID string `json:"session_id"`
 	}
 	var sendErr error
+	// Baseline before the continuation turn: the first turn already wrote more than
+	// six sequences, so an absolute threshold cannot prove new output arrived.
+	base := w64JournalBaseline(t, r, sid)
 	w64WaitFor(t, 45*time.Second, func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		sendErr = v1Peer.Call(ctx, "assistant.send", map[string]any{
@@ -1642,7 +1721,7 @@ func TestResidentUpgradeWatchdogRollback(t *testing.T) {
 		t.Fatalf("post-rollback turn: %v", sendErr)
 	}
 	_ = v1Node
-	w64WaitFor(t, 30*time.Second, func() bool { return len(w64JournalSeqs(t, r, sid)) > 6 })
+	w64WaitJournalGrowth(t, r, sid, base, "W64SEQ")
 	if sha, err := w64InstalledSHA(r); err != nil || sha != v1SHA {
 		t.Fatalf("disk executable sha = %s err=%v want v1 %s", sha, err, v1SHA)
 	}
@@ -1719,6 +1798,12 @@ func TestResidentUpgradeCodexApproval(t *testing.T) {
 		return w64CodexWireContains(r, "requestApproval")
 	})
 
+	// Baseline the manager interaction log BEFORE the upgrade: ix1 is already present,
+	// so the post-upgrade re-ask must be a strictly NEW entry appended after this index.
+	node.hub.mu.Lock()
+	preUpgradeCount := len(node.hub.interactions)
+	node.hub.mu.Unlock()
+
 	// Upgrade while the approval is still unanswered.
 	node.updateUpload(t, v2, "w64v2")
 	w64WaitFor(t, 40*time.Second, func() bool {
@@ -1733,7 +1818,7 @@ func TestResidentUpgradeCodexApproval(t *testing.T) {
 	node.hub.hold = false
 	node.hub.allow = true
 	node.hub.mu.Unlock()
-	node2 := w64Reconnect(t, r, node.hub)
+	node2 := w64Reconnect(t, r, node.hub, "w64v2")
 
 	var info2 proto.NodeInfo
 	w64WaitFor(t, 45*time.Second, func() bool {
@@ -1744,30 +1829,58 @@ func TestResidentUpgradeCodexApproval(t *testing.T) {
 	if info2.Handover == nil || info2.Handover.Reattached != 1 {
 		t.Fatalf("codex handover = %+v want 1 reattached", info2.Handover)
 	}
-	// The same interaction id must be re-asked by v2.
-	same := false
-	w64WaitFor(t, 40*time.Second, func() bool {
+	// The same interaction id must be re-asked by v2 as a NEW interaction.create after
+	// the baseline. Scanning the whole log would match the pre-upgrade ix1 entry and
+	// never prove v2 re-asked.
+	reasked := w64Eventually(40*time.Second, func() bool {
 		node.hub.mu.Lock()
 		defer node.hub.mu.Unlock()
-		for _, ix := range node.hub.interactions {
+		for _, ix := range node.hub.interactions[preUpgradeCount:] {
 			if ix.ID == ix1.ID {
-				same = true
 				return true
 			}
 		}
 		return false
 	})
-	if !same {
-		t.Fatalf("interaction %s not re-asked with same id; got %+v", ix1.ID, node.hub.interactions)
+	if !reasked {
+		node.hub.mu.Lock()
+		all := append([]proto.Interaction(nil), node.hub.interactions...)
+		node.hub.mu.Unlock()
+		t.Fatalf("interaction %s not re-asked as a new entry after upgrade (baseline %d); got %+v",
+			ix1.ID, preUpgradeCount, all)
 	}
-	// Exactly one answer reaches the fake app-server.
+	// At least one answer reaches the fake app-server.
 	w64WaitFor(t, 40*time.Second, func() bool { return w64CodexWireAnswers(t, r) >= 1 })
-	if got := w64CodexWireAnswers(t, r); got != 1 {
-		t.Fatalf("approval answers to app-server = %d want exactly 1", got)
-	}
 	// The turn completes: the wire log contains turn/completed.
 	w64WaitFor(t, 30*time.Second, func() bool { return w64CodexWireContains(r, "turn/completed") })
+	// Only now, after turn/completed and a stable quiet window, recount: sampling as
+	// soon as the first answer lands could miss a delayed duplicate delivery.
+	if got := w64CodexAnswersSettled(t, r, 8*time.Second, 1500*time.Millisecond); got != 1 {
+		t.Fatalf("approval answers to app-server = %d want exactly 1 after turn completion", got)
+	}
 	node2.confirm(t, "w64v2")
+}
+
+// w64CodexAnswersSettled polls the fake Codex answer count until it has stayed unchanged
+// for quietFor, or total elapses; it returns the latest count. This gives delayed duplicate
+// approvals time to land before the exactly-once assertion.
+func w64CodexAnswersSettled(t *testing.T, r *w64Root, total, quietFor time.Duration) int {
+	t.Helper()
+	deadline := time.Now().Add(total)
+	last := w64CodexWireAnswers(t, r)
+	lastChange := time.Now()
+	for time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond) // sleep-ok: approval settle poll
+		cur := w64CodexWireAnswers(t, r)
+		if cur != last {
+			last = cur
+			lastChange = time.Now()
+		}
+		if time.Since(lastChange) >= quietFor {
+			return cur
+		}
+	}
+	return w64CodexWireAnswers(t, r)
 }
 
 func w64InfoErr(n *w64Node) (proto.NodeInfo, error) {
@@ -1846,13 +1959,13 @@ func TestResidentUpgradeRecoveryState(t *testing.T) {
 	// Upgrade across the recovered session on a fresh stable manager connection: the
 	// churn peers replaced the original transport (the attach endpoint serves one
 	// active manager at a time).
-	stable := w64Reconnect(t, r, node.hub)
+	stable := w64Reconnect(t, r, node.hub, "")
 	stable.updateUpload(t, v2, "w64v2")
 	w64WaitFor(t, 40*time.Second, func() bool {
 		sha, err := w64InstalledSHA(r)
 		return err == nil && sha == w64SHA256File(t, v2)
 	})
-	node2 := w64Reconnect(t, r, node.hub)
+	node2 := w64Reconnect(t, r, node.hub, "w64v2")
 	info2 := w64Info(t, node2)
 	if info2.Version != "w64v2" {
 		t.Fatalf("version %q want w64v2", info2.Version)
@@ -1868,8 +1981,8 @@ func TestResidentUpgradeRecoveryState(t *testing.T) {
 	// The recovery failure was applied and retried inside the runner's ordered output;
 	// the sequence log remains strict and complete across the generation.
 	seqs := w64JournalSeqs(t, r, sid)
-	if !strictIncreasing(seqs) {
-		t.Fatalf("recovery/handover sequences not strict: %v", seqs)
+	if !strictConsecutive(seqs) {
+		t.Fatalf("recovery/handover sequences not consecutive (%s): %v", w64SeqGap(seqs), seqs)
 	}
 	// A further turn on the adopted runner succeeds.
 	node2.call(t, "assistant.send", map[string]any{
