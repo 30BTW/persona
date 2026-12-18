@@ -808,9 +808,9 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		return "", fmt.Errorf("task %s is not one of your workers: you review the workers you handed out with task_plan, nothing else", t.ID)
 	}
 	for i := range a.Checks {
-		artifacts, err := cleanCriterionArtifacts(t, a.Checks[i].Artifacts)
+		artifacts, err := cleanCriterionArtifacts(t, lead.MachineID, a.Checks[i].Artifacts)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("checks[%d].%w", i+1, err)
 		}
 		a.Checks[i].Artifacts = artifacts
 	}
