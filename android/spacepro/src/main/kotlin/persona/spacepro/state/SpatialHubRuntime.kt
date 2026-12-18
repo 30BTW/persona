@@ -43,7 +43,7 @@ internal class SpatialHubRuntime(
     var activeMessageTransport: MessageTransport? = null
     @Volatile var activeComposerService: ChatComposerService? = null
     @Volatile var activeImageLimits: () -> ImageLimitsTable = { ImageLimitsTable.Standard }
-    @Volatile var activeTerminalTransport: HubTerminalTransport? = null
+    @Volatile var activeTerminalTransport: persona.core.contracts.api.TerminalTransport? = null
     var activeInboxTransport: InboxAssistantTransport? = null
     var activeTasksApi: TasksApi? = null
     @Volatile var activeReviewApi: ReviewApi? = null

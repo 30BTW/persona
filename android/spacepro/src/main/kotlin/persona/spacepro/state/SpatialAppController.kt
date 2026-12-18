@@ -24,6 +24,7 @@ import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionReviewRequest
+import persona.core.contracts.TerminalControlEvent
 import persona.core.contracts.TerminalEvent
 import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.AssistantSearchResult
@@ -39,6 +40,7 @@ import persona.core.contracts.api.ReviewApi
 import persona.core.contracts.api.SshHostKey
 import persona.core.contracts.api.TasksApi
 import persona.core.contracts.api.TerminalSize
+import persona.core.contracts.api.TerminalTransport
 import persona.core.contracts.api.UsageDay
 import persona.core.domain.answer.AnswerAction
 import persona.core.domain.answer.AnswerDraft
@@ -257,6 +259,43 @@ class SpatialAppController(
         isPreservedStubLocked = { key -> key in runtime.searchOpenedSessions },
     )
 
+    private val terminalPanesCoordinator: SpatialTerminalPanesCoordinator = SpatialTerminalPanesCoordinator(
+        hubStorageLock = runtime.hubStorageLock,
+        state = _state,
+        defaultScope = scope,
+        currentGenLocked = { runtime.lifecycleGen },
+        activeScopeLocked = { runtime.hubCoroutineScope },
+        activeLiveConnectionLocked = { runtime.activeLiveConnection },
+        activeDemoHubLocked = { runtime.activeDemoHub },
+        isCurrentHubGen = runtime::isCurrentHubGen,
+        advanceNavTokenLocked = { sessionStreamCoordinator.advanceTerminalNavigationTokenLocked() },
+        onOpenAgentTerminal = { hubGen, key ->
+            sessionStreamCoordinator.openAgentInSubwindow(
+                sessionKey = key,
+                tab = SubwindowTab.Terminal,
+                expectedHubGen = hubGen,
+                returnWebDestination = HubWebDestination.Machines,
+            )
+        },
+        onOpenStandaloneTerminal = { hubGen, paneKey, title, hostKind, workspaceId, tabId, paneId, isHomeSpace, onlyIfStillOnMachinesOrTerminal, expectedNavigationToken ->
+            sessionStreamCoordinator.openStandaloneTerminalPane(
+                paneKey = paneKey,
+                title = title,
+                hostKind = hostKind,
+                workspaceId = workspaceId,
+                tabId = tabId,
+                paneId = paneId,
+                isHomeSpace = isHomeSpace,
+                expectedHubGen = hubGen,
+                onlyIfStillOnMachinesOrTerminal = onlyIfStillOnMachinesOrTerminal,
+                expectedNavigationToken = expectedNavigationToken,
+            )
+        },
+        onCloseStandaloneTerminals = { hubGen, paneKeys ->
+            sessionStreamCoordinator.closeStandaloneTerminalsIfInspecting(hubGen, paneKeys)
+        },
+    )
+
     private val dictationCoordinator = SpatialDictationCoordinator(
         scope = scope,
         state = _state,
@@ -309,6 +348,10 @@ class SpatialAppController(
         },
     )
 
+    internal var hasLiveConnectionOverrideForTest: (() -> Boolean)? = null
+    internal var socketGenOverrideForTest: (() -> Long?)? = null
+    internal var barrierPingOverrideForTest: ((String) -> Boolean)? = null
+
     private val terminalCoordinator = SpatialTerminalCoordinator(
         hubStorageLock = runtime.hubStorageLock,
         terminalGridsLock = runtime.terminalGridsLock,
@@ -318,6 +361,19 @@ class SpatialAppController(
         activeScopeLocked = { runtime.hubCoroutineScope },
         activeHubScopeLocked = { runtime.activeHubScope },
         activeTerminalTransportLocked = { runtime.activeTerminalTransport },
+        hasLiveConnectionLocked = { hasLiveConnectionOverrideForTest?.invoke() ?: (runtime.activeLiveConnection != null) },
+        activeHelloLocked = { runtime.activeLiveConnection?.currentHello?.value },
+        activeSocketGenLocked = { socketGenOverrideForTest?.invoke() ?: runtime.activeLiveConnection?.currentHello?.value?.generation },
+        sendBarrierPingLocked = { barrierId ->
+            barrierPingOverrideForTest?.invoke(barrierId) ?: (
+                runtime.activeLiveConnection?.send(
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("type", kotlinx.serialization.json.JsonPrimitive("ping"))
+                        put("id", kotlinx.serialization.json.JsonPrimitive(barrierId))
+                    },
+                ) == true
+                )
+        },
         isTerminalInUseLocked = { ui, key -> sessionStreamCoordinator.isTerminalInUseLocked(ui, key) },
         isTerminalTrackedLocked = { key -> sessionStreamCoordinator.isTerminalTrackedLocked(key) },
         markTerminalTrackedLocked = { key -> sessionStreamCoordinator.markTerminalTrackedLocked(key) },
@@ -335,8 +391,21 @@ class SpatialAppController(
         runtime = runtime,
         state = _state,
         defaultScope = scope,
-        onSubscribeTerminalAtCurrentSize = { transport, key -> terminalCoordinator.subscribeAtCurrentSize(transport, key) },
+        onSubscribeTerminalAtCurrentSize = { transport, key, isReconnect ->
+            terminalCoordinator.subscribeAtCurrentSize(
+                transport = transport,
+                sessionKey = key,
+                takeover = false,
+                isReconnect = isReconnect,
+                skipIfAlreadySubscribedOnCurrentSocket = true,
+            )
+        },
         onApplyTerminalEvent = { event, expectedHubGen -> terminalCoordinator.applyTerminalEvent(event, expectedHubGen) },
+        onApplyTerminalControlEvent = { event, expectedHubGen -> terminalCoordinator.applyTerminalControlEvent(event, expectedHubGen) },
+        onEventStreamHello = { hello, expectedHubGen -> terminalCoordinator.onEventStreamHello(hello, expectedHubGen) },
+        onEventStreamPong = { pongId, expectedHubGen -> terminalCoordinator.onEventStreamPong(pongId, expectedHubGen) },
+        onRecordTerminalUnsubscribeBarrier = { key, expectedHubGen -> terminalCoordinator.recordUnsubscribeBarrier(key, expectedHubGen) },
+        onClearTerminalControlLocked = { key -> terminalCoordinator.clearTerminalControlLocked(key) },
         onEnsureTerminalPreview = { key -> terminalCoordinator.ensureTerminalPreview(key) },
         onRefreshSessionFiles = { key -> knowledgeAndFilesCoordinator.refreshSessionFiles(key) },
         onRefreshSessionReview = { key -> approvalCoordinator.refreshSessionReview(key) },
@@ -383,7 +452,8 @@ class SpatialAppController(
             )
         },
         onOpenAgentInSubwindow = ::openAgentInSubwindow,
-        onSendTerminalKeys = ::sendTerminalKeys,
+        onSendTerminalKeys = { key, keys, text -> val _ = sendTerminalKeys(key, keys, text) },
+        onNavigateToAssistantForVoice = { sessionStreamCoordinator.navigateToAssistantForVoice() },
     )
 
     private val connectionCoordinator: SpatialConnectionCoordinator = SpatialConnectionCoordinator(
@@ -400,6 +470,7 @@ class SpatialAppController(
         starredMessagesCoordinator = starredMessagesCoordinator,
         agentLifecycleCoordinator = agentLifecycleCoordinator,
         agentModesCoordinator = agentModesCoordinator,
+        terminalPanesCoordinator = terminalPanesCoordinator,
         messageSendCoordinator = messageSendCoordinator,
         sessionStreamCoordinator = sessionStreamCoordinator,
         onCancelVoiceListening = ::cancelVoiceListening,
@@ -434,7 +505,10 @@ class SpatialAppController(
     }
 
     fun selectPrimaryDestination(destination: PrimaryDestination) {
-        if (_state.value.subwindowMode is SubwindowMode.AgentInspector) closeSubwindow()
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
+        if (_state.value.subwindowMode is SubwindowMode.AgentInspector ||
+            _state.value.subwindowMode is SubwindowMode.TerminalPane
+        ) closeSubwindow()
         _state.update {
             it.copy(
                 primaryDestination = destination,
@@ -446,6 +520,8 @@ class SpatialAppController(
     }
 
     fun openHubWebDestination(destination: HubWebDestination?, forceWeb: Boolean = false) {
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
+        if (_state.value.subwindowMode is SubwindowMode.TerminalPane) closeSubwindow()
         _state.update {
             it.copy(
                 activeWebDestination = destination,
@@ -528,7 +604,10 @@ class SpatialAppController(
     // ---- Settings, Quick Switcher, Workspace Restore & Back Navigation ----
 
     fun openSettings(section: SettingsSection = SettingsSection.Connection) {
-        if (_state.value.subwindowMode is SubwindowMode.AgentInspector) closeSubwindow()
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
+        if (_state.value.subwindowMode is SubwindowMode.AgentInspector ||
+            _state.value.subwindowMode is SubwindowMode.TerminalPane
+        ) closeSubwindow()
         _state.update { it.copy(settingsOpen = true, settingsSection = section, activeWebDestination = null) }
     }
 
@@ -609,6 +688,7 @@ class SpatialAppController(
 
     fun focusComputerAgents(machineId: String) {
         if (machineId.isBlank()) return
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
         if (_state.value.subwindowMode != SubwindowMode.None) closeSubwindow()
         _state.update {
             it.copy(
@@ -687,6 +767,7 @@ class SpatialAppController(
     }
 
     fun openManualPairingSettings() {
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
         _state.update { it.copy(settingsOpen = true, settingsSection = SettingsSection.Connection, activeWebDestination = null) }
     }
 
@@ -738,7 +819,10 @@ class SpatialAppController(
     ) = sessionStreamCoordinator.openAssistantSearchResult(sessionKey, title, updatedAt, manager)
 
     fun selectMachineFilter(machineId: String?) {
-        if (_state.value.subwindowMode is SubwindowMode.AgentInspector) closeSubwindow()
+        sessionStreamCoordinator.bumpTerminalNavigationToken()
+        if (_state.value.subwindowMode is SubwindowMode.AgentInspector ||
+            _state.value.subwindowMode is SubwindowMode.TerminalPane
+        ) closeSubwindow()
         _state.update { it.copy(selectedMachineFilterId = machineId) }
         recordWorkspaceUpdate { it.copy(selectedMachineId = machineId) }
     }
@@ -904,6 +988,64 @@ class SpatialAppController(
     fun dismissAgentLifecycleError(sessionKey: SessionKey? = null) =
         agentLifecycleCoordinator.dismissError(sessionKey)
 
+    // ---- Native Standalone Terminal Panes & Home Shell (Wave 16) ----
+
+    internal var terminalPanesOverrideForTest: persona.core.contracts.api.TerminalPanes?
+        get() = terminalPanesCoordinator.terminalPanesOverride
+        set(value) { terminalPanesCoordinator.terminalPanesOverride = value }
+
+    fun refreshMachineTerminalPanes(machineId: String) =
+        terminalPanesCoordinator.refreshMachinePanes(machineId)
+
+    fun openMachineHomeShell(machineId: String, reuse: Boolean = true, hostKind: String? = null) =
+        terminalPanesCoordinator.openHomeShell(machineId, reuse = reuse, kind = hostKind)
+
+    fun openTerminalPaneItem(machineId: String, pane: persona.core.contracts.api.PaneItem, hostKind: String? = null) =
+        terminalPanesCoordinator.openPane(machineId, pane, hostKind = hostKind)
+
+    fun openNewTerminalTab(machineId: String, workspaceId: String, hostKind: String? = null, cwd: String? = null) =
+        terminalPanesCoordinator.openNewTab(machineId, workspaceId, kind = hostKind, cwd = cwd)
+
+    fun splitTerminalPane(
+        machineId: String,
+        pane: String,
+        direction: persona.core.contracts.api.PaneSplitDirection,
+        hostKind: String? = null,
+    ) = terminalPanesCoordinator.splitPane(machineId, pane, direction, hostKind = hostKind)
+
+    fun renameTerminalTab(machineId: String, tabId: String, label: String, hostKind: String? = null) =
+        terminalPanesCoordinator.renameTab(machineId, tabId, label, hostKind = hostKind)
+
+    fun closeTerminalPane(machineId: String, pane: String, terminalAddress: String? = null, hostKind: String? = null) =
+        terminalPanesCoordinator.closePane(machineId, pane, terminalAddress = terminalAddress, hostKind = hostKind)
+
+    fun closeTerminalTab(
+        machineId: String,
+        tabId: String,
+        hostKind: String? = null,
+        paneTerminals: List<String> = emptyList(),
+    ) = terminalPanesCoordinator.closeTab(machineId, tabId, hostKind = hostKind, paneTerminalsInTab = paneTerminals)
+
+    fun previewCloseFinishedPanes(machineId: String) =
+        terminalPanesCoordinator.previewCloseFinished(machineId)
+
+    fun confirmCloseFinishedPanes(machineId: String, paneIds: List<String>) =
+        terminalPanesCoordinator.confirmCloseFinished(machineId, paneIds)
+
+    fun dismissCloseFinishedPreview(machineId: String) =
+        terminalPanesCoordinator.dismissFinishedPreview(machineId)
+
+    fun dismissTerminalPanesError(machineId: String) =
+        terminalPanesCoordinator.dismissMachineError(machineId)
+
+    internal fun simulateHubFeaturesForTest(features: Set<String>) {
+        val hubGen = synchronized(runtime.hubStorageLock) {
+            _state.update { it.copy(hubFeatures = features) }
+            runtime.lifecycleGen
+        }
+        terminalPanesCoordinator.onHubFeaturesChanged(features, hubGen)
+    }
+
     // ---- Connection, Pairing, Demo, SSH Tunnel & WebView Auth ----
 
     fun reconnectHub() = connectionCoordinator.reconnectHub()
@@ -981,14 +1123,41 @@ class SpatialAppController(
         draft: AnswerDraft = AnswerDraft(),
     ) = approvalCoordinator.resolveInteraction(interaction, action, draft)
 
-    fun sendTerminalKeys(sessionKey: SessionKey, keys: List<String>, text: String = "") =
+    fun sendTerminalKeys(sessionKey: SessionKey, keys: List<String>, text: String = ""): Boolean =
         terminalCoordinator.sendTerminalKeys(sessionKey, keys, text)
+    fun takeOverTerminal(sessionKey: SessionKey): Boolean =
+        terminalCoordinator.takeOverTerminal(sessionKey)
     fun setTerminalViewport(sessionKey: SessionKey, role: TerminalPanelRole, size: TerminalSize) =
         terminalCoordinator.setTerminalViewport(sessionKey, role, size)
     fun releaseTerminalViewport(sessionKey: SessionKey, role: TerminalPanelRole) =
         terminalCoordinator.releaseTerminalViewport(sessionKey, role)
     internal fun applyTerminalEvent(event: TerminalEvent, expectedHubGen: Long? = null) =
         terminalCoordinator.applyTerminalEvent(event, expectedHubGen)
+    internal fun applyTerminalControlEvent(event: TerminalControlEvent, expectedHubGen: Long? = null) =
+        terminalCoordinator.applyTerminalControlEvent(event, expectedHubGen)
+    internal fun onTerminalSocketReconnectForTest(preserveSocketGen: Long? = null) {
+        val hubGen = synchronized(runtime.hubStorageLock) { runtime.lifecycleGen }
+        terminalCoordinator.onSocketReconnectReset(hubGen, preserveSocketGen = preserveSocketGen)
+    }
+    internal fun simulateEventStreamHelloForTest(socketGen: Long?) {
+        terminalCoordinator.setEventStreamSocketGenForTest(socketGen)
+    }
+    internal fun simulateEventStreamPongForTest(pongId: String?) {
+        terminalCoordinator.onEventStreamPong(pongId)
+    }
+    internal fun resubscribeTerminalForTest(sessionKey: SessionKey, isReconnect: Boolean): Boolean {
+        if (!isReconnect && terminalCoordinator.isSubscribedOnCurrentSocket(sessionKey)) return true
+        val (hubGen, terminal) = synchronized(runtime.hubStorageLock) {
+            runtime.lifecycleGen to (runtime.activeTerminalTransport ?: return false)
+        }
+        return sessionStreamCoordinator.subscribeTerminalIfStillTracked(
+            hubGen = hubGen,
+            connection = null,
+            terminalTransport = terminal,
+            sessionKey = sessionKey,
+            isReconnect = isReconnect,
+        )
+    }
 
     fun loadSessionItems(sessionKey: SessionKey) = sessionStreamCoordinator.loadSessionItems(sessionKey)
     fun retrySessionItems(sessionKey: SessionKey) = sessionStreamCoordinator.retrySessionItems(sessionKey)
@@ -1040,11 +1209,15 @@ class SpatialAppController(
         inboxTransport: InboxAssistantTransport? = null,
         tasksApi: TasksApi? = null,
         hubParity: HubParitySnapshot? = null,
+        terminalTransport: TerminalTransport? = null,
     ) {
         synchronized(runtime.hubStorageLock) {
             runtime.activeHubScope = hubScope
             runtime.activeMessageTransport = transport
             runtime.activeComposerService = composer
+            if (terminalTransport != null) {
+                runtime.activeTerminalTransport = terminalTransport
+            }
             if (chatTransport != null) runtime.activeChatTransport = chatTransport
             if (inboxTransport != null) runtime.activeInboxTransport = inboxTransport
             if (tasksApi != null) runtime.activeTasksApi = tasksApi
@@ -1150,6 +1323,13 @@ class SpatialAppController(
         synchronized(runtime.hubStorageLock) {
             agentModesCoordinator.onHubRouteChangedLocked(runtime.lifecycleGen, newUrl)
         }
+    }
+
+    internal fun simulateSocketHelloDropForTest(expectedHubGen: Long? = null) {
+        terminalCoordinator.onSocketReconnectReset(
+            expectedHubGen = expectedHubGen ?: currentLifecycleGenForTest(),
+            onlyIfDisconnected = true,
+        )
     }
 
     companion object {

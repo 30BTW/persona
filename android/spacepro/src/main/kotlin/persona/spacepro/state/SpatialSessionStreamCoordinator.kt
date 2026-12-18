@@ -3,6 +3,7 @@ package persona.spacepro.state
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -12,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import persona.core.contracts.Hello
 import persona.core.contracts.HubScope
 import persona.core.contracts.Interaction
 import persona.core.contracts.InteractionEvent
@@ -20,6 +22,7 @@ import persona.core.contracts.InteractionResolvedEvent
 import persona.core.contracts.ItemsEvent
 import persona.core.contracts.MachinesEvent
 import persona.core.contracts.MessageSendStateEvent
+import persona.core.contracts.Pong
 import persona.core.contracts.SavedPromptsEvent
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
@@ -27,6 +30,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionRowEvent
 import persona.core.contracts.SessionsEvent
 import persona.core.contracts.StarredMessagesEvent
+import persona.core.contracts.TerminalControlEvent
 import persona.core.contracts.TerminalEvent
 import persona.core.contracts.TodoSendStateEvent
 import persona.core.contracts.api.ChatTransport
@@ -36,14 +40,13 @@ import persona.core.contracts.api.ItemsQuery
 import persona.core.contracts.api.TerminalTransport
 import persona.core.hub.HttpInboxAssistantTransport
 import persona.core.hub.HttpMessageTransport
-import persona.core.hub.HubTerminalTransport
 import persona.core.hub.OkHttpHubConnection
 import persona.spacepro.hooks.PicoOsHooks
 
 internal data class SubscriptionWireDelta(
     val hubGen: Long,
     val connection: OkHttpHubConnection?,
-    val terminalTransport: HubTerminalTransport?,
+    val terminalTransport: TerminalTransport?,
     val subscribeSessions: List<SessionKey> = emptyList(),
     val unsubscribeSessions: List<SessionKey> = emptyList(),
     val unsubscribeTerminals: List<SessionKey> = emptyList(),
@@ -59,8 +62,13 @@ internal class SpatialSessionStreamCoordinator(
     private val runtime: SpatialHubRuntime,
     private val state: MutableStateFlow<SpatialUiState>,
     private val defaultScope: CoroutineScope,
-    private val onSubscribeTerminalAtCurrentSize: (TerminalTransport, SessionKey) -> Boolean,
+    private val onSubscribeTerminalAtCurrentSize: (TerminalTransport, SessionKey, Boolean) -> Boolean,
     private val onApplyTerminalEvent: (TerminalEvent, Long?) -> Unit,
+    private val onApplyTerminalControlEvent: (TerminalControlEvent, Long?) -> Unit = { _, _ -> },
+    private val onEventStreamHello: (Hello, Long?) -> Unit = { _, _ -> },
+    private val onEventStreamPong: (String?, Long?) -> Unit = { _, _ -> },
+    private val onRecordTerminalUnsubscribeBarrier: (SessionKey, Long?) -> Unit = { _, _ -> },
+    private val onClearTerminalControlLocked: (SessionKey) -> Unit = {},
     private val onEnsureTerminalPreview: (SessionKey) -> Unit,
     private val onRefreshSessionFiles: (SessionKey) -> Unit,
     private val onRefreshSessionReview: (SessionKey) -> Unit,
@@ -72,7 +80,7 @@ internal class SpatialSessionStreamCoordinator(
         childScope: CoroutineScope,
         chatTransport: ChatTransport,
         messageTransport: HttpMessageTransport,
-        terminalTransport: HubTerminalTransport,
+        terminalTransport: TerminalTransport,
         inboxTransport: HttpInboxAssistantTransport,
     ) -> Unit,
     private val onRefreshHubParity: (hubGen: Long, connection: OkHttpHubConnection, childScope: CoroutineScope) -> Unit,
@@ -90,12 +98,58 @@ internal class SpatialSessionStreamCoordinator(
     private var eventCollectorJob: Job? = null
     private var wsSnapshotRefreshJob: Job? = null
     private var wsParityRefreshJob: Job? = null
+    /** Monotonic token bumped on every navigation/subwindow/terminal-launch action under `runtime.hubStorageLock`. */
+    private var terminalNavigationToken: Long = 0L
+
+    /** Caller MUST hold `runtime.hubStorageLock`. */
+    fun advanceTerminalNavigationTokenLocked(): Long {
+        terminalNavigationToken += 1L
+        return terminalNavigationToken
+    }
+
+    fun bumpTerminalNavigationToken() {
+        synchronized(runtime.hubStorageLock) {
+            terminalNavigationToken += 1L
+        }
+    }
+
+    /**
+     * Routes voice navigation to Assistant through the same terminal cleanup & navigation-token invalidation path
+     * as explicit tab/session selection, so active terminals unsubscribe cleanly and pending splits cannot hijack.
+     */
+    fun navigateToAssistantForVoice() {
+        val delta = synchronized(runtime.hubStorageLock) {
+            terminalNavigationToken += 1L
+            val closingSubwindowKey = when (val mode = state.value.subwindowMode) {
+                is SubwindowMode.TerminalPane -> mode.paneKey
+                is SubwindowMode.AgentInspector -> mode.sessionKey
+                else -> null
+            }
+            state.update { current ->
+                current.copy(
+                    primaryDestination = PrimaryDestination.Assistant,
+                    activeWebDestination = null,
+                    settingsOpen = false,
+                    subwindowMode = if (current.subwindowMode is SubwindowMode.TerminalPane ||
+                        current.subwindowMode is SubwindowMode.AgentInspector
+                    ) {
+                        SubwindowMode.None
+                    } else {
+                        current.subwindowMode
+                    },
+                )
+            }
+            buildCleanupDeltaLocked(candidateKeys = listOfNotNull(closingSubwindowKey))
+        }
+        dispatchWireDelta(delta)
+    }
 
     /** Bounded backoff delays (ms) for `/items` tail-load recovery (#22336); injectable for fast deterministic tests. */
     var itemsAutoRetryDelaysMs: LongArray = SpatialErrorFormatting.ITEMS_AUTO_RETRY_DELAYS_MS
 
     fun subwindowSessionKey(ui: SpatialUiState): SessionKey? = when (val mode = ui.subwindowMode) {
         is SubwindowMode.AgentInspector -> mode.sessionKey
+        is SubwindowMode.TerminalPane -> mode.paneKey
         is SubwindowMode.NeedsYouReviewer -> mode.interactionId?.let { id ->
             ui.pendingInteractions.firstOrNull { it.id == id }?.sessionKey
         }
@@ -104,9 +158,10 @@ internal class SpatialSessionStreamCoordinator(
 
     /** Caller MUST hold `runtime.terminalGridsLock`. */
     fun isSessionInUseLocked(ui: SpatialUiState, sessionKey: SessionKey): Boolean {
+        if (persona.core.contracts.api.TerminalAddress.isPane(sessionKey.sessionId)) return false
         val usedByAssistant = ui.selectedAssistantSessionKey == sessionKey
         val usedByInspector = (ui.subwindowMode as? SubwindowMode.AgentInspector)?.sessionKey == sessionKey
-        val usedByReviewer = subwindowSessionKey(ui) == sessionKey
+        val usedByReviewer = (ui.subwindowMode as? SubwindowMode.NeedsYouReviewer)?.let { subwindowSessionKey(ui) } == sessionKey
         val usedByDetached = (detachedAgentWindows[sessionKey] ?: 0) > 0
         return usedByAssistant || usedByInspector || usedByReviewer || usedByDetached
     }
@@ -115,8 +170,9 @@ internal class SpatialSessionStreamCoordinator(
     fun isTerminalInUseLocked(ui: SpatialUiState, sessionKey: SessionKey): Boolean {
         val inspector = ui.subwindowMode as? SubwindowMode.AgentInspector
         val usedByInspector = inspector?.sessionKey == sessionKey && inspector.tab == SubwindowTab.Terminal
+        val usedByStandalonePane = (ui.subwindowMode as? SubwindowMode.TerminalPane)?.paneKey == sessionKey
         val usedByDetached = (detachedAgentWindows[sessionKey] ?: 0) > 0
-        return usedByInspector || usedByDetached
+        return usedByInspector || usedByStandalonePane || usedByDetached
     }
 
     /** Caller MUST hold `runtime.terminalGridsLock`. */
@@ -125,6 +181,11 @@ internal class SpatialSessionStreamCoordinator(
     /** Caller MUST hold `runtime.terminalGridsLock`. */
     fun markTerminalTrackedLocked(sessionKey: SessionKey) {
         activeTerminalSessions += sessionKey
+    }
+
+    /** Thread-safe snapshot of currently tracked terminal keys for immediate reconnect resubscription. */
+    fun trackedTerminalsSnapshot(): List<SessionKey> = synchronized(runtime.hubStorageLock) {
+        synchronized(runtime.terminalGridsLock) { activeTerminalSessions.toList() }
     }
 
     /** Caller MUST hold `runtime.terminalGridsLock`. */
@@ -142,16 +203,30 @@ internal class SpatialSessionStreamCoordinator(
 
     fun selectAssistantSession(sessionKey: SessionKey) {
         val delta = synchronized(runtime.hubStorageLock) {
+            terminalNavigationToken += 1L
             val previous = state.value.selectedAssistantSessionKey
+            val closingSubwindowKey = when (val mode = state.value.subwindowMode) {
+                is SubwindowMode.TerminalPane -> mode.paneKey
+                is SubwindowMode.AgentInspector -> mode.sessionKey
+                else -> null
+            }
             state.update {
                 it.copy(
                     selectedAssistantSessionKey = sessionKey,
                     settingsOpen = false,
                     activeWebDestination = null,
+                    subwindowMode = if (it.subwindowMode is SubwindowMode.TerminalPane || it.subwindowMode is SubwindowMode.AgentInspector) {
+                        SubwindowMode.None
+                    } else {
+                        it.subwindowMode
+                    },
                 )
             }
             buildCleanupDeltaLocked(
-                candidateKeys = if (previous != null && previous != sessionKey) listOf(previous) else emptyList(),
+                candidateKeys = buildList {
+                    if (previous != null && previous != sessionKey) add(previous)
+                    if (closingSubwindowKey != null) add(closingSubwindowKey)
+                },
                 subscribeKey = sessionKey,
             )
         }
@@ -229,13 +304,19 @@ internal class SpatialSessionStreamCoordinator(
         selectAssistantSession(sessionKey)
     }
 
-    fun openAgentInSubwindow(sessionKey: SessionKey, tab: SubwindowTab = SubwindowTab.Chat, expectedHubGen: Long? = null) {
+    fun openAgentInSubwindow(
+        sessionKey: SessionKey,
+        tab: SubwindowTab = SubwindowTab.Chat,
+        expectedHubGen: Long? = null,
+        returnWebDestination: HubWebDestination? = null,
+    ) {
         val capturedHubGen: Long
         val transport: ChatTransport?
         val hubScope: HubScope?
         val activeScope: CoroutineScope
         val delta = synchronized(runtime.hubStorageLock) {
             if (expectedHubGen != null && runtime.lifecycleGen != expectedHubGen) return
+            terminalNavigationToken += 1L
             capturedHubGen = runtime.lifecycleGen
             transport = runtime.activeChatTransport
             hubScope = runtime.activeHubScope
@@ -247,7 +328,11 @@ internal class SpatialSessionStreamCoordinator(
                     activeWebDestination = null,
                     settingsOpen = false,
                     selectedAgentSessionKey = sessionKey,
-                    subwindowMode = SubwindowMode.AgentInspector(sessionKey, tab),
+                    subwindowMode = SubwindowMode.AgentInspector(
+                        sessionKey = sessionKey,
+                        tab = tab,
+                        returnWebDestination = returnWebDestination,
+                    ),
                 )
             }
             buildCleanupDeltaLocked(
@@ -271,21 +356,96 @@ internal class SpatialSessionStreamCoordinator(
         }
     }
 
+    /** Opens a standalone plain-shell terminal (`pane:<id>`) without touching chat session subscriptions. */
+    fun openStandaloneTerminalPane(
+        paneKey: SessionKey,
+        title: String,
+        hostKind: String? = null,
+        workspaceId: String? = null,
+        tabId: String? = null,
+        paneId: String = paneKey.sessionId.removePrefix(persona.core.contracts.api.TerminalAddress.PREFIX),
+        isHomeSpace: Boolean = false,
+        expectedHubGen: Long? = null,
+        onlyIfStillOnMachinesOrTerminal: Boolean = false,
+        expectedNavigationToken: Long? = null,
+    ) {
+        val capturedHubGen: Long
+        val delta = synchronized(runtime.hubStorageLock) {
+            if (expectedHubGen != null && runtime.lifecycleGen != expectedHubGen) return
+            if (expectedNavigationToken != null && terminalNavigationToken != expectedNavigationToken) return
+            if (onlyIfStillOnMachinesOrTerminal) {
+                val cur = state.value
+                val stillInTerminalFlow = !cur.settingsOpen && (
+                    cur.subwindowMode is SubwindowMode.TerminalPane ||
+                        (cur.activeWebDestination == HubWebDestination.Machines && cur.subwindowMode == SubwindowMode.None)
+                    )
+                if (!stillInTerminalFlow) return
+            }
+            terminalNavigationToken += 1L
+            capturedHubGen = runtime.lifecycleGen
+            val previous = subwindowSessionKey(state.value)
+            state.update {
+                it.copy(
+                    settingsOpen = false,
+                    subwindowMode = SubwindowMode.TerminalPane(
+                        paneKey = paneKey,
+                        title = title,
+                        hostKind = hostKind,
+                        workspaceId = workspaceId,
+                        tabId = tabId,
+                        paneId = paneId,
+                        isHomeSpace = isHomeSpace,
+                    ),
+                )
+            }
+            buildCleanupDeltaLocked(
+                candidateKeys = listOfNotNull(previous),
+                subscribeKey = null,
+            )
+        }
+        dispatchWireDelta(delta)
+        if (runtime.isCurrentHubGen(capturedHubGen)) {
+            onEnsureTerminalPreview(paneKey)
+        }
+    }
+
+    /** Atomically closes standalone terminal inspector ONLY when still on [expectedHubGen] and viewing one of [paneKeys]. */
+    fun closeStandaloneTerminalsIfInspecting(expectedHubGen: Long, paneKeys: Set<SessionKey>) {
+        if (paneKeys.isEmpty()) return
+        val delta = synchronized(runtime.hubStorageLock) {
+            if (runtime.lifecycleGen != expectedHubGen) return
+            val currentPane = (state.value.subwindowMode as? SubwindowMode.TerminalPane)?.paneKey ?: return
+            if (currentPane !in paneKeys) return
+            terminalNavigationToken += 1L
+            state.update { ui ->
+                if ((ui.subwindowMode as? SubwindowMode.TerminalPane)?.paneKey in paneKeys) {
+                    ui.copy(subwindowMode = SubwindowMode.None)
+                } else {
+                    ui
+                }
+            }
+            buildCleanupDeltaLocked(listOf(currentPane))
+        }
+        dispatchWireDelta(delta)
+    }
+
     /** Atomically closes the Agent inspector ONLY when still on [expectedHubGen] and inspecting [sessionKey]. */
     fun closeSubwindowIfInspecting(expectedHubGen: Long, sessionKey: SessionKey) {
         val delta = synchronized(runtime.hubStorageLock) {
             if (runtime.lifecycleGen != expectedHubGen) return
             val current = state.value
-            val inspectingRemoved = (current.subwindowMode as? SubwindowMode.AgentInspector)?.sessionKey == sessionKey
+            val currentInspector = current.subwindowMode as? SubwindowMode.AgentInspector
+            val inspectingRemoved = currentInspector?.sessionKey == sessionKey
             val selectedRemoved = current.selectedAgentSessionKey == sessionKey
             if (!inspectingRemoved && !selectedRemoved) return
+            if (inspectingRemoved) terminalNavigationToken += 1L
             state.update { ui ->
+                val activeInspector = (ui.subwindowMode as? SubwindowMode.AgentInspector)?.takeIf { it.sessionKey == sessionKey }
+                val restoreDest = activeInspector?.returnWebDestination
                 ui.copy(
-                    subwindowMode = if ((ui.subwindowMode as? SubwindowMode.AgentInspector)?.sessionKey == sessionKey) {
-                        SubwindowMode.None
-                    } else {
-                        ui.subwindowMode
-                    },
+                    subwindowMode = if (activeInspector != null) SubwindowMode.None else ui.subwindowMode,
+                    primaryDestination = if (restoreDest != null) PrimaryDestination.Assistant else ui.primaryDestination,
+                    activeWebDestination = restoreDest ?: ui.activeWebDestination,
                     selectedAgentSessionKey = if (ui.selectedAgentSessionKey == sessionKey) null else ui.selectedAgentSessionKey,
                 )
             }
@@ -310,8 +470,20 @@ internal class SpatialSessionStreamCoordinator(
 
     fun closeSubwindow() {
         val delta = synchronized(runtime.hubStorageLock) {
+            terminalNavigationToken += 1L
             val closingKey = subwindowSessionKey(state.value)
-            state.update { it.copy(subwindowMode = SubwindowMode.None) }
+            val restoreDest = (state.value.subwindowMode as? SubwindowMode.AgentInspector)?.returnWebDestination
+            state.update { ui ->
+                if (restoreDest != null) {
+                    ui.copy(
+                        subwindowMode = SubwindowMode.None,
+                        primaryDestination = PrimaryDestination.Assistant,
+                        activeWebDestination = restoreDest,
+                    )
+                } else {
+                    ui.copy(subwindowMode = SubwindowMode.None)
+                }
+            }
             buildCleanupDeltaLocked(listOfNotNull(closingKey))
         }
         dispatchWireDelta(delta)
@@ -320,6 +492,7 @@ internal class SpatialSessionStreamCoordinator(
     fun reviewNextNeedsYou() {
         var nextKeyToLoad: SessionKey? = null
         val delta = synchronized(runtime.hubStorageLock) {
+            terminalNavigationToken += 1L
             val closingKey = subwindowSessionKey(state.value)
             val pending = state.value.actionableInteractions
             if (pending.isEmpty()) {
@@ -397,6 +570,7 @@ internal class SpatialSessionStreamCoordinator(
 
     /** Cancels event collectors and auto-retry jobs under `runtime.hubStorageLock` and clears tracking under `terminalGridsLock`. */
     fun clearForTeardownLocked() {
+        terminalNavigationToken += 1L
         wsSnapshotRefreshJob?.cancel()
         wsSnapshotRefreshJob = null
         wsParityRefreshJob?.cancel()
@@ -662,6 +836,7 @@ internal class SpatialSessionStreamCoordinator(
         synchronized(runtime.terminalGridsLock) {
             for (key in candidateKeys.distinct()) {
                 if (!isTerminalInUseLocked(current, key) && activeTerminalSessions.remove(key)) {
+                    onClearTerminalControlLocked(key)
                     unsubTerms += key
                 }
                 if (!isSessionInUseLocked(current, key)) {
@@ -679,18 +854,27 @@ internal class SpatialSessionStreamCoordinator(
                     }
                 }
             }
-            if (subscribeKey != null) {
+            if (subscribeKey != null && !persona.core.contracts.api.TerminalAddress.isPane(subscribeKey.sessionId)) {
                 subscribedSessions += subscribeKey
                 subSess += subscribeKey
+            }
+        }
+        val terminal = runtime.activeTerminalTransport
+        if (terminal != null && unsubTerms.isNotEmpty()) {
+            // Enqueue terminal_unsubscribe + FIFO ping barrier atomically while still holding hubStorageLock,
+            // so a concurrent reopen can never restore tracking before the unsubscribe + barrier are sent.
+            for (key in unsubTerms) {
+                val _ = runCatching { terminal.unsubscribe(key) }
+                onRecordTerminalUnsubscribeBarrier(key, runtime.lifecycleGen)
             }
         }
         return SubscriptionWireDelta(
             hubGen = runtime.lifecycleGen,
             connection = runtime.activeLiveConnection,
-            terminalTransport = runtime.activeTerminalTransport,
+            terminalTransport = terminal,
             subscribeSessions = subSess,
             unsubscribeSessions = unsubSess,
-            unsubscribeTerminals = unsubTerms,
+            unsubscribeTerminals = emptyList(),
         )
     }
 
@@ -794,36 +978,47 @@ internal class SpatialSessionStreamCoordinator(
         fallback = Unit,
     )
 
+    /**
+     * Atomically verifies hub/connection identity and terminal tracking under `hubStorageLock -> terminalGridsLock`
+     * before enqueueing `terminal_subscribe` (non-blocking in-memory WebSocket buffer write), eliminating
+     * close/subscribe races and ensuring strict wire ordering with [unsubscribeTerminalIfUntracked].
+     */
     fun subscribeTerminalIfStillTracked(
         hubGen: Long,
         connection: OkHttpHubConnection?,
         terminalTransport: TerminalTransport,
         sessionKey: SessionKey,
-    ): Boolean = reconcileWireAction(
-        isSameConn = {
-            runtime.lifecycleGen == hubGen &&
-                (connection == null || runtime.activeLiveConnection === connection) &&
-                runtime.activeTerminalTransport === terminalTransport
-        },
-        isTracked = { sessionKey in activeTerminalSessions },
-        wantTracked = true,
-        perform = { onSubscribeTerminalAtCurrentSize(terminalTransport, sessionKey) },
-        compensate = { terminalTransport.unsubscribe(sessionKey) },
-        fallback = false,
-    )
+        isReconnect: Boolean = false,
+    ): Boolean = synchronized(runtime.hubStorageLock) {
+        val sameConn = runtime.lifecycleGen == hubGen &&
+            (connection == null || runtime.activeLiveConnection === connection) &&
+            runtime.activeTerminalTransport === terminalTransport
+        if (!sameConn) return false
+        val tracked = synchronized(runtime.terminalGridsLock) { sessionKey in activeTerminalSessions }
+        if (!tracked) return false
+        onSubscribeTerminalAtCurrentSize(terminalTransport, sessionKey, isReconnect)
+    }
 
+    /**
+     * Atomically verifies the pane is untracked and enqueues `terminal_unsubscribe` followed immediately by
+     * its FIFO WebSocket `ping` barrier under `hubStorageLock`, so no concurrent reopen `terminal_subscribe`
+     * can interleave between `unsubscribe` and `ping`.
+     */
     fun unsubscribeTerminalIfUntracked(
-        terminalTransport: HubTerminalTransport,
+        terminalTransport: TerminalTransport,
         sessionKey: SessionKey,
         expectedHubGen: Long? = null,
-    ) = reconcileWireAction(
-        isSameConn = { (expectedHubGen == null || runtime.lifecycleGen == expectedHubGen) && runtime.activeTerminalTransport === terminalTransport },
-        isTracked = { sessionKey in activeTerminalSessions },
-        wantTracked = false,
-        perform = { terminalTransport.unsubscribe(sessionKey) },
-        compensate = { val _ = onSubscribeTerminalAtCurrentSize(terminalTransport, sessionKey) },
-        fallback = Unit,
-    )
+    ) {
+        synchronized(runtime.hubStorageLock) {
+            val sameConn = (expectedHubGen == null || runtime.lifecycleGen == expectedHubGen) &&
+                runtime.activeTerminalTransport === terminalTransport
+            if (!sameConn) return
+            val stillTracked = synchronized(runtime.terminalGridsLock) { sessionKey in activeTerminalSessions }
+            if (stillTracked) return
+            terminalTransport.unsubscribe(sessionKey)
+            onRecordTerminalUnsubscribeBarrier(sessionKey, expectedHubGen)
+        }
+    }
 
     fun updatePendingInteraction(
         interactionId: String,
@@ -916,7 +1111,9 @@ internal class SpatialSessionStreamCoordinator(
         hubScope: HubScope,
     ) {
         eventCollectorJob?.cancel()
-        eventCollectorJob = activeScope.launch {
+        // UNDISPATCHED registers the SharedFlow subscriber synchronously BEFORE connection.connect() runs,
+        // guaranteeing Socket 1's initial Hello frame is never missed on fast loopback links.
+        eventCollectorJob = activeScope.launch(start = CoroutineStart.UNDISPATCHED) {
             connection.events.collect { event ->
                 if (!runtime.isCurrentHubGen(hubGen)) return@collect
                 applyServerEvent(
@@ -1083,7 +1280,10 @@ internal class SpatialSessionStreamCoordinator(
                 runtime.recordInteractionReansweredLocked()
                 state.update { current -> SpatialServerEventProjection.applyInteractionReanswered(current, event) }
             }
+            is Hello -> onEventStreamHello(event, hubGen)
+            is Pong -> onEventStreamPong(event.id, hubGen)
             is TerminalEvent -> onApplyTerminalEvent(event, hubGen)
+            is TerminalControlEvent -> onApplyTerminalControlEvent(event, hubGen)
             is SavedPromptsEvent -> onSavedPromptsEvent(event.manager, hubGen)
             is StarredMessagesEvent -> onStarredMessagesEvent(event.manager, hubGen)
             else -> {

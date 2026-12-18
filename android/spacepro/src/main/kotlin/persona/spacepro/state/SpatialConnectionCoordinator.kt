@@ -90,6 +90,7 @@ internal class SpatialConnectionCoordinator(
     private val starredMessagesCoordinator: SpatialStarredMessagesCoordinator,
     private val agentLifecycleCoordinator: SpatialAgentLifecycleCoordinator,
     private val agentModesCoordinator: SpatialAgentModesCoordinator,
+    private val terminalPanesCoordinator: SpatialTerminalPanesCoordinator,
     private val messageSendCoordinator: SpatialMessageSendCoordinator,
     private val sessionStreamCoordinator: SpatialSessionStreamCoordinator,
     private val onCancelVoiceListening: () -> Unit,
@@ -101,6 +102,7 @@ internal class SpatialConnectionCoordinator(
     private var localProbeJob: Job? = null
     private var noticeCollectorJob: Job? = null
     private var connectionStateJob: Job? = null
+    private var socketHelloJob: Job? = null
     private var routeStateJob: Job? = null
     private var featureStateJob: Job? = null
     private var tunnelStatusJob: Job? = null
@@ -456,6 +458,13 @@ internal class SpatialConnectionCoordinator(
                             archivedSessions = SpatialAgentLifecycleModel.demoArchivedSessions(machines, localizedContext),
                             archivesLoaded = true,
                         ),
+                        terminalPanes = SpatialTerminalPanesState(
+                            available = true,
+                            homeSpaceAvailable = true,
+                            openInFolderAvailable = true,
+                            newSpaceAvailable = true,
+                            canWrite = true,
+                        ),
                     )
                 }
                 sessionStreamCoordinator.attachHubCollectorsLocked(
@@ -797,6 +806,22 @@ internal class SpatialConnectionCoordinator(
             config = config,
             initialNetwork = HubNetwork(id = "spacepro", available = true),
             onReady = { conn ->
+                // Reset any stale prior-socket grants ONCE while preserving terminals already subscribed on this
+                // exact socket generation, and immediately resubscribe remaining tracked terminals BEFORE HTTP
+                // hydration starts so slow HTTP calls or the 8s onReady timeout never strand terminal streams.
+                val readySockGen = conn.currentHello.value?.generation
+                terminalCoordinator.onSocketReconnectReset(hubGen, preserveSocketGen = readySockGen)
+                for (key in sessionStreamCoordinator.trackedTerminalsSnapshot()) {
+                    if (!runtime.isCurrentLiveConnection(hubGen, conn)) break
+                    if (terminalCoordinator.isSubscribedOnCurrentSocket(key)) continue
+                    sessionStreamCoordinator.subscribeTerminalIfStillTracked(
+                        hubGen = hubGen,
+                        connection = conn,
+                        terminalTransport = terminalTransport,
+                        sessionKey = key,
+                        isReconnect = true,
+                    )
+                }
                 refreshLiveSnapshot(
                     hubGen = hubGen,
                     connection = conn,
@@ -906,6 +931,7 @@ internal class SpatialConnectionCoordinator(
                 }
                 starredMessagesCoordinator.onHubFeaturesChanged()
                 agentLifecycleCoordinator.onHubFeaturesChanged(features, hubGen)
+                terminalPanesCoordinator.onHubFeaturesChanged(features, hubGen)
             }
         }
         tunnelStatusJob?.cancel()
@@ -919,6 +945,16 @@ internal class SpatialConnectionCoordinator(
                 }
         }
         sshTunnel.show(hubId)
+        socketHelloJob?.cancel()
+        socketHelloJob = childScope.launch {
+            connection.currentHello.collect { hello ->
+                // Reset terminal grants ONLY when the underlying socket actually drops (`hello == null`),
+                // never on temporary slow-ping `Connecting` degradation of the same live socket.
+                if (hello == null) {
+                    terminalCoordinator.onSocketReconnectReset(hubGen, onlyIfDisconnected = true)
+                }
+            }
+        }
         routeStateJob?.cancel()
         routeStateJob = childScope.launch {
             connection.route.collect { route ->
@@ -1013,7 +1049,7 @@ internal class SpatialConnectionCoordinator(
         childScope: CoroutineScope,
         chatTransport: ChatTransport,
         messageTransport: HttpMessageTransport,
-        terminalTransport: HubTerminalTransport,
+        terminalTransport: persona.core.contracts.api.TerminalTransport,
         inboxTransport: HttpInboxAssistantTransport,
         driftRetryAttempt: Int = 0,
     ): Boolean {
@@ -1112,11 +1148,13 @@ internal class SpatialConnectionCoordinator(
         }
         reconciled.terminalsToResubscribe.forEach { key ->
             if (!runtime.isCurrentLiveConnection(hubGen, connection)) return false
+            if (terminalCoordinator.isSubscribedOnCurrentSocket(key)) return@forEach
             sessionStreamCoordinator.subscribeTerminalIfStillTracked(
                 hubGen = hubGen,
                 connection = connection,
                 terminalTransport = terminalTransport,
                 sessionKey = key,
+                isReconnect = false,
             )
         }
         parityCoordinator.refreshHubParityFor(hubGen, connection, childScope)
@@ -1150,6 +1188,7 @@ internal class SpatialConnectionCoordinator(
         parityCoordinator.clearLocked()
         noticeCollectorJob?.cancel()
         connectionStateJob?.cancel()
+        socketHelloJob?.cancel()
         routeStateJob?.cancel()
         featureStateJob?.cancel()
         tunnelStatusJob?.cancel()
@@ -1161,6 +1200,7 @@ internal class SpatialConnectionCoordinator(
         sshTunnel.show(null)
         noticeCollectorJob = null
         connectionStateJob = null
+        socketHelloJob = null
         routeStateJob = null
         featureStateJob = null
         // Clear decoded chat images so prior hub media never persists in RAM across disconnect/switch/demo exit.
@@ -1175,6 +1215,7 @@ internal class SpatialConnectionCoordinator(
         starredMessagesCoordinator.clearLocked()
         agentLifecycleCoordinator.clearLocked()
         agentModesCoordinator.clearLocked()
+        terminalPanesCoordinator.clearLocked()
         state.update {
             it.copy(
                 approvalReceipt = null,
@@ -1186,6 +1227,7 @@ internal class SpatialConnectionCoordinator(
                 highlightedMessageTarget = null,
                 agentLifecycle = SpatialAgentLifecycleState(),
                 agentModes = SpatialAgentModesState(),
+                terminalPanes = SpatialTerminalPanesState(),
                 inboxThreads = emptyMap(),
                 inboxDoneHistory = emptyList(),
                 inboxDoneHistoryLoading = false,

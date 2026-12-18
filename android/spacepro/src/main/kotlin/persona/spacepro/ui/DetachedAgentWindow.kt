@@ -381,6 +381,7 @@ fun DetachedAgentWindow(
                     onSendTerminalKeys = controller::sendTerminalKeys,
                     onTerminalViewport = controller::setTerminalViewport,
                     onTerminalPanelGone = controller::releaseTerminalViewport,
+                    onTakeOverTerminal = { key -> val _ = controller.takeOverTerminal(key) },
                 )
             }
         }

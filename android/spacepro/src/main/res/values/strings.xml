@@ -34,8 +34,8 @@
     <string name="spacepro_offline_badge">Offline</string>
     <string name="spacepro_connecting_badge">Connecting</string>
     <string name="spacepro_connection_app_too_old">App update required</string>
-    <string name="spacepro_connection_hub_too_old">Hub update required</string>
-    <string name="spacepro_connection_app_too_old_guidance">This Persona app is too old for the hub, so automatic reconnect paused. Update the Persona app, then reconnect.</string>
+    <string name="spacepro_connection_hub_too_old">Persona server update required</string>
+    <string name="spacepro_connection_app_too_old_guidance">This Persona app is too old for the Persona server, so automatic reconnect paused. Update the Persona app, then reconnect.</string>
     <string name="spacepro_connection_hub_too_old_guidance">The Persona server is too old for this app, so automatic reconnect paused. Update the Persona server, then reconnect.</string>
 
     <string name="spacepro_composer_placeholder">Ask your assistant…</string>
@@ -643,4 +643,48 @@
     <string name="spacepro_agent_modes_partial_failure">Earlier setting changes succeeded, but a later step did not complete:</string>
     <string name="spacepro_agent_modes_show_all_models">Show all (%1$d)</string>
     <string name="spacepro_agent_modes_show_fewer_models">Show fewer</string>
+
+    <!-- Wave 16: Native Standalone Terminal Panes & Home Shell -->
+    <string name="spacepro_terminals_button">Terminals</string>
+    <string name="spacepro_terminals_title">Terminal panes</string>
+    <string name="spacepro_terminals_home_shell">Home shell</string>
+    <string name="spacepro_terminals_home_space_label">My terminals</string>
+    <string name="spacepro_terminals_home_badge">Home</string>
+    <string name="spacepro_terminals_loading">Loading terminal panes…</string>
+    <string name="spacepro_terminals_loading_short">Loading…</string>
+    <string name="spacepro_terminals_empty">No open terminal panes on this computer.</string>
+    <string name="spacepro_terminals_read_only_hint">Read-only device: terminal actions require full access.</string>
+    <string name="spacepro_terminals_new_tab">New tab</string>
+    <string name="spacepro_terminals_tab_prefix">Tab · %1$s</string>
+    <string name="spacepro_terminals_rename_tab_placeholder">Tab label…</string>
+    <string name="spacepro_terminals_pane_agent_badge">Agent</string>
+    <string name="spacepro_terminals_pane_shell_badge">Shell</string>
+    <string name="spacepro_terminals_split_right">Split right</string>
+    <string name="spacepro_terminals_split_down">Split down</string>
+    <string name="spacepro_terminals_close_pane">Close pane</string>
+    <string name="spacepro_terminals_close_pane_prompt">Close terminal pane “%1$s”?</string>
+    <string name="spacepro_terminals_close_pane_confirm">Confirm close pane</string>
+    <string name="spacepro_terminals_close_tab">Close tab</string>
+    <string name="spacepro_terminals_close_tab_prompt">Close tab “%1$s” and all panes inside it?</string>
+    <string name="spacepro_terminals_close_tab_confirm">Confirm close tab</string>
+    <string name="spacepro_terminals_close_finished">Clean finished</string>
+    <string name="spacepro_terminals_close_finished_confirm_prompt">Close %1$d finished terminal pane(s)?</string>
+    <string name="spacepro_terminals_close_finished_confirm_action">Close %1$d finished</string>
+    <string name="spacepro_terminals_err_home_outdated">Update Persona on this computer to use Home shell.</string>
+    <string name="spacepro_terminals_err_home_forbidden">This device does not have full access to open terminals.</string>
+    <string name="spacepro_terminals_err_invalid_tab_label">Tab label must be 1 to 80 characters.</string>
+    <string name="spacepro_terminals_fb_home_opened">Home shell opened</string>
+    <string name="spacepro_terminals_fb_tab_opened">New terminal tab opened</string>
+    <string name="spacepro_terminals_fb_pane_split">Pane split</string>
+    <string name="spacepro_terminals_fb_tab_renamed">Tab renamed</string>
+    <string name="spacepro_terminals_fb_pane_closed">Pane closed</string>
+    <string name="spacepro_terminals_fb_tab_closed">Tab closed</string>
+    <string name="spacepro_terminals_fb_finished_closed">Closed %1$d finished pane(s)</string>
+    <string name="spacepro_terminals_fb_no_finished">No finished terminal panes to close</string>
+    <string name="spacepro_terminal_control_starting">Requesting terminal control…</string>
+    <string name="spacepro_terminal_control_busy">Terminal in use on another device</string>
+    <string name="spacepro_terminal_control_taken">Terminal control taken over</string>
+    <string name="spacepro_terminal_control_unsupported">Interactive terminal control unavailable</string>
+    <string name="spacepro_terminal_take_over">Take over</string>
+    <string name="spacepro_terminal_input_disconnected">Terminal disconnected; input was not sent.</string>
 </resources>

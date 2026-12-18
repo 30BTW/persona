@@ -140,6 +140,23 @@ private fun CockpitContent(
             onOpenSnapshot = controller::openStarredSnapshot,
         )
     }
+    val terminalPaneCallbacks = remember(controller) {
+        TerminalPaneCallbacks(
+            onRefreshPanes = controller::refreshMachineTerminalPanes,
+            onOpenHomeShell = { machineId -> controller.openMachineHomeShell(machineId) },
+            onOpenPane = { machineId, pane, hostKind -> controller.openTerminalPaneItem(machineId, pane, hostKind) },
+            onOpenNewTab = { machineId, wsId, hostKind -> controller.openNewTerminalTab(machineId, wsId, hostKind) },
+            onSplitPane = { machineId, pane, dir, hostKind -> controller.splitTerminalPane(machineId, pane, dir, hostKind) },
+            onRenameTab = { machineId, tabId, label, hostKind -> controller.renameTerminalTab(machineId, tabId, label, hostKind) },
+            onClosePane = { machineId, pane, terminal, hostKind -> controller.closeTerminalPane(machineId, pane, terminal, hostKind) },
+            onCloseTab = { machineId, tabId, hostKind, terms -> controller.closeTerminalTab(machineId, tabId, hostKind, terms) },
+            onPreviewCloseFinished = controller::previewCloseFinishedPanes,
+            onConfirmCloseFinished = controller::confirmCloseFinishedPanes,
+            onDismissFinishedPreview = controller::dismissCloseFinishedPreview,
+            onDismissError = controller::dismissTerminalPanesError,
+            onTakeOverTerminal = { key -> val _ = controller.takeOverTerminal(key) },
+        )
+    }
     val followPoints = remember(isRtl) {
         setOf(ViewPoint.Front, if (isRtl) ViewPoint.Right else ViewPoint.Left)
     }
@@ -147,6 +164,7 @@ private fun CockpitContent(
     val activeSlot = when {
         state.settingsOpen -> MainContentSlot.Settings
         state.workspaceMode == WorkspaceMode.Unpaired -> MainContentSlot.Connect
+        state.subwindowMode is SubwindowMode.TerminalPane -> MainContentSlot.Session
         state.primaryDestination == PrimaryDestination.Agents && state.subwindowMode is SubwindowMode.AgentInspector -> MainContentSlot.Session
         state.primaryDestination == PrimaryDestination.Assistant && state.activeWebDestination != null ->
             MainContentSlot.WebParity
@@ -154,8 +172,10 @@ private fun CockpitContent(
         else -> MainContentSlot.Agents
     }
 
-    val terminalFocused = activeSlot == MainContentSlot.Session &&
-        (state.subwindowMode as? SubwindowMode.AgentInspector)?.tab == SubwindowTab.Terminal
+    val terminalFocused = activeSlot == MainContentSlot.Session && (
+        (state.subwindowMode as? SubwindowMode.AgentInspector)?.tab == SubwindowTab.Terminal ||
+            state.subwindowMode is SubwindowMode.TerminalPane
+        )
     val canDismissLayer = state.quickSwitcherOpen ||
         state.subwindowMode != SubwindowMode.None ||
         state.settingsOpen ||
@@ -297,8 +317,17 @@ private fun CockpitContent(
                     ) { slot ->
                         when (slot) {
                             MainContentSlot.Session -> {
-                                val mode = state.subwindowMode as? SubwindowMode.AgentInspector
-                                if (mode != null) CockpitDetail(state, controller, mode, photoActions, onClose = controller::closeSubwindow)
+                                val mode = state.subwindowMode
+                                if (mode is SubwindowMode.AgentInspector || mode is SubwindowMode.TerminalPane) {
+                                    CockpitDetail(
+                                        state = state,
+                                        controller = controller,
+                                        mode = mode,
+                                        photoActions = photoActions,
+                                        terminalPaneCallbacks = terminalPaneCallbacks,
+                                        onClose = controller::closeSubwindow,
+                                    )
+                                }
                             }
                             MainContentSlot.Connect -> ConnectionWelcome(
                                 state = state,
@@ -396,6 +425,7 @@ private fun CockpitContent(
                                         onRequestSecondOpinion = { targetKey, req ->
                                             controller.requestSecondOpinion(targetKey, req)
                                         },
+                                        terminalPaneCallbacks = terminalPaneCallbacks,
                                     )
                                 } else {
                                     HubParityWebPane(
@@ -584,6 +614,7 @@ private fun CockpitDetail(
     controller: SpatialAppController,
     mode: SubwindowMode,
     photoActions: PhotoComposerActions,
+    terminalPaneCallbacks: TerminalPaneCallbacks = TerminalPaneCallbacks(),
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -656,6 +687,7 @@ private fun CockpitDetail(
                 onDismissError = controller::dismissAgentModeError,
             )
         },
+        terminalPaneCallbacks = terminalPaneCallbacks,
     )
 }
 

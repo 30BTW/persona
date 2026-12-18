@@ -46,6 +46,7 @@ internal class SpatialMessageSendCoordinator(
     ) -> Unit,
     private val onOpenAgentInSubwindow: (SessionKey, SubwindowTab) -> Unit,
     private val onSendTerminalKeys: (SessionKey, List<String>, String) -> Unit,
+    private val onNavigateToAssistantForVoice: () -> Unit = {},
 ) {
     private val retryOpIds = mutableMapOf<SessionKey, Pair<String, String>>()
 
@@ -68,6 +69,7 @@ internal class SpatialMessageSendCoordinator(
     fun dispatchVoicePrompt(prompt: String): Boolean {
         val text = prompt.trim()
         if (text.isEmpty()) return false
+        onNavigateToAssistantForVoice()
         synchronized(runtime.hubStorageLock) {
             val target = state.value.activeAssistantSession?.key
             if (target == null || runtime.activeMessageTransport == null || runtime.activeHubScope == null) {
@@ -84,7 +86,6 @@ internal class SpatialMessageSendCoordinator(
                 }
                 return false
             }
-            state.update { it.copy(primaryDestination = PrimaryDestination.Assistant, activeWebDestination = null) }
             return submitMessage(target, text, withComposer = false) == SpatialAppController.SubmitResult.Sent
         }
     }
