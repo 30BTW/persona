@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -370,7 +371,8 @@ func cmpOr(a, b string) string {
 }
 
 // StageMessage renders the compact handoff an advancing stage receives on an existing or newly started Agent.
-func StageMessage(p *assistantwire.RolePipeline, stageIndex int, language, title, notes string) string {
+func StageMessage(p *assistantwire.RolePipeline, stageIndex int, locale, title, notes string) string {
+	language := answerlang.Of(locale)
 	stage := p.Stages[stageIndex]
 	var rework *assistantwire.RolePipelineRework
 	if len(p.Reworks) > 0 && p.Reworks[len(p.Reworks)-1].Round == p.ReworkRounds && p.ReworkRounds > 0 {
@@ -411,8 +413,8 @@ func StageMessage(p *assistantwire.RolePipeline, stageIndex int, language, title
 
 // VerifySeatMessage renders one parallel verification seat's English single-source prompt, naming its @role and the
 // exact locked commit SHA.
-func VerifySeatMessage(p *assistantwire.RolePipeline, stageIndex int, kind string, role assistantwire.CollaborationRoleSlug, head, language string) string {
-	return prompts.RenderRoleVerifySeat(prompts.RoleVerifySeatPrompt{Language: language, Index: stageIndex + 1, Total: len(p.Stages),
+func VerifySeatMessage(p *assistantwire.RolePipeline, stageIndex int, kind string, role assistantwire.CollaborationRoleSlug, head, locale string) string {
+	return prompts.RenderRoleVerifySeat(prompts.RoleVerifySeatPrompt{Language: answerlang.Of(locale), Index: stageIndex + 1, Total: len(p.Stages),
 		Role: string(role), Kind: kind, Head: head, Prompt: p.Stages[stageIndex].Prompt})
 }
 

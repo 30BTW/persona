@@ -119,7 +119,7 @@ wait_seconds only observes one immediate task dispatch inline ≤50s: completed(
             "description": "leader starts/reviews workers"
           },
 {{if .CollaborationRoles}}
-          "role_pipeline": {"type": "object", "description": "{{if eq .Lang "ja"}}一つの成果を引き継ぐ。役割は一覧の @名。{{else if .Lang}}Handoff on one deliverable. Use listed @roles.{{else}}同一成果交接，使用目录中的 @角色。{{end}} enabled:true, stages[{role,kind,prompt,parallel_roles?}] (parallel_roles: 2-4 unique read-only @roles for review/verify)"},
+          "role_pipeline": {"type": "object", "description": "Handoff on one deliverable. Use listed @roles. enabled:true, stages[{role,kind,prompt,parallel_roles?}] (parallel_roles: 2-4 unique read-only @roles for review/verify)"},
 {{end}}
           "ultracode": {
             "type": "boolean",
@@ -255,7 +255,7 @@ wait_seconds only observes one immediate task dispatch inline ≤50s: completed(
           },
           "tier": {
             "type": "string",
-            "description": "{{if .CollaborationRoles}}{{if eq .Lang "ja"}}派遣する協力ロールのハンドル。省略すると既定のロールを使う。{{else if eq .Lang "en"}}Worker collaboration role handle. Omit to use the default role.{{else}}派发角色的句柄，省略时使用默认角色。{{end}}{{else}}preset; launcher/model/effort/speed win{{end}}"
+            "description": "{{if .CollaborationRoles}}Worker collaboration role handle. Omit to use the default role.{{else}}preset; launcher/model/effort/speed win{{end}}"
           },
           "speed": {
             "type": "string",

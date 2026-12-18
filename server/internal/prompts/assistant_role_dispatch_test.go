@@ -82,7 +82,7 @@ func TestGoldenCollaborationRoleDispatch(t *testing.T) {
 func TestRolePlanToolAdmission(t *testing.T) {
 	for _, lang := range []string{"zh-Hans", "en", "ja"} {
 		for _, on := range []bool{false, true} {
-			for i, tool := range []proto.Tool{WireTools([]string{"task_plan"}, on)[0], LeaderWireToolsGated(on, lang, false)[0]} {
+			for i, tool := range []proto.Tool{LocalizeWireTools(WireTools([]string{"task_plan"}, on), lang)[0], LeaderWireToolsGated(on, lang, false)[0]} {
 				var schema struct {
 					Properties map[string]struct {
 						Items struct{ Properties map[string]json.RawMessage }

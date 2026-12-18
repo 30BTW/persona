@@ -79,7 +79,7 @@ Hand part of your own task to workers. Only delegated leaders have this tool. Ea
           },
           "tier": {
             "type": "string",
-            "description": "{{if .CollaborationRoles}}{{if eq .Lang "ja"}}派遣する協力ロールのハンドル。省略すると既定のロールを使う。{{else if eq .Lang "en"}}Worker collaboration role handle. Omit to use the default role.{{else}}派发角色的句柄，省略时使用默认角色。{{end}}{{else}}optional collaboration role handle; use the snapshot and honor explicit launcher/model/effort/speed{{end}}"
+            "description": "{{if .CollaborationRoles}}Worker collaboration role handle. Omit to use the default role.{{else}}optional collaboration role handle; use the snapshot and honor explicit launcher/model/effort/speed{{end}}"
           },
           "speed": {
             "type": "string",
