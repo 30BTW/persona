@@ -7,6 +7,8 @@
 #   ./scripts/deploy/deploy.sh --platforms host <machine id>  # only the deploy computer's platform
 # --fast-web (or PERSONA_DEPLOY_WEB_SCRIPT=build:development) skips test type checks, Brotli and size budgets.
 # Without it, web and full hub deploys use the release build (npm run build).
+# --skip-web (or PERSONA_DEPLOY_SKIP_WEB=1) skips building and uploading the web client during a hub deploy.
+# --go-jobs N or --go-jobs=N (or PERSONA_DEPLOY_GO_JOBS) sets concurrent go build jobs (default: 5; 1 for serial).
 # --platforms LIST or --platforms=LIST overrides PERSONA_DEPLOY_PLATFORMS. Use comma-separated names
 # (linux-amd64,darwin-arm64), host, or auto for reachable targets. Default: build all six platforms.
 # A filtered hub deploy keeps only the selected platforms in the local Redeploy cache.
@@ -44,6 +46,8 @@ WINDOWS_PLATFORMS=(windows-amd64 windows-arm64)
 ALL_PLATFORMS=("${PLATFORMS[@]}" "${WINDOWS_PLATFORMS[@]}")
 platform_filter=${PERSONA_DEPLOY_PLATFORMS:-}
 web_script=${PERSONA_DEPLOY_WEB_SCRIPT:-build}
+skip_web=${PERSONA_DEPLOY_SKIP_WEB:-0}
+go_jobs=${PERSONA_DEPLOY_GO_JOBS:-5}
 invalid_platform() {
   echo "deploy: invalid platform '$1'; allowed: ${ALL_PLATFORMS[*]} host auto" >&2
   exit 2
@@ -52,6 +56,11 @@ ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --fast-web) web_script=build:development ;;
+    --skip-web) skip_web=1 ;;
+    --go-jobs)
+      [ $# -ge 2 ] || { echo "--go-jobs needs a value" >&2; exit 2; }
+      go_jobs=$2; shift ;;
+    --go-jobs=*) go_jobs=${1#*=} ;;
     --platforms)
       [ $# -ge 2 ] || { echo "--platforms needs a value" >&2; exit 2; }
       platform_filter=$2; [ -n "$platform_filter" ] || invalid_platform ""; shift ;;
@@ -72,6 +81,15 @@ case "$web_script" in
   build | build:development) ;;
   *) echo "PERSONA_DEPLOY_WEB_SCRIPT must be build or build:development" >&2; exit 2 ;;
 esac
+case "$skip_web" in
+  "" | 0) skip_web=0 ;;
+  1) ;;
+  *) echo "PERSONA_DEPLOY_SKIP_WEB must be 0 or 1" >&2; exit 2 ;;
+esac
+if [[ ! "$go_jobs" =~ ^[1-9][0-9]*$ ]]; then
+  echo "deploy: --go-jobs must be a positive integer (got '$go_jobs')" >&2
+  exit 2
+fi
 if [ -n "$ADMIN_ACCESS" ] && ! admin_access_valid "$ADMIN_ACCESS" "$ADMIN_CIDRS"; then
   echo "--admin-access must be loopback, lan, cidrs (with --admin-cidrs a,b) or any" >&2
   exit 2
@@ -175,17 +193,19 @@ build_web() {
 
 # Wait for both jobs even if one fails. Keep the deploy lock until neither can write to bin/ or dist/.
 build_assets() {
-  local go_pid= web_pid go_status=0 web_status=0
+  local go_pid= web_pid= go_status=0 web_status=0
   build_dir=$(mktemp -d)
   trap 'rm -rf "$build_dir"' EXIT
   if [ "${TARGETS[*]}" != web ]; then
     build_go "$build_dir/packages" >"$build_dir/go.log" 2>&1 &
     go_pid=$!
   fi
-  build_web >"$build_dir/web.log" 2>&1 &
-  web_pid=$!
+  if [ "$skip_web" != 1 ]; then
+    build_web >"$build_dir/web.log" 2>&1 &
+    web_pid=$!
+  fi
   if [ -n "$go_pid" ]; then wait "$go_pid" || go_status=$?; fi
-  wait "$web_pid" || web_status=$?
+  if [ -n "$web_pid" ]; then wait "$web_pid" || web_status=$?; fi
   if [ "$go_status" != 0 ]; then
     cat "$build_dir/go.log" >&2
     echo "go: build failed (output above); nothing was deployed" >&2
@@ -203,7 +223,7 @@ build_assets() {
   fi
   rm -rf "$build_dir"
   trap - EXIT
-  if [ -f ../web/package.json ]; then echo "built web"; fi
+  if [ "$skip_web" != 1 ] && [ -f ../web/package.json ]; then echo "built web"; fi
 }
 
 # upload_web: the built web client (build_web) replaces the old one within the hub's selected state root, keeping the
@@ -225,7 +245,15 @@ $(cat ../scripts/deploy/web-swap.sh)"
   fi
   echo "web: deployed to the hub state root"
 }
-if [ "${TARGETS[*]}" = web ]; then build_assets; upload_web; exit 0; fi
+if [ "${TARGETS[*]}" = web ]; then
+  if [ "$skip_web" = 1 ]; then
+    echo "deploy: --skip-web cannot be used with the web target" >&2
+    exit 2
+  fi
+  build_assets
+  upload_web
+  exit 0
+fi
 # Other machines first, the hub (restart) last: the hub only picks up a new node binary when it reconnects.
 ORDERED=()
 for t in "${TARGETS[@]}"; do [ "$t" != "$HUB" ] && ORDERED+=("$t"); done
@@ -752,18 +780,79 @@ if [ ${#omitted[@]} -gt 0 ] && [[ " ${TARGETS[*]} " == *" $HUB "* ]]; then
 fi
 
 staged_hub=
+hub_plat=
 TAGS="$(cat build-tags.txt)"
+run_go_builds() {
+  local total=${#GO_BUILD_OS[@]} idx=0 batch_end b_idx job_dir first_err=0 i rc
+  local pids=() labels=() logs=()
+  [ "$total" -gt 0 ] || return 0
+  if [ "$go_jobs" -eq 1 ]; then
+    for ((idx = 0; idx < total; idx++)); do
+      GOOS="${GO_BUILD_OS[$idx]}" GOARCH="${GO_BUILD_ARCH[$idx]}" CGO_ENABLED=0 \
+        go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "${GO_BUILD_OUT[$idx]}" "${GO_BUILD_PKG[$idx]}"
+    done
+    return 0
+  fi
+  job_dir=$(mktemp -d)
+  while [ "$idx" -lt "$total" ]; do
+    batch_end=$((idx + go_jobs))
+    [ "$batch_end" -le "$total" ] || batch_end=$total
+    pids=()
+    labels=()
+    logs=()
+    for ((b_idx = idx; b_idx < batch_end; b_idx++)); do
+      local log_file="$job_dir/$b_idx.log"
+      (
+        GOOS="${GO_BUILD_OS[$b_idx]}" GOARCH="${GO_BUILD_ARCH[$b_idx]}" CGO_ENABLED=0 \
+          go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "${GO_BUILD_OUT[$b_idx]}" "${GO_BUILD_PKG[$b_idx]}"
+      ) >"$log_file" 2>&1 &
+      pids+=("$!")
+      labels+=("${GO_BUILD_OUT[$b_idx]}")
+      logs+=("$log_file")
+    done
+    first_err=0
+    for ((i = 0; i < ${#pids[@]}; i++)); do
+      rc=0
+      wait "${pids[$i]}" || rc=$?
+      if [ -s "${logs[$i]}" ]; then
+        if [ "$rc" -ne 0 ]; then
+          echo "go build failed (${labels[$i]}):" >&2
+          cat "${logs[$i]}" >&2
+        else
+          cat "${logs[$i]}"
+        fi
+      elif [ "$rc" -ne 0 ]; then
+        echo "go build failed (${labels[$i]}, exit $rc)" >&2
+      fi
+      if [ "$rc" -ne 0 ] && [ "$first_err" -eq 0 ]; then first_err=$rc; fi
+    done
+    if [ "$first_err" -ne 0 ]; then
+      rm -rf "$job_dir"
+      return "$first_err"
+    fi
+    idx=$batch_end
+  done
+  rm -rf "$job_dir"
+}
 build_go() {
   local plat p
   # The runtime packages personad carries (the DSH plugin's code, docs/integrations/runtimes.md "Auto-update"), from integrations/.
   go generate ./internal/runtimepkg
   prepare_build_outputs
+  if [ -n "$staged_hub" ]; then prepare_build_output "$staged_hub"; fi
   PACKAGES=()
+  GO_BUILD_OS=()
+  GO_BUILD_ARCH=()
+  GO_BUILD_OUT=()
+  GO_BUILD_PKG=()
   # Each platform gets the programs its nodes and managers can run. The connector
   # package is available for a switch from SSH to Persona Link.
   for plat in "${PLATFORMS[@]}"; do
     for p in personad persona-node persona-manager persona-link; do
-      GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$p-$plat" "./cmd/$p"
+      GO_BUILD_OS+=("${plat%-*}")
+      GO_BUILD_ARCH+=("${plat#*-}")
+      GO_BUILD_OUT+=("bin/$p-$plat")
+      GO_BUILD_PKG+=("./cmd/$p")
       PACKAGES+=("$p-$plat")
     done
   done
@@ -772,24 +861,31 @@ build_go() {
   # and the one an earlier deploy or update left there is another build (#12958).
   for plat in ${WINDOWS_PLATFORMS[@]+"${WINDOWS_PLATFORMS[@]}"}; do
     for p in personad persona-node; do
-      GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$p-$plat.exe" "./cmd/$p"
+      GO_BUILD_OS+=("${plat%-*}")
+      GO_BUILD_ARCH+=("${plat#*-}")
+      GO_BUILD_OUT+=("bin/$p-$plat.exe")
+      GO_BUILD_PKG+=("./cmd/$p")
       PACKAGES+=("$p-$plat.exe")
     done
   done
+  # Stage the split hub in the same Go build batch so hub deploys do not serialize an extra link step after build_assets.
+  if [ -n "$staged_hub" ]; then
+    GO_BUILD_OS+=("${hub_plat%-*}")
+    GO_BUILD_ARCH+=("${hub_plat#*-}")
+    GO_BUILD_OUT+=("$staged_hub")
+    GO_BUILD_PKG+=("./cmd/persona-hub")
+  fi
+  run_go_builds
   adhoc_identifiers bin
   echo "built $VERSION"
   if [ "$#" -gt 0 ]; then printf '%s\n' "${PACKAGES[*]}" > "$1"; fi
 }
 
-# The web client goes with the hub. Node-only deploys need just the Go builds.
+# The web client goes with the hub unless --skip-web is set. Node-only deploys need just the Go builds.
 if [[ " ${TARGETS[*]} " == *" $HUB "* ]]; then
-  build_assets
-  # Stage the split hub here too. A late compile in install_program could leave nodes partially updated.
   hub_plat=$(machine_platform "$HUB") || exit 2
   staged_hub="bin/persona-hub-$hub_plat"
-  prepare_build_output "$staged_hub"
-  GOOS=${hub_plat%-*} GOARCH=${hub_plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "$staged_hub" ./cmd/persona-hub
-  adhoc_identifiers "$staged_hub"
+  build_assets
 else
   build_go
 fi
@@ -839,7 +935,11 @@ for t in "${TARGETS[@]}"; do
       hub_state '"$PERSONA_HOME/bin/personad" hub sync-local-node' ||
         echo "hub: could not request an idle restart of its resident node" >&2
       echo "$t: hub on the new binary"
-      upload_web ;;
+      if [ "$skip_web" = 1 ]; then
+        echo "web: skipped (--skip-web)"
+      else
+        upload_web
+      fi ;;
     *)
       [[ " $PERSONA_MACHINES " == *" $t "* ]] || { echo "unknown machine $t (not in the config)" >&2; exit 2; }
       if [[ "$PREFLIGHT_UNREACHABLE_TARGETS" == *" $t "* ]]; then continue; fi

@@ -472,7 +472,7 @@ if [[ "$*" == *"bin/personad-linux-amd64 "* ]]; then
   touch "$HOME/go-ran"
   if [ "$FAIL" = go ]; then echo "Go diagnostic" >&2; exit 7; fi
 fi
-if [[ "$*" == *"./cmd/persona-hub" ]]; then echo "Hub diagnostic" >&2; exit 8; fi
+if [ "$FAIL" = hub ] && [[ "$*" == *"./cmd/persona-hub" ]]; then echo "Hub diagnostic" >&2; exit 8; fi
 exit 0
 ''')
         executable(self.commands / 'npm', '''#!/usr/bin/env bash

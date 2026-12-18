@@ -144,9 +144,13 @@ class DeployBuildsEveryPlatformTests(unittest.TestCase):
         loop = text[build:text.index('\n  done\n', build)]
         # Every program a node, a manager or a switch to Persona Link runs is built for every platform, and each build is
         # one of the packages the hub gets.
-        self.assertIn('for p in personad persona-node persona-manager persona-link; do\n'
-                      '      GOOS=${plat%-*} GOARCH=${plat#*-}', loop)
-        self.assertIn('-o "bin/$p-$plat" "./cmd/$p"\n      PACKAGES+=("$p-$plat")', loop)
+        self.assertIn('for p in personad persona-node persona-manager persona-link; do', loop)
+        self.assertIn('GO_BUILD_OS+=("${plat%-*}")', loop)
+        self.assertIn('GO_BUILD_ARCH+=("${plat#*-}")', loop)
+        self.assertIn('GO_BUILD_OUT+=("bin/$p-$plat")', loop)
+        self.assertIn('GO_BUILD_PKG+=("./cmd/$p")', loop)
+        self.assertIn('PACKAGES+=("$p-$plat")', loop)
+        self.assertIn('GOOS="${GO_BUILD_OS[$idx]}" GOARCH="${GO_BUILD_ARCH[$idx]}" CGO_ENABLED=0', text)
         self.assertIn('PACKAGES+=("$p-$plat.exe")', text)
         # The hub publishes them with the same publisher as its own updates (update.PublishPackages), from a private
         # staging directory: it lands each binary whole, its old version file gone first and the new one written last
