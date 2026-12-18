@@ -1,23 +1,23 @@
-// Package asidepolicy decides whether a conversation that claims to be a side chat may act as its source
-// conversation. It reads only what the manager recorded; a parent the model names is never an input.
-//
-//persona:layer library
-package asidepolicy
+// Side-chat source authority for the aside component: decides whether a conversation that claims to be a side chat
+// may act as its source conversation. It reads only what the manager recorded; a parent the model names is never an
+// input.
+package aside
 
 import "errors"
 
-// source is what the manager's books say about the caller. The zero source is an unreadable book.
-type source struct {
+// policySource is what the manager's books say about the caller. The zero value is an unreadable book.
+type policySource struct {
 	session, parent, startParent string
 	aside, known, recorded       bool // the book's answer for the caller
 	parentAside, parentReadable  bool // the book's answer for its source
 	startKnown                   bool // the manager's own in-flight side-chat start names one source
 }
 
-// New is what the manager's books say: the caller's session, its recorded source (when aside), whether the book could
-// be read and has an entry, the recorded source's own state, and the source an in-flight side-chat start names.
-func New(session, parent string, aside, known, recorded, parentAside, parentReadable bool, startParent string, startKnown bool) source {
-	return source{session: session, parent: parent, aside: aside, known: known, recorded: recorded,
+// NewPolicySource is what the manager's books say: the caller's session, its recorded source (when aside), whether the
+// book could be read and has an entry, the recorded source's own state, and the source an in-flight side-chat start
+// names.
+func NewPolicySource(session, parent string, aside, known, recorded, parentAside, parentReadable bool, startParent string, startKnown bool) policySource {
+	return policySource{session: session, parent: parent, aside: aside, known: known, recorded: recorded,
 		parentAside: parentAside, parentReadable: parentReadable, startParent: startParent, startKnown: startKnown}
 }
 
@@ -26,7 +26,7 @@ func New(session, parent string, aside, known, recorded, parentAside, parentRead
 // discovery arrives while assistant.send is still running, before the book can hold it. Only that in-flight start,
 // never the caller's claim, may name the source; an unreadable book, a recorded non-side id, or concurrent starts that
 // disagree fail closed with unverified.
-func (src source) Resolve(claimed bool, unverified error, available func(string) error) (string, bool, error) {
+func (src policySource) Resolve(claimed bool, unverified error, available func(string) error) (string, bool, error) {
 	parent, aside := src.parent, src.aside
 	if !aside && claimed && src.session != "" && !src.recorded && src.startKnown {
 		parent, aside = src.startParent, true

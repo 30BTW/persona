@@ -1,4 +1,4 @@
-package externalwatch
+package inboxread
 
 import (
 	"testing"

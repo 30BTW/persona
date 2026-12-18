@@ -1,7 +1,6 @@
-// Package inboxlark matches duplicate Lark inbox mentions across the legacy CLI and current connector.
-//
-//persona:layer library
-package inboxlark
+// Lark duplicate-mention matching for the read model: matches duplicate Lark inbox mentions across the legacy CLI and
+// current connector.
+package inboxread
 
 import (
 	"strings"
@@ -12,15 +11,15 @@ import (
 )
 
 const (
-	CurrentMessages = "\n\nCurrent messages (new activity):\n"
-	Background      = "\n\nBackground history (context only, not new requests):\n"
+	LarkCurrentMessages = "\n\nCurrent messages (new activity):\n"
+	LarkBackground      = "\n\nBackground history (context only, not new requests):\n"
 )
 
-var ContextMessageLine = lazyre.New(`(?m)^\[\d{4}-\d\d-\d\dT[^\]\n]+\] `)
+var LarkContextMessageLine = lazyre.New(`(?m)^\[\d{4}-\d\d-\d\dT[^\]\n]+\] `)
 
-// Match returns a stable key only when both sources carry enough evidence that preview is the same current mention.
+// MatchLarkMention returns a stable key only when both sources carry enough evidence that preview is the same current mention.
 // Each tag is {key, name, value}. It performs no search and reads no additional messages.
-func Match(source, kind, title, sender, last, preview, context string, updated time.Time, tags [][3]string) (string, bool) {
+func MatchLarkMention(source, kind, title, sender, last, preview, context string, updated time.Time, tags [][3]string) (string, bool) {
 	if kind != "mention" || last == "" || updated.IsZero() || title == "" || sender == "" {
 		return "", false
 	}
@@ -39,15 +38,15 @@ func Match(source, kind, title, sender, last, preview, context string, updated t
 	minute := updated.UTC().Truncate(time.Minute)
 	body := preview
 	if source == "larkcli" {
-		_, current, ok := strings.Cut(context, CurrentMessages)
+		_, current, ok := strings.Cut(context, LarkCurrentMessages)
 		if !ok {
 			return "", false
 		}
-		current, _, _ = strings.Cut(current, Background)
+		current, _, _ = strings.Cut(current, LarkBackground)
 		header := "[" + updated.Format(time.RFC3339) + "] " + sender
 		var found bool
 		body, found = strings.CutPrefix(current, header+"（@了我）: ") // i18n-ignore: stored source marker
-		if !found || ContextMessageLine.MatchString(body) {
+		if !found || LarkContextMessageLine.MatchString(body) {
 			return "", false
 		}
 		firstLine, _, _ := strings.Cut(body, "\n")

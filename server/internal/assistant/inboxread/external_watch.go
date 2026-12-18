@@ -1,7 +1,5 @@
-// Package externalwatch holds pure external-watch wake authorization predicates.
-//
-//persona:layer library
-package externalwatch
+// Pure external-watch wake authorization predicates for the read model.
+package inboxread
 
 import (
 	"time"
