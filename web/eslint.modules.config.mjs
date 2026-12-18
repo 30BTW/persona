@@ -101,15 +101,11 @@ function verdict(place, target) {
 // The navigation and overlay hosts now live under views/shell (SHELL_DIRS), so they are covered by the directory
 // rule and need no hardcoded entries. Only the app roots and the not-yet-relocated views/chat hosts remain listed.
 const HOSTS = new Set([
-  "main", "App", "views/chat/ForwardHost",
+  "main", "App",
   "views/chat/ChatView", "views/chat/ConversationFrame", "views/chat/ChatHeaderActions", "views/chat/LeaderTimelineBar", "views/chat/Messages",
   "views/chat/MessageStream", "views/chat/message-action-model", "views/chat/message-display-mode", "views/chat/SelectionMenu", "views/chat/Picking",
   "views/chat/share-image", "views/chat/ExportDialog", "views/chat/ExportImage",
-  "views/chat/MessageActions", "views/chat/ReplyBar", "views/chat/Composer", "views/chat/ComposerPanel",
-  "views/chat/composer-layout/host", "views/chat/ComposerPinnedTool", "views/chat/CollapsibleComposer",
-  "views/chat/AgentStatusLine", "views/chat/RefinedAgentStatusLine", "views/chat/RunningStatusBar",
-  "views/chat/StoppedAgentLine", "views/chat/ReadOnlyAgentLine", "views/chat/ContextRestartNotice",
-  "views/chat/QueueStrip", "views/chat/QueuePanel",
+  "views/chat/MessageActions",
 ]);
 const CONTRACTS = "core/ui-contracts";
 const SHELL_DIRS = ["core/shell", "views/shell", "shell"];
@@ -198,8 +194,10 @@ function shellVerdict(file, abs, partial, audit, page) {
   }
   if (!page) {
     if (from.startsWith("core/") || shellHost(stem(from))) return null;
-    // The existing conversation and sidebar implementations are split across sibling files.
-    if (from.startsWith("views/chat/") && target.startsWith("views/chat/")) return null;
+    // The existing conversation and sidebar implementations are split across sibling files. The 6C-2B1
+    // composer/status hosts moved under views/shell/chat, so keep the chat sibling split transparent to the rule.
+    if (from.startsWith("views/chat/") &&
+        (target.startsWith("views/chat/") || target.startsWith("views/shell/chat/"))) return null;
     if (/^views\/(Sidebar|sidebar-)/.test(from) &&
         (target.startsWith("views/Sidebar") || target.startsWith("views/shell/navigation/"))) return null;
   }

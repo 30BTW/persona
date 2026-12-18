@@ -18,32 +18,32 @@
 // when it has none and never the turn's tokens or speed. With the hub out of reach the bar says so in front of the last
 // state it knew, its clock stands still (nothing new can have arrived) and it shows no speed.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { useSessionLive } from "../../lib/live";
-import type { RunStep } from "../../lib/run-step";
-import { useStore } from "../../lib/store";
-import { formatTokens } from "../../lib/tokens";
-import { timeOrNaN } from "../../lib/times";
-import type { Item, SessionLive } from "../../lib/types";
-import { TICKING_DURATION, workDuration } from "../../lib/work-groups";
-import { workflowCounts, type BackgroundLine, type WaitLine } from "../../lib/workflow-reads";
-import { stalledText } from "../../lib/background-work";
-import { stateName } from "../../lib/state-labels";
-import { cx, useNow } from "../../ui/atoms";
-import { Icon, type IconName } from "../../ui/icons";
-import { FADE_OUT_MS, LINGER_MS, useBreath, useCountUp } from "../../ui/motion";
-import { Rolling } from "../../ui/Rolling";
-import "../../ui/stream/stream.css";
-import { t } from "../../i18n";
-import { retryWords, statusWords } from "./running-status-words";
-import { formatBackgroundWhat } from "./background-what";
+import { useSessionLive } from "../../../lib/live";
+import type { RunStep } from "../../../lib/run-step";
+import { useStore } from "../../../lib/store";
+import { formatTokens } from "../../../lib/tokens";
+import { timeOrNaN } from "../../../lib/times";
+import type { Item, SessionLive } from "../../../lib/types";
+import { TICKING_DURATION, workDuration } from "../../../lib/work-groups";
+import { workflowCounts, type BackgroundLine, type WaitLine } from "../../../lib/workflow-reads";
+import { stalledText } from "../../../lib/background-work";
+import { stateName } from "../../../lib/state-labels";
+import { cx, useNow } from "../../../ui/atoms";
+import { Icon, type IconName } from "../../../ui/icons";
+import { FADE_OUT_MS, LINGER_MS, useBreath, useCountUp } from "../../../ui/motion";
+import { Rolling } from "../../../ui/Rolling";
+import "../../../ui/stream/stream.css";
+import { t } from "../../../i18n";
+import { retryWords, statusWords } from "../../chat/running-status-words";
+import { formatBackgroundWhat } from "../../chat/background-what";
 export { statusWords, formatBackgroundWhat };
 
 // The speed (its history, the button and its card) loads once an Agent's turn runs (or opt-in Assistant TPS is on),
 // off the chat's first screen: a speed shows only once one is measured, seconds in, and until then the time and the
 // tokens stand as they are.
-type SpeedModule = Pick<typeof import("./RunningSpeedCard"), "RunningSpeed" | "resolveSettledSpeed">;
+type SpeedModule = Pick<typeof import("../../chat/RunningSpeedCard"), "RunningSpeed" | "resolveSettledSpeed">;
 let speedModule: SpeedModule | undefined;
-const loadSpeed = () => import("./RunningSpeedCard").then((m) => (speedModule = { RunningSpeed: m.RunningSpeed, resolveSettledSpeed: m.resolveSettledSpeed }));
+const loadSpeed = () => import("../../chat/RunningSpeedCard").then((m) => (speedModule = { RunningSpeed: m.RunningSpeed, resolveSettledSpeed: m.resolveSettledSpeed }));
 
 function useSpeedModule(want: boolean): SpeedModule | undefined {
   const [, loaded] = useState(0);

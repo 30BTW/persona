@@ -3,12 +3,12 @@
 // keeping session-insights and status-line preference code off the cold path when off.
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { t } from "../../i18n";
-import { currentContextTokens } from "../../lib/context-usage";
-import { sourceSubtitle } from "../../lib/format";
-import { agentLabel } from "../../lib/mentions";
-import { togglePanel } from "../../lib/panel";
-import { summarizeSessionPerformance } from "../../lib/session-insights";
+import { t } from "../../../i18n";
+import { currentContextTokens } from "../../../lib/context-usage";
+import { sourceSubtitle } from "../../../lib/format";
+import { agentLabel } from "../../../lib/mentions";
+import { togglePanel } from "../../../lib/panel";
+import { summarizeSessionPerformance } from "../../../lib/session-insights";
 import {
   isDefaultStatusLinePrefs,
   moveStatusLineItem,
@@ -18,21 +18,21 @@ import {
   writeStatusLinePrefs,
   type StatusLineItemId,
   type StatusLinePrefs,
-} from "../../lib/status-line-prefs";
-import { formatRate, useLatestRate } from "../../lib/token-rate";
-import type { Item, Session } from "../../lib/types";
-import { countdown, resetLabel, useUsageWindows, windowKey } from "../../lib/usage-windows";
-import { cx, EASE, Switch, useNow } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
-import { placeMenu, useEscapeClose, useModalFocus } from "../../ui/overlay";
+} from "../../../lib/status-line-prefs";
+import { formatRate, useLatestRate } from "../../../lib/token-rate";
+import type { Item, Session } from "../../../lib/types";
+import { countdown, resetLabel, useUsageWindows, windowKey } from "../../../lib/usage-windows";
+import { cx, EASE, Switch, useNow } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
+import { placeMenu, useEscapeClose, useModalFocus } from "../../../ui/overlay";
 import { gitPanelCwd, sessionQuota, useStatusControls, workingLocation, type AgentStatusLineProps } from "./AgentStatusLine";
-import { meterVariant } from "./composer-layout/resolve";
+import { meterVariant } from "../../chat/composer-layout/resolve";
 import {
   COMPOSER_STATUS_QUOTA,
   COMPOSER_STATUS_SOURCE,
   COMPOSER_STATUS_WORKSPACE,
-} from "./composer-status-bar-placements";
-import { ContextMeter, hasSessionTokenUsage } from "./ContextMeter";
+} from "../../chat/composer-status-bar-placements";
+import { ContextMeter, hasSessionTokenUsage } from "../../chat/ContextMeter";
 
 const EMPTY_ITEMS: readonly Item[] = [];
 const MENU_WIDTH = 272;

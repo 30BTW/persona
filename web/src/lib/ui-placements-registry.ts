@@ -179,9 +179,9 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/composer.reference-file", "core/composer.reference-session", "core/composer.reference-skill",
         "core/composer.permission-mode", "core/composer.follow-up-mode"),
       migratedHosts: [
-        "web/src/views/chat/Composer.tsx",
-        "web/src/views/chat/ComposerPanel.tsx",
-        "web/src/views/chat/ComposerPinnedTool.tsx",
+        "web/src/views/shell/chat/Composer.tsx",
+        "web/src/views/shell/chat/ComposerPanel.tsx",
+        "web/src/views/shell/chat/ComposerPinnedTool.tsx",
         "web/src/views/chat/ContextMeter.tsx",
       ],
     },
@@ -267,7 +267,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/message.rewind-fork", "core/message.delete"),
       migratedHosts: [
         "web/src/views/chat/MessageActions.tsx",
-        "web/src/views/chat/ReplyBar.tsx",
+        "web/src/views/shell/chat/ReplyBar.tsx",
         "web/src/views/chat/ReplyTranslationButton.tsx",
       ],
     },

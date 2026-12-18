@@ -4,7 +4,7 @@ import { api, errorText } from "../../../lib/api";
 // conversation, `/persona/<id>` one of them, `/persona/new` a new one-off conversation. With no main conversation yet, the first
 // message on `/` starts it.
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { MentionSource } from "../../chat/ComposerPanel";
+import type { MentionSource } from "../chat/ComposerPanel";
 import type { StartRetry } from "../../../lib/assistant-start";
 import { feedCacheScope, mainConversationMachine, readFeedCache } from "../../../lib/feed-cache";
 import { openFirstScreenGate, startFirstScreenItemsCap } from "../../../lib/first-screen-gate";
@@ -23,7 +23,7 @@ import { warmMarkdown } from "../../../ui/MarkdownOnDemand";
 import { whenIdle } from "../../../ui/stream/idle";
 import { ChatView, Header } from "../../chat/ChatView";
 import { MainRotationSlot, MainRuntimeSlot } from "../../assistant/MainRuntimeSlot";
-import { Composer, type Outgoing } from "../../chat/Composer";
+import { Composer, type Outgoing } from "../chat/Composer";
 import { collaborationRolesEnabled } from "../../chat/chat-context";
 import { AssistantModelPill } from "../../chat/ModelPill";
 import { PersonaAvatar, usePersona } from "../../assistant/Persona";

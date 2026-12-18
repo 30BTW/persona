@@ -12,28 +12,28 @@
 // Every change goes through the hub and the rows follow its next push; a
 // reorder keeps its new order on screen until then. Its own chunk: drawn only while something is queued
 // (QueueStrip.tsx loads it).
-import { COMPOSER_INPUT } from "../../lib/dock-focus";
+import { COMPOSER_INPUT } from "../../../lib/dock-focus";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { api, enc, errorText, fileDownloadURL, fileThumbURL, sessionPath } from "../../lib/api";
-import { activityOf } from "../../lib/format";
-import { agentLabel } from "../../lib/mentions";
-import { useMessageFeedback, type SendFeedback } from "../../lib/message-send";
-import { inSendOrder, outboxKey } from "../../lib/outbox";
-import { keepAllBut, moved, movedTo, parseQueued, queuedMarks, queuedQuotes, type QueuedParts } from "../../lib/queue";
-import { relayedFrom } from "../../lib/queue-relayed";
-import { useStore } from "../../lib/store";
-import type { DraftQuote } from "../../lib/drafts";
-import type { BackgroundTask, Session } from "../../lib/types";
-import { hasFinePointer } from "../../lib/viewport";
-import { Button, Collapse, cx, Spinner, toast } from "../../ui/atoms";
-import { Icon, type IconName } from "../../ui/icons";
-import { SignedImg } from "../../ui/SignedImg";
-import { t } from "../../i18n";
-import { AmbientBackgroundWaitBar, CompactBackgroundWaitLabel, QueueWaitCausePill, QueueWaitInspector, ResolveOffline } from "./QueueBackgroundWait";
-import { useQueueEntries, type QueueCandidate, type QueueEntry, type QueueSnapshot } from "./queue-entries";
-import { restoreQueued, type QueuedImage } from "./queue-restore";
-import { sendQueuedNow } from "./queue-send-now";
-import { previewExcerpt, QuotePreview } from "./QuotePreview";
+import { api, enc, errorText, fileDownloadURL, fileThumbURL, sessionPath } from "../../../lib/api";
+import { activityOf } from "../../../lib/format";
+import { agentLabel } from "../../../lib/mentions";
+import { useMessageFeedback, type SendFeedback } from "../../../lib/message-send";
+import { inSendOrder, outboxKey } from "../../../lib/outbox";
+import { keepAllBut, moved, movedTo, parseQueued, queuedMarks, queuedQuotes, type QueuedParts } from "../../../lib/queue";
+import { relayedFrom } from "../../../lib/queue-relayed";
+import { useStore } from "../../../lib/store";
+import type { DraftQuote } from "../../../lib/drafts";
+import type { BackgroundTask, Session } from "../../../lib/types";
+import { hasFinePointer } from "../../../lib/viewport";
+import { Button, Collapse, cx, Spinner, toast } from "../../../ui/atoms";
+import { Icon, type IconName } from "../../../ui/icons";
+import { SignedImg } from "../../../ui/SignedImg";
+import { t } from "../../../i18n";
+import { AmbientBackgroundWaitBar, CompactBackgroundWaitLabel, QueueWaitCausePill, QueueWaitInspector, ResolveOffline } from "../../chat/QueueBackgroundWait";
+import { useQueueEntries, type QueueCandidate, type QueueEntry, type QueueSnapshot } from "../../chat/queue-entries";
+import { restoreQueued, type QueuedImage } from "../../chat/queue-restore";
+import { sendQueuedNow } from "../../chat/queue-send-now";
+import { previewExcerpt, QuotePreview } from "../../chat/QuotePreview";
 import "./QueuePanel.css";
 
 export interface QueueEditResult {

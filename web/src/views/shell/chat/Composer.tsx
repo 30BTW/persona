@@ -1,5 +1,5 @@
-import { conversationDeletionScope, conversationKeyDeleted } from "../../lib/conversation-deleted";
-import { storedValue } from "../../lib/compatibility";
+import { conversationDeletionScope, conversationKeyDeleted } from "../../../lib/conversation-deleted";
+import { storedValue } from "../../../lib/compatibility";
 // Beautiful UI's Prompt Bar, wired to a session: multi-line input, / commands, @ files and sessions, image attachments
 // (paste, drop, pick; click one to mark it up), files uploaded to the session's machine, send — and stop while the
 // agent works and nothing is typed. Quotes, edits and edited images from the chat arrive as draft events (drafts.ts).
@@ -7,35 +7,35 @@ import { storedValue } from "../../lib/compatibility";
 // (ComposerPanel.tsx) and the `leading` permission picker on the left; the model pill, a module's action, dictation,
 // and the Stop and Send / Queue controls on the right.
 import { Fragment, memo, Suspense, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
-import { useQuickPrompts } from "../../lib/extension-declared";
-import { promptCommands, type ComposerCommand as Command } from "../../lib/extension-prompts";
-import { AGENT_COMMANDS } from "../../lib/composer-default-commands";
-import { shownManager, useShownManager } from "../../lib/manager-choice";
-import { useSavedPromptRowSnapshot } from "../../lib/saved-prompt-rows";
-import { privatePlacementsGeneration, usePrivateUIPlacements, usePrivateUIPlacementsGeneration } from "../../lib/ui-placements-client";
+import { useQuickPrompts } from "../../../lib/extension-declared";
+import { promptCommands, type ComposerCommand as Command } from "../../../lib/extension-prompts";
+import { AGENT_COMMANDS } from "../../../lib/composer-default-commands";
+import { shownManager, useShownManager } from "../../../lib/manager-choice";
+import { useSavedPromptRowSnapshot } from "../../../lib/saved-prompt-rows";
+import { privatePlacementsGeneration, usePrivateUIPlacements, usePrivateUIPlacementsGeneration } from "../../../lib/ui-placements-client";
 import { ComposerLayout, StandaloneLayout, StatusControl } from "./composer-layout/host";
-import { isMenuAction, isStatusControl } from "./composer-layout/resolve";
+import { isMenuAction, isStatusControl } from "../../chat/composer-layout/resolve";
 import {
   COMPOSER_SAVED_PROMPTS_REGION,
   projectPinnedComposerSavedPrompts,
   resolvePinnedComposerSavedPrompts,
   type PinnedSavedPromptAction,
-} from "./composer-saved-prompt-placements";
-import { LOOP_TEXT, loopHint } from "../../lib/loop-command";
-import { credentialOwner } from "../../lib/api";
-import { baseName } from "../../lib/format";
-import { lazyPage } from "../../lib/lazy-page";
-import { enterSends, hasFinePointer, PHONE, useMedia } from "../../lib/viewport";
-import { focusTaken } from "../../lib/dock-focus";
-import { useComposition } from "../../lib/ime";
-import { COMPACT_COMPOSER, COMPOSER_LINES, lineCount, offersExpand } from "./composer-grow";
-import type { FollowUpDeliveryMode, FollowUpOverride } from "./follow-up-delivery";
-import type { Outgoing } from "../../lib/composer-outgoing";
-import { FollowUpModeToggle, type FollowUpModeToggleProps } from "./FollowUpModeToggle";
-import { INPUT_MAX } from "./dock";
-import { ComposerStagedArea } from "./ComposerStagedArea";
-import { imageLimitsFor, MAX_PICTURE_SOURCE, pictureRoom } from "../../lib/image-limits";
-import { filesBusy, getComposerFiles, readyFiles, removeFile, restoreFiles, splitFileTags, takeReadyFiles, useComposerFiles, withFiles } from "../../lib/composer-files";
+} from "../../chat/composer-saved-prompt-placements";
+import { LOOP_TEXT, loopHint } from "../../../lib/loop-command";
+import { credentialOwner } from "../../../lib/api";
+import { baseName } from "../../../lib/format";
+import { lazyPage } from "../../../lib/lazy-page";
+import { enterSends, hasFinePointer, PHONE, useMedia } from "../../../lib/viewport";
+import { focusTaken } from "../../../lib/dock-focus";
+import { useComposition } from "../../../lib/ime";
+import { COMPACT_COMPOSER, COMPOSER_LINES, lineCount, offersExpand } from "../../chat/composer-grow";
+import type { FollowUpDeliveryMode, FollowUpOverride } from "../../chat/follow-up-delivery";
+import type { Outgoing } from "../../../lib/composer-outgoing";
+import { FollowUpModeToggle, type FollowUpModeToggleProps } from "../../chat/FollowUpModeToggle";
+import { INPUT_MAX } from "../../chat/dock";
+import { ComposerStagedArea } from "../../chat/ComposerStagedArea";
+import { imageLimitsFor, MAX_PICTURE_SOURCE, pictureRoom } from "../../../lib/image-limits";
+import { filesBusy, getComposerFiles, readyFiles, removeFile, restoreFiles, splitFileTags, takeReadyFiles, useComposerFiles, withFiles } from "../../../lib/composer-files";
 import {
   cancelPreparingComposerImage,
   composerImageOrder,
@@ -51,55 +51,55 @@ import {
   useComposerImages,
   useComposerPreparingImages,
   type Attachment,
-} from "../../lib/composer-images";
-import { hasImageDraft } from "../../lib/composer-images-index";
-import { addComposerPasted, getComposerPasted, moveComposerPasted, removeComposerPasted, takeComposerPasted, useComposerPasted } from "../../lib/composer-pasted";
-import { activateComposer, addContext, getContexts, moveContexts, newContext, registerComposer, removeContext, useContexts, withContexts, type ContextRef, type ComposerHandle } from "../../lib/links";
-import { addQuote, getQuotes, linkTextKeepsDraft, moveQuotes, onDraftEvent, onStoredDraftChange, parseQuotes, removeQuote, replaceNeedsConfirm, restoreQuotes, sendDraft, setQuotes, splitQuotes, storeDraft, useQuotes, withQuoteBlock, type CommentImagePicker, type DraftEvent, type DraftImage } from "../../lib/drafts";
-import type { EditState } from "../../lib/image-edit";
-import { mentionAt, type MentionToken } from "../../lib/mentions";
-import { skillContext, skillDraft, splitSkillDraft } from "../../lib/skill-mentions";
-import { contextXML } from "../../lib/context-xml";
+} from "../../../lib/composer-images";
+import { hasImageDraft } from "../../../lib/composer-images-index";
+import { addComposerPasted, getComposerPasted, moveComposerPasted, removeComposerPasted, takeComposerPasted, useComposerPasted } from "../../../lib/composer-pasted";
+import { activateComposer, addContext, getContexts, moveContexts, newContext, registerComposer, removeContext, useContexts, withContexts, type ContextRef, type ComposerHandle } from "../../../lib/links";
+import { addQuote, getQuotes, linkTextKeepsDraft, moveQuotes, onDraftEvent, onStoredDraftChange, parseQuotes, removeQuote, replaceNeedsConfirm, restoreQuotes, sendDraft, setQuotes, splitQuotes, storeDraft, useQuotes, withQuoteBlock, type CommentImagePicker, type DraftEvent, type DraftImage } from "../../../lib/drafts";
+import type { EditState } from "../../../lib/image-edit";
+import { mentionAt, type MentionToken } from "../../../lib/mentions";
+import { skillContext, skillDraft, splitSkillDraft } from "../../../lib/skill-mentions";
+import { contextXML } from "../../../lib/context-xml";
 import {
   draftText, editorText, inlineMessage, INLINE_TRAILER_START, joinInline, loadInlineMessage, readInlineDraft, sliceInline,
   writeInlineDraft, type InlineDocument, type InlineSelection,
-} from "../../lib/inline-mentions";
-import { parseUserText } from "../../lib/turns";
-import { AttachmentTiles } from "../../ui/AttachmentTray";
-import { FileTiles } from "./FileTiles";
-import { cx, EASE, Spinner, toast } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
-import { ContextChips, ContextChipList } from "../link/ContextChips";
-import { ForwardBars } from "./ForwardCard";
-import { ComposerDictation, dictationAvailable } from "./ComposerDictation";
-import { useDictationConfig } from "../../lib/dictation-config";
-import { ComposerField, preloadInlineField } from "./ComposerField";
-import type { ComposerImageStageHandle } from "./ComposerImageStage";
-import type { InlineMentionInputHandle } from "./InlineMentionInput";
+} from "../../../lib/inline-mentions";
+import { parseUserText } from "../../../lib/turns";
+import { AttachmentTiles } from "../../../ui/AttachmentTray";
+import { FileTiles } from "../../chat/FileTiles";
+import { cx, EASE, Spinner, toast } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
+import { ContextChips, ContextChipList } from "../../link/ContextChips";
+import { ForwardBars } from "../../chat/ForwardCard";
+import { ComposerDictation, dictationAvailable } from "../../chat/ComposerDictation";
+import { useDictationConfig } from "../../../lib/dictation-config";
+import { ComposerField, preloadInlineField } from "../../chat/ComposerField";
+import type { ComposerImageStageHandle } from "../../chat/ComposerImageStage";
+import type { InlineMentionInputHandle } from "../../chat/InlineMentionInput";
 import type { ComposerPanelHandle, MentionRow, MentionSource, PanelPick } from "./ComposerPanel";
-import { OverlayBoundary } from "../LazyOverlay";
-import type { PlanMode } from "./PermissionPicker";
-import { useSendHistory } from "./useSendHistory";
-import { PERMISSIONS_COMMAND, requestPermissionPicker } from "../../lib/permissions-command";
-import { hasSlashSkillQuery, openPickerCommand, rankCommands, SLASH_LIMIT } from "../../lib/composer-commands";
-import { escapeCountsForEdit, upStartsEdit, type EditLastBox } from "../../lib/edit-last-key";
-import { t } from "../../i18n";
-import type { ComposerAction } from "../../core/module-host";
+import { OverlayBoundary } from "../../LazyOverlay";
+import type { PlanMode } from "../../chat/PermissionPicker";
+import { useSendHistory } from "../../chat/useSendHistory";
+import { PERMISSIONS_COMMAND, requestPermissionPicker } from "../../../lib/permissions-command";
+import { hasSlashSkillQuery, openPickerCommand, rankCommands, SLASH_LIMIT } from "../../../lib/composer-commands";
+import { escapeCountsForEdit, upStartsEdit, type EditLastBox } from "../../../lib/edit-last-key";
+import { t } from "../../../i18n";
+import type { ComposerAction } from "../../../core/module-host";
 
 // The + / @ panel loads on picker intent.
 const ComposerPanel = lazyPage(() => import("./ComposerPanel").then((m) => m.ComposerPanel));
-const AssistantComposerPanel = lazyPage(() => import("./AssistantComposerPanel").then((m) => m.AssistantComposerPanel));
+const AssistantComposerPanel = lazyPage(() => import("../../chat/AssistantComposerPanel").then((m) => m.AssistantComposerPanel));
 // Promoted + menu shortcuts stay lazy so chat-composerpanel keys never enter client-early.
 const ComposerPinnedTool = lazyPage(() => import("./ComposerPinnedTool").then((m) => m.ComposerPinnedTool));
 // The quote tray and its labels only load for a draft that has a quote or comment.
-const QuoteBars = lazyPage(() => import("./ComposerQuoteBars").then((m) => m.QuoteBars));
-let overlaysMod: Promise<typeof import("./ComposerOverlays")> | undefined;
-const loadComposerOverlays = () => (overlaysMod ??= import("./ComposerOverlays").catch((error) => {
+const QuoteBars = lazyPage(() => import("../../chat/ComposerQuoteBars").then((m) => m.QuoteBars));
+let overlaysMod: Promise<typeof import("../../chat/ComposerOverlays")> | undefined;
+const loadComposerOverlays = () => (overlaysMod ??= import("../../chat/ComposerOverlays").catch((error) => {
   overlaysMod = undefined;
   throw error;
 }));
-let imageScaleMod: Promise<typeof import("../../lib/image-scale")> | undefined;
-const loadImageScale = () => (imageScaleMod ??= import("../../lib/image-scale").catch((error) => {
+let imageScaleMod: Promise<typeof import("../../../lib/image-scale")> | undefined;
+const loadImageScale = () => (imageScaleMod ??= import("../../../lib/image-scale").catch((error) => {
   imageScaleMod = undefined;
   throw error;
 }));
@@ -109,15 +109,15 @@ const preloadImagePipeline = () => {
   preloadComposerOverlay();
   void loadImageScale().catch(() => {});
 };
-const SlashSkillEntry = lazyPage(() => import("./SlashSkillView").then((m) => m.SlashSkillEntry));
+const SlashSkillEntry = lazyPage(() => import("../../chat/SlashSkillView").then((m) => m.SlashSkillEntry));
 // Skill-aware history labels are needed only when recall search opens, not on the first screen.
-const HistorySearch = lazyPage(() => import("./HistorySearch").then((m) => m.HistorySearch));
+const HistorySearch = lazyPage(() => import("../../chat/HistorySearch").then((m) => m.HistorySearch));
 // The shared picker shell is already idle-preloaded with @. Load slash-specific rows when the user types /.
-const SlashPalette = lazyPage(() => import("./SlashPalette").then((m) => m.SlashPalette));
+const SlashPalette = lazyPage(() => import("../../chat/SlashPalette").then((m) => m.SlashPalette));
 /** How long "Not sent yet" stays under the box after Enter was pressed while blocked. */
 const NUDGE_MS = 4000;
 
-export type { Attachment } from "../../lib/composer-images";
+export type { Attachment } from "../../../lib/composer-images";
 
 // The shared send shape lives in lib/composer-outgoing so start flows and business pages can name it without the host.
 export type { Outgoing };
@@ -389,7 +389,7 @@ function ComposerBody({
   });
   const recall = history.recall;
   const skillEnvironment = editingPrompt && !mention ? "" : JSON.stringify([machineId, mention?.cwd, mention?.skills]);
-  const catalogMemory = useMemo<import("./useSkillCatalog").CatalogMemory>(() => ({}), [skillEnvironment, draftKey]);
+  const catalogMemory = useMemo<import("../../chat/useSkillCatalog").CatalogMemory>(() => ({}), [skillEnvironment, draftKey]);
   const previousSkillEnvironment = useRef(skillEnvironment);
   useEffect(() => {
     setActive(0);
@@ -1064,7 +1064,7 @@ function ComposerBody({
     const overlaysPromise = loadComposerOverlays();
     const scalePromise = hasPreparing ? loadImageScale() : undefined;
     if (scalePromise) void scalePromise.catch(() => {});
-    let overlays: typeof import("./ComposerOverlays");
+    let overlays: typeof import("../../chat/ComposerOverlays");
     try {
       overlays = await overlaysPromise;
     } catch {

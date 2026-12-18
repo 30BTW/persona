@@ -11,34 +11,34 @@
 // again, and MessageActions loads the bar in a separate chunk.
 // MessageActions' menus and text selection share this chunk when opened.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { t } from "../../i18n";
-import { clock } from "../../lib/format";
-import { exactTime, relativeTime } from "../../lib/relative-time";
-import { Button, copyText, cx, Dialog, Menu, type MenuItem, Spinner, toast } from "../../ui/atoms";
-import { copyMarkdown } from "../../ui/copyMarkdown";
-import { Icon } from "../../ui/icons";
-import { REPLY_BAR_FADE_MS, REPLY_BAR_LINGER_MS } from "../../ui/motion";
-import { isNoHover } from "../../ui/media-query";
-import { mediaMatches, NARROW } from "../../lib/viewport";
-import { getPanel, openPanel } from "../../lib/panel";
-import type { ForwardPick } from "../../lib/forward";
-import type { Action } from "./MessageActions";
-import { indexFooterActions } from "./message-action-model";
-import { showsTurnUsage } from "./message-display-mode";
-import { messageMoreVisibility, type MessageFooterEntryID, type ResolvedMessageFooterPlacements } from "./message-footer-placements";
-import { TurnUsage } from "./TurnUsage";
-import type { ReplyTranslation } from "../../lib/reply-translation";
-import { ReplyTranslationButton } from "./ReplyTranslationButton";
-import { useChatActions, type ChatActions } from "./chat-actions";
-import { starrable, useCanStar, useStarAccess, useStarMark, type StarOrigin, type StarSource } from "../../lib/starred-rows";
-import { addStar, removeStar } from "../../lib/starred";
-import { makePinExcerpt, toggleMessagePin, updatePinnedMessageText, useIsMessagePinned, type MessagePinSource } from "../../lib/message-pins";
-import { starUserText } from "./star-user-text";
-import type { RewindRestore } from "../../lib/rewind";
-import { rewindBlockReasonText } from "../../lib/rewind-edit";
-import { addQuote } from "../../lib/drafts";
-import { whenComposer } from "../../lib/links";
-import { checkpointInSession, chooseCheckpointTurn, clearCheckpointTurn } from "../../lib/rewind-checkpoints";
+import { t } from "../../../i18n";
+import { clock } from "../../../lib/format";
+import { exactTime, relativeTime } from "../../../lib/relative-time";
+import { Button, copyText, cx, Dialog, Menu, type MenuItem, Spinner, toast } from "../../../ui/atoms";
+import { copyMarkdown } from "../../../ui/copyMarkdown";
+import { Icon } from "../../../ui/icons";
+import { REPLY_BAR_FADE_MS, REPLY_BAR_LINGER_MS } from "../../../ui/motion";
+import { isNoHover } from "../../../ui/media-query";
+import { mediaMatches, NARROW } from "../../../lib/viewport";
+import { getPanel, openPanel } from "../../../lib/panel";
+import type { ForwardPick } from "../../../lib/forward";
+import type { Action } from "../../chat/MessageActions";
+import { indexFooterActions } from "../../chat/message-action-model";
+import { showsTurnUsage } from "../../chat/message-display-mode";
+import { messageMoreVisibility, type MessageFooterEntryID, type ResolvedMessageFooterPlacements } from "../../chat/message-footer-placements";
+import { TurnUsage } from "../../chat/TurnUsage";
+import type { ReplyTranslation } from "../../../lib/reply-translation";
+import { ReplyTranslationButton } from "../../chat/ReplyTranslationButton";
+import { useChatActions, type ChatActions } from "../../chat/chat-actions";
+import { starrable, useCanStar, useStarAccess, useStarMark, type StarOrigin, type StarSource } from "../../../lib/starred-rows";
+import { addStar, removeStar } from "../../../lib/starred";
+import { makePinExcerpt, toggleMessagePin, updatePinnedMessageText, useIsMessagePinned, type MessagePinSource } from "../../../lib/message-pins";
+import { starUserText } from "../../chat/star-user-text";
+import type { RewindRestore } from "../../../lib/rewind";
+import { rewindBlockReasonText } from "../../../lib/rewind-edit";
+import { addQuote } from "../../../lib/drafts";
+import { whenComposer } from "../../../lib/links";
+import { checkpointInSession, chooseCheckpointTurn, clearCheckpointTurn } from "../../../lib/rewind-checkpoints";
 
 export { TurnUsage };
 
@@ -151,7 +151,7 @@ export function savePromptActions(text: string): Action[] {
     // saved-prompt action bound by the message footer
     {
       key: "save-prompt", label: t("chat-messageactions.save_as_prompt"), icon: "book",
-      onSelect: () => import("../settings/SavedPromptDialog").then(
+      onSelect: () => import("../../settings/SavedPromptDialog").then(
         (m) => m.openSavedPromptDialog(text),
         (e: unknown) => toast(e instanceof Error ? e.message : String(e), "error"), // the chunk would not load
       ),

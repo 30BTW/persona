@@ -2,7 +2,7 @@
 // shows them is its own chunk (QueuePanel.tsx, cindy's pending queue, #5327), loaded once something is queued. This
 // eager wrapper only keeps that loading boundary; draft and photo restoration stays with the intent-loaded consumers.
 import { Suspense, type ReactNode } from "react";
-import { lazyPage } from "../../lib/lazy-page";
+import { lazyPage } from "../../../lib/lazy-page";
 import type { QueuePanelProps } from "./QueuePanel";
 
 export type { QueueEditResult, QueuePanelProps } from "./QueuePanel";

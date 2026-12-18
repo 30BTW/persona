@@ -26,7 +26,7 @@ vi.mock("../lib/drafts", async (load) => {
 import { addQuote, setQuotes } from "../lib/drafts";
 import { refresh, reset } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
-import { Composer } from "./chat/Composer";
+import { Composer } from "./shell/chat/Composer";
 import { PersonaRow, Sidebar } from "./shell/navigation/Sidebar";
 import { SidebarRowHoverHost } from "./SidebarRowHover";
 

@@ -17,6 +17,19 @@ from ui_governance import slots, web_host_guard as guard
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAT = "web/src/views/chat/"
+SHELL_CHAT = "web/src/views/shell/chat/"
+# 6C-2B1 relocated these composer/status hosts under views/shell/chat; the rest of CHAT stays for 6C-2B2.
+SHELL_CHAT_FILES = frozenset({
+    "ForwardHost.tsx", "ReplyBar.tsx", "Composer.tsx", "ComposerPanel.tsx", "ComposerPinnedTool.tsx",
+    "CollapsibleComposer.tsx", "AgentStatusLine.tsx", "RefinedAgentStatusLine.tsx", "RunningStatusBar.tsx",
+    "StoppedAgentLine.tsx", "ReadOnlyAgentLine.tsx", "ContextRestartNotice.tsx", "QueueStrip.tsx", "QueuePanel.tsx",
+})
+
+
+def chat_path(file):
+    return (SHELL_CHAT if file in SHELL_CHAT_FILES else CHAT) + file
+
+
 HOST = CHAT + "ChatView.tsx"
 WEB = slots.local().web
 BINDING = WEB["bindings"]["placements"]
@@ -196,7 +209,7 @@ class WebHostTests(unittest.TestCase):
             self.assertIn(name, "\n".join(failures))
 
     def test_unregistered_core_surfaces_and_action_changes(self):
-        path = CHAT + "Composer.tsx"
+        path = SHELL_CHAT + "Composer.tsx"
         for before, after in [
             ("", (ROOT / (CHAT + "FollowUpModeToggle.tsx")).read_text(encoding="utf-8")),
             ("", "const view = <FeatureToggle />"),
@@ -369,7 +382,7 @@ class WebHostTests(unittest.TestCase):
             ("ContextRestartNotice.tsx", "disabled={starting}", "disabled={hidden || starting}"),
         ):
             with self.subTest(file=file, old=old):
-                path = CHAT + file
+                path = chat_path(file)
                 source = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIn(old, source)
                 self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
@@ -381,7 +394,7 @@ class WebHostTests(unittest.TestCase):
             (CHAT + "ChatView.tsx", "main: isMain, leaderTimelineMode,", 'main: isMain, leaderTimelineMode: "full",'),
             (CHAT + "SegmentView.tsx", "useMessageProcessBlocks()", "DEFAULT_MESSAGE_PROCESS_BLOCKS"),
             (CHAT + "MessageActions.tsx", "showsTurnUsage(footerPlacements)", "true"),
-            (CHAT + "ReplyBar.tsx", "showsTurnUsage(placements)", "override || showsTurnUsage(placements)"),
+            (SHELL_CHAT + "ReplyBar.tsx", "showsTurnUsage(placements)", "override || showsTurnUsage(placements)"),
             (CHAT + "LeaderTimelineBar.tsx", "</Button>", "</Button><Button onClick={expand}>Extra</Button>"),
             ("web/src/lib/turns.ts", "mainFullFold || leaderFold", "true"),
         ):
@@ -419,7 +432,7 @@ class WebHostTests(unittest.TestCase):
             ("share-image.ts", "mountShareImage(source);", "mountShareImage(source); mountShareImage(source);"),
         ):
             with self.subTest(file=file):
-                path = CHAT + file
+                path = chat_path(file)
                 source = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIn(old, source)
                 self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
@@ -978,7 +991,7 @@ export function TypeSelect({ types, value, onChange }) {
                                         {path: row % ("<span aria-hidden>" + icon + "</span>", icon, icon)}))
 
     def test_busy_follow_up_beside_stop_32579(self):
-        path = CHAT + "Composer.tsx"
+        path = SHELL_CHAT + "Composer.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
         stop = "{showStop && <StopButton stopping={stopping} onStop={onStop!} />}"
         self.assertEqual(source.count(stop), 1)
@@ -1110,7 +1123,7 @@ export function TypeSelect({ types, value, onChange }) {
             ("web/src/views/agent-menu-layout.ts", "const top = ["),
             (CHAT + "SessionReviewMenuItem.tsx", "const items: ReviewItem[] = ["),
             (CHAT + "TimelineHighlightsMenuItem.tsx", "const items: HighlightsItem[] = ["),
-            (CHAT + "ComposerPanel.tsx", 'const actions: Extract<Entry, { kind: "action" }>[] = ['),
+            (SHELL_CHAT + "ComposerPanel.tsx", 'const actions: Extract<Entry, { kind: "action" }>[] = ['),
         ]:
             with self.subTest(path=path, marker=marker):
                 source = (ROOT / path).read_text(encoding="utf-8")
@@ -1120,7 +1133,7 @@ export function TypeSelect({ types, value, onChange }) {
                 self.check({HOST: header(), path: added}, {path: added.replace('label: "Old"', 'label: "New"')})
 
     def test_real_composer_toolbar_rejects_an_extra_control(self):
-        path = CHAT + "Composer.tsx"
+        path = SHELL_CHAT + "Composer.tsx"
         source = (ROOT / path).read_text(encoding="utf-8")
         marker = "{composerPlacements.leadingPermission && leading}"
         self.assertEqual(source.count(marker), 1)

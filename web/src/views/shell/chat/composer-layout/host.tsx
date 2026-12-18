@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
-import { usePublicUIPlacements } from "../../../lib/ui-placements-client";
-import { PHONE, useMedia } from "../../../lib/viewport";
-import { resolveComposerLayout, type ComposerEntry, type ComposerLayoutPlan, type ComposerScene } from "./resolve";
+import { usePublicUIPlacements } from "../../../../lib/ui-placements-client";
+import { PHONE, useMedia } from "../../../../lib/viewport";
+import { resolveComposerLayout, type ComposerEntry, type ComposerLayoutPlan, type ComposerScene } from "../../../chat/composer-layout/resolve";
 
 export const ComposerLayout = createContext<ComposerLayoutPlan | null>(null);
 export const ComposerStatus = createContext<(entry: ComposerEntry) => ReactNode>(() => null);

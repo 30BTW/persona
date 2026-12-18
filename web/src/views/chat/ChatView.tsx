@@ -96,8 +96,8 @@ import { scrollBehavior } from "../../ui/stream/motion";
 import { segmentChanges, shiftAbove, type SizeChange } from "./offscreen";
 import { workHeadCover } from "./work-head";
 import type { GlideOptions } from "./glide";
-import { AGENT_COMMANDS, Composer, StopButton, type Outgoing } from "./Composer";
-import { CollapsibleComposer } from "./CollapsibleComposer";
+import { AGENT_COMMANDS, Composer, StopButton, type Outgoing } from "../shell/chat/Composer";
+import { CollapsibleComposer } from "../shell/chat/CollapsibleComposer";
 import { CollapsedComposerModel } from "./CollapsedComposerModel";
 import { agentCommands, canClearTerminalSession, canRequestTerminalClear, openPickerCommand } from "../../lib/composer-commands";
 import { CONTEXT_STALLED_CODE, MEDIA_BUDGET_CODE, compactResendKind, inlineMediaBudgetError } from "../../lib/api-errors";
@@ -154,7 +154,7 @@ import {
 } from "./conversation-header-placements";
 import { isPanelMenuItem } from "./fixed-chat-placements";
 import { projectConversationChrome } from "./conversation-chrome-placements";
-import { ComposerLayout, ComposerStatus } from "./composer-layout/host";
+import { ComposerLayout, ComposerStatus } from "../shell/chat/composer-layout/host";
 import { resolveComposerLayout } from "./composer-layout/resolve";
 import { HEADER_SLOT, HEADER_SLOT_END, HEADER_SLOT_START } from "./header";
 import { AgentModelPill, AssistantModelPill, useAssistantTurnFix } from "./ModelPill";
@@ -204,7 +204,7 @@ import { ChatSidebarButton } from "../ShellSwitch";
 import { appArchiveDeps, archiveAgent, archiveOffers, offerSessionDelete, useArchived } from "../../lib/agent-archives";
 import { isUltracodeQueued, lostShown, ultracodeQueueDone } from "../../lib/ultracode-reads";
 import { ChatActionsContext, liveValue, registerChatActions, type ChatActions } from "./chat-actions";
-import { preloadQueuePanel, QueueStrip } from "./QueueStrip";
+import { preloadQueuePanel, QueueStrip } from "../shell/chat/QueueStrip";
 import {
   agentQueuesFollowUp,
   canSteerFollowUp,
@@ -296,7 +296,7 @@ const TerminalPanel = lazy(() => loadTerminal().then((m) => ({ default: m.Termin
 const GoalBar = lazy(() => import("./GoalBar").then((m) => ({ default: m.GoalBar })));
 const SessionOverview = lazy(() => import("./SessionOverview").then((m) => ({ default: m.SessionOverview })));
 // Full pages opened from a conversation's hand-off card or belonging to an Inbox item load their way-back strip on demand.
-const AgentStatusLine = lazy(() => import("./AgentStatusLine").then((m) => ({ default: m.AgentStatusLine })));
+const AgentStatusLine = lazy(() => import("../shell/chat/AgentStatusLine").then((m) => ({ default: m.AgentStatusLine })));
 const HandoffBack = lazy(() => import("./HandoffBack").then((m) => ({ default: m.HandoffBack })));
 const InboxBack = lazy(() => import("./InboxBack").then((m) => ({ default: m.InboxBack })));
 // the plan's pill and its flyout load once a plan wants it shown, off the first screen
@@ -305,7 +305,7 @@ const PlanPill = lazy(() => import("./PlanCard").then((m) => ({ default: m.PlanP
 const TaskDecision = lazy(() => import("../assistant/TaskDecision"));
 // a chat that is nowhere (a stale or mistyped link): rare, so its notice and words are a chunk of their own
 const LazyNotFoundNotice = lazy(() => import("./NotFoundNotice").then((m) => ({ default: m.NotFoundNotice })));
-const ContextRestartNotice = lazyPage(() => import("./ContextRestartNotice").then((m) => m.ContextRestartNotice));
+const ContextRestartNotice = lazyPage(() => import("../shell/chat/ContextRestartNotice").then((m) => m.ContextRestartNotice));
 const AutoFreshSegmentNotice = lazyPage(() => import("./AutoFreshSegmentNotice").then((m) => m.AutoFreshSegmentNotice));
 const PromptCacheNotice = lazyPage(() => import("./PromptCacheNotice").then((m) => m.PromptCacheNotice));
 const CommandWaitingNotice = lazyPage(() => import("./CommandWaitingNotice").then((m) => m.CommandWaitingNotice));
@@ -314,10 +314,10 @@ const ShellQuestion = lazy(() => import("../ShellQuestionCard"));
 // only in a conversation that moved between Claude Code and Codex (#5054): its earlier sessions, read above the live one
 const EarlierStretches = lazy(() => import("./EarlierStretches"));
 const BotmuxComposerNotes = lazy(() => import("./BotmuxMessages").then((m) => ({ default: m.BotmuxComposerNotes })));
-const StoppedAgentLine = lazy(() => import("./StoppedAgentLine").then((m) => ({ default: m.StoppedAgentLine })));
+const StoppedAgentLine = lazy(() => import("../shell/chat/StoppedAgentLine").then((m) => ({ default: m.StoppedAgentLine })));
 const CodexReadOnlyLine = lazy(() => import("./CodexReadOnlyLine").then((m) => ({ default: m.CodexReadOnlyLine })));
-const ReadOnlyAgentLine = lazy(() => import("./ReadOnlyAgentLine"));
-const RunningStatusBar = lazy(() => import("./RunningStatusBar").then((m) => ({ default: m.RunningStatusBar })));
+const ReadOnlyAgentLine = lazy(() => import("../shell/chat/ReadOnlyAgentLine"));
+const RunningStatusBar = lazy(() => import("../shell/chat/RunningStatusBar").then((m) => ({ default: m.RunningStatusBar })));
 const UltracodeLostNote = lazy(() => import("./UltracodeLostNote").then((m) => ({ default: m.UltracodeLostNote })));
 const ChatNavRail = lazy(() => import("./ChatNavRail").then((m) => ({ default: m.ChatNavRail })));
 const CommentMarks = lazy(() => import("./CommentMarks").then((m) => ({ default: m.CommentMarks })));

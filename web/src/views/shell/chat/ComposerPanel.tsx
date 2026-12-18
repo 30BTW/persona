@@ -6,37 +6,37 @@
 // on the session's computer: `src/` lists src), the hub's workspaces in the Persona assistant, other sessions. Picking a
 // folder keeps browsing, a file types `@path `, a workspace or a session becomes a context chip (Composer.tsx).
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { api, enc } from "../../lib/api";
-import { stampedHeaders } from "../../lib/manager-choice";
-import { PickerMenu, type PickerButton } from "./PickerMenu";
-import { useSkillCatalog, type CatalogMemory, type SkillCatalogState } from "./useSkillCatalog";
-import { SkillDetail, SkillRow } from "./SkillRow";
-import { SkillCatalogStatus } from "./SkillCatalogStatus";
-import type { FsListing } from "../../lib/files";
-import { stateOf } from "../../lib/format";
-import { rowKey } from "../../lib/child-sessions";
-import { displayTitle } from "../../lib/mentions";
-import { browseTarget, byPrefix, EMPTY_SESSION_LIMIT, foldSearch, nameMatches, otherSessions, pageSessions, rankMentionSessions, relPath, sessionDetail, sessionQuote } from "../../lib/mentions-panel";
-import { machineWithHub } from "../../lib/mesh";
-import { stateName } from "../../lib/state-labels";
-import type { ContextRef } from "../../lib/links";
-import type { RepositoryMentionRow } from "../../lib/mentions-repositories";
-import type { ModelRoles } from "../../lib/model-profiles";
-import { permissionModeLook } from "../../lib/header-mode";
-import { modeTitle } from "../../lib/session-actions";
-import type { Todo } from "../../lib/todos";
-import type { Machine, Session } from "../../lib/types";
-import type { Workspace } from "../../lib/workspace-board";
-import { useStore } from "../../lib/store";
-import { useCloseOnBack } from "../../lib/back-close";
-import { hasFinePointer, NARROW, useMedia } from "../../lib/viewport";
-import { useComposition } from "../../lib/ime";
-import { Icon, type IconName } from "../../ui/icons";
-import { StatusMark } from "../../ui/StatusMark";
-import { t } from "../../i18n";
-import { matchingSkills, type MentionSkill, type MentionSource } from "../../lib/skill-mentions";
-import type { ComposerPlusMenuEntryID } from "./composer-actions-placements";
-import { isMenuAction, planComposerBuckets, type ComposerEntry, type ComposerLayoutPlan } from "./composer-layout/resolve";
+import { api, enc } from "../../../lib/api";
+import { stampedHeaders } from "../../../lib/manager-choice";
+import { PickerMenu, type PickerButton } from "../../chat/PickerMenu";
+import { useSkillCatalog, type CatalogMemory, type SkillCatalogState } from "../../chat/useSkillCatalog";
+import { SkillDetail, SkillRow } from "../../chat/SkillRow";
+import { SkillCatalogStatus } from "../../chat/SkillCatalogStatus";
+import type { FsListing } from "../../../lib/files";
+import { stateOf } from "../../../lib/format";
+import { rowKey } from "../../../lib/child-sessions";
+import { displayTitle } from "../../../lib/mentions";
+import { browseTarget, byPrefix, EMPTY_SESSION_LIMIT, foldSearch, nameMatches, otherSessions, pageSessions, rankMentionSessions, relPath, sessionDetail, sessionQuote } from "../../../lib/mentions-panel";
+import { machineWithHub } from "../../../lib/mesh";
+import { stateName } from "../../../lib/state-labels";
+import type { ContextRef } from "../../../lib/links";
+import type { RepositoryMentionRow } from "../../../lib/mentions-repositories";
+import type { ModelRoles } from "../../../lib/model-profiles";
+import { permissionModeLook } from "../../../lib/header-mode";
+import { modeTitle } from "../../../lib/session-actions";
+import type { Todo } from "../../../lib/todos";
+import type { Machine, Session } from "../../../lib/types";
+import type { Workspace } from "../../../lib/workspace-board";
+import { useStore } from "../../../lib/store";
+import { useCloseOnBack } from "../../../lib/back-close";
+import { hasFinePointer, NARROW, useMedia } from "../../../lib/viewport";
+import { useComposition } from "../../../lib/ime";
+import { Icon, type IconName } from "../../../ui/icons";
+import { StatusMark } from "../../../ui/StatusMark";
+import { t } from "../../../i18n";
+import { matchingSkills, type MentionSkill, type MentionSource } from "../../../lib/skill-mentions";
+import type { ComposerPlusMenuEntryID } from "../../chat/composer-actions-placements";
+import { isMenuAction, planComposerBuckets, type ComposerEntry, type ComposerLayoutPlan } from "../../chat/composer-layout/resolve";
 
 export type { SkillCatalogState };
 
@@ -395,7 +395,7 @@ function RoleMentionRows({ manager, assistant: surrounding, ...props }: Composer
   const [result, setResult] = useState<{ manager?: string; data: ModelRoles | null }>();
   useEffect(() => {
     const request = new AbortController();
-    void import("../../lib/model-profiles")
+    void import("../../../lib/model-profiles")
       .then((m) => m.modelRoles(manager, { signal: request.signal }))
       .then((data) => { if (!request.signal.aborted) setResult({ manager, data }); })
       .catch(() => { if (!request.signal.aborted) setResult({ manager, data: null }); });

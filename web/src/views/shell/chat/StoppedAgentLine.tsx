@@ -4,14 +4,14 @@
 // own Resume (lib/agent-resume.ts).
 import { useContext, type ReactNode } from "react";
 import { ComposerLayout } from "./composer-layout/host";
-import { t } from "../../i18n";
-import { resumeInTerminal, useResume } from "../../lib/agent-resume";
-import { stoppedClaudeModes } from "../../lib/model-switch";
-import type { Session } from "../../lib/types";
-import { Button } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
-import { AgentModelPill } from "./ModelPill";
-import { PermissionPicker } from "./PermissionPicker";
+import { t } from "../../../i18n";
+import { resumeInTerminal, useResume } from "../../../lib/agent-resume";
+import { stoppedClaudeModes } from "../../../lib/model-switch";
+import type { Session } from "../../../lib/types";
+import { Button } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
+import { AgentModelPill } from "../../chat/ModelPill";
+import { PermissionPicker } from "../../chat/PermissionPicker";
 
 // Next-start options keep their fixed order. Neither owns Terminal or Resume.
 function StoppedModes({ permission, model }: { permission: ReactNode; model: ReactNode }) {

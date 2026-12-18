@@ -1,15 +1,15 @@
-import { t } from "../../i18n";
-import { resumeAgent, terminalResume, useResume } from "../../lib/agent-resume";
-import { sessionHost } from "../../lib/agent-groups";
-import { sourceSubtitle, sessionTitle } from "../../lib/format";
-import { forwardURL } from "../../lib/forward-block";
-import { newContext } from "../../lib/links";
-import { defaultManager } from "../../lib/manager-choice";
-import { openNewAgent } from "../../lib/new-agent";
-import { getState, useStore } from "../../lib/store";
-import type { Session } from "../../lib/types";
-import { Button } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { t } from "../../../i18n";
+import { resumeAgent, terminalResume, useResume } from "../../../lib/agent-resume";
+import { sessionHost } from "../../../lib/agent-groups";
+import { sourceSubtitle, sessionTitle } from "../../../lib/format";
+import { forwardURL } from "../../../lib/forward-block";
+import { newContext } from "../../../lib/links";
+import { defaultManager } from "../../../lib/manager-choice";
+import { openNewAgent } from "../../../lib/new-agent";
+import { getState, useStore } from "../../../lib/store";
+import type { Session } from "../../../lib/types";
+import { Button } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
 
 export default function ReadOnlyAgentLine({ session, onResumed }: { session: Session; onResumed: () => void }) {
   const { machine_id: mid, session_id: sid } = session;

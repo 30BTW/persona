@@ -247,7 +247,7 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
  * worktree action words, and shared sticky group controls (PR #3222: 3,605 B over its main baseline), and 1,536 B for
  * when each session was last active (#4236 added 1,081 B to ja: the sidebar row's age at its end, the paged list's
  * Active within menu and its folded Earlier group, their words), and 512 B for a Persona chat's queue actions (#4342
- * added 312 B: views/chat/QueueStrip.tsx's own and relayed rows, the photos a take-back brings back, the Persona Send now
+ * added 312 B: views/shell/chat/QueueStrip.tsx's own and relayed rows, the photos a take-back brings back, the Persona Send now
  * words and the relayed line), and 1,536 B for the refusal fallback (#2528 added 1,115 B to ja: the refusal notice
  * line, the fallback card above the composer with its way back to the configured model, lib/model-fallback.ts and
  * lib/refusal-public.ts, their words), and 640 B for holding earlier feed cards off the newest page until their page

@@ -4,8 +4,8 @@
 // In collapsible modes, defaults to a slim single-line capsule, auto-collapses back after idle
 // inactivity when empty, and protects drafts, quotes, attachments, pasted blocks, IME, dictation, and popovers.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { EXPAND_COMPOSER_EVENT, type ExpandComposerEventDetail } from "../../core/ui-contracts";
-import { t } from "../../i18n";
+import { EXPAND_COMPOSER_EVENT, type ExpandComposerEventDetail } from "../../../core/ui-contracts";
+import { t } from "../../../i18n";
 import {
   canAutoCollapseComposer,
   COMPOSER_IDLE_AUTO_COLLAPSE_MS,
@@ -13,18 +13,18 @@ import {
   probeComposerDomGuard,
   shouldDefaultCollapseComposer,
   useComposerSurfaceMode,
-} from "../../lib/composer-collapse";
-import { storedValue } from "../../lib/compatibility";
-import { useComposerFiles } from "../../lib/composer-files";
-import { hasImageDraft } from "../../lib/composer-images-index";
-import { useComposerImages, useComposerPreparingImages } from "../../lib/composer-images";
-import { useComposerPasted } from "../../lib/composer-pasted";
-import { COMPOSER_INPUT } from "../../lib/dock-focus";
-import { onDraftEvent, useLeftDraft, useQuotes } from "../../lib/drafts";
-import { draftText } from "../../lib/inline-mentions";
-import { useContexts } from "../../lib/links";
-import { NARROW, useMedia } from "../../lib/viewport";
-import { Icon } from "../../ui/icons";
+} from "../../../lib/composer-collapse";
+import { storedValue } from "../../../lib/compatibility";
+import { useComposerFiles } from "../../../lib/composer-files";
+import { hasImageDraft } from "../../../lib/composer-images-index";
+import { useComposerImages, useComposerPreparingImages } from "../../../lib/composer-images";
+import { useComposerPasted } from "../../../lib/composer-pasted";
+import { COMPOSER_INPUT } from "../../../lib/dock-focus";
+import { onDraftEvent, useLeftDraft, useQuotes } from "../../../lib/drafts";
+import { draftText } from "../../../lib/inline-mentions";
+import { useContexts } from "../../../lib/links";
+import { NARROW, useMedia } from "../../../lib/viewport";
+import { Icon } from "../../../ui/icons";
 
 export interface CollapsibleComposerProps {
   draftKey: string;

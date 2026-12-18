@@ -1,23 +1,23 @@
 import { useRef, useState } from "react";
-import { t } from "../../i18n";
-import { archiveSession } from "../../lib/agent-archives";
-import { api, ApiError, errorText, isTransient, sessionPath } from "../../lib/api";
-import { isBackgroundSupervisor } from "../../lib/background-supervisor";
-import { stripBase } from "../../lib/base";
-import { chosenManager, defaultManager } from "../../lib/manager-choice";
-import { NEW_MAIN_FEATURE } from "../../lib/compaction";
-import { conversationPage } from "../../lib/conversation-page";
-import { uuid } from "../../lib/format";
-import { adoptConversation } from "../../lib/outbox";
-import { apiOp } from "../../lib/ops";
-import { navigate, parse, showsSession } from "../../lib/router";
-import { hubHas, upsertSession, useStore } from "../../lib/store";
-import type { Session } from "../../lib/types";
-import { Button, IconButton, toast } from "../../ui/atoms";
-import { useAssistantMenu } from "../assistant/AssistantChat";
-import { lazyDialog } from "../LazyOverlay";
+import { t } from "../../../i18n";
+import { archiveSession } from "../../../lib/agent-archives";
+import { api, ApiError, errorText, isTransient, sessionPath } from "../../../lib/api";
+import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
+import { stripBase } from "../../../lib/base";
+import { chosenManager, defaultManager } from "../../../lib/manager-choice";
+import { NEW_MAIN_FEATURE } from "../../../lib/compaction";
+import { conversationPage } from "../../../lib/conversation-page";
+import { uuid } from "../../../lib/format";
+import { adoptConversation } from "../../../lib/outbox";
+import { apiOp } from "../../../lib/ops";
+import { navigate, parse, showsSession } from "../../../lib/router";
+import { hubHas, upsertSession, useStore } from "../../../lib/store";
+import type { Session } from "../../../lib/types";
+import { Button, IconButton, toast } from "../../../ui/atoms";
+import { useAssistantMenu } from "../../assistant/AssistantChat";
+import { lazyDialog } from "../../LazyOverlay";
 
-const NewMainDialog = lazyDialog(() => import("../assistant/NewMainDialog").then((m) => m.NewMainDialog));
+const NewMainDialog = lazyDialog(() => import("../../assistant/NewMainDialog").then((m) => m.NewMainDialog));
 
 /** Continue in a new chat (POST …/continue-in-new-chat, docs/protocol/protocol.md): a fresh side conversation or Agent
  *  that carries the chat's latest compact summary or its recent messages, opened when the page has not moved on, with a

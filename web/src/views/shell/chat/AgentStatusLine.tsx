@@ -1,21 +1,21 @@
 import { Fragment, lazy, Suspense, useContext, type ReactNode } from "react";
-import { t } from "../../i18n";
-import { shortPath, sourceSubtitle } from "../../lib/format";
-import { currentContextTokens } from "../../lib/context-usage";
-import { useSessionInsightsLab } from "../../lib/session-insights-lab";
-import { togglePanel } from "../../lib/panel";
-import { countdown, liveAccounts, resetLabel, useUsageWindows, windowKey, type UsageAccount } from "../../lib/usage-windows";
-import type { Item, Session } from "../../lib/types";
-import { copyText, IconButton, Menu, useMenu, useNow, type MenuItem } from "../../ui/atoms";
-import { Icon } from "../../ui/icons";
+import { t } from "../../../i18n";
+import { shortPath, sourceSubtitle } from "../../../lib/format";
+import { currentContextTokens } from "../../../lib/context-usage";
+import { useSessionInsightsLab } from "../../../lib/session-insights-lab";
+import { togglePanel } from "../../../lib/panel";
+import { countdown, liveAccounts, resetLabel, useUsageWindows, windowKey, type UsageAccount } from "../../../lib/usage-windows";
+import type { Item, Session } from "../../../lib/types";
+import { copyText, IconButton, Menu, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
+import { Icon } from "../../../ui/icons";
 import { ComposerLayout, StandaloneLayout } from "./composer-layout/host";
-import { meterVariant, type ComposerEntry, type ComposerEntryID } from "./composer-layout/resolve";
+import { meterVariant, type ComposerEntry, type ComposerEntryID } from "../../chat/composer-layout/resolve";
 import {
   COMPOSER_STATUS_QUOTA,
   COMPOSER_STATUS_SOURCE,
   COMPOSER_STATUS_WORKSPACE,
-} from "./composer-status-bar-placements";
-import { ContextMeter, hasSessionTokenUsage } from "./ContextMeter";
+} from "../../chat/composer-status-bar-placements";
+import { ContextMeter, hasSessionTokenUsage } from "../../chat/ContextMeter";
 
 const RefinedAgentStatusLine = lazy(() =>
   import("./RefinedAgentStatusLine").then((m) => ({ default: m.RefinedAgentStatusLine })),

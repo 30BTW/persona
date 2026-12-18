@@ -39,6 +39,19 @@ WEB_TS = ROOT / "web/node_modules/typescript/lib/typescript.js"
 ANCHOR = '<ChatHeaderActions actions={toolbar} />'
 HEADER = 'function Header() { return <header>' + ANCHOR + '</header>; }'
 
+CHAT_DIR = "web/src/views/chat/"
+SHELL_CHAT_DIR = "web/src/views/shell/chat/"
+# 6C-2B1 moved these composer/status hosts under views/shell/chat; the others stay in views/chat for 6C-2B2.
+SHELL_CHAT_HOSTS = frozenset({
+    "ForwardHost.tsx", "ReplyBar.tsx", "Composer.tsx", "ComposerPanel.tsx", "ComposerPinnedTool.tsx",
+    "CollapsibleComposer.tsx", "AgentStatusLine.tsx", "RefinedAgentStatusLine.tsx", "RunningStatusBar.tsx",
+    "StoppedAgentLine.tsx", "ReadOnlyAgentLine.tsx", "ContextRestartNotice.tsx", "QueueStrip.tsx", "QueuePanel.tsx",
+})
+
+
+def chat_host_path(file):
+    return (SHELL_CHAT_DIR if file in SHELL_CHAT_HOSTS else CHAT_DIR) + file
+
 
 def go(first, second=0, note=False):
     """A Go test file: first fixed sleeps in TestFirst, second in TestSecond, far enough apart to merge separately."""
@@ -1145,7 +1158,6 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_composer_hosts_reject_unplaced_tools_and_lost_essential_paths(self):
-        chat = "web/src/views/chat/"
         edits = {
             "Composer.tsx": ("disabled={!canSend}", "disabled={hidden || !canSend}"),
             "ComposerPinnedTool.tsx": ("<Icon name={icon}", "<ExtraTool /><Icon name={icon}"),
@@ -1159,24 +1171,25 @@ class CoreUIGovernanceTests(CommandCase):
         def seed():
             self.seed_header()
             for file in edits:
-                self.write(chat + file, (ROOT / (chat + file)).read_text(encoding="utf-8"))
+                path = chat_host_path(file)
+                self.write(path, (ROOT / path).read_text(encoding="utf-8"))
 
         self.on_main(seed)
         self.git("merge", "-q", "main")
-        self.edit(chat + "ComposerPinnedTool.tsx", "title={label}", 'title="Attach"')
-        self.edit(chat + "AgentStatusLine.tsx", "gap-1 whitespace-nowrap", "gap-2 whitespace-nowrap")
-        self.edit(chat + "RunningStatusBar.tsx", "<span>{stopLabel}</span>", "<strong>{stopLabel}</strong>")
-        self.edit(chat + "StoppedAgentLine.tsx", 'icon="terminal"', 'title="Open" icon="terminal"')
+        self.edit(chat_host_path("ComposerPinnedTool.tsx"), "title={label}", 'title="Attach"')
+        self.edit(chat_host_path("AgentStatusLine.tsx"), "gap-1 whitespace-nowrap", "gap-2 whitespace-nowrap")
+        self.edit(chat_host_path("RunningStatusBar.tsx"), "<span>{stopLabel}</span>", "<strong>{stopLabel}</strong>")
+        self.edit(chat_host_path("StoppedAgentLine.tsx"), 'icon="terminal"', 'title="Open" icon="terminal"')
         self.commit("Keep projected tools and change only copy and styling")
         code, _, error = self.ui()
         self.assertEqual(code, 0, error)
         for file, (old, new) in edits.items():
-            self.edit(chat + file, old, new)
+            self.edit(chat_host_path(file), old, new)
         self.commit("Add bare tools and gate essential controls on optional visibility")
         code, _, error = self.ui()
         self.assertEqual(code, 1, error)
         for file in edits:
-            self.assertIn(chat + file + ":", error)
+            self.assertIn(chat_host_path(file) + ":", error)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_message_display_mode_requires_projected_switches_and_history(self):
@@ -1224,7 +1237,8 @@ class CoreUIGovernanceTests(CommandCase):
         def seed():
             self.seed_header()
             for file in edits:
-                self.write(chat + file, (ROOT / (chat + file)).read_text(encoding="utf-8"))
+                path = chat_host_path(file)
+                self.write(path, (ROOT / path).read_text(encoding="utf-8"))
 
         self.on_main(seed)
         self.git("merge", "-q", "main")
@@ -1236,12 +1250,12 @@ class CoreUIGovernanceTests(CommandCase):
         code, _, error = self.ui()
         self.assertEqual(code, 0, error)
         for file, (old, new) in edits.items():
-            self.edit(chat + file, old, new)
+            self.edit(chat_host_path(file), old, new)
         self.commit("Try bare menu and export actions and unfiltered selection lists")
         code, _, error = self.ui()
         self.assertEqual(code, 1, error)
         for file in edits:
-            self.assertTrue(any(line.startswith(chat + file + ":") for line in error.splitlines()), error)
+            self.assertTrue(any(line.startswith(chat_host_path(file) + ":") for line in error.splitlines()), error)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_message_stream_and_body_keep_features_out_of_markdown_edits(self):

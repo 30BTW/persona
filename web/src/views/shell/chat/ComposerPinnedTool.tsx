@@ -1,12 +1,12 @@
 // Lazy-loaded toolbar shortcut button for promoted (`pinned`) Composer `+`-menu entries (#28869 Phase 3-a2).
 // Kept in a lazy chunk so `chat-composerpanel` i18n keys never enter the first-screen `client-early` catalog.
-import { t } from "../../i18n";
-import { permissionModeLook } from "../../lib/header-mode";
-import { modeTitle } from "../../lib/session-actions";
-import { cx } from "../../ui/atoms";
-import { Icon, type IconName } from "../../ui/icons";
-import type { ComposerPlusMenuEntryID } from "./composer-actions-placements";
-import type { PlanMode } from "./PermissionPicker";
+import { t } from "../../../i18n";
+import { permissionModeLook } from "../../../lib/header-mode";
+import { modeTitle } from "../../../lib/session-actions";
+import { cx } from "../../../ui/atoms";
+import { Icon, type IconName } from "../../../ui/icons";
+import type { ComposerPlusMenuEntryID } from "../../chat/composer-actions-placements";
+import type { PlanMode } from "../../chat/PermissionPicker";
 
 export interface ComposerPinnedToolProps {
   id: ComposerPlusMenuEntryID;
