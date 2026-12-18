@@ -15,6 +15,8 @@
   "segment_none": "Start completely fresh",
   "segment_none_hint": "Leave earlier messages out of this session.",
   "segment_earlier": "Earlier sessions",
+  "segment_collapse": "Hide",
+  "segment_collapse_earlier": "Hide earlier sessions",
   "segment_starting": "Starting a new session…",
   "segment_continued": "New session · Previous context carried over",
   "segment_fresh": "New session · Started fresh",

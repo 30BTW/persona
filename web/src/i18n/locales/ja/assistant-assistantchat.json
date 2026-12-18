@@ -15,6 +15,8 @@
   "segment_none": "最初から始める",
   "segment_none_hint": "以前の会話の内容は引き継ぎません。",
   "segment_earlier": "以前のセッション",
+  "segment_collapse": "折りたたむ",
+  "segment_collapse_earlier": "以前のセッションを折りたたむ",
   "segment_starting": "新しいセッションを開始しています…",
   "segment_continued": "新しいセッション · 前の会話を引き継ぎました",
   "segment_fresh": "新しいセッション · 最初から開始しました",
