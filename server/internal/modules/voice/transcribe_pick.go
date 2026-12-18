@@ -128,7 +128,7 @@ func trDistances(a, b []rune, anyStart bool) []int {
 
 // medoid is which of keep (indexes into texts) is closest to the others: the least summed distance. A tie goes to the
 // one closer to anchor when there is one (of two, the one closer to the captions or the reference), then to the longer
-// (more letters and digits: of two that agree, the one that missed less), then the first.
+// (more letters and digits: of two that agree, the one that missed less), then the first. An empty keep returns -1.
 func medoid(texts []string, keep []int, anchor *string) int {
 	best, bestSum, bestAnchor, bestLen := -1, 0.0, 0.0, 0
 	for _, i := range keep {
@@ -196,9 +196,6 @@ func pickLive(caption string, texts []string) (pick int, dropped []bool) {
 				keep = append(keep, i)
 			}
 		}
-		if len(keep) == 0 {
-			return -1, dropped
-		}
 		return medoid(texts, keep, &caption), dropped
 	}
 	switch len(texts) {
@@ -210,11 +207,8 @@ func pickLive(caption string, texts []string) (pick int, dropped []bool) {
 	keep := trAgree(texts, all)
 	if len(texts) >= 3 {
 		for _, i := range all {
-			dropped[i] = !containsInt(keep, i)
+			dropped[i] = !slices.Contains(keep, i)
 		}
-	}
-	if len(keep) == 0 {
-		return -1, dropped
 	}
 	return medoid(texts, keep, nil), dropped
 }
@@ -305,15 +299,6 @@ func refShort(ref string, texts []string, said []int, speech float64) bool {
 	slices.Sort(lens)
 	median, n := float64(lens[(len(lens)-1)/2]), float64(len(trNorm(ref)))
 	return n < trRefShortShare*median || (n < trRefPerSecond*speech && n < median)
-}
-
-func containsInt(s []int, v int) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // trSentence is one sentence sent to the manager, in recording seconds.
