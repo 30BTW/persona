@@ -539,3 +539,301 @@ func TestKBDocCommitDomainCreateWithoutMetaStillPersists(t *testing.T) {
 		t.Fatalf("asset payload mismatch: hasMore=%v len=%d", chunk.HasMore, len(chunk.Data))
 	}
 }
+
+// TestKBDocCommitDomainPreflightFailuresLeaveNoDomain closes P2-1: a create
+// commit (base_revision 0) whose auxiliary payload is invalid or whose CAS
+// base is stale must fail before any disk write, so the domain does not exist
+// and the unchanged base_revision 0 retry succeeds.
+func TestKBDocCommitDomainPreflightFailuresLeaveNoDomain(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+
+	validPhotos, _ := json.Marshal(photoBook{Next: 1, Rev: 0, Photos: []storedPhoto{}})
+	cases := []struct {
+		name     string
+		commit   kbdoc.Commit
+		wantCode kbdoc.ErrorCode
+	}{
+		{
+			name: "invalid minutes JSON",
+			commit: kbdoc.Commit{Docs: []kbdoc.DocPart{
+				{Kind: kbdoc.DocMinutes, Content: []byte("{not-json")},
+			}},
+			wantCode: kbdoc.CodeInvalidParams,
+		},
+		{
+			name: "invalid meeting JSON",
+			commit: kbdoc.Commit{Docs: []kbdoc.DocPart{
+				{Kind: kbdoc.DocMeeting, Content: []byte("{not-json")},
+			}},
+			wantCode: kbdoc.CodeInvalidParams,
+		},
+		{
+			name: "invalid book JSON",
+			commit: kbdoc.Commit{ReplaceBooks: []kbdoc.BookPatch{
+				{Book: kbdoc.BookPhotos, Revision: 0, Data: []byte("{not-json")},
+			}},
+			wantCode: kbdoc.CodeInvalidParams,
+		},
+		{
+			name: "stale photos book revision on create",
+			commit: kbdoc.Commit{ReplaceBooks: []kbdoc.BookPatch{
+				{Book: kbdoc.BookPhotos, Revision: 7, Data: validPhotos},
+			}},
+			wantCode: kbdoc.CodeConflict,
+		},
+		{
+			name: "stale meeting book revision on create",
+			commit: kbdoc.Commit{ReplaceBooks: []kbdoc.BookPatch{
+				{Book: kbdoc.BookMeeting, Revision: 3, Data: []byte(`{"room":{"state":"started"}}`)},
+			}},
+			wantCode: kbdoc.CodeConflict,
+		},
+		{
+			name: "meeting doc part with meeting book patch",
+			commit: kbdoc.Commit{
+				Docs: []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: 0, Content: []byte(`{"room":{"state":"started"}}`)}},
+				ReplaceBooks: []kbdoc.BookPatch{
+					{Book: kbdoc.BookMeeting, Revision: 0, Data: []byte(`{"room":{"state":"started"}}`)},
+				},
+			},
+			wantCode: kbdoc.CodeConflict,
+		},
+		{
+			name: "reserved legacy asset id",
+			commit: kbdoc.Commit{Assets: []kbdoc.AssetPut{{
+				ID: "photo-1", Kind: kbdoc.AssetImage, MIME: "image/png", Data: []byte("bytes"),
+			}}},
+			wantCode: kbdoc.CodeInvalidParams,
+		},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := kbdoc.DomainID(fmt.Sprintf("b0000000-0000-4000-8000-%012x", i+1))
+			tc.commit.DomainID = id
+			tc.commit.BaseRevision = 0
+
+			if _, err := k.CommitDomain(ctx, tc.commit); kbdoc.ErrorCodeOf(err) != tc.wantCode {
+				t.Fatalf("want %s, got %v", tc.wantCode, err)
+			}
+			if _, ok := e.Store.Recording(string(id)); ok {
+				t.Fatalf("failed preflight must not create domain %s", id)
+			}
+
+			// The corrected create with the same base_revision 0 must succeed.
+			receipt, err := k.CommitDomain(ctx, kbdoc.Commit{
+				DomainID:     id,
+				BaseRevision: 0,
+				Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocSegments, Content: kbdocSegmentsJSON("retry line")}},
+			})
+			if err != nil {
+				t.Fatalf("base_revision 0 retry after preflight failure: %v", err)
+			}
+			if !receipt.Created || receipt.Revision != 1 {
+				t.Fatalf("unexpected retry receipt: %+v", receipt)
+			}
+		})
+	}
+}
+
+// meetingCASRevision reads the meeting book's scalar CAS token from a snapshot.
+func meetingCASRevision(t *testing.T, snap kbdoc.Snapshot) int64 {
+	t.Helper()
+	for _, b := range snap.Books {
+		if b.Book == kbdoc.BookMeeting {
+			return b.Revision
+		}
+	}
+	return 0
+}
+
+func storedMeetingSession(t *testing.T, e *Engine, rid string) string {
+	t.Helper()
+	r, ok := e.Store.Recording(rid)
+	if !ok || r.Conv == nil || r.Conv.Room == nil {
+		return ""
+	}
+	return r.Conv.Room.SessionID
+}
+
+// TestKBDocCommitDomainMeetingCASConflict closes P2-2: a pure DocMeeting
+// commit enforces the meeting book CAS. A stale revision conflicts without
+// overwriting the newer write; reading the new revision and retrying succeeds.
+func TestKBDocCommitDomainMeetingCASConflict(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+	id := kbdoc.DomainID(recID)
+
+	created, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: 0,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocSegments, Content: kbdocSegmentsJSON("meeting cas")}},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	recordRev := created.Revision
+
+	meetingA := []byte(`{"room":{"state":"started","session_id":"sess-a"}}`)
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: recordRev,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: 0, Content: meetingA}},
+	}); err != nil {
+		t.Fatalf("first meeting commit at rev 0: %v", err)
+	}
+	if got := storedMeetingSession(t, e, recID); got != "sess-a" {
+		t.Fatalf("first meeting not persisted, session=%q", got)
+	}
+
+	snap, err := k.ReadSnapshot(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revA := meetingCASRevision(t, snap)
+	if revA <= 0 {
+		t.Fatalf("meeting revision should advance after first write, got %d", revA)
+	}
+
+	// A second commit still based on the old revision 0 must conflict and
+	// must not overwrite session A.
+	meetingB := []byte(`{"room":{"state":"started","session_id":"sess-b"}}`)
+	_, err = k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: recordRev, // meeting-only commits do not advance the record rev
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: 0, Content: meetingB}},
+	})
+	var ke *kbdoc.Error
+	if !errors.As(err, &ke) || ke.Code != kbdoc.CodeConflict || ke.Field != "revision" {
+		t.Fatalf("want revision conflict, got %v", err)
+	}
+	if got := storedMeetingSession(t, e, recID); got != "sess-a" {
+		t.Fatalf("stale meeting commit overwrote session: %q", got)
+	}
+
+	// Re-reading the current meeting revision and retrying succeeds.
+	snap, err = k.ReadSnapshot(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: recordRev,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: meetingCASRevision(t, snap), Content: meetingB}},
+	}); err != nil {
+		t.Fatalf("meeting commit at fresh revision: %v", err)
+	}
+	if got := storedMeetingSession(t, e, recID); got != "sess-b" {
+		t.Fatalf("retry did not persist session B, got %q", got)
+	}
+}
+
+// TestKBDocCommitDomainChainedBookPatches verifies that several replacements
+// of the same book in one commit chain through the simulated revisions and the
+// locked apply produces the same result.
+func TestKBDocCommitDomainChainedBookPatches(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+	id := kbdoc.DomainID(recID)
+	empty, _ := json.Marshal(photoBook{Next: 1, Rev: 0, Photos: []storedPhoto{}})
+
+	// A stale second patch inside the same create must fail before the domain
+	// exists (the first patch would have advanced the book to revision 1).
+	_, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: 0,
+		ReplaceBooks: []kbdoc.BookPatch{
+			{Book: kbdoc.BookPhotos, Revision: 0, Data: empty},
+			{Book: kbdoc.BookPhotos, Revision: 0, Data: empty},
+		},
+	})
+	if kbdoc.ErrorCodeOf(err) != kbdoc.CodeConflict {
+		t.Fatalf("want chained conflict, got %v", err)
+	}
+	if _, ok := e.Store.Recording(recID); ok {
+		t.Fatal("chained-CAS failure must leave no domain")
+	}
+
+	// Correctly chained bases 0 then 1 both apply.
+	receipt, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: 0,
+		ReplaceBooks: []kbdoc.BookPatch{
+			{Book: kbdoc.BookPhotos, Revision: 0, Data: empty},
+			{Book: kbdoc.BookPhotos, Revision: 1, Data: empty},
+		},
+	})
+	if err != nil {
+		t.Fatalf("chained book patches: %v", err)
+	}
+	if !receipt.Created {
+		t.Fatalf("want created receipt: %+v", receipt)
+	}
+	b, err := e.Store.readPhotos(recID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Rev != 2 {
+		t.Fatalf("want final photos rev 2, got %d", b.Rev)
+	}
+}
+
+// TestKBDocCommitDomainMeetingCASConcurrent runs the stale meeting CAS under
+// -race: N pure DocMeeting commits all base on revision zero; exactly one wins
+// and the rest conflict, with no data race or silent overwrite.
+func TestKBDocCommitDomainMeetingCASConcurrent(t *testing.T) {
+	e := kbdocTestEngine(t)
+	k := e.KBDoc()
+	ctx := context.Background()
+	id := kbdoc.DomainID(recID2)
+
+	if _, err := k.CommitDomain(ctx, kbdoc.Commit{
+		DomainID:     id,
+		BaseRevision: 0,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocSegments, Content: kbdocSegmentsJSON("race meeting")}},
+	}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	const n = 8
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var wins, conflicts int
+	var winnerSession string
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			session := fmt.Sprintf("race-sess-%d", i)
+			content := []byte(fmt.Sprintf(`{"room":{"state":"started","session_id":"%s"}}`, session))
+			_, err := k.CommitDomain(ctx, kbdoc.Commit{
+				DomainID:     id,
+				BaseRevision: 1,
+				Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Revision: 0, Content: content}},
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			switch kbdoc.ErrorCodeOf(err) {
+			case "":
+				wins++
+				winnerSession = session
+			case kbdoc.CodeConflict:
+				conflicts++
+			default:
+				t.Errorf("unexpected meeting commit error: %v", err)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	if wins != 1 || conflicts != n-1 {
+		t.Fatalf("want exactly 1 win and %d conflicts, got wins=%d conflicts=%d", n-1, wins, conflicts)
+	}
+	if got := storedMeetingSession(t, e, string(id)); got != winnerSession {
+		t.Fatalf("stored session %q does not match winner %q", got, winnerSession)
+	}
+}

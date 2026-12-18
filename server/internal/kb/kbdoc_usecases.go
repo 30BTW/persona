@@ -185,6 +185,14 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitR
 		coreChanged = true
 	}
 
+	// Validate and CAS-check every auxiliary part, book and asset before the
+	// core record is persisted. Any failure here leaves zero disk state, so a
+	// create-only (base_revision == 0) retry runs unchanged instead of hitting
+	// the create conflict after a half-written domain.
+	if err := k.preflightCommit(c, rid, create); err != nil {
+		return kbdoc.CommitReceipt{}, err
+	}
+
 	if coreChanged {
 		if create {
 			core.Revision = 1
@@ -206,16 +214,19 @@ func (k *KBDoc) CommitDomain(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitR
 		case kbdoc.DocMeta, kbdoc.DocSegments:
 			continue
 		case kbdoc.DocMinutes:
-			var m Minutes
-			if err := json.Unmarshal(p.Content, &m); err != nil {
-				return kbdoc.CommitReceipt{}, kbdocInvalid("docs", "minutes is not valid JSON")
+			m, err := parseMinutesPatch(p.Content)
+			if err != nil {
+				return kbdoc.CommitReceipt{}, err
 			}
 			if err := st.putExtensionMinutes(rid, &m); err != nil {
 				return kbdoc.CommitReceipt{}, kbdocStoreError(err)
 			}
 			changed = true
 		case kbdoc.DocMeeting:
-			_, parts, err := k.replaceMeeting(rid, p.Content, -1)
+			// The meeting book has its own scalar CAS (the monotonic sum of
+			// its part revisions); a meeting-only commit does not advance the
+			// record revision, so the part revision must be enforced here.
+			_, parts, err := k.replaceMeeting(rid, p.Content, p.Revision)
 			if err != nil {
 				return kbdoc.CommitReceipt{}, err
 			}
@@ -380,15 +391,9 @@ func (k *KBDoc) applyBookPatch(rid string, start time.Time, p kbdoc.BookPatch) (
 }
 
 func (k *KBDoc) applyPhotosBook(rid string, start time.Time, p kbdoc.BookPatch) (int64, error) {
-	if len(p.Data) > kbdocMaxBookBytes {
-		return 0, kbdocInvalid("data", "exceeds the book size limit")
-	}
-	var b photoBook
-	if err := json.Unmarshal(p.Data, &b); err != nil {
-		return 0, kbdocInvalid("data", "photos book is not valid JSON")
-	}
-	if len(b.Photos) > MaxPhotos {
-		return 0, kbdocInvalid("data", fmt.Sprintf("at most %d photos", MaxPhotos))
+	b, err := parsePhotosBookPatch(p.Data)
+	if err != nil {
+		return 0, err
 	}
 	st := k.e.Store
 	st.recFilesMu.Lock()
@@ -415,15 +420,9 @@ func (k *KBDoc) applyPhotosBook(rid string, start time.Time, p kbdoc.BookPatch) 
 }
 
 func (k *KBDoc) applyArtifactsBook(rid string, start time.Time, p kbdoc.BookPatch) (int64, error) {
-	if len(p.Data) > kbdocMaxBookBytes {
-		return 0, kbdocInvalid("data", "exceeds the book size limit")
-	}
-	var b artifactBook
-	if err := json.Unmarshal(p.Data, &b); err != nil {
-		return 0, kbdocInvalid("data", "artifacts book is not valid JSON")
-	}
-	if len(b.Artifacts) > MaxArtifacts {
-		return 0, kbdocInvalid("data", fmt.Sprintf("at most %d artifacts", MaxArtifacts))
+	b, err := parseArtifactsBookPatch(p.Data)
+	if err != nil {
+		return 0, err
 	}
 	st := k.e.Store
 	st.recFilesMu.Lock()
@@ -453,15 +452,15 @@ func (k *KBDoc) applyArtifactsBook(rid string, start time.Time, p kbdoc.BookPatc
 }
 
 // replaceMeeting applies a whole meeting.json replacement under meetMu and the
-// store's meeting diff/revision rules. expectRev < 0 skips the scalar CAS (the
-// record-level commit CAS already guards the write).
+// store's meeting diff/revision rules. expectRev is the caller's CAS base and
+// must equal the current meetingBookRevision; a mismatch returns conflict.
+// Every caller (UpdateBook and CommitDomain's DocMeeting part) supplies the
+// real token, so a meeting-only commit can no longer skip the CAS and lose a
+// concurrent update.
 func (k *KBDoc) replaceMeeting(rid string, raw []byte, expectRev int64) (int64, []string, error) {
-	if len(raw) > kbdocMaxBookBytes {
-		return 0, nil, kbdocInvalid("data", "exceeds the book size limit")
-	}
-	var incoming Meeting
-	if err := json.Unmarshal(raw, &incoming); err != nil {
-		return 0, nil, kbdocInvalid("data", "meeting book is not valid JSON")
+	incoming, err := parseMeetingPatch(raw)
+	if err != nil {
+		return 0, nil, err
 	}
 	st := k.e.Store
 	st.meetMu.Lock()
@@ -478,24 +477,283 @@ func (k *KBDoc) replaceMeeting(rid string, raw []byte, expectRev int64) (int64, 
 		before = r.Conv.Clone()
 	}
 	current := meetingBookRevision(before)
-	if expectRev >= 0 && expectRev != current {
-		return current, nil, kbdocConflict("revision", fmt.Sprintf("meeting book is at revision %d", current))
+	m, newRev, parts, err := planMeetingReplacement(before, incoming, expectRev)
+	if err != nil {
+		return current, nil, err
 	}
-	m := incoming
-	// The Core owns the monotonic part revisions; a caller-supplied vector is
-	// not trusted. Carry the stored vector forward and let the diff bump it.
-	m.Revs = before.Revs
-	if meetingSame(before, m) {
-		return current, nil, nil
+	if len(parts) == 0 {
+		return newRev, nil, nil
 	}
-	parts := meetingParts(before, m)
-	bumpRevs(&m, parts)
 	if ok, err := st.putMeeting(rid, &m); err != nil {
 		return current, nil, kbdocStoreError(err)
 	} else if !ok {
 		return current, nil, kbdocNotFound("domain_id", "domain has no stored record")
 	}
-	return meetingBookRevision(m), parts, nil
+	return newRev, parts, nil
+}
+
+// planMeetingReplacement is the side-effect-free meeting CAS and diff step: it
+// checks the caller's base revision, carries the stored part-revision vector
+// forward (the Core owns monotonic revisions) and computes the bumped meeting
+// plus the changed parts. replaceMeeting and CommitDomain's preflight share it,
+// so the pre-write check and the locked apply cannot drift.
+func planMeetingReplacement(before, incoming Meeting, expectRev int64) (Meeting, int64, []string, error) {
+	current := meetingBookRevision(before)
+	if expectRev != current {
+		return before, current, nil, kbdocConflict("revision", fmt.Sprintf("meeting book is at revision %d", current))
+	}
+	m := incoming
+	m.Revs = before.Revs
+	if meetingSame(before, m) {
+		return before, current, nil, nil
+	}
+	parts := meetingParts(before, m)
+	bumpRevs(&m, parts)
+	return m, meetingBookRevision(m), parts, nil
+}
+
+// parseMinutesPatch decodes one minutes document. CommitDomain's preflight and
+// its apply loop share it.
+func parseMinutesPatch(raw []byte) (Minutes, error) {
+	var m Minutes
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return Minutes{}, kbdocInvalid("docs", "minutes is not valid JSON")
+	}
+	return m, nil
+}
+
+// parseMeetingPatch bounds and decodes one whole meeting book replacement.
+func parseMeetingPatch(raw []byte) (Meeting, error) {
+	if len(raw) > kbdocMaxBookBytes {
+		return Meeting{}, kbdocInvalid("data", "exceeds the book size limit")
+	}
+	var m Meeting
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return Meeting{}, kbdocInvalid("data", "meeting book is not valid JSON")
+	}
+	return m, nil
+}
+
+// parsePhotosBookPatch bounds, decodes and caps one whole photos book replacement.
+func parsePhotosBookPatch(raw []byte) (photoBook, error) {
+	if len(raw) > kbdocMaxBookBytes {
+		return photoBook{}, kbdocInvalid("data", "exceeds the book size limit")
+	}
+	var b photoBook
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return photoBook{}, kbdocInvalid("data", "photos book is not valid JSON")
+	}
+	if len(b.Photos) > MaxPhotos {
+		return photoBook{}, kbdocInvalid("data", fmt.Sprintf("at most %d photos", MaxPhotos))
+	}
+	return b, nil
+}
+
+// parseArtifactsBookPatch bounds, decodes and caps one whole artifacts book replacement.
+func parseArtifactsBookPatch(raw []byte) (artifactBook, error) {
+	if len(raw) > kbdocMaxBookBytes {
+		return artifactBook{}, kbdocInvalid("data", "exceeds the book size limit")
+	}
+	var b artifactBook
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return artifactBook{}, kbdocInvalid("data", "artifacts book is not valid JSON")
+	}
+	if len(b.Artifacts) > MaxArtifacts {
+		return artifactBook{}, kbdocInvalid("data", fmt.Sprintf("at most %d artifacts", MaxArtifacts))
+	}
+	return b, nil
+}
+
+// preflightCommit validates and CAS-checks every auxiliary part, book and
+// asset of c before CommitDomain writes the core record. It performs no writes
+// (parses and locked reads only), so a failure leaves the domain untouched and
+// a base_revision 0 create can be retried unchanged. The caller holds recMu;
+// the locked reads follow the recMu -> meetMu -> recFilesMu lock order.
+func (k *KBDoc) preflightCommit(c kbdoc.Commit, rid string, create bool) error {
+	meetingParts := 0
+	for _, p := range c.Docs {
+		if p.Kind == kbdoc.DocMeeting {
+			meetingParts++
+		}
+	}
+	if meetingParts > 0 {
+		for _, b := range c.ReplaceBooks {
+			if b.Book == kbdoc.BookMeeting {
+				// Two whole replacements of the same CAS resource in one commit
+				// have no unambiguous ordering; reject instead of letting one
+				// silently overwrite the other.
+				return kbdocConflict("docs", "meeting doc part and meeting book replacement cannot be committed together")
+			}
+		}
+	}
+
+	// Parse every JSON auxiliary part before any write.
+	for _, p := range c.Docs {
+		switch p.Kind {
+		case kbdoc.DocMinutes:
+			if _, err := parseMinutesPatch(p.Content); err != nil {
+				return err
+			}
+		case kbdoc.DocMeeting:
+			if _, err := parseMeetingPatch(p.Content); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Dry-run the meeting CAS in apply order. The token is the monotonic sum
+	// of the meeting part revisions; on a create there is no meeting yet, so
+	// the base is zero. DocMeeting and a BookMeeting patch are mutually
+	// exclusive (rejected above); multiple parts/patches chain through the
+	// same pure planner the locked apply uses, so a stale base is caught here
+	// rather than after the core write.
+	if meetingParts > 0 || hasMeetingBookPatch(c) {
+		before, err := k.meetingBeforeCAS(rid, create)
+		if err != nil {
+			return err
+		}
+		planned := before
+		for _, p := range c.Docs {
+			if p.Kind != kbdoc.DocMeeting {
+				continue
+			}
+			incoming, err := parseMeetingPatch(p.Content)
+			if err != nil {
+				return err
+			}
+			next, _, _, err := planMeetingReplacement(planned, incoming, p.Revision)
+			if err != nil {
+				return err
+			}
+			planned = next
+		}
+		for _, b := range c.ReplaceBooks {
+			if b.Book != kbdoc.BookMeeting {
+				continue
+			}
+			incoming, err := parseMeetingPatch(b.Data)
+			if err != nil {
+				return err
+			}
+			next, _, _, err := planMeetingReplacement(planned, incoming, b.Revision)
+			if err != nil {
+				return err
+			}
+			planned = next
+		}
+	}
+
+	// Photos/artifacts: parse, bound and CAS-check each replacement. The apply
+	// path always advances the scalar revision by exactly one, so several
+	// patches of the same book in one commit chain against the simulated next
+	// revision. The first read is the stored revision (zero on create).
+	var photoRev, artifactRev int64
+	photoInit, artifactInit := false, false
+	var err error
+	for _, b := range c.ReplaceBooks {
+		switch b.Book {
+		case kbdoc.BookPhotos:
+			if _, perr := parsePhotosBookPatch(b.Data); perr != nil {
+				return perr
+			}
+			if !photoInit {
+				photoRev, err = k.photosRevisionCurrent(rid, create)
+				if err != nil {
+					return err
+				}
+				photoInit = true
+			}
+			if b.Revision != photoRev {
+				return kbdocConflict("revision", fmt.Sprintf("photos book is at revision %d", photoRev))
+			}
+			photoRev++
+		case kbdoc.BookArtifacts:
+			if _, perr := parseArtifactsBookPatch(b.Data); perr != nil {
+				return perr
+			}
+			if !artifactInit {
+				artifactRev, err = k.artifactsRevisionCurrent(rid, create)
+				if err != nil {
+					return err
+				}
+				artifactInit = true
+			}
+			if b.Revision != artifactRev {
+				return kbdocConflict("revision", fmt.Sprintf("artifacts book is at revision %d", artifactRev))
+			}
+			artifactRev++
+		}
+	}
+
+	// Assets share putAsset's pure validation (id namespace, kind, MIME, size
+	// and digest) so a rejected asset never reaches disk.
+	for _, a := range c.Assets {
+		if _, err := validateAssetPutShape(a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hasMeetingBookPatch(c kbdoc.Commit) bool {
+	for _, b := range c.ReplaceBooks {
+		if b.Book == kbdoc.BookMeeting {
+			return true
+		}
+	}
+	return false
+}
+
+// meetingBeforeCAS returns the stored meeting state for a CAS precheck. On a
+// create there is no record yet and the empty meeting carries revision zero.
+// The caller holds recMu.
+func (k *KBDoc) meetingBeforeCAS(rid string, create bool) (Meeting, error) {
+	if create {
+		return Meeting{}, nil
+	}
+	st := k.e.Store
+	st.meetMu.Lock()
+	defer st.meetMu.Unlock()
+	r, ok := st.Recording(rid)
+	if !ok {
+		return Meeting{}, kbdocNotFound("domain_id", "no such domain")
+	}
+	if r.Conv != nil {
+		return r.Conv.Clone(), nil
+	}
+	return Meeting{}, nil
+}
+
+// photosRevisionCurrent reads the stored photos book revision for a CAS
+// precheck. On a create the book does not exist and its revision is zero.
+func (k *KBDoc) photosRevisionCurrent(rid string, create bool) (int64, error) {
+	if create {
+		return 0, nil
+	}
+	st := k.e.Store
+	st.recFilesMu.Lock()
+	defer st.recFilesMu.Unlock()
+	current, _, err := st.readPhotosLocked(rid)
+	if err != nil {
+		return 0, kbdocStoreError(err)
+	}
+	return current.Rev, nil
+}
+
+// artifactsRevisionCurrent reads the stored artifacts book revision for a CAS
+// precheck. On a create the book does not exist and its revision is zero.
+func (k *KBDoc) artifactsRevisionCurrent(rid string, create bool) (int64, error) {
+	if create {
+		return 0, nil
+	}
+	st := k.e.Store
+	st.recFilesMu.Lock()
+	defer st.recFilesMu.Unlock()
+	current, _, err := st.readArtifactsLocked(rid)
+	if err != nil {
+		return 0, kbdocStoreError(err)
+	}
+	return current.Rev, nil
 }
 
 // meetingBookRevision is the scalar CAS token for the meeting book: the sum of
