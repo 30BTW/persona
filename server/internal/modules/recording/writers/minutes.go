@@ -1031,8 +1031,6 @@ func toExtNotedCitations(in []prompts.KBMinutesNote) []minutesalgo.NotedCitation
 
 func firstN[T any](s []T, n int) []T { return minutesalgo.FirstN(s, n) }
 
-func clipText(s string) string { return clipRunes(s, minutesTextRunes) }
-
 // buildMinutes checks the model's answer against the lines it read: every item must cite one of them (a transcript
 // line, or a photo: its time then), a person must be named in them or in the calendar, a due date must be a real day
 // from the meeting on (within a year). A photo's words count as said. The minutes are in lang.

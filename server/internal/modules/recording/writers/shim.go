@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/recording/recapalgo"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -701,4 +702,290 @@ func (e *engine) modelFor(id string) Model {
 		return e.ModelFor(id)
 	}
 	return e.Model
+}
+
+// The day-recap pure algorithms live in the recording extension
+// recapalgo (Wave B2-3d, Tracking #34719). The writers keep the JSON decoding
+// models, the persisted recordingwire shapes, the i18n words and all IO; the
+// mappers below are the only adaptation between those shapes and the extension's
+// strong value contracts.
+
+func toRecapSegments(in []RecordingSegment) []recapalgo.Segment {
+	if in == nil {
+		return nil
+	}
+	out := make([]recapalgo.Segment, len(in))
+	for i, s := range in {
+		out[i] = recapalgo.Segment{N: s.N, Start: s.Start, End: s.End, Text: s.Text}
+	}
+	return out
+}
+
+func toRecapLines(in []minutesLine) []recapalgo.Line {
+	if in == nil {
+		return nil
+	}
+	out := make([]recapalgo.Line, len(in))
+	for i, l := range in {
+		out[i] = recapalgo.Line{N: l.N, At: l.At, End: l.End, Text: l.Text,
+			Speaker: recapalgo.SpeakerID(l.Speaker), Unsure: l.Unsure}
+	}
+	return out
+}
+
+func fromRecapLines(in []recapalgo.Line) []minutesLine {
+	if in == nil {
+		return nil
+	}
+	out := make([]minutesLine, len(in))
+	for i, l := range in {
+		out[i] = minutesLine{N: l.N, At: l.At, End: l.End, Text: l.Text,
+			Speaker: SpeakerID(l.Speaker), Unsure: l.Unsure}
+	}
+	return out
+}
+
+func toRecapGaps(in []CoverageGap) []recapalgo.Gap {
+	if in == nil {
+		return nil
+	}
+	out := make([]recapalgo.Gap, len(in))
+	for i, g := range in {
+		out[i] = recapalgo.Gap{From: g.From, To: g.To, Reason: recapalgo.GapReason(g.Reason)}
+	}
+	return out
+}
+
+func fromRecapGaps(in []recapalgo.Gap) []CoverageGap {
+	if in == nil {
+		return nil
+	}
+	out := make([]CoverageGap, len(in))
+	for i, g := range in {
+		out[i] = CoverageGap{From: g.From, To: g.To, Reason: string(g.Reason)}
+	}
+	return out
+}
+
+func toRecapChunk(c dayChunk) recapalgo.Chunk {
+	return recapalgo.Chunk{Lines: toRecapLines(c.lines), Hour: c.hour, End: c.end,
+		Finished: c.finished, Hash: c.hash}
+}
+
+func toRecapChunks(in []dayChunk) []recapalgo.Chunk {
+	if in == nil {
+		return nil
+	}
+	out := make([]recapalgo.Chunk, len(in))
+	for i, c := range in {
+		out[i] = toRecapChunk(c)
+	}
+	return out
+}
+
+func fromRecapChunk(c recapalgo.Chunk) dayChunk {
+	return dayChunk{lines: fromRecapLines(c.Lines), hour: c.Hour, end: c.End,
+		finished: c.Finished, hash: c.Hash}
+}
+
+func fromRecapChunks(in []recapalgo.Chunk) []dayChunk {
+	if in == nil {
+		return nil
+	}
+	out := make([]dayChunk, len(in))
+	for i, c := range in {
+		out[i] = fromRecapChunk(c)
+	}
+	return out
+}
+
+func toRecapMeetingRef(m *MeetingRef) *recapalgo.MeetingRef {
+	if m == nil {
+		return nil
+	}
+	return &recapalgo.MeetingRef{Kind: recapalgo.MeetingRefKind(m.Kind), ID: recapalgo.RefID(m.ID), Name: m.Name}
+}
+
+func fromRecapMeetingRef(m *recapalgo.MeetingRef) *MeetingRef {
+	if m == nil {
+		return nil
+	}
+	return &MeetingRef{Kind: recordingwire.MeetingRefKind(m.Kind), ID: recordingwire.ItemID(m.ID), Name: m.Name}
+}
+
+func toRecapMeeting(m dayMeeting) recapalgo.Meeting {
+	return recapalgo.Meeting{Ref: *toRecapMeetingRef(&m.Ref), From: m.From, To: m.To}
+}
+
+func toRecapMeetings(in []dayMeeting) []recapalgo.Meeting {
+	if in == nil {
+		return nil
+	}
+	out := make([]recapalgo.Meeting, len(in))
+	for i, m := range in {
+		out[i] = toRecapMeeting(m)
+	}
+	return out
+}
+
+func toRecapAnswer(a dayAnswer) recapalgo.Answer {
+	out := recapalgo.Answer{Summary: a.Summary}
+	mapEntry := func(x dayAnswerEntry) recapalgo.AnswerEntry {
+		e := recapalgo.AnswerEntry{FromLine: int(x.FromLine), ToLine: int(x.ToLine),
+			Kind: recapalgo.EntryKind(x.Kind), Title: x.Title, Meeting: int(x.Meeting)}
+		for _, p := range x.Points {
+			e.Points = append(e.Points, recapalgo.AnswerPoint{Text: p.Text, Line: int(p.Line), Who: p.Who})
+		}
+		return e
+	}
+	for _, x := range a.Entries {
+		out.Entries = append(out.Entries, mapEntry(x))
+	}
+	for _, x := range a.Timeline {
+		out.Timeline = append(out.Timeline, mapEntry(x))
+	}
+	for _, x := range a.Actions {
+		out.Actions = append(out.Actions, recapalgo.AnswerAction{
+			Who: x.Who, What: x.What, By: x.By, DueDate: x.DueDate, Line: int(x.Line)})
+	}
+	return out
+}
+
+func (c *recapChunkNote) toWire() *recapalgo.ChunkNote {
+	if c == nil {
+		return nil
+	}
+	w := &recapalgo.ChunkNote{Hash: c.Hash, FromN: c.FromN, ToN: c.ToN, Noted: c.Noted,
+		Summary: c.Summary, Base: c.Base, Fails: c.Fails, Timeouts: c.Timeouts, RetryAt: c.RetryAt}
+	for _, e := range c.Entries {
+		we := recapalgo.NoteEntry{FromLine: e.FromLine, ToLine: e.ToLine,
+			Kind: recapalgo.EntryKind(e.Kind), Title: e.Title}
+		for _, p := range e.Points {
+			we.Points = append(we.Points, recapalgo.NoteItem{Line: p.Line, Text: p.Text, Who: p.Who,
+				By: p.By, DueDate: p.DueDate, Speaker: p.Speaker})
+		}
+		w.Entries = append(w.Entries, we)
+	}
+	for _, a := range c.Actions {
+		w.Actions = append(w.Actions, recapalgo.NoteItem{Line: a.Line, Text: a.Text, Who: a.Who,
+			By: a.By, DueDate: a.DueDate, Speaker: a.Speaker})
+	}
+	return w
+}
+
+func fromRecapChunkNote(w recapalgo.ChunkNote) recapChunkNote {
+	n := recapChunkNote{Hash: w.Hash, FromN: w.FromN, ToN: w.ToN, Noted: w.Noted, Summary: w.Summary,
+		Base: w.Base, Fails: w.Fails, Timeouts: w.Timeouts, RetryAt: w.RetryAt}
+	for _, e := range w.Entries {
+		ne := recapNoteEntry{FromLine: e.FromLine, ToLine: e.ToLine, Kind: string(e.Kind), Title: e.Title}
+		for _, p := range e.Points {
+			ne.Points = append(ne.Points, recapNoteItem{Line: p.Line, Text: p.Text, Who: p.Who,
+				By: p.By, DueDate: p.DueDate, Speaker: p.Speaker})
+		}
+		n.Entries = append(n.Entries, ne)
+	}
+	for _, a := range w.Actions {
+		n.Actions = append(n.Actions, recapNoteItem{Line: a.Line, Text: a.Text, Who: a.Who,
+			By: a.By, DueDate: a.DueDate, Speaker: a.Speaker})
+	}
+	return n
+}
+
+func toRecapTodos(in []RecapTodo) []recapalgo.Todo {
+	if in == nil {
+		return nil
+	}
+	out := make([]recapalgo.Todo, len(in))
+	for i, t := range in {
+		out[i] = recapalgo.Todo{Task: t.Task, At: t.At, Todo: recapalgo.TodoID(t.Todo)}
+	}
+	return out
+}
+
+func toRecapActions(in []MinutesAction) []recapalgo.Action {
+	if in == nil {
+		return nil
+	}
+	out := make([]recapalgo.Action, len(in))
+	for i, a := range in {
+		out[i] = recapalgo.Action{ID: recapalgo.ActionID(a.ID), Who: a.Who, What: a.What, By: a.By,
+			DueDate: a.DueDate, At: a.At, TodoID: recapalgo.TodoID(a.TodoID)}
+	}
+	return out
+}
+
+func toRecap(rc *DayRecap) *recapalgo.Recap {
+	if rc == nil {
+		return nil
+	}
+	w := &recapalgo.Recap{Day: rc.Day, Covers: recapalgo.Span{From: rc.Covers.From, To: rc.Covers.To},
+		Summary: rc.Summary, Final: rc.Final, Partial: rc.Partial, Gaps: toRecapGaps(rc.Gaps)}
+	for _, e := range rc.Timeline {
+		we := recapalgo.Entry{From: e.From, To: e.To, Kind: recapalgo.EntryKind(e.Kind),
+			Title: e.Title, Meeting: toRecapMeetingRef(e.Meeting)}
+		for _, p := range e.Points {
+			we.Points = append(we.Points, recapalgo.Point{Text: p.Text, At: p.At, Who: p.Who})
+		}
+		w.Timeline = append(w.Timeline, we)
+	}
+	w.Actions = toRecapActions(rc.Actions)
+	return w
+}
+
+func fromRecapEntries(in []recapalgo.Entry) []DayRecapEntry {
+	if in == nil {
+		return nil
+	}
+	out := make([]DayRecapEntry, len(in))
+	for i, e := range in {
+		ne := DayRecapEntry{From: e.From, To: e.To, Kind: string(e.Kind), Title: e.Title,
+			Meeting: fromRecapMeetingRef(e.Meeting)}
+		for _, p := range e.Points {
+			ne.Points = append(ne.Points, MinutesPoint{Text: p.Text, At: p.At, Who: p.Who})
+		}
+		out[i] = ne
+	}
+	return out
+}
+
+func fromRecapActions(in []recapalgo.Action) []MinutesAction {
+	if in == nil {
+		return nil
+	}
+	out := make([]MinutesAction, len(in))
+	for i, a := range in {
+		out[i] = MinutesAction{ID: string(a.ID), Who: a.Who, What: a.What, By: a.By,
+			DueDate: a.DueDate, At: a.At, TodoID: string(a.TodoID)}
+	}
+	return out
+}
+
+func fromRecap(w *recapalgo.Recap) *DayRecap {
+	if w == nil {
+		return nil
+	}
+	return &DayRecap{Day: w.Day, Covers: RecapSpan{From: w.Covers.From, To: w.Covers.To},
+		Summary: w.Summary, Final: w.Final, Partial: w.Partial, Gaps: fromRecapGaps(w.Gaps),
+		Timeline: fromRecapEntries(w.Timeline), Actions: fromRecapActions(w.Actions)}
+}
+
+func toRecapSpeakerContext(m *Meeting, turns *SpeakerTurnsFile) *recapalgo.SpeakerContext {
+	if m == nil || m.Speakers == nil {
+		return nil
+	}
+	s := m.Speakers
+	c := &recapalgo.SpeakerContext{State: recapalgo.SpeakerState(s.State), Quality: recapalgo.SpeakerQuality(s.Quality)}
+	for _, p := range s.People {
+		c.People = append(c.People, recapalgo.SpeakerPerson{ID: recapalgo.SpeakerID(p.ID),
+			MergedInto: recapalgo.SpeakerID(p.MergedInto), Minor: p.Minor, Me: p.Me})
+	}
+	if turns != nil {
+		for _, t := range turns.Turns {
+			c.Turns = append(c.Turns, recapalgo.SpeakerTurn{Start: t.Start, End: t.End, Speaker: recapalgo.SpeakerID(t.Speaker)})
+		}
+		for _, cv := range turns.Covered {
+			c.Covered = append(c.Covered, [2]float64{cv[0], cv[1]})
+		}
+	}
+	return c
 }
