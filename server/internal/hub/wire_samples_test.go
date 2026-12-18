@@ -255,7 +255,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	// carry both; a summary row keeps the pick and leaves the switch and the launcher out (the apps keep theirs).
 	switching := proto.Session{MachineID: "m1", SessionID: "s3", Title: "示例切换", Cwd: "/home/user/project", Status: proto.StatusIdle,
 		PaneID: "w1:p2", Agent: "claude", Launcher: "example", Model: "example-model", Effort: "high", UpdatedAt: now,
-		PendingSwitch: &proto.PendingSwitch{Launcher: "work", Model: "work-model", Effort: "max", At: now}}
+		SessionPending: &proto.SessionPending{PendingSwitch: &proto.PendingSwitch{Launcher: "work", Model: "work-model", Effort: "max", At: now}}}
 	picked := proto.Session{MachineID: "m1", SessionID: "a1", Title: "示例对话", Status: proto.StatusIdle, Agent: "claude",
 		Launcher: "claude", Model: "example-model", Assistant: true, UpdatedAt: now,
 		ModelPick: &proto.ModelPick{Launcher: "work", Model: "work-model", Effort: "high"}}

@@ -529,7 +529,15 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 	if legs, ok := engineHistoryOf(ctx); ok { // a switch from the other engine starts this one (engine_switch.go)
 		st.EngineHistory = legs
 	}
+	if resume != "" {
+		if old := n.queuedModelOf(id); old != nil {
+			st.PendingModel = old.failed(errQueuedModelGone.Error())
+		}
+	}
 	n.putAgentState(ctx, launch, id, st)
+	if st.PendingModel != nil {
+		n.clearQueuedModelMemory(id)
+	}
 	n.noteModes(id, storedMode, effort) // shown before the first prompt writes them down
 	// The fresh shell at rest first: a question its startup files ask would eat the typed line's head (#2570).
 	if err := n.settleShell(ctx, pane); err != nil {

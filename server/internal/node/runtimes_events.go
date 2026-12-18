@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/closeout"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -25,6 +26,31 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/writeboundary"
 )
+
+func (n *Node) modelQueuePane(id, pane, agent string) bool {
+	if agent != "claude" || pane == "" || n.hosts == nil || host.ParsePane(pane).Kind == host.Botmux || n.isAssistantSession(id) {
+		return false
+	}
+	h, _ := n.hosts.Pane(pane)
+	return h != nil && drivesScreen(h)
+}
+
+// ModelQueue is owned by the node's Claude terminal path. Runtime rows keep the
+// capabilities negotiated with their own runtime.
+func (n *Node) terminalModelQueueRow(s *proto.Session) {
+	if s.SourceKind != "" || s.Assistant || s.Archived || s.IsSubagent || s.Starting ||
+		s.Status == proto.StatusOffline || !n.modelQueuePane(s.SessionID, s.PaneID, s.Agent) {
+		return
+	}
+	caps := proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Approve: true, Terminal: true}
+	if s.Capabilities != nil {
+		caps = *s.Capabilities
+	}
+	if caps.Send && (caps.Model == nil || *caps.Model) {
+		caps.ModelQueue = true
+		s.Capabilities = &caps
+	}
+}
 
 // runtimeEvent takes a runtime's push for the hub (its list is the host's: RuntimeHost.event).
 func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage) {

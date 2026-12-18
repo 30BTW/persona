@@ -145,6 +145,8 @@ type Node struct {
 	// firstPromptParent owns background delivery checks in an isolated fixture. Nil keeps the normal detached
 	// lifetime: a start's request may end before its first message reaches the transcript.
 	firstPromptParent context.Context
+	// serveCtx ends queued terminal work when this node connection is replaced.
+	serveCtx context.Context
 
 	// doctorAt replaces the places node.doctor looks at (tests; doctor_rpc.go).
 	doctorAt func() DoctorOptions
@@ -811,6 +813,7 @@ func (n *Node) prepareAgentFiles() {
 func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *localServices) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	n.serveCtx = ctx
 	if n.keeper() != nil {
 		defer n.handOverAssistants() // last, once nothing of this connection runs (assistant_keep.go)
 	}
@@ -1613,6 +1616,28 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	route, hasRoute := parseRouteParam(params)
 	if !hasRoute {
 		route, hasRoute = sessionRouteFrom(ctx)
+	}
+	if method == "session.modes" {
+		var pick struct {
+			Queue  bool `json:"queue"`
+			Cancel bool `json:"cancel_queued_model"`
+		}
+		if err := json.Unmarshal(params, &pick); err != nil {
+			return nil, fmt.Errorf("bad params: %w", err)
+		}
+		if pick.Queue || pick.Cancel {
+			if pick.Queue && pick.Cancel || p.PermissionMode != "" || p.Launcher != "" ||
+				pick.Cancel && (p.Model != "" || p.Effort != "") || !p.Orchestrator.Empty() {
+				return nil, i18n.Err("model-queue.separate_request")
+			}
+			if hasRoute && route.Kind != proto.SessionRouteTerminal {
+				return nil, routeUnavailable(route)
+			}
+			if hasRoute {
+				ctx = withSessionRoute(ctx, route)
+			}
+			return n.queuedModelModes(ctx, p.SessionID, p.Model, p.Effort, pick.Cancel)
+		}
 	}
 	// Runtime sessions accept their current launcher and keep their normal mode dispatch. For a terminal session,
 	// picking its current launcher drops a pending switch. Picking another launcher records a switch before dispatch.
@@ -2959,7 +2984,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			QueueEffort bool `json:"queue_effort"`
 		}
 		_ = json.Unmarshal(params, &options)
-		pending, changed, applied, err := n.setModelAndModes(ctx, p.SessionID, p.Model, p.PermissionMode, p.Effort, options.QueueEffort)
+		pending, changed, applied, err := n.setModelAndModes(ctx, p.SessionID, p.Model, p.PermissionMode, p.Effort, options.QueueEffort, nil)
 		if err != nil {
 			return nil, err
 		}

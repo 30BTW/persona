@@ -90,6 +90,13 @@ func ListKeyWithCompleteness(list []proto.Session, size int, incomplete bool) st
 		}
 		writeContextBreakdownKey(&w, s.ContextBreakdown())
 		writeUltracodeKey(&w, s)
+		if q := s.PendingModelValue(); q != nil {
+			w.b.WriteString("pending_model:")
+			w.quote(q.Model, '/')
+			w.quote(q.Effort, '/')
+			w.int(q.At.UnixNano(), '/')
+			w.quote(q.Error, '\n')
+		}
 		if s.ServiceTier != "" || len(s.ServiceTiers) > 0 {
 			fmt.Fprintf(&w.b, "speed:%q/%v\n", s.ServiceTier, s.ServiceTiers)
 		}
@@ -322,6 +329,9 @@ func (w *keyWriter) caps(c *proto.SessionCapabilities) {
 	}
 	if c.Model != nil {
 		w.b.WriteString(" model=" + strconv.FormatBool(*c.Model))
+	}
+	if c.ModelQueue {
+		w.b.WriteString(" model_queue=true")
 	}
 	if c.Close != nil {
 		w.b.WriteString(" close=" + strconv.FormatBool(*c.Close))

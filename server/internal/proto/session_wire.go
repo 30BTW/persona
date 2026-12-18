@@ -26,7 +26,7 @@ import (
 // Derive the merged layout only after proving that it is the union of both incoming
 // schemas. Removing either new field must reproduce the layout from the branch that
 // did not add it. Any subsequent Session change still fails the layout comparison.
-var sessionWireLayout = uint64(0x71f622dac0a01a73)
+var sessionWireLayout = uint64(0xb8882e8568ca1de9)
 
 var sessionWireCurrent = sessionLayout() == sessionWireLayout && hierarchyLayout() == hierarchyWireLayout
 
@@ -162,8 +162,11 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 	if s.UltracodeLostAt != nil {
 		w.time(`"ultracode_lost_at":`, *s.UltracodeLostAt)
 	}
-	if s.PendingSwitch != nil {
-		w.value(`"pending_switch":`, s.PendingSwitch)
+	if pending := s.PendingSwitchValue(); pending != nil {
+		w.value(`"pending_switch":`, pending)
+	}
+	if pending := s.PendingModelValue(); pending != nil {
+		w.value(`"pending_model":`, pending)
 	}
 	w.integer(`"context_tokens":`, int64(s.ContextTokens), true)
 	w.integer(`"context_window":`, int64(s.ContextWindow), true)

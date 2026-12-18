@@ -734,6 +734,7 @@ func runtimeSummary(s proto.Session) runtimeRowSummary {
 		hierarchy.OutputTokens = 0
 		out.Hierarchy = &hierarchy
 	}
+	out.SetPendingChanges(nil, s.PendingModelValue())
 	if s.Work != nil {
 		out.Work = &proto.WorkState{Phase: s.Work.Phase, On: s.Work.On, Line: rowText(s.Work.Line, 180),
 			Running: s.Work.Running, NeedsYou: s.Work.NeedsYou, Failed: s.Work.Failed, DoneRecent: s.Work.DoneRecent,

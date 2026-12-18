@@ -568,7 +568,7 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 		return true, err
 	}
 	row := proto.Session{SessionID: id, Cwd: plan.cwd, Launcher: ps.Launcher, Agent: ps.Agent, Status: proto.StatusIdle, Starting: true,
-		StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: plan.a.WorkspaceID, PendingSwitch: &ps}
+		StartedByPersona: had, UpdatedAt: time.Now().UTC(), WorkspaceID: plan.a.WorkspaceID, SessionPending: &proto.SessionPending{PendingSwitch: &ps}}
 	row.SetEngineHistory(plan.legs)
 	if !n.switches().begin(id, row) {
 		n.logf("session %s: switch to %s refused: another one is under way", id, engineName(ps.Agent))
@@ -1157,7 +1157,8 @@ func (h *pendingHandoff) message(message string) string {
 // hand) is listed whatever names it.
 func parkedRow(s *proto.Session) bool {
 	if s.Starting {
-		return s.PendingSwitch != nil && s.PendingSwitch.Agent != ""
+		ps := s.PendingSwitchValue()
+		return ps != nil && ps.Agent != ""
 	}
 	if s.PaneID != "" {
 		return false

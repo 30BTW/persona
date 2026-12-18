@@ -115,6 +115,19 @@ func (k *startedKey) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 // error names the field's whole path now).
 func (s *Session) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	was := *s
+	if p := s.SessionPending; p != nil {
+		// Decode into copies so merging a row cannot change another copy of it.
+		cp := *p
+		if p.PendingSwitch != nil {
+			sw := *p.PendingSwitch
+			cp.PendingSwitch = &sw
+		}
+		if p.PendingModel != nil {
+			model := *p.PendingModel
+			cp.PendingModel = &model
+		}
+		s.SessionPending = &cp
+	}
 	in := sessionWireIn{sessionJSON: (*sessionJSON)(s)}
 	if s.Hierarchy != nil {
 		h := s.hierarchy() // decoded into a copy: the one s holds is shared with its other copies
@@ -126,6 +139,9 @@ func (s *Session) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	}
 	if s.Hierarchy = in.SessionHierarchy; s.Hierarchy != nil && s.Hierarchy.empty() {
 		s.Hierarchy = nil
+	}
+	if p := s.SessionPending; p != nil && p.PendingSwitch == nil && p.PendingModel == nil {
+		s.SessionPending = nil
 	}
 	key := in.LegacyStarted
 	if in.CurrentStarted.kind != 0 {
