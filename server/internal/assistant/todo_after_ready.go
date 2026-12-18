@@ -474,23 +474,16 @@ func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, candida
 		return false
 	}
 
-	if sup := supervisorOf(candidate); sup != "" {
-		if s.isLeaderRef(sup) {
-			return ""
-		}
-		if isLiveConversation(sup) {
-			return sup
-		}
-		if sup == cfg.Main {
-			return cfg.Main
-		}
+	supervisor := supervisorOf(candidate)
+	if supervisor != "" && s.isLeaderRef(supervisor) {
+		return "" // leaderRoute delivers to the task leader Agent.
 	}
-	if orig := candidate.Origin; orig != "" {
-		if isLiveConversation(orig) {
-			return orig
-		}
-		if orig == cfg.Main {
-			return cfg.Main
+	// Supervisor, direction and origin are independent fallbacks: an inactive
+	// direction cannot swallow a valid origin/main, and an invalid supervisor
+	// cannot prevent direction routing.
+	for _, id := range []string{supervisor, candidate.DirectionID, candidate.Origin} {
+		if id != "" && (isLiveConversation(id) || id == cfg.Main) {
+			return id
 		}
 	}
 	if undispatchedExternalWait(candidate) && (candidate.ConversationID == cfg.Main || isLiveConversation(candidate.ConversationID)) {

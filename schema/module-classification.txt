@@ -610,6 +610,7 @@ go server/internal/assistant/todo/visual/integration core
 go server/internal/assistant/todopush core
 go server/internal/assistant/todocategory core
 go server/internal/assistant/tododir core
+go server/internal/assistant/todoradar core
 go server/internal/assistant/todohandoff core
 go server/internal/assistant/todolist core
 go server/internal/assistant/tonecard core
