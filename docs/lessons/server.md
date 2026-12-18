@@ -4122,6 +4122,14 @@ ledger lock, build the record, release the ledger lock, and only then `remember`
 regression test pins this by holding the occurrence mutex, parking an `Acquire` inside `recall`, and asserting the ledger
 lock is still `TryLock`-able and the lookup returns.
 
+Moving `recall` ahead of the ledger lock was necessary but not sufficient: calling it unconditionally still made every
+renewal `/permission` poll for an already-live or recently settled request queue on `occ.mu` behind a slow flush, whereas
+the old in-memory entry/receipt fast paths never touched the store. Serve all ledger fast paths first under `l.mu`; only
+on a genuine miss do `recall` outside the lock, then re-run the fast path under `l.mu` before insert so check-and-insert
+stays atomic and a concurrent winner still starts a single ask. Pin both directions: an existing live entry and a fresh
+completion receipt return while `occ.mu` is held, and a true new occurrence still recovers its persisted `CreatedAt`.
+(Post-merge review P2 on #35133; the first test failed on the merged head and passes after the reorder.)
+
 The same class of bug appeared in the handover fixture: `waitHandoverRecovery` read the shared registry's `done` field
 through the old Node `a` while the new Node `b`'s worker zeroed it under `b.mu`/registry lock. Guard the field with the
 registry mutex at every access and make the fixture snapshot the channels under that mutex; verify with

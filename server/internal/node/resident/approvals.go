@@ -453,61 +453,45 @@ func NewPermLedgerWithOccurrences(path string) *PermLedger {
 // starts the replacement ask under the current Node.
 func (l *PermLedger) Acquire(req PermRequest, now time.Time) (entry *Perm, startAsk, alreadyDone bool) {
 	id := NewPermID(req.sessionID, req.pid, req.reqID)
-	// Recover the original first-created timestamp before taking the ledger
-	// lock. recall takes the occurrence-store lock, and a concurrent remember
-	// may hold that lock across flushLocked's blocking private-file fsync.
-	// Reading the hint inside l.mu coupled the two locks, so a slow disk flush
-	// stalled every ledger operation. The hint is best-effort and the first
-	// timestamp for a key is stable, so reading it a moment earlier never
-	// changes which occurrence wins; the ledger lock still serializes the
-	// check-and-insert below.
+
+	// Serve every in-memory fast path before touching the occurrence store. A
+	// renewal /permission poll for a live or recently settled request must not
+	// queue behind occ.mu: a concurrent remember can hold that lock across
+	// flushLocked's blocking private-file fsync. The fast path runs under l.mu
+	// and returns with no occurrence lookup.
+	l.mu.Lock()
+	entry, startAsk, alreadyDone, hit := l.acquireFastPathLocked(id, req, now)
+	l.mu.Unlock()
+	if hit {
+		return entry, startAsk, alreadyDone
+	}
+
+	// This is a genuine new occurrence. Recover its original first-created
+	// timestamp outside the ledger lock so the occurrence lock and disk IO never
+	// nest under l.mu (the #35074 lock coupling). recall only reads the hint
+	// map; the first timestamp for a key is stable, so reading it here never
+	// changes which occurrence wins.
 	createdAt := now
 	if l.occ != nil {
 		if saved, ok := l.occ.recall(id.occurrenceKey()); ok && !saved.IsZero() {
 			createdAt = saved
 		}
 	}
+
+	// A concurrent Acquire for the same id may have inserted while we waited on
+	// occ.mu. Re-run the fast path under l.mu so check-and-insert stays atomic
+	// and only the winning call starts an ask arm.
 	l.mu.Lock()
-	l.pruneLocked(now)
-	if existing, ok := l.perms[id]; ok {
-		existing.mu.Lock()
-		done := existing.done
-		retry := existing.retry
-		armLive := existing.armLive
-		existing.mu.Unlock()
-		switch {
-		case done:
-			// A settled entry inside its retention window replays the outcome.
-			l.mu.Unlock()
-			return existing, false, false
-		case retry && !armLive:
-			// Reopen under the ledger lock so a concurrent Acquire cannot observe
-			// the retry window and start a second arm.
-			reopened := existing.ReopenForNextGeneration()
-			l.mu.Unlock()
-			return existing, reopened, false
-		default:
-			// A live arm owns the card; this renewal only waits.
-			l.mu.Unlock()
-			return existing, false, false
-		}
-	}
-	if at, ok := l.completedReqs[id]; ok && now.Sub(at) <= PermDoneTTL {
+	entry, startAsk, alreadyDone, hit = l.acquireFastPathLocked(id, req, now)
+	if hit {
 		l.mu.Unlock()
-		return nil, false, true
-	}
-	if req.toolUseID != "" {
-		key := req.sessionID + "\x00" + req.toolUseID
-		if at, ok := l.completedTools[key]; ok && now.Sub(at) <= PermDoneTTL {
-			l.mu.Unlock()
-			return nil, false, true
-		}
+		return entry, startAsk, alreadyDone
 	}
 	if l.perms == nil {
 		l.perms = map[PermID]*Perm{}
 	}
-	// createdAt was recovered from the occurrence hint before l.mu was taken,
-	// so no occurrence-store lock or disk IO is reached under the ledger lock.
+	// createdAt was recovered before l.mu was taken, so no occurrence-store lock
+	// or disk IO is reached under the ledger lock.
 	entry = newPerm(req, createdAt)
 	l.perms[id] = entry
 	l.mu.Unlock()
@@ -519,6 +503,43 @@ func (l *PermLedger) Acquire(req PermRequest, now time.Time) (entry *Perm, start
 		l.occ.remember(id.occurrenceKey(), createdAt)
 	}
 	return entry, true, false
+}
+
+// acquireFastPathLocked applies pruning and the in-memory hit paths. It returns
+// hit=false when the request is still a genuinely new occurrence that needs an
+// occurrence timestamp and insertion. The caller holds l.mu for the whole call.
+func (l *PermLedger) acquireFastPathLocked(id PermID, req PermRequest, now time.Time) (entry *Perm, startAsk, alreadyDone, hit bool) {
+	l.pruneLocked(now)
+	if existing, ok := l.perms[id]; ok {
+		existing.mu.Lock()
+		done := existing.done
+		retry := existing.retry
+		armLive := existing.armLive
+		existing.mu.Unlock()
+		switch {
+		case done:
+			// A settled entry inside its retention window replays the outcome.
+			return existing, false, false, true
+		case retry && !armLive:
+			// Reopen under the ledger lock so a concurrent Acquire cannot observe
+			// the retry window and start a second arm.
+			reopened := existing.ReopenForNextGeneration()
+			return existing, reopened, false, true
+		default:
+			// A live arm owns the card; this renewal only waits.
+			return existing, false, false, true
+		}
+	}
+	if at, ok := l.completedReqs[id]; ok && now.Sub(at) <= PermDoneTTL {
+		return nil, false, true, true
+	}
+	if req.toolUseID != "" {
+		key := req.sessionID + "\x00" + req.toolUseID
+		if at, ok := l.completedTools[key]; ok && now.Sub(at) <= PermDoneTTL {
+			return nil, false, true, true
+		}
+	}
+	return nil, false, false, false
 }
 
 // Lookup returns the open entry for a key, or nil. Test and routing helpers use

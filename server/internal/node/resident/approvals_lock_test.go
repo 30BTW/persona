@@ -135,3 +135,100 @@ func TestAcquireConcurrentWithOccurrenceFlush(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+type acquireResult struct {
+	entry       *Perm
+	startAsk    bool
+	alreadyDone bool
+}
+
+// acquireAsync runs Acquire and reports through a buffered channel.
+func acquireAsync(l *PermLedger, req PermRequest, now time.Time) <-chan acquireResult {
+	ch := make(chan acquireResult, 1)
+	go func() {
+		e, a, d := l.Acquire(req, now)
+		ch <- acquireResult{e, a, d}
+	}()
+	return ch
+}
+
+// TestAcquireFastPathsSkipOccurrenceRecall covers the P2 review finding on the
+// W6-5 lock decoupling (PR #35133). The recall had been moved ahead of l.mu but
+// stayed unconditional, so a renewal /permission poll for an already-live or
+// recently completed request blocked on occ.mu while a slow remember flush
+// held it across its private-file fsync. Every in-memory fast path must answer
+// before any occurrence lookup; only a genuinely new occurrence reads the hint.
+func TestAcquireFastPathsSkipOccurrenceRecall(t *testing.T) {
+	t.Run("live renewal", func(t *testing.T) {
+		ledger := NewPermLedgerWithOccurrences(t.TempDir() + "/perm-occurrences.json")
+		req := NewPermRequest("session-fast-live", 9102, "req-fast-live", "toolu-fast-live", "Bash", "agent", "key-fast-live")
+
+		first, startAsk, alreadyDone := ledger.Acquire(req, time.Now())
+		if first == nil || !startAsk || alreadyDone {
+			t.Fatalf("initial Acquire = entry=%v startAsk=%v alreadyDone=%v; want a new live entry",
+				first, startAsk, alreadyDone)
+		}
+
+		// Hold occ.mu exactly as a remember flush does while blocked in fsync.
+		ledger.occ.mu.Lock()
+		defer ledger.occ.mu.Unlock()
+
+		select {
+		case got := <-acquireAsync(ledger, req, time.Now()):
+			if got.entry != first || got.startAsk || got.alreadyDone {
+				t.Fatalf("renewal poll = sameEntry=%v startAsk=%v alreadyDone=%v; want the same live entry, no new ask",
+					got.entry == first, got.startAsk, got.alreadyDone)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("live renewal Acquire blocked on the occurrence-store lock; the fast path must run before recall")
+		}
+	})
+
+	t.Run("completed receipt", func(t *testing.T) {
+		ledger := NewPermLedgerWithOccurrences(t.TempDir() + "/perm-occurrences.json")
+		req := NewPermRequest("session-fast-done", 9103, "req-fast-done", "toolu-fast-done", "Bash", "agent", "key-fast-done")
+		id := NewPermID(req.sessionID, req.pid, req.reqID)
+
+		// Seed a fresh completion receipt directly, as a settled arm leaves one.
+		ledger.mu.Lock()
+		if ledger.completedReqs == nil {
+			ledger.completedReqs = map[PermID]time.Time{}
+		}
+		ledger.completedReqs[id] = time.Now()
+		ledger.mu.Unlock()
+
+		ledger.occ.mu.Lock()
+		defer ledger.occ.mu.Unlock()
+
+		select {
+		case got := <-acquireAsync(ledger, req, time.Now()):
+			if got.entry != nil || got.startAsk || !got.alreadyDone {
+				t.Fatalf("receipt poll = entry=%v startAsk=%v alreadyDone=%v; want nil entry with alreadyDone=true",
+					got.entry, got.startAsk, got.alreadyDone)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("receipt Acquire blocked on the occurrence-store lock; the receipt fast path must run before recall")
+		}
+	})
+}
+
+// TestAcquireNewOccurrenceStillRecallsAfterFastPathMiss ensures the reordered
+// flow still recovers the persisted first-created timestamp for a brand-new
+// request, and that a concurrent inserter wins the single ask.
+func TestAcquireNewOccurrenceStillRecallsAfterFastPathMiss(t *testing.T) {
+	path := t.TempDir() + "/perm-occurrences.json"
+	ledger := NewPermLedgerWithOccurrences(path)
+	req := NewPermRequest("session-recall", 9104, "req-recall", "toolu-recall", "Bash", "agent", "key-recall")
+	id := NewPermID(req.sessionID, req.pid, req.reqID)
+
+	original := time.Now().Add(-42 * time.Minute)
+	ledger.occ.remember(id.occurrenceKey(), original)
+
+	entry, startAsk, alreadyDone := ledger.Acquire(req, time.Now())
+	if entry == nil || !startAsk || alreadyDone {
+		t.Fatalf("new Acquire = entry=%v startAsk=%v alreadyDone=%v; want new entry", entry, startAsk, alreadyDone)
+	}
+	if got := entry.CreatedAt(); !got.Equal(original) {
+		t.Fatalf("CreatedAt = %v, want recovered %v", got, original)
+	}
+}
