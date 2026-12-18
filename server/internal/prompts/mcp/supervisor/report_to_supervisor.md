@@ -6,7 +6,7 @@ For a to-do handoff, copy `handoff_receipt` and report the checked `head`/`artif
 
 Use `phase: waiting` with `wait_state` only for unmet criteria awaiting an actor, PR, issue, CI, deployment or a time window. Unobserved external waits default to a 2h recheck; prefer an approved blocked watch. If only manual checks or an unobserved page remain, use `kind: done`, `phase: done`, omit `wait_state`, and put follow-ups in `text`/`evidence`; any non-waiting phase clears the wait. Set `delivery_pr` to the real delivery PR; verify merge and deployment independently.
 
-If the next stretch is genuinely output-free for a bounded time — a long build, test run or migration — set `quiet_until` to the RFC 3339 time you expect to report again. Supervision then holds the working-Agent stalled/no-progress alerts until then; stopped/gone Agents, owner waits, review and overdue signals still speak. One declaration is capped at 2 hours and repeated renewals at 4 hours cumulative per work round, after which real progress is required; a later Agent round or resume resets the budget. An expired or unparseable value is ignored and the report is still accepted. Do not use it to hide real stalls or to wait indefinitely; a decision or answer you need still goes via `question`.{{template "shared/mcp_language" .}}
+For a genuinely output-free stretch (long build/test/migration), set `quiet_until` to when (RFC 3339) you expect to report again: working-Agent stalled/no-progress alerts pause until then; stopped/gone, owner-wait, review and overdue signals still fire. Cap: 2h/declaration, 4h cumulative/round, then real progress is required (later round/resume resets). Expired/invalid values are ignored; the report is accepted. Never hide stalls or wait indefinitely; decisions/answers go via `question`.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -134,7 +134,7 @@ If the next stretch is genuinely output-free for a bounded time — a long build
     },
     "quiet_until": {
       "type": "string",
-      "description": "Optional RFC 3339 time: the end of a bounded output-free stretch (long build/test); working-Agent stall alerts pause until then. One declaration is capped at 2h and renewals at 4h cumulative per round; expired values are ignored."
+      "description": "Optional RFC 3339 time; rules above."
     },
     "urgent": {
       "type": "boolean",

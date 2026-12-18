@@ -105,7 +105,7 @@ func (f *pageStateFixture) api(method, path string, body any) *httptest.Response
 	if body != nil {
 		raw, _ = json.Marshal(body)
 	}
-	return f.do(method, appOrigin+path, raw, map[string]string{"Authorization": "Bearer " + f.ownerTok, "Content-Type": "application/json", "Origin": appOrigin})
+	return f.do(method, appOrigin+path, raw, map[string]string{"Authorization": "Bearer " + f.ownerTok, "X-Persona-Client-Protocol": "2", "X-Persona-Min-Hub-Protocol": "1", "Content-Type": "application/json", "Origin": appOrigin})
 }
 
 // state is a page runtime request: the custom header, the publishing origin, and the owner cookie when given.

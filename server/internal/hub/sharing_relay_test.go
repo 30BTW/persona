@@ -110,11 +110,7 @@ func TestShareTrustedRelayAndAnonymousCenterDispatch(t *testing.T) {
 	request := func(method, target, body string, authenticated bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, target, strings.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:12345"
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set(ManagerHeader, devicesOwner)
-		r.Header.Set("Cookie", "synthetic=private")
-		r.Header.Set(assistantwire.AdminHeader, "1")
-		r.Header.Set("X-Persona-Caller", "forged")
+		r.Header = http.Header{"Content-Type": {"application/json"}, ManagerHeader: {devicesOwner}, "Cookie": {"synthetic=private"}, assistantwire.AdminHeader: {"1"}, "X-Persona-Caller": {"forged"}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		if authenticated {
 			r.Header.Set("Authorization", "Bearer "+deviceToken)
 		}
@@ -419,10 +415,7 @@ func shareCreationHTTPReceiptIntegration(t *testing.T, mode string) {
 	}
 	r := httptest.NewRequest("POST", "/api/v1/sessions", strings.NewReader(string(body)))
 	r.RemoteAddr = "127.0.0.1:12345"
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set(ManagerHeader, devicesOwner)
-	r.Header.Set("Authorization", "Bearer "+token)
-	r.Header.Set("X-Persona-Caller", "forged")
+	r.Header = http.Header{"Content-Type": {"application/json"}, ManagerHeader: {devicesOwner}, "Authorization": {"Bearer " + token}, "X-Persona-Caller": {"forged"}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	h.routes().ServeHTTP(w, r)
 	if w.Code != 200 {

@@ -362,7 +362,7 @@ pure mapping `compat.FoldInnerCall` / `FoldCanonicalName` and builds the card fr
 arguments: the card title resolves through the hub's normal Persona-tool title catalog and the risk/decision
 classification sees the original action. The same canonical mapping is applied at the other display/tracking
 sites named in the design — tool-view correlation (`node/tool_views.go`), runtime permission interactions
-(`node/runtimes_events.go`) and the Codex live-tool reader (`node/codex_live_tools.go`) — with safe fallback for
+(`node/runtimes_events.go`) and the Codex live-tool reader (`node/codex_live_tools_shim.go`) — with safe fallback for
 empty names or non-object arguments.
 
 For an Agent session, choosing "Always" on such a card records only `foldGrants[sessionID][innerName]` in the
