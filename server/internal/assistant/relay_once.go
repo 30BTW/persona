@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -44,22 +45,16 @@ var supervisionConfirmDelays = []time.Duration{
 // relayMsgID is the once_id every try of message msg to conversation to goes under: made from the message, so
 // the same after the manager restarts and for messages queued before ids existed, and different for any other one.
 // A detached continuation's text may change when its grant is consumed; its occurrence metadata, not that text,
-// identifies the delivery. relayLocked pins the old text hash on pre-upgrade queued continuations.
+// identifies the delivery. relayLocked pins the old text hash on pre-upgrade queued continuations. The pure identity
+// rules live in relayfold (#34788, Lane C2); this is the root projection and forwarder.
 func relayMsgID(to string, msg relayMsg) string {
-	if msg.OnceID != "" {
-		return msg.OnceID
-	}
-	text := msg.Text
-	if msg.Continuation {
-		text = "continuation\x00" + msg.ContinuationDigest
-	}
-	return relayMsgIDText(to, msg, text)
+	return relayfold.MessageID(to, relayIdentity(msg))
 }
 
 // legacyRelayMsgID is the identity used before continuation text became
 // non-identifying. It is retained only when loading an existing queue.
 func legacyRelayMsgID(to string, msg relayMsg) string {
-	return relayMsgIDText(to, msg, msg.Text)
+	return relayfold.LegacyMessageID(to, relayIdentity(msg))
 }
 
 // sameLegacyContinuationRelay recognizes the journal occurrence of a queued
@@ -67,12 +62,18 @@ func legacyRelayMsgID(to string, msg relayMsg) string {
 // Its pinned OnceID deliberately remains the old text hash, so comparing only
 // the newly computed ID would append the same journal result again.
 func sameLegacyContinuationRelay(a, b relayMsg) bool {
-	return a.Continuation && b.Continuation && a.ContinuationDigest == "" && b.ContinuationDigest == "" &&
-		a.From == b.From && a.Tool == b.Tool && a.State == b.State && a.At.Equal(b.At)
+	return relayfold.SameLegacyContinuation(relayIdentity(a), relayIdentity(b))
+}
+
+// relayIdentity projects the identity-relevant fields of a root relay message
+// for the relayfold identity rules.
+func relayIdentity(msg relayMsg) relayfold.Identity {
+	return relayfold.NewIdentity(msg.OnceID, msg.From, msg.Tool, msg.State, msg.At, msg.Text,
+		msg.Continuation, msg.ContinuationDigest)
 }
 
 func relayMsgIDText(to string, msg relayMsg, text string) string {
-	return supervisequeue.RelayMsgIDText(to, msg.From, msg.Tool, msg.State, msg.At, text)
+	return relayfold.MessageIDText(to, msg.From, msg.Tool, msg.State, msg.At, text)
 }
 
 func relayInDoubt(err error) bool { return supervisequeue.RelayInDoubt(err) }

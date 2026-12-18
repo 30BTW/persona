@@ -1022,6 +1022,18 @@ var movedClusters = []struct {
 	// task-decision verification call sites stay untouched; the root must not redeclare the exported rule names.
 	{"assistant", "assistant/relayfold", nil, []string{
 		"QuoteExcerpt", "QuoteNote", "QuotePlaceName", "QuoteTime",
+		// The relay once-id identity rules (#34788, Lane C2) moved from relay_once.go to relayfold/identity.go.
+		// The root keeps the relayMsg/relayMsgID/... projections and lowercase forwarders; the exported identity
+		// vocabulary must not be redeclared at the root.
+		"Identity", "NewIdentity", "MessageID", "LegacyMessageID", "SameLegacyContinuation", "MessageIDText",
+	}},
+	// The A2A JSON-RPC admission/error rules (#34788, Lane C2) moved from a2a_http.go to relaypriority/a2a_rpc.go,
+	// beside the package's other stateless A2A helpers. The root keeps the a2aRPCError DTO, the HTTP handler and
+	// lowercase aliases/forwarders; the six session sentinels stay in a2a.go and are injected as RPCErrors.
+	{"assistant", "assistant/relaypriority", nil, []string{
+		"ProtocolVersion", "JSONRPCVersion", "HTTPRequestAllowed", "ValidRequestID", "ValidHistoryLength",
+		"Settled", "RPCFailure", "RPCErrors", "NewRPCErrors", "RoleFull", "RoleScoped",
+		"ErrUnsupported", "ErrContent", "ErrPush", "CodeExtendedCard",
 	}},
 	// The logical input delivery-deadline parser and its accepted bounds (#34788, Lane C1) moved from
 	// logical_undelivered.go to logicalrow/deadline.go, beside the undelivered projection it feeds. The root keeps the
