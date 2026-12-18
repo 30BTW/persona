@@ -103,14 +103,18 @@ func (c *Component) AdoptFeishuStart(machine, session, messageID, text, targetKi
 // idempotent RecordOwner/adopt path is retried briefly and the durable row is
 // verified before stopping. It runs detached so dispatch is not delayed.
 func (c *Component) RecordChannelFirstTurn(ctx context.Context, machine, session, clientID, text string) {
-	if c.ledger() == nil {
+	c.recordFirstTurn(ctx, machine, session, clientID, text, nil, false)
+}
+
+func (c *Component) recordFirstTurn(ctx context.Context, machine, session, clientID, text string, params map[string]any, system bool) {
+	if c.ledger() == nil || machine == "" || session == "" || clientID == "" {
 		return
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	delay := 500 * time.Millisecond
 	for {
 		recordCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		c.RecordOwner(recordCtx, machine, session, clientID, text, nil)
+		c.recordTurn(recordCtx, machine, session, clientID, text, params, system)
 		cancel()
 		store, ok := c.host.Store().(turnExecutionExistence)
 		if ok {
@@ -119,7 +123,7 @@ func (c *Component) RecordChannelFirstTurn(ctx context.Context, machine, session
 			}
 		}
 		if time.Now().After(deadline) {
-			c.host.Logf("turn resume %s: channel first-turn ledger record not confirmed for %s", shortID(session), clientID)
+			c.host.Logf("turn resume %s: first-turn ledger record not confirmed for %s", shortID(session), clientID)
 			return
 		}
 		timer := time.NewTimer(delay)

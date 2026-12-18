@@ -192,12 +192,13 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 		_, _ = ledger.FinishTurnExecution(ctx, t.Machine, t.Session, t.ClientMsgID, t.ClaimToken, db.TurnCancelled, db.TurnClaimEpoch)
 		return
 	}
+	notifyChannel := !transcript.IsSystemTurnID(t.ClientMsgID)
 	if len(t.ConfigFingerprint) == 32 && string(t.ConfigFingerprint) != string(turnConfigFingerprint(conv)) {
-		c.manual(ctx, t, "execution configuration changed since the interrupted turn", true)
+		c.manual(ctx, t, "execution configuration changed since the interrupted turn", notifyChannel)
 		return
 	}
-	if active.Engine != "claude" && active.Launcher != "claude" {
-		c.manual(ctx, t, "only Claude transcripts are supported", true)
+	if proto.AssistantEngineKind(active.Engine) == "" && proto.AssistantEngineKind(active.Launcher) == "" {
+		c.manual(ctx, t, "unsupported assistant engine", notifyChannel)
 		return
 	}
 	var execution proto.AssistantExecution
@@ -209,7 +210,11 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 		switch execution.State {
 		case proto.ExecutionRunning, proto.ExecutionStarting, proto.ExecutionUnknown:
 			return
-		case proto.ExecutionStopped, proto.ExecutionOffline:
+		case proto.ExecutionOffline:
+			if execution.Source == "runtime" {
+				return // runtime companion (e.g. AGY) is still reconnecting; wait for next scan without burning budget
+			}
+		case proto.ExecutionStopped:
 		default:
 			return
 		}
@@ -218,12 +223,15 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 	if !pageOK {
 		return
 	}
-	var boundary transcript.TurnResumeBoundary
-	var reason transcript.TurnResumeReason
-	if t.State == db.TurnResuming {
-		boundary, reason = transcript.AssessTurnResumeSettled(pageItems, t.ClientMsgID, int(t.CheckpointSeq), t.OwnerTextHash)
-	} else {
-		boundary, reason = transcript.AssessTurnResume(pageItems, hasMore, t.ClientMsgID, t.OwnerTextHash)
+	assess := func(items []proto.Item) (transcript.TurnResumeBoundary, transcript.TurnResumeReason) {
+		if t.State == db.TurnResuming {
+			return transcript.AssessTurnResumeSettled(items, t.ClientMsgID, int(t.CheckpointSeq), t.OwnerTextHash)
+		}
+		return transcript.AssessTurnResume(items, hasMore, t.ClientMsgID, t.OwnerTextHash)
+	}
+	boundary, reason := assess(pageItems)
+	if reason == transcript.TurnResumeNoOwner && len(t.OwnerTextHash) == 32 && c.hydrateTruncatedUserItems(ctx, active.MachineID, active.SessionID, pageItems) {
+		boundary, reason = assess(pageItems)
 	}
 	switch reason {
 	case transcript.TurnResumeAlreadyAnswered:
@@ -251,13 +259,13 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 		return
 	case transcript.TurnResumeUnsafeTool,
 		transcript.TurnResumeNoOwner, transcript.TurnResumeBadBoundary:
-		c.manual(ctx, t, string(reason), true)
+		c.manual(ctx, t, string(reason), notifyChannel)
 		return
 	default:
 		return // truncated/cut page or an unclassified state: retry on the next scan, do not burn the budget
 	}
 	if boundary.LastItemID() == "" || boundary.LastSeq() <= 0 {
-		c.manual(ctx, t, "missing checkpoint identity", true)
+		c.manual(ctx, t, "missing checkpoint identity", notifyChannel)
 		return
 	}
 	publicLastItemID := active.ItemID(boundary.LastItemID())
@@ -311,7 +319,9 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 	}
 	if active.Model != "" {
 		params["model"] = active.Model
-		params["effort"] = active.Effort
+		if active.Effort != "" {
+			params["effort"] = active.Effort
+		}
 	}
 	// Re-check the durable fence immediately before the one send: a newer owner
 	// message or Stop after the claim cancels the continuation.
@@ -434,6 +444,38 @@ func turnConfigFingerprint(c *db.LogicalConversation) []byte {
 }
 
 func shortID(id string) string { return textfmt.Short(id) }
+
+const maxHydrateUserItems = 4
+
+// hydrateTruncatedUserItems loads full text for at most maxHydrateUserItems
+// clipped user items (such as long scheduled or inbox prompts without a
+// client_msg_id) so hash matching can verify them accurately.
+func (c *Component) hydrateTruncatedUserItems(ctx context.Context, machineID, physicalSession string, items []proto.Item) bool {
+	hydrated := false
+	checked := 0
+	for i := len(items) - 1; i >= 0 && checked < maxHydrateUserItems; i-- {
+		it := items[i]
+		if it.Role != "user" || it.Kind != proto.KindText || it.ClientMsgID != "" || it.FullSize <= 0 || it.ID == "" {
+			continue
+		}
+		checked++
+		raw, err := c.host.ReadOnlyPhysical(ctx, machineID, "session.item", map[string]any{
+			"session_id": physicalSession,
+			"id":         it.ID,
+		})
+		if err != nil {
+			continue
+		}
+		var full proto.Item
+		if json.Unmarshal(raw, &full) != nil || full.Text == "" {
+			continue
+		}
+		items[i].Text = full.Text
+		items[i].FullSize = 0
+		hydrated = true
+	}
+	return hydrated
+}
 
 // DispatchValid reports whether the carried dispatch matches the active segment
 // and epoch and still holds its durable claim fence.
