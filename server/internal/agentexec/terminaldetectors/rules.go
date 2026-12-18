@@ -52,7 +52,7 @@ func detectClaude(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
 		ev := []agentexec.ClaimEvidence{{Kind: agentexec.EvidenceEnv, Detail: "Claude environment marker"}}
 		return claim(snap.Ref, claudeAdapter, agentexec.SessionID(envID), agentexec.ConfidenceMedium, ev...), true
 	}
-	if titleClaude && !isShellArgv(argv) {
+	if titleClaude && hasNonShellForeground(argv) {
 		return claim(snap.Ref, claudeAdapter, "", agentexec.ConfidenceLow,
 			agentexec.ClaimEvidence{Kind: agentexec.EvidenceTitle, Detail: "default Claude Code title"}), true
 	}
@@ -60,19 +60,119 @@ func detectClaude(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
 }
 
 // claudeCLIPathArgv covers the flag-wrapped node invocation the cheap
-// host.IsClaudeCmd argv[1] test misses: any script token ending in the
-// canonical @anthropic-ai/claude-code/cli.js path or named claude*.
+// host.IsClaudeCmd argv[1] test misses: the entry script ends in the canonical
+// @anthropic-ai/claude-code/cli.js path or is named claude*. It inspects only
+// the actual launch positions — argv[0], the entry script of a supported
+// interpreter (node/bun, with flags skipped) and the command behind an `env`
+// wrapper. A "claude" token anywhere else is an argument to another program
+// (`vim claude`, `codex exec claude`) and must never identify Claude Code.
 func claudeCLIPathArgv(argv []string) bool {
-	for _, a := range argv {
-		lower := strings.ToLower(strings.ReplaceAll(a, "\\", "/"))
-		if strings.HasSuffix(lower, "/claude-code/cli.js") {
-			return true
-		}
-		if b := argvBase(a); b == "claude" || b == "claude.js" || b == "claude.mjs" || b == "claude.cjs" {
+	if len(argv) == 0 {
+		return false
+	}
+	if isClaudeCLIProgramToken(argv[0]) {
+		return true
+	}
+	if isJSInterpreter(argvBase(argv[0])) {
+		if idx := jsScriptIndex(argv); idx > 0 && isClaudeCLIProgramToken(argv[idx]) {
 			return true
 		}
 	}
+	if argvBase(argv[0]) == "env" {
+		if idx := envCommandIndex(argv); idx >= 0 {
+			if isClaudeCLIProgramToken(argv[idx]) {
+				return true
+			}
+			if isJSInterpreter(argvBase(argv[idx])) {
+				rest := argv[idx:]
+				if j := jsScriptIndex(rest); j > 0 && isClaudeCLIProgramToken(rest[j]) {
+					return true
+				}
+			}
+		}
+	}
 	return false
+}
+
+// isClaudeCLIProgramToken reports whether one launch-position token is the
+// Claude Code executable or its canonical entry script.
+func isClaudeCLIProgramToken(token string) bool {
+	lower := strings.ToLower(strings.ReplaceAll(token, "\\", "/"))
+	if strings.HasSuffix(lower, "/claude-code/cli.js") {
+		return true
+	}
+	switch argvBase(token) {
+	case "claude", "claude.js", "claude.mjs", "claude.cjs":
+		return true
+	}
+	return false
+}
+
+// isJSInterpreter reports whether base is a supported JavaScript runtime that
+// launches a script as its first positional argument.
+func isJSInterpreter(base string) bool {
+	switch base {
+	case "node", "nodejs", "bun":
+		return true
+	default:
+		return false
+	}
+}
+
+// envCommandIndex returns the index of the command `env` executes after its
+// options and NAME=VALUE assignments, or -1 when no command follows. It only
+// skips the small, stable env(1) option grammar; unknown options are treated as
+// flags and skipped one token at a time.
+func envCommandIndex(argv []string) int {
+	i := 1
+	for i < len(argv) {
+		a := argv[i]
+		if a == "--" {
+			i++
+			return i
+		}
+		if strings.HasPrefix(a, "-") && a != "-" {
+			if _, _, hasInline := strings.Cut(a, "="); !hasInline && envOptionTakesValue(a) {
+				i += 2 // option plus its separate value
+				continue
+			}
+			i++
+			continue
+		}
+		if isEnvAssignment(a) {
+			i++
+			continue
+		}
+		return i
+	}
+	return -1
+}
+
+func envOptionTakesValue(opt string) bool {
+	switch opt {
+	case "-u", "--unset", "-C", "--chdir", "-S", "--split-string", "--argv0":
+		return true
+	default:
+		return false
+	}
+}
+
+// isEnvAssignment reports whether token is a NAME=VALUE environment assignment.
+func isEnvAssignment(token string) bool {
+	name, _, ok := strings.Cut(token, "=")
+	if !ok || name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c == '_', 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z':
+		case i > 0 && '0' <= c && c <= '9':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // claudeSessionID is the snapshot-local port of node.argvSessionID: explicit
@@ -278,7 +378,10 @@ func detectAgy(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
 	}
 	hostFamily := hostAppFamily(snap.HostApp)
 
-	if agyArgvIsACP(argv) {
+	// ACP parsing scans argument positions for "acp", so it must only run when
+	// the executable itself is agy; otherwise `vim acp` or `codex ... acp` would
+	// be misread as the shared Agy ACP writer.
+	if isAgy && agyArgvIsACP(argv) {
 		// Shared companion writer: never a single-pane claim on its own.
 		c := claim(snap.Ref, agyAdapter, agentexec.SessionID(firstNonEmpty(convArg, envConv)),
 			agentexec.ConfidenceHigh,

@@ -33,6 +33,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/agentexec"
+	"github.com/nwverse/persona/server/internal/host"
 )
 
 // errNilRegistry is returned when assembly asks to register into a nil table.
@@ -174,23 +175,43 @@ func argvBase(arg0 string) string {
 		return ""
 	}
 	a := strings.ReplaceAll(arg0, "\\", "/")
-	b := path.Base(a)
+	b := strings.ToLower(path.Base(a))
 	b = strings.TrimSuffix(b, ".exe")
 	b = strings.TrimSuffix(b, ".cmd")
 	b = strings.TrimSuffix(b, ".bat")
-	return strings.ToLower(b)
+	return b
 }
 
-var shellPrograms = map[string]bool{
-	"sh": true, "bash": true, "zsh": true, "dash": true, "ash": true,
-	"ksh": true, "fish": true, "pwsh": true, "powershell": true, "cmd": true,
+// crossPlatformShells keeps the shell names host.ShellProgram's base map leaves
+// to platform-specific helpers: BusyBox ash and the Windows cmd/PowerShell
+// names. The detector runs on the hub but classifies argv collected from nodes
+// of every OS, so these stay recognized independent of the hub's GOOS.
+var crossPlatformShells = map[string]bool{
+	"ash": true, "cmd": true, "powershell": true,
 }
 
+// isShellArgv reports whether argv[0] is a shell. It uses host.ShellProgram so
+// the recognized set stays aligned with the authoritative shell classifier
+// (sh, bash, zsh, dash, ksh, tcsh, csh, nu, fish, pwsh, elvish, xonsh and
+// friends) and a login shell argv[0] such as "-zsh" is recognized after its
+// leading dash is stripped. The base name is normalized first so Windows-style
+// fixture paths classify on every test platform.
 func isShellArgv(argv []string) bool {
 	if len(argv) == 0 {
 		return false
 	}
-	return shellPrograms[argvBase(argv[0])]
+	name := argvBase(argv[0])
+	return host.ShellProgram(name) || crossPlatformShells[name]
+}
+
+// hasNonShellForeground reports that argv carries a real, non-shell foreground
+// program. The title fallback may only run on this positive evidence: an empty
+// argv (no foreground known) must not be treated as a non-shell program.
+func hasNonShellForeground(argv []string) bool {
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+		return false
+	}
+	return !isShellArgv(argv)
 }
 
 // envTruthy mirrors the node marker rule: a non-empty value that is not
@@ -222,7 +243,9 @@ func hostAppFamily(app string) agentexec.Family {
 }
 
 // leadingSpinnerRune reports the first non-space rune and whether it is a busy
-// spinner glyph (braille patterns, quarter-circle frames or the ✳ waiting mark).
+// spinner glyph (braille patterns or quarter-circle frames). It deliberately
+// excludes the ✳ waiting mark, which node's claudeSpinnerTitle keeps out of the
+// working spinner set (internal/node/agent_status.go).
 func leadingSpinnerRune(title string) (r rune, ok bool) {
 	t := strings.TrimSpace(title)
 	if t == "" {
@@ -230,11 +253,23 @@ func leadingSpinnerRune(title string) (r rune, ok bool) {
 	}
 	r, _ = utf8.DecodeRuneInString(t)
 	switch {
-	case r >= 0x2800 && r <= 0x28FF, r >= 0x25D0 && r <= 0x25D3, r == '✳':
+	case r >= 0x2800 && r <= 0x28FF, r >= 0x25D0 && r <= 0x25D3:
 		return r, true
 	default:
 		return r, false
 	}
+}
+
+// leadingWaitingMark reports whether the title starts with Claude Code's ✳
+// waiting-for-input mark, mirroring node's claudeWaitingTitle. It is a waiting
+// signal, never a working spinner.
+func leadingWaitingMark(title string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(t)
+	return r == '✳'
 }
 
 // ClassifySnapshotState reduces the closed snapshot hints to a lifecycle state.
@@ -251,6 +286,10 @@ func ClassifySnapshotState(snap agentexec.TerminalSnapshot) agentexec.TerminalSt
 		return agentexec.TerminalStateWorking
 	}
 	if strings.Contains(snap.RawTitle, "Action Required") {
+		return agentexec.TerminalStateBlocked
+	}
+	// ✳ means the agent waits for input: blocked on the user, not working.
+	if leadingWaitingMark(snap.RawTitle) || leadingWaitingMark(snap.Title) {
 		return agentexec.TerminalStateBlocked
 	}
 	if _, spinner := leadingSpinnerRune(snap.RawTitle); spinner {

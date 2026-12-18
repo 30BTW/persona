@@ -23,6 +23,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// PaneKindHerdr is the canonical host kind for a classic herdr pane. An empty
+// PaneRef.Kind means the same pane, so Canonical normalizes it to this value.
+const PaneKindHerdr = "herdr"
+
 // PaneRef identifies one pane of one terminal host without importing host.
 // Kind is the host kind (host.Herdr, host.Orca, ...); an empty Kind means a
 // classic herdr pane whose id is bare. ID is the host-local pane id.
@@ -34,10 +38,20 @@ type PaneRef struct {
 // String is the stored form: bare for herdr/empty kind, "<kind>:<id>" otherwise,
 // matching host.PaneRef.String.
 func (p PaneRef) String() string {
-	if p.Kind == "" || p.Kind == "herdr" {
+	if p.Kind == "" || p.Kind == PaneKindHerdr {
 		return p.ID
 	}
 	return p.Kind + ":" + p.ID
+}
+
+// Canonical returns the identity used for arbitration grouping, cache writes
+// and lookups. An empty Kind is the same classic herdr pane as "herdr", so the
+// two forms collapse to one key.
+func (p PaneRef) Canonical() PaneRef {
+	if p.Kind == "" {
+		return PaneRef{Kind: PaneKindHerdr, ID: p.ID}
+	}
+	return p
 }
 
 // valid reports whether the reference names a pane.
@@ -147,8 +161,6 @@ type TerminalSnapshot struct {
 	Env map[string]string
 	// ScreenHint is the reduced screen heuristic set.
 	ScreenHint ScreenHint
-	// HostKind is the host kind the pane belongs to (host.Herdr and friends).
-	HostKind string
 
 	// HostStatus is the host's native lifecycle report for the pane (OSC 7501
 	// and equivalents), as a closed TerminalState. TerminalStateUnknown/""/

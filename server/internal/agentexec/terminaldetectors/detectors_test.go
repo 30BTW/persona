@@ -181,6 +181,87 @@ func TestClaudeDetectorUnknownFailClosed(t *testing.T) {
 	detectNone(t, d, s)
 }
 
+// TestClaudeDetectorArgvOnlyInspectsLaunchPositions pins the P1 fix: a "claude"
+// token in an arbitrary argument position must not identify Claude Code.
+func TestClaudeDetectorArgvOnlyInspectsLaunchPositions(t *testing.T) {
+	d := terminaldetectors.ClaudeTerminalDetector{}
+
+	negatives := [][]string{
+		{"vim", "claude"},
+		{"vim", "README.md", "claude"},
+		{"codex", "exec", "claude"},
+		{"codex", "exec", "claude", "--resume", claudeSession},
+		{"vim", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"},
+		{"node", "/some/other/script.js", "claude"},
+		{"env", "vim", "claude"},
+	}
+	for _, argv := range negatives {
+		s := snap("neg")
+		s.ForegroundArgv = argv
+		s.Title = "some unrelated title"
+		detectNone(t, d, s)
+	}
+
+	// Flag-wrapped node entry script is still recognized at the script position.
+	s := snap("pos1")
+	s.ForegroundArgv = []string{"node", "--max-old-space-size=4096", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"}
+	if c := detectOne(t, d, s); c.Adapter.Family != agentexec.FamilyClaude || c.Confidence != agentexec.ConfidenceHigh {
+		t.Fatalf("flag-wrapped cli.js should be a high argv claim: %+v", c)
+	}
+
+	// `env` wrappers resolve the real command / interpreter script.
+	for _, argv := range [][]string{
+		{"env", "claude"},
+		{"/usr/bin/env", "NODE_OPTIONS=--max-old-space-size=4096", "node", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"},
+		{"env", "-u", "FOO", "claude", "--resume", claudeSession},
+	} {
+		s := snap("pos2")
+		s.ForegroundArgv = argv
+		c := detectOne(t, d, s)
+		if c.Adapter.Family != agentexec.FamilyClaude || !hasEvidence(c, agentexec.EvidenceArgv) {
+			t.Errorf("%v: want claude argv claim, got %+v", argv, c)
+		}
+	}
+}
+
+// TestClaudeDetectorTitleFallbackRequiresNonShellForeground extends the shell
+// gate to login-shell argv[0] dashes, the full host.ShellProgram set and an
+// empty/unknown foreground.
+func TestClaudeDetectorTitleFallbackRequiresNonShellForeground(t *testing.T) {
+	d := terminaldetectors.ClaudeTerminalDetector{}
+
+	shellArgv := [][]string{
+		{"zsh"}, {"-zsh"}, {"/bin/zsh"}, {"-bash"}, {"bash"}, {"sh"}, {"-sh"},
+		{"tcsh"}, {"-tcsh"}, {"/bin/tcsh"}, {"csh"}, {"nu"}, {"elvish"},
+		{"xonsh"}, {"ksh"}, {"dash"}, {"fish"}, {"pwsh"}, {"powershell"},
+		{"ash"}, {"cmd"}, {`C:\Windows\System32\cmd.exe`},
+		{`C:\Program Files\PowerShell\7\pwsh.EXE`}, {`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.EXE`},
+	}
+	for _, argv := range shellArgv {
+		s := snap("shell")
+		s.ForegroundArgv = argv
+		s.Title = "Claude Code"
+		detectNone(t, d, s)
+	}
+
+	// No foreground evidence at all must not fall back to the title.
+	for _, argv := range [][]string{nil, {}, {""}} {
+		s := snap("empty")
+		s.ForegroundArgv = argv
+		s.Title = "Claude Code"
+		detectNone(t, d, s)
+	}
+
+	// A positive non-shell foreground still gets the low-confidence title claim.
+	s := snap("editor")
+	s.ForegroundArgv = []string{"/usr/bin/vim"}
+	s.Title = "Claude Code"
+	c := detectOne(t, d, s)
+	if c.Confidence != agentexec.ConfidenceLow || !hasEvidence(c, agentexec.EvidenceTitle) {
+		t.Fatalf("non-shell title fallback = %+v, want low title claim", c)
+	}
+}
+
 // ---- Codex ----
 
 func TestCodexDetectorResumeForms(t *testing.T) {
@@ -315,6 +396,31 @@ func TestAgyDetectorACPIsSharedWriter(t *testing.T) {
 	}
 }
 
+// TestAgyDetectorACPRequiresAgyProgram pins the P3 gate: agyArgvIsACP scans
+// argument positions, so the ACP subcommand must only be recognized when the
+// executable itself is agy.
+func TestAgyDetectorACPRequiresAgyProgram(t *testing.T) {
+	d := terminaldetectors.AgyTerminalDetector{}
+	for _, argv := range [][]string{
+		{"vim", "acp"},
+		{"/usr/bin/vim", "acp"},
+		{"codex", "exec", "acp"},
+		{"node", "/some/agy-like/script.js", "acp"},
+	} {
+		s := snap("not-agy")
+		s.ForegroundArgv = argv
+		detectNone(t, d, s)
+	}
+
+	// The genuine agy ACP companion is still a shared writer.
+	s := snap("agy-acp")
+	s.ForegroundArgv = []string{"agy", "acp"}
+	c := detectOne(t, d, s)
+	if !c.SharedWriter {
+		t.Fatalf("agy acp must remain a shared writer claim: %+v", c)
+	}
+}
+
 func TestAgyDetectorEnvAndHost(t *testing.T) {
 	d := terminaldetectors.AgyTerminalDetector{}
 
@@ -412,6 +518,10 @@ func TestClassifySnapshotState(t *testing.T) {
 		{"interrupt hint working", agentexec.TerminalSnapshot{ScreenHint: agentexec.ScreenHint{InterruptHint: true}}, agentexec.TerminalStateWorking},
 		{"action required blocked", agentexec.TerminalSnapshot{RawTitle: "Claude Code - Action Required"}, agentexec.TerminalStateBlocked},
 		{"braille title spinner working", agentexec.TerminalSnapshot{RawTitle: "⠹ Claude Code"}, agentexec.TerminalStateWorking},
+		{"quarter circle title spinner working", agentexec.TerminalSnapshot{RawTitle: "◐ Claude Code"}, agentexec.TerminalStateWorking},
+		{"waiting star raw title blocked", agentexec.TerminalSnapshot{RawTitle: "✳ Claude Code"}, agentexec.TerminalStateBlocked},
+		{"waiting star title blocked", agentexec.TerminalSnapshot{Title: "✳ Claude Code"}, agentexec.TerminalStateBlocked},
+		{"waiting star with host status still host", agentexec.TerminalSnapshot{RawTitle: "✳ Claude Code", HostStatus: agentexec.TerminalStateWorking}, agentexec.TerminalStateWorking},
 		{"plain title unknown", agentexec.TerminalSnapshot{Title: "Claude Code"}, agentexec.TerminalStateUnknown},
 	}
 	for _, tc := range cases {
@@ -471,6 +581,38 @@ func TestBuiltinDetectorsThroughArbitrator(t *testing.T) {
 	}
 	if _, ok := byPane["shell-pane"]; ok {
 		t.Error("shell pane must not be claimed")
+	}
+}
+
+// TestBuiltinArbitratorDoesNotMisreadArgumentsAsClaude exercises the P1/P2
+// false-positive shapes through every registered built-in detector at once.
+func TestBuiltinArbitratorDoesNotMisreadArgumentsAsClaude(t *testing.T) {
+	reg := &agentexec.Registry{}
+	if err := terminaldetectors.RegisterBuiltinTerminalDetectors(reg); err != nil {
+		t.Fatal(err)
+	}
+	arb := agentexec.NewArbitrator(reg)
+
+	// `codex exec claude` is a Codex invocation whose prompt names claude; the
+	// Codex argv rule must own the pane and the Claude detector must stay silent.
+	codexPane := agentexec.PaneRef{Kind: "herdr", ID: "codex-exec-claude"}
+	res := arb.Scan(context.Background(), []agentexec.TerminalSnapshot{{
+		Ref: codexPane, ForegroundArgv: []string{"codex", "exec", "claude"},
+	}})
+	if len(res.Claims) != 1 {
+		t.Fatalf("want one winner for codex exec claude, got %+v rejections=%+v", res.Claims, res.Rejections)
+	}
+	if res.Claims[0].Adapter.Family != agentexec.FamilyCodex {
+		t.Fatalf("winner = %s, want codex (argument 'claude' must not flip the family)", res.Claims[0].Adapter.Family)
+	}
+
+	// `vim claude` with no branded title is not claimed at all.
+	vimPane := agentexec.PaneRef{Kind: "herdr", ID: "vim-claude"}
+	res = arb.Scan(context.Background(), []agentexec.TerminalSnapshot{{
+		Ref: vimPane, ForegroundArgv: []string{"vim", "claude"},
+	}})
+	if len(res.Claims) != 0 {
+		t.Fatalf("vim claude must not be claimed, got %+v", res.Claims)
 	}
 }
 

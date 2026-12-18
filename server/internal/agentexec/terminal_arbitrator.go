@@ -113,6 +113,16 @@ type detectorEntry struct {
 	key       AdapterKey
 	runtimeID RuntimeID // "" for a built-in table detector
 	detector  TerminalDetector
+	// epoch is the registration generation of a dynamic entry. A scan captures
+	// it per entry and refuses to commit that entry's claims once the runtime
+	// was revoked or its detector replaced (a newer epoch is registered).
+	epoch uint64
+}
+
+// runtimeRegistration is one live dynamic detector registration.
+type runtimeRegistration struct {
+	detector TerminalDetector
+	epoch    uint64
 }
 
 // Arbitrator is safe for concurrent use. Static detectors come from a Registry's
@@ -123,7 +133,10 @@ type Arbitrator struct {
 	opts ArbitratorOptions
 
 	mu       sync.RWMutex
-	runtimes map[string]map[AdapterKey]TerminalDetector
+	runtimes map[string]map[AdapterKey]runtimeRegistration
+	// nextEpoch assigns the monotonic registration generation for dynamic
+	// detectors. It is only touched under mu.
+	nextEpoch uint64
 
 	book *claimBook
 }
@@ -138,7 +151,7 @@ func NewArbitrator(reg *Registry, opts ...ArbitratorOptions) *Arbitrator {
 	return &Arbitrator{
 		reg:      reg,
 		opts:     o.withDefaults(),
-		runtimes: map[string]map[AdapterKey]TerminalDetector{},
+		runtimes: map[string]map[AdapterKey]runtimeRegistration{},
 		book:     newClaimBook(),
 	}
 }
@@ -161,10 +174,11 @@ func (a *Arbitrator) RegisterRuntimeDetector(runtimeID string, key AdapterKey, d
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.nextEpoch++
 	if a.runtimes[runtimeID] == nil {
-		a.runtimes[runtimeID] = map[AdapterKey]TerminalDetector{}
+		a.runtimes[runtimeID] = map[AdapterKey]runtimeRegistration{}
 	}
-	a.runtimes[runtimeID][key] = d
+	a.runtimes[runtimeID][key] = runtimeRegistration{detector: d, epoch: a.nextEpoch}
 	return nil
 }
 
@@ -183,9 +197,10 @@ func (a *Arbitrator) RevokeRuntime(runtimeID string) []PaneRef {
 }
 
 // CachedClaim returns the current winning claim for a pane from the last scan,
-// if any.
+// if any. The query ref is canonicalized so an empty Kind and "herdr" hit the
+// same cached pane.
 func (a *Arbitrator) CachedClaim(pane PaneRef) (PaneClaim, bool) {
-	return a.book.claim(pane)
+	return a.book.claim(pane.Canonical())
 }
 
 // CachedClaims returns clones of the current winning claims from the last scan.
@@ -219,13 +234,31 @@ func (a *Arbitrator) entries() []detectorEntry {
 		}
 		slices.SortFunc(keys, compareAdapterKey)
 		for _, k := range keys {
-			if d := a.runtimes[id][k]; d != nil {
-				out = append(out, detectorEntry{key: k, runtimeID: RuntimeID(id), detector: d})
+			reg := a.runtimes[id][k]
+			if reg.detector != nil {
+				out = append(out, detectorEntry{
+					key:       k,
+					runtimeID: RuntimeID(id),
+					detector:  reg.detector,
+					epoch:     reg.epoch,
+				})
 			}
 		}
 	}
 	a.mu.RUnlock()
 	return out
+}
+
+// entryCurrentLocked reports whether an entry captured by a scan is still the
+// live registration: built-in entries never change, while a dynamic entry must
+// still exist under its runtime/key with the exact generation the scan ran. The
+// caller must hold a.mu (read lock is enough).
+func (a *Arbitrator) entryCurrentLocked(e detectorEntry) bool {
+	if e.runtimeID == "" {
+		return true
+	}
+	reg, ok := a.runtimes[string(e.runtimeID)][e.key]
+	return ok && reg.epoch == e.epoch
 }
 
 // Scan runs every detector against panes with per-detector timeout and panic
@@ -283,7 +316,9 @@ func (a *Arbitrator) Scan(ctx context.Context, panes []TerminalSnapshot) ScanRes
 	wg.Wait()
 
 	res := ScanResult{}
-	normalized := make([]PaneClaim, 0)
+	// scannedClaim keeps the source registration of each normalized claim so the
+	// commit can fence out claims from a runtime revoked/replaced mid-scan.
+	scanned := make([]scannedClaim, 0)
 	for i, e := range entries {
 		o := outcomes[i]
 		if o.diag.Kind != "" {
@@ -301,18 +336,36 @@ func (a *Arbitrator) Scan(ctx context.Context, panes []TerminalSnapshot) ScanRes
 				continue
 			}
 			c = c.Clone()
-			// Identity is authoritative from the registration, not the payload.
-			if !c.Adapter.valid() {
-				c.Adapter = e.key
-			}
+			// Identity is authoritative from the registration, never the
+			// payload: stamp the registered adapter key and runtime id
+			// unconditionally so a detector cannot impersonate another family.
+			c.Adapter = e.key
 			c.RuntimeID = e.runtimeID
-			normalized = append(normalized, c)
+			c.Pane = c.Pane.Canonical()
+			scanned = append(scanned, scannedClaim{claim: c, entry: e})
 		}
 	}
 
+	// Commit under the registry lock so the freshness check and the cache replace
+	// are one critical section: RevokeRuntime's deletion takes the same lock, so
+	// an in-flight scan can never re-insert a revoked runtime's claims.
+	a.mu.Lock()
+	normalized := make([]PaneClaim, 0, len(scanned))
+	for _, sc := range scanned {
+		if !a.entryCurrentLocked(sc.entry) {
+			continue
+		}
+		normalized = append(normalized, sc.claim)
+	}
 	res.Claims, res.Conflicts, res.Rejections = arbitrateClaims(normalized)
 	a.book.replace(normalized)
+	a.mu.Unlock()
 	return res
+}
+
+type scannedClaim struct {
+	claim PaneClaim
+	entry detectorEntry
 }
 
 type detectorOutcome struct {
@@ -421,6 +474,9 @@ func arbitrateClaims(claims []PaneClaim) (winners []PaneClaim, conflicts []Claim
 	byPane := map[PaneRef][]PaneClaim{}
 	order := make([]PaneRef, 0)
 	for _, c := range claims {
+		// Normalize at the arbitration boundary so an empty Kind and "herdr"
+		// group, conflict and win as the same pane.
+		c.Pane = c.Pane.Canonical()
 		if _, ok := byPane[c.Pane]; !ok {
 			order = append(order, c.Pane)
 		}
@@ -489,12 +545,25 @@ type claimBook struct {
 func newClaimBook() *claimBook { return &claimBook{} }
 
 func (b *claimBook) replace(all []PaneClaim) []PaneClaim {
+	all = canonicalizeClaims(all)
 	winners, _, _ := arbitrateClaims(all)
 	b.mu.Lock()
 	b.all = cloneClaims(all)
 	b.winners = cloneClaims(winners)
 	b.mu.Unlock()
 	return cloneClaims(winners)
+}
+
+func canonicalizeClaims(in []PaneClaim) []PaneClaim {
+	if in == nil {
+		return nil
+	}
+	out := make([]PaneClaim, len(in))
+	for i, c := range in {
+		c.Pane = c.Pane.Canonical()
+		out[i] = c
+	}
+	return out
 }
 
 func (b *claimBook) revoke(runtimeID string) (removed []PaneRef, winners []PaneClaim) {
@@ -520,6 +589,7 @@ func (b *claimBook) revoke(runtimeID string) (removed []PaneRef, winners []PaneC
 }
 
 func (b *claimBook) claim(pane PaneRef) (PaneClaim, bool) {
+	pane = pane.Canonical()
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	for _, c := range b.winners {
