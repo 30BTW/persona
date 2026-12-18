@@ -38,6 +38,7 @@ func WithMaxFrameBytes(n int) Option {
 	return func(c *Client) {
 		if n > 0 {
 			c.maxFrame = n
+			c.maxFrameSet = true
 		}
 	}
 }
@@ -49,10 +50,11 @@ func WithMaxFrameBytes(n int) Option {
 // A Client is safe for concurrent Call use. Close terminates the read loop and
 // fails all pending calls with ErrClosed.
 type Client struct {
-	tr         Transport
-	maxFrame   int
-	onEvent    EventHandler
-	onApproval ApprovalHandler
+	tr          Transport
+	maxFrame    int
+	maxFrameSet bool
+	onEvent     EventHandler
+	onApproval  ApprovalHandler
 
 	nextID atomic.Int64
 
@@ -82,6 +84,14 @@ func NewClient(tr Transport, opts ...Option) *Client {
 	}
 	for _, o := range opts {
 		o(c)
+	}
+	// The frame limit is enforced by the transport's line reader, so the
+	// option must reach it; otherwise WithMaxFrameBytes is a no-op. Applied
+	// before Run starts, so no synchronization is needed.
+	if c.maxFrameSet {
+		if cfg, ok := tr.(MaxFrameConfigurer); ok {
+			cfg.SetMaxFrameBytes(c.maxFrame)
+		}
 	}
 	return c
 }

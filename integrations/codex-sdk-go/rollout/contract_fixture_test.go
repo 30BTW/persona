@@ -121,6 +121,29 @@ func TestRealCodexFixtureContract(t *testing.T) {
 		t.Error("expected a growing token total from token_count")
 	}
 
+	// The real Codex 0.163 rollout writes snake_case
+	// sandbox_policy.network_access as a boolean. One turn_context carries an
+	// explicit false; the danger-full-access context omits the key. The
+	// pointer must preserve that distinction.
+	var networkAccessPresent, networkAccessFalse int
+	for _, ev := range events {
+		if ev.Type != TypeTurnContext || ev.Context == nil || ev.Context.SandboxPolicy == nil {
+			continue
+		}
+		na := ev.Context.SandboxPolicy.NetworkAccess
+		if na == nil {
+			continue
+		}
+		networkAccessPresent++
+		if !*na {
+			networkAccessFalse++
+		}
+	}
+	if networkAccessPresent != 1 || networkAccessFalse != 1 {
+		t.Fatalf("codex-0.163.jsonl network_access present=%d explicit-false=%d, want 1/1 (snake_case boolean)",
+			networkAccessPresent, networkAccessFalse)
+	}
+
 	// Every event must retain a start offset and be re-readable by cursor.
 	for i, ev := range events {
 		if ev.Offset < 0 {

@@ -331,6 +331,8 @@ func TestParseFrameClassifies(t *testing.T) {
 		kind string
 	}{
 		{"response", `{"jsonrpc":"2.0","id":1,"result":{}}`, "response"},
+		{"null result", `{"jsonrpc":"2.0","id":1,"result":null}`, "response"},
+		{"null result string id", `{"jsonrpc":"2.0","id":"done","result":null}`, "response"},
 		{"error", `{"jsonrpc":"2.0","id":"x","error":{"code":-32601,"message":"m"}}`, "response"},
 		{"notification", `{"jsonrpc":"2.0","method":"turn/completed","params":{}}`, "notification"},
 		{"request", `{"jsonrpc":"2.0","id":9,"method":"item/x/requestApproval","params":{}}`, "request"},
@@ -357,6 +359,88 @@ func TestParseFrameClassifies(t *testing.T) {
 	}
 	if _, err := ParseFrame([]byte(`{"hello":"world"}`)); err == nil {
 		t.Fatal("expected classification error")
+	}
+}
+
+// TestParseFrameExplicitNullResult verifies the exact ARK regression: an
+// explicit "result": null is a present, valid success result and must classify
+// as a response carrying the raw null bytes.
+func TestParseFrameExplicitNullResult(t *testing.T) {
+	for _, line := range []string{
+		`{"jsonrpc":"2.0","id":1,"result":null}`,
+		`{"id":1,"result":null}`,
+	} {
+		f, err := ParseFrame([]byte(line))
+		if err != nil {
+			t.Fatalf("ParseFrame(%s): %v", line, err)
+		}
+		if f.Response == nil {
+			t.Fatalf("ParseFrame(%s) = no response frame", line)
+		}
+		if string(f.Response.Result) != "null" {
+			t.Fatalf("result = %q, want raw null", f.Response.Result)
+		}
+	}
+}
+
+// TestCallNullResultReturnsImmediately is the -race regression for the
+// dropped null-result frame: the server answers {"id":1,"result":null} and
+// Call must resolve nil at once instead of waiting out the context deadline.
+func TestCallNullResultReturnsImmediately(t *testing.T) {
+	tr := newScriptedTransport()
+	c := NewClient(tr)
+	go func() { _ = c.Run() }()
+	defer c.Close()
+
+	go func() {
+		req := <-tr.in
+		var r Request
+		if err := json.Unmarshal(req, &r); err != nil {
+			t.Errorf("unmarshal request: %v", err)
+			return
+		}
+		// Explicit JSON null result, the shape Codex emits for void methods.
+		tr.WriteServer(serverLine(t, Response{
+			JSONRPC: JSONRPCVersion,
+			ID:      r.ID,
+			Result:  json.RawMessage("null"),
+		}))
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := c.Call(ctx, MethodThreadNameSet, ThreadNameSetParams{ThreadID: "th1", Name: "n"}, nil); err != nil {
+		t.Fatalf("Call with explicit null result: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Call took %v, expected immediate return (null result was likely dropped)", elapsed)
+	}
+}
+
+// TestCallNullResultIntoOutput leaves the caller's result target untouched
+// when the result is JSON null.
+func TestCallNullResultIntoOutput(t *testing.T) {
+	tr := newScriptedTransport()
+	c := NewClient(tr)
+	go func() { _ = c.Run() }()
+	defer c.Close()
+
+	go func() {
+		req := <-tr.in
+		var r Request
+		_ = json.Unmarshal(req, &r)
+		tr.WriteServer(serverLine(t, Response{JSONRPC: JSONRPCVersion, ID: r.ID, Result: json.RawMessage("null")}))
+	}()
+
+	var out InitializeResult
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := c.Call(ctx, MethodInitialize, InitializeParams{}, &out); err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if out != (InitializeResult{}) {
+		t.Fatalf("null result must not populate output: %+v", out)
 	}
 }
 

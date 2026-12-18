@@ -105,10 +105,12 @@ type TurnContext struct {
 	SandboxPolicy  *SandboxPolicy `json:"sandbox_policy"`
 }
 
-// SandboxPolicy is the turn_context sandbox shape.
+// SandboxPolicy is the turn_context sandbox shape. Codex rollout records use
+// snake_case keys and a boolean network_access; the pointer distinguishes an
+// omitted key from an explicit false.
 type SandboxPolicy struct {
 	Type          string `json:"type"`
-	NetworkAccess string `json:"networkAccess,omitempty"`
+	NetworkAccess *bool  `json:"network_access,omitempty"`
 }
 
 // MessageEvent is an event_msg payload. The fields cover the lifecycle and

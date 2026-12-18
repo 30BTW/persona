@@ -23,6 +23,13 @@ type Transport interface {
 	Close() error
 }
 
+// MaxFrameConfigurer is an optional Transport capability: the client applies
+// WithMaxFrameBytes through SetMaxFrameBytes during construction, before the
+// read loop starts.
+type MaxFrameConfigurer interface {
+	SetMaxFrameBytes(n int)
+}
+
 // stdioTransport reads newline-delimited JSON from r and writes lines to w.
 type stdioTransport struct {
 	r       *bufio.Reader
@@ -38,6 +45,15 @@ func NewStdioTransport(r io.Reader, w io.Writer) Transport {
 		r:       bufio.NewReaderSize(r, 64*1024),
 		w:       w,
 		maxLine: defaultMaxFrameBytes,
+	}
+}
+
+// SetMaxFrameBytes overrides the inbound/outbound line limit. It must be
+// called before ReadFrame/WriteFrame traffic starts (NewClient does this from
+// WithMaxFrameBytes during construction).
+func (t *stdioTransport) SetMaxFrameBytes(n int) {
+	if n > 0 {
+		t.maxLine = n
 	}
 }
 

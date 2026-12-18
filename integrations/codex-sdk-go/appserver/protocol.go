@@ -214,6 +214,14 @@ type Frame struct {
 // ParseFrame decodes one JSON-RPC line and classifies it. A line that is not a
 // JSON object or lacks jsonrpc/method/id appropriately returns an error.
 func ParseFrame(line []byte) (*Frame, error) {
+	// Key presence must be tracked separately from values: an explicit
+	// "result": null is a valid JSON-RPC success result and must not be
+	// confused with a missing result key (RawMessage holds the bytes "null"
+	// either way for a present null).
+	var present map[string]json.RawMessage
+	if err := json.Unmarshal(line, &present); err != nil {
+		return nil, err
+	}
 	var head struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
@@ -225,8 +233,9 @@ func ParseFrame(line []byte) (*Frame, error) {
 		return nil, err
 	}
 	hasID := len(head.ID) > 0 && string(head.ID) != "null"
-	hasResult := len(head.Result) > 0 && string(head.Result) != "null"
-	hasError := len(head.Error) > 0 && string(head.Error) != "null"
+	_, hasResultKey := present["result"]
+	_, hasErrorKey := present["error"]
+	hasError := hasErrorKey && string(head.Error) != "null"
 
 	switch {
 	case head.Method != "" && hasID:
@@ -241,7 +250,7 @@ func ParseFrame(line []byte) (*Frame, error) {
 			return nil, err
 		}
 		return &Frame{Notification: &n}, nil
-	case hasID && (hasResult || hasError):
+	case hasID && (hasResultKey || hasError):
 		var resp Response
 		if err := json.Unmarshal(line, &resp); err != nil {
 			return nil, err

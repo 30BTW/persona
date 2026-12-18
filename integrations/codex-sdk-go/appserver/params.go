@@ -39,10 +39,12 @@ type ThreadResumeParams struct {
 	ExcludeTurns bool   `json:"excludeTurns,omitempty"`
 }
 
-// SandboxPolicy is the app-server sandbox policy object.
+// SandboxPolicy is the app-server sandbox policy object. The wire protocol
+// carries networkAccess as a JSON boolean; the pointer keeps an explicit
+// false distinguishable from an unset field (which is omitted).
 type SandboxPolicy struct {
 	Type          string `json:"type"`
-	NetworkAccess string `json:"networkAccess,omitempty"`
+	NetworkAccess *bool  `json:"networkAccess,omitempty"`
 }
 
 // ThreadResult is the thread object returned by start/resume.
