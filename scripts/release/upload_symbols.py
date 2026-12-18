@@ -14,17 +14,23 @@ Configured only by the environment of the machine that releases, never by the re
     PERSONA_SYMBOLS_CLI         optional: the sentry-cli to run (else the one on PATH)
 
 The upload is `sentry-cli debug-files upload --wait`, so any backend that speaks its debug-files API works. The token
-reaches sentry-cli through its environment, never its arguments, and neither the address nor the token is printed.
+reaches sentry-cli through its environment, never its arguments, and neither the address nor the token is printed: what
+sentry-cli says on a failure passes `scrub`, which takes out every value the configuration gives (the token, the
+address, its host and port, the addresses the host resolves to), matched as those values and never by a pattern.
 Not configured, no sentry-cli or no dSYMs: one line saying so, exit 0. A failed upload exits 1; release.sh reports it
 and goes on (a release never stops for its symbols).
 """
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 NAMES = ("PERSONA_SYMBOLS_URL", "PERSONA_SYMBOLS_ORG", "PERSONA_SYMBOLS_PROJECT")
 TIMEOUT = 30 * 60
@@ -72,20 +78,58 @@ def upload(archive: Path, env: dict[str, str], out=print) -> int:
         return 1
     if done.returncode != 0:
         tail = [line for line in (done.stderr or done.stdout).splitlines() if line.strip()][-3:]
+        hidden = secrets(child)
         for line in tail:
-            out("symbols:   " + scrub(line, child))
+            out("symbols:   " + scrub(line, hidden))
         out(f"symbols: upload failed (sentry-cli exit {done.returncode})")
         return 1
     out("symbols: uploaded")
     return 0
 
 
-def scrub(line: str, env: dict[str, str]) -> str:
-    """`line` without the configured address and token (sentry-cli may name the server in an error)."""
-    for name in ("SENTRY_AUTH_TOKEN", "SENTRY_URL"):
-        value = env.get(name, "")
-        if value:
-            line = line.replace(value, "<" + name.lower() + ">")
+def resolved(host: str, wait: float = 5.0) -> list[str]:
+    """The addresses `host` resolves to (a connection error may name one), looked up for at most `wait` seconds; [] when
+    it does not resolve in time."""
+    found: list[str] = []
+
+    def look():
+        try:
+            found.extend(sorted({info[4][0] for info in socket.getaddrinfo(host, None)}))
+        except (OSError, UnicodeError):
+            pass
+
+    worker = threading.Thread(target=look, daemon=True)
+    worker.start()
+    worker.join(wait)
+    return list(found) if not worker.is_alive() else []
+
+
+def secrets(env: dict[str, str], resolve=resolved) -> list[tuple[str, str]]:
+    """What sentry-cli's output must not show, each with what stands in for it, longest first: the token; the address as
+    configured (without a trailing slash); its user information; its host with the user information and the port, with
+    the port, and alone; and the addresses the host resolves to. All of them are the configuration's own values."""
+    found: list[tuple[str, str]] = []
+    token = env.get("SENTRY_AUTH_TOKEN", "").strip()
+    if token:
+        found.append((token, "<token>"))
+    url = env.get("SENTRY_URL", "").strip()
+    if url:
+        found.append((url.rstrip("/"), "<backend>"))  # a path after it keeps its slash: <backend>/api/0/…
+        parts = urlsplit(url if "//" in url else "//" + url)
+        found += [(v, "<credentials>") for v in (parts.username, parts.password) if v]
+        found += [(parts.netloc, "<host>"), (parts.netloc.rsplit("@", 1)[-1], "<host>")]
+        host = parts.hostname or ""
+        if host:
+            found.append((host, "<host>"))
+            found += [(address, "<host>") for address in resolve(host)]
+    unique = {value: stand for value, stand in found if value}
+    return sorted(unique.items(), key=lambda item: -len(item[0]))
+
+
+def scrub(line: str, hidden: list[tuple[str, str]]) -> str:
+    """`line` with each of `hidden`'s values replaced, ignoring case (a host name may come back in another case)."""
+    for value, stand in hidden:
+        line = re.sub(re.escape(value), stand, line, flags=re.IGNORECASE)
     return line
 
 
