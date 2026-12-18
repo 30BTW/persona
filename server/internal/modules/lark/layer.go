@@ -120,6 +120,9 @@ type Host interface {
 	TargetLabel(ctx context.Context, t assistantwire.ChatTarget) string
 	Allowed(l i18n.Lang, f assistantwire.FeishuFeatures, t assistantwire.ChatTarget) error
 	StartRun(ctx context.Context, rt assistantwire.ChatResolved, t assistantwire.ChatTarget, messageID, text string, images []proto.Image, probe, reaction string, ext map[string]string, start *proto.ExecutionSpec) error
+	// ViewActionReply delivers a persona-view button reply as the owner's message: clientID is the stable per-button
+	// idempotent identity, replyTo the real card message the answer threads under.
+	ViewActionReply(ctx context.Context, rt assistantwire.ChatResolved, t assistantwire.ChatTarget, replyTo, clientID, text string) error
 	Hello(ctx context.Context) assistantwire.Hello
 	// AnswerLanguage is the language a prompt asks the answer in, for the owner's locale ("" for the default).
 	AnswerLanguage(locale string) string

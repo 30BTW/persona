@@ -79,6 +79,7 @@ type startedRun struct {
 	rt        assistantwire.ChatResolved
 	t         assistantwire.ChatTarget
 	messageID string
+	replyTo   string
 	text      string
 	images    []proto.Image
 	probe     string
@@ -223,6 +224,16 @@ func (s *Service) StartRun(_ context.Context, rt assistantwire.ChatResolved, t a
 	s.tmu.Lock()
 	d.started = append(d.started, startedRun{rt: rt, t: t, start: start, messageID: messageID, text: text, images: images, probe: probe,
 		reaction: reaction, ext: ext})
+	s.tmu.Unlock()
+	return d.startErr
+}
+
+// ViewActionReply records a persona-view button reply: messageID carries the stable per-button client identity and
+// replyTo the real card message the answer threads under.
+func (s *Service) ViewActionReply(_ context.Context, rt assistantwire.ChatResolved, t assistantwire.ChatTarget, replyTo, clientID, text string) error {
+	d := s.ch()
+	s.tmu.Lock()
+	d.started = append(d.started, startedRun{rt: rt, t: t, messageID: clientID, replyTo: replyTo, text: text})
 	s.tmu.Unlock()
 	return d.startErr
 }

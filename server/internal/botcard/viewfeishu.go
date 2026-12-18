@@ -195,6 +195,12 @@ func ViewFeishuElementsLang(v *wire.View, lang i18n.Lang) []any {
 			out = append(out, el)
 		}
 	}
+	// Reply actions become native Card 2.0 callback buttons (viewactions.go). They are added last and only when the
+	// remaining component/byte budget fits; a view with no reply actions adds nothing.
+	if row := ViewActionButtonRow(v, "", 0); row != nil && b.fit(row) {
+		b.add(row)
+		out = append(out, row)
+	}
 	return out
 }
 

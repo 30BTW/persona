@@ -14,9 +14,14 @@ import (
 // target_resolve.go.
 
 // startBotRun sends text (with its pictures) for the owner's message messageID into the target's conversation, or
-// starts one, and starts the run that answers it. ext are the run's channel values besides the reaction.
-func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarget, messageID, text string, images []proto.Image, probe, reaction string, ext map[string]string, start *proto.ExecutionSpec) error {
-	run := &channel.Run{ID: "fb_" + messageID, Channel: channel.Feishu, ReplyTo: messageID, Started: time.Now().UTC(), Label: rt.label,
+// starts one, and starts the run that answers it. ext are the run's channel values besides the reaction. replyTo is
+// the Feishu message the answer threads under; it defaults to messageID. Card button replies carry a stable synthetic
+// messageID (idempotent client identity) while threading the answer under the real card message via replyTo.
+func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarget, messageID, replyTo, text string, images []proto.Image, probe, reaction string, ext map[string]string, start *proto.ExecutionSpec) error {
+	if replyTo == "" {
+		replyTo = messageID
+	}
+	run := &channel.Run{ID: "fb_" + messageID, Channel: channel.Feishu, ReplyTo: replyTo, Started: time.Now().UTC(), Label: rt.label,
 		Probe: probe, Ext: ext}
 	if run.Ext == nil {
 		run.Ext = map[string]string{}
