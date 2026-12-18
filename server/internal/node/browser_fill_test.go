@@ -108,7 +108,7 @@ func TestFillTicketsAndStartTicketsDoNotMix(t *testing.T) {
 	if n.handoffs().takeFill(fill.Ticket) != nil {
 		t.Fatal("a fill ticket worked twice")
 	}
-	if strings.Contains(string(n.handoffs().scrub.line([]byte(`{"a":"short"}`))), "***") {
+	if strings.Contains(string(n.handoffs().scrub.Line([]byte(`{"a":"short"}`))), "***") {
 		t.Fatal("a fill value went into the process-wide scrubber (short ones would garble every output)")
 	}
 	// A sealed Agent hand-off does not open as fills, nor the other way round.

@@ -1,4 +1,4 @@
-package readonlyguard
+package secgate
 
 import (
 	"encoding/json"

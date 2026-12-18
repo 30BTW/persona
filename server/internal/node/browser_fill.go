@@ -23,6 +23,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -152,7 +153,7 @@ type fillMemory struct {
 }
 
 type sessionFills struct {
-	scrub *secretScrubber
+	scrub *secgate.SecretScrubber
 	until time.Time
 	// unclear: a call's clearing did not finish; the next call clears first and runs restricted until it has.
 	unclear bool
@@ -166,7 +167,7 @@ var browserFillMemory = &fillMemory{m: map[string]*sessionFills{}}
 func (f *fillMemory) sessionLocked(session string, now time.Time) *sessionFills {
 	for k, s := range f.m {
 		if now.After(s.until) && !s.unclear {
-			s.scrub.wipe()
+			s.scrub.Wipe()
 			delete(f.m, k)
 		}
 	}
@@ -180,7 +181,7 @@ func (f *fillMemory) remember(session string, values ...[]byte) {
 	now := time.Now()
 	s := f.sessionLocked(session, now)
 	if s == nil {
-		s = &sessionFills{scrub: &secretScrubber{}}
+		s = &sessionFills{scrub: secgate.NewSecretScrubber()}
 		f.m[session] = s
 	}
 	s.until = now.Add(fillScrubKeep)
@@ -188,20 +189,20 @@ func (f *fillMemory) remember(session string, values ...[]byte) {
 		if len(v) == 0 {
 			continue
 		}
-		s.scrub.add(v)
+		s.scrub.Add(v)
 		for _, enc := range []string{url.QueryEscape(string(v)), url.PathEscape(string(v))} {
 			if enc != string(v) {
-				s.scrub.add([]byte(enc))
+				s.scrub.Add([]byte(enc))
 			}
 		}
 	}
 }
 
 // scrubber hides what session's fills handed over; nil when there is nothing to hide.
-func (f *fillMemory) scrubber(session string) *secretScrubber {
+func (f *fillMemory) scrubber(session string) *secgate.SecretScrubber {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if s := f.sessionLocked(session, time.Now()); s != nil && s.scrub.active() {
+	if s := f.sessionLocked(session, time.Now()); s != nil && s.scrub.Active() {
 		return s.scrub
 	}
 	return nil
@@ -213,7 +214,7 @@ func (f *fillMemory) setUnclear(session string, unclear bool) {
 	if s := f.sessionLocked(session, time.Now()); s != nil {
 		s.unclear = unclear
 	} else if unclear {
-		f.m[session] = &sessionFills{scrub: &secretScrubber{}, until: time.Now().Add(fillScrubKeep), unclear: true}
+		f.m[session] = &sessionFills{scrub: secgate.NewSecretScrubber(), until: time.Now().Add(fillScrubKeep), unclear: true}
 	}
 }
 
@@ -239,23 +240,9 @@ func (f *fillMemory) isUnclear(session string) bool {
 	return s != nil && s.unclear
 }
 
-// wipe zeroes the values a scrubber holds.
-func (s *secretScrubber) wipe() {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	clearValues(s.values)
-	s.values, s.lineIdx, s.rawIdx = nil, nil, nil
-}
-
-// scrubText is text with session's handed-over values hidden.
-func scrubText(scrub *secretScrubber, text string) string {
-	if scrub == nil || text == "" {
-		return text
-	}
-	return string(scrub.bytes([]byte(text)))
+// scrubText is text with session's handed-over values hidden; the engine itself lives in node/secgate.
+func scrubText(scrub *secgate.SecretScrubber, text string) string {
+	return secgate.String(scrub, text)
 }
 
 // ---- one call's fills ----

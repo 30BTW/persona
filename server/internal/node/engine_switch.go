@@ -14,7 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentexec"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -557,7 +557,7 @@ func (n *Node) applyEngineSwitch(ctx context.Context, id, pane, from string, ps 
 		r, back = n.resumeWith(id, sendOpts{}), n.ranExecution(id, prev)
 		modeNow = r.mode
 	}
-	mode := readonlyguard.EngineSwitchMode(ps.Agent, modeNow, prev.DispatchReadonly)
+	mode := secgate.EngineSwitchMode(ps.Agent, modeNow, prev.DispatchReadonly)
 	// The last look before the first Ctrl+C: the checks took a while, and a turn may have started, a dialog come up or
 	// someone typed at the computer meanwhile.
 	if why := n.engineBusy(ctx, id, from); why != "" {

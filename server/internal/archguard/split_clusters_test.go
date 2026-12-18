@@ -196,9 +196,15 @@ var movedClusters = []struct {
 	{"node", "node/steerrest", nil, nil},
 	// Subagent lifecycle (#32111) extracted from the retained subagents.go and assistant_*.go shell.
 	{"node", "node/subagentlife", nil, nil},
-	// Read-only capability ceiling (#26817) extracted while the five retained readonly_*.go start/report/socket/tool
-	// files stay root; the names lock the moved ceiling without touching those shells.
-	{"node", "node/readonlyguard", nil, nil},
+	// The security-gate coarse domain (W8-1d #33387) absorbs the former node/readonlyguard micro-package whole (the
+	// pre-execution read-only command classifier, plan-then mode validation and the per-command Check* family), the
+	// former node/vizguard micro-package (fail-closed visualization fragment path/symlink/extension/size checks), and
+	// the node root's pure secret-redaction engine (secgate.SecretScrubber). The root keeps the *Node-coupled secret
+	// staging, browser/computer fill wiring and thin scrub entry points. The node root command-gate rule engine and the
+	// Codex sandbox guard stay in the root for now: they close over the Lark gate shim (a would-be secgate→larkgate
+	// import cycle) and the Codex launch wiring, and move with the W8-2b boundary work. The automatic export check
+	// locks every secgate export out of the root.
+	{"node", "node/secgate", nil, nil},
 	// PATH de-duplication/strip (#32493) extracted; toolpath.go stays as the retained root file, so the toolpath prefix is
 	// deliberately not used.
 	{"node", "node/toolpath", nil, nil},
@@ -207,8 +213,8 @@ var movedClusters = []struct {
 	{"node", "node/transcripttail", nil, nil},
 	// Assistant TUI submit (#33116) extracted from the retained assistant_tui_*.go family.
 	{"node", "node/tuisubmit", nil, nil},
-	// Visualization guard (#33227) and scoped memory selection (#29628) extracted from transcript/memory callers.
-	{"node", "node/vizguard", nil, nil},
+	// Scoped memory selection (#29628) extracted from transcript/memory callers. The visualization guard (#33227)
+	// was folded into node/secgate by W8-1d #33387 (see the node/secgate row above).
 	{"node", "node/memoryselect", nil, nil},
 	// Terminal /model pick (#34244) and Claude session discovery (#32762) extracted from the retained claude root files.
 	{"node", "node/claudemodelpick", nil, nil},
@@ -994,9 +1000,13 @@ var movedClusters = []struct {
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
 
 // nodeChildPackageCeiling is the W8-0 measured number of direct child production packages under
-// internal/node (the same admission scan TestInternalPackagesAdmission uses: 53 today). Wave 4-7 scattered the node
-// root's execution domains into these fifty-odd one-off flat children, many under 300 lines; Plan X+ (docs/architecture/
-// control-plane-evolution.md, section 3, "Domain-convergence guardrails") forbids growing that scatter further.
+// internal/node (the same admission scan TestInternalPackagesAdmission uses: 53). W8-1d #33387 folds node/readonlyguard
+// and node/vizguard into the coarse node/secgate domain and adds secgate itself (net -1 for the two absorbed leaves).
+// That reduction lands against a main that concurrently gained the node/startreceipt split (#33341, +1), so the merged
+// tree holds at 53, exactly this ceiling: the secgate fold offsets the concurrent addition and keeps the W8-0 red line.
+// Wave 4-7 scattered the node root's execution domains into these fifty-odd one-off flat children, many under 300
+// lines; Plan X+ (docs/architecture/control-plane-evolution.md, section 3, "Domain-convergence guardrails") forbids
+// growing that scatter further.
 //
 // The number is a ceiling, not a target: the count may only fall. Wave 8's coarse domain convergence (the planned
 // workspace / localext / runtime / host domains) is allowed only when a new coarse domain package is landed together

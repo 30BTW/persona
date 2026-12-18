@@ -16,7 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
-	"github.com/nwverse/persona/server/internal/node/readonlyguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -748,7 +748,7 @@ func agyBackfillMode(kind, mode string) string {
 func backfillMode(kind string, st sessionState) string {
 	switch kind {
 	case "claude", "":
-		return readonlyguard.BackfillClaudeMode(st.AppMode, st.AppModeExplicit, st.DispatchReadonly, validModes(st.AppMode, "") == nil)
+		return secgate.BackfillClaudeMode(st.AppMode, st.AppModeExplicit, st.DispatchReadonly, validModes(st.AppMode, "") == nil)
 	case cursorAgent:
 		return st.AppMode
 	}
@@ -773,8 +773,8 @@ func (n *Node) followClaudeResumeMode(id, mode string, pick bool) {
 		return
 	}
 	readonly := n.isDispatchReadonly(id)
-	mode = readonlyguard.ClaudeStartMode(mode, readonly)
-	storedMode := readonlyguard.StoredClaudeMode(mode, readonly)
+	mode = secgate.ClaudeStartMode(mode, readonly)
+	storedMode := secgate.StoredClaudeMode(mode, readonly)
 	n.mu.Lock()
 	pane := ""
 	var spec agentLaunch

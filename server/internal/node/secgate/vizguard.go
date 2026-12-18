@@ -1,8 +1,7 @@
-// Package vizguard enforces fail-closed path, symlink, extension, and size checks when
-// reading inline visualization fragments (Codex, Claude Code, and Antigravity sessions).
-//
-//persona:layer library
-package vizguard
+// Visualization fragment guards enforce fail-closed path, symlink, extension and size
+// checks when reading inline visualization fragments (Codex, Claude Code, and Antigravity
+// sessions). They are part of the secgate security-gate domain.
+package secgate
 
 import (
 	"fmt"

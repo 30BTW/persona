@@ -1,4 +1,4 @@
-package readonlyguard_test
+package secgate_test
 
 import (
 	"testing"

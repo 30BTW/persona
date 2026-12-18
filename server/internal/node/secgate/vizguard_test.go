@@ -1,4 +1,4 @@
-package vizguard_test
+package secgate_test
 
 import (
 	"os"
@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/node/vizguard"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 )
 
 func TestReadClaudeAndAgyBrainContainment(t *testing.T) {
@@ -31,7 +31,7 @@ func TestReadClaudeAndAgyBrainContainment(t *testing.T) {
 		goodHTML:    "<div>ok</div>",
 		goodSVG:     "<svg></svg>",
 		badExt:      "nope",
-		oversized:   strings.Repeat("x", vizguard.MaxBytes+1),
+		oversized:   strings.Repeat("x", secgate.MaxBytes+1),
 		outside:     "outside",
 		otherClaude: "other",
 	} {
@@ -42,10 +42,10 @@ func TestReadClaudeAndAgyBrainContainment(t *testing.T) {
 	escapeLink := filepath.Join(claudeVizDir, "escape.html")
 	_ = os.Symlink(outside, escapeLink)
 
-	if got, err := vizguard.ReadClaude(claudeTranscript, "sess-1", goodHTML); err != nil || got != "<div>ok</div>" {
+	if got, err := secgate.ReadClaude(claudeTranscript, "sess-1", goodHTML); err != nil || got != "<div>ok</div>" {
 		t.Fatalf("ReadClaude(html) = %q, %v", got, err)
 	}
-	if got, err := vizguard.ReadClaude(claudeTranscript, "sess-1", goodSVG); err != nil || got != "<svg></svg>" {
+	if got, err := secgate.ReadClaude(claudeTranscript, "sess-1", goodSVG); err != nil || got != "<svg></svg>" {
 		t.Fatalf("ReadClaude(svg) = %q, %v", got, err)
 	}
 	for name, path := range map[string]string{
@@ -55,7 +55,7 @@ func TestReadClaudeAndAgyBrainContainment(t *testing.T) {
 		"other-session": otherClaude,
 		"symlink":       escapeLink,
 	} {
-		if _, err := vizguard.ReadClaude(claudeTranscript, "sess-1", path); err == nil {
+		if _, err := secgate.ReadClaude(claudeTranscript, "sess-1", path); err == nil {
 			t.Errorf("ReadClaude(%s) unexpectedly succeeded", name)
 		}
 	}
@@ -77,13 +77,13 @@ func TestReadClaudeAndAgyBrainContainment(t *testing.T) {
 	agyEscape := filepath.Join(agyRoot, "brain", conv, "escape.html")
 	_ = os.Symlink(otherAgyChart, agyEscape)
 
-	if got, err := vizguard.ReadAgyBrain(agyRoot, conv, agyChart); err != nil || got != "<h1>perf</h1>" {
+	if got, err := secgate.ReadAgyBrain(agyRoot, conv, agyChart); err != nil || got != "<h1>perf</h1>" {
 		t.Fatalf("ReadAgyBrain(valid) = %q, %v", got, err)
 	}
-	if _, err := vizguard.ReadAgyBrain(agyRoot, conv, otherAgyChart); err == nil {
+	if _, err := secgate.ReadAgyBrain(agyRoot, conv, otherAgyChart); err == nil {
 		t.Error("ReadAgyBrain allowed cross-conversation file")
 	}
-	if _, err := vizguard.ReadAgyBrain(agyRoot, conv, agyEscape); err == nil {
+	if _, err := secgate.ReadAgyBrain(agyRoot, conv, agyEscape); err == nil {
 		t.Error("ReadAgyBrain allowed symlink escape")
 	}
 }

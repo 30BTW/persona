@@ -717,7 +717,7 @@ func browserCall(ctx context.Context, params json.RawMessage) (*proto.ComputerRe
 	}
 	raw, _ := json.Marshal(result)
 	if scrub != nil { // the values hidden before anything is cut, so no part of one is left at the cut
-		raw = scrub.line(raw)
+		raw = scrub.Line(raw)
 	}
 	res := &proto.ComputerResult{Output: json.RawMessage(clipJSON(raw))}
 	res.Image = screenshotImage(shot)

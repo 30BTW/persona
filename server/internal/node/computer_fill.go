@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -340,12 +341,12 @@ func (f *computerFill) stop() {
 
 // scrubComputer hides scrub's values in what a computer call returns: its JSON (inside its strings, escaped forms
 // too) and its text, never its image.
-func scrubComputer(scrub *secretScrubber, res *proto.ComputerResult) {
+func scrubComputer(scrub *secgate.SecretScrubber, res *proto.ComputerResult) {
 	if scrub == nil || res == nil {
 		return
 	}
 	if len(res.Output) > 0 {
-		out := scrub.bytes(scrub.line(res.Output))
+		out := scrub.Bytes(scrub.Line(res.Output))
 		if json.Valid(out) {
 			res.Output = out
 		} else { // garbled by a value that spans JSON syntax: kept as text, scrubbed
