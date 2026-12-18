@@ -153,6 +153,28 @@ describe("Main chat catalog reads", () => {
 });
 
 describe("persistent direction notices", () => {
+  it("opens and dismisses the direction picker without a mounted model control", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const s = session({ session_id: "garden", machine_id: "logical", execution_machine_id: session().machine_id });
+    getState().assistant!.leaders = [s.session_id];
+    await show(s);
+    await act(async () => notice()!.querySelector("button")!.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(document.querySelector("[data-model-panel]")).not.toBeNull();
+    expect(document.querySelector("[data-model-pill]")).toBeNull();
+    expect(catalogCalls()).toContainEqual({ url: `${launcherURL()}/codex/models?purpose=assistant`, manager: managerA });
+    expect(purposeCount("assistant.main")).toBe(0);
+    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(document.querySelector("[data-model-panel]")).toBeNull();
+    await act(async () => notice()!.querySelector("button")!.click());
+    expect(document.querySelector("[data-model-panel]")).not.toBeNull();
+    await show({ ...s, model_pick: { launcher: "codex" } });
+    expect(document.querySelector("[data-model-panel]")).toBeNull();
+    await show(s);
+    expect(document.querySelector("[data-model-panel]")).toBeNull();
+  });
+
   it("opens only this direction’s model picker and respects a conversation pick", async () => {
     const s = session({ session_id: "garden" });
     getState().assistant!.leaders = [s.session_id];
@@ -164,6 +186,7 @@ describe("persistent direction notices", () => {
       expect(notice()?.textContent).not.toContain(t("assistant-assistantchat.new_main_ellipsis"));
       act(() => notice()!.querySelector("button")!.click());
       expect(open).toHaveBeenCalledOnce();
+      expect(document.querySelector("[data-model-panel]")).toBeNull();
       expect(purposeCount("assistant.main")).toBe(0);
       await show({ ...s, model_pick: { launcher: "codex" } });
       expect(notice()).toBeNull();
