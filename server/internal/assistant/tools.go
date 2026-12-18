@@ -2283,18 +2283,13 @@ func (s *Service) machineByName(ctx context.Context, id string) (Device, bool) {
 	return machineNamed(s.devices(ctx), id)
 }
 
-// machineNamed is machineByName in a machine list already read.
+// machineNamed is machineByName in a machine list already read. Empty and ambiguous queries match nothing.
 func machineNamed(devices []Device, id string) (Device, bool) {
 	return assistantwire.FindMachine(devices, id)
 }
 
 func (s *Service) machineIDs(ctx context.Context) string {
-	devices := s.devices(ctx)
-	ids := make([]string, 0, len(devices))
-	for _, m := range devices {
-		ids = append(ids, m.ID)
-	}
-	return strings.Join(ids, ", ")
+	return assistantwire.MachineIDs(s.devices(ctx))
 }
 
 // agentCallerSpace uses the calling conversation on its own machine. Calls without
