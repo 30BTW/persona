@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -828,5 +829,472 @@ func TestW73bSequenceConvergence(t *testing.T) {
 	}
 	if page.ToSeq != tailSeq {
 		t.Fatalf("page to_seq = %d want %d", page.ToSeq, tailSeq)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Shared rollout builders for the Round-2 wire regressions.
+// ---------------------------------------------------------------------------
+
+func writeRound2Rollout(t *testing.T, home, id string, lines []string) string {
+	t.Helper()
+	day := filepath.Join(home, "sessions", "2026", "12", "19")
+	if err := os.MkdirAll(day, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(day, "rollout-2026-12-19T11-00-00-"+id+".jsonl")
+	var body strings.Builder
+	for _, l := range lines {
+		body.WriteString(l)
+		body.WriteByte('\n')
+	}
+	if err := os.WriteFile(path, []byte(body.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func r2Meta(id string) string {
+	return `{"timestamp":"2026-12-19T11:00:00Z","type":"session_meta","payload":{"id":"` + id + `","cwd":"/work/r2"}}`
+}
+
+func r2Msg(id, role, text string) string {
+	contentType := "input_text"
+	if role == "assistant" {
+		contentType = "output_text"
+	}
+	return `{"timestamp":"2026-12-19T11:00:01Z","type":"response_item","payload":{"type":"message","id":"` + id +
+		`","role":"` + role + `","content":[{"type":"` + contentType + `","text":` + strconv.Quote(text) + `}]}}`
+}
+
+func r2AgentMessage(turnID, text string) string {
+	return `{"timestamp":"2026-12-19T11:00:02Z","type":"event_msg","payload":{"type":"agent_message","turn_id":"` +
+		turnID + `","message":` + strconv.Quote(text) + `}}`
+}
+
+func r2TaskComplete(turnID string) string {
+	return `{"timestamp":"2026-12-19T11:00:03Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"` +
+		turnID + `","last_agent_message":"gate answer"}}`
+}
+
+func pageItems2(t *testing.T, h *e2eHarness, sid string, params map[string]any) itemsPageResp {
+	t.Helper()
+	var page itemsPageResp
+	if err := h.call(context.Background(), "session.items", params, &page); err != nil {
+		t.Fatalf("session.items %v: %v", params, err)
+	}
+	return page
+}
+
+// pushedSeqByID scans the whole session.items event history for one session
+// and returns the first seq each item id was pushed with.
+func pushedSeqByID(h *e2eHarness, sid string) map[string]int64 {
+	out := map[string]int64{}
+	for _, ev := range h.node.EventsNamed("session.items") {
+		var batch runtimesdk.SessionItemsEvent
+		if json.Unmarshal(ev.Params, &batch) != nil || batch.SessionID != sid {
+			continue
+		}
+		for _, it := range batch.Items {
+			if _, seen := out[it.ID]; !seen {
+				out[it.ID] = it.Seq
+			}
+		}
+	}
+	return out
+}
+
+// TestRound2P13DiskFirstSequenceOrdering is the deterministic P1-3 regression.
+// A long poll interval keeps the periodic watcher out of the race; the fake
+// app-server blocks inside the turn until the test has appended the user
+// prompt to the rollout. The assistant live event must therefore reconcile the
+// disk prefix first, so pushed and ReadPage sequences agree and stay ordered.
+func TestRound2P13DiskFirstSequenceOrdering(t *testing.T) {
+	h := newHarnessWith(t, nil, func(cfg *driver.Config) {
+		cfg.PollInterval = 30 * time.Second
+	})
+	defer h.driver.Close()
+
+	ctx := context.Background()
+	threadID := "a1b2c3d4-0002-4002-8002-000000000002"
+	sid := "ark-r2-p13"
+	rollout := writeRound2Rollout(t, h.home, threadID, []string{r2Meta(threadID)})
+
+	gatePrompt := "ark-gate-before-item round2 disk-first"
+	if err := h.call(ctx, "session.start", map[string]any{
+		"session_id": sid, "resume": threadID, "prompt": gatePrompt,
+	}, nil); err != nil {
+		t.Fatalf("gated start: %v", err)
+	}
+
+	waiting := filepath.Join(h.home, "ark-gate.waiting")
+	ready := filepath.Join(h.home, "ark-gate.ready")
+	defer os.Remove(ready)
+	waitFor(t, 10*time.Second, func() bool {
+		_, err := os.Stat(waiting)
+		return err == nil
+	}, "fake turn reached the ark gate")
+
+	// The user prompt is durable on disk but has never been seen by the
+	// periodic poller (30s interval) and no live user item exists yet.
+	userLine := r2Msg("gate-user-1", "user", "the prompt the app wrote to disk")
+	f, err := os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(userLine + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ready, []byte("go"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for the live assistant item to be pushed.
+	var assistantID string
+	waitFor(t, 10*time.Second, func() bool {
+		for id := range pushedSeqByID(h, sid) {
+			if strings.HasPrefix(id, "item-") {
+				assistantID = id
+				return true
+			}
+		}
+		return false
+	}, "gated assistant item pushed")
+	turnID := strings.TrimPrefix(assistantID, "item-")
+
+	pushed := pushedSeqByID(h, sid)
+	userSeq, userPushed := pushed["gate-user-1"]
+	assistantSeq := pushed[assistantID]
+	if !userPushed {
+		t.Fatalf("disk user predecessor was not pushed before the live item; pushed=%v", pushed)
+	}
+	if userSeq <= 0 || assistantSeq <= 0 {
+		t.Fatalf("pushed seqs user=%d assistant=%d", userSeq, assistantSeq)
+	}
+	if userSeq >= assistantSeq {
+		t.Fatalf("ordering inverted: user seq %d must be < assistant seq %d", userSeq, assistantSeq)
+	}
+
+	// Now make the durable transcript complete with the same assistant
+	// identity and the turn marker, then read it back through session.items.
+	assistantLine := r2Msg(assistantID, "assistant", "fake answer for: "+gatePrompt)
+	tail := assistantLine + "\n" + r2TaskComplete(turnID) + "\n"
+	f, err = os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(tail); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	page := pageItems2(t, h, sid, map[string]any{"session_id": sid})
+	byID := map[string]runtimesdk.SessionItem{}
+	var ordered []int64
+	for _, it := range page.Items {
+		byID[it.ID] = it
+		ordered = append(ordered, it.Seq)
+	}
+	pageUser, okU := byID["gate-user-1"]
+	pageAssistant, okA := byID[assistantID]
+	if !okU || !okA {
+		t.Fatalf("readback missing identities user=%v assistant=%v ids=%v", okU, okA, byID)
+	}
+	if pageUser.Seq != userSeq {
+		t.Fatalf("user seq diverged: pushed %d vs ReadPage %d", userSeq, pageUser.Seq)
+	}
+	if pageAssistant.Seq != assistantSeq {
+		t.Fatalf("assistant seq diverged: pushed %d vs ReadPage %d", assistantSeq, pageAssistant.Seq)
+	}
+	if pageUser.Seq >= pageAssistant.Seq {
+		t.Fatalf("ReadPage ordering inverted: user %d assistant %d", pageUser.Seq, pageAssistant.Seq)
+	}
+	// The page must be strictly ascending.
+	for i := 1; i < len(ordered); i++ {
+		if ordered[i] <= ordered[i-1] {
+			t.Fatalf("ReadPage seqs not strictly ascending at %d: %v", i, ordered)
+		}
+	}
+}
+
+// TestRound2P14ReadOnlyAliasAcrossTurns covers P1-4 over the real wire: a
+// legacy readonly/read-only alias must normalize to plan and keep every later
+// mode-less turn on the readOnly sandbox.
+func TestRound2P14ReadOnlyAliasAcrossTurns(t *testing.T) {
+	h := newHarness(t, nil)
+	defer h.driver.Close()
+	ctx := context.Background()
+	sid := "ark-r2-p14"
+
+	if err := h.call(ctx, "session.start", map[string]any{
+		"session_id":      sid,
+		"cwd":             "/work/r2-mode",
+		"prompt":          "readonly alias first turn",
+		"permission_mode": "readonly",
+	}, nil); err != nil {
+		t.Fatalf("readonly start: %v", err)
+	}
+	waitFor(t, 5*time.Second, func() bool {
+		return paramsContainingText(h.arkInParams("turn/start"), "readonly alias first turn") != nil
+	}, "first alias turn audited")
+	first := paramsContainingText(h.arkInParams("turn/start"), "readonly alias first turn")
+	assertReadOnlyTurn(t, first, "readonly alias first turn")
+
+	// A mode-less follow-up must inherit the persisted canonical plan mode.
+	if err := h.call(ctx, "session.send", map[string]any{
+		"session_id":    sid,
+		"text":          "mode-less second turn",
+		"client_msg_id": "r2-msg-p14-2",
+	}, nil); err != nil {
+		t.Fatalf("mode-less send: %v", err)
+	}
+	waitFor(t, 5*time.Second, func() bool {
+		return paramsContainingText(h.arkInParams("turn/start"), "mode-less second turn") != nil
+	}, "mode-less turn audited")
+	second := paramsContainingText(h.arkInParams("turn/start"), "mode-less second turn")
+	assertReadOnlyTurn(t, second, "mode-less second turn")
+
+	// session.modes accepting the kebab alias must persist plan too.
+	var modesRes map[string]any
+	if err := h.call(ctx, "session.modes", map[string]any{
+		"session_id":      sid,
+		"permission_mode": "read-only",
+	}, &modesRes); err != nil {
+		t.Fatalf("session.modes read-only: %v", err)
+	}
+	if modesRes["permission_mode"] != "plan" {
+		t.Fatalf("modes result permission_mode=%v want plan", modesRes["permission_mode"])
+	}
+	if err := h.call(ctx, "session.send", map[string]any{
+		"session_id":    sid,
+		"text":          "after modes alias third turn",
+		"client_msg_id": "r2-msg-p14-3",
+	}, nil); err != nil {
+		t.Fatalf("third send: %v", err)
+	}
+	waitFor(t, 5*time.Second, func() bool {
+		return paramsContainingText(h.arkInParams("turn/start"), "after modes alias third turn") != nil
+	}, "post-modes turn audited")
+	third := paramsContainingText(h.arkInParams("turn/start"), "after modes alias third turn")
+	assertReadOnlyTurn(t, third, "after modes alias third turn")
+}
+
+func assertReadOnlyTurn(t *testing.T, p map[string]any, label string) {
+	t.Helper()
+	if p == nil {
+		t.Fatalf("%s: turn/start params missing", label)
+	}
+	if p["approvalPolicy"] != "never" {
+		t.Fatalf("%s: approvalPolicy=%v want never", label, p["approvalPolicy"])
+	}
+	sb, ok := p["sandboxPolicy"].(map[string]any)
+	if !ok || sb["type"] != "readOnly" {
+		t.Fatalf("%s: sandboxPolicy=%#v want readOnly", label, p["sandboxPolicy"])
+	}
+}
+
+// TestRound2PagingWireContract covers P1-1 (out-of-range/inverted anchors) and
+// P1-2 (explicit after_seq:0 is the oldest page) through session.items.
+func TestRound2PagingWireContract(t *testing.T) {
+	h := newHarness(t, nil)
+	defer h.driver.Close()
+
+	const id = "c3d4e5f6-0003-4003-8003-000000000003"
+	lines := []string{r2Meta(id)}
+	for i := 1; i <= 600; i++ {
+		role := "user"
+		if i%2 == 0 {
+			role = "assistant"
+		}
+		lines = append(lines, r2Msg("p"+strconv.Itoa(i), role, "paging item "+strconv.Itoa(i)))
+	}
+	writeRound2Rollout(t, h.home, id, lines)
+
+	// P1-2: explicit after_seq:0 returns the oldest 500 and echoes from_seq 0.
+	first := pageItems2(t, h, id, map[string]any{
+		"session_id": id, "after_seq": 0, "limit": 500,
+	})
+	if len(first.Items) != 500 {
+		t.Fatalf("after=0 page len=%d want 500", len(first.Items))
+	}
+	if first.Items[0].Seq != 1 || first.Items[499].Seq != 500 {
+		t.Fatalf("after=0 window=%d..%d want 1..500", first.Items[0].Seq, first.Items[499].Seq)
+	}
+	if !first.MoreAfter {
+		t.Fatal("after=0 with 600 items must report more_after=true")
+	}
+	if first.ToSeq != 500 || first.FromSeq != 0 {
+		t.Fatalf("after=0 cursors to=%d from=%d want 500/0", first.ToSeq, first.FromSeq)
+	}
+
+	// P1-1 canonical pastTip shape (from=tip+3, through=tip+6) anchors empty
+	// page at the dense tip 600 with from_seq==to_seq==600 and more=false.
+	past := pageItems2(t, h, id, map[string]any{
+		"session_id": id, "from_seq": 608, "through_seq": 610,
+	})
+	if len(past.Items) != 0 {
+		t.Fatalf("past-tip range returned %d items want 0", len(past.Items))
+	}
+	if past.More {
+		t.Fatal("past-tip range must have more=false")
+	}
+	if past.FromSeq != 600 || past.ToSeq != 600 {
+		t.Fatalf("past-tip anchor=(%d,%d) want (600,600)", past.FromSeq, past.ToSeq)
+	}
+
+	// An inverted span anchors at its through bound and never panics.
+	inverted := pageItems2(t, h, id, map[string]any{
+		"session_id": id, "from_seq": 500, "through_seq": 10,
+	})
+	if len(inverted.Items) != 0 || inverted.More {
+		t.Fatalf("inverted span items=%d more=%v want empty/false", len(inverted.Items), inverted.More)
+	}
+	if inverted.FromSeq != 10 || inverted.ToSeq != 10 {
+		t.Fatalf("inverted anchor=(%d,%d) want (10,10)", inverted.FromSeq, inverted.ToSeq)
+	}
+
+	// A normal range still slices the inclusive window with truthful cursors.
+	mid := pageItems2(t, h, id, map[string]any{
+		"session_id": id, "from_seq": 10, "through_seq": 20,
+	})
+	if len(mid.Items) != 11 {
+		t.Fatalf("range 10..20 len=%d want 11", len(mid.Items))
+	}
+	if mid.ToSeq != 20 {
+		t.Fatalf("range to_seq=%d want 20", mid.ToSeq)
+	}
+}
+
+// TestRound2AutoPromptTurnsWire covers P2-5 through the turns heuristic: an
+// automatic extension event must not start a turn window.
+func TestRound2AutoPromptTurnsWire(t *testing.T) {
+	h := newHarness(t, nil)
+	defer h.driver.Close()
+
+	const id = "d4e5f6a7-0004-4004-8004-000000000004"
+	autoMarker := "This is an event reported by an extension, not a message from the user."
+	lines := []string{
+		r2Meta(id),
+		r2Msg("t1u", "user", "real question one"),
+		r2Msg("t1a", "assistant", "answer one"),
+		r2Msg("t2u", "user", "real question two"),
+		r2Msg("t2a", "assistant", "answer two"),
+		r2Msg("auto1", "user", autoMarker),
+		r2Msg("auto1a", "assistant", "extension auto reply"),
+	}
+	writeRound2Rollout(t, h.home, id, lines)
+
+	page := pageItems2(t, h, id, map[string]any{
+		"session_id": id, "turns": 1,
+	})
+	if len(page.Items) == 0 {
+		t.Fatal("turns=1 returned no items")
+	}
+	firstText := page.Items[0].Text
+	if firstText != "real question two" {
+		t.Fatalf("turns=1 window starts at %q; automatic marker must not be a turn boundary", firstText)
+	}
+	foundReal := false
+	for _, it := range page.Items {
+		if it.ID == "t2u" {
+			foundReal = true
+		}
+	}
+	if !foundReal {
+		t.Fatal("turns=1 window must include the last real user turn")
+	}
+}
+
+// TestRound2LegacyAgentRepliesWire covers P2-7: two id-less agent_message
+// records with identical text at different positions get distinct, stable
+// identities and sequences through the durable read path.
+func TestRound2LegacyAgentRepliesWire(t *testing.T) {
+	h := newHarness(t, nil)
+	defer h.driver.Close()
+
+	const id = "e5f6a7b8-0005-4005-8005-000000000005"
+	lines := []string{
+		r2Meta(id),
+		r2AgentMessage("turn-one", "done"),
+		r2AgentMessage("turn-two", "done"),
+	}
+	writeRound2Rollout(t, h.home, id, lines)
+
+	page := pageItems2(t, h, id, map[string]any{"session_id": id})
+	var replies []runtimesdk.SessionItem
+	for _, it := range page.Items {
+		if it.Role == "assistant" && it.Text == "done" {
+			replies = append(replies, it)
+		}
+	}
+	if len(replies) != 2 {
+		t.Fatalf("identical legacy replies = %d want 2 (collapsed by fingerprint)", len(replies))
+	}
+	if replies[0].ID == "" || replies[1].ID == "" || replies[0].ID == replies[1].ID {
+		t.Fatalf("legacy reply identities must be non-empty and distinct: %q %q",
+			replies[0].ID, replies[1].ID)
+	}
+	if replies[0].Seq != 1 || replies[1].Seq != 2 {
+		t.Fatalf("legacy reply seqs = %d,%d want 1,2", replies[0].Seq, replies[1].Seq)
+	}
+
+	// A second read is stable (same position identities, same token generation
+	// for an unchanged file).
+	again := pageItems2(t, h, id, map[string]any{"session_id": id})
+	for i, it := range again.Items {
+		if it.ID != page.Items[i].ID || it.Seq != page.Items[i].Seq {
+			t.Fatalf("re-read changed identity at %d: %+v vs %+v", i, it, page.Items[i])
+		}
+	}
+}
+
+// TestRound2HistoryTokenRewriteWire covers P2-6 over session.items: pure appends
+// keep the history token, a same-path rewrite changes it.
+func TestRound2HistoryTokenRewriteWire(t *testing.T) {
+	h := newHarness(t, nil)
+	defer h.driver.Close()
+
+	const id = "f6a7b8c9-0006-4006-8006-000000000006"
+	path := writeRound2Rollout(t, h.home, id, []string{
+		r2Meta(id),
+		r2Msg("h1", "user", "history question"),
+	})
+
+	first := pageItems2(t, h, id, map[string]any{"session_id": id})
+	if first.History == "" {
+		t.Fatal("history token missing")
+	}
+
+	// Pure append: token stable.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(r2Msg("h2", "assistant", "history answer") + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	appended := pageItems2(t, h, id, map[string]any{"session_id": id})
+	if appended.History != first.History {
+		t.Fatalf("append changed history token %q -> %q", first.History, appended.History)
+	}
+
+	// Same-path rewrite with changed content: token must change even though
+	// the record count is unchanged.
+	rewritten := []string{
+		r2Meta(id),
+		r2Msg("h1", "user", "history question REWRITTEN WITH DIFFERENT CONTENT"),
+	}
+	writeRound2Rollout(t, h.home, id, rewritten)
+	rewrittenPage := pageItems2(t, h, id, map[string]any{"session_id": id})
+	if rewrittenPage.History == appended.History {
+		t.Fatalf("rewrite kept history token %q", appended.History)
 	}
 }

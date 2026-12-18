@@ -37,9 +37,11 @@ type closeParams struct {
 }
 
 // itemsParams is the full session.items / session.read paging contract.
+// AfterSeq is a pointer so an explicit after_seq:0 (oldest page) is distinct
+// from an omitted cursor (newest backward window).
 type itemsParams struct {
 	SessionID  string `json:"session_id"`
-	AfterSeq   int64  `json:"after_seq"`
+	AfterSeq   *int64 `json:"after_seq"`
 	BeforeSeq  int64  `json:"before_seq"`
 	FromSeq    int64  `json:"from_seq"`
 	ThroughSeq int64  `json:"through_seq"`
@@ -500,7 +502,7 @@ func (d *Driver) backfillWatch(ctx context.Context, sid string, since int64) {
 		if ctx.Err() != nil {
 			return
 		}
-		page, history, err := d.readSessionPage(sid, traexstore.PageParams{AfterSeq: after, Limit: traexstore.MaxForwardLimit})
+		page, history, err := d.readSessionPage(sid, traexstore.PageParams{AfterSeq: &after, Limit: traexstore.MaxForwardLimit})
 		if err != nil {
 			return
 		}

@@ -8,8 +8,11 @@
 package traexstore
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"hash"
+	"hash/crc32"
 	"hash/fnv"
 	"io"
 	"os"
@@ -331,13 +334,162 @@ func (s *Store) ReadPage(sessionID string, p PageParams) (Page, string, error) {
 	return page, HistoryToken(path), nil
 }
 
-// HistoryToken returns a stable content identity for a canonical rollout file.
-// It stays constant across appends (same file path) and changes when a rewrite or
-// fork selects a different rollout file.
+// HistoryToken returns a stable source-generation identity for a canonical
+// rollout file.
+//
+// A pure append keeps the same token: the hub's incremental sync must not
+// restart from seq 0 on every new line. A real source-generation rewrite — an
+// in-place edit, a truncation/shortening or an atomic replacement (new inode)
+// — bumps the generation suffix even when the item count is unchanged, so the
+// hub and node drop cached rows and renumber from the source tip (see
+// docs/protocol/protocol.md "source-generation rewrite" and
+// docs/lessons/transcript.md). The generation memory is per process and keyed
+// by absolute path, mirroring the long-lived transcript file identity in
+// server/internal/transcript.
 func HistoryToken(path string) string {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(path))
-	return fmt.Sprintf("traex-hist-%016x", h.Sum64())
+	return historyTokens.token(path)
+}
+
+// historyTokenRegistry remembers the last observed identity of each rollout
+// path so a pure append is distinguishable from a rewrite. It is safe for
+// concurrent use.
+type historyTokenRegistry struct {
+	mu    sync.Mutex
+	seens map[string]*historyGeneration
+}
+
+type historyGeneration struct {
+	ino       uint64
+	size      int64
+	prefixCRC uint32 // CRC32-IEEE of the whole file at the last observation
+	gen       int64
+}
+
+var historyTokens = &historyTokenRegistry{seens: map[string]*historyGeneration{}}
+
+func (r *historyTokenRegistry) token(path string) string {
+	base := fnv.New64a()
+	_, _ = base.Write([]byte(path))
+	pathPart := base.Sum64()
+	pathToken := fmt.Sprintf("traex-hist-%016x", pathPart)
+
+	r.mu.Lock()
+	prev := r.seens[path]
+	var prevCopy historyGeneration
+	hasPrev := prev != nil
+	if hasPrev {
+		prevCopy = *prev
+	}
+	r.mu.Unlock()
+
+	f, err := os.Open(path)
+	if err != nil {
+		// A missing/unreadable file still gets a deterministic path identity;
+		// callers surface the read error separately.
+		return pathToken
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return pathToken
+	}
+	ino := fileInode(st)
+	size := st.Size()
+
+	wholeCRC, knownPrefixCRC, firstCRC := hashHistoryFile(f, prevCopy.size, hasPrev)
+
+	rewritten := false
+	if hasPrev {
+		switch {
+		case size < prevCopy.size:
+			// Truncation/shortening below the previously observed tip.
+			rewritten = true
+		case prevCopy.ino != 0 && ino != 0 && ino != prevCopy.ino:
+			// Atomic replace (write temp + rename).
+			rewritten = true
+		case size >= prevCopy.size && prevCopy.prefixCRC != 0 &&
+			knownPrefixCRC != prevCopy.prefixCRC:
+			// Any byte inside the previously observed prefix changed: an
+			// in-place edit or a growing rewrite that keeps the same inode
+			// and head record. A genuine append leaves that prefix untouched.
+			rewritten = true
+		}
+	}
+
+	r.mu.Lock()
+	cur := r.seens[path]
+	if cur == nil {
+		cur = &historyGeneration{}
+		r.seens[path] = cur
+	}
+	if rewritten {
+		cur.gen++
+	}
+	cur.ino = ino
+	cur.size = size
+	cur.prefixCRC = wholeCRC
+	gen := cur.gen
+	r.mu.Unlock()
+
+	// The body hash is the first record's CRC (the canonical firstHash), so a
+	// pure append leaves every token component stable; gen carries rewrites.
+	return fmt.Sprintf("traex-hist-%016x.%x.%08x.r%d", pathPart, ino, firstCRC, gen)
+}
+
+// hashHistoryFile streams the rollout once. It returns the CRC of the whole
+// current file, the CRC of the first prevSize bytes as read now (when a
+// previous generation exists, used to detect a mutated prefix after a grow),
+// and the CRC of the first newline-terminated record for the stable token body.
+func hashHistoryFile(f *os.File, prevSize int64, hasPrev bool) (wholeCRC, knownPrefixCRC, firstCRC uint32) {
+	wholeHash := crc32.NewIEEE()
+	firstHash := crc32.NewIEEE()
+	var prefixHash hash.Hash32
+	if hasPrev && prevSize > 0 {
+		prefixHash = crc32.NewIEEE()
+	}
+	buf := make([]byte, 64*1024)
+	var total int64
+	firstDone := false
+	var firstLine []byte
+	for {
+		n, err := f.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			wholeHash.Write(chunk)
+			if prefixHash != nil && total < prevSize {
+				limit := int64(n)
+				if remain := prevSize - total; remain < limit {
+					limit = remain
+				}
+				prefixHash.Write(chunk[:limit])
+			}
+			if !firstDone {
+				if i := bytes.IndexByte(chunk, '\n'); i >= 0 {
+					firstHash.Write(chunk[:i])
+					firstDone = true
+				} else {
+					firstLine = append(firstLine, chunk...)
+					if len(firstLine) > 1<<20 {
+						firstHash.Write(firstLine)
+						firstDone = true
+					}
+				}
+			}
+			total += int64(n)
+		}
+		if err != nil {
+			break
+		}
+	}
+	wholeCRC = wholeHash.Sum32()
+	if prefixHash != nil {
+		knownPrefixCRC = prefixHash.Sum32()
+	}
+	if !firstDone && len(firstLine) > 0 {
+		firstHash.Write(firstLine)
+	}
+	firstCRC = firstHash.Sum32()
+	return wholeCRC, knownPrefixCRC, firstCRC
 }
 
 // Tail reads events appended after byte offset and returns their items plus

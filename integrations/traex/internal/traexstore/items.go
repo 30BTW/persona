@@ -2,6 +2,7 @@ package traexstore
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/nwverse/persona/integrations/codex-sdk-go/rollout"
@@ -24,6 +25,24 @@ func eventsToItems(events []*rollout.Event) []runtimesdk.SessionItem {
 
 // eventToItems maps one rollout event to zero or one wire item. seq is the
 // first sequence number to assign; at most one item is emitted per event.
+// legacyAgentMessageID builds the stable identity for an id-less agent_message
+// record. The physical line offset is the primary discriminator; the turn id
+// namespaces it when present. Records without any position signal (synthetic
+// callers) return "" so the book falls back to a content fingerprint.
+func legacyAgentMessageID(ev *rollout.Event) string {
+	if ev.Offset <= 0 && ev.Ordinal <= 0 {
+		return ""
+	}
+	pos := strconv.FormatInt(ev.Offset, 10)
+	if ev.Offset <= 0 {
+		pos = "ord" + strconv.FormatInt(ev.Ordinal, 10)
+	}
+	if ev.Message != nil && ev.Message.TurnID != "" {
+		return "agentmsg:" + ev.Message.TurnID + "@" + pos
+	}
+	return "agentmsg@" + pos
+}
+
 func eventToItems(ev *rollout.Event, seq int64) []runtimesdk.SessionItem {
 	if ev == nil {
 		return nil
@@ -33,7 +52,11 @@ func eventToItems(ev *rollout.Event, seq int64) []runtimesdk.SessionItem {
 		ts = ev.Timestamp.UTC().Format("2006-01-02T15:04:05.000Z07:00")
 	}
 
-	// Agent text message lifecycle event.
+	// Agent text message lifecycle event. These legacy records carry no item
+	// id, so give each physical record a stable position-scoped identity. The
+	// byte offset is invariant across repeated scans of the same rollout and
+	// differs between two turns that happen to contain identical text, so the
+	// sequence book never collapses independent replies (P2-7).
 	if ev.PayloadType == rollout.PayloadAgentMessage && ev.Message != nil {
 		text := strings.TrimSpace(ev.Message.Message)
 		if text == "" {
@@ -43,7 +66,12 @@ func eventToItems(ev *rollout.Event, seq int64) []runtimesdk.SessionItem {
 			return nil
 		}
 		return []runtimesdk.SessionItem{{
-			Seq: seq, Kind: "text", Role: "assistant", Text: text, Timestamp: ts,
+			ID:        legacyAgentMessageID(ev),
+			Seq:       seq,
+			Kind:      "text",
+			Role:      "assistant",
+			Text:      text,
+			Timestamp: ts,
 		}}
 	}
 

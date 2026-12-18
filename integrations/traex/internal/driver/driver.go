@@ -143,6 +143,9 @@ type sessionState struct {
 
 	// book is the single monotonic sequence authority for pushed items.
 	book *seqBook
+	// diskMu serializes rollout catch-up between the periodic watcher and a
+	// live event that reconciles the prefix before allocating a sequence.
+	diskMu sync.Mutex
 	// log retains book-assigned live items for session.items paging when no
 	// rollout backs the session (fake/test app-servers or not-yet-flushed
 	// threads). Disk-backed sessions page from the store instead.

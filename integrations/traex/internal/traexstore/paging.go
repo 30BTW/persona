@@ -9,8 +9,10 @@ import (
 // PageParams is the complete session.items slicing contract. Every field is
 // optional; the zero value pages the newest default window backwards.
 type PageParams struct {
-	// AfterSeq returns only items with seq > AfterSeq (forward catch-up).
-	AfterSeq int64
+	// AfterSeq returns only items with seq > AfterSeq (forward catch-up). A
+	// non-nil pointer distinguishes an explicit after_seq (including 0, which
+	// pages from the oldest item) from an omitted cursor.
+	AfterSeq *int64
 	// BeforeSeq pages backwards and returns only items with seq < BeforeSeq.
 	BeforeSeq int64
 	// FromSeq + ThroughSeq select the inclusive [FromSeq, ThroughSeq] range.
@@ -70,9 +72,10 @@ func pageItems(all []runtimesdk.SessionItem, p PageParams) Page {
 		return pageRange(all, p.FromSeq, p.ThroughSeq, n)
 	}
 
-	// 2) Forward catch-up after a cursor.
-	if p.AfterSeq > 0 {
-		return pageAfter(all, p.AfterSeq, p.Limit, n)
+	// 2) Forward catch-up after an explicit cursor. A present after_seq:0 is a
+	// valid request for the oldest page, not the backward default window.
+	if p.AfterSeq != nil {
+		return pageAfter(all, *p.AfterSeq, p.Limit, n)
 	}
 
 	// 3) Backwards paging from the tail or before a cursor.
@@ -88,13 +91,12 @@ func pageRange(all []runtimesdk.SessionItem, from, through, n int64) Page {
 	if lo <= 0 {
 		lo = 1
 	}
-	hi := through
-	if hi <= 0 || hi > n {
-		hi = n
-	}
-	rng := make([]runtimesdk.SessionItem, 0, hi-lo+1)
+	// Select the inclusive span by scanning; never size a slice from
+	// hi-lo+1, which is negative when a stale/rewritten cursor asks for a
+	// span past the tip or inverted (from > through).
+	rng := make([]runtimesdk.SessionItem, 0, len(all))
 	for _, it := range all {
-		if it.Seq >= lo && it.Seq <= hi {
+		if it.Seq >= lo && it.Seq <= through {
 			rng = append(rng, it)
 		}
 	}
@@ -114,21 +116,23 @@ func pageRange(all []runtimesdk.SessionItem, from, through, n int64) Page {
 	if len(out) > 0 {
 		lastSeq = out[len(out)-1].Seq
 	}
+	// Canonical span cursor (runtime-sdk/lib/items.js page()): a truncated
+	// page ends at its last item; a complete/empty span anchors at
+	// min(source tip, through). For an out-of-tip or inverted span this yields
+	// an empty page whose from_seq == to_seq at that anchor, so a reader with a
+	// stale cursor restarts at the current generation instead of panicking.
 	to := lastSeq
 	if !more {
-		to = maxInt64(lastSeq, minInt64(n, hi))
+		to = maxInt64(lastSeq, minInt64(n, through))
 	}
-	fromSpan := maxInt64(0, from-1)
-	if fromSpan > to {
-		fromSpan = to
-	}
+	fromSpan := minInt64(maxInt64(0, from-1), to)
 	return Page{
 		Items:     out,
 		ToSeq:     to,
 		FromSeq:   fromSpan,
 		More:      more,
 		HasMore:   lo > 1,
-		MoreAfter: hi < n,
+		MoreAfter: through < n,
 	}
 }
 
@@ -275,13 +279,30 @@ func filterBefore(all []runtimesdk.SessionItem, before int64) []runtimesdk.Sessi
 	return out
 }
 
-// isPagePrompt reports whether an item starts a user turn for the turns
-// heuristic: a user text or image message.
+// isPagePrompt reports whether an item starts a real user turn for the turns
+// heuristic. A user text/image row counts unless it is a supervision, wake,
+// injected, follow-up or scheduled system auto-record carrying one of the
+// canonical Persona templates. The node pages before the hub attaches
+// injected provenance, so the exact templates must be recognized here
+// (integrations/runtime-sdk/lib/items.js isPagePrompt).
 func isPagePrompt(it runtimesdk.SessionItem) bool {
 	if it.Role != "user" {
 		return false
 	}
-	return it.Kind == "text" || it.Kind == "image" || it.Kind == ""
+	switch it.Kind {
+	case "text", "image", "":
+	default:
+		return false
+	}
+	// A client message id marks a message the client authored and reconciled;
+	// user provenance takes precedence over an embedded auto template.
+	if it.ClientMsgID != "" {
+		return true
+	}
+	if it.Kind == "image" {
+		return true
+	}
+	return !isAutomaticPromptText(it.Text)
 }
 
 // sortItemsBySeq is a defensive ordering helper; projections already arrive

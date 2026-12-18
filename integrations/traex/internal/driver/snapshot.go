@@ -23,6 +23,38 @@ func (d *Driver) snapshotRows() ([]runtimesdk.SessionRow, error) {
 	return d.projectSessions(sessions), nil
 }
 
+// sessionView is a lock-safe scalar snapshot of one sessionState. It is copied
+// while d.mu is held so projection can read mode/model/effort without racing
+// handleModes/startTurn writers; the book has its own mutex and its high-water
+// mark is captured through that lock.
+type sessionView struct {
+	ID        string
+	AppThread string
+	CWD       string
+	Model     string
+	Effort    string
+	Mode      string
+	owned     bool
+	rev       int64
+}
+
+// viewLocked copies the mutable scalars. Callers must hold d.mu.
+func (st *sessionState) viewLocked() sessionView {
+	v := sessionView{
+		ID:        st.ID,
+		AppThread: st.AppThread,
+		CWD:       st.CWD,
+		Model:     st.Model,
+		Effort:    st.Effort,
+		Mode:      st.Mode,
+		owned:     st.owned,
+	}
+	if st.book != nil {
+		v.rev = st.book.highWater()
+	}
+	return v
+}
+
 // projectSessions merges one scanned disk catalog with live driver state. It is
 // also used by the watcher after a single Scan so the snapshot push and the
 // incremental tail share the same scan.
@@ -30,14 +62,14 @@ func (d *Driver) projectSessions(sessions []traexstore.Session) []runtimesdk.Ses
 	disk := d.store.RowsFrom(sessions)
 
 	d.mu.Lock()
-	states := make(map[string]*sessionState, len(d.sessions))
+	states := make(map[string]sessionView, len(d.sessions))
 	for k, v := range d.sessions {
-		states[k] = v
+		states[k] = v.viewLocked()
 	}
 	d.mu.Unlock()
 
 	// index live state by both node id and canonical thread id.
-	byThread := map[string]*sessionState{}
+	byThread := map[string]sessionView{}
 	for _, st := range states {
 		if st.AppThread != "" {
 			byThread[st.AppThread] = st
@@ -55,9 +87,9 @@ func (d *Driver) projectSessions(sessions []traexstore.Session) []runtimesdk.Ses
 		}
 		seenNode[row.SessionID] = true
 
-		if st := byThread[canonical]; st != nil {
+		if st := byThread[canonical]; st.AppThread != "" {
 			overlayState(&row, st)
-		} else if st := states[nodeID]; st != nil {
+		} else if st, ok := states[nodeID]; ok {
 			overlayState(&row, st)
 		}
 		out = append(out, row)
@@ -90,8 +122,8 @@ func (d *Driver) projectSessions(sessions []traexstore.Session) []runtimesdk.Ses
 		if st.Mode != "" {
 			row.PermissionMode = runtimesdk.DriverPermissionMode(st.Mode)
 		}
-		if st.book != nil {
-			row.Rev = st.book.highWater()
+		if st.rev > 0 {
+			row.Rev = st.rev
 		}
 		out = append(out, row)
 		seenNode[nodeID] = true
@@ -99,8 +131,9 @@ func (d *Driver) projectSessions(sessions []traexstore.Session) []runtimesdk.Ses
 	return out
 }
 
-// overlayState fills transient live fields onto a disk row.
-func overlayState(row *runtimesdk.SessionRow, st *sessionState) {
+// overlayState fills transient live fields onto a disk row from a lock-safe
+// scalar view.
+func overlayState(row *runtimesdk.SessionRow, st sessionView) {
 	if st.Model != "" {
 		row.Model = st.Model
 	}

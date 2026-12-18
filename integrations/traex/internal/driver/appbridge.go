@@ -203,6 +203,17 @@ func (d *Driver) stateFor(sid string) *sessionState {
 // session.items.
 func (d *Driver) emitLiveItem(sid string, item runtimesdk.SessionItem) {
 	st := d.stateFor(sid)
+
+	// P1-3: absorb the durable rollout prefix before allocating this live
+	// sequence. A fast assistant event can otherwise claim a low seq before a
+	// newly appended user prompt is tailed, pushing seqs that disagree with
+	// ReadPage and arrive out of order. syncDisk pushes any such predecessors
+	// first and is a no-op once the cursor is current.
+	d.mu.Lock()
+	canonical := st.AppThread
+	d.mu.Unlock()
+	d.syncDisk(st, sid, canonical)
+
 	seq, dup := st.book.assignItem(item)
 	if dup {
 		return

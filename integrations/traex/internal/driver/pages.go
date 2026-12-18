@@ -62,8 +62,10 @@ func itemsResponse(page traexstore.Page, history string, p itemsParams) map[stri
 	case p.ThroughSeq > 0:
 		resp["more"] = page.More
 		resp["from_seq"] = page.FromSeq
-	case p.AfterSeq > 0:
-		resp["from_seq"] = p.AfterSeq
+	case p.AfterSeq != nil:
+		// Echo the requested cursor, including explicit 0, so callers can
+		// distinguish the oldest-page request from a backward default.
+		resp["from_seq"] = *p.AfterSeq
 	}
 	return resp
 }

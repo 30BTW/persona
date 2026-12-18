@@ -106,60 +106,90 @@ func (d *Driver) tailDisk(ctx context.Context, sessions []traexstore.Session) {
 		if st.AppThread == "" {
 			st.AppThread = canonical
 		}
-		seeded := st.cursorSeeded
 		d.mu.Unlock()
-
-		if !seeded {
-			if err := d.seedStateFromDisk(st, canonical); err != nil {
-				continue
-			}
-			continue
-		}
-
-		d.mu.Lock()
-		offset := st.cursor
-		d.mu.Unlock()
-
-		items, next, partial, err := d.store.Tail(canonical, offset, 0)
-		if err != nil && !partial {
-			continue
-		}
-		if partial {
-			// The trailing fragment is incomplete; keep the cursor at the
-			// last complete offset and retry on the next tick.
-			continue
-		}
-		d.mu.Lock()
-		if cur := d.sessions[sid]; cur != nil {
-			cur.cursor = next
-		}
-		d.mu.Unlock()
-
-		if len(items) == 0 {
-			continue
-		}
-
-		batch := make([]runtimesdk.SessionItem, 0, len(items))
-		for _, it := range items {
-			seq, dup := st.book.assignItem(it)
-			if dup {
-				continue
-			}
-			it.Seq = seq
-			batch = append(batch, it)
-			if it.Kind == "text" && it.Role == "assistant" {
-				_ = d.rt.PushSessionDelta(sid, it.Text)
-			}
-		}
-		if len(batch) == 0 {
-			continue
-		}
-		_ = d.rt.PushSessionItems(runtimesdk.SessionItemsEvent{
-			SessionID: sid,
-			Items:     batch,
-			ToSeq:     batch[len(batch)-1].Seq,
-		})
+		d.syncDisk(st, sid, canonical)
 	}
+}
+
+// syncDisk catches one session's durable rollout up to its current tip and
+// pushes newly visible items in canonical sequence order. It is the single
+// disk catch-up path shared by the periodic watcher and the live bridge:
+// emitLiveItem calls it before allocating a live sequence so unseen rollout
+// predecessors (for example the just-appended user prompt) receive their
+// canonical seqs first and are pushed ahead of the live item (P1-3).
+//
+// diskMu serializes the byte cursor so the poller and a live event never tail
+// the same range twice. The book supplies the push-once dedup.
+func (d *Driver) syncDisk(st *sessionState, sid, canonical string) {
+	if canonical == "" {
+		d.mu.Lock()
+		canonical = st.AppThread
+		d.mu.Unlock()
+	}
+	if canonical == "" {
+		return
+	}
+
+	st.diskMu.Lock()
+	defer st.diskMu.Unlock()
+
+	d.mu.Lock()
+	seeded := st.cursorSeeded
+	d.mu.Unlock()
+	if !seeded {
+		// Seeding establishes the baseline cursor at the current tip and
+		// registers the canonical prefix; the baseline itself is served by
+		// session.items/backfill rather than re-pushed.
+		if err := d.seedStateFromDisk(st, canonical); err != nil {
+			return
+		}
+		return
+	}
+
+	d.mu.Lock()
+	offset := st.cursor
+	d.mu.Unlock()
+
+	items, next, partial, err := d.store.Tail(canonical, offset, 0)
+	if err != nil && !partial {
+		return
+	}
+	if partial {
+		// The trailing fragment is incomplete; keep the cursor at the last
+		// complete offset and retry on the next tick.
+		return
+	}
+
+	d.mu.Lock()
+	if cur := d.sessions[sid]; cur != nil {
+		cur.cursor = next
+	}
+	d.mu.Unlock()
+
+	if len(items) == 0 {
+		return
+	}
+
+	batch := make([]runtimesdk.SessionItem, 0, len(items))
+	for _, it := range items {
+		seq, dup := st.book.assignItem(it)
+		if dup {
+			continue
+		}
+		it.Seq = seq
+		batch = append(batch, it)
+		if it.Kind == "text" && it.Role == "assistant" {
+			_ = d.rt.PushSessionDelta(sid, it.Text)
+		}
+	}
+	if len(batch) == 0 {
+		return
+	}
+	_ = d.rt.PushSessionItems(runtimesdk.SessionItemsEvent{
+		SessionID: sid,
+		Items:     batch,
+		ToSeq:     batch[len(batch)-1].Seq,
+	})
 }
 
 func formatTime(t time.Time) string {

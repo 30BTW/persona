@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -259,6 +260,15 @@ func (s *Server) runTurn(t *turn, text string) {
 		s.askApproval(t)
 	}
 
+	// Gate script: pause before emitting any item so a test can place a
+	// rollout predecessor on disk first, deterministically reproducing the
+	// live-before-poll ordering race (P1-3). The test signals via
+	// $TRAE_HOME/ark-gate.ready; the fake advertises readiness with
+	// ark-gate.waiting.
+	if strings.Contains(text, "ark-gate-before-item") {
+		s.waitArkGate(t)
+	}
+
 	if strings.Contains(text, "long-run") {
 		s.notify("item/agentMessage/delta", map[string]any{
 			"threadId": t.ThreadID, "turnId": t.ID, "delta": "working…",
@@ -347,6 +357,35 @@ func (s *Server) recordApproval(f frame) {
 	select {
 	case s.Approvals <- rec:
 	default:
+	}
+}
+
+// waitArkGate blocks a scripted turn until the test creates
+// $TRAE_HOME/ark-gate.ready. It first writes ark-gate.waiting so the test can
+// synchronize on the blocked point. A timeout or cancellation releases the
+// turn rather than hanging the suite.
+func (s *Server) waitArkGate(t *turn) {
+	home := os.Getenv("TRAE_HOME")
+	if home == "" {
+		home = os.TempDir()
+	}
+	ready := filepath.Join(home, "ark-gate.ready")
+	waiting := filepath.Join(home, "ark-gate.waiting")
+	_ = os.Remove(ready)
+	_ = os.WriteFile(waiting, []byte("waiting"), 0o644)
+	defer os.Remove(waiting)
+
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-t.cancel:
+			return
+		default:
+		}
+		if _, err := os.Stat(ready); err == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

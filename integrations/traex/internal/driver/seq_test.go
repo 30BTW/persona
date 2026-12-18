@@ -148,3 +148,38 @@ func TestSeqBookConcurrent(t *testing.T) {
 		t.Fatalf("seqs not dense: %d unique up to %d", len(got), n)
 	}
 }
+
+// TestRound2BookPositionScopedLegacyReplies guards P2-7 at the sequence
+// authority: legacy no-ID agent replies that the projection now identifies by
+// rollout position must be independent items even when their text is identical,
+// while a repeated scan of the same position stays idempotent.
+func TestRound2BookPositionScopedLegacyReplies(t *testing.T) {
+	b := newSeqBook()
+	replyAt := func(posID string) runtimesdk.SessionItem {
+		return runtimesdk.SessionItem{
+			ID:   "agentmsg@" + posID,
+			Kind: "text",
+			Role: "assistant",
+			Text: "done",
+		}
+	}
+
+	// Two distinct turns/positions carrying the same legacy reply text.
+	s1, dup1 := b.assignItem(replyAt("100"))
+	s2, dup2 := b.assignItem(replyAt("240"))
+	if dup1 || dup2 {
+		t.Fatalf("distinct positions must not be duplicates: %d/%v %d/%v", s1, dup1, s2, dup2)
+	}
+	if s1 == s2 {
+		t.Fatalf("distinct positions allocated the same seq %d", s1)
+	}
+	if s2 != s1+1 {
+		t.Fatalf("seqs = %d,%d want consecutive", s1, s2)
+	}
+
+	// Rescanning the same record (same position id) is idempotent.
+	s1again, dup := b.assignItem(replyAt("100"))
+	if !dup || s1again != s1 {
+		t.Fatalf("same position rescan = %d/%v want %d/true", s1again, dup, s1)
+	}
+}

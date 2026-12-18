@@ -1,6 +1,8 @@
 package driver
 
 import (
+	"strings"
+
 	"github.com/nwverse/persona/integrations/codex-sdk-go/appserver"
 	runtimesdk "github.com/nwverse/persona/integrations/runtime-sdk-go"
 )
@@ -51,7 +53,18 @@ func policyForMode(mode string) policySpec {
 	}
 }
 
-// modeString normalizes a wire permission mode to its canonical Persona value.
+// modeString normalizes a wire permission mode to its canonical Persona
+// value. Legacy kebab/alias spellings that policyForMode accepts must map to
+// the same closed canonical token, otherwise the closed parser stores "" and
+// later mode-less turns silently fall back to workspace-write.
 func modeString(mode string) string {
+	// Only legacy spellings need rewriting; canonical camelCase tokens must
+	// reach the closed parser verbatim (it is case-sensitive).
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "readonly", "read-only":
+		return string(runtimesdk.DriverPermissionModePlan)
+	case "bypass":
+		return string(runtimesdk.DriverPermissionModeBypass)
+	}
 	return string(runtimesdk.ParseDriverPermissionMode(mode))
 }
