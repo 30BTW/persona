@@ -265,16 +265,24 @@ func HoldForSession(row *proto.Session, supervision, continuation bool) bool {
 }
 
 // HoldForSessionInto calls HoldForSessionAt and records any known usage-limit recovery delay in held[id].
+// UsageLimitUnknownRecheck bounds how long held supervision waits before re-checking a session stopped on
+// TurnErrorUsageLimit whose reset timestamp is absent or unparseable.
+const UsageLimitUnknownRecheck = 5 * time.Minute
+
+// HoldForSessionInto applies HoldForSessionAt and records the earliest retry wait in held when bounded by a usage
+// limit reset (or UsageLimitUnknownRecheck when the reset timestamp is absent/unparseable).
 func HoldForSessionInto(held map[string]time.Duration, id string, row *proto.Session, supervision, continuation bool, now time.Time) bool {
 	if !HoldForSessionAt(row, supervision, continuation, now) {
 		return false
 	}
 	if supervision && row != nil && row.TurnErrorKind == proto.TurnErrorUsageLimit {
+		wait := UsageLimitUnknownRecheck
 		if reset, ok := usagelimit.Reset(*row); ok {
-			if wait := reset.Add(usagelimit.ResumeGrace).Sub(now); wait > 0 {
-				if prev := held[id]; prev == 0 || wait < prev {
-					held[id] = wait
-				}
+			wait = reset.Add(usagelimit.ResumeGrace).Sub(now)
+		}
+		if wait > 0 {
+			if prev := held[id]; prev == 0 || wait < prev {
+				held[id] = wait
 			}
 		}
 	}

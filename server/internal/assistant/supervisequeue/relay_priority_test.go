@@ -52,6 +52,27 @@ func TestHoldForSession(t *testing.T) {
 	if HoldForSessionAt(&working, true, false, now) {
 		t.Fatal("active working turn must not be treated as stopped on usage_limit")
 	}
+
+	unknownReset := proto.Session{
+		Status:        proto.StatusIdle,
+		TurnError:     "⚠ Individual quota reached.",
+		TurnErrorKind: proto.TurnErrorUsageLimit,
+	}
+	held = map[string]time.Duration{}
+	if !HoldForSessionInto(held, "conv-unknown", &unknownReset, true, false, now) {
+		t.Fatal("usage limit without reset timestamp must still hold supervision")
+	}
+	if got := held["conv-unknown"]; got != UsageLimitUnknownRecheck {
+		t.Fatalf("unknown reset retry wait = %v, want %v", got, UsageLimitUnknownRecheck)
+	}
+	shorter := time.Minute
+	held["conv-unknown"] = shorter
+	if !HoldForSessionInto(held, "conv-unknown", &unknownReset, true, false, now) {
+		t.Fatal("usage limit without reset timestamp must hold supervision with existing wait")
+	}
+	if got := held["conv-unknown"]; got != shorter {
+		t.Fatalf("unknown reset overwrote shorter wait: got %v, want %v", got, shorter)
+	}
 }
 
 func TestRelayRankInWithUrgentPriority(t *testing.T) {

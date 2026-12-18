@@ -1321,36 +1321,41 @@ func (s *Service) sessionsMuted(ctx context.Context, machine string) ([]proto.Se
 	return res.Sessions, muted, err
 }
 
-// session is one session as the hub currently caches it. Callers that act on absence
-// (returning "no agent", stopping/restarting, or declaring a session gone) must use
-// sessionState or findAgent* so a lagging cache is distinguished from confirmed absence.
-func (s *Service) session(ctx context.Context, machine, id string) (proto.Session, bool) {
+func fetchSession(ctx context.Context, s *Service, machine, id string) (proto.Session, bool, error) {
 	var res struct {
 		Session proto.Session `json:"session"`
 		OK      bool          `json:"ok"`
 	}
 	if err := s.call(ctx, machine, DeviceSessionGet, map[string]any{"session_id": id}, &res); err != nil {
-		return proto.Session{}, false
+		return proto.Session{}, false, err
 	}
-	return res.Session, res.OK
+	if res.OK {
+		decorateLimit(&res.Session)
+	}
+	return res.Session, res.OK, nil
+}
+
+// session is one session as the hub currently caches it. Callers that act on absence
+// (returning "no agent", stopping/restarting, or declaring a session gone) must use
+// sessionState or findAgent* so a lagging cache is distinguished from confirmed absence.
+func (s *Service) session(ctx context.Context, machine, id string) (proto.Session, bool) {
+	sess, ok, _ := fetchSession(ctx, s, machine, id)
+	return sess, ok
 }
 
 // sessionState resolves machine/id into a three-state presence result: present in the
 // hub cache, confirmed missing on a listed live node connection, or unknown (RPC error,
 // unlisted/offline connection, or live node contradicting the cache).
 func (s *Service) sessionState(ctx context.Context, machine, id string) (proto.Session, sessionPresence, error) {
-	var res struct {
-		Session proto.Session `json:"session"`
-		OK      bool          `json:"ok"`
-	}
-	if err := s.call(ctx, machine, DeviceSessionGet, map[string]any{"session_id": id}, &res); err != nil {
+	sess, ok, err := fetchSession(ctx, s, machine, id)
+	if err != nil {
 		if errors.Is(err, ErrNoDevice) {
 			return proto.Session{}, sessionPresenceMissing, err
 		}
 		return proto.Session{}, sessionPresenceUnknown, err
 	}
-	if res.OK {
-		return res.Session, sessionPresencePresent, nil
+	if ok {
+		return sess, sessionPresencePresent, nil
 	}
 	return proto.Session{}, s.probeUnlistedSession(ctx, machine, id, false), nil
 }
@@ -1445,12 +1450,7 @@ func (s *Service) pushResult(ctx context.Context, n Notification) (NotifyResult,
 
 // callerRecordsNotification reports card sources whose pushResult caller writes its own richer notification record.
 func callerRecordsNotification(src string) bool {
-	switch src {
-	case cardKBHistory, cardScheduleFailed, cardScheduleRecovered, cardScheduleSkipped, cardScheduleStreak, cardScheduleLimitRetry:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains([]string{cardKBHistory, cardScheduleFailed, cardScheduleRecovered, cardScheduleSkipped, cardScheduleStreak, cardScheduleLimitRetry}, src)
 }
 
 // event tells the apps what changed (ws.broadcast: the hub sends ev to them as it is).
