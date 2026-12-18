@@ -203,3 +203,56 @@ func TestBuildPromptGroupReviewContract(t *testing.T) {
 		t.Fatalf("user missing group review header:\n%s", user)
 	}
 }
+
+// TestComposerPhantomSlotEmissionFailsGuard drives the full pipeline with a
+// slot whose placeholder is absent from the draft (the production mention
+// hook sends id="mention-1" while the editable draft shows "@Name"). A model
+// candidate that nevertheless emits ⟦mention-1⟧ must fail the integrity guard
+// and fall back to the baseline instead of reaching the host airlock.
+func TestComposerPhantomSlotEmissionFailsGuard(t *testing.T) {
+	comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+		return NewCompletionResponse("Hi ⟦mention-1⟧, please review.", "m", 10, 10), nil
+	}})
+	m := externalMessage("Hi @Name, please review.")
+	m.slots = []Slot{{id: "mention-1", kind: SlotKindMention}}
+	res := comp.Compose(context.Background(), m, ContextPack{})
+	if res.Composed() {
+		t.Fatal("phantom placeholder absent from draft must not be accepted")
+	}
+	if res.Outcome().FallbackReason() != FallbackGuard {
+		t.Fatalf("reason=%s want guard", res.Outcome().FallbackReason())
+	}
+}
+
+// TestComposerUnavailableHistoryDoesNotGrantColdStartBudget proves the
+// production wire path (nil history corpus) gets no +80 rune allowance: a
+// candidate inside the cold-start allowance but over the base 1.5x budget is
+// rejected as length inflation.
+func TestComposerUnavailableHistoryDoesNotGrantColdStartBudget(t *testing.T) {
+	// Draft "SyncWorker retry" is 16 runes; base limit is ceil((16*3+1)/2)=25
+	// runes, while the cold-start allowance would raise it to 105. A 60-rune
+	// candidate sits in that gap.
+	draft := "SyncWorker retry"
+	candidate := strings.Repeat("word ", 12) // 60 runes
+	if !ExceedsLengthBudget(draft, candidate, false) {
+		t.Fatal("test setup: candidate must exceed the base budget")
+	}
+	if ExceedsLengthBudget(draft, candidate, true) {
+		t.Fatal("test setup: candidate must fit the cold-start allowance")
+	}
+
+	comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+		return NewCompletionResponse(candidate, "m", 10, 10), nil
+	}})
+	m := externalMessage(draft)
+	// Mirrors engineContextPack: nil humanCorpus -> history unavailable.
+	pack := BuildContextPack(draft, PrivacyExternalShared, "acct-1", nil, nil, nil)
+	if pack.ColdStart() {
+		t.Fatal("nil history corpus must not produce a cold-start pack")
+	}
+	res := comp.Compose(context.Background(), m, pack)
+	if res.Composed() || res.Outcome().FallbackReason() != FallbackLengthBudget {
+		t.Fatalf("candidate over base budget without cold start must fall back to length budget: composed=%v reason=%s",
+			res.Composed(), res.Outcome().FallbackReason())
+	}
+}

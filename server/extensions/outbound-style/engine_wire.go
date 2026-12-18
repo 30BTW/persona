@@ -111,9 +111,10 @@ func engineMessage(p wire.OutboundPrepareParams) engine.Message {
 }
 
 // engineContextPack builds the minimal pack from wire fields. The wire contract
-// carries no decoding snippets or thread corpus in PR-4a, so the pack is empty
-// (dialect/cold-start context stays available when the host later supplies it
-// through a richer call). Recipient/group fields still drive Group Review.
+// carries no decoding snippets or thread corpus in PR-4a, so rawSnippets and
+// humanCorpus are nil: nil corpus means history is unavailable (not a known
+// empty thread), and BuildContextPack therefore skips cold-start detection.
+// Recipient/group fields still drive Group Review.
 func engineContextPack(m engine.Message) engine.ContextPack {
 	opts := []engine.ContextPackOption{
 		engine.WithRecipientCount(m.RecipientCount()),

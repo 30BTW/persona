@@ -338,6 +338,12 @@ func BuildPrompt(prep PreparedMessage, m Message, pack ContextPack) (system, use
 	rawSlots := prep.Slots()
 	slots := make([]map[string]any, 0, len(rawSlots))
 	for _, slot := range rawSlots {
+		// Only placeholders that really occur in the draft are authorized for
+		// output. Metadata for a slot rendered as a bare label (e.g. "@Name")
+		// must not tempt the model to mint an illegal ⟦id⟧ token.
+		if !slot.PresentIn(prep.NormalizedDraft()) {
+			continue
+		}
 		slots = append(slots, map[string]any{
 			"Placeholder": slot.Placeholder(),
 			"Kind":        slot.Kind().String(),
@@ -762,7 +768,15 @@ func validateSlotAndLinkRetention(prep PreparedMessage, candidate string) []Diag
 		tok := slot.Placeholder()
 		draftCount := strings.Count(draft, tok)
 		candCount := strings.Count(candidate, tok)
-		if draftCount > 0 && candCount == 0 {
+		if draftCount == 0 {
+			// The token was never in the draft: any occurrence in the candidate
+			// is a phantom placeholder the hub airlock would reject.
+			if candCount > 0 {
+				diags = append(diags, NewDiagnostic(DiagUnauthorizedSlot, slot.ID(), "placeholder absent from draft emitted by composed output"))
+			}
+			continue
+		}
+		if candCount == 0 {
 			diags = append(diags, NewDiagnostic(DiagUnresolvedReference, slot.ID(), "authorized slot dropped from composed output"))
 			continue
 		}

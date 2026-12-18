@@ -21,8 +21,10 @@ type SlotKind struct{ value string }
 var (
 	SlotKindGeneric = SlotKind{value: "generic"}
 	SlotKindMention = SlotKind{value: "mention"}
-	SlotKindEntity  = SlotKind{value: "entity"}
-	SlotKindLink    = SlotKind{value: "link"}
+	// SlotKindEntity's canonical wire value is entity_ref (schema
+	// OutboundSlotKind); "entity"/"ref"/"reference" remain accepted aliases.
+	SlotKindEntity = SlotKind{value: "entity_ref"}
+	SlotKindLink   = SlotKind{value: "link"}
 )
 
 // ParseSlotKind maps the wire slot kind string to the engine's closed set.
@@ -30,7 +32,7 @@ func ParseSlotKind(raw string) SlotKind {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "mention", "user", "person", "at":
 		return SlotKindMention
-	case "entity", "ref", "reference":
+	case "entity_ref", "entity", "ref", "reference":
 		return SlotKindEntity
 	case "link", "url", "href":
 		return SlotKindLink
@@ -61,6 +63,14 @@ func (s Slot) Label() string  { return s.label }
 
 // Placeholder returns the canonical token embedded in Text.
 func (s Slot) Placeholder() string { return FormatSlotPlaceholder(s.id) }
+
+// PresentIn reports whether the slot's canonical placeholder actually occurs
+// in text. Wire slot metadata can describe a reference the editable draft
+// renders as a bare label (for example "@Name") rather than the minted token.
+// Such metadata must not be advertised as an output-authorized placeholder.
+func (s Slot) PresentIn(text string) bool {
+	return strings.Contains(text, s.Placeholder())
+}
 
 // Message is the neutral, slotized outbound request the engine rewrites. Its
 // fields are construction-only; the engine reads them inside the package and

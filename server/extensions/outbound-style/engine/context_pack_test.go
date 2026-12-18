@@ -264,6 +264,35 @@ func TestDetectColdStart(t *testing.T) {
 	}
 }
 
+// TestBuildContextPackHistoryAvailability distinguishes an unavailable
+// history corpus (nil, as the PR-4a wire adapter passes) from a known-empty
+// corpus (an explicit non-nil empty slice). Only the latter may trigger
+// cold-start detection.
+func TestBuildContextPackHistoryAvailability(t *testing.T) {
+	const draft = "SyncWorker 已经修复了 retry_limit=0 的边界问题"
+
+	// Nil corpus: history unavailable -> cold start suppressed even though the
+	// draft carries technical ASCII terms.
+	unavailable := BuildContextPack(draft, PrivacyExternalShared, "acct-1", nil, nil, nil)
+	if unavailable.ColdStart() {
+		t.Fatal("nil history corpus must not be treated as a known-empty cold thread")
+	}
+
+	// Explicit empty corpus: the thread is known to have no human messages,
+	// so the original cold-start judgement still applies.
+	knownEmpty := BuildContextPack(draft, PrivacyExternalShared, "acct-1", nil, []string{}, nil)
+	if !knownEmpty.ColdStart() {
+		t.Fatal("explicit empty history corpus must still detect a cold start")
+	}
+
+	// A real corpus containing the term keeps the thread warm.
+	warm := BuildContextPack(draft, PrivacyExternalShared, "acct-1", nil,
+		[]string{"昨天 SyncWorker 在重跑时卡住了"}, nil)
+	if warm.ColdStart() {
+		t.Fatal("history containing the referenced term must be warm")
+	}
+}
+
 func TestBuildContextPackDropsOutOfScopeBeforeDialectDetection(t *testing.T) {
 	privateDialect := NewContextSnippet(
 		SourceTodoNotes,

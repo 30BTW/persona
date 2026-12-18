@@ -427,7 +427,16 @@ func BuildContextPack(
 	// Enforce snippet-level PrivacyScope and AccountScope filtering BEFORE any dialect or prompt work.
 	allowed, filteredCount := FilterSnippets(rawSnippets, targetScope, targetAccountScope)
 	dialectHits := DetectAgentDialect(draft, allowed, humanCorpus)
-	coldStart := DetectColdStart(draft, entityLabels, humanCorpus)
+	// A nil corpus means history was unavailable (the wire contract carries no
+	// thread corpus yet), not that the thread is known-empty. Skip cold-start
+	// detection in that case so an unavailable corpus neither grants the +80
+	// rune allowance nor asks the model to fill context from empty snippets.
+	// A non-nil slice, including an explicit empty one, is a real corpus and
+	// keeps the original detection.
+	coldStart := false
+	if humanCorpus != nil {
+		coldStart = DetectColdStart(draft, entityLabels, humanCorpus)
+	}
 
 	selected := selectBoundedSnippets(draft, allowed, dialectHits, maxContextPackSnippets)
 

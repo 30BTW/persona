@@ -261,3 +261,39 @@ func TestHandlerNoHubFailsOpenToBaseline(t *testing.T) {
 		t.Fatalf("text = %q want Hello world", got.Text)
 	}
 }
+
+// TestEngineContextPackHistoryUnavailablePinsNilCorpus proves the production
+// wire adapter passes no history corpus and that this stays "unavailable"
+// rather than a known-empty cold thread.
+func TestEngineContextPackHistoryUnavailablePinsNilCorpus(t *testing.T) {
+	m := engine.NewMessage("SyncWorker fixed the retry_limit boundary.",
+		engine.WithMessageScope(engine.PrivacyExternalShared))
+	pack := engineContextPack(m)
+	if pack.ColdStart() {
+		t.Fatal("wire pack with no history corpus must not flag cold start")
+	}
+}
+
+// TestEngineMessageMapsCanonicalEntityRef pins the schema's canonical slot
+// kind through the wire adapter.
+func TestEngineMessageMapsCanonicalEntityRef(t *testing.T) {
+	m := engineMessage(wire.OutboundPrepareParams{
+		Text: "see ⟦e1⟧ and ⟦m1⟧",
+		Slots: []wire.OutboundSlot{
+			{ID: "e1", Kind: "entity_ref"},
+			{ID: "m1", Kind: "mention"},
+			{ID: "l1", Kind: "link"},
+			{ID: "old", Kind: "entity"},
+		},
+	})
+	slots := m.Slots()
+	if len(slots) != 4 {
+		t.Fatalf("slots = %d, want 4", len(slots))
+	}
+	if got := slots[0].Kind().String(); got != "entity_ref" {
+		t.Fatalf("entity_ref mapped to %q, want entity_ref", got)
+	}
+	if got := slots[3].Kind().String(); got != "entity_ref" {
+		t.Fatalf("legacy entity alias mapped to %q, want entity_ref", got)
+	}
+}
