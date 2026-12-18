@@ -12,6 +12,7 @@ extensions/knowledge-history/bgjobwire
 extensions/mail/internal/wire
 extensions/recording/echo/wire
 extensions/recording/livealgo/wire
+extensions/recording/materialalgo/wire
 extensions/recording/minutesalgo/wire
 extensions/recording/recapalgo/wire
 internal/agentexec

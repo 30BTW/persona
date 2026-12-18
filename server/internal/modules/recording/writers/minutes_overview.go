@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
-	"slices"
 
 	"github.com/nwverse/persona/server/extensions/recording/minutesalgo"
 )
@@ -199,31 +198,6 @@ func buildOverview(a minutesAnswer, points []placed[MinutesPoint], decisions []p
 	}
 	o, why := minutesalgo.BuildOverview(toExtAnswer(a), pp, dd, lineAt, photoAt, artifactAt, title)
 	return fromExtOverview(o), why
-}
-
-// normalizeOverview re-applies the topic/group rules after items left an overview.
-func normalizeOverview(o *MinutesOverview) *MinutesOverview {
-	if o == nil {
-		return nil
-	}
-	return fromExtOverview(minutesalgo.NormalizeOverview(toExtOverview(o)))
-}
-
-// dropOverviewPhotos takes the bullets and conclusions citing a photo gone says goes out of m's overview
-// (normalizeOverview then); the items they mirror are dropPhotos'.
-func dropOverviewPhotos(m *Minutes, cites func(n int) bool) {
-	o := m.Overview
-	if o == nil {
-		return
-	}
-	o.Conclusions = slices.DeleteFunc(o.Conclusions, func(c MinutesConclusion) bool { return cites(c.Photo) })
-	for gi := range o.Groups {
-		for ti := range o.Groups[gi].Topics {
-			t := &o.Groups[gi].Topics[ti]
-			t.Bullets = slices.DeleteFunc(t.Bullets, func(b MinutesBullet) bool { return cites(b.Photo) })
-		}
-	}
-	m.Overview = normalizeOverview(o)
 }
 
 // ---- wire card types <-> minutesalgo card value mapping ----

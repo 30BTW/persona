@@ -241,18 +241,6 @@ func (e *engine) debateWhoFunc(speakers *MeetingSpeakers) func(MinutesDebatePosi
 	}
 }
 
-// remapDebateDecisions updates each settled debate's Outcome.Decision index after photo-citing decisions leave
-// m.Decisions (dropPhotos): remap[old] is the new index, or -1 if that decision was removed. The algorithm is
-// minutesalgo.RemapDebateDecisions.
-func remapDebateDecisions(m *Minutes, remap []int) {
-	if m == nil {
-		return
-	}
-	ext := toExtStoredDebates(m.Debates)
-	minutesalgo.RemapDebateDecisions(ext, remap)
-	m.Debates = fromExtStoredDebates(ext)
-}
-
 // ---- writers stored-debate <-> minutesalgo strong value mapping ----
 
 func toExtStoredDebates(in []MinutesDebate) []minutesalgo.StoredDebate {
