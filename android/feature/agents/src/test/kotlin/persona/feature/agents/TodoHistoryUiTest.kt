@@ -190,7 +190,7 @@ class TodoHistoryUiTest {
 
     @Test fun boardShowClosedPagesRowsOutsideTheProjectionAndKeepsServerTotal() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        TodoCalendarPrefs(context).view = TodosView.Board
+        TodoViewPrefs(context).view = TodosView.Board
         val api = HistoryApi(TodoListSnapshot(listOf(recent), closedCursors = listOf(direct))) {
             TodoHistoryPage(listOf(recent, old))
         }.apply {

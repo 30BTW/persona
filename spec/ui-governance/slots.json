@@ -821,8 +821,7 @@
           "bindings": ["TasksSessionPaneToggle", "TasksDetailPaneToggle"]
         },
         "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt": {"bindings": ["CoreTasksScreen"], "containers": ["JListPage.actions"]},
-        "android/feature/agents/src/main/kotlin/persona/feature/agents/TodosScreen.kt": {"builders": ["TodosScreen"]},
-        "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoCalendar.kt": {"bindings": ["CalendarOptionsButton"]}
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/TodosScreen.kt": {"builders": ["TodosScreen"]}
       }
     },
     {
@@ -1279,5 +1278,21 @@
     {"from": "web/src/views/chat/ContextRestartNotice.tsx", "to": "web/src/views/shell/chat/ContextRestartNotice.tsx"},
     {"from": "web/src/views/chat/QueueStrip.tsx", "to": "web/src/views/shell/chat/QueueStrip.tsx"},
     {"from": "web/src/views/chat/QueuePanel.tsx", "to": "web/src/views/shell/chat/QueuePanel.tsx"}
+  ],
+  "retirements": [
+    {
+      "path": "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoCalendar.kt",
+      "slots": [
+        {
+          "client": "android",
+          "surface": "task-toolbar",
+          "adapter": "compose",
+          "role": "bindings",
+          "symbol": "CalendarOptionsButton"
+        }
+      ],
+      "reason": "Superseded by the tasks-kernel calendar (taskskernel/PersonalTodosCalendarSection.kt) during the #34278 /todos-to-/tasks cutover; the private CalendarOptionsButton binding belonged to the deleted legacy TodoCalendar host and has no live successor, so the whole source is retired rather than moved.",
+      "issue": "#34278"
+    }
   ]
 }

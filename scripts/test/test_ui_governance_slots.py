@@ -475,8 +475,14 @@ class RetirementContractTests(unittest.TestCase):
             retirements = [self.record]
         return slots.Catalog(ret_catalog(rows, retirements))
 
-    def test_the_shipped_catalog_has_no_retirement_ledger_yet(self):
-        self.assertEqual(slots.local().retirements, {})
+    def test_the_shipped_catalog_locks_the_deleted_calendar_slot(self):
+        ledger = slots.local().retirements
+        self.assertIn(RET_PATH, ledger)
+        keys, reason, issue = ledger[RET_PATH]
+        self.assertEqual(issue, "#34278")
+        self.assertTrue(reason.strip())
+        self.assertEqual(keys, ((
+            "android", "task-toolbar", "compose", RET_PATH, "bindings", "CalendarOptionsButton"),))
 
     def test_a_verified_deletion_accounts_for_exactly_the_locked_slot(self):
         candidate = self.candidate()

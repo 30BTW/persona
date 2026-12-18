@@ -448,9 +448,6 @@ internal fun rememberTodoScreenB1Controllers(
         if (view != TodosView.List) {
             bulk.exit()
         }
-        if (view == TodosView.Calendar) {
-            decisionQueue.closeQueue()
-        }
     }
     val directionTitles = remember(directions) {
         directions?.directions.orEmpty()

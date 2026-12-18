@@ -2,9 +2,6 @@ package persona.feature.agents
 
 import persona.feature.chat.SessionModes
 import persona.feature.chat.TodoRestores
-import persona.core.moduleapi.SecondaryAction.CalendarDeviceEvents
-import persona.core.moduleapi.SecondaryPlacementRegion
-import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.domain.tasks.orphanedLine
 import persona.core.domain.tasks.HoldStep
 import persona.core.domain.tasks.HoldUnblock
@@ -68,7 +65,6 @@ import persona.core.contracts.generated.TodoBoardProjection
 import persona.core.contracts.generated.TodoWaitKind
 import persona.core.domain.tasks.hasKnownDueBuckets
 import persona.core.domain.tasks.resolveUnmetTodoPrerequisites
-import persona.core.domain.tasks.moveTo
 import persona.core.domain.tasks.TodoListFilter
 import persona.core.domain.tasks.TodoListSort
 import persona.core.domain.tasks.TodoListGrouping
@@ -93,7 +89,6 @@ import persona.core.navigation.NewTodoRequests
 import android.text.format.DateFormat
 import androidx.compose.ui.platform.LocalConfiguration
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import java.time.format.DateTimeFormatter
@@ -191,13 +186,9 @@ fun TodosScreen(
     val scope = rememberCoroutineScope()
     val res = agentResources()
     val context = LocalContext.current
-    // Calendar preferences (view, level, day layout, month style, hour zoom, show done) kept per device (#19237).
-    val calendarState = rememberTodoCalendarState(context)
-    val view = calendarState.view
-    val showDone = calendarState.showDone
-    var calendarAnchor by rememberSaveable { mutableStateOf(now.atZone(ZoneId.systemDefault()).toLocalDate().toString()) }
-    // A new to-do being made on the calendar, due where it was tapped (CalendarSlot.saved).
-    var adding by rememberSaveable { mutableStateOf<String?>(null) }
+    // List/Board view choice for the legacy shell; the calendar view was removed (#34278, PR-1).
+    val viewState = rememberTodoViewState(context)
+    val view = viewState.view
     // The list's filter and sort (#3740), kept on this device.
     val listPrefs = remember(context) { TodoListPrefs(context) }
     var listFilter by remember(listPrefs) { mutableStateOf(listPrefs.filter) }
@@ -255,21 +246,11 @@ fun TodosScreen(
     val filtered = remember(searched, listFilter, now, firstDay) { searched.filter { it.matches(listFilter, now, zone, firstDay) } }
     // what each filter would show, under it in the menu
     val counts = remember(searched, now, firstDay) { filterCounts(searched, now, zone, firstDay) }
-    val calendarOptions = rememberSecondaryPlacement(SecondaryPlacementRegion.TodoCalendar)
-    val toggleDeviceEvents = if (calendarOptions.shown(CalendarDeviceEvents)) rememberDeviceEventsToggle(calendarState) else null
     val viewBar: @Composable (Modifier) -> Unit = { modifier ->
-        TodosViewBar(
+        TodoViewBar(
             view = view,
-            onView = calendarState::selectView,
-            showDone = showDone,
-            onShowDone = calendarState::selectShowDone,
+            onView = viewState::selectView,
             modifier = modifier,
-            level = calendarState.level,
-            onLevel = calendarState::selectLevel,
-            monthStyle = calendarState.monthStyle,
-            onMonthStyle = calendarState::selectMonthStyle,
-            showDeviceEvents = calendarState.showDeviceEvents,
-            onShowDeviceEvents = toggleDeviceEvents,
             listControls = {
                 TodoListControls(
                     filter = listFilter,
@@ -334,12 +315,7 @@ fun TodosScreen(
             }
         }
     }
-    // A to-do moved on the calendar (#2045, iOS TodoCalendarMove): drawn there at once; once the hub has it, a success
-    // buzz and "Moved to …" with Undo (which moves it back, without a second notice); a failed save is put back and said
-    // as the shell says failures (an error buzz, a nudge while offline).
     val feedback = LocalAppFeedback.current
-    val haptics = rememberHaptics()
-    val locale = LocalConfiguration.current.locales[0]
     fun seenFailed(e: Exception) {
         if (feedback?.failure(e) != true) onError(res.getString(R.string.agents_todo_seen_failed, e.message.orEmpty()))
     }
@@ -366,33 +342,6 @@ fun TodosScreen(
             catch (e: Exception) { seenFailed(e) }
         }
     }
-    fun moveFailed(e: Exception) {
-        if (feedback?.failure(e) != true) onError(res.getString(R.string.agents_todo_calendar_move_failed, e.message.orEmpty()))
-    }
-    val moveTodo: (String, TodoDue) -> Unit = move@{ id, due ->
-        val store = tasks ?: return@move
-        val todo = todos.firstOrNull { it.id == id } ?: return@move
-        val back = todo.due ?: return@move
-        val to = todo.moveTo(due) ?: return@move
-        scope.launch {
-            try {
-                store.setTodoDue(id, to)
-                haptics(Haptic.Success)
-                val undo = FeedbackAction(res.getString(R.string.agents_todo_calendar_undo)) {
-                    scope.launch {
-                        try { store.setTodoDue(id, back) }
-                        catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { moveFailed(e) }
-                    }
-                }
-                feedback?.notice(res.getString(R.string.agents_todo_calendar_moved, dueWords(to, locale, ZoneId.systemDefault(), now)), undo)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                moveFailed(e)
-            }
-        }
-    }
     // A row swiped Done or Reopen (#18014): never a permanent delete (that is the detail's Delete…, which confirms). The
     // row moves at once with an Undo toast; Undo waits for the write, then puts the to-do back as it was.
     val swipeDone: (Todo, Boolean) -> Unit = swipe@{ todo, done ->
@@ -407,11 +356,9 @@ fun TodosScreen(
 
     TodosSheetsHost(
         creating = creating,
-        adding = adding,
         tasks = tasks,
         b1 = b1,
         onDismissCreate = { creating = false },
-        onDismissAdd = { adding = null },
         onOpenTodo = onOpenTodo,
         onOpenTerminal = onOpenTerminal,
         onError = onError,
@@ -419,8 +366,8 @@ fun TodosScreen(
 
     val listState = rememberLazyListState()
     // The view toggles stay put below the bar, inside the reach of its blurred edge: show the edge only while the
-    // list has scrolled under it. Nothing on the calendar ever does; its grid and time axis scroll in their own boxes.
-    val underTop = remember(view) { if (view == TodosView.Calendar) { { false } } else { { listState.canScrollBackward } } }
+    // list has scrolled under it.
+    val underTop = remember(view) { { listState.canScrollBackward } }
     JPage(
         title = stringResource(R.string.agents_todos_title),
         onBack = if (LocalIsSidebarRoot.current) null else onBack,
@@ -435,17 +382,12 @@ fun TodosScreen(
                 )
             }
             if (!b1.bulk.selecting) {
-                // on the calendar a new to-do is due on the day it shows, all day (iOS TodosView)
                 JIconButton(PhIcons.Plus, stringResource(R.string.agents_todo_new), {
-                    if (view == TodosView.Calendar && tasks != null) adding = CalendarSlot(LocalDate.parse(calendarAnchor), null).saved()
-                    else creating = true
+                    creating = true
                 })
             }
         },
         bottomBar = when {
-            view == TodosView.Calendar -> ({
-                TodoCalendarUndatedBar(todos, onShowList = { calendarState.selectView(TodosView.List) })
-            })
             b1.bulk.selecting -> ({
                 TodoBulkBar(
                     bulk = b1.bulk,
@@ -461,24 +403,6 @@ fun TodosScreen(
             else -> null
         },
     ) { padding ->
-        if (view == TodosView.Calendar) {
-            TodosCalendarPane(
-                calendarState = calendarState,
-                anchor = LocalDate.parse(calendarAnchor),
-                onAnchor = { calendarAnchor = it.toString() },
-                todos = todos,
-                sessionLookup = sessionLookup,
-                now = now,
-                padding = padding,
-                viewBar = viewBar,
-                history = history,
-                onOpenTodo = onOpenTodo,
-                onToggleDone = if (tasks != null) swipeDone else null,
-                onMove = if (tasks != null) moveTodo else null,
-                onAdd = if (tasks != null) { slot -> adding = slot.saved() } else null,
-            )
-            return@JPage
-        }
         if (view == TodosView.Board) {
             TodoBoardScreenPane(
                 controller = boardController, todos = todos, searched = searched,
@@ -610,27 +534,15 @@ fun TodosScreen(
 @Composable
 private fun TodosSheetsHost(
     creating: Boolean,
-    adding: String?,
     tasks: TasksStore?,
     b1: TodoScreenB1Controllers,
     onDismissCreate: () -> Unit,
-    onDismissAdd: () -> Unit,
     onOpenTodo: (String) -> Unit,
     onOpenTerminal: ((SessionKey) -> Unit)?,
     onError: (String) -> Unit,
 ) {
-    val feedback = LocalAppFeedback.current
-    val res = agentResources()
     if (creating) {
         NewTodoSheet(tasks = tasks, onDismiss = onDismissCreate, onError = onError)
-    }
-    adding?.let { CalendarSlot.parse(it) }?.let { slot ->
-        TodoQuickAddSheet(
-            slot = slot,
-            onAdd = { title, due -> tasks?.createTodo(title, "", due) },
-            onFailed = { e -> if (feedback?.failure(e) != true) onError(res.getString(R.string.agents_todo_create_failed, e.message.orEmpty())) },
-            onDismiss = onDismissAdd,
-        )
     }
     DecisionQueueSheet(b1.decisionQueue, b1.pendingDecisions, onOpenTodo, onOpenTerminal)
 }

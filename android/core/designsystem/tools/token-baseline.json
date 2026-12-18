@@ -274,13 +274,6 @@
       "dp": 1,
       "icon": 3
     },
-    "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoCalendar.kt": {
-      "alpha": 3,
-      "icon": 6
-    },
-    "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoCalendarTimeline.kt": {
-      "alpha": 1
-    },
     "android/feature/agents/src/main/kotlin/persona/feature/agents/TodoDecisions.kt": {
       "icon": 1
     },
