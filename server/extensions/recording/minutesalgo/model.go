@@ -78,6 +78,30 @@ type (
 	CardConclusion = minuteswire.CardConclusion
 	Overview       = minuteswire.Overview
 	TopicDraft     = minuteswire.TopicDraft
+
+	// Built/stored debate shapes and the merge-note citation contracts
+	// (Wave B2-3c).
+	SpeakerID           = minuteswire.SpeakerID
+	Span                = minuteswire.Span
+	StoredAlso          = minuteswire.StoredAlso
+	StoredPosition      = minuteswire.StoredPosition
+	StoredOutcome       = minuteswire.StoredOutcome
+	StoredDebate        = minuteswire.StoredDebate
+	MergeDebateAlso     = minuteswire.MergeDebateAlso
+	MergeDebatePosition = minuteswire.MergeDebatePosition
+	MergeDebate         = minuteswire.MergeDebate
+	NotedCitation       = minuteswire.NotedCitation
+	NotedAlso           = minuteswire.NotedAlso
+	NotedPosition       = minuteswire.NotedPosition
+	NotedDebate         = minuteswire.NotedDebate
+	NotedPart           = minuteswire.NotedPart
+	CalendarItem        = minuteswire.CalendarItem
+	CalendarWindow      = minuteswire.CalendarWindow
+	PeopleInput         = minuteswire.PeopleInput
+	TodoID              = minuteswire.TodoID
+	TodoAction          = minuteswire.TodoAction
+	DebateLabels        = minuteswire.DebateLabels
+	DebateRenderOptions = minuteswire.DebateRenderOptions
 )
 
 // Debate statuses re-export the wire contract's closed vocabulary under the

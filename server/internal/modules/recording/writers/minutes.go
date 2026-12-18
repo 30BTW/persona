@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/nwverse/persona/server/extensions/recording/minutesalgo"
 	ai "github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -360,28 +360,28 @@ func linkImported(r *Recording, it *Item) {
 // r ends (recordingwire.InMatchWindow), the closest start winning, an event (the scheduled one) before a meeting (the
 // video call held). An app that lists a meeting once per join has the other joins folded into r's row by the Meetings
 // list (the knowledge base's meetingFold), not linked here.
+// matchCalendar is the calendar item r overlaps: one starting at most recordingwire.CalendarAhead before r and before
+// r ends (recordingwire.InMatchWindow), the closest start winning, an event (the scheduled one) before a meeting (the
+// video call held). The selection algorithm is minutesalgo.MatchCalendar; this maps the writers' Item values and the
+// hub window bounds onto the extension's pure values.
 func matchCalendar(r *Recording, kinds ...[]*Item) *Item {
-	start := r.StartedAt
-	for _, items := range kinds {
-		var best *Item
-		var gap time.Duration
-		for _, it := range items {
-			if it.At.IsZero() || strings.TrimSpace(it.Title) == "" || !recordingwire.InMatchWindow(r, it.At) {
-				continue
-			}
-			g := it.At.Sub(start)
-			if g < 0 {
-				g = -g
-			}
-			if best == nil || g < gap {
-				best, gap = it, g
-			}
-		}
-		if best != nil {
-			return best
+	window := minutesalgo.CalendarWindow{
+		Start: r.StartedAt,
+		From:  r.StartedAt.Add(-recordingwire.CalendarAhead),
+		To:    recordingEnd(r),
+	}
+	extKinds := make([][]minutesalgo.CalendarItem, len(kinds))
+	for i, items := range kinds {
+		extKinds[i] = make([]minutesalgo.CalendarItem, len(items))
+		for j, it := range items {
+			extKinds[i][j] = minutesalgo.CalendarItem{At: it.At, Title: it.Title}
 		}
 	}
-	return nil
+	ki, ii := minutesalgo.MatchCalendar(window, extKinds...)
+	if ki < 0 {
+		return nil
+	}
+	return kinds[ki][ii]
 }
 
 // minutesLine is a line as the model reads it: a transcript line, N what it cites, or a photo's (Photo its number, N
@@ -827,14 +827,18 @@ func (e *engine) minutesInput(r *Recording, zone *time.Location) prompts.KBMinut
 
 // minutesPeople is who attended r: the people the meeting platform says joined when it named them (#28751), else the
 // calendar's attendees; joined says which.
+// minutesPeople is who attended r: the people the meeting platform says joined when it named them (#28751), else the
+// calendar's. The selection is minutesalgo.MinutesPeople.
 func minutesPeople(r *Recording) (people []string, joined bool) {
-	if r.Conv != nil && r.Conv.Capture != nil && len(r.Conv.Capture.Participants) > 0 {
-		return r.Conv.Capture.Participants, true
+	in := minutesalgo.PeopleInput{}
+	if r.Conv != nil && r.Conv.Capture != nil {
+		in.CaptureParticipants = r.Conv.Capture.Participants
 	}
 	if r.Calendar != nil {
-		return r.Calendar.Attendees, false
+		in.HasCalendar = true
+		in.CalendarAttendees = r.Calendar.Attendees
 	}
-	return nil, false
+	return minutesalgo.MinutesPeople(in)
 }
 
 var weekdayZH = [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
@@ -853,71 +857,28 @@ func untitledMinutes(r *Recording, zone *time.Location, lang i18n.Lang) string {
 }
 
 // minutesLineWeight is the rune budget of l for chunkLines, including the optional 〔S…〕 speaker marker (#17674).
-func minutesLineWeight(l minutesLine) int {
-	w := len([]rune(l.Text)) + 16
-	if l.Persona {
-		w += len([]rune("Persona")) + 3
-	} else if tag := formatPromptSpeaker(l.Speaker, l.Unsure); tag != "" {
-		w += len([]rune(tag)) + 3 // "〔" + tag + "〕 "
-	}
-	return w
-}
+// The rule is minutesalgo.LineWeight.
+func minutesLineWeight(l minutesLine) int { return minutesalgo.LineWeight(toExtLine(l)) }
 
 // chunkLines cuts lines into chunks of about size runes at line boundaries: one chunk when all of them fit in one,
-// at most max chunks (partial: lines were left out).
+// at most max chunks (partial: lines were left out). The algorithm is minutesalgo.ChunkLines.
 func chunkLines(lines []minutesLine, one, size, max int) (chunks [][]minutesLine, partial bool) {
-	total := 0
-	for _, l := range lines {
-		total += minutesLineWeight(l)
+	extChunks, partial := minutesalgo.ChunkLines(toExtLines(lines), one, size, max)
+	if extChunks == nil {
+		return nil, partial
 	}
-	if total <= one {
-		if len(lines) == 0 {
-			return nil, false
-		}
-		return [][]minutesLine{lines}, false
+	out := make([][]minutesLine, len(extChunks))
+	for i, c := range extChunks {
+		out[i] = fromExtLines(c)
 	}
-	var cur []minutesLine
-	n := 0
-	for i, l := range lines {
-		w := minutesLineWeight(l)
-		if n > 0 && n+w > size {
-			chunks = append(chunks, cur)
-			cur, n = nil, 0
-			if len(chunks) == max {
-				return chunks, i < len(lines)
-			}
-		}
-		cur = append(cur, l)
-		n += w
-	}
-	if len(cur) > 0 {
-		chunks = append(chunks, cur)
-	}
-	return chunks, false
+	return out, partial
 }
 
 // renderMinutesLines is the transcript as the model reads it: "[N] HH:MM:SS text" per line (or "[N] HH:MM:SS 〔S2〕 text"
-// when a speaker label is present) in the user's zone, a photo's line as photos.md has it (photoLine).
+// when a speaker label is present) in the user's zone, a photo's line as photos.md has it (photoLine). The rendering is
+// minutesalgo.RenderMinutesLines.
 func renderMinutesLines(lines []minutesLine, start time.Time, zone *time.Location) string {
-	var b strings.Builder
-	for _, l := range lines {
-		if l.Photo > 0 {
-			b.WriteString(photoLine(l.Photo, clockAt(start, l.At, zone), l.Text) + "\n")
-			continue
-		}
-		if l.Artifact > 0 {
-			b.WriteString(artifactLine(l.Artifact, clockAt(start, l.At, zone), l.Text) + "\n")
-			continue
-		}
-		if l.Persona {
-			fmt.Fprintf(&b, "[%d] %s 〔Persona〕 %s\n", l.N, clockAt(start, l.At, zone), l.Text)
-		} else if tag := formatPromptSpeaker(l.Speaker, l.Unsure); tag != "" {
-			fmt.Fprintf(&b, "[%d] %s 〔%s〕 %s\n", l.N, clockAt(start, l.At, zone), tag, l.Text)
-		} else {
-			fmt.Fprintf(&b, "[%d] %s %s\n", l.N, clockAt(start, l.At, zone), l.Text)
-		}
-	}
-	return strings.TrimRight(b.String(), "\n")
+	return minutesalgo.RenderMinutesLines(toExtLines(lines), start, zone)
 }
 
 // notesForMerge is a chunk's notes for the merging call, keeping only items citing a line or a photo of that chunk,
@@ -1021,52 +982,54 @@ func notesForMerge(part int, a minutesAnswer, chunk []minutesLine, start time.Ti
 }
 
 // notedLines is the lines, photos and artifacts of read the parts' notes cite.
+// The citation collection is minutesalgo.NotedLines; this maps the prompt parts
+// onto the extension's citation-only shape.
 func notedLines(read []minutesLine, parts []prompts.KBMinutesPart) []minutesLine {
-	cited, photos, artifacts := map[int]bool{}, map[int]bool{}, map[int]bool{}
-	for _, p := range parts {
-		for _, list := range [][]prompts.KBMinutesNote{p.Points, p.Decisions, p.Actions, p.Open} {
-			for _, n := range list {
-				if n.Artifact > 0 {
-					artifacts[n.Artifact] = true
-				}
-				if n.Photo > 0 {
-					photos[n.Photo] = true
-				} else if n.Line > 0 {
-					cited[n.Line] = true
-				}
-			}
+	extParts := make([]minutesalgo.NotedPart, len(parts))
+	for i, p := range parts {
+		ep := minutesalgo.NotedPart{
+			Points:    toExtNotedCitations(p.Points),
+			Decisions: toExtNotedCitations(p.Decisions),
+			Actions:   toExtNotedCitations(p.Actions),
+			Open:      toExtNotedCitations(p.Open),
 		}
-		for _, d := range p.Debates {
-			for _, pos := range d.Positions {
-				if pos.Line > 0 {
-					cited[pos.Line] = true
-				}
-				for _, al := range pos.Also {
-					if al.Line > 0 {
-						cited[al.Line] = true
+		if p.Debates != nil {
+			ep.Debates = make([]minutesalgo.NotedDebate, len(p.Debates))
+			for j, d := range p.Debates {
+				ed := minutesalgo.NotedDebate{OutcomeLine: d.OutcomeLine}
+				if d.Positions != nil {
+					ed.Positions = make([]minutesalgo.NotedPosition, len(d.Positions))
+					for k, pos := range d.Positions {
+						epos := minutesalgo.NotedPosition{Line: pos.Line}
+						if pos.Also != nil {
+							epos.Also = make([]minutesalgo.NotedAlso, len(pos.Also))
+							for a, al := range pos.Also {
+								epos.Also[a] = minutesalgo.NotedAlso{Line: al.Line}
+							}
+						}
+						ed.Positions[k] = epos
 					}
 				}
-			}
-			if d.OutcomeLine > 0 {
-				cited[d.OutcomeLine] = true
+				ep.Debates[j] = ed
 			}
 		}
+		extParts[i] = ep
 	}
-	var out []minutesLine
-	for _, l := range read {
-		if l.Photo > 0 && photos[l.Photo] || l.Artifact > 0 && artifacts[l.Artifact] || l.Photo == 0 && l.Artifact == 0 && cited[l.N] {
-			out = append(out, l)
-		}
+	return fromExtLines(minutesalgo.NotedLines(toExtLines(read), extParts))
+}
+
+func toExtNotedCitations(in []prompts.KBMinutesNote) []minutesalgo.NotedCitation {
+	if in == nil {
+		return nil
+	}
+	out := make([]minutesalgo.NotedCitation, len(in))
+	for i, n := range in {
+		out[i] = minutesalgo.NotedCitation{Line: n.Line, Photo: n.Photo, Artifact: n.Artifact}
 	}
 	return out
 }
 
-func firstN[T any](s []T, n int) []T {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
-}
+func firstN[T any](s []T, n int) []T { return minutesalgo.FirstN(s, n) }
 
 func clipText(s string) string { return clipRunes(s, minutesTextRunes) }
 
@@ -1297,74 +1260,35 @@ func buildMinutesReferences(artifacts []storedArtifact, cited map[int]bool) []Mi
 // capItems is at most minutesMaxItems of s (in time order), spread over the whole meeting rather than its first ones.
 func capItems[T any](s []T) []T { return spreadN(s, minutesMaxItems) }
 
-// dueDate is s when it is a YYYY-MM-DD day from day (the meeting's, YYYY-MM-DD) to a year after it, else "". Days are
-// compared as calendar dates (UTC midnights), so a time zone's missing midnight can't move one.
-func dueDate(s string, day string) string {
-	d, err := time.Parse("2006-01-02", strings.TrimSpace(s))
-	from, err2 := time.Parse("2006-01-02", day)
-	if err != nil || err2 != nil || d.Before(from) || d.After(from.AddDate(1, 0, 0)) {
-		return ""
-	}
-	return d.Format("2006-01-02")
-}
+// dueDate is s when it is a YYYY-MM-DD day from day (the meeting's, YYYY-MM-DD) to a year after it, else "". The rule
+// is minutesalgo.DueDate.
+func dueDate(s string, day string) string { return minutesalgo.DueDate(s, day) }
 
-// spoken: name is said in text. A name in Latin letters must be a whole word written as given ("Ann" is not in
-// "planning", "Will" is not "will"); any other (Chinese and the like, which have no word breaks) is found as it is.
-func spoken(text, name string) bool {
-	latin := true
-	for _, c := range name {
-		if c > unicode.MaxASCII {
-			latin = false
-			break
-		}
-	}
-	if !latin {
-		return strings.Contains(strings.ToLower(text), strings.ToLower(name))
-	}
-	for i := 0; ; {
-		j := strings.Index(text[i:], name)
-		if j < 0 {
-			return false
-		}
-		start, end := i+j, i+j+len(name)
-		if !wordByte(text, start-1) && !wordByte(text, end) {
-			return true
-		}
-		i = start + 1
-	}
-}
+// spoken reports whether name is said in text; the whole-word rule for Latin names is minutesalgo.Spoken.
+func spoken(text, name string) bool { return minutesalgo.Spoken(text, name) }
 
-// wordByte: text[i] is an ASCII letter or digit (false outside text).
-func wordByte(text string, i int) bool {
-	if i < 0 || i >= len(text) {
-		return false
-	}
-	c := text[i]
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
-}
+// wordByte reports whether text[i] is an ASCII letter or digit (false outside text).
+func wordByte(text string, i int) bool { return minutesalgo.WordByte(text, i) }
 
-// minutesWhen is "2006-01-02 15:04–16:10" in the user's zone (the end's date too when it is another day).
+// minutesWhen is "2006-01-02 15:04–16:10" in the user's zone; the formatting is minutesalgo.MinutesWhen.
 func minutesWhen(r *Recording, zone *time.Location) string {
-	start, end := r.StartedAt.In(zone), recordingEnd(r).In(zone)
-	if start.Format("2006-01-02") == end.Format("2006-01-02") {
-		return start.Format("2006-01-02 15:04") + "–" + end.Format("15:04")
-	}
-	return start.Format("2006-01-02 15:04") + "–" + end.Format("2006-01-02 15:04")
+	return minutesalgo.MinutesWhen(r.StartedAt, recordingEnd(r), zone)
 }
 
-// keepTodos carries the to-dos made of the previous minutes' actions over to the same task for the same person in m,
-// so minutes made again don't offer what the user already added.
+// keepTodos carries the to-dos made of the previous minutes' actions over to the same task for the same person in m.
+// The matching is minutesalgo.KeepTodos; this maps the writers' action fields and writes the carried ids back.
 func keepTodos(m, old *Minutes) {
-	made := map[string]string{}
-	for _, a := range old.Actions {
-		if a.TodoID != "" {
-			made[MinutesTaskKey(a)] = a.TodoID
-		}
-	}
+	newActions := make([]minutesalgo.TodoAction, len(m.Actions))
 	for i, a := range m.Actions {
-		if t, ok := made[MinutesTaskKey(a)]; ok {
-			m.Actions[i].TodoID = t
-		}
+		newActions[i] = minutesalgo.TodoAction{Who: a.Who, What: a.What, TodoID: minutesalgo.TodoID(a.TodoID)}
+	}
+	oldActions := make([]minutesalgo.TodoAction, len(old.Actions))
+	for i, a := range old.Actions {
+		oldActions[i] = minutesalgo.TodoAction{Who: a.Who, What: a.What, TodoID: minutesalgo.TodoID(a.TodoID)}
+	}
+	minutesalgo.KeepTodos(newActions, oldActions)
+	for i := range m.Actions {
+		m.Actions[i].TodoID = string(newActions[i].TodoID)
 	}
 }
 

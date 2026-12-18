@@ -121,20 +121,24 @@ func toExtLines(lines []minutesLine) []minutesalgo.Line {
 	}
 	out := make([]minutesalgo.Line, len(lines))
 	for i, l := range lines {
-		out[i] = minutesalgo.Line{
-			N:                l.N,
-			Photo:            l.Photo,
-			Artifact:         l.Artifact,
-			At:               l.At,
-			End:              l.End,
-			Text:             l.Text,
-			Speaker:          string(l.Speaker),
-			Unsure:           l.Unsure,
-			Persona:          l.Persona,
-			UnreliableTiming: l.UnreliableTiming,
-		}
+		out[i] = toExtLine(l)
 	}
 	return out
+}
+
+func toExtLine(l minutesLine) minutesalgo.Line {
+	return minutesalgo.Line{
+		N:                l.N,
+		Photo:            l.Photo,
+		Artifact:         l.Artifact,
+		At:               l.At,
+		End:              l.End,
+		Text:             l.Text,
+		Speaker:          string(l.Speaker),
+		Unsure:           l.Unsure,
+		Persona:          l.Persona,
+		UnreliableTiming: l.UnreliableTiming,
+	}
 }
 
 func fromExtLines(lines []minutesalgo.Line) []minutesLine {

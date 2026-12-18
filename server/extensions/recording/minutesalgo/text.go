@@ -273,17 +273,10 @@ func equalStrings(a, b []string) bool {
 }
 
 // SpeakerTag renders a merged speaker id ("s2") as the uppercase label shown to
-// the minutes model ("S2" or "S2?"), or "" when absent. This mirrors the writer
-// package's formatPromptSpeaker so PartTail's text weight matches exactly.
+// the minutes model ("S2" or "S2?"), or "" when absent. It is the same rule as
+// FormatPromptSpeaker; the older name stays for the chunk weight call site.
 func SpeakerTag(id string, unsure bool) string {
-	if id == "" {
-		return ""
-	}
-	tag := strings.ToUpper(id)
-	if unsure {
-		return tag + "?"
-	}
-	return tag
+	return FormatPromptSpeaker(id, unsure)
 }
 
 // LineWeight is the rune budget of l for chunking, including the optional
