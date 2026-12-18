@@ -121,7 +121,7 @@ func (s *Service) RecordingCapture() recordinghost.Capture {
 	if s == nil {
 		return nil
 	}
-	return recordinghost.CaptureOf(s.rec)
+	return meetingbook.ProjectCapture(recordinghost.CaptureOf(s.rec), s.meetingSession)
 }
 
 func (s *Service) finalPasses(ctx context.Context) {

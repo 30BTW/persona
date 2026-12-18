@@ -50,6 +50,12 @@ type Service struct {
 	turns  map[string]*meetingsessionwire.TurnRecord
 	justMe map[string]*meetingsessionwire.JustMeRecord
 	guests map[string]*meetingsessionwire.GuestRecord
+
+	// captures is the in-memory one-way projection of active capture sources, keyed by domain id. It is never
+	// persisted: the capture port's authoritative lists and lifecycle events rebuild it. captureRev is the monotonic
+	// revision assigned to every projection change.
+	captures   map[meetingsessionwire.DomainID]*meetingsessionwire.CaptureProjection
+	captureRev int64
 }
 
 // NewService builds the resident book over store. A nil store keeps the marks in memory only (the previous books
@@ -61,6 +67,7 @@ func NewService(store SettingsStore, options ...Option) *Service {
 		loadTimeout:      loadTimeout,
 		canonicalMachine: func(machine string) string { return machine },
 		sameMachine:      func(a, b string) bool { return a == b },
+		captures:         map[meetingsessionwire.DomainID]*meetingsessionwire.CaptureProjection{},
 	}
 	for _, option := range options {
 		option(s)
