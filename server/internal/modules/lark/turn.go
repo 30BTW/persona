@@ -266,7 +266,7 @@ func (f feishuSink) answer(ctx context.Context, r *channel.Run, answer, note str
 	worked := f.cotWorked(ctx, r, scope)
 	if worked && end == channel.EndDone && !quiet && !read && card == "" && f.cotUnified(ctx, scope) {
 		if plain := answerCards(l, s.linkNamer(ctx), answer, false, nil, foot); len(plain) == 1 && plain[0].fallback != "" {
-			fin.answer = plain[0].fallback + "\n\n" + foot
+			fin.answer = plain[0].fallback // answerCards already appends the foot tail; do not add foot twice in unified mode
 		}
 	}
 	if worked {

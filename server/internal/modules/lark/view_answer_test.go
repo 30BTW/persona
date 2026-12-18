@@ -77,6 +77,20 @@ func TestAnswerCardsFootInFallbackText(t *testing.T) {
 	}
 }
 
+// TestUnifiedFallbackFootNotDoubled mirrors the unified-mode composition in turn.go: the single
+// card's fallback already carries the foot, so the caller must not append it a second time.
+func TestUnifiedFallbackFootNotDoubled(t *testing.T) {
+	const foot = "FOOT-MARK"
+	cards := answerCards(i18n.ZhHans, nil, "短答案正文", false, nil, foot)
+	if len(cards) != 1 {
+		t.Fatalf("expected one prose card, got %d", len(cards))
+	}
+	finAnswer := cards[0].fallback // turn.go now uses this directly
+	if n := strings.Count(finAnswer, foot); n != 1 {
+		t.Fatalf("foot must appear once in unified answer, got %d: %q", n, finAnswer)
+	}
+}
+
 func TestAnswerCardsTotalBudgetWithCompanions(t *testing.T) {
 	// A long prose answer fills all five slots: no companion cards are appended.
 	long := "# 长答案\n" + strings.Repeat("## 节\n"+strings.Repeat("字", 3000)+"\n", 12) + "\n" + visualChartAnswer
