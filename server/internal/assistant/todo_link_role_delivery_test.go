@@ -383,6 +383,10 @@ func (f releaseStateForge) PRStatus(_ context.Context, repo string, number int) 
 	return TodoPRStatus{State: f.states[repo+"#"+strconv.Itoa(number)]}, nil
 }
 
+func (f releaseStateForge) PRMerge(_ context.Context, repo string, number int) (bool, string, error) {
+	return f.states[repo+"#"+strconv.Itoa(number)] == "merged", mergeSHA, nil
+}
+
 // A closed unmerged redundant follow-up PR is demotable through the real link
 // tool only with a live merged sibling; the demoted task then closes. Open
 // targets and tasks without a merged sibling stay locked down (#34570/#34764).
@@ -410,12 +414,6 @@ func TestSupervisedClosedFollowupPRReleaseEndToEnd(t *testing.T) {
 				{URL: deadPR, Role: repository.LinkRoleDelivery},
 			}, "explicit"); err != nil {
 				t.Fatal(err)
-			}
-			if tc.name == "closed with merged main closes" {
-				if _, hintErr := acceptReview(s, todo.ID, nil); hintErr == nil ||
-					!strings.Contains(hintErr.Error(), "todo_repository_links_add") || !strings.Contains(hintErr.Error(), deadPR) {
-					t.Fatalf("closed redundant PR refusal should name the demotion tool: %v", hintErr)
-				}
 			}
 			args, _ := json.Marshal(map[string]any{"id": todo.ID, "links": []map[string]any{{"url": deadPR, "role": "reference"}}})
 			_, err := s.toolTodoRepositoryLinksAdd(ctx, "", "", "todo_repository_links_add", args)

@@ -35,11 +35,22 @@ func TestSupervisedDeliveryReleaseKeyAuthorizesDemotion(t *testing.T) {
 	repoID := set.Repositories[0].RepoID
 	deadKey := repository.CanonicalPR(deadPR)
 
-	// Without keys the supervised demotion stays blocked.
+	// SetTodoRepositoryLinks replaces the whole link list, so every retained
+	// link must be carried unchanged. The only intended edit is deadPR->reference.
+	fullLinks := func(deadRole string) []repository.LinkInput {
+		return []repository.LinkInput{
+			{URL: mainPR, Role: repository.LinkRoleDelivery},
+			{URL: deadPR, Role: deadRole},
+			{URL: openPR, Role: repository.LinkRoleDelivery},
+		}
+	}
+
+	// Without keys the supervised demotion stays blocked even when the other
+	// links are retained, so the rejection is specifically the role demotion.
 	supervised := WithSupervisedLinkEdit(ctx)
 	if _, err := d.SetTodoRepositoryLinks(supervised, task, repoID, repository.LinksInput{
 		ExpectedRevision: &set.Revision,
-		Links:            []repository.LinkInput{{URL: deadPR, Role: repository.LinkRoleReference}},
+		Links:            fullLinks(repository.LinkRoleReference),
 	}); err == nil || !strings.Contains(err.Error(), "only the owner can remove or reclassify") {
 		t.Fatalf("unguarded demotion: %v", err)
 	}
@@ -47,7 +58,7 @@ func TestSupervisedDeliveryReleaseKeyAuthorizesDemotion(t *testing.T) {
 	authorized := WithDeliveryReleaseKeys(supervised, map[string]bool{deadKey: true})
 	next, err := d.SetTodoRepositoryLinks(authorized, task, repoID, repository.LinksInput{
 		ExpectedRevision: &set.Revision,
-		Links:            []repository.LinkInput{{URL: deadPR, Role: repository.LinkRoleReference}},
+		Links:            fullLinks(repository.LinkRoleReference),
 	})
 	if err != nil {
 		t.Fatalf("key-backed demotion rejected: %v", err)
@@ -57,6 +68,9 @@ func TestSupervisedDeliveryReleaseKeyAuthorizesDemotion(t *testing.T) {
 	}
 	if got := linkRoleInSet(t, next, mainPR); got != "" {
 		t.Fatalf("merged sibling role changed: %q", got)
+	}
+	if got := linkRoleInSet(t, next, openPR); got != "" {
+		t.Fatalf("open PR role changed: %q", got)
 	}
 }
 
@@ -78,6 +92,13 @@ func TestSupervisedDeliveryReleaseKeyRejectsWrongKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	repoID := set.Repositories[0].RepoID
+	mainPR := "https://github.com/o/r/pull/34570"
+	// Carry the retained main link unchanged so the rejection is specifically
+	// the dead-PR demotion, not an incidental removal of the sibling.
+	fullLinks := []repository.LinkInput{
+		{URL: mainPR, Role: repository.LinkRoleDelivery},
+		{URL: deadPR, Role: repository.LinkRoleReference},
+	}
 	for _, keys := range []map[string]bool{
 		nil,
 		{},
@@ -86,7 +107,7 @@ func TestSupervisedDeliveryReleaseKeyRejectsWrongKey(t *testing.T) {
 		auth := WithDeliveryReleaseKeys(WithSupervisedLinkEdit(ctx), keys)
 		_, err := d.SetTodoRepositoryLinks(auth, task, repoID, repository.LinksInput{
 			ExpectedRevision: &set.Revision,
-			Links:            []repository.LinkInput{{URL: deadPR, Role: repository.LinkRoleReference}},
+			Links:            fullLinks,
 		})
 		if err == nil {
 			t.Fatalf("keys %+v must not authorize demotion", keys)
