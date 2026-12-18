@@ -518,7 +518,7 @@ func TestAttendeeCheckFleet(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	fastDone(ft)
 	s, ctx := ft.s, context.Background()
-	h := recordingHost{s}
+	h := recordingHost{s: s}
 	work := proto.Session{SessionID: "s1", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p1", UpdatedAt: time.Now()}
 	done := work
 	done.Status, done.LastText = proto.StatusDone, "Done."
@@ -872,7 +872,7 @@ func TestMeetingRoomCountedAsAssistant(t *testing.T) {
 
 	// Path 4: the core tells the recording module the room's origin, by which it never attends another meeting (the
 	// module's TestAttendeeVerdict and its room tests).
-	if origins, ok := (recordingHost{s}).ConversationOrigins(); !ok || origins[roomSess.SessionID].Origin != OriginMeeting {
+	if origins, ok := (recordingHost{s: s}).ConversationOrigins(); !ok || origins[roomSess.SessionID].Origin != OriginMeeting {
 		t.Errorf("the room's origin %+v (%v), want %q", origins[roomSess.SessionID], ok, OriginMeeting)
 	}
 }

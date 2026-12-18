@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -71,8 +72,11 @@ func (s *Service) turnSettling(machine, id string, now time.Time) bool {
 // recording that says no language of its own are written in.
 func (s *Service) kbOwnerLanguage() i18n.Lang { return s.lang(s.runCtx()) }
 
-// recordingHost is the core as the recording module reaches it (recordinghost.Host).
-type recordingHost struct{ s *Service }
+// recordingHost is the core as the recording module reaches it (recordinghost.Host), with the resident book's SessionPort embedded.
+type recordingHost struct {
+	s *Service
+	meetingbook.Port
+}
 
 var _ recordinghost.Host = recordingHost{}
 

@@ -319,7 +319,7 @@ func TestMeetingTurnStuckEnds(t *testing.T) {
 	}
 	// The attendee after the restart: its computer and row as the module's attendee check reads them, and no turn
 	// settling (its verdict on them is the module's TestAttendeeVerdict).
-	if h := (recordingHost{again.s}); h.TurnSettling(ref.MachineID, ref.SessionID, time.Now().Add(time.Minute)) {
+	if h := (recordingHost{s: again.s}); h.TurnSettling(ref.MachineID, ref.SessionID, time.Now().Add(time.Minute)) {
 		t.Fatal("the attendee after the restart is settling")
 	} else if _, found, err := h.AttendeeRow(ctx, ref.MachineID, ref.SessionID); err != nil || !found {
 		t.Fatalf("the attendee's row after the restart: %v %v", found, err)

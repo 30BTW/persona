@@ -214,6 +214,7 @@ internal/assistant/managerhost legacy
 internal/assistant/mcpdedup legacy
 internal/assistant/mcpdiscovery legacy
 internal/assistant/mcpwaitreport legacy
+internal/assistant/meetingbook refactor-split the resident meetingsession turn/just-me book wiring, guarded no-module view and recording SessionPort adapter extracted from the assistant root recording.go
 internal/assistant/meetingtools legacy
 internal/assistant/memoryapp legacy
 internal/assistant/memorycontrols legacy
