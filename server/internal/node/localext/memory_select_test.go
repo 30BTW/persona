@@ -1,4 +1,4 @@
-package memoryselect
+package localext
 
 import (
 	"os"

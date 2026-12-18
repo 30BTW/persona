@@ -1,7 +1,6 @@
-// Package mcpcatalog handles discovery queries and snapshots for resident processes.
-//
-//persona:layer library
-package mcpcatalog
+// MCP discovery queries, catalog snapshots and visibility-cache helpers for
+// resident processes.
+package localext
 
 import (
 	"bytes"

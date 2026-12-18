@@ -1,4 +1,4 @@
-package node
+package localext
 
 import (
 	"errors"
@@ -10,11 +10,11 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 )
 
-const dreamNoteName = "dreaming.md"
-const dreamNoteHeader = "---\ntitle: User preferences and corrections\ndescription: Background summary of stable user preferences and corrections\nmetadata:\n  type: user\n---\n\n"
-const dreamIndexLine = "- [User preferences and corrections](dreaming.md) — Background summary of stable preferences and corrections"
+const DreamNoteName = "dreaming.md"
+const DreamNoteHeader = "---\ntitle: User preferences and corrections\ndescription: Background summary of stable user preferences and corrections\nmetadata:\n  type: user\n---\n\n"
+const DreamIndexLine = "- [User preferences and corrections](dreaming.md) — Background summary of stable preferences and corrections"
 
-func checkDreamMemoryDir(cwd string) error {
+func CheckDreamMemoryDir(cwd string) error {
 	cwd = filepath.Clean(cwd)
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
@@ -25,7 +25,7 @@ func checkDreamMemoryDir(cwd string) error {
 	return nil
 }
 
-func dreamMemory(dir string, a memoryOp) (any, error) {
+func DreamMemory(dir string, a memoryOp) (any, error) {
 	root, err := openDreamDirectory(dir, false)
 	if err != nil {
 		return nil, err
@@ -53,17 +53,17 @@ func dreamMemory(dir string, a memoryOp) (any, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	if !memoryIndexHas(indexText, dreamNoteName) {
+	if !memoryIndexHas(indexText, DreamNoteName) {
 		updated, err := dreamIndexWithLink(indexText)
 		if err != nil {
 			return nil, err
 		}
 		// Publish the pointer first so a partial write can be retried without creating an invisible note.
-		if err := writeFileAtomic(filepath.Join(dir, memoryIndexName), []byte(updated)); err != nil {
+		if err := WriteAtomic(filepath.Join(dir, memoryIndexName), []byte(updated)); err != nil {
 			return nil, err
 		}
 	}
-	return ok(writeFileAtomic(filepath.Join(dir, dreamNoteName), []byte(dreamNoteHeader+body+"\n")))
+	return OK(WriteAtomic(filepath.Join(dir, DreamNoteName), []byte(DreamNoteHeader+body+"\n")))
 }
 
 func dreamIndexWithLink(index string) (string, error) {
@@ -71,7 +71,7 @@ func dreamIndexWithLink(index string) (string, error) {
 	if updated != "" {
 		updated += "\n"
 	}
-	updated += dreamIndexLine + "\n"
+	updated += DreamIndexLine + "\n"
 	if len(updated) > dreamIndexLimit {
 		return "", errors.New("memory index has no room for dreaming")
 	}

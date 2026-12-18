@@ -1,4 +1,4 @@
-package node
+package localext
 
 import (
 	"crypto/sha256"
@@ -165,7 +165,7 @@ func memoryCardFileTitle(name string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(strings.TrimSuffix(name, ".md"), "-", " "), "_", " ")
 }
 
-func memoryCards(files []MemoryFile) []MemoryFile {
+func MemoryCards(files []MemoryFile) []MemoryFile {
 	var index string
 	for _, file := range files {
 		if file.Name == memoryIndexName {
@@ -275,7 +275,7 @@ func (n *memoryCardNote) apply(edit assistantwire.MemoryEdit, card assistantwire
 
 func memoryCardRefusal(code string) error { return &rpc.Error{Code: code, Message: code} }
 
-func editMemoryCard(dir, name string, edit assistantwire.MemoryEdit) (any, error) {
+func EditMemoryCard(dir, name string, edit assistantwire.MemoryEdit) (any, error) {
 	if name == memoryIndexName || !memoryNameRe.MatchString(name) || edit.Revision == "" {
 		return nil, memoryCardRefusal(assistantwire.MemoryEditInvalid)
 	}
@@ -364,16 +364,16 @@ func writeMemoryCard(path, before, after, indexPath, index, nextIndex string) er
 		return memoryCardRefusal(assistantwire.MemoryEditConflict)
 	}
 	if nextIndex != index {
-		if err := writeFileAtomic(indexPath, []byte(nextIndex)); err != nil {
+		if err := WriteAtomic(indexPath, []byte(nextIndex)); err != nil {
 			return err
 		}
 	}
 	if after == before {
 		return nil
 	}
-	if err := writeFileAtomic(path, []byte(after)); err != nil {
+	if err := WriteAtomic(path, []byte(after)); err != nil {
 		if current, readErr := readMemoryCardIndex(indexPath); nextIndex != index && readErr == nil && current == nextIndex {
-			err = errors.Join(err, writeFileAtomic(indexPath, []byte(index)))
+			err = errors.Join(err, WriteAtomic(indexPath, []byte(index)))
 		}
 		return err
 	}

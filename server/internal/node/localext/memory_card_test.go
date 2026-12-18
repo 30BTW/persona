@@ -1,4 +1,4 @@
-package node
+package localext
 
 import (
 	"errors"
@@ -36,7 +36,7 @@ func TestMemoryCardRoundTrip(t *testing.T) {
 	}
 	write(path, raw)
 	write(indexPath, index)
-	files := memoryCards([]MemoryFile{{Name: memoryIndexName, Content: index}, {Name: name, Content: raw, regular: true}})
+	files := MemoryCards([]MemoryFile{{Name: memoryIndexName, Content: index}, {Name: name, Content: raw, regular: true}})
 	if len(files) != 1 || files[0].Content != "" {
 		t.Fatalf("structured response included storage text: %+v", files)
 	}
@@ -46,7 +46,7 @@ func TestMemoryCardRoundTrip(t *testing.T) {
 	}
 
 	body := "Aisle seat.\nFront row."
-	result, err := editMemoryCard(dir, name, assistantwire.MemoryEdit{Revision: card.Revision, Body: &body})
+	result, err := EditMemoryCard(dir, name, assistantwire.MemoryEdit{Revision: card.Revision, Body: &body})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestMemoryCardRoundTrip(t *testing.T) {
 	}
 
 	title, category := "Seats [outbound](window)", "project"
-	result, err = editMemoryCard(dir, name, assistantwire.MemoryEdit{
+	result, err = EditMemoryCard(dir, name, assistantwire.MemoryEdit{
 		Revision: result.(MemoryFile).Card.Revision, Title: &title, Category: &category,
 	})
 	if err != nil {
@@ -92,7 +92,7 @@ func TestMemoryCardRoundTrip(t *testing.T) {
 	}
 
 	write(path, read(path)+"Changed elsewhere.\r\n")
-	if _, err = editMemoryCard(dir, name, assistantwire.MemoryEdit{Revision: updated.Revision, Body: &body}); !memoryCardCode(err, assistantwire.MemoryEditConflict) {
+	if _, err = EditMemoryCard(dir, name, assistantwire.MemoryEdit{Revision: updated.Revision, Body: &body}); !memoryCardCode(err, assistantwire.MemoryEditConflict) {
 		t.Fatalf("stale edit error = %v", err)
 	}
 	if !strings.HasSuffix(read(path), "Changed elsewhere.\r\n") || read(indexPath) != wantIndex {
@@ -126,11 +126,11 @@ func TestMemoryCardKeepsLegacyAndUneditableMetadata(t *testing.T) {
 			}
 			if !tc.editMeta {
 				title := "New title"
-				if _, err := editMemoryCard(dir, name, assistantwire.MemoryEdit{Revision: card.Revision, Title: &title}); !memoryCardCode(err, assistantwire.MemoryMetadataUnavailable) {
+				if _, err := EditMemoryCard(dir, name, assistantwire.MemoryEdit{Revision: card.Revision, Title: &title}); !memoryCardCode(err, assistantwire.MemoryMetadataUnavailable) {
 					t.Fatalf("metadata update: %v", err)
 				}
 			}
-			out, err := editMemoryCard(dir, name, assistantwire.MemoryEdit{Revision: card.Revision, Body: &tc.edit})
+			out, err := EditMemoryCard(dir, name, assistantwire.MemoryEdit{Revision: card.Revision, Body: &tc.edit})
 			if err != nil {
 				t.Fatal(err)
 			}

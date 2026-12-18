@@ -1,7 +1,5 @@
-// Package memoryselect reads only explicitly named assistant memory files for a guest context.
-//
-//persona:layer application
-package memoryselect
+// Memory selection reads only explicitly named assistant memory files for a guest context.
+package localext
 
 import (
 	"errors"
@@ -9,11 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
-
-var memoryNameRe = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.md$`)
 
 // File is one selected Markdown memory file. Its fields stay private so the package owns the boundary.
 type File struct {

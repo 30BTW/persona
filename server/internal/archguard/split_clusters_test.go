@@ -83,11 +83,13 @@ var movedClusters = []struct {
 	// dispatch. modelrun.go is the sole root wiring and keeps the *Node model-run entry; the invoker/registry names
 	// live in modelrunreg and must not be redeclared in the root.
 	{"node", "node/modelrunreg", nil, nil},
-	// The MCP catalog cache refresh (#31022): CacheKey/Query/Snapshots and the prepare/evict/clear path moved out
-	// of the root MCP tool-change and visibility files. mcp_tools_changes.go, local_routes.go and tool_visibility.go
-	// stay as root wiring. Probe is in autoScanNameSkip because the root still declares its own launcher Probe type in
-	// launcherprobe.go (an unrelated family probe).
-	{"node", "node/mcpcatalog", nil, nil},
+	// The local-extension coarse domain (W8-1b #33387) absorbs the former node/mcpcatalog micro-package whole
+	// (CacheKey/Query/Snapshots and the prepare/evict/clear path) and the former node/memoryselect micro-package
+	// (guest-only exact memory-file selection), plus the node root's clearest-boundary skill/memory/MCP/plugin pure
+	// cores. mcp_tools_changes.go, local_routes.go and tool_visibility.go stay as root wiring. Probe is in
+	// autoScanNameSkip because the root still declares its own launcher Probe type in launcherprobe.go (an unrelated
+	// family probe); the catalog Probe moved to localext.
+	{"node", "node/localext", nil, nil},
 
 	// --- Agent execution families extracted from the node root in Waves 4-7 (#33387) ---
 	// The codex adapter family (Wave 4 #34516, #34245): the whole codexask/catalog/discovery/hierarchy/hooks/history/
@@ -230,9 +232,10 @@ var movedClusters = []struct {
 	{"node", "node/transcripttail", nil, nil},
 	// Assistant TUI submit (#33116) extracted from the retained assistant_tui_*.go family.
 	{"node", "node/tuisubmit", nil, nil},
-	// Scoped memory selection (#29628) extracted from transcript/memory callers. The visualization guard (#33227)
-	// was folded into node/secgate by W8-1d #33387 (see the node/secgate row above).
-	{"node", "node/memoryselect", nil, nil},
+	// Scoped memory selection (#29628) moved into the coarse node/localext domain by W8-1b (#33387); the localext row
+	// above locks its List/File exports out of the root. The visualization guard (#33227) was folded into node/secgate
+	// by W8-1d #33387 (see the node/secgate row above).
+	{"node", "node/localext", nil, nil},
 	// Terminal /model pick (#34244) and Claude session discovery (#32762) extracted from the retained claude root files.
 	{"node", "node/claudemodelpick", nil, nil},
 	{"node", "node/claudediscovery", nil, nil},
@@ -1146,8 +1149,9 @@ const clusterHint = "put the code in the subpackage instead (docs/server/archite
 // convergence cuts then landed together: W8-1a (#33387) added coarse node/workspace and folded
 // the flat githunk, toolpath and diskmap micro-packages into it (-3 leaves, +1 domain, net -2);
 // W8-1c (#33387) added coarse node/netdiag and folded node/machdiag and node/tailcatnode into
-// it (-2 leaves, +1 domain, net -1). The merged tree is 50, two below the W8-0 line, so the
-// ceiling is lowered to 50 in this coordinated change.
+// it (-2 leaves, +1 domain, net -1). W8-1b (#33387) then added coarse node/localext and folded
+// node/mcpcatalog and node/memoryselect into it (-2 leaves, +1 domain, net -1). The merged tree
+// is 49, three below the W8-0 line, so the ceiling is lowered to 49 in this coordinated change.
 // Wave 4-7 scattered the node root's execution domains into these fifty-odd one-off flat children,
 // many under 300 lines; Plan X+ (docs/architecture/control-plane-evolution.md, section 3,
 // "Domain-convergence guardrails") forbids growing that scatter further.
@@ -1160,7 +1164,7 @@ const clusterHint = "put the code in the subpackage instead (docs/server/archite
 // route is refused; converge it into an existing bounded context or land the coarse domain with the old children
 // folded in. When a convergence change actually lowers the count, lower this ceiling in the same coordinated change;
 // never raise it on its own.
-const nodeChildPackageCeiling = 50
+const nodeChildPackageCeiling = 49
 
 // nodeChildPackages returns the scanned admission packages that are direct children of internal/node. The root
 // package internal/node itself is not counted: only the flat children the micro-package ratchet guards.
@@ -1224,10 +1228,10 @@ var componentNames = []string{"New", "Options"}
 // Every entry is keyed by the row's subpackage and names the exact root declaration it coexists with; new entries
 // need a comment on the row explaining why the root symbol stays.
 var autoScanNameSkip = map[string]map[string]bool{
-	"agentexec/cursor":  {"Launch": true},    // cursor export.go Launch is the ACP launch constructor alias; root managed.go Launch is the managed launch entry
-	"node/runtimerelay": {"Relay": true},     // subpkg Relay is the relay connection type; root attach.go Relay is the byte-copy pipe helper
-	"node/mcpcatalog":   {"Probe": true},     // subpkg Probe is the catalog probe func; root launcherprobe.go Probe is the launcher probe struct
-	"sessionexec":       {"Admission": true}, // subpkg Admission is the route admission; root node_methods.go Admission is the root request descriptor
+	"agentexec/cursor":  {"Launch": true},                    // cursor export.go Launch is the ACP launch constructor alias; root managed.go Launch is the managed launch entry
+	"node/runtimerelay": {"Relay": true},                     // subpkg Relay is the relay connection type; root attach.go Relay is the byte-copy pipe helper
+	"node/localext":     {"Probe": true, "MemoryFile": true}, // localext.Probe is the catalog probe func (absorbed mcpcatalog); root launcherprobe.go Probe is the launcher probe struct. localext.MemoryFile is the card engine's alias to its unexported shape; root memory.go keeps the manager-facing JSON wire record MemoryFile (frozen node record baseline) and converts at the seam.
+	"sessionexec":       {"Admission": true},                 // subpkg Admission is the route admission; root node_methods.go Admission is the root request descriptor
 }
 
 func TestMovedClustersStayOut(t *testing.T) {

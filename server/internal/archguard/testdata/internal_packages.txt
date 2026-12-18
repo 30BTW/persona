@@ -512,9 +512,8 @@ internal/node/imessageport legacy
 internal/node/iphoneport legacy
 internal/node/larkgateport legacy
 internal/node/launchhook legacy
+internal/node/localext refactor-split coarse Node local-extension domain (#33387 W8-1b) absorbing the former node/mcpcatalog MCP discovery catalog and node/memoryselect guest memory selector, plus the node root skill/memory/MCP/plugin pure cores
 internal/node/machinesexec legacy
-internal/node/mcpcatalog legacy
-internal/node/memoryselect legacy
 internal/node/modelrunreg refactor-split extracted the stateless claude/codex/agy ModelInvoker adapters and registry assembly from the node root modelrun dispatch
 internal/node/netdiag refactor-split coarse network and machine-diagnostics domain (#33387 W8-1c) absorbing the former node/machdiag diagnosis/cleanup catalog and node/tailcatnode tailcat reader, plus the node root port/proxy/expose/tunnel/health/doctor pure cores
 internal/node/nodekit legacy

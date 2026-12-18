@@ -1,4 +1,4 @@
-package node
+package localext
 
 import (
 	"crypto/sha256"
@@ -34,7 +34,7 @@ const (
 var dreamFiles = [dreamFileCount]struct {
 	name  string
 	limit int64
-}{{memoryIndexName, dreamIndexLimit}, {dreamNoteName, dreamNoteLimit}}
+}{{memoryIndexName, dreamIndexLimit}, {DreamNoteName, dreamNoteLimit}}
 
 var (
 	dreamOperationID = lazyre.New(`^[0-9]{13}-[a-fA-F0-9]{16,64}$`)
@@ -122,12 +122,12 @@ func (p dreamReceiptPhase) pending() bool {
 	return false
 }
 
-func (n *Node) memoryDreamReceiptsDir(cwd string) string {
-	dir := n.dir
+func DreamReceiptsDir(personaDir, home, cwd string) string {
+	dir := personaDir
 	if dir == "" {
-		dir = filepath.Join(n.home, ".persona")
+		dir = filepath.Join(home, ".persona")
 	}
-	return filepath.Join(dir, "memory-dream", dreamDigest(memoryKey(cwd)))
+	return filepath.Join(dir, "memory-dream", dreamDigest(MemoryKey(cwd)))
 }
 
 func openDreamDirectory(dir string, create bool) (*os.Root, error) {
@@ -212,7 +212,7 @@ func readDreamPair(root *os.Root) (dreamFilePair, error) {
 }
 
 func dreamVisibleBody(raw string) string {
-	return readMemoryCardNote(raw).card(dreamNoteName, raw, "").Body
+	return readMemoryCardNote(raw).card(DreamNoteName, raw, "").Body
 }
 
 func dreamUpdatedPair(before dreamFilePair, body string) (dreamFilePair, error) {
@@ -220,7 +220,7 @@ func dreamUpdatedPair(before dreamFilePair, body string) (dreamFilePair, error) 
 	if body == "" || before[dreamNote].Content != nil && dreamVisibleBody(before[dreamNote].text()) == body {
 		return after, nil
 	}
-	if !memoryIndexHas(before[dreamIndex].text(), dreamNoteName) {
+	if !memoryIndexHas(before[dreamIndex].text(), DreamNoteName) {
 		index, err := dreamIndexWithLink(before[dreamIndex].text())
 		if err != nil {
 			return dreamFilePair{}, err
@@ -228,13 +228,13 @@ func dreamUpdatedPair(before dreamFilePair, body string) (dreamFilePair, error) 
 		after[dreamIndex] = dreamFileImage{Content: &index}
 	}
 	if before[dreamNote].Content == nil {
-		note := dreamNoteHeader + body + "\n"
+		note := DreamNoteHeader + body + "\n"
 		after[dreamNote] = dreamFileImage{Content: &note}
 		return after, nil
 	}
 	raw := before[dreamNote].text()
 	note := readMemoryCardNote(raw)
-	card := note.card(dreamNoteName, raw, "")
+	card := note.card(DreamNoteName, raw, "")
 	if err := note.apply(assistantwire.MemoryEdit{Body: &body}, card); err != nil {
 		return dreamFilePair{}, err
 	}
@@ -347,7 +347,7 @@ type dreamChangeResult struct {
 	State string `json:"state"`
 }
 
-func runMemoryDreamChange(dir, receiptDir string, a memoryOp, now time.Time) (dreamChangeResult, error) {
+func RunMemoryDreamChange(dir, receiptDir string, a memoryOp, now time.Time) (dreamChangeResult, error) {
 	issued, valid := dreamReceiptIssued(a.OperationID)
 	if !valid || issued.After(now.Add(24*time.Hour)) {
 		return dreamChangeResult{}, errors.New("invalid memory organization operation")
@@ -495,7 +495,7 @@ func (c dreamDiskChange) prepareUndo(r *dreamReceipt) error {
 }
 
 func dreamConflict(err error) bool {
-	return errors.Is(err, errDreamChanged) || errors.Is(err, errDreamFileKind) || errors.Is(err, os.ErrExist) || errors.Is(err, errNoReplaceRename)
+	return errors.Is(err, errDreamChanged) || errors.Is(err, errDreamFileKind) || errors.Is(err, os.ErrExist) || errors.Is(err, ErrNoReplaceRename)
 }
 
 func (c dreamDiskChange) hasPublishedApply(r *dreamReceipt) (bool, error) {
@@ -566,9 +566,9 @@ func (c dreamDiskChange) keepLinkForEditedNote(r *dreamReceipt) (bool, error) {
 	if written == "" || written == original {
 		return false, nil
 	}
-	current, err := readDreamImage(c.memory, dreamNoteName, dreamNoteLimit)
+	current, err := readDreamImage(c.memory, DreamNoteName, dreamNoteLimit)
 	if dreamConflict(err) {
-		info, statErr := c.memory.Lstat(dreamNoteName)
+		info, statErr := c.memory.Lstat(DreamNoteName)
 		if errors.Is(statErr, os.ErrNotExist) {
 			return false, nil
 		}

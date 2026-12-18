@@ -1,4 +1,4 @@
-package node
+package localext
 
 import (
 	"fmt"
@@ -23,7 +23,7 @@ func newDreamChangeFixture(t *testing.T) dreamChangeFixture {
 
 func (f dreamChangeFixture) read() map[string]any {
 	f.t.Helper()
-	value, err := dreamMemory(f.dir, memoryOp{Op: "dream-read"})
+	value, err := DreamMemory(f.dir, memoryOp{Op: "dream-read"})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func (f dreamChangeFixture) op(n int, body string) memoryOp {
 
 func (f dreamChangeFixture) run(op memoryOp, want string) {
 	f.t.Helper()
-	got, err := runMemoryDreamChange(f.dir, f.ledger, op, f.now)
+	got, err := RunMemoryDreamChange(f.dir, f.ledger, op, f.now)
 	if err != nil || got.State != want {
 		f.t.Fatalf("%s = %+v, %v, want %q", op.Op, got, err, want)
 	}
@@ -53,7 +53,7 @@ func (f dreamChangeFixture) write(name, text string) {
 	if err := os.MkdirAll(f.dir, 0o700); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := writeFileAtomic(filepath.Join(f.dir, name), []byte(text)); err != nil {
+	if err := WriteAtomic(filepath.Join(f.dir, name), []byte(text)); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -168,11 +168,11 @@ func TestMemoryDreamLostTerminalReceiptRespectsLaterDeletionAndEdit(t *testing.T
 			f.partial(disk, r, dreamNote, r.Original, &r.Applied)
 			// Stop after both files were published and before persisting the terminal receipt.
 			if scenario == "delete" {
-				if err := os.Remove(filepath.Join(f.dir, dreamNoteName)); err != nil {
+				if err := os.Remove(filepath.Join(f.dir, DreamNoteName)); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				f.write(dreamNoteName, "A later user edit.\n")
+				f.write(DreamNoteName, "A later user edit.\n")
 			}
 			resume := op
 			resume.ResumeOnly = true
@@ -183,7 +183,7 @@ func TestMemoryDreamLostTerminalReceiptRespectsLaterDeletionAndEdit(t *testing.T
 				if got["note"].(*string) != nil || got["index_present"] != false {
 					t.Fatalf("replay restored a deleted note or left its dangling link: %+v", got)
 				}
-			} else if got["body"] != "A later user edit." || !memoryIndexHas(got["index"].(string), dreamNoteName) {
+			} else if got["body"] != "A later user edit." || !memoryIndexHas(got["index"].(string), DreamNoteName) {
 				t.Fatalf("replay overwrote the later edit or hid its note: %+v", got)
 			}
 		})
@@ -193,7 +193,7 @@ func TestMemoryDreamLostTerminalReceiptRespectsLaterDeletionAndEdit(t *testing.T
 func TestMemoryDreamChangePreservesMetadataAndNewerEdits(t *testing.T) {
 	f := newDreamChangeFixture(t)
 	const header = "---\nname: My preferences\nowner: custom\n---\n\n"
-	f.write(dreamNoteName, header+"Older preference.\n")
+	f.write(DreamNoteName, header+"Older preference.\n")
 	f.write(memoryIndexName, "") // Empty before the change, which differs from an absent file.
 	op := f.op(3, "Updated preference.")
 	f.run(op, "applied")
@@ -206,7 +206,7 @@ func TestMemoryDreamChangePreservesMetadataAndNewerEdits(t *testing.T) {
 	}
 	op = f.op(4, "Another preference.")
 	f.run(op, "applied")
-	f.write(dreamNoteName, header+"Later manual edit.\n")
+	f.write(DreamNoteName, header+"Later manual edit.\n")
 	f.run(f.undo(op), "conflict")
 	f.run(f.undo(op), "conflict")
 	f.run(op, "applied")
@@ -250,7 +250,7 @@ func TestMemoryDreamChangeRollsBackOwnedHalfOnConflict(t *testing.T) {
 		t.Fatalf("prepare apply = %+v, %v", r, err)
 	}
 	f.partial(disk, r, dreamIndex, r.Original, &r.Applied)
-	f.write(dreamNoteName, "A manual note.\n")
+	f.write(DreamNoteName, "A manual note.\n")
 	f.run(op, "conflict")
 	f.run(op, "conflict")
 	if got := f.read(); got["body"] != "A manual note." || got["index_present"] != false {
