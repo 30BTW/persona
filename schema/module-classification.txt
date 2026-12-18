@@ -149,6 +149,7 @@ go server/internal/agentexec/termhost/orca core
 go server/internal/agentexec/termhost/orcahost core
 go server/internal/agentexec/termhost/orcahost/orcaisotest core
 go server/internal/agentexec/termhost/orcahost/orcawire core
+go server/internal/agentexec/terminaldetectors core
 go server/internal/agentexec/cursor core
 go server/internal/agentexec/t3code core
 go server/internal/agentexec/t3code/status core
