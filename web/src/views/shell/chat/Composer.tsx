@@ -34,9 +34,10 @@ import type { Outgoing } from "../../../lib/composer-outgoing";
 import { FollowUpModeToggle, type FollowUpModeToggleProps } from "../../chat/FollowUpModeToggle";
 import { INPUT_MAX } from "../../chat/dock";
 import { ComposerStagedArea } from "../../chat/ComposerStagedArea";
-import { imageLimitsFor, MAX_PICTURE_SOURCE, pictureRoom } from "../../../lib/image-limits";
+import { imageLimitsFor, MAX_PICTURE_SOURCE, pictureBudget, pictureRoom } from "../../../lib/image-limits";
 import { filesBusy, getComposerFiles, readyFiles, removeFile, restoreFiles, splitFileTags, takeReadyFiles, useComposerFiles, withFiles } from "../../../lib/composer-files";
 import {
+  attachmentPictures,
   cancelPreparingComposerImage,
   composerImageOrder,
   finishPreparingComposerImage,
@@ -50,7 +51,9 @@ import {
   takeComposerImages,
   useComposerImages,
   useComposerPreparingImages,
+  withSliceNotes,
   type Attachment,
+  type SlicedImage,
 } from "../../../lib/composer-images";
 import { hasImageDraft } from "../../../lib/composer-images-index";
 import { addComposerPasted, getComposerPasted, moveComposerPasted, removeComposerPasted, takeComposerPasted, useComposerPasted } from "../../../lib/composer-pasted";
@@ -272,12 +275,13 @@ function ComposerBody({
   const atts = useComposerImages(editingPrompt ? null : draftKey);
   const preparing = useComposerPreparingImages(editingPrompt ? null : draftKey);
   const preparingImages = preparing.length > 0;
-  const trayAttachments = useMemo(
-    () => (preparing.length
-      ? [...atts, ...preparing.map((item) => ({ ...item, preparing: true as const }))].sort((a, b) => composerImageOrder(a.id) - composerImageOrder(b.id))
-      : atts),
-    [atts, preparing],
-  );
+  const trayAttachments = useMemo(() => {
+    // a long picture is one tile labelled with its slice count (#35106)
+    const ready = atts.map((a) => (a.slices ? { ...a, parts: a.slices.length } : a));
+    return preparing.length
+      ? [...ready, ...preparing.map((item) => ({ ...item, preparing: true as const }))].sort((a, b) => composerImageOrder(a.id) - composerImageOrder(b.id))
+      : ready;
+  }, [atts, preparing]);
   // The suggestion just sent with its arrow: it stays on the hub until the agent starts, and each tap would be a new message.
   const [sentPill, setSentPill] = useState<string | null>(null);
   useEffect(() => {
@@ -410,13 +414,16 @@ function ComposerBody({
   const hasAttachments = atts.length > 0 || preparingImages || files.length > 0;
   const commentReads = useMemo(() => new Set<object>(), [draftKey]);
   const limits = () => imageLimitsFor(agent);
-  // whether a picture of `size` base64 characters fits beside those in the box and those being read (#12973)
-  const roomForImage = (size: number, excludePreparing = 0, key = draftKey) => {
+  // the base64 lengths of the pictures in the box (a long one's slices each, #35106), the comments' and those being read
+  const heldPictures = (excludePreparing: number, key: string) => {
     const comments = getQuotes(key).list.flatMap((q) => q.images ?? []);
-    const held = [...getComposerImages(key), ...comments].map((a) => a.data.length);
+    const held = [...getComposerImages(key).flatMap(attachmentPictures), ...comments].map((a) => a.data.length);
     const pending = Math.max(0, getComposerPreparingImages(key).length - excludePreparing) + (key === draftKey ? commentReads.size : 0);
-    return pictureRoom([...held, ...Array<number>(pending).fill(0)], size, limits());
+    return [...held, ...Array<number>(pending).fill(0)];
   };
+  // whether a picture of `size` base64 characters fits beside those in the box and those being read (#12973)
+  const roomForImage = (size: number, excludePreparing = 0, key = draftKey) => pictureRoom(heldPictures(excludePreparing, key), size, limits());
+  const sliceRoom = (excludePreparing: number, key: string) => pictureBudget(heldPictures(excludePreparing, key), limits());
   const imageRoomError = (why: "count" | "bytes") =>
     void loadComposerOverlays().then((m) => m.showImageRoomError(why, limits()));
   const imageTarget = { draftKey, machineId, uploadDest, limits };
@@ -426,7 +433,7 @@ function ComposerBody({
     preloadComposerOverlay();
     setImagePreview((cur) => (cur && !cur.closing ? { ...cur, id: a.id } : cur));
   };
-  const attachPreparing = (id: string, image: DraftImage, original: File): boolean => {
+  const attachPreparing = (id: string, image: SlicedImage, original: File): boolean => {
     const targetKey = preparingComposerImageKey(id);
     const ready = finishPreparingComposerImage(id, image, original);
     if (!ready) return false;
@@ -1080,6 +1087,7 @@ function ComposerBody({
       preparingKey: preparingComposerImageKey,
       resolveKey: () => resolveCarriedKey(draftKey),
       imageScale: scalePromise,
+      sliceRoom,
     });
   };
 
@@ -1206,7 +1214,7 @@ function ComposerBody({
     setDismissed(true);
     setPlusOpen(false);
     const commentImages = q.flatMap((quote) => quote.images ?? []);
-    const images = [...sent, ...commentImages].map(({ mime, data }) => ({ mime, data }));
+    const images = [...sent.flatMap(attachmentPictures), ...commentImages].map(({ mime, data }) => ({ mime, data }));
     const lastImage = images.at(-1);
     if (lastImage) {
       const room = pictureRoom(images.slice(0, -1).map((a) => a.data.length), lastImage.data.length, limits());
@@ -1239,7 +1247,7 @@ function ComposerBody({
     if (hasFinePointer() && (!at || at === document.body || box.current?.contains(at))) input.current?.focus({ preventScroll: true });
     // picked contexts ride in front as <persona-context> tags (docs/protocol/protocol.md "Tags in messages"), the quote as `> ` lines,
     // files after the words as <persona-file> tags, the words as typed (with none, a line saying to look at them)
-    const said = !fullText.trim() && !images.length && sentFiles.length ? t("chat-composer.see_files") : fullText;
+    const said = withSliceNotes(!fullText.trim() && !images.length && sentFiles.length ? t("chat-composer.see_files") : fullText, sent);
     const body = withFiles(withQuoteBlock(q, said, sent.length), sentFiles);
     const quoteReply = q.some((x) => !x.comment);
     const leading = [...refs.filter((r) => r.kind !== "skill" || !selected.some((s) => s.kind === "skill" && s.attrs?.ref === r.attrs?.ref)),

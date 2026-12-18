@@ -5842,6 +5842,25 @@ A hub without `image_limits` has the same body limit and counts no pictures, so 
 `per_message` or `request_bytes` are not dropped: a client sends them as file attachments instead ("Sending files") and says so. Videos
 are files already ("Sending videos"): they count toward neither, and their messages carry only their tags.
 
+**Long pictures** (#35106). Scaled as a whole to `max_side`, a tall screenshot (a scrolling capture of 1080 × 8400 px) becomes a strip
+about 205 px wide whose text cannot be read, and a larger `max_side` would not help: the model side scales the long side down to about
+1568 px too. So before encoding, the Android and web composers cut a long picture along its long side into ordered slices; iOS does not
+yet. The numbers are constants on both (`LongImageSlicing` in `android/feature/chat/src/main/kotlin/persona/feature/chat/LongImageSlices.kt`, `web/src/lib/image-slices.ts`):
+
+- A picture is long when its long side is more than **2** times its short side (`LONG_RATIO`) and, at its own short side (at most
+  `max_side`), its long side is still over `max_side`. Every other picture, an ordinary photo included, goes exactly as before.
+- Each slice keeps that short side and is `max_side` long; neighbours share **48** px (`OVERLAP`) so a line of text is never cut in
+  half; the last slice ends at the picture's end (it overlaps its neighbour by more), so every slice has the same size. Each slice then
+  goes through the usual JPEG encoding (quality 0.75 at `max_side`). A 1080 × 8400 screenshot becomes six slices of 1080 × 1600.
+- The slices count toward `per_message` and `request_bytes` like any pictures, beside those already in the message. When they do not
+  fit, the composer takes these steps in order until they do: JPEG quality 0.6; a short side a fifth smaller; a short side of **720** px
+  (`MIN_SHORT_SIDE`, never lower). If even that does not fit, it sends the first slices that fit and tells the user how many of how many
+  go; when not one fits, the picture is handled as any picture over the limits (a file on the computer, or refused, with the usual
+  notice). Nothing is dropped silently and nothing fails.
+- The composer shows the long picture as one thumbnail marked "Split into N". The message carries the slices in order as pictures of
+  their own (shown in order in the sent message) and a short note in its words for the Agent: "(Long image split into N parts, in
+  order)", or "…; only the first K are attached" when the budget cut it short.
+
 ```json
 {"error": "This message has 21 pictures; a message holds up to 20.", "code": "images_over_limit", "retryable": false, "delivered": "none",
  "limit": {"request_bytes": 33554432, "image_bytes": 3750000, "max_side": 1600, "per_message": 20}, "got": {"images": 21}}

@@ -115,6 +115,26 @@ describe("composer image draft persistence", () => {
     expect(restoredPick.data).toBe(picked.data);
   });
 
+  it("keeps a long picture's slices with its one tile across a reload, and drops them all with it (#35106)", async () => {
+    const slices = ["top", "middle", "bottom"].map((part) => ({ mime: "image/jpeg", data: btoa(part) }));
+    const original = new Blob(["the whole capture"], { type: "image/png" });
+    const long: Attachment = { ...picture("capture.png", "top", undefined, original), mime: "image/jpeg", slices, sliceTotal: 4 };
+    images.setComposerImages(key, [long, picture()]);
+    await saved();
+    await reload();
+    await images.hydrateComposerImages(key);
+    const [restored, plain] = images.getComposerImages(key);
+    expect(restored).toMatchObject({ id: long.id, data: slices[0].data, slices, sliceTotal: 4 });
+    expect(await urls.get(restored.url)?.text()).toBe("the whole capture");
+    expect(images.attachmentPictures(restored)).toEqual(slices);
+    expect(images.attachmentPictures(plain)).toEqual([{ mime: "image/png", data: plain.data }]);
+    expect(plain.slices).toBeUndefined();
+
+    images.setComposerImages(key, [plain]);
+    await vi.waitFor(async () => expect((await records())[0]?.images).toHaveLength(1));
+    expect(JSON.stringify(await records())).not.toContain(slices[1].data);
+  });
+
   it("keeps the synchronous marker when only the saved draft survives a reload", async () => {
     images.setComposerImages(key, [picture()]);
     await saved();
