@@ -64,6 +64,31 @@ test('Desktop emits only corroborated dispatch evidence and revokes it after a f
   add(review, bounded, false, 2)
   add(review, bounded, false, -1, [user(bounded), done(1), user('Wait for me', 2), done(3)])
   add(review, bounded, false, -1, [user(bounded, 4), done(5)])
+  // A long initial request may end in the native truncation notice instead of its closing tag.
+  const open = '<USER_REQUEST>\n'
+  const notice = 'NOTE: The output was truncated because it was too long.'
+  const marker = '<truncated 8192 bytes>'
+  const clipped = open + bounded.replace('audit', 'diff-only signoff review') + '\n' + marker + '\n' + notice
+  const raw = content => ({ ...user(''), content })
+  const addRaw = (content, want = false, title = review) => add(title, '', want, -1, [raw(content), done(1)])
+  addRaw(clipped, true)
+  const clippedId = rows.at(-1).id
+  addRaw(clipped + '\n' + 'x'.repeat(180))
+  addRaw(clipped, false, 'Quill Scout Handover: human review')
+  addRaw(clipped.replace(marker, ''))
+  addRaw(clipped.replace(notice, ''))
+  addRaw(' ' + clipped)
+  addRaw('Quoted example:\n' + clipped)
+  addRaw('> ' + clipped)
+  addRaw(open + clipped)
+  addRaw(clipped.replace(marker, open + marker))
+  addRaw(open + '\n' + clipped.slice(open.length))
+  addRaw(open + '<persona-context>\n' + clipped.slice(open.length))
+  addRaw(clipped, false, 'Different worker review')
+  addRaw(clipped.replace('1-turn', 'ordinary'))
+  addRaw(clipped.replace('signoff review', 'conversation'))
+  addRaw(clipped.replace('strict', 'strict?'))
+  add(review, '', false, -1, [raw(clipped), done(1), user('Continue interactively', 2), done(3)])
   db.close()
   const node = await startFakeNode(t)
   const runtime = createDesktopRuntime({ dir, socketPath: node.path, refreshMs: 0, workingPollMs: 0,
@@ -83,6 +108,9 @@ test('Desktop emits only corroborated dispatch evidence and revokes it after a f
     assert.equal(row.is_subagent, undefined)
   }
   assert.ok(!JSON.stringify(inventory()).includes('example-2-quill-scout'))
+  assert.ok(!JSON.stringify(inventory()).includes(notice))
+  const history = await node.peer.call('session.items', { session_id: clippedId })
+  assert.equal(history.items[0].text, clipped)
   appendFileSync(rows[0].path, [user('Continue with me', 2), done(3)].map(s => JSON.stringify(s)).join('\n') + '\n')
   runtime.sessionsChanged(0)
   await until('later input veto', () => get(rows[0].id)?.runtime_followup === true)

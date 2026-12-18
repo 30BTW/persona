@@ -195,7 +195,15 @@ function promptLineTitle(text) {
 
 // Match only the opening assignment. Retain a short correlation key, never
 // the instruction. A role greeting, context tag or repeated title is insufficient.
-function reviewAssignment(text) {
+function reviewAssignment(text, raw) {
+  // A clipped export can lose the closing tag. Only inspect the line directly
+  // after a single raw opener. Never unwrap examples or clean the display text again.
+  const open = "<USER_REQUEST>\n"
+  if (text.startsWith(open)) {
+    if (!raw.startsWith(open) || !raw.slice(-160).includes("NOTE: The output was truncated because it was too long.") ||
+        !/<truncated \d+ bytes>/.test(raw) || raw.includes("</USER_REQUEST>") || raw.includes("<USER_REQUEST>", open.length)) return
+    text = raw.slice(open.length, open.length + 320)
+  }
   const line = text.slice(0, 320).split(/\r?\n/, 1)[0].replaceAll("*", "")
   if (/[?？]/.test(line)) return
   const target = /^FINAL (?:[A-Z]+ )?READ-ONLY SIGN-?OFF for `?(?:[\w.-]+\/)+([\w.-]+ [!#]\d+)\b/.exec(line)
@@ -227,9 +235,10 @@ function transcriptHints(steps) {
       inputs++
       if (step.source && step.source !== "USER_EXPLICIT") continue
       cwd ||= workspaceCwdFromContent(step.content)
-      const text = cleanUserText(String(step.content || ""))
+      const raw = String(step.content || "")
+      const text = cleanUserText(raw)
       if (inputs === 1 && step.source === "USER_EXPLICIT" && step.step_index === 0) {
-        assignment = reviewAssignment(text)
+        assignment = reviewAssignment(text, raw)
       }
       const title = promptLineTitle(text)
       if (title && title.toLowerCase() !== "/compact") {
