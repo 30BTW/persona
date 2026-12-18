@@ -1232,3 +1232,33 @@ func TestTaskSuccessorResolvesCurrentRole(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskSuccessorPermissionIntent(t *testing.T) {
+	for _, tc := range []struct{ name, ceiling, mode, preset, wantCap, wantMode string }{
+		{"workspace plan", "workspace", "plan", "", "workspace", "plan"},
+		{"full plan", "full", "plan", "", "full", "plan"},
+		{"bare plan", "", "plan", "", "readonly", "plan"},
+		{"writable", "full", "bypassPermissions", "", "full", "bypassPermissions"},
+		{"tighter role", "full", "bypassPermissions", "plan", "readonly", "plan"},
+		{"read-only runtime bypass", "readonly", "bypassPermissions", "", "readonly", "plan"},
+		{"workspace ceiling", "workspace", "bypassPermissions", "", "workspace", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, h := newRoleLaunchComponent(t)
+			h.settings.collaborationRoles = true
+			putRoleLaunchProfile(t, h, map[string]ModelTier{"builder": {Launcher: "claude", DisplayName: "Builder", PermissionMode: tc.preset}})
+			last := proto.Session{MachineID: "box", SessionID: "old", Agent: "claude", Launcher: "claude", Cwd: "/code/app", PermissionMode: tc.mode}
+			prev := assistantwire.ResolvedLaunchWire{Machine: "box", Todo: "todo", Preset: "builder", Runtime: "claude", Capability: tc.ceiling}
+			r, _, err := c.ResolveTaskSuccessor(t.Context(), assistantwire.Device{ID: "box", Online: true, Reachable: true}, last, "todo", "", &prev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := map[string]any{}
+			c.ApplyResolvedToParams(t.Context(), r, params)
+			mode, _ := params["permission_mode"].(string)
+			if r.Capability != tc.wantCap || mode != tc.wantMode || (params["enforce_readonly"] == true) != (tc.wantCap == "readonly") {
+				t.Fatalf("resolved %+v, sent %v", r, params)
+			}
+		})
+	}
+}

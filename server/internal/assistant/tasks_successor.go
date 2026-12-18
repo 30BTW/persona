@@ -89,7 +89,7 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	}
 	prompt = s.withRoleInstruction(sctx, agent, prompt, pick)
 	params := map[string]any{"cwd": last.Cwd, "tab_name": t.Title, "prompt": prompt}
-	if pick == nil {
+	if pick == nil || last.PermissionMode == "" && resolved.Capability == "full" && resolved.Sources.Capability == "launcher_default" {
 		if last.PermissionMode != "" {
 			params["permission_mode"] = last.PermissionMode
 		} else {

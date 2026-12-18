@@ -1584,8 +1584,6 @@ func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.D
 		req.Draft.LegacyPermissionMode = ""
 		if dispatchcap.ReadonlyIntent(false, last.PermissionMode, prev.Capability) {
 			req.Draft.Capability, req.Draft.LegacyPermissionMode, req.Draft.ReadonlyWork = "readonly", "plan", true
-		} else if last.PermissionMode == "plan" {
-			req.Draft.LegacyPermissionMode = "plan"
 		}
 		if assigned {
 			req.Draft.Preset = prev.Preset
@@ -1603,6 +1601,20 @@ func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.D
 	}
 
 	if !req.KeepLegacyDefaults {
+		// A named workspace grant with a plan phase is still writable after approval.
+		// Passing its mode alone into the draft would instead request read-only work.
+		if resolved.Capability != "readonly" {
+			mode := last.PermissionMode
+			if mode == "plan" && !dispatchcap.PlanRuntimeSupported(resolved.Runtime) {
+				return assistantwire.ResolvedLaunchWire{}, nil, errors.New("the successor runtime cannot preserve the required plan phase")
+			}
+			inherit := mode != "" && resolved.Sources.Capability == "launcher_default" &&
+				dispatchcap.Covers(resolved.Capability, dispatchcap.ModeRequiredCeiling(mode)) &&
+				PermissionModeSupported(resolved.Runtime, 0, mode)
+			if mode == "plan" || inherit {
+				resolved.LegacyMode, resolved.Sources.Capability = mode, "explicit"
+			}
+		}
 		if pick == nil {
 			return assistantwire.ResolvedLaunchWire{}, nil, errors.New("missing collaboration role")
 		}
