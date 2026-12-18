@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -24,6 +25,52 @@ func TestLeaderToolWatchRechecksLatePaneIdentity(t *testing.T) {
 				t.Fatalf("watch changed caller identity or reused a stale cursor: %v", got)
 			}
 		})
+	}
+}
+
+func TestProbePrepareAndWarmStartsAfterFlightRetirement(t *testing.T) {
+	var cache assistantwire.VisibilityCache[Key, Snapshots]
+	key, ok := CacheKey(ClaudePrewarmQuery("chat", "/workspace", ""))
+	if !ok {
+		t.Fatal("Claude prewarm query is not cacheable")
+	}
+	fkey := assistantwire.FlightKey[Key]{Key: key}
+	cache.Flights = map[assistantwire.FlightKey[Key]]*assistantwire.DiscoverFlight{
+		fkey: {Done: make(chan struct{})},
+	}
+	discover := func(_ context.Context, q assistantwire.MCPToolsQuery) (assistantwire.MCPToolsReply, error) {
+		if !q.CatalogOnly {
+			t.Fatalf("launch probe query = %+v, want CatalogOnly", q)
+		}
+		return assistantwire.MCPToolsReply{CatalogDigest: "digest"}, nil
+	}
+	oldFlightStillPresent := false
+	digest := ProbePrepareAndWarm(t.Context(), &cache, discover, "chat", "chat", "/workspace", "", false, func() {
+		cache.Mu.Lock()
+		_, oldFlightStillPresent = cache.Flights[fkey]
+		cache.Flights[fkey] = &assistantwire.DiscoverFlight{Done: make(chan struct{})}
+		cache.Mu.Unlock()
+	})
+	if digest != "digest" {
+		t.Fatalf("catalog digest = %q", digest)
+	}
+	if oldFlightStillPresent {
+		t.Fatal("PrepareCatalog did not retire the pre-existing flight before warm started")
+	}
+	cache.Mu.Lock()
+	_, warmFlightPresent := cache.Flights[fkey]
+	cache.Mu.Unlock()
+	if !warmFlightPresent {
+		t.Fatal("PrepareCatalog deleted the flight started by warm")
+	}
+
+	now := time.Unix(100, 0)
+	cache.Mu.Lock()
+	delete(cache.Flights, fkey)
+	cache.Snapshots.Put(key, 0, 0, assistantwire.MCPToolsReply{Revision: "prewarm"}, now)
+	cache.Mu.Unlock()
+	if got, hit := cache.Snapshots.Get(key, 0, 0, now); !hit || got.Revision != "prewarm" {
+		t.Fatalf("prewarm snapshot = %+v, hit=%v", got, hit)
 	}
 }
 

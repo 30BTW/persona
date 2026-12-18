@@ -26,10 +26,10 @@ func (n *Node) staleCatalog(ctx context.Context, p *assistantProc) bool {
 
 // Every launch, including retries and cold compactions, starts with a fresh snapshot.
 // No predecessor still owns the session when the launch path reaches this point.
-func (n *Node) launchCatalog(ctx context.Context, id, cwd, set string, guest bool) string {
-	digest := mcpcatalog.Probe(ctx, n.discoverMCP, n.guestMCPSessionID(id), cwd, set, guest)
-	if digest != "" && !guest {
-		mcpcatalog.PrepareCatalog(&n.toolVisibility, id, digest)
-	}
-	return digest
+func (n *Node) launchCatalog(ctx context.Context, id, cwd, set string, guest, claudePrewarm bool) string {
+	return mcpcatalog.ProbePrepareAndWarm(ctx, &n.toolVisibility, n.discoverMCP, n.guestMCPSessionID(id), id, cwd, set, guest, func() {
+		if claudePrewarm && !guest {
+			n.prewarmMCPDiscovery(id, true, mcpcatalog.ClaudePrewarmQuery(id, cwd, set))
+		}
+	})
 }

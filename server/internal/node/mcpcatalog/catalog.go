@@ -30,6 +30,39 @@ func Query(input json.RawMessage, session string, assistant, guest bool) assista
 	return params
 }
 
+// claudeDiscoveryBudgetBytes is the default Claude Code discovery budget negotiated by the MCP connection.
+const claudeDiscoveryBudgetBytes = 40_000
+
+// PrewarmQuery builds the ordinary discovery snapshot a runtime launch can warm before its first MCP list.
+// An override carries the exact query shape of a specific runtime; the canonical session always wins.
+func PrewarmQuery(session string, assistant bool, override ...assistantwire.MCPToolsQuery) assistantwire.MCPToolsQuery {
+	if len(override) > 0 {
+		query := override[0]
+		query.SessionID = wireids.SessionID(session)
+		return query
+	}
+	return assistantwire.MCPToolsQuery{SessionID: wireids.SessionID(session), Assistant: assistant, WithVisibility: true}
+}
+
+// ClaudePrewarmQuery matches the query local_routes builds for a non-guest Claude Code MCP process. CallerCwd and
+// ToolSet are part of the snapshot key, as are the compact-surface flags and the client budget, so omitting any of
+// them would start a discovery that the real tools/list caller can never join.
+func ClaudePrewarmQuery(session, cwd, toolSet string) assistantwire.MCPToolsQuery {
+	return assistantwire.MCPToolsQuery{
+		SessionID:            wireids.SessionID(session),
+		Assistant:            true,
+		CallerCwd:            cwd,
+		ToolSet:              toolSet,
+		WithVisibility:       true,
+		WithSOTASurface:      true,
+		WithSOTASurfaceScene: true,
+		SOTAClient: &assistantwire.SOTAClientBudget{
+			Client:      assistantwire.CapabilityBudgetClaudeCode,
+			BudgetBytes: claudeDiscoveryBudgetBytes,
+		},
+	}
+}
+
 func Clone(res assistantwire.MCPToolsReply) assistantwire.MCPToolsReply {
 	out := res
 	out.SOTALoading = slices.Clone(res.SOTALoading)

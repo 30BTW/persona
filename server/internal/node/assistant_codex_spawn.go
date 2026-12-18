@@ -136,7 +136,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	}
 	var catalog string
 	if id != "" {
-		catalog = n.launchCatalog(context.Background(), id, cwd, "", false)
+		catalog = n.launchCatalog(context.Background(), id, cwd, "", false, false)
 	}
 	procOrigin := execution.Origin
 	if procOrigin == "" && !execution.OriginKnown && id != "" {
@@ -244,7 +244,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	}
 	// A new thread receives its session ID in c.start.
 	if id == "" {
-		digest := n.launchCatalog(ctx, p.id, cwd, "", false)
+		digest := n.launchCatalog(ctx, p.id, cwd, "", false, false)
 		p.mu.Lock()
 		p.catalogDigest = digest
 		p.mu.Unlock()

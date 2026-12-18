@@ -150,7 +150,7 @@ func (n *Node) runMCPDiscoverFlight(ctx context.Context, peer *rpc.Peer, params 
 
 // prewarmMCPDiscovery starts a bounded, non-blocking tool-snapshot discovery for session so a cold cache miss
 // overlaps with runtime process startup instead of counting against a runtime's MCP preload deadline.
-func (n *Node) prewarmMCPDiscovery(session string, assistant bool) {
+func (n *Node) prewarmMCPDiscovery(session string, assistant bool, override ...assistantwire.MCPToolsQuery) {
 	if n == nil || session == "" {
 		return
 	}
@@ -160,11 +160,7 @@ func (n *Node) prewarmMCPDiscovery(session string, assistant bool) {
 	if isGuest, _, _, _, _ := n.guestSessionInfoFast(session, ""); session == "" || isGuest {
 		return
 	}
-	params := n.normalizeMCPQuery(assistantwire.MCPToolsQuery{
-		SessionID:      wireids.SessionID(session),
-		Assistant:      assistant,
-		WithVisibility: true,
-	})
+	params := n.normalizeMCPQuery(mcpcatalog.PrewarmQuery(session, assistant, override...))
 	key, cacheable := mcpcatalog.CacheKey(params)
 	if !cacheable {
 		return
