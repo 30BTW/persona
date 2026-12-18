@@ -91,6 +91,7 @@ type MediaCheckResult =
   | { kind: "transient"; refs: VerifiedMediaRef[]; retryAt?: number; exhausted: boolean };
 
 export interface QueuedInputsOptions {
+  log?: (line: string) => void;
   onMediaChanged?: (rawId: string, changedSeqs?: readonly number[]) => void;
 }
 
@@ -458,6 +459,8 @@ function legacyDigestIfMatched(
 }
 
 export function createQueuedInputs(agyDir: string, identity: SessionIdentity, options?: QueuedInputsOptions) {
+  // Dispatch markers live only as long as their journal entries. Never retain a session or payload for logging.
+  const blocked = new WeakMap<Dispatch | State, string>();
   const owner = digest(JSON.stringify([identity.runtime, identity.launcher, identity.prefix]));
   const file = sessionFile(agyDir, `.persona-queue-${owner.slice(0, 16)}.json`);
   const journal = createQueueJournal<Dispatch, Echo>({
@@ -871,9 +874,29 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
   async function reconcile(rawId: string, steps: readonly NativeStep[], stopped: () => boolean, readCtrl?: unknown) {
     const state = journal.state(rawId);
     if (!state || isCheckedFresh(state, steps)) return;
+    type Reason = "mismatch" | "invalid" | "missing" | "transient" | "raced" | "checkpoint_error";
+    type Observation = { step: NativeStep; reason: Reason };
+    const observed = new Map<QueuedInput, Observation>();
+    let current: Observation | undefined;
+    let pending = 0;
+    const report = (reason: Reason, input?: QueuedInput) => {
+      const key = input?.dispatch ?? state;
+      if (!options?.log || blocked.get(key) === reason) return;
+      blocked.set(key, reason);
+      const step = input && observed.get(input)?.step;
+      const summary = (types: string[]) => ({ count: types.length, mimes: [...new Set(types)] });
+      const line = JSON.stringify({
+        event: "agy_queue_reconcile_blocked", reason,
+        input_images: summary(input?.images.map(({ mime, data }) => isImageReference({ mime_type: mime, data }) ? mime : "unknown") ?? []),
+        step_images: summary(step ? mediaImages(step).map(ref => ref.mime_type) : []),
+        pending_dispatches: pending,
+      });
+      try { options.log(line); } catch { /* Diagnostics cannot prevent a checkpoint. */ }
+    };
     const byId = new Map<string, QueuedInput>(), byOrdinal = new Map<number, QueuedInput | null>();
     for (const input of state.inputs) {
       if (!input.dispatch) continue;
+      pending++;
       if (input.clientMsgId) byId.set(input.clientMsgId, input);
       const { ordinal } = input.dispatch;
       byOrdinal.set(ordinal, byOrdinal.has(ordinal) ? null : input);
@@ -979,6 +1002,7 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
       seq: number | undefined,
       forReceipt = false,
     ) => {
+      if (current) current.reason = res.kind === "invalid" && res.missing ? "missing" : res.kind;
       if (res.kind === "raced") {
         stepRaced = true;
         racedMedia = true;
@@ -1189,7 +1213,10 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
       const truncated = truncatedField || markerCount > 0;
 
       const input = step.client_msg_id ? byId.get(step.client_msg_id) : byOrdinal.get(ordinal);
+      current = undefined;
       if (input && !confirmed.has(input)) {
+        current = { step, reason: truncated ? "missing" : "mismatch" };
+        observed.set(input, current);
         const textDigest = input.images.length <= MAX_MEDIA_DIGESTS ? digest(queuedText(input.text)) : undefined;
         const mDigests = inputMediaDigests(input.images, mediaImages(step).length);
         if (truncated) {
@@ -1197,6 +1224,7 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
           if (!step.client_msg_id) {
             if (foundFull) {
               if (!matchesCursor(input, foundFull.step)) {
+                current.reason = "mismatch";
                 pendingFull = true;
                 continue;
               }
@@ -1669,6 +1697,9 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
 
     // A queue edit, another export or shutdown can race the asynchronous file read.
     if (stopped() || journal.state(rawId) !== state) return;
+    for (const input of state.inputs) {
+      if (input.dispatch && !confirmed.has(input)) report(observed.get(input)?.reason ?? "missing", input);
+    }
     const watchedCompanions: CompanionCheck[] = [];
     if (pendingFull) {
       recordCompanion(watchedCompanions, {
@@ -1707,8 +1738,15 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
       return;
     }
     let result: QueuedInput[] | undefined;
-    if (amended.size) result = journal.amend(rawId, amended);
-    if (confirmed.size) result = journal.confirm(rawId, confirmed);
+    try {
+      if (amended.size) result = journal.amend(rawId, amended);
+      if (confirmed.size) result = journal.confirm(rawId, confirmed);
+    } catch (error) {
+      if (!confirmed.size) report("checkpoint_error");
+      for (const input of confirmed.keys()) report("checkpoint_error", input);
+      throw error;
+    }
+    for (const input of confirmed.keys()) blocked.delete(input.dispatch!);
     updateWatchedDeps(rawId, activeMediaDeps, watchedCompanions, minRetryAt, minReceiptRetryAt);
     if (mediaChanged || changedSeqs.size) {
       options?.onMediaChanged?.(rawId, changedSeqs.size ? [...changedSeqs].sort((a, b) => a - b) : undefined);
@@ -1721,7 +1759,10 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
     clear(rawId: string) {
       const prev = journal.state(rawId);
       journal.clear(rawId);
-      if (prev) checked.delete(prev);
+      if (prev) {
+        checked.delete(prev);
+        for (const input of prev.inputs) if (input.dispatch) blocked.delete(input.dispatch);
+      }
       const next = journal.state(rawId);
       if (next) checked.delete(next);
       if (!next?.receipts.some(r => r.echo)) {
