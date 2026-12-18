@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/devicelist"
@@ -87,6 +88,10 @@ func (s *Service) resolveBotTarget(ctx context.Context, t botTarget) (resolvedTa
 			if t.Kind == targetPersona && t.Space != "" && !s.schedule().TaskSpaceAllowed(ctx, t.Space) {
 				return resolvedTarget{}, botcard.WrapUserError("unknown_space", i18n.T(l, "assistant-schedule.unknown_space"))
 			}
+			if t.Kind == targetPersona && t.Space != "" && t.MachineID == "" && len(cfg.MachineFallbacks) > 0 && !d.Online && !d.Reachable {
+				d = s.spaceRoute(cfg).Pick(ctx, t, d, time.Now(), s.spaceConversationDispatch(ctx, t.Space), s.models())
+				r.machine, r.machineName = d.ID, d.Name
+			}
 			r.isNew, r.main, r.label = true, t.Kind == targetMain, i18n.T(l, "assistant-feishu.new_chat")
 			if r.main {
 				r.label = i18n.T(l, "assistant-feishu.main_chat")
@@ -112,4 +117,20 @@ func (s *Service) targetLabel(ctx context.Context, t botTarget) string {
 		return i18n.T(s.botLang(ctx), "assistant-feishu.new_chat_next")
 	}
 	return r.label
+}
+
+func (s *Service) spaceRoute(cfg Settings) devicelist.SpaceRoute {
+	return devicelist.NewSpaceRoute(cfg.MachineID, machineFallbacksOf(cfg), machineFallbackThreshold(cfg),
+		s.nodeOfflineSince, s.machineLink, s.physicalSameMachine, s.trackSpaceNode,
+		func(ctx context.Context, space string) bool {
+			_, ok := s.spaceTrack(ctx, space)
+			return ok && s.trackPolicy(ctx, space).strictness() == 0
+		}, s.resolveDeviceForTarget, func(ctx context.Context, machine, required string) string {
+			candidates := []string{required}
+			if required == "" {
+				candidates = s.models().MachineFallbackCandidates(ctx, machine, "", cfg.Launcher, limitFallbacksOf(cfg))
+			}
+			selected, _ := s.compatibleFallbackLauncher(ctx, machine, candidates, true)
+			return selected
+		})
 }

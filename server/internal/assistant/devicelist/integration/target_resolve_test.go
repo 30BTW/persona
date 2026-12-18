@@ -26,7 +26,7 @@ import (
 
 var (
 	larkHostSpyMu sync.Mutex
-	larkHostSpy   func(larkhost.Host)
+	larkHostSpy   func(larkhost.Host) larkhost.Layer
 )
 
 func init() {
@@ -35,17 +35,23 @@ func init() {
 		cb := larkHostSpy
 		larkHostSpyMu.Unlock()
 		if cb != nil {
-			cb(h)
+			return cb(h)
 		}
 		return larkhost.None{}
 	})
 }
 
-func captureLarkHost(t *testing.T, svc *assistant.Service) larkhost.Host {
+func captureLarkHost(t *testing.T, svc *assistant.Service, layers ...larkhost.Layer) larkhost.Host {
 	t.Helper()
 	var captured larkhost.Host
 	larkHostSpyMu.Lock()
-	larkHostSpy = func(h larkhost.Host) { captured = h }
+	larkHostSpy = func(h larkhost.Host) larkhost.Layer {
+		captured = h
+		if len(layers) > 0 {
+			return layers[0]
+		}
+		return larkhost.None{}
+	}
 	larkHostSpyMu.Unlock()
 	t.Cleanup(func() {
 		larkHostSpyMu.Lock()
@@ -373,7 +379,7 @@ func TestResolveBotTargetPreservesPrimaryMachineAndSpacePolicy(t *testing.T) {
 	})
 	lh := captureLarkHost(t, s)
 
-	// 1. Ordinary registered space uses settings.MachineID (matching Start) and never silently drifts to fallbacks.
+	// 1. Without a recorded outage, an ordinary registered space stays on the primary.
 	rt, err := lh.ResolveTarget(t.Context(), assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, Space: "space-a"})
 	if err != nil || rt.Machine != "box-1" {
 		t.Fatalf("ordinary space = (%+v, %v), want settings.MachineID box-1", rt, err)

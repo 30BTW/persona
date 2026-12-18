@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"maps"
 	"time"
@@ -43,12 +42,9 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 	}
 	if rt.isNew {
 		p := StartParams{Text: text, Images: images, Main: rt.main, Space: t.Space, Origin: OriginChannel, OriginRef: channel.Feishu}
-		if start != nil {
-			var err error
-			p, err = s.models().ChatStart(ctx, cmp.Or(rt.machine, s.settings(ctx).MachineID), p, *start, s.spaceConversationDispatch(ctx, t.Space))
-			if err != nil {
-				return err
-			}
+		p, err := s.spaceRoute(s.settings(ctx)).Bind(ctx, t, rt.machine, p, start, s.spaceConversationDispatch(ctx, t.Space), s.models())
+		if err != nil {
+			return err
 		}
 		sess, err := s.Start(ctx, p)
 		if err != nil {
