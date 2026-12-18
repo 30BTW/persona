@@ -201,6 +201,10 @@ async function startFixture(t, initialControl = {}, runtimeOpts = {}) {
       if (line.includes('"agy_queue_rpc_rejected"')) rejections.push(JSON.parse(line))
     },
     ...runtimeOpts,
+    // identity.stateDir honors PERSONA_HOME. Default it to empty so the boundary record resolves
+    // under the fixture home instead of a developer machine's real state root; a test may override
+    // via runtimeOpts.env to exercise a custom state root.
+    env: { ...process.env, PERSONA_HOME: '', ...(runtimeOpts.env || {}) },
   })
   let runtime = makeRuntime()
   t.after(() => runtime.stop())
@@ -3847,6 +3851,85 @@ test('a persisted enabled write boundary keeps historical review queues gated', 
   await fx.restart()
   await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
   assert.deepEqual(history.prompts(), ['Opening turn'])
+})
+
+test('a failed whole-queue migration does not persist upgraded keys before the blocking entry is edited away', async t => {
+  const { fx, history, call, queue, journal } = await heldQueue(t)
+  const personaDir = join(fx.dir, '.persona')
+  mkdirSync(personaDir, { recursive: true })
+  // Two historical review heads followed by an un-recoverable orchestrator tail.
+  await queue('Review head one', 'partial-one')
+  await queue('Review head two', 'partial-two')
+  await queue('Orchestrator tail', 'partial-three', { orchestrator: { planner: 'p' } })
+  await until('three queued before shutdown', () => fx.row()?.queued?.length === 3)
+  await fx.runtime.stop()
+  const path = journal()
+  const data = JSON.parse(readFileSync(path, 'utf8'))
+  assert.equal(data.inputs.length, 3)
+  data.inputs[0].resumeKey = 'persona-resume-review:v1'
+  data.inputs[1].resumeKey = 'persona-resume-review:v1'
+  data.inputs[2].resumeKey = 'persona-resume-review:orchestrator:v1'
+  writeFileSync(path, JSON.stringify(data))
+  // The Node record currently proves the boundary is off, so the first two heads are eligible.
+  writeFileSync(join(personaDir, 'write-boundary.json'),
+    JSON.stringify({ manager_id: 'm', write_boundary: {} }), { mode: 0o600 })
+  await fx.restart()
+  // The orchestrator tail fails the all-or-nothing validation; nothing is dispatched.
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  assert.deepEqual(history.prompts(), ['Opening turn'])
+  // Remove only the blocking tail through queue.edit, exactly as the UI recovery path does.
+  await call('session.queue.edit', { keep: [0, 1] })
+  // The earlier review markers must survive the failed migration and the edit persistence.
+  const afterEdit = JSON.parse(readFileSync(path, 'utf8'))
+  assert.equal(afterEdit.inputs.length, 2)
+  assert.equal(afterEdit.inputs[0].resumeKey, 'persona-resume-review:v1')
+  assert.equal(afterEdit.inputs[1].resumeKey, 'persona-resume-review:v1')
+  // If the off proof is later revoked (boundary enabled) and the companion restarts, the two heads
+  // must still be review-gated rather than accepted as fingerprints migrated during the failed pass.
+  writeFileSync(join(personaDir, 'write-boundary.json'),
+    JSON.stringify({ manager_id: 'm', write_boundary: { mode: 'enforce' } }), { mode: 0o600 })
+  await fx.restart()
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  assert.deepEqual(history.prompts(), ['Opening turn'])
+})
+
+test('the write-boundary record resolves through PERSONA_HOME like the Node state directory', async t => {
+  const customRoot = join(tmpdir(), `agy-custom-home-${process.pid}-${Date.now()}`)
+  mkdirSync(customRoot, { recursive: true })
+  t.after(() => rmSync(customRoot, { recursive: true, force: true }))
+  // The fixture passes env to createAgyRuntime; identity.stateDir honors PERSONA_HOME. The default
+  // fixture home record below says enforce (the old hard-coded path), while the PERSONA_HOME root the
+  // Node actually writes says off and must be the one read.
+  const fx = await startFixture(t, {}, { env: { PERSONA_HOME: customRoot } })
+  const history = heldPromptExport(fx)
+  const call = (method, params) => fx.n.peer.call(method, { session_id: fx.pid, ...params })
+  await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: true, prompt: 'Opening turn', client_msg_id: 'open' })
+  await until('first prompt held by ACP', () => history.prompts().length === 1, SLOW)
+  history.input('Opening turn')
+  const brain = join(fx.agyDir, 'brain', SESSION)
+  const journal = () => join(brain, readdirSync(brain).find(name => name.startsWith('.persona-queue-')))
+  // Wrong-root record (must not be read): enforce under the fixture home's default state root.
+  mkdirSync(join(fx.dir, '.persona'), { recursive: true })
+  writeFileSync(join(fx.dir, '.persona', 'write-boundary.json'),
+    JSON.stringify({ manager_id: 'm', write_boundary: { mode: 'enforce' } }), { mode: 0o600 })
+  // Correct PERSONA_HOME record: off.
+  writeFileSync(join(customRoot, 'write-boundary.json'),
+    JSON.stringify({ manager_id: 'm', write_boundary: {} }), { mode: 0o600 })
+  await call('session.send', { assistant: true, text: 'Custom root head', client_msg_id: 'custom-1' })
+  await until('custom-root head queued', () => fx.row()?.queued?.length === 1)
+  await fx.runtime.stop()
+  const data = JSON.parse(readFileSync(journal(), 'utf8'))
+  data.inputs[0].resumeKey = 'persona-resume-review:v1'
+  writeFileSync(journal(), JSON.stringify(data))
+  await fx.restart()
+  await call('session.queue.send_now')
+  await until('head recovered via PERSONA_HOME off record', () => history.prompts().length === 2, SLOW)
+  history.input('Custom root head')
+  history.reply('Ok')
+  history.respond(1)
+  await until('custom-root queue drained', () => fx.runtime.idle(), SLOW)
+  assert.deepEqual(history.prompts(), ['Opening turn', 'Custom root head'])
+  rmSync(customRoot, { recursive: true, force: true })
 })
 
 test('a stored resumeKey that no longer matches current settings still refuses Send Now for review', async t => {
