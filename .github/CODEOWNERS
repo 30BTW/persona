@@ -87,6 +87,7 @@
 /server/internal/lark/
 /server/internal/protectedapps/
 /server/internal/knowledgeuihost/historyadapt/
+/server/internal/modules/computer-use/
 /server/internal/modules/engines-extra/
 /server/internal/modules/execution-pools/
 /server/internal/modules/health/

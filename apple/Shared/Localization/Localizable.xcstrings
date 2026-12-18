@@ -314349,6 +314349,50 @@
         }
       }
     },
+    "Computer Use [Integrations Module]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer Use"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューター操作"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操控电脑"
+          }
+        }
+      }
+    },
+    "Let your assistant operate the browser and computer apps on your computers to get tasks done. [Integrations Module]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let your assistant operate the browser and computer apps on your computers to get tasks done."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントがコンピューター上のブラウザーやアプリを操作し、タスクを完了します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让助手在你的电脑上操作浏览器和应用，帮你完成任务。"
+          }
+        }
+      }
+    },
     "Cache Diagnostics [Integrations Module]": {
       "localizations": {
         "en": {
