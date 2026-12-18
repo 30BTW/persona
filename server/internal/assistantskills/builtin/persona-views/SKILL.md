@@ -30,6 +30,7 @@ Feishu draws a `persona-view` fence in the final answer as a native Card 2.0 com
 
 ## Pick a reference
 
+- [Activation matrix and worked examples](references/activation.md) — choose chart, stat, table, diagram, or plain Markdown for the question, with compact patterns.
 - [Charts and diagrams](references/charts-and-diagrams.md) for trends, KPIs, labeled graphs with steps, tile comparisons, and sortable tables.
 - [Interactive views](references/ui-v14-interactive.md) for `View.model`, `control_bar`, `$expr`, and UI v15 `visible` in tabs, steppers, filters, calculators, and the assigned `todo_visual` canvas.
 - [Optional follow-ups and live cards](references/forms-and-live.md) for forms, detail pages, read-only `context_view`, and live updates.
