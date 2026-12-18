@@ -505,6 +505,42 @@ func TestIsErrorLineLevelsAndCounts(t *testing.T) {
 	}
 }
 
+// A stated level is only a line's own level field, and a zero count only the integer 0 on its own: text that merely
+// contains "level=info" or a fraction of failures does not hide a real error line.
+func TestIsErrorLineFieldsAreExact(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"level in a quoted reason", `2026/12/18 19:15:10 websocket read failed: received close frame: status = StatusInternalError and reason = "x level=info"`, true},
+		{"level in another field", `2026/12/18 19:15:10 sync stopped: reason="retry level=info" failed`, true},
+		{"level not the first field", `msg="sync failed" level=info`, true},
+		{"level first", `level=info msg="sync failed once, retried"`, false},
+		{"level after the time", `time=2026-12-18T19:15:10Z level=warn msg="sync failed once"`, false},
+		{"error=0", "2026/12/18 19:15:10 sync: done items=4 error=0", false},
+		{"failure=0", "2026/12/18 19:15:10 sync: done items=4 failure=0", false},
+		{"errors=0 and failures=0", "2026/12/18 19:15:10 sync: done items=4 errors=0, failures=0", false},
+		{"failed=0.5", "2026/12/18 19:15:10 sync: failed=0.5 of the batches", true},
+		{"failed=0.05", "2026/12/18 19:15:10 sync: failed=0.05 of the batches", true},
+		{"failed=0.0", "2026/12/18 19:15:10 sync: failed=0.0", true},
+		{"error=0x1f", "2026/12/18 19:15:10 driver: error=0x1f", true},
+		{"one point zero failed", "2026/12/18 19:15:10 import: 12 rows, 1.0 failed", true},
+		{"zero fields side by side", "2026/12/18 19:15:10 sync: failed=0 error=0", false},
+		{"zero fields with a comma", "2026/12/18 19:15:10 sync: done error=0,failure=0", false},
+		{"three zero fields", "2026/12/18 19:15:10 sync: failed=0 error=0 failure=0", false},
+		{"zero counts side by side", "2026/12/18 19:15:10 sync: 0 failed, 0 errors", false},
+		{"a zero field then a real one", "2026/12/18 19:15:10 sync: failed=0 error=3", true},
+		{"a zero field then a failure", "2026/12/18 19:15:10 sync: error=0 failure in step 2", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsErrorLine(tc.line); got != tc.want {
+				t.Errorf("IsErrorLine(%q) = %t, want %t", tc.line, got, tc.want)
+			}
+		})
+	}
+}
+
 // A report's message loses its logger's time stamp and a bracketed process tag before it, and keeps a component name.
 func TestLineMessageWithoutPrefixAndTime(t *testing.T) {
 	for line, want := range map[string]string{

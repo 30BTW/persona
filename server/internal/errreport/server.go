@@ -147,11 +147,13 @@ const Reported = "[reported]"
 
 var (
 	errorLine = lazyre.New(`(?i)\bpanic\b|\berror\b|\berr\b[:=]|\bfailed\b|\bfailure\b|\bfatal\b| -> 5\d\d \(`)
-	// a count of zero is no failure ("4 model call(s), 0 failed"); only the integer 0, every other count stays
-	zeroCount = lazyre.New(`(?i)\b0 (?:failed|failures?|errors?)\b|\b(?:failed|failures|errors)=0\b`)
-	// a level the line states: a leading level word as log/slog writes one, after a component name, or a logfmt level=
+	// a count of zero is no failure ("4 model call(s), 0 failed", "error=0"): only the integer 0 on its own, so "1.0
+	// failed", "10 failed" and "failed=0.5" stay, and a field's 0 is never read as a count ("error=0 failure=0")
+	zeroCount = lazyre.New(`(?i)(^|[^\w.=])(?:0 (?:failed|failures?|errors?)\b|(?:failed|failures?|errors?)=0($|[\s,;)\]]))`)
+	// a level the line states: a leading level word as log/slog writes one, after a component name, or a logfmt line's
+	// own level field (first, or after its time), never "level=" further on, in a quoted reason or another field's text
 	levelWord     = lazyre.New(`^(?:[\w.-]{1,40}: )?(DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|FATAL|PANIC|CRITICAL)(?::? |$)`)
-	levelField    = lazyre.New(`(?i)(?:^|\s)level="?(debug|info|notice|warn|warning|error|fatal|panic|critical)\b`)
+	levelField    = lazyre.New(`(?i)^(?:[\w.-]{1,40}: )?(?:time=\S+ )?level="?(debug|info|notice|warn|warning|error|fatal|panic|critical)"?(?:\s|$)`)
 	requestLine   = lazyre.New(`^(?:\[[[:xdigit:]-]+\] )?([A-Z]+) (/\S*) -> ([1-5][0-9]{2}) \(`)
 	gzipWriteLine = lazyre.New(`^\[[[:xdigit:]-]*\] [A-Z]+ /.*: aborted a gzipped response: `)
 )
@@ -182,7 +184,19 @@ func isErrorMessage(message string) bool {
 	if level := lineLevel(message); level != "" {
 		return level == "error" || level == "fatal" || level == "panic" || level == "critical"
 	}
-	return errorLine.MatchString(zeroCount.ReplaceAllString(message, "")) && !clientDisconnect(message)
+	return errorLine.MatchString(withoutZeroCounts(message)) && !clientDisconnect(message)
+}
+
+// withoutZeroCounts is message with its zero counts taken out. A match keeps the delimiter around it, but cannot
+// share it with the next one ("failed=0 error=0"), so it runs again until nothing is left; each run shortens message.
+func withoutZeroCounts(message string) string {
+	for {
+		next := zeroCount.ReplaceAllString(message, "${1}${2}")
+		if next == message {
+			return next
+		}
+		message = next
+	}
 }
 
 // lineLevel is the level message states, in lower case ("warning" as "warn"); "" when it states none.
