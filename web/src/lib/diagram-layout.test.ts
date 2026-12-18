@@ -75,8 +75,7 @@ describe("diagram-layout", () => {
     }
   });
 
-  it("places a linear chain in increasing layers", () => {
-    const nodes = [1, 2, 3, 4, 5].map((i) => ({ id: `n${i}` }));
+  it("places a linear chain in increasing layers", () => {    const nodes = [1, 2, 3, 4, 5].map((i) => ({ id: `n${i}` }));
     const edges = [1, 2, 3, 4].map((i) => ({ from: `n${i}`, to: `n${i + 1}` }));
     const layout = layoutDiagram(nodes, edges);
     const layer = Object.fromEntries(layout.nodes.map((n) => [n.id, n.layer]));
@@ -131,6 +130,71 @@ describe("diagram-layout", () => {
     expect(layout.nodes).toHaveLength(12);
     expect(layout.edges).toHaveLength(12);
     for (const n of layout.nodes) expect(Number.isFinite(n.x) && Number.isFinite(n.y)).toBe(true);
+  });
+
+  it("breaks the smallGraph cycle before layering so the main chain stays LTR 0,1,2,3", () => {
+    // Review P0-1: the feedback edge feedback->process is a DFS back edge. It must be skipped for
+    // longest-path relaxation (so layers do not inflate / reverse) but kept for drawing.
+    const g = smallGraph();
+    const layout = layoutDiagram(g.nodes, g.edges);
+    const layerOf = Object.fromEntries(layout.nodes.map((n) => [n.id, n.layer]));
+    expect(layerOf.input).toBe(0);
+    expect(layerOf.process).toBe(1);
+    expect(layerOf.output).toBe(2);
+    expect(layerOf.feedback).toBe(3);
+    // Left-to-right geometry follows the layer order input < process < output < feedback.
+    const cx = Object.fromEntries(layout.nodes.map((n) => [n.id, n.cx]));
+    expect(cx.input).toBeLessThan(cx.process);
+    expect(cx.process).toBeLessThan(cx.output);
+    expect(cx.output).toBeLessThan(cx.feedback);
+    // The back edge is still emitted as a drawn edge.
+    expect(layout.edges).toHaveLength(4);
+    expect(layout.edges.some((e) => e.from === "feedback" && e.to === "process")).toBe(true);
+  });
+
+  it("keeps a deterministic order when same-layer edges are present (no comparator mutation)", () => {
+    // Review P0-2: a same-layer edge must be excluded from barycenter scores; scores are snapshotted
+    // before sorting. The expected order is derived from cross-layer ranks only.
+    const nodes = [
+      { id: "p", layer: 0 },
+      { id: "q", layer: 0 },
+      { id: "r", layer: 0 },
+      { id: "x", layer: 1 },
+      { id: "y", layer: 1 },
+    ];
+    const edges = [
+      { from: "p", to: "q" }, // same-layer edge (forced layers)
+      { from: "p", to: "y" },
+      { from: "q", to: "x" },
+      { from: "r", to: "x" },
+    ];
+    const layout = layoutDiagram(nodes, edges);
+    const orderInLayer = (layer: number) =>
+      layout.nodes.filter((n) => n.layer === layer).sort((a, b) => a.order - b.order).map((n) => n.id);
+    // Layer 0 scores (cross-layer refs only): q=0 (x rank 0), r=0 (x rank 0), p=1 (y rank 1).
+    // q/r tie on score -> stable input index order q then r.
+    expect(orderInLayer(0)).toEqual(["q", "r", "p"]);
+    expect(orderInLayer(1)).toEqual(["x", "y"]);
+    // Repeated layouts are byte-for-byte identical regardless of engine sort internals.
+    for (let i = 0; i < 20; i += 1) {
+      expect(layoutDiagram(nodes, edges)).toEqual(layout);
+    }
+  });
+
+  it("handles bidirectional edges and self-loops without dropping them", () => {
+    const layout = layoutDiagram(
+      [{ id: "a" }, { id: "b" }],
+      [
+        { from: "a", to: "b" },
+        { from: "b", to: "a" },
+        { from: "a", to: "a" },
+      ],
+    );
+    expect(layout.edges).toHaveLength(3);
+    for (const e of layout.edges) {
+      expect(Number.isFinite(e.labelX) && Number.isFinite(e.labelY)).toBe(true);
+      expect(SAFE_PATH_RE.test(e.path), e.path).toBe(true);
+    }
   });
 
   it("caps nodes and edges to schema bounds", () => {

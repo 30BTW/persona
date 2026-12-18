@@ -228,15 +228,49 @@ export function layoutDiagram(
     edges.push({ from: raw.from, to: raw.to, index: edges.length });
   }
 
-  // ── Layer assignment: longest-path relaxation (deterministic, terminates) ──
+  // ── Cycle breaking for layering only (deterministic DFS) ───────────────
+  // Run a DFS in node/edge input order and mark every edge that reaches a
+  // still-gray (on-stack) target as a back edge. Removing exactly the back
+  // edges leaves a DAG: without this, longest-path relaxation around a cycle
+  // keeps inflating layers by an arbitrary phase and can reverse the main
+  // chain (e.g. input->process->output->feedback->process). Back edges stay
+  // in `edges` below and are still drawn; they only skip layering relaxation.
+  const backEdgeIndices = new Set<number>();
+  {
+    const color = new Map<string, 0 | 1 | 2>(); // 0 = white, 1 = gray, 2 = black
+    for (const n of nodes) color.set(n.id, 0);
+    const outgoing = new Map<string, NormalizedEdge[]>();
+    for (const e of edges) {
+      const list = outgoing.get(e.from);
+      if (list) list.push(e);
+      else outgoing.set(e.from, [e]);
+    }
+    const visit = (id: string): void => {
+      color.set(id, 1);
+      for (const e of outgoing.get(id) ?? []) {
+        const targetColor = color.get(e.to) ?? 0;
+        if (targetColor === 0) {
+          visit(e.to);
+        } else if (targetColor === 1) {
+          backEdgeIndices.add(e.index);
+        }
+      }
+      color.set(id, 2);
+    };
+    // Node input order makes root selection deterministic.
+    for (const n of nodes) {
+      if ((color.get(n.id) ?? 0) === 0) visit(n.id);
+    }
+  }
+
+  // ── Layer assignment: longest-path relaxation on the DAG (terminates) ──
   const layerOf = new Map<string, number>();
   for (const n of nodes) layerOf.set(n.id, 0);
-  // Self-edges cannot advance a layer; skip them in relaxation.
-  const forwardEdges = edges.filter((e) => e.from !== e.to);
+  const layerEdges = edges.filter((e) => !backEdgeIndices.has(e.index));
   const passes = Math.max(1, nodes.length);
   for (let pass = 0; pass < passes; pass += 1) {
     let changed = false;
-    for (const e of forwardEdges) {
+    for (const e of layerEdges) {
       const lv = layerOf.get(e.from) ?? 0;
       const candidate = lv + 1;
       const cur = layerOf.get(e.to) ?? 0;
@@ -253,10 +287,8 @@ export function layoutDiagram(
 
   // ── Group into layers with stable initial order (input order) ────────────
   const layerMap = new Map<number, NormalizedNode[]>();
-  let maxLayer = 0;
   for (const n of nodes) {
     const layer = layerOf.get(n.id) ?? 0;
-    maxLayer = Math.max(maxLayer, layer);
     const bucket = layerMap.get(layer);
     if (bucket) bucket.push(n);
     else layerMap.set(layer, [n]);
@@ -266,8 +298,10 @@ export function layoutDiagram(
   for (const l of layers) ordered.set(l, [...(layerMap.get(l) ?? [])].sort((a, b) => a.index - b.index));
 
   // ── Barycenter crossing reduction (deterministic forward/back sweeps) ─────
-  // Adjacency only: ranks are read from the current ordering on every sort so each sweep
-  // actually reacts to the previous layer's new order.
+  // Adjacency is undirected for ranking. Same-layer edges are excluded from a
+  // node's score: they cannot move it between layers, and reading the layer's
+  // own in-place order inside the comparator would be a strict-weak-order
+  // violation.
   const adjacent = new Map<string, { id: string; layer: number }[]>();
   for (const n of nodes) adjacent.set(n.id, []);
   for (const e of edges) {
@@ -277,22 +311,33 @@ export function layoutDiagram(
     adjacent.get(e.from)?.push({ id: e.to, layer: lt });
     adjacent.get(e.to)?.push({ id: e.from, layer: lf });
   }
-  const currentRank = (layer: number, id: string): number =>
-    ordered.get(layer)?.findIndex((n) => n.id === id) ?? 0;
-  const barycenter = (n: NormalizedNode): number => {
-    const refs = adjacent.get(n.id) ?? [];
-    if (refs.length === 0) return n.index;
-    let sum = 0;
-    for (const r of refs) sum += currentRank(r.layer, r.id);
-    return sum / refs.length;
-  };
   const sortLayer = (layer: number) => {
     const arr = ordered.get(layer);
-    if (!arr) return;
+    if (!arr || arr.length < 2) return;
+    // Snapshot every node's current in-layer rank BEFORE mutating this layer.
+    const rankById = new Map<string, number>();
+    for (const l of layers) {
+      const cur = ordered.get(l) ?? [];
+      for (let i = 0; i < cur.length; i += 1) rankById.set(cur[i].id, i);
+    }
+    // Precompute this layer's barycenter scores from the snapshot (scanning
+    // neighbors in other layers only), so the comparator is a pure comparison
+    // of fixed numbers and behaves identically across JS engines.
+    const scoreById = new Map<string, number>();
+    for (const n of arr) {
+      const refs = (adjacent.get(n.id) ?? []).filter((r) => r.layer !== layer);
+      if (refs.length === 0) {
+        scoreById.set(n.id, n.index);
+        continue;
+      }
+      let sum = 0;
+      for (const r of refs) sum += rankById.get(r.id) ?? 0;
+      scoreById.set(n.id, sum / refs.length);
+    }
     arr.sort((a, b) => {
-      const ba = barycenter(a);
-      const bb = barycenter(b);
-      if (ba !== bb) return ba - bb;
+      const sa = scoreById.get(a.id) ?? a.index;
+      const sb = scoreById.get(b.id) ?? b.index;
+      if (sa !== sb) return sa - sb;
       return a.index - b.index;
     });
   };
@@ -383,7 +428,10 @@ export function layoutDiagram(
     }
   }
 
-  const laidNodes = nodes.map((n) => placed.get(n.id)!).filter(Boolean);
+  const laidNodes = nodes.flatMap((n) => {
+    const laid = placed.get(n.id);
+    return laid ? [laid] : [];
+  });
 
   // ── Canvas bounds ────────────────────────────────────────────────────────
   let right = pad;

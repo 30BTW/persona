@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import Ajv from "ajv";
 import { describe, expect, it } from "vitest";
 import { evalExpr, resolveItemBindings, validateExprNode, type DataModelMap } from "../view-expr";
-import type { Component, View } from "../extension-wire";
+import type { Component, Tone, View } from "../extension-wire";
 import {
   causeEffectFlow,
   dataTable,
@@ -340,5 +340,207 @@ describe("dataTable", () => {
     const t = findByType(v, "table") as Extract<Component, { type: "table" }>;
     expect(t.columns).toHaveLength(8);
     expect(t.rows).toHaveLength(100);
+  });
+});
+
+// ── Antigravity D-35143 P0/P1 regression guards ──────────────────────────
+
+function sliders(view: View): { bind: string; min: number; max: number; label?: string }[] {
+  return components(view)
+    .filter((c) => c.type === "control_bar")
+    .map((c) => c as { bind: string; min: number; max: number; label?: string });
+}
+
+/** Call-nesting depth under the same convention as validateExprNode. */
+function exprDepth(node: unknown): number {
+  let deepest = 0;
+  const walk = (v: unknown, depth: number): void => {
+    if (Array.isArray(v) && typeof v[0] === "string") {
+      deepest = Math.max(deepest, depth + 1);
+      for (const arg of v.slice(1)) walk(arg, depth + 1);
+    } else if (Array.isArray(v)) {
+      for (const child of v) walk(child, depth);
+    }
+  };
+  walk(node, 0);
+  return deepest;
+}
+
+describe("whatIfCalculator P0: base=0 / NaN / slider bounds / AST depth", () => {
+  it("renders the multiple and interest ratio correctly at base=0 (no division by base, no orphan x)", () => {
+    const v = whatIfCalculator({ base: 0, rate: 10, years: 3 });
+    expect(schemaErrors(v)).toEqual([]);
+    const grid = findByType(v, "stat_grid") as Extract<Component, { type: "stat_grid" }>;
+    const multiple = grid.stats.find((s) => s.label === "Multiple")!;
+    const interest = grid.stats.find((s) => s.label === "Total interest")!;
+
+    const multipleRes = evalExpr(multiple.value, v.model as DataModelMap);
+    expect(multipleRes.ok, multipleRes.error ?? "").toBe(true);
+    expect(multipleRes.value).toBe("1.33x");
+
+    const detailRes = evalExpr(interest.detail, v.model as DataModelMap);
+    expect(detailRes.ok, detailRes.error ?? "").toBe(true);
+    expect(detailRes.value).toBe("33.1%");
+
+    // Every binding still validates and evaluates without NaN at base 0.
+    for (const expr of collectExprs(v)) {
+      const checked = validateExprNode(expr);
+      expect(checked.ok, JSON.stringify(expr)).toBe(true);
+      const res = evalExpr(expr, v.model as DataModelMap, { budgetMs: 100 });
+      expect(res.ok, res.error ?? "").toBe(true);
+      expect(Number.isNaN(res.value as number)).toBe(false);
+    }
+  });
+
+  it("normalizes NaN/Infinity numeric inputs to finite defaults", () => {
+    const v = whatIfCalculator({
+      base: Number.NaN,
+      rate: Number.POSITIVE_INFINITY,
+      ratePct: Number.NaN,
+      years: Number.NaN,
+      maxYears: Number.POSITIVE_INFINITY,
+      baseMin: Number.POSITIVE_INFINITY,
+      baseMax: Number.NaN,
+      rateMaxPct: 0,
+    });
+    expect(v.model).toEqual({ base: 50000, rate_pct: 7, years: 8 });
+    const json = JSON.stringify(v);
+    expect(json).not.toContain("NaN");
+    expect(json).not.toContain("Infinity");
+    expect(schemaErrors(v)).toEqual([]);
+    for (const s of sliders(v)) {
+      expect(Number.isFinite(s.min), s.bind).toBe(true);
+      expect(Number.isFinite(s.max), s.bind).toBe(true);
+      expect(s.min).toBeLessThan(s.max);
+    }
+  });
+
+  it("guarantees every slider satisfies Hub min < max and clamps base into range", () => {
+    // maxYears = 1 would produce a degenerate years slider; omit it entirely.
+    const oneYear = whatIfCalculator({ maxYears: 1 });
+    const bars = sliders(oneYear);
+    expect(bars.map((b) => b.bind)).toEqual(["base", "rate_pct"]);
+    expect(schemaErrors(oneYear)).toEqual([]);
+    for (const b of bars) expect(b.min).toBeLessThan(b.max);
+
+    // Inverted base range is repaired and the initial base is clamped inside it.
+    const inverted = whatIfCalculator({ base: 50000, baseMin: 1000, baseMax: 500 });
+    const baseBar = sliders(inverted).find((b) => b.bind === "base")!;
+    expect(baseBar.min).toBe(1000);
+    expect(baseBar.max).toBeGreaterThan(baseBar.min);
+    expect(inverted.model.base).toBeGreaterThanOrEqual(baseBar.min);
+    expect(inverted.model.base).toBeLessThanOrEqual(baseBar.max);
+    expect(schemaErrors(inverted)).toEqual([]);
+
+    // rateMaxPct = 0 with rate 0 is repaired to a positive max.
+    const zeroRateMax = whatIfCalculator({ rate: 0, rateMaxPct: 0 });
+    const rateBar = sliders(zeroRateMax).find((b) => b.bind === "rate_pct")!;
+    expect(rateBar.min).toBeLessThan(rateBar.max);
+    expect(rateBar.max).toBeGreaterThan(0);
+    expect(schemaErrors(zeroRateMax)).toEqual([]);
+  });
+
+  it("drops the rewritten multiple/interest AST depth below the 8 cap at maxYears=8", () => {
+    const v = whatIfCalculator({ base: 50000, rate: 7, years: 8, maxYears: 8 });
+    const grid = findByType(v, "stat_grid") as Extract<Component, { type: "stat_grid" }>;
+    const multipleAst = (grid.stats.find((s) => s.label === "Multiple")!.value as { $expr: unknown[] }).$expr;
+    const interestDetailAst = (grid.stats.find((s) => s.label === "Total interest")!.detail as { $expr: unknown[] }).$expr;
+    expect(exprDepth(multipleAst)).toBeLessThanOrEqual(7);
+    expect(exprDepth(interestDetailAst)).toBeLessThanOrEqual(7);
+    for (const expr of collectExprs(v)) expect(validateExprNode(expr).ok).toBe(true);
+  });
+
+  it("bounds control_bar labels to 80 chars and falls back for empty labels", () => {
+    const long = whatIfCalculator({ labels: { base: "P".repeat(120), rate: "", years: "Y".repeat(90) } });
+    const byBind = Object.fromEntries(sliders(long).map((b) => [b.bind, b]));
+    expect(byBind.base.label).toHaveLength(80);
+    expect(byBind.rate_pct.label).toBe("Annual rate");
+    expect(byBind.years.label).toHaveLength(80);
+  });
+});
+
+describe("schema guards: empty collections, color/tone exclusivity, string lengths, tone keys", () => {
+  it("renders a schema-valid empty component for every empty primary collection", () => {
+    const empties: View[] = [
+      kpiRow([]),
+      compareLine({ categories: [], series: [{ name: "s", values: [] }] }),
+      compareLine({ categories: ["a"], series: [] }),
+      mechanismDiagram({ nodes: [] }),
+      causeEffectFlow({ steps: [] }),
+      dataTable({ columns: [] }),
+    ];
+    for (const v of empties) {
+      expect(schemaErrors(v), JSON.stringify(v)).toEqual([]);
+      expect(findByType(v, "empty"), "expected empty component").toBeDefined();
+    }
+    // Empty rows are still legal for a table with columns.
+    const emptyRows = dataTable({ columns: ["A", "B"], rows: [] });
+    expect(schemaErrors(emptyRows)).toEqual([]);
+    expect(findByType(emptyRows, "table")).toBeDefined();
+  });
+
+  it("never emits both color and tone on a compareLine series (color wins)", () => {
+    const both = compareLine({
+      categories: ["a"],
+      series: [{ name: "s", values: [1], color: "blue", tone: "positive" }],
+    });
+    const chart = findByType(both, "chart") as Extract<Component, { type: "chart" }>;
+    expect(chart.series[0].color).toBe("blue");
+    expect(chart.series[0].tone).toBeUndefined();
+    expect(schemaErrors(both)).toEqual([]);
+
+    const toneOnly = compareLine({ categories: ["a"], series: [{ name: "s", values: [1], tone: "danger" }] });
+    const toneChart = findByType(toneOnly, "chart") as Extract<Component, { type: "chart" }>;
+    expect(toneChart.series[0].tone).toBe("danger");
+    expect(toneChart.series[0].color).toBeUndefined();
+  });
+
+  it("clamps diagram.alt to non-empty <=300 chars", () => {
+    const longAlt = mechanismDiagram({ alt: "A".repeat(500), nodes: [{ id: "a", label: "A" }] });
+    const d1 = findByType(longAlt, "diagram") as Extract<Component, { type: "diagram" }>;
+    expect(d1.alt.length).toBe(300);
+    expect(schemaErrors(longAlt)).toEqual([]);
+
+    const emptyAlt = mechanismDiagram({ alt: "", title: "T", nodes: [{ id: "a", label: "A" }] });
+    const d2 = findByType(emptyAlt, "diagram") as Extract<Component, { type: "diagram" }>;
+    expect(d2.alt.length).toBeGreaterThan(0);
+    expect(d2.alt.length).toBeLessThanOrEqual(300);
+    expect(schemaErrors(emptyAlt)).toEqual([]);
+
+    // An over-long title used as the alt fallback is also clipped.
+    const longTitle = mechanismDiagram({ title: "T".repeat(500), nodes: [{ id: "a", label: "A" }] });
+    const d3 = findByType(longTitle, "diagram") as Extract<Component, { type: "diagram" }>;
+    expect(d3.alt.length).toBe(300);
+  });
+
+  it("guarantees stat labels are non-empty and titles are <=2000 chars", () => {
+    const emptyLabel = kpiRow([{ label: "", value: 1 }]);
+    const grid = findByType(emptyLabel, "stat_grid") as Extract<Component, { type: "stat_grid" }>;
+    expect(String(grid.stats[0].label).length).toBeGreaterThan(0);
+    expect(schemaErrors(emptyLabel)).toEqual([]);
+
+    const longTitles = kpiRow(
+      [{ label: "K", value: 1 }],
+      { title: "V".repeat(5000), sectionTitle: "S".repeat(5000) },
+    );
+    expect(longTitles.title).toHaveLength(2000);
+    expect(longTitles.sections[0].title).toHaveLength(2000);
+    expect(schemaErrors(longTitles)).toEqual([]);
+
+    const longTableTitle = dataTable({ title: "X".repeat(5000), columns: ["A"], rows: [] });
+    expect(longTableTitle.title).toHaveLength(2000);
+    expect(schemaErrors(longTableTitle)).toEqual([]);
+  });
+
+  it("does not resolve prototype-key tones to prototype functions", () => {
+    for (const badTone of ["constructor", "toString", "__proto__"] as Tone[]) {
+      const v = mechanismDiagram({ nodes: [{ id: "a", label: "A", tone: badTone }] });
+      expect(schemaErrors(v)).toEqual([]);
+      const diagram = findByType(v, "diagram") as Extract<Component, { type: "diagram" }>;
+      const strokeColors = diagram.nodes.map((n) => ("stroke_color" in n ? n.stroke_color : undefined));
+      expect(strokeColors).toContain("blue");
+      expect(strokeColors.some((c) => typeof c === "function")).toBe(false);
+      expect(strokeColors).not.toContain("constructor");
+    }
   });
 });
