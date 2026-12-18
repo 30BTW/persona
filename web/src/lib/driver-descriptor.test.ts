@@ -281,9 +281,13 @@ describe("B-cluster convergence with descriptor vs legacy fallback", () => {
     expect(launcherAgent("f1", [{ name: "f1", driver: FUTURE_DRIVER }])).toBe("future-driver");
   });
 
-  it("node-actions launchableHere respects explicit run_here, then descriptor behaviors.run_here, then legacy claude", () => {
-    expect(launchableHere({ name: "f1", agent: "future-driver", driver: FUTURE_DRIVER })).toBe(true);
+  it("node-actions launchableHere honors explicit run_here and the legacy Claude rule, never a family descriptor flag", () => {
+    // A family descriptor's behaviors.run_here cannot add a launcher the computer did not declare per launcher:
+    // a runtime-only entry starts through runtimeStart, not the shell panes.agent path (review P2, #33387).
+    expect(launchableHere({ name: "f1", agent: "future-driver", driver: FUTURE_DRIVER })).toBe(false);
     expect(launchableHere({ name: "f1", agent: "future-driver", run_here: false, driver: FUTURE_DRIVER })).toBe(false);
+    expect(launchableHere({ name: "f1", agent: "future-driver", run_here: true, driver: FUTURE_DRIVER })).toBe(true);
+    expect(launchableHere({ name: "codex-work", agent: "codex", agent_type: "codex", driver: BUILTIN_DRIVER_DESCRIPTORS.codex })).toBe(false);
     expect(launchableHere({ name: "agy", agent: "agy", driver: BUILTIN_DRIVER_DESCRIPTORS.agy })).toBe(false);
     expect(launchableHere({ name: "claude-desktop", source: "claude_desktop", driver: BUILTIN_DRIVER_DESCRIPTORS.claude })).toBe(false);
   });

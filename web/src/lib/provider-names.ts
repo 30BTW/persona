@@ -8,7 +8,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { isTraeCli, normalizeTraeCliName } from "./agent-kind";
 import { api } from "./api";
-import { lookupDriver } from "./driver-store";
+import { lookupDriver, normalizeDriverKey } from "./driver-store";
 import { MANAGER_HEADER } from "./manager-choice";
 import type { DriverDescriptorWire } from "./types";
 
@@ -33,9 +33,21 @@ const BUILTIN_TITLES: Record<string, string> = {
 
 const shown = (l: Named) => l.display_name?.trim() ?? "";
 
+/** Whether the descriptor is this launcher's own family identity (canonical family, runtime id or a declared alias),
+ *  after case/separator folding like the native `matchesIdentity`. A wrapper that merely runs a family (cc_glm wraps
+ *  Claude, codex-work wraps Codex) carries that family's descriptor but is not itself the family's id, so it must keep
+ *  its own startup ID instead of being titled with the family product name. */
+function descriptorMatchesName(desc: DriverDescriptorWire | undefined, name: string): boolean {
+  const want = normalizeDriverKey(name);
+  if (!want || !desc) return false;
+  const ids = [desc.family, desc.runtime_id, ...(desc.aliases ?? [])];
+  return ids.some((id) => normalizeDriverKey(id) === want);
+}
+
 function canonicalTitle(l: Named): string | undefined {
   const builtin = Object.hasOwn(BUILTIN_TITLES, l.name) ? BUILTIN_TITLES[l.name] : undefined;
-  const descName = (l.driver ?? lookupDriver(l.name))?.display_name?.trim() || undefined;
+  const desc = l.driver ?? lookupDriver(l.name);
+  const descName = descriptorMatchesName(desc, l.name) ? desc?.display_name?.trim() || undefined : undefined;
   return l.driver ? (descName ?? builtin) : (builtin ?? descName);
 }
 
