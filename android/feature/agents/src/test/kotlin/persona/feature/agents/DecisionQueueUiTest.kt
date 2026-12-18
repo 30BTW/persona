@@ -2,23 +2,18 @@ package persona.feature.agents
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +47,7 @@ import persona.core.domain.tasks.TasksStore
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "en-w400dp-h900dp-xhdpi")
-class TodosBulkAndDecisionQueueUiTest {
+class DecisionQueueUiTest {
     @get:Rule val rule = createComposeRule()
 
     private val now = Instant.parse("2026-12-03T10:00:00Z")
@@ -66,14 +61,11 @@ class TodosBulkAndDecisionQueueUiTest {
 
     private class FakeTasksApi(initial: List<Todo>) : TasksApi {
         var rows = initial.toMutableList()
-        val failCompleteIds = mutableSetOf<String>()
-        val deletedIds = mutableListOf<String>()
         val submittedBatches = mutableListOf<List<TodoDecisionBatchItem>>()
 
         override suspend fun todos(): List<Todo> = rows.toList()
 
         override suspend fun patchTodo(id: String, title: String?, notes: String?, done: Boolean?): Todo {
-            if (done == true && id in failCompleteIds) error("server rejected $id")
             val idx = rows.indexOfFirst { it.id == id }
             val current = rows[idx]
             val updated = current.copy(
@@ -116,7 +108,6 @@ class TodosBulkAndDecisionQueueUiTest {
         }
 
         override suspend fun deleteTodo(id: String) {
-            deletedIds += id
             rows.removeAll { it.id == id }
         }
 
@@ -146,73 +137,6 @@ class TodosBulkAndDecisionQueueUiTest {
     private fun storeWith(api: FakeTasksApi): TasksStore {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         return TasksStore(api, StubConnection(), scope).also { it.reloadTodos() }
-    }
-
-    @Test
-    fun bulkSelectLongPressPartialFailureRetryAndConfirmedDelete() {
-        val api = FakeTasksApi(
-            listOf(
-                Todo("t1", title = "Draft changelog", createdAt = "2026-12-03T08:00:00Z"),
-                Todo("t2", title = "Publish artifact", createdAt = "2026-12-03T08:05:00Z"),
-            ),
-        )
-        api.failCompleteIds += "t2"
-        val store = storeWith(api)
-
-        rule.setContent {
-            PersonaTheme(reduceMotion = true) {
-                val todos by store.todos.collectAsState()
-                TodosScreen(todos = todos, sessions = emptyList(), tasks = store, onBack = {}, onOpenTodo = {}, now = now)
-            }
-        }
-        rule.waitForIdle()
-
-        // Long-press row t1 enters multi-select with 1 selected.
-        rule.onNodeWithTag("todo-triage-row-t1").performTouchInput { longClick() }
-        rule.waitForIdle()
-        rule.onNodeWithTag("todos-bulk-bar").assertIsDisplayed()
-        rule.onNodeWithText("1 selected").assertIsDisplayed()
-
-        // Select all picks both t1 and t2.
-        rule.onNodeWithTag("todos-bulk-select-all").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("2 selected").assertIsDisplayed()
-
-        // Complete: t1 succeeds, t2 fails and stays selected with error + Retry.
-        rule.onNodeWithTag("todos-bulk-complete").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("1 failed").assertIsDisplayed()
-        rule.onNodeWithTag("todo-bulk-error-t2", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithTag("todos-bulk-retry").assertIsDisplayed()
-
-        // Retry after clearing failure completes t2 and leaves 0 selected with Undo.
-        api.failCompleteIds.clear()
-        rule.onNodeWithTag("todos-bulk-retry").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("todos-bulk-undo").assertIsDisplayed()
-
-        // Exit, re-enter via top-bar Select, select all, test delete confirmation (Cancel then Confirm).
-        rule.onNodeWithTag("todos-bulk-exit").performClick()
-        rule.waitForIdle()
-        rule.onAllNodesWithTag("todos-bulk-bar").assertCountEquals(0)
-
-        rule.onNodeWithTag("todos-bulk-toggle").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("todos-bulk-select-all").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("todos-bulk-delete").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Delete 2 to-dos?").assertIsDisplayed()
-        rule.onNodeWithText("Cancel").performClick()
-        rule.waitForIdle()
-        assertTrue(api.deletedIds.isEmpty())
-
-        rule.onNodeWithTag("todos-bulk-delete").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Delete 2 to-dos?").assertIsDisplayed()
-        rule.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
-        rule.waitForIdle()
-        assertEquals(setOf("t1", "t2"), api.deletedIds.toSet())
     }
 
     @Test

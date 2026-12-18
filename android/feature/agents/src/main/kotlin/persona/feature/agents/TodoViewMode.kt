@@ -17,17 +17,16 @@ import persona.core.designsystem.JSegment
 import persona.core.designsystem.JSegmented
 
 /**
- * The legacy [TodosScreen] page's surviving views after the unreachable calendar
- * subtree was removed (#34278, PR-1): list and board. Board is retired in a
- * later slice; the calendar entry is gone.
+ * The legacy [TodosScreen] page's surviving view after the unreachable calendar subtree (#34278, PR-1) and the
+ * legacy Board view (#34278, PR-2) were removed. Only List remains; the enum and prefs stay for the shell's
+ * compatibility until the shell itself is deleted (PR-4).
  */
-internal enum class TodosView { List, Board }
+internal enum class TodosView { List }
 
 /**
- * Persists the surviving list/board choice for the dead legacy shell. It keeps
- * reading the legacy `"todos_calendar"` prefs file / `"view"` key so an existing
- * stored choice and the UI tests' prefs reset keep working; a stale
- * `"calendar"` value falls back to [TodosView.List].
+ * Persists the surviving List choice for the dead legacy shell. It keeps reading the legacy `"todos_calendar"`
+ * prefs file / `"view"` key so an existing stored choice and the UI tests' prefs reset keep working; stale
+ * `"calendar"` / `"board"` values (and any unknown value) fall back to [TodosView.List].
  */
 internal class TodoViewPrefs(context: Context) {
     private val prefs = context.applicationContext
@@ -35,14 +34,15 @@ internal class TodoViewPrefs(context: Context) {
 
     var view: TodosView
         get() = when (prefs.getString(VIEW_KEY, null)) {
-            "board" -> TodosView.Board
+            // The retired "board" / "calendar" values and anything unknown resolve to the only surviving view.
             else -> TodosView.List
         }
-        set(value) = prefs.edit().putString(VIEW_KEY, if (value == TodosView.Board) "board" else "list").apply()
+        set(_) = prefs.edit().putString(VIEW_KEY, VIEW_LIST).apply()
 
     private companion object {
         const val TodoViewPrefsName = "todos_calendar"
         const val VIEW_KEY = "view"
+        const val VIEW_LIST = "list"
     }
 }
 
@@ -62,10 +62,9 @@ internal fun rememberTodoViewState(context: Context): TodoViewState =
     remember(context) { TodoViewState(TodoViewPrefs(context)) }
 
 /**
- * Minimal List/Board switch for the legacy shell. The calendar-specific levels,
- * month style, zoom and device-events controls were removed with the calendar
- * subtree. The `todos-view` tag and segment order are preserved for the
- * remaining List/Board tests.
+ * The legacy shell's view bar. Board was retired in PR-2, so the switch carries only the List segment; the
+ * list filter / sort / grouping controls are still hosted here. The `todos-view` tag is preserved for the
+ * shell's remaining tests.
  */
 @Composable
 internal fun TodoViewBar(
@@ -78,15 +77,12 @@ internal fun TodoViewBar(
         JSegmented(
             listOf(
                 JSegment(stringResource(R.string.agents_todos_view_list)),
-                JSegment(stringResource(R.string.agents_todos_view_board)),
             ),
             selected = view.ordinal,
             onSelect = { onView(TodosView.entries[it]) },
             modifier = Modifier.testTag("todos-view"),
         )
-        if (view == TodosView.List) {
-            Spacer(Modifier.weight(1f))
-            listControls?.invoke()
-        }
+        Spacer(Modifier.weight(1f))
+        listControls?.invoke()
     }
 }

@@ -186,7 +186,7 @@ fun TodosScreen(
     val scope = rememberCoroutineScope()
     val res = agentResources()
     val context = LocalContext.current
-    // List/Board view choice for the legacy shell; the calendar view was removed (#34278, PR-1).
+    // List-only view choice for the legacy shell after the calendar (PR-1) and Board (PR-2) removals (#34278).
     val viewState = rememberTodoViewState(context)
     val view = viewState.view
     // The list's filter and sort (#3740), kept on this device.
@@ -197,10 +197,14 @@ fun TodosScreen(
     val setSort = { o: TodoListSort -> listSort = o; listPrefs.sort = o }
     // Status | Due date | Direction (#4352, #23786), kept on this device without overwriting when a hub lacks a capability.
     val todoMetadata = tasks?.todoListMetadata?.collectAsState()?.value
+    // The selected manager choice still picks which retained board-due projection feeds List DueDate grouping.
+    // CurrentAssistant.id is choice.shown with the default manager resolved; spell the choice read explicitly so
+    // the manager-choice visibility provenance survives the Board deletion (the board-only raw request manager is gone).
+    val shownManagerId = assistant?.choice?.shown
     val activeBoard = board ?: resolveTodoBoardProjection(
         board = todoMetadata?.board,
         boardsByManager = todoMetadata?.boardsByManager,
-        shownManagerId = assistant?.id,
+        shownManagerId = shownManagerId,
     )
     val boardDue = activeBoard?.due?.takeIf(::hasKnownDueBuckets)
     val hasDirections = directions != null
@@ -217,14 +221,6 @@ fun TodosScreen(
         tasks = tasks,
     )
     val history = todoHistoryControls(tasks, assistant)
-    val boardController = rememberTodoBoardController(
-        context = context,
-        view = view,
-        tasks = tasks,
-        todoWindow = tasks?.todoWindow?.collectAsState()?.value ?: todos,
-        requestManager = assistant?.choice?.manager,
-        shownManagerId = assistant?.id,
-    )
     val zone = ZoneId.systemDefault()
     // The week is the calendar's ([weekStart], the region of the app's language).
     val appLocale = LocalConfiguration.current.locales[0]
@@ -297,12 +293,9 @@ fun TodosScreen(
     val b1 = rememberTodoScreenB1Controllers(
         tasks = tasks,
         todos = todos,
-        filtered = filtered,
-        view = view,
         directions = directions,
-        projection = projection,
     )
-    val listHistory = history.takeUnless { b1.bulk.selecting }
+    val listHistory = history
     // On the legacy list, Shelved, Done and Cancelled start folded (#5707, #5732).
     var toggled by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var expanded by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -373,48 +366,11 @@ fun TodosScreen(
         onBack = if (LocalIsSidebarRoot.current) null else onBack,
         underTop = underTop,
         actions = {
-            if (view == TodosView.List && b1.bulk.enabled) {
-                JTextButton(
-                    text = stringResource(if (b1.bulk.selecting) R.string.agents_todo_bulk_exit else R.string.agents_todo_bulk_select),
-                    onClick = { if (b1.bulk.selecting) b1.bulk.exit() else b1.bulk.enter() },
-                    enabled = !b1.bulk.busy,
-                    modifier = Modifier.testTag("todos-bulk-toggle"),
-                )
-            }
-            if (!b1.bulk.selecting) {
-                JIconButton(PhIcons.Plus, stringResource(R.string.agents_todo_new), {
-                    creating = true
-                })
-            }
-        },
-        bottomBar = when {
-            b1.bulk.selecting -> ({
-                TodoBulkBar(
-                    bulk = b1.bulk,
-                    todos = todos,
-                    visibleIds = b1.visibleIds,
-                    isOpen = b1.isTodoOpen,
-                    now = effectiveNow,
-                    zone = zone,
-                    firstDayOfWeek = firstDay,
-                    onError = onError,
-                )
+            JIconButton(PhIcons.Plus, stringResource(R.string.agents_todo_new), {
+                creating = true
             })
-            else -> null
         },
     ) { padding ->
-        if (view == TodosView.Board) {
-            TodoBoardScreenPane(
-                controller = boardController, todos = todos, searched = searched,
-                projection = projection, directions = directions, sessionMap = sessionMap,
-                sessionLookup = sessionLookup, effectiveNow = effectiveNow, zone = zone,
-                seenOn = seenOn, canWrite = tasks != null, query = query, onQuery = { query = it },
-                assistant = assistant, b1 = b1, listState = listState, padding = padding,
-                viewBar = viewBar, onOpenTodo = onOpenTodo, onDone = setDone, onSeen = gotIt,
-                history = history,
-            )
-            return@JPage
-        }
         LazyColumn(
             Modifier.fillMaxSize(),
             state = listState,
@@ -430,7 +386,7 @@ fun TodosScreen(
             item(key = "search") {
                 JSearchField(query, { query = it }, placeholder = stringResource(R.string.agents_todos_search))
             }
-            if (b1.decisionQueue.enabled && b1.pendingDecisions.isNotEmpty() && !b1.bulk.selecting) {
+            if (b1.decisionQueue.enabled && b1.pendingDecisions.isNotEmpty()) {
                 item(key = "decision-queue-trigger") {
                     TodoDecisionQueueTrigger(
                         count = b1.pendingDecisions.size,
@@ -489,7 +445,6 @@ fun TodosScreen(
                     onSwipeDone = swipeDone,
                     onRestore = { id -> restored = restores.restore(id, System.currentTimeMillis()) },
                     onSeen = gotIt,
-                    bulk = b1.bulk,
                     history = listHistory,
                     unfilteredDoneCount = unfilteredDoneCount,
                     todosById = projected.todosById,
@@ -521,7 +476,6 @@ fun TodosScreen(
                     onSwipeDone = swipeDone,
                     onRestore = { id -> restored = restores.restore(id, System.currentTimeMillis()) },
                     onSeen = { todo, after -> gotIt(todo, after, false) },
-                    bulk = b1.bulk,
                     history = listHistory,
                     todosById = projected.todosById,
                 )
@@ -606,7 +560,6 @@ private fun LazyListScope.todoLegacyListSections(
     onSwipeDone: (Todo, Boolean) -> Unit,
     onRestore: (String) -> Unit,
     onSeen: (Todo, Long) -> Unit,
-    bulk: TodoBulkState? = null,
     history: TodoHistoryControls? = null,
     todosById: Map<String, Todo> = emptyMap(),
 ) {
@@ -637,7 +590,6 @@ private fun LazyListScope.todoLegacyListSections(
             onSwipeDone = onSwipeDone,
             onRestore = onRestore,
             onSeen = onSeen,
-            bulk = bulk,
             todosById = todosById,
         )
     } else emptySet()
@@ -650,7 +602,6 @@ private fun LazyListScope.todoLegacyListSections(
         for ((direction, rows) in directionRows) {
             val foldKey = directionFoldKey(direction.id)
             val folded = foldKey in toggled
-            val sectionIds = rows.map { it.first.id }
             item(key = "direction:${direction.id}") {
                 val title = direction.localizedTitle
                 JSectionHeader(
@@ -658,11 +609,7 @@ private fun LazyListScope.todoLegacyListSections(
                     onClick = { onToggleSection(foldKey) },
                     open = !folded,
                     action = {
-                        if (bulk != null && bulk.selecting) {
-                            TodoBulkSectionToggle("direction-${direction.id}", title, sectionIds, bulk)
-                        } else {
-                            JDirectionCounts(direction)
-                        }
+                        JDirectionCounts(direction)
                         Spacer(Modifier.width(Tokens.Space.s))
                         JIcon(if (folded) PersonaIcons.expand else PersonaIcons.collapse, null, size = Tokens.Space.l, tint = PersonaTheme.palette.ink3)
                     },
@@ -689,7 +636,6 @@ private fun LazyListScope.todoLegacyListSections(
                     onSeen = if (seenOn && triage.section == TriageSection.JustDone && todo.seenCanFile) ({
                         onSeen(todo, triage.last)
                     }) else null,
-                    bulk = bulk,
                     todosById = todosById,
                 )
             }
@@ -713,7 +659,6 @@ private fun LazyListScope.todoLegacyListSections(
         val awaitingOnly = section == TriageSection.JustDone && rows.all { row ->
             row.members.all { row.triage.getValue(it.id).rule == TriageRule.FinishedUnseen }
         }
-        val sectionIds = rows.map { it.lead.id }
         item(key = "section:${section.name}") {
             val sectionTitle = section.label(awaitingOnly)
             JSectionHeader(
@@ -729,9 +674,6 @@ private fun LazyListScope.todoLegacyListSections(
                 sub = false,
                 open = !folded,
                 action = {
-                    if (bulk != null && bulk.selecting) {
-                        TodoBulkSectionToggle(section.name.lowercase(), sectionTitle, sectionIds, bulk)
-                    }
                     JIcon(if (folded) PhIcons.CaretDown else PhIcons.CaretUp, null, size = Tokens.Space.l, tint = PersonaTheme.palette.ink3)
                 },
             )
@@ -759,7 +701,6 @@ private fun LazyListScope.todoLegacyListSections(
                     onSeen = if (seenOn && section == TriageSection.JustDone && group.lead.seenCanFile) ({
                         onSeen(group.lead, group.triage.getValue(group.lead.id).last)
                     }) else null,
-                    bulk = bulk,
                     todosById = todosById,
                 )
                 if (open) {
@@ -791,7 +732,7 @@ private val TriageSection.label: String @Composable get() = stringResource(when 
 private fun TriageSection.label(awaitingReview: Boolean): String =
     if (this == TriageSection.JustDone && awaitingReview) stringResource(R.string.agents_todos_section_awaiting_review) else label
 
-/** The state colour a section's header borrows (the Board style draws it). */
+/** The state colour a section's header borrows. */
 private val TriageSection.status: Status? get() = when (this) {
     TriageSection.Waiting -> Status.NeedsYou
     TriageSection.Working -> Status.Working
@@ -863,14 +804,9 @@ internal fun TodoTriageRow(
     onSwipeDone: (Todo, Boolean) -> Unit,
     onRestore: () -> Unit,
     onSeen: (() -> Unit)?,
-    bulk: TodoBulkState? = null,
     todosById: Map<String, Todo> = emptyMap(),
 ) {
     val res = agentResources()
-    val haptics = rememberHaptics()
-    val selecting = bulk?.selecting == true
-    val bulkSelected = selecting && bulk?.isSelected(todo.id) == true
-    val bulkError = if (selecting) bulk?.rowError(todo.id) else null
     // a failed start waiting on the owner reads open, says why in red, and its checkbox closes it (#3713)
     val finished = !todo.checksAsOpen(triage)
     val nowMs = now.toEpochMilli()
@@ -895,50 +831,34 @@ internal fun TodoTriageRow(
     val lastMoved = if (triage.last > 0) Instant.ofEpochMilli(triage.last) else todo.updated ?: todo.created
     // Only a reversible swipe (#18014): deleting is the detail's Delete…, behind its confirmation.
     JSwipeActions(
-        start = if (selecting) null else if (finished) SwipeAction(stringResource(R.string.agents_todo_reopen), PhIcons.ArrowUUpLeft, Status.Working, { onSwipeDone(todo, false) })
+        start = if (finished) SwipeAction(stringResource(R.string.agents_todo_reopen), PhIcons.ArrowUUpLeft, Status.Working, { onSwipeDone(todo, false) })
         else SwipeAction(stringResource(R.string.agents_todo_done_action), PhIcons.Check, Status.Working, { onSwipeDone(todo, true) }),
     ) {
         JCard(
             modifier = Modifier.fillMaxWidth().swipeActionSemantics().testTag("todo-triage-row-${todo.id}"),
-            onClick = if (selecting) ({ bulk?.toggle(todo.id); Unit }) else onOpen,
-            onLongClick = when {
-                selecting -> ({ bulk?.toggle(todo.id); Unit })
-                bulk?.enabled == true -> ({
-                    haptics(Haptic.Selection)
-                    bulk.enter(listOf(todo.id))
-                })
-                else -> null
-            },
+            onClick = onOpen,
         ) {
             Column(Modifier.padding(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                    if (selecting) {
-                        TodoBulkCheckBox(
-                            selected = bulkSelected,
-                            failed = bulkError != null,
-                            onToggle = { bulk?.toggle(todo.id) },
-                        )
-                    } else {
-                        // TalkBack reads the tick as a "Done" checkbox whose checked state says whether it is done, and the
-                        // double-tap hint says what a tap does: Done or Reopen (#4077)
-                        val tickName = stringResource(R.string.agents_todo_done_action)
-                        val tickLabel = stringResource(if (finished) R.string.agents_todo_reopen else R.string.agents_todo_done_action)
-                        Box(
-                            Modifier.size(Tokens.Space.Standard.xl).clip(CircleShape)
-                                .clickable(onClickLabel = tickLabel, role = Role.Checkbox) { onDone(todo, !finished) }
-                                .semantics {
-                                    contentDescription = tickName
-                                    toggleableState = ToggleableState(finished)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (todo.isCancelled) {
-                                JIcon(PersonaIcons.end, null, size = ContentTokens.statusIcon, selected = true, tint = PersonaTheme.palette.ink3)
-                            } else if (finished) {
-                                JIcon(PhIcons.CheckCircle, null, size = ContentTokens.statusIcon, selected = true, tint = PersonaTheme.palette.done.dot)
-                            } else {
-                                Box(Modifier.size(ContentTokens.statusIcon).border(ContentTokens.optionOutline, PersonaTheme.palette.ink3, CircleShape))
-                            }
+                    // TalkBack reads the tick as a "Done" checkbox whose checked state says whether it is done, and the
+                    // double-tap hint says what a tap does: Done or Reopen (#4077)
+                    val tickName = stringResource(R.string.agents_todo_done_action)
+                    val tickLabel = stringResource(if (finished) R.string.agents_todo_reopen else R.string.agents_todo_done_action)
+                    Box(
+                        Modifier.size(Tokens.Space.Standard.xl).clip(CircleShape)
+                            .clickable(onClickLabel = tickLabel, role = Role.Checkbox) { onDone(todo, !finished) }
+                            .semantics {
+                                contentDescription = tickName
+                                toggleableState = ToggleableState(finished)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (todo.isCancelled) {
+                            JIcon(PersonaIcons.end, null, size = ContentTokens.statusIcon, selected = true, tint = PersonaTheme.palette.ink3)
+                        } else if (finished) {
+                            JIcon(PhIcons.CheckCircle, null, size = ContentTokens.statusIcon, selected = true, tint = PersonaTheme.palette.done.dot)
+                        } else {
+                            Box(Modifier.size(ContentTokens.statusIcon).border(ContentTokens.optionOutline, PersonaTheme.palette.ink3, CircleShape))
                         }
                     }
                     Text(
@@ -965,9 +885,6 @@ internal fun TodoTriageRow(
                         restStatus != null -> TodoRestStatusTag(restStatus)
                         else -> JTag(state.label)
                     }
-                }
-                if (bulkError != null) {
-                    TodoBulkErrorLine(todo.id, bulkError)
                 }
                 if (todo.kind == "concern") {
                     val label = stringResource(R.string.agents_todo_concern)
