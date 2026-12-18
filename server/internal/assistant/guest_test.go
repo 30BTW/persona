@@ -75,11 +75,7 @@ func TestGuestConversationRegistersBeforeDiscovery(t *testing.T) {
 			t.Fatal("guest start has no registered session id")
 		}
 		names := func() []string {
-			raw, _ := json.Marshal(map[string]any{"assistant": true, "session_id": send.NewSessionID, "guest": true})
-			out, handled, err := s.NodeRequest(context.Background(), "server", "mcp.tools", raw)
-			if err != nil || !handled {
-				t.Fatalf("mcp.tools during start: %v handled=%v", err, handled)
-			}
+			out := privacyRequest(t, s, "server", "mcp.tools", map[string]any{"assistant": true, "session_id": send.NewSessionID, "guest": true})
 			var names []string
 			for _, tool := range out.(map[string]any)["tools"].([]proto.Tool) {
 				names = append(names, tool.Name)

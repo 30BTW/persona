@@ -104,17 +104,7 @@ func TestHandoffDecisionIsTheBotsOwn(t *testing.T) {
 
 func sessionToolNames(t *testing.T, s *Service, machine, session string) []string {
 	t.Helper()
-	raw, _ := json.Marshal(map[string]any{"assistant": true, "session_id": session})
-	out, handled, err := s.NodeRequest(context.Background(), machine, "mcp.tools", raw)
-	if err != nil || !handled {
-		t.Fatal(err, handled)
-	}
-	tools, _ := out.(map[string]any)["tools"].([]proto.Tool)
-	var got []string
-	for _, tool := range tools {
-		got = append(got, tool.Name)
-	}
-	return got
+	return privacyTools(t, s, machine, session, true)
 }
 
 func botHandoffCall(session, name string) []byte {

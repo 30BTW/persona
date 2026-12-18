@@ -2435,7 +2435,8 @@ Once recorded, the origin never changes; Agent sessions (`assistant: false`) don
 - **Backfilling old chats**: when the hub sees the session list of the assistant's machine, it fills in assistant chats that have no origin yet (`by: "backfill"`): AI twin sessions recorded on Inbox items → `inbox` (filling the title too);
   chats recorded on tasks (`run_session_id`, sessions in run records) and titles started with `定时` (scheduled) → `task`; a first message starting with the Inbox AI twin / chat-forward / scheduled-task prompt → the matching origin;
   the rest → `user`. It can run repeatedly: already recorded ones are untouched. `POST /api/v1/assistant/origins/backfill` (full-permission devices only; with `{"redo":true}` it also re-judges `by: "backfill"` ones)
-  → `{"checked","filled":{"inbox":3,…}}`.
+  → `{"checked","filled":{"inbox":3,…}}`. While the manager is starting a side chat on a machine, a chat there with no origin is left for a later list (#35008): it may be that side
+  under the id its runtime chose, and a `user` guess recorded before the start's own `aside` record would make its first tool discovery fail closed. A list after the start ends fills in the rest.
 
 ### Sidebar (same on every client)
 
