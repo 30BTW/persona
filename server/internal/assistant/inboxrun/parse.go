@@ -20,17 +20,26 @@ func ParseOutput(format, output string) ([]Record, error) {
 	case FormatJSONL:
 		return parseJSONL(output)
 	case FormatLines, "":
-		return parseLines(output), nil
+		return parseLines(output)
 	default:
 		return nil, errors.New("unknown format " + format)
 	}
 }
 
-func parseLines(output string) []Record {
+// lineScanMax covers a single line inside the capped command capture
+// (MaxOutputBytes); the retained record is then clipped to MaxRecordBytes. It is
+// deliberately far above MaxRecordBytes*2 so an over-long free-text line is
+// kept (clipped) instead of ending the scan and silently dropping every later
+// record.
+const lineScanMax = MaxOutputBytes * 2
+
+func parseLines(output string) ([]Record, error) {
 	var out []Record
 	sc := bufio.NewScanner(strings.NewReader(output))
-	sc.Buffer(make([]byte, 0, 4096), MaxRecordBytes*2)
+	sc.Buffer(make([]byte, 0, 4096), lineScanMax)
+	lineNo := 0
 	for sc.Scan() {
+		lineNo++
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
@@ -38,7 +47,14 @@ func parseLines(output string) []Record {
 		line = clip(line, MaxRecordBytes)
 		out = append(out, Record{Key: hashKey(line), Title: clipTitle(firstLine(line)), Body: line})
 	}
-	return out
+	if err := sc.Err(); err != nil {
+		// Defensive: the command path cannot reach this because its capture is
+		// capped at MaxOutputBytes; report the scanner failure instead of
+		// returning the records gathered before it (which would silently drop
+		// the over-long line and everything after it).
+		return nil, err
+	}
+	return out, nil
 }
 
 type jsonRecord struct {

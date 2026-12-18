@@ -124,9 +124,9 @@ func (r *Runner) RunSource(ctx context.Context, cfg Config, src CommandSource) {
 	if res.TimedOut {
 		detail = "command timed out after " + timeout.String()
 	}
-	if res.ExitCode != 0 && !res.TimedOut {
-		detail = clip(detail, 512)
-	}
+	// Every audit detail is bounded to 512 bytes, including a successful run
+	// whose stderr carried a large diagnostic blob.
+	detail = clip(detail, 512)
 	_ = AppendAudit(ctx, r.host.Store(), AuditEntry{
 		Kind: "source_run", RefID: src.ID, RefName: src.Name, OK: ok,
 		ExitCode: res.ExitCode, TimedOut: res.TimedOut, Truncated: res.Truncated,
