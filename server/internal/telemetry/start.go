@@ -57,6 +57,7 @@ type Run struct {
 	logger otellog.Logger // nil: logs off
 	inst   *instruments   // nil: metrics off
 	stops  []func(context.Context) error
+	sends  sends // the hub's sends in flight, as spans (sends.go)
 
 	errMu   sync.Mutex
 	errLast time.Time
@@ -118,8 +119,8 @@ func Start(program, version string, block map[string]string, names func() []stri
 	}
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(r.exportFailed))
 	current.Store(r)
-	if r.logger != nil || r.inst != nil {
-		errreport.ObserveLines(r.line) // the program's log lines, and its traffic totals among them
+	if r.logger != nil || r.inst != nil || r.tracer != nil {
+		errreport.ObserveLines(r.line) // the program's log lines, its traffic totals and its sends among them
 	}
 	logf("telemetry: sending %s to the OTLP Collector", strings.Join(on, ", "))
 	return r

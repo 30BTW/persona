@@ -51,8 +51,32 @@ var (
 // resourceKeys are the resource's, in the order the allowlist shows them.
 var resourceKeys = []key{keyServiceName, keyServiceVersion, keyEnvironment, keyInstance}
 
-// spanNames are the span names telemetry may send besides "<METHOD> <route>" for a route template.
+// spanNames are the span names telemetry may send besides "<METHOD> <route>" for a route template; listedSpan fills it.
 var spanNames = map[string]bool{}
+
+func listedSpan(name string) string {
+	if spanNames[name] {
+		panic("telemetry: span " + name + " listed twice")
+	}
+	spanNames[name] = true
+	return name
+}
+
+// A message the hub sends to an Agent (sends.go): the whole send, and its phases.
+var (
+	spanSend       = listedSpan("message.send")
+	spanProcessing = listedSpan("message.processing")
+	spanAdmission  = listedSpan("message.admission")
+	spanPrepare    = listedSpan("message.prepare")
+	spanDeliver    = listedSpan("message.deliver")
+
+	keySendOutcome = listed(key{name: "persona.send.outcome", kind: kindEnum, values: []string{"failed", "ok", "unfinished"}})
+
+	metricFeedback = listedMetric(metricDef{name: "persona.message.feedback", unit: "ms", kind: "histogram",
+		desc: "Time from the hub receiving a message to telling the apps it is Processing (feedback latency)"})
+	metricExecution = listedMetric(metricDef{name: "persona.message.execution", unit: "ms", kind: "histogram",
+		desc: "Time from the hub receiving a message to the Agent having it (execution latency)"})
+)
 
 // metricDef is one instrument telemetry may send: its name, unit, kind and description, and the keys its points
 // may carry.

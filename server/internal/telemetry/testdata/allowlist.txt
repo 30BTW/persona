@@ -14,6 +14,7 @@ persona.bus.direction enum in|out
 persona.bus.kind enum event|method|reply
 persona.bus.name token
 persona.client.platform enum android|harmony|ios|macos|unknown|visionos|watchos|web
+persona.send.outcome enum failed|ok|unfinished
 persona.traffic.action token
 persona.traffic.event token
 
@@ -23,7 +24,14 @@ persona.hub.bus.frames counter {frame} persona.bus.direction persona.bus.kind pe
 persona.hub.bus.size counter By persona.bus.direction persona.bus.kind persona.bus.name
 persona.hub.request.time counter ms http.route http.response.status_code persona.client.platform persona.traffic.event persona.traffic.action
 persona.hub.requests counter {request} http.route http.response.status_code persona.client.platform persona.traffic.event persona.traffic.action
+persona.message.execution histogram ms
+persona.message.feedback histogram ms
 persona.turn.first_token histogram ms
 
 [spans]
 <METHOD> <route>
+message.admission
+message.deliver
+message.prepare
+message.processing
+message.send

@@ -14,7 +14,7 @@ import (
 // instruments are the running telemetry's instruments; every one is listed in metricDefs.
 type instruments struct {
 	requests, bodySize, time, busFrames, busSize metric.Int64Counter
-	firstToken                                   metric.Int64Histogram
+	firstToken, feedback, execution              metric.Int64Histogram
 }
 
 func newInstruments(m metric.Meter) *instruments {
@@ -22,11 +22,17 @@ func newInstruments(m metric.Meter) *instruments {
 		c, _ := m.Int64Counter(d.name, metric.WithUnit(d.unit), metric.WithDescription(d.desc)) // a listed name is valid
 		return c
 	}
-	h, _ := m.Int64Histogram(metricFirstToken.name, metric.WithUnit(metricFirstToken.unit),
-		metric.WithDescription(metricFirstToken.desc),
-		metric.WithExplicitBucketBoundaries(250, 500, 1000, 2000, 3000, 5000, 8000, 13000, 21000, 34000, 60000))
+	histogram := func(d metricDef, bounds ...float64) metric.Int64Histogram {
+		h, _ := m.Int64Histogram(d.name, metric.WithUnit(d.unit), metric.WithDescription(d.desc),
+			metric.WithExplicitBucketBoundaries(bounds...))
+		return h
+	}
+	seconds := []float64{250, 500, 1000, 2000, 3000, 5000, 8000, 13000, 21000, 34000, 60000}
 	return &instruments{requests: counter(metricRequests), bodySize: counter(metricBodySize), time: counter(metricTime),
-		busFrames: counter(metricBusFrames), busSize: counter(metricBusSize), firstToken: h}
+		busFrames: counter(metricBusFrames), busSize: counter(metricBusSize), firstToken: histogram(metricFirstToken, seconds...),
+		// feedback is meant to stay well under a second (docs/design/PRINCIPLES.md 7): its buckets are finer there
+		feedback:  histogram(metricFeedback, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000),
+		execution: histogram(metricExecution, seconds...)}
 }
 
 // FirstToken records the milliseconds from a message sent to an Agent to its first streamed token, while metrics are
