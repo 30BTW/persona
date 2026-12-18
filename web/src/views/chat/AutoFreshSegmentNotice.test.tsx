@@ -61,7 +61,8 @@ it("keeps manual and automatic dividers in order, including an empty session and
     { ordinal: 4, after_seq: 30, kind: "none" },
   ] });
   await watch();
-  const labels = (oldest: number, collapsed = false) => result!.insertDivider([], oldest, result!, collapsed)
+  const inserted = (oldest: number, collapsed = false) => result!.insertDivider([], oldest, result!, collapsed);
+  const labels = (oldest: number, collapsed = false) => inserted(oldest, collapsed)
     .map((line) => {
       const div = document.createElement("div");
       if (line.kind === "auto_section") div.innerHTML = renderToStaticMarkup(line.divider);
@@ -70,6 +71,16 @@ it("keeps manual and automatic dividers in order, including an empty session and
   const fresh = t("assistant-assistantchat.segment_fresh");
   expect(labels(0)).toEqual([t("assistant-assistantchat.segment_continued"),
     t("assistant-assistantchat.fresh_section_notice", { number: 3 }), fresh]);
+  expect(inserted(0).map((line) => (line.kind === "auto_section" ? line.sectionKind : undefined))).toEqual([
+    "reference",
+    "auto",
+    "none",
+  ]);
+  expect(inserted(0).map((line) => {
+    const div = document.createElement("div");
+    if (line.kind === "auto_section") div.innerHTML = renderToStaticMarkup(line.divider);
+    return div.querySelector('[role="separator"]')?.getAttribute("data-section-kind");
+  })).toEqual(["reference", "auto", "none"]);
   expect(labels(0, true)).toEqual([fresh]);
   expect(labels(32)).toEqual([]);
 });

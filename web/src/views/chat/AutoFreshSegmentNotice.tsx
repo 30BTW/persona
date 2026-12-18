@@ -26,7 +26,7 @@ function SectionDivider({ ordinal, kind, pending }: SectionBoundary & { pending:
     : kind === "none" ? t("assistant-assistantchat.segment_fresh")
     : t("assistant-assistantchat.segment_continued");
   return (
-    <div role="separator" aria-label={label} className="flex min-w-0 items-center gap-3 py-1 text-label text-ink-2" data-auto-fresh-section>
+    <div role="separator" aria-label={label} className="flex min-w-0 items-center gap-3 py-1 text-label text-ink-2" data-auto-fresh-section data-section-kind={kind}>
       <span aria-hidden className="h-px min-w-4 flex-1 bg-line-strong" />
       <span className="min-w-0 text-center">{label}</span>
       <span aria-hidden className="h-px min-w-4 flex-1 bg-line-strong" />
@@ -55,8 +55,12 @@ function insertDivider(lines: DisplayLine[], oldestSeq: number, section: AutoFre
     while (next < visible.length && (visible[next].afterSeq < seq || (visible[next].startedAt ?? Infinity) <= feedTime)) {
       const boundary = visible[next++];
       const id = `fresh-section:${boundary.ordinal}`;
-      result.push({ kind: "auto_section", id, divider: <SectionDivider key={id} {...boundary}
-        pending={section.pending && boundary === section.manual} /> });
+      result.push({
+        kind: "auto_section",
+        id,
+        sectionKind: boundary.kind,
+        divider: <SectionDivider key={id} {...boundary} pending={section.pending && boundary === section.manual} />,
+      });
     }
   };
   for (const row of lines) {

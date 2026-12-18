@@ -3329,6 +3329,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     () => (assistant
       ? groupAssistantLines(assistantLines, {
         internalReviews: inlineBackgroundFold,
+        coalesceBackground: inlineBackgroundFold,
         failedAnchorIds,
         blockedReviewIds,
       })
@@ -5134,10 +5135,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
                       transcriptRows.push({
                         key: d.id,
                         kind: "background_group",
-                        members: d.lines,
+                        members: d.lines.length ? d.lines : undefined,
                         estimate: 72,
                         node: (
-                          <BackgroundFoldGroup id={d.id} lines={d.lines} feedByLine={activityFeedByLine} mid={mid} sid={sid}
+                          <BackgroundFoldGroup id={d.id} lines={d.lines} entries={d.entries} feedByLine={activityFeedByLine} mid={mid} sid={sid}
                             expandFold={viewingHistory ? NO_EXPAND_FOLD : tr.expandFold} streamingFor={viewingHistory ? undefined : wordsFor}
                             latestReplyId={!viewingHistory && latestReply && d.lines.some((l) => l.id === latestReplyLine?.id) ? latestReply.id : undefined}
                             dockTurnClock={(!viewingHistory && dockTurnClock) || undefined} liveLabel={(!viewingHistory && liveLabel) || undefined} />
