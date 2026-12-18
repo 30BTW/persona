@@ -1,5 +1,5 @@
-// Package main implements proposal-brief, the document-surface reference
-// consumer of the domain-neutral outbound contract.
+// Package proposalbrief implements proposal-brief, the document-surface
+// reference consumer of the domain-neutral outbound contract.
 //
 // It is a small, real loop:
 //   - Prepare runs deterministic structural prechecks over a document body and
@@ -9,7 +9,7 @@
 //
 // Like outbound-style, it depends only on the public SDK and the standard
 // library and never writes or sends anything itself.
-package main
+package proposalbrief
 
 import (
 	"context"

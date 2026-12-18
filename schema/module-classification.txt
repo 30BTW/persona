@@ -65,8 +65,8 @@ go server/extensions/lark/... lark
 go server/extensions/mail/... mail
 go server/extensions/office/... office
 go server/extensions/openai-speech openai-speech
-go server/extensions/outbound-style outbound-style
-go server/extensions/proposal-brief proposal-brief
+go server/extensions/outbound-style/... outbound-style
+go server/extensions/proposal-brief/... proposal-brief
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
 go server/extensions/web-publishing web-publishing
@@ -369,6 +369,7 @@ go server/internal/assistant/knowledge/recordingview core
 go server/internal/assistant/larkagentmodel core
 go server/internal/assistant/larkfamily core
 go server/internal/assistant/larkxdm core
+go server/internal/assistant/leaderdown core
 go server/internal/assistant/launch core
 go server/internal/assistant/launcherkey core
 go server/internal/assistant/launcherlist core
@@ -537,6 +538,7 @@ go server/internal/assistant/spaceprofile/spaceprofileadapt core
 go server/internal/assistant/spaceretain core
 go server/internal/assistant/spacestore core
 go server/internal/assistant/spacework core
+go server/internal/assistant/stallpolicy core
 go server/internal/assistant/startdefaults core
 go server/internal/assistant/startfailure core
 go server/internal/assistant/startops core
@@ -748,6 +750,8 @@ go server/internal/hub/extterminal core
 go server/internal/hub/federation core
 go server/internal/hub/httpauth core
 go server/internal/hub/hubttft core
+go server/internal/hub/inboxdelta core
+go server/internal/hub/inboxdelta/deltatest core
 go server/internal/hub/keptentry core
 go server/internal/hub/machinecards core
 go server/internal/hub/machineid core
@@ -1193,6 +1197,7 @@ web web/src/views/knowledge knowledge-ui
 web web/src/views/knowledge/fixtures knowledge-ui
 web web/src/views/link core
 web web/src/views/machines core
+web web/src/views/meetings core
 web web/src/views/messages core
 web web/src/views/overview core
 web web/src/views/overview/attention core
