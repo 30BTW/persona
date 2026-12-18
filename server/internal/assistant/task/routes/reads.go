@@ -16,7 +16,7 @@ import (
 // Register installs the read routes at their Manager boundary. The roster uses
 // the same setting when it advertises tasks_contracts_v1 to the Hub.
 func Register(handle func(string, http.HandlerFunc), enabled func(context.Context) bool,
-	list, revision, detail, timeline, image http.HandlerFunc,
+	list, revision, detail, timeline, rounds, image http.HandlerFunc,
 ) {
 	for _, route := range []struct {
 		pattern string
@@ -26,6 +26,7 @@ func Register(handle func(string, http.HandlerFunc), enabled func(context.Contex
 		{assistantwire.RouteTaskRevision, revision},
 		{assistantwire.RouteTaskDetail, detail},
 		{assistantwire.RouteTaskTimeline, timeline},
+		{assistantwire.RouteTaskRounds, rounds},
 		{assistantwire.RouteTaskImage, image},
 	} {
 		handle(route.pattern, WithKernel(enabled, route.read))

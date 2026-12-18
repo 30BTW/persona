@@ -318,6 +318,7 @@ Core reads report saved execution gates even when `todos_v2` is disabled.
 | `GET /api/v1/tasks/revision` | Lightweight `{"revision": tag}` validator for the visible device list. |
 | `GET /api/v1/tasks/{id}` | The task and its brief, acceptance criteria, retained conversation rounds and decisions. Full credentials also see stored links, gates and handoff history, and `blocks`: the open tasks waiting for this one to be done, each `{id, title}` (#26743). A task whose Agent did not start also carries `start_failure` (`code`, `args`, `machine`, `retry`) and `retry_with` ("Retrying on another launcher", #24265). |
 | `GET /api/v1/tasks/{id}/timeline` | Retained lifecycle facts in chronological order. An event can carry a `cause_ref` when its source is recorded. |
+| `GET /api/v1/tasks/{id}/rounds` | The task's conversation grouped into rounds, paged exactly like `GET /api/v1/todos/{id}/timeline`: `?before=<round id>&limit=<n>` (20 by default, at most 100) returns `{rounds,more}` oldest-first; an unknown cursor is `409 round_not_found` and an unknown task is `404 task_not_found`. Managers that serve it name `tasks_rounds_v1` (#34745). This is the round history the Web reads; `/timeline` stays the lifecycle event stream. |
 | `GET /api/v1/tasks/{id}/images/{image}` | Private image bytes for full and answer devices. |
 
 **Which to-dos are tasks.** A to-do is listed when it has task work: Agents, a plan, done-when criteria, pieces or a
