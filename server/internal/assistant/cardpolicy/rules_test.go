@@ -1,4 +1,4 @@
-package approvalexplain_test
+package cardpolicy_test
 
 import (
 	"testing"

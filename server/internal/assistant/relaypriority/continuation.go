@@ -1,10 +1,9 @@
-// Package a2acontinuation renders the one continuation guide for an A2A-launched child whose A2A task cannot take
-// another message. A terminal A2A task stays terminal and a child does not accept a fresh unsolicited A2A task, but
-// its underlying Agent session can still be continued through agent_send. The guide uses agent_send's own argument
-// names and never invents an automatic protocol bridge: agent_send rechecks custody, availability and resume rules.
-//
-//persona:layer library
-package a2acontinuation
+// A2A continuation guide for an A2A-launched child whose A2A task cannot take another message. A terminal A2A task
+// stays terminal and a child does not accept a fresh unsolicited A2A task, but its underlying Agent session can still
+// be continued through agent_send. The guide uses agent_send's own argument names and never invents an automatic
+// protocol bridge: agent_send rechecks custody, availability and resume rules.
+
+package relaypriority
 
 import (
 	"encoding/json"

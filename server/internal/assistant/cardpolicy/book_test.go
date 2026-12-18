@@ -1,4 +1,4 @@
-package asktimeout
+package cardpolicy
 
 import (
 	"testing"
