@@ -4,10 +4,18 @@ package all
 
 import (
 	recordingext "github.com/nwverse/persona/server/extensions/recording"
+	recordingkbport "github.com/nwverse/persona/server/extensions/recording/kbport"
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/kb/kbdocadapt"
 	"github.com/nwverse/persona/server/internal/modules/recording"
 	"github.com/nwverse/persona/server/internal/recordinghost"
 )
+
+// Compile-time binding of the Core kbdocadapt forwarder to the recording
+// extension's narrow store port. kbdocadapt lives in Core and must not import
+// the extension port, so the composition root asserts the structural match
+// (Wave B2-3a.5, Tracking #34719).
+var _ recordingkbport.Store = (*kbdocadapt.Adapter)(nil)
 
 // The recording module: its layer, which the assistant reaches through internal/recordinghost.
 func init() {

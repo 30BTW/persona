@@ -6,12 +6,8 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
-	"github.com/nwverse/persona/server/extensions/recording/kbport"
 	"github.com/nwverse/persona/server/internal/kb"
 )
-
-// Compile-time proof the test sees the adapter as the extension port.
-var _ kbport.Store = (*Adapter)(nil)
 
 // newTestEngine builds a writable real *kb.Engine over a temp store, with the
 // same minimal wiring the in-package golden engine uses. The adapter must work
@@ -25,16 +21,16 @@ func newTestEngine(t *testing.T) *kb.Engine {
 	return &kb.Engine{Store: st, Logf: func(string, ...any) {}}
 }
 
-// TestAdapterKBDocFullChain drives all six kbport methods through the adapter
-// against a real engine: Commit creates the domain, ReadSnapshot reads it back,
-// UpdateBook CAS-writes the photos book, PutAsset/GetAsset round-trip bytes and
-// List surfaces the domain.
+// TestAdapterKBDocFullChain drives all six adapter use cases through the
+// adapter against a real engine: Commit creates the domain, ReadSnapshot reads
+// it back, UpdateBook CAS-writes the photos book, PutAsset/GetAsset round-trip
+// bytes and List surfaces the domain.
 func TestAdapterKBDocFullChain(t *testing.T) {
 	ctx := context.Background()
 	store := New(newTestEngine(t))
 
 	const domain = kbdoc.DomainID("b23a-adapter-chain")
-	segments := []byte(`[{"start":0,"end":9,"text":"hello recording"}]`)
+	segments := []byte(`[{"start":0,"end":9,"text":"hello kbdoc"}]`)
 	summary := []byte("# Summary\n\nThe adapter forwards every use case.")
 
 	receipt, err := store.Commit(ctx, kbdoc.Commit{
@@ -65,7 +61,7 @@ func TestAdapterKBDocFullChain(t *testing.T) {
 		switch p.Kind {
 		case kbdoc.DocSegments:
 			sawSegments = true
-			if !bytes.Contains(p.Content, []byte("hello recording")) {
+			if !bytes.Contains(p.Content, []byte("hello kbdoc")) {
 				t.Errorf("segments content not round-tripped: %q", p.Content)
 			}
 		case kbdoc.DocSummary:
@@ -134,7 +130,7 @@ func TestAdapterKBDocFullChain(t *testing.T) {
 }
 
 // TestAdapterNilEngineFailClosed guarantees a nil engine never panics and every
-// port method answers with the domain-neutral unavailable error.
+// method answers with the domain-neutral unavailable error.
 func TestAdapterNilEngineFailClosed(t *testing.T) {
 	ctx := context.Background()
 	a := New(nil)
