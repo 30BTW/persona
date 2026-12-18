@@ -9479,7 +9479,9 @@ Actionable digests include `needs_you`, pending questions and options, owner ans
 decision. A2A requests and receipts that ask for input or authorization also keep their text inline.
 
 At or below the limit the payload goes in verbatim. Above it, a JSON summary gives the title, source, status,
-leading excerpt, original link when available, and `event_id` with `expand_event` arguments. The Manager writes the
+leading excerpt, original link when available, and `event_id` with `expand_event` arguments. Folded quiet relays
+use an index instead of a leading excerpt: every relay's usual header and the start of its text, sized so the whole
+block stays within 2,048 bytes, with relays that do not fit counted in a closing line (#34743). The Manager writes the
 original payload to its Postgres database before sending the reference. Existing provenance and delivery receipts
 continue to drive the folded transcript and retries. When a watch or relay opens a new chat, the payload is reserved
 before the start. It becomes readable when the node confirms the actual receiving session. An unconfirmed start

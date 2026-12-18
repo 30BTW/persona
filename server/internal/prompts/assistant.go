@@ -837,6 +837,12 @@ type RelayLaterItem struct {
 
 func RenderRelayLater(d RelayLater) string { return render("assistant/relay_later", d) }
 
+// RenderRelayLaterMore closes the index of quiet relays folded into one expandable event (#34743): how many more relays
+// the event holds than the index could list.
+func RenderRelayLaterMore(more int) string {
+	return render("assistant/relay_later_more", more)
+}
+
 // ChatReply tells a conversation that wrote into a Lark chat as the user that others wrote there since (#10777): the
 // chat's name (Group: a group, else a direct chat with that person), when the conversation last wrote there (local
 // "01-02 15:04"), how many new messages and who wrote the newest, whether Context also repeats messages it was told

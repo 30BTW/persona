@@ -164,17 +164,21 @@ func (s *Service) saveRelayLaterSendLocked(ls keptwatch.LaterStore, key string, 
 
 func buildRelayLaterSend(queued []relayMsg, loc *time.Location, language string) relayLaterSend {
 	carry := relayLaterSend{At: time.Now().UTC(), Items: slices.Clone(queued)}
-	items := make([]prompts.RelayLaterItem, 0, len(carry.Items))
-	for _, m := range carry.Items {
+	if items := relayLaterItems(carry.Items, loc); len(items) > 0 {
+		carry.Text = prompts.RenderRelayLater(prompts.RelayLater{Language: language, Items: items})
+	}
+	return carry
+}
+
+func relayLaterItems(queued []relayMsg, loc *time.Location) []prompts.RelayLaterItem {
+	items := make([]prompts.RelayLaterItem, 0, len(queued))
+	for _, m := range queued {
 		items = append(items, prompts.RelayLaterItem{
 			FromID: m.From, FromTitle: m.FromTitle, At: m.At.In(loc).Format("01-02 15:04"),
 			Text: m.Text, External: m.Tool == externalQuietTool,
 		})
 	}
-	if len(items) > 0 {
-		carry.Text = prompts.RenderRelayLater(prompts.RelayLater{Language: language, Items: items})
-	}
-	return carry
+	return items
 }
 
 // keepRelayLater keeps msg for conversation to, answering how many wait there now; false when the relay state could not
@@ -297,17 +301,17 @@ func (s *Service) isExternalQuietDuplicate(to, onceID string, now time.Time) (in
 // relayLaterFor renders what is kept for conversation to ("" when nothing), and a done that drops exactly those once
 // the message carrying them went in (taken).
 func (s *Service) relayLaterFor(ctx context.Context, to string) (string, func(taken bool)) {
-	text, done, _ := s.relayLaterSendFor(ctx, to, "")
-	return text, done
+	carry, done, _ := s.relayLaterSendFor(ctx, to, "")
+	return carry.Text, done
 }
 
-func (s *Service) relayLaterSendFor(ctx context.Context, to, once string) (string, func(bool), error) {
+func (s *Service) relayLaterSendFor(ctx context.Context, to, once string) (relayLaterSend, func(bool), error) {
 	loc, language := s.location(ctx), answerLanguage(s.hello(ctx).Locale)
 	b := &s.relays
 	b.mu.Lock()
 	if !s.relayLocked(ctx) {
 		b.mu.Unlock()
-		return "", func(bool) {}, errors.New("cannot read quiet-message delivery state")
+		return relayLaterSend{}, func(bool) {}, errors.New("cannot read quiet-message delivery state")
 	}
 	now, ls, key := time.Now().UTC(), s.relayLaterStore(), keptwatch.CarryKey(to, once)
 	var expiredIDs []int64
@@ -326,7 +330,7 @@ func (s *Service) relayLaterSendFor(ctx context.Context, to, once string) (strin
 		if once != "" {
 			if err := s.saveRelayLaterSendLocked(ls, key, carry); err != nil {
 				b.mu.Unlock()
-				return "", func(bool) {}, err // never send a payload whose carry reservation was not saved
+				return relayLaterSend{}, func(bool) {}, err // never send a payload whose carry reservation was not saved
 			}
 		}
 	}
@@ -334,7 +338,7 @@ func (s *Service) relayLaterSendFor(ctx context.Context, to, once string) (strin
 		s.deleteRelayLaterBestEffortLocked(ls, expiredIDs, nil, noted)
 	}
 	b.mu.Unlock()
-	return carry.Text, func(taken bool) {
+	return carry, func(taken bool) {
 		if taken {
 			s.dropRelayLater(context.WithoutCancel(ctx), to, carry.Items)
 		}
@@ -342,10 +346,10 @@ func (s *Service) relayLaterSendFor(ctx context.Context, to, once string) (strin
 }
 
 // ownerRelayLaterFor prepares quiet messages kept in Later for an owner send (#12867).
-func (s *Service) ownerRelayLaterFor(ctx context.Context, to, clientMsgID string, allowNewCarry bool) (string, func(bool), error) {
+func (s *Service) ownerRelayLaterFor(ctx context.Context, to, clientMsgID string, allowNewCarry bool) (relayLaterSend, func(bool), error) {
 	once := keptwatch.OwnerOnce(clientMsgID)
 	if once == "" {
-		return "", func(bool) {}, nil
+		return relayLaterSend{}, func(bool) {}, nil
 	}
 	loc, language, key := s.location(ctx), answerLanguage(s.hello(ctx).Locale), keptwatch.CarryKey(to, once)
 	b := &s.relays
@@ -354,7 +358,7 @@ func (s *Service) ownerRelayLaterFor(ctx context.Context, to, clientMsgID string
 		b.laterTrack.MarkOwnerDegraded(to, clientMsgID, time.Now())
 		b.mu.Unlock()
 		s.logf("owner send %s: quiet-message state unavailable; sending without quiet relays", short(to))
-		return "", func(bool) {}, nil
+		return relayLaterSend{}, func(bool) {}, nil
 	}
 	b.laterTrack.ClearOwnerDegraded(to, clientMsgID)
 	now, ls := time.Now().UTC(), s.relayLaterStore()
@@ -376,12 +380,12 @@ func (s *Service) ownerRelayLaterFor(ctx context.Context, to, clientMsgID string
 				s.deleteRelayLaterBestEffortLocked(ls, expiredIDs, expiredKeys, noted)
 			}
 			b.mu.Unlock()
-			return "", func(bool) {}, nil
+			return relayLaterSend{}, func(bool) {}, nil
 		}
 		carry = buildRelayLaterSend(b.st.Later[to], loc, language)
 		if err := s.saveRelayLaterSendLocked(ls, key, carry); err != nil {
 			b.mu.Unlock()
-			return "", func(bool) {}, err // never carry quiet messages whose reservation was not saved
+			return relayLaterSend{}, func(bool) {}, err // never carry quiet messages whose reservation was not saved
 		}
 	}
 	if ls != nil && len(expiredIDs) > 0 {
@@ -391,7 +395,7 @@ func (s *Service) ownerRelayLaterFor(ctx context.Context, to, clientMsgID string
 		b.laterTrack.MarkOwnerInFlight(to, clientMsgID, now)
 	}
 	b.mu.Unlock()
-	return carry.Text, func(taken bool) {
+	return carry, func(taken bool) {
 		b.mu.Lock()
 		b.laterTrack.ClearOwnerInFlight(to, clientMsgID)
 		b.mu.Unlock()
@@ -534,11 +538,11 @@ func (s *Service) withOwnerRelayLater(ctx context.Context, machine, sid, clientM
 		s.forgetUnusedOwnerRelayLater(ctx, sid, clientMsgID)
 		return func(bool) {}, nil
 	}
-	later, done, err := s.ownerRelayLaterFor(ctx, sid, clientMsgID, allowNewCarry)
-	if err != nil || later == "" {
+	carry, done, err := s.ownerRelayLaterFor(ctx, sid, clientMsgID, allowNewCarry)
+	if err != nil || carry.Text == "" {
 		return done, err
 	}
-	later, err = s.budgetQuietRelays(ctx, machine, sid, keptwatch.OwnerOnce(clientMsgID), later)
+	later, err := s.budgetQuietRelays(ctx, machine, sid, keptwatch.OwnerOnce(clientMsgID), carry)
 	if err != nil {
 		done(false)
 		return func(bool) {}, nil
@@ -593,11 +597,11 @@ func (s *Service) withRelayLater(ctx context.Context, machine string, p map[stri
 		return func(bool) {}, nil
 	}
 	once, _ := p["once_id"].(string)
-	later, done, err := s.relayLaterSendFor(ctx, id, once)
-	if err != nil || later == "" {
+	carry, done, err := s.relayLaterSendFor(ctx, id, once)
+	if err != nil || carry.Text == "" {
 		return done, err
 	}
-	later, err = s.budgetQuietRelays(ctx, machine, id, once, later)
+	later, err := s.budgetQuietRelays(ctx, machine, id, once, carry)
 	if err != nil {
 		return done, err
 	}
@@ -605,20 +609,71 @@ func (s *Service) withRelayLater(ctx context.Context, machine string, p map[stri
 	return done, nil
 }
 
-func (s *Service) budgetQuietRelays(ctx context.Context, machine, session, once, text string) (string, error) {
+// budgetQuietRelays folds carried quiet relays over the FYI budget into one expandable event. Its excerpt lists every
+// relay (sender, time, start of the text) rather than a cut of the joined text, which showed only the first relay and
+// left the rest unseen unless the receiver expanded the event (#34743). The folded block stays within the budget.
+func (s *Service) budgetQuietRelays(ctx context.Context, machine, session, once string, carry relayLaterSend) (string, error) {
+	text := carry.Text
 	if len(text) <= eventFYIBytes {
 		return text, nil
 	}
+	const closing = "\n</persona-context>"
 	head, rest, _ := strings.Cut(text, "\n")
-	instruction, excerpt, _ := strings.Cut(rest, "\n")
-	body, err := s.budgetSystemEvent(ctx, machine, session, systemEvent{
-		budget: eventFYIBytes, key: once, title: "Quiet conversation relays", source: "conversations",
-		status: "fyi", payload: text, excerpt: excerpt,
-	})
+	instruction, _, _ := strings.Cut(rest, "\n")
+	event := systemEvent{budget: eventFYIBytes, key: once, title: "Quiet conversation relays", source: "conversations",
+		status: "fyi", payload: text}
+	frame := len(head) + len(instruction) + len(closing) + 2 + len(eventSummaryJSON(strings.Repeat("0", eventIDLen), event, ""))
+	event.excerptBytes = max(eventFYIBytes-frame, eventExcerptBytes)
+	event.excerpt = quietRelayIndex(relayLaterItems(carry.Items, s.location(ctx)), answerLanguage(s.hello(ctx).Locale), event.excerptBytes)
+	body, err := s.budgetSystemEvent(ctx, machine, session, event)
 	if err != nil {
 		return "", err
 	}
-	return head + "\n" + instruction + "\n" + body + "\n</persona-context>", nil
+	return head + "\n" + instruction + "\n" + body + closing, nil
+}
+
+// quietRelayStartBytes is the shortest start of a relay's text worth listing; below it the index lists fewer relays and
+// counts the rest instead.
+const quietRelayStartBytes = 48
+
+// quietRelayIndex renders each relay with its usual header and the start of its text, cut so the whole index fits
+// limit bytes once JSON-encoded. Relays that do not fit even with the shortest start are counted in a closing line.
+func quietRelayIndex(items []prompts.RelayLaterItem, language string, limit int) string {
+	if len(items) == 0 {
+		return ""
+	}
+	fits := func(index string) bool {
+		encoded, _ := json.Marshal(index)
+		return len(encoded)-2 <= limit
+	}
+	for n := min(len(items), limit/quietRelayStartBytes); n > 0; n-- {
+		for room := limit / n; room >= quietRelayStartBytes; room = room * 4 / 5 {
+			shown := slices.Clone(items[:n])
+			for i := range shown {
+				shown[i].Text = relayStart(shown[i].Text, room)
+			}
+			_, index, _ := strings.Cut(prompts.RenderRelayLater(prompts.RelayLater{Language: language, Items: shown}), "\n")
+			_, index, _ = strings.Cut(index, "\n")
+			index = strings.TrimSpace(strings.TrimSuffix(index, "</persona-context>"))
+			if more := len(items) - n; more > 0 {
+				index += "\n" + prompts.RenderRelayLaterMore(more)
+			}
+			if fits(index) {
+				return index
+			}
+		}
+	}
+	return prompts.RenderRelayLaterMore(len(items))
+}
+
+// relayStart is text on one line, cut to at most limit bytes at a UTF-8 boundary and marked when cut.
+func relayStart(text string, limit int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if len(text) <= limit {
+		return text
+	}
+	const mark = "…"
+	return eventUTF8Prefix(text, limit-len(mark)) + mark
 }
 
 func (s *Service) pruneRelayLaterConvLocked(to string, now time.Time) ([]int64, bool) {
