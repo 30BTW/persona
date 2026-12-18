@@ -102,6 +102,7 @@ type composeCallConfig struct {
 	userEdited    bool
 	policyVersion string
 	modelVersion  string
+	eventID       string
 }
 
 func WithComposeMode(mode Mode) ComposeOption {
@@ -132,6 +133,16 @@ func WithModelVersion(v string) ComposeOption {
 	return func(c *composeCallConfig) {
 		if s := strings.TrimSpace(v); s != "" {
 			c.modelVersion = s
+		}
+	}
+}
+
+// WithEventID attaches an optional opaque zero-PII outbound event ID ("obe_" + 32 hex chars)
+// to emitted ComposeOutcome telemetry for cross-stage correlation.
+func WithEventID(id string) ComposeOption {
+	return func(c *composeCallConfig) {
+		if s := sanitizeEventID(id); s != "" {
+			c.eventID = s
 		}
 	}
 }
@@ -456,6 +467,7 @@ func (c *Composer) Compose(ctx context.Context, env visiblewrite.Envelope, pack 
 			groupReviewMissingDecision: gr.MissingDecisionAsk(),
 			guardCodes:                 closedGuardCodes(guardDiags),
 			recordedAt:                 formatRecordedAt(now),
+			eventID:                    cfg.eventID,
 		}
 	}
 	emit := func(res ComposeResult) ComposeResult {
@@ -507,6 +519,7 @@ func (c *Composer) Compose(ctx context.Context, env visiblewrite.Envelope, pack 
 			dupRes.outcome.mode = cfg.mode
 			dupRes.outcome.latencyMs = 0
 			dupRes.outcome.recordedAt = formatRecordedAt(c.now())
+			dupRes.outcome.eventID = cfg.eventID
 			return emit(dupRes)
 		}
 		if wait != nil {
@@ -519,6 +532,7 @@ func (c *Composer) Compose(ctx context.Context, env visiblewrite.Envelope, pack 
 				dupRes.outcome.kind = OutcomeDeduplicated
 				dupRes.outcome.mode = cfg.mode
 				dupRes.outcome.recordedAt = formatRecordedAt(c.now())
+				dupRes.outcome.eventID = cfg.eventID
 				return emit(dupRes)
 			case <-ctx.Done():
 				return emit(baselineResult(OutcomeFallbackTimeout, FallbackTimeout, cfg.modelVersion, false, nil))

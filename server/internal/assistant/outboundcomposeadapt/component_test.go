@@ -146,13 +146,13 @@ func TestRunShadowOffAndNonBlockingAndZeroPIITelemetryFile(t *testing.T) {
 		t.Fatal("timed out waiting for shadow completer")
 	}
 
-	// Poll file visibility via Wait-free channel: wait briefly for sink write after completer returns.
+	// Poll file visibility until the composed outcome line lands alongside any funnel line.
 	jsonlPath := filepath.Join(dir, telemetryFileName)
 	var raw []byte
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		b, err := os.ReadFile(jsonlPath)
-		if err == nil && len(b) > 0 {
+		if err == nil && strings.Contains(string(b), `"outcome":"composed"`) {
 			raw = b
 			break
 		}
@@ -176,11 +176,17 @@ func TestRunShadowOffAndNonBlockingAndZeroPIITelemetryFile(t *testing.T) {
 		}
 	}
 	var parsed map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &parsed); err != nil {
-		t.Fatalf("invalid telemetry JSONL: %v (%s)", err, text)
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("invalid telemetry JSONL: %v (%s)", err, line)
+		}
+		if rec["event"] == nil {
+			parsed = rec
+		}
 	}
-	if parsed["mode"] != "shadow" || parsed["outcome"] != "composed" {
-		t.Fatalf("unexpected telemetry record: %+v", parsed)
+	if parsed == nil || parsed["mode"] != "shadow" || parsed["outcome"] != "composed" {
+		t.Fatalf("unexpected telemetry record: %+v (raw=%s)", parsed, text)
 	}
 }
 
@@ -721,7 +727,7 @@ func TestLarkGroupShadowFailsClosedToExternalSharedAndStripsWorkspaceSnippets(t 
 				context.Background(), outboundcompose.ModeShadow,
 				"m1", "s1", tc.action, "larkcli", "oc_partner_group", tc.account, "Partner Sync",
 				"SyncWorker 命中了钳零收，请确认。", "",
-				"user", userOpt, groupPrep, "lark:user", false, nil, "", false,
+				"user", userOpt, groupPrep, "lark:user", false, nil, "", false, visiblewrite.OriginMain, "",
 			)
 			if !dispatched {
 				t.Fatal("expected RunShadowMessageSend to dispatch")
@@ -819,7 +825,7 @@ func TestRunShadowMessageSendPrivacyBlockedFlagAndImmutableInboxSnapshot(t *test
 		context.Background(), outboundcompose.ModeShadow,
 		"m1", "s1", "act-manual-priv", "larkcli", "oc_group_1", "", "Team",
 		"SyncWorker 修好了边界条件，密码是 secret。", "",
-		"user", userOpt, groupPrep, "lark:user", true, nil, "", false,
+		"user", userOpt, groupPrep, "lark:user", true, nil, "", false, visiblewrite.OriginMain, "",
 	); dispatched {
 		t.Fatal("RunShadowMessageSend must skip shadow when privacyBlocked=true")
 	}

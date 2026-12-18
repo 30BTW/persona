@@ -38,14 +38,14 @@ func TestRunAsyncDetachedInFlightPublishSingleCardDedup(t *testing.T) {
 		"larkcli", "oc_group_1", "", "Eng Group",
 		"SyncWorker 修好了重试边界，请确认。", "确认合入",
 		visiblewrite.IntentPurpose{}, false, "thread_ref_1", nil, "", false, "lark:user",
-		outboundcompose.ModeEnforce,
+		visiblewrite.OriginMain, outboundcompose.ModeEnforce,
 	)
 	req2 := BuildMessageSendAsyncRequest(
 		"m1", "s1", "outbound:send-1", "ix_card_2", "scope-dedup-1",
 		"larkcli", "oc_group_1", "", "Eng Group",
 		"SyncWorker 修好了重试边界，请确认。", "确认合入",
 		visiblewrite.IntentPurpose{}, false, "thread_ref_1", nil, "", false, "lark:user",
-		outboundcompose.ModeEnforce,
+		visiblewrite.OriginMain, outboundcompose.ModeEnforce,
 	)
 
 	// Launch first request (blocks in completer until releaseModel closes).
@@ -101,7 +101,7 @@ func TestRunAsyncDetachedInFlightPublishSingleCardDedup(t *testing.T) {
 		"m1", "s1", "outbound:send-2", "ix_card_fail", "scope-fail-release",
 		"larkcli", "oc_group_1", "", "Eng Group",
 		"SyncWorker 修好了重试边界，请确认。", "", visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
-		outboundcompose.ModeEnforce,
+		visiblewrite.OriginMain, outboundcompose.ModeEnforce,
 	)
 	if _, _, err := comp.RunAsyncDetachedDeduplicated(failReq, func(string) error {
 		return errors.New("journal write failed")
@@ -328,7 +328,7 @@ func TestComposeSyncOneShotAndDialectResidualPropagation(t *testing.T) {
 		"larkcli", "oc_group_1", "", "Eng",
 		"SyncWorker 命中钳零收，请确认。", "确认合入",
 		visiblewrite.PurposeAsk, false, "thread_9", nil, "", false, "lark:user",
-		outboundcompose.ModeEnforce,
+		visiblewrite.OriginMain, outboundcompose.ModeEnforce,
 	)
 	// Supply an in-scope explicit snippet so dialect detection hits on external_shared too.
 	ctxReq := NewContextRequest(

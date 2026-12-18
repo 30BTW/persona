@@ -54,6 +54,7 @@ type ComposeOutcome struct {
 	groupReviewMissingDecision bool
 	guardCodes                 []string
 	recordedAt                 string
+	eventID                    string
 }
 
 func (o ComposeOutcome) Mode() Mode                                      { return o.mode }
@@ -82,9 +83,11 @@ func (o ComposeOutcome) GroupReviewApplied() bool                        { retur
 func (o ComposeOutcome) GroupReviewMissingDecision() bool                { return o.groupReviewMissingDecision }
 func (o ComposeOutcome) GuardCodes() []string                            { return slices.Clone(o.guardCodes) }
 func (o ComposeOutcome) RecordedAt() string                              { return o.recordedAt }
+func (o ComposeOutcome) EventID() string                                 { return o.eventID }
 
 type composeOutcomeWire struct {
 	RecordedAt                 string   `json:"recorded_at,omitempty"`
+	EventID                    string   `json:"event_id,omitempty"`
 	Mode                       string   `json:"mode"`
 	Channel                    string   `json:"channel,omitempty"`
 	Origin                     string   `json:"origin,omitempty"`
@@ -116,6 +119,7 @@ type composeOutcomeWire struct {
 func (o ComposeOutcome) MarshalJSON() ([]byte, error) {
 	wire := composeOutcomeWire{
 		RecordedAt:                 o.recordedAt,
+		EventID:                    o.eventID,
 		Mode:                       NormalizeMode(o.mode).String(),
 		Channel:                    o.channel.String(),
 		Origin:                     o.origin.String(),
@@ -153,7 +157,10 @@ func (o ComposeOutcome) MarshalJSON() ([]byte, error) {
 
 // FormatLogFields formats strictly anonymous key=value fields suitable for structured server logs.
 func (o ComposeOutcome) FormatLogFields() string {
-	parts := make([]string, 0, 20)
+	parts := make([]string, 0, 21)
+	if o.eventID != "" {
+		parts = append(parts, "event_id="+o.eventID)
+	}
 	parts = append(parts, "mode="+NormalizeMode(o.mode).String())
 	if o.channel.Valid() {
 		parts = append(parts, "channel="+o.channel.String())
@@ -285,4 +292,23 @@ func formatRecordedAt(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
+}
+
+const opaqueEventIDPrefix = "obe_"
+const opaqueEventIDLen = len(opaqueEventIDPrefix) + 32
+
+// sanitizeEventID accepts only opaque zero-PII outbound event IDs ("obe_" + 32 hex chars)
+// and returns the canonical lowercase token, or "" for any other input.
+func sanitizeEventID(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) != opaqueEventIDLen || !strings.HasPrefix(trimmed, opaqueEventIDPrefix) {
+		return ""
+	}
+	for i := len(opaqueEventIDPrefix); i < len(trimmed); i++ {
+		c := trimmed[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return ""
+		}
+	}
+	return asciiLower(trimmed)
 }

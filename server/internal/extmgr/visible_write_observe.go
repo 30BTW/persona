@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -163,6 +164,13 @@ func observeExtensionSentText(connectorID, text string, handlePrefixes, autolink
 		opts = append(opts, visiblewrite.WithAutolinks(autolinks))
 	}
 	return visiblewrite.PrepareVisibleWrite(policy, opts...)
+}
+
+// ConnectorVisibleMeta returns cloned copies of connector-declared HandlePrefixes and Autolinks
+// from the live connector registry, falling back to the extension manifest registry when available.
+func (h *Manager) ConnectorVisibleMeta(connectorID string) (handlePrefixes, autolinks []string) {
+	prefixes, links := connectorVisibleMeta(h, nil, "", connectorID)
+	return slices.Clone(prefixes), slices.Clone(links)
 }
 
 // connectorVisibleMeta returns connector-declared HandlePrefixes and Autolinks from the live

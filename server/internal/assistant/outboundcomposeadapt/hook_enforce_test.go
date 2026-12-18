@@ -194,7 +194,7 @@ func TestHookEnforceMessageRejectsTamperedCandidatesToBaseline(t *testing.T) {
 				"larkcli", "oc_group_1", "", "Eng Group",
 				"SyncWorker 修好了重试边界，请确认。", "确认合入",
 				visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
-				outboundcompose.ModeEnforce,
+				visiblewrite.OriginMain, outboundcompose.ModeEnforce,
 			)
 			frozen := comp.ComposeSync(context.Background(), req)
 			if frozen.Composed() || !frozen.UsedBaseline() {
@@ -305,7 +305,7 @@ func TestHookEnforceAsyncDetachedAdoptsCandidate(t *testing.T) {
 		"larkcli", "oc_group_1", "", "Eng",
 		"SyncWorker 修好了重试边界，请确认。", "确认",
 		visiblewrite.IntentPurpose{}, false, "", nil, "", false, "lark:user",
-		outboundcompose.ModeEnforce,
+		visiblewrite.OriginMain, outboundcompose.ModeEnforce,
 	)
 	pub := make(chan FrozenPublishResult, 1)
 	id := comp.RunAsyncDetached(req, func(_ context.Context, res FrozenPublishResult) { pub <- res })

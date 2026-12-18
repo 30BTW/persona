@@ -181,6 +181,7 @@ func sentRowWithConnector(s connector.Sent, trace *sentTrace, c connector.Connec
 			through["expires_at"] = p.Expires.UTC().Format(time.RFC3339)
 		}
 	}
+	outboundvoice.EnsureEventIDInMap(through, "")
 	row.LetThrough = mustJSON(through)
 	row.OriginKind = connectorwire.SentOriginAPI
 	// A gated call is a conversation's tool call, its arguments the model's; a connector's card cannot edit them.
@@ -454,6 +455,7 @@ func (ps *extensions) extensionSentRecord(ctx context.Context, id string, raw js
 	if v := shortValue(p.Setting); v != "" {
 		through["setting"] = v
 	}
+	outboundvoice.EnsureEventIDInMap(through, "")
 	summary := strings.TrimSpace(cleanText(p.Summary))
 	if summary == "" {
 		summary = strings.TrimSuffix(strings.TrimSpace(p.Contribution+": "+brief), ":")
@@ -576,6 +578,7 @@ func (h *Manager) RecordNodeSent(ctx context.Context, machineID string, raw json
 	if p.LetThrough.Kind == proto.LarkThroughRule && h.isUserLarkRule(p.LetThrough.Rule) {
 		through["user_rule"] = true
 	}
+	outboundvoice.EnsureEventIDInMap(through, "")
 	st, _ := h.store.(sentStore)
 	if st == nil {
 		return nil, &rpc.Error{Code: "no_database", Message: "lark.sent: no database, there is no ledger"}
@@ -825,6 +828,8 @@ func gatePathIDs(path string) map[string]string {
 
 // sentLedgerNow is the clock the prune reads (tests pin it).
 var sentLedgerNow = time.Now
+
+func newSentEventID() string { return outboundvoice.NewOutboundEventID() }
 
 // pruneSentLedger deletes the rows older than the days the ledger is kept (sent_ledger_days). The cut is counted in
 // UTC: in local time, N calendar days back across a DST change is N×24 h ± 1 h.

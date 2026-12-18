@@ -54,8 +54,14 @@ func (a HookAdoption) RejectCode() string    { return a.rejectCode }
 //
 // Any failure returns the deterministic baseline-shaped result; callers fail
 // open to the original draft and never fall back to the legacy Core engine.
-func (c *Composer) AdoptHookCandidate(env visiblewrite.Envelope, pack ContextPack, candidate HookCandidate, mode Mode) HookAdoption {
+func (c *Composer) AdoptHookCandidate(env visiblewrite.Envelope, pack ContextPack, candidate HookCandidate, mode Mode, opts ...ComposeOption) HookAdoption {
 	start := c.now()
+	var cfg composeCallConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	if !mode.Valid() {
 		mode = ModeEnforce
 	}
@@ -106,6 +112,7 @@ func (c *Composer) AdoptHookCandidate(env visiblewrite.Envelope, pack ContextPac
 			groupReviewMissingDecision: gr.MissingDecisionAsk(),
 			guardCodes:                 closedGuardCodes(guardDiags),
 			recordedAt:                 formatRecordedAt(now),
+			eventID:                    cfg.eventID,
 		}
 	}
 	emit := func(res ComposeResult) ComposeResult {
@@ -220,8 +227,14 @@ func SafeSlotLabel(slot visiblewrite.Slot) string {
 // panic, or empty fan-out). It never invokes the model. The returned text is
 // exactly prep.BaselineBody(); callers freeze it through the same baseline
 // freezer as every other fail-open path.
-func (c *Composer) HookBaseline(env visiblewrite.Envelope, pack ContextPack, mode Mode, kind OutcomeKind, reason FallbackReason) ComposeResult {
+func (c *Composer) HookBaseline(env visiblewrite.Envelope, pack ContextPack, mode Mode, kind OutcomeKind, reason FallbackReason, opts ...ComposeOption) ComposeResult {
 	start := c.now()
+	var cfg composeCallConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	if !mode.Valid() {
 		mode = ModeEnforce
 	}
@@ -261,6 +274,7 @@ func (c *Composer) HookBaseline(env visiblewrite.Envelope, pack ContextPack, mod
 		groupReviewApplied:         gr.Required(),
 		groupReviewMissingDecision: gr.MissingDecisionAsk(),
 		recordedAt:                 formatRecordedAt(now),
+		eventID:                    cfg.eventID,
 	}
 	res := ComposeResult{
 		finalText:          prep.BaselineBody(),

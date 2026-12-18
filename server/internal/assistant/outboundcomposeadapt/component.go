@@ -33,6 +33,8 @@ type ShadowRequest struct {
 	deadline   time.Duration
 	verbatim   bool
 	userEdited bool
+	eventID    string
+	identity   string
 }
 
 // ShadowOption configures optional fields on ShadowRequest.
@@ -52,6 +54,14 @@ func WithShadowVerbatim(v bool) ShadowOption {
 
 func WithShadowUserEdited(v bool) ShadowOption {
 	return func(r *ShadowRequest) { r.userEdited = v }
+}
+
+func WithShadowEventID(id string) ShadowOption {
+	return func(r *ShadowRequest) { r.eventID = outboundvoice.NormalizeOutboundEventID(id) }
+}
+
+func WithShadowIdentity(identity string) ShadowOption {
+	return func(r *ShadowRequest) { r.identity = normalizeFunnelIdentity(identity) }
 }
 
 // NewShadowRequest constructs an immutable ShadowRequest.
@@ -74,6 +84,8 @@ func (r ShadowRequest) ContextReq() ContextRequest      { return r.contextReq }
 func (r ShadowRequest) Deadline() time.Duration         { return r.deadline }
 func (r ShadowRequest) Verbatim() bool                  { return r.verbatim }
 func (r ShadowRequest) UserEdited() bool                { return r.userEdited }
+func (r ShadowRequest) EventID() string                 { return r.eventID }
+func (r ShadowRequest) Identity() string                { return r.identity }
 
 // AsyncPublishRequest is an immutable input for RunAsyncDetached: the decoupled async pipeline
 // that returns a pendingActionID immediately, runs compose/fallback within deadline in the
@@ -89,6 +101,8 @@ type AsyncPublishRequest struct {
 	userEdited bool
 	mode       outboundcompose.Mode
 	onAbort    func(context.Context)
+	eventID    string
+	identity   string
 }
 
 // AsyncPublishOption configures optional fields on AsyncPublishRequest.
@@ -141,6 +155,14 @@ func WithAsyncOnAbort(fn func(context.Context)) AsyncPublishOption {
 	return func(r *AsyncPublishRequest) { r.onAbort = fn }
 }
 
+func WithAsyncEventID(id string) AsyncPublishOption {
+	return func(r *AsyncPublishRequest) { r.eventID = outboundvoice.NormalizeOutboundEventID(id) }
+}
+
+func WithAsyncIdentity(identity string) AsyncPublishOption {
+	return func(r *AsyncPublishRequest) { r.identity = normalizeFunnelIdentity(identity) }
+}
+
 // NewAsyncPublishRequest constructs an immutable AsyncPublishRequest.
 func NewAsyncPublishRequest(actionID string, env visiblewrite.Envelope, ctxReq ContextRequest, opts ...AsyncPublishOption) AsyncPublishRequest {
 	id := strings.TrimSpace(actionID)
@@ -174,6 +196,14 @@ func (r AsyncPublishRequest) Deadline() time.Duration         { return r.deadlin
 func (r AsyncPublishRequest) Verbatim() bool                  { return r.verbatim }
 func (r AsyncPublishRequest) UserEdited() bool                { return r.userEdited }
 func (r AsyncPublishRequest) Mode() outboundcompose.Mode      { return r.mode }
+func (r AsyncPublishRequest) EventID() string                 { return r.eventID }
+func (r AsyncPublishRequest) Identity() string                { return r.identity }
+
+// WithEventID returns a copy of r with the normalized opaque outbound event ID set.
+func (r AsyncPublishRequest) WithEventID(id string) AsyncPublishRequest {
+	r.eventID = outboundvoice.NormalizeOutboundEventID(id)
+	return r
+}
 
 // WithOnAbort returns a copy of r with the given abort callback set.
 func (r AsyncPublishRequest) WithOnAbort(fn func(context.Context)) AsyncPublishRequest {
@@ -311,6 +341,8 @@ type ShadowDraftInput struct {
 	replyInThread     bool
 	sender            string
 	internalWorkspace bool
+	eventID           string
+	identity          string
 }
 
 // ShadowDraftOption configures optional fields on ShadowDraftInput.
@@ -371,6 +403,14 @@ func WithShadowDraftDeadline(d time.Duration) ShadowDraftOption {
 	}
 }
 
+func WithShadowDraftEventID(id string) ShadowDraftOption {
+	return func(in *ShadowDraftInput) { in.eventID = outboundvoice.NormalizeOutboundEventID(id) }
+}
+
+func WithShadowDraftIdentity(identity string) ShadowDraftOption {
+	return func(in *ShadowDraftInput) { in.identity = normalizeFunnelIdentity(identity) }
+}
+
 // NewShadowDraftInput constructs an immutable ShadowDraftInput.
 func NewShadowDraftInput(
 	machine, session, actionID, toolName, channel, target, draft string,
@@ -409,15 +449,29 @@ func MessageSendShadowEligible(
 	defaultSender proto.SenderKey,
 	needsPrivacyReview bool,
 ) (eligible bool, internalWorkspace bool) {
+	ok, internalWS, _ := messageSendShadowEligibility(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview)
+	return ok, internalWS
+}
+
+func messageSendShadowEligibility(
+	identity string,
+	protoOpts []proto.SenderOption,
+	prepOptions []assistantwire.InboxOutboundOption,
+	defaultSender proto.SenderKey,
+	needsPrivacyReview bool,
+) (eligible bool, internalWorkspace bool, skipReason string) {
 	if needsPrivacyReview {
-		return false, false
+		return false, false, FunnelReasonPrivacyBlocked
 	}
 	if !outboundvoice.ShouldApplyStyleAndAutoFix(identity, protoOpts, false) {
-		return false, false
+		return false, false, FunnelReasonBotIdentity
 	}
 	for _, opt := range prepOptions {
-		if opt.ChatScope == connectorwire.OutboundChatScopeBotDM || isSelfChatOption(opt) {
-			return false, false
+		if opt.ChatScope == connectorwire.OutboundChatScopeBotDM {
+			return false, false, FunnelReasonBotIdentity
+		}
+		if isSelfChatOption(opt) {
+			return false, false, FunnelReasonSelfChat
 		}
 	}
 	var chosen *assistantwire.InboxOutboundOption
@@ -430,14 +484,14 @@ func MessageSendShadowEligible(
 	}
 	if chosen != nil && !chosen.Disabled {
 		if chosen.Identity == connectorwire.OutboundIdentityBot {
-			return false, false
+			return false, false, FunnelReasonBotIdentity
 		}
-		// Fail closed: Lark groups can be cross-tenant/external and OutboundChatScopeGroup
+		// Fail closed: external groups can be cross-tenant and OutboundChatScopeGroup
 		// does not attest same-tenant membership.
-		return true, false
+		return true, false, ""
 	}
 	if chosen == nil && outboundvoice.IsBotSenderKey(string(defaultSender)) {
-		return false, false
+		return false, false, FunnelReasonBotIdentity
 	}
 	hasEnabledUser := false
 	for _, opt := range prepOptions {
@@ -447,14 +501,14 @@ func MessageSendShadowEligible(
 		}
 	}
 	if len(prepOptions) > 0 && !hasEnabledUser {
-		return false, false
+		return false, false, FunnelReasonBotIdentity
 	}
-	return true, false
+	return true, false, ""
 }
 
 // MessageSendComposeEligible enforces full shadow-vs-enforce privacy, identity, and self-chat
 // parity for message_send drafts, including local KB self-chat and bot-chat exclusion.
-// All eligible Lark targets fail closed to PrivacyExternalShared (internalWorkspace=false).
+// All eligible targets fail closed to PrivacyExternalShared (internalWorkspace=false).
 func (c *Component) MessageSendComposeEligible(
 	identity string,
 	protoOpts []proto.SenderOption,
@@ -463,14 +517,26 @@ func (c *Component) MessageSendComposeEligible(
 	needsPrivacyReview bool,
 	channel, target, chatTitle, ownerName string,
 ) (eligible bool, internalWorkspace bool) {
-	ok, _ := MessageSendShadowEligible(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview)
+	ok, internalWS, _ := c.messageSendComposeEligibility(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview, channel, target, chatTitle, ownerName)
+	return ok, internalWS
+}
+
+func (c *Component) messageSendComposeEligibility(
+	identity string,
+	protoOpts []proto.SenderOption,
+	prepOptions []assistantwire.InboxOutboundOption,
+	defaultSender proto.SenderKey,
+	needsPrivacyReview bool,
+	channel, target, chatTitle, ownerName string,
+) (eligible bool, internalWorkspace bool, skipReason string) {
+	ok, _, reason := messageSendShadowEligibility(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview)
 	if !ok {
-		return false, false
+		return false, false, reason
 	}
 	if c.isSelfChatTarget(channel, target, chatTitle, ownerName, prepOptions, defaultSender) {
-		return false, false
+		return false, false, FunnelReasonSelfChat
 	}
-	return true, false
+	return true, false, ""
 }
 
 func isSelfChatOption(opt assistantwire.InboxOutboundOption) bool {
@@ -688,6 +754,15 @@ func (c *Component) runShadowWithMode(mode outboundcompose.Mode, req ShadowReque
 	select {
 	case c.sem <- struct{}{}:
 	default:
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerCompose, FunnelStageFailed,
+			WithFunnelEventID(req.eventID),
+			WithFunnelReason(FunnelReasonUnavailable),
+			WithFunnelChannel(req.envelope.Channel().String()),
+			WithFunnelOrigin(req.envelope.Origin().String()),
+			WithFunnelIdentity(req.identity),
+			WithFunnelMode(FunnelModeShadow),
+		))
 		return false
 	}
 	baseCtx := c.baseRunCtx()
@@ -702,14 +777,16 @@ func (c *Component) runShadowWithMode(mode outboundcompose.Mode, req ShadowReque
 		runCtx, cancel := context.WithTimeout(baseCtx, deadline)
 		defer cancel()
 		pack := c.AssembleContextPack(runCtx, req.contextReq)
-		_ = c.composer.Compose(
+		res := c.composer.Compose(
 			runCtx,
 			req.envelope,
 			pack,
 			outboundcompose.WithComposeMode(outboundcompose.ModeShadow),
 			outboundcompose.WithVerbatimRequest(req.verbatim),
 			outboundcompose.WithUserEdited(req.userEdited),
+			outboundcompose.WithEventID(req.eventID),
 		)
+		c.recordComposeOutcomeFunnel(req.eventID, req.identity, outboundcompose.ModeShadow, req.envelope, res)
 	}()
 	return true
 }
@@ -769,7 +846,7 @@ func (c *Component) RunShadowDraft(ctx context.Context, mode outboundcompose.Mod
 		WithAskText(in.ask),
 		WithIncomingContext(in.incomingCtx),
 	)
-	return c.runShadowWithMode(mode, NewShadowRequest(env, ctxReq, WithShadowDeadline(in.deadline)))
+	return c.runShadowWithMode(mode, NewShadowRequest(env, ctxReq, WithShadowDeadline(in.deadline), WithShadowEventID(in.eventID), WithShadowIdentity(in.identity)))
 }
 
 // RunShadowMessageSend checks full shadow-vs-enforce privacy/identity parity for a message_send
@@ -781,6 +858,7 @@ func (c *Component) RunShadowMessageSend(
 	identity string, protoOpts []proto.SenderOption, prepOptions []assistantwire.InboxOutboundOption,
 	defaultSender proto.SenderKey, needsPrivacyReview bool,
 	mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool,
+	origin visiblewrite.Origin, eventID string,
 	ownerName ...string,
 ) bool {
 	if mode == outboundcompose.ModeOff || strings.TrimSpace(draft) == "" {
@@ -795,7 +873,7 @@ func (c *Component) RunShadowMessageSend(
 		return false
 	}
 	return c.RunShadowDraft(ctx, mode, NewShadowDraftInput(
-		machine, session, actionID, "message_send", channel, target, draft, visiblewrite.OriginMain,
+		machine, session, actionID, "message_send", channel, target, draft, normalizeOriginOrMain(origin),
 		WithShadowDraftAccountScope(accountScope),
 		WithShadowDraftChatTitle(chatTitle),
 		WithShadowDraftAsk(ask),
@@ -804,6 +882,8 @@ func (c *Component) RunShadowMessageSend(
 		WithShadowDraftSender(string(defaultSender)),
 		WithShadowDraftInternalWorkspace(internalWS),
 		WithShadowDraftDeadline(outboundcompose.DefaultIMDeadline),
+		WithShadowDraftEventID(eventID),
+		WithShadowDraftIdentity(ResolveMessageSendIdentity(identity, prepOptions, defaultSender)),
 	))
 }
 
@@ -830,6 +910,7 @@ type InboxShadowSnapshot struct {
 	draft       string
 	ask         string
 	mentions    []connectorwire.InboxMention
+	eventID     string
 	valid       bool
 }
 
@@ -875,6 +956,7 @@ func (s InboxShadowSnapshot) Session() string     { return s.session }
 func (s InboxShadowSnapshot) FromMachine() string { return s.fromMachine }
 func (s InboxShadowSnapshot) FromSession() string { return s.fromSession }
 func (s InboxShadowSnapshot) Draft() string       { return s.draft }
+func (s InboxShadowSnapshot) EventID() string     { return s.eventID }
 
 // WithDraft returns a copy of s with an updated draft text while keeping all other snapshot fields immutable.
 func (s InboxShadowSnapshot) WithDraft(draft string) InboxShadowSnapshot {
@@ -892,12 +974,27 @@ func (s InboxShadowSnapshot) WithMentions(mentions []connectorwire.InboxMention)
 	return cp
 }
 
+// WithEventID returns a copy of s carrying a normalized opaque outbound event ID.
+func (s InboxShadowSnapshot) WithEventID(id string) InboxShadowSnapshot {
+	cp := s
+	cp.eventID = outboundvoice.NormalizeOutboundEventID(id)
+	return cp
+}
+
 // ComposeInboxReply runs synchronous, deadline-bounded (30s) outbound composition for an Inbox
 // reply suggestion or on-demand draft with fail-closed PrivacyExternalShared scope, ActionID
 // "inbox:"+itemID, and Revision=expectedVersion, reusing the Component's shared Composer, dedup
 // cache, circuit breaker, and anonymous telemetry sink.
 func (c *Component) ComposeInboxReply(ctx context.Context, snap InboxShadowSnapshot) FrozenPublishResult {
 	if c == nil || !snap.valid || strings.TrimSpace(snap.draft) == "" {
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerCompose, FunnelStageSkipped,
+			WithFunnelEventID(snap.eventID),
+			WithFunnelReason(FunnelReasonEmptyCandidate),
+			WithFunnelChannel(snap.source),
+			WithFunnelOrigin(visiblewrite.OriginInboxAgent.String()),
+			WithFunnelMode(FunnelModeEnforce),
+		))
 		return FrozenPublishResult{
 			finalText:    snap.draft,
 			baselineText: snap.draft,
@@ -906,12 +1003,27 @@ func (c *Component) ComposeInboxReply(ctx context.Context, snap InboxShadowSnaps
 	}
 	target, internalWS := ResolveInboxShadowTarget(snap.source, snap.larkFeedID, snap.larkIsGroup, snap.connThread, snap.mailThread, snap.mailFrom)
 	if target == "" {
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerCompose, FunnelStageSkipped,
+			WithFunnelEventID(snap.eventID),
+			WithFunnelReason(FunnelReasonUnknown),
+			WithFunnelChannel(snap.source),
+			WithFunnelOrigin(visiblewrite.OriginInboxAgent.String()),
+			WithFunnelMode(FunnelModeEnforce),
+		))
 		return FrozenPublishResult{
 			finalText:    snap.draft,
 			baselineText: snap.draft,
 			usedBaseline: true,
 		}
 	}
+	c.RecordFunnelEvent(NewFunnelEvent(
+		FunnelCheckerCompose, FunnelStageEligible,
+		WithFunnelEventID(snap.eventID),
+		WithFunnelChannel(snap.source),
+		WithFunnelOrigin(visiblewrite.OriginInboxAgent.String()),
+		WithFunnelMode(FunnelModeEnforce),
+	))
 	ch, scope := resolveShadowChannelAndScope(snap.source, internalWS)
 	policy, ok := visiblewrite.LookupBuiltin("inbox_suggest")
 	if !ok {
@@ -948,6 +1060,7 @@ func (c *Component) ComposeInboxReply(ctx context.Context, snap InboxShadowSnaps
 		actionID, env, ctxReq,
 		WithAsyncMode(outboundcompose.ModeEnforce),
 		WithAsyncDeadline(outboundcompose.DefaultInboxDeadline),
+		WithAsyncEventID(snap.eventID),
 	))
 }
 
@@ -964,7 +1077,9 @@ func BuildMessageSendAsyncRequest(
 	replyTo string,
 	replyInThread bool,
 	defaultSender string,
+	origin visiblewrite.Origin,
 	mode outboundcompose.Mode,
+	opts ...AsyncPublishOption,
 ) AsyncPublishRequest {
 	ch, scope := resolveShadowChannelAndScope(channel, false)
 	targetOpts := []visiblewrite.PayloadTargetOption{
@@ -987,7 +1102,7 @@ func BuildMessageSendAsyncRequest(
 		visiblewrite.WithActionID(sendID),
 		visiblewrite.WithRevision(1),
 		visiblewrite.WithChannel(ch),
-		visiblewrite.WithOrigin(visiblewrite.OriginMain),
+		visiblewrite.WithOrigin(normalizeOriginOrMain(origin)),
 		visiblewrite.WithPrivacyScope(scope),
 		visiblewrite.WithAsk(ask),
 		visiblewrite.WithTarget(visiblewrite.NewPayloadTarget(ch, target, targetOpts...)),
@@ -1016,14 +1131,15 @@ func BuildMessageSendAsyncRequest(
 	if scopeKey == "" {
 		scopeKey = strings.TrimSpace(sendID)
 	}
-	return NewAsyncPublishRequest(
-		sendID, env, ctxReq,
+	reqOpts := []AsyncPublishOption{
 		WithAsyncCardID(cardID),
 		WithAsyncDedupScope(scopeKey),
 		WithAsyncMode(mode),
 		WithAsyncVerbatim(verbatim),
 		WithAsyncDeadline(outboundcompose.DefaultIMDeadline),
-	)
+	}
+	reqOpts = append(reqOpts, opts...)
+	return NewAsyncPublishRequest(sendID, env, ctxReq, reqOpts...)
 }
 
 // ComposeSync runs bounded synchronous outbound composition (used for one-shot non-live IM cards
@@ -1066,7 +1182,9 @@ func (c *Component) ComposeSync(ctx context.Context, req AsyncPublishRequest) Fr
 		outboundcompose.WithComposeMode(req.mode),
 		outboundcompose.WithVerbatimRequest(req.verbatim),
 		outboundcompose.WithUserEdited(req.userEdited),
+		outboundcompose.WithEventID(req.eventID),
 	)
+	c.recordComposeOutcomeFunnel(req.eventID, req.identity, req.mode, env, res)
 	if req.mode == outboundcompose.ModeShadow {
 		return freezeShadowBaselineResult(pendingID, env, pack, res)
 	}
@@ -1094,6 +1212,7 @@ func (c *Component) RunShadowInboxReply(ctx context.Context, mode outboundcompos
 		WithShadowDraftIncomingContext(snap.incomingCtx),
 		WithShadowDraftInternalWorkspace(internalWS),
 		WithShadowDraftDeadline(outboundcompose.DefaultInboxDeadline),
+		WithShadowDraftEventID(snap.eventID),
 	))
 }
 
@@ -1281,6 +1400,15 @@ func (c *Component) runAsyncDetachedInternal(
 	select {
 	case c.asyncSem <- struct{}{}:
 	default:
+		c.RecordFunnelEvent(NewFunnelEvent(
+			FunnelCheckerCompose, FunnelStageFailed,
+			WithFunnelEventID(req.eventID),
+			WithFunnelReason(FunnelReasonUnavailable),
+			WithFunnelChannel(env.Channel().String()),
+			WithFunnelOrigin(env.Origin().String()),
+			WithFunnelIdentity(req.identity),
+			WithFunnelMode(req.mode.String()),
+		))
 		launched = true
 		finishReady(nil)
 		go func() {
@@ -1325,7 +1453,9 @@ func (c *Component) runAsyncDetachedInternal(
 				outboundcompose.WithComposeMode(req.mode),
 				outboundcompose.WithVerbatimRequest(req.verbatim),
 				outboundcompose.WithUserEdited(req.userEdited),
+				outboundcompose.WithEventID(req.eventID),
 			)
+			c.recordComposeOutcomeFunnel(req.eventID, req.identity, req.mode, env, res)
 			if req.mode == outboundcompose.ModeShadow {
 				// Shadow mode NEVER exposes composed text to the publisher; freeze baseline while preserving telemetry.
 				frozen = freezeShadowBaselineResult(pendingID, env, pack, res)
