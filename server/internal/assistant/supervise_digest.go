@@ -1680,7 +1680,8 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		return e, true, false // the reply's exact session is in AgentReply; no arbitrary last Agent is evidence
 	}
 	if a := v.AutoReview; g.Kind == sigReview && a != nil && a.Round == v.Round && (a.State == autoClean || a.State == autoBlocking || a.State == autoFailed) {
-		e.Review = &prompts.SuperviseReviewed{State: a.State, Count: a.Count, Blocking: a.Blocking, Findings: a.Findings, Error: a.Error}
+		e.Review = &prompts.SuperviseReviewed{State: a.State, Count: a.Count, Blocking: a.Blocking, Findings: a.Findings, Error: a.Error,
+			SameModelWarning: a.SameModelWarning, ReviewerModel: codereview.ReviewerDisplayLabel(a.Launcher, a.Model), WorkerModel: codereview.ReviewerDisplayLabel(a.WorkerLauncher, a.WorkerModel)}
 	}
 	s.briefEntry(ctx, t.ID, &e) // what was asked, in the owner's words (task_brief_digest.go)
 	if g.Kind == sigEscalated {

@@ -89,6 +89,55 @@ func TestRenderEfficiencyAndBloatAcrossAllLocales(t *testing.T) {
 	}); got != "" {
 		t.Fatalf("unknown efficiency line = %q, want empty", got)
 	}
+
+	// Honest M12 metrics: unique PRs, effective pass rate alongside decided rate, and PR coverage.
+	effRate := 6.0 / 9.0
+	covRate := 0.8
+	honest := &assistantwire.SelfCheckThroughput{
+		Efficiency: &assistantwire.SelfCheckEfficiency{
+			TodosCompleted24h:             3,
+			TodosCompleted7d:              10,
+			PRDeliverables24h:             4,
+			PRDeliverables7d:              12,
+			UniquePRDeliverables24h:       1,
+			UniquePRDeliverables7d:        5,
+			AutoReviewClean7d:             6,
+			AutoReviewBlocking7d:          2,
+			AutoReviewFailed7d:            1,
+			AutoReviewCleanRate7d:         0.75,
+			AutoReviewEffectivePassRate7d: &effRate,
+			AutoReviewCoverage7d:          &covRate,
+		},
+	}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		line := RenderEfficiencyLine(lang, honest)
+		if strings.Contains(line, "assistant-self_check.") || strings.Contains(line, "{") || strings.Contains(line, "}") {
+			t.Fatalf("[%s] bad honest efficiency line: %q", lang, line)
+		}
+		for _, want := range []string{"75%", "66.7%", "80%"} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("[%s] missing %q in honest efficiency line: %q", lang, want, line)
+			}
+		}
+	}
+	if enLine := RenderEfficiencyLine(i18n.En, honest); !strings.Contains(enLine, "1 unique PRs") || !strings.Contains(enLine, "5 unique PRs") {
+		t.Fatalf("expected unique PR counts in en line, got %q", enLine)
+	}
+
+	// Failed-only with explicit 0.0 effective pass rate renders 0% across all locales.
+	zero := 0.0
+	failedOnlyEff := &assistantwire.SelfCheckThroughput{
+		Efficiency: &assistantwire.SelfCheckEfficiency{
+			AutoReviewFailed7d:            3,
+			AutoReviewEffectivePassRate7d: &zero,
+		},
+	}
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		line := RenderEfficiencyLine(lang, failedOnlyEff)
+		if !strings.Contains(line, "0%") || strings.Contains(line, "{") || strings.Contains(line, "assistant-self_check.") {
+			t.Fatalf("[%s] bad failed-only effective efficiency line: %q", lang, line)
+		}
+	}
 }
 
 func TestAutopullRecommendationsAcrossLocales(t *testing.T) {

@@ -409,13 +409,24 @@ func RenderEfficiencyLine(lang i18n.Lang, tp *assistantwire.SelfCheckThroughput)
 	}
 	eff := tp.Efficiency
 	var parts []string
-	if eff.TodosCompleted24h > 0 || eff.TodosCompleted7d > 0 || eff.PRDeliverables24h > 0 || eff.PRDeliverables7d > 0 {
-		parts = append(parts, i18n.T(lang, "assistant-self_check.efficiency_todos", i18n.Args{
-			"todos_24h": eff.TodosCompleted24h,
-			"prs_24h":   eff.PRDeliverables24h,
-			"todos_7d":  eff.TodosCompleted7d,
-			"prs_7d":    eff.PRDeliverables7d,
-		}))
+	if eff.TodosCompleted24h > 0 || eff.TodosCompleted7d > 0 ||
+		eff.UniquePRDeliverables24h > 0 || eff.UniquePRDeliverables7d > 0 ||
+		eff.PRDeliverables24h > 0 || eff.PRDeliverables7d > 0 {
+		if eff.UniquePRDeliverables24h == 0 && eff.UniquePRDeliverables7d == 0 && (eff.PRDeliverables24h > 0 || eff.PRDeliverables7d > 0) {
+			parts = append(parts, i18n.T(lang, "assistant-self_check.efficiency_todos", i18n.Args{
+				"todos_24h": eff.TodosCompleted24h,
+				"prs_24h":   eff.PRDeliverables24h,
+				"todos_7d":  eff.TodosCompleted7d,
+				"prs_7d":    eff.PRDeliverables7d,
+			}))
+		} else {
+			parts = append(parts, i18n.T(lang, "assistant-self_check.efficiency_todos_unique_prs", i18n.Args{
+				"todos_24h": eff.TodosCompleted24h,
+				"prs_24h":   eff.UniquePRDeliverables24h,
+				"todos_7d":  eff.TodosCompleted7d,
+				"prs_7d":    eff.UniquePRDeliverables7d,
+			}))
+		}
 	}
 	if eff.TokensPerCompletedTodo7d > 0 {
 		parts = append(parts, i18n.T(lang, "assistant-self_check.efficiency_tokens", i18n.Args{
@@ -424,6 +435,14 @@ func RenderEfficiencyLine(lang i18n.Lang, tp *assistantwire.SelfCheckThroughput)
 	}
 	reviewDecided := eff.AutoReviewClean7d + eff.AutoReviewBlocking7d
 	switch {
+	case reviewDecided > 0 && eff.AutoReviewFailed7d > 0 && eff.AutoReviewEffectivePassRate7d != nil:
+		parts = append(parts, i18n.T(lang, "assistant-self_check.efficiency_autoreview_failed_effective", i18n.Args{
+			"clean":          eff.AutoReviewClean7d,
+			"blocking":       eff.AutoReviewBlocking7d,
+			"failed":         eff.AutoReviewFailed7d,
+			"rate":           Percent(eff.AutoReviewCleanRate7d),
+			"effective_rate": Percent(*eff.AutoReviewEffectivePassRate7d),
+		}))
 	case reviewDecided > 0 && eff.AutoReviewFailed7d > 0:
 		parts = append(parts, i18n.T(lang, "assistant-self_check.efficiency_autoreview_failed", i18n.Args{
 			"clean":    eff.AutoReviewClean7d,
@@ -437,9 +456,19 @@ func RenderEfficiencyLine(lang i18n.Lang, tp *assistantwire.SelfCheckThroughput)
 			"blocking": eff.AutoReviewBlocking7d,
 			"rate":     Percent(eff.AutoReviewCleanRate7d),
 		}))
+	case eff.AutoReviewFailed7d > 0 && eff.AutoReviewEffectivePassRate7d != nil:
+		parts = append(parts, i18n.T(lang, "assistant-self_check.efficiency_autoreview_only_failed_effective", i18n.Args{
+			"failed":         eff.AutoReviewFailed7d,
+			"effective_rate": Percent(*eff.AutoReviewEffectivePassRate7d),
+		}))
 	case eff.AutoReviewFailed7d > 0:
 		parts = append(parts, i18n.T(lang, "assistant-self_check.efficiency_autoreview_only_failed", i18n.Args{
 			"failed": eff.AutoReviewFailed7d,
+		}))
+	}
+	if eff.AutoReviewCoverage7d != nil {
+		parts = append(parts, i18n.T(lang, "assistant-self_check.efficiency_autoreview_coverage", i18n.Args{
+			"coverage": Percent(*eff.AutoReviewCoverage7d),
 		}))
 	}
 	if len(parts) == 0 {
