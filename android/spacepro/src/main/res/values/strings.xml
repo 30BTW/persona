@@ -555,4 +555,15 @@
     <string name="spacepro_demo_prompt_unread_text">Group my unread inbox messages by urgency and suggest concise replies.</string>
     <string name="spacepro_demo_prompt_status_name">status-update</string>
     <string name="spacepro_demo_prompt_status_text">Draft a concise status update from today\'s finished tasks and open blockers.</string>
+    <string name="spacepro_starred_title">Starred messages</string>
+    <string name="spacepro_starred_pill_count">Starred (%1$d)</string>
+    <string name="spacepro_starred_badge">Starred</string>
+    <string name="spacepro_starred_not_saved">Not starred</string>
+    <string name="spacepro_starred_star_desc">Star this message</string>
+    <string name="spacepro_starred_unstar_desc">Remove star from this message</string>
+    <string name="spacepro_starred_remove">Unstar</string>
+    <string name="spacepro_starred_loading">Loading starred messages…</string>
+    <string name="spacepro_starred_empty">No starred messages yet.</string>
+    <string name="spacepro_starred_original_unavailable">The original message is no longer available in this conversation.</string>
+    <string name="spacepro_quick_switcher_kind_starred">Starred</string>
 </resources>

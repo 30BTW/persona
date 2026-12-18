@@ -131,6 +131,15 @@ private fun CockpitContent(
             onRetry = { key, id -> controller.retryPendingPhoto(context, key, id) },
         )
     }
+    val starredActions = remember(controller) {
+        StarredMessageActions(
+            onToggleStar = controller::toggleMessageStar,
+            onUnstarSnapshot = controller::unstarSnapshot,
+            onRefreshList = controller::refreshStarredList,
+            onRetryError = controller::retryStarredMutationOrRefresh,
+            onOpenSnapshot = controller::openStarredSnapshot,
+        )
+    }
     val followPoints = remember(isRtl) {
         setOf(ViewPoint.Front, if (isRtl) ViewPoint.Right else ViewPoint.Left)
     }
@@ -425,6 +434,8 @@ private fun CockpitContent(
                                         onMove = controller::moveSavedPrompt,
                                     )
                                 },
+                                starredActions = starredActions,
+                                onClearHighlightedMessage = controller::clearHighlightedMessage,
                             )
 
                             MainContentSlot.Agents -> AgentsPane(
@@ -553,6 +564,9 @@ private fun CockpitContent(
                         is QuickSwitchTarget.RemoteScreen -> {
                             controller.openRemoteScreenWindow(context, target.machine)
                         }
+                        is QuickSwitchTarget.StarredMessage -> {
+                            controller.openStarredSnapshot(target.snapshot)
+                        }
                     }
                 },
             )
@@ -589,6 +603,16 @@ private fun CockpitDetail(
         onSendQuickPrompt = controller::sendQuickPrompt,
         onToggleToolGroup = controller::toggleToolGroupExpanded,
         photoActions = photoActions,
+        starredActions = remember(controller) {
+            StarredMessageActions(
+                onToggleStar = controller::toggleMessageStar,
+                onUnstarSnapshot = controller::unstarSnapshot,
+                onRefreshList = controller::refreshStarredList,
+                onRetryError = controller::retryStarredMutationOrRefresh,
+                onOpenSnapshot = controller::openStarredSnapshot,
+            )
+        },
+        onClearHighlightedMessage = controller::clearHighlightedMessage,
         onMarkPlanRead = controller::markPlanReviewed,
         onResolveInteraction = controller::resolveInteraction,
         onRetryItems = controller::retrySessionItems,

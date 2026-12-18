@@ -98,6 +98,8 @@ internal data class DetachedAgentWindowSlice(
     val activeDictationForSession: Boolean,
     val voiceStateForSession: VoiceOrbState?,
     val terminalSnapshot: TerminalSnapshot?,
+    val starredMessages: SpatialStarredMessagesState = SpatialStarredMessagesState(),
+    val highlightedTarget: HighlightedMessageTarget? = null,
 ) {
     /** Builds a minimal [SpatialUiState] view containing strictly this window's scoped fields. */
     fun toScopedUiState(): SpatialUiState {
@@ -124,6 +126,8 @@ internal data class DetachedAgentWindowSlice(
             activeDictationSessionKey = if (activeDictationForSession) key else null,
             voiceState = voiceStateForSession ?: VoiceOrbState(),
             terminalSnapshots = if (key != null && terminalSnapshot != null) mapOf(key to terminalSnapshot) else emptyMap(),
+            starredMessages = starredMessages,
+            highlightedMessageTarget = highlightedTarget,
             bannerNotice = bannerNotice,
             approvalReceipt = approvalReceipt,
         )
@@ -177,5 +181,10 @@ internal fun SpatialUiState.toDetachedAgentWindowSlice(targetKey: SessionKey?): 
         activeDictationForSession = dictatingHere,
         voiceStateForSession = if (dictatingHere) voiceState else null,
         terminalSnapshot = targetKey?.let { terminalSnapshots[it] },
+        starredMessages = starredMessages.copy(
+            refs = if (targetKey != null) starredMessages.refs.filterKeys { it.sessionKey == targetKey } else emptyMap(),
+            pendingSources = if (targetKey != null) starredMessages.pendingSources.filterTo(HashSet()) { it.sessionKey == targetKey } else emptySet(),
+        ),
+        highlightedTarget = highlightedMessageTarget?.takeIf { targetKey != null && it.sessionKey == targetKey },
     )
 }

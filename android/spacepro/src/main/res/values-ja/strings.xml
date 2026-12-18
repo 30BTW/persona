@@ -537,4 +537,15 @@
     <string name="spacepro_demo_prompt_unread_text">未読の受信トレイを緊急度別に整理し、簡潔な返信案を提案してください。</string>
     <string name="spacepro_demo_prompt_status_name">進捗レポート作成</string>
     <string name="spacepro_demo_prompt_status_text">本日完了したタスクと残っている課題から簡潔な進捗報告を作成してください。</string>
+    <string name="spacepro_starred_title">スター付きメッセージ</string>
+    <string name="spacepro_starred_pill_count">スター付き (%1$d)</string>
+    <string name="spacepro_starred_badge">スター済み</string>
+    <string name="spacepro_starred_not_saved">スターなし</string>
+    <string name="spacepro_starred_star_desc">このメッセージにスターを付ける</string>
+    <string name="spacepro_starred_unstar_desc">このメッセージのスターを外す</string>
+    <string name="spacepro_starred_remove">解除</string>
+    <string name="spacepro_starred_loading">スター付きメッセージを読み込み中…</string>
+    <string name="spacepro_starred_empty">スター付きメッセージはまだありません。</string>
+    <string name="spacepro_starred_original_unavailable">元のメッセージはこの会話から削除または変更されました。</string>
+    <string name="spacepro_quick_switcher_kind_starred">スター付き</string>
 </resources>

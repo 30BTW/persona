@@ -26,6 +26,7 @@ import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionRowEvent
 import persona.core.contracts.SessionsEvent
+import persona.core.contracts.StarredMessagesEvent
 import persona.core.contracts.TerminalEvent
 import persona.core.contracts.TodoSendStateEvent
 import persona.core.contracts.api.ChatTransport
@@ -77,6 +78,7 @@ internal class SpatialSessionStreamCoordinator(
     private val onRefreshHubParity: (hubGen: Long, connection: OkHttpHubConnection, childScope: CoroutineScope) -> Unit,
     private val onActiveAssistantChanged: () -> Unit = {},
     private val onSavedPromptsEvent: (manager: String?, hubGen: Long) -> Unit = { _, _ -> },
+    private val onStarredMessagesEvent: (manager: String?, hubGen: Long) -> Unit = { _, _ -> },
 ) {
     private val subscribedSessions = mutableSetOf<SessionKey>()
     private val activeTerminalSessions = mutableSetOf<SessionKey>()
@@ -158,10 +160,38 @@ internal class SpatialSessionStreamCoordinator(
         onRecordWorkspaceUpdate(null) { it.copy(activeAssistantSessionKey = sessionKey) }
     }
 
+    /** Ensures an archived/unlisted Agent session row exists in state before opening the inspector for a verified star. */
+    fun ensureAgentSessionStub(
+        sessionKey: SessionKey,
+        title: String,
+        updatedAt: String? = null,
+    ) {
+        if (sessionKey.machineId.isBlank() || sessionKey.sessionId.isBlank()) return
+        synchronized(runtime.hubStorageLock) {
+            state.update { current ->
+                if (current.sessions.any { it.key == sessionKey }) {
+                    current
+                } else {
+                    val stub = Session(
+                        machineId = sessionKey.machineId,
+                        sessionId = sessionKey.sessionId,
+                        title = title,
+                        status = "done",
+                        assistant = false,
+                        updatedAt = updatedAt,
+                    )
+                    runtime.searchOpenedSessions[sessionKey] = stub
+                    current.copy(sessions = current.sessions + stub)
+                }
+            }
+        }
+    }
+
     fun openAssistantSearchResult(
         sessionKey: SessionKey,
         title: String,
         updatedAt: String? = null,
+        manager: String? = null,
     ) {
         if (sessionKey.machineId.isBlank() || sessionKey.sessionId.isBlank()) return
         synchronized(runtime.hubStorageLock) {
@@ -175,6 +205,7 @@ internal class SpatialSessionStreamCoordinator(
                         title = title,
                         status = "idle",
                         assistant = true,
+                        manager = manager,
                         updatedAt = updatedAt,
                     )
                     runtime.searchOpenedSessions[sessionKey] = stub
@@ -987,6 +1018,7 @@ internal class SpatialSessionStreamCoordinator(
             }
             is TerminalEvent -> onApplyTerminalEvent(event, hubGen)
             is SavedPromptsEvent -> onSavedPromptsEvent(event.manager, hubGen)
+            is StarredMessagesEvent -> onStarredMessagesEvent(event.manager, hubGen)
             else -> {
                 if (liveConnection == null) return
                 when (SpatialServerEventProjection.classifyRefreshSignal(event)) {
@@ -996,6 +1028,8 @@ internal class SpatialSessionStreamCoordinator(
                         scheduleCoalescedParityRefresh(hubGen, liveConnection, activeScope)
                     ServerEventRefreshSignal.SavedPrompts ->
                         onSavedPromptsEvent(null, hubGen)
+                    ServerEventRefreshSignal.StarredMessages ->
+                        onStarredMessagesEvent(null, hubGen)
                     ServerEventRefreshSignal.None -> Unit
                 }
             }

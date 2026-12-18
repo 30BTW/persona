@@ -346,6 +346,34 @@ sealed interface PairingStatus {
     data class Failed(val message: String) : PairingStatus
 }
 
+data class HighlightedMessageTarget(
+    val sessionKey: SessionKey,
+    val itemId: String,
+    val sourceFingerprint: String? = null,
+) {
+    fun matches(row: TranscriptRow.MessageRow): Boolean =
+        row.itemId == itemId && (sourceFingerprint == null || row.sourceFingerprint == sourceFingerprint)
+}
+
+data class SpatialStarredMessagesState(
+    val activeManager: String? = null,
+    val supported: Boolean = false,
+    val canWrite: Boolean = false,
+    val count: Int = 0,
+    val refs: Map<persona.core.contracts.api.StarredSource, String> = emptyMap(),
+    val snapshots: List<persona.core.contracts.api.StarredSnapshot> = emptyList(),
+    val pendingSources: Set<persona.core.contracts.api.StarredSource> = emptySet(),
+    val loadingIndex: Boolean = false,
+    val loadingList: Boolean = false,
+    val error: String? = null,
+    val mutationError: String? = null,
+) {
+    fun isStarred(source: persona.core.contracts.api.StarredSource): Boolean = source in refs
+    fun isPending(source: persona.core.contracts.api.StarredSource): Boolean = source in pendingSources
+    fun referenceId(source: persona.core.contracts.api.StarredSource): String? = refs[source]
+    val displayError: String? get() = mutationError ?: error
+}
+
 /** Transcript projection enforcing Super Rule 2 (collapsed tool steps). */
 sealed interface TranscriptRow {
     val stableId: String
@@ -359,6 +387,12 @@ sealed interface TranscriptRow {
         val imageCount: Int = 0,
         val imageItemIds: List<String> = emptyList(),
         val inlineImagePayloads: Map<String, ImagePayload> = emptyMap(),
+        val itemId: String? = null,
+        val itemRole: String? = null,
+        val senderName: String? = null,
+        val sourceFingerprint: String? = null,
+        val fullSize: Int? = null,
+        val starEligible: Boolean = false,
     ) : TranscriptRow
 
     data class ToolGroupRow(
@@ -459,6 +493,8 @@ data class SpatialUiState(
     val sessionFilesBySession: Map<SessionKey, SpatialSessionFilesState> = emptyMap(),
     val secondOpinions: Map<String, SpatialSecondOpinionState> = emptyMap(),
     val savedPrompts: SpatialSavedPromptsState = SpatialSavedPromptsState(),
+    val starredMessages: SpatialStarredMessagesState = SpatialStarredMessagesState(),
+    val highlightedMessageTarget: HighlightedMessageTarget? = null,
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
     val pendingPhotos: Map<SessionKey, List<PendingPhoto>> = emptyMap(),
@@ -768,6 +804,12 @@ fun projectTranscriptRows(
                 val imageCount = attached?.count ?: 0
                 if (body.isEmpty() && imageCount == 0) continue
                 flushTools()
+                val starEligible = item.kind == "text" &&
+                    item.role in setOf("user", "assistant") &&
+                    item.injected == null &&
+                    item.wake != true &&
+                    item.narration != true &&
+                    !item.id.startsWith("realtime-")
                 rows += TranscriptRow.MessageRow(
                     stableId = item.id,
                     isUser = isUser,
@@ -776,6 +818,12 @@ fun projectTranscriptRows(
                     imageCount = imageCount,
                     imageItemIds = attached?.imageItemIds.orEmpty(),
                     inlineImagePayloads = attached?.payloads.orEmpty(),
+                    itemId = item.id,
+                    itemRole = item.role,
+                    senderName = item.from?.trim()?.takeIf(String::isNotEmpty),
+                    sourceFingerprint = item.sourceFingerprint,
+                    fullSize = item.fullSize,
+                    starEligible = starEligible,
                 )
             }
             "image" -> {

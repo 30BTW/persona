@@ -122,6 +122,8 @@ fun CompanionSubwindowContent(
     onSendQuickPrompt: (SessionKey, String) -> Unit = onSendMessage,
     onToggleToolGroup: (String) -> Unit,
     photoActions: PhotoComposerActions? = null,
+    starredActions: StarredMessageActions? = null,
+    onClearHighlightedMessage: (() -> Unit)? = null,
     onMarkPlanRead: (String) -> Unit,
     onResolveInteraction: (Interaction, AnswerAction, AnswerDraft) -> Unit,
     onRetryItems: ((SessionKey) -> Unit)? = null,
@@ -229,6 +231,8 @@ fun CompanionSubwindowContent(
                 onSendQuickPrompt = onSendQuickPrompt,
                 onToggleToolGroup = onToggleToolGroup,
                 photoActions = photoActions,
+                starredActions = starredActions,
+                onClearHighlightedMessage = onClearHighlightedMessage,
                 onMarkPlanRead = onMarkPlanRead,
                 onResolveInteraction = onResolveInteraction,
                 onRetryItems = onRetryItems,
@@ -268,6 +272,8 @@ private fun ColumnScope.AgentInspectorSubwindow(
     onSendQuickPrompt: (SessionKey, String) -> Unit,
     onToggleToolGroup: (String) -> Unit,
     photoActions: PhotoComposerActions?,
+    starredActions: StarredMessageActions? = null,
+    onClearHighlightedMessage: (() -> Unit)? = null,
     onMarkPlanRead: (String) -> Unit,
     onResolveInteraction: (Interaction, AnswerAction, AnswerDraft) -> Unit,
     onRetryItems: ((SessionKey) -> Unit)? = null,
@@ -347,6 +353,8 @@ private fun ColumnScope.AgentInspectorSubwindow(
                         onRetryItems = onRetryItems,
                         onLoadChatImage = onLoadChatImage,
                         photoActions = photoActions,
+                        starredActions = starredActions,
+                        onClearHighlightedMessage = onClearHighlightedMessage,
                     )
                 } else {
                     Text(

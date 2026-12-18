@@ -537,4 +537,15 @@
     <string name="spacepro_demo_prompt_unread_text">按紧急程度归类我的未读收件箱消息，并给出简短回复建议。</string>
     <string name="spacepro_demo_prompt_status_name">起草进度同步</string>
     <string name="spacepro_demo_prompt_status_text">根据今天完成的任务和当前阻塞项，起草一份简明进度同步。</string>
+    <string name="spacepro_starred_title">星标消息</string>
+    <string name="spacepro_starred_pill_count">星标 (%1$d)</string>
+    <string name="spacepro_starred_badge">已星标</string>
+    <string name="spacepro_starred_not_saved">未星标</string>
+    <string name="spacepro_starred_star_desc">收藏此消息</string>
+    <string name="spacepro_starred_unstar_desc">取消收藏此消息</string>
+    <string name="spacepro_starred_remove">取消星标</string>
+    <string name="spacepro_starred_loading">正在加载星标消息…</string>
+    <string name="spacepro_starred_empty">暂无星标消息。</string>
+    <string name="spacepro_starred_original_unavailable">原消息已不在该对话中，无法跳转。</string>
+    <string name="spacepro_quick_switcher_kind_starred">星标</string>
 </resources>

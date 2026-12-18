@@ -80,6 +80,15 @@ fun DetachedAgentWindow(
             onRetry = { key, id -> controller.retryPendingPhoto(context, key, id) },
         )
     }
+    val starredActions = remember(controller) {
+        StarredMessageActions(
+            onToggleStar = controller::toggleMessageStar,
+            onUnstarSnapshot = controller::unstarSnapshot,
+            onRefreshList = controller::refreshStarredList,
+            onRetryError = controller::retryStarredMutationOrRefresh,
+            onOpenSnapshot = controller::openStarredSnapshot,
+        )
+    }
     val session = slice.session
     val computer = slice.computer
     var terminalFocused by remember(targetKey) { mutableStateOf(false) }
@@ -287,6 +296,8 @@ fun DetachedAgentWindow(
                         onRetryItems = controller::retrySessionItems,
                         onLoadChatImage = controller::loadChatImage,
                         photoActions = photoActions,
+                        starredActions = starredActions,
+                        onClearHighlightedMessage = controller::clearHighlightedMessage,
                     )
                 }
             }
