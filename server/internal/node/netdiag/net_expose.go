@@ -1,12 +1,15 @@
-package node
+package netdiag
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/nwverse/persona/server/internal/localpath"
 )
 
 // A computer's exposed loopback ports for tunnels between computers (#18406, nodeproto.NetTunnel): the only ports of
@@ -64,7 +67,7 @@ func SaveNetExpose(path string, ports []int) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return writeFileAtomic(path, append(b, '\n')) // writeAtomic's temp file is 0600, and the rename keeps it
+	return localpath.WriteAtomic(path, bytes.NewReader(append(b, '\n'))) // WriteAtomic's temp file is 0600, and the rename keeps it
 }
 
 // NormalizeNetPorts is ports ascending, each once; an error for a port outside 1–65535 or more than netExposeMost.

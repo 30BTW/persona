@@ -1,4 +1,4 @@
-package tailcatnode
+package netdiag
 
 import (
 	"context"

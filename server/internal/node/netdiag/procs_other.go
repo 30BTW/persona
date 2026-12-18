@@ -1,6 +1,6 @@
 //go:build !linux && !darwin
 
-package machdiag
+package netdiag
 
 import (
 	"context"

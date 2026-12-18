@@ -167,7 +167,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `agent-sandbox-status.json` | [Node Agent sandbox](../../server/internal/node/agentsandbox.go) | No | No | Node-local Agent sandbox status for running sessions. |
 | `agent-dirs-blocked.json` | [Node Agent visibility](../../server/internal/node/agentdirs.go) | No | No | Local policy for which Agent directories the Node exposes. |
 | `herdr-sessions-blocked.json` | [Node terminal integration](../../server/internal/node/herdrsessions.go) | No | No | Local policy for which terminal sessions the Node exposes. |
-| `net-expose.json` | [Node tunnels between computers](../../server/internal/node/net_expose.go) | No | No | Local policy for which loopback ports the user's other computers may reach through a tunnel. |
+| `net-expose.json` | [Node tunnels between computers](../../server/internal/node/netdiag/net_expose.go) | No | No | Local policy for which loopback ports the user's other computers may reach through a tunnel. |
 | `claude-code-plugin/` | [Persona Link Claude integration](../../server/internal/node/claudeplugin.go) | No | No | Persona Link's local Claude Code marketplace and installation. |
 | `claude-plugin.*` | [Persona Link Claude integration](../../server/internal/node/claudeplugin.go) | No | No | Persona Link's local plugin settings and install lock. |
 | `claude-hooks/` | [Node Assistant integration](../../server/internal/node/generated.go) | No | No | Node-generated Claude Code hooks for Agents. |

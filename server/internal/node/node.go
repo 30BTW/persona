@@ -41,13 +41,12 @@ import (
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
-	"github.com/nwverse/persona/server/internal/node/machdiag"
+	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/node/startreceipt"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
-	"github.com/nwverse/persona/server/internal/node/tailcatnode"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
@@ -1278,9 +1277,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	}
 	switch method { // the machine page's diagnosis and cache cleanup (machdiag/)
 	case proto.MethodMachineDiagnose:
-		return machdiag.Diagnose(ctx, params)
+		return netdiag.Diagnose(ctx, params)
 	case proto.MethodMachineCleanup:
-		return machdiag.Cleanup(ctx, params)
+		return netdiag.Cleanup(ctx, params)
 	case proto.MethodMachineStorageCleanup:
 		return n.machineStorageCleanup(ctx, params)
 	}
@@ -2057,7 +2056,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// nil (an older hub, a call that says nothing of it) leaves PATH as it is, [] takes them out.
 			ExtraPath *[]string `json:"extra_path"`
 			// PrivateNetwork: the hub is in office network mode (hub.json security.private_network_only), so this node's
-			// tailcat endpoint stops (tailcatnode.StopTailcat); nil or false (an older hub) leaves it as it is.
+			// tailcat endpoint stops (netdiag.StopTailcat); nil or false (an older hub) leaves it as it is.
 			PrivateNetwork *bool `json:"private_network"`
 			// AgyIdleCompaction: proactive idle auto-compaction policy for Antigravity sessions (agy_idle_compact.go);
 			// nil leaves the current policy (or defaults) unchanged.
@@ -2106,7 +2105,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.recordHeldWriteBoundary()
 		}
 		if c.PrivateNetwork != nil && *c.PrivateNetwork {
-			tailcatnode.StopTailcat()
+			netdiag.StopTailcat()
 		}
 		if c.ExtraPath != nil { // before herdr_autostart: a herdr server the node starts next has them too
 			n.setExtraPath(*c.ExtraPath)

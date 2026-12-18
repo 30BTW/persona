@@ -1,6 +1,6 @@
 //go:build linux
 
-package machdiag
+package netdiag
 
 import (
 	"context"

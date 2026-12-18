@@ -510,11 +510,11 @@ internal/node/imessageport legacy
 internal/node/iphoneport legacy
 internal/node/larkgateport legacy
 internal/node/launchhook legacy
-internal/node/machdiag legacy
 internal/node/machinesexec legacy
 internal/node/mcpcatalog legacy
 internal/node/memoryselect legacy
 internal/node/modelrunreg refactor-split extracted the stateless claude/codex/agy ModelInvoker adapters and registry assembly from the node root modelrun dispatch
+internal/node/netdiag refactor-split coarse network and machine-diagnostics domain (#33387 W8-1c) absorbing the former node/machdiag diagnosis/cleanup catalog and node/tailcatnode tailcat reader, plus the node root port/proxy/expose/tunnel/health/doctor pure cores
 internal/node/nodekit legacy
 internal/node/opencodeusage legacy
 internal/node/resident refactor-split process-long resident kernel skeleton, injectable Handle/Table containers and the extracted private record store moved from the node root hot-upgrade globals in issue-33387 Wave6-1
@@ -526,7 +526,6 @@ internal/node/sessionsearch legacy
 internal/node/startreceipt refactor-split extracted the Agent start receipt store from the node root start_idempotency.go in issue-33341
 internal/node/steerrest legacy
 internal/node/subagentlife legacy
-internal/node/tailcatnode legacy
 internal/node/transcriptindex legacy
 internal/node/transcripttail legacy
 internal/node/tuisubmit legacy

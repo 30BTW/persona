@@ -164,9 +164,12 @@ var movedClusters = []struct {
 	// Session search prefilter and snippet rendering moved whole (#31825); sessions_search.go,
 	// sessions_search_codexapp.go and sessions_search_scan.go stay as the root scan wiring.
 	{"node", "node/sessionsearch", []string{"sessions_search_prefilter.go", "sessions_search_snippet.go"}, nil},
-	// The tailcat reader moved whole as tailcat.go into tailcatnode (#32156); no root tailcat*.go remains and node.go
-	// is the caller.
-	{"node", "node/tailcatnode", []string{"tailcat"}, nil},
+	// The network/diagnostics coarse domain (W8-1c #33387) absorbs the former node/machdiag micro-package whole (the
+	// bounded machine diagnosis / cache-cleanup catalog), the former node/tailcatnode micro-package (the tailcat
+	// endpoint reader), and the node root's low-coupling port/proxy/expose/tunnel/health/doctor pure cores. The root
+	// keeps the *Node-coupled watchers, RPC sockets and launch wiring as thin forwarders. The automatic export check
+	// locks every netdiag export out of the root.
+	{"node", "node/netdiag", nil, nil},
 	// The display inventory moved whole as displays.go into displays (#32156); browser.go, computer.go and
 	// lcu_status.go stay as root callers.
 	{"node", "node/displays", []string{"displays"}, nil},
@@ -1050,12 +1053,14 @@ const clusterHint = "put the code in the subpackage instead (docs/server/archite
 // nodeChildPackageCeiling is the measured number of direct child production packages under
 // internal/node (the same admission scan TestInternalPackagesAdmission uses). W8-0 measured 53.
 // Main then added startreceipt (#33358, +1) while W8-1d folded readonlyguard and vizguard into
-// the coarse node/secgate domain and added secgate (net -1), holding main at 53. W8-1a (#33387)
-// adds the coarse node/workspace domain and folds the flat githunk, toolpath and diskmap
-// micro-packages into it (-3 leaves, +1 domain), so the tree is 51: two below the W8-0 line.
+// the coarse node/secgate domain and added secgate (net -1), holding main at 53. Two Wave 8
+// convergence cuts then landed together: W8-1a (#33387) added coarse node/workspace and folded
+// the flat githunk, toolpath and diskmap micro-packages into it (-3 leaves, +1 domain, net -2);
+// W8-1c (#33387) added coarse node/netdiag and folded node/machdiag and node/tailcatnode into
+// it (-2 leaves, +1 domain, net -1). The merged tree is 50, two below the W8-0 line, so the
+// ceiling is lowered to 50 in this coordinated change.
 // Wave 4-7 scattered the node root's execution domains into these fifty-odd one-off flat children,
 // many under 300 lines; Plan X+ (docs/architecture/control-plane-evolution.md, section 3,
-
 // "Domain-convergence guardrails") forbids growing that scatter further.
 //
 // The number is a ceiling, not a target: the count may only fall. Wave 8's coarse domain convergence (the planned
@@ -1066,7 +1071,7 @@ const clusterHint = "put the code in the subpackage instead (docs/server/archite
 // route is refused; converge it into an existing bounded context or land the coarse domain with the old children
 // folded in. When a convergence change actually lowers the count, lower this ceiling in the same coordinated change;
 // never raise it on its own.
-const nodeChildPackageCeiling = 51
+const nodeChildPackageCeiling = 50
 
 // nodeChildPackages returns the scanned admission packages that are direct children of internal/node. The root
 // package internal/node itself is not counted: only the flat children the micro-package ratchet guards.

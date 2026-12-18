@@ -1,4 +1,4 @@
-// Package machdiag answers a computer's diagnosis and empties its rebuildable caches (#8037, docs/server/machines.md
+// Mach diagnosis answers a computer's diagnosis and empties its rebuildable caches (#8037, docs/server/machines.md
 // "Diagnosis and cleanup"): node methods machine.diagnose and machine.cleanup.
 //
 // It describes; it is not a tunnel. Every question is fixed and bounded: the largest process groups by name, the
@@ -8,7 +8,8 @@
 //
 // The parsers and the rules (grouping, kinds, the walker, the catalog, the cleanup guard) are plain functions over
 // injected readers, tested on any OS; the files with an OS suffix only read the system.
-package machdiag
+
+package netdiag
 
 import (
 	"context"

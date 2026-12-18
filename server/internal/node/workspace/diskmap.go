@@ -41,7 +41,7 @@ type Options struct {
 	GOOS   string
 	Home   string
 	Getenv func(string) string
-	// Caches are the cache catalog's folders on this computer, by id (machdiag.CacheFolders).
+	// Caches are the cache catalog's folders on this computer, by id (netdiag.CacheFolders).
 	Caches map[string]string
 	// CachesInUse says which catalog caches' toolchains run now (nil: none is known to).
 	CachesInUse func(ctx context.Context) map[string]bool

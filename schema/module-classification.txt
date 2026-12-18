@@ -887,11 +887,11 @@ go server/internal/node/imessageport core
 go server/internal/node/iphoneport core
 go server/internal/node/larkgateport core
 go server/internal/node/launchhook core
-go server/internal/node/machdiag core
 go server/internal/node/machinesexec core
 go server/internal/node/mcpcatalog core
 go server/internal/node/memoryselect core
 go server/internal/node/modelrunreg core
+go server/internal/node/netdiag core
 go server/internal/node/nodekit core
 go server/internal/node/opencodeusage core
 go server/internal/node/peerrelaytest core
@@ -906,7 +906,6 @@ go server/internal/node/startreceipt core
 go server/internal/node/steerrest core
 go server/internal/node/subagentlife core
 go server/internal/node/subagentlife/integration core
-go server/internal/node/tailcatnode core
 go server/internal/node/transcriptindex core
 go server/internal/node/transcripttail core
 go server/internal/node/tuisubmit core
