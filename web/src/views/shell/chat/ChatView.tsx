@@ -230,7 +230,7 @@ import { lineItemIds, lineOfItem, loadEarlierForSearch, untilStill, type ChatSea
 import type { SearchLoadOutcome } from "../../../lib/chat-search-history";
 import { chatFiles } from "../../../lib/mentions";
 import { dedupeQueuedOutbox, OutboxBubbles } from "../../chat/OutboxBubbles";
-import { MainRotationSlot, MainRuntimeSlot } from "../../assistant/MainRuntimeSlot";
+import { MainRuntimeSlot, PersistentAssistantStatus } from "../../assistant/MainRuntimeSlot";
 import { AssistantFace, CompactionStrip, useAssistantMenu } from "../../assistant/AssistantChat";
 import { PageBoundary } from "../../PageBoundary";
 import { ViewLayer } from "../../session/ViewLayer";
@@ -838,6 +838,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     }
   }, [mid, sid, sessionClearScope, clearPanelKind, live]);
   const isDirectionLeader = Boolean(assistant && !isMain && assistantInfo?.leaders?.includes(sid));
+  const isPersistentAssistant = isMain || isDirectionLeader;
   const freshSession = Boolean(assistant && !embedded && !chrome && !readOnlySession && !isMain &&
     hubHas(hubFeatures, "assistant_new_segment") && canStartFreshSession(assistantInfo, session));
   const clears = clearsMain ? "main" : freshSession ? "fresh" : undefined;
@@ -1560,7 +1561,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, []);
   // Keep a return position once per conversation opening. A direct message or source link takes priority.
   const sessionKey = `${mid}/${sid}`;
-  const restoresHistory = isMain || isDirectionLeader;
   const directionKey = isDirectionLeader && !embedded && !chrome
     ? JSON.stringify([cache?.scope, cache?.manager ?? skillManager, sessionKey]) : undefined;
   const targetOnOpen = useMemo(() => landAt || peekJump(mid, sid), [mid, sid, landAt]);
@@ -1570,7 +1570,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const saved = assistant && !embedded && !opensAtMessage ? chatPlaceIn() : undefined;
     const remembered = directionKey && !opensAtMessage ? directionPlaces.get(directionKey) : undefined;
     const place = saved?.end ? undefined : saved?.line ? { line: saved.line, offset: saved.offset } : remembered;
-    const offer = isMain && mainChatReturnPosition() === "latest";
+    const offer = isPersistentAssistant && mainChatReturnPosition() === "latest";
     const back = Boolean(place && !offer);
     kept.current = {
       key: sessionKey, place: offer ? undefined : place, offer: offer ? place : undefined, back,
@@ -1985,7 +1985,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       if (!place) return;
       kept.current.place = undefined;
       const el = scroller.current;
-      if (restoresHistory && chatLineRow(el, place.line)) return;
+      if (isPersistentAssistant && chatLineRow(el, place.line)) return;
       follow(true);
       if (el) setScrollTop(el, el.scrollHeight);
     }, GIVE_UP_MS * 2);
@@ -1993,15 +1993,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       clearTimeout(keptLateTimer.current);
       keptLateTimer.current = 0;
     };
-  }, [mid, sid, follow, restoresHistory, setScrollTop]);
+  }, [mid, sid, follow, isPersistentAssistant, setScrollTop]);
 
   useEffect(() => {
     const place = kept.current.place;
-    if (!restoresHistory || opensAtMessage || !place || !live.firstRead || live.replacing) return;
+    if (!isPersistentAssistant || opensAtMessage || !place || !live.firstRead || live.replacing) return;
     let disposed = false;
     void pageToReadingLine(place.line, () => disposed || kept.current.place !== place);
     return () => { disposed = true; };
-  }, [mid, sid, restoresHistory, opensAtMessage, live.firstRead, live.replacing, pageToReadingLine]);
+  }, [mid, sid, isPersistentAssistant, opensAtMessage, live.firstRead, live.replacing, pageToReadingLine]);
 
   const lastId = live.items.at(-1)?.id;
   useEffect(() => {
@@ -2350,7 +2350,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const loadEarlierNearTop = (scrollingUp = false) => {
     const el = scroller.current;
     // A pending return starts at scrollTop 0. Let pageToReadingLine own paging until it lands or is cancelled.
-    if (!el || collapsed || (restoresHistory && kept.current.place)) return;
+    if (!el || collapsed || (isPersistentAssistant && kept.current.place)) return;
     const saved = matchEarlierRead(el, scopeNow.current);
     if (
       !canAutoLoadEarlier({
@@ -3310,7 +3310,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   );
   const feedFrom = assistant ? historyFrom : undefined;
   const sectionScope = !embedded && !chrome && !notFound && !archivedHere && !readOnlySession && !viewingHistory && !detached &&
-    (freshSession || ((isMain || isDirectionLeader) && assistantInfo?.auto_fresh_segment?.enabled &&
+    (freshSession || (isPersistentAssistant && assistantInfo?.auto_fresh_segment?.enabled &&
       skillManager && assistantInfo.manager === skillManager))
     ? JSON.stringify([skillManager, draftKey, live.clearFloorSeq]) : undefined;
   const [autoFreshSection, setAutoFreshSection] = useState<AutoFreshSection>();
@@ -3412,7 +3412,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       earlierRead.current = null;
       // A conversation can land on its cached row before the newest read. That read can replace a disjoint tail.
       // Keep the target until then so the older page can still be found if the cached row disappears.
-      if (!restoresHistory || live.firstRead) clearKeptPlace();
+      if (!isPersistentAssistant || live.firstRead) clearKeptPlace();
       alignRow(row, place.offset);
       first.current = false;
       follow(false);
@@ -3448,7 +3448,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     } else if (!readingAnchor.current || readingAnchor.current.session !== sessionKey) {
       captureReadingAnchor(el);
     }
-  }, [scrollEl, tr.items, assistant, assistantLines, earlier.stretches, earlier.projectedLivePage, earlier.projectedOtherPage, earlier.hasMore, pending, shownPending.length, outbox, visibleOutbox.length, outgoing, replyPreview, streaming, streamEnded, lastLive, busySegment, lines, interactions.length, historyScope, historyNow, firstLiveSeq, hasStretches, sessionKey, tr.replaceEpoch, tr.reconcileEpoch, follow, land, holdLanding, captureReadingAnchor, keepReadingRow, setScrollTop, stopGlide, clearKeptPlace, opensAtMessage, restoresHistory, live.firstRead]);
+  }, [scrollEl, tr.items, assistant, assistantLines, earlier.stretches, earlier.projectedLivePage, earlier.projectedOtherPage, earlier.hasMore, pending, shownPending.length, outbox, visibleOutbox.length, outgoing, replyPreview, streaming, streamEnded, lastLive, busySegment, lines, interactions.length, historyScope, historyNow, firstLiveSeq, hasStretches, sessionKey, tr.replaceEpoch, tr.reconcileEpoch, follow, land, holdLanding, captureReadingAnchor, keepReadingRow, setScrollTop, stopGlide, clearKeptPlace, opensAtMessage, isPersistentAssistant, live.firstRead]);
 
   const handoffGroupState = useMemo(() => new Map<string, boolean>(), [mid, sid]);
   const linesNow = useRef(lines);
@@ -4864,6 +4864,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     [stageEl, view, stageCompact, compactDock, syncStageScroll],
   );
 
+  // The main execution report is main-only. Directions get their state from the live conversation row.
+  const persistentStatus = isPersistentAssistant && !embedded && !notFound && (
+    <PersistentAssistantStatus sid={sid} manager={session?.manager ?? assistantManager}
+      direction={isDirectionLeader ? session : undefined} section={section?.kind === "auto" ? section.ordinal : undefined}
+      showRuntime={chromePlacements.showRunningStatusBar} />
+  );
+
   const page = (
     <div className="@container/session flex h-full min-w-0 flex-col">
       {!embedded && <Header
@@ -4924,7 +4931,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           </Suspense>
         )}
         {isMain && !embedded && <MainRuntimeSlot sid={sid} />}
-        {isMain && !embedded && <MainRotationSlot sid={sid} manager={session?.manager ?? assistantManager} />}
+        {persistentStatus}
         {isAssistant && !embedded && <AssistantUpdateSlot mid={mid} manager={session?.manager ?? assistantManager} />}
         {embedded && !ownedByOuterSwarmHeader && !notFound && (
           <SwarmBoardSlot
@@ -6265,7 +6272,6 @@ export const Header = memo(function Header({
       id: CONVERSATION_NEW_MAIN,
       menuKey: "newmain",
       label: assistantNewMainItem.label,
-      icon: assistantNewMainItem.icon ?? "compose",
       disabled: assistantNewMainItem.disabled,
       onSelect: assistantNewMainItem.onSelect,
     });
