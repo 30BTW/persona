@@ -747,13 +747,18 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	}
 	if replacement == nil {
 		if err := s.savePlan(ctx, p); err != nil {
+			// A cancelled insert may have committed. Only a verified draft can be settled.
+			if scope != nil {
+				s.recordAutomaticStartFailure(ctx, p, nil, err)
+			}
 			return "", err
 		}
 	}
 	showPlan := func(ctx context.Context, plan *TaskPlan) { s.appendPlanFeed(ctx, sessionID, plan, now) }
 	if scope != nil { // no card: a leader's workers start at once, subject to the same standing-revocation gate
-		started, err := s.startPlanWithReleaseOptions(ctx, p.ID, nil, false, &automaticPlanRelease{checkStanding: true}, planStartOptions{})
+		started, err := s.startPlanWithReleaseOptions(ctx, p.ID, nil, false, &automaticPlanRelease{checkStanding: true, worker: true}, planStartOptions{})
 		if err != nil {
+			s.recordAutomaticStartFailure(ctx, p, nil, err)
 			return "", err
 		}
 		var b strings.Builder
@@ -1130,6 +1135,10 @@ func agyRestrictionLabel(origin string, guest bool) string {
 }
 
 func (s *Service) writePlanStartErr(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, planproposal.ErrWorkerRejected) {
+		apierr.WriteBody(w, http.StatusConflict, planproposal.WorkerRejection(s.requestLang(r)))
+		return
+	}
 	var multi *planOverlapConflictsError
 	if errors.As(err, &multi) && len(multi.conflicts) > 0 {
 		first := multi.conflicts[0]

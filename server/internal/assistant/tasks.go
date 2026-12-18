@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -1502,6 +1503,9 @@ func (s *Service) taskRoutes() {
 		out := map[string]any{"plan": s.planWithSpace(r.Context(), p)}
 		if p.State == planDismissed && p.Resolution == planResolutionCovered {
 			out["auto_covered"] = true
+			if p.directWorkerPlan() {
+				out["message"] = i18n.T(s.requestLang(r), "assistant-tasks.worker_plan_covered")
+			}
 		}
 		if warnings := placementSchedulerWarnings(p.Tasks); len(warnings) > 0 {
 			out["warnings"] = warnings

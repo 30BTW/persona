@@ -108,15 +108,13 @@ func (s *Service) startPlanWithOptions(ctx context.Context, id string, edits []P
 type automaticPlanRelease struct {
 	replacement   *TaskPlan
 	checkStanding bool
+	worker        bool
 }
 
 func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, edits []PlanTask, remember bool, automatic *automaticPlanRelease, opts planStartOptions) (_ *TaskPlan, err error) {
 	// An automatic start and a delayed tap must share one admission and its saved result.
 	s.tasks.planStarts.acquire(id)
 	defer s.tasks.planStarts.release(id)
-	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return nil, err
-	}
 	p, err := s.loadPlan(ctx, id)
 	if err != nil {
 		return nil, err
@@ -127,6 +125,13 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 	from := p.State
 	if from != planOpen && (automatic == nil || automatic.replacement == nil || !failedAutomaticRelease(p)) {
 		return nil, errPlanNotOpen
+	}
+	// Decide from the original assignment, before edits or overlap overrides.
+	if p.directWorkerPlan() && (automatic == nil || !automatic.worker) {
+		return s.resolveLegacyWorkerPlan(ctx, p)
+	}
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return nil, err
 	}
 	var retryVersion *time.Time
 	admitted := false
@@ -357,7 +362,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		for attempt := 0; attempt < 2; attempt++ {
 			blocked, curRev := standingRevocationBlocksAutoStart(ctx, s, p.Tasks)
 			if blocked {
-				if from == planOpen {
+				if from == planOpen && !automatic.worker {
 					persistOpenPlanStandingConfirmedScopes(ctx, s, id, p.Tasks)
 				}
 				return nil, planInvalid{errStandingRequiresCard}
@@ -694,6 +699,22 @@ func (s *Service) recordAutomaticStartFailure(ctx context.Context, plan *TaskPla
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer cancel()
+	if plan.directWorkerPlan() {
+		// Admission may have committed even when its caller saw cancellation.
+		// Re-read on a fresh deadline and only decide the exact saved draft.
+		current, err := s.loadPlan(ctx, plan.ID)
+		if err != nil || current.State != planOpen || current.Conversation != plan.Conversation || len(current.Tasks) != len(plan.Tasks) ||
+			!current.UpdatedAt.Truncate(time.Microsecond).Equal(plan.UpdatedAt.Truncate(time.Microsecond)) {
+			return
+		}
+		if slices.ContainsFunc(current.Tasks, func(t PlanTask) bool {
+			return t.TodoID != "" || t.StartOpID != "" || t.LaunchClaimID != "" || t.startAttempt != nil || t.Queue != nil || t.run != nil
+		}) {
+			return
+		}
+		version := current.UpdatedAt
+		plan, previous = current, &version
+	}
 	from := plan.State
 	plan.State = planStarted
 	reason := automaticStartFailureText(s.lang(ctx), cause)
