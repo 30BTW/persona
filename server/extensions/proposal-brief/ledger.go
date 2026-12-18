@@ -349,12 +349,18 @@ func (l *writeLedger) Lookup(ref string) (at time.Time, count int64, ok bool) {
 }
 
 // LookupNormalized resolves a canonical NormalizeDocKey result (as extracted
-// from document text) against the ledger keyed by the same hash.
+// from document text) against the ledger keyed by the same hash. The argument is
+// already normalized to a "feishu:..." or "url:..." key, so it must be hashed
+// directly with hash32, exactly as the write path hashes NormalizeDocKey's
+// result. Running it through HashDocKey32 would normalize a second time:
+// NormalizeDocKey only accepts http(s) URLs and "feishu:" keys, so a "url:" key
+// normalizes to "" and every Notion/Google Docs/generic /docs/ reference would
+// miss the ledger.
 func (l *writeLedger) LookupNormalized(normalizedKey string) (time.Time, int64, bool) {
 	if normalizedKey == "" {
 		return time.Time{}, 0, false
 	}
-	return l.Lookup(HashDocKey32(normalizedKey))
+	return l.Lookup(hash32(normalizedKey))
 }
 
 func (l *writeLedger) Len() int {

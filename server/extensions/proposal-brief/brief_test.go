@@ -210,6 +210,87 @@ func TestObserveNeverRetainsRawReference(t *testing.T) {
 	}
 }
 
+func TestPrepareWithoutCorpusDoesNotFlagUndefinedCodename(t *testing.T) {
+	h := newBriefHandler()
+	// outbound.prepare carries no conversation corpus, so the handler passes nil.
+	doc := "# Rollout Proposal\n\n## Background\nWe are migrating KRONOS and Track Z9 next quarter.\n"
+	res, err := h.Prepare(context.Background(), wire.OutboundPrepareParams{
+		Surface: "document", Purpose: "review", Ask: "Review", Text: doc,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsCode(res.GuardCodes, "undefined_codename") {
+		t.Fatalf("nil corpus must not produce undefined_codename guard code: %v", res.GuardCodes)
+	}
+	for _, a := range res.Annotations {
+		if a.Code == "undefined_codename" {
+			t.Fatalf("nil corpus must not produce undefined_codename annotation: %+v", a)
+		}
+	}
+}
+
+func TestPrepareNewDraftLinkingStaleNotionDocIsNotSelfStale(t *testing.T) {
+	h := newBriefHandler()
+	const staleRef = "https://team.notion.so/Old-Proposal-A-abc123"
+	old := time.Now().Add(-12 * 24 * time.Hour)
+	if err := h.Observe(context.Background(), wire.OutboundObserveParams{
+		Surface: "document", Kind: "doc_write", DocRef: staleRef, Timestamp: old,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Proposal B is a brand-new draft that only references the old Notion doc A.
+	body := "# New Proposal B\n\n## Background\nThis plan builds on the older analysis in " +
+		staleRef + " but is a fresh document.\n"
+	res, err := h.Prepare(context.Background(), wire.OutboundPrepareParams{
+		Surface: "document", Purpose: "review", Ask: "Review", Text: body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsCode(res.GuardCodes, "stale_agent_doc_gt_7d") {
+		t.Fatalf("new draft B referencing stale A must not report the draft itself stale: %v", res.GuardCodes)
+	}
+	var currentStale, referencedStale bool
+	for _, a := range res.Annotations {
+		if a.Code == "stale_agent_doc_gt_7d" {
+			currentStale = true
+		}
+		if a.Code == "brief.referenced_doc_stale" {
+			referencedStale = true
+		}
+	}
+	if currentStale {
+		t.Fatalf("current-draft stale annotation must be absent: %+v", res.Annotations)
+	}
+	if !referencedStale {
+		t.Fatalf("expected a referenced-document stale hint, got %+v", res.Annotations)
+	}
+}
+
+func TestPrepareRecentReferencedDocIsNotFlaggedStale(t *testing.T) {
+	h := newBriefHandler()
+	const ref = "https://docs.google.com/document/d/recentDoc123/edit"
+	if err := h.Observe(context.Background(), wire.OutboundObserveParams{
+		Surface: "document", Kind: "doc_write", DocRef: ref, Timestamp: time.Now().Add(-2 * 24 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := "# Proposal\n\n## Background\nSee " + ref + " for the recent context.\n"
+	res, err := h.Prepare(context.Background(), wire.OutboundPrepareParams{
+		Surface: "document", Purpose: "review", Text: body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range res.Annotations {
+		if a.Code == "brief.referenced_doc_stale" || a.Code == "stale_agent_doc_gt_7d" {
+			t.Fatalf("a recently updated referenced doc must not be stale: %+v", a)
+		}
+	}
+}
+
 func TestLedgerConcurrent(t *testing.T) {
 	stats := newLedger()
 	writes := newWriteLedger(time.Now)

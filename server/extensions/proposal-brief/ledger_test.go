@@ -128,6 +128,63 @@ func TestWriteLedgerConcurrent(t *testing.T) {
 	}
 }
 
+func TestLookupNormalizedHitsCanonicalUrlAndFeishuKeys(t *testing.T) {
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	old := now.Add(-10 * 24 * time.Hour)
+
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"notion", "https://team.notion.so/Proposal-abc", "url:team.notion.so/Proposal-abc"},
+		{"google_docs", "https://docs.google.com/document/d/1234567890abcdef/edit", "url:docs.google.com/document/d/1234567890abcdef/edit"},
+		{"generic_docs_path", "https://docs.example.org/docs/44332211", "url:docs.example.org/docs/44332211"},
+		{"feishu_docx", "https://team.feishu.cn/docx/doxcnLookupNorm01", "feishu:docx/doxcnLookupNorm01"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			norm := NormalizeDocKey(tc.raw)
+			if norm != tc.want {
+				t.Fatalf("NormalizeDocKey(%q) = %q, want %q", tc.raw, norm, tc.want)
+			}
+
+			// The double-normalization trap: HashDocKey32 on an already canonical
+			// url: key returns "" because NormalizeDocKey rejects the url: scheme.
+			if len(tc.want) > 4 && tc.want[:4] == "url:" && HashDocKey32(norm) != "" {
+				t.Fatalf("HashDocKey32 must stay the raw-input helper and reject a canonical url: key")
+			}
+
+			// Write from the raw URL (the Observe path), look up by the extracted
+			// canonical key (the stale-reference path): must collide.
+			l := newWriteLedger(func() time.Time { return now })
+			l.Record(tc.raw, old)
+			at, count, ok := l.LookupNormalized(norm)
+			if !ok {
+				t.Fatalf("LookupNormalized(%q) missed a record written from %q", norm, tc.raw)
+			}
+			if count != 1 || !at.Equal(old) {
+				t.Fatalf("LookupNormalized = at %v count %d, want %v/1", at, count, old)
+			}
+
+			// Bidirectional: recording the canonical key itself must hit the same
+			// canonical-key lookup for both feishu: and url: prefixes.
+			l2 := newWriteLedger(func() time.Time { return now })
+			l2.Record(norm, old)
+			if _, _, ok := l2.LookupNormalized(norm); !ok {
+				t.Fatalf("Record(%q) then LookupNormalized(%q) did not hit", norm, norm)
+			}
+		})
+	}
+}
+
+func TestLookupNormalizedEmptyKey(t *testing.T) {
+	l := newWriteLedger(time.Now)
+	if _, _, ok := l.LookupNormalized(""); ok {
+		t.Fatal("empty normalized key must not resolve")
+	}
+}
+
 func itoa(i int) string {
 	if i == 0 {
 		return "0"

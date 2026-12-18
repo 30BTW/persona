@@ -178,38 +178,46 @@ func TestE2EPrepareRejectedCandidateRaisesGuardCode(t *testing.T) {
 	}
 }
 
-func TestE2EObserveLedgerFeedsStalePrecheck(t *testing.T) {
+func TestE2EObserveLedgerFlagsReferencedStaleDocNotCurrentDraft(t *testing.T) {
 	host := startBriefHost(t)
 	// The stale assertion is deterministic; the model is not needed, so answer
 	// with an error to exercise the fail-open path alongside the ledger lookup.
 	host.Answer("model.complete", func(json.RawMessage) (any, error) {
 		return nil, errors.New("model not configured in test")
 	})
-	const docURL = "https://team.feishu.cn/docx/doxcnStaleE2E01"
+	const staleDocURL = "https://team.feishu.cn/docx/doxcnStaleE2E01"
 	old := time.Now().Add(-10 * 24 * time.Hour).UTC()
 	var raw json.RawMessage
 	if err := host.Call("outbound.observe", wire.OutboundObserveParams{
 		Surface: "document", Kind: "doc_write", Channel: "doc",
-		AccountHash: "acct-hash-anon", DocRef: docURL, Timestamp: old,
+		AccountHash: "acct-hash-anon", DocRef: staleDocURL, Timestamp: old,
 	}, &raw); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
 
+	// The prepared body is a NEW proposal that merely links the old document.
+	// The linked doc is stale, but the draft itself must not be reported stale.
 	out := callPrepare(t, host, wire.OutboundPrepareParams{
 		Surface: "document", Purpose: "review",
-		Text: "The stale proposal is at " + docURL + " and needs review now.",
+		Text: "Our new proposal references the old doc at " + staleDocURL + " for background.",
 	})
-	if !containsCode(out.GuardCodes, "stale_agent_doc_gt_7d") {
-		t.Fatalf("guard codes = %v, want stale_agent_doc_gt_7d", out.GuardCodes)
+	if containsCode(out.GuardCodes, "stale_agent_doc_gt_7d") {
+		t.Fatalf("a referenced link must not attribute staleness to the current draft: codes=%v", out.GuardCodes)
 	}
-	var stale bool
+	var currentStale, referencedStale bool
 	for _, a := range out.Annotations {
 		if a.Code == "stale_agent_doc_gt_7d" {
-			stale = true
+			currentStale = true
+		}
+		if a.Code == "brief.referenced_doc_stale" {
+			referencedStale = true
 		}
 	}
-	if !stale {
-		t.Fatalf("stale annotation missing: %+v", out.Annotations)
+	if currentStale {
+		t.Fatalf("current-draft stale annotation must not be emitted for a referenced link: %+v", out.Annotations)
+	}
+	if !referencedStale {
+		t.Fatalf("expected a brief.referenced_doc_stale hint, got %+v", out.Annotations)
 	}
 }
 

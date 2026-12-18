@@ -272,19 +272,27 @@ func PrecheckProposalDoc(
 		}
 
 		// 2. Undefined internal codenames (absent in H and undefined in doc).
-		fullClean := stripDocNonProse(norm)
-		codenames := findUndefinedCodenames(norm, fullClean, humanCorpus)
-		if len(codenames) > docPrecheckMaxCodenameFindings {
-			codenames = codenames[:docPrecheckMaxCodenameFindings]
-		}
-		report.undefinedCodenames = codenames
-		for _, cn := range codenames {
-			report.findings = append(report.findings, NewDocPrecheckFinding(
-				DocPrecheckUndefinedCodename,
-				cn,
-				"body",
-				"internal codename absent from human conversation history and undefined in document",
-			))
+		// A nil corpus means conversation history was not supplied (the neutral
+		// outbound.prepare contract carries none), so the rule cannot tell
+		// "never mentioned" from "corpus unavailable". Skip it rather than raise
+		// a false undefined_codename that pushes the model to rewrite a real term.
+		// A non-nil corpus — even an explicitly empty one — is an available,
+		// checked vocabulary and keeps the detection behavior.
+		if humanCorpus != nil {
+			fullClean := stripDocNonProse(norm)
+			codenames := findUndefinedCodenames(norm, fullClean, humanCorpus)
+			if len(codenames) > docPrecheckMaxCodenameFindings {
+				codenames = codenames[:docPrecheckMaxCodenameFindings]
+			}
+			report.undefinedCodenames = codenames
+			for _, cn := range codenames {
+				report.findings = append(report.findings, NewDocPrecheckFinding(
+					DocPrecheckUndefinedCodename,
+					cn,
+					"body",
+					"internal codename absent from human conversation history and undefined in document",
+				))
+			}
 		}
 
 		// 3. Pending decisions / sign-off items lacking rationale or trade-off cues.

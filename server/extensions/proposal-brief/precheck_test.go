@@ -108,6 +108,33 @@ Keep Cluster A running (already discussed in human chat).
 	}
 }
 
+func TestPrecheckUndefinedCodenameRequiresCorpus(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	doc := "# Rollout Proposal\n\n## Background\nMigrate KRONOS and Track Z9 this quarter.\n"
+
+	// Nil corpus = history unavailable: the rule must not fire, because it cannot
+	// distinguish "never mentioned" from "corpus not supplied".
+	noCorpus := PrecheckProposalDoc(doc, nil, nil, now)
+	if got := noCorpus.UndefinedCodenames(); len(got) != 0 {
+		t.Fatalf("nil corpus must skip undefined_codename, got %v", got)
+	}
+	if slices.Contains(noCorpus.Codes(), DocPrecheckUndefinedCodename.String()) {
+		t.Fatalf("nil corpus must not emit undefined_codename code: %v", noCorpus.Codes())
+	}
+
+	// A supplied but empty corpus is available: genuinely undefined codenames fire.
+	emptyCorpus := PrecheckProposalDoc(doc, []string{}, nil, now)
+	if got := emptyCorpus.UndefinedCodenames(); !slices.Contains(got, "KRONOS") || !slices.Contains(got, "Track Z9") {
+		t.Fatalf("empty-but-present corpus should still detect codenames, got %v", got)
+	}
+
+	// A real corpus that mentions the codename suppresses it (existing behavior).
+	withHistory := PrecheckProposalDoc(doc, []string{"KRONOS was discussed last week."}, nil, now)
+	if got := withHistory.UndefinedCodenames(); slices.Contains(got, "KRONOS") {
+		t.Fatalf("codename present in corpus must not be flagged, got %v", got)
+	}
+}
+
 func TestPrecheckDecisionMissingRationale(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 
@@ -195,7 +222,9 @@ func TestPrecheckPass1HardeningRegressions(t *testing.T) {
 			"Track RISKS, OPTION, DECISION, and METRIC carefully.\n" +
 			"Timeout stays at chain 5s and lane 2s; compare track A/B and stream I/O with the model I tested and the track I'm running.\n" +
 			"Still flag genuine undefined codenames like Track 2B and ZORRO.\n"
-		rep := PrecheckProposalDoc(doc, nil, nil, now)
+		// An explicitly supplied (even empty) corpus means history is available;
+		// nil is the separate "corpus unavailable" case covered below.
+		rep := PrecheckProposalDoc(doc, []string{}, nil, now)
 		want := []string{"Track 2B", "ZORRO"}
 		if !slices.Equal(rep.UndefinedCodenames(), want) {
 			t.Fatalf("UndefinedCodenames = %v, want %v", rep.UndefinedCodenames(), want)

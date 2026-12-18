@@ -142,10 +142,16 @@ func (h *briefHandler) Prepare(ctx context.Context, p wire.OutboundPrepareParams
 	}
 
 	now := h.now()
-	report := PrecheckProposalDoc(body, nil, h.staleRecordForBody(body, now), now)
+	// The neutral prepare contract carries no reference for the document being
+	// prepared, so its own staleness cannot be resolved here. Links found in the
+	// body are REFERENCES to other documents and must never be passed as the
+	// current document's localRecord: a new draft linking an old doc would
+	// otherwise be falsely told that the draft itself is stale.
+	report := PrecheckProposalDoc(body, nil, nil, now)
 
 	annotations := skeletonPrecheck(p, body)
 	annotations = append(annotations, precheckAnnotations(report)...)
+	annotations = append(annotations, referencedDocStaleAnnotations(h.staleReferencedDocs(body, now))...)
 	h.stats.recordPrechecks(len(annotations))
 
 	// Deterministic rule codes are stable machine signals regardless of whether
@@ -200,27 +206,44 @@ func (h *briefHandler) Observe(_ context.Context, ev wire.OutboundObserveParams)
 	return nil
 }
 
-// staleRecordForBody resolves the oldest matching anonymous write record for
-// document references extracted from the body. Every extension-observed write
-// originates from an agent document operation, so the record is agent-origin.
-func (h *briefHandler) staleRecordForBody(body string, now time.Time) *DocWriteRecord {
+// staleReferencedDocs resolves the anonymous ledger records for document links
+// extracted from the body that are agent-written and unchanged for more than the
+// stale threshold. These are linked/referenced documents, not the document being
+// prepared: every extension-observed write originates from an agent document
+// operation, but a body link points at another document. The returned records
+// therefore drive a clearly-attributed referenced-document hint and are never
+// used as the current draft's localRecord.
+func (h *briefHandler) staleReferencedDocs(body string, now time.Time) []DocWriteRecord {
 	keys := ExtractDocRefKeys(body)
-	if len(keys) == 0 {
+	if len(keys) == 0 || now.IsZero() {
 		return nil
 	}
-	var oldest *DocWriteRecord
+	var stale []DocWriteRecord
 	for _, key := range keys {
 		at, _, ok := h.writes.LookupNormalized(key)
-		if !ok {
+		if !ok || at.IsZero() {
 			continue
 		}
-		rec := NewDocWriteRecord(key, at, "", DocOriginAgent, "doc_write")
-		if oldest == nil || at.Before(oldest.LastWrittenAt()) {
-			recCopy := rec
-			oldest = &recCopy
+		if now.Sub(at) <= docPrecheckStaleThreshold {
+			continue
 		}
+		stale = append(stale, NewDocWriteRecord(key, at, "", DocOriginAgent, "doc_write"))
 	}
-	return oldest
+	return stale
+}
+
+// referencedDocStaleAnnotations maps stale linked documents onto a gentle,
+// explicitly-attributed annotation. It deliberately uses a code distinct from
+// stale_agent_doc_gt_7d, which means the document currently being drafted.
+func referencedDocStaleAnnotations(records []DocWriteRecord) []wire.OutboundAnnotation {
+	if len(records) == 0 {
+		return nil
+	}
+	return []wire.OutboundAnnotation{{
+		Code:     "brief.referenced_doc_stale",
+		Severity: "info",
+		Message:  "A document referenced (linked) from this draft was last updated by an agent more than 7 days ago; verify the linked document is still current before relying on it.",
+	}}
 }
 
 // precheckAnnotations maps the four deterministic engine findings onto the
