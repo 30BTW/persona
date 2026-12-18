@@ -80,16 +80,21 @@ nonisolated struct LocalRequest: Sendable {
     /// The real request keeps off cellular data and expensive networks (`URLRequest.keepOnWiFi`), exposed to
     /// transport-level tests as `timeout` is.
     var wifiOnly = false
+    /// Whether Low Data Mode (`allowsConstrainedNetworkAccess`) remains permitted when `wifiOnly` is true. Defaults to
+    /// `true` for live meeting transcription; background all-day audio uploads set `false`.
+    var allowConstrained = true
 }
 
 nonisolated extension URLRequest {
     /// **Hub transcription on Wi-Fi only** (#3862 phase 5): with `on`, the system itself refuses to send the request over
     /// cellular data or a network marked expensive (a phone's hotspot), whatever the app last saw of the network; a path
     /// that changes under it (Wi-Fi Assist on a weak Wi-Fi, Wi-Fi gone during a retry) fails the request instead.
-    mutating func keepOnWiFi(_ on: Bool) {
+    /// Background uploads may additionally pass `allowConstrained: false` to stay off Low Data Mode links.
+    mutating func keepOnWiFi(_ on: Bool, allowConstrained: Bool = true) {
         guard on else { return }
         allowsCellularAccess = false
         allowsExpensiveNetworkAccess = false
+        if !allowConstrained { allowsConstrainedNetworkAccess = false }
     }
 }
 
@@ -761,10 +766,11 @@ nonisolated struct APIClient: Sendable {
     /// answered as `request` is. The fake transport gets the bytes as the body. `wifiOnly`: the system sends it over
     /// neither cellular data nor an expensive network (**Hub transcription on Wi-Fi only**, `URLRequest.keepOnWiFi`).
     func putBytes(_ path: String, query: [String: String] = [:], data: Data, timeout: TimeInterval = 120,
-                  wifiOnly: Bool = false) async throws -> Data {
+                  wifiOnly: Bool = false, allowConstrained: Bool = true) async throws -> Data {
         if requestRoute != nil {
             let routed = try await preparedForRequest()
-            return try await routed.putBytes(path, query: query, data: data, timeout: timeout, wifiOnly: wifiOnly)
+            return try await routed.putBytes(path, query: query, data: data, timeout: timeout,
+                                             wifiOnly: wifiOnly, allowConstrained: allowConstrained)
         }
         let query = larkScoped(path, query)
         try Self.refuseReplayed(path, query)
@@ -773,7 +779,7 @@ nonisolated struct APIClient: Sendable {
         if let transport {
             do {
                 return try await transport(LocalRequest(method: "PUT", path: path, query: query, body: data, headers: headers, timeout: timeout,
-                                                        wifiOnly: wifiOnly))
+                                                        wifiOnly: wifiOnly, allowConstrained: allowConstrained))
             } catch var error as APIError {
                 error.requestPath = path
                 notifyIfIncompatible(error)
@@ -782,7 +788,7 @@ nonisolated struct APIClient: Sendable {
         }
         var req = URLRequest(url: url(path, query: query), timeoutInterval: timeout)
         req.httpMethod = "PUT"
-        req.keepOnWiFi(wifiOnly)
+        req.keepOnWiFi(wifiOnly, allowConstrained: allowConstrained)
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         clientMetadata.apply(to: &req)
