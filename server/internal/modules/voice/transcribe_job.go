@@ -146,6 +146,7 @@ type trJob struct {
 	noInterim bool
 	firstErr  error
 	behindAt  time.Time
+	prevWin   int // live window that supplied the last verbatim sentence in prev, or -1 after silence or caption fallback
 
 	// replay
 	refs     []trRef

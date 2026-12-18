@@ -643,6 +643,13 @@ func (j *trJob) captionText(s *trSession, w *trWin) string {
 				to = min(it.parts[k+1].from, len(rs))
 			}
 			if p.from < to {
+				// A late revision may finish a sentence already sent in full. Remove
+				// only a matching continuation of this item in the next window.
+				// A fresh caption can legitimately repeat the same words.
+				if k > 0 && p.from > 0 && it.parts[k-1].window == w.n-1 && j.prevWin == w.n-1 &&
+					len(j.prev) > 0 && trSameCaption(string(rs[:to]), j.prev[len(j.prev)-1]) {
+					continue
+				}
 				b.WriteString(string(rs[p.from:to]))
 			}
 		}
@@ -820,6 +827,10 @@ func (j *trJob) finalizeOne(w *trWin) bool {
 	}
 	sentences := spreadSentences(out, speech, trSeconds(w.from), trSeconds(w.to))
 	j.emit(sentences)
+	j.prevWin = -1
+	if pick >= 0 && len(sentences) > 0 && !j.over {
+		j.prevWin = w.n
+	}
 	var dist []string
 	for i, c := range cands {
 		d := fmt.Sprintf("session %d: %d characters", c.s.no, runeLen(texts[i]))
