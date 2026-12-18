@@ -3,6 +3,8 @@ package persona.feature.settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -104,11 +106,14 @@ class ExtensionViewV14Test {
 
     @Test
     fun repeatedArcCommandReusesArcParameters() {
-        val sink = parse("M 0 0 A 5 5 0 0 1 8 0 A 5 5 0 0 1 16 0")
+        // The second arc omits the command letter: A's parameters repeat implicitly.
+        val implicit = parse("M 0 0 A 5 5 0 0 1 8 0 5 5 0 0 1 16 0")
+        val explicit = parse("M 0 0 A 5 5 0 0 1 8 0 A 5 5 0 0 1 16 0")
+        assertEquals(explicit.ops, implicit.ops)
         // Two arc invocations, each a two-segment minor arc.
-        assertEquals(4, cubics(sink).size)
-        assertFloat(16f, cubics(sink).last().x3)
-        assertFloat(0f, cubics(sink).last().y3)
+        assertEquals(4, cubics(implicit).size)
+        assertFloat(16f, cubics(implicit).last().x3)
+        assertFloat(0f, cubics(implicit).last().y3)
     }
 
     @Test
@@ -164,6 +169,103 @@ class ExtensionViewV14Test {
 
         val sweepZero = parse("M 0 -2 A 2 1 90 0 0 0 2")
         assertTrue(cubics(sweepZero).any { it.x3 < -0.9f && kotlin.math.abs(it.y3) < 0.2f })
+    }
+
+    @Test
+    fun radiusCorrectionScalesRadiiToReachEndpoints() {
+        // rx=2, ry=1 cannot span the (0,0)-(10,0) chord: lambda = 6.25, so F.6.6 scales both
+        // radii by sqrt(6.25) = 2.5 -> corrected rx=5, ry=2.5, center (5,0), preserving the 2:1 ratio.
+        val sink = parse("M 0 0 A 2 1 0 0 1 10 0")
+        val segments = cubics(sink)
+        assertEquals(2, segments.size)
+        // The final endpoint is pinned to the exact requested coordinates.
+        assertEquals(10f, segments.last().x3)
+        assertEquals(0f, segments.last().y3)
+
+        sampleCubics(segments).forEach { (x, y) ->
+            val ellipseValue = ((x - 5f) * (x - 5f)) / (5f * 5f) +
+                (y * y) / (2.5f * 2.5f)
+            assertEquals("point ($x,$y) off radius-corrected ellipse", 1.0, ellipseValue.toDouble(), 0.03)
+        }
+        // sweep=1 takes the lower half, reaching the corrected apex (5,-2.5).
+        val nearestApex = sampleCubics(segments).minOf { (x, y) ->
+            sqrt((x - 5f) * (x - 5f) + (y + 2.5f) * (y + 2.5f))
+        }
+        assertTrue("corrected arc misses apex (5,-2.5), nearest=$nearestApex", nearestApex < 0.15f)
+    }
+
+    @Test
+    fun rotatedNonSemicircleArcCounterRotatesCenter() {
+        // Non-semicircle rotated arcs (phi=30/45) with lambda<1 have cxp,cyp != 0; the center must
+        // be counter-rotated back into path space. Expected centers come from the W3C F.6.5 math.
+        data class Case(val phi: Int, val centerX: Float, val centerY: Float)
+        val cases = listOf(
+            Case(30, 5.2199f, 2.9580f),
+            Case(45, 5.0336f, 2.6874f),
+        )
+        cases.forEach { c ->
+            val sink = parse("M 0 0 A 6 4 ${c.phi} 0 1 8 0")
+            val segments = cubics(sink)
+            assertEquals("phi=${c.phi} segment count", 2, segments.size)
+            assertEquals(8f, segments.last().x3)
+            assertEquals(0f, segments.last().y3)
+
+            val phi = Math.toRadians(c.phi.toDouble())
+            val cosPhi = cos(phi)
+            val sinPhi = sin(phi)
+            sampleCubics(segments).forEach { (x, y) ->
+                // Inverse rotation of the corrected center offset into the ellipse local frame.
+                val dx = x - c.centerX
+                val dy = y - c.centerY
+                val localX = cosPhi * dx + sinPhi * dy
+                val localY = -sinPhi * dx + cosPhi * dy
+                val ellipseValue = (localX * localX) / (6f * 6f) + (localY * localY) / (4f * 4f)
+                assertEquals(
+                    "phi=${c.phi} point ($x,$y) off rotated ellipse centered (${c.centerX},${c.centerY})",
+                    1.0,
+                    ellipseValue,
+                    0.03,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun identicalEndpointsTakePrecedenceOverZeroRadius() {
+        // W3C F.6.2 ordering / iOS #35137: identical endpoints are omitted entirely, even when the
+        // radii are zero, so no zero-length lineTo is emitted.
+        val sink = parse("M 0 0 A 0 0 0 0 1 0 0")
+        assertEquals(listOf(Op.MoveTo(0f, 0f)), sink.ops)
+    }
+
+    @Test
+    fun nonFiniteNumericTokensStopParsingWithoutInfinity() {
+        // "1e40" overflows to Float.POSITIVE_INFINITY; the finite guard rejects it instead of
+        // writing non-finite coordinates into the path.
+        val lineOverflow = parse("M 0 0 L 1e40 0")
+        assertEquals(listOf(Op.MoveTo(0f, 0f)), lineOverflow.ops)
+
+        val arcOverflow = parse("M 0 0 A 2 1 0 0 1 1e40 0")
+        assertEquals(listOf(Op.MoveTo(0f, 0f)), arcOverflow.ops)
+    }
+
+    @Test
+    fun arcConversionRejectsDegenerateAndNonFiniteInputs() {
+        assertEquals(
+            emptyList<SvgArcCubic>(),
+            svgArcToCubics(0f, 0f, 0f, 0f, 5f, 5f, 0f, largeArcFlag = false, sweepFlag = true),
+        )
+        assertEquals(
+            emptyList<SvgArcCubic>(),
+            svgArcToCubics(0f, 0f, 1f, 0f, Float.NaN, 5f, 0f, largeArcFlag = false, sweepFlag = true),
+        )
+        assertEquals(
+            emptyList<SvgArcCubic>(),
+            svgArcToCubics(
+                0f, 0f, 1f, 0f, 5f, Float.POSITIVE_INFINITY, 0f,
+                largeArcFlag = false, sweepFlag = true,
+            ),
+        )
     }
 
     @Test

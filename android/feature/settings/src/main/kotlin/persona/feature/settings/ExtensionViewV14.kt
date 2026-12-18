@@ -895,7 +895,9 @@ internal fun parseSvgPath(d: String, originX: Float, originY: Float, scale: Floa
 }
 
 internal fun parseSvgPathInto(d: String, originX: Float, originY: Float, scale: Float, sink: SvgPathSink) {
-    val tokens = SvgPathTokenRegex.findAll(d.take(4096)).map { it.value }.toList()
+    // Mutable so a glued flag/number remainder ("0110" -> flags 0,1 and endpoint 10) can be
+    // written back in place, mirroring the iOS SVGPathParser token remainder.
+    val tokens = SvgPathTokenRegex.findAll(d.take(4096)).map { it.value }.toMutableList()
     var i = 0
     var cmd = ' '
     var curX = 0f
@@ -903,33 +905,27 @@ internal fun parseSvgPathInto(d: String, originX: Float, originY: Float, scale: 
     var startX = 0f
     var startY = 0f
 
-    // A compact arc can glue flags (and the first endpoint digit) into one token, e.g. "0110"
-    // means large=0, sweep=1, endpoint x=10; the remainder is replayed through pendingToken.
-    var pendingToken: String? = null
-
     fun nextFloat(): Float? {
-        val raw = pendingToken
-        if (raw != null) {
-            pendingToken = null
-            return raw.toFloatOrNull()
-        }
-        return tokens.getOrNull(i)?.toFloatOrNull()?.also { i++ }
+        val raw = tokens.getOrNull(i) ?: return null
+        val value = raw.toFloatOrNull() ?: return null
+        // Reject overflow ("1e40" -> Infinity) and NaN so non-finite geometry never reaches Path.
+        if (!value.isFinite()) return null
+        i++
+        return value
     }
 
     fun nextFlag(): Boolean? {
-        val token: String
-        if (pendingToken != null) {
-            token = pendingToken!!
-            pendingToken = null
-        } else {
-            if (i >= tokens.size) return null
-            token = tokens[i]
-            i++
-        }
+        if (i >= tokens.size) return null
+        val token = tokens[i]
         val flag = token.firstOrNull() ?: return null
         if (flag != '0' && flag != '1') return null
         val remainder = token.drop(1)
-        if (remainder.isNotEmpty()) pendingToken = remainder
+        if (remainder.isNotEmpty()) {
+            // Keep the remainder at i so the following nextFlag()/nextFloat() consumes it.
+            tokens[i] = remainder
+        } else {
+            i++
+        }
         return flag == '1'
     }
     fun sx(x: Float) = originX + x * scale
@@ -940,7 +936,6 @@ internal fun parseSvgPathInto(d: String, originX: Float, originY: Float, scale: 
         if (tok.length == 1 && tok[0].isLetter()) {
             cmd = tok[0]
             i++
-            pendingToken = null
             if (cmd == 'Z' || cmd == 'z') {
                 sink.close()
                 curX = startX
@@ -1004,13 +999,13 @@ internal fun parseSvgPathInto(d: String, originX: Float, originY: Float, scale: 
                 val endX = if (cmd == 'a') curX + ex else ex
                 val endY = if (cmd == 'a') curY + ey else ey
                 when {
-                    abs(rx) == 0f || abs(ry) == 0f ->
-                        // SVG treats a zero-radius arc as a straight line to its endpoint.
-                        sink.lineTo(sx(endX), sy(endY))
                     endX == curX && endY == curY ->
-                        // Identical endpoints make the arc degenerate; SVG skips it.
+                        // W3C F.6.2: identical endpoints make the arc degenerate and the whole
+                        // command is omitted (no zero-length lineTo), matching iOS #35137.
                         Unit
                     else -> {
+                        // svgArcToCubics returns empty for a zero radius (or guarded bad input),
+                        // in which case F.6.2 falls back to a straight line to the endpoint.
                         val cubics = svgArcToCubics(curX, curY, endX, endY, rx, ry, rotation, largeArc, sweep)
                         if (cubics.isEmpty()) {
                             sink.lineTo(sx(endX), sy(endY))
@@ -1040,13 +1035,20 @@ internal data class SvgArcCubic(
  * Converts one SVG elliptical arc into cubic Bezier segments using the W3C endpoint-to-center
  * parameterization, splitting the sweep into pieces of at most 90 degrees. Coordinates and radii
  * stay in the path's user space; the caller applies the origin/scale transform to every point.
- * Returns an empty list for a zero-radius arc.
+ * Returns an empty list for a zero-radius arc, identical endpoints, or non-finite input.
  */
 internal fun svgArcToCubics(
     x1: Float, y1: Float, x2: Float, y2: Float,
     rxIn: Float, ryIn: Float, xAxisRotationDeg: Float,
     largeArcFlag: Boolean, sweepFlag: Boolean,
 ): List<SvgArcCubic> {
+    if (!x1.isFinite() || !y1.isFinite() || !x2.isFinite() || !y2.isFinite() ||
+        !rxIn.isFinite() || !ryIn.isFinite() || !xAxisRotationDeg.isFinite()
+    ) {
+        return emptyList()
+    }
+    if (x1 == x2 && y1 == y2) return emptyList()
+
     val rx = abs(rxIn).toDouble()
     val ry = abs(ryIn).toDouble()
     if (rx == 0.0 || ry == 0.0) return emptyList()
@@ -1141,13 +1143,17 @@ internal fun svgArcToCubics(
             end.first - kappa * endDerivative.first,
             end.second - kappa * endDerivative.second,
         )
+        // Pin the final cubic endpoint to the exact requested endpoint so rounding in the
+        // trigonometric endpoint reconstruction cannot break closing/continuation seams.
+        val endpointX = if (index == segmentCount - 1) x2.toDouble() else end.first
+        val endpointY = if (index == segmentCount - 1) y2.toDouble() else end.second
         SvgArcCubic(
             x1 = control1.first.toFloat(),
             y1 = control1.second.toFloat(),
             x2 = control2.first.toFloat(),
             y2 = control2.second.toFloat(),
-            x3 = end.first.toFloat(),
-            y3 = end.second.toFloat(),
+            x3 = endpointX.toFloat(),
+            y3 = endpointY.toFloat(),
         )
     }
 }
