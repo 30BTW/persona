@@ -541,6 +541,14 @@ func Answer(items []proto.Item) []proto.Item {
 			last = &items[i]
 			texts = append(texts, it)
 			parts = append(parts, transcript.AnswerPart{Text: it.Text})
+		case it.Role == "assistant" && it.Kind == proto.KindThinking && it.FullSize == 0 &&
+			transcript.ReplyPlaceholder(it.Text):
+			// The node projects a whole-reply sentinel (foreground work or a background round) as folded
+			// thinking. Keep it as the terminal placeholder answer so channel recovery still asks again and
+			// names the sentinel instead of mistaking an earlier progress line for the final reply.
+			last = &items[i]
+			texts = append(texts, it)
+			parts = append(parts, transcript.AnswerPart{Text: it.Text})
 		case it.Kind == proto.KindToolUse:
 			if n := len(parts); n > 0 {
 				parts[n-1].BeforeTool = true
