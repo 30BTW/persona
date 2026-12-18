@@ -348,6 +348,7 @@ go server/internal/assistant/inboxoffer/inboxofferadapt core
 go server/internal/assistant/inboxoffer/inboxoffertest core
 go server/internal/assistant/inboxreconcile core
 go server/internal/assistant/inboxread core
+go server/internal/assistant/inboxrun core
 go server/internal/assistant/inboxsend core
 go server/internal/assistant/inboxtranslate core
 go server/internal/assistant/inboxview core
