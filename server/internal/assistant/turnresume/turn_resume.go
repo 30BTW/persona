@@ -193,11 +193,11 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 		return
 	}
 	if len(t.ConfigFingerprint) == 32 && string(t.ConfigFingerprint) != string(turnConfigFingerprint(conv)) {
-		c.manual(ctx, t, "execution configuration changed since the interrupted turn")
+		c.manual(ctx, t, "execution configuration changed since the interrupted turn", true)
 		return
 	}
 	if active.Engine != "claude" && active.Launcher != "claude" {
-		c.manual(ctx, t, "only Claude transcripts are supported")
+		c.manual(ctx, t, "only Claude transcripts are supported", true)
 		return
 	}
 	var execution proto.AssistantExecution
@@ -239,19 +239,25 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 			// live process; a running/starting continuation is left for the turn-end
 			// settlement and the next scan.
 			if resumeStallManual(execution.State, time.Since(t.UpdatedAt)) {
-				c.manual(ctx, t, "continuation ended without a final answer")
+				// The ordinary continuation was already sent and the channel read
+				// layer spans it as the same turn; its watcher settles the topic.
+				c.manual(ctx, t, "continuation ended without a final answer", false)
 			}
 			return
 		}
+	case transcript.TurnResumeStopped:
+		// The owner stopped the turn; the channel watcher sends the stop ending.
+		c.manual(ctx, t, string(reason), false)
+		return
 	case transcript.TurnResumeUnsafeTool,
-		transcript.TurnResumeNoOwner, transcript.TurnResumeBadBoundary, transcript.TurnResumeStopped:
-		c.manual(ctx, t, string(reason))
+		transcript.TurnResumeNoOwner, transcript.TurnResumeBadBoundary:
+		c.manual(ctx, t, string(reason), true)
 		return
 	default:
 		return // truncated/cut page or an unclassified state: retry on the next scan, do not burn the budget
 	}
 	if boundary.LastItemID() == "" || boundary.LastSeq() <= 0 {
-		c.manual(ctx, t, "missing checkpoint identity")
+		c.manual(ctx, t, "missing checkpoint identity", true)
 		return
 	}
 	publicLastItemID := active.ItemID(boundary.LastItemID())
@@ -285,17 +291,17 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 		Interrupted: true,
 		Dangling:    dangling,
 	})
+	// The continuation is one ordinary, fully-tooled manager message sent through
+	// the normal once-only send path. The node resumes the existing transcript
+	// with every tool; calls that already have a recorded result stay in history
+	// and are not re-executed. The unique turn-resume: id is recognized by the
+	// channel read layer as the same turn's continuation, so the waiting Feishu/
+	// Lark run keeps spanning it and posts the final answer to the original topic.
+	continuationID := transcript.AutoResumeClientIDPrefix + token
 	params := map[string]any{
-		"session_id":          t.Session,
-		"text":                resumeText,
-		"is_main":             false,
-		"answer_again_after":  publicLastItemID,
-		"owner_client_msg_id": t.ClientMsgID,
-		"owner_text_hash":     t.OwnerTextHash,
-		"checkpoint_seq":      boundary.LastSeq(),
-		"claim_token":         token,
-		"once_id":             "turn-resume-" + token,
-		"resume_kind":         "interrupted",
+		"session_id":    t.Session,
+		"text":          resumeText,
+		"client_msg_id": continuationID,
 	}
 	if active.Launcher != "" {
 		params["launcher"] = active.Launcher
@@ -307,15 +313,21 @@ func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
 		params["model"] = active.Model
 		params["effort"] = active.Effort
 	}
-	callErr := c.host.Call(ctx, t.Machine, assistantwire.DeviceAssistantResumeTurn, params, nil)
+	// Re-check the durable fence immediately before the one send: a newer owner
+	// message or Stop after the claim cancels the continuation.
+	if ok, err := ledger.TurnResumeDispatchCurrent(ctx, fence, token); err != nil || !ok {
+		c.host.Logf("turn resume %s: dispatch fence lost before send (ok=%v err=%v)", shortID(t.Session), ok, err)
+		return
+	}
+	callErr := c.host.Call(ctx, t.Machine, assistantwire.DeviceSessionSendOnce, params, nil)
 	if callErr != nil {
 		// An uncertain transport error may still have reached the node. The claim
 		// is never retried automatically; terminal reconciliation decides whether
 		// the continuation produced an answer.
-		c.host.Logf("turn resume %s: dispatch failed: %v", shortID(t.Session), callErr)
+		c.host.Logf("turn resume %s: continuation send failed: %v", shortID(t.Session), callErr)
 		return
 	}
-	c.host.Logf("turn resume %s: dispatched one continuation after %d verified tool calls", shortID(t.Session), boundary.ToolCalls())
+	c.host.Logf("turn resume %s: sent one tooled continuation after %d verified tool calls", shortID(t.Session), boundary.ToolCalls())
 }
 
 func (c *Component) SettleLedger(ctx context.Context, machine, physicalSession string, failed bool) {
@@ -350,7 +362,9 @@ func (c *Component) SettleLedger(ctx context.Context, machine, physicalSession s
 				continue
 			}
 			if failed {
-				c.manual(ctx, t, "continuation failed without a verified final answer")
+				// The continuation was already sent and the channel read layer
+				// spans it as the same turn; its watcher reports the failed end.
+				c.manual(ctx, t, "continuation failed without a verified final answer", false)
 				continue
 			}
 			c.RecoverOne(ctx, t)
@@ -359,7 +373,11 @@ func (c *Component) SettleLedger(ctx context.Context, machine, physicalSession s
 	}
 }
 
-func (c *Component) manual(ctx context.Context, t db.TurnExecution, reason string) {
+// manual settles the turn as needing a human. notify asks this package to post
+// one visible interruption notice to the originating channel topic when the
+// turn can never be auto-resumed. Owner stops and a continuation already sent
+// rely on the channel watcher's own ending, so they pass notify=false.
+func (c *Component) manual(ctx context.Context, t db.TurnExecution, reason string, notify bool) {
 	if t.State == db.TurnNeedsManual {
 		return
 	}
@@ -368,6 +386,9 @@ func (c *Component) manual(ctx context.Context, t db.TurnExecution, reason strin
 		return
 	}
 	c.host.Logf("turn resume %s: needs manual continuation: %s", shortID(t.Session), reason)
+	if notify {
+		c.notifyInterruptedChannel(ctx, t)
+	}
 }
 
 func randomTurnToken() string {

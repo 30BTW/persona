@@ -54,7 +54,7 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 		if err != nil {
 			return err
 		}
-		run.MachineID, run.SessionID, run.TargetKind, run.Probe = sess.MachineID, sess.SessionID, targetPersona, ""
+		run.MachineID, run.SessionID, run.TargetKind, run.Probe = s.turnResumeComponent().AdoptFeishuStart(sess.MachineID, sess.SessionID, messageID, text, targetPersona)
 		if t.Kind == targetPersona {
 			bound := botTarget{Kind: targetPersona, MachineID: sess.MachineID, SessionID: sess.SessionID}
 			if run.Ext["chat"] != "" && run.Ext["thread"] != "" {
@@ -79,7 +79,7 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 		if !t.Agent() {
 			s.UserSpoke(ctx, SessionRef{MachineID: rt.machine, SessionID: sid})
 			var err error
-			if p, err = s.SendParams(ctx, SendParams{MachineID: rt.machine, SessionID: sid, Params: p}); err != nil {
+			if p, err = s.SendParams(ctx, SendParams{MachineID: rt.machine, SessionID: sid, Params: p, ChannelOwner: true}); err != nil {
 				return err
 			}
 		}

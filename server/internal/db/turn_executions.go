@@ -171,6 +171,16 @@ func (d *DB) RecordOwnerTurnInput(ctx context.Context, machine, session, clientM
 	})
 }
 
+// TurnExecutionExists reports whether one durable owner-turn row was recorded.
+func (d *DB) TurnExecutionExists(ctx context.Context, machine, session, clientMsgID string) (bool, error) {
+	var ok bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS(
+	  SELECT 1 FROM conversation_turn_executions
+	  WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3)`,
+		machine, session, clientMsgID).Scan(&ok)
+	return ok, err
+}
+
 // RecordTurnStop invalidates every unfinished continuation before the manager
 // forwards a Stop. The node's own StopCause remains a second, independent fence.
 func (d *DB) RecordTurnStop(ctx context.Context, machine, session string) error {

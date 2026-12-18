@@ -108,3 +108,18 @@ func TestTurnResumeCheckpointRejectsOldGeneration(t *testing.T) {
 		t.Fatalf("stale epoch checkpoint: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestTurnExecutionExists(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	if ok, err := d.TurnExecutionExists(ctx, "root-machine", "root-chat", "owner-1"); err != nil || ok {
+		t.Fatalf("before record: ok=%v err=%v", ok, err)
+	}
+	turnResumeTestRow(t, d, "owner-1")
+	if ok, err := d.TurnExecutionExists(ctx, "root-machine", "root-chat", "owner-1"); err != nil || !ok {
+		t.Fatalf("after record: ok=%v err=%v", ok, err)
+	}
+	if ok, err := d.TurnExecutionExists(ctx, "root-machine", "root-chat", "missing"); err != nil || ok {
+		t.Fatalf("missing id: ok=%v err=%v", ok, err)
+	}
+}

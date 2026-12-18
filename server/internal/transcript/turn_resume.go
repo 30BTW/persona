@@ -86,6 +86,19 @@ func AssessTurnResumeSettled(items []proto.Item, ownerID string, checkpointSeq i
 	return assessTurnResume(items, ownerID, ownerHash, true, checkpointSeq)
 }
 
+// AutoResumeClientIDPrefix marks the ordinary "continue" message the one-shot
+// restart recovery sends into the conversation. It is not an owner delivery:
+// the transcript assessment treats it as the fenced continuation, and channel
+// watchers re-point their run at this id so the answer returns to the original
+// topic.
+const AutoResumeClientIDPrefix = "turn-resume:"
+
+// IsAutoResumeContinuationID reports whether id names the recovery's own
+// continuation message rather than an owner input.
+func IsAutoResumeContinuationID(id string) bool {
+	return strings.HasPrefix(id, AutoResumeClientIDPrefix)
+}
+
 // TurnResumeDanglingCall identifies one tool_use whose result is absent. Fields stay
 // unexported so the verdict adds no exported record to the frozen transcript package;
 // the assistant layer reads it through the accessors.
@@ -157,7 +170,7 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 		if it.Role == "user" && it.ToolUseID == "" && (it.Kind == proto.KindText || it.Kind == proto.KindImage) {
 			injected := prompts.ParseInjected(it.Text)
 			if injected != nil && injected.State == "answer_again" && it.Seq > checkpointSeq &&
-				it.ClientMsgID == "" && !it.Queued {
+				(it.ClientMsgID == "" || IsAutoResumeContinuationID(it.ClientMsgID)) && !it.Queued {
 				inOwnerOpening = false
 				if !settled {
 					// A continuation prompt already exists but this is the pre-dispatch
@@ -217,11 +230,9 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 				ownerAnswered = true
 			}
 		case phaseContinuation:
-			if it.Kind == proto.KindToolUse && settled && it.Seq > checkpointSeq {
-				// The fenced continuation runs with every tool denied; a new tool call after
-				// the checkpoint means the fence was bypassed.
-				return out, TurnResumeUnsafeTool
-			}
+			// The automatic continuation is an ordinary fully-tooled turn (the
+			// owner asked to keep every tool available), so tool calls after the
+			// checkpoint are expected rather than a fence bypass.
 			if isFinalResumeAnswer(it) {
 				continuationAnswered = true
 			}

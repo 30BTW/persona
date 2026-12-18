@@ -146,6 +146,42 @@ func TestAssessTurnResumePreDispatchSeesContinuationPromptAsNewInput(t *testing.
 	}
 }
 
+// The ordinary restart continuation carries the turn-resume: client id and keeps
+// every tool: a tool call after it must not be treated as a fence bypass, and a
+// final answer settles the turn.
+func TestAssessTurnResumeTooledContinuationSettles(t *testing.T) {
+	items := resumeToolBatch(resumeOwnerItems(), "mcp__persona__kb_search")
+	checkpoint := items[len(items)-1].Seq
+	prompt := prompts.RenderAssistantAnswerAgain(prompts.AssistantAnswerAgain{Language: "English", Interrupted: true})
+	contID := AutoResumeClientIDPrefix + "tok"
+	items = append(items,
+		proto.Item{ID: "prompt#0", Seq: checkpoint + 1, Role: "user", Kind: proto.KindText, Text: prompt, ClientMsgID: contID},
+		proto.Item{ID: "tool-bash#0", Seq: checkpoint + 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "bash-1", ToolName: "Bash"},
+		proto.Item{ID: "tool-bash-r#0", Seq: checkpoint + 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "bash-1", Text: "fresh data"},
+		proto.Item{ID: "answer#0", Seq: checkpoint + 4, Role: "assistant", Kind: proto.KindText, Text: "Here is the answer."},
+	)
+	boundary, reason := AssessTurnResumeSettled(items, "owner-1", checkpoint, nil)
+	if reason != TurnResumeAlreadyAnswered || !boundary.HasFinalAnswer() {
+		t.Fatalf("tooled continuation: reason=%q boundary=%+v", reason, boundary)
+	}
+	if !IsAutoResumeContinuationID(contID) || IsAutoResumeContinuationID("larkx-123") {
+		t.Fatal("continuation id predicate mismatch")
+	}
+}
+
+// Before the continuation is claimed, its turn-resume id must still read as an
+// existing continuation so the one-shot budget is never spent twice.
+func TestAssessTurnResumeTooledContinuationPreDispatchIsNewInput(t *testing.T) {
+	items := resumeToolBatch(resumeOwnerItems(), "mcp__persona__kb_search")
+	checkpoint := items[len(items)-1].Seq
+	prompt := prompts.RenderAssistantAnswerAgain(prompts.AssistantAnswerAgain{Language: "English", Interrupted: true})
+	items = append(items, proto.Item{ID: "prompt#0", Seq: checkpoint + 1, Role: "user", Kind: proto.KindText,
+		Text: prompt, ClientMsgID: AutoResumeClientIDPrefix + "tok"})
+	if _, reason := AssessTurnResume(items, false, "owner-1"); reason != TurnResumeNewInput {
+		t.Fatalf("tooled continuation pre-dispatch reason=%q, want NewInput", reason)
+	}
+}
+
 func TestAssessTurnResumeClippedFinalAnswer(t *testing.T) {
 	t.Run("clipped owner reply counts as already answered", func(t *testing.T) {
 		items := append(resumeOwnerItems(), proto.Item{
