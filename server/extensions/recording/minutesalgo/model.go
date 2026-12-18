@@ -102,6 +102,21 @@ type (
 	TodoAction          = minuteswire.TodoAction
 	DebateLabels        = minuteswire.DebateLabels
 	DebateRenderOptions = minuteswire.DebateRenderOptions
+
+	// Merge-notes and the B2-4b build/render contracts.
+	MergeNote        = minuteswire.MergeNote
+	MergePart        = minuteswire.MergePart
+	ActionID         = minuteswire.ActionID
+	ArtifactKind     = minuteswire.ArtifactKind
+	BuiltPoint       = minuteswire.BuiltPoint
+	BuiltItem        = minuteswire.BuiltItem
+	BuiltAction      = minuteswire.BuiltAction
+	ReferenceSource  = minuteswire.ReferenceSource
+	MinutesReference = minuteswire.MinutesReference
+	Minutes          = minuteswire.Minutes
+	BuildInput       = minuteswire.BuildInput
+	RenderLabels     = minuteswire.RenderLabels
+	RenderOptions    = minuteswire.RenderOptions
 )
 
 // Debate statuses re-export the wire contract's closed vocabulary under the
@@ -109,4 +124,20 @@ type (
 const (
 	DebateOpen    = minuteswire.DebateOpen
 	DebateSettled = minuteswire.DebateSettled
+)
+
+// Shared-material kinds re-export the wire contract's closed vocabulary.
+const (
+	ArtifactDoc   = minuteswire.ArtifactDoc
+	ArtifactImage = minuteswire.ArtifactImage
+	ArtifactFile  = minuteswire.ArtifactFile
+	ArtifactLink  = minuteswire.ArtifactLink
+)
+
+// Merge-note and minutes-build limits, copied verbatim from the writers.
+const (
+	// MergeNoteRunes caps a merge-call note's text (writers minutesNoteRunes).
+	MergeNoteRunes = 160
+	// MaxItems is the per-section cap after spreading (writers minutesMaxItems).
+	MaxItems = 100
 )

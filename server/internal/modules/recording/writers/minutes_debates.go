@@ -117,34 +117,30 @@ func debateNotesForMerge(a minutesAnswer, lines map[int]int, lineByN map[int]min
 	return fromExtMergeDebates(out)
 }
 
-// debates writes the Disagreements section of minutes.md, or nothing when list is empty. The structure and wording
-// assembly are minutesalgo.RenderDebatesMarkdown; the translated labels and the Core speaker-who suffix stay here.
-func (w *minutesMarkdown) debates(list []MinutesDebate) {
-	if len(list) == 0 {
-		return
-	}
-	l := w.l
-	opts := minutesalgo.DebateRenderOptions{
+// minutesDebateOptions builds the reused disagreement-section render options for the pure minutes Markdown renderer:
+// the translated labels and the Core speaker-who suffix stay here, while the structure and wording assembly are
+// minutesalgo.RenderDebatesMarkdown. The clock and layout escape are the minutes renderer's own.
+func minutesDebateOptions(l i18n.Lang, clock func(float64) string, esc func(string) string, debateWho func(MinutesDebatePosition, i18n.Lang, func(string) string) string) minutesalgo.DebateRenderOptions {
+	return minutesalgo.DebateRenderOptions{
 		Labels: minutesalgo.DebateLabels{
 			Heading:       i18n.T(l, "kb-minutes.debates"),
 			StatusOpen:    i18n.T(l, "kb-minutes.debate_status", i18n.Args{"status": i18n.T(l, "kb-minutes.debate_open")}),
 			StatusSettled: i18n.T(l, "kb-minutes.debate_status", i18n.Args{"status": i18n.T(l, "kb-minutes.debate_settled")}),
 			Outcome:       i18n.T(l, "kb-minutes.debate_outcome"),
 		},
-		Clock: w.at,
-		Esc:   w.esc,
+		Clock: clock,
+		Esc:   esc,
 		Who: func(p minutesalgo.StoredPosition) string {
 			wp := fromExtStoredPosition(p)
-			if w.debateWho != nil {
-				return w.debateWho(wp, l, w.esc)
+			if debateWho != nil {
+				return debateWho(wp, l, esc)
 			}
 			if wp.Who != "" {
-				return i18n.T(l, "kb-minutes.who", i18n.Args{"who": w.esc(wp.Who)})
+				return i18n.T(l, "kb-minutes.who", i18n.Args{"who": esc(wp.Who)})
 			}
 			return ""
 		},
 	}
-	minutesalgo.RenderDebatesMarkdown(&w.b, toExtStoredDebates(list), opts)
 }
 
 // clearDebateAttribution clears computed timeline attribution (over, speaker, speaker_unsure) while keeping span, est,
