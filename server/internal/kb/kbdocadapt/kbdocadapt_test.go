@@ -154,7 +154,59 @@ func TestAdapterNilEngineFailClosed(t *testing.T) {
 	if _, err := a.ReadSnapshot(ctx, id); kbdoc.ErrorCodeOf(err) != kbdoc.CodeUnavailable {
 		t.Errorf("ReadSnapshot nil engine: code = %v", kbdoc.ErrorCodeOf(err))
 	}
+	if _, err := a.ReadPart(ctx, id, kbdoc.DocMinutes); kbdoc.ErrorCodeOf(err) != kbdoc.CodeUnavailable {
+		t.Errorf("ReadPart nil engine: code = %v, want %s", kbdoc.ErrorCodeOf(err), kbdoc.CodeUnavailable)
+	}
+	if _, err := a.ReadBook(ctx, id, kbdoc.BookPhotos); kbdoc.ErrorCodeOf(err) != kbdoc.CodeUnavailable {
+		t.Errorf("ReadBook nil engine: code = %v, want %s", kbdoc.ErrorCodeOf(err), kbdoc.CodeUnavailable)
+	}
 	if _, err := a.List(ctx, kbdoc.ListQuery{}); kbdoc.ErrorCodeOf(err) != kbdoc.CodeUnavailable {
 		t.Errorf("List nil engine: code = %v", kbdoc.ErrorCodeOf(err))
+	}
+}
+
+// TestAdapterReadPartReadBookForward verifies the selective methods forward to
+// the real Core use cases and preserve the not-found code.
+func TestAdapterReadPartReadBookForward(t *testing.T) {
+	ctx := context.Background()
+	a := New(newTestEngine(t))
+	domain := kbdoc.DomainID("b25a5-adapter-selective")
+
+	if _, err := a.ReadPart(ctx, domain, kbdoc.DocMinutes); kbdoc.ErrorCodeOf(err) != kbdoc.CodeNotFound {
+		t.Fatalf("ReadPart missing domain: %v", err)
+	}
+	if _, err := a.ReadBook(ctx, domain, kbdoc.BookPhotos); kbdoc.ErrorCodeOf(err) != kbdoc.CodeNotFound {
+		t.Fatalf("ReadBook missing domain: %v", err)
+	}
+
+	if _, err := a.Commit(ctx, kbdoc.Commit{
+		DomainID:     domain,
+		BaseRevision: 0,
+		Docs:         []kbdoc.DocPart{{Kind: kbdoc.DocMinutes, Content: []byte(`{"version":1,"title":"Selective"}`)}},
+	}); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	part, err := a.ReadPart(ctx, domain, kbdoc.DocMinutes)
+	if err != nil {
+		t.Fatalf("ReadPart: %v", err)
+	}
+	if part.Kind != kbdoc.DocMinutes || !bytes.Contains(part.Content, []byte("Selective")) {
+		t.Fatalf("unexpected part: %+v", part)
+	}
+
+	if _, err := a.ReadBook(ctx, domain, kbdoc.BookPhotos); kbdoc.ErrorCodeOf(err) != kbdoc.CodeNotFound {
+		t.Fatalf("ReadBook absent book: code %q err %v", kbdoc.ErrorCodeOf(err), err)
+	}
+	if _, err := a.UpdateBook(ctx, domain, kbdoc.BookPatch{
+		Book: kbdoc.BookPhotos, Revision: 0, Data: []byte(`{"next":1,"rev":0,"photos":[]}`),
+	}); err != nil {
+		t.Fatalf("UpdateBook: %v", err)
+	}
+	book, err := a.ReadBook(ctx, domain, kbdoc.BookPhotos)
+	if err != nil {
+		t.Fatalf("ReadBook: %v", err)
+	}
+	if book.Book != kbdoc.BookPhotos || book.Revision != 1 {
+		t.Fatalf("unexpected book: %+v", book)
 	}
 }

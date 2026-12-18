@@ -10,7 +10,7 @@ import (
 )
 
 // KBDocStore is the domain-neutral, coarse-grained KB document surface the
-// recording writers read through. Its six methods match the extension port
+// recording writers read through. Its eight methods match the extension port
 // server/extensions/recording/kbport.Store one-for-one (the two interfaces are
 // structurally identical; the composition root asserts the match). It names no
 // recording concept and takes only strong kbdoc ids and kinds; the Core owns
@@ -22,6 +22,10 @@ type KBDocStore interface {
 	PutAsset(ctx context.Context, id kbdoc.DomainID, a kbdoc.AssetPut) (kbdoc.AssetRef, error)
 	GetAsset(ctx context.Context, id kbdoc.DomainID, assetID kbdoc.AssetID, offset, max int64) (kbdoc.AssetChunk, error)
 	ReadSnapshot(ctx context.Context, id kbdoc.DomainID, parts ...kbdoc.DocKind) (kbdoc.Snapshot, error)
+	// ReadPart reads one document part without aggregating books or assets.
+	ReadPart(ctx context.Context, id kbdoc.DomainID, kind kbdoc.DocKind) (kbdoc.DocPart, error)
+	// ReadBook reads one structured book without touching the other books or assets.
+	ReadBook(ctx context.Context, id kbdoc.DomainID, book kbdoc.BookName) (kbdoc.BookPatch, error)
 	List(ctx context.Context, q kbdoc.ListQuery) (kbdoc.ListPage, error)
 }
 

@@ -463,50 +463,56 @@ func (s *store) readArtifacts(id string) (artifactBook, error) {
 }
 
 // ReadMinutesDoc reads one recording's minutes.json through the domain-neutral
-// KB document port. It preserves the historical Store.ReadMinutes contract:
-// kbwire.ErrNotFound when the domain or the document is absent or the id is not
-// a usable segment, and the raw JSON decode error for corrupt bytes. The
-// recording package's request readers share this one decoder.
+// KB document port's selective single-part read. It preserves the historical
+// Store.ReadMinutes contract: kbwire.ErrNotFound when the domain or the document
+// is absent or the id is not a usable segment, and the raw JSON decode error
+// for corrupt bytes. The recording package's request readers share this one
+// decoder.
 func ReadMinutesDoc(kb kbport.Store, id recordingwire.ID) (*Minutes, error) {
-	raw, err := snapshotPart(kb, id, kbdoc.DocMinutes)
+	part, err := kb.ReadPart(context.Background(), kbdoc.DomainID(id), kbdoc.DocMinutes)
 	if err != nil {
+		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound || kbdoc.ErrorCodeOf(err) == kbdoc.CodeInvalidParams {
+			return nil, ErrNotFound
+		}
 		return nil, err
 	}
-	if raw == nil {
-		return nil, ErrNotFound
-	}
 	var m Minutes
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := json.Unmarshal(part.Content, &m); err != nil {
 		return nil, err
 	}
 	return &m, nil
 }
 
 func readRecapDoc(kb kbport.Store, id recordingwire.ID) (*DayRecap, error) {
-	raw, err := snapshotPart(kb, id, kbdoc.DocRecap)
+	part, err := kb.ReadPart(context.Background(), kbdoc.DomainID(id), kbdoc.DocRecap)
 	if err != nil {
+		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound || kbdoc.ErrorCodeOf(err) == kbdoc.CodeInvalidParams {
+			return nil, ErrNotFound
+		}
 		return nil, err
 	}
-	if raw == nil {
-		return nil, ErrNotFound
-	}
 	var rc DayRecap
-	if err := json.Unmarshal(raw, &rc); err != nil {
+	if err := json.Unmarshal(part.Content, &rc); err != nil {
 		return nil, err
 	}
 	return &rc, nil
 }
 
 func readPhotosDoc(kb kbport.Store, id recordingwire.ID) (photoBook, error) {
-	raw, err := snapshotBook(kb, id, kbdoc.BookPhotos)
+	patch, err := kb.ReadBook(context.Background(), kbdoc.DomainID(id), kbdoc.BookPhotos)
 	if err != nil {
-		return photoBook{}, err
+		// A missing domain or book is the historical absent-book case: an empty
+		// Next=1 book, never an error. Any real read failure (permission,
+		// sharing violation, EISDIR, transient I/O) is wrapped and returned so
+		// the read-modify-write callers abort instead of overwriting the stored
+		// book with a fresh low-numbered one (#34719 PR-B2-5a.5, P1).
+		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound {
+			return photoBook{Next: 1}, nil
+		}
+		return photoBook{}, fmt.Errorf("photos of %s: %w", id, err)
 	}
 	b := photoBook{Next: 1}
-	if raw == nil {
-		return b, nil // no photos.json: an empty book, never an error
-	}
-	if err := json.Unmarshal(raw, &b); err != nil {
+	if err := json.Unmarshal(patch.Data, &b); err != nil {
 		return photoBook{}, fmt.Errorf("photos of %s: %w", id, err)
 	}
 	normalizeReadPhotoBook(&b)
@@ -514,15 +520,15 @@ func readPhotosDoc(kb kbport.Store, id recordingwire.ID) (photoBook, error) {
 }
 
 func readArtifactsDoc(kb kbport.Store, id recordingwire.ID) (artifactBook, error) {
-	raw, err := snapshotBook(kb, id, kbdoc.BookArtifacts)
+	patch, err := kb.ReadBook(context.Background(), kbdoc.DomainID(id), kbdoc.BookArtifacts)
 	if err != nil {
-		return artifactBook{}, err
+		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound {
+			return artifactBook{Next: 1}, nil
+		}
+		return artifactBook{}, fmt.Errorf("artifacts of %s: %w", id, err)
 	}
 	b := artifactBook{Next: 1}
-	if raw == nil {
-		return b, nil // no artifacts.json: an empty book, never an error
-	}
-	if err := json.Unmarshal(raw, &b); err != nil {
+	if err := json.Unmarshal(patch.Data, &b); err != nil {
 		return artifactBook{}, fmt.Errorf("artifacts of %s: %w", id, err)
 	}
 	b.Next = max(b.Next, 1)
@@ -530,46 +536,6 @@ func readArtifactsDoc(kb kbport.Store, id recordingwire.ID) (artifactBook, error
 		b.Next = max(b.Next, a.N+1)
 	}
 	return b, nil
-}
-
-// snapshotPart fetches one requested document part through the neutral store and
-// translates the coarse port's missing-domain/invalid-id codes to the
-// kbwire.ErrNotFound the writers and routes match with errors.Is. A missing part
-// returns nil bytes with no error; the caller maps that to ErrNotFound.
-func snapshotPart(kb kbport.Store, id recordingwire.ID, kind kbdoc.DocKind) ([]byte, error) {
-	snap, err := kb.ReadSnapshot(context.Background(), kbdoc.DomainID(id), kind)
-	if err != nil {
-		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound || kbdoc.ErrorCodeOf(err) == kbdoc.CodeInvalidParams {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	for _, p := range snap.Parts {
-		if p.Kind == kind {
-			return p.Content, nil
-		}
-	}
-	return nil, nil
-}
-
-// snapshotBook fetches one structured book. A domain that is gone (missing,
-// tombstoned or an invalid id) reads as an absent book: the historical
-// readPhotos/readArtifacts readers returned an empty book with no error when the
-// file was not there.
-func snapshotBook(kb kbport.Store, id recordingwire.ID, book kbdoc.BookName) ([]byte, error) {
-	snap, err := kb.ReadSnapshot(context.Background(), kbdoc.DomainID(id))
-	if err != nil {
-		if kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound || kbdoc.ErrorCodeOf(err) == kbdoc.CodeInvalidParams {
-			return nil, nil
-		}
-		return nil, err
-	}
-	for _, b := range snap.Books {
-		if b.Book == book {
-			return b.Data, nil
-		}
-	}
-	return nil, nil
 }
 
 // normalizeReadPhotoBook applies the read-side high-water mark the Core's

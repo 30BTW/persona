@@ -7,7 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// Adapter forwards the six coarse-grained kbdoc use cases one-for-one to one
+// Adapter forwards the coarse-grained kbdoc use cases one-for-one to one
 // Core *kb.KBDoc surface. It owns no transaction, lock, journal or recovery
 // logic and adds no behaviour of its own beyond the nil-engine guard. Its
 // method set matches the domain-neutral kbdoc store surface structurally, so an
@@ -61,6 +61,20 @@ func (a *Adapter) ReadSnapshot(ctx context.Context, id kbdoc.DomainID, parts ...
 		return kbdoc.Snapshot{}, unavailable()
 	}
 	return a.docs.ReadSnapshot(ctx, id, parts...)
+}
+
+func (a *Adapter) ReadPart(ctx context.Context, id kbdoc.DomainID, kind kbdoc.DocKind) (kbdoc.DocPart, error) {
+	if a.docs == nil {
+		return kbdoc.DocPart{}, unavailable()
+	}
+	return a.docs.ReadPart(ctx, id, kind)
+}
+
+func (a *Adapter) ReadBook(ctx context.Context, id kbdoc.DomainID, book kbdoc.BookName) (kbdoc.BookPatch, error) {
+	if a.docs == nil {
+		return kbdoc.BookPatch{}, unavailable()
+	}
+	return a.docs.ReadBook(ctx, id, book)
 }
 
 func (a *Adapter) List(ctx context.Context, q kbdoc.ListQuery) (kbdoc.ListPage, error) {

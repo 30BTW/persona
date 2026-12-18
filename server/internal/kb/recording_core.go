@@ -66,6 +66,18 @@ func (d recordingKBDoc) ReadSnapshot(ctx context.Context, id kbdoc.DomainID, par
 	}
 	return d.docs.ReadSnapshot(ctx, id, parts...)
 }
+func (d recordingKBDoc) ReadPart(ctx context.Context, id kbdoc.DomainID, kind kbdoc.DocKind) (kbdoc.DocPart, error) {
+	if d.docs == nil {
+		return kbdoc.DocPart{}, kbdocUnavailable("knowledge base engine is not configured")
+	}
+	return d.docs.ReadPart(ctx, id, kind)
+}
+func (d recordingKBDoc) ReadBook(ctx context.Context, id kbdoc.DomainID, book kbdoc.BookName) (kbdoc.BookPatch, error) {
+	if d.docs == nil {
+		return kbdoc.BookPatch{}, kbdocUnavailable("knowledge base engine is not configured")
+	}
+	return d.docs.ReadBook(ctx, id, book)
+}
 func (d recordingKBDoc) List(ctx context.Context, q kbdoc.ListQuery) (kbdoc.ListPage, error) {
 	if d.docs == nil {
 		return kbdoc.ListPage{}, kbdocUnavailable("knowledge base engine is not configured")

@@ -101,6 +101,62 @@ func (d *memoryKBDoc) ReadSnapshot(_ context.Context, id kbdoc.DomainID, kinds .
 	}
 	return snap, nil
 }
+
+// ReadPart is the selective single-part read the writers now use. It reads only
+// the requested file and reports a missing domain/part as not-found, matching the
+// Core's ReadPart contract.
+func (d *memoryKBDoc) ReadPart(_ context.Context, id kbdoc.DomainID, kind kbdoc.DocKind) (kbdoc.DocPart, error) {
+	e := d.e
+	rid := rw.ID(id)
+	if e.Tombstoned(rid) {
+		return kbdoc.DocPart{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Message: "domain was deleted"}
+	}
+	if _, ok := e.Recording(rid); !ok {
+		return kbdoc.DocPart{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Message: "no such domain"}
+	}
+	file := map[kbdoc.DocKind]rw.File{
+		kbdoc.DocMeta:       rw.FileMeta,
+		kbdoc.DocSegments:   rw.FileSegments,
+		kbdoc.DocTranscript: rw.FileTranscript,
+		kbdoc.DocSummary:    rw.FileSummary,
+		kbdoc.DocMinutes:    rw.FileMinutes,
+		kbdoc.DocRecap:      rw.FileRecap,
+		kbdoc.DocMeeting:    rw.FileMeeting,
+	}[kind]
+	if file == "" {
+		return kbdoc.DocPart{}, &kbdoc.Error{Code: kbdoc.CodeInvalidParams, Field: "kind"}
+	}
+	raw, _ := e.RecordingFile(rid, file)
+	if raw == nil {
+		return kbdoc.DocPart{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Field: "part"}
+	}
+	return kbdoc.DocPart{Kind: kind, Content: raw}, nil
+}
+
+// ReadBook is the selective single-book read; it opens only the requested book.
+func (d *memoryKBDoc) ReadBook(_ context.Context, id kbdoc.DomainID, book kbdoc.BookName) (kbdoc.BookPatch, error) {
+	e := d.e
+	rid := rw.ID(id)
+	if e.Tombstoned(rid) {
+		return kbdoc.BookPatch{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Message: "domain was deleted"}
+	}
+	if _, ok := e.Recording(rid); !ok {
+		return kbdoc.BookPatch{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Message: "no such domain"}
+	}
+	file := map[kbdoc.BookName]rw.File{
+		kbdoc.BookPhotos:    rw.File("photos.json"),
+		kbdoc.BookArtifacts: rw.File("artifacts.json"),
+		kbdoc.BookMeeting:   rw.FileMeeting,
+	}[book]
+	if file == "" {
+		return kbdoc.BookPatch{}, &kbdoc.Error{Code: kbdoc.CodeInvalidParams, Field: "book"}
+	}
+	raw, _ := e.RecordingFile(rid, file)
+	if raw == nil {
+		return kbdoc.BookPatch{}, &kbdoc.Error{Code: kbdoc.CodeNotFound, Field: "book"}
+	}
+	return kbdoc.BookPatch{Book: book, Data: raw}, nil
+}
 func (e *memoryKB) ReadOnly() bool { return e.ro }
 func (e *memoryKB) Locks() rw.Locks {
 	d := &e.s.data

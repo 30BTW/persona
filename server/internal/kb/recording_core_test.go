@@ -174,6 +174,8 @@ func TestRecordingCoreKBDocNilEngineUnavailable(t *testing.T) {
 			return err
 		},
 		"ReadSnapshot": func() error { _, err := doc.ReadSnapshot(ctx, id); return err },
+		"ReadPart":     func() error { _, err := doc.ReadPart(ctx, id, kbdoc.DocMinutes); return err },
+		"ReadBook":     func() error { _, err := doc.ReadBook(ctx, id, kbdoc.BookPhotos); return err },
 		"List":         func() error { _, err := doc.List(ctx, kbdoc.ListQuery{}); return err },
 	}
 	for name, call := range cases {
