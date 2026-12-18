@@ -707,9 +707,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		resume := ""
 		// A same-session resume onto the agent's own still-open to-do (#13192): non-empty only while the link is
-		var resumeUndo resumeTodoUndo
-		var pendingReopenTodo Todo
-		needsReopen := false
+		var resumeUndo, pendingReopenTodo, needsReopen = resumeTodoUndo{}, Todo{}, false
 		rollbackResume := func() {
 			if resumeUndo.todoID != "" {
 				s.rollbackResumeState(context.WithoutCancel(ctx), resumeUndo)
@@ -736,11 +734,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if a.Task != nil && strings.TrimSpace(a.ResumeTodoID) != "" {
 				return "", errors.New("task and todo_id are alternatives: task adopts the agent as a new task, todo_id resumes it onto its existing to-do")
 			}
-			releaseResumeAdmission, err := s.placeStart(ctx, &PlanTask{Machine: am.ID, Cwd: c.Cwd, Launcher: c.Launcher, noRecommendation: true}, placementReserve)
-			if err != nil {
+			if _, err := s.placeStart(ctx, &PlanTask{Machine: am.ID, Cwd: c.Cwd, Launcher: c.Launcher, noRecommendation: true}, placementPreflight); err != nil {
 				return "", err
 			}
-			defer releaseResumeAdmission()
 			if strings.TrimSpace(a.ResumeTodoID) != "" {
 				todo, _, reopen, err := s.checkResumeTodo(ctx, self, am, c, a.ResumeTodoID)
 				if err != nil {
@@ -889,6 +885,16 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				rollbackResume()
 				return "", fmt.Errorf("%w; nothing was sent", err)
 			}
+		}
+		// Every check and the final address lookup passed; hold the fixed machine's memory only from here, so a
+		// rejected resume and its approval wait leave no startup reservation.
+		if resume != "" {
+			release, err := s.placeStart(ctx, &PlanTask{Machine: am.ID, Cwd: c.Cwd, Launcher: c.Launcher, noRecommendation: true}, placementReserve)
+			if err != nil {
+				rollbackResume()
+				return "", err
+			}
+			defer release()
 		}
 		var task *handedTask
 		if a.Task != nil {
