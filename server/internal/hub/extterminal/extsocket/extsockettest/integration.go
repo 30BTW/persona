@@ -34,7 +34,7 @@ func Use[H any, F any](newHub func(*testing.T) H, newServer func(*testing.T, H) 
 }
 
 // ReportScope: the hub opens PUT/DELETE /api/v1/assistant/live-calls/{id} only to an extension token holding
-// assistant.live_calls.report, and the manager's live-calls registry takes its report.
+// agents.control, and the manager's live-calls registry takes its report.
 func ReportScope(t *testing.T) {
 	t.Helper()
 	if reportScope == nil {
@@ -60,7 +60,7 @@ func liveCallsReportScope[H any, F any](t *testing.T, newHub func(*testing.T) H,
 	h := newHub(t)
 	f := tokens(t, h)
 	srv := newServer(t, h)
-	reporting := issue(f, "voice", "Voice", []string{extwire.ScopeAssistantLiveCallsReport})
+	reporting := issue(f, "voice", "Voice", []string{extwire.ScopeAgentsControl})
 	other := issue(f, "notes", "Notes", []string{extwire.ScopeKBRead})
 	const report = `{"device_id":"dev_phone","machine_id":"mac","session_id":"conv","started_at":"2026-12-03T09:00:00Z"}`
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
@@ -69,7 +69,7 @@ func liveCallsReportScope[H any, F any](t *testing.T, newHub func(*testing.T) H,
 			body = report
 		}
 		code, out := do(t, other, srv.URL, method, "/api/v1/assistant/live-calls/voice-1", body, nil)
-		if code != http.StatusForbidden || !strings.Contains(out, `"scope":"`+extwire.ScopeAssistantLiveCallsReport+`"`) {
+		if code != http.StatusForbidden || !strings.Contains(out, `"scope":"`+extwire.ScopeAgentsControl+`"`) {
 			t.Fatalf("%s without the scope: %d %s", method, code, out)
 		}
 	}

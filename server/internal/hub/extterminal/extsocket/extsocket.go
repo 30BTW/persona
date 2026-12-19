@@ -283,7 +283,7 @@ func (s *State) Frame(data []byte) []byte {
 		}
 		return b
 	case "live_calls":
-		if !slices.Contains(s.scopes, extwire.ScopeAssistantLiveCallsReport) {
+		if !slices.Contains(s.scopes, extwire.ScopeAgentsControl) {
 			return nil
 		}
 		return data

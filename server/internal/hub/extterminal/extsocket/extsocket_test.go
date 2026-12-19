@@ -28,7 +28,7 @@ func (w fakeWorld) newState(manager string, scopes []string, spacesHidden bool) 
 
 // TestExtensionSocketFramesAreProjected: an extension's socket sees its own manager's machines and visible
 // conversations only, never a hidden space's conversation or a private card, only subscribed conversations' events,
-// and the live_calls message only with the report scope. Everything else is dropped.
+// and the live_calls message only with agents.control. Everything else is dropped.
 func TestExtensionSocketFramesAreProjected(t *testing.T) {
 	w := fakeWorld{
 		owners: map[string]string{"mb": "assistant", "other": "m-other"},
@@ -38,7 +38,7 @@ func TestExtensionSocketFramesAreProjected(t *testing.T) {
 		},
 		subscribed: map[[2]string]bool{{"mb", "b1"}: true},
 	}
-	s := w.newState("assistant", []string{extwire.ScopeAgentsRead, extwire.ScopeMachinesRead, extwire.ScopeAssistantLiveCallsReport}, true)
+	s := w.newState("assistant", []string{extwire.ScopeAgentsRead, extwire.ScopeMachinesRead, extwire.ScopeAgentsControl}, true)
 	frame := func(raw string) []byte { return s.Frame([]byte(raw)) }
 	if got := frame(`{"type":"hello","locale":"en","hub_id":"h1","endpoints":[],"features":[]}`); got == nil {
 		t.Fatal("hello dropped")
@@ -80,11 +80,11 @@ func TestExtensionSocketFramesAreProjected(t *testing.T) {
 		t.Fatal("another manager's card reached the extension")
 	}
 	if got := frame(`{"type":"live_calls","end":["voice-1"]}`); got == nil {
-		t.Fatal("live_calls dropped with the report scope")
+		t.Fatal("live_calls dropped with agents.control")
 	}
 	noReport := w.newState("assistant", []string{extwire.ScopeAgentsRead}, true)
 	if got := noReport.Frame([]byte(`{"type":"live_calls","end":["voice-1"]}`)); got != nil {
-		t.Fatal("live_calls reached an extension without the report scope")
+		t.Fatal("live_calls reached an extension without agents.control")
 	}
 	if got := frame(`{"type":"todos","todos":[]}`); got != nil {
 		t.Fatal("an unrelated event reached the extension")
