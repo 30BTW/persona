@@ -19,6 +19,20 @@ from larkx_persona.real import RealBackend, SendPreparationError, SendRejectedEr
 
 
 class OutboundMarkdownTest(unittest.TestCase):
+    def test_nested_styles_and_mentions_inside_links(self):
+        targets = [{"id": "7001", "name": "Alice"}]
+        url = "https://example.com"
+        body = f"**outer _inner_ [docs]({url})** [**@Alice**]({url})"
+        with self.assertRaises(ValueError):
+            parse_markdown_rich_text(body, targets)
+        blocks, inner, _, _ = parse_markdown_rich_text(body + " @Alice", targets)
+        nodes = blocks[0][1]
+        self.assertIn(("bold_italic", "inner"), nodes)
+        self.assertIn(("link", "docs", url, "bold"), nodes)
+        self.assertIn(("link", "@Alice", url, "bold"), nodes)
+        self.assertEqual(sum(node[0] == "at" for node in nodes), 1)
+        self.assertEqual(inner, "outer inner docs @Alice @Alice")
+
     def test_plain_text_without_mentions_stays_non_rich(self):
         blocks, inner, has_rich, has_md = parse_markdown_rich_text("@Example hi\n普通换行 2 * 3 * 4")
         self.assertFalse(has_rich)
@@ -612,6 +626,46 @@ class RealTest(unittest.TestCase):
         mock_client.send_msg.assert_not_called()
         mock_client._gateway_post.assert_not_called()
 
+    def test_bold_link_packet_does_not_notify_label(self):
+        from larkx.proto import ids
+        from larkx_persona.real import _populate_rich_text
+
+        req = self.full_lark.messages.PutMessageRequest(type=2)
+        blocks, inner, _, _ = parse_markdown_rich_text("**[@Alice](https://example.com)**")
+        _populate_rich_text(req, blocks, inner, self.full_lark, self.P, ids, as_post=True)
+        rich = req.content.richText
+        anchor, = rich.anchorIds
+        self.assertEqual(rich.elements.dictionary[anchor].style["fontWeight"], "bold")
+        self.assertFalse(req.atUserIdList)
+
+    def test_populate_rich_text_round_trips_banner_and_markdown(self):
+        from larkx.proto import ids
+        from larkx_persona.real import _populate_rich_text
+
+        request = self.full_lark.messages.PutMessageRequest
+        req = request(type=2)
+        blocks = [("banner_img", "sample-image", 640, 320), ("markdown", "**Summary**")]
+        _populate_rich_text(req, blocks, "Summary", self.full_lark, self.P, ids, as_post=True)
+
+        rich = request.FromString(req.SerializeToString()).content.richText
+        self.assertEqual(rich.innerText, "Summary")
+        paragraph_id, markdown_id = rich.elementIds
+        image_id, = rich.imageIds
+        self.assertEqual(list(rich.markdownIds), [markdown_id])
+        elements = rich.elements.dictionary
+        self.assertEqual(set(elements), {paragraph_id, image_id, markdown_id})
+        self.assertEqual(elements[paragraph_id].tag, 3)
+        self.assertEqual(list(elements[paragraph_id].childIds), [image_id])
+        self.assertEqual(elements[image_id].tag, 2)
+        image = self.image.FromString(elements[image_id].property)
+        self.assertEqual((image.token, image.originKey), ("sample-image", "sample-image"))
+        self.assertEqual((image.width, image.height), (640, 320))
+        self.assertEqual((image.originWidth, image.originHeight), (640, 320))
+        self.assertTrue(image.imgCanPreview)
+        self.assertEqual(elements[markdown_id].tag, 49)
+        markdown = self.full_lark.entities.RichTextElement.MarkdownProperty.FromString(elements[markdown_id].property)
+        self.assertEqual(markdown.content, "**Summary**")
+
     def test_markdown_and_mentions_build_post_rich_text_and_fallback_on_reject(self):
         from larkx_persona.real import RealBackend
         rte_desc = self.full_lark.entities.RichTextElement
@@ -763,6 +817,12 @@ class RealTest(unittest.TestCase):
                 req.ParseFromString(sent[0].payload)
                 self.assertEqual(req.type, 2)
                 pc = self.full_lark.entities.PostContent(title=req.content.title, richText=req.content.richText)
+                if label == "mixed_blanks":
+                    rich = req.content.richText
+                    markdown = self.full_lark.entities.RichTextElement.MarkdownProperty
+                    parts = [markdown.FromString(rich.elements.dictionary[key].property).content
+                             for key in rich.markdownIds]
+                    self.assertEqual(parts, ["## Header\n", "\n" + AGENT_SUFFIX])
                 raw = self.frame([self.message("9099", 2, pc.SerializeToString())])
                 m = self.normalized(raw)[0]
                 self.assertTrue(m["text"].rstrip().endswith(AGENT_SUFFIX), f"missing suffix in {m['text']!r}")
@@ -773,6 +833,14 @@ class RealTest(unittest.TestCase):
                 for sp in m["mentions"]:
                     self.assertEqual(m["text"][sp["start"]:sp["end"]], "@Example")
         connector.store.claimed.assert_not_called()
+
+    def test_plain_override_preserves_literal_markdown(self):
+        from larkx_persona.real import RealBackend
+        backend = RealBackend(ROOT, self.home.name, "feishu")
+        backend._client = mock.Mock()
+        backend._client.send_msg.return_value = "sent"
+        self.assertEqual(backend.send("6001", "**literal**", "9001", plain=True), "sent")
+        backend._client.send_msg.assert_called_once_with("**literal**", "6001", root_id="9001")
 
     def test_no_mentions_keeps_the_original_send_path(self):
         from larkx_persona.real import RealBackend
@@ -1230,6 +1298,40 @@ class RealTest(unittest.TestCase):
         result = backend.send_media("6001", uploaded, root)
         self.assertEqual(sent[0].cmd, 5)
         return result, L.messages.PutMessageRequest.FromString(sent[0].payload)
+
+    def test_rendered_post_and_image_use_native_message_packets(self):
+        from larkx.proto import lark_all_pb2 as L
+        backend = self.media_backend()
+        reply = self.P.PutMessageResponse()
+        reply.message.id = "confirmed"
+        backend._client = mock.Mock()
+        backend._client.is_thread_chat.return_value = False
+        gateway = backend._client._gateway_post
+        gateway.return_value = self.P.Packet(payload=reply.SerializeToString()).SerializeToString()
+        post = {"title": "Report", "content": [
+            [{"tag": "text", "text": "First", "style": ["bold"]}],
+            [{"tag": "a", "text": "More", "href": "https://example.org"}],
+        ]}
+        self.assertEqual(backend.send_post("6001", post, "root"), "confirmed")
+        req = L.messages.PutMessageRequest.FromString(gateway.call_args.args[0].payload)
+        self.assertEqual((req.type, req.content.title, req.rootId, req.isReplyInThread), (2, "Report", "root", True))
+        rich = req.content.richText
+        self.assertEqual(rich.innerText, "First\nMore")
+        elements = rich.elements.dictionary
+        first, second = [elements[key] for key in rich.elementIds]
+        self.assertEqual(elements[first.childIds[0]].style["fontWeight"], "bold")
+        anchor = L.entities.RichTextElement.AnchorProperty.FromString(elements[second.childIds[0]].property)
+        self.assertEqual(anchor.href, "https://example.org")
+        with mock.patch.object(backend, "upload", return_value={"kind": "image", "key": "picture"}):
+            self.assertEqual(backend.send_image("6001", {"kind": "image"}, "root", False), "confirmed")
+        req = L.messages.PutMessageRequest.FromString(gateway.call_args.args[0].payload)
+        self.assertEqual((req.type, req.content.imageKey, req.parentId, req.isReplyInThread), (5, "picture", "root", False))
+        post["content"][1][0]["href"] = "file:///invalid"
+        with self.assertRaises(SendPreparationError):
+            backend.send_post("6001", post, "root")
+        with mock.patch.object(backend, "upload", side_effect=TimeoutError), self.assertRaises(SendPreparationError):
+            backend.send_image("6001", {"kind": "image"}, "root")
+        self.assertEqual(gateway.call_count, 2)
 
     def test_a_picture_message_carries_its_key_as_image_key_and_crypto_token(self):
         result, req = self.sent_media({"kind": "image", "key": "img_v3_example"})

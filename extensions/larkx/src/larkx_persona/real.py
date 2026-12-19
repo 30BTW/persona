@@ -445,7 +445,18 @@ def _markdown(rich):
             rest.sort(key=int)
         except (TypeError, ValueError):
             pass
-    out = "".join(render(key) for key in ids + rest).rstrip()
+    pieces = []
+    previous_tag = None
+    for key in ids + rest:
+        piece = render(key)
+        if not piece:
+            continue
+        tag = dictionary[key].get("tag")
+        if previous_tag == _PARAGRAPH and tag == _MARKDOWN_TAG and piece.startswith("\n"):
+            piece = piece[1:]
+        pieces.append(piece)
+        previous_tag = tag
+    out = "".join(pieces).rstrip()
     return out or None
 
 
@@ -911,12 +922,12 @@ class RealBackend:
 
         asyncio.run(until_stopped())
 
-    def send(self, chat, text, root, mentions=(), reply_in_thread=True, *, plain_reply_to=None):
+    def send(self, chat, text, root, mentions=(), reply_in_thread=True, *, plain_reply_to=None, plain=False):
         # Keep LarkAgentX's single-TEXT fast path when there are neither explicit mentions nor Markdown formatting,
         # the caller does not request an in-chat quoted reply (root set with reply_in_thread=False), and the message
         # is not opening a new topic in a topic-mode group (which requires PutMessageRequest.isThreadGroupTopic=True).
         try:
-            if plain_reply_to is None:
+            if plain_reply_to is None and not plain:
                 blocks, inner_text, has_rich, has_markdown = parse_markdown_rich_text(text, mentions)
             else:
                 blocks, inner_text, has_rich, has_markdown = [("line", [("text", text)])], text, False, False
@@ -1337,8 +1348,7 @@ class RealBackend:
 
     # Pictures and files. The pinned LarkAgentX only downloads; its later releases upload the way the web client does,
     # and so does this, with the pinned generated classes: on the region's file host, with the session's cookies, in
-    # lark.pan's protobuf. An upload is seen by nobody until a message carries its key, and the connector uploads only
-    # from actions.do, after the phone confirmation.
+    # lark.pan's protobuf. An upload is seen by nobody until a message carries its key.
 
     def upload(self, item):
         """Uploads one checked local file (outbound.load): {"kind", "key"} for a picture, plus name, size and mime
@@ -1347,13 +1357,56 @@ class RealBackend:
             return {"kind": "image", "key": self._upload_image(item)}
         return dict(self._upload_file(item), kind="file")
 
-    def send_media(self, chat, uploaded, root):
-        """Sends one uploaded picture (IMAGE) or file (FILE) as its own message: its id, or None when Feishu's answer
-        does not prove it went out. Raises SendRejectedError when Feishu explicitly rejects the send before delivery.
-        root answers in that topic, as send does."""
-        from larkx.proto import builders, ids
+    def send_post(self, chat, post, root, reply_in_thread=True, banner=None):
+        from larkx.proto import ids, proto_pb2
         from larkx.proto import lark_all_pb2 as L
-        from larkx.proto import proto_pb2 as P
+        try:
+            title, blocks, inner = _post_blocks(post)
+        except Exception as error:
+            raise SendPreparationError("invalid post") from error
+        banner_key = None
+        if banner and banner.get("width") and banner.get("height"):
+            try:
+                banner_key = self._upload_image(banner)
+            except Exception:
+                banner_key = None
+
+        def _build(with_banner):
+            req = self._message_request(chat, root, reply_in_thread)
+            req.type = 2
+            req.content.title = title
+            post_blocks = blocks
+            if with_banner and banner_key:
+                post_blocks = [("banner_img", banner_key, int(banner["width"]), int(banner["height"]))] + list(blocks)
+            _populate_rich_text(req, post_blocks, inner, L, proto_pb2, ids, as_post=True)
+            return req
+
+        if banner_key:
+            try:
+                req = _build(True)
+            except Exception:
+                banner_key = None
+            else:
+                try:
+                    return self._put_message(req)
+                except SendRejectedError:
+                    banner_key = None
+        try:
+            req = _build(False)
+        except Exception as error:
+            raise SendPreparationError("invalid post") from error
+        return self._put_message(req)
+
+    def send_image(self, chat, item, root, reply_in_thread=True):
+        try:
+            uploaded = self.upload(item)
+        except Exception as error:
+            raise SendPreparationError("image upload failed") from error
+        return self.send_media(chat, uploaded, root, reply_in_thread=reply_in_thread)
+
+    def _message_request(self, chat, root, reply_in_thread):
+        from larkx.proto import ids
+        from larkx.proto import lark_all_pb2 as L
         req = L.messages.PutMessageRequest()
         req.chatId = str(chat)
         req.cid = ids.generate_request_cid()
@@ -1361,28 +1414,48 @@ class RealBackend:
         req.version = 1
         if root:
             req.rootId = req.parentId = str(root)
-            if not self._client.is_thread_chat(chat):
+            if reply_in_thread and not self._client.is_thread_chat(chat):
                 req.isReplyInThread = True
         elif self._client.is_thread_chat(chat):
             req.isThreadGroupTopic = True
-        if uploaded["kind"] == "image":
-            req.type = MESSAGE_IMAGE
-            # The web client sends the uploaded key as cryptoToken too; an image message without it is refused.
-            req.content.imageKey = req.content.cryptoToken = str(uploaded["key"])
-        else:
-            req.type = MESSAGE_FILE
-            req.content.fileKey = str(uploaded["key"])
-            req.content.fileName = str(uploaded["name"])
-            req.content.fileSize = int(uploaded["size"])
-            if uploaded.get("mime"):
-                req.content.fileMime = str(uploaded["mime"])
+        return req
+
+    def send_media(self, chat, uploaded, root, reply_in_thread=True):
+        """Sends one uploaded picture (IMAGE) or file (FILE) as its own message: its id, or None when Feishu's answer
+        does not prove it went out. Raises SendRejectedError when Feishu explicitly rejects the send before delivery.
+        root answers in that topic, as send does."""
         try:
-            content = self._client._gateway_post(builders.wrap_packet(5, req, ids.generate_long_request_id()))
+            req = self._message_request(chat, root, reply_in_thread)
+            if uploaded["kind"] == "image":
+                req.type = MESSAGE_IMAGE
+                # The web client sends the uploaded key as cryptoToken too; an image message without it is refused.
+                req.content.imageKey = req.content.cryptoToken = str(uploaded["key"])
+            else:
+                req.type = MESSAGE_FILE
+                req.content.fileKey = str(uploaded["key"])
+                req.content.fileName = str(uploaded["name"])
+                req.content.fileSize = int(uploaded["size"])
+                if uploaded.get("mime"):
+                    req.content.fileMime = str(uploaded["mime"])
+        except Exception as error:
+            raise SendPreparationError("message assembly failed") from error
+        return self._put_message(req)
+
+    def _put_message(self, req):
+        from larkx.proto import builders, ids
+        from larkx.proto import lark_all_pb2 as L
+        from larkx.proto import proto_pb2 as P
+        try:
+            packet = builders.wrap_packet(5, req, ids.generate_long_request_id())
+        except Exception as error:
+            raise SendPreparationError("message assembly failed") from error
+        try:
+            content = self._client._gateway_post(packet)
         except Exception as e:
             resp = getattr(e, "response", None)
             if resp is not None:
                 code = getattr(resp, "status_code", -1)
-                if 400 <= code < 500:
+                if 400 <= code < 500 and code != 408:
                     err_code, err_msg = _extract_rejected_error(getattr(resp, "content", b""), L, P)
                     raise SendRejectedError(code=err_code, message=err_msg, status=code) from e
                 return None
@@ -1740,12 +1813,18 @@ def _make_inline_parser(targets=()):
             return "bold_italic"
         return style
 
-    def parse_inline(line, default_style="text"):
+    def parse_inline(line, default_style="text", depth=0, in_link=False):
+        if depth >= 8:
+            return [(default_style, line)] if in_link else split_mentions(line, default_style)
+
+        def segment_nodes(segment):
+            return [(default_style, segment)] if in_link else split_mentions(segment, default_style)
+
         nodes = []
         pos = 0
         for m in _INLINE_RE.finditer(line):
             if m.start() > pos:
-                nodes.extend(split_mentions(line[pos:m.start()], default_style))
+                nodes.extend(segment_nodes(line[pos:m.start()]))
             groups = m.groupdict()
             code = groups["code2"] if groups["code2"] is not None else groups["code"]
             if code is not None:
@@ -1757,9 +1836,10 @@ def _make_inline_parser(targets=()):
                 if _safe_http_url(url):
                     state["has_rich"] = True
                     state["has_markdown"] = True
-                    nodes.append(("link", label, url))
+                    for style, value in parse_inline(label, default_style, depth + 1, True):
+                        nodes.append(("link", value, url) if style == "text" else ("link", value, url, style))
                 else:
-                    nodes.extend(split_mentions(m.group(0), default_style))
+                    nodes.extend(segment_nodes(m.group(0)))
             elif groups["bare_url"] is not None:
                 nodes.append((default_style, groups["bare_url"]))
             else:
@@ -1774,11 +1854,11 @@ def _make_inline_parser(targets=()):
                 ):
                     val = groups[key]
                     if val is not None:
-                        nodes.extend(split_mentions(val, combine_style(style_name, default_style)))
+                        nodes.extend(parse_inline(val, combine_style(style_name, default_style), depth + 1, in_link))
                         break
             pos = m.end()
         if pos < len(line):
-            nodes.extend(split_mentions(line[pos:], default_style))
+            nodes.extend(segment_nodes(line[pos:]))
         merged = []
         for node in nodes:
             if (
@@ -1999,6 +2079,101 @@ def _flatten_to_inline_blocks(blocks):
     return lines
 
 
+_BADGE_TONES = {
+    "neutral": {"backgroundColor": "#E3E7ED", "color": "#1E242B", "fontWeight": "bold"},
+    "slate": {"backgroundColor": "#E3E7ED", "color": "#1E242B", "fontWeight": "bold"},
+    "blue": {"backgroundColor": "#E4E6F6", "color": "#35398E", "fontWeight": "bold"},
+    "indigo": {"backgroundColor": "#E4E6F6", "color": "#35398E", "fontWeight": "bold"},
+    "green": {"backgroundColor": "#E0EFE8", "color": "#0D5C43", "fontWeight": "bold"},
+    "teal": {"backgroundColor": "#E6F6F4", "color": "#115E59", "fontWeight": "bold"},
+    "amber": {"backgroundColor": "#F4E9D2", "color": "#704B08", "fontWeight": "bold"},
+    "gold": {"backgroundColor": "#F3E9D3", "color": "#6E4B0A", "fontWeight": "bold"},
+    "red": {"backgroundColor": "#F6E2E5", "color": "#961A2E", "fontWeight": "bold"},
+    "crimson": {"backgroundColor": "#F6E2E5", "color": "#961A2E", "fontWeight": "bold"},
+    "rose": {"backgroundColor": "#F5E1E6", "color": "#861634", "fontWeight": "bold"},
+    "copper": {"backgroundColor": "#F5E4DC", "color": "#873315", "fontWeight": "bold"},
+    "steel": {"backgroundColor": "#E3E9F0", "color": "#26374A", "fontWeight": "bold"},
+    "purple": {"backgroundColor": "#EDE9FE", "color": "#5B21B6", "fontWeight": "bold"},
+}
+_POST_TEXT_STYLES = frozenset(("bold", "italic", "muted", "lineThrough", "code"))
+
+
+def _parse_post_spans(row):
+    if not isinstance(row, list):
+        raise ValueError("invalid paragraph")
+    nodes, parts = [], []
+    for span in row:
+        if not isinstance(span, dict):
+            raise ValueError("invalid span")
+        tag = span.get("tag")
+        text = span.get("text")
+        if not isinstance(text, str) or "\x00" in text:
+            raise ValueError("invalid text")
+        if tag == "a" and _safe_http_url(span.get("href", "")):
+            nodes.append(("link", text, span["href"]))
+            parts.append(text)
+        elif tag == "badge":
+            clean = text.strip()
+            tone = span.get("tone", "neutral")
+            if not clean or "\n" in clean or len(clean) > 40 or tone not in _BADGE_TONES:
+                raise ValueError("invalid badge")
+            nodes.append(("badge", "\u00a0" + clean + "\u00a0", tone))
+            parts.append("[" + clean + "]")
+        elif tag == "text":
+            styles = span.get("style", [])
+            if not isinstance(styles, list) or any(s not in _POST_TEXT_STYLES for s in styles):
+                raise ValueError("invalid text style")
+            if not styles:
+                nodes.append(("text", text))
+            elif styles == ["bold"]:
+                nodes.append(("bold", text))
+            elif styles == ["italic"]:
+                nodes.append(("italic", text))
+            elif styles == ["code"]:
+                nodes.append(("code", text))
+            elif styles == ["lineThrough"]:
+                nodes.append(("strike", text))
+            else:
+                nodes.append(("styled", text, tuple(styles)))
+            parts.append(text)
+        else:
+            raise ValueError("invalid span")
+    return nodes, "".join(parts)
+
+
+def _post_blocks(post):
+    title = post.get("title", "")
+    rows = post.get("content")
+    if not isinstance(title, str) or "\x00" in title or not isinstance(rows, list):
+        raise ValueError("invalid post")
+    blocks, lines = [], []
+    for row in rows:
+        if isinstance(row, list):
+            nodes, line_text = _parse_post_spans(row)
+            blocks.append(("line", nodes))
+            lines.append(line_text)
+        elif isinstance(row, dict):
+            tag = row.get("tag")
+            if tag == "markdown":
+                md = row.get("text")
+                if not isinstance(md, str) or "\x00" in md or not md.strip():
+                    raise ValueError("invalid markdown block")
+                blocks.append(("markdown", md))
+                lines.append(md.strip())
+            elif tag == "quote":
+                nodes, line_text = _parse_post_spans(row.get("content"))
+                blocks.append(("quote", nodes))
+                lines.append(line_text)
+            else:
+                raise ValueError("invalid block")
+        else:
+            raise ValueError("invalid paragraph")
+    inner = "\n".join(lines)
+    if not inner.strip():
+        raise ValueError("empty post")
+    return title, blocks, inner
+
+
 def _rich_text_emitters(req, L, ids, as_post=False):
     rte = L.entities.RichTextElement
     rich = req.content.richText
@@ -2057,9 +2232,30 @@ def _rich_text_emitters(req, L, ids, as_post=False):
             )
         if kind == "code":
             return add_element(1, rte.TextProperty(content=node[1]).SerializeToString(), style=_INLINE_CODE_STYLE, top=top)
+        if kind == "badge":
+            return add_element(1, rte.TextProperty(content=node[1]).SerializeToString(), style=_BADGE_TONES[node[2]], top=top)
+        if kind == "styled":
+            st = {}
+            for name in node[2]:
+                if name == "bold":
+                    st["fontWeight"] = "bold"
+                elif name == "italic":
+                    st["fontStyle"] = "italic"
+                elif name == "muted":
+                    st["color"] = "#7C8594"
+                elif name == "lineThrough":
+                    st["textDecoration"] = "lineThrough"
+                elif name == "code":
+                    st.update(_INLINE_CODE_STYLE)
+            return add_element(1, rte.TextProperty(content=node[1]).SerializeToString(), style=st or None, top=top)
         if kind == "link":
             label, url = node[1], node[2]
-            eid = add_element(6, rte.AnchorProperty(href=url, content=label, textContent=label).SerializeToString(), top=top)
+            styles = {"bold": {"fontWeight": "bold"}, "italic": {"fontStyle": "italic"},
+                      "bold_italic": {"fontWeight": "bold", "fontStyle": "italic"},
+                      "strike": {"textDecoration": "lineThrough"}, "code": _INLINE_CODE_STYLE}
+            style = styles.get(node[3]) if len(node) > 3 else None
+            eid = add_element(6, rte.AnchorProperty(href=url, content=label, textContent=label).SerializeToString(),
+                              style=style, top=top)
             rich.anchorIds.append(eid)
             return eid
         return add_element(1, rte.TextProperty(content=node[1]).SerializeToString(), top=top)
@@ -2077,7 +2273,19 @@ def _populate_rich_text(req, blocks, inner_text, L, P, ids, as_post=False):
         if not as_post and idx > 0 and block[0] == "line" and blocks[idx - 1][0] == "line":
             add_element(1, rte.TextProperty(content="\n").SerializeToString(), top=True)
         kind = block[0]
-        if kind == "line":
+        if kind == "banner_img":
+            key, w, h = block[1], block[2], block[3]
+            prop = rte.ImageProperty(
+                token=key, originKey=key, originWidth=w, originHeight=h,
+                width=w, height=h, imgCanPreview=True,
+            ).SerializeToString()
+            img_id = add_element(2, prop, top=False)
+            rich.imageIds.append(img_id)
+            add_element(3, rte.ParagraphProperty().SerializeToString(), child_ids=[img_id], top=True)
+        elif kind == "markdown":
+            eid = add_element(_MARKDOWN_TAG, rte.MarkdownProperty(content=block[1]).SerializeToString(), top=True)
+            rich.markdownIds.append(eid)
+        elif kind == "line":
             if as_post:
                 wrap_paragraph(block[1], top=True)
             else:
@@ -2127,7 +2335,7 @@ def _populate_markdown_rich_text(req, text, mentions, inner_text, L, ids):
     def flush_separator_for_p():
         nonlocal md_lines, prev_p_id
         if any(md_lines):
-            emit_markdown("\n".join(md_lines).strip("\n"))
+            emit_markdown("\n".join(md_lines))
             prev_p_id = None
         elif prev_p_id is not None:
             nl_id = add_element(1, rte.TextProperty(content="\n" * (len(md_lines) + 1)).SerializeToString(), top=False)
@@ -2191,7 +2399,7 @@ def _populate_markdown_rich_text(req, text, mentions, inner_text, L, ids):
         i += 1
 
     if any(md_lines):
-        emit_markdown("\n".join(md_lines).strip("\n"))
+        emit_markdown("\n".join(md_lines))
     elif prev_p_id is not None and md_lines:
         nl_id = add_element(1, rte.TextProperty(content="\n" * len(md_lines)).SerializeToString(), top=False)
         rich.elements.dictionary[prev_p_id].childIds.append(nl_id)
