@@ -765,7 +765,10 @@ func TestDistBudget(t *testing.T) {
 	// merged tree measures 535,634 B packed (Go 1.27.1).
 	// The #35225 ma-review follow-up keeps the warm-reconnect receipt inode on recovery retries and records
 	// the stale cause so the in-request retry stays cold-only; the packed tree measures 535,759 B.
-	const budget = 535_759
+	// Resetting the Antigravity media-guard budget per USER_INPUT turn / CHECKPOINT compaction via a bounded
+	// transcript tail scan, adding remaining/file byte counts, and deduplicating same-batch denial boilerplate
+	// (`integrations/antigravity/{src,lib}/media-guard.js`, #35445) adds 884 B packed (535,759 B -> 536,643 B).
+	const budget = 536_643
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
