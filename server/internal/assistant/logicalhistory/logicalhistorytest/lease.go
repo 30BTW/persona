@@ -30,7 +30,9 @@ type port struct{ logicalhistory.WritePort }
 func (port) Epoch() string { return "" }
 
 // grant grants, renews and releases every lease; nothing else of the store is reached.
-type grant struct{ logicalhistory.LogicalConversationStore }
+type grant struct {
+	logicalhistory.LogicalConversationStore
+}
 
 func (grant) AcquireConversationLease(_ context.Context, r db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error) {
 	return &db.ConversationLease{Epoch: r.Epoch}, &db.LogicalConversation{MachineID: r.Machine, SessionID: r.Session}, nil
