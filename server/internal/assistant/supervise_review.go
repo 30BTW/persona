@@ -1063,6 +1063,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if findingErr != nil {
 		return "", findingErr
 	}
+	if ledgerChanged {
+		s.markRound(ctx, t.ID, time.Time{}) // reviewed: a new round starts where its links are now
+	}
 	if ledgerChanged && !a.UserCheck && (verdict == reviewAccepted || verdict == reviewCancelled || verdict == reviewRework) {
 		s.syncRolePipelineTaskReview(ctx, t, verdict, note, reviewedAt)
 	}
