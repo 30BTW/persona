@@ -324,7 +324,7 @@ func (h *Hub) meshRecord(from *peerLink, rec *hubRecord) {
 	for _, l := range others {
 		l.SendRecord(rec)
 	}
-	h.adoptPeerGroup(from, meshGroup{rec.Center, rec.Term}, "the record of "+shortID(rec.HubID)) // a larger term elsewhere wins (mesh_group.go)
+	h.adoptPeerGroup(from, meshGroup{Center: rec.Center, Term: rec.Term}, "the record of "+shortID(rec.HubID)) // a larger term elsewhere wins (mesh_group.go)
 	h.meshRebuild()
 }
 

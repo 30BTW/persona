@@ -64,7 +64,7 @@ func (s *historyGroupStore) SaveMeshGroup(_ context.Context, id, center string, 
 	if s.failSave {
 		return errors.New("write unavailable")
 	}
-	s.groups[id] = meshGroup{center, term}
+	s.groups[id] = meshGroup{Center: center, Term: term}
 	return nil
 }
 func (s *historyGroupStore) MeshGroup(_ context.Context, id string) (string, int64, bool, error) {
@@ -231,13 +231,13 @@ func TestMeshHistory(t *testing.T) {
 			entered := make(chan struct{})
 			writers.Go(func() { close(entered); a.adoptGroup("d", 2, "second") })
 			<-entered
-			if a.group() != (meshGroup{"a", 0}) {
+			if a.group() != (meshGroup{Center: "a", Term: 0}) {
 				t.Fatal("uncommitted role was visible")
 			}
 			close(s.release)
 			writers.Wait()
 			rng := rand.New(rand.NewPCG(0x384c533e585469e3, 1))
-			want := map[string]meshGroup{"a": {"d", 2}, "b": {"b", 0}}
+			want := map[string]meshGroup{"a": {Center: "d", Term: 2}, "b": {Center: "b", Term: 0}}
 			for range 40 {
 				h := []*Hub{a, b}[rng.IntN(2)]
 				id := h.hubID()
@@ -430,10 +430,10 @@ func TestPostgresMeshElectionSurvivesStaleWriter(t *testing.T) {
 	defer store.Close()
 	id := "test-" + randomHex(8)
 	for _, e := range []struct{ offer, want meshGroup }{
-		{meshGroup{"b", 5}, meshGroup{"b", 5}},
-		{meshGroup{"c", 1}, meshGroup{"b", 5}},
-		{meshGroup{"c", 5}, meshGroup{"b", 5}},
-		{meshGroup{"a", 5}, meshGroup{"a", 5}},
+		{meshGroup{Center: "b", Term: 5}, meshGroup{Center: "b", Term: 5}},
+		{meshGroup{Center: "c", Term: 1}, meshGroup{Center: "b", Term: 5}},
+		{meshGroup{Center: "c", Term: 5}, meshGroup{Center: "b", Term: 5}},
+		{meshGroup{Center: "a", Term: 5}, meshGroup{Center: "a", Term: 5}},
 	} {
 		h := historyHub(id, store)
 		h.adoptGroup(e.offer.Center, e.offer.Term, "gossip")
@@ -445,7 +445,7 @@ func TestPostgresMeshElectionSurvivesStaleWriter(t *testing.T) {
 	}
 	stale := historyHub(id, store)
 	g, err := stale.setGroup("d", 0, "promotion")
-	if err != nil || g != (meshGroup{"d", 6}) {
+	if err != nil || g != (meshGroup{Center: "d", Term: 6}) {
 		t.Fatalf("promotion: %+v %v", g, err)
 	}
 	peer := db.Peer{HubID: "test-" + randomHex(8), CredentialID: "first", Token: "first"}
@@ -454,7 +454,7 @@ func TestPostgresMeshElectionSurvivesStaleWriter(t *testing.T) {
 	requireNoError(t, stale.savePeer(ctx, peer, meshGroup{Center: peer.HubID}))
 	restart := historyHub(id, store)
 	restart.loadGroup(ctx)
-	meshEqual(t, "committed join after restart", restart.group(), meshGroup{peer.HubID, g.Term + 1})
+	meshEqual(t, "committed join after restart", restart.group(), meshGroup{Center: peer.HubID, Term: g.Term + 1})
 
 	// Another writer exhausted the term. The election fails after the peer
 	// upsert inside the transaction, so the original pairing must survive.
