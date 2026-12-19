@@ -99,7 +99,7 @@ export struct ShortcutCheatSheetHud {
       .shadow(PhoneStyle.cardElevation(this.env.dark))
       .clip(true)
     }
-    .width(this.isWide ? '48.5%' : '100%')
+    .width(this.isWide && this.env.morphMetrics.allowMultiColumnCards ? '48.5%' : '100%')
     .alignItems(HorizontalAlign.Start)
     .id('shortcut.hud.group.' + group.category)
   }
@@ -193,9 +193,9 @@ export struct ShortcutCheatSheetHud {
           .scrollBar(BarState.Auto)
         }
       }
-      .width(this.isWide ? '88%' : '94%')
+      .width(this.isWide ? this.env.morphMetrics.modalWidthPercent : '94%')
       .height(this.isWide ? '78%' : '82%')
-      .constraintSize({ maxWidth: 720, maxHeight: '84%' })
+      .constraintSize({ maxWidth: this.env.morphMetrics.modalMaxWidthVp, maxHeight: '84%' })
       .backgroundColor(Colors.elevatedGlass)
       .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
       .borderRadius(Tokens.radiusPanel)

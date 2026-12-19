@@ -55,20 +55,34 @@ export const DEFAULT_HOVER_LEAVE_GRACE_MS: number = 120;
 export const DEFAULT_TRACKPAD_SWIPE_THRESHOLD: number = 18;
 export const MAX_STYLUS_QUICK_NOTE_CHARS: number = 4000;
 
+export const ARKUI_SOURCE_TYPE_MOUSE: number = 1;
+export const ARKUI_SOURCE_TYPE_TOUCHSCREEN: number = 2;
+export const ARKUI_SOURCE_TYPE_KEY: number = 4;
+
+export const ARKUI_SOURCE_TOOL_FINGER: number = 1;
+export const ARKUI_SOURCE_TOOL_PEN: number = 2;
+export const ARKUI_SOURCE_TOOL_MOUSE: number = 3;
+export const ARKUI_SOURCE_TOOL_TOUCHPAD: number = 4;
+export const ARKUI_SOURCE_TOOL_JOYSTICK: number = 5;
+
 /**
- * Classifies HarmonyOS API 26 `BaseEvent.sourceTool` / `BaseEvent.source` numeric codes:
- * SourceTool: Finger=1, Pen=2, Mouse=7, TouchPad=9
- * SourceType: Mouse=1, TouchScreen=2
+ * Classifies HarmonyOS API 26 ArkUI `BaseEvent.sourceTool` / `BaseEvent.source` numeric codes
+ * (`ets/component/common.d.ts`):
+ * SourceTool: Unknown=0, Finger=1, Pen=2, MOUSE=3, TOUCHPAD=4, JOYSTICK=5
+ * SourceType: Unknown=0, Mouse=1, TouchScreen=2, KEY=4
  */
 export function classifyPointerSource(sourceTool: number, sourceType: number): PointerDeviceClass {
   const tool = Number.isFinite(sourceTool) ? Math.floor(sourceTool) : 0;
   const src = Number.isFinite(sourceType) ? Math.floor(sourceType) : 0;
-  if (tool === 2) return 'stylus';
-  if (tool === 9) return 'trackpad';
-  if (tool === 7) return 'mouse';
-  if (tool === 1) return src === 1 ? 'trackpad' : 'touch';
-  if (src === 1) return 'mouse';
-  if (src === 2) return 'touch';
+  if (tool === ARKUI_SOURCE_TOOL_PEN) return 'stylus';
+  if (tool === ARKUI_SOURCE_TOOL_TOUCHPAD) return 'trackpad';
+  if (tool === ARKUI_SOURCE_TOOL_MOUSE) return 'mouse';
+  if (tool === ARKUI_SOURCE_TOOL_FINGER) {
+    return src === ARKUI_SOURCE_TYPE_MOUSE ? 'trackpad' : 'touch';
+  }
+  if (tool === ARKUI_SOURCE_TOOL_JOYSTICK) return 'unknown';
+  if (src === ARKUI_SOURCE_TYPE_MOUSE) return 'mouse';
+  if (src === ARKUI_SOURCE_TYPE_TOUCHSCREEN) return 'touch';
   return 'unknown';
 }
 

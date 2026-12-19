@@ -126,11 +126,19 @@ test('classifyPointerSource & isPrecisionPointer handle API 26 SourceTool/Source
   assert.equal(classifyPointerSource(2, 2), 'stylus');
   assert.equal(classifyPointerSource(2.9, 1), 'stylus');
 
-  // TouchPad and Mouse tool codes
-  assert.equal(classifyPointerSource(9, 1), 'trackpad');
-  assert.equal(classifyPointerSource(9, 2), 'trackpad');
-  assert.equal(classifyPointerSource(7, 1), 'mouse');
-  assert.equal(classifyPointerSource(7, 0), 'mouse');
+  // API 26 ArkUI SourceTool codes (common.d.ts: Unknown=0, Finger=1, Pen=2, MOUSE=3, TOUCHPAD=4, JOYSTICK=5)
+  assert.equal(classifyPointerSource(4, 1), 'trackpad');
+  assert.equal(classifyPointerSource(4, 2), 'trackpad');
+  assert.equal(classifyPointerSource(3, 1), 'mouse');
+  assert.equal(classifyPointerSource(3, 0), 'mouse');
+
+  // JOYSTICK=5 never falls through to mouse/touch; KEY=4 SourceType returns unknown
+  assert.equal(classifyPointerSource(5, 1), 'unknown');
+  assert.equal(classifyPointerSource(0, 4), 'unknown');
+
+  // Former incorrect MMI codes (7/9) with SourceType=0 are NOT misclassified as mouse/trackpad
+  assert.equal(classifyPointerSource(7, 0), 'unknown');
+  assert.equal(classifyPointerSource(9, 0), 'unknown');
 
   // Finger on Mouse source = trackpad click/gesture; Finger on TouchScreen = touch
   assert.equal(classifyPointerSource(1, 1), 'trackpad');
