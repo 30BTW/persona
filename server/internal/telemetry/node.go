@@ -58,10 +58,11 @@ type nodeSend struct {
 
 // startNodeSend starts the node's span of a send at start, under parent: the traceparent the hub's call carried. It is
 // nil while traces are off, when parent is "" or not a traceparent (the node starts no trace of its own for a send),
-// and when the sampler does not record it (the hub's span was not sampled).
+// when the sampler does not record it (the hub's span was not sampled), and when the node has no Collector of its own
+// and its manager is not asking for its spans (relay.go).
 func startNodeSend(parent string, start time.Time) *nodeSend {
 	r := current.Load()
-	if r == nil || r.tracer == nil || parent == "" {
+	if r == nil || r.tracer == nil || parent == "" || r.relayOnly && !nodeRelay.armed() { // nowhere it would go
 		return nil
 	}
 	ctx := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": parent})
