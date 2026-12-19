@@ -162,8 +162,9 @@ type Node struct {
 	// fileReadDeps replaces file.read's filesystem operations in tests.
 	fileReadDeps   *fileReadDependencies
 	workspaceState localws.State
-	// usageSvc is the disk usage map's scans, cache and trash ledger (machine_storage_usage.go), made on first use.
-	usageSvc *machineops.UsageService
+	// usageSvc is the disk usage map's scans, cache and trash ledger (machine_storage_usage.go), built once.
+	usageSvcOnce sync.Once
+	usageSvc     *machineops.UsageService
 
 	home                string
 	allowTempCodexHomes bool   // tests with short-lived fixture homes only; production leaves this false
