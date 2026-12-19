@@ -85,7 +85,9 @@ func Patch(current Record, recommendation assistantwire.UIPlacementRecommendatio
 	} else {
 		stored = row.Value().merge(wire.value)
 	}
-	maintainProtectedUndo(&stored, current.Stored, request.Operations, before.value, wire.value, next)
+	if err := maintainProtectedUndo(&stored, current.Stored, request.Operations, before.value, wire.value, next); err != nil {
+		return Record{}, err
+	}
 	encoded, err := json.Marshal(row.With(stored))
 	if err != nil {
 		return Record{}, err
@@ -108,18 +110,24 @@ func singletonUndo(request assistantwire.UIPlacementPatch) (assistantwire.UIPlac
 }
 
 // maintainProtectedUndo keeps at most the latest grouped-adoption record. An explicit adoption that actually changes
-// the layout binds the exact prior row image to the committed revision; every other successful write advances the
-// revision and invalidates the prior record, which is cleared to avoid residue.
-func maintainProtectedUndo(stored *storedLayout, previous json.RawMessage, operations []assistantwire.UIPlacementOp, before, after assistantwire.UIPlacementLayout, next assistantwire.UIPlacementRevision) {
+// the layout binds the prior row image to the committed revision; every other successful write advances the revision
+// and invalidates the prior record, which is cleared to avoid residue. The captured image has its own top-level
+// protected-undo marker removed so repeated adoptions cannot nest older snapshots inside the new one.
+func maintainProtectedUndo(stored *storedLayout, previous json.RawMessage, operations []assistantwire.UIPlacementOp, before, after assistantwire.UIPlacementLayout, next assistantwire.UIPlacementRevision) error {
 	if hasGroupedAdoption(operations) && !sameLayoutSheets(before, after) {
+		image, err := stripProtectedUndo(previous)
+		if err != nil {
+			return err
+		}
 		stored.ProtectedUndo = &storedProtectedUndo{
 			CommittedRevision: next,
 			Scopes:            OperationScopes(operations),
-			Previous:          previous,
+			Previous:          image,
 		}
-		return
+		return nil
 	}
 	stored.ProtectedUndo = nil
+	return nil
 }
 
 // sameLayoutSheets reports whether two encoded layouts differ only in revision. Owner is fixed by the caller.

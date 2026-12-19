@@ -157,3 +157,57 @@ func TestProtectedUndoHTTPConflictAfterConcurrentEdit(t *testing.T) {
 		t.Fatalf("marker-cleared undo = %+v", stale)
 	}
 }
+
+// TestProtectedUndoHTTPRequiresPatchBaseRevision verifies the patch top-level revision contract end to end: an
+// omitted or stale base revision (even with a correct per-operation revision) is a fail-closed 409 reread that neither
+// writes the row nor consumes the marker.
+func TestProtectedUndoHTTPRequiresPatchBaseRevision(t *testing.T) {
+	mux, store := puTestMux(t, nil)
+
+	initial := response[assistantwire.UIPlacementState](t, puCall(mux, http.MethodGet, nil), http.StatusOK)
+	adopted := response[assistantwire.UIPlacementReceipt](t,
+		puCall(mux, http.MethodPatch, puAdoptAndroidFind(t, initial)), http.StatusOK)
+	key := settingKey(initial.Layout.Owner)
+	before, _ := store.Raw(key)
+
+	// The op revision is correct, but the patch omits the top-level base revision.
+	missingBase := encode(t, map[string]any{
+		"owner": initial.Layout.Owner,
+		"operations": []any{map[string]any{
+			"op":       "undo_grouped_adoption",
+			"revision": adopted.Layout.Revision,
+		}},
+	})
+	missing := response[assistantwire.UIPlacementRejection](t, puCall(mux, http.MethodPatch, missingBase), http.StatusConflict)
+	if missing.Code != assistantwire.UIPlacementRejectCodeRevisionConflict || !missing.Reread {
+		t.Fatalf("missing base revision undo = %+v", missing)
+	}
+	afterMissing, _ := store.Raw(key)
+	if !bytes.Equal(afterMissing, before) {
+		t.Fatal("undo with missing base revision mutated the stored row")
+	}
+
+	// The patch carries a stale top-level revision while the op revision matches the current row.
+	staleBase := encode(t, assistantwire.UIPlacementPatch{
+		Owner:    initial.Layout.Owner,
+		Revision: initial.Layout.Revision,
+		Operations: []assistantwire.UIPlacementOp{{
+			Op: assistantwire.UIPlacementOpUndoGroupedAdoption, Revision: adopted.Layout.Revision,
+		}},
+	})
+	stale := response[assistantwire.UIPlacementRejection](t, puCall(mux, http.MethodPatch, staleBase), http.StatusConflict)
+	if stale.Code != assistantwire.UIPlacementRejectCodeRevisionConflict || !stale.Reread {
+		t.Fatalf("stale base revision undo = %+v", stale)
+	}
+	afterStale, _ := store.Raw(key)
+	if !bytes.Equal(afterStale, before) {
+		t.Fatal("undo with stale base revision mutated the stored row")
+	}
+
+	// The marker is still available: the exact matching undo succeeds after both rejected attempts.
+	ok := response[assistantwire.UIPlacementReceipt](t,
+		puCall(mux, http.MethodPatch, puUndoBody(t, initial.Layout.Owner, adopted.Layout.Revision)), http.StatusOK)
+	if ok.ProtectedUndo != nil {
+		t.Fatal("marker should still be consumable after rejected base-revision attempts")
+	}
+}

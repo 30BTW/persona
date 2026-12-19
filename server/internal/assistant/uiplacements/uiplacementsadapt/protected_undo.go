@@ -92,6 +92,20 @@ func restoreProtectedImage(previous json.RawMessage, next assistantwire.UIPlacem
 	return rebindRow(previous, next, true)
 }
 
+// stripProtectedUndo removes only the top-level protected-undo member from a row image. When a new grouped adoption
+// captures the current row as its pre-image, that row already holds the marker for the previous adoption; storing it
+// verbatim would nest every earlier snapshot inside the next `previous` and grow the record recursively until it
+// breached the 256 KiB limit. The replaced marker is discarded from the image, while every other member (including
+// unknown fields and the full layout) survives untouched as its original JSON value.
+func stripProtectedUndo(previous json.RawMessage) (json.RawMessage, error) {
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal(previous, &row); err != nil {
+		return nil, err
+	}
+	delete(row, protectedUndoKey)
+	return json.Marshal(row)
+}
+
 // patchProtectedUndo validates the revision-bound restore inside the caller's locked transaction. Every mismatch is a
 // reread conflict that changes nothing; only the exact matching commit restores the pre-image and consumes the record.
 func patchProtectedUndo(current Record, row settingshape.Preserving[storedLayout], request assistantwire.UIPlacementPatch, op assistantwire.UIPlacementOp, next assistantwire.UIPlacementRevision) (Record, error) {
@@ -106,6 +120,12 @@ func patchProtectedUndo(current Record, row settingshape.Preserving[storedLayout
 	}
 	marker := currentRow.ProtectedUndo
 	if marker == nil || len(marker.Previous) == 0 {
+		return conflict(), nil
+	}
+	// The patch top-level revision is the base revision the client read and is part of the batch contract; the
+	// singleton-undo branch bypasses decoder/Decide, so validate it here exactly as Decide does. It must be present and
+	// equal the current layout revision, or the request is stale and must reread without touching the record.
+	if request.Revision == "" || request.Revision != currentRow.Revision {
 		return conflict(), nil
 	}
 	// The op must carry the revision the client saw, and the row must still be the exact commit the marker binds.
