@@ -282,6 +282,11 @@ var movedClusters = []struct {
 	{"node", "node/actionbatchgate", nil, nil},
 	{"node", "node/launchhook", nil, nil},
 	{"node", "node/runtimeextras", nil, nil},
+	// The delivery evidence repository names and their matching (#35532) moved into node/workspace/deliveryrepo, next
+	// to the Git origins they are matched against; delivery_verify.go keeps the RPCs, the verifier registry and the
+	// checkout checks. The row locks the names they had in the root out of it.
+	{"node", "node/workspace/deliveryrepo", nil, []string{"normalizeDeliveryRepository", "validDeliveryHost",
+		"deliveryRepoRef", "splitDeliveryRepository", "requestDeliveryRepo", "deliveryOriginMatches"}},
 	{"assistant", "chatsearch", []string{"search_text"}, nil},
 	{"assistant", "assistant/saved", []string{"saved_"}, nil},
 	{"assistant", "../extensions/knowledge-history", []string{"kb_history"}, nil}, // moved on into the portable driver (#31852)
