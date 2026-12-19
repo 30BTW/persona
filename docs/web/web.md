@@ -3363,7 +3363,9 @@ While the Persona server also sends traces and its sampler keeps any, the manage
   `scripts/release/publish.sh` does) and sends `persona.web.source`: a `web/src/…` file, `node_modules/<package>`, or
   `unknown` when the page runs another build or the manager has no index. The hash itself is never sent. The index is
   built into the manager only: no browser is sent it, and that build's hidden source maps are dropped before
-  `web/dist` is written.
+  `web/dist` is written. `scripts/deploy/deploy.sh` builds the web client and the programs side by side, so when one
+  deploy builds both for the hub, it links the hub platform's `personad` and `persona-manager` again once the web
+  build has written its index (`relink_manager`); a web-only deploy leaves the manager's index as it was.
 
 ## On computers
 
