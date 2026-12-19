@@ -171,6 +171,40 @@ func TestWebAttributes(t *testing.T) {
 }
 
 // The ratio the web app samples at is the one the sampler keeps a trace it starts at.
+// The page's own build leaves on every kind of span when it is an 8-character hash, and a stretch of typing's key
+// count and latencies on an operation, each within its range; anything else of them leaves nothing.
+func TestWebBuildAndTyping(t *testing.T) {
+	emitted := func(w webSpan) map[string]string {
+		got := map[string]string{}
+		for _, kv := range w.attributes(nil) {
+			got[string(kv.Key)] = kv.Value.Emit()
+		}
+		return got
+	}
+	for _, kind := range []string{"page", "op", "http", "long_frame"} {
+		got := emitted(webSpan{Kind: extwire.WebSpanKind(kind), Attrs: webAttrsOf(t, map[string]any{"build": "6EAXKiiT"})})
+		if got["persona.web.build"] != "6EAXKiiT" {
+			t.Errorf("%s: build %q", kind, got["persona.web.build"])
+		}
+	}
+	for _, bad := range []any{"6EAXKiiT0", "6EAX", "../../x", "6EAX KiT", "6EAX/KiT", 12345678} {
+		if got := emitted(webSpan{Kind: "op", Attrs: webAttrsOf(t, map[string]any{"build": bad})}); got["persona.web.build"] != "" {
+			t.Errorf("build %v left as %q", bad, got["persona.web.build"])
+		}
+	}
+	got := emitted(webSpan{Kind: "op", Attrs: webAttrsOf(t, map[string]any{"keys": 42, "key_p50": 16, "key_max": 120})})
+	if got["persona.web.keys"] != "42" || got["persona.web.key_p50"] != "16" || got["persona.web.key_max"] != "120" {
+		t.Errorf("typing: %v", got)
+	}
+	got = emitted(webSpan{Kind: "op", Attrs: webAttrsOf(t, map[string]any{"keys": 1001, "key_p50": 1.5, "key_max": "120"})})
+	if got["persona.web.keys"] != "" || got["persona.web.key_p50"] != "" || got["persona.web.key_max"] != "" {
+		t.Errorf("out of range or of the wrong kind, typing left: %v", got)
+	}
+	if got := emitted(webSpan{Kind: "page", Attrs: webAttrsOf(t, map[string]any{"keys": 3})}); got["persona.web.keys"] != "" {
+		t.Error("keys left on a page view")
+	}
+}
+
 func TestRootRatio(t *testing.T) {
 	for _, c := range []struct {
 		sampler, arg string

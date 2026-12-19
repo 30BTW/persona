@@ -21,11 +21,12 @@ const (
 	kindChunk             // the name of one of the web app's own script files, without its hash ("App"), or "other"
 	kindFunc              // a function's name as a browser reports it of the web app's own (minified) script
 	kindSource            // a file of the web app's source ("web/src/…", "node_modules/<package>"), or "unknown"
+	kindHash              // the 8-character hash in one of the web app's own script file names ("6EAXKiiT")
 )
 
 var kindNames = map[int]string{kindEnum: "enum", kindInt: "int", kindFloat: "float", kindBool: "bool",
 	kindRoute: "route", kindToken: "token", kindID: "id", kindPage: "page", kindOp: "op", kindChunk: "chunk",
-	kindFunc: "func", kindSource: "source"}
+	kindFunc: "func", kindSource: "source", kindHash: "hash"}
 
 // key is one attribute key telemetry may send, and the kind of value it takes.
 type key struct {
@@ -108,6 +109,7 @@ var (
 
 	webAttrs = listedWeb(map[string]webAttr{
 		"page":          {on: []string{"op", "long_frame"}, kind: kindPage},
+		"build":         {on: []string{"page", "op", "http", "long_frame"}, kind: kindHash}, // the page's own build (its entry script's hash)
 		"op":            {on: []string{"long_frame"}, kind: kindOp},
 		"input":         {on: []string{"op"}, kind: kindEnum, values: []string{"hub", "key", "pointer", "route", "wheel"}},
 		"from":          {on: []string{"op"}, kind: kindPage},
@@ -125,6 +127,9 @@ var (
 		"frame_p95":     {on: []string{"op"}, kind: kindInt, most: webMs},
 		"frame_max":     {on: []string{"op"}, kind: kindInt, most: webMs},
 		"dropped":       {on: []string{"op"}, kind: kindInt, most: 600},
+		"keys":          {on: []string{"op"}, kind: kindInt, most: 1000},  // composer.input: keys in a stretch of typing
+		"key_p50":       {on: []string{"op"}, kind: kindInt, most: webMs}, // and the median and longest time from a key to
+		"key_max":       {on: []string{"op"}, kind: kindInt, most: webMs}, // the next frame painted
 		"long_frames":   {on: []string{"page"}, kind: kindInt, most: webCount},
 		"ops":           {on: []string{"page"}, kind: kindInt, most: webCount},
 		"blocking":      {on: []string{"page", "long_frame"}, kind: kindInt, most: webMs},

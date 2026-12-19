@@ -34,6 +34,7 @@ persona.send.trace id
 persona.traffic.action token
 persona.traffic.event token
 persona.web.blocking int
+persona.web.build hash
 persona.web.char_pos int
 persona.web.chunk chunk
 persona.web.dropped int
@@ -45,6 +46,9 @@ persona.web.frames int
 persona.web.from page
 persona.web.input enum hub|key|pointer|route|wheel
 persona.web.invoker_type enum classic-script|event-listener|module-script|other|reject-promise|resolve-promise|user-callback
+persona.web.key_max int
+persona.web.key_p50 int
+persona.web.keys int
 persona.web.kind enum http|long_frame|op|page
 persona.web.layout int
 persona.web.long_frames int

@@ -3362,7 +3362,10 @@ While the Persona server also sends traces and its sampler keeps any, the manage
   fits (`server/internal/telemetry/testdata/allowlist.txt` lists each with its kind of value).
 - **Sent**: with the page's own trace, span and parent ids and its times, under `service.name` `persona-web` and the
   server's version, each attribute as `persona.web.<name>` beside `persona.web.kind` and `persona.web.status`. A
-  request is a client span, a `failed` one an error.
+  request is a client span, a `failed` one an error. `persona.web.build` is the page's own build (its entry script's
+  8-character hash, value kind `hash`), so tabs still on an older page after a deploy can be told from the server's
+  version; a stretch of typing (`composer.input`) carries `persona.web.keys` and its latencies `persona.web.key_p50`
+  and `persona.web.key_max`.
 - **Source files**: a long frame names its longest script by the app's chunk, the chunk's hash and a character
   position. The manager looks them up in the index of the web build it was released with
   (`server/internal/telemetry/webindex`, written by `web/source-offsets.ts` when `PERSONA_WEB_OFFSETS` is set, as

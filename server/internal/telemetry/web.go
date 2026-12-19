@@ -66,6 +66,8 @@ func webFits(kind int, v string) bool {
 		return webChunk.MatchString(v)
 	case kindFunc:
 		return webFunc.MatchString(v)
+	case kindHash:
+		return webHash.MatchString(v)
 	case kindSource:
 		return v == webUnknown || len(v) <= 200 && webSource.MatchString(v) && !strings.Contains(v, "..")
 	}
