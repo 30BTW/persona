@@ -43,6 +43,7 @@ import {
 import type { CardDeliverableLink } from '../core/CardLinks';
 import { extractBriefRowDeliverables } from '../core/CardLinks';
 import type {
+  BlockedDecisionControlState,
   CardActionState,
   DecisionCardActions,
   ReplyDraftCardActions,
@@ -53,6 +54,7 @@ import {
   classifyRecordedDelivery,
   foldCardText,
   outwardSafeMarkdown,
+  resolveBlockedDecisionControls,
   resolveBlockedDecisionRound,
   resolveDecisionCardActions,
   resolveReplyDraftCardActions,
@@ -670,6 +672,32 @@ export struct AssistantCards {
     if (outcome === 'recorded' || reply === 'recorded') return 'recorded';
     if (['accepted', 'handled', 'already_handled', 'dismissed'].includes(outcome) || reply === 'done') return 'done';
     return '';
+  }
+
+  private blockedControlsFor(entryId: string, todo: Record<string, Object>): BlockedDecisionControlState {
+    const ask = Wire.object(todo, 'ask');
+    const roundKey = this.feed.decisionRoundKey(entryId, Wire.text(ask, 'asked_at'));
+    const dismissAction = this.decisionActionsFor(todo, true).dismiss;
+    return resolveBlockedDecisionControls({
+      blocked: true,
+      canApprove: this.model.canApprove(),
+      busy: this.feed.decisionOutcome(roundKey) === 'busy',
+      sending: this.feed.decisionReplyState(roundKey) === 'sending',
+      hasDismiss: Boolean(dismissAction),
+      dismissDisabled: dismissAction?.disabled === true,
+      hasTerminal: this.hasBlockedTerminalTarget(todo)
+    });
+  }
+
+  // Canonical atomic handler name required by native_host_guard.py (matches Web #34432 DecisionRow.tsx).
+  private dismiss(entryId: string, todo: Record<string, Object>): void {
+    const controls = this.blockedControlsFor(entryId, todo);
+    if (!this.model.canApprove() || !controls.canDismiss) return;
+    const todoId = Wire.text(todo, 'id') || entryId;
+    const askedAt = Wire.text(Wire.object(todo, 'ask'), 'asked_at');
+    if (!todoId || !askedAt) return;
+    // Empty askId targets the blocked round; blockedRound=true records supervisor handoff.
+    void this.feed.dismissTodoDecision(todoId, askedAt, '', true).catch(() => {});
   }
 
   private async resendBlockedDecision(todo: Record<string, Object>): Promise<boolean> {
@@ -2949,14 +2977,22 @@ export struct AssistantCards {
                 .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('caption'))
                 .maxFontScale(Tokens.typeMaxScale('caption'))
-                .enabled(
-                  this.model.canApprove() &&
-                  this.feed.decisionOutcome(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'busy' &&
-                  this.feed.decisionReplyState(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at'))) !== 'sending'
-                )
+                .enabled(this.blockedControlsFor(entry.id, todo).canResend)
                 .onClick(() => { void this.resendBlockedDecision(todo); })
                 .accessibilityText(tr('w44c_resend_answer').replace('{answer}', this.blockedChoiceFor(todo)))
                 .id('tray.decision.blocked_resend.' + entry.id)
+              if (this.blockedControlsFor(entry.id, todo).showInlineDismiss) {
+                Button(tr('card_action_dismiss'), { type: ButtonType.Capsule })
+                  .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))
+                  .constraintSize({ minHeight: Tokens.touch })
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .enabled(this.blockedControlsFor(entry.id, todo).canDismiss)
+                  .onClick(() => this.dismiss(entry.id, todo))
+                  .accessibilityText(tr('card_action_dismiss') + ': ' + this.blockedChoiceFor(todo))
+                  .id('tray.decision.blocked_dismiss.' + entry.id)
+              }
               if (this.hasBlockedTerminalTarget(todo)) {
                 Button(tr('screen_view_terminal'), { type: ButtonType.Capsule })
                   .attributeModifier(ButtonStyles.secondaryFor(this.environment.isCompactSlab))

@@ -31,7 +31,7 @@ registerHooks({
         '../core/ChatSendFeedback', '../core/DictationLanguage', '../core/HubDictationWire', '../core/UnreadQuietRules', './AgentAttention',
         './SessionArchive', './SessionRelations', '../core/WorkPresentation', '../core/HubCompat',
         '../core/HubModules', '../core/XiaoYiActions', '../core/NextSuggestions', '../core/RewindEdit',
-        '../core/CardReplyPlace', '../core/SideRequest', '../core/WithdrawnMessages',
+        '../core/CardReplyPlace', '../core/SideRequest', '../core/WithdrawnMessages', '../core/InterjectionPlacement',
         '../core/PhoneInterfaceStyle', '../core/ChatForwardWire', '../core/Markdown',
         '../core/SessionSnapshot', '../core/CountsView', '../core/NotificationSettings',
         '../core/TokenUsage', '../core/QuestionReads', '../core/AssistantSearch',

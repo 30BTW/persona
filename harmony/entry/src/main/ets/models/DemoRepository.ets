@@ -225,6 +225,7 @@ export class DemoRepository extends HubRepository {
     'sessions_side_fold',
     'assistant_model_pick',
     'assistant_segments',
+    'assistant_new_segment',
     'launcher_switch',
     'engine_switch',
     'code_intelligence',
@@ -3056,6 +3057,47 @@ export class DemoRepository extends HubRepository {
       if (Wire.text(body, 'model')) reply['model'] = Wire.text(body, 'model');
       this.appendTranscript(DEMO_MACHINE, parts[2], [handoff, reply]);
       return demoRecord(['operation_id', 'phase', 'epoch'], [opId, 'preparing', nextEpoch]);
+    }
+    if (parts.length === 4 && parts[1] === 'conversations' && parts[3] === 'new-segment' && method === 'POST') {
+      const conv = this.conversationsData.find((item: DemoRecord) => (Wire.text(item, 'session_id') || Wire.text(item, 'id')) === parts[2]);
+      if (!conv) throw new HttpFailure(404, 'demo_chat_not_found');
+      const allowedKeys = new Set(['machine_id', 'operation_id', 'expected_epoch', 'carry']);
+      for (const k of Object.keys(body)) {
+        if (!allowedKeys.has(k)) throw new HttpFailure(400, 'unknown_field_' + k);
+      }
+      const opId = nonEmpty(Wire.text(body, 'operation_id'), 128);
+      const machineId = Wire.text(body, 'machine_id').trim();
+      const expectedMachine = (Wire.text(conv, 'machine_id') || DEMO_MACHINE).trim();
+      if (!machineId || machineId !== expectedMachine) throw new HttpFailure(400, 'invalid_machine_id');
+      const expectedEpoch = Wire.number(body, 'expected_epoch', 0);
+      const carry = Wire.text(body, 'carry').trim();
+      if (carry !== 'summary' && carry !== 'none') throw new HttpFailure(400, 'invalid_carry');
+      if (!Number.isSafeInteger(expectedEpoch) || expectedEpoch < 1) throw new HttpFailure(400, 'invalid_epoch');
+      if (this.demoSwitchOperations.has(opId)) {
+        const prior = this.demoSwitchOperations.get(opId)!;
+        if (Wire.text(prior, 'op_kind') !== 'new_segment' ||
+          Wire.text(prior, 'conversation_id') !== parts[2] ||
+          Wire.text(prior, 'machine_id') !== machineId ||
+          Wire.number(prior, 'expected_epoch', 0) !== expectedEpoch ||
+          Wire.text(prior, 'carry') !== carry) {
+          throw new HttpFailure(409, 'operation_conflict');
+        }
+        return demoRecord(
+          ['operation_id', 'phase', 'epoch'],
+          [opId, Wire.text(prior, 'phase'), Wire.number(prior, 'next_epoch', expectedEpoch + 1)]
+        );
+      }
+      const currentEpoch = this.demoConversationEpochs.get(parts[2]) || 1;
+      if (expectedEpoch !== currentEpoch) throw new HttpFailure(409, 'epoch_mismatch');
+      if (!this.demoSegmentsEnabled) throw new HttpFailure(409, 'segments_disabled');
+      const nextEpoch = currentEpoch + 1;
+      this.demoConversationEpochs.set(parts[2], nextEpoch);
+      const opRec = demoRecord(
+        ['operation_id', 'op_kind', 'conversation_id', 'machine_id', 'phase', 'expected_epoch', 'next_epoch', 'carry', 'error', 'blocked_input'],
+        [opId, 'new_segment', parts[2], machineId, 'active', expectedEpoch, nextEpoch, carry, '', Wire.parse('{"v":null}')['v']]
+      );
+      this.demoSwitchOperations.set(opId, opRec);
+      return demoRecord(['operation_id', 'phase', 'epoch'], [opId, 'active', nextEpoch]);
     }
     if (parts.length === 5 && parts[1] === 'conversations' && parts[3] === 'switch' && method === 'GET') {
       const opId = parts[4];

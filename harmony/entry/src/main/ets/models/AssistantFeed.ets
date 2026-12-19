@@ -2630,7 +2630,7 @@ export class AssistantFeedModel {
     if (!id || !round || !this.current(run) || !this.repository) return false;
     const key = this.decisionRoundKey(id, round);
     const path = this.ownerPath('/api/v1/tasks/' + segment(id) + '/accept');
-    if (this.decisionOutcomes[key] === 'busy' || this.blocked(path)) return false;
+    if (this.decisionOutcomes[key] === 'busy' || this.decisionReplyState(key) === 'sending' || this.blocked(path)) return false;
     const repository = this.repository;
     const route = this.routeSnapshot();
     const admit = (): boolean => this.current(run) && this.repository === repository && this.routeIsCurrent(route);
@@ -2810,7 +2810,7 @@ export class AssistantFeedModel {
     const targetAsk = (askId && !askId.startsWith('step:')) ? askId : ('todo:decision@' + round);
     const key = this.decisionRoundKey(id, round);
     const path = this.ownerPath('/api/v1/tasks/' + segment(id) + '/asks/' + segment(targetAsk) + '/answer');
-    if (this.decisionOutcomes[key] === 'busy' || this.blocked(path)) return false;
+    if (this.decisionOutcomes[key] === 'busy' || this.decisionReplyState(key) === 'sending' || this.blocked(path)) return false;
     const repository = this.repository;
     const route = this.routeSnapshot();
     const admit = (): boolean => this.current(run) && this.repository === repository && this.routeIsCurrent(route);

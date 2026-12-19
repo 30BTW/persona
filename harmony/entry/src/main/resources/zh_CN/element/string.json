@@ -14163,6 +14163,58 @@
     {
       "name": "inbox_automation_remote_conflict",
       "value": "收件箱自动化配置已在远端变更，请先重置以加载最新配置后再提交。"
+    },
+    {
+      "name": "assistant_new_segment_action",
+      "value": "开启新段落…"
+    },
+    {
+      "name": "assistant_new_segment_title",
+      "value": "开启新段落"
+    },
+    {
+      "name": "assistant_new_segment_direction_body",
+      "value": "使用更新后的方向说明、指令与技能开启全新会话，保留当前侧栏入口、历史记录与任务。"
+    },
+    {
+      "name": "assistant_new_segment_body",
+      "value": "使用更新后的指令与技能开启全新会话，历史消息仍保留在记录中。"
+    },
+    {
+      "name": "assistant_new_segment_summary",
+      "value": "携带摘要开始"
+    },
+    {
+      "name": "assistant_new_segment_summary_hint",
+      "value": "将简短摘要和近期上下文带入下一条消息。"
+    },
+    {
+      "name": "assistant_new_segment_none",
+      "value": "全新开始"
+    },
+    {
+      "name": "assistant_new_segment_none_hint",
+      "value": "跳过摘要提取，早期消息仍保留在历史中。"
+    },
+    {
+      "name": "assistant_new_segment_done",
+      "value": "已开启新段落。"
+    },
+    {
+      "name": "assistant_new_segment_unavailable",
+      "value": "当前对话不支持开启新段落。"
+    },
+    {
+      "name": "assistant_new_segment_busy",
+      "value": "请先等待当前回合或切换完成。"
+    },
+    {
+      "name": "composer_queue_unconfirmed",
+      "value": "待确认"
+    },
+    {
+      "name": "agent_launch_discard_hint",
+      "value": "丢弃将移除这次失败的启动及其未发送消息或附件。"
     }
   ]
 }

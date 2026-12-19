@@ -14163,6 +14163,58 @@
     {
       "name": "inbox_automation_remote_conflict",
       "value": "Inbox automation changed remotely. Reset to load the latest config before submitting."
+    },
+    {
+      "name": "assistant_new_segment_action",
+      "value": "New segment…"
+    },
+    {
+      "name": "assistant_new_segment_title",
+      "value": "Start a new segment"
+    },
+    {
+      "name": "assistant_new_segment_direction_body",
+      "value": "Start a fresh session with updated Direction notes, instructions, and skills. This keeps the same sidebar entry, history, and tasks."
+    },
+    {
+      "name": "assistant_new_segment_body",
+      "value": "Start a fresh session with updated instructions and skills. Earlier messages remain visible in history."
+    },
+    {
+      "name": "assistant_new_segment_summary",
+      "value": "Start with a summary"
+    },
+    {
+      "name": "assistant_new_segment_summary_hint",
+      "value": "Carries a brief summary and recent context into your next message."
+    },
+    {
+      "name": "assistant_new_segment_none",
+      "value": "Start clean"
+    },
+    {
+      "name": "assistant_new_segment_none_hint",
+      "value": "Skips summary extraction. Earlier messages stay in history."
+    },
+    {
+      "name": "assistant_new_segment_done",
+      "value": "Started a new segment."
+    },
+    {
+      "name": "assistant_new_segment_unavailable",
+      "value": "New segment is unavailable for this conversation."
+    },
+    {
+      "name": "assistant_new_segment_busy",
+      "value": "Wait for the current turn or switch to finish first."
+    },
+    {
+      "name": "composer_queue_unconfirmed",
+      "value": "Awaiting review"
+    },
+    {
+      "name": "agent_launch_discard_hint",
+      "value": "Discarding removes this failed attempt and its unsent message or attachments."
     }
   ]
 }
