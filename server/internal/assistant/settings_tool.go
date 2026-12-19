@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reportline"
 	"github.com/nwverse/persona/server/internal/assistant/settingcard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/doneclose"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
@@ -706,6 +707,9 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 	own = append(own, s.staleTodoOwnSettings()...)
 	own = append(own, s.idleAutoRotateSettings(getSet)...)
 	own = append(own, s.watchStallSettings(getSet)...)
+	own = append(own, intOwnSettings(s, getSet, []string{"done_close_minutes"}, doneclose.CatalogKey, doneclose.Bounds, doneclose.Messages,
+		func(v Settings, _ string) int { return doneclose.Value(v.DoneCloseMinutes) },
+		func(v *Settings, _ string) **int { return &v.DoneCloseMinutes })...)
 	own = append(own, intOwnSettings(s, getSet, triagepace.IntNames, triagepace.CatalogKey, triagepace.IntRange, triagepace.IntKeys,
 		func(v Settings, name string) int { return triagepace.IntValue(v.InboxPaceSettings, name) },
 		func(v *Settings, name string) **int { return triagepace.Field(&v.InboxPaceSettings, name) })...) // the Inbox's pacing

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db/lockhealth"
 )
 
 // EnvSelfHealAutoRestart controls whether threshold 4 actively restarts a saturated child manager.
@@ -187,6 +188,9 @@ func ReportSaturated(rep assistantwire.HealthDeepReport) (bool, string) {
 	}
 	if rep.AgedIdleInTx > 0 {
 		return true, "manager_aged_idle_in_tx"
+	}
+	if reason := lockhealth.LockReason(rep.DBLockWaiting, rep.DBLockWaitRows); reason != "" {
+		return true, "manager_" + reason
 	}
 	return false, ""
 }
@@ -415,6 +419,10 @@ func (c *Circuit) LastStackDump() string {
 
 // Registry manages per-manager health circuits with strict lock discipline: mu guards only the
 // circuits map, never RPCs or Circuit.Evaluate.
+// HubLockCircuitID is the readiness-only Hub DB-lock circuit. It has no restart or stack-dump
+// callbacks: restarting a manager cannot clear a Hub-side lock queue.
+const HubLockCircuitID = "hub-db-lock"
+
 type Registry struct {
 	mu       sync.Mutex
 	circuits map[string]*Circuit
@@ -454,11 +462,22 @@ func (r *Registry) Snapshots() map[string]State {
 func (r *Registry) PruneExcept(keepID string, connected map[string]bool) {
 	r.mu.Lock()
 	for id := range r.circuits {
-		if id != keepID && !connected[id] {
+		if id != keepID && id != HubLockCircuitID && !connected[id] {
 			delete(r.circuits, id)
 		}
 	}
 	r.mu.Unlock()
+}
+
+// EvaluateHubLocks advances the Hub-local lock readiness circuit without ever restarting a manager.
+func (r *Registry) EvaluateHubLocks(now time.Time, pgReachable, advance bool, reason string) State {
+	c := r.Get(HubLockCircuitID, func() *Circuit {
+		return NewCircuit(HubLockCircuitID, DefaultConfig(), func() bool { return false }, nil, nil, nil)
+	})
+	if !advance {
+		return c.State()
+	}
+	return c.Evaluate(NewSample(now, pgReachable, reason != "", reason))
 }
 
 // EvaluateProbe advances or reads c from one manager probe observation.

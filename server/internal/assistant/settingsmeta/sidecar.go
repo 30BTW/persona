@@ -133,6 +133,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(advanced, medium, "int:10", "agy_idle_auto_compact_minutes", "machine_fallback_minutes")
 	assistant(advanced, medium, "int:200000", "agy_idle_auto_compact_tokens")
 	assistant(advanced, medium, "int:20", "idle_release_minutes")
+	assistant(advanced, medium, "int:30", "done_close_minutes")
 	assistant(advanced, high, "choice:sandbox", "readonly_mode")
 	assistant(advanced, high, "choice:guided", "orchestration_policy")
 	add(account, advanced, medium, "empty:overrides", settings.CapabilityPinningKey)
