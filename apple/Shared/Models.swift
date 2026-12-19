@@ -465,10 +465,13 @@ nonisolated struct MachineDesktop: Codable, Hashable, Sendable {
     var version: String? = nil
     /// The RFB security types it offered (1 None, 2 VNC Authentication, 19 VeNCrypt, 30 Apple Remote Desktop…).
     var securityTypes: [Int] = []
+    /// The live-screen hardware video channel this computer's node advertises (a Windows node with Persona Screen).
+    var screenVideo: MachineScreenVideo? = nil
 
     enum CodingKeys: String, CodingKey {
         case vnc, port, version
         case securityTypes = "security_types"
+        case screenVideo = "screen_video"
     }
 
     init(vnc: Bool = false, port: Int? = nil, version: String? = nil, securityTypes: [Int] = []) {
@@ -484,6 +487,7 @@ nonisolated struct MachineDesktop: Codable, Hashable, Sendable {
         port = try? c.decodeIfPresent(Int.self, forKey: .port)
         version = try? c.decodeIfPresent(String.self, forKey: .version)
         securityTypes = (try? c.decodeIfPresent([Int].self, forKey: .securityTypes)) ?? []
+        screenVideo = try? c.decodeIfPresent(MachineScreenVideo.self, forKey: .screenVideo)
     }
 
     /// The port the live screen's relay opens (…/ports/{port}/connect): the reported one when it is a port, else 5900.

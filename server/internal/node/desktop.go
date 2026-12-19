@@ -1,10 +1,11 @@
 package node
 
-// A Linux computer's own desktop over VNC (#18142, docs/extensions/computer-use.md "Linux desktops"): desktop.status
-// says whether an RFB server answers on the loopback, on which port (PERSONA_DESKTOP_VNC_PORT, else 5900-5909), and
-// what it offers before any sign-in. The node
-// reads the handshake only: it never signs in, keeps nothing and opens no listener. The app's VNC reaches the server
-// over the hub's authorized port relay (port.dial), as for a Mac's Screen Sharing.
+// A Linux or Windows computer's own desktop over VNC (docs/extensions/computer-use.md "Linux and Windows desktops"):
+// desktop.status says whether an RFB server answers on the loopback, on which port (PERSONA_DESKTOP_VNC_PORT, else
+// 5900-5909), and what it offers before any sign-in. The node reads the handshake only: it never signs in, keeps
+// nothing and opens no listener. The app's VNC reaches the server over the hub's authorized port relay (port.dial),
+// as for a Mac's Screen Sharing. On Windows the node runs in the signed-in user's session (persona-link's scheduled
+// task), so a VNC server on that loopback (TightVNC, TigerVNC, UltraVNC on 5900) answers here as it does on Linux.
 
 import (
 	"context"
@@ -48,12 +49,20 @@ func desktopPorts(getenv func(string) string) []int {
 }
 
 // desktopStatus is desktop.status: the first RFB server that greets on this computer's loopback among desktopPorts,
-// with the port it greeted on.
+// with the port it greeted on, and the hardware video channel this node advertises (screen_video, when the
+// screen-share module has a helper on this computer).
 func desktopStatus(ctx context.Context) proto.Desktop {
-	return probeDesktop(ctx, desktopPorts(os.Getenv), func(port int) string {
+	d := probeDesktop(ctx, desktopPorts(os.Getenv), func(port int) string {
 		return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	})
+	// The video channel rides the same screen session as the VNC port, so it is reported whether or not a VNC
+	// server greets: a client that gets as far as signing in can then offer it.
+	d.ScreenVideo = desktopVideoStatus(ctx)
+	return d
 }
+
+// desktopVideoStatus is the screen-share module's screen_video; a variable so a test can stand one in.
+var desktopVideoStatus = screenVideoStatus
 
 // probeDesktop is desktopStatus with the ports and their addresses given (the tests' own listeners).
 func probeDesktop(ctx context.Context, ports []int, addr func(int) string) proto.Desktop {
