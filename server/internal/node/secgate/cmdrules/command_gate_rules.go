@@ -38,8 +38,8 @@ MODULE CHARTER: Node Custom Command Gate Rule Engine
 3. Legacy Compatibility:
    - Zero-overhead no-op when CommandGatePolicy.Rules is empty, preserving 100%
      existing larkCheckOutcome behavior for all conversations.
-   - Reuses existing wrapper/shell parsing helpers (unwrapCommand, executionWord,
-     dynamicCommandName, shellScriptIndex, realPath) to stay consistent with
+   - Reuses existing wrapper/shell parsing helpers (larkgate.UnwrapCommand, larkgate.ExecutionWord,
+     larkgate.DynamicCommandName, larkgate.ShellScriptIndex, realPath) to stay consistent with
      larkgate classification.
 
 4. Failure Modes & Security Invariants:
@@ -69,7 +69,15 @@ MODULE CHARTER: Node Custom Command Gate Rule Engine
 ================================================================================
 */
 
-package node
+// Package cmdrules compiles and evaluates operator-defined command-gate rule
+// matrices for local shell commands. It is the pure rule engine extracted from
+// the node root package: AST-first invocation/redirection extraction, asymmetric
+// tighten-vs-allow matching, symlink-aware path resolution and fail-closed
+// semantics. The node root supplies the surrounding Lark classification and a
+// thin delegation shell; this package never imports internal/node.
+//
+//persona:layer library
+package cmdrules
 
 import (
 	"crypto/sha256"
@@ -83,6 +91,9 @@ import (
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/larkgate"
+	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 	"github.com/nwverse/persona/server/internal/writeboundary"
@@ -241,7 +252,7 @@ type constShellVar struct {
 
 type customRuleInvocation struct {
 	rawText string
-	// Raw executionWord output (no variable substitution) — used for allow rules (fail-closed).
+	// Raw larkgate.ExecutionWord output (no variable substitution) — used for allow rules (fail-closed).
 	words       []string
 	dynamic     []bool
 	dynamicExec bool
@@ -278,7 +289,7 @@ type customRuleASTSummary struct {
 }
 
 func isCustomRuleExecEnvName(name string) bool {
-	return name != "" && (larkExecutableEnv[name] || strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_"))
+	return name != "" && (larkgate.LarkExecutableEnv[name] || strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_"))
 }
 
 const pathStateVarKey = "\x00PATH"
@@ -433,11 +444,11 @@ func taintModifiedVars(node syntax.Node, vars map[string]constShellVar) {
 			}
 		case *syntax.CallExpr:
 			if len(x.Args) > 0 {
-				w0, _ := executionWord(x.Args[0])
+				w0, _ := larkgate.ExecutionWord(x.Args[0])
 				base := filepath.Base(w0)
 				if base == "read" || base == "unset" {
 					for _, arg := range x.Args[1:] {
-						name, dyn := executionWord(arg)
+						name, dyn := larkgate.ExecutionWord(arg)
 						if !dyn && name != "" && !strings.HasPrefix(name, "-") {
 							vars[name] = constShellVar{known: false}
 							if name == "PATH" {
@@ -557,7 +568,7 @@ func handleCallExpr(call *syntax.CallExpr, src string, depth int, vars map[strin
 	tightDyn := make([]bool, len(call.Args))
 	tightPrefix := make([]string, len(call.Args))
 	for i, word := range call.Args {
-		words[i], dyn[i] = executionWord(word)
+		words[i], dyn[i] = larkgate.ExecutionWord(word)
 		tightWords[i], tightDyn[i], tightPrefix[i] = resolveWordWithVars(word, vars)
 	}
 
@@ -599,7 +610,7 @@ func handleCallExpr(call *syntax.CallExpr, src string, depth int, vars map[strin
 		}
 	}
 
-	// Inspect env -S / --split-string for embedded subcommands before unwrapCommand rejects -S.
+	// Inspect env -S / --split-string for embedded subcommands before larkgate.UnwrapCommand rejects -S.
 	if envScript, envDyn, isEnvSplit := extractEnvSplitString(tightWords, tightDyn); isEnvSplit {
 		out.hasShellWrapper = true
 		if envDyn || envScript == "" {
@@ -612,7 +623,7 @@ func handleCallExpr(call *syntax.CallExpr, src string, depth int, vars map[strin
 	}
 
 	rawCallText := callSourceText(call, src, words)
-	rest, parsed := unwrapCommand(words)
+	rest, parsed := larkgate.UnwrapCommand(words)
 	offset := len(words) - len(rest)
 	for _, w := range words[:offset] {
 		if k, _, ok := strings.Cut(w, "="); ok && isCustomRuleExecEnvName(k) {
@@ -620,7 +631,7 @@ func handleCallExpr(call *syntax.CallExpr, src string, depth int, vars map[strin
 		}
 	}
 
-	tightRest, tightParsed := unwrapCommand(tightWords)
+	tightRest, tightParsed := larkgate.UnwrapCommand(tightWords)
 	tightOffset := len(tightWords) - len(tightRest)
 	// Also apply any wrapper PATH= assignment (e.g. `env PATH=/tmp/custom:$PATH del -f x`).
 	for j := 0; j < tightOffset && j < len(call.Args); j++ {
@@ -646,7 +657,7 @@ func handleCallExpr(call *syntax.CallExpr, src string, depth int, vars map[strin
 				tightWords:        tightRest,
 				tightDynamic:      tightDyn[tightOffset:],
 				tightStaticPrefix: tightPrefix[tightOffset:],
-				tightDynamicExec:  len(tightRest) == 0 || tightDyn[tightOffset] || dynamicCommandName(tightRest[0]),
+				tightDynamicExec:  len(tightRest) == 0 || tightDyn[tightOffset] || larkgate.DynamicCommandName(tightRest[0]),
 				tightPathEnv:      callPath.value,
 				tightPathDynamic:  !callPath.known,
 			})
@@ -657,11 +668,11 @@ func handleCallExpr(call *syntax.CallExpr, src string, depth int, vars map[strin
 		return
 	}
 
-	execDyn := dyn[0] || dynamicCommandName(words[0]) || dyn[offset] || dynamicCommandName(rest[0])
+	execDyn := dyn[0] || larkgate.DynamicCommandName(words[0]) || dyn[offset] || larkgate.DynamicCommandName(rest[0])
 	if execDyn {
 		out.hasDynamicExec = true
 	}
-	tightExecDyn := len(tightRest) == 0 || tightDyn[tightOffset] || dynamicCommandName(tightRest[0])
+	tightExecDyn := len(tightRest) == 0 || tightDyn[tightOffset] || larkgate.DynamicCommandName(tightRest[0])
 	// Keep raw (non-unwrapped) words for allow rules so command wrappers like sudo/env/xargs cannot
 	// piggyback on an allow rule for the wrapped binary; keep unwrapped tightWords for tightening rules
 	// so sudo/env/xargs cannot evade deny/confirm rules.
@@ -682,7 +693,7 @@ func handleCallExpr(call *syntax.CallExpr, src string, depth int, vars map[strin
 		return
 	}
 	base := filepath.Base(tightRest[0])
-	if i := shellScriptIndex(tightRest); i >= 0 {
+	if i := larkgate.ShellScriptIndex(tightRest); i >= 0 {
 		out.hasShellWrapper = true
 		if tightDyn[tightOffset+i] {
 			out.hasOpaque = true
@@ -1524,6 +1535,13 @@ func resolvePathThroughExistingAncestors(target string) string {
 	return resolved
 }
 
+// realPath resolves p through symlinks as far as it exists: its longest existing ancestor with
+// the missing suffix restored, so two spellings of one place compare. It is the same pure
+// resolution the node root's package-level realPath performs.
+func realPath(p string) string {
+	return localpath.ResolveExisting(p, filepath.EvalSymlinks)
+}
+
 func resolvePathWithDanglingSymlinks(target string) (string, bool) {
 	return writeboundary.ResolveCommandGatePath(target, realPath)
 }
@@ -1555,7 +1573,7 @@ func isSensitiveAllowRedirTarget(rawTarget, cleanTarget string, req commandGateR
 	if !ok {
 		return true
 	}
-	if okSens, _ := classifyMachineSensitivePath(rawTarget, cleanTarget, resolved); okSens {
+	if okSens, _ := machinefile.ClassifySensitivePath(rawTarget, cleanTarget, resolved); okSens {
 		return true
 	}
 	if isRestrictedAllowRedirSystemOrHomePath(cleanTarget, req.home) ||
@@ -1661,15 +1679,15 @@ func resolvePathCandidate(word, cwd string) string {
 	return filepath.Clean(word)
 }
 
-func commandTouchesGatedConnector(cfg proto.AssistantLark, v larkVerdict, rawCommand, analysisCommand string, gateWriteFound bool) bool {
+func commandTouchesGatedConnector(cfg proto.AssistantLark, v larkgate.LarkVerdict, rawCommand, analysisCommand string, gateWriteFound bool) bool {
 	return len(v.Calls) > 0 ||
 		len(v.Unread) > 0 ||
 		v.CliWrite ||
 		gateWriteFound ||
 		v.NonCallMentionsGateOrCLI ||
-		textMentionsGateOrCLI(cfg.Gates, rawCommand) ||
-		textMentionsGateOrCLI(cfg.Gates, analysisCommand) ||
-		strippedHeredocsMentionGateOrCLI(rawCommand, cfg.Gates)
+		larkgate.TextMentionsGateOrCLI(cfg.Gates, rawCommand) ||
+		larkgate.TextMentionsGateOrCLI(cfg.Gates, analysisCommand) ||
+		larkgate.StrippedHeredocsMentionGateOrCLI(rawCommand, cfg.Gates)
 }
 
 func formatCustomRuleDenyReason(lang i18n.Lang, rule proto.CommandGateRule) string {
@@ -1694,7 +1712,7 @@ func formatCustomRuleConfirmSummary(lang i18n.Lang, rule proto.CommandGateRule, 
 	if name := strings.TrimSpace(rule.Name); name != "" {
 		header = "[" + name + "] " + header
 	}
-	body := prettyBody(command)
+	body := larkgate.PrettyBody(command)
 	if body == "" {
 		return header
 	}
