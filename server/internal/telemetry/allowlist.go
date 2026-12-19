@@ -15,7 +15,7 @@ const (
 	kindBool              // true or false
 	kindRoute             // a route template as a mux has it ("GET /api/v1/x/{id}") or a word naming a route; no id
 	kindToken             // a short ASCII word naming no machine: a version, an environment's name
-	kindID                // the random id of one run of a program (hex)
+	kindID                // the random id of one run of a program, or a keyed hash that names nothing (hex)
 	kindPage              // a page type the web app names from its route ("session.chat", "settings/labs"); no id
 	kindOp                // an operation's name from the web app's own table ("chat.send", "sidebar.expand", "nav")
 	kindChunk             // the name of one of the web app's own script files, without its hash ("App"), or "other"
@@ -192,6 +192,10 @@ var (
 		"profile_selected", "files_selected", "auth_checked", "preflight_done", "lifecycle_locked", "preparation_joined",
 		"start_attempt_failed", phaseInputWritten)
 )
+
+// A node's spans its manager pulls (nodespans.go) carry which of the user's computers they came from as a keyed hash
+// of its machine id (NodeMachine): one computer's spans can be told from another's, and none is named.
+var keyNodeMachine = listed(key{name: "persona.node.machine", kind: kindID})
 
 // listedPhases lists prefix+phase, an integer, for each phase: its key's name by phase.
 func listedPhases(prefix string, phases ...string) map[string]string {

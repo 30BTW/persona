@@ -17,6 +17,7 @@ persona.client.platform enum android|harmony|ios|macos|unknown|visionos|watchos|
 persona.extension.id token
 persona.extension.method route
 persona.extension.outcome enum error|ok
+persona.node.machine id
 persona.node.t.agent_resolved int
 persona.node.t.auth_checked int
 persona.node.t.files_selected int
