@@ -6,7 +6,9 @@ package launchhook
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -105,4 +107,39 @@ func (b *ExecutableBook) Forget(bin string) {
 func isExecutable(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && !st.IsDir() && (st.Mode().Perm()&0o111 != 0 || runtime.GOOS == "windows")
+}
+
+// The markers around AgentPathScript's answer, so that what the rc files print around it is never read as one.
+const (
+	agentPathBegin   = "\x01persona-agent-path-begin\x01"
+	agentPathEnd     = "\x01persona-agent-path-end\x01"
+	agentPathMissing = "\x01persona-agent-path-missing\x01"
+)
+
+// AgentPathScript is the login-shell script that looks bin up (quoted: bin quoted for that shell, POSIX or, when
+// windows, PowerShell). It prints the path between agentPathBegin and agentPathEnd, or agentPathMissing once the lookup
+// has run and found nothing; a shell that stops before or during the lookup prints neither (ParseAgentPath). On
+// Windows Get-Command must not stop the script on a missing command, or the miss could not be told from such a stop.
+func AgentPathScript(windows bool, quoted string) string {
+	if windows {
+		return "$personaAgentCommand = Get-Command -Name " + quoted +
+			" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; " +
+			"if ($personaAgentCommand) { [Console]::Out.Write('" + agentPathBegin + "' + $personaAgentCommand.Source + '" +
+			agentPathEnd + "') } else { [Console]::Out.Write('" + agentPathMissing + "') }"
+	}
+	return `if __persona_agent_path=$(builtin command -v ` + quoted + `); then
+  builtin printf '\001persona-agent-path-begin\001%s\001persona-agent-path-end\001' "$__persona_agent_path"
+else builtin printf '\001persona-agent-path-missing\001'; fi`
+}
+
+// ParseAgentPath reads what AgentPathScript printed: the absolute path it found, and settled when the lookup ran to
+// the end ("" and settled: no such executable, also for a function or alias of that name; unsettled: the shell
+// stopped first). An rc child can hold stdout open even when the lookup never ran, so only the markers count.
+func ParseAgentPath(out string) (path string, settled bool) {
+	_, body, began := strings.Cut(out, agentPathBegin)
+	path, _, ended := strings.Cut(body, agentPathEnd)
+	if !began || !ended || strings.ContainsAny(path, "\r\n") || !filepath.IsAbs(path) {
+		return "", began && ended || strings.Contains(out, agentPathMissing)
+	}
+	return path, true
 }

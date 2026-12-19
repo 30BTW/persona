@@ -444,25 +444,15 @@ func agentExecutable(bin string) (string, error) {
 
 // shellAgentPath is where the login shell finds bin, settled when it ran the lookup to the end ("" then: no bin).
 func shellAgentPath(ctx context.Context, bin string) (string, bool) {
-	const begin, end, missing = "\x01persona-agent-path-begin\x01", "\x01persona-agent-path-end\x01", "\x01persona-agent-path-missing\x01"
-	script := `if __persona_agent_path=$(builtin command -v ` + shellQuote(bin) + `); then
-  builtin printf '\001persona-agent-path-begin\001%s\001persona-agent-path-end\001' "$__persona_agent_path"
-else builtin printf '\001persona-agent-path-missing\001'; fi`
+	quoted := shellQuote(bin)
 	if runtime.GOOS == "windows" {
-		script = "$personaAgentPath = " + localCommandPath(bin) + "; [Console]::Out.Write(" +
-			powerShellQuote(begin) + " + $personaAgentPath + " + powerShellQuote(end) + ")"
+		quoted = powerShellQuote(bin)
 	}
-	out, err := launcherShellOutput(ctx, script)
+	out, err := launcherShellOutput(ctx, launchhook.AgentPathScript(runtime.GOOS == "windows", quoted))
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return "", false // exited early or timed out: nothing is known (on Windows a missing command ends here too)
+		return "", false // exited early or timed out: nothing is known
 	}
-	// An rc child can hold stdout open even when the lookup never ran. Require its completed result.
-	_, body, began := strings.Cut(string(out), begin)
-	path, _, ended := strings.Cut(body, end)
-	if !began || !ended || strings.ContainsAny(path, "\r\n") || !filepath.IsAbs(path) { // a function or alias is settled
-		return "", began && ended || strings.Contains(string(out), missing)
-	}
-	return path, true
+	return launchhook.ParseAgentPath(string(out))
 }
 
 func claudeExecutable() (string, error) { return agentExecutable("claude") }

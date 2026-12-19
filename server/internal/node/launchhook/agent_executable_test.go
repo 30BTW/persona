@@ -3,8 +3,10 @@ package launchhook
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -179,5 +181,77 @@ func TestAnOlderLookupDoesNotReplaceANewerAnswer(t *testing.T) {
 	lookup, calls := countingLookup(func() string { return "" })
 	if got := b.Find("codex", listed, now, lookup); got != cli || calls.Load() != 0 {
 		t.Fatalf("after both: %q with %d login shells, want %q from the book", got, calls.Load(), cli)
+	}
+}
+
+// On Windows a missing command is a settled miss like on POSIX: Get-Command does not stop the script, and the script
+// prints the missing marker after a lookup that found nothing (#35407). A PowerShell that stops before the lookup
+// still prints no marker, so that stays unsettled.
+func TestTheWindowsAgentPathScriptSettlesAMissingCommand(t *testing.T) {
+	script := AgentPathScript(true, "'persona-test-cli'")
+	for _, want := range []string{
+		"Get-Command -Name 'persona-test-cli' -CommandType Application -ErrorAction SilentlyContinue",
+		"if ($personaAgentCommand) { [Console]::Out.Write('" + agentPathBegin + "' + $personaAgentCommand.Source + '" +
+			agentPathEnd + "') }",
+		"else { [Console]::Out.Write('" + agentPathMissing + "') }",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("Windows script %q\nlacks %q", script, want)
+		}
+	}
+	if strings.Contains(script, "-ErrorAction Stop") {
+		t.Errorf("Windows script stops on a missing command, so its miss reads as an early exit: %q", script)
+	}
+	if path, settled := ParseAgentPath("profile banner\r\n" + agentPathMissing); path != "" || !settled {
+		t.Errorf("missing marker: %q settled=%v, want a settled miss", path, settled)
+	}
+}
+
+// ParseAgentPath believes only the markers: a path the rc files print around the lookup is not the answer.
+func TestParseAgentPathReadsOnlyTheMarkers(t *testing.T) {
+	abs := filepath.Join(t.TempDir(), "codex")
+	for _, c := range []struct {
+		out, path string
+		settled   bool
+	}{
+		{agentPathBegin + abs + agentPathEnd, abs, true},
+		{"rc text " + agentPathBegin + abs + agentPathEnd + " more rc text", abs, true},
+		{agentPathMissing, "", true},
+		{agentPathBegin + "codex" + agentPathEnd, "", true}, // a function or alias of that name
+		{agentPathBegin + abs + "\n" + abs + agentPathEnd, "", true},
+		{abs + "\n", "", false}, // the rc files printed a path and the shell stopped before the lookup
+		{agentPathBegin + abs, "", false},
+		{"", "", false},
+	} {
+		if path, settled := ParseAgentPath(c.out); path != c.path || settled != c.settled {
+			t.Errorf("ParseAgentPath(%q) = %q, %v; want %q, %v", c.out, path, settled, c.path, c.settled)
+		}
+	}
+}
+
+// The POSIX script, run by a real bash (a login shell is the user's bash or zsh; dash has no builtin): a found command,
+// a missing one, and a shell that stops before the lookup.
+func TestThePOSIXAgentPathScriptRuns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell")
+	}
+	sh, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	run := func(script string) string {
+		t.Helper()
+		out, _ := exec.Command(sh, "-c", script).Output()
+		return string(out)
+	}
+	if path, settled := ParseAgentPath(run(AgentPathScript(false, "'bash'"))); !filepath.IsAbs(path) || !settled {
+		t.Errorf("bash: %q settled=%v", path, settled)
+	}
+	missing := AgentPathScript(false, "'persona-test-no-such-cli-35407'")
+	if path, settled := ParseAgentPath(run(missing)); path != "" || !settled {
+		t.Errorf("missing: %q settled=%v, want a settled miss", path, settled)
+	}
+	if path, settled := ParseAgentPath(run("exit 0\n" + missing)); path != "" || settled {
+		t.Errorf("stopped first: %q settled=%v, want unsettled", path, settled)
 	}
 }
