@@ -106,6 +106,35 @@ func TestScrubOneTimeCodes(t *testing.T) {
 	}
 }
 
+// A host written without a scheme goes where it can only be a host: before a port, after an HTTP method and in a
+// resolver's error. A source file's position, a module path and a dotted name are no host.
+func TestScrubBareHosts(t *testing.T) {
+	sc := NewScrubber()
+	for in, want := range map[string]string{
+		"plugin gw: GET gw.example.org:443/api/v1/code?user=7 failed after 30s: Bad Gateway": "plugin gw: GET <host>:443/api/v1/code failed after 30s: Bad Gateway",
+		"dial tcp api.example.com:443: i/o timeout":                                          "dial tcp <host>:443: i/o timeout",
+		"proxy files.example.net:8080 refused":                                               "proxy <host>:8080 refused",
+		"GET files.example.net/a/b#top -> 404":                                               "GET <host>/a/b -> 404",
+		"POST api.example.com failed":                                                        "POST <host> failed",
+		"dial tcp: lookup api.example.com: no such host":                                     "dial tcp: lookup <host>: no such host",
+		"mail me@example.com:22 bounced":                                                     "mail <email>:22 bounced",
+		"https://a.example.com:8443/x?y=1":                                                   "https://<host>/x",
+		// no host
+		"main.go:42: boom":                                     "main.go:42: boom",
+		"server/internal/hub/hub.go:123 +0x1f":                 "server/internal/hub/hub.go:123 +0x1f",
+		"at app.js:10:5 and View.swift:12":                     "at app.js:10:5 and View.swift:12",
+		"github.com/nwverse/persona/server/internal/x.(*T).Do": "github.com/nwverse/persona/server/internal/x.(*T).Do",
+		"rpc call method=launchers.models result=deadline":     "rpc call method=launchers.models result=deadline",
+		"json.Unmarshal: unexpected end at 12:30:45":           "json.Unmarshal: unexpected end at 12:30:45",
+		"[a1b2c3d4] GET /api/v1/channels -> 502 (10ms)":        "[a1b2c3d4] GET /api/v1/channels -> 502 (10ms)",
+		"localhost:5180 is up":                                 "localhost:5180 is up",
+	} {
+		if got := sc.Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestScrubMessageEscapedQuotes(t *testing.T) {
 	s := NewScrubber()
 	cases := []struct {
