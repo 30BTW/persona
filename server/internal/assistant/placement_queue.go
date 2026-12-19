@@ -277,7 +277,7 @@ func (s *Service) devicePassesPlacementHardConstraints(ctx context.Context, pt P
 	// The same on-the-spot probe assignPendingPlacement runs: a stale failing record clears here too instead
 	// of requeuing a task a healthy computer could start. A transient launcher failure leaves the computer
 	// structurally eligible so online non-hub workers still protect the hub from unintended fallback.
-	if h, bad := s.models().LauncherUnusableNow(checkCtx, d.ID, resolved); bad {
+	if h, bad := s.models().LauncherUnusableNowFor(checkCtx, d.ID, resolved, pt.Model); bad {
 		pl.hit(d.ID, "launcher_unhealthy", i18n.Args{"launcher": resolved, "kind": cmp.Or(h.Kind, "unhealthy")})
 		return false, true
 	}
@@ -931,7 +931,7 @@ func (s *Service) assignPendingPlacementWith(
 			}
 		}
 	}
-	r, bad := s.models().LauncherUnusableNow(ctx, m.ID, checkedLauncher)
+	r, bad := s.models().LauncherUnusableNowFor(ctx, m.ID, checkedLauncher, candidate.Model)
 	if timeout := placementAssignRPCError(ctx, m.ID, budget, nil); timeout != nil {
 		return nil, timeout
 	}

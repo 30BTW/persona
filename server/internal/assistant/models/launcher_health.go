@@ -136,6 +136,9 @@ type LauncherHealth struct {
 	// MissingFails: of those, the latest ones in a row that found no claude command ("command not found: claude"); any
 	// other outcome resets it. Readiness tells one such miss, which a Claude Code self-update can cause, from a removal.
 	MissingFails int `json:"missing_fails,omitempty"`
+	// RouteModel: Kind is model_route and this one model could not be routed (launcher_model_route.go, #35897): a
+	// start that asks for another model still finds the launcher usable. "": the failure holds against every model.
+	RouteModel string `json:"route_model,omitempty"`
 	// Repairs are this run of failures' repair rounds; BlockedReason says why it was given up on.
 	Repairs       int            `json:"repairs,omitempty"`
 	Repair        *launcherFixed `json:"repair,omitempty"`
@@ -540,6 +543,7 @@ func sanitizeLauncherHealth(r LauncherHealth) (LauncherHealth, bool) {
 	r.Kind = clean(r.Kind)
 	r.Error = clean(r.Error)
 	r.Model = clean(r.Model)
+	r.RouteModel = clean(r.RouteModel)
 	r.Source = clean(r.Source)
 	r.BlockedReason = clean(r.BlockedReason)
 
