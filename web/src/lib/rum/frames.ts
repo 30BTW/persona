@@ -88,3 +88,14 @@ export function frameStats(intervals: readonly number[]): Record<string, number>
     dropped: intervals.filter((i) => i > 2 * p50).length,
   };
 }
+
+/** A stretch of typing's times from a key to the next frame painted: how many, the median and the longest. */
+export function keyStats(latencies: readonly number[]): Record<string, number> {
+  if (latencies.length === 0) return { keys: 0 };
+  const sorted = [...latencies].sort((a, b) => a - b);
+  return {
+    keys: latencies.length,
+    key_p50: Math.round(sorted[Math.min(sorted.length - 1, Math.floor(0.5 * sorted.length))]!),
+    key_max: Math.round(sorted[sorted.length - 1]!),
+  };
+}

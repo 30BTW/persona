@@ -5,11 +5,11 @@ import { parse, type Route } from "../router";
 import type { LongFrameEntry } from "./frames";
 import { FLUSH_MS } from "./sender";
 import type { SendReply, WebSpan } from "./sender";
-import { NAME_WINDOW_MS, startRum } from "./rum";
+import { NAME_WINDOW_MS, startRum, TYPING_PAUSE_MS } from "./rum";
 
 type HubMsg = Record<string, unknown>;
 
-function harness(opts: { ratio?: number; reply?: SendReply } = {}) {
+function harness(opts: { ratio?: number; reply?: SendReply; build?: string } = {}) {
   let t = 1_000;
   let ids = 0;
   const timers: { at: number; id: number; fn: () => void }[] = [];
@@ -84,6 +84,7 @@ function harness(opts: { ratio?: number; reply?: SendReply } = {}) {
     },
     modules: () => [],
     pathPattern,
+    build: opts.build,
     crumb: (op, status) => crumbs.push(`${op} ${status}`),
     errorContext: (fn) => (context = fn),
     doc: document,
@@ -278,5 +279,44 @@ describe("the page's operations", () => {
     await h.advance(FLUSH_MS);
     expect(h.crumbs).toEqual([]);
     expect(h.sentBatches).toEqual([[]]);
+  });
+
+  it("time typing in the composer as one operation a stretch, with no key in it", async () => {
+    const el = page(`<main><div data-testid="composer"><textarea data-composer-input id="c"></textarea></div><input id="search"></main>`);
+    const h = harness();
+    await h.advance(0);
+    for (const key of ["h", "i", "Shift", " ", "x"]) {
+      h.fire(el("c"), "keydown", { key });
+      await h.advance(60);
+    }
+    h.fire(el("search"), "keydown", { key: "q" }); // not the composer
+    await h.advance(TYPING_PAUSE_MS + 50);
+    h.fire(el("c"), "keydown", { key: "y" }); // after a pause: another stretch
+    await h.advance(TYPING_PAUSE_MS + FLUSH_MS);
+    const ops = h.spans().filter((s) => s.kind === "op");
+    expect(ops.map((s) => s.name)).toEqual(["composer.input", "composer.input"]);
+    const [first, second] = ops;
+    expect(first).toMatchObject({ status: "ok", attrs: { input: "key", page: "session.chat", keys: 4, requests: 0 } });
+    expect(first!.attrs!.key_p50).toEqual(expect.any(Number));
+    expect(first!.attrs!.key_max).toBeGreaterThanOrEqual(first!.attrs!.key_p50 as number);
+    expect(first!.duration).toBeLessThan(TYPING_PAUSE_MS); // it ends at the last key's frame, not after the pause
+    expect(second!.attrs).toMatchObject({ keys: 1 });
+    expect(h.crumbs).toEqual(["composer.input ok", "composer.input ok"]);
+    expect(JSON.stringify(ops)).not.toMatch(/"(?:h|i|x|y|q|Shift| )"/);
+  });
+
+  it("put the page's own build on every span", async () => {
+    const el = page(`<main><button data-testid="composer-send" id="send">Send</button></main>`);
+    const h = harness({ build: "AbC_d-12" });
+    await h.advance(0);
+    await h.press(el("send"));
+    await h.fetch("/api/v1/sessions/mac-1/sess-1/messages", { method: "POST" });
+    h.hub("items", { machine_id: "mac-1", session_id: "sess-1", items: [{ role: "user" }] });
+    await h.advance(FLUSH_MS);
+    h.go("/inbox");
+    await h.advance(FLUSH_MS);
+    const spans = h.spans();
+    expect(new Set(spans.map((s) => s.kind))).toEqual(new Set(["op", "http", "page"]));
+    for (const s of spans) expect(s.attrs?.build, s.name).toBe("AbC_d-12");
   });
 });

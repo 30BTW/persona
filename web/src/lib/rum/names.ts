@@ -133,3 +133,31 @@ export function actionOf(el: Element): string | null {
   if (tag === "button" || role === "button" || type === "button" || type === "submit") return "press";
   return null;
 }
+
+/** The page's own build: the hash in its entry script's file name (assets/main-<hash>.js), which changes with any of
+ *  the app's code, as each file's hash covers the names of those it loads. Undefined for a development build. */
+export function entryBuild(scripts: readonly string[], href: string): string | undefined {
+  for (const src of scripts) {
+    try {
+      const m = /\/assets\/main-([A-Za-z0-9_-]{8})\.js$/.exec(new URL(src, href).pathname);
+      if (m) return m[1];
+    } catch {
+      // not a URL
+    }
+  }
+  return undefined;
+}
+
+const TEXT_INPUTS = new Set(["", "text", "search", "email", "url", "tel", "password", "number"]);
+
+/** Whether a key on el types into it: a text area, a text input or an editable element. */
+export function typingTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable || el instanceof HTMLTextAreaElement || el.closest('[contenteditable]:not([contenteditable="false"])')) return true;
+  return el instanceof HTMLInputElement && TEXT_INPUTS.has(el.type.toLowerCase());
+}
+
+/** The composer's field (data-composer-input, views/chat/ComposerField.tsx), when el is in it. */
+export function inComposer(el: EventTarget | null): boolean {
+  return el instanceof Element && el.closest("[data-composer-input]") !== null;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameStats, longFrameAttrs, scriptChunk } from "./frames";
+import { frameStats, keyStats, longFrameAttrs, scriptChunk } from "./frames";
 import { newSpanId, newTraceId, traceparent } from "./trace";
 
 const ORIGIN = "https://persona.example";
@@ -64,3 +64,11 @@ describe("trace context", () => {
     expect(traceparent("a".repeat(32), "b".repeat(16), true)).toBe(`00-${"a".repeat(32)}-${"b".repeat(16)}-01`);
   });
 });
+
+describe("typing latency", () => {
+  it("gives the number of keys, the median and the longest", () => {
+    expect(keyStats([12, 30, 16, 90, 20])).toEqual({ keys: 5, key_p50: 20, key_max: 90 });
+    expect(keyStats([])).toEqual({ keys: 0 });
+  });
+});
+

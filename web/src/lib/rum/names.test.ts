@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { pathPattern } from "../error-reports";
 import { parse } from "../router";
 import { TABS } from "../../views/settings/nav";
-import { actionOf, chatOf, controlOf, OP_BY_REQUEST, OP_BY_TESTID, pageType, regionOf, REQUEST_OP, SETTINGS_TABS, testidOp } from "./names";
+import { actionOf, chatOf, controlOf, entryBuild, inComposer, OP_BY_REQUEST, OP_BY_TESTID, pageType, regionOf, REQUEST_OP, SETTINGS_TABS, testidOp, typingTarget } from "./names";
 
 // The contract's shapes (design B6): what the manager accepts as a page type and an operation name.
 const PAGE = /^[a-z][a-z0-9-]*(\.[a-z]+|\/[a-z0-9-]+)?$/;
@@ -118,3 +118,26 @@ describe("operation names", () => {
     expect(actionOf(body.querySelector("#field")!)).toBeNull();
   });
 });
+
+describe("the page's build", () => {
+  it("is the hash in its entry script's file name", () => {
+    const href = "https://persona.example/p/s/m/s";
+    expect(entryBuild(["https://persona.example/p/assets/main-6EAXKiiT.js"], href)).toBe("6EAXKiiT");
+    expect(entryBuild(["./assets/fonts-AAAAAAAA.js", "./assets/main-CP3ngLnS.js"], href)).toBe("CP3ngLnS");
+    expect(entryBuild(["/src/main.tsx"], href)).toBeUndefined(); // a development build
+    expect(entryBuild(["./assets/main-short.js", "::bad"], href)).toBeUndefined();
+  });
+});
+
+describe("typing", () => {
+  it("is a key in a text field, and composer.input one in the composer", () => {
+    const body = html(`<textarea id="area" data-composer-input></textarea><input id="text"><input id="box" type="checkbox">
+      <div contenteditable id="edit"><span id="inside">x</span></div><button id="btn">B</button>`);
+    const el = (id: string) => body.querySelector(`#${id}`);
+    expect(["area", "text", "edit", "inside"].map((id) => typingTarget(el(id)))).toEqual([true, true, true, true]);
+    expect(["box", "btn"].map((id) => typingTarget(el(id)))).toEqual([false, false]);
+    expect(inComposer(el("area"))).toBe(true);
+    expect(inComposer(el("text"))).toBe(false);
+  });
+});
+

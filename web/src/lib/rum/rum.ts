@@ -9,11 +9,13 @@
 // change it caused (chat.switch, nav), the control's region and action (sidebar.expand, main.toggle), any other
 // request (ui.request). An input that gets none of these is not an operation. It ends once its requests are back, what
 // it waits for has come (a send's receipt or echo, a switched chat's items) and the page has painted after that.
+// Typing in the composer is its own operation, composer.input: one a stretch of keys, with how many and each one's time
+// to the next frame painted (keyStats), never a key or a word. Every span carries the page's own build (entryBuild).
 
 import type { Route } from "../router";
 import { hookFetch, type RequestHook } from "./fetch-hook";
-import { frameStats, LONG_FRAME_MS, longFrameAttrs, MAX_FRAMES, type LongFrameEntry } from "./frames";
-import { actionOf, chatOf, controlOf, OP_BY_REQUEST, pageType, regionOf, REQUEST_OP, testidOp } from "./names";
+import { frameStats, keyStats, LONG_FRAME_MS, longFrameAttrs, MAX_FRAMES, type LongFrameEntry } from "./frames";
+import { actionOf, chatOf, controlOf, inComposer, OP_BY_REQUEST, pageType, regionOf, REQUEST_OP, testidOp, typingTarget } from "./names";
 import { SpanSender, type SendReply, type WebSpan } from "./sender";
 import { newSpanId, newTraceId, traceparent } from "./trace";
 
@@ -35,6 +37,13 @@ export const SEND_MAX_MS = 30_000;
 export const SWITCH_MAX_MS = 10_000;
 /** A reply waits for the model: followed this long for its first token. */
 export const REPLY_MAX_MS = 300_000;
+/** Typing in the composer is one operation (composer.input) until a key is TYPING_PAUSE_MS after the one before, or
+ *  the stretch has run TYPING_MOST_MS or taken TYPING_KEYS keys; the next key starts another. */
+export const TYPING_PAUSE_MS = 1_000;
+export const TYPING_MOST_MS = 30_000;
+export const TYPING_KEYS = 500;
+/** Keys that type nothing by themselves. Read only to leave them out: no key is collected. */
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Fn", "OS"]);
 /** Frame intervals are counted for an operation's first FRAMES_MS. */
 export const FRAMES_MS = 10_000;
 /** An ended send still takes its late receipt, and a long frame its ended operation, this long. */
@@ -80,6 +89,10 @@ interface Op {
   nameTimer: unknown;
   requests: number;
   replied?: boolean;
+  /** A stretch of typing's times from a key to the next frame painted (composer.input). */
+  keys?: number[];
+  /** When the last key's frame was painted. */
+  typedUntil?: number;
 }
 
 interface View {
@@ -112,6 +125,8 @@ export interface RumDeps {
   /** What an error report reads of the operation running (its tags); null stops it. */
   errorContext?(fn: (() => Record<string, string> | null) | null): void;
   base?: string;
+  /** The page's own build (names.ts entryBuild), on every span; none for a development build. */
+  build?: string;
   // The page; tests replace them.
   doc?: Document;
   scope?: { fetch: typeof fetch };
@@ -172,7 +187,8 @@ export function startRum(deps: RumDeps): () => void {
 
   const sender = new SpanSender({ send: deps.send, now, setTimer, clearTimer, onReply });
   const emit = (span: WebSpan) => {
-    if (!stopped) sender.push(span);
+    if (stopped) return;
+    sender.push(deps.build ? { ...span, attrs: { ...span.attrs, build: deps.build } } : span);
   };
 
   function onReply(reply: SendReply) {
@@ -336,7 +352,7 @@ export function startRum(deps: RumDeps): () => void {
       // a breadcrumb is never worth an error
     }
     if (!op.sampled) return;
-    const attrs: Record<string, string | number> = { page: op.page, input: op.input, requests: op.requests, ...frameStats(op.frames) };
+    const attrs: Record<string, string | number> = { page: op.page, input: op.input, requests: op.requests, ...frameStats(op.frames), ...(op.keys ? keyStats(op.keys) : {}) };
     if (op.from) attrs.from = op.from;
     for (const [key, value] of Object.entries(op.marks)) attrs[`t.${key}`] = value;
     emit({ trace_id: op.trace, span_id: op.span, parent_id: op.parent, kind: "op", name: op.name, start: epoch(op.start), duration: ms(at - op.start), status, attrs });
@@ -377,7 +393,38 @@ export function startRum(deps: RumDeps): () => void {
   const onKey = (e: Event) => {
     const k = e as KeyboardEvent;
     if (k.isComposing || k.repeat) return;
+    if (k.key === " " && typingTarget(k.target)) return; // typing, not pressing a control
     if (k.key === "Enter" || k.key === " " || k.key === "Escape") input("key", k.target, k.timeStamp, k.key);
+  };
+
+  // Typing in the composer: each key's time to the next frame painted, one operation a stretch.
+  let typing: Op | null = null;
+  let typingTimer: unknown = null;
+  function endTyping(op: Op) {
+    if (typing === op) typing = null;
+    end(op, "ok", op.typedUntil ?? now());
+  }
+  const onType = (e: Event) => {
+    const k = e as KeyboardEvent;
+    if (stopped || MODIFIERS.has(k.key) || !inComposer(k.target)) return;
+    const at = plausible(k.timeStamp);
+    if (typing && !typing.ended && (at - typing.start > TYPING_MOST_MS || (typing.keys?.length ?? 0) >= TYPING_KEYS)) endTyping(typing);
+    if (!typing || typing.ended) {
+      typing = begin("key", at, { name: "composer.input", attach: false, max: TYPING_MOST_MS + TYPING_PAUSE_MS + 5_000, paint: false });
+      typing.keys = [];
+    }
+    const op = typing;
+    afterPaint(() => {
+      if (op.ended) return;
+      const painted = now();
+      op.keys!.push(Math.max(0, painted - at));
+      op.typedUntil = Math.max(op.typedUntil ?? 0, painted);
+    });
+    if (typingTimer !== null) clearTimer(typingTimer);
+    typingTimer = setTimer(() => {
+      typingTimer = null;
+      endTyping(op);
+    }, TYPING_PAUSE_MS);
   };
   // The click a press ends in: what it causes from here names the operation, and its paint is the first one.
   const onClick = () => {
@@ -412,6 +459,7 @@ export function startRum(deps: RumDeps): () => void {
   };
   listen("pointerdown", onPointer);
   listen("keydown", onKey);
+  listen("keydown", onType);
   listen("click", onClick);
   listen("wheel", onScroll);
   listen("touchmove", onScroll);
@@ -650,6 +698,7 @@ export function startRum(deps: RumDeps): () => void {
     stopped = true;
     for (const op of [...open]) drop(op);
     if (scrollTimer !== null) clearTimer(scrollTimer);
+    if (typingTimer !== null) clearTimer(typingTimer);
     stops.forEach((s) => {
       try {
         s();
