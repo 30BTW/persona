@@ -71,7 +71,7 @@ func (n *Node) assistantCompactRuntime(ctx context.Context, id string, onlyRunni
 			if label == "" {
 				label, _, _ = strings.Cut(id, "-")
 			}
-			return errRuntimeAway(label)
+			return n.runtimeAway(ctx, label)
 		}
 	}
 	if !onlyRunning && len(origin) != 0 && origin[0] == "auto" && host.agent() == agyAgent {
