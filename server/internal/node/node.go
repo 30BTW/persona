@@ -1856,7 +1856,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	// assistant conversation a runtime runs is the assistant's to send to, stop and set modes on (its snapshot and
 	// mode go with each message: assistant_runtime.go); the rest (pages, watch, images) is the runtime's.
 	if (assistantCall[method] || method == "session.send" || method == proto.MethodSessionSendUnseen ||
-		method == "session.modes" || method == "session.fork" || method == "session.rewind" || method == "session.compact") && p.SessionID != "" {
+		method == "session.modes" || method == "session.fork" || method == "session.rewind" || method == "session.compact" || method == "session.queue.send_now") && p.SessionID != "" {
 		if err := n.awaitStateLoaded(ctx); err != nil {
 			return nil, err
 		}
