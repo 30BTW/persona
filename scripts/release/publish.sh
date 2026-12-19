@@ -251,6 +251,10 @@ if [ -n "$(git status --porcelain -- server web)" ]; then
   [ -n "${NO_DEPLOY:-}" ] || { echo "server/ or web/ has changes not committed: commit them first" >&2; exit 1; }
   STAMP="$COMMIT-dirty"
 fi
+# Policy gate for every build path, including the independent cli-web-release workflow, which passes no --plan:
+# verify the append-only release-policy ledger, the committed current snapshot and deterministic directed-graph
+# reachability before the expensive web/cross builds. The coupled release-PR chain additionally validates the plan.
+(cd server && go run ./cmd/personad release policy-check)
 OUT=build-publish
 rm -rf "$OUT"
 mkdir -p "$OUT/bin"

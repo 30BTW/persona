@@ -445,6 +445,15 @@ curl -fsSL <publish.site_url>/install.sh | sh   # install to ~/.persona/bin/pers
   `cd server && go test -tags releasecheck -count=1 -run '^TestDistBudget$' -v ./internal/runtimepkg`, prints the
   measured size and stops the release when the packages outgrow the budget. The budget only goes down, except by a
   deliberate raise in its own change. `scripts/release/build_hub_release.py` runs the same command after its tests.
+- **Release-policy ledger gate.** Before any build, `publish.sh` runs `cd server && go run ./cmd/personad release policy-check`
+  (the `cli-web-release` workflow runs the same command as an explicit step). It validates the append-only
+  `server/internal/upgrade/testdata/release-ledger.json` evidence (canonical snapshot SHA-256 per verified tag; older tags are
+  explicitly `missing_evidence`, never invented), requires the current compiled policy to match the HEAD projection, and runs
+  a deterministic directed-graph BFS proving every evidence-complete release reaches HEAD through legal edges that never raise
+  the client floor and the database floor/cutover in the same step. The coupled release-PR chain additionally validates the
+  immutable `--plan`; the ledger gate is the plan-free baseline every build path shares. The CI install harness
+  `scripts/ci/core-install.py` builds `v0.0.0-ci-*` packages and is not a release path, so it intentionally does not run the
+  gate.
 - Build four platforms (linux / darwin × amd64 / arm64), with `-tags "$(cat server/build-tags.txt)" -trimpath -s -w`, embedding `channel=release`, build number (UTC `YYYYMMDDHHMM`) and `updateURL`
   (a non-empty environment `PERSONA_UPDATE_URL`, then the config's `publish.update_url` as written, e.g. a GitHub repository's `releases/latest/download`, else `<publish.site_url>/dl`; the script notes when the binaries look somewhere other than the site it publishes to; a hub's `hub.json` `update.url` replaces it at run time, `docs/operations/hub-update.md` ("Update source")). `install.sh` is rendered from that same update base, so its downloads and the binaries' update checks cannot silently select different feeds. For GitHub's moving Latest base, the installer reads `latest.json` once and pins `SHA256SUMS` and every archive to that version's immutable tag:
   - **Web bundled into the binary** (`server/internal/hub/webdist`, `go:embed`): the hub uses it when the hub machine has no `~/.persona/web`; otherwise it still uses the directory.
