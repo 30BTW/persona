@@ -1156,7 +1156,7 @@ func (u *updater) viewLocked(l i18n.Lang, managers []updatelayers.ManagerInput, 
 		v.LastCheck = &t
 	}
 	if r := u.release; r != nil {
-		v.Latest = &latestView{Version: r.Manifest.Version, Build: r.Manifest.Build, Notes: r.Manifest.Notes,
+		v.Latest = &latestView{Version: r.Manifest.Version, Build: r.Manifest.Build, Notes: installupgrade.ProjectReleaseNotesForHub(r.Manifest.Notes, u.h.version, u.upgradeBridge != nil),
 			Newer: u.h.build.Newer(r.Manifest.Build), Bad: slices.Contains(u.settings.Bad, r.Manifest.Build)}
 		if r.Development != nil {
 			v.Latest.Commit, v.Latest.Branch = r.Development.Commit, r.Development.Branch
