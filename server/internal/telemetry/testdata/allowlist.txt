@@ -17,6 +17,17 @@ persona.client.platform enum android|harmony|ios|macos|unknown|visionos|watchos|
 persona.extension.id token
 persona.extension.method route
 persona.extension.outcome enum error|ok
+persona.node.t.agent_resolved int
+persona.node.t.auth_checked int
+persona.node.t.files_selected int
+persona.node.t.input_written int
+persona.node.t.lifecycle_locked int
+persona.node.t.model_checked int
+persona.node.t.preflight_done int
+persona.node.t.preparation_joined int
+persona.node.t.profile_selected int
+persona.node.t.start_attempt_failed int
+persona.node.t.typing_locked int
 persona.send.outcome enum failed|ok|unfinished
 persona.send.trace id
 persona.traffic.action token
@@ -42,6 +53,7 @@ persona.web.timing histogram ms persona.web.measure
 message.admission
 message.deliver
 message.execute
+message.node
 message.prepare
 message.processing
 message.send

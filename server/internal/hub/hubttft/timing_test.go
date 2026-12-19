@@ -42,7 +42,8 @@ func TestAdmittedAndReceived(t *testing.T) {
 }
 
 // Begin hands on the timing a request carries (a client operation's message, timed from its admission) and starts one
-// otherwise; a nil Timing marks nothing; a mark is the same send_timing line as before.
+// otherwise; a nil Timing marks nothing; a mark is the same send_timing line as before; while traces are off no send
+// has a trace for its node.
 func TestTimingBeginAndMark(t *testing.T) {
 	var out bytes.Buffer
 	logger := log.New(&out, "", 0)
@@ -55,6 +56,9 @@ func TestTimingBeginAndMark(t *testing.T) {
 	var none *Timing
 	none.Mark("hub_received", true)
 	first.Mark("hub_received", true)
+	if none.Trace() != "" || first.Trace() != "" {
+		t.Error("a send has a trace while traces are off")
+	}
 	if line := out.String(); !strings.HasPrefix(line, "send_timing trace=a1b2 phase=hub_received elapsed_ms=") ||
 		!strings.HasSuffix(line, " ok=true\n") {
 		t.Errorf("logged %q", line)

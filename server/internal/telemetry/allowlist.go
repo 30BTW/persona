@@ -110,6 +110,25 @@ var (
 		desc: "Time from the hub receiving a message to the Agent having it (execution latency)"})
 )
 
+// The node's part of a send the hub handed it (node.go): from the node receiving it to the Agent's input being
+// written, under the hub's message.send, with each phase on the way as its milliseconds since the node received it.
+var (
+	spanNode = listedSpan("message.node")
+
+	nodePhaseKeys = listedPhases("persona.node.t.", "typing_locked", "model_checked", "agent_resolved",
+		"profile_selected", "files_selected", "auth_checked", "preflight_done", "lifecycle_locked", "preparation_joined",
+		"start_attempt_failed", phaseInputWritten)
+)
+
+// listedPhases lists prefix+phase, an integer, for each phase: its key's name by phase.
+func listedPhases(prefix string, phases ...string) map[string]string {
+	names := map[string]string{}
+	for _, phase := range phases {
+		names[phase] = listed(key{name: prefix + phase, kind: kindInt}).name
+	}
+	return names
+}
+
 // metricDef is one instrument telemetry may send: its name, unit, kind and description, and the keys its points
 // may carry.
 type metricDef struct {

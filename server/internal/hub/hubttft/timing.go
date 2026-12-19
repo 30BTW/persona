@@ -42,6 +42,16 @@ func (t *Timing) Mark(phase string, ok bool) {
 	telemetry.SendPhase(t, t.origin, phase, elapsed, ok)
 }
 
+// Trace is the send's span as a traceparent once it went ahead, while it is traced and sampled (telemetry.SendTrace);
+// "" otherwise and for a nil Timing. The hub's call handing the send to its node carries it (rpc.WithTrace), so the
+// node's part of the send shows in the same trace.
+func (t *Timing) Trace() string {
+	if t == nil {
+		return ""
+	}
+	return telemetry.SendTrace(t)
+}
+
 // Begin is r's send timing and r carrying it: the one r carries already (a client operation's message, timed from its
 // admission on), now Sent at start, or a new one started at start, whose spans join r's trace when it has one.
 func Begin(r *http.Request, log *log.Logger, id string, start time.Time) (*Timing, *http.Request) {

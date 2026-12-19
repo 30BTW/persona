@@ -669,7 +669,7 @@ func (h *Hub) deliverOnce(ctx context.Context, m *Machine, p map[string]any) (in
 	var out json.RawMessage
 	sid, _ := p["session_id"].(string)
 	turn := h.ttft.Dispatch(ctx, m.cfg.ID, sid) // definitive non-delivery or queued responses disarm below
-	err := m.call(ctx, "session.send", p, &out)
+	err := m.call(rpc.WithTrace(ctx, hubttft.TimingOf(ctx).Trace()), "session.send", p, &out)
 	turn.Returned(err == nil)
 	switch outcome := sendOutcome(err); {
 	case err == nil:

@@ -800,6 +800,8 @@ func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (json.Raw
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMS)*time.Millisecond)
 		defer cancel()
 	}
+	// The trace the hub's call carried goes on to the node, where a send's span starts under it (rpc.CallerTrace).
+	ctx = rpc.WithTrace(ctx, rpc.CallerTrace(ctx))
 	params := p.Params
 	if len(params) == 0 {
 		params = json.RawMessage(`{}`)
