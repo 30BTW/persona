@@ -48,6 +48,8 @@ func (s *Store) RedactExistingSecrets(now time.Time, dryRun bool) (SecretScanRep
 			now = time.Now()
 		}
 	}
+	// Only redaction tombstones are appended (quotes resolve through them); no entry or evidence row changes, so
+	// neither state.json nor the split layout's evidence sidecar needs rewriting here.
 	stamp := now.UTC().Format(time.RFC3339)
 	qs := s.ensureQuoteSidecar()
 	existingRedacted := map[string]bool{}

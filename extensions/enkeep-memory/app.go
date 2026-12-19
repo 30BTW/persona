@@ -69,6 +69,7 @@ type app struct {
 	recalls        *store.RecallLog // the old enkeep_recall's counts (recall.json, up to 0.2.0-beta.43), with their own lock
 	marksMu        sync.Mutex       // the queued marks' file (marks.go)
 	rerunsMu       sync.Mutex       // the queued reruns' file (rerun_queue.go)
+	rerunsApplyMu  sync.Mutex       // one applyReruns at a time: it releases the store lock while saving
 	done           []doneWrite      // the last actions.do answers by request id (tools.go doOnce)
 	ov             *overview.Holder // the periodic overview's state (overview_app.go); nil: off
 	ovRefreshMu    sync.Mutex       // protects ovRefreshValid/ovRefreshKey for immutable-snapshot dedup
@@ -280,8 +281,8 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 		a.serveLock = lock
 	}
 	installOpsTerms(dir) // before the store loads: classification reads the deployment's own ops terms
-	if fi, serr := os.Stat(filepath.Join(dir, "state.json")); serr == nil && fi.Size() > 0 {
-		memguard.PrepareStartupLimit(fi.Size())
+	if n := store.StartupStateBytes(dir); n > 0 {
+		memguard.PrepareStartupLimit(n) // the split layout hydrates its sidecars too
 	}
 	st, err := store.Open(dir)
 	if err != nil {
@@ -290,6 +291,9 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 		return nil, err
 	}
 	memguard.ConvergeAfterStartup()
+	if info.DataDir != "" && !a.readOnly {
+		maybeMigrateStateSplit(st, dir)
+	}
 	tz := cfg.Timezone
 	if tz == "" {
 		tz = in.Hub.Timezone
@@ -1730,6 +1734,9 @@ func (a *app) takePendingDirtyLocked() map[string]string {
 }
 
 // markRecordingDirty records a changed recording ID in State.DirtyRecordings without blocking on a running pass.
+// Only ledger/dirty-recordings.json is written: a dirty mark changes nothing memory.entries serves, so state.json is
+// not rewritten and no snapshot is published. While a pass holds the store the mark is written to the sidecar at once
+// (durable across a restart) and joins State.DirtyRecordings when the store frees.
 func (a *app) markRecordingDirty(id, reason string) {
 	id = strings.TrimSpace(id)
 	if id == "" || a.readOnly || a.c == nil || a.c.St == nil {
@@ -1737,12 +1744,14 @@ func (a *app) markRecordingDirty(id, reason string) {
 	}
 	if a.c.St.TryLock() {
 		curate.MarkRecordingDirty(a.c.St.S, id, reason)
-		if err := a.c.St.Save(); err != nil {
-			log.Printf("enkeep-memory: dirty recording %s save: %v", id, err)
+		if err := a.c.St.SaveDirtyRecordingsLocked(map[string]string{id: reason}); err != nil {
+			log.Printf("enkeep-memory: dirty recording save: %v", err)
 		}
-		a.c.Publish()
 		a.c.St.Unlock()
 		return
+	}
+	if err := a.c.St.MarkRecordingsDirtyDurable(map[string]string{id: reason}); err != nil {
+		log.Printf("enkeep-memory: dirty recording save: %v", err)
 	}
 	a.mu.Lock()
 	if a.pendingDirtyRecordings == nil {
@@ -1783,10 +1792,9 @@ func (a *app) tryPersistDirtyRecordings(dirty map[string]string) bool {
 	for id, reason := range dirty {
 		curate.MarkRecordingDirty(a.c.St.S, id, reason)
 	}
-	if err := a.c.St.Save(); err != nil {
+	if err := a.c.St.SaveDirtyRecordingsLocked(dirty); err != nil {
 		log.Printf("enkeep-memory: dirty recordings save: %v", err)
 	}
-	a.c.Publish()
 	return true
 }
 
@@ -1799,10 +1807,9 @@ func (a *app) persistDirtyRecordings(dirty map[string]string) {
 	for id, reason := range dirty {
 		curate.MarkRecordingDirty(a.c.St.S, id, reason)
 	}
-	if err := a.c.St.Save(); err != nil {
+	if err := a.c.St.SaveDirtyRecordingsLocked(dirty); err != nil {
 		log.Printf("enkeep-memory: dirty recordings save: %v", err)
 	}
-	a.c.Publish()
 }
 
 func (a *app) flushPendingDirtyRecordings() {

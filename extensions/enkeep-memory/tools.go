@@ -969,7 +969,7 @@ func (a *app) markWrongTool(ctx context.Context, raw json.RawMessage) (string, e
 		a.withdraw(ctx)
 	}
 	if l0Changed || maxSeq > 0 {
-		if err := a.c.St.Save(); err != nil {
+		if err := a.c.St.SaveReleasingLock(); err != nil {
 			unlock()
 			return "", err
 		}
@@ -1198,7 +1198,7 @@ func (a *app) peopleManageTool(ctx context.Context, raw json.RawMessage) (string
 			return "", err
 		}
 		people.RefreshFocusTiers(a.c.St.MutateContacts(), a.cfg().FocusLimit(), today)
-		if err := a.c.St.Save(); err != nil {
+		if err := a.c.St.SaveReleasingLock(); err != nil {
 			return "", err
 		}
 		a.c.Publish()
@@ -1228,15 +1228,20 @@ func (a *app) peopleManageTool(ctx context.Context, raw json.RawMessage) (string
 				}
 			}
 		}
-		if err := a.c.St.Save(); err != nil {
+		// The reply reports the contact as these changes left it: copy it before the save releases the lock.
+		var ctName string
+		var ctAliases []string
+		if ct := a.c.St.S.Contacts[target]; ct != nil {
+			ctName, ctAliases = ct.Name, slices.Clone(ct.Aliases)
+		}
+		if err := a.c.St.SaveReleasingLock(); err != nil {
 			return "", err
 		}
 		a.c.Publish()
-		ct := a.c.St.S.Contacts[target]
 		if in.Remove {
-			return fmt.Sprintf("Removed alias(es) %s from %s (%s). Current aliases: %v.", strings.Join(aliases, ", "), ct.Name, target, ct.Aliases), nil
+			return fmt.Sprintf("Removed alias(es) %s from %s (%s). Current aliases: %v.", strings.Join(aliases, ", "), ctName, target, ctAliases), nil
 		}
-		return fmt.Sprintf("Bound alias(es) %s to %s (%s). Current aliases: %v.", strings.Join(aliases, ", "), ct.Name, target, ct.Aliases), nil
+		return fmt.Sprintf("Bound alias(es) %s to %s (%s). Current aliases: %v.", strings.Join(aliases, ", "), ctName, target, ctAliases), nil
 
 	case "create_local":
 		if !a.c.St.LockWithin(toolWait) {
@@ -1248,7 +1253,7 @@ func (a *app) peopleManageTool(ctx context.Context, raw json.RawMessage) (string
 		if err != nil {
 			return "", err
 		}
-		if err := a.c.St.Save(); err != nil {
+		if err := a.c.St.SaveReleasingLock(); err != nil {
 			return "", err
 		}
 		a.c.Publish()
