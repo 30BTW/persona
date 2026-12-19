@@ -1,4 +1,4 @@
-package nodekit
+package nodecua
 
 import (
 	"bufio"
@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -184,7 +185,7 @@ type cuaMCPClient struct {
 	cmd       *exec.Cmd
 	stdin     io.WriteCloser
 	wait      chan struct{}
-	pending   map[int64]chan mcpMessage
+	pending   map[int64]chan cuaMCPMessage
 	next      int64
 	failed    error
 	everReady bool
@@ -201,7 +202,7 @@ func newCuaMCPClient(bin string, sig cuaBinSig, idleTimeout, handshakeTimeout ti
 		idleTimeout:      idleTimeout,
 		handshakeTimeout: handshakeTimeout,
 		startCmd:         startCmd,
-		pending:          map[int64]chan mcpMessage{},
+		pending:          map[int64]chan cuaMCPMessage{},
 		wait:             closedChan(),
 	}
 }
@@ -293,7 +294,7 @@ func (c *cuaMCPClient) callOnce(ctx context.Context, tool string, input json.Raw
 	}
 	c.next++
 	id := c.next
-	ch := make(chan mcpMessage, 1)
+	ch := make(chan cuaMCPMessage, 1)
 	c.pending[id] = ch
 	c.mu.Unlock()
 
@@ -318,14 +319,14 @@ func (c *cuaMCPClient) callOnce(ctx context.Context, tool string, input json.Raw
 		return nil, nil, err
 	}
 
-	if err := c.write(ctx, cmd, mcpMessage{JSONRPC: "2.0", ID: &id, Method: "tools/call", Params: params}); err != nil {
+	if err := c.write(ctx, cmd, cuaMCPMessage{JSONRPC: "2.0", ID: &id, Method: "tools/call", Params: params}); err != nil {
 		return nil, nil, c.writeFailed(cmd, err)
 	}
 
 	select {
 	case msg := <-ch:
 		if msg.Error != nil {
-			return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, FirstLine(msg.Error.Message))
+			return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, nodekit.FirstLine(msg.Error.Message))
 		}
 		res, rawImg, err := cuaMCPToolResult(tool, msg.Result)
 		return res, rawImg, err
@@ -335,7 +336,7 @@ func (c *cuaMCPClient) callOnce(ctx context.Context, tool string, input json.Raw
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, nil, fmt.Errorf("cua-driver %s: timed out after %s", tool, computerCallTimeout.String())
 		}
-		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, FirstLine(ctx.Err().Error()))
+		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, nodekit.FirstLine(ctx.Err().Error()))
 	}
 }
 
@@ -355,7 +356,7 @@ func (c *cuaMCPClient) ensure(ctx context.Context) error {
 	}
 	prevCmd, prevStdin, prevWait := c.cmd, c.stdin, c.wait
 	c.cmd, c.stdin, c.failed = nil, nil, nil
-	c.pending = map[int64]chan mcpMessage{}
+	c.pending = map[int64]chan cuaMCPMessage{}
 	everReady := c.everReady
 	c.mu.Unlock()
 
@@ -461,7 +462,7 @@ func (c *cuaMCPClient) initialize(ctx context.Context, cmd *exec.Cmd, exited <-c
 	c.mu.Lock()
 	c.next++
 	id := c.next
-	ch := make(chan mcpMessage, 1)
+	ch := make(chan cuaMCPMessage, 1)
 	c.pending[id] = ch
 	c.mu.Unlock()
 	defer func() {
@@ -475,7 +476,7 @@ func (c *cuaMCPClient) initialize(ctx context.Context, cmd *exec.Cmd, exited <-c
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "persona-node", "version": "1"},
 	})
-	if err := c.write(ctx, cmd, mcpMessage{JSONRPC: "2.0", ID: &id, Method: "initialize", Params: params}); err != nil {
+	if err := c.write(ctx, cmd, cuaMCPMessage{JSONRPC: "2.0", ID: &id, Method: "initialize", Params: params}); err != nil {
 		return c.writeFailed(cmd, err)
 	}
 
@@ -495,13 +496,13 @@ func (c *cuaMCPClient) initialize(ctx context.Context, cmd *exec.Cmd, exited <-c
 		return fmt.Errorf("%w: initialize timeout", errCuaMCPUnsupported)
 	}
 
-	if err := c.write(ctx, cmd, mcpMessage{JSONRPC: "2.0", Method: "notifications/initialized"}); err != nil {
+	if err := c.write(ctx, cmd, cuaMCPMessage{JSONRPC: "2.0", Method: "notifications/initialized"}); err != nil {
 		return c.writeFailed(cmd, err)
 	}
 	return nil
 }
 
-func (c *cuaMCPClient) write(ctx context.Context, cmd *exec.Cmd, msg mcpMessage) error {
+func (c *cuaMCPClient) write(ctx context.Context, cmd *exec.Cmd, msg cuaMCPMessage) error {
 	msg.JSONRPC = "2.0"
 	body, err := json.Marshal(msg)
 	if err != nil {
@@ -546,7 +547,7 @@ func (c *cuaMCPClient) readLoop(r io.Reader) error {
 		if err != nil {
 			return err
 		}
-		var msg mcpMessage
+		var msg cuaMCPMessage
 		if json.Unmarshal(raw, &msg) != nil {
 			continue
 		}
@@ -701,7 +702,7 @@ func cuaMCPToolResult(tool string, raw json.RawMessage) (*proto.ComputerResult, 
 		if msg == "" {
 			msg = "tool call failed"
 		}
-		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, FirstLine(msg))
+		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, nodekit.FirstLine(msg))
 	}
 
 	// Newer Cua Driver releases answer list_windows, list_apps and similar tools with a prose summary in the text
@@ -725,7 +726,7 @@ func cuaMCPToolResult(tool string, raw json.RawMessage) (*proto.ComputerResult, 
 	return out, rawImg, nil
 }
 
-type mcpMessage struct {
+type cuaMCPMessage struct {
 	JSONRPC string          `json:"jsonrpc,omitempty"`
 	ID      *int64          `json:"id,omitempty"`
 	Method  string          `json:"method,omitempty"`

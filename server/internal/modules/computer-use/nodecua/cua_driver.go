@@ -1,4 +1,4 @@
-package nodekit
+package nodecua
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -237,7 +238,7 @@ func cuaInvoke(ctx context.Context, bin, tool string, input []byte) (*proto.Comp
 		return nil, err
 	}
 	if len(rawImg) > 0 {
-		res.Image = screenshotFromBytes(rawImg)
+		res.Image = nodekit.ScreenshotFromBytes(rawImg)
 	}
 	return res, nil
 }
@@ -272,7 +273,7 @@ func cuaInvokeRaw(ctx context.Context, bin, tool string, input []byte) (*proto.C
 		if cctx.Err() != nil {
 			msg = "timed out after " + computerCallTimeout.String()
 		}
-		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, FirstLine(msg))
+		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, nodekit.FirstLine(msg))
 	default:
 		res.Text = string(out)
 	}

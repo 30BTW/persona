@@ -1,4 +1,4 @@
-package nodekit
+package nodecua
 
 import (
 	"context"

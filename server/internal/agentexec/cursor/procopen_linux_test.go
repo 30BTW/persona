@@ -1,6 +1,6 @@
 //go:build linux
 
-package nodekit
+package cursor
 
 import (
 	"os"
@@ -19,7 +19,7 @@ func TestFindOpenPathsMatchesChildProcessAndExcludesSelf(t *testing.T) {
 	defer f.Close()
 
 	// Self PID is excluded, so selfDB alone must not match.
-	if got := FindOpenPaths([]string{selfDB}, 0); len(got) != 0 {
+	if got := findOpenPaths([]string{selfDB}, 0); len(got) != 0 {
 		t.Fatalf("self PID matched %v, want empty", got)
 	}
 
@@ -50,15 +50,15 @@ func TestFindOpenPathsMatchesChildProcessAndExcludesSelf(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := FindOpenPaths([]string{selfDB, childDB}, 0)
+	got := findOpenPaths([]string{selfDB, childDB}, 0)
 	if got[childDB] != cmd.Process.Pid {
-		t.Fatalf("FindOpenPaths = %v, want childDB -> %d", got, cmd.Process.Pid)
+		t.Fatalf("findOpenPaths = %v, want childDB -> %d", got, cmd.Process.Pid)
 	}
 	if _, ok := got[selfDB]; ok {
 		t.Fatalf("selfDB matched unexpectedly: %v", got)
 	}
 	// Passing child PID as excludePID skips it too.
-	if gotExcluded := FindOpenPaths([]string{childDB}, cmd.Process.Pid); len(gotExcluded) != 0 {
+	if gotExcluded := findOpenPaths([]string{childDB}, cmd.Process.Pid); len(gotExcluded) != 0 {
 		t.Fatalf("excluded PID matched %v, want empty", gotExcluded)
 	}
 }

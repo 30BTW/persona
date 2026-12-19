@@ -1,4 +1,4 @@
-package nodekit
+package nodecua
 
 import (
 	"bufio"
@@ -102,7 +102,7 @@ func runFakeCuaMCPServer() int {
 		if err != nil {
 			return 0
 		}
-		var msg mcpMessage
+		var msg cuaMCPMessage
 		if json.Unmarshal(raw, &msg) != nil || msg.ID == nil {
 			continue
 		}
@@ -139,7 +139,7 @@ func runFakeCuaMCPServer() int {
 		default:
 			continue
 		}
-		frame, _ := json.Marshal(mcpMessage{JSONRPC: "2.0", ID: msg.ID, Result: result})
+		frame, _ := json.Marshal(cuaMCPMessage{JSONRPC: "2.0", ID: msg.ID, Result: result})
 		if useContentLength {
 			_, _ = fmt.Fprintf(os.Stdout, "Content-Length: %d\r\n\r\n%s", len(frame), frame)
 		} else {

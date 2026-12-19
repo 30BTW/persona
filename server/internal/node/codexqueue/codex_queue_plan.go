@@ -1,4 +1,4 @@
-package nodekit
+package codexqueue
 
 import "github.com/nwverse/persona/server/internal/rpc"
 

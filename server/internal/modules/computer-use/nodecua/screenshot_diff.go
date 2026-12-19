@@ -1,4 +1,4 @@
-package nodekit
+package nodecua
 
 import (
 	"bytes"
@@ -8,6 +8,7 @@ import (
 	"image"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -159,7 +160,7 @@ func (t *frameTracker) ProcessBytes(keys []string, rawBytes []byte, opts frameDi
 
 	img, _, err := image.Decode(bytes.NewReader(rawBytes))
 	if err != nil {
-		return frameDiffResult{Image: screenshotFromBytes(rawBytes)}
+		return frameDiffResult{Image: nodekit.ScreenshotFromBytes(rawBytes)}
 	}
 	if !hasRawHash && len(cleanKeys) > 0 && opts.ZoomRegion == nil {
 		rawHash = sha256.Sum256(rawBytes)
@@ -186,9 +187,9 @@ func (t *frameTracker) processDecoded(keys []string, img image.Image, rawBytes [
 	if opts.ZoomRegion != nil {
 		x0, y0, x1, y1 := clampRect(*opts.ZoomRegion, w, h)
 		if x1 > x0 && y1 > y0 {
-			sub := cropImage(img, image.Rect(b.Min.X+x0, b.Min.Y+y0, b.Min.X+x1, b.Min.Y+y1))
+			sub := nodekit.CropImage(img, image.Rect(b.Min.X+x0, b.Min.Y+y0, b.Min.X+x1, b.Min.Y+y1))
 			return frameDiffResult{
-				Image:      encodeImageLossless(sub),
+				Image:      nodekit.EncodeImageLossless(sub),
 				DirtyRect:  &proto.ImageRect{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0},
 				FullWidth:  w,
 				FullHeight: h,
@@ -196,7 +197,7 @@ func (t *frameTracker) processDecoded(keys []string, img image.Image, rawBytes [
 		}
 		// Empty or out-of-bounds zoom region: fall back safely to full image.
 		return frameDiffResult{
-			Image:      encodeImage(img, rawBytes),
+			Image:      nodekit.EncodeImage(img, rawBytes),
 			FullWidth:  w,
 			FullHeight: h,
 		}
@@ -212,7 +213,7 @@ func (t *frameTracker) processDecoded(keys []string, img image.Image, rawBytes [
 			t.store(keys, sig)
 		}
 		return frameDiffResult{
-			Image: encodeImage(img, rawBytes),
+			Image: nodekit.EncodeImage(img, rawBytes),
 		}
 	}
 
@@ -223,7 +224,7 @@ func (t *frameTracker) processDecoded(keys []string, img image.Image, rawBytes [
 
 	if prev == nil || prev.width != w || prev.height != h || prev.tileSize != sig.tileSize || len(prev.tiles) != len(sig.tiles) {
 		return frameDiffResult{
-			Image: encodeImage(img, rawBytes),
+			Image: nodekit.EncodeImage(img, rawBytes),
 		}
 	}
 
@@ -265,9 +266,9 @@ func (t *frameTracker) processDecoded(keys []string, img image.Image, rawBytes [
 	dirtyArea := int64(x1-x0) * int64(y1-y0)
 	fullArea := int64(w) * int64(h)
 	if fullArea > 0 && float64(dirtyArea) <= float64(fullArea)*t.dirtyAreaThreshold {
-		sub := cropImage(img, image.Rect(b.Min.X+x0, b.Min.Y+y0, b.Min.X+x1, b.Min.Y+y1))
+		sub := nodekit.CropImage(img, image.Rect(b.Min.X+x0, b.Min.Y+y0, b.Min.X+x1, b.Min.Y+y1))
 		return frameDiffResult{
-			Image:      encodeImage(sub, nil),
+			Image:      nodekit.EncodeImage(sub, nil),
 			DirtyRect:  &proto.ImageRect{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0},
 			FullWidth:  w,
 			FullHeight: h,
@@ -275,7 +276,7 @@ func (t *frameTracker) processDecoded(keys []string, img image.Image, rawBytes [
 	}
 
 	return frameDiffResult{
-		Image: encodeImage(img, rawBytes),
+		Image: nodekit.EncodeImage(img, rawBytes),
 	}
 }
 
