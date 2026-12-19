@@ -455,6 +455,7 @@ test('#21232 HubTransport hello constants, HubCompat evaluation, and ClientModel
   assert.equal(evaluateHubCompat({}, 100), 'hubTooOld');
   assert.equal(evaluateHubCompat({ protocol: 0 }, 100), 'hubTooOld');
   assert.equal(evaluateHubCompat({ protocol: 1, min_app_build: 120 }, 100), 'appTooOld');
+  assert.equal(evaluateHubCompat({ protocol: 1, min_app_build: 120 }, 0), 'appTooOld');
   assert.equal(evaluateHubCompat({ protocol: 2, min_app_build: 100 }, 100), 'ok');
 
   globalThis.rtpAppBuild = 100;
