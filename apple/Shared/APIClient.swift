@@ -667,6 +667,45 @@ nonisolated struct APIClient: Sendable {
         return (status, data)
     }
 
+    /// POSTs a Sentry SDK envelope as it is (`application/x-sentry-envelope`, #35649, `SDKTelemetry`) and returns the
+    /// status and the headers the SDK reads (`Retry-After`, `X-Sentry-Rate-Limits`), whatever the status. It carries no
+    /// `traceparent`: sending a trace is not part of one. The fake transport's answer is a 200, or its `APIError`'s status.
+    nonisolated(nonsending) func postEnvelope(_ path: String, body: Data, timeout: TimeInterval = 30) async throws
+        -> (status: Int, headers: [String: String]) {
+        let routed = try await preparedForRequest()
+        return try await routed.sendEnvelope(path, body: body, timeout: timeout)
+    }
+
+    private func sendEnvelope(_ path: String, body: Data, timeout: TimeInterval) async throws -> (status: Int, headers: [String: String]) {
+        let headers = clientMetadata.headers.merging(routing(path, [:])) { _, manager in manager }
+        if let answer = transport ?? (config.isDemo ? Self.local : nil) {
+            do {
+                _ = try await answer(LocalRequest(method: "POST", path: path, query: [:], body: body, headers: headers, timeout: timeout))
+                return (200, [:])
+            } catch let error as APIError {
+                return (error.status, [:])
+            }
+        }
+        if config.isDemo { throw APIError(status: 503, message: String(localized: "Demo mode isn't available")) }
+        var req = URLRequest(url: url(path), timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        config.authorize(&req)
+        clientMetadata.apply(to: &req)
+        req.setValue(nil, forHTTPHeaderField: RequestClientMetadata.traceparentHeader)
+        req.setValue(String(UUID().uuidString.prefix(8)).lowercased(), forHTTPHeaderField: "X-Client-Request-Id")
+        for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
+        req.setValue("application/x-sentry-envelope", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+        let (data, resp) = try await config.session(for: req, otherwise: session).data(for: req, delegate: redirects)
+        try CloudflareAccessError.check(resp, body: data, access: config.access)
+        let http = resp as? HTTPURLResponse
+        var out: [String: String] = [:]
+        for name in ["Retry-After", "X-Sentry-Rate-Limits"] {
+            if let value = http?.value(forHTTPHeaderField: name) { out[name] = value }
+        }
+        return (http?.statusCode ?? 0, out)
+    }
+
     private nonisolated static func encodedErrorBody(_ error: APIError) -> Data {
         if let raw = error.rawBody, !raw.isEmpty { return raw }
         if let details = error.details, let encoded = try? JSON.encoder.encode(details) { return encoded }
