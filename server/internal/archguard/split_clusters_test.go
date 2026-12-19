@@ -1254,6 +1254,21 @@ var movedClusters = []struct {
 		"runtimeListFields", "runtimeRowSummary", "runtimeSummary",
 		"ownCounts", "ownPage", "supervisorHeldCard", "paneSourceKey",
 	}},
+	// Lane H9 (#34788): the pure push-grading configuration model (three-state Option, strict
+	// JSON decode/strong-typed encode, validation and base+extension merge), the pure grading
+	// evaluator/decision projection (EvaluateGradingEffective/EvaluateGradingDecision/
+	// LegacyGradingReason/WireGradingEffective/...), and the structured todo/concern reservation
+	// book (TodoPushBook/ReserveCard/Settle/ResolveTodo/ResolveCard plus the key/card parsers)
+	// converged from push_grading_config.go, push_grading_effective.go and push_todo_dedup.go into
+	// the existing hub/pushburst library beside its burst limiter and keyless cooldown book. The
+	// root keeps the *Pusher wiring, the persisted layer/store/HTTP boundaries, the frozen
+	// /api/v1/push/ln-mode route and thin lowercase aliases/forwarders (pushGradingConfig =
+	// pushburst.GradingConfig and friends, the pushPolicy -> pushburst.Policy conversion and the
+	// Pusher clock injection), so those old lowercase names intentionally remain root seam names
+	// and are not listed here. With names left nil the automatic exported-name cross-check locks
+	// every pushburst export (GradingConfig/GradingEffective/Option/TodoPushBook/...) from being
+	// redeclared as an exported root symbol.
+	{"hub", "hub/pushburst", nil, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
