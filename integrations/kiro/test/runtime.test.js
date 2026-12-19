@@ -940,9 +940,9 @@ test('the launcher lists Kiro models and offers Launcher default and Allow all',
     name: 'kiro', agent: 'kiro', display_name: 'Kiro CLI', prompt_optional: true, assistant: true,
     permission_modes: ['default', 'bypassPermissions'],
     models: [
-      { id: 'auto', name: 'auto', default: true },
-      { id: 'model-a', name: 'Model A', default: false },
-      { id: 'model-b', name: 'Model B', default: false },
+      { id: 'auto', name: 'auto', default: true, context_window: 1000000 },
+      { id: 'model-a', name: 'Model A', default: false, context_window: 200000 },
+      { id: 'model-b', name: 'Model B', default: false, context_window: 986000 },
     ],
   }])
   assert.equal(node.hello.caps.modes, true)
@@ -1043,6 +1043,45 @@ test('session.modes switches the model and the session row reports it', async (t
   await call('session.send', { session_id: session.session_id, text: 'which model' })
   await until('switched model reply', async () => (await read()).at(-1)?.text === 'model: model-a')
   assert.equal((await read()).at(-1)?.text, 'model: model-a')
+})
+
+test('a completed turn reports context usage and a model switch uses the new window', async (t) => {
+  const { node, cwd, call } = await setup(t, { env: { KIRO_TEST_CONTEXT_USAGE: '1.46' } })
+  const { session } = await call('session.start', { cwd, model: 'model-a', prompt: 'first' })
+  const row = () => node.last('runtime.sessions')?.sessions.find((item) => item.session_id === session.session_id)
+  await until('context usage after the turn', () => row()?.context_tokens === 2920)
+  assert.equal(row().context_window, 200000)
+  await call('session.modes', { session_id: session.session_id, model: 'model-b' })
+  await until('window follows the model switch', () => row()?.context_window === 986000)
+  assert.equal(row().context_tokens, 14396)
+})
+
+test('reopening a saved conversation restores the last context usage from Kiro\'s session file', async (t) => {
+  const { node, cwd, call, restart } = await setup(t, { env: { KIRO_TEST_CONTEXT_USAGE: '1.46' } })
+  const { session } = await call('session.start', { cwd, prompt: 'first' })
+  const id = session.session_id
+  const read = async () => (await call('session.items', { session_id: id })).items
+  const row = () => node.last('runtime.sessions')?.sessions.find((item) => item.session_id === id)
+  await until('reply', async () => (await read()).at(-1)?.text === 'echo: first')
+  await until('live context usage', () => row()?.context_tokens === 14600)
+  assert.equal(row().context_window, 1000000)
+  await restart()
+  await call('sessions.history', { since: new Date(0).toISOString() })
+  await call('session.items', { session_id: id })
+  await until('restored context usage', () => row()?.context_tokens === 14600)
+  assert.equal(row().context_window, 1000000)
+})
+
+test('a reloaded conversation without saved context usage reports no context fields', async (t) => {
+  const { node, cwd, storage, call } = await setup(t)
+  const session = await seedSession(storage, cwd)
+  await call('session.items', session)
+  await call('sessions.history', { since: new Date(0).toISOString() })
+  await until('session row pushed', () =>
+    node.last('runtime.sessions')?.sessions.some((item) => item.session_id === session.session_id))
+  const row = node.last('runtime.sessions').sessions.find((item) => item.session_id === session.session_id)
+  assert.equal('context_tokens' in row, false)
+  assert.equal('context_window' in row, false)
 })
 
 test('session.modes rejects a model Kiro does not offer and the conversation continues', async (t) => {

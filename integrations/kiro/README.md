@@ -61,6 +61,9 @@ Kiro stores one writer per session; keep one companion per Kiro installation.
 - Each completed turn ends with Kiro's own credit line (turn and session credits). Reopening a conversation
   restores those lines from Kiro's session file, and the companion reports Kiro's subscription usage windows
   to the node while a worker is live. Reading usage never starts a worker.
+- Each completed turn reports Kiro's context usage (`context_tokens` and `context_window`, from
+  `contextUsagePercentage` and the current model's `context_window_tokens`) on the session row; reopening a
+  saved conversation restores the last saved value from Kiro's session file when present.
 
 ## Persona assistant
 

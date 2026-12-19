@@ -23,7 +23,11 @@ if (process.argv.includes('--list-models')) {
     process.exit(1)
   }
   const json = JSON.stringify({
-    models: [{ model_id: 'model-a', model_name: 'Model A' }, { model_id: 'model-b', model_name: 'Model B' }],
+    models: [
+      { model_id: 'auto', model_name: 'auto', context_window_tokens: 1000000 },
+      { model_id: 'model-a', model_name: 'Model A', context_window_tokens: 200000 },
+      { model_id: 'model-b', model_name: 'Model B', context_window_tokens: 986000 },
+    ],
     default_model: 'auto',
   })
   process.stdout.write(json, () => process.exit(0))
@@ -99,6 +103,9 @@ async function acp() {
   // Opt-in so existing transcript expectations stay untouched: every completed turn reports
   // the same metering credit and records it in the session file as real Kiro does.
   const metering = process.env.KIRO_TEST_METERING ? Number(process.env.KIRO_TEST_CREDIT || 0.5) : undefined
+  const contextEnv = process.env.KIRO_TEST_CONTEXT_USAGE
+  const contextPercent = contextEnv !== undefined ? Number(contextEnv)
+    : metering !== undefined ? 1.46 : undefined
   const usageData = {
     planName: 'KIRO PRO', billingCycleReset: '2027-01-01',
     overagesEnabled: false, isEnterprise: false,
@@ -268,22 +275,24 @@ async function acp() {
   async function finish(events, reason = 'end_turn', live = events) {
     const { id } = active
     const credit = reason === 'end_turn' ? metering : undefined
-    await save(events, credit)
+    const context = reason === 'end_turn' && Number.isFinite(contextPercent) ? contextPercent : undefined
+    await save(events, credit, context)
     active = undefined
     for (const event of live) update(session.info.sessionId, event)
     // Kiro sends this notification before the prompt result; only a completed turn carries
-    // meteringUsage, and the notification has no id.
-    if (credit !== undefined) {
+    // meteringUsage and context usage, and the notification has no id.
+    if (credit !== undefined || context !== undefined) {
       write({ method: '_kiro.dev/metadata', params: {
-        sessionId: session.info.sessionId, contextUsagePercentage: 1.46,
-        meteringUsage: [{ value: credit, unit: 'credit', unitPlural: 'credits' }],
+        sessionId: session.info.sessionId,
+        ...(context === undefined ? {} : { contextUsagePercentage: context }),
+        ...(credit === undefined ? {} : { meteringUsage: [{ value: credit, unit: 'credit', unitPlural: 'credits' }] }),
         turnDurationMs: 5, reasoning: {},
       } })
     }
     reply(id, { stopReason: reason })
   }
 
-  async function save(events, credit) {
+  async function save(events, credit, context) {
     session.info.updatedAt = new Date().toISOString()
     // Kiro saves the whole prompt as one user message, context block included.
     const userText = active.texts.length ? active.texts.join('\n') : ''
@@ -296,6 +305,7 @@ async function acp() {
       end_reason: credit === undefined ? 'unknown' : 'end_turn',
       ...(credit === undefined ? {} : { metering_usage: [{ value: credit, unit: 'credit', unitPlural: 'credits' }] }),
     })
+    if (context !== undefined) metadata.last_context_usage = { percentage: context, model_id: session.model }
     await writeFile(join(root, session.info.sessionId + '.json'), JSON.stringify(session))
   }
 }
