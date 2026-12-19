@@ -75,10 +75,12 @@ export async function listModels({ bin, env, timeout = 20_000 }) {
   const models = []
   for (const model of data.models) {
     if (typeof model?.model_id !== 'string' || !model.model_id) continue
+    const window = model.context_window_tokens
     models.push({
       id: model.model_id,
       name: typeof model.model_name === 'string' && model.model_name ? model.model_name : model.model_id,
       default: model.model_id === data.default_model,
+      ...(typeof window === 'number' && Number.isFinite(window) && window > 0 ? { context_window: window } : {}),
     })
   }
   if (typeof data.default_model === 'string' && data.default_model &&

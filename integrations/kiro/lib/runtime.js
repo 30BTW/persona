@@ -220,12 +220,43 @@ export function createKiroRuntime({
     return turns.reduce((sum, credit) => sum + (credit ?? 0), 0)
   }
 
+  // Kiro saves the last turn's context usage in the session file; old sessions may have none.
+  async function savedContextUsage(raw) {
+    let text
+    try {
+      text = await readFile(join(nativeSessionsDir, raw + '.json'), 'utf8')
+    } catch {
+      return undefined
+    }
+    try {
+      const usage = JSON.parse(text)?.session_state?.conversation_metadata?.last_context_usage
+      const percentage = usage?.percentage
+      if (typeof percentage !== 'number' || !Number.isFinite(percentage) || percentage < 0) return undefined
+      return {
+        percentage,
+        model: typeof usage?.model_id === 'string' && usage.model_id ? usage.model_id : undefined,
+      }
+    } catch {
+      return undefined
+    }
+  }
+
+  function restoreContextUsage(s, usage) {
+    if (!usage) return
+    s.contextPercent = usage.percentage
+    s.contextModel = usage.model
+  }
+
   function onNotify(s, method, params) {
     if (method !== '_kiro.dev/metadata' || params?.sessionId !== s.raw) return
     const turn = s.turn
     if (!turn?.dispatched) return
     const credit = meteredCredits(params.meteringUsage)
     if (credit !== undefined) turn.credit = credit
+    const percentage = params.contextUsagePercentage
+    if (typeof percentage === 'number' && Number.isFinite(percentage) && percentage >= 0) {
+      turn.contextPercent = percentage
+    }
   }
 
   function usageCode(error) {
@@ -311,6 +342,18 @@ export function createKiroRuntime({
     }
   }
 
+  function contextFields(s) {
+    const percent = s.contextPercent
+    if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0) return {}
+    const model = s.model || s.contextModel
+    const entry = catalog.find((item) => item.id === model)
+    const window = entry?.context_window
+    if (typeof window !== 'number' || !Number.isFinite(window) || window <= 0) return {}
+    const tokens = Math.round((percent / 100) * window)
+    if (!Number.isFinite(tokens) || tokens <= 0) return {}
+    return { context_tokens: tokens, context_window: window }
+  }
+
   function row(s) {
     return {
       session_id: s.id, cwd: s.cwd, title: s.title, status: s.turn ? 'working' : s.status,
@@ -318,6 +361,7 @@ export function createKiroRuntime({
       model: s.model, started_by_persona: s.startedHere, turn_error: s.turnError,
       permission_mode: s.mode, launcher: RUNTIME,
       capabilities: { permission_modes: s.assistant ? ASSISTANT_MODES : PERMISSION_MODES },
+      ...contextFields(s),
     }
   }
 
@@ -362,6 +406,7 @@ export function createKiroRuntime({
           if (sessions.has(s.id)) continue
           nativeSessions.set(s.raw, s)
           sessions.set(s.id, s)
+          restoreContextUsage(s, await savedContextUsage(s.raw))
         }
         s.persisted = true
         if (!s.turn) {
@@ -478,6 +523,7 @@ export function createKiroRuntime({
           throw error
         }
         adoptModels(s, result.models)
+        restoreContextUsage(s, await savedContextUsage(s.raw))
         flush(s.replay)
         if (insertCreditNotices(s.replay, await turnCredits(s.raw)) === false) {
           log('Kiro skipped credit notices: the saved turn count does not match the native transcript')
@@ -958,6 +1004,10 @@ export function createKiroRuntime({
     if (stopReason === 'end_turn' && credit > 0) {
       const total = Number.isFinite(turn.creditBefore) ? turn.creditBefore + credit : undefined
       addItem(s.content, { role: 'system', kind: 'notice', text: creditNotice(credit, total) })
+    }
+    if (stopReason === 'end_turn' && Number.isFinite(turn.contextPercent)) {
+      s.contextPercent = turn.contextPercent
+      s.contextModel = s.model
     }
     s.turn = undefined
     s.status = stopReason ? 'done' : 'offline'
