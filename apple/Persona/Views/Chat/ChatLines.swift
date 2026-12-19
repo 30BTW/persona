@@ -503,6 +503,34 @@ struct ChatLines {
         }
     }
 
+    /// Whether `id` (a tool_use_id) appears anywhere in `lines`, including inside folded work, supervision rounds
+    /// and background groups.
+    static func hasCallTarget(_ id: String, in lines: [ChatLine]) -> Bool {
+        for line in lines {
+            switch line.content {
+            case .work(_, let items, _, _, _):
+                for case .step(.call(let c)) in items where c.use.toolUseID == id { return true }
+            case .row(.tools(let steps)):
+                for case .call(let c) in steps where c.use.toolUseID == id { return true }
+            case .agentOut(_, let c):
+                if c.use.toolUseID == id { return true }
+            case .collaboration(let activity):
+                if activity.call.use.toolUseID == id { return true }
+            case .agents(_, let calls, _, _):
+                if calls.contains(where: { $0.use.toolUseID == id }) { return true }
+            case .supervision(_, let inner, _, _):
+                if hasCallTarget(id, in: inner) { return true }
+            case .backgroundGroup(_, let members, _, _):
+                for member in members {
+                    if case .round(let round) = member, hasCallTarget(id, in: [round]) { return true }
+                }
+            default:
+                break
+            }
+        }
+        return false
+    }
+
     /// The line with its scheduled prompt hidden (`hidesPrompt`).
     static func hidingPrompt(_ line: ChatLine) -> ChatLine {
         guard case .row(.user(let item)) = line.content, hidesPrompt(item) else { return line }
@@ -986,8 +1014,19 @@ struct ChatLines {
             let merged = members(of: run)
             let resolvedLive = merged.contains(where: isLive)
             let summary = BackgroundFoldSummary.make(members: merged, live: resolvedLive)
+            func isOpen(_ id: String) -> Bool { open.contains(id) != openAll }
+            // Keep an existing group's id when a feed receipt beside it joins it, so the open state stays on the
+            // same header and pass 1 expands the same id on every render.
+            let existingIDs = run.compactMap { line -> String? in
+                guard case .backgroundGroup(let id, _, _, _) = line.content else { return nil }
+                return id
+            }
             let id: String
-            if let first = merged.first {
+            if let reopened = existingIDs.first(where: isOpen) {
+                id = reopened
+            } else if let existing = existingIDs.first {
+                id = existing
+            } else if let first = merged.first {
                 switch first {
                 case .round(let member): id = member.id
                 case .serverFold(let item): id = item.id
@@ -997,6 +1036,17 @@ struct ChatLines {
                 id = line.id
             }
             out.append(.backgroundGroup(id: id, members: merged, live: resolvedLive, summary: summary))
+            if isOpen(id) {
+                // Existing members' children already follow their group in `lines`; only feed receipts folded in by
+                // this pass still need a row, so an expanded group never hides them.
+                for member in run {
+                    if case .feed(let item) = member.content {
+                        var child = ChatLine.feed(item)
+                        child.inFoldedRound = true
+                        out.append(child)
+                    }
+                }
+            }
         }
         return out
     }

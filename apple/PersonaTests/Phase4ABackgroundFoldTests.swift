@@ -430,4 +430,165 @@ struct Phase4ABackgroundFoldTests {
         #expect(!ChatView.autoOlderFillAllowed(used: 0, hasMore: true, loading: true))
         #expect(!ChatView.autoOlderFillAllowed(used: 0, hasMore: false, loading: false))
     }
+
+    // MARK: 4. Regression fixes for unified background fold state and targets
+
+    @Test func backgroundFoldExpansionNormalizesLazyImagesViewFeedbackAndRefusalText() throws {
+        let store = ChatStore(key: key)
+        let fold = backgroundFold(1, through: 20, rounds: 1, categories: [FoldCategoryCount(kind: "patrol", count: 1)])
+
+        var lazyImage = item(2, role: "user", kind: .image)
+        lazyImage.text = nil
+        var image = ImagePayload(mime: "image/png", data: "")
+        image.lazy = true
+        lazyImage.image = image
+
+        let preview = FoldImage(itemID: "t4#1", toolUseID: "call-4", tool: "Read", source: "read")
+        let foldItem = Item(id: "wfold:4#0", seq: 4, role: "assistant", kind: .fold,
+                            fold: Fold(items: 2, tools: 1, thoughts: 0, throughSeq: 5, throughID: "5#0", images: [preview]))
+        let feedbackOnly = item(6, role: "user", text: "<persona-view-errors>\nThe view failed its check.\n</persona-view-errors>")
+        let feedbackMixed = item(7, role: "user", text: "<persona-view-errors>The view failed its check.</persona-view-errors>\nPatrol detail")
+        var refusal = item(8, kind: .notice, text: "Synthetic raw refusal record")
+        refusal.modelRefusal = ModelRefusal(subtype: "model_refusal", category: "safety", text: "Synthetic refusal explanation")
+
+        store.applyBackgroundFoldPage(fold.id, page: ExpandedBackgroundFold(
+            items: [lazyImage, foldItem, feedbackOnly, feedbackMixed, refusal], more: true, nextFrom: 9
+        ), continuation: false)
+        let first = try #require(store.loadedBackgroundFold(fold.id))
+        #expect(first.items.map(\.id) == [lazyImage.id, foldItem.id, feedbackMixed.id, refusal.id])
+        let byID = Dictionary(uniqueKeysWithValues: first.items.map { ($0.id, $0) })
+        #expect(byID[lazyImage.id]?.image?.ref == ImageRef.make(key, item: lazyImage.id))
+        #expect(byID[foldItem.id]?.fold?.images?.map(\.ref) == [ImageRef.make(key, item: "t4#1")])
+        #expect(byID[feedbackMixed.id]?.text == "Patrol detail")
+        #expect(byID[refusal.id]?.text == "Synthetic refusal explanation")
+        #expect(first.more && first.nextFrom == 9)
+
+        // A continuation page takes the same normalization path as the first page.
+        var continuedImage = item(10, role: "user", kind: .image)
+        continuedImage.id = "continued-image#0"
+        continuedImage.text = nil
+        var continuedPayload = ImagePayload(mime: "image/png", data: "")
+        continuedPayload.lazy = true
+        continuedImage.image = continuedPayload
+        let continuedFeedback = item(11, role: "user", text: "<persona-view-errors>Another failed view.</persona-view-errors>")
+        store.applyBackgroundFoldPage(fold.id, page: ExpandedBackgroundFold(
+            items: [continuedImage, continuedFeedback], more: false, nextFrom: nil
+        ), continuation: true)
+        let combined = try #require(store.loadedBackgroundFold(fold.id))
+        #expect(combined.items.map(\.id) == [lazyImage.id, foldItem.id, feedbackMixed.id, refusal.id, continuedImage.id])
+        #expect(combined.items.first { $0.id == continuedImage.id }?.image?.ref == ImageRef.make(key, item: continuedImage.id))
+        #expect(!combined.items.contains { $0.id == continuedFeedback.id })
+    }
+
+    @Test func innerBackgroundFoldExpansionNormalizesItsFetchedWork() throws {
+        let store = ChatStore(key: key)
+        let parent = backgroundFold(1, through: 20, rounds: 1, categories: [FoldCategoryCount(kind: "patrol", count: 1)])
+        let inner = Fold(items: 2, tools: 1, thoughts: 0, throughSeq: 12, throughID: "12#0")
+        let innerFold = Item(id: "wfold:11#0", seq: 11, role: "assistant", kind: .fold, fold: inner)
+        store.applyBackgroundFoldPage(parent.id, page: ExpandedBackgroundFold(items: [innerFold], more: false, nextFrom: nil), continuation: false)
+
+        var lazyWork = item(11, role: "user", kind: .image)
+        lazyWork.id = "inner-image#0"
+        lazyWork.text = nil
+        var payload = ImagePayload(mime: "image/png", data: "")
+        payload.lazy = true
+        lazyWork.image = payload
+        let mixedFeedback = item(11, role: "user", text: "<persona-view-errors>Work view failed.</persona-view-errors>\nFolded work detail")
+        var mixed = mixedFeedback
+        mixed.id = "inner-feedback#1"
+        var refusal = item(12, kind: .notice, text: "Synthetic raw refusal record")
+        refusal.id = "inner-refusal#0"
+        refusal.modelRefusal = ModelRefusal(subtype: "model_refusal", category: "rate_limited", text: "Synthetic refusal explanation")
+        let outOfRange = item(13, text: "Not part of this fold")
+
+        #expect(store.expandBackgroundFoldInner(parent.id, fold: innerFold, items: [lazyWork, mixed, refusal, outOfRange]))
+        let loaded = try #require(store.loadedBackgroundFold(parent.id))
+        #expect(loaded.items.map(\.id) == [lazyWork.id, mixed.id, refusal.id])
+        let byID = Dictionary(uniqueKeysWithValues: loaded.items.map { ($0.id, $0) })
+        #expect(byID[lazyWork.id]?.image?.ref == ImageRef.make(key, item: lazyWork.id))
+        #expect(byID[mixed.id]?.text == "Folded work detail")
+        #expect(byID[refusal.id]?.text == "Synthetic refusal explanation")
+    }
+
+    @Test func secondaryGroupingKeepsExpandedBackgroundGroupStateAcrossFeedMerge() throws {
+        var relay = relayed(1)
+        relay.ts = Date(timeIntervalSince1970: 100)
+        var answer = narration(2)
+        answer.ts = Date(timeIntervalSince1970: 101)
+        let items = [relay, answer]
+        let feed = FeedItem(id: "auto-receipt", conversation: "main", at: Date(timeIntervalSince1970: 50),
+                            kind: .routed, ref: "todo-1", body: .object(["from": .string("assistant")]))
+
+        func header(_ lines: [ChatLine]) -> (id: String, members: [BackgroundFoldMember])? {
+            for line in lines {
+                if case .backgroundGroup(let id, let members, _, _) = line.content { return (id, members) }
+            }
+            return nil
+        }
+        func secondary(_ items: [Item], feed: [FeedItem], open: Set<String>) -> [ChatLine] {
+            ChatLines.groupBackgroundActivity(ChatLines.mergeFeed(renderLines(items, open: open), feed),
+                                              enabled: true, open: open, openAll: false)
+        }
+
+        let collapsed = renderLines(items)
+        let groupID = try #require(header(collapsed)?.id)
+        #expect(collapsed.filter(\.inFoldedRound).isEmpty)
+
+        let opened = renderLines(items, open: [groupID])
+        let childIDs = opened.filter(\.inFoldedRound).map(\.id)
+        #expect(!childIDs.isEmpty)
+
+        // A pre-inserted automated feed merges into the open group without changing its id or stranding its children.
+        let mergedOpen = secondary(items, feed: [feed], open: [groupID])
+        let openHeader = try #require(header(mergedOpen))
+        #expect(openHeader.id == groupID && openHeader.members.contains { member in
+            if case .feed(let item) = member { return item.id == feed.id }
+            return false
+        })
+        #expect(mergedOpen.contains { $0.id == "feed-" + feed.id && $0.inFoldedRound })
+        for id in childIDs { #expect(mergedOpen.contains { $0.id == id }) }
+
+        // Collapsing and expanding the same header id stays consistent.
+        let mergedClosed = secondary(items, feed: [feed], open: [])
+        let closedHeader = try #require(header(mergedClosed))
+        #expect(closedHeader.id == groupID)
+        #expect(mergedClosed.filter(\.inFoldedRound).isEmpty)
+
+        let mergedReopened = secondary(items, feed: [feed], open: [groupID])
+        let reopenedHeader = try #require(header(mergedReopened))
+        #expect(reopenedHeader.id == groupID)
+        for id in childIDs { #expect(mergedReopened.contains { $0.id == id }) }
+    }
+
+    @Test func backgroundGroupChildSessionTargetsAndCallTargetsRecurseOuterGroup() throws {
+        let childKey = SessionKey(machineID: "box", sessionID: "child-1")
+        let childStepID = ChildSessions.callID(for: childKey)
+        let launchCall = ToolCall(use: Item(
+            id: "toolu_launch", seq: 1, ts: nil, role: "assistant", kind: .toolUse, text: nil,
+            toolUseID: "call-launch-1", toolName: "Agent", toolInput: .object([:]), isError: nil, image: nil
+        ))
+        let childCall = ToolCall(use: Item(
+            id: childStepID, seq: 2, ts: nil, role: "assistant", kind: .toolUse, text: nil,
+            toolUseID: nil, toolName: "Child",
+            toolInput: .object(["machine_id": .string("box"), "session_id": .string("child-1")]),
+            isError: nil, image: nil
+        ))
+        let work = ChatLine.work(id: "w-1", items: [.step(.call(launchCall)), .step(.call(childCall))],
+                                 live: false, start: nil, end: nil)
+        let round = ChatLine.supervision(id: "sv-1", lines: [work], live: false)
+        let summary = BackgroundFoldSummary.make(members: [.round(round)], live: false)
+        let groupLine = ChatLine.backgroundGroup(id: "group-1", members: [.round(round)], live: false, summary: summary)
+
+        let target = try #require(ChildSessionLines.target(of: childKey, in: [groupLine]))
+        #expect(target.supervisionID == "group-1")
+        #expect(target.groupID == "w-1" && target.stepID == childStepID)
+        #expect(target.lineID == "w-1/" + childStepID)
+        #expect(ChildSessionLines.target(matching: ChildReveal(key: childKey, token: 1), in: [groupLine]) == target)
+        #expect(ChildSessionLines.target(matching: ChildReveal(sessionID: childKey.sessionID, token: 2), in: [groupLine]) == target)
+        let direct = try #require(ChildSessionLines.target(of: childKey, in: [round]))
+        #expect(direct.supervisionID == "sv-1")
+
+        #expect(ChatLines.hasCallTarget("call-launch-1", in: [groupLine]))
+        #expect(!ChatLines.hasCallTarget("missing-call", in: [groupLine]))
+    }
 }

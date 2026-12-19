@@ -3733,29 +3733,6 @@ struct ChatView: View {
         return true
     }
 
-    /// Whether `id` (a tool_use_id) appears anywhere in `lines`, including inside folded work or supervision rounds.
-    private func hasCallTarget(_ id: String, in lines: [ChatLine]) -> Bool {
-        for line in lines {
-            switch line.content {
-            case .work(_, let items, _, _, _):
-                for case .step(.call(let c)) in items where c.use.toolUseID == id { return true }
-            case .row(.tools(let steps)):
-                for case .call(let c) in steps where c.use.toolUseID == id { return true }
-            case .agentOut(_, let c):
-                if c.use.toolUseID == id { return true }
-            case .collaboration(let activity):
-                if activity.call.use.toolUseID == id { return true }
-            case .agents(_, let calls, _, _):
-                if calls.contains(where: { $0.use.toolUseID == id }) { return true }
-            case .supervision(_, let inner, _, _):
-                if hasCallTarget(id, in: inner) { return true }
-            default:
-                break
-            }
-        }
-        return false
-    }
-
     /// Finds the rendered line id for `toolUseID` after its enclosing supervision/work/run lines have been opened.
     private func renderedLineID(forCall id: String, in lines: [ChatLine]) -> String? {
         for line in lines {
@@ -3822,6 +3799,11 @@ struct ChatView: View {
                     return (supervisionID, line.id)
                 case .supervision(let sid, let inner, _, _):
                     if let found = locate(in: inner, supervisionID: supervisionID ?? sid) { return found }
+                case .backgroundGroup(let gid, let members, _, _):
+                    for member in members {
+                        guard case .round(let round) = member else { continue }
+                        if let found = locate(in: [round], supervisionID: gid) { return found }
+                    }
                 default: break
                 }
             }
@@ -6353,7 +6335,7 @@ struct ChatView: View {
         switch target {
         case .embedded(_, let agent):
             guard let callID = agent.toolUseID, !callID.isEmpty else { return false }
-            return hasCallTarget(callID, in: lines)
+            return ChatLines.hasCallTarget(callID, in: lines)
         case .session(let childKey):
             return ChildSessionLines.target(of: childKey, in: lines) != nil
         }

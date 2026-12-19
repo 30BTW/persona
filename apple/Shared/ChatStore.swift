@@ -1829,7 +1829,7 @@ final class ChatStore {
     /// Applies one lazily fetched page of a server background fold; successive pages append into the same session cache.
     func applyBackgroundFoldPage(_ id: String, page: ExpandedBackgroundFold, continuation: Bool) {
         let existing = continuation ? loadedBackgroundFold(id)?.items ?? [] : []
-        let items = Self.mergedBackgroundFoldItems(existing, page.items)
+        let items = Self.mergedBackgroundFoldItems(existing, normalizedBackgroundFoldItems(page.items))
         backgroundFoldStates[id] = .loaded(ExpandedBackgroundFold(items: items, more: page.more, nextFrom: page.nextFrom))
     }
 
@@ -1842,7 +1842,7 @@ final class ChatStore {
     @discardableResult
     func expandBackgroundFoldInner(_ parentID: String, fold: Item, items: [Item]) -> Bool {
         guard let current = loadedBackgroundFold(parentID) else { return false }
-        let work = items.filter { fold.folds($0) && $0.kind != .fold }
+        let work = normalizedBackgroundFoldItems(items.filter { fold.folds($0) && $0.kind != .fold })
         guard !work.isEmpty else { return false }
         let kept = current.items.filter { item in
             item.id != fold.id && !(item.isWork && fold.folds(item))
@@ -1850,6 +1850,13 @@ final class ChatStore {
         let merged = Self.mergedBackgroundFoldItems(kept, work)
         backgroundFoldStates[parentID] = .loaded(ExpandedBackgroundFold(items: merged, more: current.more, nextFrom: current.nextFrom))
         return true
+    }
+
+    /// Every normal transcript path keeps items in this normalized form: public refusal words (#4489), no
+    /// `<persona-view-errors>` feedback from older hubs (#4315), and lazy image refs for the chat's hub group (#1555).
+    /// Background fold details live in session memory instead of `items`, so they pass through the same normalization.
+    private func normalizedBackgroundFoldItems(_ items: [Item]) -> [Item] {
+        Self.withImageRefs(items.publicRefusals(), key)
     }
 
     private static func mergedBackgroundFoldItems(_ existing: [Item], _ batch: [Item]) -> [Item] {
