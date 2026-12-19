@@ -18,6 +18,7 @@ import {
   TURN_COMPLETION,
   turnCompletionEvidence,
 } from "./turn-lifecycle.js";
+import { isReleased, markForegroundActivity, steerSent } from "./turn-machine.js";
 import { assistantNativeWrite, buildAssistantWriteArgs, buildReadonlyAgyArgs, isReadonlyDeniedTool } from "./inbox-policy.js";
 import { createOAuthAccount } from "./oauth-account.js";
 import { activeTokenFile, signInIdentity } from "./sign-in.js";
@@ -1745,7 +1746,7 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
       steerQueuedIntoTurn(rawId, pid, turn);
     }
   }
-  const released = turn => turn?.yielded || turn?.bgSettledIndex !== undefined;
+  const released = turn => isReleased(turn ?? {});
   function steerEligible(rawId, runner, entry) {
     return !runner.turn?.compactStopping && !runner.turn?.cancelled && !cancelling.has(rawId) && !permissionAsks.get(rawId)?.size &&
       !isCompactCommand(cleanUserText(entry.params.text || "")) && optionsMatchActiveTurn(rawId, runner, entry) &&
@@ -5523,31 +5524,54 @@ function prepareLiveTurn(rawId, turn) {
     });
   }
 
+  // Apply the pure turn-machine's IO directives for a cycle reset/reopen. The machine
+  // decides *which* residue a transition clears; this executor touches the runtime's
+  // maps, completion marker and live tracker. Only the directives emitted by the steer
+  // and foreground-reopen transitions flow through this applier.
+  function applyCycleEffects(rawId, pid, turn, effects) {
+    for (const effect of effects) {
+      switch (effect) {
+        case "clearSettledTurn":
+          settledTurns.delete(rawId);
+          break;
+        case "clearCompletionMarker":
+          writePrivate(brainDirOf(rawId), TURN_COMPLETION, "");
+          break;
+        case "clearBackgroundSettleCache":
+          turn.settledBackground = undefined;
+          break;
+        case "commitLiveText":
+          commitLiveText(pid, turn);
+          turn.streamingText = "";
+          break;
+        case "rebuildLiveTracker":
+          turn.live = trackTurnLive(pid, Date.now());
+          break;
+        case "clearStaleWorking":
+          clearStaleWorking(rawId);
+          break;
+        case "markLiveOwner":
+          turn.ownerMarked = markLiveOwner(rawId, activeTurns.get(pid)?.acp?.proc?.pid);
+          break;
+        case "clearPromptFailures":
+          promptFailures.delete(rawId);
+          break;
+        case "sessionsChanged":
+          rt.sessionsChanged(0);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
   function markForeground(rawId, pid, turn, at = workClock(), work = true) {
     if (turn.foregroundAt === undefined || turn.cancelled) return;
-    if (turn.latestPromptEndedAt !== undefined && at > turn.latestPromptEndedAt) turn.latestPromptEndedAt = undefined;
-    turn.foregroundAt = at;
-    if (work) turn.foregroundWorkAt = at;
+    // The machine owns the timing updates and the atomic bg-settle/yield reopen; the
+    // returned directives carry the IO ordering (commit streamed text before clearing).
+    const effects = markForegroundActivity(turn, at, work);
     turn.workProbed = false;
-    if (!turn.yielded && turn.bgSettledIndex === undefined) return;
-    if (turn.bgSettledIndex !== undefined) {
-      commitLiveText(pid, turn);
-      turn.streamingText = "";
-      turn.lastBgReplyIndex = turn.bgSettledIndex;
-      turn.bgSettledIndex = undefined;
-      turn.settledBackground = undefined;
-      settledTurns.delete(rawId);
-      writePrivate(brainDirOf(rawId), TURN_COMPLETION, "");
-    }
-    const wasYielded = turn.yielded;
-    turn.yielded = false;
-    if (wasYielded) {
-      clearStaleWorking(rawId);
-      turn.ownerMarked = markLiveOwner(rawId, activeTurns.get(pid)?.acp?.proc?.pid);
-    }
-    promptFailures.delete(rawId);
-    turn.live = trackTurnLive(pid, Date.now());
-    rt.sessionsChanged(0);
+    applyCycleEffects(rawId, pid, turn, effects);
   }
   function liveUserInput(content, clientMsgId, createdAt, images) {
     return {
@@ -5963,7 +5987,10 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
     },
     onSent: () => {
       replaySent = true;
-      turn.foregroundAt = workClock();
+      const sentAt = workClock();
+      turn.foregroundAt = sentAt;
+      // The hard-cap anchor starts with the prompt and is preserved across steers.
+      turn.hardLimitAt ??= sentAt;
       turn.written = true;
       if (!continuation) return entry.input && readyResolve?.();
       if (entry.fromQueue) shiftQueue(pid, entry);
@@ -5991,8 +6018,11 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
           delivery?.onSent();
           if (turn.compaction && params.silent_compaction === true) settleCompactionTurn(pid, turn);
           steered = true;
-          turn.latestPromptEndedAt = undefined;
-          turn.inputCount++;
+          // Atomically open the next cycle: advance inputCount and clear every piece of
+          // the previous cycle's settle residue (bgSettledIndex, yielded, timing) in one
+          // transition. Without this the sticky latch survives a steer and the new reply
+          // can never settle (#35511 false "Replying…" / blocked queue).
+          const steerEffects = steerSent(turn, workClock());
           if (text || images.length) {
             const input = liveUserInput(text, clientMsgId, new Date().toISOString(), images);
             input.steered = true;
@@ -6009,6 +6039,7 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
               syncTranscriptAppend(rawId);
             }
           }
+          applyCycleEffects(rawId, pid, turn, steerEffects);
         } });
       };
       runner.setupPending = false;
