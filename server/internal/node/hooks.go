@@ -425,7 +425,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		foldMeta := compat.IsFoldMetaTool(in.ToolName)
 		foldInner, foldArgs, foldOK := compat.FoldInnerCall(in.ToolName, toolInput)
 		ix.Kind, ix.Summary = proto.IxPermission, toolSummary(in.ToolName, toolInput)
-		ix.LoopPathsVerified = !foldMeta && ix.Cwd == in.Cwd && secgate.LoopPaths(in.ToolName, toolInput, in.Cwd)
+		ix.LoopPathsVerified, ix.ReadPathsVerified = secgate.ReadPaths(in.ToolName, toolInput, in.Cwd, ix.Cwd)
 		ix.WorkspaceWriteVerified = !foldMeta && !n.isDispatchReadonly(sid) && ix.Cwd == in.Cwd && secgate.WorkspaceWrite(in.PermissionMode, in.ToolName, toolInput, in.Cwd)
 		if foldOK {
 			ix.ToolName = compat.FoldCanonicalName(in.ToolName, toolInput)
