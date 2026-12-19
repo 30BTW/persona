@@ -1,4 +1,4 @@
-package hub
+package publicshare
 
 import (
 	"context"
@@ -11,42 +11,40 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
-	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-func (h *Hub) adminOverviewManagers(ctx context.Context, issuer string, labelBySub map[string]string) []adminOwnerManager {
+func (h *Sharing) adminOverviewManagers(ctx context.Context, issuer string, labelBySub map[string]string) []adminOwnerManager {
 	type entry struct {
 		id   string
 		name string
 	}
 	entries := map[string]entry{}
-	if bs := h.busStore(); bs != nil {
-		if idents, err := bs.BusIdentities(ctx); err == nil {
-			for _, bi := range idents {
-				if bi.Role != "manager" {
-					continue
-				}
-				name := bi.Name
-				if name == "" {
-					name = bi.ID
-				}
-				entries[bi.ID] = entry{id: bi.ID, name: name}
+	if idents, err := h.host.BusIdentities(ctx); err == nil {
+		for _, bi := range idents {
+			if bi.Role != "manager" {
+				continue
 			}
+			name := bi.Name
+			if name == "" {
+				name = bi.ID
+			}
+			entries[bi.ID] = entry{id: bi.ID, name: name}
 		}
 	}
-	for _, id := range h.sharingCapableManagers() {
+	for _, id := range h.host.SharingCapableManagers() {
 		if _, ok := entries[id]; !ok {
 			entries[id] = entry{id: id, name: id}
 		}
 	}
 
 	bindingByMgr := map[string]db.ManagerOwnerBinding{}
-	if ms := h.managerOwnerStore(); ms != nil {
+	if ms := h.host.ManagerOwner(); ms != nil {
 		if list, err := ms.ManagerOwnerBindings(ctx, issuer); err == nil {
 			for _, b := range list {
 				bindingByMgr[b.ManagerID] = b
@@ -59,7 +57,7 @@ func (h *Hub) adminOverviewManagers(ctx context.Context, issuer string, labelByS
 
 	out := make([]adminOwnerManager, 0, len(entries))
 	for id, e := range entries {
-		online, capable := h.shareManagerState(id)
+		online, capable := h.host.ManagerPresence(id)
 		row := adminOwnerManager{
 			ID:             id,
 			Name:           e.name,
@@ -77,7 +75,7 @@ func (h *Hub) adminOverviewManagers(ctx context.Context, issuer string, labelByS
 		}
 		out = append(out, row)
 	}
-	owner := h.devicesOwner()
+	owner := h.host.DevicesOwner()
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].ID == owner && out[j].ID != owner {
 			return true
@@ -90,21 +88,19 @@ func (h *Hub) adminOverviewManagers(ctx context.Context, issuer string, labelByS
 	return out
 }
 
-func (h *Hub) isRegisteredManager(ctx context.Context, managerID string) bool {
+func (h *Sharing) isRegisteredManager(ctx context.Context, managerID string) bool {
 	if managerID == "" {
 		return false
 	}
-	if bs := h.busStore(); bs != nil {
-		if idents, err := bs.BusIdentities(ctx); err == nil {
-			for _, bi := range idents {
-				if bi.ID == managerID && bi.Role == "manager" {
-					return true
-				}
+	if idents, err := h.host.BusIdentities(ctx); err == nil {
+		for _, bi := range idents {
+			if bi.ID == managerID && bi.Role == "manager" {
+				return true
 			}
-			return false
 		}
+		return false
 	}
-	online, _ := h.shareManagerState(managerID)
+	online, _ := h.host.ManagerPresence(managerID)
 	return online
 }
 
@@ -125,19 +121,23 @@ type adminShareRevokeResponse struct {
 	NotifiedCredentials int    `json:"notified_credentials"`
 }
 
-func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
+// AdminAssistantHandlers returns the four manager-owner/admin-share handlers keyed
+// by their literal route patterns. The root package registers the literals so
+// the hub route-inventory guards keep seeing exactly the frozen patterns.
+func (h *Sharing) AdminAssistantHandlers() map[string]http.HandlerFunc {
+	handlers := map[string]http.HandlerFunc{}
 	wrap := func(fn func(http.ResponseWriter, *http.Request, managerOwnerStore, string)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			publicshare.ShareHeaders(w)
-			if h.memberRefuses(w) {
+			ShareHeaders(w)
+			if h.host.MemberRefuses(w) {
 				return
 			}
-			ms := h.managerOwnerStore()
-			if ms == nil || h.hubID() == "" {
-				writeErrCode(w, http.StatusServiceUnavailable, "authority_unavailable", i18n.Err("sharing.unavailable"))
+			ms := h.host.ManagerOwner()
+			if ms == nil || h.host.HubID() == "" {
+				apierr.WriteCode(w, http.StatusServiceUnavailable, "authority_unavailable", i18n.Err("sharing.unavailable"))
 				return
 			}
-			admin, ok := h.adminSession(w, r)
+			admin, ok := h.host.AdminSession(w, r)
 			if !ok {
 				return
 			}
@@ -148,35 +148,35 @@ func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
 	}
 	failBinding := func(w http.ResponseWriter, err error) {
 		if errors.Is(err, db.ErrEnrollmentConflict) {
-			writeErrCode(w, http.StatusConflict, "enrollment_conflict", i18n.Err("sharing.conflict"))
+			apierr.WriteCode(w, http.StatusConflict, "enrollment_conflict", i18n.Err("sharing.conflict"))
 			return
 		}
-		writeErrCode(w, http.StatusNotFound, "not_found", i18n.Err("sharing.not_found"))
+		apierr.WriteCode(w, http.StatusNotFound, "not_found", i18n.Err("sharing.not_found"))
 	}
 
-	mux.HandleFunc("GET /api/v1/admin/managers/{id}/owner", wrap(func(w http.ResponseWriter, r *http.Request, ms managerOwnerStore, _ string) {
+	handlers["GET /api/v1/admin/managers/{id}/owner"] = wrap(func(w http.ResponseWriter, r *http.Request, ms managerOwnerStore, _ string) {
 		mgrID := r.PathValue("id")
-		b, err := ms.ManagerOwnerBindingByID(r.Context(), h.hubID(), mgrID)
+		b, err := ms.ManagerOwnerBindingByID(r.Context(), h.host.HubID(), mgrID)
 		if err != nil {
 			failBinding(w, err)
 			return
 		}
 		if b != nil {
-			writeJSON(w, b)
+			apierr.WriteJSON(w, b)
 			return
 		}
 		if !h.isRegisteredManager(r.Context(), mgrID) {
-			writeErrCode(w, http.StatusNotFound, "not_found", i18n.Err("sharing.not_found"))
+			apierr.WriteCode(w, http.StatusNotFound, "not_found", i18n.Err("sharing.not_found"))
 			return
 		}
-		writeJSON(w, adminManagerOwnerStatus{
+		apierr.WriteJSON(w, adminManagerOwnerStatus{
 			ManagerID:       mgrID,
 			OwnerSubject:    nil,
 			BindingRevision: 0,
 		})
-	}))
+	})
 
-	mux.HandleFunc("PUT /api/v1/admin/managers/{id}/owner", wrap(func(w http.ResponseWriter, r *http.Request, ms managerOwnerStore, admin string) {
+	handlers["PUT /api/v1/admin/managers/{id}/owner"] = wrap(func(w http.ResponseWriter, r *http.Request, ms managerOwnerStore, admin string) {
 		var p struct {
 			Subject  string `json:"owner_subject"`
 			Expected int64  `json:"expected_revision"`
@@ -187,18 +187,18 @@ func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
 		}
 		reason := strings.TrimSpace(p.Reason)
 		if strings.TrimSpace(p.Subject) == "" || reason == "" || len(reason) > 1000 || p.Expected < 0 {
-			writeErrCode(w, http.StatusBadRequest, "invalid_request", i18n.Err("sharing.invalid_request"))
+			apierr.WriteCode(w, http.StatusBadRequest, "invalid_request", i18n.Err("sharing.invalid_request"))
 			return
 		}
-		out, err := ms.BindManagerOwner(r.Context(), h.hubID(), r.PathValue("id"), strings.TrimSpace(p.Subject), admin, reason, p.Expected)
+		out, err := ms.BindManagerOwner(r.Context(), h.host.HubID(), r.PathValue("id"), strings.TrimSpace(p.Subject), admin, reason, p.Expected)
 		if err != nil {
 			failBinding(w, err)
 			return
 		}
-		writeJSON(w, out)
-	}))
+		apierr.WriteJSON(w, out)
+	})
 
-	mux.HandleFunc("DELETE /api/v1/admin/managers/{id}/owner", wrap(func(w http.ResponseWriter, r *http.Request, ms managerOwnerStore, admin string) {
+	handlers["DELETE /api/v1/admin/managers/{id}/owner"] = wrap(func(w http.ResponseWriter, r *http.Request, ms managerOwnerStore, admin string) {
 		var p struct {
 			Expected int64  `json:"expected_revision"`
 			Reason   string `json:"reason"`
@@ -208,22 +208,22 @@ func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
 		}
 		reason := strings.TrimSpace(p.Reason)
 		if reason == "" || len(reason) > 1000 || p.Expected < 1 {
-			writeErrCode(w, http.StatusBadRequest, "invalid_request", i18n.Err("sharing.invalid_request"))
+			apierr.WriteCode(w, http.StatusBadRequest, "invalid_request", i18n.Err("sharing.invalid_request"))
 			return
 		}
-		prior, err := ms.UnbindManagerOwner(r.Context(), h.hubID(), r.PathValue("id"), admin, reason, p.Expected)
+		prior, err := ms.UnbindManagerOwner(r.Context(), h.host.HubID(), r.PathValue("id"), admin, reason, p.Expected)
 		if err != nil {
 			failBinding(w, err)
 			return
 		}
-		writeJSON(w, adminManagerOwnerStatus{
+		apierr.WriteJSON(w, adminManagerOwnerStatus{
 			ManagerID:       prior.ManagerID,
 			OwnerSubject:    nil,
 			BindingRevision: prior.Revision + 1,
 		})
-	}))
+	})
 
-	mux.HandleFunc("DELETE /api/v1/admin/shares/{share_id}", wrap(func(w http.ResponseWriter, r *http.Request, ms managerOwnerStore, admin string) {
+	handlers["DELETE /api/v1/admin/shares/{share_id}"] = wrap(func(w http.ResponseWriter, r *http.Request, ms managerOwnerStore, admin string) {
 		var p struct {
 			ManagerID        string `json:"manager_id,omitempty"`
 			ExpectedRevision int64  `json:"expected_revision"`
@@ -234,22 +234,22 @@ func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
 		}
 		reason := strings.TrimSpace(p.Reason)
 		if reason == "" || len(reason) > 1000 || p.ExpectedRevision < 1 {
-			writeErrCode(w, http.StatusBadRequest, "invalid_request", i18n.Err("sharing.invalid_request"))
+			apierr.WriteCode(w, http.StatusBadRequest, "invalid_request", i18n.Err("sharing.invalid_request"))
 			return
 		}
 		mgrID := strings.TrimSpace(p.ManagerID)
 		if mgrID == "" {
-			mgrs := h.sharingCapableManagers()
+			mgrs := h.host.SharingCapableManagers()
 			if len(mgrs) == 1 {
 				mgrID = mgrs[0]
-			} else if owner := h.devicesOwner(); slices.Contains(mgrs, owner) {
+			} else if owner := h.host.DevicesOwner(); slices.Contains(mgrs, owner) {
 				mgrID = owner
 			} else {
-				writeErrCode(w, http.StatusBadRequest, "invalid_request", i18n.Err("sharing.invalid_request"))
+				apierr.WriteCode(w, http.StatusBadRequest, "invalid_request", i18n.Err("sharing.invalid_request"))
 				return
 			}
 		}
-		connected, capable := h.shareManagerState(mgrID)
+		connected, capable := h.host.ManagerPresence(mgrID)
 		if !connected {
 			h.shareTransportError(w, r, http.StatusServiceUnavailable, "authority_unavailable")
 			return
@@ -260,7 +260,7 @@ func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
 		}
 		caller := devicewire.Caller{
 			Kind:         devicewire.CallerKindAdmin,
-			Issuer:       h.hubID(),
+			Issuer:       h.host.HubID(),
 			CredentialID: devicewire.CredentialID(admin),
 			AdmissionID:  devicewire.AdmissionID(rand.Text()),
 		}
@@ -281,10 +281,10 @@ func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
 				"Content-Type":            {"application/json"},
 				assistantwire.RoleHeader:  {string(caller.Kind)},
 				assistantwire.AdminHeader: {"1"},
-				"Accept-Language":         {string(h.requestLang(r))},
+				"Accept-Language":         {string(h.host.RequestLang(r))},
 			},
 		}
-		res, err := buswire.Call(r.Context(), h.managerCaller(mgrID), assistantwire.HTTPMethod, req)
+		res, err := buswire.Call(r.Context(), h.host.ManagerCaller(mgrID), assistantwire.HTTPMethod, req)
 		if err != nil {
 			h.shareTransportError(w, r, http.StatusServiceUnavailable, "authority_unavailable")
 			return
@@ -318,7 +318,7 @@ func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
 			return
 		}
 		notified := h.notifyShareRevokedByAdmin(r.Context(), ms, out.OwnerSubject, out.TargetKind, out.ShareID, out.SessionTitle, out.MachineID, out.SessionID, reason)
-		writeJSON(w, adminShareRevokeResponse{
+		apierr.WriteJSON(w, adminShareRevokeResponse{
 			ShareID:             out.ShareID,
 			Revision:            out.Revision,
 			Status:              out.Status,
@@ -328,14 +328,15 @@ func (h *Hub) adminAssistantShareRoutes(mux *http.ServeMux) {
 			AuditID:             out.AuditID,
 			NotifiedCredentials: notified,
 		})
-	}))
+	})
+	return handlers
 }
 
-func (h *Hub) notifyShareRevokedByAdmin(ctx context.Context, ms managerOwnerStore, ownerSubject, targetKind, shareID, sessionTitle, machineID, sessionID, reason string) int {
+func (h *Sharing) notifyShareRevokedByAdmin(ctx context.Context, ms managerOwnerStore, ownerSubject, targetKind, shareID, sessionTitle, machineID, sessionID, reason string) int {
 	if ms == nil || ownerSubject == "" {
 		return 0
 	}
-	creds, err := ms.OwnerSubjectActiveCredentials(ctx, h.hubID(), ownerSubject)
+	creds, err := ms.OwnerSubjectActiveCredentials(ctx, h.host.HubID(), ownerSubject)
 	if err != nil || len(creds) == 0 {
 		return 0
 	}
@@ -377,16 +378,7 @@ func (h *Hub) notifyShareRevokedByAdmin(ctx context.Context, ms managerOwnerStor
 			"session_id":  sessionID,
 		}
 	}
-	if h.push != nil {
-		policy := pushPolicy{
-			kind:   kindAlert,
-			level:  assistantwire.LevelP0,
-			system: true,
-		}
-		h.push.sendFromPolicy("", policy, build, "share_revoke:"+shareID, nil, quietNone, func(d Device) bool {
-			return d.CredentialID != "" && allowed[d.CredentialID]
-		}, nil)
-	}
-	h.notifyWSForCredentials("share_revoked_by_admin", build, allowed)
+	h.host.PushRevoke(build, "share_revoke:"+shareID, allowed)
+	h.host.NotifyWS("share_revoked_by_admin", build, allowed)
 	return len(allowed)
 }

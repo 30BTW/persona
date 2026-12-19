@@ -1171,6 +1171,15 @@ var movedClusters = []struct {
 	// points. The shared public-IP classifier moved with the origin rule as PublicIP; private_network.go calls it.
 	// The wire prefix stays as the root publicSharePrefix alias of publicshare.AgentSharePrefix, so it is not in
 	// the locked name list. The row lists the top-level names that left under their old names.
+	//
+	// SHARE-1 (#34788, Stage 2 stateful single-writer takeover) then moved the stateful sharing/site/admin/caller
+	// cores of sharing_http.go, sharing_site.go, sharing_admin_assistant.go, sharing_caller.go and
+	// sharing_authority.go into this same package as the publicshare.Sharing service behind a leaf-only Host port.
+	// The root keeps thin same-name forwarders (sharing_shell.go), the shared ingress/slots runtime
+	// (sharing_runtime.go, also used by review_shares.go), the root store interfaces/fakes and the literal route
+	// registrations the route guards read; those root-held names (sharingSiteView alias, managerOwnerStore,
+	// shareRoutingStore, hashToken, publicSharePrefix, ...) are therefore intentionally not listed here. The names
+	// below are the free DTOs/state/helpers that no longer exist at the root and must not flow back.
 	{"hub", "hub/publicshare", nil, []string{
 		"canonicalShareOrigin", "isPublicShareOrigin", "originFromPublicURL", "shareOriginRank",
 		"normalizeSharingSite", "matchesShareOriginHost", "isSharePath", "exactPublicShare",
@@ -1178,6 +1187,10 @@ var movedClusters = []struct {
 		"shareNotFound", "shareNotFoundResponse", "shareErrorKey", "shareCSP", "sanitizeShareMetaTitle",
 		"injectSharePageMeta", "indexASCIICaseInsensitiveBytes", "shareOGDefaultTitle", "shareOGDescription",
 		"shareTitleTagRe", "shareSocialTagRe", "firstShareEligible", "publicIP", "sharedCarrier",
+		// SHARE-1 stateful takeover names that left the root package.
+		"adminManagerOwnerStatus", "adminSessionMachine", "adminSessionRow", "adminSessionsResponse",
+		"adminShareRevokeResponse", "isDerivedMachine", "shareMetaCapture", "sharingSiteRecord",
+		"sharingSiteSetting", "sharingSiteState", "sharingSiteValue", "viaHubKind",
 	}},
 	// The published-artifact pure rules (#34788, Lane H4/H5): platform-path/method/write-route predicates, owner
 	// cookie naming/filtering/extraction/writing, response security headers and JSON framing, the state list /
