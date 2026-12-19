@@ -419,14 +419,14 @@ class HubProgramFormsKept(unittest.TestCase):
 @unittest.skipUnless(host_bash.available() and os.name == 'posix', 'needs bash on a Unix')
 class UnitProgramReader(unittest.TestCase):
     """hub-systemd.sh reads a unit's ExecStart as the hub's self-update does (unitPrograms): both over one table,
-    server/internal/hub/testdata/exec_start.json (TestExecProgram there)."""
+    server/internal/hub/updateprogram/testdata/exec_start.json (TestExecProgramFromFixture there)."""
 
     def read(self, home: Path, unit: Path, **extra) -> subprocess.CompletedProcess:
         return subprocess.run([host_bash.bash(), str(SCRIPT), '--unit-program', str(unit)], capture_output=True, text=True,
                               env={**os.environ, 'HOME': str(home), **extra})
 
     def test_the_table(self):
-        cases = json.loads((ROOT / 'server/internal/hub/testdata/exec_start.json').read_text())
+        cases = json.loads((ROOT / 'server/internal/hub/updateprogram/testdata/exec_start.json').read_text())
         with tempfile.TemporaryDirectory() as d:
             home = Path(d)
             unit = home / 'a.service'
