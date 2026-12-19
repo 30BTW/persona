@@ -271,11 +271,31 @@ export function scrubReplayEvent(event: SentryEvent, s: Scrubbers): SentryEvent 
   return e;
 }
 
-/** An envelope with its replay recordings scrubbed (lib/sentry/sentry-start.ts's transport): the recorder hands the SDK
- *  its DOM snapshots and mutations without any hook (beforeAddRecordingEvent sees custom events only), and resolves
- *  links, sources and styles to absolute URLs before any mask, so each recording (kept uncompressed for this) has every
- *  event pass scrubRecordingEvent here, its length set again. null when the envelope cannot be read: it is not sent. */
-export function scrubReplayEnvelope(envelope: string, s: Scrubbers): string | null {
+/** A profile (a chunk, or a transaction's) as it may leave: every frame's file by the app's own script path
+ *  (app:///assets/<file>, which the deploy's uploaded source maps resolve) or `other`, and the build's debug images only
+ *  for the app's own scripts. Function names are the code's own; the profiler takes no arguments or values. */
+export function scrubProfile(payload: Record<string, unknown>, s: Scrubbers): Record<string, unknown> {
+  const profile = payload.profile as { frames?: { abs_path?: string; filename?: string }[] } | undefined;
+  for (const f of profile?.frames ?? []) {
+    if (f.abs_path !== undefined) f.abs_path = frameFile(f.abs_path, s);
+    if (f.filename !== undefined) f.filename = frameFile(f.filename, s);
+  }
+  const meta = payload.debug_meta as { images?: { code_file?: string }[] } | undefined;
+  if (Array.isArray(meta?.images)) {
+    meta.images = meta.images
+      .map((image) => ({ ...image, code_file: frameFile(image.code_file, s) }))
+      .filter((image) => image.code_file?.startsWith("app://"));
+  }
+  if (typeof payload.transaction === "string") payload.transaction = hostless(s.scrubText(payload.transaction), s);
+  return payload;
+}
+
+/** An envelope with its replay recordings and profiles scrubbed (lib/sentry/sentry-start.ts's transport). The replay
+ *  recorder hands the SDK its DOM snapshots and mutations without any hook (beforeAddRecordingEvent sees custom events
+ *  only) and resolves links, sources and styles to absolute URLs before any mask, so each recording (kept uncompressed
+ *  for this) has every event pass scrubRecordingEvent; a profile's frames name its scripts' URLs, so it passes
+ *  scrubProfile. Each item's length is set again. null when the envelope cannot be read: it is not sent. */
+export function scrubEnvelope(envelope: string, s: Scrubbers): string | null {
   const bytes = new TextEncoder().encode(envelope);
   const decoder = new TextDecoder();
   const NL = 10;
@@ -317,6 +337,13 @@ export function scrubReplayEnvelope(envelope: string, s: Scrubbers): string | nu
         return null; // compressed or unreadable: never sent unscrubbed
       }
       envelopeOut += `${JSON.stringify({ ...header, length: new TextEncoder().encode(text).length })}\n${text}\n`;
+    } else if (header.type === "profile_chunk" || header.type === "profile") {
+      try {
+        text = JSON.stringify(scrubProfile(JSON.parse(text) as Record<string, unknown>, s));
+      } catch {
+        return null;
+      }
+      envelopeOut += `${JSON.stringify({ ...header, ...(typeof header.length === "number" ? { length: new TextEncoder().encode(text).length } : {}) })}\n${text}\n`;
     } else {
       envelopeOut += `${headerText}\n${text}\n`;
     }

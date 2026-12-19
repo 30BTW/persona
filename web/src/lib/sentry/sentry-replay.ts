@@ -4,7 +4,7 @@
 // input is masked, every image, video, audio and SVG blocked, and the attributes that can carry a name, a label, a link
 // or an id are masked too; no request or response detail is kept, and what is recorded passes scrubRecordingEvent.
 // Only the app's own page is recorded: other origins' frames are not. The recorder hands the SDK its snapshots without a
-// hook, so the transport scrubs each recording before it leaves (lib/sentry/scrub.ts scrubReplayEnvelope).
+// hook, so the transport scrubs each recording before it leaves (lib/sentry/scrub.ts scrubEnvelope).
 import { addIntegration, addEventProcessor, replayIntegration } from "@sentry/react";
 import { scrubRecordingEvent, scrubReplayEvent, type Scrubbers } from "./scrub";
 
@@ -30,7 +30,7 @@ export function addReplay(s: Scrubbers): void {
       networkRequestHeaders: [],
       networkResponseHeaders: [],
       stickySession: false,
-      // uncompressed, so the transport can scrub each recording before it leaves (scrub.ts scrubReplayEnvelope); the
+      // uncompressed, so the transport can scrub each recording before it leaves (scrub.ts scrubEnvelope); the
       // transport gzips the whole envelope instead
       useCompression: false,
       maxReplayDuration: MAX_REPLAY_MS,

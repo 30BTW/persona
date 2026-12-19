@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ErrorEvent } from "@sentry/react";
 import { pathPattern, scrubText } from "../error-reports";
 import { regionOf, testidOp } from "../rum/names";
-import { frameFile, scrubBreadcrumb, scrubEvent, scrubRecordingEvent, scrubReplayEnvelope, scrubReplayEvent, scrubSpan, scrubUrls, urlTemplate, type Scrubbers, type StreamedSpan } from "./scrub";
+import { frameFile, scrubBreadcrumb, scrubEnvelope, scrubEvent, scrubProfile, scrubRecordingEvent, scrubReplayEvent, scrubSpan, scrubUrls, urlTemplate, type Scrubbers, type StreamedSpan } from "./scrub";
 
 const s: Scrubbers = {
   pathPattern,
@@ -168,7 +168,7 @@ describe("replay on error", () => {
     const recording = `{"segment_id":0}\n${JSON.stringify(events)}`;
     const len = new TextEncoder().encode(recording).length;
     const env = `{"event_id":"e1"}\n{"type":"replay_event"}\n{"replay_id":"r1"}\n{"type":"replay_recording","length":${len}}\n${recording}\n`;
-    const out = scrubReplayEnvelope(env, s)!;
+    const out = scrubEnvelope(env, s)!;
     const lines = out.split("\n");
     expect(lines[0]).toBe('{"event_id":"e1"}');
     expect(lines[1]).toBe('{"type":"replay_event"}');
@@ -181,7 +181,24 @@ describe("replay on error", () => {
     const kept = JSON.parse(payload.slice(payload.indexOf("\n") + 1)) as { type: number; data: Record<string, unknown> }[];
     expect(kept.map((e) => e.type)).toEqual([4, 2]);
     expect(JSON.stringify(kept)).not.toMatch(/hub\.example\.com|mac-1|abc|Alice/);
-    expect(scrubReplayEnvelope('{}\n{"type":"replay_recording","length":3}\nxyz\n', s)).toBeNull();
+    expect(scrubEnvelope('{}\n{"type":"replay_recording","length":3}\nxyz\n', s)).toBeNull();
+  });
+
+  it("names a profile's frames by the app's own script paths only, and keeps only the app's debug images", () => {
+    const chunk = {
+      profiler_id: "p1",
+      debug_meta: { images: [{ type: "sourcemap", code_file: "https://hub.example.com/assets/App-P3jYeJwi.js", debug_id: "d1" }, { type: "sourcemap", code_file: "https://cdn.example.org/x.js", debug_id: "d2" }] },
+      profile: { frames: [{ function: "cp", abs_path: "https://hub.example.com/assets/client-Ab12Cd34.js", lineno: 1, colno: 169329 }, { function: "parse" }, { function: "x", abs_path: "https://cdn.example.org/x.js" }], stacks: [[0]], samples: [] },
+    };
+    const out = scrubProfile(chunk, s) as typeof chunk;
+    expect(out.profile.frames).toEqual([{ function: "cp", abs_path: "app:///assets/client-Ab12Cd34.js", lineno: 1, colno: 169329 }, { function: "parse" }, { function: "x", abs_path: "other" }]);
+    expect(out.debug_meta.images).toEqual([{ type: "sourcemap", code_file: "app:///assets/App-P3jYeJwi.js", debug_id: "d1" }]);
+    const body = JSON.stringify({ profile: { frames: [{ function: "cp", abs_path: "https://hub.example.com/assets/client-Ab12Cd34.js" }] }, debug_meta: { images: [{ code_file: "https://cdn.example.org/x.js" }] } });
+    const env = `{}\n{"type":"profile_chunk","length":${new TextEncoder().encode(body).length}}\n${body}\n`;
+    const scrubbed = scrubEnvelope(env, s)!;
+    const [, header, payload] = scrubbed.split("\n");
+    expect(JSON.parse(header!).length).toBe(new TextEncoder().encode(payload!).length);
+    expect(scrubbed).not.toMatch(/hub\.example\.com|cdn\.example\.org/);
   });
 
   it("names a replay's pages by type and its traces without a host, with no user or request", () => {

@@ -8,11 +8,14 @@
 // trace), Web Vitals, interactions (INP), long tasks and long animation frames, at the server's own trace ratio. It
 // takes the page's errors from lib/error-hook.ts's listeners (lib/error-reports.ts hands them over while it runs), so
 // they are reported once, here, and not to the server's error reports. An error also sends the masked replay of the
-// minute before it (lib/sentry/sentry-replay.ts, its own chunk). Everything passes lib/sentry/scrub.ts first.
+// minute before it (lib/sentry/sentry-replay.ts, its own chunk). Where the hub's Document-Policy allows the JS
+// Self-Profiling API (Chromium), it profiles the page while a sampled trace runs. Everything passes lib/sentry/scrub.ts
+// first.
 // Never throws.
 import {
   addBreadcrumb,
   breadcrumbsIntegration,
+  browserProfilingIntegration,
   browserSessionIntegration,
   browserTracingIntegration,
   captureException,
@@ -31,7 +34,7 @@ import { api, ApiError } from "../api";
 import { BASE, stripBase } from "../base";
 import { parse } from "../router";
 import { entryBuild, pageType, regionOf, testidOp } from "../rum/names";
-import { scrubBreadcrumb, scrubEvent, scrubReplayEnvelope, scrubSpan, type Scrubbers } from "./scrub";
+import { scrubBreadcrumb, scrubEnvelope, scrubEvent, scrubSpan, type Scrubbers } from "./scrub";
 
 export const SDK_FEATURE = "telemetry_sdk";
 /** The forwarding route, under the API (api() adds /api/v1). */
@@ -44,17 +47,19 @@ const OWN_REPORTS = /\/api\/v1\/(?:telemetry\/|error-reports)/;
 const KEEPALIVE_MOST = 60_000;
 /** A body bigger than this goes gzipped (Content-Encoding: gzip, which the server takes). */
 const GZIP_FROM = 16_384;
+/** The items whose payload the transport scrubs itself (scrub.ts scrubEnvelope): replay recordings and profiles. */
+const SCRUBBED_ITEMS = /"type":"(?:replay_recording|profile_chunk|profile)"/;
 
 /** What the transport sends for an envelope: replay recordings scrubbed, and gzipped when it is big; null: not sent. */
 async function prepared(body: string | Uint8Array, s: Scrubbers): Promise<{ body: BodyInit; size: number; gzip: boolean } | null> {
   let bytes: Uint8Array;
   if (typeof body === "string") {
-    const text = body.includes('"type":"replay_recording"') ? scrubReplayEnvelope(body, s) : body;
+    const text = SCRUBBED_ITEMS.test(body) ? scrubEnvelope(body, s) : body;
     if (text === null) return null;
     bytes = new TextEncoder().encode(text);
   } else {
     // a binary envelope is one with a compressed recording, which cannot be scrubbed: never sent
-    if (new TextDecoder().decode(body).includes('"type":"replay_recording"')) return null;
+    if (SCRUBBED_ITEMS.test(new TextDecoder().decode(body))) return null;
     bytes = body;
   }
   if (bytes.length > GZIP_FROM && typeof CompressionStream === "function") {
@@ -161,6 +166,8 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
         dedupeIntegration(),
         breadcrumbsIntegration({ dom: true, fetch: true, xhr: true, history: true, sentry: false }),
         browserSessionIntegration(),
+        // the JS Self-Profiling API, where the hub's Document-Policy allows it (Chromium); off by itself elsewhere
+        browserProfilingIntegration(),
         browserTracingIntegration({
           beforeStartSpan: (options) => ({ ...options, name: pageOf(location.href) }),
           shouldCreateSpanForRequest: (url) => !OWN_REPORTS.test(url),
@@ -175,6 +182,9 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
       // replay on error only (lib/sentry/sentry-replay.ts): never a whole session
       replaysSessionSampleRate: 0,
       replaysOnErrorSampleRate: 1,
+      // profiles while a sampled trace runs (page loads, navigations, interactions), sent as profile chunks
+      profileSessionSampleRate: 1,
+      profileLifecycle: "trace",
       tracePropagationTargets: [new RegExp(`^${escapeRegExp(BASE)}/api/v1/(?!telemetry/|error-reports)`)],
       propagateTraceparent: true,
       maxBreadcrumbs: 50,
