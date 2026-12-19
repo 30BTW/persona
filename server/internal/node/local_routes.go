@@ -522,6 +522,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				mcpSID = n.guestMCPSessionID(sid)
 			}
 			params := req.MCPCallParams(mcpSID, assistant, guest, mcpOpID(req.OpID))
+			assistantwire.MarkVerifiedSecretStoreCaller(params, req.Name, assistant, guest, desktopAuth.isDesktop)
 			if !desktopAuth.isDesktop && assistantwire.IsResourceLaneTool(req.Name) {
 				params["verified_lane_caller"] = true
 			}
