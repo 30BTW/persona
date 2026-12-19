@@ -904,6 +904,7 @@ leaders.write        POST /api/v1/assistant/directions/{id}/progress
 -                    POST /api/v1/assistant/memory/dreams/proposals/{id}/approve
 -                    POST /api/v1/assistant/memory/dreams/proposals/{id}/reject
 -                    POST /api/v1/assistant/memory/dreams/{id}/undo
+-                    POST /api/v1/assistant/notifications/seen
 -                    POST /api/v1/assistant/notifications/{id}/ack
 -                    POST /api/v1/assistant/onboard-presets/apply
 -                    POST /api/v1/assistant/onboard-presets/preview

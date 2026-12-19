@@ -467,10 +467,16 @@ type ScheduleRun struct {
 	// Quiet means nothing to report. After a turn (#20495), the status stays ok and Summary describes the result.
 	// QuietRev and QuietAt keep that conversation from reading unread at that turn. A quiet preflight (#21932)
 	// has status skipped and its reason in Error, with no conversation or turn.
-	Quiet    bool      `json:"quiet,omitempty"`
-	Summary  string    `json:"summary,omitempty"`
-	QuietRev int64     `json:"quiet_rev,omitempty"`
-	QuietAt  time.Time `json:"quiet_at,omitzero"`
+	// Push and Briefing freeze the dispatch-time routing policy so mid-run task edits or watcher restarts
+	// cannot retroactively qualify an every-run task or briefing for detached conclusion omission.
+	Push              string    `json:"push,omitempty"`
+	Briefing          bool      `json:"briefing,omitempty"`
+	Quiet             bool      `json:"quiet,omitempty"`
+	Summary           string    `json:"summary,omitempty"`
+	CompletedAt       time.Time `json:"completed_at,omitzero"`
+	ConclusionRelayed bool      `json:"conclusion_relayed,omitempty"`
+	QuietRev          int64     `json:"quiet_rev,omitempty"`
+	QuietAt           time.Time `json:"quiet_at,omitzero"`
 	// WatchExtendedUntil bounds late notification correlation. The outcome write clips it to settlement time.
 	WatchExtendedUntil time.Time `json:"watch_extended_until,omitzero"`
 	// Of is when the scheduler started this run (the task's LastRun then; "Run now"'s tap): a run that finishes after a
@@ -580,16 +586,17 @@ const (
 )
 
 type Schedule struct {
-	Mu             sync.Mutex `json:"-"`
-	Loaded         bool       `json:"-"` // false after a failed read: nothing is saved over what Postgres has, the next call reads again
-	Tasks          []Task     `json:"-"`
-	tasksRev       int64
-	writerEpoch    int64
-	retryWaiters   map[chan struct{}]string
-	persistedTasks []Task
-	Runs           []ScheduleRun `json:"-"` // newest last
-	runsRev        int64
-	persistedRuns  []ScheduleRun
+	Mu                  sync.Mutex `json:"-"`
+	Loaded              bool       `json:"-"` // false after a failed read: nothing is saved over what Postgres has, the next call reads again
+	Tasks               []Task     `json:"-"`
+	tasksRev            int64
+	writerEpoch         int64
+	retryWaiters        map[chan struct{}]string
+	persistedTasks      []Task
+	Runs                []ScheduleRun `json:"-"` // newest last
+	runsRev             int64
+	persistedRuns       []ScheduleRun
+	persistedRunsLoaded bool
 	// BriefFallbacks: routine+due receipts persisted before a fallback is sent, so retries and restarts cannot repeat it.
 	BriefFallbacks   map[string]time.Time `json:"-"`
 	FallbacksRev     int64                `json:"-"`
@@ -802,7 +809,7 @@ func (c *Component) LoadSchedule(ctx context.Context) *Schedule {
 	sc.tasksRev = tasksRev
 	sc.Loaded = true
 	sc.acceptTasks(tasks)
-	sc.Runs, sc.runsRev, sc.persistedRuns = runs, runsRev, cloneRuns(runs)
+	sc.Runs, sc.runsRev, sc.persistedRuns, sc.persistedRunsLoaded = runs, runsRev, cloneRuns(runs), true
 	sc.BriefFallbacks, sc.FallbacksRev = briefFallbacks, fallbacksRev
 	sc.FailureNotices, sc.noticesRev, sc.persistedNotices = failureNotices, noticesRev, cloneFailureNoticeBook(failureNotices)
 	c.quietRuns.Restore(sc.Runs, c.host.QuietRowAt) // quiet runs' conversations stay out of Unread across a restart
@@ -897,7 +904,7 @@ func (c *Component) SaveScheduleLocked(sc *Schedule, tasks []Task, addedRuns []S
 			return wrapScheduleSaveErr(err)
 		}
 		sc.Runs = runs
-		sc.persistedRuns = cloneRuns(runs)
+		sc.persistedRuns, sc.persistedRunsLoaded = cloneRuns(runs), true
 	} else if st := c.host.Store(); st != nil {
 		if err := st.PutSetting(ctx, TasksKey, tasks); err != nil {
 			c.host.ObserveStoreWriteErr(err)
@@ -2873,6 +2880,9 @@ func (c *Component) updateRunResult(ctx context.Context, r ScheduleRun, status, 
 		sc.Mu.Unlock()
 		return false, nil
 	}
+	if sc.Runs[i].Phase == assistantwire.ScheduleSucceeded && !sc.Runs[i].Quiet && sc.Runs[i].CompletedAt.IsZero() {
+		sc.Runs[i].CompletedAt = scheduledrun.NextMonotonicTime(c.scheduleNow().UTC(), maxRunCompletedAt(sc.Runs))
+	}
 	if now := c.scheduleNow(); sc.Runs[i].WatchExtendedUntil.After(now) {
 		sc.Runs[i].WatchExtendedUntil = now.UTC()
 	}
@@ -3009,10 +3019,10 @@ func (s *Component) resumeOwn(ctx context.Context, machine, sid string, params m
 // NotifyScheduleFailed hands a failed non-briefing scheduled run to its supervisor or the main conversation
 // instead of pushing to the owner. Owner-subscribed briefings (Facts/Report) and environments with no
 // supervisor or main conversation keep pushing to the owner.
-func (c *Component) NotifyScheduleFailed(ctx context.Context, t Task, run ScheduleRun, m *assistantwire.Device, body string) {
+func (c *Component) NotifyScheduleFailed(ctx context.Context, t Task, run ScheduleRun, m *assistantwire.Device, body string) bool {
 	if t.PageID != "" {
 		c.pageStatusChanged(t.PageID)
-		return
+		return true
 	}
 	l := c.host.Lang(ctx)
 	name := t.LabelIn(l)
@@ -3024,7 +3034,8 @@ func (c *Component) NotifyScheduleFailed(ctx context.Context, t Task, run Schedu
 	if t.Facts || t.Report {
 		src = cardBriefFallback
 	}
-	c.DeliverScheduleFailure(ctx, t, run, m, title, body, src)
+	ok, _ := c.DeliverScheduleFailure(ctx, t, run, m, title, body, src)
+	return ok
 }
 
 // DeliverScheduleFailure delivers one scheduled-run notice and reports whether it was covered by a durable relay or
@@ -3704,10 +3715,22 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 			// A verified quiet tool result belongs to its live round even when automated messages joined that turn. Every
 			// other phased run uses upstream's native exact-input confirmation or the strong current-key/output path for a
 			// merged turn. A terminal boundary alone, including placeholder or refusal output, never authorizes success.
-			if hardStop || run.Phase != "" && !verifiedQuiet && (!hasSession || !c.runSucceeded(ctx, run, failedSession, t.StateRunKey)) {
+			var verifiedItems []proto.Item
+			if hardStop {
 				unconfirmed()
 				cancelVerify()
 				return
+			}
+			if run.Phase != "" && !verifiedQuiet {
+				var ok bool
+				if hasSession {
+					verifiedItems, ok = c.runSucceeded(ctx, run, failedSession, t.StateRunKey)
+				}
+				if !ok {
+					unconfirmed()
+					cancelVerify()
+					return
+				}
 			}
 			if t.PageID != "" && c.pageRoutineRunEvidenceStatus(ctx, t, run, &lastPageAcceptanceLog) != "current" {
 				finishUnknown("page_evidence_noncurrent")
@@ -3731,29 +3754,39 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 					return
 				}
 			}
-			c.UpdateRun(run, RunOK, "") // terminal success: the record path resets the deterministic backoff
-			run.Phase = assistantwire.ScheduleSucceeded
-			if t.PageID != "" {
-				c.pageStatusChanged(t.PageID)
-			}
-			if t.Facts && c.briefing != nil {
-				c.briefing.Reached(run.SessionID)
-			}
-			c.FinishScheduledTodo(ctx, t, run)
 			if verifiedQuiet {
-				c.RecordQuietRun(run, quiet, m.ID, failedSession)
-			} else {
-				c.relayConclusion(ctx, t, run, m.ID, failedSession, "")
+				run.Quiet, run.Summary = true, quiet.Summary
+				run.QuietRev, run.QuietAt = failedSession.Rev, failedSession.UpdatedAt.UTC()
+			} else if summary, ok := c.prepareDetachedConclusionSummary(ctx, t, run, m.ID, failedSession, verifiedItems); ok {
+				run.Summary = summary
 			}
-			if failureNoticeTracked(t, run) {
-				// NeedsYou and a session that can no longer be read are not completed successes.
-				if hasSession && failedSession.State != proto.StateNeedsYou {
-					c.SettleFailureNoticeSuccess(ctx, t, run)
-				} else {
-					c.SettleFailureNoticeNeutral(t, run)
+			_, saveErr := c.UpdateRunResultMissing(run, RunOK, "", true)
+			if saveErr == nil {
+				switch c.persistedRunOutcome(ctx, run, verifiedQuiet) {
+				case persistedRunSuperseded:
+					c.host.Logf("schedule run %s settlement superseded; skipping success side effects", run.ID)
+					finishWatch()
+					c.EndRound(m.ID, run.SessionID, t.ID, run)
+					cancelVerify()
+					return
+				case persistedRunMissing:
+					saveErr = errRunNotPersisted
 				}
 			}
-			finishWatch()
+			run.Phase = assistantwire.ScheduleSucceeded
+			if saveErr == nil {
+				c.applySavedRunSuccess(ctx, t, run, m.ID, failedSession, verifiedQuiet, quiet)
+			}
+			delivered := true
+			if !verifiedQuiet {
+				delivered = c.relayConclusionVerified(ctx, t, run, m.ID, failedSession, "", verifiedItems, saveErr == nil, false)
+			}
+			if saveErr == nil && delivered {
+				finishWatch()
+			} else {
+				c.host.Logf("schedule run %s settlement/delivery incomplete (saveErr=%v delivered=%v); scheduling bounded retry", run.ID, saveErr, delivered)
+				go c.retryIncompleteWatch(baseCtx, t, run, m.ID, failedSession, verifiedQuiet, quiet, verifiedItems, saveErr != nil, delivered, finishWatch)
+			}
 			c.EndRound(m.ID, run.SessionID, t.ID, run)
 			cancelVerify()
 			return
@@ -3842,6 +3875,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	}
 	run.Status, run.Error = RunFailed, text
 	c.FinishScheduledTodo(ctx, t, run)
+	failureDelivered := false
 	switch {
 	case t.PageID != "":
 		c.pageStatusChanged(t.PageID)
@@ -3850,13 +3884,23 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	case failureNoticeTracked(t, run):
 		// A streak notice that already went out covers this run too; otherwise this is the first, or a changed, error.
 		c.SettleFailureNoticeFailure(ctx, t, run, text, streak)
+		failureDelivered = true
 	case !streak: // the streak notice already said it failed, with this reason
-		c.NotifyScheduleFailed(ctx, t, run, &m, text)
+		failureDelivered = c.NotifyScheduleFailed(ctx, t, run, &m, text)
 	}
-	finishWatch()
 	reran, escalated := c.fallBackOrEscalate(ctx, t, run, m.ID, text, !hasPendingWake && rec.ok && rec.usageLimit && !rec.resumes)
-	if !reran && !escalated {
-		c.relayConclusion(ctx, t, run, m.ID, failedSession, text)
+	delivered := true
+	if reran || escalated {
+		if c.host.Store() != nil {
+			_ = c.syncRunConclusionRelayed(ctx, run, true)
+		}
+	} else {
+		delivered = c.relayConclusionVerified(ctx, t, run, m.ID, failedSession, text, nil, true, false, failureDelivered)
+	}
+	if reran || escalated || delivered {
+		finishWatch()
+	} else {
+		go c.retryIncompleteFailureRelay(baseCtx, t, run, m.ID, failedSession, text, finishWatch)
 	}
 	if reran {
 		return

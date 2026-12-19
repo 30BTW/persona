@@ -57,7 +57,7 @@ func quietUse(id, tool string) proto.Item {
 }
 
 func quietResult(id string, failed bool) proto.Item {
-	return proto.Item{ID: "res-" + id, Role: "user", Kind: proto.KindToolResult, ToolUseID: id, Text: "{}", IsError: failed}
+	return proto.Item{ID: "res-" + id, Role: "user", Kind: proto.KindToolResult, ToolUseID: id, Text: `{"quiet":true}`, IsError: failed}
 }
 
 func quietReply(text string) proto.Item {

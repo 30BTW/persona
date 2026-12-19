@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -566,18 +567,10 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.main_background_holds_turn": {
 			Title: "Background rounds wait for my next message",
-			About: "off (the default): every message the hub puts into the main conversation starts a round there. on: a " +
-				"background message into the main conversation waits beside it, above the composer, and goes in with the " +
-				"owner's own next message there instead of starting a round: an unmanaged supervision digest with no " +
-				"decision in it, a quiet task's finished notice, another conversation's ordinary message, a spawned conversation's " +
-				"silent end or task end, and a delivery PR's news. What waits on the owner's decision (needs_you, a task " +
-				"that needs, was interrupted or failed, a failed spawned conversation, an escalated or failed start, a " +
-				"stuck task), is an urgent conversation relay, carries their own words, answers them, is any card relay, or is tracked for delivery " +
-				"(an outbox-owned to-do delivery or a deferred task-result report) still goes in at once. What waits " +
-				"shows above the composer and keeps the most recent 20, expiring after 7 days like any kept message. " +
-				"Delivery only: how a round runs, its context and compaction are unchanged. Applies at once",
+			About: "off (the default): every message the hub puts into the main conversation starts a round there. on: a background message into the main conversation waits beside it, above the composer, and goes in with the owner's own next message there instead of starting a round: an unmanaged supervision digest with no decision in it, a quiet task's finished notice, another conversation's ordinary message, a spawned conversation's silent end or task end, and a delivery PR's news. What waits on the owner's decision (needs_you, a task that needs, was interrupted or failed, a failed spawned conversation, an escalated or failed start, a stuck task), is an urgent conversation relay, carries their own words, answers them, is any card relay, or is tracked for delivery (an outbox-owned to-do delivery or a deferred task-result report) still goes in at once. What waits shows above the composer and keeps the most recent 20, expiring after 7 days like any kept message. Delivery only: how a round runs, its context and compaction are unchanged. Applies at once",
 			Value: "true or false",
 		},
+		scheduledrun.MainBackgroundToNotificationsKey: scheduledrun.SettingCatalogEntry(),
 		"assistant.main_compact_window": {
 			Title: "Compaction window for the main chat and directions",
 			About: "400000 (the default): the main conversation and each leader conversation (a direction's lead, " +
@@ -1403,6 +1396,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.main_background_folded":              "title_main_background_folded",
 	"assistant.fold_routine_relay_replies":          "title_fold_routine_relay_replies",
 	"assistant.main_background_holds_turn":          "title_main_background_holds_turn",
+	"assistant.main_background_to_notifications":    "title_main_background_to_notifications",
 	"assistant.main_compact_window":                 "title_main_compact_window",
 	"assistant.memory_extension_standing_bytes":     "title_memory_extension_standing_bytes",
 	"assistant.recent_task_chats":                   "title_recent_task_chats",

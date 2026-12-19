@@ -362,6 +362,8 @@ type relayState struct {
 	KeptNotes []keptwatch.Note `json:"kept_notes,omitempty"`
 	// SetupNotified records setup failure codes already reported once to the owner per conversation.
 	SetupNotified map[string][]string `json:"setup_notified,omitempty"`
+	// ConsumedConclusions durably remembers consumed routine_done OnceIDs when schedule marker persistence fails.
+	ConsumedConclusions map[string]time.Time `json:"consumed_conclusions,omitempty"`
 }
 type relayBook struct {
 	timingOverride  atomic.Pointer[relayTimings]

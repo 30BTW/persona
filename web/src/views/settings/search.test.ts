@@ -116,7 +116,8 @@ it.each(languages)("finds the ongoing Health conversation in $lang", ({ searchSe
   expect(searchSettings(title).groups).toEqual(expect.arrayContaining([expect.objectContaining({ anchor: "health-main-chat-lab" })]));
 });
 
-const { LOCAL_SHORTCUTS, SHORTCUTS } = await import("../../lib/shortcuts");
+const { SHORTCUTS } = await import("../../lib/shortcuts");
+const { LOCAL_SHORTCUTS } = await import("../../lib/shortcuts-edit");
 const { TERMINAL_LABS_ID } = await import("../../lib/labs-terminal");
 const terminalLocalOutputAnchor = "configuration-terminal-local-output-local_output";
 // PromptSlimRows draws one row per field of PROMPT_SLIM_FIELDS, anchored from its own table. Each field's anchors are read

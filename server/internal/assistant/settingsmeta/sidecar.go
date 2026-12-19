@@ -123,7 +123,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 		"auto_supervision_messages", "stale_todo_enabled",
 	)
 	assistant(advanced, high, on, "start_requested_tasks")
-	assistant(basic, medium, off, "supervised_tasks_quiet_unread", "fold_routine_relay_replies", "interject_background")
+	assistant(basic, medium, off, "supervised_tasks_quiet_unread", "fold_routine_relay_replies", "main_background_to_notifications", "interject_background")
 	add(account, experimental, medium, "policy:disabled_segment_rotation", settings.AutoFreshSegmentKey)
 	assistant(advanced, medium, "int:30", "idle_auto_compact_minutes")
 	assistant(advanced, medium, "int:300000", "idle_auto_compact_tokens")
