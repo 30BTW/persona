@@ -197,10 +197,10 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 		}
 	}
 	var thread string
-	var seedRetry bool
+	var seedRetry *bool
 	if winQueue && (model != "" || effort != "") {
 		thread, err = seedCodexAppWithSettings(ctx, cli, home, dir, title, projectID, model, effort)
-		seedRetry = err != nil
+		seedRetry = new(err != nil)
 		if err == nil {
 			err = verifyCodexSeedSettings(ctx, home, thread, model, effort)
 		}
@@ -295,26 +295,46 @@ func (n *Node) finishCreatedCodexAppSettings(ctx context.Context, id string, src
 	if model == "" && effort == "" {
 		return nil
 	}
-	if runtime.GOOS == "windows" && !codexDesktopBusAvailable(src.home) {
-		cli := codexDesktopQueueCLI(src.home)
-		if cli == "" {
-			return codexDesktopUnavailable(ctx)
-		}
-		if err := n.recoverCodexSeed(ctx, id, cli, src, state); err != nil {
-			return err
+	// Keep the original queue-only contract even if the follower appears after restart.
+	if state.DesktopSeedRetry != nil || (runtime.GOOS == "windows" && !codexDesktopBusAvailable(src.home)) {
+		if err := verifyCodexSeedSettings(ctx, src.home, src.thread, model, effort); err != nil {
+			if state.DesktopSeedRetry == nil || !*state.DesktopSeedRetry || !rolloutUUID(src.thread) || state.Launcher != codexAppLauncher {
+				return err
+			}
+			cli := codexDesktopQueueCLI(src.home)
+			if cli == "" {
+				return codexDesktopUnavailable(ctx)
+			}
+			if err := withCodexAppServer(ctx, cli, src.home, state.Cwd, func(call codexAppCall) error {
+				return codexdesktop.RecoverSeed(ctx, call, src.thread, codexAppClient, model, effort)
+			}); err != nil {
+				return err
+			}
+			// An acknowledged update must never be repeated for a delayed readback.
+			n.recordCodexSeed(id, model, effort, false)
+			if err := verifyCodexSeedSettings(ctx, src.home, src.thread, model, effort); err != nil {
+				return err
+			}
 		}
 	} else if err := n.setCodexDesktopSettings(ctx, id, src, model, effort); err != nil {
 		return err
 	}
+	n.recordCodexSeed(id, model, effort, true)
+	return nil
+}
+
+func (n *Node) recordCodexSeed(id, model, effort string, confirmed bool) {
 	n.state.update(id, func(cur *sessionState) bool {
 		if cur.DesktopPendingModel != model || cur.DesktopPendingEffort != effort {
 			return false
 		}
-		cur.DesktopPendingModel, cur.DesktopPendingEffort = "", ""
-		cur.DesktopSeedRetry = false
+		cur.DesktopSeedRetry = new(false)
+		if confirmed {
+			cur.DesktopSeedRetry = nil
+			cur.DesktopPendingModel, cur.DesktopPendingEffort = "", ""
+		}
 		return true
 	})
-	return nil
 }
 
 // codexAppStartDir is where a new chat of the App runs: dir as for the desktop app's (desktopStartDir: there, or a new
@@ -359,7 +379,7 @@ func verifyCodexSeedSettings(ctx context.Context, home, thread, model, effort st
 func seedCodexAppWithSettings(ctx context.Context, cli, home, dir, title, projectID, model, effort string) (string, error) {
 	thread := ""
 	err := withCodexAppServer(ctx, cli, home, dir, func(call codexAppCall) error {
-		if err := checkCodexSeedEffort(ctx, call, model, effort); err != nil {
+		if err := codexdesktop.CheckSeedEffort(ctx, call, model, effort); err != nil {
 			return err
 		}
 		params := map[string]any{"cwd": dir}
@@ -394,18 +414,7 @@ func seedCodexAppWithSettings(ctx context.Context, cli, home, dir, title, projec
 			return errors.New("thread/start: no valid thread")
 		}
 		thread = started.Thread.ID
-		if err := call("thread/name/set", map[string]any{"threadId": thread, "name": title}, nil); err != nil {
-			if model != "" || effort != "" {
-				// Naming normally materializes a new thread. Ask for its history
-				// before this server exits so a retry can still find it.
-				_ = call("thread/read", map[string]any{"threadId": thread, "includeTurns": true}, nil)
-			}
-			return err
-		}
-		if model == "" && effort == "" {
-			return nil
-		}
-		return updateCodexSeed(call, thread, model, effort)
+		return codexdesktop.FinishSeed(call, thread, title, model, effort)
 	})
 	return thread, err
 }

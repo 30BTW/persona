@@ -2586,6 +2586,54 @@ func TestConnectorSecrets(t *testing.T) {
 	}
 }
 
+// Exercise the same JSON boundary as state.put and state.load. A failed write
+// can be retried, an acknowledged one only verified, and confirmation clears both.
+func TestNodeSessionDesktopSeedRetryRoundTrip(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	for _, tc := range []struct {
+		name, state string
+		retry       *bool
+	}{
+		{"failed", `{"desktop_pending_model":"requested","desktop_pending_effort":"low","desktop_seed_retry":true}`, new(true)},
+		{"acknowledged", `{"desktop_pending_model":"requested","desktop_pending_effort":"low","desktop_seed_retry":false}`, new(false)},
+		{"confirmed", `{}`, nil},
+		{"legacy", `{"desktop_pending_model":"requested","desktop_pending_effort":"low"}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var saved NodeSession
+			if err := json.Unmarshal([]byte(tc.state), &saved); err != nil {
+				t.Fatal(err)
+			}
+			saved.Launcher = "codex-app"
+			saved.Cwd = "/work/project"
+			if err := d.PutNodeSession(ctx, "server", "desktop-seed", saved); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := d.NodeSessions(ctx, "server")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := rows["desktop-seed"]
+			if !ok || got.DesktopPendingModel != saved.DesktopPendingModel || got.DesktopPendingEffort != saved.DesktopPendingEffort {
+				t.Fatal("pending settings lost")
+			}
+			data, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var restored struct {
+				Retry *bool `json:"desktop_seed_retry"`
+			}
+			if err := json.Unmarshal(data, &restored); err != nil {
+				t.Fatal(err)
+			}
+			if (restored.Retry == nil) != (tc.retry == nil) || (tc.retry != nil && *restored.Retry != *tc.retry) {
+				t.Fatalf("wrong retry authorization after %s", tc.name)
+			}
+		})
+	}
+}
+
 // A partially created Codex App conversation keeps requested settings through the manager's typed state.put/load
 // boundary until the desktop confirms them; successful setup then clears that intent durably.
 func TestNodeSessionsDesktopPendingSettingsRoundTrip(t *testing.T) {
