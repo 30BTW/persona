@@ -384,6 +384,7 @@ go server/internal/assistant/freshness core
 go server/internal/assistant/inboxautoagent core
 go server/internal/assistant/inboxautoagent/integration core
 go server/internal/assistant/inboxcontext core
+go server/internal/assistant/inboxcontext/history core
 go server/internal/assistant/inboxcontext/integration core
 go server/internal/assistant/infotagcap core
 go server/internal/assistant/integrationcatalog core
