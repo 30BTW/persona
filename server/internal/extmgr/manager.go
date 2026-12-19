@@ -177,6 +177,8 @@ type Manager struct {
 	errReports errorReports
 	// webSpans: each device's web spans this minute (web_telemetry.go).
 	webSpans webSpanBudget
+	// sdkEnvelopes: each device's Sentry SDK envelopes this minute (sdk_envelope.go).
+	sdkEnvelopes sdkEnvelopeBudget
 	// browserBackends: pluggable BrowserBackend registry for extension browser.machines / browser.run (#12866).
 	browserBackends browserRegistry
 	// iphoneTurns: one iphone_do at a time per iPhone, across conversations (iphone.go, iphoneTurn).

@@ -121,6 +121,9 @@ func (h *Manager) features() []string {
 	if telemetry.TraceRatio() > 0 {
 		out = append(out, telemetryRUMFeature) // and the web app its own spans
 	}
+	if telemetry.EnvelopesOn() {
+		out = append(out, telemetrySDKFeature) // the apps send through their Sentry SDKs (sdk_envelope.go)
+	}
 	on := h.ErrorReportsOn()
 	h.errReports.on.Store(on)
 	if on {

@@ -134,6 +134,9 @@ func StartNode(version string, block map[string]string, logf func(string, ...any
 
 func start(program, version string, block map[string]string, names func() []string, logf func(string, ...any), node bool) *Run {
 	s := newSettings(block, os.Getenv)
+	if !node {
+		configureTunnel(s) // the apps' Sentry SDK envelopes (envelope.go), whether or not OTLP is sent
+	}
 	direct := s.configured()
 	if direct && !s.protocol() {
 		logf("telemetry: off: only the http/protobuf OTLP protocol is sent; %s asks for another", envProtocol)

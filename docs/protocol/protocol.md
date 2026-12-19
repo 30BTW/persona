@@ -2693,6 +2693,42 @@ Clients report their errors and crashes only while `features` has `error_reports
 - **What clients put in**: no user content (message text, mail, documents, prompts, notification bodies, file names the user chose), no device ids, account, hub address or machine names; breadcrumbs carry short code-chosen text (a screen's name, a route pattern). The manager scrubs again whatever slips through.
 - **Keeping and retrying**: a client keeps reports locally until it gets a 2xx (a crash is written before the process dies and sent at the next start with `previous_launch`), at most 50 for at most 7 days, and makes each report's `id` once so a retry is recognized.
 
+## Sentry SDK envelopes (feature `telemetry_sdk`, #35621)
+
+An app may send through a stock Sentry SDK (`@sentry/react` in the web app, `sentry-cocoa` on the iPhone) while
+`features` has `telemetry_sdk`: the manager adds it while the operator has configured a Sentry-compatible backend
+(`PERSONA_SENTRY_DSN`, below). The SDK posts each envelope to the Persona server, which forwards it; an app never has
+the backend's address or key, and without the feature it sends nothing.
+
+`POST /api/v1/telemetry/envelope` (full device credentials, `Authorization: Bearer <device token>` like any other
+request: the phone, the web; not the watch, pairing tokens or extension tokens; `server/internal/extmgr/sdk_envelope.go`)
+
+- **Body**: one envelope as the Sentry SDKs write it (a JSON header line, then each item's header line and payload),
+  plain or with `Content-Encoding: gzip`; at most 1 MiB as sent and 1 MiB decompressed (413 beyond, 415 for another
+  encoding, 400 for a body that is not an envelope or has more than 100 items). `Content-Type` is not read.
+- **Items forwarded**: `event`, `transaction`, `span`, `session`, `sessions`, `client_report`, `profile`,
+  `profile_chunk`. Any other item (replays, attachments such as screenshots or view hierarchies, feedback, logs,
+  metrics, check-ins) is dropped without an error; an envelope with nothing left is answered as forwarded. The
+  envelope header's `dsn` is dropped: the DSN an SDK needs in order to start is a placeholder of the app's own.
+- **Limits**: each device at most 120 envelopes and 8 MiB a clock minute; beyond that `429` with `Retry-After` and
+  `X-Sentry-Rate-Limits` (`<seconds>::organization`) until the minute is over, which the SDKs honour.
+- **Answers**: `200 {"enabled": true}` forwarded (or nothing in it to forward); `200 {"enabled": false}` no backend
+  is configured (stop sending until a hello has the feature again); `422` the backend refused it for good (any 4xx
+  but 429; never passed on as a 401 or 403, which an app would take for its own credentials), so drop it; `429` from
+  the backend passes on with its `Retry-After` and `X-Sentry-Rate-Limits`; `502` only when it was not forwarded (the
+  backend could not be reached or answered 5xx), so an app may keep it and try again. A 2xx never means "not
+  forwarded" and a 5xx never means "forwarded". Nothing is kept or retried by the server.
+- **What apps put in**: the same rule as error reports: no user content, no device ids, account, hub address or
+  machine names, URLs only as route templates, no console output; `sendDefaultPii` off. The forwarder does not
+  rewrite items (not `release`, `environment` or anything else), and the backend scrubs again.
+- **Errors**: while an app sends through its SDK, it must stop sending its errors to `/api/v1/error-reports`: they
+  would be counted twice. The app's errors are then in the backend project `PERSONA_SENTRY_DSN` names, next to its
+  traces; the error reports an extension takes keep the server's own errors and the apps that do not use the SDK.
+- **Configuration**: `PERSONA_SENTRY_DSN` (`https://<public key>@<host>[:port][/<path>]/<project id>`) in the
+  manager's environment or the `telemetry` block of `hub.json`, next to the OTLP settings
+  (`server/internal/telemetry/envelope.go`). The manager posts to `<host>[/<path>]/api/<project id>/envelope/` with
+  `X-Sentry-Auth` carrying the key. Unset or not a DSN: the feature is not offered.
+
 ## Counts view (#15512)
 
 The counts people see (badges, tab numbers, switcher counts) come from one view per manager, `CountsView` in
