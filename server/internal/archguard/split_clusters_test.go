@@ -434,6 +434,21 @@ var movedClusters = []struct {
 		"sameApprovalJournalOccurrence", "approvalJournalMatches", "approvalJournalInteraction",
 		"recoveredApprovalOutcome", "consumedContinuationText",
 	}},
+	// The guarded idle-archive clusters (#34788, Lane A4) converged from agent_archive_idle.go into the existing
+	// idleclose library: the live observation fingerprint/book, the re-entry close fence book, the candidate-id and
+	// pure safety predicates, and the pending-audit outbox book plus its merge/same-outcome rules. The root keeps the
+	// *Service orchestration, the persistent settings read/write, HTTP handlers and the to-do/direction lock integration
+	// (lockTodoWritingWithIdleFence, lockTodoWritingForSessions, todoProtectedSessions and the open-responsible-to-do
+	// checks), and the slim idleArchiveAuditBook now composes the three books under its existing mutex. The moved top-level
+	// names follow; idleArchiveAuditBook itself stays in the root as the orchestration struct.
+	{"assistant", "assistant/idleclose", []string{}, []string{
+		"liveIdleFingerprint", "idleArchiveLiveObs", "liveIdleFingerprintOf",
+		"errIdleCloseFenceActive",
+		"sessionCandidateIDs", "sessionHasUnresolvedCard", "sessionBusyForIdleArchive",
+		"liveSessionStatusSafe", "sessionIsConfirmedOffline", "sessionIsExternalOrDesktop",
+		"idleArchivePendingAudit", "idleArchiveAuditMaxEntries",
+		"mergeIdleArchiveAuditEntries", "idleArchiveAuditEntrySameOutcome",
+	}},
 	// The Inbox's chat visibility boundary on the model's tool calls (#7891): which source a chat tool reads, the veto
 	// before an Inbox conversation's call and the filter on a global search's or chat list's result. inbox_visibility.go
 	// (the Host, and the Inbox's side of the boundary, which reads and writes the Inbox's book under its lock) stays in

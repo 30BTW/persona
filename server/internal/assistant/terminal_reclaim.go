@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -35,10 +36,10 @@ func (s *Service) terminalReclaimAllowed(ctx context.Context, machine string, q 
 	sessionID := string(q.SessionID)
 	row, listed := s.nodeSession(machine, sessionID)
 	if listed && (row.State == proto.StateNeedsYou || row.State == proto.StateWorking ||
-		row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked || row.Starting || sessionHasUnresolvedCard(row)) {
+		row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked || row.Starting || idleclose.HasUnresolvedCard(row)) {
 		return false
 	}
-	ids := sessionCandidateIDs(sessionID, row, listed, row, listed)
+	ids := idleclose.CandidateIDs(sessionID, row, listed, row, listed)
 	if s.sessionHasPendingInteraction(machine, ids) || s.sessionHasOpenResponsibleTodo(machine, ids) {
 		return false
 	}
