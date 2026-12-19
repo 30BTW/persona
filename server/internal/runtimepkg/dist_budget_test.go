@@ -776,7 +776,9 @@ func TestDistBudget(t *testing.T) {
 	// native/terminal-started sessions via .persona-title with ensureBrainDir, whitespace/size normalization,
 	// O_NONBLOCK reads, and title_manual/title_source provenance in `integrations/antigravity/lib/{runtime,session-state}.js`)
 	// adds 373 B packed (536,647 B -> 537,020 B, exact measured size).
-	const budget = 537_020
+	// Kiro context usage on session rows (`integrations/kiro/lib/catalog.js`, `runtime.js`) adds 231 B packed
+	// (537,020 B -> 537,251 B, measured by CI on the PR merge ref) (#35800).
+	const budget = 537_251
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
