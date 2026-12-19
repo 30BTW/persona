@@ -734,7 +734,9 @@ func TestPruneReactionRefsPreservesHistoryAndDropsAlignmentDeletedLines(t *testi
 		t.Fatalf("live ingest: %v", err)
 	}
 
-	// 2. WriteHistory imports an older owner-reacted message without adding its ID to .receipts.json.
+	// 2. WriteHistory imports an older owner-reacted message (including own+media rendering with custom Owner)
+	//    without adding its ID to .receipts.json.
+	e.Owner = "CustomOwner"
 	chatID := ChatID("lark", sc.ID)
 	liveChat, ok := s.Chat(chatID)
 	if !ok {
@@ -750,6 +752,17 @@ func TestPruneReactionRefsPreservesHistoryAndDropsAlignmentDeletedLines(t *testi
 			At:         histAt,
 			Reactions:  []history.SourceReaction{{Key: "STAR", Count: 1, Mine: true}},
 		},
+		{
+			ID:         "m-hist-own-media",
+			SenderID:   "u-owner",
+			SenderName: "CustomOwner",
+			Mine:       true,
+			Type:       "IMAGE",
+			Text:       "Whiteboard capture",
+			Media:      []string{"/media/board.png"},
+			At:         histAt.Add(time.Minute),
+			Reactions:  []history.SourceReaction{{Key: "THUMBSUP", Count: 1, Mine: true}},
+		},
 	}, HistoryWrite{}); err != nil {
 		t.Fatalf("WriteHistory: %v", err)
 	}
@@ -758,17 +771,20 @@ func TestPruneReactionRefsPreservesHistoryAndDropsAlignmentDeletedLines(t *testi
 	}
 
 	ch, ok := s.Chat(chatID)
-	if !ok || len(ch.ReactionRefs) != 2 {
-		t.Fatalf("before prune ReactionRefs = %+v, want 2", ch)
+	if !ok || len(ch.ReactionRefs) != 3 {
+		t.Fatalf("before prune ReactionRefs = %+v, want 3", ch)
 	}
 
-	// 3. PruneSelected while both day files are retained must KEEP the history-backed ref
-	//    even though .receipts.json exists and does not list m-hist-gem.
+	// 3. PruneSelected while both day files are retained must KEEP both history-backed refs (including own+media)
+	//    even when .receipts.json exists and records an ID-only duplicate receipt for m-hist-gem.
+	if err := e.receiveOnly(src, sc, time.Time{}, map[string]time.Time{"m-hist-gem": histAt}); err != nil {
+		t.Fatalf("receiveOnly m-hist-gem: %v", err)
+	}
 	sel := Defaults()
 	s.PruneSelected(now, &sel, Retention{TextDays: 30, AttachmentDays: 30})
 	ch, _ = s.Chat(chatID)
-	if len(ch.ReactionRefs) != 2 {
-		t.Fatalf("history-backed ref wrongly pruned while day file exists: %+v", ch.ReactionRefs)
+	if len(ch.ReactionRefs) != 3 {
+		t.Fatalf("history-backed or ID-only retained ref wrongly pruned: %+v", ch.ReactionRefs)
 	}
 
 	// 4. dropChatLines removes m-live-dup (retaining its receipt ID while deleting r.Lines["m-live-dup"]),
@@ -780,15 +796,16 @@ func TestPruneReactionRefsPreservesHistoryAndDropsAlignmentDeletedLines(t *testi
 		t.Fatalf("dropChatLines = (%d, %v), want (1, nil)", dropped, err)
 	}
 	ch, _ = s.Chat(chatID)
-	if len(ch.ReactionRefs) != 1 || ch.ReactionRefs[0].MessageID != "m-hist-gem" {
-		t.Fatalf("after dropChatLines ReactionRefs = %+v, want only m-hist-gem", ch.ReactionRefs)
+	if len(ch.ReactionRefs) != 2 {
+		t.Fatalf("after dropChatLines ReactionRefs = %+v, want 2 history refs", ch.ReactionRefs)
 	}
 	idxRaw, _ := os.ReadFile(filepath.Join(dir, IndexFile))
 	if strings.Contains(string(idxRaw), "Duplicate gateway message") || !strings.Contains(string(idxRaw), "Historical decision") {
 		t.Fatalf("INDEX.md not refreshed after dropChatLines:\n%s", string(idxRaw))
 	}
 
-	// 5. Even if a stale ref whose r.IDs exists without r.Lines remained on meta.json, pruneChatReactionRefsLocked drops it.
+	// 5. Even if a stale ref whose r.IDs exists without r.Lines remained on meta.json, pruneChatReactionRefsLocked drops it
+	//    when its archived message block is absent from the day file.
 	ch.ReactionRefs = append(ch.ReactionRefs, ReactionRef{
 		MessageID: "m-live-dup",
 		At:        liveAt,
@@ -799,7 +816,7 @@ func TestPruneReactionRefsPreservesHistoryAndDropsAlignmentDeletedLines(t *testi
 	if err := s.PutChat(ch); err != nil {
 		t.Fatalf("PutChat stale ref: %v", err)
 	}
-	// Recreate the day file with another line so the day file exists while r.Lines["m-live-dup"] is absent.
+	// Recreate the day file with another line so the day file exists while m-live-dup's block is absent.
 	if err := os.WriteFile(s.path(KindChat, chatID, "messages", liveAt.Format("2006-01-02")+".md"),
 		[]byte("## "+liveAt.Format("2006-01-02")+"\n- "+liveAt.Format("15:04")+" Carol: Other msg\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -810,10 +827,10 @@ func TestPruneReactionRefsPreservesHistoryAndDropsAlignmentDeletedLines(t *testi
 	s.unlockArchive()
 	s.chatMu.Unlock()
 	if !pruned {
-		t.Fatal("pruneChatReactionRefsLocked should prune ref whose receipt ID exists with deleted r.Lines")
+		t.Fatal("pruneChatReactionRefsLocked should prune ref whose block is absent")
 	}
 	ch, _ = s.Chat(chatID)
-	if len(ch.ReactionRefs) != 1 || ch.ReactionRefs[0].MessageID != "m-hist-gem" {
-		t.Fatalf("after pruneChatReactionRefsLocked ReactionRefs = %+v, want only m-hist-gem", ch.ReactionRefs)
+	if len(ch.ReactionRefs) != 2 {
+		t.Fatalf("after pruneChatReactionRefsLocked ReactionRefs = %+v, want 2 history refs", ch.ReactionRefs)
 	}
 }

@@ -1,7 +1,6 @@
 package kb
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -231,8 +230,12 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 			return err
 		}
 	}
+	type keptHistory struct {
+		m SourceMessage
+		l Line
+	}
 	var lines []ingestLine
-	var kept []SourceMessage
+	var kept []keptHistory
 	for _, m := range msgs {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
@@ -249,7 +252,7 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 			l = Line{At: m.At, Sender: omissionSender, Text: strings.TrimSpace(m.Text)}
 		} else {
 			l = e.buildLine(ctx, download, probe, m, true, d.AttachmentDays)
-			kept = append(kept, m)
+			kept = append(kept, keptHistory{m: m, l: l})
 		}
 		if l.Text != "" {
 			lines = append(lines, ingestLine{Line: l, rule: d.Rule})
@@ -291,16 +294,13 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 		return added, err
 	}
 	allowRefAdd := !selecting || sel.EffectiveMessageRule(facts.Source, RuleMine).On
-	for _, m := range kept {
+	for _, k := range kept {
+		m := k.m
 		e.notePerson(cur, cur.Source, m)
 		cur.Mine = cur.Mine || m.Mine
-		if allowRefAdd && m.ID != "" {
+		if allowRefAdd && m.ID != "" && k.l.Text != "" {
 			if keys := ownerReactionKeys(m); len(keys) > 0 {
-				sender := m.SenderName
-				if m.Mine {
-					sender = cmp.Or(e.Owner, sender)
-				}
-				ref := reactionRefFromLine(m.ID, m.At, sender, m.Text, keys)
+				ref := reactionRefFromLine(m.ID, m.At, k.l.Sender, k.l.Text, keys)
 				if nextRefs, changed := upsertChatReactionRef(cur.ReactionRefs, ref); changed {
 					cur.ReactionRefs = nextRefs
 					syncIndex = true
