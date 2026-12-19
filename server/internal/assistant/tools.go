@@ -1047,7 +1047,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if effortMutated {
 				s.logf("agent_send %s on %s: effort %s (from %s)", short(c.SessionID), am.ID, a.Effort, short(self))
 				if effortQueued {
-					settled, werr := agentwait.WaitPendingEffort(ctx, pollEffortTarget, stoppedAgent, agentwait.EffortPendingWait, agentwait.EffortPendingPoll)
+					settled, werr := agentwait.WaitPendingEffort(ctx, pollEffortTarget, stoppedAgent, a.Effort, agentwait.EffortPendingWait, agentwait.EffortPendingPoll)
 					if werr == nil {
 						effortQueued = false
 						werr = agentwait.CheckSettledEffort(settled, a.Effort)

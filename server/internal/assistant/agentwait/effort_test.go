@@ -270,17 +270,21 @@ func TestPriorEffortSnapshotAndWaitPendingEffort(t *testing.T) {
 		t.Fatalf("PriorEffortSnapshot = (%q, %q), want (high, max)", conf, gotPend)
 	}
 
-	// Clears on second poll.
+	// Waits past a lagging pre-pending fleet cache row before settling.
 	polls := 0
 	settled, err := WaitPendingEffort(context.Background(), func(_ context.Context) (proto.Session, error) {
 		polls++
-		if polls == 1 {
+		switch polls {
+		case 1:
+			return proto.Session{SessionID: "s1", Status: proto.StatusWorking, Effort: "high"}, nil
+		case 2:
 			p := "max"
 			return proto.Session{SessionID: "s1", Status: proto.StatusWorking, Effort: "high", PendingEffort: &p}, nil
+		default:
+			return proto.Session{SessionID: "s1", Status: proto.StatusIdle, Effort: "max"}, nil
 		}
-		return proto.Session{SessionID: "s1", Status: proto.StatusIdle, Effort: "max"}, nil
-	}, nil, 500*time.Millisecond, 5*time.Millisecond)
-	if err != nil || settled.Effort != "max" || polls != 2 {
+	}, nil, "max", 500*time.Millisecond, 5*time.Millisecond)
+	if err != nil || settled.Effort != "max" || polls != 3 {
 		t.Fatalf("WaitPendingEffort settle = (%+v, %v, polls=%d)", settled, err, polls)
 	}
 
@@ -288,7 +292,7 @@ func TestPriorEffortSnapshotAndWaitPendingEffort(t *testing.T) {
 	_, err = WaitPendingEffort(context.Background(), func(_ context.Context) (proto.Session, error) {
 		p := "max"
 		return proto.Session{SessionID: "s1", Status: proto.StatusIdle, Effort: "high", PendingEffort: &p, EffortChangeFailed: true}, nil
-	}, nil, 500*time.Millisecond, 5*time.Millisecond)
+	}, nil, "max", 500*time.Millisecond, 5*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "queued effort change failed") {
 		t.Fatalf("WaitPendingEffort failed = %v", err)
 	}
@@ -297,18 +301,24 @@ func TestPriorEffortSnapshotAndWaitPendingEffort(t *testing.T) {
 	_, err = WaitPendingEffort(context.Background(), func(_ context.Context) (proto.Session, error) {
 		p := "max"
 		return proto.Session{SessionID: "s1", Status: proto.StatusOffline, PendingEffort: &p}, nil
-	}, nil, 500*time.Millisecond, 5*time.Millisecond)
+	}, nil, "max", 500*time.Millisecond, 5*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "Agent stopped") {
 		t.Fatalf("WaitPendingEffort offline = %v", err)
 	}
 
-	// Times out cleanly when pending_effort stays set.
+	// Times out cleanly when pending_effort stays set or cache never catches up.
 	_, err = WaitPendingEffort(context.Background(), func(_ context.Context) (proto.Session, error) {
 		p := "max"
 		return proto.Session{SessionID: "s1", Status: proto.StatusWorking, PendingEffort: &p}, nil
-	}, nil, 25*time.Millisecond, 5*time.Millisecond)
+	}, nil, "max", 25*time.Millisecond, 5*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "timed out waiting for queued effort") {
 		t.Fatalf("WaitPendingEffort timeout = %v", err)
+	}
+	_, err = WaitPendingEffort(context.Background(), func(_ context.Context) (proto.Session, error) {
+		return proto.Session{SessionID: "s1", Status: proto.StatusWorking, Effort: "high"}, nil
+	}, nil, "max", 25*time.Millisecond, 5*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "timed out waiting for queued effort") {
+		t.Fatalf("WaitPendingEffort stale-cache timeout = %v", err)
 	}
 }
 
@@ -357,11 +367,16 @@ func TestSendWithEffortWaitRetriesWithFreshMsgID(t *testing.T) {
 		t.Fatalf("params client_msg_id = %v, want asend_retry_2", params["client_msg_id"])
 	}
 
-	// Rejects retry when another choice replaced effort while waiting (except "auto").
-	sends := 0
+	// Rejects retry when an observed pending_effort clears to a different effort (except "auto").
+	sends, superPolls := 0, 0
 	err = SendWithEffortWait(
 		context.Background(),
 		func(_ context.Context) (proto.Session, error) {
+			superPolls++
+			if superPolls == 1 {
+				p := "max"
+				return proto.Session{SessionID: "s1", Status: proto.StatusWorking, Effort: "high", PendingEffort: &p}, nil
+			}
 			return proto.Session{SessionID: "s1", Status: proto.StatusIdle, Effort: "minimal"}, nil
 		},
 		func(_ context.Context) error { return nil },

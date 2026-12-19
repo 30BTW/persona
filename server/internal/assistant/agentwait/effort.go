@@ -236,12 +236,15 @@ func ApplySendEffort(
 	return fmt.Sprintf(" Effort set to %s.", effort), true, false, nil
 }
 
-// WaitPendingEffort polls the session row until pending_effort clears (confirming the switch),
-// fails (EffortChangeFailed), stops/goes offline, or exceeds budget.
+// WaitPendingEffort polls the session row until pending_effort settles (confirming requestedEffort or
+// completing an observed pending-to-clear transition), fails (EffortChangeFailed), stops/goes offline,
+// or exceeds budget. Requiring either a matching confirmed effort or an observed pending_effort prevents
+// treating a lagging pre-pending fleet cache row as settled or superseded.
 func WaitPendingEffort(
 	ctx context.Context,
 	poll func(ctx context.Context) (proto.Session, error),
 	isStopped func(proto.Session) bool,
+	requestedEffort string,
 	budget, interval time.Duration,
 ) (proto.Session, error) {
 	if budget <= 0 {
@@ -253,6 +256,8 @@ func WaitPendingEffort(
 	wctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	var last proto.Session
+	sawPending := false
+	req := strings.TrimSpace(requestedEffort)
 	check := func() (done bool, err error) {
 		cur, perr := poll(wctx)
 		if perr != nil {
@@ -265,10 +270,15 @@ func WaitPendingEffort(
 		if (isStopped != nil && isStopped(cur)) || cur.Status == proto.StatusOffline {
 			return true, errors.New("the Agent stopped while waiting for queued effort to apply; nothing was sent")
 		}
-		if pendingEffortOf(cur) == "" {
-			return true, nil
+		if pendingEffortOf(cur) != "" {
+			sawPending = true
+			return false, nil
 		}
-		return false, nil
+		curEffort := strings.TrimSpace(cur.Effort)
+		if !sawPending && req != "" && req != "auto" && curEffort != "" && !strings.EqualFold(curEffort, req) {
+			return false, nil
+		}
+		return true, nil
 	}
 	if done, err := check(); done {
 		return last, err
@@ -339,7 +349,7 @@ func SendWithEffortWait(
 		if rem <= 0 {
 			return err
 		}
-		settled, werr := WaitPendingEffort(ctx, poll, isStopped, rem, interval)
+		settled, werr := WaitPendingEffort(ctx, poll, isStopped, requestedEffort, rem, interval)
 		if werr != nil {
 			return werr
 		}
