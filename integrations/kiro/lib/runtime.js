@@ -5,9 +5,9 @@ import { basename, isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createRuntime, interactionId, light, page, RpcError } from '../../runtime-sdk/index.js'
 import { extractShellGates, matchShellGate } from '../../runtime-sdk/lib/shell-gates.js'
-import { KiroAcp } from './acp.js'
+import { acpArgs, KiroAcp } from './acp.js'
 import { assistantMcpServers, hasCommandField, isAssistantCwd, isMemoryWrite, isReadOnlyKind, isShellKind, isWriteKind, personadBinary, shellCommand } from './assistant.js'
-import { listModels, listNativeSessions } from './catalog.js'
+import { effortsFor, listModels, listNativeSessions } from './catalog.js'
 import { identities, nativeID, personaID, stateHome } from './identity.js'
 import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript } from './items.js'
 import { usageReport } from './usage.js'
@@ -299,9 +299,19 @@ export function createKiroRuntime({
     return flight
   }
 
-  function worker(cwd, s) {
+  // Kiro's `--effort` is fixed for the life of the ACP process, so a worker
+  // only gets it when the session's model accepts the recorded level.
+  function effectiveEffort(model, effort) {
+    return typeof effort === 'string' && effort && effortsFor(model)?.includes(effort) ? effort : ''
+  }
+
+  function sessionEffort(s) {
+    return effectiveEffort(s.wantedModel || s.model, s.effort)
+  }
+
+  function worker(cwd, s, effort = sessionEffort(s)) {
     const acp = new KiroAcp({
-      bin: executable, cwd, env: childEnv(env),
+      bin: executable, args: acpArgs(effort), cwd, env: childEnv(env),
       onUpdate: (params) => {
         if (s.acp === acp && params?.sessionId === s.raw && params.update) onUpdate(s, params.update, params)
       },
@@ -337,7 +347,7 @@ export function createKiroRuntime({
       raw, cwd, title: info.title || basename(cwd) || LABEL,
       updated: timestamp(info.updatedAt), status: 'idle', history: randomUUID(), rev: 0,
       seen: new Set(), failures: [], startedHere: false, persisted: false, model: '',
-      mode: 'default', available: new Set(), wantedModel: '',
+      mode: 'default', effort: '', available: new Set(), wantedModel: '',
       assistant: false, memoryDir: '', pendingPermissions: 0,
     }
   }
@@ -751,13 +761,18 @@ export function createKiroRuntime({
     const s = state('', cwd, { updatedAt: now() })
     s.assistant = assistant
     s.id = personaId
+    const requestedModel = typeof params.model === 'string' && params.model ? params.model : ''
+    // Without a requested model Kiro starts on its own default, which the launcher
+    // catalog names; `--effort` has to be decided before the worker exists.
+    const startModel = requestedModel || catalog.find((model) => model.default)?.id || ''
+    s.effort = effectiveEffort(startModel, params.effort)
     const requestedMode = typeof params.mode === 'string' ? params.mode : params.permission_mode
     if (assistant && ASSISTANT_MODES.includes(requestedMode)) s.mode = requestedMode
     else if (!assistant && requestedMode === 'bypassPermissions') s.mode = 'bypassPermissions'
     if (assistant && typeof params.memory_dir === 'string' && params.memory_dir) s.memoryDir = params.memory_dir
     // Resolved before the worker exists: a missing personad fails the start clearly.
     const mcpServers = mcpServersFor(s)
-    const acp = worker(cwd, s)
+    const acp = worker(cwd, s, s.effort)
     s.acp = acp
     try {
       await acp.initialize()
@@ -781,6 +796,9 @@ export function createKiroRuntime({
         if (await applyModel(s, acp, wanted)) s.wantedModel = wanted
         else log('Kiro does not offer the requested model; using its default')
       }
+      // A model that cannot switch leaves the session on Kiro's default, whose
+      // efforts may differ from the requested model's.
+      if (s.effort && !effortsFor(s.wantedModel || s.model)?.includes(s.effort)) s.effort = ''
       s.startedHere = true
       s.starting = false
       markDriven?.(s.id)
@@ -837,7 +855,8 @@ export function createKiroRuntime({
   }
 
   // The chat switches permission mode and model on a session that already
-  // exists. Effort has no Kiro equivalent and is ignored.
+  // exists. Reasoning effort is chosen when the session starts; changing it in a
+  // running chat is still ignored.
   async function modes({ session_id, permission_mode, model }) {
     const s = await requireSession(session_id)
     if (s.turn) throw new RpcError('Kiro is processing a message', 'turn_running')
