@@ -41,7 +41,9 @@ const ExportSettleWindow = 15 * time.Second
 // ProbeTimeout bounds one presence probe.
 const ProbeTimeout = 2 * time.Second
 
-var presenceUUIDRe = lazyre.New(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+// presenceUUIDRe is a whole conversation id: lower-case hex in the 8-4-4-4-12 shape with nothing around it. Every
+// caller matches a whole id or file name with it, and ConversationID hands what matched on as a path component.
+var presenceUUIDRe = lazyre.New(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // PresenceFile distinguishes a missing file from a failed read.
 func PresenceFile(path string) (os.FileInfo, LockState) {
